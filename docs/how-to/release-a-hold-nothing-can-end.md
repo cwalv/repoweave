@@ -32,7 +32,7 @@ Where no index records it, run the line the finding prints, from the primary wea
 rwv doctor --fix --forget-gone-workspace ../.workweaves/web-app--payments
 ```
 
-It releases every registration of a checkout under that directory, the lease each workspace holds for an operation the directory owns and the landing claims it owns, then runs the fix, which adopts the workweaves the index lacks and clears the rest. It refuses a path that is there, and one at or under which an index records a workweave, naming each with its `rwv workweave delete`. A path nothing is registered, leased or claimed under releases nothing, and the run says so. The next `rwv doctor` is clean.
+It releases every registration of a checkout under that directory, with what only the registration holds in a restore point first, the lease each workspace holds for an operation the directory owns and the landing claims it owns, then runs the fix, which adopts the workweaves the index lacks and clears the rest. It refuses a path that is there, and one at or under which an index records a workweave, naming each with its `rwv workweave delete`. A registration locked with `git worktree lock` refuses the run too, before anything is released: the output prints the line that unlocks it. A path nothing is registered, leased or claimed under releases nothing, and the run says so. The next `rwv doctor` is clean.
 
 ## A claim this release cannot read
 

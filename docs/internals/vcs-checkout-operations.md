@@ -222,7 +222,7 @@ lists every one with its `interrupted` or `busy`.
   refuses `HoldsNested` over one, unless the caller names it to
   `remove_checkout_letting_go`. It refuses `Interrupted` and `Busy`.
 - **`repair_registrations`** is one atomic write per variant of `RegistrationRepair`
-  (`DropGone`, `ReleaseHold`, `Reattach`, `RegisterInPlace`, `RecordMoved`), each
+  (`DropGone`, `Reattach`, `RegisterInPlace`, `RecordMoved`), each
   re-checking inside the call that the registration is still as it was read. Reopen the
   handle of the checkout named after any repair but `DropGone`.
 - **`LinkedCheckouts::recover`** finishes or abandons a create or remove a kill

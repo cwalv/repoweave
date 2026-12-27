@@ -352,6 +352,8 @@ pub struct Words {
     pub refs: BTreeSet<RefAt>,
     pub remote_tips: BTreeSet<RemoteTipAt>,
     pub records: BTreeSet<RecordAt>,
+    /// Checkouts that are gone for good, with the operation stopped in them.
+    pub forgotten: BTreeSet<CheckoutAt>,
     /// Links of theirs where a checkout belongs.
     pub links: BTreeSet<CheckoutAt>,
     /// Restore points that are the only home of a version rwv kept.

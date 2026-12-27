@@ -613,8 +613,9 @@ fn update_members_for(
             flavor.verb,
             &mut report.placements,
         ),
-        Checkout::Primary { .. } => Ok(false),
+        Checkout::Primary { .. } => Ok(Made::default()),
     };
+    let left = created.as_ref().is_ok_and(|made| made.left);
     let aligned = match &created {
         Ok(_) => align_checkouts(
             views,
@@ -648,7 +649,8 @@ fn update_members_for(
                 .push(PlacementOutput::new(rp, dir, *files));
         }
     }
-    let accepting = aligned.failures.is_empty() && created.is_ok() && selection.stores_state();
+    let accepting =
+        aligned.failures.is_empty() && created.is_ok() && !left && selection.stores_state();
     match accepting {
         true => aligner.report_accepted_record_change(views, flavor.verb)?,
         false => aligner.report_record_change(views, flavor.verb)?,
@@ -675,7 +677,7 @@ fn update_members_for(
     // created for the primary; only a worktree it created is this workweave's.
     let checkout_changed = aligned.changed
         || match &ctx.checkout {
-            Checkout::Workweave { .. } => matches!(created, Ok(true)),
+            Checkout::Workweave { .. } => created.as_ref().is_ok_and(|made| made.any),
             Checkout::Primary { .. } => moved_or_created,
         };
     if let Some(project) = &sole {
@@ -729,6 +731,7 @@ fn update_members_for(
         Ok(_) if leaves && aligned.judged.iter().any(is_left) => {
             Err(crate::exit_status::CompletedWithRemainder.into())
         }
+        Ok(_) if left => Err(crate::exit_status::CompletedWithRemainder.into()),
         Ok(_) => Ok(()),
     };
     Ok(UpdateRun {
@@ -749,11 +752,18 @@ fn sole_unselected_project(ctx: &WorkspaceContext) -> Option<crate::manifest::Pr
     }
 }
 
+/// Which of the checkouts a workweave lacked it has now.
+#[derive(Default)]
+struct Made {
+    any: bool,
+    /// Whether one is not made, because its clone's record of a gone one stays.
+    left: bool,
+}
+
 /// Give the workweave the worktree of each member it lacks — nothing at the
 /// slot while its `rwv.lock` pins the member, a symlink, or a checkout whose
 /// link dangles — through [`crate::workweave::materialize_member`], once the
-/// canonical clones hold the pinned revisions, returning
-/// whether it created any. A symlinked member the lock does not pin starts at
+/// canonical clones hold the pinned revisions. A symlinked member the lock does not pin starts at
 /// the canonical clone's HEAD, which is what the link showed. How each one's
 /// files were placed is added to `placements` for the envelope.
 #[allow(clippy::too_many_arguments)]
@@ -767,7 +777,7 @@ fn materialize_workweave_members(
     output: OutputMode,
     verb: &str,
     placements: &mut Vec<PlacementOutput>,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<Made> {
     let manifest = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
     let lock_path = LockFile::path_in(project_dir);
     let lock = if lock_path.exists() {
@@ -777,7 +787,7 @@ fn materialize_workweave_members(
     };
     let mut failures: Vec<String> = Vec::new();
     let mut kinds: Vec<Option<RefusalKind>> = Vec::new();
-    let mut created = false;
+    let mut made = Made::default();
     for (repo_path, entry) in manifest.iter_entries() {
         if !selection.covers(repo_path, entry.role) {
             continue;
@@ -833,7 +843,7 @@ fn materialize_workweave_members(
                 if let Some(step) = &step {
                     crate::op_state::linked_done(ctx.active_path(), step, &[])?;
                 }
-                created = true;
+                made.any = true;
                 let line = format!(
                     "rwv {verb}: gave this workweave its checkout of {repo_path}: {}{}",
                     born.summary(),
@@ -848,6 +858,10 @@ fn materialize_workweave_members(
                     placements.push(PlacementOutput::new(repo_path, &slot, files));
                 }
             }
+            Err(e) if crate::gone_record::stays(&e) => {
+                made.left = true;
+                eprintln!("rwv {verb}: left without a checkout: {e:#}");
+            }
             Err(e) => {
                 kinds.push(crate::refusal::kind_of(&e));
                 failures.push(format!("{repo_path}: {e:#}"));
@@ -855,7 +869,7 @@ fn materialize_workweave_members(
         }
     }
     if failures.is_empty() {
-        return Ok(created);
+        return Ok(made);
     }
     crate::refuse!(
         crate::refusal::shared_kind(&kinds).unwrap_or(RefusalKind::PartialRunAborted),

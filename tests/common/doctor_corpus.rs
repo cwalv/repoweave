@@ -266,6 +266,9 @@ pub fn case_token(v: &CheckViolation) -> String {
             RegistrationDirectoryKind::DirectoryGone => {
                 "stale-checkout-registration/directory-gone".into()
             }
+            RegistrationDirectoryKind::RecordHeld => {
+                "stale-checkout-registration/record-held".into()
+            }
             RegistrationDirectoryKind::DirectoryStands => {
                 "stale-checkout-registration/directory-stands".into()
             }
@@ -950,6 +953,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             worktree_path: path("/gone"),
             recorded_in: None,
             stands_at: None,
+            held_by: None,
             sub_kind: RegistrationDirectoryKind::DirectoryGone,
         },
         CheckViolation::StaleCheckoutRegistration {
@@ -958,6 +962,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             worktree_path: path("/far/repo"),
             recorded_in: Some(workweave()),
             stands_at: None,
+            held_by: None,
             sub_kind: RegistrationDirectoryKind::WorkweaveDirectoryGone,
         },
         CheckViolation::StaleCheckoutRegistration {
@@ -966,7 +971,17 @@ pub fn corpus() -> Vec<CheckViolation> {
             worktree_path: path("/held/repo"),
             recorded_in: None,
             stands_at: None,
+            held_by: None,
             sub_kind: RegistrationDirectoryKind::HeldByOperation,
+        },
+        CheckViolation::StaleCheckoutRegistration {
+            workweave: Some(workweave()),
+            repo: repo(),
+            worktree_path: path("/locked"),
+            recorded_in: None,
+            stands_at: None,
+            held_by: Some("its record is locked".into()),
+            sub_kind: RegistrationDirectoryKind::RecordHeld,
         },
         CheckViolation::StaleCheckoutRegistration {
             workweave: Some(workweave()),
@@ -974,6 +989,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             worktree_path: path("/unlinked"),
             recorded_in: None,
             stands_at: None,
+            held_by: None,
             sub_kind: RegistrationDirectoryKind::DirectoryStands,
         },
         CheckViolation::StaleCheckoutRegistration {
@@ -982,6 +998,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             worktree_path: path("/was"),
             recorded_in: None,
             stands_at: Some(path("/is")),
+            held_by: None,
             sub_kind: RegistrationDirectoryKind::DirectoryMoved,
         },
         CheckViolation::OpStopped {

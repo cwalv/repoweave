@@ -151,6 +151,10 @@ listing what differs, and changes nothing.
    Under `--hook-mode`, and for the `WorktreeCreate` request `--claude-hook`
    handles, the agent runtime is waiting for the workweave: the create prints
    the path as usual.
+   A clone's record of a deleted checkout in the place of one to be made goes
+   first, with what only it holds in a restore point. Where one is locked, holds a
+   stopped operation or does not read, the create refuses before it writes
+   anything (`workweave-drift`), naming each and what ends it.
 6. An entry in the project clone's workweave index recording the workweave's
    absolute path and the workspace it was forked from. The index is kept in the
    directory the clone shares with its worktrees, outside the working tree, so

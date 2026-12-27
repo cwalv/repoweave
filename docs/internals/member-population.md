@@ -399,10 +399,23 @@ the link pointed at is never touched. The slot of a member the workweave's
   branch is created at the start revision. A
   `dependency` or `reference` member is relinked detached at the start revision
   and takes no branch. A
-  registration of a removed slot that does not read, or whose branch moved on
-  holding all it had, is dropped first
-  (`RegistrationRepair::DropGone`), never a locked one. No branch is
+  registration of a removed slot that did not bring it back goes first, through
+  `Records::let_go` in `src/gone_record.rs`. No branch is
   deleted or moved on any of these paths.
+- **The record of a gone checkout.** `src/gone_record.rs` is the one way such a
+  registration goes for its own sake. `Records::ask` puts the one change to
+  `judge` and writes nothing. `Records::keep_and_drop` keeps what is staged there
+  and each commit only the record holds as restore points, then drops it
+  (`RegistrationRepair::DropGone`). A lock, a stopped operation, commits only a
+  submodule of it has and a record that does not read hold it.
+  `rwv workweave create` asks for every member and the project
+  (`Records::refuse_held`) before its first write, then lets each go.
+  `materialize_member`, `remake_project_checkout`, the repair of a
+  `stale-checkout-registration` and `--forget-gone-workspace` ask and let go in one
+  call. `rwv update` and `rwv member add` tell the refusal by its kind
+  (`gone_record::stays`), leave the member and end with exit status 3. No question goes to a
+  remote. In a clone several records can hold one commit, each kept by the
+  other, so each is asked again right before it goes.
 - **Existing checkouts.** A `reference` checkout made before read-only
   settling, in the primary or a workweave, is writable; `doctor` reports it as
   `member-permissions`, and `--fix` settles it.

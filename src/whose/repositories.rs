@@ -476,7 +476,9 @@ impl List<'_> {
         }
         let record = self.gone_record(at)?;
         if let Some(stopped) = record.stopped {
-            found.held.push(Hold::Stopped(stopped));
+            if !self.words.forgotten.contains(at) {
+                found.held.push(Hold::Stopped(stopped));
+            }
         }
         for store in &record.submodule_stores {
             let at = CheckoutAt(store.0.clone());

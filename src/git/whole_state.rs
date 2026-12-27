@@ -250,15 +250,18 @@ fn next_commit_of(
         .map(|e| e.path.as_slice())
         .collect();
     if !unmerged.is_empty() {
-        let mut paths = Vec::new();
+        // The one form of it that runs where no files stand.
+        let no_entry = format!("0 {}\t", "0".repeat(listed[0].id.len()));
+        let mut removed = Vec::new();
         for p in &unmerged {
-            paths.extend_from_slice(p);
-            paths.push(0);
+            removed.extend_from_slice(no_entry.as_bytes());
+            removed.extend_from_slice(p);
+            removed.push(0);
         }
         GitVcs::run_bytes_in(
-            &["update-index", "--force-remove", "-z", "--stdin"],
+            &["update-index", "-z", "--index-info"],
             checkout,
-            &paths,
+            &removed,
             &in_record,
         )?;
     }

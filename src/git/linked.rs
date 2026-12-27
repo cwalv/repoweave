@@ -718,16 +718,6 @@ pub(super) fn repair(run_in: &Path, repair: RegistrationRepair<'_>) -> Result<Re
             )?;
             Ok(Repaired::Done)
         }
-        RegistrationRepair::ReleaseHold { checkout } => {
-            if let Some(record) = registered(run_in, checkout)?.filter(|r| r.locked) {
-                let registered = GitArg::from_path(&record.path, "worktree path")?;
-                GitVcs::run_awaiting_peers(
-                    Argv::from(["worktree", "unlock"]).path(&registered),
-                    run_in,
-                )?;
-            }
-            Ok(Repaired::Done)
-        }
         RegistrationRepair::Reattach { checkout } => {
             let registration = match GitVcs::registration_dir(run_in, checkout)? {
                 Some(registration) => Some(registration),

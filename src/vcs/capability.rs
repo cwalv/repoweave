@@ -203,9 +203,6 @@ pub enum RegistrationRepair<'a> {
     /// directory is gone is free for a new checkout only once its
     /// registration is.
     DropGone { checkout: &'a Path },
-    /// Release the hold that keeps the registration of `checkout`, whose
-    /// directory is away, from being dropped.
-    ReleaseHold { checkout: &'a Path },
     /// Point `checkout` back at the store's record of it, where the store
     /// has one. HEAD, index and files are kept as they stand; where nothing
     /// stands at its path, its files are those the index has.

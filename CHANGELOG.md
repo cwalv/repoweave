@@ -26,6 +26,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv sync`, `rwv land` and `rwv pull`: 3 where a dropped member's checkout stays; it was 1.
 - `rwv doctor --all`: 0 over a clone that no project lists; it was 1.
 - `rwv restore-point restore -- <path>`: 1 over a name that neither the restore point nor the repo has; it was 0, and nothing came back.
+- `rwv update` and `rwv member add` in a workweave: 3 where a member stays without its checkout because the clone's record of a deleted one is locked, holds a stopped operation or does not read; it was 1 over a lock, and 0 with the record gone otherwise.
 - `rwv doctor --fix`: 1 while a clone stands in a checkout's place; it was 0 after renaming one that held nothing of its own.
 - `rwv pull` and `rwv update`: 3 where a commit the lock pins doesn't come for a member; it was 0 in the primary, and 1 in a workweave.
 
@@ -45,9 +46,30 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv lock` and `rwv update --remote`, where the pin would move: over a full clone, a link or another clone's checkout in a member's place, and over a checkout with a stopped operation.
 - `rwv lock --commit`: during a `git bisect` in the project repo.
 - `rwv workweave delete`, and `rwv land --retire` before or after it lands: over an edit hidden from git, a checkout locked with `git worktree lock`, a member's folder without its `.git`, something that can't be read, and a clone or submodule whose commits may be the last copy.
+- `rwv workweave create`: where the clone's record of a deleted checkout in its place holds a stopped operation or does not read.
+- `rwv doctor --fix --forget-gone-workspace`: over a record locked with `git worktree lock`, one that does not read, and one with commits only a submodule of it has.
 - `rwv abort`, `rwv restore-point restore` and `rwv doctor --fix --set-aside-edited-drift`: over a repository of yours that stands where a file has to go.
 
-**In `--json`:** `rwv update --remote` has `left_pins`, and `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart. In `rwv sync` and `rwv land`, `prune-refused` has `holds`, `listed_by` and `remove` in place of `refusal`, `refused` and `message`.
+**In `--json`:** `rwv update --remote` has `left_pins`, and `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart. In `rwv sync` and `rwv land`, `prune-refused` has `holds`, `listed_by` and `remove` in place of `refusal`, `refused` and `message`. The finding `stale-checkout-registration` can have the `sub_kind` `record-held`, with `held_by`.
+
+### Fixed: what only git's record of a deleted checkout has is kept before the record goes
+
+Delete a checkout's folder by hand, and the clone still has what you staged there, the
+commit it was on and a rebase stopped in it. `rwv workweave create` in the same place,
+`rwv doctor --fix` over a `git worktree` of your own, `rwv update` and
+`rwv doctor --fix --forget-gone-workspace` dropped that record without a word. Now what
+is staged there and each commit no branch has go into a restore point first, and the
+output names it. A record with a rebase, merge, cherry-pick, revert or bisect stopped in it stays,
+as does one that does not read or has commits only a submodule of it has. The output
+prints the lines that bring the checkout back and go on with it, and for a stopped
+operation the one that drops it: `rwv doctor --fix --forget-gone-workspace <path>`.
+`create` asks for every member and the project before it writes anything, where a lock
+on the project's was found after the members were made. `update` and `member add` leave
+such a member, do the rest and exit 3. `--forget-gone-workspace` no longer unlocks what
+you locked with `git worktree lock`; `rwv doctor` names a locked record as
+`record-held`, and the `git worktree unlock` line it prints works for a checkout
+reached through a link too. One `rwv doctor --fix` now brings back the project's
+checkout and the members' together, where it took two.
 
 ### Changed: only `rwv fetch` takes a repo's tags, and what it deletes is kept
 

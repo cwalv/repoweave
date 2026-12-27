@@ -459,7 +459,11 @@ Schema:
 - `0` — every repo was aligned (or, with `--remote`, advanced and the lock
   written), or no changes were needed.
 - `3` — a member was left at a pin its clone lacks and its remote did not give; the
-  other members are aligned, and it is listed (`judged`). With `--remote`: the lock
+  other members are aligned, and it is listed (`judged`). In a workweave, also where a
+  member stays
+  without its checkout, because its clone's record of a deleted one is locked,
+  holds a stopped operation or does not read; the output says what ends that, and
+  the other members are aligned. With `--remote`: the lock
   is written, and a pin a person set was left at
   another commit than its checkout's.
 - non-zero — workspace could not be resolved, manifest parse failure, or one or

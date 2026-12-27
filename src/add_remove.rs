@@ -1,6 +1,7 @@
 //! `rwv member add` and `rwv member remove` — manage repos in a project manifest.
 
 use crate::activate::{activate_intent_for, ActivateOptions, ActivationFailure, RestorePoint};
+use crate::exit_status::CompletedWithRemainder;
 use crate::integration_runner::missing_active_members;
 use crate::manifest::{
     BelowError, LockFile, Manifest, ProjectName, RepoEntry, RepoPath, RepoUrl, Role,
@@ -71,11 +72,11 @@ fn create_worktree_in_workweave(
     workweave_name: &crate::manifest::WorkweaveName,
     role: Role,
     recurse_submodules: SubmoduleRecursion,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Placed> {
     let dest = workweave_dir.join(repo_path.as_path());
     if dest.exists() {
         crate::settle::settle(vcs, &dest, role)?;
-        return Ok(());
+        return Ok(Ok(()));
     }
 
     let start = match views.head(vcs, canonical_clone) {
@@ -89,7 +90,7 @@ fn create_worktree_in_workweave(
                 canonical_clone.display(),
                 current = crate::vcs::spelled(vcs, crate::vcs::Action::NameCurrentCommit),
             );
-            return Ok(());
+            return Ok(Ok(()));
         }
     };
 
@@ -114,12 +115,22 @@ fn create_worktree_in_workweave(
             canonical_clone.display()
         )
     });
-    let born = born?;
+    let born = match born {
+        Err(e) if crate::gone_record::stays(&e) => {
+            eprintln!("rwv member add: {repo_path} gets no checkout here: {e:#}");
+            return Ok(Err(CompletedWithRemainder));
+        }
+        born => born?,
+    };
     if let Some(files) = born.files {
         eprintln!("Created the checkout of '{repo_path}' in this workweave ({files})");
     }
-    Ok(())
+    Ok(Ok(()))
 }
+
+/// Whether a member just added has its checkout. One that has none, because its
+/// clone's record of a gone one stays, has been told of.
+type Placed = Result<(), CompletedWithRemainder>;
 
 /// Give the workspace `ctx` resolves to the member whose canonical clone is
 /// `canonical`, settled for `role`: in a workweave, its worktree, with its
@@ -133,9 +144,9 @@ fn place_member(
     repo_path: &RepoPath,
     role: Role,
     recurse_submodules: SubmoduleRecursion,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Placed> {
     if !canonical.exists() {
-        return Ok(());
+        return Ok(Ok(()));
     }
     match &ctx.checkout {
         Checkout::Workweave {
@@ -152,7 +163,7 @@ fn place_member(
             role,
             recurse_submodules,
         ),
-        Checkout::Primary { .. } => crate::settle::settle(vcs, canonical, role).map(|_| ()),
+        Checkout::Primary { .. } => crate::settle::settle(vcs, canonical, role).map(|_| Ok(())),
     }
 }
 
@@ -540,7 +551,7 @@ pub fn run_add(
             existing.recurse_submodules,
             "rwv member add: ",
         );
-        place_member(
+        let placed = place_member(
             vcs.as_ref(),
             views,
             ctx,
@@ -549,7 +560,7 @@ pub fn run_add(
             existing.role,
             existing.recurse_submodules,
         )?;
-        return settle_registered(
+        settle_registered(
             ctx,
             &project,
             &project_dir,
@@ -558,7 +569,8 @@ pub fn run_add(
             vcs.as_ref(),
             views,
             opts,
-        );
+        )?;
+        return Ok(placed?);
     }
 
     refuse_non_clone_at_placements(
@@ -579,7 +591,7 @@ pub fn run_add(
     // refusal — sharing is legitimate and supported.
     warn_if_shared_clone(ctx.primary_path(), &project, &repo_path, &dest, role);
     let mut left = AddLeftovers::default();
-    let added = (|| -> anyhow::Result<()> {
+    let added = (|| -> anyhow::Result<Placed> {
         if dest.exists() {
             eprintln!(
                 "Directory already exists at '{}', skipping clone",
@@ -645,7 +657,7 @@ pub fn run_add(
         // In a workweave, also create a worktree at the workweave so the new
         // repo is materialized there. Before the manifest names it, because the
         // regeneration that follows authors only from members it finds on disk.
-        place_member_noting(
+        let placed = place_member_noting(
             vcs.as_ref(),
             views,
             ctx,
@@ -669,7 +681,8 @@ pub fn run_add(
             vcs.as_ref(),
             views,
             opts,
-        )
+        )?;
+        Ok(placed)
     })();
     added.map_err(|e| {
         left.refused(
@@ -678,7 +691,7 @@ pub fn run_add(
             &repo_path,
             &format!("rwv member add {url}"),
         )
-    })?;
+    })??;
     Ok(())
 }
 
@@ -1024,8 +1037,8 @@ pub fn run_add_adopt(
     }
     .unwrap_or((role, recurse_submodules));
     let mut left = AddLeftovers::default();
-    let added = (|| -> anyhow::Result<()> {
-        place_member_noting(
+    let added = (|| -> anyhow::Result<Placed> {
+        let placed = place_member_noting(
             vcs.as_ref(),
             views,
             ctx,
@@ -1064,7 +1077,8 @@ pub fn run_add_adopt(
                 views,
                 opts,
             ),
-        }
+        }?;
+        Ok(placed)
     })();
     added.map_err(|e| {
         left.refused(
@@ -1073,7 +1087,7 @@ pub fn run_add_adopt(
             &repo_path,
             &format!("rwv member add --adopt {}", path.display()),
         )
-    })?;
+    })??;
     Ok(())
 }
 
@@ -1191,7 +1205,7 @@ fn place_member_noting(
     role: Role,
     recurse_submodules: SubmoduleRecursion,
     left: &mut AddLeftovers,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Placed> {
     let checkout = ctx.active_path().join(repo_path.as_path());
     let fresh = matches!(ctx.checkout, Checkout::Workweave { .. }) && !checkout.exists();
     let placed = place_member(
@@ -2007,7 +2021,7 @@ pub fn run_add_new(
             .names_same_remote(&plan.url)
         {
             announce_already_registered(&repo_path);
-            place_member(
+            let placed = place_member(
                 vcs.as_ref(),
                 views,
                 ctx,
@@ -2016,7 +2030,7 @@ pub fn run_add_new(
                 existing.role,
                 existing.recurse_submodules,
             )?;
-            return settle_registered(
+            settle_registered(
                 ctx,
                 &project,
                 &project_dir,
@@ -2025,7 +2039,8 @@ pub fn run_add_new(
                 vcs.as_ref(),
                 views,
                 opts,
-            );
+            )?;
+            return Ok(placed?);
         }
         crate::refuse!(
             RefusalKind::OccupiedPlacement,
@@ -2047,7 +2062,7 @@ pub fn run_add_new(
 
     let mut left = AddLeftovers::default();
     let mut cloned_from: Option<&Path> = None;
-    let added = (|| -> anyhow::Result<()> {
+    let added = (|| -> anyhow::Result<Placed> {
         match &plan.upstream {
             Upstream::InitBareAt(bare_path) => {
                 let root = bare_path
@@ -2188,7 +2203,7 @@ pub fn run_add_new(
         // new repo is materialized there. An unborn HEAD (both creation shapes
         // start unborn) means create_worktree_in_workweave skips until the first
         // commit lands.
-        place_member_noting(
+        let placed = place_member_noting(
             vcs.as_ref(),
             views,
             ctx,
@@ -2210,7 +2225,8 @@ pub fn run_add_new(
             vcs.as_ref(),
             views,
             opts,
-        )
+        )?;
+        Ok(placed)
     })();
     added.map_err(|e| {
         left.refused(
@@ -2219,7 +2235,7 @@ pub fn run_add_new(
             &repo_path,
             &format!("rwv member add {address} --new"),
         )
-    })?;
+    })??;
     Ok(())
 }
 

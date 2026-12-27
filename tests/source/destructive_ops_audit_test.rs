@@ -482,9 +482,10 @@ const ALLOWLIST: &[Allowed] = &[
         pattern: "\"worktree\", \"remove\"",
         count: 4,
         callers: &[
-            ("remove_linked", 4),
+            ("remove_linked", 3),
             ("remove_linked_letting_go", 2),
-            ("drop_gone", 3),
+            ("drop_gone", 1),
+            ("keep_and_drop", 2),
         ],
         justification: "remove_checkout and its recover, under the bracket \
             in the store's shared state. NOTE the `--force`: git removes a \
@@ -514,9 +515,7 @@ const ALLOWLIST: &[Allowed] = &[
             checkouts this create began to make, each viewed again right \
             before, one a write left interrupted recovered first by the \
             per-path rule (keeping what was written since); where either \
-            refuses, the checkout stays and is named; (4) create's pre-create orphan prune, \
-            reached only where workweave_dir does not exist, so its \
-            `worktree_path.exists()` guard is false for every pair; (5) rwv \
+            refuses, the checkout stays and is named; (4) rwv \
             abort's removal of a checkout the landing made \
             (sync::run_step, AbortStep::RemoveMade), only one the record \
             journals as made by this landing, holding no operation in \
@@ -526,14 +525,16 @@ const ALLOWLIST: &[Allowed] = &[
             The fourth site is RegistrationRepair::DropGone, WITHOUT \
             `--force`, only after it read the registration as unlocked and \
             found nothing at its path, so git drops the administrative entry \
-            alone. Its callers are workweave::drop_gone (materialize_member, where nothing in the registration reads or its branch holds all of it, \
-            and create_workweave, for the slot they are about to fill, and \
-            prune_registrations_under, for registrations at or inside a \
-            directory its caller removed or never made, and the rollback of \
-            a failed create, for those at or inside a checkout it made, the \
-            commits none but that registration holds kept first), check's \
-            fix_state_hygiene for a stale-checkout-registration finding, and \
-            check::forget_gone_workspace under `--forget-gone-workspace`.",
+            alone. Its callers are gone_record::Records::keep_and_drop, once \
+            judge says the record may go, and after it kept as restore points \
+            what is staged there and each commit none but that record holds \
+            (materialize_member and create_workweave, for the slot they are \
+            about to fill, remake_project_checkout, the rollback of a failed \
+            create, for the records at or inside a checkout it made, doctor's \
+            repair of a stale-checkout-registration, and \
+            `--forget-gone-workspace`), and workweave::drop_gone, from \
+            prune_registrations_under alone, for registrations at or inside a \
+            directory its caller removed.",
     },
     Allowed {
         file: "git/linked.rs",

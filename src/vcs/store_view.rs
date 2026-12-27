@@ -758,6 +758,16 @@ impl StoreView {
         self.registered(|reg| reg.gone)
     }
 
+    /// Every linked checkout registered where nothing stands: the
+    /// [`Self::gone_checkouts`], and those that are locked, which no VCS calls gone.
+    pub fn missing_checkouts(&self) -> Vec<PathBuf> {
+        let is_missing = |dir: &Path| {
+            let stands = dir.symlink_metadata();
+            stands.is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        };
+        self.registered(|reg| reg.gone || !reg.home && is_missing(&reg.dir))
+    }
+
     fn registered(&self, which: impl Fn(&Registered) -> bool) -> Vec<PathBuf> {
         self.checkouts
             .iter()

@@ -438,6 +438,9 @@ pub enum CheckViolation {
         /// Where the checkout the registration records now stands, for
         /// [`RegistrationDirectoryKind::DirectoryMoved`].
         stands_at: Option<PathBuf>,
+        /// Why the registration stays and what ends that, for
+        /// [`RegistrationDirectoryKind::RecordHeld`].
+        held_by: Option<String>,
         sub_kind: RegistrationDirectoryKind,
     },
 
@@ -920,6 +923,7 @@ impl CheckViolation {
                 RegistrationDirectoryKind::DirectoryGone
                 | RegistrationDirectoryKind::DirectoryMoved => Auto,
                 RegistrationDirectoryKind::DirectoryStands
+                | RegistrationDirectoryKind::RecordHeld
                 | RegistrationDirectoryKind::WorkweaveDirectoryGone
                 | RegistrationDirectoryKind::HeldByOperation => ReportOnly,
             },
@@ -2172,9 +2176,12 @@ pub enum SubmoduleCommitKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum RegistrationDirectoryKind {
-    /// Nothing. Auto-fixable: `--fix` drops the registration, which points
-    /// at nothing.
+    /// Nothing. Auto-fixable: `--fix` keeps what only the registration holds
+    /// in restore points, and drops it.
     DirectoryGone,
+    /// Nothing, and the registration is locked, or holds a stopped operation
+    /// or commits of a submodule, or does not read. Report-only.
+    RecordHeld,
     /// A directory without the file that links it to the repo. Report-only:
     /// its files may be the operator's work, so `--fix` keeps the
     /// registration until the directory is moved away.
@@ -3027,6 +3034,9 @@ pub enum ViolationOutput {
         /// `<project>--<name>`, for `workweave-directory-gone`.
         #[serde(skip_serializing_if = "Option::is_none")]
         recorded_in: Option<WorkweaveId>,
+        /// Why the registration stays and what ends that, for `record-held`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        held_by: Option<String>,
         #[serde(rename = "sub_kind")]
         sub_kind: RegistrationDirectoryKind,
     },
@@ -3622,6 +3632,7 @@ impl ViolationOutput {
                 worktree_path,
                 recorded_in,
                 stands_at,
+                held_by,
                 sub_kind,
             } => Self::StaleCheckoutRegistration {
                 absolute_path: abs_in(&workweave, workspace_dir, workweave_dirs, &repo),
@@ -3630,6 +3641,7 @@ impl ViolationOutput {
                 worktree_path: WirePath::of(&worktree_path),
                 stands_at: stands_at.as_deref().map(WirePath::of),
                 recorded_in,
+                held_by,
                 sub_kind,
             },
             CheckViolation::OpStopped {
@@ -4319,6 +4331,67 @@ fn is_a_workweaves_place(checkout: &Path) -> bool {
     })
 }
 
+/// What it is that the workweave `name` at `dir` has no checkout of `project`,
+/// where no operation stands in it.
+fn project_checkout_gone(
+    dir: &Path,
+    project: &ProjectName,
+    name: &WorkweaveName,
+) -> Option<WorkweaveTreeIntegrityKind<PathBuf>> {
+    let stands = project_dir(dir, project).symlink_metadata().is_ok();
+    if stands || !matches!(crate::op_state::read_owner(dir), Ok(None)) {
+        return None;
+    }
+    let project = project.clone();
+    let deleting = crate::state_file::StateFile::DeleteJournal.in_dir(dir);
+    Some(match deleting.exists() {
+        true => WorkweaveTreeIntegrityKind::UnfinishedDelete {
+            project,
+            workweave_name: name.clone(),
+        },
+        false => WorkweaveTreeIntegrityKind::ProjectCheckoutGone { project },
+    })
+}
+
+/// Bring back the project's checkout in each workweave in `reach` that has none,
+/// ahead of the members', which its `rwv.toml` lists.
+fn repair_gone_project_checkouts(
+    views: &crate::views::Views,
+    primary: &Path,
+    reach: &Reach,
+    fix_errors: &mut FixErrors,
+) {
+    for project in reach.projects(primary) {
+        let Ok(Some(index)) = crate::workweave_index::read(primary, &project) else {
+            continue;
+        };
+        for (name, entry) in &index.workweaves {
+            let dir = entry.path.as_path();
+            let is_elsewhere =
+                matches!(reach, Reach::Seat { dir, .. } if !entry.path.same_directory(dir));
+            let gone = dir.is_dir() && !is_elsewhere;
+            let gone = gone.then(|| project_checkout_gone(dir, &project, name));
+            let Some(Some(WorkweaveTreeIntegrityKind::ProjectCheckoutGone { .. })) = gone else {
+                continue;
+            };
+            let at = project_dir(dir, &project);
+            match crate::workweave::remake_project_checkout(views, primary, dir, &at) {
+                Ok(false) => {}
+                Ok(true) => outln!(
+                    "[fixed] core: brought back {}; `git -C {} diff --cached` shows what is \
+                     marked for its next commit",
+                    at.display(),
+                    crate::workspace::quoted(&at)
+                ),
+                Err(e) => {
+                    let what = format!("could not bring back {}", at.display());
+                    fix_errors.push(crate::integration::IssueMessage::failed(what, &e));
+                }
+            }
+        }
+    }
+}
+
 fn scan_registry_reconciliation(
     views: &crate::views::Views,
     ws_root: &Path,
@@ -4405,22 +4478,10 @@ fn scan_registry_reconciliation(
             match validation {
                 crate::workweave::RegistryEntryValidation::Valid => {
                     recorded_valid_paths.insert((project.as_str().to_string(), path.clone()));
-                    let checkout = project_dir(path.as_path(), &project);
-                    if checkout.symlink_metadata().is_err()
-                        && matches!(crate::op_state::read_owner(path.as_path()), Ok(None))
-                    {
-                        let deleting = crate::state_file::StateFile::DeleteJournal;
+                    if let Some(gone) = project_checkout_gone(path.as_path(), &project, name) {
                         violations.push(CheckViolation::WorkweaveTreeIntegrity {
                             workweave_dir: path.as_path().to_path_buf(),
-                            sub_kind: match deleting.in_dir(path.as_path()).exists() {
-                                true => WorkweaveTreeIntegrityKind::UnfinishedDelete {
-                                    project: project.clone(),
-                                    workweave_name: name.clone(),
-                                },
-                                false => WorkweaveTreeIntegrityKind::ProjectCheckoutGone {
-                                    project: project.clone(),
-                                },
-                            },
+                            sub_kind: gone,
                         });
                         continue;
                     }
@@ -7463,9 +7524,8 @@ pub struct StateHygieneOpStateTarget {
 /// **Classification policy:**
 ///
 /// - **stale-checkout-registration**: produced by
-///   the gone entries of [`crate::vcs::StoreView::checkouts`]. `--fix` (in `run_check`)
-///   runs [`crate::vcs::RegistrationRepair::DropGone`]; this scanner
-///   only reports.
+///   [`crate::vcs::StoreView::missing_checkouts`]. `--fix` (in `run_check`)
+///   lets each go through [`crate::gone_record`]; this scanner only reports.
 /// - **op-stopped**: an in-tree `.rwv-op` file (any one). Reported
 ///   with its `started_at` field intact. **Never auto-fixed** — another
 ///   terminal may be mid-conflict-resolution and rwv has no daemon to
@@ -7545,7 +7605,7 @@ fn scan_state_hygiene(
     // checkout of it and reported once per store.
     let mut reported_refs: std::collections::HashSet<(PathBuf, String)> =
         std::collections::HashSet::new();
-    let mut gone_registrations: Vec<CheckViolation> = Vec::new();
+    let mut gone_registrations: Vec<(&StateHygieneScanTarget, CheckViolation)> = Vec::new();
     let mut listed: Vec<(&StateHygieneScanTarget, SavepointKey)> = Vec::new();
     let mut recorded: Vec<(&StateHygieneScanTarget, crate::op_state::OpId, Vec<u32>)> = Vec::new();
     let mut unrecognized: Vec<(&StateHygieneScanTarget, String)> = Vec::new();
@@ -7562,11 +7622,8 @@ fn scan_state_hygiene(
             .map(|store| store.shared_dir().to_path_buf())
             .unwrap_or_else(|| repo.abs.clone());
 
-        if let Ok(stale_paths) = views
-            .store(vcs, &repo.abs)
-            .map(|view| view.gone_checkouts())
-        {
-            for worktree_path in stale_paths {
+        if let Ok(view) = views.store(vcs, &repo.abs) {
+            for worktree_path in view.missing_checkouts() {
                 if !reported_refs.insert((
                     store.clone(),
                     format!("registration {}", worktree_path.display()),
@@ -7599,10 +7656,11 @@ fn scan_state_hygiene(
                     worktree_path,
                     recorded_in,
                     stands_at,
+                    held_by: None,
                     sub_kind,
                 };
                 if matches!(sub_kind, RegistrationDirectoryKind::DirectoryGone) {
-                    gone_registrations.push(finding);
+                    gone_registrations.push((repo, finding));
                 } else {
                     violations.push(finding);
                 }
@@ -7811,9 +7869,10 @@ fn scan_state_hygiene(
         .filter_map(|holder| holder.root.as_deref())
         .collect();
     let mut keeps_registrations: BTreeSet<PathBuf> = BTreeSet::new();
-    for mut finding in gone_registrations {
+    for (repo, mut finding) in gone_registrations {
         let CheckViolation::StaleCheckoutRegistration {
             worktree_path,
+            held_by,
             sub_kind,
             ..
         } = &mut finding
@@ -7835,6 +7894,17 @@ fn scan_state_hygiene(
             *sub_kind = RegistrationDirectoryKind::HeldByOperation;
         } else if is_a_workweaves_place(worktree_path) {
             continue;
+        } else if let Some(project) = asks_for(primary, repo.workweave.as_ref()) {
+            let vcs = &*backends.at(&repo.abs);
+            let records = crate::gone_record::Records::of(vcs, views, primary, &project);
+            *held_by = match records.ask(&repo.abs, worktree_path) {
+                Ok(crate::gone_record::Answer::Stays(why)) => Some(why),
+                Ok(_) => None,
+                Err(e) => Some(format!("{:#}", anyhow::Error::from(e))),
+            };
+            if held_by.is_some() {
+                *sub_kind = RegistrationDirectoryKind::RecordHeld;
+            }
         }
         violations.push(finding);
     }
@@ -7857,7 +7927,7 @@ fn scan_state_hygiene(
 
 /// Release what the workspace at `gone`, which is not there and which no
 /// index records, holds in the weave at `primary`: every registration of a
-/// checkout under it, held or not, the lease each workspace holds for an
+/// checkout under it, a stopped operation in it too, the lease each workspace holds for an
 /// operation it owns, and the landing claims it owns. Run before the scan, so
 /// the scan no longer counts it as a workspace that may hold an operation.
 pub fn forget_gone_workspace(
@@ -7908,54 +7978,45 @@ pub fn forget_gone_workspace(
     }
     let vcs = crate::vcs::project_vcs();
     let mut released = 0usize;
-    let mut stores: Vec<PathBuf> = Vec::new();
+    let mut stores: BTreeMap<PathBuf, ProjectName> = BTreeMap::new();
     for project in crate::workspace::discover_projects(primary) {
         let dir = project_dir(primary, &project);
         if let Ok(manifest) = Manifest::from_path(&dir.join(Manifest::FILE_NAME)) {
-            stores.extend(
-                manifest
-                    .iter_repo_paths()
-                    .map(|path| primary.join(path.as_path())),
-            );
+            let members = manifest.iter_repo_paths();
+            let members = members.map(|path| (primary.join(path.as_path()), project.clone()));
+            stores.extend(members);
         }
-        stores.push(dir);
+        stores.insert(dir, project);
     }
-    stores.sort();
-    stores.dedup();
-    for store in stores
-        .iter()
-        .filter(|store| views.handle(&*vcs, store).is_ok())
-    {
-        for checkout in views
-            .store(&*vcs, store)
-            .map(|view| view.checkout_dirs())
-            .unwrap_or_default()
-        {
-            if !CanonicalPath::of(gone).contains(&CanonicalPath::of(&checkout)) {
-                continue;
-            }
-            views.repair_registrations(
-                &*vcs,
-                store,
-                crate::vcs::RegistrationRepair::ReleaseHold {
-                    checkout: &checkout,
-                },
-            )?;
-            let pruned = views.repair_registrations(
-                &*vcs,
-                store,
-                crate::vcs::RegistrationRepair::DropGone {
-                    checkout: &checkout,
-                },
-            )?;
-            if pruned == crate::vcs::Repaired::Done {
-                released += 1;
-                outln!(
-                    "[fixed] core: forgot the checkout {} that {} registered",
-                    checkout.display(),
-                    store.display()
-                );
-            }
+    let mut asked = Vec::new();
+    for (store, project) in &stores {
+        if !views.handle(&*vcs, store).is_ok() {
+            continue;
+        }
+        let view = views.store(&*vcs, store);
+        let mut checkouts = view.map(|view| view.checkout_dirs()).unwrap_or_default();
+        checkouts.retain(|checkout| within.contains(&CanonicalPath::of(checkout)));
+        let records = crate::gone_record::Records::of(&*vcs, views, primary, project);
+        let all = checkouts
+            .into_iter()
+            .map(|at| (store.clone(), at))
+            .collect();
+        asked.push((records.with_what_stopped(), all));
+    }
+    for (records, all) in &asked {
+        let all: &Vec<(PathBuf, PathBuf)> = all;
+        records.refuse_held(all)?;
+    }
+    for (records, all) in &asked {
+        for (store, checkout) in all {
+            let kept = records.let_go(store, checkout)?;
+            released += 1;
+            outln!(
+                "[fixed] core: forgot the checkout {} that {} registered",
+                checkout.display(),
+                store.display()
+            );
+            kept.iter().for_each(|line| outln!("  {line}"));
         }
     }
     for line in release_holds_of_gone(views, primary, gone)? {
@@ -8195,6 +8256,17 @@ fn registers_under(
         })
 }
 
+/// The project to ask for of a checkout registered in a repo of `workweave`, or
+/// of the primary at `primary`, where any project does.
+fn asks_for(primary: &Path, workweave: Option<&WorkweaveId>) -> Option<ProjectName> {
+    let its_own = workweave.map(|workweave| workweave.project.clone());
+    its_own.or_else(|| {
+        crate::workspace::discover_projects(primary)
+            .into_iter()
+            .next()
+    })
+}
+
 /// What classifies a registration of a checkout that is gone: where a moved
 /// workweave now stands and which workweaves are gone. Each is read on first
 /// use, so a weave with no such registration reads neither.
@@ -8355,12 +8427,6 @@ fn unreached_savepoint_tips(
 ///
 /// The accepted `--fix` paths are deliberately narrow:
 ///
-/// - [`CheckViolation::StaleCheckoutRegistration`] with
-///   [`RegistrationDirectoryKind::DirectoryGone`] →
-///   [`crate::vcs::RegistrationRepair::DropGone`] of its path in
-///   the registering repo. What was staged there and a commit no branch has
-///   go with it, so a registration of a workweave's own checkout never gets
-///   here; a locked one, or one whose directory has come back, is kept.
 /// - [`CheckViolation::OrphanedStartingState`], either kind → each tip filed
 ///   under the key that no branch reaches when the fix runs is kept as a
 ///   restore point, then every starting state under the key is dropped. This is the
@@ -8402,27 +8468,6 @@ pub fn fix_state_hygiene(
                     format!("could not record {} where it stands", stands_at.display())
                 })?;
             Ok(true)
-        }
-        CheckViolation::StaleCheckoutRegistration {
-            worktree_path,
-            sub_kind: RegistrationDirectoryKind::DirectoryGone,
-            ..
-        } => {
-            let outcome = views
-                .repair_registrations(
-                    vcs,
-                    repo_abs,
-                    crate::vcs::RegistrationRepair::DropGone {
-                        checkout: worktree_path,
-                    },
-                )
-                .with_context(|| {
-                    format!(
-                        "pruning the records of gone checkouts failed in {}",
-                        repo_abs.display()
-                    )
-                })?;
-            Ok(outcome == crate::vcs::Repaired::Done)
         }
         CheckViolation::OrphanedRecord { op, steps, .. } => {
             for n in steps {
@@ -9980,6 +10025,7 @@ impl CheckViolation {
                 worktree_path,
                 recorded_in,
                 stands_at,
+                held_by,
                 sub_kind,
             } => {
                 let location = match workweave {
@@ -9991,6 +10037,10 @@ impl CheckViolation {
                         "{location}: stale-checkout-registration: missing path \
                          {} (run `{fix}` to prune)",
                         worktree_path.display()
+                    ),
+                    RegistrationDirectoryKind::RecordHeld => format!(
+                        "{location}: stale-checkout-registration: {}",
+                        held_by.as_deref().unwrap_or_default()
                     ),
                     RegistrationDirectoryKind::DirectoryStands => format!(
                         "{location}: stale-checkout-registration: {} stands without \
@@ -11896,30 +11946,38 @@ fn apply_finding_repairs(
             workweave,
             repo,
             stands_at,
+            worktree_path,
             ..
         } = &v
         else {
             unreachable!()
         };
-        let repaired = match repo_locations.get(&(workweave.clone(), repo.clone())) {
-            Some(repo_abs) => match fix_state_hygiene(&*backends.at(repo_abs), views, &v, repo_abs)
-            {
-                Ok(true) => {
-                    match stands_at {
-                        Some(stands_at) => outln!(
-                            "[fixed] core: stale-checkout-registration for {}: recorded the \
-                             checkout where it stands, at {}",
-                            location_of(workweave, repo),
-                            stands_at.display()
-                        ),
-                        None => outln!(
-                            "[fixed] core: stale-checkout-registration for {}: pruned",
-                            location_of(workweave, repo)
-                        ),
-                    }
-                    true
+        let fixed = |repo_abs: &Path, project: &ProjectName| -> anyhow::Result<()> {
+            let (vcs, location) = (&*backends.at(repo_abs), location_of(workweave, repo));
+            match stands_at {
+                Some(stands_at) => {
+                    fix_state_hygiene(vcs, views, &v, repo_abs)?;
+                    outln!(
+                        "[fixed] core: stale-checkout-registration for {location}: recorded the \
+                         checkout where it stands, at {}",
+                        stands_at.display()
+                    );
                 }
-                Ok(false) => false,
+                None => {
+                    let primary = ctx.primary_path();
+                    let records = crate::gone_record::Records::of(vcs, views, primary, project);
+                    let kept = records.let_go(repo_abs, worktree_path)?;
+                    outln!("[fixed] core: stale-checkout-registration for {location}: pruned");
+                    kept.iter().for_each(|line| outln!("  {line}"));
+                }
+            }
+            Ok(())
+        };
+        let project = asks_for(ctx.primary_path(), workweave.as_ref());
+        let at = repo_locations.get(&(workweave.clone(), repo.clone()));
+        let repaired = match at.zip(project) {
+            Some((repo_abs, project)) => match fixed(repo_abs, &project) {
+                Ok(()) => true,
                 Err(e) => {
                     fix_errors.push(crate::integration::IssueMessage::failed(
                         "state-hygiene --fix failed",
@@ -12106,30 +12164,6 @@ fn apply_finding_repairs(
                     false
                 }
             },
-
-            CheckViolation::WorkweaveTreeIntegrity {
-                workweave_dir,
-                sub_kind: WorkweaveTreeIntegrityKind::ProjectCheckoutGone { project },
-            } => {
-                let (weave, at) = (ctx.primary_path(), project_dir(workweave_dir, project));
-                match crate::workweave::remake_project_checkout(views, weave, workweave_dir, &at) {
-                    Ok(false) => false,
-                    Ok(true) => {
-                        outln!(
-                            "[fixed] core: brought back {}; `git -C {} diff --cached` shows what is \
-                             marked for its next commit",
-                            at.display(),
-                            crate::workspace::quoted(&at)
-                        );
-                        true
-                    }
-                    Err(e) => {
-                        let what = format!("could not bring back {}", at.display());
-                        fix_errors.push(crate::integration::IssueMessage::failed(what, &e));
-                        false
-                    }
-                }
-            }
 
             CheckViolation::WorkweaveTreeIntegrity {
                 workweave_dir,
@@ -13557,6 +13591,14 @@ pub fn run_check(
         }
         if repairs(ViolationKind::UnparseableProject) {
             drop_unknown_keys_before_load(views, ctx, project_scope, dropping_unknown_keys);
+        }
+        if repairs(ViolationKind::WorkweaveTreeIntegrity) {
+            repair_gone_project_checkouts(
+                views,
+                ctx.primary_path(),
+                &reach_of(scope, ctx.active_project(), ctx),
+                &mut fix_errors,
+            );
         }
         if repairs(ViolationKind::WorkweaveDrift) {
             repair_member_gaps(

@@ -446,7 +446,7 @@ fn exists(at: &Path) -> anyhow::Result<bool> {
 }
 
 /// The store of the clone at `dir`, `None` where none stands there.
-pub(super) fn store_at(vcs: &dyn Vcs, dir: &Path) -> Result<Option<StoreAt>, VcsError> {
+pub(crate) fn store_at(vcs: &dyn Vcs, dir: &Path) -> Result<Option<StoreAt>, VcsError> {
     let at = CheckoutAt(dir.to_path_buf());
     let (state, _) = vcs.untouched().checkout_state(&at, None)?;
     Ok(match state.stands {

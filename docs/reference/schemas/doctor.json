@@ -1175,10 +1175,17 @@
       "description": "What stands at a stale worktree registration's path.",
       "oneOf": [
         {
-          "description": "Nothing. Auto-fixable: `--fix` drops the registration, which points at nothing.",
+          "description": "Nothing. Auto-fixable: `--fix` keeps what only the registration holds in restore points, and drops it.",
           "type": "string",
           "enum": [
             "directory-gone"
+          ]
+        },
+        {
+          "description": "Nothing, and the registration is locked, or holds a stopped operation or commits of a submodule, or does not read. Report-only.",
+          "type": "string",
+          "enum": [
+            "record-held"
           ]
         },
         {
@@ -2455,6 +2462,13 @@
           "properties": {
             "absolute_path": {
               "$ref": "#/definitions/WirePath"
+            },
+            "held_by": {
+              "description": "Why the registration stays and what ends that, for `record-held`.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "kind": {
               "type": "string",

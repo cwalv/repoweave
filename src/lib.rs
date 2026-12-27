@@ -162,6 +162,7 @@ pub mod feature_sync;
 pub mod fetch;
 pub mod fetch_claim;
 pub mod git;
+pub(crate) mod gone_record;
 pub mod init;
 pub mod integration;
 pub mod integration_runner;

@@ -32,6 +32,7 @@ use crate::cli::consent::{
     DiscardUncommittedConsent, DiscardUnlandedConsent, DiscardUnpublishedConsent,
     DiscardUnrecognizedConsent,
 };
+use crate::gone_record::{Answer, Records};
 use crate::manifest::{
     LockFile, Manifest, ProjectName, RepoPath, Role, SubmoduleRecursion, WorkweaveId, WorkweaveName,
 };
@@ -43,7 +44,7 @@ use crate::symlink::LinkTarget;
 use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{
     project_vcs, vcs_for, DestroyProof, EphemeralRefName, FoundBranch, RawRefName, RefOrigin,
-    RegistrationPrune, ResolvedRevisionId, Site, Vcs, VcsError,
+    ResolvedRevisionId, Site, Vcs, VcsError,
 };
 use crate::whose::facts::RootEntry;
 use crate::workspace::{project_dir, project_rel_dir, project_rel_path, WorkweaveMarker};
@@ -617,31 +618,6 @@ fn copy_over(root: &Path, entry: &str, src: &Path, dst: &Path) -> anyhow::Result
     Ok(())
 }
 
-/// Remove orphan worktree registrations from a list of repos.
-///
-/// For each `(repo_abs, worktree_path)` pair, attempts `git worktree remove
-/// --force <worktree_path>` first (cleans up both the on-disk directory and
-/// the `.git/worktrees/` registration). If `remove` fails because the
-/// on-disk directory is already gone, falls back to dropping that path's
-/// stale administrative entry.
-///
-/// `create_workweave` clears any orphan registrations a previous partial
-/// create left with it, before it makes anything.
-///
-/// # API contract for callers
-///
-/// ```text
-/// prune_orphan_worktrees_for(&[
-///     (repo_abs_path, worktree_dest_path),
-///     ...
-/// ]);
-/// ```
-///
-/// The function is best-effort: errors are logged to stderr but do not
-/// propagate, so a single prune failure does not block cleanup of subsequent
-/// repos. This matches `delete_workweave`'s existing "continue on error, collect
-/// at the end" pattern — orphan refs in a secondary repo should not prevent
-/// the workweave dir from being removed.
 /// `remove_dir_all` that outlasts a just-exited child's file handles.
 ///
 /// On Windows a process that exited can hold its handles open for a beat
@@ -856,51 +832,6 @@ pub(crate) fn open_for_removal(
     );
 }
 
-pub fn prune_orphan_worktrees_for(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    pairs: &[(PathBuf, PathBuf)],
-) {
-    for (repo_abs, worktree_path) in pairs {
-        if worktree_path.exists() {
-            // Directory still on disk — use `remove --force` which handles
-            // both the on-disk tree and the `.git/worktrees/` registration.
-            if let Err(e) = remove_linked(vcs, views, repo_abs, worktree_path, None) {
-                eprintln!(
-                    "rwv workweave rollback: warning: could not remove the linked checkout {}: {e:#}",
-                    worktree_path.display()
-                );
-            }
-        }
-        // Always prune stale entries regardless of remove outcome.
-        if let Err(e) = prune_registrations_under(vcs, views, repo_abs, worktree_path) {
-            eprintln!(
-                "rwv workweave rollback: warning: pruning the records of gone checkouts failed in {}: {e:#}",
-                repo_abs.display()
-            );
-        }
-    }
-}
-
-/// Build the `(repo_abs, worktree_dest)` pairs that
-/// [`prune_orphan_worktrees_for`] operates on: `repo_abs =
-/// source_root/<repo_path>`, `worktree_dest = workweave_dir/<repo_path>`.
-fn orphan_prune_pairs(
-    manifest: &Manifest,
-    source_root: &Path,
-    workweave_dir: &Path,
-) -> Vec<(PathBuf, PathBuf)> {
-    manifest
-        .iter_repo_paths()
-        .map(|repo_path| {
-            (
-                source_root.join(repo_path.as_path()),
-                workweave_dir.join(repo_path.as_path()),
-            )
-        })
-        .collect()
-}
-
 /// What one create attempt did to the branch it was placed on.
 ///
 /// Rollback must not destroy a branch this create merely **adopted**:
@@ -952,6 +883,7 @@ struct CreateRollbackGuard<'v> {
     /// worktree, not one per guard.
     vcs: Box<dyn Vcs>,
     views: &'v crate::views::Views,
+    primary: &'v Path,
     workweave_dir: PathBuf,
     project: &'v ProjectName,
     manifest: &'v Manifest,
@@ -973,6 +905,7 @@ impl<'v> CreateRollbackGuard<'v> {
     fn new(
         vcs: Box<dyn Vcs>,
         views: &'v crate::views::Views,
+        primary: &'v Path,
         workweave_dir: PathBuf,
         project: &'v ProjectName,
         manifest: &'v Manifest,
@@ -980,6 +913,7 @@ impl<'v> CreateRollbackGuard<'v> {
         Self {
             vcs,
             views,
+            primary,
             workweave_dir,
             project,
             manifest,
@@ -1158,24 +1092,19 @@ impl<'v> CreateRollbackGuard<'v> {
                 kept.extend(remove_linked(vcs, views, store, dest, None)?.kept);
             }
         }
+        let records = Records::of(vcs, views, self.primary, self.project);
         for reg in &views.store(vcs, store)?.checkouts {
-            if !reg.dir.ancestors().any(|dir| dir == dest) {
+            if !reg.dir.ancestors().any(|dir| dir == dest) || !is_absent(&reg.dir) {
                 continue;
             }
-            if let Some(at) = &reg.at {
-                let counted = crate::vcs::RemoteTracking::Counted;
-                if !views
-                    .reached_by_no_branch(vcs, store, at, counted)?
-                    .is_empty()
-                {
-                    kept.push(views.store_write(vcs, store, |store, _| {
-                        let source = crate::vcs::BackupSource::DetachedHead;
-                        let (witness, effect) = store.keep(&source, at, None)?;
-                        Ok((witness.backup().clone(), effect))
-                    })?);
-                }
+            if let Answer::Goes(goes) = records.ask(store, &reg.dir)? {
+                kept.extend(
+                    records
+                        .keep_and_drop(&goes)?
+                        .into_iter()
+                        .map(|kept| kept.backup),
+                );
             }
-            drop_gone(vcs, views, store, &reg.dir)?;
         }
         Ok(())
     }
@@ -1749,8 +1678,9 @@ impl Materialized {
 ///   own tip, which may hold commits the lock does not;
 /// - neither: the branch is created at `start`.
 ///
-/// A registration that does not read and whose directory is gone is dropped
-/// first, unless it is locked. A dangling checkout keeps its files: they are registered in place.
+/// A registration that does not bring the checkout back is dropped first, what
+/// only it holds kept in restore points, unless [`crate::gone_record`] says that
+/// it stays. A dangling checkout keeps its files: they are registered in place.
 /// A link standing at the slot holds no checkout: it is removed first, and
 /// what it points at is left as it is.
 ///
@@ -1828,8 +1758,11 @@ pub(crate) fn materialize_member(
         }
     }
     if !in_place {
-        drop_gone_unlocked(vcs, views, MEMBER_CLONE, &canonical, &dest)
-            .with_context(|| repo_path.to_string())?;
+        let records = Records::of(vcs, views, primary_root, project);
+        let kept = records.let_go(&canonical, &dest);
+        for line in kept.with_context(|| repo_path.to_string())? {
+            eprintln!("rwv: {line}");
+        }
     }
 
     let resolve_start = || -> anyhow::Result<ResolvedRevisionId> {
@@ -2553,6 +2486,16 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         intent.start.id(),
         manifest,
     )??;
+    let records = Records::of(project_vcs.as_ref(), views, primary_root, project);
+    let places = manifest
+        .iter_repo_paths()
+        .map(|path| path.as_path().to_path_buf());
+    let gone: Vec<(PathBuf, PathBuf)> = places
+        .chain([project_rel_dir(project)])
+        .map(|place| (source_root.join(&place), workweave_dir.join(place)))
+        .filter(|(clone, _)| views.handle(project_vcs.as_ref(), clone).is_ok())
+        .collect();
+    records.refuse_held(&gone)?;
     if let Some(opening) = &intent.opening {
         crate::switch::localize_opened(project_vcs.as_ref(), views, &source_project, opening)?;
     }
@@ -2573,16 +2516,11 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         &manifest,
     );
 
-    // Clear any orphaned `.git/worktrees/<name>` registrations left over from
-    // a previous (failed or manually-deleted) create attempt. Without this
-    // prune, `git worktree add` fails with "a missing but already registered
-    // worktree". `prune_orphan_worktrees_for` only removes a registration
-    // whose directory is absent, so a live workweave's files are never touched.
-    prune_orphan_worktrees_for(
-        project_vcs.as_ref(),
-        views,
-        &orphan_prune_pairs(&manifest, source_root, &workweave_dir),
-    );
+    for (clone, gone) in &gone {
+        for line in records.let_go(clone, gone)? {
+            eprintln!("rwv workweave create: {line}");
+        }
+    }
 
     if let crate::workspace::MintedDir::Occupied(occupant) =
         crate::workspace::create_identity_dir(&workweave_dir)?
@@ -2600,6 +2538,7 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     let mut rollback = CreateRollbackGuard::new(
         crate::vcs::project_vcs(),
         views,
+        primary_root,
         workweave_dir.clone(),
         project,
         &manifest,
@@ -2624,12 +2563,10 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         let repo_abs = source_root.join(repo_path.as_path());
         let worktree_dest = workweave_dir.join(repo_path.as_path());
 
-        let clear =
-            drop_gone_unlocked(vcs.as_ref(), views, MEMBER_CLONE, &repo_abs, &worktree_dest);
-        let mut result = clear.and_then(|()| match worktree_dest.parent() {
+        let mut result = match worktree_dest.parent() {
             Some(parent) => std::fs::create_dir_all(parent).map_err(anyhow::Error::from),
             None => Ok(()),
-        });
+        };
         let mut placement: Option<FilePlacement> = None;
 
         if result.is_ok() {
@@ -2767,8 +2704,6 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     let project_dir = project_dir(source_root, project);
     {
         std::fs::create_dir_all(project_wt_dest.parent().unwrap())?;
-        let vcs = project_vcs.as_ref();
-        drop_gone_unlocked(vcs, views, PROJECT_CLONE, &project_dir, &project_wt_dest)?;
         rollback.record_checkout(project_dir.clone(), project_wt_dest.clone());
         let birth = match &ephemeral {
             Some(ephemeral) => birth_ephemeral_worktree(
@@ -4301,7 +4236,8 @@ pub(crate) fn remake_project_checkout(
     if repaired == crate::vcs::Repaired::Done {
         return Ok(true);
     }
-    refuse_locked_gone(vcs.as_ref(), repaired, PROJECT_CLONE, &store, dir)?;
+    let records = Records::of(vcs.as_ref(), views, primary, &project);
+    records.refuse_held(&[(store.clone(), dir.to_path_buf())])?;
     let branch = EphemeralRefName::mint(
         &WorkweaveId {
             project: project.clone(),
@@ -4315,7 +4251,9 @@ pub(crate) fn remake_project_checkout(
     else {
         return Ok(false);
     };
-    let _ = prune_registrations_under(vcs.as_ref(), views, &store, dir);
+    for line in records.let_go(&store, dir)? {
+        eprintln!("rwv: {line}");
+    }
     birth_ephemeral_worktree(
         vcs.as_ref(),
         views,
@@ -4503,47 +4441,6 @@ fn drop_gone(
         vcs,
         store,
         crate::vcs::RegistrationRepair::DropGone { checkout },
-    )
-}
-
-const PROJECT_CLONE: &str = "the project clone";
-const MEMBER_CLONE: &str = "the canonical clone";
-
-/// [`drop_gone`], refusing where a lock keeps the record.
-fn drop_gone_unlocked(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    clone: &str,
-    store: &Path,
-    gone: &Path,
-) -> anyhow::Result<()> {
-    if views.store(vcs, store)?.registration(gone).is_none() {
-        return Ok(());
-    }
-    refuse_locked_gone(vcs, drop_gone(vcs, views, store, gone)?, clone, store, gone)
-}
-
-/// Refuse to make the checkout at `gone` where `left` says a lock keeps
-/// `store`'s record of it.
-fn refuse_locked_gone(
-    vcs: &dyn Vcs,
-    left: crate::vcs::Repaired,
-    clone: &str,
-    store: &Path,
-    gone: &Path,
-) -> anyhow::Result<()> {
-    if left != crate::vcs::Repaired::Left(RegistrationPrune::Locked) {
-        return Ok(());
-    }
-    let unlock =
-        crate::vcs::spelled_in(vcs, crate::vcs::Action::UnlockCheckout("<worktree>"), store)
-            .replace("<worktree>", &crate::workspace::quoted(gone));
-    crate::refuse!(
-        RefusalKind::WorkweaveDrift,
-        "{clone} at {} holds a locked registration of {}, whose directory is gone, so no linked \
-         checkout can be made there. Unlock it with `{unlock}` if nothing else uses it, then re-run.",
-        store.display(),
-        gone.display(),
     )
 }
 
@@ -5953,7 +5850,7 @@ mod tests {
         manifest: &'v Manifest,
     ) -> CreateRollbackGuard<'v> {
         let dir = primary.join("never-created");
-        let mut g = CreateRollbackGuard::new(git_vcs(), views, dir, project, manifest);
+        let mut g = CreateRollbackGuard::new(git_vcs(), views, primary, dir, project, manifest);
         g.defuse(); // Drop must not re-run what the test drives explicitly.
         g
     }

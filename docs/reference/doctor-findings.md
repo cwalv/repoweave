@@ -107,7 +107,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`role-disagreement`](#role-disagreement) | Warning | Report-only |
 | [`history-disagreement`](#history-disagreement) | Warning | Report-only |
 | [`stale-checkout-registration`](#stale-checkout-registration) / `directory-gone`, `directory-moved` | Warning | Auto-fixable |
-| [`stale-checkout-registration`](#stale-checkout-registration) / `directory-stands`, `workweave-directory-gone`, `held-by-operation` | Warning | Report-only |
+| [`stale-checkout-registration`](#stale-checkout-registration) / `record-held`, `directory-stands`, `workweave-directory-gone`, `held-by-operation` | Warning | Report-only |
 | [`clone-topology`](#clone-topology) / `standalone-in-workweave`, `disconnected-weave-clone`, `wrong-parent-worktree`, `weave-clone-is-worktree` | Error | Report-only |
 | [`missing-canonical-clone`](#missing-canonical-clone) | Warning | Report-only |
 | [`uninitialized-submodule`](#uninitialized-submodule) / `fetched` | Warning | Auto-fixable |
@@ -866,8 +866,12 @@ Otherwise run the line the finding prints:
 
 `--forget-gone-workspace <dir>` gives up whatever an operation that may still
 run in `<dir>` holds: it releases every registration of a checkout under
-`<dir>`, held ones too, the lease each workspace holds for an operation `<dir>`
-owns, and the landing claims `<dir>` owns, then runs the fix. It refuses a path
+`<dir>`, with an operation stopped in it too, the lease each workspace holds for an
+operation `<dir>` owns, and the landing claims `<dir>` owns, then runs the fix. What
+was staged in such a checkout, and each commit only its registration holds, is in a
+restore point first. A locked registration, one with commits of a submodule that
+nothing else has and one that does not read refuse the run
+([`record-held`](#record-held)) before it releases anything. It refuses a path
 that is there, and one at or under which an index records a workweave, naming
 each with its `workweave delete`. A path nothing is registered, leased or
 claimed under releases nothing, and the run says so.
@@ -1128,7 +1132,8 @@ read the project's `rwv.toml` there fail.
 **What to do:** `rwv doctor --fix` brings the checkout back from that record as it brings
 back a member's ([`missing`](#missing)). Without a record it makes the checkout on the
 workweave's branch, as last committed; where that branch is gone too, the finding stays, and
-`rwv workweave delete` removes the workweave. While there is a record that reads, that
+`rwv workweave delete` removes the workweave. A record that is locked or does not read
+stays, and so does the finding ([`record-held`](#record-held)). While there is a record that reads, that
 delete refuses and names the commands that bring the checkout back, except where a stopped
 operation is what it ends: then the record goes, and what only it holds.
 
@@ -1206,8 +1211,14 @@ still holds for it, and moves or deletes no branch:
 - neither: the branch is created at the revision `rwv.lock` pins, and `--fix`
   says so.
 
-A registration of a removed checkout directory is dropped first, unless it is
-locked. `rwv update` run in the workweave takes the same path.
+A registration that does not bring the checkout back is dropped first, with what only
+it holds in a restore point. One that is locked, holds a stopped operation or does not
+read stays, and the member stays without a checkout until that ends, as the output
+says ([`record-held`](#record-held)). `rwv update` run in the workweave takes the same
+path, goes on with the other members, and exits 3. So does `rwv member add`.
+
+`rwv workweave create` asks the same of every registration in the place of a checkout it
+is to make. Where one stays, it refuses with this token before it writes anything.
 
 **As a refusal.** `rwv land` refuses with this token, writing nothing, when a
 member's checkout is gone from the workspace it runs in and the feature holds
@@ -1230,7 +1241,7 @@ commit and branch it was on and what was staged there: the checkout comes back
 from that record, its submodules and a stopped rebase or merge with it. Edits
 that were not staged went with the directory. Where its branch has moved or was
 deleted since, and the checkout held more than the branch does, it comes back
-detached at the commit it was on. Without a record that reads, the checkout is
+detached at the commit it was on. Without a record, the checkout is
 made on the workweave's branch at its own tip, or at the pinned revision where
 the branch is gone. A symlink is removed first, and what it points at is left as
 it is. No network is involved. Where two of its names differ only in case and the
@@ -1386,14 +1397,30 @@ A git worktree registration that no longer leads to a worktree.
 
 **Warning. Auto-fixable.** Nothing stands at the registered path.
 
-**What to do:** `rwv doctor --fix` drops the registration, and with it what was
-staged in that checkout and any commit it was on that no branch has. To have the
-checkout back instead, make its directory again, run `git worktree repair` in the
-repo and `git restore .` in the directory. A locked registration is left in place
-and still reported. The checkout of a member or a project that a workweave still
+**What to do:** `rwv doctor --fix` drops the registration. What was staged in that
+checkout, and each commit that only the registration holds, is in a restore point
+first, and the output names it. To have the checkout back instead, make its
+directory again, run `git worktree repair` in the repo and `git restore .` in the
+directory. The checkout of a member or a project that a workweave still
 lists is never reported here: [`missing`](#missing) or
 [`project-checkout-gone`](#project-checkout-gone) names it, and its fix brings it
 back.
+
+#### `record-held`
+
+**Warning. Report-only.** Nothing stands at the registered path, and the
+registration is locked, or a rebase, merge, cherry-pick, revert or bisect is
+stopped in it, or it holds commits of a submodule that nothing else has, or it
+does not read. `--fix` leaves it as it is. The finding says which.
+
+**What to do:** what the finding prints. A lock ends with the `git worktree
+unlock` line. A stopped operation goes on once the directory is made again and
+two lines have run, `git worktree repair` in the repo and `git restore --merge .`
+in the directory; so do the commits of a submodule, after `git submodule update
+--init`. Where a stopped operation is meant to be gone, `rwv doctor --fix
+--forget-gone-workspace <path>` drops the registration, with the rest of what only
+it holds in a restore point; a lock stays in its way. A registration that does not
+read can be moved out of the repo, which keeps it whole.
 
 #### `directory-stands`
 

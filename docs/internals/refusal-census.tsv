@@ -155,6 +155,7 @@ src/feature_sync.rs	unparseable-project at	tests/scenario/scenario_harness_test/
 src/fetch.rs	(untokened:environment-passthrough)	-	1
 src/fetch.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	1
 src/fetch_claim.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/gone_record.rs	workweave-drift	tests/doctor/stopped_op_savepoints_test.rs	2
 src/init.rs	(untokened:owed)	-	1
 src/init.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	2
 src/init.rs	init-inside-weave	tests/weave/init_test.rs	2
@@ -187,7 +188,7 @@ src/land.rs	target member changes	tests/scenario/scenario_harness_test/scenarios
 src/land.rs	target mode changed	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/land.rs	target no target	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/land.rs	unparseable-project at	tests/scenario/scenario_harness_test/scenarios.rs	2
-src/land.rs	workweave-drift	tests/scenario/land_without_checkout_test.rs	1
+src/land.rs	workweave-drift	tests/doctor/stopped_op_savepoints_test.rs	1
 src/landing_claim.rs	claim-owner-unreachable	-	1
 src/landing_claim.rs	claim-unopenable	-	1
 src/landing_claim.rs	claim-unreadable	tests/sync/land_test.rs	2
@@ -431,7 +432,6 @@ src/workweave.rs	target-dir-occupied	tests/weave/workweave_idempotent_test.rs	2
 src/workweave.rs	unreadable-marker	tests/weave/weave_root_identity_test.rs	1
 src/workweave.rs	unregistered-workweave	-	1
 src/workweave.rs	unremovable-entries	tests/weave/refusal_repair_test.rs	1
-src/workweave.rs	workweave-drift	tests/scenario/land_without_checkout_test.rs	1
 src/workweave/removal.rs	(untokened:tally)	-	1
 src/workweave/removal.rs	changed-since-judged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave/removal.rs	checkout-busy	tests/doctor/checkout_hold_test.rs	2
@@ -444,7 +444,7 @@ src/workweave/removal.rs	remotes-unconfirmed	-	1
 src/workweave/removal.rs	standalone-in-workweave	tests/weave/workweave_idempotent_test.rs	2
 src/workweave/removal.rs	unreadable-status	-	4
 src/workweave/removal.rs	unrecognized-root-entries	tests/weave/workweave_delete_unlisted_checkout_test.rs	1
-src/workweave/removal.rs	workweave-drift	tests/scenario/land_without_checkout_test.rs	2
+src/workweave/removal.rs	workweave-drift	tests/doctor/stopped_op_savepoints_test.rs	2
 src/workweave_index.rs	project-dir-missing	tests/weave/refusal_repair_test.rs	1
 src/workweave_index.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave_index.rs	unreadable-workweave-index	tests/scenario/scenario_harness_test/scenarios.rs	2

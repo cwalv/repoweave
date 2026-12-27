@@ -377,7 +377,14 @@ fn each_unreadable_holder_keeps_unclaimed_savepoints_and_prints_the_line_that_en
                 .filter(|line| line.starts_with("rwv "))
                 .unwrap_or_else(|| panic!("{reason:?}: no line under the finding:\n{text}"))
                 .to_owned();
-            let ran = common::run_advised(&line, &stopped.primary.root);
+            let mut ran = common::run_advised(&line, &stopped.primary.root);
+            if matches!(reason, Unreadable::HeldRegistrationGone) {
+                let refusal =
+                    common::cli::refused(&ran, repoweave::refusal::RefusalKind::WorkweaveDrift);
+                let unlock = refusal.split('`').find(|line| line.starts_with("git "));
+                common::run_advised(unlock.expect(&refusal), &stopped.primary.root);
+                ran = common::run_advised(&line, &stopped.primary.root);
+            }
             assert!(
                 ran.status.success(),
                 "{reason:?}: {line}\n{}",

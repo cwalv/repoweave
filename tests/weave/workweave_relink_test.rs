@@ -606,15 +606,23 @@ fn what_was_staged_comes_back_on_its_own_commit_where_the_branch_moved_or_is_gon
 }
 
 #[test]
-fn a_checkout_whose_record_does_not_read_is_made_anew() {
+fn a_checkout_whose_record_does_not_read_is_made_anew_once_the_record_is_moved_out() {
+    let record = |w: &Weave| {
+        let records = w.canonical().join(".git/worktrees");
+        let mut all = std::fs::read_dir(records).unwrap();
+        all.next().unwrap().unwrap().path()
+    };
     brought_back(
         |w| stage(&w.checkout(), "new", "staged\n"),
-        |w| {
-            let records = w.canonical().join(".git/worktrees");
-            let record = std::fs::read_dir(records).unwrap().next().unwrap().unwrap();
-            std::fs::write(record.path().join("index"), "broken").unwrap();
-        },
+        |w| std::fs::write(record(w).join("index"), "broken").unwrap(),
         |w, said| {
+            assert_names(
+                said,
+                &["could not be read", "Move the record out of the clone"],
+            );
+            assert!(!w.checkout().exists(), "{said}");
+            std::fs::rename(record(w), w.primary.with_file_name("record")).unwrap();
+            let said = text(&rwv(&w.workweave, &["update"]));
             assert!(said.contains("attached to its branch"), "{said}");
             assert_eq!(status(&w.checkout()), format!("## {BRANCH}\n"));
         },
@@ -1014,10 +1022,7 @@ fn a_locked_registration_of_a_removed_checkout_is_left_and_named() {
         .unwrap();
     let refusal = text(&out);
     assert!(!out.status.success(), "{refusal}");
-    assert_names(
-        &refusal,
-        &["holds a locked registration of", "worktree unlock"],
-    );
+    assert_names(&refusal, &["it is locked", "worktree unlock"]);
     assert!(!w.checkout().exists());
     assert_eq!(w.branch_tip(), tip);
 
