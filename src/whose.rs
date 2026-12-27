@@ -11,6 +11,7 @@ pub mod change;
 pub(crate) mod compared;
 pub mod facts;
 mod files;
+pub(crate) mod moves;
 mod names;
 pub(crate) mod notes;
 #[cfg(test)]

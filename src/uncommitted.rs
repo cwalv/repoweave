@@ -4,10 +4,11 @@
 
 use crate::diagnosis::{ChoiceId, Form, Judged, Judging, Report, State};
 use crate::vcs::{
-    CheckoutView, CommitId, Edit, Holds, LeftBehind, NestedStanding, PathStanding, SetBack, Vcs,
-    VcsError,
+    CheckoutView, CommitId, Edit, Holds, LeftBehind, NestedStanding, OnTheWay, PathStanding,
+    SetBack, Vcs, VcsError, Why,
 };
 use crate::views::Views;
+use crate::whose::parts::ProjectFiles;
 use schemars::JsonSchema;
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -1239,6 +1240,46 @@ impl JudgedCheckout {
             return Ok(None);
         }
         self.held_after_refresh(vcs, views, &view, counting)
+    }
+
+    /// Whether a move of it to `to` is held, by an operation or by what stands
+    /// on a path the move writes, with what was found there. `apart` are paths
+    /// the verb judges by itself.
+    pub fn held_on_the_way(
+        &self,
+        vcs: &dyn Vcs,
+        views: &Views,
+        to: &CommitId,
+        files: Option<&ProjectFiles>,
+        apart: &[String],
+    ) -> Result<(Option<Judging>, OnTheWay), VcsError> {
+        if let Some(stopped) = self.held_by_operation(vcs, views)? {
+            return Ok((Some(stopped), OnTheWay::default()));
+        }
+        let read = || -> Result<OnTheWay, VcsError> {
+            let mut found = views.in_the_way(vcs, &self.dir, to, files)?;
+            found.held.retain(|held| !apart.contains(&held.path));
+            Ok(found)
+        };
+        let mut found = read()?;
+        if found.held.is_empty() {
+            return Ok((None, found));
+        }
+        let on_the_way = |edit: &Edit| {
+            let below = |path: &str| edit.path.ends_with('/') && path.starts_with(&edit.path);
+            let mut held = found.held.iter();
+            held.any(|held| held.path == edit.path || below(&held.path))
+        };
+        let edits = self.held_by_edits(vcs, views, Counting::Where(&on_the_way))?;
+        if edits.is_some() {
+            return Ok((edits, found));
+        }
+        // Files left behind by a moved branch were brought along by now.
+        found = read()?;
+        match found.held.is_empty() {
+            true => Ok((None, found)),
+            false => Err(VcsError::refused(&self.dir, Why::EditsHeld(found.held))),
+        }
     }
 
     /// [`JudgedCheckout::held_by_edits`] for a verb a VCS operation in progress

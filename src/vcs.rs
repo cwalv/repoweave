@@ -39,7 +39,7 @@ pub use backup_read::{
 };
 pub use bring::{
     BringPlan, BringTo, Brought, Carried, CommitWhat, Committed, Conflict, EditsOutcome,
-    EditsPolicy, Held, HeldWhy, KeptVersion, Meaning, Now, OpRecord, Outcome, RecoverHow,
+    EditsPolicy, Held, HeldWhy, KeptVersion, Meaning, Now, OnTheWay, OpRecord, Outcome, RecoverHow,
     Recovered, Refusal, Version, Why,
 };
 pub use capability::{
@@ -1152,12 +1152,15 @@ impl VcsError {
         }
     }
 
-    /// The untracked files in the way, where this write refused for those
-    /// alone.
+    /// The untracked and ignored files in the way, where this write refused for
+    /// those alone.
     pub fn in_the_way(&self) -> Option<Vec<String>> {
         match self.why()? {
             Why::EditsHeld(held)
-                if !held.is_empty() && held.iter().all(|h| h.why == HeldWhy::InTheWay) =>
+                if !held.is_empty()
+                    && held
+                        .iter()
+                        .all(|h| matches!(h.why, HeldWhy::InTheWay | HeldWhy::Ignored)) =>
             {
                 Some(held.iter().map(|h| h.path.clone()).collect())
             }

@@ -341,7 +341,8 @@ pub struct Writes {
 }
 
 /// What a move does to one path, or to one part of a file; `to` is `None`
-/// where it takes the path away.
+/// where it takes the path away. The digests are of any kind, the same for both
+/// sides.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Brings {
     pub from: Option<Text>,

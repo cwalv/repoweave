@@ -77,7 +77,7 @@ impl Weave {
         self.lock_and_commit_with(&[]);
     }
 
-    fn lock_and_commit_with(&self, flags: &[&str]) {
+    pub(super) fn lock_and_commit_with(&self, flags: &[&str]) {
         let args: Vec<&str> = std::iter::once("lock")
             .chain(flags.iter().copied())
             .collect();

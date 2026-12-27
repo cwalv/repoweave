@@ -16,8 +16,8 @@ use crate::vcs::{
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::{
     BranchMoved, Brings, CheckoutState, Digest, Folder, OwnInStore, Parts, PathTexts,
-    RepositoriesInside, Staged, Stands, StartedBy, StoppedIn, Text, TextKind, Versions, WorkInside,
-    Writes,
+    RepositoriesInside, Staged, Standing, Stands, StartedBy, StoppedIn, Text, TextKind, Versions,
+    WorkInside, Writes,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
@@ -42,7 +42,7 @@ impl Untouched for GitVcs {
         at: &CheckoutAt,
         files_at: Option<&CommitId>,
     ) -> Result<BTreeMap<String, PathTexts>, VcsError> {
-        every_difference(&at.0, files_at)
+        every_difference(&at.0, files_at, None)
     }
 
     fn recorded(
@@ -61,6 +61,26 @@ impl Untouched for GitVcs {
         to: &CommitId,
     ) -> Result<Writes, VcsError> {
         move_writes(&at.0, from, to)
+    }
+
+    fn standing(
+        &self,
+        at: &CheckoutAt,
+        writes: &Writes,
+    ) -> Result<BTreeMap<String, Standing>, VcsError> {
+        what_stands(&at.0, writes)
+    }
+
+    fn differences_at(
+        &self,
+        at: &CheckoutAt,
+        files_at: &CommitId,
+        paths: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, PathTexts>, VcsError> {
+        let head = output(&["rev-parse", "--verify", "-q", "HEAD"], &at.0, &[])?;
+        let elsewhere =
+            head.status.success() && head.printed.trim_ascii() != files_at.as_str().as_bytes();
+        every_difference(&at.0, elsewhere.then_some(files_at), Some(paths))
     }
 
     fn store_holds(&self, store: &StoreAt) -> Result<StoreHolds, VcsError> {
@@ -738,6 +758,7 @@ impl Compared {
 fn every_difference(
     dir: &Path,
     files_at: Option<&CommitId>,
+    only: Option<&BTreeSet<String>>,
 ) -> Result<BTreeMap<String, PathTexts>, VcsError> {
     let mut found = BTreeMap::new();
     if metadata_of(&store_path_in(dir))?.is_none() {
@@ -794,6 +815,26 @@ fn every_difference(
             if let Some(at) = compared.get_mut(&path) {
                 at.committed = left;
                 at.moved_to = Some(now);
+            }
+        }
+    }
+    if let Some(only) = only {
+        compared.retain(|path, _| only.contains(path));
+    }
+    let is_unmerged =
+        |(path, at): (&String, &Compared)| matches!(at.next, Next::Unsettled).then(|| path.clone());
+    let unmerged: Vec<String> = compared.iter().filter_map(is_unmerged).collect();
+    if !unmerged.is_empty() {
+        let at = files_at.map_or("HEAD", CommitId::as_str);
+        let entries = super::bring::entries_at(dir, at, &unmerged)?;
+        for (path, at) in &mut compared {
+            if matches!(at.next, Next::Unsettled) {
+                at.committed = entries.get(path).and_then(|entry| {
+                    let [mode, _, id] = entry.split(' ').collect::<Vec<_>>()[..] else {
+                        return None;
+                    };
+                    Entry::new(mode.as_bytes(), id.as_bytes())
+                });
             }
         }
     }
@@ -861,42 +902,110 @@ fn changed_between(
     Ok(changed)
 }
 
+/// The texts are told by the ids git has them under, so none has to be here.
 fn move_writes(dir: &Path, from: &CommitId, to: &CommitId) -> Result<Writes, VcsError> {
-    let changed = changed_between(dir, from.as_str(), to.as_str())?;
-    let is_submodule = |entry: &Entry| entry.kind() == TextKind::Submodule;
-    let entries = changed.values().flatten().flatten();
-    let files = entries.filter(|entry| !is_submodule(entry));
-    let contents = contents_of(dir, &files.map(|entry| entry.id.as_str()).collect())?;
     let mut writes = Writes {
         from: from.clone(),
         to: to.clone(),
         paths: BTreeMap::new(),
         submodules: BTreeSet::new(),
     };
-    for (path, sides) in &changed {
+    let is_submodule = |entry: &Entry| entry.kind() == TextKind::Submodule;
+    for (path, sides) in changed_between(dir, from.as_str(), to.as_str())? {
         if sides.iter().flatten().any(is_submodule) {
             writes.submodules.insert(path.clone());
         }
-        let text = |entry: &Option<Entry>| -> Result<Option<Text>, VcsError> {
-            let Some(entry) = entry.as_ref().filter(|entry| !is_submodule(entry)) else {
-                return Ok(None);
-            };
-            let digest = contents[entry.id.as_str()].clone().ok_or_else(|| {
-                let why = format!("this clone lacks a text git records for {path}");
-                VcsError::unreadable(dir, why)
-            })?;
-            let kind = entry.kind();
-            Ok(Some(Text { kind, digest }))
-        };
-        let brings = Brings {
-            from: text(&sides[0])?,
-            to: text(&sides[1])?,
-        };
-        if brings.from.is_some() || brings.to.is_some() {
-            writes.paths.insert(path.clone(), Parts::Whole(brings));
+        let [from, to] = sides.map(|entry| {
+            entry
+                .filter(|entry| !is_submodule(entry))
+                .map(|entry| Text {
+                    kind: entry.kind(),
+                    digest: Digest::recorded(entry.id),
+                })
+        });
+        if from.is_some() || to.is_some() {
+            writes.paths.insert(path, Parts::Whole(Brings { from, to }));
         }
     }
     Ok(writes)
+}
+
+/// What stands at each path of `writes`. Of the folders on the way to one, what
+/// is no folder is told as what stands at the path, but for a file that the
+/// same move takes away. A repository is told only where it would lose something.
+fn what_stands(dir: &Path, writes: &Writes) -> Result<BTreeMap<String, Standing>, VcsError> {
+    let whole = |path: &str| match writes.paths.get(path) {
+        Some(Parts::Whole(brings)) => Some(brings),
+        _ => None,
+    };
+    let goes = |path: &str| whole(path).is_some_and(|b| b.from.is_some() && b.to.is_none());
+    let mut standing = BTreeMap::new();
+    let mut new: Vec<(&str, &Text)> = Vec::new();
+    let mut by_a_repository = BTreeSet::new();
+    for path in writes.paths.keys() {
+        let above = path.match_indices('/').map(|(end, _)| &path[..end]);
+        let mut stands = None;
+        for place in above.chain([path.as_str()]) {
+            let Some(meta) = metadata_of(&dir.join(place))? else {
+                break;
+            };
+            if meta.is_dir() && (place == path || is_a_repository(&dir.join(place))) {
+                by_a_repository.insert(path.clone());
+            }
+            if place != path && meta.is_dir() {
+                continue;
+            }
+            if place == path || !goes(place) {
+                stands = Some((meta, place == path));
+            }
+            break;
+        }
+        let stands = match stands {
+            None => Standing::Nothing,
+            Some((meta, true)) if meta.is_dir() => Standing::Folder {
+                files: files_below(&dir.join(path))?,
+                repositories: Vec::new(),
+            },
+            Some((meta, true)) if meta.is_file() => {
+                let brings = whole(path).filter(|brings| brings.from.is_none());
+                new.extend(brings.and_then(|brings| Some((path.as_str(), brings.to.as_ref()?))));
+                Standing::File
+            }
+            Some(_) => Standing::File,
+        };
+        standing.insert(path.clone(), stands);
+    }
+    for path in by_a_repository {
+        if let Some(found) = nested::repository_in_the_way(dir, &BTreeSet::from([path.clone()]))? {
+            standing.insert(path, Standing::Repository(CheckoutAt(found.at)));
+        }
+    }
+    let names: Vec<&str> = new.iter().map(|(path, _)| *path).collect();
+    for ((path, brings), id) in new.iter().zip(ids_of(dir, &names)?) {
+        let is_link = brings.kind == TextKind::Link;
+        if !is_link && id.is_ok_and(|id| Digest::recorded(id) == brings.digest) {
+            standing.insert((*path).to_owned(), Standing::SameBytes);
+        }
+    }
+    Ok(standing)
+}
+
+/// Every file in `folder` and the folders in it, by its path from there.
+fn files_below(folder: &Path) -> Result<Vec<String>, VcsError> {
+    let mut files = Vec::new();
+    let mut pending = vec![String::new()];
+    while let Some(within) = pending.pop() {
+        for entry in entries_of(&folder.join(&within))? {
+            let path = format!("{within}{}", entry.file_name().to_string_lossy());
+            let kind = entry.file_type().map_err(read_failed(&entry.path()))?;
+            match kind.is_dir() {
+                true => pending.push(format!("{path}/")),
+                false => files.push(path),
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
 }
 
 fn is_a_repository(at: &Path) -> bool {
@@ -955,13 +1064,13 @@ fn status(
                 compared.insert(path_at(path), changed);
             }
             b'u' => {
-                let [_, _, _, _, ours, _, file, _, ours_id, _, path] = fields(11)[..] else {
+                let [_, _, _, _, _, _, file, _, _, _, path] = fields(11)[..] else {
                     return Err(unread());
                 };
                 let conflicted = Compared {
                     hidden: false,
                     left_out: false,
-                    committed: Entry::new(ours, ours_id),
+                    committed: None,
                     moved_to: None,
                     next: Next::Unsettled,
                     mode: mode(file),

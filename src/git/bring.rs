@@ -7,10 +7,13 @@ use super::{path_standings, refresh_paths_if_left, GitVcs, Scratch};
 use crate::vcs::{
     Annotation, BackupName, BackupSource, BackupWitness, BringPlan, BringTo, Brought, CheckoutView,
     CommitId, CommitWhat, Committed, EditKind, EditsOutcome, EditsPolicy, Effect, Held, HeldWhy,
-    Holds, On, OpRecord, Operation, Outcome, RawRefName, RecordKey, RecoverHow, Recovered,
-    RefreshScope, RefreshWrite, Refusal, RestorePointMark, Standing, StoreId, VcsError, Why,
+    Holds, On, OnTheWay, OpRecord, Operation, Outcome, RawRefName, RecordKey, RecoverHow,
+    Recovered, RefreshScope, RefreshWrite, Refusal, RestorePointMark, Standing, StoreId, VcsError,
+    Why,
 };
 use crate::vcs::{BusyBy, Carried, Conflict, ConflictKind, Hold, KeptVersion, Version};
+use crate::whose::moves;
+use crate::whose::parts::ProjectFiles;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::path::PathBuf;
@@ -187,65 +190,47 @@ fn edits_on(seen: &CheckoutView, paths: &[String]) -> Vec<Held> {
         .collect()
 }
 
-/// Of `writes`, those `start` lacks that something on disk occupies, at the
-/// path itself or in place of one of its leading directories.
-fn in_the_way(dir: &Path, start: &CommitId, writes: &[String]) -> Result<Vec<Held>, VcsError> {
-    let mut asked: Vec<String> = writes.to_vec();
-    for p in writes {
-        let mut prefix = String::new();
-        for part in p.split('/') {
-            if !prefix.is_empty() {
-                asked.push(prefix.clone());
-                prefix.push('/');
-            }
-            prefix.push_str(part);
-        }
-    }
-    let tracked = entries_at(dir, start.as_str(), &asked)?;
-    let moved: BTreeSet<&str> = writes.iter().map(String::as_str).collect();
-    Ok(writes
-        .iter()
-        .filter(|p| !tracked.contains_key(*p))
-        .filter(|p| {
-            let mut at = dir.to_path_buf();
-            let mut prefix = String::new();
-            let parts: Vec<&str> = p.split('/').collect();
-            parts.iter().enumerate().any(|(n, part)| {
-                at.push(part);
-                if !prefix.is_empty() {
-                    prefix.push('/');
-                }
-                prefix.push_str(part);
-                match std::fs::symlink_metadata(&at) {
-                    Err(_) => false,
-                    Ok(_) if n + 1 == parts.len() => true,
-                    Ok(meta) if meta.is_dir() => false,
-                    Ok(_) => !(tracked.contains_key(&prefix) && moved.contains(prefix.as_str())),
-                }
-            })
-        })
-        .map(|p| Held {
-            path: p.clone(),
-            why: HeldWhy::InTheWay,
-        })
-        .collect())
-}
-
-/// Every edit or untracked file on a path the move writes.
-fn blocking(
+/// [`moves::judged`] for git, which moves over no unmerged path. A repository
+/// in the way is an error that names the way out.
+fn on_the_way(
     dir: &Path,
     seen: &CheckoutView,
-    start: &CommitId,
-    writes: &[String],
-) -> Result<Vec<Held>, VcsError> {
-    let mut held: Vec<Held> = edits_on(seen, writes)
-        .into_iter()
-        .filter(|h| h.why != HeldWhy::InTheWay)
-        .collect();
-    held.extend(in_the_way(dir, start, writes)?);
-    held.sort_by(|a, b| a.path.cmp(&b.path));
-    held.dedup_by(|a, b| a.path == b.path);
-    Ok(held)
+    commits: [&CommitId; 2],
+    files: Option<&ProjectFiles>,
+) -> Result<OnTheWay, VcsError> {
+    let mut way = moves::judged(&GitVcs, dir, commits, !seen.edits.is_empty(), files)?;
+    let by_a_repository = way.held.iter().filter(|h| h.why == HeldWhy::Repository);
+    let by_a_repository: BTreeSet<String> = by_a_repository.map(|h| h.path.clone()).collect();
+    if !by_a_repository.is_empty() {
+        if let Some(found) = super::nested::repository_in_the_way(dir, &by_a_repository)? {
+            return Err(found.into());
+        }
+    }
+    let why = HeldWhy::Unresolved;
+    let unmerged = std::mem::take(&mut way.unmerged).into_iter();
+    way.held.extend(unmerged.map(|path| Held { path, why }));
+    // What is to be taken out first can't be where it was removed.
+    let is_there = |path: &String| dir.join(path).symlink_metadata().is_ok();
+    let removed: Vec<String>;
+    (way.rwvs, removed) = way.rwvs.into_iter().partition(is_there);
+    let why = HeldWhy::EditedAndMoved;
+    let removed = removed.into_iter();
+    way.held.extend(removed.map(|path| Held { path, why }));
+    way.held.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(way)
+}
+
+pub(super) fn in_the_way(
+    at: At<'_>,
+    seen: &CheckoutView,
+    to: &CommitId,
+    files: Option<&ProjectFiles>,
+) -> Result<OnTheWay, VcsError> {
+    let start = match seen.on.commit() {
+        Some(commit) => commit.clone(),
+        None => empty_tree(at.dir)?,
+    };
+    on_the_way(at.dir, seen, [&start, to], files)
 }
 
 /// The paths whose tracked content differs from the commit the checkout
@@ -274,7 +259,23 @@ fn plan_with(
         set_back: None,
         writes,
         held,
+        same: Vec::new(),
     }
+}
+
+/// A move of the files from `start`, where they stand, to `target`.
+fn plan_move(
+    dir: &Path,
+    seen: &CheckoutView,
+    to: BringTo,
+    start: CommitId,
+    target: CommitId,
+) -> Result<BringPlan, VcsError> {
+    let writes = changed_between(dir, &start, &target)?;
+    let way = on_the_way(dir, seen, [&start, &target], None)?;
+    let mut plan = plan_with(seen, to, Some(start), Some(target), writes, way.held);
+    plan.same = way.same;
+    Ok(plan)
 }
 
 /// A `Behind` checkout's moved paths, classified against where its files
@@ -378,16 +379,7 @@ pub(super) fn plan(at: At<'_>, seen: &CheckoutView, to: BringTo) -> Result<Bring
                     return Err(refused(dir, Why::Unsupported, Some(seen.clone())));
                 }
             }
-            let writes = changed_between(dir, tip, target)?;
-            let held = blocking(dir, seen, tip, &writes)?;
-            Ok(plan_with(
-                seen,
-                to.clone(),
-                Some(tip.clone()),
-                Some(target.clone()),
-                writes,
-                held,
-            ))
+            plan_move(dir, seen, to.clone(), tip.clone(), target.clone())
         }
         BringTo::Switch { branch, .. } => {
             let start = match &seen.on {
@@ -401,16 +393,7 @@ pub(super) fn plan(at: At<'_>, seen: &CheckoutView, to: BringTo) -> Result<Bring
                 Some(tip) => tip,
                 None => branch.start().id().clone(),
             };
-            let writes = changed_between(dir, &start, &target)?;
-            let held = blocking(dir, seen, &start, &writes)?;
-            Ok(plan_with(
-                seen,
-                to.clone(),
-                Some(start),
-                Some(target),
-                writes,
-                held,
-            ))
+            plan_move(dir, seen, to.clone(), start, target)
         }
         BringTo::Detach { at: target, .. } => {
             let start = seen
@@ -418,16 +401,7 @@ pub(super) fn plan(at: At<'_>, seen: &CheckoutView, to: BringTo) -> Result<Bring
                 .commit()
                 .cloned()
                 .ok_or_else(|| refused(dir, Why::Unsupported, Some(seen.clone())))?;
-            let writes = changed_between(dir, &start, target)?;
-            let held = blocking(dir, seen, &start, &writes)?;
-            Ok(plan_with(
-                seen,
-                to.clone(),
-                Some(start),
-                Some(target.clone()),
-                writes,
-                held,
-            ))
+            plan_move(dir, seen, to.clone(), start, target.clone())
         }
         BringTo::TakeFilesAsEdits => {
             let On::Branch { tip: Some(tip), .. } = &seen.on else {
@@ -470,11 +444,7 @@ fn plan_set_back(
             let held = set_aside_held(seen, &differ);
             plan_with(seen, to, Some(files_at.clone()), Some(tip), differ, held)
         }
-        EditsPolicy::Refuse => {
-            let writes = changed_between(dir, files_at, &tip)?;
-            let held = blocking(dir, seen, files_at, &writes)?;
-            plan_with(seen, to, Some(files_at.clone()), Some(tip), writes, held)
-        }
+        EditsPolicy::Refuse => plan_move(dir, seen, to, files_at.clone(), tip)?,
         EditsPolicy::Carry => return Err(refused(dir, Why::Unsupported, Some(seen.clone()))),
     };
     plan.set_back = Some(branch);
@@ -571,7 +541,11 @@ fn set_aside_held(seen: &CheckoutView, differ: &[String]) -> Vec<Held> {
 }
 
 fn same_plan(a: &BringPlan, b: &BringPlan) -> bool {
-    a.from == b.from && a.target == b.target && a.writes == b.writes && a.held == b.held
+    a.from == b.from
+        && a.target == b.target
+        && a.writes == b.writes
+        && a.held == b.held
+        && a.same == b.same
 }
 
 fn stands_where_asked(plan: &BringPlan) -> bool {
@@ -725,6 +699,10 @@ pub(super) fn bring(
         _ => None,
     };
     bracket.mark(Marker::new(operation, key.cloned(), start, intent))?;
+    if !plan.same.is_empty() {
+        // Git leaves a new file alone where its index has it as the move brings it.
+        record_entries(&mut bracket, t.as_str(), &plan.same)?;
+    }
     match operation {
         Operation::BringUp => {
             crate::test_pause::point("bringup-marked");
@@ -736,27 +714,27 @@ pub(super) fn bring(
                 BringTo::Advance {
                     warrant: crate::vcs::MoveWarrant::Kept(_),
                     ..
-                } => move_step(&mut bracket, &plan.seen, &s, &t, "rwv: moved")?,
-                _ => advance_step(&mut bracket, &t)?,
+                } => move_step(&mut bracket, &plan, &s, &t, "rwv: moved")?,
+                _ => advance_step(&mut bracket, &plan, &t)?,
             }
             crate::test_pause::point("advance-moved");
         }
         Operation::Switch => {
             crate::test_pause::point("switch-marked");
             match &plan.set_back {
-                Some(branch) => attach_step(&mut bracket, branch)?,
-                None => switch_step(&mut bracket, &plan.to)?,
+                Some(branch) => attach_step(&mut bracket, &plan, branch)?,
+                None => switch_step(&mut bracket, &plan)?,
             }
             crate::test_pause::point("switch-moved");
         }
         Operation::Rewritten => {
             crate::test_pause::point("rewritten-marked");
-            move_step(&mut bracket, &plan.seen, &s, &t, "rwv: rewritten")?;
+            move_step(&mut bracket, &plan, &s, &t, "rwv: rewritten")?;
             crate::test_pause::point("rewritten-moved");
         }
         Operation::Detach => {
             crate::test_pause::point("detach-marked");
-            switch_step(&mut bracket, &plan.to)?;
+            switch_step(&mut bracket, &plan)?;
             crate::test_pause::point("detach-moved");
         }
         _ => unreachable!("a non-carry bring"),
@@ -815,13 +793,17 @@ fn release_set_back(at: At<'_>) -> Result<(), VcsError> {
 /// `git switch` from a detached HEAD onto `branch`, carrying every edit the
 /// move does not touch; git refuses, writing nothing, where one is in the
 /// way.
-fn attach_step(bracket: &mut Bracket, branch: &RawRefName) -> Result<(), VcsError> {
-    let out = bracket.git(["switch", "--no-guess", branch.as_str()])?;
+fn attach_step(
+    bracket: &mut Bracket,
+    plan: &BringPlan,
+    branch: &RawRefName,
+) -> Result<(), VcsError> {
+    let ran = ["switch", "--no-guess", branch.as_str()];
+    let out = bracket.git(ran)?;
     if out.status.success() {
         return Ok(());
     }
-    let said = vcs_said(&out);
-    undo_or_fail(bracket, said)
+    undo_or_fail(bracket, plan, &ran, &out)
 }
 
 /// The files by the checking two-way form from `s` to `t`, then the branch
@@ -829,18 +811,19 @@ fn attach_step(bracket: &mut Bracket, branch: &RawRefName) -> Result<(), VcsErro
 /// fast-forward.
 fn move_step(
     bracket: &mut Bracket,
-    seen: &CheckoutView,
+    plan: &BringPlan,
     s: &CommitId,
     t: &CommitId,
     reflog: &str,
 ) -> Result<(), VcsError> {
     bracket.git(["update-index", "-q", "--refresh"])?;
-    let out = bracket.git(["read-tree", "-m", "-u", s.as_str(), t.as_str()])?;
+    let ran = ["read-tree", "-m", "-u", s.as_str(), t.as_str()];
+    let out = bracket.git(ran)?;
     if !out.status.success() {
-        let said = String::from_utf8_lossy(&out.stderr).into_owned();
-        return undo_or_fail(bracket, said);
+        return undo_or_fail(bracket, plan, &ran, &out);
     }
-    let branch = seen.on.branch().expect("a moved bring is on a branch");
+    let branch = plan.seen.on.branch();
+    let branch = branch.expect("a moved bring is on a branch");
     let out = bracket.git([
         "update-ref",
         "-m",
@@ -1044,7 +1027,7 @@ fn append_standing(bracket: &mut Bracket, t: &CommitId, message: &str) -> Result
     Ok(())
 }
 
-fn advance_step(bracket: &mut Bracket, t: &CommitId) -> Result<(), VcsError> {
+fn advance_step(bracket: &mut Bracket, plan: &BringPlan, t: &CommitId) -> Result<(), VcsError> {
     let out = bracket.git([
         "-c",
         "advice.diverging=false",
@@ -1056,21 +1039,39 @@ fn advance_step(bracket: &mut Bracket, t: &CommitId) -> Result<(), VcsError> {
     if out.status.success() {
         return Ok(());
     }
-    let said = vcs_said(&out);
-    undo_or_fail(bracket, said)
+    undo_or_fail(bracket, plan, &["merge", "--ff-only", t.as_str()], &out)
 }
 
 /// After a failed VCS step: where nothing it was to write stands written,
-/// unmark and refuse; otherwise the marker keeps the failure.
-fn undo_or_fail(bracket: &mut Bracket, said: String) -> Result<(), VcsError> {
+/// unmark and refuse, in the VCS's words where all stands as it was planned;
+/// otherwise the marker keeps the failure.
+fn undo_or_fail(
+    bracket: &mut Bracket,
+    planned: &BringPlan,
+    ran: &[&str],
+    out: &std::process::Output,
+) -> Result<(), VcsError> {
+    let said = vcs_said(out);
     let marker = bracket.marker().cloned().expect("marked");
     let dir = bracket.dir().to_path_buf();
     let head = GitVcs::run_trimmed(["rev-parse", "--verify", "-q", "HEAD"], &dir)
         .ok()
         .and_then(|h| CommitId::parse(&h).ok());
     if head == marker.start.tip && !index_lock_held(&dir) {
+        if let (Some(from), false) = (&planned.from, planned.same.is_empty()) {
+            record_entries(bracket, from.as_str(), &planned.same)?;
+        }
         bracket.withdraw()?;
-        return Err(refused(&dir, Why::Moved, None));
+        let checkout = super::handle::open(&dir)?;
+        let again = checkout.plan_bring(&checkout.view()?, planned.to.clone())?;
+        return Err(match same_plan(planned, &again) {
+            true => VcsError::command_failed(
+                ran.iter().map(|arg| (*arg).to_owned()).collect(),
+                &dir,
+                said,
+            ),
+            false => refused(&dir, Why::Moved, None),
+        });
     }
     Err(bracket_failed(bracket, Vec::new(), said))
 }
@@ -1079,8 +1080,8 @@ fn index_lock_held(dir: &Path) -> bool {
     super::carry_edits::index_lock(dir).is_ok_and(|l| l.is_some())
 }
 
-fn switch_step(bracket: &mut Bracket, to: &BringTo) -> Result<(), VcsError> {
-    let out = match to {
+fn switch_step(bracket: &mut Bracket, plan: &BringPlan) -> Result<(), VcsError> {
+    let out = match &plan.to {
         BringTo::Switch { branch, .. } => {
             let name = branch.name().as_str().to_owned();
             if branch_tip(bracket.dir(), branch.name())?.is_some() {
@@ -1096,8 +1097,11 @@ fn switch_step(bracket: &mut Bracket, to: &BringTo) -> Result<(), VcsError> {
     if out.status.success() {
         return Ok(());
     }
-    let said = vcs_said(&out);
-    undo_or_fail(bracket, said)
+    let ran = match &plan.to {
+        BringTo::Switch { branch, .. } => ["switch", branch.name().as_str()],
+        _ => ["switch", "--detach"],
+    };
+    undo_or_fail(bracket, plan, &ran, &out)
 }
 
 fn take_files_as_edits(at: At<'_>, plan: BringPlan) -> Result<Brought, VcsError> {
@@ -1305,7 +1309,7 @@ fn keep(
 }
 
 /// The entry `rev` records for each of `paths`, absent where it has none.
-fn entries_at(
+pub(super) fn entries_at(
     dir: &Path,
     rev: &str,
     paths: &[String],
@@ -1369,12 +1373,13 @@ fn file_holds(dir: &Path, path: &str, entry: Option<&String>) -> bool {
     meta.is_file() && super::files_holding(dir, &[(path, object_of(entry))]).contains(path)
 }
 
-/// Write `rev`'s entry, or its absence, as each of `paths`' file and
-/// next-commit entry: one locked index write, then the files from it.
-fn write_paths_from(bracket: &mut Bracket, rev: &str, paths: &[String]) -> Result<(), VcsError> {
-    if paths.is_empty() {
-        return Ok(());
-    }
+/// Write `rev`'s entry, or its absence, as the next-commit entry of each of
+/// `paths`, in one locked write of the index; no file.
+fn record_entries(
+    bracket: &mut Bracket,
+    rev: &str,
+    paths: &[String],
+) -> Result<std::collections::BTreeMap<String, String>, VcsError> {
     let dir = bracket.dir().to_path_buf();
     let entries = entries_at(&dir, rev, paths)?;
     let zero = "0".repeat(40);
@@ -1394,6 +1399,17 @@ fn write_paths_from(bracket: &mut Bracket, rev: &str, paths: &[String]) -> Resul
         let said = vcs_said(&out);
         return Err(bracket_failed(bracket, paths.to_vec(), said));
     }
+    Ok(entries)
+}
+
+/// Write `rev`'s entry, or its absence, as each of `paths`' file and
+/// next-commit entry: one locked index write, then the files from it.
+fn write_paths_from(bracket: &mut Bracket, rev: &str, paths: &[String]) -> Result<(), VcsError> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let dir = bracket.dir().to_path_buf();
+    let entries = record_entries(bracket, rev, paths)?;
     let present: Vec<&String> = paths.iter().filter(|p| entries.contains_key(*p)).collect();
     if !present.is_empty() {
         let mut args = vec![
@@ -2535,6 +2551,7 @@ fn plan_carry(at: At<'_>, seen: &CheckoutView) -> Result<BringPlan, VcsError> {
         writes: planned.plan.paths.iter().map(|p| p.path.clone()).collect(),
         held,
         set_back: set_back_of(seen),
+        same: Vec::new(),
     })
 }
 
@@ -2887,6 +2904,7 @@ mod tests {
         BringTo, CheckoutView, CommitId, CommitWhat, EditsOutcome, EditsPolicy, HeldWhy, On,
         Operation, RecoverHow, Recovered, Standing, Vcs, VcsError, Why,
     };
+    use crate::whose::moves;
     use std::path::{Path, PathBuf};
 
     fn git(dir: &Path, args: &[&str]) -> String {
@@ -3080,8 +3098,117 @@ mod tests {
     /// branch where it was, nothing was written and the marker is withdrawn
     /// as a move; with the lock held when git returns, a write may be cut
     /// short in it, so the step stands interrupted, its marker kept.
+    /// A person's files on the way of a commit that brings `new/deep` and
+    /// `plain`, and `a.txt` as a folder.
     #[test]
-    fn a_refused_advance_is_a_move_unless_the_index_lock_is_held_when_git_returns() {
+    fn a_move_is_held_over_what_it_would_write_over_or_take_away_and_goes_past_the_rest() {
+        use HeldWhy::{EditedAndMoved, InTheWay};
+        type Case<'a> = (&'a [(&'a str, &'a str)], &'a [(&'a str, HeldWhy)]);
+        let cases: [Case; 8] = [
+            (&[], &[]),
+            (&[("beside", "mine\n"), ("b.txt", "mine\n")], &[]),
+            (&[("plain", "brought\n"), ("new/deep", "brought\n")], &[]),
+            (&[("new/beside", "mine\n")], &[]),
+            (&[("a.txt", "mine\n")], &[("a.txt", EditedAndMoved)]),
+            (&[("plain", "mine\n")], &[("plain", InTheWay)]),
+            (&[("new", "mine\n")], &[("new/deep", InTheWay)]),
+            (&[("plain/mine", "mine\n")], &[("plain/mine", InTheWay)]),
+        ];
+        for (stands, expected) in cases {
+            let f = fixture();
+            let write = |dir: &Path, path: &str, text: &str| {
+                std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+                std::fs::write(dir.join(path), text).unwrap();
+            };
+            git(&f.home, &["rm", "-q", "a.txt"]);
+            for path in ["a.txt/inner", "new/deep", "plain"] {
+                write(&f.home, path, "brought\n");
+            }
+            git(&f.home, &["add", "."]);
+            git(&f.home, &["commit", "-q", "-m", "third"]);
+            let to = id(&f.home, "HEAD");
+            for (path, text) in stands {
+                write(&f.linked, path, text);
+            }
+            let c = open(&f.linked);
+
+            let way = c.in_the_way(&view(&f.linked), &to, None).unwrap();
+
+            let held: Vec<_> = way.held.iter().map(|h| (h.path.as_str(), h.why)).collect();
+            assert_eq!(held, expected, "{stands:?}");
+            let advance = BringTo::Advance {
+                to: to.clone(),
+                warrant: crate::vcs::MoveWarrant::FastForward,
+            };
+            let plan = c.plan_bring(&view(&f.linked), advance).unwrap();
+            assert_eq!(plan.held, way.held);
+            let done = c.bring(plan, None);
+            assert_eq!(done.is_ok(), expected.is_empty(), "{stands:?}: {done:?}");
+            for (path, text) in stands {
+                let after = std::fs::read_to_string(f.linked.join(path)).unwrap();
+                assert_eq!(after, *text, "{path}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_move_tells_an_unmerged_file_nobody_touched_from_one_somebody_changed() {
+        for (text, held) in [("a1\n", None), ("mine\n", Some(HeldWhy::Unresolved))] {
+            let f = fixture();
+            let blob = git(&f.home, &["rev-parse", "main:b.txt"]);
+            let sides = [1, 2, 3].map(|side| format!("100644 {blob} {side}\ta.txt\n"));
+            let index = f._tmp.path().join("index");
+            let absent = format!("0 {}\ta.txt\n", "0".repeat(40));
+            std::fs::write(&index, absent + &sides.concat()).unwrap();
+            let laid = git_command_in_test()
+                .args(["update-index", "--index-info"])
+                .stdin(std::fs::File::open(&index).unwrap())
+                .current_dir(&f.linked)
+                .status();
+            assert!(laid.unwrap().success());
+            std::fs::write(f.linked.join("a.txt"), text).unwrap();
+            let [from, to] = [&f.first, &f.second];
+
+            let way = moves::judged(&GitVcs, &f.linked, [from, to], true, None).unwrap();
+
+            let told: Vec<_> = way.held.iter().map(|h| (h.path.as_str(), h.why)).collect();
+            assert_eq!(told, Vec::from_iter(held.map(|why| ("a.txt", why))));
+            assert_eq!(way.unmerged.is_empty(), held.is_some(), "{way:?}");
+            let gits = open(&f.linked).in_the_way(&view(&f.linked), to, None);
+            assert_eq!(gits.unwrap().held[0].why, HeldWhy::Unresolved);
+        }
+    }
+
+    #[test]
+    fn a_move_says_of_what_is_in_its_way_whether_it_is_ignored_or_a_repository() {
+        let f = fixture();
+        std::fs::write(f.home.join("new"), "brought\n").unwrap();
+        git(&f.home, &["add", "."]);
+        git(&f.home, &["commit", "-q", "-m", "third"]);
+        let to = id(&f.home, "HEAD");
+        let why = || {
+            let way = moves::judged(&GitVcs, &f.linked, [&f.first, &to], true, None).unwrap();
+            let whys: Vec<_> = way.held.iter().map(|held| held.why).collect();
+            whys
+        };
+        let new = f.linked.join("new");
+        std::fs::write(&new, "mine\n").unwrap();
+        assert_eq!(why(), [HeldWhy::InTheWay]);
+        std::fs::create_dir_all(f.home.join(".git/info")).unwrap();
+        std::fs::write(f.home.join(".git/info/exclude"), "new\n").unwrap();
+        assert_eq!(why(), [HeldWhy::Ignored]);
+        std::fs::remove_file(&new).unwrap();
+        std::fs::create_dir(&new).unwrap();
+        git(&new, &["init", "-q"]);
+        git(&new, &["commit", "-q", "--allow-empty", "-m", "mine"]);
+        assert_eq!(why(), [HeldWhy::Repository]);
+        let said = open(&f.linked).in_the_way(&view(&f.linked), &to, None);
+        let said = said.unwrap_err().to_string();
+        assert!(said.contains("out of the way"), "{said}");
+    }
+
+    #[test]
+    fn a_refused_advance_says_what_git_said_unless_the_index_lock_is_held_when_git_returns() {
         for lock_taken in [false, true] {
             let f = fixture();
             let c = open(&f.linked);
@@ -3118,18 +3245,19 @@ mod tests {
             )
             .unwrap();
 
-            let refused = why(c.bring(plan, None).unwrap_err());
+            let refused = c.bring(plan, None).unwrap_err();
 
             std::fs::remove_file(&hook).unwrap();
             let _ = std::fs::remove_file(&lock);
             let after = view(&f.linked);
             match lock_taken {
                 false => {
-                    assert_eq!(refused, Why::Moved);
+                    let said = refused.to_string();
+                    assert!(said.contains("aborted by hook"), "{said}");
                     assert!(after.interrupted.is_none(), "{after:?}");
                 }
                 true => {
-                    assert_eq!(refused, Why::Interrupted);
+                    assert_eq!(why(refused), Why::Interrupted);
                     assert!(after.interrupted.is_some(), "{after:?}");
                 }
             }

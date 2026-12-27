@@ -533,6 +533,9 @@ impl SubmoduleFollowing {
         }
         for (path, why) in &self.left {
             eprintln!("{prefix}warning: {member}/{path}: submodule left where it stands{why}");
+            eprintln!(
+                "{prefix}  until then `git commit --all` in {member} records the commit it stands on"
+            );
         }
     }
 }

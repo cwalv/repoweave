@@ -10,11 +10,12 @@ use super::{
 };
 use super::{
     Annotation, BackupGuard, BackupName, BackupRead, BackupReading, BackupRestore, BringPlan,
-    BringTo, Brought, CommitWhat, Committed, Conflict, DestroyProof, OpRecord, RecordKey,
+    BringTo, Brought, CommitWhat, Committed, Conflict, DestroyProof, OnTheWay, OpRecord, RecordKey,
     RecoverHow, Recovered, RestoredBackup,
 };
 use crate::op_state::SavepointKey;
 use crate::path_spelling::CanonicalPath;
+use crate::whose::parts::ProjectFiles;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -326,6 +327,17 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// What [`CheckoutOps::bring`] would write from `seen`, writing nothing.
     /// Refuses only a state no bring could start from.
     fn plan_bring(&self, seen: &CheckoutView, to: BringTo) -> Result<BringPlan, VcsError>;
+
+    /// What a move to `to` of the checkout `seen` shows finds in its way,
+    /// writing nothing. `files` tells which files rwv generates, where the
+    /// checkout is a project's; [`CheckoutOps::bring`] knows of none and refuses
+    /// over what is left of them.
+    fn in_the_way(
+        &self,
+        seen: &CheckoutView,
+        to: &CommitId,
+        files: Option<&ProjectFiles>,
+    ) -> Result<OnTheWay, VcsError>;
 
     /// Carry out `plan` under the checkout's hold and kill bracket, refusing
     /// `Moved` where the checkout or its branch is not where the plan read

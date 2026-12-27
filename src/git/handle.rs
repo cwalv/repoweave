@@ -627,6 +627,15 @@ impl CheckoutOps for GitCheckout {
         super::bring::plan(self.at()?, seen, to)
     }
 
+    fn in_the_way(
+        &self,
+        seen: &CheckoutView,
+        to: &CommitId,
+        files: Option<&crate::whose::parts::ProjectFiles>,
+    ) -> Result<crate::vcs::OnTheWay, VcsError> {
+        super::bring::in_the_way(self.at()?, seen, to, files)
+    }
+
     fn bring(
         &self,
         plan: crate::vcs::BringPlan,

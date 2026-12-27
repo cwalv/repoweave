@@ -311,7 +311,7 @@ pub fn own_in_store(
 mod tests {
     use super::super::change::{BranchAt, RemoteBranchAt};
     use super::super::facts::{
-        BranchMoved, Folder, Inside, MovedBy, Parts, PathTexts, Stands, WorkInside, Writes,
+        BranchMoved, Digest, Folder, Inside, MovedBy, Parts, PathTexts, Stands, WorkInside, Writes,
     };
     use super::super::on_disk::*;
     use super::*;
@@ -967,7 +967,20 @@ mod tests {
         let changed = ["edited", "moved", "staged", "taken"].map(|path| (path, "old\n", "new\n"));
         let others = [("gone", "old\n", ""), ("in/added", "", "new\n")];
         let paths = changed.into_iter().chain(others);
-        let paths = paths.map(|(path, from, to)| (path.to_owned(), Parts::Whole(brings(from, to))));
+        let recorded = |content: &str| {
+            std::fs::write(weave.feat().join("probe"), content).unwrap();
+            let id = git(&weave.feat(), &["hash-object", "probe"]);
+            Digest::recorded(id.as_str().to_owned())
+        };
+        let paths = paths.map(|(path, from, to)| {
+            let mut brings = brings(from, to);
+            for (text, content) in [(&mut brings.from, from), (&mut brings.to, to)] {
+                if let Some(text) = text {
+                    text.digest = recorded(content);
+                }
+            }
+            (path.to_owned(), Parts::Whole(brings))
+        });
         let expected = Writes {
             from: left.clone(),
             to,

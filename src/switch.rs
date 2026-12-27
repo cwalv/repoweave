@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use anyhow::Context;
+
 use crate::add_remove::find_project;
 use crate::alignment::{Accounting, Aligned, Aligner, Departure, Member};
 use crate::branch::{
@@ -15,11 +17,14 @@ use crate::manifest::{LockFile, Manifest, ProjectName, RepoKey};
 use crate::names::{judge_feature_names, NameScan};
 use crate::records::{BranchName, Entry, Lookup, NameError, Record, Store, View, Write};
 use crate::refusal::{refusal, RefusalKind};
-use crate::uncommitted::{Counting, JudgedCheckout};
+use crate::uncommitted::JudgedCheckout;
 use crate::vcs::{
-    project_vcs, short_revision, vcs_for, Edit, On, RawRefName, RemoteTip, ResolvedRevisionId,
+    project_vcs, short_revision, vcs_for, On, OnTheWay, RawRefName, RemoteTip, ResolvedRevisionId,
     Upstream, Vcs, VcsError,
 };
+use crate::whose::change::{CheckoutAt, PathAt};
+use crate::whose::parts::ProjectFiles;
+use crate::whose::Kept;
 use crate::workspace::WorkspaceContext;
 
 /// How an opening spells the branch's use, where the record does not say.
@@ -158,9 +163,51 @@ pub(crate) struct ProjectMove<'a> {
 pub(crate) struct JudgedMove {
     dir: PathBuf,
     regenerable: Vec<(String, Vec<u8>)>,
+    generated: Vec<String>,
+    /// With the bytes rwv left them with.
+    rwvs: Vec<(String, Vec<u8>)>,
+}
+
+fn bytes_of(dir: &Path, paths: &[String]) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
+    let read = paths.iter().map(|path| {
+        let file = dir.join(path);
+        let bytes = std::fs::read(&file);
+        let bytes = bytes.with_context(|| format!("failed to read {}", file.display()))?;
+        Ok((path.clone(), bytes))
+    });
+    read.collect()
 }
 
 impl JudgedMove {
+    /// Take what isn't committed out of the generated files, for the move
+    /// brings its own. What rwv didn't write itself is kept first, and named on
+    /// stderr.
+    pub(crate) fn take_out_generated(
+        &self,
+        vcs: &dyn Vcs,
+        views: &crate::views::Views,
+        project: &ProjectName,
+    ) -> anyhow::Result<()> {
+        let at = CheckoutAt(self.dir.clone());
+        let changed = bytes_of(&self.dir, &self.generated)?;
+        let kept = self.generated.iter();
+        let kept: Vec<Kept> = kept
+            .map(|path| Kept::GeneratedFile(PathAt::new(&at, path)))
+            .collect();
+        let name = label(project).to_string();
+        let of = (self.dir.as_path(), name.as_str());
+        let point = crate::activate::keep_before_it_goes(vcs, views, of, &kept)?;
+        let captured = changed.iter().chain(&self.rwvs);
+        let captured: Vec<(&Path, &[u8])> = captured
+            .map(|(path, bytes)| (Path::new(path), bytes.as_slice()))
+            .collect();
+        views.discard_captured(vcs, &self.dir, &captured)?;
+        if let Some(point) = point {
+            point.say();
+        }
+        Ok(())
+    }
+
     /// The files [`JudgedMove::clear`] removes, for a caller that journals
     /// them first.
     pub(crate) fn regenerable_paths(&self) -> Vec<String> {
@@ -209,41 +256,24 @@ impl ProjectMove<'_> {
             )?,
             None => Vec::new(),
         };
-        let written = match self.destination {
-            Some(to) => {
-                let from = views.head(vcs, self.dir)?;
-                views
-                    .store_handle(vcs, self.dir)?
-                    .history()
-                    .changed_paths(from.id(), to.id())?
-                    .into_iter()
-                    .filter(|path| !regenerable.iter().any(|(kept, _)| kept == path))
-                    .collect()
-            }
-            None => Vec::new(),
-        };
-        let seen = views.checkout(vcs, self.dir)?;
-        let ignored = |name: &String| !seen.reported().any(|edit| edit.path == *name);
         let files: Vec<String> = uncommitted_names(vcs, views, self.dir)?
             .into_iter()
-            .filter(|name| {
-                self.refused_files.contains(&name.as_str())
-                    || (ignored(name) && written.contains(name))
-            })
+            .filter(|name| self.refused_files.contains(&name.as_str()))
             .collect();
-        let overwritten = |edit: &Edit| {
-            !files.contains(&edit.path)
-                && written.iter().any(|path| {
-                    *path == edit.path
-                        || (edit.path.ends_with('/') && path.starts_with(edit.path.as_str()))
-                })
+        let at = JudgedCheckout::here(label(self.project), self.dir);
+        let (held, found) = match self.destination {
+            Some(to) => {
+                let session = crate::workspace::WorkspaceSession::new(self.root);
+                let manifest = Manifest::from_path(&self.dir.join(Manifest::FILE_NAME)).ok();
+                let own = manifest.as_ref().map(|manifest| {
+                    ProjectFiles::new(vcs, &session, self.project, manifest, manifest)
+                });
+                at.held_on_the_way(vcs, views, to.id(), own.as_ref(), &files)?
+            }
+            None => (at.held_by_operation(vcs, views)?, OnTheWay::default()),
         };
-        let held = JudgedCheckout::here(label(self.project), self.dir).held_by_edits(
-            vcs,
-            views,
-            Counting::Where(&overwritten),
-        )?;
         report.extend(held.map(|held| held.judge(vcs)));
+        let seen = views.checkout(vcs, self.dir)?;
         if !files.is_empty() && !seen.carry_holds() {
             let choice = if self.detached {
                 ChoiceId::C30
@@ -264,6 +294,8 @@ impl ProjectMove<'_> {
         Ok(JudgedMove {
             dir: self.dir.to_path_buf(),
             regenerable,
+            generated: found.generated,
+            rwvs: bytes_of(self.dir, &found.rwvs)?,
         })
     }
 }
@@ -371,23 +403,6 @@ pub(crate) fn no_such_branch(
         .by_verb(verb)
         .only(&[ChoiceId::C33])
         .judge(vcs)
-}
-
-/// A refusal for a move the VCS declined: the edits it would have
-/// overwritten, where the repo holds any.
-fn refused_move(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    project: &ProjectName,
-    dir: &Path,
-    error: VcsError,
-) -> anyhow::Error {
-    let held =
-        JudgedCheckout::here(label(project), dir).held_by_edits(vcs, views, Counting::Reported);
-    match held {
-        Ok(Some(held)) => held.judge(vcs).refused(),
-        Ok(None) | Err(_) => anyhow::Error::new(error),
-    }
 }
 
 fn after_project_move(
@@ -739,22 +754,17 @@ pub fn run_create(
     report.into_result()?;
 
     let departure = Departure::of_move(vcs, views, &dir, &start)?;
+    way.take_out_generated(vcs, views, &project)?;
     way.clear(views)?;
-    views
-        .bring_to(
-            vcs,
-            &dir,
-            crate::vcs::BringTo::Switch {
-                branch: crate::vcs::FoundBranch::new_at(
-                    dir.clone(),
-                    new_raw.clone(),
-                    start.clone(),
-                ),
-                departure,
-            },
-            None,
-        )
-        .map_err(|e| refused_move(vcs, views, &project, &dir, e))?;
+    views.bring_to(
+        vcs,
+        &dir,
+        crate::vcs::BringTo::Switch {
+            branch: crate::vcs::FoundBranch::new_at(dir.clone(), new_raw.clone(), start.clone()),
+            departure,
+        },
+        None,
+    )?;
     crate::alignment::forget_branch(vcs, views, &dir, new.as_str())?;
     let replaced = write_created_record(vcs, views, &project, &dir, &new, &record)?;
     if let Lookup::Value(written) = Store::open(vcs, views, &dir)?.view()?.lookup(&new) {
@@ -1119,11 +1129,11 @@ pub fn run_switch(ctx: &WorkspaceContext, request: Switch) -> anyhow::Result<()>
     if current.as_deref() != Some(branch.as_str()) {
         let departure = Departure::of_move(vcs, views, &dir, &destination)?;
         localize_opened(vcs, views, &dir, &opening)?;
+        way.take_out_generated(vcs, views, &project)?;
         way.clear(views)?;
         views
             .switch_to(vcs, &dir, &raw, &destination, departure)
-            .map(drop)
-            .map_err(|e| refused_move(vcs, views, &project, &dir, e))?;
+            .map(drop)?;
     }
     outln!("switched to {branch}");
     after_project_move(views, ctx, &project, &dir, SWITCH)
@@ -1245,6 +1255,7 @@ fn switch_detached(
     report.into_result()?;
 
     let departure = Departure::of_move(vcs, views, dir, &destination)?;
+    way.take_out_generated(vcs, views, project)?;
     way.clear(views)?;
     match views.on(vcs, dir)? {
         On::Branch { tip: Some(_), .. } | On::Detached { .. } => views
@@ -1263,8 +1274,7 @@ fn switch_detached(
             dir,
             "the project repo has no commit to leave".to_owned(),
         )),
-    }
-    .map_err(|e| refused_move(vcs, views, project, dir, e))?;
+    }?;
     let manifest = Manifest::from_path(&dir.join(Manifest::FILE_NAME));
     let aligner = Aligner::open(views, ctx.active_path(), project, Accounting::default())?;
     if let Some(why) = &aligner.corrupt {
@@ -1302,6 +1312,8 @@ mod tests {
                 ("as-judged".to_owned(), b"generated\n".to_vec()),
                 ("edited-since".to_owned(), b"generated\n".to_vec()),
             ],
+            generated: Vec::new(),
+            rwvs: Vec::new(),
         };
 
         judged.clear(&crate::views::Views::new()).unwrap();

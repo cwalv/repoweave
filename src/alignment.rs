@@ -16,9 +16,7 @@ use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role
 use crate::records::{BranchName, Lookup, Record, Store};
 use crate::state_file::StateFile;
 use crate::uncommitted::{Counting, JudgedCheckout};
-use crate::vcs::{
-    project_vcs, CommitSummary, Edit, On, RawRefName, ResolvedRevisionId, Upstream, Vcs,
-};
+use crate::vcs::{project_vcs, CommitSummary, On, RawRefName, ResolvedRevisionId, Upstream, Vcs};
 
 pub const WORKSPACE_STATE_FILE: &str = "rwv-workspace-state";
 
@@ -1624,32 +1622,37 @@ impl Aligner {
         plan: &Plan,
         repo: &dyn std::fmt::Display,
     ) -> anyhow::Result<Vec<Judged>> {
+        let at = JudgedCheckout::here(repo, m.dir);
+        let to = Self::destination(views, m, plan)?;
+        let on_the_way = |to: &ResolvedRevisionId| {
+            at.held_on_the_way(m.vcs, views, to.id(), None, &[])
+                .map(|(held, _)| held)
+        };
         if self.is_aligned(views, m, plan)? {
-            return Ok(Vec::new());
+            let held = match (&plan.target, &to) {
+                (
+                    Target::Branch {
+                        fast_forward_to: Some(_),
+                        ..
+                    },
+                    Some(to),
+                ) => on_the_way(to)?,
+                _ => None,
+            };
+            return Ok(held.map(|held| held.judge(m.vcs)).into_iter().collect());
         }
         let facts: Vec<Fact> = match &plan.target {
             Target::Detached { why, .. } => why.fact().into_iter().collect(),
             _ => Vec::new(),
         };
         let off = self.standing_of(views, m, plan)?;
-        let at = JudgedCheckout::here(repo, m.dir);
         if let Some(stopped) = at.held_by_operation(m.vcs, views)? {
             return Ok(vec![stopped.judge(m.vcs)]);
         }
-        let written = std::cell::OnceCell::new();
-        let at_risk = |edit: &Edit| {
-            edit.is_tracked()
-                && (!self.carry_edits
-                    || match written.get_or_init(|| self.written(views, m, plan)) {
-                        Ok(Some(written)) => written.contains(&edit.path),
-                        Ok(None) => true,
-                        Err(_) => false,
-                    })
+        let edits = match &to {
+            Some(to) if self.carry_edits => on_the_way(to)?,
+            _ => at.held_by_edits(m.vcs, views, Counting::Tracked)?,
         };
-        let edits = at.held_by_edits(m.vcs, views, Counting::Where(&at_risk))?;
-        if let Some(Err(e)) = written.into_inner() {
-            return Err(e);
-        }
         if edits.is_none() && self.may_leave(m, &off) {
             return Ok(Vec::new());
         }
@@ -1685,26 +1688,6 @@ impl Aligner {
                 (Found::Foreign { .. } | Found::Nowhere, _) => None,
             },
         })
-    }
-
-    /// The files the move to the plan's commit writes; `None` where that
-    /// commit is not known, so any file may be one.
-    fn written(
-        &self,
-        views: &crate::views::Views,
-        m: &Member<'_>,
-        plan: &Plan,
-    ) -> anyhow::Result<Option<Vec<String>>> {
-        let Some(to) = Self::destination(views, m, plan)? else {
-            return Ok(None);
-        };
-        let from = views.head(m.vcs, m.dir)?;
-        Ok(Some(
-            views
-                .store_handle(m.vcs, m.dir)?
-                .history()
-                .changed_paths(from.id(), to.id())?,
-        ))
     }
 
     /// The refusal for a member that is not where its plan puts it, `None`

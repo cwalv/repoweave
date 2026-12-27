@@ -77,7 +77,7 @@ Designed: `identity`, `open`, `open_store`, `project_store`, `untouched`, `advic
 
 ### `Untouched` (`src/vcs/untouched.rs`)
 
-Designed: `checkout_state`, `every_difference`, `recorded`, `store_holds`, `repositories_inside`, `logged`, `made_from`, `record_holds`, `own_in_store`, `borrows_from`, `branch_moved`, `move_writes`, `submodule_recorded`, `texts_at`, `who_set`, `recorded_under`, `held`.
+Designed: `checkout_state`, `every_difference`, `recorded`, `store_holds`, `repositories_inside`, `logged`, `made_from`, `record_holds`, `own_in_store`, `borrows_from`, `branch_moved`, `move_writes`, `standing`, `differences_at`, `submodule_recorded`, `texts_at`, `who_set`, `recorded_under`, `held`.
 
 - `branches_held`: which branches a store's checkouts have, asked before every ref that moves, where everything the store holds would be read for it.
 - `work_in`: whether anybody worked in one clone, asked of a clone that stands in a checkout's place, which no walk of a folder comes by.
@@ -105,7 +105,7 @@ Designed: `id`, `view`, `history`, `display_names`, `move_branch`, `set_takes_in
 
 ### `CheckoutOps` (`src/vcs/handle.rs`)
 
-Designed: `dir`, `store`, `is_store_home`, `resolve`, `view`, `plan_bring`, `bring`, `commit`, `integrate`, `resume`, `conflicts`, `keep_edits`, `recover`, `read_backup`, `restore_backup`.
+Designed: `dir`, `store`, `is_store_home`, `resolve`, `view`, `plan_bring`, `in_the_way`, `bring`, `commit`, `integrate`, `resume`, `conflicts`, `keep_edits`, `recover`, `read_backup`, `restore_backup`.
 
 - `ignored`: the files the VCS's ignore rules hide, which a view does not list, since listing them would cost every view's read a walk of ignored directories.
 - `hidden_edits`: which of the files a view gives as not compared differ, since comparing them would cost every view the reading of each.

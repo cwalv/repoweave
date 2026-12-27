@@ -677,6 +677,23 @@ impl crate::vcs::Untouched for FakeVcs {
         unsupported("move_writes")
     }
 
+    fn standing(
+        &self,
+        _at: &crate::whose::change::CheckoutAt,
+        _writes: &crate::whose::facts::Writes,
+    ) -> Result<BTreeMap<String, crate::whose::facts::Standing>, VcsError> {
+        unsupported("standing")
+    }
+
+    fn differences_at(
+        &self,
+        _at: &crate::whose::change::CheckoutAt,
+        _files_at: &CommitId,
+        _paths: &std::collections::BTreeSet<String>,
+    ) -> Result<BTreeMap<String, crate::whose::facts::PathTexts>, VcsError> {
+        unsupported("differences_at")
+    }
+
     fn recorded(
         &self,
         _at: &crate::whose::change::CheckoutAt,

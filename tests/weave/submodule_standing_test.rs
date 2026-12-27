@@ -719,3 +719,39 @@ fn a_seats_submodule_has_the_copies_its_remote_has_and_no_branch_of_the_primarys
         assert_eq!(refs(&seat.app.join(sub)), published, "{sub}");
     }
 }
+
+#[test]
+fn an_update_takes_the_member_along_and_leaves_a_submodule_with_work_of_a_persons() {
+    for new_file in [false, true] {
+        let seat = seat();
+        let canonical = seat.weave.canonical(&seat.member);
+        let one = canonical.join(ONE);
+        let stood = git(&one, &["rev-parse", "HEAD"]);
+        commits_in(&upstream_lib(&seat.weave), 1);
+        let upstream = &seat.weave.upstream_app;
+        git(&upstream.join(ONE), &["pull", "-q", "origin", "main"]);
+        git(upstream, &["commit", "-qam", "move one"]);
+        git(&canonical, &["pull", "-q", "--no-recurse-submodules"]);
+        seat.weave.lock_and_commit_with(&["--dirty"]);
+        let recorded = git(&canonical, &["rev-parse", "HEAD"]);
+        git(&canonical, &["reset", "-q", "--hard", "HEAD~1"]);
+        let file = if new_file { "mine.txt" } else { "lib.txt" };
+        std::fs::write(one.join(file), "mine\n").unwrap();
+
+        let (_, said) = rwv_output(&seat.weave.primary, &["update"]);
+
+        assert_eq!(git(&canonical, &["rev-parse", "HEAD"]), recorded, "{said}");
+        assert_eq!(git(&one, &["rev-parse", "HEAD"]), stood, "{said}");
+        assert_eq!(
+            std::fs::read_to_string(one.join(file)).unwrap(),
+            "mine\n",
+            "{said}"
+        );
+        for line in [
+            format!("{ONE}: submodule left where it stands"),
+            format!("`git commit --all` in {}", seat.member),
+        ] {
+            assert!(said.contains(&line), "no `{line}`: {said}");
+        }
+    }
+}

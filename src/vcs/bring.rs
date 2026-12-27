@@ -59,6 +59,8 @@ pub struct BringPlan {
     /// Paths the bring would not write as planned; under
     /// [`EditsPolicy::Refuse`] a plan holding any is refused by the bring.
     pub held: Vec<Held>,
+    /// New files with the very bytes the move brings.
+    pub(crate) same: Vec<String>,
 }
 
 impl BringPlan {
@@ -77,6 +79,25 @@ impl BringPlan {
     }
 }
 
+/// What stands on the paths a move of a checkout writes, and isn't simply as
+/// the commit it stands on has it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OnTheWay {
+    /// The move is refused over these.
+    pub held: Vec<Held>,
+    /// Unmerged paths whose file is byte for byte as the commit the move starts
+    /// from has it. The move loses nothing there, but an engine may not move
+    /// over them.
+    pub unmerged: Vec<String>,
+    /// Files rwv generates, changed since, which are kept and then written.
+    pub generated: Vec<String>,
+    /// Files as rwv itself left them, in no commit yet, which are written
+    /// unasked.
+    pub rwvs: Vec<String>,
+    /// New files with the very bytes the move brings.
+    pub same: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
     pub path: String,
@@ -87,6 +108,10 @@ pub struct Held {
 pub enum HeldWhy {
     EditedAndMoved,
     InTheWay,
+    /// Something ignored is in the way.
+    Ignored,
+    /// A repository is, which would lose something.
+    Repository,
     NotCompared,
     Unresolved,
     TakenInPart,

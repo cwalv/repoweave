@@ -779,6 +779,19 @@ impl Views {
         handle.plan_bring(&*self.checkout(vcs, dir)?, to)
     }
 
+    /// What a move of the checkout at `dir` to `to` finds in its way, as the
+    /// view held has it.
+    pub fn in_the_way(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        to: &CommitId,
+        files: Option<&crate::whose::parts::ProjectFiles>,
+    ) -> Result<crate::vcs::OnTheWay, VcsError> {
+        let handle = self.handle(vcs, dir)?;
+        handle.in_the_way(&*self.checkout(vcs, dir)?, to, files)
+    }
+
     /// Carry out `plan` in the checkout at `dir`.
     pub fn bring(
         &self,

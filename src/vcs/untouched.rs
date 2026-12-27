@@ -4,10 +4,10 @@ use super::{CommitId, HeldAlone, MadeFrom, RawRefName, StoreView, VcsError};
 use crate::op_state::OpId;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::{
-    BranchMoved, CheckoutState, Folder, OwnInStore, PathTexts, RepositoriesInside, WorkInside,
-    Writes,
+    BranchMoved, CheckoutState, Folder, OwnInStore, PathTexts, RepositoriesInside, Standing,
+    WorkInside, Writes,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 /// Reads that write no file, take no lock, ask no remote and start nothing
@@ -54,6 +54,23 @@ pub trait Untouched {
         from: &CommitId,
         to: &CommitId,
     ) -> Result<Writes, VcsError>;
+
+    /// What stands at each path of `writes` in the checkout at `at`: a
+    /// repository only where it would lose something with its folder.
+    fn standing(
+        &self,
+        at: &CheckoutAt,
+        writes: &Writes,
+    ) -> Result<BTreeMap<String, Standing>, VcsError>;
+
+    /// [`every_difference`](Self::every_difference) at `paths` alone, whose
+    /// texts are the only ones read, for files brought to `files_at`.
+    fn differences_at(
+        &self,
+        at: &CheckoutAt,
+        files_at: &CommitId,
+        paths: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, PathTexts>, VcsError>;
 
     /// Everything in `store` that names a commit.
     fn store_holds(&self, store: &StoreAt) -> Result<StoreHolds, VcsError>;

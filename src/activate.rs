@@ -582,14 +582,14 @@ fn remove_undeclared_links(root: &Path, project: &ProjectName) -> anyhow::Result
 }
 
 /// A restore point taken before what it holds was written over or went.
-struct KeptBefore {
+pub(crate) struct KeptBefore {
     name: String,
     project: String,
     what: Vec<String>,
 }
 
 impl KeptBefore {
-    fn say(&self) {
+    pub(crate) fn say(&self) {
         let line = crate::workspace::spelled_here(format!(
             "rwv restore-point restore {} {}",
             crate::workspace::quoted(Path::new(&self.project)),
@@ -604,7 +604,7 @@ impl KeptBefore {
 }
 
 /// `None` where nothing is to be kept.
-fn keep_before_it_goes(
+pub(crate) fn keep_before_it_goes(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     (dir, project): (&Path, &str),

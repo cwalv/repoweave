@@ -548,6 +548,7 @@ fn take_in_project_branch(
     )?;
 
     let before = Recorded::read(&dir)?;
+    way.take_out_generated(vcs.as_ref(), views, project)?;
     way.clear(views)?;
     views.bring_to(
         vcs.as_ref(),

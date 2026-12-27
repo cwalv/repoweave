@@ -69,6 +69,7 @@ mod trash_test;
 mod weave_moved_test;
 mod weave_root_identity_test;
 mod weave_root_probes_stay_deleted_test;
+mod what_a_move_meets_test;
 mod workspace_test;
 mod workweave_adopt_test;
 mod workweave_autocrlf_test;
