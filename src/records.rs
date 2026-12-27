@@ -820,6 +820,15 @@ impl<'a> Store<'a> {
         })
     }
 
+    /// The branches the local records branch has an entry for.
+    pub fn held_here(&self) -> Result<Vec<String>, VcsError> {
+        let held = match self.local_tip()? {
+            Some(tip) => self.snapshot_at(&tip)?,
+            None => Snapshot::new(),
+        };
+        Ok(held.into_keys().collect())
+    }
+
     /// The records as they stand, the remotes' merged into the local branch
     /// first.
     pub fn settle(&self) -> Result<View, WriteError> {

@@ -1445,6 +1445,10 @@ fn repair_bindings() -> Vec<(&'static str, Binding)> {
             "unanchored-restore-point for",
             Findings(&["unanchored-restore-point"]),
         ),
+        (
+            "stale-branch-record for",
+            Findings(&["stale-branch-record"]),
+        ),
         // --- apply_workspace_repairs -----------------------------------
         (
             "cleared `.rwv-active`",

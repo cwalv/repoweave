@@ -29,9 +29,6 @@
 //! `RWV_TEST_EUID=<uid>` names the user id a workweave removal reads as its
 //! own, so a directory the test owns reads as another user's.
 //!
-//! `RWV_TEST_COMPARE=<file>` makes every removal of a workweave append to
-//! `<file>` how what it answers compares with what `judge` says of it.
-//!
 //! `RWV_TEST_ASK_MS=<n>` gives the remotes of the clones in a checkout `<n>`
 //! milliseconds to answer, so a test need not wait for the limit.
 
@@ -47,7 +44,7 @@ pub(crate) fn point(name: &str) {
 
 pub(crate) fn git_started(command: &std::process::Command) {
     #[cfg(feature = "test-pause")]
-    if let Some(file) = armed::traced("RWV_TEST_GIT_TRACE") {
+    if let Some(file) = std::env::var_os("RWV_TEST_GIT_TRACE") {
         let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy()).collect();
         let dir = command
             .get_current_dir()
@@ -126,18 +123,8 @@ pub(crate) fn asking_limit(limit: std::time::Duration) -> std::time::Duration {
     limit
 }
 
-/// Run `reading` with no pass through a point and no git it starts traced: it
-/// is the test's own, not the verb's.
-#[cfg(feature = "test-pause")]
-pub(crate) fn untraced<T>(reading: impl FnOnce() -> T) -> T {
-    armed::UNTRACED.store(true, std::sync::atomic::Ordering::SeqCst);
-    let read = reading();
-    armed::UNTRACED.store(false, std::sync::atomic::Ordering::SeqCst);
-    read
-}
-
 /// Append `line` to `file`.
-#[cfg(feature = "test-pause")]
+#[cfg(all(test, feature = "test-pause"))]
 pub(crate) fn append(file: &std::path::Path, line: &str) {
     armed::trace_to(file, line);
 }
@@ -145,17 +132,9 @@ pub(crate) fn append(file: &std::path::Path, line: &str) {
 #[cfg(feature = "test-pause")]
 mod armed {
     use std::path::Path;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    pub(super) static UNTRACED: AtomicBool = AtomicBool::new(false);
-
-    pub(super) fn traced(variable: &str) -> Option<std::ffi::OsString> {
-        let file = std::env::var_os(variable)?;
-        (!UNTRACED.load(Ordering::SeqCst)).then_some(file)
-    }
 
     pub(super) fn trace(name: &str) {
-        if let Some(file) = traced("RWV_TEST_PAUSE_TRACE") {
+        if let Some(file) = std::env::var_os("RWV_TEST_PAUSE_TRACE") {
             trace_to(Path::new(&file), name);
         }
     }

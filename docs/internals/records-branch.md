@@ -115,13 +115,12 @@ rename`, `init` and `clone` (the trunk, `declared`), and the drop rule.
 
 `write_dropping` removes, in the commit it writes, each entry the local branch
 already held whose branch the caller's `Droppable` names. `drop_records` in
-`src/branch.rs` is the one `Droppable`: a branch is gone when it exists as no
-local branch, no remote-tracking branch, and as no workspace's aligned branch
-on this machine (`ExistingBranches`). Three guards keep a record from being
-lost in a gap:
+`src/branch.rs` is the one `Droppable`: of the branches it is asked about, one is
+gone when it exists as no local branch, no remote-tracking branch, and as no
+workspace's aligned branch on this machine (`ExistingBranches`). A deletion asks
+about its own branch; `doctor --fix` about each that `stale_records` found. Two
+guards keep a record from being lost in a gap:
 
-- nothing drops after a pruning fetch of the project repo that went
-  unconfirmed;
 - an entry a merge brought in is not among the candidates of the merge that
   brought it, because candidates are the entries the local branch held before
   the fold;

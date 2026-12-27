@@ -1462,6 +1462,10 @@ mod doctor_json {
             pattern: String,
             driver: String,
         },
+        StaleBranchRecord {
+            project: String,
+            branches: Vec<String>,
+        },
     }
 
     #[test]

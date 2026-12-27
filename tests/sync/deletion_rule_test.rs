@@ -682,36 +682,122 @@ fn a_branch_no_repo_holds_is_refused_as_absent() {
 }
 
 #[test]
-fn branch_delete_refuses_a_branch_checked_out_in_a_workweave() {
+fn branch_delete_leaves_a_branch_a_checkout_is_on_and_names_it() {
     let w = weave(&[LIB]);
     let ww = create_workweave(&w.workspace, "feat");
 
-    let out = run(&["branch", "delete", &minted("feat")], &w.workspace);
-
-    assert!(!out.status.success(), "{}", describe(&out));
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("rwv explain checkout"),
-        "{}",
-        describe(&out)
+    let out = run(
+        &["branch", "delete", &minted("feat"), "--json"],
+        &w.workspace,
     );
+
+    assert_eq!(out.status.code(), Some(3), "{}", describe(&out));
+    let doc = json(&out);
+    let left = survivor(&doc, LIB);
+    assert_eq!(left["reason"], "checked-out");
+    let detail = left["detail"][0].as_str().unwrap();
+    assert!(detail.contains("is on it"), "{detail}");
     assert!(ww.exists());
     assert!(has_branch(&w.workspace.join(LIB), &minted("feat")));
+    assert!(recorded(&w.workspace, &minted("feat")));
 }
 
 #[test]
-fn branch_delete_refuses_a_branch_other_records_land_into() {
+fn branch_delete_leaves_a_branch_another_lands_into_and_the_line_it_prints_frees_it() {
     let w = weave(&[LIB]);
     feature_branch(&w, "feat", &[LIB]);
     common::git_in(project_dir(&w.workspace), &["branch", "child", "main"]);
     common::record_feature(&project_dir(&w.workspace), "child", "feat");
 
+    let out = run(&["branch", "delete", "feat", "--json"], &w.workspace);
+
+    assert_eq!(out.status.code(), Some(3), "{}", describe(&out));
+    let doc = json(&out);
+    let left = survivor(&doc, &format!("projects/{PROJECT}"));
+    assert_eq!(left["reason"], "dependents");
+    let detail = left["detail"][0].as_str().unwrap();
+    let line = "rwv branch set-mode child feature --target main";
+    assert!(detail.contains(line), "{detail}");
+    assert!(has_branch(&project_dir(&w.workspace), "feat"));
+    assert!(recorded(&w.workspace, "feat"));
+
+    let words: Vec<&str> = line.split(' ').skip(1).collect();
+    succeed(&words, &w.workspace);
+    succeed(&["branch", "delete", "feat"], &w.workspace);
+    assert!(!has_branch(&project_dir(&w.workspace), "feat"));
+}
+
+#[test]
+fn branch_delete_of_what_landed_here_asks_no_remote() {
+    let w = weave(&[LIB]);
+    feature_branch(&w, "feat", &[LIB]);
+    let lib = w.workspace.join(LIB);
+    common::git_in(&lib, &["push", "-q", "origin", "feat"]);
+    common::take_offline(&lib);
+
+    succeed(&["branch", "delete", "feat"], &w.workspace);
+
+    assert!(!has_branch(&lib, "feat"));
+    assert!(!recorded(&w.workspace, "feat"));
+}
+
+#[test]
+fn a_push_branch_that_landed_only_here_stays_and_is_told_unless_its_repo_is_named() {
+    let w = weave(&[LIB]);
+    feature_branch(&w, "feat", &[LIB]);
+    let lib = w.workspace.join(LIB);
+    common::git_in(&lib, &["switch", "-q", "feat"]);
+    commit_in(&lib, "work.txt");
+    common::git_in(&lib, &["push", "-q", "origin", "feat"]);
+    common::git_in(&lib, &["switch", "-q", "main"]);
+    common::git_in(&lib, &["merge", "-q", "--ff-only", "feat"]);
+
+    let flags = ["--discard-unlanded", "--delete-remote"];
+    let args = [&["branch", "delete", "feat"][..], &flags].concat();
+    let said = describe(&succeed(&args, &w.workspace));
+
+    assert!(!has_branch(&lib, "feat"));
+    assert!(bare_has(bare_of(&w, LIB), "feat"), "{said}");
+    let told = format!("published: {LIB}: origin's copy of feat holds commits main does not reach");
+    assert!(said.contains(&told), "{said}");
+}
+
+/// A colleague's branch, fetched once and gone at the remote since: what
+/// asks the remote for the branch in hand leaves the last hold on its commits.
+#[test]
+fn branch_delete_prunes_no_other_branch() {
+    let w = weave(&[LIB]);
+    feature_branch(&w, "feat", &[LIB]);
+    let lib = w.workspace.join(LIB);
+    common::git_in(&lib, &["switch", "-q", "feat"]);
+    commit_in(&lib, "work.txt");
+    common::git_in(&lib, &["push", "-q", "origin", "feat", "feat:theirs"]);
+    common::git_in(&lib, &["switch", "-q", "main"]);
+    let bare = bare_of(&w, LIB);
+    common::git_in(bare, &["branch", "-D", "theirs"]);
+    common::git_in(bare, &["branch", "-D", "feat"]);
+
     let out = run(&["branch", "delete", "feat"], &w.workspace);
 
-    assert!(!out.status.success(), "{}", describe(&out));
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("child"), "{stderr}");
-    assert!(stderr.contains("rwv explain target"), "{stderr}");
-    assert!(has_branch(&project_dir(&w.workspace), "feat"));
+    assert_eq!(out.status.code(), Some(3), "{}", describe(&out));
+    let copies = common::git_in(&lib, &["branch", "-r"]);
+    assert!(copies.contains("origin/theirs"), "{copies}");
+    assert!(!copies.contains("origin/feat"), "{copies}");
+}
+
+#[test]
+fn branch_delete_of_a_name_that_is_only_recorded_drops_the_record() {
+    let w = weave(&[LIB]);
+    feature_branch(&w, "feat", &[]);
+    common::git_in(project_dir(&w.workspace), &["branch", "-D", "feat"]);
+
+    let out = succeed(&["branch", "delete", "feat"], &w.workspace);
+
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("dropped the record of feat"), "{said}");
+    assert!(!recorded(&w.workspace, "feat"));
+    let again = run(&["branch", "delete", "feat"], &w.workspace);
+    ends_in_route(&again, "name");
 }
 
 #[test]
@@ -1193,6 +1279,8 @@ fn a_declaration_the_rules_own_fetch_brings_in_keeps_the_member_branch() {
     let w = weave(&[LIB]);
     feature_branch(&w, "feat", &[LIB]);
     let project = project_dir(&w.workspace);
+    let lib = w.workspace.join(LIB);
+    common::git_in(&lib, &["push", "-q", "origin", "feat"]);
     common::git_in(&project, &["push", "-q", "origin", "feat"]);
     common::git_in(&project, &["switch", "-q", "-c", "line"]);
     let manifest = std::fs::read_to_string(project.join("rwv.toml")).unwrap();
@@ -1207,13 +1295,21 @@ fn a_declaration_the_rules_own_fetch_brings_in_keeps_the_member_branch() {
     common::git_in(&project, &["branch", "-D", "line"]);
     common::git_in(&project, &["update-ref", "-d", "refs/remotes/origin/line"]);
 
-    let out = run(&["branch", "delete", "feat", "--json"], &w.workspace);
+    let out = run(
+        &["branch", "delete", "feat", "--delete-remote"],
+        &w.workspace,
+    );
 
-    assert!(out.status.success(), "{}", describe(&out));
+    let said = describe(&out);
     assert!(
-        has_branch(&w.workspace.join(LIB), "feat"),
+        said.contains(&format!("{LIB}: protected declared")),
+        "{said}"
+    );
+    assert!(
+        has_branch(&lib, "feat") && bare_has(bare_of(&w, LIB), "feat"),
         "`line`, fetched by the rule, declares lib's `feat`"
     );
+    assert!(has_branch(&project, "feat"));
 }
 
 #[test]

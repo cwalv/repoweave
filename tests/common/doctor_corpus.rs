@@ -334,6 +334,7 @@ pub fn case_token(v: &CheckViolation) -> String {
             SubmoduleCommitKind::Unfetched => "uninitialized-submodule/unfetched".into(),
         },
         CheckViolation::PhantomMergeDriver { .. } => "phantom-merge-driver".into(),
+        CheckViolation::StaleBranchRecord { .. } => "stale-branch-record".into(),
     }
 }
 
@@ -1191,6 +1192,10 @@ pub fn corpus() -> Vec<CheckViolation> {
             repo: repo(),
             pattern: "rwv.lock".into(),
             driver: "rwv-nope".into(),
+        },
+        CheckViolation::StaleBranchRecord {
+            project: project(),
+            branches: vec!["gone".into()],
         },
     ]);
     v

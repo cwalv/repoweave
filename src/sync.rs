@@ -8938,10 +8938,9 @@ fn retire_feature_in_primary(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         return Ok(());
     }
     let remote_deletes = crate::deletion::RemoteDeletes::default();
-    let delete = || {
-        #[cfg(feature = "test-pause")]
-        crate::whose::compared::removes();
-        let request = crate::deletion::Request {
+    let outcome = crate::deletion::delete_branch(
+        views,
+        crate::deletion::Request {
             primary: ctx.cwd_ctx.primary_path(),
             project,
             branch: feature.clone(),
@@ -8949,15 +8948,8 @@ fn retire_feature_in_primary(ctx: &OpContext<'_>) -> anyhow::Result<()> {
             discard_unlanded: None,
             remote_deletes: &remote_deletes,
             verb: "land",
-        };
-        crate::deletion::Rule::open(views, request)?.apply(views)
-    };
-    #[cfg(feature = "test-pause")]
-    let delete = || {
-        let primary = ctx.cwd_ctx.primary_path();
-        crate::workweave::compared::a_branch(primary, project, &feature, &target, delete)
-    };
-    let outcome = delete()?;
+        },
+    )?;
     if ctx.handler.emit_text() {
         outcome.print();
     }

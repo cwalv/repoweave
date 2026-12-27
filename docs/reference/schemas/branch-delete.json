@@ -7,7 +7,6 @@
     "$schema",
     "branch",
     "deleted",
-    "landed_on",
     "published",
     "records_dropped",
     "survivors"
@@ -26,8 +25,11 @@
       }
     },
     "landed_on": {
-      "description": "The branch the deleted branches were judged landed against.",
-      "type": "string"
+      "description": "The branch the deleted branches were judged landed against; absent where only a record was left to delete.",
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "published": {
       "description": "Push branches left on their remotes, for the operator to delete.",

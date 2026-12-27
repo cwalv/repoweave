@@ -174,8 +174,8 @@ The others follow.
 
 | State | Means | Refused by |
 |---|---|---|
-| `in another workspace` | a workweave's checkout derives from the clone, named; or the branch is checked out there, the primary's own checkout included, or was and the directory is gone, the workweave still holding it | `rwv member remove --delete`, in the primary; replay's prune of a dropped member there; `rwv branch delete`, `rwv switch` and `rwv workweave create --branch`, for a project branch checked out in another workspace; `rwv sync`, for a member branch it would move; `rwv land`, for a receiving branch, or from the primary the target |
-| `in a raw linked checkout` | a linked checkout no workweave records derives from the clone, named by path; or the branch is checked out there | `rwv member remove --delete`, in the primary; replay's prune of a dropped member there; `rwv branch delete`, for a branch checked out in a raw linked checkout; `rwv land`, for a receiving branch, or from the primary the target |
+| `in another workspace` | a workweave's checkout derives from the clone, named; or the branch is checked out there, the primary's own checkout included, or was and the directory is gone, the workweave still holding it | `rwv member remove --delete`, in the primary; replay's prune of a dropped member there; `rwv switch` and `rwv workweave create --branch`, for a project branch checked out in another workspace; `rwv sync`, for a member branch it would move; `rwv land`, for a receiving branch, or from the primary the target |
+| `in a raw linked checkout` | a linked checkout no workweave records derives from the clone, named by path; or the branch is checked out there | `rwv member remove --delete`, in the primary; replay's prune of a dropped member there; `rwv land`, for a receiving branch, or from the primary the target |
 
 **Choices.** Each state's choices print under `choices:` in this order, with a directory named where a choice does not run where the verb did. A state with no row here prints none.
 
@@ -349,7 +349,7 @@ The others follow.
 | `unreadable` | the branch's entry on the records branch does not read as a record, with why and the rwv release that wrote it when its commit names one; other branches' entries read as usual | every verb that reads the branch's record, among them: `rwv lock` |
 | `cycle` | the branch's target chain returns to it, listed from the branch | `rwv branch set-mode`, for a `--target` that would close one; every verb that reads the record of a branch a merge of records put on one, among them: `rwv branch delete` and `rwv push` |
 | `gone` | the branch the record lands into exists nowhere: not as a local branch, nor on a remote as last fetched; or the record was published on a remote where that branch is not, so the local branch of that name is another branch | `rwv land` and `rwv sync`, for the target its record names, before anything moves; `rwv branch list` reports it |
-| `dependents` | another branch's record names this branch as the one it lands into, one line for each such branch; deleting this one would leave that record naming a branch that is gone, and resetting it would leave that branch's work built on commits this one no longer holds | `rwv branch delete` and `rwv workweave delete`; `rwv sync --reset-to-target`, `rwv pull --reset-to-upstream` and `rwv update --remote --reset-to-upstream`, where another weave branch lands into the branch it resets; `rwv branch set-mode`, declaring this branch where such a branch holds commits of it its own target lacks; `rwv land --retire` instead records each such branch as landing into the target it landed into, and a rebase carries each along or leaves it where it stands |
+| `dependents` | another branch's record names this branch as the one it lands into, one line for each such branch; resetting this one would leave that branch's work built on commits this one no longer holds | `rwv sync --reset-to-target`, `rwv pull --reset-to-upstream` and `rwv update --remote --reset-to-upstream`, where another weave branch lands into the branch it resets; `rwv branch set-mode`, declaring this branch where such a branch holds commits of it its own target lacks; `rwv land --retire` instead records each such branch as landing into the target it landed into, and a rebase carries each along or leaves it where it stands |
 | `dependent lacks the tip` | a branch whose record names this branch as the one it lands into holds work of its own built on an older commit of this branch: in the repos listed it lacks this branch's tip. A rebase of this branch replays its commits as new ones, and that branch's work would be left on the old ones, which this branch would no longer hold; where it is checked out nowhere, or where its workspace records no commit it took in, nothing says where its own work begins, so the rebase cannot carry it. Nothing moves. A dependent holding nothing of its own is carried along instead, and one whose workspace records what it took in is left where it stands, whatever it holds, for its own next `rwv sync` | `rwv sync` and `rwv land`, where it would rebase this branch; nothing moves |
 | `dependent checked out elsewhere` | a branch whose record names this branch as the one it lands into is checked out where it cannot be left to take the rebase in itself: in a checkout outside a workspace, in a workspace where an operation stands, or in one that records no commit it took in for a repo the rebase moves. The rebase replays this branch's commits as new ones, and that branch's work would be left on the old ones with nothing recording where its own work begins. Nothing moves. A dependent checked out in a workspace that records what it took in is left where it stands instead, whatever it holds, and its own next `rwv sync` carries it | `rwv sync` and `rwv land`, where it would rebase this branch; nothing moves |
 | `dependent on another machine` | a branch whose record names this branch as the one it lands into is here only as a remote's copy, published from another machine with its record, holding commits this branch's tip lacks: a rebase of this branch replays its commits as new ones, that work would be left on the old ones, and no verb here moves it. A copy this branch's tip already holds has landed: it is reported, not refused | `rwv sync` and `rwv land`, where it would rebase this branch; nothing moves |
@@ -388,8 +388,6 @@ The others follow.
 | `dependents` | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
 | `dependents` | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land --retire` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
 | `dependents` | open it | `rwv workweave create <ww> --branch <W>` | here | moves only what alignment moves |
-| `dependents`, for `rwv branch delete` | record `<dep>` as landing into `<T>` instead | `rwv branch set-mode <dep> feature --target <T>` | any workspace | records only, and refuses where `<dep>` holds work `<T>` lacks |
-| `dependents`, for `rwv workweave delete` | record `<dep>` as landing into `<T>` instead | `rwv branch set-mode <dep> feature --target <T>` | any workspace | records only, and refuses where `<dep>` holds work `<T>` lacks |
 | `dependent lacks the tip` | C36: take the target's new work in first | `rwv sync` | the dependent's workspace, on its machine | by the target's setting; `rwv abort` undoes it |
 | `dependent lacks the tip` | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
 | `dependent lacks the tip` | open it | `rwv workweave create <ww> --branch <W>` | here | moves only what alignment moves |
@@ -723,7 +721,7 @@ there.
 
 **Means.** a workweave's checkout derives from the clone, named; or the branch is checked out there, the primary's own checkout included, or was and the directory is gone, the workweave still holding it
 
-**Refused by.** `rwv member remove --delete`, in the primary; replay's prune of a dropped member there; `rwv branch delete`, `rwv switch` and `rwv workweave create --branch`, for a project branch checked out in another workspace; `rwv sync`, for a member branch it would move; `rwv land`, for a receiving branch, or from the primary the target
+**Refused by.** `rwv member remove --delete`, in the primary; replay's prune of a dropped member there; `rwv switch` and `rwv workweave create --branch`, for a project branch checked out in another workspace; `rwv sync`, for a member branch it would move; `rwv land`, for a receiving branch, or from the primary the target
 
 **Choices.**
 
@@ -738,7 +736,7 @@ there.
 
 **Means.** a linked checkout no workweave records derives from the clone, named by path; or the branch is checked out there
 
-**Refused by.** `rwv member remove --delete`, in the primary; replay's prune of a dropped member there; `rwv branch delete`, for a branch checked out in a raw linked checkout; `rwv land`, for a receiving branch, or from the primary the target
+**Refused by.** `rwv member remove --delete`, in the primary; replay's prune of a dropped member there; `rwv land`, for a receiving branch, or from the primary the target
 
 **Choices.**
 
@@ -1347,9 +1345,9 @@ there.
 
 ### `target/dependents`
 
-**Means.** another branch's record names this branch as the one it lands into, one line for each such branch; deleting this one would leave that record naming a branch that is gone, and resetting it would leave that branch's work built on commits this one no longer holds
+**Means.** another branch's record names this branch as the one it lands into, one line for each such branch; resetting this one would leave that branch's work built on commits this one no longer holds
 
-**Refused by.** `rwv branch delete` and `rwv workweave delete`; `rwv sync --reset-to-target`, `rwv pull --reset-to-upstream` and `rwv update --remote --reset-to-upstream`, where another weave branch lands into the branch it resets; `rwv branch set-mode`, declaring this branch where such a branch holds commits of it its own target lacks; `rwv land --retire` instead records each such branch as landing into the target it landed into, and a rebase carries each along or leaves it where it stands
+**Refused by.** `rwv sync --reset-to-target`, `rwv pull --reset-to-upstream` and `rwv update --remote --reset-to-upstream`, where another weave branch lands into the branch it resets; `rwv branch set-mode`, declaring this branch where such a branch holds commits of it its own target lacks; `rwv land --retire` instead records each such branch as landing into the target it landed into, and a rebase carries each along or leaves it where it stands
 
 **Choices.**
 
@@ -1358,8 +1356,6 @@ there.
 | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
 | C35: land `<dep>` into its target first, so its work lands there and is rewritten with it (a landed one: retire it) | `rwv land --retire` | the dependent's workspace, on its machine | nothing of `<dep>`'s is left on commits its target no longer holds |
 | open it | `rwv workweave create <ww> --branch <W>` | here | moves only what alignment moves |
-| record `<dep>` as landing into `<T>` instead (for `rwv branch delete`) | `rwv branch set-mode <dep> feature --target <T>` | any workspace | records only, and refuses where `<dep>` holds work `<T>` lacks |
-| record `<dep>` as landing into `<T>` instead (for `rwv workweave delete`) | `rwv branch set-mode <dep> feature --target <T>` | any workspace | records only, and refuses where `<dep>` holds work `<T>` lacks |
 
 ### `target/dependent lacks the tip`
 

@@ -4972,9 +4972,9 @@ pub fn member_pin_names_a_branch_only_the_remote_has() -> Scenario {
     )
 }
 
-pub fn branch_delete_of_a_name_nowhere_offers_no_fetch() -> Scenario {
+pub fn branch_delete_of_a_branch_removed_by_hand_drops_its_record() -> Scenario {
     scenario(
-        "branch delete: a branch removed by hand refuses without offering a fetch",
+        "branch delete: a branch removed by hand leaves a record, which goes",
         vec![
             Step::git(&a(), Repo::Proj, &["branch", "pay"]),
             Step::rwv(
@@ -4983,6 +4983,13 @@ pub fn branch_delete_of_a_name_nowhere_offers_no_fetch() -> Scenario {
             )
             .expect(Exit::Succeeds),
             Step::git(&a(), Repo::Proj, &["branch", "-D", "pay"]),
+            Step::rwv(&a(), &["branch", "delete", "pay"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::RecordIs {
+                    machine: Machine::A,
+                    branch: "pay",
+                    record: None,
+                }),
             Step::rwv(&a(), &["branch", "delete", "pay"])
                 .expect(Exit::refuses(Repo::Proj, State::NameNoSuchBranch))
                 .claim(Claim::OutputLacks("rwv fetch"))
@@ -30634,8 +30641,8 @@ pub fn stack_cycle() -> Scenario {
                 .claim(Claim::OutputContains("rwv branch set-mode")),
             set_mode(b(), "y", "main"),
             Step::rwv(&b(), &["branch", "delete", "y"])
-                .expect(Exit::refuses(Repo::Proj, State::TargetDependents))
-                .claim(Claim::JudgedOnly(Repo::Proj, State::TargetDependents)),
+                .expect(Exit::Code(3))
+                .claim(Claim::OutputContains("x lands into it")),
         ],
     )
 }
@@ -30643,7 +30650,7 @@ pub fn stack_cycle() -> Scenario {
 /// `stack-remote-dependent`: B publishes `w2`, landing into A's published
 /// `w1`. A's `w1` `sync` under a moved `linear` `main` reads `w2` as on
 /// another machine: nothing moves, and C35 (on its machine) is printed, no
-/// rebind; A's `branch delete w1` refuses too, printing the same C35 and
+/// rebind; A's `branch delete w1` leaves it too, naming the landing there and
 /// neither opening nor rebinding `w2` here. Once A rebinds `w2` here, a
 /// record of this machine alone that a push of it would publish, the sync
 /// carries nothing and passes.
@@ -30709,7 +30716,7 @@ pub fn stack_remote_dependent() -> Scenario {
             .claim(Claim::OutputLacks("set-mode"))
             .claim(Claim::LocalStateUnchanged(ww("w1"))),
         Step::rwv(&a(), &["branch", "delete", "w1"])
-            .expect(Exit::refuses(Repo::Proj, State::TargetDependents))
+            .expect(Exit::Code(3))
             .claim(Claim::OutputContains("rwv land"))
             .claim(Claim::OutputLacks("set-mode"))
             .claim(Claim::OutputLacks("workweave create"))

@@ -5,11 +5,11 @@ use super::*;
 use crate::diagnosis::{Report, State};
 use crate::records::BranchName;
 use crate::vcs::{CommitId, NestedHolds, RestorePointMark};
-use crate::whose::change::{CheckoutAt, RecordAt, RootAt, Thing, Words};
-use crate::whose::facts::{Facts, Stands};
-use crate::whose::removal::{Asked, CheckoutGoes, Removal, Said};
-use crate::whose::{judge, said, Hold, Kept, Noted, Persons, Verdict};
-use std::collections::{BTreeMap, BTreeSet};
+use crate::whose::change::{CheckoutAt, RecordAt, RootAt, Thing};
+use crate::whose::facts::Stands;
+use crate::whose::removal::{Asked, CheckoutGoes, Judged, Removal, Said};
+use crate::whose::{said, Hold, Kept, Noted, Persons};
+use std::collections::BTreeSet;
 
 /// The flags given that let go of what is asked about.
 #[derive(Clone, Copy, Default)]
@@ -67,64 +67,6 @@ pub(crate) struct Removing<'a> {
     pub(crate) discards: Discards,
     pub(crate) remote_deletes: &'a crate::deletion::RemoteDeletes,
     pub(crate) deleter: Deleter,
-}
-
-/// Everything that goes, each thing with what is to become of it.
-struct Judged {
-    plan: Removal,
-    facts: Facts,
-    words: Words,
-    verdicts: BTreeMap<Thing, Verdict>,
-}
-
-impl Judged {
-    fn of(plan: Removal, facts: Facts, words: Words) -> Self {
-        let changes = plan.changes();
-        let verdicts = judge(&facts, &changes, &words);
-        let things = changes.iter().map(crate::whose::change::Change::thing);
-        Self {
-            verdicts: things.zip(verdicts).collect(),
-            plan,
-            facts,
-            words,
-        }
-    }
-
-    fn checkout(&self, goes: &CheckoutGoes) -> &Verdict {
-        &self.verdicts[&Thing::Checkout(goes.at.clone())]
-    }
-
-    fn stands(&self, goes: &CheckoutGoes) -> Option<&Stands> {
-        self.facts
-            .state
-            .of(&goes.at)
-            .ok()
-            .map(|state| &state.stands)
-    }
-
-    /// Each root entry with what is to become of it.
-    fn entries(&self) -> impl Iterator<Item = (&str, &Verdict)> {
-        self.verdicts
-            .iter()
-            .filter_map(|(thing, verdict)| match thing {
-                Thing::Entry(at) => Some((at.name.as_str(), verdict)),
-                _ => None,
-            })
-    }
-
-    /// Whether what a remote has of anything that goes was to be told.
-    fn asked_of_remotes(&self) -> bool {
-        self.facts.at_remote.all().next().is_some()
-    }
-
-    /// Whether a branch stays that may have landed since its remotes were asked.
-    fn waits_for_remotes(&self) -> bool {
-        self.verdicts.values().any(|verdict| {
-            let held = verdict.held().map(|(by, _)| by).unwrap_or_default();
-            held.iter()
-                .any(|hold| matches!(hold, Hold::NotLanded { .. }))
-        })
-    }
 }
 
 /// What a removal is refused over: the lines judged of a repo's state, and
@@ -844,24 +786,9 @@ impl<'a> Removing<'a> {
         };
         let mut asked_one = self.discards.unpublished.is_none() && judged.asked_of_remotes();
         if let Some(rule) = &mut rule {
-            if judged.waits_for_remotes() || self.remote_deletes.any() {
-                asked_one = true;
-                rule.ask_remotes(views)?;
-                let Judged {
-                    mut plan,
-                    mut facts,
-                    words,
-                    ..
-                } = judged;
-                plan.branches_again(views, &asked, &mut facts)?;
-                let branches = plan.words(&self.discards.said(), &facts);
-                let words = Words {
-                    refs: branches.refs,
-                    remote_tips: branches.remote_tips,
-                    ..words
-                };
-                judged = Judged::of(plan, facts, words);
-            }
+            let is_asked;
+            (judged, is_asked) = rule.settled(views, &asked, &self.discards.said(), judged)?;
+            asked_one |= is_asked;
         }
         if stands && asked_one {
             self.judge_entries_since(&self.asked(vcs, &roots, None), &mut judged)?;

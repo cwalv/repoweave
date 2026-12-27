@@ -2497,8 +2497,8 @@ fn already_ended(shape: &Shape, point: &str) -> bool {
 /// How the end state of a cell killed at `point` differs from an unkilled
 /// run's, as [`line_diff`] prints it. A retiring landing killed as it writes
 /// the records has deleted the seat's branch and not yet dropped its record;
-/// the next `rwv branch delete` anywhere drops it
-/// (`a_stale_record_stays_when_another_workweave_goes_until_a_branch_delete`); a workweave delete
+/// the next `rwv doctor --fix` drops it
+/// (`a_stale_record_stays_when_another_workweave_goes_until_a_doctor_fix`); a workweave delete
 /// killed there, or as it takes the project checkout's scratch once the
 /// members' branches are gone (a clean member takes none), leaves the same. Killed there, at its end, or with its seat
 /// moved into the trash, the next `rwv doctor --fix` keeps the seat's two
@@ -4433,7 +4433,7 @@ fn every_shape_aborts_and_continues_once_after_a_doctor_fix_elsewhere() {
 }
 
 #[test]
-fn a_stale_record_stays_when_another_workweave_goes_until_a_branch_delete() {
+fn a_stale_record_stays_when_another_workweave_goes_until_a_doctor_fix() {
     let mut steps = linear_seat();
     steps.push(create("w2"));
     steps.push(Step::rwv_paused(
@@ -4458,7 +4458,6 @@ fn a_stale_record_stays_when_another_workweave_goes_until_a_branch_delete() {
         .expect(Exit::refuses(Repo::Proj, State::TargetDependents))
         .claim(Claim::OutputContains("proj--w2 lands into main"))
         .claim(Claim::OutputLacks("proj--w1")),
-        Step::rwv(&a(), &["doctor", "--fix"]).expect(Exit::Succeeds),
         Step::rwv(&a(), &["workweave", "delete", "w2"])
             .expect(Exit::Succeeds)
             .claim(Claim::RecordIs {
@@ -4469,9 +4468,7 @@ fn a_stale_record_stays_when_another_workweave_goes_until_a_branch_delete() {
                     as_mode: Mode::Declared,
                 }),
             }),
-        Step::rwv(&a(), &["branch", "create", "other"]).expect(Exit::Succeeds),
-        Step::rwv(&a(), &["switch", "main"]).expect(Exit::Succeeds),
-        Step::rwv(&a(), &["branch", "delete", "other"])
+        Step::rwv(&a(), &["doctor", "--fix"])
             .expect(Exit::Succeeds)
             .claim(Claim::RecordIs {
                 machine: Machine::A,

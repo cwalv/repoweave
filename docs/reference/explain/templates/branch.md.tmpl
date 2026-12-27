@@ -215,14 +215,15 @@ is not a feature needs), when no live lock pins a commit that only it reaches,
 and, for the project branch, when its published copy has landed or holds no
 change that branch does not carry, and no member branch that belongs survives. Members are judged first. Otherwise it survives
 with its record, reported with its reason: `unlanded`, `pinned`, `open-head`,
-`members` or `unconfirmed`. The exit status is then **3**, and `--json` lists
-each survivor and why. A branch is a target's: `<T>` needs a record that reads
+`members`, `dependents` (another branch lands into it; the line that retargets
+that one is printed), `checked-out` (a checkout is on it, named), `unread` or
+`unconfirmed`. The exit status is then **3**, and `--json` lists each survivor
+and why. A branch is a target's: `<T>` needs a record that reads
 (`target` `unrecorded` otherwise).
 
-Refused, before anything changes: a `<W>` checked out in any workspace
-(`checkout`), a `<W>` other branches' records land into (`target`
-`dependents`, one line for each), and a `<W>` that is not a feature with no
-`--target` (`target` `no target`).
+A `<W>` that is not a feature is refused with no `--target` (`target` `no
+target`), before anything changes. A `<W>` that no repo has a branch of, and
+that is only recorded, loses its record, whatever that says.
 
 - A declared line that is being given up unlanded is recorded as a feature
   first, `rwv branch set-mode <W> feature --target <T>`, which makes it an
@@ -247,15 +248,16 @@ Refused, before anything changes: a `<W>` checked out in any workspace
   its answer listed) and the rule goes on. A branch is never landed on a
   branch of its own name.
 
-The rule starts with a pruning fetch of only the remotes these branches have an
-upstream or a push branch on. A branch on a remote that could not be fetched is
-kept (`unconfirmed`), and nothing on it is deleted remotely. A branch never
-published is judged on local refs, offline too.
+What has landed here as last fetched is deleted offline too. Where something
+has not, or a push branch is to go, the rule first fetches from the remotes
+these branches have an upstream or a push branch on. That fetch prunes the copy
+of `<W>` where the remote has it no more, and no other branch's. A remote that
+does not answer is named beside what stays.
 
-When a branch is gone locally and from every remote, with no workspace of this
-machine aligned for it, its entry on the records branch is dropped in the same
-write: an entry is a file at the branch's name, so a stale `a` would block
-recording `a/b`.
+The record goes with the branch, unless a remote still has a copy of it or a
+workspace of this machine is aligned for it. Records of other branches stay;
+`rwv doctor` lists those whose branch exists nowhere, and `--fix` drops them.
+An entry is a file at the branch's name, so a stale `a` blocks recording `a/b`.
 
 ## Invocation
 
@@ -302,7 +304,7 @@ Schema:
 
 {{SCHEMA}}
 
-The delete's carries `branch`, `landed_on`, `deleted` (`path`, `branch`, `site`,
+The delete's carries `branch`, `landed_on` (absent where only a record went), `deleted` (`path`, `branch`, `site`,
 `because` and the `restore_point` kept first, when there was one), `survivors` (`path`,
 `branch`, `reason`, `detail`), `published` (the push branches left on their
 remotes, for the operator to delete) and `records_dropped`. On stderr each
@@ -420,14 +422,6 @@ rwv branch delete feat-x --discard-unlanded --delete-remote
   the branch. Open it with `rwv switch <W>`, or use another name.
 - *push-branch diverged* with `rwv branch create` — the branch it would start
   at has diverged from its upstream; `--at <T>` starts from this clone's.
-- *target dependents* — other branches' records land into the branch, one line
-  for each. Land the branch with `rwv land --retire`, which records each
-  dependent as landing into the target the branch landed into; or retarget a
-  dependent with `rwv branch set-mode <dep> feature --target <T>` (refused as
-  `holds unlanded work` where it would strand commits), or land it into the
-  branch first, `rwv land` in its workspace. `rwv workweave create --branch
-  <dep>` opens a dependent checked out nowhere, and `rwv sync --recurse` brings
-  a stack of workweaves up to date (`rwv explain sync`).
 - *target holds unlanded work* with `set-mode` — the branch holds commits of the
   feature it lands into that the feature has not landed. Land the branch into
   the feature first, `rwv land` in its workspace, then retire it with `rwv land

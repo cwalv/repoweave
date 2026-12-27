@@ -6,7 +6,7 @@
 //!
 //! **Sites.** Production lines of `src/` (comment lines and `#[cfg(test)]`
 //! items dropped), outside `src/bin/` — other binaries, whose errors never
-//! reach rwv's funnel — and outside [`READS_ALONE`]. A site is: a judged state named as
+//! reach rwv's funnel. A site is: a judged state named as
 //! `State::<variant>`, recorded as `<axis> <state>`; a `RefusalKind` within
 //! three lines of a `refuse!` / `refusal(` / `refusing(` / `under_verb(` /
 //! `refused.say(`, or a `RefusalKind` a match arm yields, recorded as its token; an `untokened!(<Class>, …)`, recorded as `(untokened:<class>)`; or a
@@ -37,9 +37,6 @@ use std::path::{Path, PathBuf};
 pub type Census = BTreeMap<(String, String, String), usize>;
 
 pub const BARE: &str = "(bare)";
-
-/// In the test build alone, and reads what a verb refused with.
-pub const READS_ALONE: &str = "src/whose/compared.rs";
 
 /// Production lines of one file: `(line_number, text)`.
 pub fn production_lines(body: &str) -> Vec<(usize, &str)> {
@@ -306,7 +303,7 @@ pub fn sites(member: &Path) -> Vec<(String, usize, String)> {
     let mut out = Vec::new();
     for file in files {
         let rel = relative(member, &file);
-        if rel.starts_with("src/bin/") || rel == READS_ALONE {
+        if rel.starts_with("src/bin/") {
             continue;
         }
         let body = std::fs::read_to_string(&file).expect("a source file is readable");

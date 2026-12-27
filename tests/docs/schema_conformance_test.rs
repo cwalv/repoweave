@@ -2372,7 +2372,7 @@ fn branch_delete_corpus() -> Vec<(&'static str, Value)> {
             value(BranchDeleteJsonOutput {
                 schema_url: BRANCH_DELETE_SCHEMA_URL.to_owned(),
                 branch: "proj--feat-a".to_owned(),
-                landed_on: "main".to_owned(),
+                landed_on: Some("main".to_owned()),
                 outcome: Outcome {
                     deleted: deleted_by_every_ground(),
                     survivors: survivors_of_every_reason(),
@@ -2386,8 +2386,20 @@ fn branch_delete_corpus() -> Vec<(&'static str, Value)> {
             value(BranchDeleteJsonOutput {
                 schema_url: BRANCH_DELETE_SCHEMA_URL.to_owned(),
                 branch: "proj--feat-a".to_owned(),
-                landed_on: "main".to_owned(),
+                landed_on: Some("main".to_owned()),
                 outcome: Outcome::default(),
+            }),
+        ),
+        (
+            "only-a-record",
+            value(BranchDeleteJsonOutput {
+                schema_url: BRANCH_DELETE_SCHEMA_URL.to_owned(),
+                branch: "proj--feat-a".to_owned(),
+                landed_on: None,
+                outcome: Outcome {
+                    records_dropped: vec!["proj--feat-a".to_owned()],
+                    ..Outcome::default()
+                },
             }),
         ),
     ]

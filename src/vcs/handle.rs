@@ -187,12 +187,14 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     /// as `tags` says: no local branch and no checkout moves. A copy whose new tip does not
     /// descend from its old one keeps the old tip as a restore point marked
     /// superseded. `claim` is the proof that no other rwv fetches into this
-    /// store meanwhile.
+    /// store meanwhile. With `pruned`, every tag is left, and no copy is pruned
+    /// but of a branch whose name begins with it.
     fn fetch(
         &self,
         claim: &crate::fetch_claim::FetchClaim,
         only: Option<&[RemoteHandle]>,
         tags: crate::vcs::Tags,
+        pruned: Option<&RawRefName>,
     ) -> Result<(PruningFetch, Effect), VcsError>;
 
     /// Move each of `tags` to the commit its remote has, which a fetch left

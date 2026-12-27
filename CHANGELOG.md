@@ -28,6 +28,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv member remove --delete`: 3 where the member is off the list and its clone stays; it was 1, and the list was untouched.
 - `rwv sync`, `rwv land` and `rwv pull`: 3 where a dropped member's checkout stays; it was 1.
 - `rwv doctor --all`: 0 over a clone that no project lists; it was 1.
+- `rwv branch delete`: 3 where the branch stays because others land into it or a checkout is on it; it was 1. 0 where its work is in its target here and the remote doesn't answer; it was 3, and the branch stayed. 0 over a name that has only a record left, which goes; it was 1.
 - `rwv restore-point restore -- <path>`: 1 over a name that neither the restore point nor the repo has; it was 0, and nothing came back.
 - `rwv update` and `rwv member add` in a workweave: 3 where a member stays without its checkout because the clone's record of a deleted one is locked, holds a stopped operation or does not read; it was 1 over a lock, and 0 with the record gone otherwise.
 - `rwv doctor --fix`: 1 while a clone stands in a checkout's place; it was 0 after renaming one that held nothing of its own.
@@ -188,6 +189,18 @@ restore point first and name it.
 
 Where a branch had moved without a checkout's files, `rwv status` brought the files along.
 It names them and leaves them; `rwv doctor --fix` brings them along.
+
+### Changed: `rwv branch delete` asks what `rwv workweave delete` asks
+
+- A branch whose work is in its target here goes with the network down.
+- A branch others land into, or a checkout is on, stays and is named with the way on. It was
+  refused, and the line printed for a checkout removed that checkout.
+- A name that has only a record left is taken: the record goes.
+- It asked the remotes with a fetch that also took away the copies of other branches the
+  remote had dropped, a colleague's you had fetched among them. It takes no copy but that of
+  the branch you delete. The same holds for `rwv workweave delete`.
+- It cleared away the records of every other branch that exists nowhere. `rwv doctor` lists
+  those now (`stale-branch-record`), and `rwv doctor --fix` drops them.
 
 ### Fixed: `rwv workweave delete` leaves a branch that a bisect goes back to
 
@@ -431,7 +444,7 @@ restore point. Beside edits and commits that were kept stands the command that b
 back.
 
 The record of another branch that exists nowhere any more stays: a delete takes the record
-of its own workweave's branch alone. `rwv branch delete` still clears such records away.
+of its own branch alone. `rwv doctor` lists such records, and `rwv doctor --fix` drops them.
 
 Where a single member's folder is missing, a second line is printed that says it is meant
 to be gone.

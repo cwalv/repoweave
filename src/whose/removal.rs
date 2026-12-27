@@ -15,8 +15,9 @@ use super::parts::ProjectFiles;
 use super::readers::{checkout_state, texts, Belongs, Holders};
 use super::stores::{OfAStore, RemotesTell};
 use super::weave::{self, LiveLock};
+use super::{judge, Hold, Verdict};
 use crate::declarations::LiveDeclarations;
-use crate::deletion::{branch_tip, manifest_at, LandsInto, RemoteDeletes};
+use crate::deletion::{branch_tip, manifest_at, weave_manifest, LandsInto, RemoteDeletes};
 use crate::integration::{Integration, IntegrationContextBase};
 use crate::integration_runner::{enabled_integrations, per_weave_files};
 use crate::manifest::{IntegrationConfig, Manifest, ProjectName, RepoOperand, RepoPath};
@@ -33,6 +34,64 @@ use anyhow::Context;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+
+/// Everything that goes, each thing with what is to become of it.
+pub(crate) struct Judged {
+    pub(crate) plan: Removal,
+    pub(crate) facts: Facts,
+    pub(crate) words: Words,
+    pub(crate) verdicts: BTreeMap<Thing, Verdict>,
+}
+
+impl Judged {
+    pub(crate) fn of(plan: Removal, facts: Facts, words: Words) -> Self {
+        let changes = plan.changes();
+        let verdicts = judge(&facts, &changes, &words);
+        let things = changes.iter().map(Change::thing);
+        Self {
+            verdicts: things.zip(verdicts).collect(),
+            plan,
+            facts,
+            words,
+        }
+    }
+
+    pub(crate) fn checkout(&self, goes: &CheckoutGoes) -> &Verdict {
+        &self.verdicts[&Thing::Checkout(goes.at.clone())]
+    }
+
+    pub(crate) fn stands(&self, goes: &CheckoutGoes) -> Option<&Stands> {
+        self.facts
+            .state
+            .of(&goes.at)
+            .ok()
+            .map(|state| &state.stands)
+    }
+
+    /// Each root entry with what is to become of it.
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, &Verdict)> {
+        self.verdicts
+            .iter()
+            .filter_map(|(thing, verdict)| match thing {
+                Thing::Entry(at) => Some((at.name.as_str(), verdict)),
+                _ => None,
+            })
+    }
+
+    /// Whether what a remote has of anything that goes was to be told.
+    pub(crate) fn asked_of_remotes(&self) -> bool {
+        self.facts.at_remote.all().next().is_some()
+    }
+
+    /// Whether a branch stays that may have landed since its remotes were asked.
+    pub(crate) fn waits_for_remotes(&self) -> bool {
+        self.verdicts.values().any(|verdict| {
+            let held = verdict.held().map(|(by, _)| by).unwrap_or_default();
+            held.iter()
+                .any(|hold| matches!(hold, Hold::NotLanded { .. }))
+        })
+    }
+}
 
 /// What a verb that removes was asked for.
 pub struct Asked<'a> {
@@ -305,8 +364,14 @@ impl Removal {
                 _ => Mode::Feature,
             };
             let into = LandsInto::read(vcs, views, &project, home.as_ref(), target, mode)?;
-            let tip = branch_tip(vcs, views, &project, &name, home.as_ref())?;
-            let listed = tip.and_then(|tip| manifest_at(vcs, views, &project, &tip));
+            let listed = match branch_tip(vcs, views, &project, &name, home.as_ref())? {
+                Some(tip) => manifest_at(vcs, views, &project, &tip),
+                None if asked.workweave.is_none() => {
+                    let target = RawRefName::new(target.as_str());
+                    weave_manifest(vcs, views, &project, &target, home.as_ref())?
+                }
+                None => None,
+            };
             (into, listed)
         };
         let sharing = crate::shared_members::projects_sharing(primary, primary, asked.project);
@@ -339,8 +404,8 @@ impl Removal {
         });
         let lands_into = |member: &RepoPath| {
             let into = lands_into.of_member(member);
-            let of_the_seat = seats.as_ref().and_then(|seats| seats.get_entry(member));
-            match of_the_seat {
+            let its_own = seats.as_ref().or(listed.as_ref());
+            match its_own.and_then(|own| own.get_entry(member)) {
                 Some(entry) if into.is_empty() => {
                     vec![RawRefName::new(entry.branch.local_counterpart().as_str())]
                 }

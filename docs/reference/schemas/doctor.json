@@ -3392,6 +3392,32 @@
               "type": "string"
             }
           }
+        },
+        {
+          "description": "The project's records hold these branches, which exist no more: not here, on no remote as last fetched, and no workspace is on one. `--fix` drops the records.",
+          "type": "object",
+          "required": [
+            "branches",
+            "kind",
+            "project"
+          ],
+          "properties": {
+            "branches": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "stale-branch-record"
+              ]
+            },
+            "project": {
+              "type": "string"
+            }
+          }
         }
       ]
     },

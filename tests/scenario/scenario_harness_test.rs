@@ -2477,7 +2477,7 @@ every_scenario!(
     url_change_raw_merge,
     set_branch_new,
     member_pin_names_a_branch_only_the_remote_has,
-    branch_delete_of_a_name_nowhere_offers_no_fetch,
+    branch_delete_of_a_branch_removed_by_hand_drops_its_record,
     member_pin_behind,
     status_says_land_records_a_checkout_beyond_its_pin,
     land_without_retire_says_the_workweave_remains,
@@ -6657,8 +6657,8 @@ fn member_pin_names_a_branch_only_the_remote_has() {
 }
 
 #[test]
-fn branch_delete_of_a_name_nowhere_offers_no_fetch() {
-    runner::run(scenarios::branch_delete_of_a_name_nowhere_offers_no_fetch())
+fn branch_delete_of_a_branch_removed_by_hand_drops_its_record() {
+    runner::run(scenarios::branch_delete_of_a_branch_removed_by_hand_drops_its_record())
         .assert_fully_decided_green();
 }
 

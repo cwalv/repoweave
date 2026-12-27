@@ -437,6 +437,9 @@ rwv doctor --fix
   target-side copy should win during replay, or drop the line. The inverse is
   deliberately not reported — declaring a path derived is each repo's own
   choice.
+- *stale-branch-record* — the project records how a branch lands, and the
+  branch exists no more: not here, on no remote as last fetched, and no
+  workspace is on it. `--fix` drops the record, each named.
 - *record-drift* with `sub_kind: live-recorded` — what the VCS records for a
   path differs from HEAD for a reason no move under the checkout shows.
   `--fix` leaves it: commit it if it is your change, or set it aside (for git,

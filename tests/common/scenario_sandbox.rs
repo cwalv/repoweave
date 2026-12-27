@@ -304,14 +304,6 @@ pub struct Sandbox {
     tracing: std::sync::atomic::AtomicBool,
 }
 
-impl Drop for Sandbox {
-    fn drop(&mut self) {
-        if !std::thread::panicking() {
-            super::compared::check(&self.root);
-        }
-    }
-}
-
 impl Sandbox {
     /// Leave the sandbox on disk when this process ends, and return its root.
     /// A sandbox already on disk, left by [`Sandbox::keep`]: its remotes are
@@ -778,10 +770,6 @@ impl Sandbox {
         } else {
             cmd.arg("-C").arg(dir).args(args).current_dir(&self.root);
         }
-        cmd.env(
-            super::compared::VARIABLE,
-            super::compared::file_in(&self.root),
-        );
         if self.tracing.load(std::sync::atomic::Ordering::SeqCst) {
             cmd.env("RWV_TEST_PAUSE_TRACE", self.point_trace());
         }

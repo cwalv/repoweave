@@ -798,6 +798,12 @@ pub enum CheckViolation {
         /// The `rwv-`-prefixed driver name that resolves to nothing.
         driver: String,
     },
+    /// The project's records hold these branches, which exist no more: not
+    /// here, on no remote as last fetched, and no workspace is on one.
+    StaleBranchRecord {
+        project: ProjectName,
+        branches: Vec<String>,
+    },
 }
 
 /// What `rwv doctor --fix` does about a finding.
@@ -881,7 +887,9 @@ impl CheckViolation {
             | CheckViolation::UnreadableOwnedState { .. }
             | CheckViolation::PhantomMergeDriver { .. } => ReportOnly,
 
-            CheckViolation::ProjectlessDir { .. } | CheckViolation::AbandonedTrash { .. } => Auto,
+            CheckViolation::ProjectlessDir { .. }
+            | CheckViolation::AbandonedTrash { .. }
+            | CheckViolation::StaleBranchRecord { .. } => Auto,
 
             CheckViolation::UnreadableWorkweaveIndex { sub_kind, .. } => sub_kind.fix_disposition(),
 
@@ -1050,6 +1058,7 @@ impl CheckViolation {
             | CheckViolation::MissingCanonicalClone { .. }
             | CheckViolation::UninitializedSubmodule { .. }
             | CheckViolation::PhantomMergeDriver { .. }
+            | CheckViolation::StaleBranchRecord { .. }
             | CheckViolation::UnreadableHolder { .. } => Warning,
 
             CheckViolation::UnparseableProject { sub_kind, .. } => sub_kind.severity(),
@@ -1150,6 +1159,7 @@ impl CheckViolation {
             CheckViolation::MissingCanonicalClone { .. } => ViolationKind::MissingCanonicalClone,
             CheckViolation::UninitializedSubmodule { .. } => ViolationKind::UninitializedSubmodule,
             CheckViolation::PhantomMergeDriver { .. } => ViolationKind::PhantomMergeDriver,
+            CheckViolation::StaleBranchRecord { .. } => ViolationKind::StaleBranchRecord,
         }
     }
 }
@@ -1214,10 +1224,11 @@ pub enum ViolationKind {
     MissingCanonicalClone,
     UninitializedSubmodule,
     PhantomMergeDriver,
+    StaleBranchRecord,
 }
 
 impl ViolationKind {
-    pub const ALL: [Self; 55] = [
+    pub const ALL: [Self; 56] = [
         Self::OrphanedClone,
         Self::UnknownSegmentClone,
         Self::DanglingReference,
@@ -1273,6 +1284,7 @@ impl ViolationKind {
         Self::MissingCanonicalClone,
         Self::UninitializedSubmodule,
         Self::PhantomMergeDriver,
+        Self::StaleBranchRecord,
     ];
 }
 
@@ -3271,6 +3283,13 @@ pub enum ViolationOutput {
         /// The `rwv-`-prefixed driver name that resolves to nothing.
         driver: String,
     },
+    /// The project's records hold these branches, which exist no more: not
+    /// here, on no remote as last fetched, and no workspace is on one. `--fix`
+    /// drops the records.
+    StaleBranchRecord {
+        project: ProjectName,
+        branches: Vec<String>,
+    },
 }
 
 /// One project's declared role for a member.
@@ -3887,6 +3906,9 @@ impl ViolationOutput {
                 pattern,
                 driver,
             },
+            CheckViolation::StaleBranchRecord { project, branches } => {
+                Self::StaleBranchRecord { project, branches }
+            }
         }
     }
 }
@@ -9062,7 +9084,8 @@ impl CheckViolation {
             | Self::ListedKnownKey { .. }
             | Self::Unmigrated { .. }
             | Self::Provenance { .. }
-            | Self::PhantomMergeDriver { .. } => places.here.to_path_buf(),
+            | Self::PhantomMergeDriver { .. }
+            | Self::StaleBranchRecord { .. } => places.here.to_path_buf(),
         }
     }
 
@@ -10469,6 +10492,12 @@ impl CheckViolation {
                     defined = crate::git::DERIVED_CONTENT_DRIVER_NAME,
                 )
             }
+            CheckViolation::StaleBranchRecord { project, branches } => format!(
+                "{project}: stale-branch-record {} \u{2014} recorded, and the branch exists no \
+                 more, here or on a remote as last fetched; `{fix}` drops the record{}",
+                branches.join(", "),
+                if branches.len() == 1 { "" } else { "s" },
+            ),
         };
         Some(Issue {
             kind: IssueKind::CoreFinding,
@@ -12411,6 +12440,27 @@ fn apply_finding_repairs(
                     true
                 }
             },
+
+            CheckViolation::StaleBranchRecord { project, branches } => {
+                match crate::branch::drop_records(views, project, ctx.primary_path(), branches) {
+                    Ok(dropped) => {
+                        for branch in &dropped {
+                            outln!(
+                                "[fixed] core: stale-branch-record for {project}: dropped the \
+                                 record of {branch}"
+                            );
+                        }
+                        !dropped.is_empty()
+                    }
+                    Err(e) => {
+                        fix_errors.push(crate::integration::IssueMessage::failed(
+                            format!("stale-branch-record --fix failed for {project}"),
+                            &e,
+                        ));
+                        true
+                    }
+                }
+            }
 
             CheckViolation::UnanchoredRestorePoint {
                 workweave,
@@ -14427,6 +14477,16 @@ fn collect_doctor_violations(
     ));
     violations.extend(scan_provenance(views, ctx, workspace_dir, &input.projects));
     violations.extend(scan_phantom_merge_drivers(workspace_dir, &input.projects));
+    for project in &input.projects {
+        // Records that can't be read are told of where a branch's is asked for.
+        let stale = crate::branch::stale_records(views, &project.name, ctx.primary_path());
+        if let Some(branches) = stale.ok().filter(|branches| !branches.is_empty()) {
+            violations.push(CheckViolation::StaleBranchRecord {
+                project: project.name.clone(),
+                branches,
+            });
+        }
+    }
 
     // Warning severity throughout, so `--json` reports them while the default
     // exit status stays 0. The scan needs an `IntegrationContext`, which is

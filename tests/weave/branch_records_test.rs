@@ -1002,27 +1002,33 @@ fn a_name_below_a_stale_entry_is_recorded_whatever_deleted_the_branch() {
 }
 
 #[test]
-fn a_stale_entry_goes_with_the_next_deletion_whatever_branch_it_names() {
+fn doctor_names_a_stale_entry_and_its_fix_drops_it_where_a_deletion_leaves_it() {
     let weave = Weave::new();
     weave.branch("stale");
     weave.branch("gone");
     succeed(&["branch", "set-mode", "stale", "declared"], &weave.ws);
     succeed(&["branch", "set-mode", "gone", "declared"], &weave.ws);
     common::git_in(weave.project(), &["branch", "-D", "stale"]);
-    assert!(weave.has_entry("stale"), "a raw delete leaves the entry");
 
     succeed(&["branch", "delete", "gone", "--target", "main"], &weave.ws);
-
     assert!(!weave.has_entry("gone"));
+    assert!(weave.has_entry("stale"), "a deletion takes its own record");
+
+    let told = describe(&run(&["doctor"], &weave.ws));
+    assert!(told.contains("stale-branch-record stale "), "{told}");
+    let fixed = describe(&run(&["doctor", "--fix"], &weave.ws));
+    assert!(fixed.contains("dropped the record of stale"), "{fixed}");
     assert!(!weave.has_entry("stale"));
     assert!(
         weave.has_entry("main"),
         "an entry whose branch exists stays"
     );
+    let told = describe(&run(&["doctor"], &weave.ws));
+    assert!(!told.contains("stale-branch-record"), "{told}");
 }
 
 #[test]
-fn an_entry_a_workweave_is_aligned_for_stays_through_the_next_deletion_though_its_branch_is_gone() {
+fn an_entry_a_workweave_is_aligned_for_stays_through_the_sweep_though_its_branch_is_gone() {
     let weave = Weave::new();
     weave.branch("gone");
     succeed(&["branch", "set-mode", "gone", "declared"], &weave.ws);
@@ -1045,9 +1051,10 @@ fn an_entry_a_workweave_is_aligned_for_stays_through_the_next_deletion_though_it
     );
     common::git_in(weave.project(), &["branch", "-D", seat_branch]);
 
-    succeed(&["branch", "delete", "gone", "--target", "main"], &weave.ws);
+    common::git_in(weave.project(), &["branch", "-D", "gone"]);
+    run(&["doctor", "--fix"], &weave.ws);
 
-    assert!(!weave.has_entry("gone"), "the deletion swept");
+    assert!(!weave.has_entry("gone"), "the fix swept");
     assert!(
         weave.has_entry(seat_branch),
         "the workweave is still aligned for its branch, so its entry is live"
@@ -1055,7 +1062,7 @@ fn an_entry_a_workweave_is_aligned_for_stays_through_the_next_deletion_though_it
 }
 
 #[test]
-fn an_entry_a_merge_brought_in_is_kept_by_that_merge_and_dropped_by_the_next() {
+fn an_entry_only_a_remote_has_is_kept_until_this_machine_holds_it() {
     let weave = Weave::new();
     weave.with_origin();
     weave.branch("first");
@@ -1065,19 +1072,15 @@ fn an_entry_a_merge_brought_in_is_kept_by_that_merge_and_dropped_by_the_next() {
     let base = weave.records_tip().unwrap();
     weave.remote_records("origin", Some(&base), &[("ghost", DECLARED)]);
 
-    succeed(
-        &["branch", "delete", "first", "--target", "main"],
-        &weave.ws,
-    );
+    common::git_in(weave.project(), &["branch", "-D", "first"]);
+    run(&["doctor", "--fix"], &weave.ws);
+    assert!(!weave.has_entry("first"));
     assert!(
         weave.has_entry("ghost"),
         "a record that reached a remote just before its branch is not lost in the gap"
     );
 
-    succeed(
-        &["branch", "delete", "second", "--target", "main"],
-        &weave.ws,
-    );
+    run(&["doctor", "--fix"], &weave.ws);
     assert!(
         !weave.has_entry("ghost"),
         "once this machine holds the entry and no branch has the name, it goes"
@@ -1124,35 +1127,22 @@ fn a_drop_merged_from_a_remote_is_undone_for_a_branch_that_exists_here() {
 }
 
 #[test]
-fn nothing_drops_while_a_fetch_went_unconfirmed() {
+fn a_branchs_record_stays_while_a_remote_may_have_the_branch() {
     let weave = Weave::new();
     weave.with_origin();
     let project = weave.project();
     weave.branch("published");
-    weave.branch("stale");
     succeed(&["branch", "set-mode", "published", "declared"], &weave.ws);
-    succeed(&["branch", "set-mode", "stale", "declared"], &weave.ws);
     common::git_in(&project, &["push", "-q", "-u", "origin", "published"]);
-    common::git_in(&project, &["branch", "-D", "stale"]);
     common::take_offline(&project);
 
-    let out = run(
+    succeed(
         &["branch", "delete", "published", "--target", "main"],
         &weave.ws,
     );
+    run(&["doctor", "--fix"], &weave.ws);
 
-    assert_eq!(out.status.code(), Some(3), "{}", describe(&out));
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("unconfirmed"),
-        "the branch is kept, the cause named; {}",
-        describe(&out)
-    );
     assert!(weave.has_entry("published"));
-    assert!(
-        weave.has_entry("stale"),
-        "no entry drops while a remote could not be asked"
-    );
 }
 
 #[test]
@@ -1168,10 +1158,8 @@ fn an_entry_for_a_branch_a_workspace_is_aligned_for_is_kept() {
     common::git_in(&project, &["switch", "-q", "main"]);
     common::git_in(&project, &["branch", "-D", "wip"]);
 
-    succeed(
-        &["branch", "delete", "other", "--target", "main"],
-        &weave.ws,
-    );
+    common::git_in(&project, &["branch", "-D", "other"]);
+    run(&["doctor", "--fix"], &weave.ws);
 
     assert!(
         weave.has_entry("wip"),

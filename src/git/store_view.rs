@@ -1673,7 +1673,7 @@ mod tests {
             &GitVcs,
             &crate::views::Views::new(),
             &clone,
-            |claim| Ok(store(&clone).fetch(claim, None, crate::vcs::Tags::Taken)?),
+            |claim| Ok(store(&clone).fetch(claim, None, crate::vcs::Tags::Taken, None)?),
         )
         .unwrap();
         view.apply(&fetched);
@@ -1720,7 +1720,7 @@ mod tests {
             &GitVcs,
             &crate::views::Views::new(),
             &clone,
-            |claim| Ok(store(&clone).fetch(claim, None, crate::vcs::Tags::Taken)?),
+            |claim| Ok(store(&clone).fetch(claim, None, crate::vcs::Tags::Taken, None)?),
         )
         .unwrap();
         let Effect::Many(effects) = &fetched else {
@@ -1782,7 +1782,7 @@ mod tests {
             &GitVcs,
             &crate::views::Views::new(),
             &clone,
-            |claim| Ok(store(&clone).fetch(claim, None, crate::vcs::Tags::Taken)?),
+            |claim| Ok(store(&clone).fetch(claim, None, crate::vcs::Tags::Taken, None)?),
         );
         std::fs::remove_file(&blocker).unwrap();
         let refusal = match failed.unwrap_err().downcast::<VcsError>() {

@@ -1318,10 +1318,6 @@ impl State {
                 refused_by: &[
                     When("member remove --delete", "in the primary"),
                     Note("replay's prune of a dropped member there"),
-                    When(
-                        "branch delete",
-                        "for a project branch checked out in another workspace",
-                    ),
                     When("switch", "for a project branch checked out in another workspace"),
                     When(
                         "workweave create --branch",
@@ -1347,7 +1343,6 @@ impl State {
                 refused_by: &[
                     When("member remove --delete", "in the primary"),
                     Note("replay's prune of a dropped member there"),
-                    When("branch delete", "for a branch checked out in a raw linked checkout"),
                     When(
                         "land",
                         "for a receiving branch, or from the primary the target",
@@ -2597,12 +2592,9 @@ impl State {
                 axis: Axis::Target,
                 name: "dependents",
                 means: "another branch's record names this branch as the one it lands into, \
-                        one line for each such branch; deleting this one would leave that \
-                        record naming a branch that is gone, and resetting it would leave that \
+                        one line for each such branch; resetting this one would leave that \
                         branch's work built on commits this one no longer holds",
                 refused_by: &[
-                    By("branch delete"),
-                    By("workweave delete"),
                     When(
                         "sync --reset-to-target",
                         "where another weave branch lands into the branch it resets",
@@ -2627,10 +2619,7 @@ impl State {
                     ),
                 ],
                 offers: &[Form::C35, Form::C35Retire, Form::OpenWorkweave],
-                verb_offers: &[
-                    ("branch delete", Form::RetargetDependent),
-                    ("workweave delete", Form::RetargetDependent),
-                ],
+                verb_offers: &[],
             },
             Self::TargetDependentLacksTip => &StateRow {
                 axis: Axis::Target,
@@ -3078,7 +3067,6 @@ pub enum ChoiceId {
     MergeBranchIn,
     WorkInFeature,
     MergeTargetIn,
-    RetargetDependent,
     LandTakenFirst,
     TakeInAgain,
     TakenOwn,
@@ -3525,11 +3513,6 @@ impl ChoiceId {
                          so every dependent stays as it stands",
                 keeps_work: "merges only; `rwv abort` undoes it",
             },
-            Self::RetargetDependent => &ChoiceRow {
-                id: None,
-                phrase: "record `<dep>` as landing into `<T>` instead",
-                keeps_work: "records only, and refuses where `<dep>` holds work `<T>` lacks",
-            },
             Self::LandTakenFirst => &ChoiceRow {
                 id: None,
                 phrase: "land `<b>` into `<T>` first, then rerun: what this branch took in \
@@ -3901,7 +3884,6 @@ pub enum Form {
     MergeBranchIn,
     WorkInFeature,
     MergeTargetIn,
-    RetargetDependent,
     LandTakenFirst,
     TakeInAgain,
     TakenOwnSync,
@@ -3934,7 +3916,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 150] = [
+    pub const ALL: [Form; 149] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -4073,7 +4055,6 @@ impl Form {
         Self::MergeBranchIn,
         Self::WorkInFeature,
         Self::MergeTargetIn,
-        Self::RetargetDependent,
         Self::LandTakenFirst,
         Self::TakeInAgain,
         Self::TakenOwnSync,
@@ -4894,12 +4875,6 @@ impl Form {
                 at: W::Here,
                 shipped: true,
             },
-            Self::RetargetDependent => &FormRow {
-                choice: C::RetargetDependent,
-                steps: &[Rwv("rwv branch set-mode <dep> feature --target <T>")],
-                at: W::Any,
-                shipped: true,
-            },
             Self::FollowSubmodule => &FormRow {
                 choice: C::FollowSubmodule,
                 steps: &[Do(Action::FollowNested(&["<paths>"]))],
@@ -5576,8 +5551,7 @@ impl Judging {
     /// no workspace for the choices that run there, so they are left out and
     /// opening it is offered; one checked out somewhere is not opened again.
     /// One known here only from another machine's publish is landed on its
-    /// machine, and neither opened nor retargeted here, which would write a
-    /// record that machine's record does not hold.
+    /// machine, and not opened here.
     pub fn dependent(
         mut self,
         vcs: &dyn Vcs,
@@ -5598,8 +5572,7 @@ impl Judging {
             .map(|view| (view.resolved_tip(&name).is_some(), view.holders(&name)))
             .unwrap_or_default();
         if !local {
-            self.without
-                .extend([ChoiceId::OpenIt, ChoiceId::RetargetDependent, ChoiceId::C36]);
+            self.without.extend([ChoiceId::OpenIt, ChoiceId::C36]);
             return self;
         }
         if !holders.is_empty() {

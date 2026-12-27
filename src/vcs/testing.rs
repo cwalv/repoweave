@@ -404,6 +404,7 @@ impl crate::vcs::StoreOps for FakeStore {
         _claim: &crate::fetch_claim::FetchClaim,
         _only: Option<&[RemoteHandle]>,
         _tags: crate::vcs::Tags,
+        _pruned: Option<&RawRefName>,
     ) -> Result<(crate::vcs::PruningFetch, crate::vcs::Effect), VcsError> {
         unsupported("fetch")
     }

@@ -122,10 +122,10 @@ fn answer(run: Result<String, VcsError>) -> Result<Answer, VcsError> {
     }
 }
 
-/// The pruning fetch of `remote`, which takes away nothing of rwv's own.
-fn pruning(remote: &str, more: &[&str]) -> Argv {
+/// The fetch of `remote`, which takes away nothing of rwv's own.
+fn fetching(remote: &str, prune: &str, more: &[&str]) -> Argv {
     let mut argv = Argv::from(["-c"]).text(format!("remote.{remote}.fetch=^{}/*", rwv_ref::ROOT));
-    for word in [&["fetch", "--prune", "--no-prune-tags"], more].concat() {
+    for word in [&["fetch", prune, "--no-prune-tags"], more].concat() {
         argv = argv.text(word);
     }
     argv.text(remote)
@@ -142,9 +142,37 @@ pub(super) fn branches_alone(
     remote: &str,
     settings: &Settings,
 ) -> Result<Answer, VcsError> {
+    without_tags(repo, remote, settings, "--prune")
+}
+
+/// [`branches_alone`], which prunes no copy but of a branch whose name begins
+/// with `pruned`.
+pub(super) fn before_deleting(
+    repo: &Path,
+    remote: &str,
+    settings: &Settings,
+    pruned: &RawRefName,
+) -> Result<Answer, VcsError> {
+    if let Err(said) = without_tags(repo, remote, settings, "--no-prune")? {
+        return Ok(Err(said));
+    }
+    // A name the remote lacks fails a fetch; a pattern does not.
+    let copies = format!("refs/remotes/{remote}/{pruned}*");
+    let of = format!("+{}{pruned}*:{copies}", super::LOCAL_BRANCH_NAMESPACE);
+    let more = ["--no-tags", "--refmap=", "--recurse-submodules=no"];
+    let argv = fetching(remote, "--prune", &more).text(of);
+    answer(GitVcs::run_logged(argv, repo))
+}
+
+fn without_tags(
+    repo: &Path,
+    remote: &str,
+    settings: &Settings,
+    prune: &str,
+) -> Result<Answer, VcsError> {
     let lines = settings.lines(remote);
     if settings.submodules == Some(LinesOfSubmodules::WriteNone) && !lines.is_empty() {
-        let mut argv = Argv::from(["fetch", "--tags", "--prune", "--no-prune-tags"]).text(remote);
+        let mut argv = Argv::from(["fetch", "--tags", prune, "--no-prune-tags"]).text(remote);
         for line in lines.into_iter().map(str::to_owned).chain(not_by_a_line()) {
             argv = argv.text(line);
         }
@@ -153,7 +181,7 @@ pub(super) fn branches_alone(
         }
     }
     let mut words = vec!["-c".to_owned(), format!("remote.{remote}.fetch=^{TAGS}*")];
-    words.extend(pruning(remote, &["--no-tags"]).into_words());
+    words.extend(fetching(remote, prune, &["--no-tags"]).into_words());
     answer(GitVcs::run_logged(words, repo))
 }
 
@@ -184,7 +212,11 @@ pub(super) fn with_tags(
     let mut fetched = None;
     let a_line_writes_tags = settings.lines(remote).into_iter().any(writes_tags);
     if settings.submodules.is_none() && !a_line_writes_tags {
-        fetched = answer(GitVcs::run_logged(pruning(remote, &["--tags"]), repo))?.ok();
+        fetched = answer(GitVcs::run_logged(
+            fetching(remote, "--prune", &["--tags"]),
+            repo,
+        ))?
+        .ok();
     }
     let report = match fetched {
         Some(report) => report,

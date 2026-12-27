@@ -85,6 +85,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`missing-lock-merge-driver`](#missing-lock-merge-driver) (`attribute-absent`, `config-absent`) | Warning | Auto-fixable |
 | [`lock-merge-driver-unreadable`](#lock-merge-driver-unreadable) | Warning | Report-only |
 | [`phantom-merge-driver`](#phantom-merge-driver) | Warning | Report-only |
+| [`stale-branch-record`](#stale-branch-record) | Warning | Auto-fixable |
 | [`dangling-active-project`](#dangling-active-project) | Error | Auto-fixable |
 | [`unreadable-active-project`](#unreadable-active-project) | Error | Auto-fixable |
 | [`weave-root-identity-conflict`](#weave-root-identity-conflict) / `registered-workweave` | Error | Auto-fixable |
@@ -709,6 +710,17 @@ that namespace is rwv's, so a name inside it that rwv does not define is one
 nothing will ever define.
 
 **What to do:** correct the driver name, or define the driver in git config.
+
+### `stale-branch-record`
+
+**Warning. Auto-fixable.** The project records how each of the listed `branches`
+lands, and the branch exists no more: not in the project repo, on no remote as last
+fetched, and no workspace of this machine is on it. A branch deleted with git, or one
+a colleague's delete took from the remote, leaves its record behind. A record named
+`a` stands in the way of recording `a/b`.
+
+**What to do:** `rwv doctor --fix` drops the records and names each. `rwv branch
+delete <branch>` drops one. `rwv push` publishes the drop.
 
 ---
 

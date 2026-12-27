@@ -4835,42 +4835,6 @@ pub fn delete_workweave(
     removing.take_away(removing.settle()?)
 }
 
-#[cfg(feature = "test-pause")]
-pub(crate) mod compared {
-    use super::*;
-    use crate::whose::change::RootAt;
-    use crate::whose::compared::{beside, Beside};
-    use crate::whose::removal::{Asked, Said};
-
-    /// Take away with `delete` the branch of a feature that landed, compared.
-    pub(crate) fn a_branch(
-        ws_root: &Path,
-        project: &ProjectName,
-        branch: &crate::records::BranchName,
-        target: &crate::records::BranchName,
-        delete: impl FnOnce() -> anyhow::Result<crate::deletion::Outcome>,
-    ) -> anyhow::Result<crate::deletion::Outcome> {
-        let vcs = project_vcs();
-        let primary = RootAt(ws_root.into());
-        let remote_deletes = crate::deletion::RemoteDeletes::default();
-        let asked = |_: &crate::views::Views| {
-            Ok(Beside {
-                asked: Asked {
-                    vcs: vcs.as_ref(),
-                    primary: &primary,
-                    project,
-                    workweave: None,
-                    feature: Some((branch.clone(), target.clone())),
-                    remote_deletes: &remote_deletes,
-                    goes_as_fetched: false,
-                },
-                said: Said::default(),
-            })
-        };
-        beside(asked, delete, |outcome| outcome)
-    }
-}
-
 /// The checkout at `worktree` where its HEAD is detached holding commits no
 /// branch or remote-tracking branch reaches, judged on the `alignment` axis.
 fn judge_detached(

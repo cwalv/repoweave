@@ -32,6 +32,7 @@ record, reported with its reason:
    holding a change neither carries: a copy a replay or a squash left, which they carry
    as other commits, is no open head), and no member branch that belongs survives.
 4. **`W` has no dependents:** no other branch's record lands into it.
+5. **No other checkout is on it,** and none is stopped in something that goes back to it.
 
 | Survivor reason | Meaning |
 |---|---|
@@ -40,7 +41,7 @@ record, reported with its reason:
 | `open-head` | its published copy is a pull request head holding a change the target carries nowhere |
 | `members` | the project branch, while a member branch that belongs survives |
 | `dependents` | another branch's record lands into it |
-| `checked-out` | another workspace has it checked out |
+| `checked-out` | another checkout is on it, or goes back to it |
 | `unread` | whether it has landed, or who pins it, could not be read |
 | `unconfirmed` | its remote could not be fetched, so nothing on it is deleted |
 
@@ -48,8 +49,10 @@ A delete that leaves a survivor exits with status `3`; the survivors are listed,
 under `--json` named with their reasons. A branch whose work the target holds here is
 deleted offline too; the rule fetches only where a branch has not landed as last
 fetched, and only the remotes the branches have an upstream
-or a push branch on. A record is dropped in the same write only when its branch is gone
-locally and from every remote and no workspace is aligned for it.
+or a push branch on. The record goes with its branch, unless a copy of the branch stays at
+a remote or a workspace is aligned for it. A name that has nothing but a record is
+deleted by dropping that. Records of other branches stay: `rwv doctor` lists those whose
+branch exists nowhere (`stale-branch-record`), and `--fix` drops them.
 
 ## Named consents
 
@@ -63,7 +66,7 @@ Each flag lifts one clause and names what it gives up:
 | `--delete-remote-unlanded <repo>` | the landed condition on that repo's push branch, an open pull request head included; needs `--discard-unlanded`; never the push branch of a declared-mode project branch (record it as a feature first) | its tip, as a restore point; leased to the fetched tip |
 | `--discard-unpublished` | the stores' refusal below, over the edits in a nested repository too | nothing: it goes with the store, for good, and lists what went |
 
-No flag lifts clause 2 or 4. A pinned branch survives `--discard-unlanded`, and so does a
+No flag lifts clause 2, 4 or 5. A pinned branch survives `--discard-unlanded`, and so does a
 branch with dependents, since they would be left targeting nothing. Remote deletes never run unless named, and never on a declared branch.
 
 A declared line that is being given up unlanded is first recorded as a feature

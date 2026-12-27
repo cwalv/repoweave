@@ -2186,6 +2186,7 @@ impl GitVcs {
         repo: &Path,
         only: Option<&[RemoteHandle]>,
         tags: crate::vcs::Tags,
+        pruned: Option<&RawRefName>,
     ) -> Result<(PruningFetch, crate::vcs::Effect), VcsError> {
         let repo = Self::work_dir_for_store(repo);
         let repo = repo.as_path();
@@ -2199,11 +2200,14 @@ impl GitVcs {
             .map(str::trim)
             .filter(|r| !r.is_empty() && wanted(r))
         {
-            let answer = match tags {
-                crate::vcs::Tags::Taken => {
+            let answer = match (tags, pruned) {
+                (_, Some(branch)) => fetch_tags::before_deleting(repo, remote, &settings, branch)?,
+                (crate::vcs::Tags::Taken, None) => {
                     fetch_tags::with_tags(repo, remote, &settings, &mut done)?
                 }
-                crate::vcs::Tags::Left => fetch_tags::branches_alone(repo, remote, &settings)?,
+                (crate::vcs::Tags::Left, None) => {
+                    fetch_tags::branches_alone(repo, remote, &settings)?
+                }
             };
             match answer {
                 Ok(report) => {

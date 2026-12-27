@@ -1616,8 +1616,10 @@ pub struct BranchDeleteJsonOutput {
     #[serde(rename = "$schema")]
     pub schema_url: String,
     pub branch: String,
-    /// The branch the deleted branches were judged landed against.
-    pub landed_on: String,
+    /// The branch the deleted branches were judged landed against; absent
+    /// where only a record was left to delete.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub landed_on: Option<String>,
     #[serde(flatten)]
     pub outcome: crate::deletion::Outcome,
 }
@@ -1635,6 +1637,9 @@ pub fn run_delete(
     let branch = named(vcs.as_ref(), &project, &dir, &request.branch)?;
     let store = Store::open(vcs.as_ref(), views, &dir)?;
     let view = view_of(&store)?;
+    if crate::deletion::holders(views, ctx.primary_path(), &project, &branch)?.is_empty() {
+        return drop_record_alone(views, ctx, vcs.as_ref(), &project, &branch, output);
+    }
     let target = match (&request.target, view.lookup(&branch)) {
         (Some(text), _) => named(vcs.as_ref(), &project, &dir, text)?,
         (None, Lookup::Value(Record::Feature { target, .. })) => target,
@@ -1666,7 +1671,7 @@ pub fn run_delete(
             )
         }
     };
-    let rule = crate::deletion::Rule::open(
+    let deleted = crate::deletion::delete_branch(
         views,
         crate::deletion::Request {
             primary: ctx.primary_path(),
@@ -1677,15 +1682,27 @@ pub fn run_delete(
             remote_deletes: &request.remote_deletes,
             verb: "branch delete",
         },
-    )?;
-    let applied = rule.apply(views);
+    );
     views.waited();
-    let outcome = applied?;
+    let outcome = deleted?;
+    told(&branch, Some(&target), &outcome, output)?;
+    if outcome.left_something() {
+        return Err(crate::exit_status::CompletedWithRemainder.into());
+    }
+    Ok(())
+}
+
+fn told(
+    branch: &BranchName,
+    landed_on: Option<&BranchName>,
+    outcome: &crate::deletion::Outcome,
+    output: OutputMode,
+) -> anyhow::Result<()> {
     if output.is_json() {
         let envelope = BranchDeleteJsonOutput {
             schema_url: BRANCH_DELETE_SCHEMA_URL.to_owned(),
             branch: branch.to_string(),
-            landed_on: target.to_string(),
+            landed_on: landed_on.map(ToString::to_string),
             outcome: outcome.clone(),
         };
         outln!("{}", serde_json::to_string_pretty(&envelope)?);
@@ -1695,10 +1712,35 @@ pub fn run_delete(
         }
         outcome.print();
     }
-    if outcome.left_something() {
-        return Err(crate::exit_status::CompletedWithRemainder.into());
-    }
     Ok(())
+}
+
+/// `rwv branch delete` of a name no repo has a branch of: its record goes,
+/// and one without a record is refused.
+fn drop_record_alone(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    vcs: &dyn Vcs,
+    project: &ProjectName,
+    branch: &BranchName,
+    output: OutputMode,
+) -> anyhow::Result<()> {
+    let names = [branch.to_string()];
+    let records_dropped = drop_records(views, project, ctx.primary_path(), &names)?;
+    if records_dropped.is_empty() {
+        return Err(State::NameNoSuchBranch
+            .of(label(project))
+            .project_repo()
+            .subject(branch)
+            .without(&[crate::diagnosis::ChoiceId::C33])
+            .judge(vcs)
+            .refused());
+    }
+    let outcome = crate::deletion::Outcome {
+        records_dropped,
+        ..Default::default()
+    };
+    told(branch, None, &outcome, output)
 }
 
 /// `rwv branch delete` of `branch`, which has no record: refused once,
@@ -1714,15 +1756,6 @@ fn unrecorded_for_delete(
     branch: &BranchName,
 ) -> anyhow::Result<anyhow::Error> {
     let holders = crate::deletion::holders(views, ctx.primary_path(), project, branch)?;
-    if holders.is_empty() {
-        return Ok(State::NameNoSuchBranch
-            .of(label(project))
-            .project_repo()
-            .subject(branch)
-            .without(&[crate::diagnosis::ChoiceId::C33])
-            .judge(vcs)
-            .refused());
-    }
     let in_project = holders
         .iter()
         .any(|holder| matches!(holder, crate::manifest::RepoOperand::Project(_)));
@@ -1751,7 +1784,7 @@ fn unrecorded_for_delete(
 /// Of the weave branches of a project asked about, those that exist
 /// somewhere: a local or remote-tracking branch of its project repo, or the
 /// branch a workspace of this machine is aligned for. A record of a branch
-/// outside them is stale: no reader counts it, and the deletion rule's sweep
+/// outside them is stale: no reader counts it, and `rwv doctor --fix`
 /// drops it.
 pub(crate) struct ExistingBranches(std::collections::BTreeSet<String>);
 
@@ -1870,35 +1903,48 @@ pub(crate) fn live_dependents(
         .collect()
 }
 
-/// Drop the records whose branches exist nowhere: no local branch, no
-/// remote-tracking branch, and no workspace of this machine aligned for it;
-/// with `only`, that branch's alone.
-/// Nothing drops while a fetch of the project repo went unconfirmed. What
-/// exists is read once per attempt, as the write that drops reads the
-/// records; a writer that creates a branch creates it before it writes the
-/// record, and that write always commits, so a drop judged before the branch
-/// existed loses its compare-and-swap and judges again. What cannot be read
-/// fails the drop.
+/// The branches of which the records here tell, and which exist nowhere, as
+/// [`ExistingBranches`] says.
+pub(crate) fn stale_records(
+    views: &crate::views::Views,
+    project: &ProjectName,
+    primary: &Path,
+) -> anyhow::Result<Vec<String>> {
+    let vcs = project_vcs();
+    let dir = crate::workspace::project_dir(primary, project);
+    let held = Store::open(vcs.as_ref(), views, &dir)?.held_here()?;
+    let existing = ExistingBranches::read(vcs.as_ref(), views, project, primary, &held)?;
+    Ok(held
+        .into_iter()
+        .filter(|name| !existing.holds(name))
+        .collect())
+}
+
+/// Drop the records of those of `branches` that exist nowhere, as
+/// [`ExistingBranches`] says. What exists is read once per attempt, as the
+/// write that drops reads the records; a writer that creates a branch creates
+/// it before it writes the record, and that write always commits, so a drop
+/// judged before the branch existed loses its compare-and-swap and judges
+/// again. What cannot be read fails the drop.
 pub fn drop_records(
     views: &crate::views::Views,
     project: &ProjectName,
     primary: &Path,
-    only: Option<&BranchName>,
-    unconfirmed: bool,
+    branches: &[String],
 ) -> anyhow::Result<Vec<String>> {
-    if unconfirmed {
-        return Ok(Vec::new());
-    }
     let vcs = project_vcs();
     let dir = crate::workspace::project_dir(primary, project);
     let gone = |names: &[String]| -> anyhow::Result<std::collections::BTreeSet<String>> {
         views.waited();
-        let existing = ExistingBranches::read(vcs.as_ref(), views, project, primary, names)?;
-        Ok(names
+        let asked: Vec<String> = names
             .iter()
-            .filter(|name| only.is_none_or(|only| only.as_str() == *name))
-            .filter(|name| !existing.holds(name))
+            .filter(|name| branches.contains(name))
             .cloned()
+            .collect();
+        let existing = ExistingBranches::read(vcs.as_ref(), views, project, primary, &asked)?;
+        Ok(asked
+            .into_iter()
+            .filter(|name| !existing.holds(name))
             .collect())
     };
     let store = Store::open(vcs.as_ref(), views, &dir)?;

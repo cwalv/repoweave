@@ -107,20 +107,18 @@ claim tokens). That privacy is why `src/main.rs` stays empty.
 `workweave delete` and `land --retire`; none decides one itself. What belongs
 to a weave branch `W` is the project branch `W` and, in each member `W`'s
 `rwv.toml` lists, the branch named `W` that no live weave branch declares.
-For `branch delete`, `Rule::open` reads what belongs and refuses what the rule
-cannot judge (the branch is missing, its target has no record that reads,
-something lands into it, a workspace holds it, a landing claim names it), and
-`Rule::apply` judges each. A removed workweave's branches are judged by `judge`
-with everything else that goes ([`store-removal.md`](./store-removal.md)):
-`Rule::over` refuses a claim and a flag that makes no sense, and `Rule::take`
-carries the verdicts out. There a branch something lands into, or another
-checkout holds, survives too.
+They are judged by `judge` with everything else that goes
+([`store-removal.md`](./store-removal.md)), the branch alone by
+`deletion::delete_branch`: `Rule::over` refuses a claim, a target no record names
+and a flag that makes no sense, `Rule::settled` asks the remotes where a branch
+stays that may have landed since, and `Rule::take` carries the verdicts out. That
+fetch prunes the copies of the branch in hand and no other's.
 A branch that belongs is **deleted** when:
 
 1. every commit on it is reached by the branch it lands into or that branch's
    upstream (`landing_refs`, `DestroyProof::landed_on`);
 2. no live lock in any project pins a commit only it reaches
-   (`pins::stranded_by`);
+   (`weave::on_ref`), nothing lands into it and no other checkout is on it;
 3. for the project branch, no published copy is an **open head**, a push branch
    holding commits the target does not reach and a change it does not carry
    (`Rule::carries_every_change`), which a pull request may be open against, and
