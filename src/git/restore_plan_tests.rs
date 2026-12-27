@@ -1173,7 +1173,7 @@ fn stopped_over_a_submodule(p: &Path, sub: &Path, verb: &str) {
     git(p, &add);
     put(p, "f", "side");
     git(p, &["commit", "-qam", "side"]);
-    std::fs::remove_dir_all(p.join("both")).unwrap();
+    std::fs::rename(p.join("both"), p.join(".git/elsewhere")).unwrap();
     git(p, &["switch", "-q", "main"]);
     put(p, "f", "main");
     git(p, &["commit", "-qam", "main"]);
