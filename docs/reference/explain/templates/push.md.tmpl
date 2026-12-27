@@ -137,11 +137,12 @@ the project branch this push republishes fast-forward is exempt. What was
 replaced is named, with the restore point that holds it.
 
 A bare `--overwrite <repo>` replaces only a commit the local branch once held:
-one it stood at or above, by its log in this clone or by a `rebased` or
-`aborted` restore point of it. Any other, such as a colleague's push on top of
-yours, refuses before anything is pushed (`push-branch` `foreign tip`), listing
-each commit the branch never held with its author. So does every commit where
-the clone keeps no log of the branch. `--overwrite <repo>=<id>`, which the
+one it stood at or above, by its log in this clone or by a `rebased` restore
+point of it. What `rwv abort` took back was never held, a colleague's commit the
+aborted operation had merged in included. Any other, such as a colleague's push
+on top of yours, refuses before anything is pushed (`push-branch` `foreign
+tip`), listing each commit the branch never held with its author. So does every
+commit where the clone keeps no log of the branch. `--overwrite <repo>=<id>`, which the
 refusal prints, replaces the push branch only while it is at that commit; one
 that moved refuses again, listing what is new.
 
@@ -166,7 +167,8 @@ rwv push [--json] [-j <N>] [--dry-run] [--branch <W>] [--overwrite <repo>[=<id>]
 - `--overwrite <repo>` replaces that repo's diverged push branch, leased and
   backed up, as above; repeat it per repo. The project repo is
   `projects/<name>`. `--overwrite <repo>=<id>` names the commit to replace, by 7
-  or more digits of its id.
+  or more digits of its id, and is the only way to name a repo whose path holds
+  `=`.
 - `--role` / `--repo` narrow what the push acts on (union semantics). A
   `dependency` or `reference` member is pushed only when one names it.
 - `--project <name>` operates on the named project without changing

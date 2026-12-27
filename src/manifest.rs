@@ -341,7 +341,7 @@ impl fmt::Display for RepoOperandError {
             "a repo is named by its workspace-relative path, or `{PROJECTS_DIR}/<name>` for a \
              project repo, one branch of a member as `<member>:<branch>`, and a repo whose push \
              branch is at a commit as `<repo>=<id>`, 7 digits of the id or more, where a verb \
-             takes it; got `{}`",
+             takes it: there a path that holds `=` is named only with the id; got `{}`",
             self.text
         )
     }
@@ -443,9 +443,10 @@ impl fmt::Display for OverwriteOperand {
 impl FromStr for OverwriteOperand {
     type Err = RepoOperandError;
 
+    /// An id holds no `=` and a repo path may, so the last one separates them.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let refused = || RepoOperandError { text: s.to_owned() };
-        let (repo, tip) = match s.split_once('=') {
+        let (repo, tip) = match s.rsplit_once('=') {
             Some((repo, tip)) => (repo, Some(tip.to_ascii_lowercase())),
             None => (s, None),
         };
@@ -3269,11 +3270,15 @@ mod tests {
         assert_eq!(bare.tip, None);
         let named: OverwriteOperand = "projects/web=0123ABC".parse().unwrap();
         assert_eq!(named.to_string(), "projects/web=0123abc");
+        let holds_an_equals_sign: OverwriteOperand = "github/o/a=b=0123abc".parse().unwrap();
+        assert_eq!(holds_an_equals_sign.repo.to_string(), "github/o/a=b");
+        assert_eq!(holds_an_equals_sign.tip.as_deref(), Some("0123abc"));
         for refused in [
             "github/o/r=",
             "github/o/r=0123ab",
             "r=origin/main",
             "=0123abc",
+            "github/o/a=b",
         ] {
             assert!(refused.parse::<OverwriteOperand>().is_err(), "{refused}");
         }

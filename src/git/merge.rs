@@ -4,6 +4,7 @@
 use super::records::{commit_id, failed};
 use super::{
     derived_content_git_args, git_command, local_branch, lock_driver_held_args, GitVcs, Kept,
+    RESTORED,
 };
 use crate::vcs::{CommitId, Merged, RawRefName, TreeId, VcsError};
 use std::path::Path;
@@ -117,6 +118,8 @@ impl GitVcs {
             })
             .collect())
     }
+
+    /// Abort's move back of a branch no checkout is on.
     pub(super) fn update_branch_ref(
         repo: &Path,
         branch: &RawRefName,
@@ -126,6 +129,8 @@ impl GitVcs {
         Self::run(
             [
                 "update-ref",
+                "-m",
+                RESTORED,
                 &local_branch(branch.as_str()),
                 to.as_str(),
                 expected.as_str(),

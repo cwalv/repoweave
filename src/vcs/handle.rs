@@ -80,7 +80,8 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     fn view(&self) -> Result<StoreView, VcsError>;
 
     /// Every commit the store's own log of `branch` says it stood at, newest
-    /// first; none where the store keeps no log of it.
+    /// first, less what an abort took back; none where the store keeps no log
+    /// of it.
     fn stood_at(&self, branch: &RawRefName) -> Result<Vec<CommitId>, VcsError>;
 
     /// Move or delete a branch only from where `m` says it is. A move off a

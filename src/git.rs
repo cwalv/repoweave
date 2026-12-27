@@ -219,6 +219,9 @@ macro_rules! in_both_languages {
 /// resolves the role it plays.
 const GIT_FIRST_REMOTE_NAME: &str = "origin";
 
+/// The message of the entry an abort's move back leaves in a branch's log.
+const RESTORED: &str = "rwv: restored";
+
 const ATTRIBUTES_FILE: &str = ".gitattributes";
 
 /// The local-config key recording the project repo's url remote.

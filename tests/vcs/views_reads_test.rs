@@ -170,10 +170,97 @@ fn a_restore_point_of_the_branch_is_a_witness_where_its_mark_says_the_branch_sto
     for (kept, never) in [
         (format!("main/{short}"), 2),
         (format!("other/rebased-{short}"), 2),
+        ("main/aborted".to_owned(), 2),
         (format!("main/rebased-{short}"), 0),
     ] {
         let name = format!("refs/rwv/backup/{kept}");
         common::git_in(&dir, &["update-ref", &name, &above]);
         assert_eq!(never_held(&dir, &above).len(), never, "{kept}");
     }
+}
+
+/// `main` moved to each of `tips`, oldest first, with the entry `message`.
+fn moved(dir: &Path, tips: &[(&str, &str)]) {
+    for (tip, message) in tips {
+        common::git_in(dir, &["update-ref", "-m", message, "refs/heads/main", tip]);
+    }
+}
+
+const TAKEN_IN: &str = "rwv: concluded";
+const TAKEN_BACK: &str = "rwv: restored";
+
+/// `main` at a commit of its own, `own`, rewritten as `now`, beside `one` and
+/// `two`, the subjects of commits it never held.
+fn own_and_foreign(dir: &Path) -> [String; 4] {
+    let start = common::git_in(dir, &["rev-parse", "HEAD"]);
+    let on_start = |subject: &str| {
+        common::git_in(
+            dir,
+            &["commit-tree", "-p", &start, "-m", subject, "HEAD^{tree}"],
+        )
+    };
+    let [own, now, one, two] = ["own", "now", "one", "two"].map(on_start);
+    moved(dir, &[(&own, "commit"), (&now, "commit (amend)")]);
+    [own, now, one, two]
+}
+
+#[test]
+fn a_branch_never_held_what_an_abort_took_back() {
+    let tmp = common::tempdir().unwrap();
+    let dir = repo(tmp.path(), "a");
+    let [own, now, one, two] = own_and_foreign(&dir);
+
+    moved(&dir, &[(&one, TAKEN_IN)]);
+    assert_eq!(never_held(&dir, &one), [""; 0], "it stands there");
+    moved(&dir, &[(&now, TAKEN_BACK)]);
+    assert_eq!(never_held(&dir, &one), ["one"]);
+
+    moved(&dir, &[(&two, TAKEN_IN), (&now, TAKEN_BACK)]);
+    assert_eq!(
+        never_held(&dir, &one),
+        ["one"],
+        "the older abort still counts"
+    );
+    assert_eq!(never_held(&dir, &two), ["two"]);
+    for held in [&own, &now] {
+        assert_eq!(never_held(&dir, held), [""; 0], "held before both");
+    }
+}
+
+#[test]
+fn an_abort_inside_what_another_took_back_ends_where_its_own_operation_began() {
+    let tmp = common::tempdir().unwrap();
+    let dir = repo(tmp.path(), "a");
+    let [own, now, one, two] = own_and_foreign(&dir);
+
+    moved(
+        &dir,
+        &[
+            (&one, TAKEN_IN),
+            (&now, "rwv: moved"),
+            (&two, TAKEN_IN),
+            (&one, TAKEN_BACK),
+            (&now, TAKEN_BACK),
+        ],
+    );
+
+    assert_eq!(never_held(&dir, &one), ["one"]);
+    assert_eq!(never_held(&dir, &two), ["two"]);
+    for held in [&own, &now] {
+        assert_eq!(never_held(&dir, held), [""; 0], "held before both");
+    }
+}
+
+#[test]
+fn where_the_log_lost_what_an_abort_put_back_nothing_older_counts_as_held() {
+    let tmp = common::tempdir().unwrap();
+    let dir = repo(tmp.path(), "a");
+    let [own, now, one, _] = own_and_foreign(&dir);
+    moved(&dir, &[(&one, TAKEN_IN), (&now, TAKEN_BACK)]);
+
+    common::git_in(&dir, &["reflog", "delete", "refs/heads/main@{2}"]);
+
+    assert_eq!(never_held(&dir, &one), ["one"]);
+    assert_eq!(never_held(&dir, &own), ["own"]);
+    assert_eq!(never_held(&dir, &now), [""; 0], "it stands there");
 }

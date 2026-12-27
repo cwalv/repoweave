@@ -1475,8 +1475,9 @@ impl State {
                 axis: Axis::PushBranch,
                 name: "foreign tip",
                 means: "the branch has diverged from its push branch, and the push branch is at a \
-                        commit the branch never stood at or above, by its log here and its \
-                        restore points, or not at the commit `--overwrite` named; the commits \
+                        commit the branch never stood at or above, by its log here and the \
+                        restore points of its rebases, what an abort took back not \
+                        counted, or not at the commit `--overwrite` named; the commits \
                         only the push branch has had are listed, each with its author. A branch \
                         whose log is off or expired has no such record",
                 refused_by: &[By("push --overwrite")],

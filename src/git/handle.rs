@@ -1,5 +1,5 @@
 use super::history::GitHistory;
-use super::{git_dir_link, store_path_in, GitDirLink, GitVcs};
+use super::{git_dir_link, store_path_in, GitDirLink, GitVcs, RESTORED};
 use crate::op_state::SavepointKey;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
@@ -86,9 +86,31 @@ impl StoreOps for GitStore {
 
     fn stood_at(&self, branch: &RawRefName) -> Result<Vec<CommitId>, VcsError> {
         let refname = format!("refs/heads/{branch}");
-        let args = ["rev-list", "--walk-reflogs", refname.as_str(), "--"];
+        let args = [
+            "log",
+            "--walk-reflogs",
+            "--no-show-signature",
+            "--format=%H %gs",
+            refname.as_str(),
+            "--",
+        ];
         let log = GitVcs::run(args, &self.run_in())?;
-        Ok(log.lines().flat_map(CommitId::parse).collect())
+        // Newest first: from an abort's entry down to the older one standing where
+        // it went back to, the log holds only what the abort took back.
+        let (mut stood, mut back_at) = (Vec::new(), Vec::new());
+        for (id, message) in log.lines().filter_map(|line| line.split_once(' ')) {
+            let Ok(id) = CommitId::parse(id) else {
+                continue;
+            };
+            back_at.pop_if(|at| *at == id);
+            if back_at.is_empty() {
+                stood.push(id.clone());
+            }
+            if message == RESTORED {
+                back_at.push(id);
+            }
+        }
+        Ok(stood)
     }
 
     fn move_branch(&self, m: BranchMove) -> Result<Effect, VcsError> {

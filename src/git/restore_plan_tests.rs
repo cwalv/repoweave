@@ -650,6 +650,12 @@ fn a_ref_restore_keeps_a_tip_nothing_else_reaches_in_the_branchs_slot() {
         .expect("the slot is listed");
     assert_eq!(slot.backup.tip.id(), &wrote);
     assert_eq!(git(p.path(), &["rev-parse", "topic"]), saved.at.as_str());
+    let stood_at = handle::open_store(p.path())
+        .unwrap()
+        .stood_at(&saved.branch)
+        .unwrap();
+    assert!(!stood_at.contains(&wrote), "the log says it was taken back");
+    assert!(stood_at.contains(&saved.at), "{stood_at:?}");
 }
 
 /// A tip another branch reaches is reset with nothing kept.

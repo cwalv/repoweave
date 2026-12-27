@@ -280,9 +280,10 @@ impl Views {
     }
 
     /// The commits `tip` reaches that `branch` never held, newest first: none
-    /// where `branch` ever stood at `tip` or above it, by its log here and its
-    /// restore points. An unmarked restore point is no witness, since it may
-    /// hold what a remote's branch stood at and this one never did.
+    /// where `branch` ever stood at `tip` or above it, by its log here and the
+    /// restore points of its rebases. No other restore point is a witness: an
+    /// unmarked one may hold what only a remote's branch stood at, and abort's
+    /// holds what an operation put there and abort took back.
     pub fn never_held_by(
         &self,
         vcs: &dyn Vcs,
@@ -299,10 +300,7 @@ impl Views {
                 .backups
                 .iter()
                 .filter(|kept| kept.source == of_branch)
-                .filter(|kept| {
-                    use RestorePointMark::{Aborted, Rebased};
-                    matches!(kept.mark, Some(Rebased | Aborted))
-                })
+                .filter(|kept| kept.mark == Some(RestorePointMark::Rebased))
                 .map(|kept| kept.tip.id().clone()),
         );
         store.history().commits(&Range {

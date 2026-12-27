@@ -1,7 +1,7 @@
 //! Abort's `plan_restore` and `restore` on a git store.
 
 use super::bracket::{Bracket, Intent, Marker, Standpoint};
-use super::GitVcs;
+use super::{GitVcs, RESTORED};
 use crate::op_state::SavepointKey;
 use crate::vcs::{
     Attribution, CheckoutRestorePlan, CheckoutView, Effect, Integrates, LineOutcome,
@@ -828,7 +828,7 @@ fn head_back(
         BackupSource::Branch(b) => bracket.git([
             "update-ref",
             "-m",
-            "rwv: restored",
+            RESTORED,
             &format!("refs/heads/{b}"),
             to.as_str(),
             from.as_str(),
@@ -837,7 +837,7 @@ fn head_back(
             "update-ref",
             "--no-deref",
             "-m",
-            "rwv: restored",
+            RESTORED,
             "HEAD",
             to.as_str(),
             from.as_str(),

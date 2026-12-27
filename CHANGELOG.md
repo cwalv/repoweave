@@ -44,12 +44,25 @@ pushed when the push branch is at a commit your branch never held (`push-branch`
 the line that merges them in and the one that replaces them, `rwv push
 --overwrite <repo>=<id>`, which runs only while the push branch is at that
 commit. What counts as held is your branch's log in this clone and its `rebased`
-and `aborted` restore points, so where the clone keeps no log of the branch, or
-the log expired, it asks too.
+restore points, so where the clone keeps no log of the branch, or the log
+expired, it asks too. What `rwv abort` took back does not count: a colleague's
+commit that was merged in and aborted again is still asked about, and so, once,
+is a commit of your own that you pushed while the operation stood stopped and
+that the abort then took off your branch.
 
 Pushing over your own old commits needs nothing new. The output now names the
 commit that was replaced and the restore point that holds it, on a line of its
-own and as `replaced` in `--json`.
+own and as `replaced` in `--json`. A repo whose path holds `=` is named with the
+commit's id, `<repo>=<id>`; without it, the flag is refused and says so.
+
+### Fixed: the lines a refused `rwv push` prints act on the branch and repos you pushed
+
+A push run with `--branch`, `--role` or `--repo` printed its `--overwrite` line
+without them, so typed as printed it judged the checked-out branch, or more repos
+than you had named. The line now repeats them. The merge and reset lines name the
+workspace that has the branch checked out where it isn't this one, or start with
+the `rwv switch` to it where none has; before, they ran on the branch checked out
+here and could end without having done anything.
 
 ### Fixed: a clean submodule goes along with every sync, not every second one
 

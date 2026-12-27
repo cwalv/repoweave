@@ -1899,10 +1899,14 @@ fn push(ws: &common::PushWorkspace, args: &[&str]) -> std::process::Output {
         .unwrap()
 }
 
-/// A colleague's commit `file` on top of the member's published branch `x`.
+/// A colleague's commit `file` on top of the first member's published `x`.
 fn colleague_pushes(ws: &common::PushWorkspace, file: &str) -> String {
-    let other = ws._tmp.path().join(format!("colleague-{file}"));
-    let (bare, clone) = (&ws.manifest_bares[0].1, other.to_str().unwrap());
+    colleague_pushes_to(ws, 0, file)
+}
+
+fn colleague_pushes_to(ws: &common::PushWorkspace, member: usize, file: &str) -> String {
+    let other = ws._tmp.path().join(format!("colleague-{member}-{file}"));
+    let (bare, clone) = (&ws.manifest_bares[member].1, other.to_str().unwrap());
     common::git_in(
         ws._tmp.path(),
         &["clone", "-q", "-b", "x", bare.to_str().unwrap(), clone],
@@ -1973,6 +1977,108 @@ fn an_overwrite_of_a_commit_the_branch_never_held_asks_and_runs_by_name() {
         member_tip_on_remote(&ws),
         common::git_in(ws.workspace.join("local/org/a"), &["rev-parse", "HEAD"])
     );
+}
+
+const BOTH: [&str; 4] = ["--overwrite", "local/org/a", "--overwrite", "local/org/b"];
+
+/// Two members whose published `x` was rewritten here, the second's so that
+/// what its push branch holds conflicts with it.
+fn two_rewritten() -> common::PushWorkspace {
+    let ws = common::build_workspace(
+        "alpha",
+        &[("local/org/a", "owned"), ("local/org/b", "owned")],
+    );
+    feature_with_work(&ws, "x");
+    let [a, b] = ["local/org/a", "local/org/b"].map(|member| ws.workspace.join(member));
+    advance(&b, "work.txt");
+    let run = |args: &[&str]| {
+        rwv()
+            .args(args)
+            .current_dir(&ws.workspace)
+            .assert()
+            .success();
+    };
+    run(&["lock", "--commit"]);
+    run(&["push"]);
+    common::git_in(&a, &["commit", "-q", "--amend", "-m", "reworded"]);
+    for file in ["work.txt", "theirs.txt"] {
+        std::fs::write(b.join(file), "mine\n").unwrap();
+    }
+    common::git_in(&b, &["add", "."]);
+    common::git_in(&b, &["commit", "-q", "--amend", "-m", "reworded"]);
+    for member in ["local/org/a", "local/org/b"] {
+        run(&["member", "pin", member, "HEAD", "--commit"]);
+    }
+    ws
+}
+
+/// Both members' push branches merged in, which the second stops on a
+/// conflict, and the operation aborted.
+fn merge_in_and_abort(ws: &common::PushWorkspace) {
+    let run = |args: &[&str]| {
+        let out = rwv()
+            .args(args)
+            .current_dir(&ws.workspace)
+            .output()
+            .unwrap();
+        (out.status.success(), common::cli::describe(&out))
+    };
+    let (merged, said) = run(&["update", "--remote", "--merge-upstream", "--commit"]);
+    assert!(
+        !merged && said.contains("merge conflict in local/org/b"),
+        "{said}"
+    );
+    let (aborted, said) = run(&["abort"]);
+    assert!(aborted, "{said}");
+    let log = ["log", "-g", "-2", "--format=%gs", "x"];
+    assert_eq!(
+        common::git_in(ws.workspace.join("local/org/a"), &log),
+        "rwv: restored\nrwv: concluded",
+        "fixture: the first member merged and the abort took it back"
+    );
+}
+
+#[test]
+fn a_colleagues_commit_an_abort_took_back_is_still_asked_about() {
+    let ws = two_rewritten();
+    let theirs = [0, 1].map(|member| colleague_pushes_to(&ws, member, "theirs.txt"));
+    let before = push(&ws, &BOTH);
+    let before = common::cli::refused(&before, State::PushBranchForeignTip);
+    merge_in_and_abort(&ws);
+
+    let after = push(&ws, &BOTH);
+
+    let after = common::cli::refused(&after, State::PushBranchForeignTip);
+    assert_eq!(
+        after, before,
+        "the abort changes nothing about what is asked"
+    );
+    for (theirs, (member, bare)) in theirs.iter().zip(&ws.manifest_bares) {
+        let short = &theirs[..12];
+        assert!(
+            after.contains(&format!("{short} theirs.txt (Colleague)")),
+            "{after}"
+        );
+        assert!(
+            after.contains(&format!("--overwrite {member}={short}")),
+            "{after}"
+        );
+        assert_eq!(
+            &common::git_in(bare, &["rev-parse", "refs/heads/x"]),
+            theirs,
+            "nothing was overwritten"
+        );
+    }
+}
+
+#[test]
+fn an_abort_with_nothing_pushed_meanwhile_asks_about_nothing_new() {
+    let ws = two_rewritten();
+    merge_in_and_abort(&ws);
+
+    let out = push(&ws, &BOTH);
+
+    assert!(out.status.success(), "{}", common::cli::describe(&out));
 }
 
 /// The restore point a push made before the remote rejected it holds the
