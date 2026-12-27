@@ -106,8 +106,7 @@ rwv makes a workweave's submodule from the primary's. git then showed the primar
 branches there as `origin/<branch>`, so one that nobody had published looked published.
 The submodule now has the remote-tracking branches the primary has fetched, and no
 others. `git switch <branch>` there no longer finds a branch that only the primary has;
-`git switch --detach <commit>` still reaches its commits. In workweaves made before,
-`git fetch --prune` in the submodule sets the branches right.
+`git switch --detach <commit>` still reaches its commits.
 
 ### Changed: `rwv workweave delete` and `rwv land --retire` ask about more, and about less
 
