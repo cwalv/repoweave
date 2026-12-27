@@ -2271,6 +2271,87 @@ fn the_republish_a_push_prints_carries_the_overwrite_it_was_given() {
     );
 }
 
+/// The commands `stderr` prints under the choice whose phrase holds `phrase`.
+fn printed_under<'a>(stderr: &'a str, phrase: &str) -> Vec<&'a str> {
+    stderr
+        .lines()
+        .skip_while(|line| !line.contains(phrase))
+        .skip(1)
+        .take_while(|line| line.starts_with("    "))
+        .map(str::trim)
+        .collect()
+}
+
+#[test]
+fn what_a_push_of_a_branch_checked_out_elsewhere_prints_acts_on_that_branch() {
+    let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
+    let seat = synced_after_publishing(&ws);
+    let given = ["--branch", "x", "--repo", "glob:*/org/a"];
+
+    let diverged = push(&ws, &given);
+    let diverged = common::cli::refused(&diverged, State::PushBranchDiverged);
+    let republish = printed_republish(&diverged);
+    assert_eq!(
+        republish,
+        "rwv push --overwrite local/org/a --branch x --repo 'glob:*/org/a'"
+    );
+
+    let theirs = colleague_pushes(&ws, "theirs.txt");
+    let foreign = push(&ws, &[&given[..], &["--overwrite", "local/org/a"]].concat());
+    let foreign = common::cli::refused(&foreign, State::PushBranchForeignTip);
+    assert_eq!(
+        printed_under(&foreign, "replace the push branch"),
+        [format!(
+            "rwv push --overwrite local/org/a={} --branch x --repo 'glob:*/org/a'",
+            &theirs[..12]
+        )]
+    );
+    let [merge] = printed_under(&foreign, "merge yours and the incoming")[..] else {
+        panic!("one merge line:\n{foreign}");
+    };
+    let ran = run_as_printed(&ws.workspace, merge);
+    assert!(
+        ran.status.success(),
+        "{merge}:\n{}",
+        common::cli::describe(&ran)
+    );
+    common::git_in(
+        seat.join("local/org/a"),
+        &["merge-base", "--is-ancestor", &theirs, "x"],
+    );
+}
+
+#[test]
+fn what_a_push_of_a_branch_checked_out_nowhere_prints_switches_to_it_before_the_merge() {
+    let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
+    rewritten_feature(&ws);
+    relock_by_name(&ws);
+    let theirs = colleague_pushes(&ws, "theirs.txt");
+    rwv()
+        .args(["switch", "main"])
+        .current_dir(&ws.workspace)
+        .assert()
+        .success();
+
+    let out = push(&ws, &["--branch", "x", "--overwrite", "local/org/a"]);
+
+    let stderr = common::cli::refused(&out, State::PushBranchForeignTip);
+    let lines = printed_under(&stderr, "merge yours and the incoming");
+    assert_eq!(lines.len(), 2, "{stderr}");
+    for line in lines {
+        let ran = run_as_printed(&ws.workspace, line);
+        assert!(
+            ran.status.success(),
+            "{line}:\n{}",
+            common::cli::describe(&ran)
+        );
+    }
+    common::git_in(
+        ws.workspace.join("local/org/a"),
+        &["merge-base", "--is-ancestor", &theirs, "x"],
+    );
+}
+
 /// The gate judges every pin the project branch's lock holds: a member not
 /// materialized here cannot place its pin, so the branch is withheld.
 #[test]

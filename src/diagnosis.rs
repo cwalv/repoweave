@@ -6279,6 +6279,25 @@ impl Report {
         }
     }
 
+    /// Every merge and reset to the upstream led to where `branch` is checked
+    /// out: addressed to `workspace`, or behind a switch to it here.
+    pub fn where_checked_out(&mut self, branch: &str, workspace: Option<&Path>) {
+        let choices = self.lines.iter_mut().flat_map(|line| &mut line.choices);
+        for offered in choices.filter(|o| matches!(o.choice, ChoiceId::C2 | ChoiceId::C3)) {
+            match workspace {
+                Some(workspace) => {
+                    for line in &mut offered.run {
+                        *line = crate::workspace::addressed(workspace, line);
+                    }
+                }
+                None => {
+                    let switch = for_spelled_project(format!("rwv switch {branch}"));
+                    offered.run.insert(0, switch);
+                }
+            }
+        }
+    }
+
     /// Each joining choice this report offers, with the one command its lines
     /// make together.
     fn joined(&self) -> Vec<(ChoiceId, String)> {
@@ -6520,21 +6539,13 @@ impl Report {
 /// repo's flags once: `rwv push --overwrite a` and `rwv push --overwrite b`
 /// make `rwv push --overwrite a --overwrite b`.
 fn joined_command(lines: &[String]) -> String {
-    let Some(first) = lines.first() else {
-        return String::new();
-    };
-    let verb = &first[..first.find(" --").unwrap_or(first.len())];
-    let mut flags: Vec<&str> = Vec::new();
-    for line in lines {
-        let flag = line.strip_prefix(verb).unwrap_or(line).trim();
-        if !flag.is_empty() && !flags.contains(&flag) {
-            flags.push(flag);
+    let mut parts: Vec<&str> = Vec::new();
+    for part in lines.iter().flat_map(|line| line.split(" --")) {
+        if !parts.contains(&part) {
+            parts.push(part);
         }
     }
-    std::iter::once(verb)
-        .chain(flags)
-        .collect::<Vec<_>>()
-        .join(" ")
+    parts.join(" --")
 }
 
 /// The choices `forms` print as a report's tail, in the shape a refusal prints

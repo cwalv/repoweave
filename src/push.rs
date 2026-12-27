@@ -1070,6 +1070,15 @@ fn judge(
             }
         }
     }
+    let branch = request.branch.map(|branch| format!("--branch {branch}"));
+    for flag in branch.into_iter().chain(request.filter.flags()) {
+        refusals.join_also(format!("rwv push {flag}"));
+    }
+    if !pushed.checked_out {
+        let branch = pushed.branch.as_str();
+        let held = crate::diagnosis::workspace_holding(pvcs, views, &pushed.project_dir, branch);
+        refusals.where_checked_out(branch, held.as_deref());
+    }
     match (result, refusals.is_empty()) {
         (Err(e), true) => finish(plan, reported, e, false),
         (_, false) => finish(
