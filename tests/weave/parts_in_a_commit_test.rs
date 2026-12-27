@@ -109,6 +109,15 @@ impl Weave {
         said
     }
 
+    /// The command did all it could, and names what of its work stays undone.
+    #[track_caller]
+    fn leaves_some(&self, args: &[&str]) -> String {
+        let out = self.run(args);
+        let said = common::cli::describe(&out);
+        assert_eq!(out.status.code(), Some(3), "rwv {args:?}: {said}");
+        said
+    }
+
     fn on_disk(&self, file: &str) -> String {
         std::fs::read_to_string(self.project().join(file)).unwrap()
     }
@@ -414,7 +423,7 @@ fn a_setter_leaves_and_names_a_pin_typed_into_the_lock() {
 fn a_change_inside_rwvs_part_stays_on_disk_and_out_of_the_commit_the_part_goes_into() {
     let weave = Weave::new();
     let changed = weave.change_inside();
-    let said = weave.done(REMOVE);
+    let said = weave.leaves_some(REMOVE);
     weave.stands_as_changed(&changed, &said);
     for (file, ..) in INSIDE {
         let committed = weave.committed(file);
@@ -424,7 +433,7 @@ fn a_change_inside_rwvs_part_stays_on_disk_and_out_of_the_commit_the_part_goes_i
         assert!(said.contains(&format!("{file} (edited)")), "{said}");
     }
 
-    let said = weave.done(&["member", "set-role", APP, "fork", "--no-materialize"]);
+    let said = weave.leaves_some(&["member", "set-role", APP, "fork", "--no-materialize"]);
     weave.stands_as_changed(&changed, &said);
 }
 
@@ -434,7 +443,7 @@ fn a_member_a_changed_part_has_no_room_for_is_named_with_the_change() {
     let role = |role| ["member", "set-role", LIB, role, "--no-materialize"];
     weave.done(&role("reference"));
     let changed = weave.change_inside();
-    let said = weave.done(&role("owned"));
+    let said = weave.leaves_some(&role("owned"));
     weave.stands_as_changed(&changed, &said);
     let line = |file: &str| {
         format!("`{LIB}` isn't in rwv's part of {file}, because of a change of yours there")
@@ -625,7 +634,7 @@ fn lock_commit_leaves_a_change_inside_a_part_it_would_bring_along() {
     let (file, from, to) = INSIDE[0];
     weave.edit(file, from, to);
     let changed = weave.on_disk(file);
-    let said = weave.done(&["lock", "--commit"]);
+    let said = weave.leaves_some(&["lock", "--commit"]);
     assert_eq!(weave.on_disk(file), changed, "{said}");
     assert_eq!(weave.committed(file), before);
     assert!(
@@ -655,15 +664,12 @@ fn the_other_file_of_an_integration_is_written_beside_a_changed_part() {
     let app = weave.root().join(APP).join("Cargo.toml");
     let package = std::fs::read_to_string(&app).unwrap();
     std::fs::write(&app, package + "\n[dependencies]\nlib = \"0.1\"\n").unwrap();
-    let set = |key, value| {
-        let set = ["integration", "set", "cargo-workspace", key, value];
-        weave.done(&set)
-    };
-    set("patch-surface", "\"cargo-config\"");
+    let set = |key, value| ["integration", "set", "cargo-workspace", key, value];
+    weave.done(&set("patch-surface", "\"cargo-config\""));
     let (file, from, to) = INSIDE[0];
     weave.edit(file, from, to);
     let changed = weave.on_disk(file);
-    let said = set("patch", "\"derived\"");
+    let said = weave.leaves_some(&set("patch", "\"derived\""));
     assert_eq!(weave.on_disk(file), changed, "{said}");
     let patched = weave.on_disk(".cargo/config.toml");
     assert!(patched.contains("acme/lib"), "{patched}");
@@ -720,10 +726,15 @@ impl Weave {
     #[track_caller]
     fn leaves_the_lock(&self, args: &[&str], committed: &str) -> String {
         let said = self.done(args);
-        assert_eq!(self.committed(LOCK), committed, "{args:?}: {said}");
-        let how = ["edited", "untracked"].map(|how| format!("{LOCK} ({how})"));
-        assert!(how.iter().any(|how| said.contains(how)), "{args:?}: {said}");
+        self.left_the_lock(&said, committed);
         said
+    }
+
+    #[track_caller]
+    fn left_the_lock(&self, said: &str, committed: &str) {
+        assert_eq!(self.committed(LOCK), committed, "{said}");
+        let how = ["edited", "untracked"].map(|how| format!("{LOCK} ({how})"));
+        assert!(how.iter().any(|how| said.contains(how)), "{said}");
     }
 }
 
@@ -947,9 +958,7 @@ fn what_a_person_puts_where_the_files_of_an_integration_were_is_theirs() {
     for (file, text) in &was {
         std::fs::write(weave.project().join(file), text).unwrap();
     }
-    let out = weave.run(&["materialize"]);
-    let said = common::cli::describe(&out);
-    assert_eq!(out.status.code(), Some(3), "{said}");
+    let said = weave.leaves_some(&["materialize"]);
     for (file, text) in &was {
         assert_eq!(&weave.on_disk(file), text, "{said}");
     }
@@ -1056,6 +1065,21 @@ fn where_nobody_can_say_whose_a_part_is_it_stays_and_the_verb_leaves_part_of_its
 }
 
 #[test]
+fn a_changed_file_of_an_integration_turned_off_stays_where_it_can_be_kept_nowhere() {
+    let Some(weave) = Weave::with_a_lock() else {
+        return;
+    };
+    weave.edit(LOCK, "", "\n# mine\n");
+    std::fs::remove_dir_all(weave.project().join(".git")).unwrap();
+    let off = "\n[integrations.cargo-workspace]\nenabled = false\n";
+    weave.edit("rwv.toml", "", off);
+    let said = weave.leaves_some(&["materialize"]);
+    let line = "Cargo.lock stays, for it was changed, and there is no repository";
+    assert!(said.contains(line), "{said}");
+    assert!(weave.on_disk(LOCK).contains("# mine"));
+}
+
+#[test]
 fn turned_on_again_an_integration_writes_its_part_and_what_was_changed_comes_back_by_its_line() {
     let Some(weave) = Weave::with_a_lock() else {
         return;
@@ -1159,7 +1183,8 @@ fn a_lock_made_from_a_part_the_commit_does_not_have_stays_out() {
     let committed = weave.committed(LOCK);
     let (file, from, to) = INSIDE[0];
     weave.edit(file, from, to);
-    weave.leaves_the_lock(REMOVE_AND_RUN, &committed);
+    let said = weave.leaves_some(REMOVE_AND_RUN);
+    weave.left_the_lock(&said, &committed);
     assert!(weave.on_disk(LOCK).contains("name = \"mine\""));
     assert!(!weave.committed(file).contains("acme/lib"));
 }

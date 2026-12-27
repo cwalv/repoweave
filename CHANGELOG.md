@@ -17,6 +17,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 **The exit status is another:**
 
 - `rwv lock` and `rwv update --remote`: 3 where a pin you set by name stays and its checkout is at another commit; it was 0, and the pin moved.
+- `rwv member`, `rwv integration`, `rwv branch set-history`, `rwv workweave set-link`, `set-copy` and `set-disposable`, `rwv update --remote`, `rwv lock --commit` and `rwv materialize`: 3 where a generated file, or `rwv`'s part of a file, stays as it is because you changed it or nobody can say; the output names it with why. It was 0.
 - `rwv land --retire`: 3 where the landing is done and the workweave stays; it was 1, and the operation waited for `rwv land --continue`.
 - `rwv workweave delete`: 3 where a branch stays because others land into it or another checkout is on it, and the rest is gone; it was 1, and nothing was.
 - `rwv restore-point restore -- <path>`: 1 over a name that neither the restore point nor the repo has; it was 0, and nothing came back.

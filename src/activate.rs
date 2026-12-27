@@ -288,6 +288,7 @@ fn write_what_is_authored(
     report_and_check_activation_issues(&issues)?;
     for left in &left {
         eprintln!("[warning] {}: {}", left.integration(), left.says(root));
+        crate::exit_status::something_stays();
     }
     Ok(left)
 }
