@@ -11878,6 +11878,7 @@ fn abort_op(
         );
         plan_abort_workspace(
             views,
+            ctx.primary_path(),
             &workspace_dir,
             &cwd_project_dir,
             &cwd_project,
@@ -11911,6 +11912,7 @@ fn abort_op(
                             );
                             plan_abort_workspace(
                                 views,
+                                ctx.primary_path(),
                                 &dir,
                                 &other_project_dir,
                                 &other_project,
@@ -11949,6 +11951,7 @@ fn abort_op(
             ) {
                 Ok(to_project) => plan_abort_workspace(
                     views,
+                    ctx.primary_path(),
                     &workspace_dir,
                     &to_dir,
                     &to_project,
@@ -12682,6 +12685,7 @@ impl AbortPlan {
 #[allow(clippy::too_many_arguments)]
 fn plan_abort_workspace(
     views: &crate::views::Views,
+    primary: &Path,
     workspace_dir: &Path,
     project_dir: &Path,
     project: &Project,
@@ -12713,6 +12717,13 @@ fn plan_abort_workspace(
         !workspace_dir.join(path.as_path()).exists()
             && may_file_a_starting_state(record, side, path)
             && (!matches!(side, AbortSide::LandTarget) || project.manifest.contains_repo(path))
+            && members.0.get(path).is_some_and(|vcs_type| {
+                views
+                    .store(&*OpMembers::vcs(*vcs_type), &primary.join(path.as_path()))
+                    .ok()
+                    .and_then(|view| view.saved_tip(&restore_key))
+                    .is_some()
+            })
     }) {
         plan.missing.push(format!(
             "{label}{} (its checkout is missing)",

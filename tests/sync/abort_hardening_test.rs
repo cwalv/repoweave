@@ -771,16 +771,15 @@ fn abort_leaves_a_tip_the_op_did_not_write_where_it_stands() {
     assert!(!ws.root.join(".rwv-op").exists());
 }
 
-/// A member whose checkout is gone while the op's record stands is one abort
-/// cannot put back: the last line names it, and says why.
+/// A member whose folder is gone, and whose starting state no store left
+/// can show, was not moved by the operation as far as abort can tell: the
+/// last line does not name it.
 #[test]
-fn abort_names_a_member_whose_checkout_is_missing_in_its_last_line() {
+fn abort_does_not_name_a_missing_member_it_holds_no_starting_state_for() {
     let tmp = common::tempdir().unwrap();
     let ws = make_fixture(tmp.path(), "primary");
     let op_id = "20991231T000005Z";
-    let server_pre = common::git_in(&ws.server_dir, &["rev-parse", "HEAD"]);
     let project_pre = common::git_in(&ws.project_dir, &["rev-parse", "HEAD"]);
-    plant_savepoint(&ws.server_dir, op_id, &server_pre);
     plant_savepoint(&ws.project_dir, op_id, &project_pre);
     plant_owner_record(&ws.root, op_id, "replay", &[]);
     std::fs::remove_dir_all(&ws.server_dir).unwrap();
@@ -790,10 +789,9 @@ fn abort_names_a_member_whose_checkout_is_missing_in_its_last_line() {
         .current_dir(&ws.root)
         .assert()
         .success()
-        .stdout(predicate::str::ends_with(format!(
-            "rwv abort: done: every other repo the operation moved is back as it was; left \
-             where each stands: {SERVER_PATH} (its checkout is missing)\n"
-        )));
+        .stdout(predicate::str::ends_with(
+            "rwv abort: done: every repo the operation moved is back as it was\n",
+        ));
 }
 
 // ---------------------------------------------------------------------------

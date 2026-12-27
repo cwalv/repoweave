@@ -478,3 +478,25 @@ fn from_the_workweave_an_uncommitted_edit_is_kept_as_a_backup() {
 fn from_the_target_an_uncommitted_edit_is_kept_as_a_backup() {
     an_uncommitted_edit_is_kept_as_a_backup(Invoked::Target);
 }
+
+/// A member whose folder in the seat was deleted while the landing stood
+/// stopped, and whose starting state the landing filed, is named in the last
+/// line as left; the abort still ends the operation.
+#[test]
+fn a_member_deleted_during_the_stop_is_named_in_the_last_line() {
+    let parked = park(false);
+    run_land_into_park(&parked);
+    std::fs::remove_dir_all(&parked.seat.lib).unwrap();
+
+    let out = parked.abort(Invoked::Workweave);
+    assert!(out.status.success(), "{}", transcript(&out));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.ends_with(&format!(
+            "rwv abort: done: every other repo the operation moved is back as it was; left \
+             where each stands: {LIB} (its checkout is missing)\n"
+        )),
+        "{}",
+        transcript(&out)
+    );
+}
