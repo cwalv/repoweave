@@ -13434,6 +13434,15 @@ impl StoreRestore {
             .collect()
     }
 
+    /// Each checkout a line moves, or cancels an operation in.
+    fn put_back(&self) -> Vec<PathBuf> {
+        let is_canceled = |line| matches!(line, &crate::vcs::RestoreLine::Cancel { .. });
+        self.planned()
+            .filter(|(at, line)| at.branch.is_none() && (is_canceled(line) || line_moves(line)))
+            .map(|(at, _)| at.at.dir.clone())
+            .collect()
+    }
+
     fn restored_tips(&self, restored: &mut crate::land::RestoredTips) {
         for (at, line) in self.planned() {
             let Some(to) = at.saved.as_ref().filter(|_| line_moves(line)) else {
@@ -14903,7 +14912,7 @@ fn plan_landing_refs(
 /// the plan found, and report each outcome into `tally`. The first step
 /// that does not do what the plan named stops it: nothing after it runs,
 /// and what ran before it is a state a rerun reads as done. With every step
-/// run, the submodules of each member moved in `workspaces` go back with it.
+/// run, the submodules of each member put back in `workspaces` go with it.
 fn execute_abort_plan(
     views: &crate::views::Views,
     project: &ProjectName,
@@ -14911,7 +14920,15 @@ fn execute_abort_plan(
     plan: AbortPlan,
     tally: &mut AbortTally,
 ) {
-    let moved = plan.restored_tips().checkouts;
+    let put_back: Vec<PathBuf> = plan
+        .steps
+        .iter()
+        .filter_map(|step| match step {
+            AbortStep::Restore(restore) => Some(restore.put_back()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
     let mut in_place_before = None;
     let mut steps = plan.steps.into_iter();
     while let Some(step) = steps.next() {
@@ -14927,7 +14944,7 @@ fn execute_abort_plan(
         }
     }
     for workspace in workspaces {
-        let members = moved.iter();
+        let members = put_back.iter();
         let members = members.filter_map(|dir| RepoPath::below(workspace, dir).ok());
         let left = crate::update::follow_member_submodules(
             views,

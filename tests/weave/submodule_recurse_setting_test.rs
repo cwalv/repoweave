@@ -13,6 +13,11 @@ use crate::common;
 
 const ON_AND_OFF: [&str; 2] = ["true", "false"];
 
+fn each_with<T: Copy>(these: [T; 2]) -> Vec<(&'static str, T)> {
+    let pair = |recurse| these.map(|this| (recurse, this));
+    ON_AND_OFF.into_iter().flat_map(pair).collect()
+}
+
 /// Run rwv where the operator's global config sets `submodule.recurse`, which
 /// the git of the fixture around it does not see.
 fn rwv_where(recurse: &str, cwd: &Path, args: &[&str]) -> (bool, String) {
@@ -40,8 +45,9 @@ fn records(superproject: &Path, submodule: &str, commit: &str) -> String {
     head(superproject)
 }
 
-/// A sync stopped on a conflict in the second member, the first one moved to
-/// a commit that records another at [`ONE`], where the submodule stands too.
+/// A sync stopped on a conflict, in the member with the submodules or, with
+/// that one moved, in the one beside it; the member's checkout records another
+/// commit at [`ONE`], where the submodule stands too.
 struct Stopped {
     seat: Seat,
     one: PathBuf,
@@ -50,18 +56,21 @@ struct Stopped {
     moved: String,
 }
 
-fn stopped(recurse: &str) -> Stopped {
+const CONFLICTS_IN: [&str; 2] = ["app", "web"];
+
+fn stopped(recurse: &str, conflicts_in: &str) -> Stopped {
     let seat = seat_after(|weave, _| {
         let web = weave.upstream_app.with_file_name("web");
         init_repo(&web, &["page"]);
         rwv(&weave.primary, &["member", "add", &common::file_url(&web)]);
         weave.lock_and_commit();
     });
-    let web = |app: &Path| app.with_file_name("web");
+    let conflicting = |app: &Path| app.with_file_name(conflicts_in);
     let canonical = seat.weave.canonical(&seat.member);
     for (app, text) in [(&seat.app, "mine\n"), (&canonical, "theirs\n")] {
-        std::fs::write(web(app).join("page"), text).unwrap();
-        git(&web(app), &["commit", "-am", text.trim()]);
+        std::fs::write(conflicting(app).join("page"), text).unwrap();
+        git(&conflicting(app), &["add", "page"]);
+        git(&conflicting(app), &["commit", "-m", text.trim()]);
     }
     git(&seat.app, &["commit", "--allow-empty", "-m", "mine"]);
     rwv(&seat.workweave(), &["lock", "--commit"]);
@@ -87,10 +96,10 @@ fn stopped(recurse: &str) -> Stopped {
 
 #[test]
 fn an_abort_brings_a_clean_submodule_back_with_its_member() {
-    for recurse in ON_AND_OFF {
+    for (recurse, conflicts_in) in each_with(CONFLICTS_IN) {
         let Stopped {
             seat, one, began, ..
-        } = stopped(recurse);
+        } = stopped(recurse, conflicts_in);
 
         let (done, said) = rwv_where(recurse, &seat.workweave(), &["abort"]);
 
@@ -102,32 +111,39 @@ fn an_abort_brings_a_clean_submodule_back_with_its_member() {
     }
 }
 
-#[test]
-fn an_abort_leaves_an_edit_and_a_commit_made_in_a_submodule_and_names_it() {
-    for recurse in ON_AND_OFF {
-        for commits in [false, true] {
-            let Stopped {
-                seat, one, moved, ..
-            } = stopped(recurse);
-            std::fs::write(one.join("lib.txt"), "mine\n").unwrap();
-            if commits {
-                git(&one, &["commit", "-am", "made at the stop"]);
-            }
-            let stood = head(&one);
-            assert_eq!(stood != moved, commits);
-
-            let (done, said) = rwv_where(recurse, &seat.workweave(), &["abort"]);
-
-            assert!(done, "{said}");
-            assert!(is_mine(&one, "lib.txt"), "{said}");
-            assert_eq!(head(&one), stood, "{said}");
-            let left = format!("{}/{ONE}", seat.member);
-            let why = format!("{left}: submodule left where it stands");
-            assert!(said.contains(&why), "no `{why}`: {said}");
-            let last = format!("left where each stands: {left}\n");
-            assert!(said.contains(&last), "no `{last}`: {said}");
+fn an_abort_leaves_and_names_a_submodule_with(commits: bool) {
+    for (recurse, conflicts_in) in each_with(CONFLICTS_IN) {
+        let Stopped {
+            seat, one, moved, ..
+        } = stopped(recurse, conflicts_in);
+        std::fs::write(one.join("lib.txt"), "mine\n").unwrap();
+        if commits {
+            git(&one, &["commit", "-am", "made at the stop"]);
         }
+        let stood = head(&one);
+        assert_eq!(stood != moved, commits);
+
+        let (done, said) = rwv_where(recurse, &seat.workweave(), &["abort"]);
+
+        assert!(done, "{said}");
+        assert!(is_mine(&one, "lib.txt"), "{said}");
+        assert_eq!(head(&one), stood, "{said}");
+        let left = format!("{}/{ONE}", seat.member);
+        let why = format!("{left}: submodule left where it stands");
+        assert!(said.contains(&why), "no `{why}`: {said}");
+        let last = format!("left where each stands: {left}\n");
+        assert!(said.contains(&last), "no `{last}`: {said}");
     }
+}
+
+#[test]
+fn an_abort_leaves_and_names_a_submodule_edited_at_the_stop() {
+    an_abort_leaves_and_names_a_submodule_with(false);
+}
+
+#[test]
+fn an_abort_leaves_and_names_a_submodule_committed_in_at_the_stop() {
+    an_abort_leaves_and_names_a_submodule_with(true);
 }
 
 #[test]
