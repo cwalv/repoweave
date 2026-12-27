@@ -348,17 +348,18 @@ impl Run<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::git::git_command_in_test;
     use crate::plan::afterwards::Ground;
     use crate::plan::{Change, OfCheckout, Plan, Planned};
     use crate::vcs::{CommitId, RawRefName};
     use crate::whose::change::{BranchAt, CheckoutAt, RefAt, Thing};
     use crate::writer::effects::Watch;
     use crate::writer::on_disk::sample::{below, git, Kind, Side, Weave};
-    use crate::writer::{Became, Ended, NotWritten, Way};
+    use crate::writer::{Became, Ended, NotWritten};
     use std::cell::Cell;
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
+
+    type Does<'t> = &'t dyn Fn(&Path);
 
     fn made() -> (tempfile::TempDir, Weave) {
         let dir = crate::tempdir().unwrap();
@@ -428,7 +429,7 @@ mod tests {
             draft.runs(weave.tool("after"), "type it", grounds.to_vec());
         });
         let went = weave.writer().write(&plan, &weave.typed("write")).this;
-        assert_eq!(went.unwrap().unwrap().way, Way::On);
+        assert_eq!(went.unwrap().unwrap().way, crate::writer::Way::On);
         assert_eq!(weave.ran(), ["after"]);
     }
 
@@ -525,6 +526,32 @@ mod tests {
         assert!(!member.join("made").exists());
     }
 
+    /// Git knows such an edit only by the index being no newer than the file.
+    #[test]
+    fn an_edit_as_long_and_as_old_as_the_text_before_is_still_seen_afterwards() {
+        let (_dir, weave) = made();
+        let member = weave.member().0;
+        let index = weave.store("a").0.join("worktrees/member/index");
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(1000);
+        let stamp = |file: &Path| {
+            let file = std::fs::OpenOptions::new().append(true).open(file).unwrap();
+            file.set_modified(then).unwrap();
+        };
+        git(&member, &["config", "core.trustctime", "false"]);
+        stamp(&member.join("stays"));
+        git(&member, &["update-index", "--refresh"]);
+        write(&member, &[("stays", b"STAYS\n")]);
+        [member.join("stays"), index]
+            .iter()
+            .for_each(|file| stamp(file));
+        let sees = || git(&member, &["diff-files", "--name-only"]);
+        assert_eq!(sees(), "stays");
+        let writer = weave.writer();
+        let plan = weave.plan_of_all(&[Kind::Checkout]);
+        writer.write(&plan, &weave.typed("write")).this.unwrap();
+        assert_eq!(sees(), "stays");
+    }
+
     #[test]
     fn an_edit_in_the_way_is_named_and_nothing_is_written() {
         let staged = |at: &Path| {
@@ -532,7 +559,7 @@ mod tests {
             git(at, &["add", "changes"]);
             std::fs::write(at.join("changes"), "one").unwrap();
         };
-        let ways: [(&str, &dyn Fn(&Path)); 7] = [
+        let ways: [(&str, Does<'_>); 7] = [
             ("changes", &|at| {
                 std::fs::write(at.join("changes"), "a person's").unwrap()
             }),
@@ -572,9 +599,8 @@ mod tests {
             ("d.tsx", b"one"),
             (":(top)x", b"one"),
         ];
-        #[cfg(windows)]
-        let from = &from[..3];
-        let (at, to) = between(&weave, &from[..], |b| {
+        let from = &from[..if cfg!(windows) { 3 } else { 4 }];
+        let (at, to) = between(&weave, from, |b| {
             write(b, &[("[id].tsx", b"two")]);
             #[cfg(unix)]
             write(b, &[("*", b"star"), (":(top)x", b"two")]);
@@ -590,7 +616,7 @@ mod tests {
     #[test]
     fn texts_are_written_as_git_writes_them_there() {
         let set = |b: &Path, key: &str, value: &str| drop(git(b, &["config", key, value]));
-        let ways: [(&str, &dyn Fn(&Path), &str); 3] = [
+        let ways: [(&str, Does<'_>, &str); 3] = [
             ("autocrlf", &|b| set(b, "core.autocrlf", "true"), ""),
             (
                 "an attribute that comes with the commit",
@@ -622,7 +648,7 @@ mod tests {
             git(&at.0, &["rm", "-r", "-q", "--cached", "."]);
             git(&at.0, &["reset", "-q", "--hard"]);
             for (file, bytes) in of_ours {
-                if !file.starts_with(at.0.join(".git")) {
+                if file.strip_prefix(at.0.join(".git")).is_err() {
                     assert_eq!(
                         std::fs::read(&file).unwrap(),
                         bytes,
@@ -683,7 +709,7 @@ mod tests {
 
     #[test]
     fn a_checkout_rwv_does_not_write_in_is_refused_by_name() {
-        let ways: [(&str, &dyn Fn(&Path)); 4] = [
+        let ways: [(&str, Does<'_>); 4] = [
             ("sparse", &|b| {
                 drop(git(b, &["config", "core.sparseCheckout", "true"]))
             }),
@@ -769,14 +795,14 @@ mod tests {
         let (_dir, weave) = made();
         let plan = weave.plan_of_all(&[Kind::Checkout]);
         weave.cut_short(&plan, 1);
-        let commits = git_command_in_test()
+        let commits = crate::git::git_command_in_test()
             .args(["commit", "-q", "-a", "-m", "theirs"])
             .current_dir(weave.member().0)
             .output()
             .unwrap();
         assert!(!commits.status.success());
         let ended = weave.end_open().unwrap();
-        assert_eq!(ended[0].way, Way::On);
+        assert_eq!(ended[0].way, crate::writer::Way::On);
         assert_eq!(weave.sides_of(plan.changes()), [Side::To]);
         assert_eq!(weave.left_by_git(), Vec::<PathBuf>::new());
     }

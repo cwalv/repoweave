@@ -149,11 +149,11 @@ mod tests {
         for storage in crate::git::ref_storages() {
             let dir = crate::tempdir().unwrap();
             let weave = Weave::make(&dir.path().join("weave"), storage);
-            let (a, store) = (weave.dir.join("a"), weave.store("a").0);
+            let (c, store) = (weave.dir.join("c"), weave.store("c").0);
             for name in ["rebases", "bisects", "missing", "nowhere"] {
                 let to = format!("../{name}");
                 git(
-                    &a,
+                    &c,
                     &["worktree", "add", "-q", "-b", name, &to, "refs/x/three"],
                 );
             }
@@ -167,8 +167,8 @@ mod tests {
             std::fs::remove_dir_all(at("missing")).unwrap();
             git(&at("nowhere"), &["checkout", "-q", "--detach"]);
             let expected = [
-                on("a", &["main"]),
                 on("bisects", &["bisects"]),
+                on("c", &["main"]),
                 on("missing", &["missing"]),
                 on("nowhere", &[]),
                 on("rebases", &["along", "rebases"]),
@@ -181,8 +181,8 @@ mod tests {
     fn a_checkout_whose_branch_cannot_be_read_is_never_on_none() {
         let dir = crate::tempdir().unwrap();
         let weave = Weave::make(&dir.path().join("weave"), &[]);
-        let (a, store) = (weave.dir.join("a"), weave.store("a").0);
-        git(&a, &["worktree", "add", "-q", "-b", "linked", "../linked"]);
+        let (c, store) = (weave.dir.join("c"), weave.store("c").0);
+        git(&c, &["worktree", "add", "-q", "-b", "linked", "../linked"]);
         let private_dir = store.join("worktrees/linked");
         let of_linked = || held_in(&store).pop().unwrap();
         assert_eq!(of_linked(), on("linked", &["linked"]));

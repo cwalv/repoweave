@@ -276,7 +276,9 @@ fn beside_what_stands(complaints: &str, locks: &[PathBuf]) -> String {
 fn locks_of(store: &Path, git_dir: &Path, names: &[String], removes: bool) -> Vec<PathBuf> {
     let of_tables = |of: &Path| of.join("reftable").join("tables.list.lock");
     if store.join("reftable").is_dir() {
-        return vec![of_tables(store), of_tables(git_dir)];
+        let mut locks = vec![of_tables(store), of_tables(git_dir)];
+        locks.dedup();
+        return locks;
     }
     let of_a_ref = |name: &String| store.join(format!("{name}.lock"));
     let mut locks: Vec<PathBuf> = names.iter().map(of_a_ref).collect();

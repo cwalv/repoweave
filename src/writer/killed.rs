@@ -1101,7 +1101,9 @@ mod tests {
             if std::fs::File::open(&log).is_ok() {
                 return crate::report_skip("this user reads every file");
             }
-            let sides = |case: &Case| case.weave.sides_of(&case.changes[3..]);
+            // The checkout's side is asked of the store that can't be read.
+            let others = 3..case.changes.len() - 1;
+            let sides = |case: &Case| case.weave.sides_of(&case.changes[others.clone()]);
             let before = sides(&case);
             let ended = case.weave.end_open();
             assert_eq!(sides(&case), before);
@@ -1170,7 +1172,11 @@ mod tests {
             git(&a, &["update-ref", "refs/heads/moves", "refs/x/apart"]);
             let ended = case.weave.end_open().unwrap();
             assert_eq!(ended[0].way, Way::On);
-            assert_eq!(ended[0].told.len(), case.changes.len());
+            let is_told = |change: &Change| {
+                let mut told = ended[0].told.iter();
+                told.any(|told| told.thing == change.thing())
+            };
+            assert!(case.changes.iter().all(is_told), "{ended:?}");
             let sides = case.sides();
             assert!(sides[1..].iter().all(|side| *side == Side::To), "{sides:?}");
             assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new());

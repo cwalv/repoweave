@@ -299,13 +299,15 @@ fn is_program(_: &std::fs::Metadata) -> bool {
     false
 }
 
-/// Lay a copy of what stands at `at` aside.
+/// Lay a copy of what stands at `at` aside, with the time it was written: git
+/// reads a file again that is no older than its index, and trusts any other.
 pub(super) fn keep(_: &Numbered, at: &Path, aside: &Path) -> std::io::Result<()> {
     if exists(aside)? {
         durable_file::remove_named(aside)?;
     }
     std::fs::copy(at, aside)?;
     let copy = std::fs::OpenOptions::new().append(true).open(aside)?;
+    copy.set_modified(at.metadata()?.modified()?)?;
     durable_file::sync_file(&copy)?;
     sync_folder_of(aside)
 }

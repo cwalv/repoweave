@@ -259,7 +259,7 @@ struct OfItsOwn {
 
 impl OfItsOwn {
     fn with(dir: &Path, paths: &Paths) -> Result<Self, VcsError> {
-        let folder = tempfile::tempdir()
+        let folder = tempfile::TempDir::new_in(std::env::temp_dir())
             .map_err(|e| VcsError::io("failed to make a temporary folder".to_owned(), e))?;
         let index = Self {
             at: folder.path().join("index"),
