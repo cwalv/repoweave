@@ -4963,14 +4963,6 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
         if read_now(&dest)?.reports_edits() {
             return left("it holds edits".to_owned());
         }
-        if GitVcs::run_trimmed(["for-each-ref", "--count=1", "--contains", &head], &dest)?
-            .is_empty()
-        {
-            return left(format!(
-                "no branch, tag or remote's copy in its store holds {}",
-                standing.at.short()
-            ));
-        }
         GitVcs::run(
             ["checkout", "--quiet", "--detach", submodule.commit.as_str()],
             &dest,

@@ -385,9 +385,8 @@ pub trait NestedCheckouts: Send + Sync {
     /// records for it, as the VCS's own update does for a checkout on no
     /// branch with no edits; content it lacks comes from the copy under
     /// `module_data` and from nothing else. A checkout on a branch, holding
-    /// edits, stopped in an operation, standing on a commit no ref of its store
-    /// holds or whose move would leave a commit without a name, or whose
-    /// recorded commit is held nowhere here is left, with why.
+    /// edits, stopped in an operation, whose move would leave a commit without
+    /// a name, or whose recorded commit is held nowhere here is left, with why.
     ///
     /// For git: `checkout --detach` in the submodule, after a fetch of the
     /// commit from its copy under `module_data`'s `modules` where its own

@@ -31,6 +31,20 @@ Pushing over your own old commits needs nothing new. The output now names the
 commit that was replaced and the restore point that holds it, on a line of its
 own and as `replaced` in `--json`.
 
+### Fixed: a clean submodule goes along with every sync, not every second one
+
+A submodule nobody had touched moved along with the first `rwv sync`, `rwv land` or
+`rwv pull` that took in a new commit of it, and was left behind by the next,
+with a warning that no branch, tag or remote's copy in its store held the commit
+it stood on. `rwv sync`, `rwv lock` and `rwv land` then refused with `edits`
+`submodule behind` until you typed the `git` line they printed. A submodule on a
+commit that the commit its member records contains is now moved along, as the
+refusals already said it could be. One standing on a commit of its own that the
+recorded one does not contain, on a branch, with edits, in an operation in
+progress, or whose recorded commit is held nowhere here, is left where it stands,
+as before. A seat that an earlier release left in that state is moved along by
+the next sync that moves its member.
+
 ## 0.28.3
 
 ### Upgrade: from 0.28.2 to this release

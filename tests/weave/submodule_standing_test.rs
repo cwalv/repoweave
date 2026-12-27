@@ -89,23 +89,6 @@ impl Seat {
     }
 }
 
-/// `said` left the submodule at `one` where no ref of its store holds its HEAD,
-/// `stands` from `recorded`, and named the move that takes nothing from it.
-fn assert_stays_and_moves_by_hand(one: &Path, said: &str, stands: &str, recorded: &str) {
-    let at = git(one, &["rev-parse", "HEAD"]);
-    assert_eq!(git(one, &["for-each-ref", "--contains", &at]), "");
-    assert_ne!(at, recorded);
-    let left = format!(
-        "{ONE}: submodule left where it stands, {stands}: no branch, tag or remote's copy in its \
-         store holds {}; `git -C ",
-        &at[..12]
-    );
-    assert!(said.contains(&left), "no `{left}`: {said}");
-    let moves = format!("checkout --detach {recorded}");
-    assert!(said.contains(&format!("{moves}` moves it")), "{said}");
-    git(one, &moves.split(' ').collect::<Vec<_>>());
-}
-
 /// The git commands `said` prints, each from the member's checkout on.
 fn ways(said: &str) -> Vec<&str> {
     let lines = said.lines().map(str::trim);
@@ -279,9 +262,11 @@ fn a_reference_members_submodule_is_not_offered_to_be_recorded() {
 }
 
 #[test]
-fn a_submodule_on_a_commit_only_the_recorded_one_holds_stays_with_the_line_that_moves_it() {
+fn a_submodule_on_a_commit_only_the_recorded_one_holds_is_moved_and_not_moved_back_off_the_recorded_one(
+) {
     let seat = seat();
     let one = seat.app.join(ONE);
+    let earlier = git(&one, &["rev-parse", "HEAD"]);
     commits_in(&one, 2);
     let recorded = git(&one, &["rev-parse", "HEAD"]);
     seat.record_in_the_seat();
@@ -289,7 +274,22 @@ fn a_submodule_on_a_commit_only_the_recorded_one_holds_stays_with_the_line_that_
 
     let said = rwv(&seat.workweave(), &["update"]);
 
-    assert_stays_and_moves_by_hand(&one, &said, "1 commit behind the recorded one", &recorded);
+    assert_eq!(git(&one, &["rev-parse", "HEAD"]), recorded, "{said}");
+    assert!(
+        said.contains(&format!("{ONE}: submodule moved to")),
+        "{said}"
+    );
+
+    let gitlink = format!("160000,{earlier},{ONE}");
+    git(&seat.app, &["update-index", "--cacheinfo", &gitlink]);
+    git(&seat.app, &["commit", "-m", "take it back"]);
+
+    let said = rwv(&seat.workweave(), &["update"]);
+
+    assert_eq!(git(&one, &["rev-parse", "HEAD"]), recorded, "{said}");
+    let unnamed = format!("no branch, tag or remote's copy holds {}", &recorded[..12]);
+    assert!(said.contains(&unnamed), "{said}");
+    assert!(!said.contains("checkout --detach"), "{said}");
 }
 
 #[test]
@@ -428,14 +428,70 @@ fn taken_back() -> TakenBack {
 }
 
 #[test]
-fn a_submodule_its_member_took_back_off_a_published_commit_stays_with_the_line_that_moves_it() {
-    let TakenBack { seat, at, recorded } = taken_back();
+fn a_submodule_its_member_took_back_off_a_commit_a_remotes_copy_holds_is_moved_along() {
+    let TakenBack { seat, recorded, .. } = taken_back();
     let one = seat.app.join(ONE);
 
     let said = rwv(&seat.workweave(), &["sync"]);
 
-    assert_eq!(git(&one, &["rev-parse", "HEAD"]), at);
-    assert_stays_and_moves_by_hand(&one, &said, "1 commit beyond the recorded one", &recorded);
+    assert_eq!(git(&one, &["rev-parse", "HEAD"]), recorded);
+    assert!(
+        said.contains(&format!("{ONE}: submodule moved to")),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_commit_made_in_a_submodule_and_recorded_unpublished_stays_when_the_member_takes_it_back() {
+    let seat = seat();
+    let one = seat.app.join(ONE);
+    let third = git(&one, &["rev-parse", "HEAD"]);
+    git(&one, &["commit", "--allow-empty", "-m", "only here"]);
+    let made = git(&one, &["rev-parse", "HEAD"]);
+    git(&seat.app, &["commit", "-m", "record it", "--", ONE]);
+    let gitlink = format!("160000,{third},{ONE}");
+    git(&seat.app, &["update-index", "--cacheinfo", &gitlink]);
+    git(&seat.app, &["commit", "-m", "take it back"]);
+    main_records_a_new_commit(&seat);
+
+    let (_, said) = rwv_output(&seat.workweave(), &["sync"]);
+
+    assert_eq!(git(&one, &["rev-parse", "HEAD"]), made, "{said}");
+    assert!(!said.contains("checkout --detach"), "{said}");
+    assert!(!said.contains("submodule update"), "{said}");
+}
+
+/// Moves the upstream library on a commit, has the member's canonical clone
+/// record it, and returns it.
+fn main_records_a_new_commit(seat: &Seat) -> String {
+    let lib = upstream_lib(&seat.weave);
+    commits_in(&lib, 1);
+    let commit = git(&lib, &["rev-parse", "HEAD"]);
+    primary_records(&seat.weave, &seat.member, &commit);
+    commit
+}
+
+#[test]
+fn a_clean_submodule_main_moves_again_and_again_goes_along_each_time() {
+    for by_rebase in [false, true] {
+        let seat = seat();
+        let one = seat.app.join(ONE);
+        if by_rebase {
+            git(&seat.app, &["commit", "--allow-empty", "-m", "mine"]);
+            rwv(&seat.workweave(), &["lock", "--commit"]);
+        }
+        for _ in 0..3 {
+            let recorded = main_records_a_new_commit(&seat);
+
+            let said = rwv(&seat.workweave(), &["sync"]);
+
+            assert_eq!(git(&one, &["rev-parse", "HEAD"]), recorded, "{said}");
+            let moved = format!("{ONE}: submodule moved to {}", &recorded[..12]);
+            assert!(said.contains(&moved), "{said}");
+            assert!(!said.contains("left where it stands"), "{said}");
+        }
+        rwv(&seat.workweave(), &["lock", "--commit"]);
+    }
 }
 
 #[test]
