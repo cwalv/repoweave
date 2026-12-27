@@ -777,18 +777,13 @@ impl ProjectMerge<'_> {
         if let Some(before) = &before {
             for (path, entry) in before.iter_entries() {
                 if !manifest.contains_repo(path) {
-                    let checkout = self.ctx.active_path().join(path.as_path());
-                    pruning.push(
-                        match crate::sync::prune_dropped_repo(
-                            vcs_for(entry.vcs_type).as_ref(),
-                            views,
-                            self.ctx,
-                            path,
-                        ) {
-                            Ok(()) => crate::sync::MemberOutput::pruned(path, &checkout),
-                            Err(e) => crate::sync::MemberOutput::prune_refused(path, &checkout, &e),
-                        },
-                    );
+                    pruning.extend(crate::sync::prune_dropped_repo(
+                        vcs_for(entry.vcs_type).as_ref(),
+                        views,
+                        self.ctx,
+                        self.project,
+                        path,
+                    ));
                 }
             }
         }

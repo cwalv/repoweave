@@ -589,46 +589,46 @@ pub fn store_removal_runs_its_printed_untracked_commit() -> Scenario {
     )
 }
 
-/// A landing into the primary that drops a member prunes the primary's
-/// clone, its repo's only store; an untracked file there skips the prune,
-/// printing the commit that keeps it. Run as printed, the removal it names
-/// refuses the commit no remote has: the project lists the repo no longer,
-/// so the publish it names is the VCS's own, and run as printed, the
+/// A landing into the primary that drops a member leaves the primary's clone,
+/// its repo's only store, naming the untracked file there and the removal.
+/// Run as printed, the removal refuses over the file, printing the commit that
+/// keeps it, then over the commit no remote has: the project lists the repo no
+/// longer, so the publish it names is the VCS's own, and run as printed, the
 /// removal goes through.
-pub fn landing_prune_runs_its_printed_untracked_commit() -> Scenario {
+pub fn landing_leaves_a_clone_whose_printed_removal_then_runs() -> Scenario {
     scenario(
-        "a landing's prune runs its printed untracked commit",
+        "a landing leaves a clone whose printed removal then runs",
         vec![
             create("w"),
             Step::write_untracked(&a(), Repo::App, "notes.txt", "hours of work\n"),
             Step::rwv(&ww("w"), &["member", "remove", APP, "--delete"]).expect(Exit::Succeeds),
             Step::rwv(&ww("w"), &["land", "--allow-member-change", APP])
                 .expect(Exit::Succeeds)
-                .claim(Claim::OutputContains(
-                    "prune in the target's workspace skipped",
-                ))
+                .claim(Claim::OutputContains("1 untracked file (notes.txt)")),
+            Step::rwv_printed_quoted(&ww("w"), "rwv -C ", " member remove ")
+                .expect(Exit::refuses(Repo::App, State::EditsDirty))
                 .claim(Claim::OutputContains(" add --all")),
             Step::rwv_printed_holding(&a(), "git -C", " add --all").expect(Exit::Succeeds),
             Step::rwv_printed_filling(&a(), "git -C", " commit --all -m", &[("<message>", "kept")])
                 .expect(Exit::Succeeds),
-            Step::rwv_printed_quoted(&a(), "rwv -C ", " member remove ")
+            Step::rwv_printed_quoted(&ww("w"), "rwv -C ", " member remove ")
                 .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
                 .claim(Claim::OutputContains("branch main"))
                 .claim(Claim::OutputLacks("`rwv push` for branches")),
             Step::rwv_printed_quoted(&a(), "git -C", " push -u ")
                 .pushes(Remote::origin(Repo::App), "main")
                 .expect(Exit::Succeeds),
-            Step::rwv_printed_quoted(&a(), "rwv member remove local", "--delete")
+            Step::rwv_printed_quoted(&ww("w"), "rwv -C ", "--delete")
                 .expect(Exit::Succeeds)
                 .claim(Claim::DirGone(Machine::A, "weave/local/remotes/app")),
         ],
     )
 }
 
-/// A landing that drops a member prunes the target's clone of it only when
-/// that store holds nothing no remote has: edits set aside there, or a commit
-/// only a tag holds, refuse the prune and leave the clone.
-pub fn landing_prune_refuses_a_store_holding(held: StoreHolds) -> Scenario {
+/// A landing that drops a member leaves the primary's clone of it, and names
+/// what that store alone holds: edits set aside there, or a commit only a tag
+/// holds.
+pub fn landing_leaves_a_store_holding(held: StoreHolds) -> Scenario {
     let mut steps = vec![create("w")];
     steps.extend(match held {
         StoreHolds::SetAsideEdits => vec![
@@ -647,7 +647,7 @@ pub fn landing_prune_refuses_a_store_holding(held: StoreHolds) -> Scenario {
         Step::rwv(&ww("w"), &["land", "--allow-member-change", APP])
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains(
-                "local/remotes/app: prune in the target's workspace skipped",
+                "local/remotes/app: its clone is left at",
             ))
             .claim(Claim::OutputContains(match held {
                 StoreHolds::SetAsideEdits => "edits set aside",
@@ -656,7 +656,7 @@ pub fn landing_prune_refuses_a_store_holding(held: StoreHolds) -> Scenario {
             .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
     ]);
     scenario(
-        "a landing's prune refuses a store holding what no remote has",
+        "a landing leaves a store holding what no remote has, and names it",
         steps,
     )
 }
@@ -744,14 +744,13 @@ pub fn store_removal_offers_an_exit_for_an_unclaimed_ref_it_holds() -> Scenario 
     )
 }
 
-/// A landing's prune of the target's clone asks each submodule store inside
-/// it what it holds that no remote has, and names it with the submodule's
-/// path; the per-path removal the landing prints refuses the same way until
-/// it is let go.
-pub fn landing_prune_asks_a_submodule_store_inside_the_clone() -> Scenario {
+/// A landing that leaves the primary's clone names what each submodule store
+/// inside it holds that no remote has, with the submodule's path; the removal
+/// it prints refuses the same way until that is let go.
+pub fn landing_names_what_a_submodule_store_in_the_clone_it_leaves_holds() -> Scenario {
     let file = "protocol.file.allow=always";
     scenario(
-        "a landing's prune asks a submodule store inside the clone",
+        "a landing names what a submodule store in the clone it leaves holds",
         vec![
             create("w"),
             Step::git(
@@ -785,7 +784,7 @@ pub fn landing_prune_asks_a_submodule_store_inside_the_clone() -> Scenario {
             Step::rwv(&ww("w"), &["land", "--allow-member-change", APP])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains(
-                    "local/remotes/app: prune in the target's workspace skipped",
+                    "local/remotes/app: its clone is left at",
                 ))
                 .claim(Claim::OutputContains(
                     "submodule sub: 1 commit (branch side)",
@@ -1994,12 +1993,13 @@ pub fn workweave_removal_with_no_submodule_store_asks_no_remote(retire: bool) ->
     )
 }
 
-/// A landing's prune judges the target's clone against its remotes as they
-/// are: a branch whose remote copy was deleted after it was pushed holds its
-/// commits alone, and the clone stays.
-pub fn landing_prune_judges_against_the_remote_as_it_is() -> Scenario {
+/// The removal a landing prints for the clone it left judges it against its
+/// remotes as they are: a branch whose remote copy was deleted after it was
+/// pushed holds its commits alone, which the landing, asking no remote, could
+/// not say.
+pub fn the_removal_a_landing_prints_judges_against_the_remote_as_it_is() -> Scenario {
     scenario(
-        "a landing's prune asks the remote as it is",
+        "the removal a landing prints asks the remote as it is",
         vec![
             create("w"),
             Step::git(&a(), Repo::App, &["switch", "-q", "-c", "topic"]),
@@ -2012,19 +2012,22 @@ pub fn landing_prune_judges_against_the_remote_as_it_is() -> Scenario {
             Step::rwv(&ww("w"), &["land", "--allow-member-change", APP])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains(
-                    "local/remotes/app: prune in the target's workspace skipped",
+                    "local/remotes/app: its clone is left at",
                 ))
+                .claim(Claim::OutputLacks("branch topic")),
+            Step::rwv_printed_quoted(&ww("w"), "rwv -C ", " member remove ")
+                .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
                 .claim(Claim::OutputContains("branch topic"))
                 .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
         ],
     )
 }
 
-/// A landing whose prune cannot reach the target clone's remote skips it,
-/// saying why and printing the removal that works once the remote answers.
-pub fn landing_prune_skips_a_clone_whose_remote_does_not_answer() -> Scenario {
+/// A landing leaves the primary's clone of a member it drops without asking its
+/// remote, and prints the removal that works once the remote answers.
+pub fn landing_leaves_a_clone_whose_remote_does_not_answer() -> Scenario {
     scenario(
-        "a landing's prune skips a clone whose remote does not answer",
+        "a landing leaves a clone whose remote does not answer",
         vec![
             create("w"),
             Step::rwv(&ww("w"), &["member", "remove", APP, "--delete"]).expect(Exit::Succeeds),
@@ -2032,9 +2035,9 @@ pub fn landing_prune_skips_a_clone_whose_remote_does_not_answer() -> Scenario {
             Step::rwv(&ww("w"), &["land", "--allow-member-change", APP])
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains(
-                    "local/remotes/app: prune in the target's workspace skipped",
+                    "local/remotes/app: its clone is left at",
                 ))
-                .claim(Claim::OutputContains("could not be confirmed"))
+                .claim(Claim::OutputLacks("could not be confirmed"))
                 .claim(Claim::DirStands(Machine::A, "weave/local/remotes/app")),
             Step::reachable(Remote::origin(Repo::App)),
             Step::rwv_printed_quoted(

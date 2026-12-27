@@ -3800,7 +3800,7 @@ fn relock(
 }
 
 /// Align the workspace to the branch as the sync left it: members the new
-/// entries drop are pruned, missing ones cloned, and the rest aligned.
+/// entries drop are pruned or left, missing ones cloned, and the rest aligned.
 fn settle(
     sync: &Sync<'_>,
     before: &Manifest,
@@ -3812,21 +3812,12 @@ fn settle(
     let now = Manifest::from_path(&sync.dir.join(Manifest::FILE_NAME))?;
     for (path, entry) in before.iter_entries() {
         let checkout = sync.ctx.active_path().join(path.as_path());
-        let judged = members.iter().any(|m| match m {
-            crate::sync::MemberOutput::Pruned { path: p, .. }
-            | crate::sync::MemberOutput::PruneRefused { path: p, .. } => p == path.as_str(),
-            _ => false,
-        });
+        let judged = members.iter().any(|m| m.settles(path));
         if !now.contains_repo(path) && checkout.exists() && !judged {
-            let member = match crate::sync::prune_dropped_repo(
-                vcs_for(entry.vcs_type).as_ref(),
-                views,
-                sync.ctx,
-                path,
-            ) {
-                Ok(()) => crate::sync::MemberOutput::pruned(path, &checkout),
-                Err(e) => crate::sync::MemberOutput::prune_refused(path, &checkout, &e),
-            };
+            let vcs = vcs_for(entry.vcs_type);
+            let settled =
+                crate::sync::prune_dropped_repo(vcs.as_ref(), views, sync.ctx, &sync.project, path);
+            let Some(member) = settled else { continue };
             if let Some(line) = member.prune_line() {
                 say(output, &line);
             }

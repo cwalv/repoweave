@@ -420,7 +420,9 @@ once the record and savepoints are gone, so `rwv abort`, which restores refs
 and nothing else, never meets a checkout the op made. After the Phase 2
 fan-out over the member repos, `prune_dropped_repo` removes a member the
 pre-op manifest named and the replayed one does not, behind the store-removal
-judgment ([`docs/internals/store-removal.md`](docs/internals/store-removal.md)).
+judgment ([`docs/internals/store-removal.md`](docs/internals/store-removal.md));
+in the primary, where that checkout is the repo's store, it leaves it and names
+what it alone holds (`src/left_clone.rs`).
 The pre-op manifest is read at the project repo's savepoint, so a `--continue`
 weighs the same set the interrupted run did. In a workweave the prune takes
 the checkout out of the primary's clone through `release_checkout`

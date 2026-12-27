@@ -465,8 +465,8 @@ listed one. A path with no such checkout refuses (`repo-not-in-manifest`).
   workweave's still claims that clone. A branch holding commits that neither
   the workweave's parent nor the primary weave holds stays, and a warning
   names it. The canonical clone in the primary is never touched from a
-  workweave; it is removed when the change lands and the primary drops the
-  repo, or by `rwv member remove <path> --delete` in the primary weave.
+  workweave, nor when the change lands: only `rwv member remove <path>
+  --delete` in the primary weave deletes it.
 
 Every guard runs before the manifest is written, so a refused delete leaves
 `rwv.toml` and the checkout as they were:
@@ -515,7 +515,9 @@ the clone.
 
 Ignored files go with the checkout, as they do when the VCS removes a working
 tree, and so does an edit the VCS was told not to look for (git: in a file marked
-skip-worktree or assume-unchanged).
+skip-worktree or assume-unchanged). With a clone go its own hooks too. What of
+these a deleted clone held is counted and the first few named, but for what the
+project's enabled integrations and its `disposable` list declare.
 
 (See `rwv explain workweave` for the workweave topology model.)
 
@@ -539,7 +541,8 @@ Progress messages to stderr:
 - `Removed '<path>' from manifest`, or `'<path>' was already out of the
   manifest; regenerated without it` for an entry removed by hand.
 - Integration activation output (symlinks created/removed).
-- `Deleted '<checkout>'` when `--delete` removed one.
+- `Deleted '<checkout>'` when `--delete` removed one, and after a clone, `With it
+  went` the ignored files, hooks and hidden edits it held.
 - Without `--delete`, a line saying the clone stays on disk, where `rwv doctor
   --all` reports it as `orphaned-clone`, and naming `rwv member remove <path>
   --delete`, which removes it.

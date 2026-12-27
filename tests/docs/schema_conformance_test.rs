@@ -94,6 +94,7 @@ use repoweave::integration::{Issue, IssueKind, IssueSource, Severity};
 use repoweave::integration::{MemberIncompatibility, MissingTool, Observed};
 use repoweave::integrations::GoWork;
 use repoweave::integrations::NpmWorkspaces;
+use repoweave::left_clone::LeftClone;
 use repoweave::log::{LogCommit, LogEndpoint, LogJsonOutput, LogRepo, LOG_SCHEMA_URL};
 use repoweave::manifest::{ProjectName, WorkweaveId, WorkweaveName};
 use repoweave::member_move::{MemberMoveJsonOutput, MovedMemberOutput, MEMBER_MOVE_SCHEMA_URL};
@@ -1137,6 +1138,23 @@ fn fetch_corpus() -> Vec<(&'static str, Value)> {
 }
 
 /// One take-in of every result, the changes at both settings of their lists.
+fn left_clones() -> Vec<LeftClone> {
+    let clone = LeftClone {
+        path: REPO.to_owned(),
+        absolute_path: wire(ABS),
+        listed_by: Vec::new(),
+        holds: vec!["1 ignored file (.env)".to_owned()],
+        remove: Some(format!("rwv member remove {REPO} --delete")),
+    };
+    let shared = LeftClone {
+        listed_by: vec!["other".to_owned()],
+        holds: Vec::new(),
+        remove: None,
+        ..clone.clone()
+    };
+    vec![clone, shared]
+}
+
 fn project_take_ins() -> Vec<ProjectTakeInOutput> {
     [
         TakeIn::Advanced,
@@ -1182,6 +1200,7 @@ fn project_take_ins() -> Vec<ProjectTakeInOutput> {
             } else {
                 Vec::new()
             },
+            left: if advanced { left_clones() } else { Vec::new() },
         }
     })
     .collect()
@@ -2050,7 +2069,9 @@ fn refusal_corpus() -> Vec<(&'static str, Value)> {
 }
 
 fn members() -> Vec<MemberOutput> {
-    vec![
+    let mut members: Vec<MemberOutput> =
+        left_clones().into_iter().map(MemberOutput::Left).collect();
+    members.extend([
         MemberOutput::Kept {
             path: REPO.to_owned(),
             absolute_path: wire(ABS),
@@ -2080,7 +2101,8 @@ fn members() -> Vec<MemberOutput> {
             refused: Vec::new(),
             message: "worktree remove failed".to_owned(),
         },
-    ]
+    ]);
+    members
 }
 
 fn cherry_pick_corpus() -> Vec<(&'static str, Value)> {

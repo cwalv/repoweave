@@ -58,7 +58,9 @@ as an operation, with a starting state in every repo it may move: a conflict sto
 `rwv sync --continue` resumes, and `rwv abort` restores every repo to its starting state (see
 [stops and abort](./stops-and-abort.md)). Once every repo has taken in, members the new
 entries drop are pruned and the rest are aligned as `rwv update` aligns them
-([alignment](./alignment.md)).
+([alignment](./alignment.md)). A pruned checkout is a workweave's: the primary's
+clone of a dropped member stays, and the output names what it alone holds and the
+command that deletes it.
 
 **`--reset-to-target <repo>`** is the consent for a squash or rebase-merge that did not
 preserve ancestry: it moves the named repo's branch to its merge source instead of

@@ -33,6 +33,28 @@ impl StoreOps for GitStore {
         &self.common_dir
     }
 
+    fn own_hooks(&self) -> Result<Vec<String>, VcsError> {
+        let dir = self.common_dir.join("hooks");
+        let unread = |e| VcsError::io(format!("failed to read {}", dir.display()), e);
+        let entries = match std::fs::read_dir(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            entries => entries.map_err(unread)?,
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            let name = entry.map_err(unread)?.file_name();
+            names.push(name.to_string_lossy().into_owned());
+        }
+        names.retain(|name| !name.ends_with(".sample"));
+        names.sort();
+        Ok(names)
+    }
+
+    fn times_set_aside(&self) -> Result<usize, VcsError> {
+        let listed = GitVcs::run(["stash", "list", "--format=%gd"], &self.run_in())?;
+        Ok(listed.lines().count())
+    }
+
     fn view(&self) -> Result<StoreView, VcsError> {
         let mut view = GitVcs::store_view(&self.run_in())?;
         view.linked_writes = super::linked::writes(&self.common_dir)?;
@@ -609,6 +631,10 @@ impl CheckoutOps for GitCheckout {
 
     fn ignored(&self) -> Result<Vec<String>, VcsError> {
         GitVcs::ignored_in(&self.dir)
+    }
+
+    fn hidden_edits(&self) -> Result<Vec<String>, VcsError> {
+        Ok(super::unwatched_entries(&self.dir)?.into_iter().collect())
     }
 
     fn conflicts(&self, seen: &CheckoutView) -> Result<Vec<crate::vcs::Conflict>, VcsError> {

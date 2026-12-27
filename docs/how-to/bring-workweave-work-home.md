@@ -199,27 +199,21 @@ git -C github/chatly/extra commit -am "keep this"   # the checkout the refusal n
 rwv land --retire
 ```
 
-## If the landing leaves a dropped member's checkout behind
+## If the landing drops a member
 
-A feature that removes a member (`rwv member remove <path>`) lands the removal, and the target's workspace then prunes that member's checkout. It prunes a checkout only where nothing would be lost, so one holding uncommitted edits, or commits no remote is confirmed to hold, is kept. The landing still completes (`rwv land` exits `0`, and `rwv sync` exits `1` for the same checkout), and says which checkout it kept, why, and the removal that takes it later:
+A feature that removes a member (`rwv member remove <path>`) lands the removal. The primary's clone of the member stays where it is, whatever it holds, and `rwv land` exits `0`. The output names what the clone holds that is nowhere else, judged against its remotes as last fetched, and the command that deletes it:
 
 ```text
-  github/example/some-lib: prune in the target's workspace skipped: github/example/some-lib: edits dirty
-    README
-github/example/some-lib: dropped from lock; once nothing above refuses it, remove the checkout with `rwv -C /work/weave member remove github/example/some-lib --delete`
-choices:
-  commit your edits: removing the clone removes anything set aside in it
-    git -C /work/weave/github/example/some-lib commit --all -m <message>
+  github/example/some-lib: its clone is left at /work/weave/github/example/some-lib
+    held nowhere else, as last fetched: 1 ignored file (.env); 1 hook (pre-commit); 1 edited file (README)
+    to delete it: `rwv -C /work/weave member remove github/example/some-lib --delete`
 ```
 
-Running the landing again prunes nothing. Settle what the refusal names, then run the removal it prints, addressed to the target's workspace with `-C`:
+`rwv sync` and `rwv pull` in the primary say the same of a member they drop. Where another project lists the member, the line names that project and gives no command.
 
-```bash
-git -C github/example/some-lib checkout README     # or commit or push what it names
-rwv -C /work/weave member remove github/example/some-lib --delete
-```
+Move out what you want to keep, then run the command. It deletes ignored files, hooks and edits hidden from the VCS without asking, and names them once they are gone. It refuses over the rest, as `rwv member remove --delete` always does (see [Add a repo](./add-a-repo.md#remove-a-repo)): commit or discard the edits, publish the commits, or, for a remote that is gone for good, add `--discard-unpublished`, which lists what no remote holds. A checkout another workweave still has of the member refuses too, with the workweave to delete first. To list the member again over the clone as it stands, run `rwv member add <url>`.
 
-The choice is the one `rwv member remove --delete` always offers (see [Add a repo](./add-a-repo.md#remove-a-repo)): commit or discard the edits, publish the commits, or, for a remote that is gone for good, `--discard-unpublished`, which lists what no remote holds. A checkout still in use by another workweave refuses with the workweave to delete first. The member's entry and pin are already gone from the target, so only the checkout on disk remains.
+In a workweave, `rwv sync` removes the workweave's own checkout of a member the target dropped, and keeps one that holds uncommitted edits or commits nothing else has. It then exits `1`, and says why and which command removes the checkout later.
 
 ## If a delete or a retire was cut short
 

@@ -10,6 +10,7 @@ use crate::cli::consent::{
     DiscardUnlandedConsent, DiscardUnpublishedConsent, DiscardUnrecognizedConsent,
 };
 use crate::diagnosis::{Report, State};
+use crate::left_clone::LeftClone;
 use crate::manifest::{
     LockFile, Manifest, Project, ProjectName, RepoKey, RepoOperand, RepoPath, WorkweaveName,
 };
@@ -577,7 +578,8 @@ pub struct SyncJsonOutput {
     /// Empty, not absent, when it placed none.
     pub placements: Vec<PlacementOutput>,
     /// What replay did with each member checkout its per-repo outcomes do
-    /// not cover: kept, pruned, or a prune that was refused. Empty, not
+    /// not cover: kept, pruned, a prune that was refused, or the primary's
+    /// clone of a dropped member, left where it is. Empty, not
     /// absent, when there are none. A `prune-refused` entry is a checkout left
     /// on disk that no manifest names; branch on it. The op still completes,
     /// and then exits 1.
@@ -664,7 +666,8 @@ pub struct LandJsonOutput {
     /// placement a resume makes is reported whatever phase it re-entered at.
     pub placements: Vec<PlacementOutput>,
     /// What replay did with each member checkout its per-repo outcomes do
-    /// not cover: kept, pruned, or a prune that was refused. Empty, not
+    /// not cover: kept, pruned, a prune that was refused, or the primary's
+    /// clone of a dropped member, left where it is. Empty, not
     /// absent, when there are none. A `prune-refused` entry is a checkout left
     /// on disk that no manifest names; branch on it. The op still completes,
     /// and then exits 1.
@@ -1289,6 +1292,9 @@ pub enum MemberOutput {
         /// discriminant.
         message: String,
     },
+    /// The replayed manifest no longer names this member, and the primary's
+    /// clone of it stays where it is. The exit status does not speak of it.
+    Left(LeftClone),
 }
 
 impl MemberOutput {
@@ -1299,18 +1305,14 @@ impl MemberOutput {
         }
     }
 
-    pub(crate) fn pruned(repo_path: &RepoPath, checkout: &Path) -> Self {
+    fn pruned(repo_path: &RepoPath, checkout: &Path) -> Self {
         Self::Pruned {
             path: repo_path.to_string(),
             absolute_path: crate::path_spelling::WirePath::of(checkout),
         }
     }
 
-    pub(crate) fn prune_refused(
-        repo_path: &RepoPath,
-        checkout: &Path,
-        error: &anyhow::Error,
-    ) -> Self {
+    fn prune_refused(repo_path: &RepoPath, checkout: &Path, error: &anyhow::Error) -> Self {
         Self::PruneRefused {
             path: repo_path.to_string(),
             absolute_path: crate::path_spelling::WirePath::of(checkout),
@@ -1320,14 +1322,25 @@ impl MemberOutput {
         }
     }
 
-    /// The line a prune outcome prints: removed, or kept and why.
+    /// The line that says what became of a dropped member's checkout.
     pub(crate) fn prune_line(&self) -> Option<String> {
         match self {
             Self::Pruned { path, .. } => Some(format!("{path}: pruned (dropped from lock)")),
             Self::PruneRefused { path, message, .. } => {
                 Some(format!("{path}: prune skipped: {message}"))
             }
-            _ => None,
+            Self::Left(clone) => Some(clone.to_string()),
+            Self::Kept { .. } => None,
+        }
+    }
+
+    /// Whether this says what became of the checkout of `member`, dropped.
+    pub(crate) fn settles(&self, member: &RepoPath) -> bool {
+        match self {
+            Self::Kept { .. } => false,
+            Self::Pruned { path, .. }
+            | Self::PruneRefused { path, .. }
+            | Self::Left(LeftClone { path, .. }) => path == member.as_str(),
         }
     }
 }
@@ -2172,38 +2185,29 @@ pub(crate) fn recorded_workweaves_of(
     Ok(out)
 }
 
-/// Conservatively remove a repo's worktree/clone after it has been dropped
-/// from the lock. Refuses (and warns) if the worktree has uncommitted changes
-/// or work no other clone reaches (a tip the canonical clone lacks, in a
-/// workweave; anything no remote-tracking branch reaches, in the primary).
-///
-/// Whether the second of those questions can be asked at all depends on what
-/// is being removed, so the arms below establish that first rather than
-/// inferring it from where the workspace happens to be. A workweave checkout
-/// is removable as a working tree only once it is known to be a workspace
-/// linked into a store elsewhere; a checkout that IS the store is refused,
-/// because the divergence comparison that would say whether its objects exist
-/// anywhere else has nothing to run against.
-///
-/// The local-only refusal in the primary arm is what keeps `remove_dir_all`
-/// off a live workweave's object store; [`judge_store_checkouts`] stands in
-/// *front* of the destroy as well.
+/// Settle what stands of `repo_path`, which `project` no longer lists, in the
+/// workspace `ctx` names. A workweave's checkout is removed, unless it holds
+/// uncommitted changes or a tip the canonical clone lacks, or is itself a
+/// store. The primary's is the repo's store, which no verb removes that does
+/// not name it: it is left. `None` where none stands in the primary.
 pub(crate) fn prune_dropped_repo(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
+    project: &ProjectName,
     repo_path: &RepoPath,
-) -> anyhow::Result<()> {
-    let removal = plan_checkout_removal(
-        vcs,
-        views,
-        ctx,
-        repo_path,
-        RemovalCause::DroppedFromLock,
-        None,
-    )?;
-    removal.perform(vcs, views, repo_path, Some(ctx.active_path()))?;
-    Ok(())
+) -> Option<MemberOutput> {
+    if let Checkout::Primary { .. } = ctx.checkout {
+        return LeftClone::of(vcs, views, ctx, project, repo_path).map(MemberOutput::Left);
+    }
+    let checkout = ctx.active_path().join(repo_path.as_path());
+    let cause = RemovalCause::DroppedFromLock;
+    let pruned = plan_checkout_removal(vcs, views, ctx, repo_path, cause, None)
+        .and_then(|removal| removal.perform(vcs, views, repo_path, Some(ctx.active_path())));
+    Some(match pruned {
+        Ok(()) => MemberOutput::pruned(repo_path, &checkout),
+        Err(e) => MemberOutput::prune_refused(repo_path, &checkout, &e),
+    })
 }
 
 /// What is removing a checkout, as a refusal of that removal tells it.
@@ -2457,6 +2461,10 @@ enum Removal {
 impl CheckoutRemoval {
     pub(crate) fn removes_anything(&self) -> bool {
         !matches!(self.0, Removal::Absent)
+    }
+
+    pub(crate) fn removes_a_store(&self) -> bool {
+        matches!(self.0, Removal::Store { .. })
     }
 
     /// Remove it, as a step of the op `journal_in` holds or leases to,
@@ -4736,9 +4744,10 @@ fn clear_lease_of(workspace: &Path, op: &OpId) {
 /// disk. Read before cleanup, which drops the starting state the op-start manifest
 /// is read at; derived rather than carried from replay, so a resumed op that
 /// re-entered past replay still finds them. A retire that deleted CWD left
-/// none.
+/// none, and the primary's clones stay by rule.
 fn stranded_checkouts(ctx: &OpContext<'_>) -> anyhow::Result<Vec<RepoPath>> {
-    if !ctx.cwd_workspace_dir.exists() {
+    let in_workweave = matches!(ctx.cwd_ctx.checkout, Checkout::Workweave { .. });
+    if !in_workweave || !ctx.cwd_workspace_dir.exists() {
         return Ok(Vec::new());
     }
     let current = Manifest::from_path(&ctx.cwd_project_dir.join(Manifest::FILE_NAME))
@@ -7807,25 +7816,16 @@ fn run_replay(ctx: &OpContext<'_>) -> anyhow::Result<()> {
         if replayed.manifest.contains_repo(repo_path) || !checkout.exists() {
             continue;
         }
-        let member = match prune_dropped_repo(
-            vcs_for(entry.vcs_type).as_ref(),
-            views,
-            &ctx.cwd_ctx,
-            repo_path,
-        ) {
-            Ok(()) => {
-                if emit_text {
-                    outln!("  {repo_path}: pruned (dropped from lock)");
-                }
-                MemberOutput::pruned(repo_path, &checkout)
+        let vcs = vcs_for(entry.vcs_type);
+        let project = &ctx.cwd_project_name;
+        let settled = prune_dropped_repo(vcs.as_ref(), views, &ctx.cwd_ctx, project, repo_path);
+        let Some(member) = settled else { continue };
+        if let (true, Some(line)) = (emit_text, member.prune_line()) {
+            match member {
+                MemberOutput::PruneRefused { .. } => eprintln!("  {line}"),
+                _ => outln!("  {line}"),
             }
-            Err(e) => {
-                if emit_text {
-                    eprintln!("  {repo_path}: prune skipped: {e:#}");
-                }
-                MemberOutput::prune_refused(repo_path, &checkout, &e)
-            }
-        };
+        }
         ctx.handler.record_member(member);
     }
 
@@ -10157,7 +10157,7 @@ fn report_target_ahead(ctx: &OpContext<'_>) -> anyhow::Result<()> {
     )
 }
 
-/// Prune each checkout in `T`'s workspace of a member `T` listed before the
+/// Settle each checkout in `T`'s workspace of a member `T` listed before the
 /// landing and `landed` drops, once every member has merged.
 fn prune_dropped_in_target(op: &OpContext<'_>, target: &WorkspaceContext, landed: &Manifest) {
     let views = &op.views;
@@ -10183,42 +10183,26 @@ fn prune_dropped_in_target(op: &OpContext<'_>, target: &WorkspaceContext, landed
     else {
         return;
     };
-    let presented = crate::shared_members::outgoing(dest_workspace_dir, &op.cwd_project_name)
-        .and_then(|other| {
-            Project::from_dir_skip_lock(&project_dir(dest_workspace_dir, &other), other.clone())
-                .ok()
-                .map(|project| (other, project.manifest))
-        });
     for (repo_path, entry) in before.iter_entries() {
         let checkout = dest_workspace_dir.join(repo_path.as_path());
         if landed.contains_repo(repo_path) || !checkout.exists() {
             continue;
         }
-        if let Some((other, manifest)) = &presented {
-            if manifest.contains_repo(repo_path) {
-                if emit_text {
-                    outln!("  {repo_path}: left in the target's workspace, which {other} lists");
-                }
-                continue;
+        let vcs = vcs_for(entry.vcs_type);
+        let project = &op.cwd_project_name;
+        let settled = prune_dropped_repo(vcs.as_ref(), views, target, project, repo_path);
+        let Some(member) = settled else { continue };
+        match &member {
+            _ if !emit_text => {}
+            MemberOutput::Pruned { path, .. } => {
+                outln!("  {path}: pruned in the target's workspace (dropped from lock)");
             }
+            MemberOutput::PruneRefused { path, message, .. } => {
+                eprintln!("  {path}: prune in the target's workspace skipped: {message}");
+            }
+            MemberOutput::Left(clone) => outln!("  {clone}"),
+            MemberOutput::Kept { .. } => {}
         }
-        let member =
-            match prune_dropped_repo(vcs_for(entry.vcs_type).as_ref(), views, target, repo_path) {
-                Ok(()) => {
-                    if emit_text {
-                        outln!(
-                            "  {repo_path}: pruned in the target's workspace (dropped from lock)"
-                        );
-                    }
-                    MemberOutput::pruned(repo_path, &checkout)
-                }
-                Err(e) => {
-                    if emit_text {
-                        eprintln!("  {repo_path}: prune in the target's workspace skipped: {e:#}");
-                    }
-                    MemberOutput::prune_refused(repo_path, &checkout, &e)
-                }
-            };
         op.handler.record_member(member);
     }
 }
@@ -17062,7 +17046,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // prune_dropped_repo — R4 in front of the store destroy, and the scan of
+    // Removing a store by name — R4 in front of the store destroy, and the scan of
     // what the store holds that no remote has behind it
     // -----------------------------------------------------------------------
 
@@ -17092,30 +17076,39 @@ mod tests {
         (ctx, store, project)
     }
 
+    /// What `rwv member remove --delete` does with the store in the primary.
+    fn remove_by_name(ctx: &WorkspaceContext) -> anyhow::Result<()> {
+        let (vcs, views) = (git_vcs(), crate::views::Views::new());
+        let cause = RemovalCause::RemoveDelete {
+            listed: false,
+            given: &[],
+        };
+        plan_checkout_removal(vcs.as_ref(), &views, ctx, &dropped(), cause, None)?.perform(
+            vcs.as_ref(),
+            &views,
+            &dropped(),
+            None,
+        )
+    }
+
     #[test]
-    fn prune_dropped_repo_removes_a_store_nothing_claims() {
+    fn removing_by_name_removes_a_store_nothing_claims() {
         // The control. Without it, the two refusals below could be reporting
-        // a fixture that can never be pruned rather than a gate that fired.
+        // a fixture that can never be removed rather than a gate that fired.
         let tmp = crate::tempdir().unwrap();
         let (ctx, store, _project) = primary_with_cloned_store(tmp.path());
 
-        prune_dropped_repo(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &ctx,
-            &dropped(),
-        )
-        .expect("nothing claims this store");
+        remove_by_name(&ctx).expect("nothing claims this store");
         assert!(
             !store.exists(),
-            "an unclaimed store is what prune is for; it must actually be removed"
+            "an unclaimed store must actually be removed"
         );
     }
 
     #[test]
-    fn prune_dropped_repo_refuses_while_a_live_workweave_is_registered() {
+    fn removing_by_name_refuses_while_a_live_workweave_is_registered() {
         // `git worktree add` runs in the canonical store, so the worktree's
-        // administration and its objects live *inside* the directory prune is
+        // administration and its objects live *inside* the directory the removal is
         // about to `remove_dir_all`. Detached, so the fixture adds no
         // local-only branch: the shipped predicate passes and R4 is the only
         // thing left standing between the live workweave and the delete.
@@ -17128,13 +17121,8 @@ mod tests {
             &["worktree", "add", "--detach", live.to_str().unwrap()],
         );
 
-        let err = prune_dropped_repo(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &ctx,
-            &dropped(),
-        )
-        .expect_err("a store a live workweave is registered against is claimed");
+        let err = remove_by_name(&ctx)
+            .expect_err("a store a live workweave is registered against is claimed");
         let judged: Vec<State> = crate::diagnosis::report_of(&err)
             .map(|r| r.lines().iter().map(|j| j.state()).collect())
             .unwrap_or_default();
@@ -17146,7 +17134,7 @@ mod tests {
         );
         assert!(
             store.exists() && live.exists(),
-            "a refused prune must leave both the store and the live checkout on disk"
+            "a refused removal must leave both the store and the live checkout on disk"
         );
         let msg = format!("{err:#}");
         assert!(
@@ -17164,21 +17152,15 @@ mod tests {
             &store,
             &["worktree", "remove", "--force", live.to_str().unwrap()],
         );
-        prune_dropped_repo(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &ctx,
-            &dropped(),
-        )
-        .expect("with the live worktree gone the store is unclaimed");
+        remove_by_name(&ctx).expect("with the live worktree gone the store is unclaimed");
         assert!(
             !store.exists(),
-            "once nothing claims the store, prune removes it"
+            "once nothing claims the store, the removal removes it"
         );
     }
 
     #[test]
-    fn prune_dropped_repo_refuses_a_store_holding_a_branch_only_it_has() {
+    fn removing_by_name_refuses_a_store_holding_a_branch_only_it_has() {
         // This is the E1 scenario: a workweave holding a commit that exists
         // nowhere else. It must refuse *because of the unique commit*.
         let tmp = crate::tempdir().unwrap();
@@ -17192,13 +17174,8 @@ mod tests {
         let unique = commit(&store, "only-here");
         git(&store, &["switch", "main"]);
 
-        let err = prune_dropped_repo(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &ctx,
-            &dropped(),
-        )
-        .expect_err("a store holding a commit that exists nowhere else is not prunable");
+        let err = remove_by_name(&ctx)
+            .expect_err("a store holding a commit that exists nowhere else is not removed");
         assert!(
             format!("{err:#}").contains("holds what no remote has: branch web-app--feat"),
             "the local-only refusal must fire; got:\n{err:#}"
@@ -17206,24 +17183,19 @@ mod tests {
         assert_eq!(
             git(&store, &["rev-parse", "web-app--feat"]),
             unique.id().as_str(),
-            "the unique commit must survive the refused prune"
+            "the unique commit must survive the refused removal"
         );
     }
 
     #[test]
-    fn prune_dropped_repo_refuses_unpushed_work_when_a_tag_shares_the_branch_name() {
+    fn removing_by_name_refuses_unpushed_work_when_a_tag_shares_the_branch_name() {
         let tmp = crate::tempdir().unwrap();
         let (ctx, store, _project) = primary_with_cloned_store(tmp.path());
         let unpushed = commit(&store, "only-here");
         git(&store, &["tag", "main", "refs/remotes/origin/main"]);
 
-        let err = prune_dropped_repo(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &ctx,
-            &dropped(),
-        )
-        .expect_err("a store holding an unpushed commit is not prunable");
+        let err =
+            remove_by_name(&ctx).expect_err("a store holding an unpushed commit is not removed");
 
         assert!(
             format!("{err:#}").contains("holds what no remote has: branch main"),
@@ -17232,12 +17204,12 @@ mod tests {
         assert_eq!(
             git(&store, &["rev-parse", "refs/heads/main"]),
             unpushed.id().as_str(),
-            "the unpushed commit must survive the refused prune"
+            "the unpushed commit must survive the refused removal"
         );
     }
 
     #[test]
-    fn prune_dropped_repo_refuses_when_what_no_remote_has_cannot_be_read() {
+    fn removing_by_name_refuses_when_what_no_remote_has_cannot_be_read() {
         // A ref pointing at an object the clone does not have makes the
         // refresh of its remotes fail rather than answer. That failure is
         // "we could not tell" and has to refuse.
@@ -17248,13 +17220,8 @@ mod tests {
         std::fs::create_dir_all(dangling.parent().unwrap()).unwrap();
         std::fs::write(&dangling, "1111111111111111111111111111111111111111\n").unwrap();
 
-        let err = prune_dropped_repo(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &ctx,
-            &dropped(),
-        )
-        .expect_err("a walk git could not take is not evidence that nothing is unpushed");
+        let err = remove_by_name(&ctx)
+            .expect_err("a walk git could not take is not evidence that nothing is unpushed");
         let msg = format!("{err:#}");
         assert_eq!(
             crate::refusal::kind_of(&err),
@@ -17264,12 +17231,12 @@ mod tests {
         );
         assert!(
             store.exists(),
-            "a refused prune must leave the clone on disk"
+            "a refused removal must leave the clone on disk"
         );
     }
 
     #[test]
-    fn prune_dropped_repo_names_edits_set_aside_and_a_commit_only_a_tag_holds() {
+    fn removing_by_name_names_edits_set_aside_and_a_commit_only_a_tag_holds() {
         let tmp = crate::tempdir().unwrap();
         let (ctx, store, _project) = primary_with_cloned_store(tmp.path());
         let tagged = commit(&store, "tagged-only");
@@ -17278,13 +17245,8 @@ mod tests {
         std::fs::write(store.join("work.txt"), "hours of work").unwrap();
         git(&store, &["stash", "push", "--include-untracked"]);
 
-        let err = prune_dropped_repo(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &ctx,
-            &dropped(),
-        )
-        .expect_err("a store holding what no remote has is not prunable");
+        let err =
+            remove_by_name(&ctx).expect_err("a store holding what no remote has is not removed");
         let msg = format!("{err:#}");
         assert!(
             msg.contains("holds what no remote has: tag keepme, edits set aside;")
@@ -17297,24 +17259,18 @@ mod tests {
         );
         assert!(
             !git(&store, &["stash", "list"]).is_empty(),
-            "the set-aside edits must survive the refused prune"
+            "the set-aside edits must survive the refused removal"
         );
     }
 
     #[test]
-    fn prune_dropped_repo_refuses_a_store_holding_stashed_edits() {
+    fn removing_by_name_refuses_a_store_holding_stashed_edits() {
         let tmp = crate::tempdir().unwrap();
         let (ctx, store, _project) = primary_with_cloned_store(tmp.path());
         std::fs::write(store.join("f"), "edited by hand").unwrap();
         git(&store, &["stash", "push", "-q", "--", "f"]);
 
-        let err = prune_dropped_repo(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &ctx,
-            &dropped(),
-        )
-        .expect_err("edits stashed in the store go with it");
+        let err = remove_by_name(&ctx).expect_err("edits stashed in the store go with it");
         assert!(
             format!("{err:#}").contains("holds what no remote has: edits set aside;"),
             "got:\n{err:#}"
@@ -17323,7 +17279,7 @@ mod tests {
     }
 
     #[test]
-    fn prune_dropped_repo_removes_a_store_whose_extra_branch_a_remote_reaches() {
+    fn removing_by_name_removes_a_store_whose_extra_branch_a_remote_reaches() {
         let tmp = crate::tempdir().unwrap();
         let (ctx, store, _project) = primary_with_cloned_store(tmp.path());
         git(
@@ -17331,13 +17287,7 @@ mod tests {
             &["branch", "web-app--parked", "refs/remotes/origin/main"],
         );
 
-        prune_dropped_repo(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &ctx,
-            &dropped(),
-        )
-        .expect("a branch whose commits the remote holds loses nothing");
+        remove_by_name(&ctx).expect("a branch whose commits the remote holds loses nothing");
         assert!(!store.exists());
     }
 
@@ -17368,22 +17318,16 @@ mod tests {
     }
 
     #[test]
-    fn prune_dropped_repo_removes_a_store_whose_submodule_holds_nothing_alone() {
+    fn removing_by_name_removes_a_store_whose_submodule_holds_nothing_alone() {
         let tmp = crate::tempdir().unwrap();
         let (ctx, store, _sub) = primary_with_a_submodule(tmp.path());
 
-        prune_dropped_repo(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &ctx,
-            &dropped(),
-        )
-        .expect("a submodule whose commits its remote has loses nothing");
+        remove_by_name(&ctx).expect("a submodule whose commits its remote has loses nothing");
         assert!(!store.exists());
     }
 
     #[test]
-    fn prune_dropped_repo_names_what_a_submodule_store_inside_the_clone_holds() {
+    fn removing_by_name_names_what_a_submodule_store_inside_the_clone_holds() {
         let tmp = crate::tempdir().unwrap();
         let (ctx, store, sub) = primary_with_a_submodule(tmp.path());
         git(&sub, &["switch", "-q", "-c", "side"]);
@@ -17392,13 +17336,8 @@ mod tests {
         std::fs::write(sub.join("f"), "hours of work").unwrap();
         git(&sub, &["stash", "push", "-q"]);
 
-        let err = prune_dropped_repo(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &ctx,
-            &dropped(),
-        )
-        .expect_err("a submodule store goes with the clone it sits in");
+        let err =
+            remove_by_name(&ctx).expect_err("a submodule store goes with the clone it sits in");
         let msg = format!("{err:#}");
         assert!(
             msg.contains("submodule sub: 3 commits (branch side, edits set aside)"),
@@ -17439,7 +17378,7 @@ mod tests {
     }
 
     #[test]
-    fn prune_dropped_repo_asks_a_deinitialized_submodule_store() {
+    fn removing_by_name_asks_a_deinitialized_submodule_store() {
         let tmp = crate::tempdir().unwrap();
         let (ctx, store, sub) = primary_with_a_submodule(tmp.path());
         git(&sub, &["switch", "-q", "-c", "side"]);
@@ -17448,13 +17387,8 @@ mod tests {
         git(&store, &["submodule", "deinit", "-q", "-f", "sub"]);
         assert!(!sub.join(".git").exists());
 
-        let err = prune_dropped_repo(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &ctx,
-            &dropped(),
-        )
-        .expect_err("a submodule store with no checkout goes with the clone");
+        let err = remove_by_name(&ctx)
+            .expect_err("a submodule store with no checkout goes with the clone");
         let msg = format!("{err:#}");
         assert!(
             msg.contains("submodule .git/modules/sub: 1 commit (branch side)"),
@@ -17485,7 +17419,7 @@ mod tests {
     }
 
     #[test]
-    fn prune_dropped_repo_asks_a_repository_a_gitlink_no_gitmodules_describes_holds() {
+    fn removing_by_name_asks_a_repository_a_gitlink_no_gitmodules_describes_holds() {
         let tmp = crate::tempdir().unwrap();
         let (ctx, store, _project) = primary_with_cloned_store(tmp.path());
         let inner = store.join("inner");
@@ -17494,13 +17428,8 @@ mod tests {
         git(&store, &["add", "inner"]);
         git(&store, &["commit", "-qm", "embed inner"]);
 
-        let err = prune_dropped_repo(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &ctx,
-            &dropped(),
-        )
-        .expect_err("the nested repository is its own store and goes with the clone");
+        let err = remove_by_name(&ctx)
+            .expect_err("the nested repository is its own store and goes with the clone");
         let msg = format!("{err:#}");
         assert!(
             msg.contains("submodule inner: ") && msg.contains("(branch main)\n"),
@@ -17510,7 +17439,7 @@ mod tests {
     }
 
     #[test]
-    fn prune_dropped_repo_judges_against_the_remote_as_it_is_not_as_last_fetched() {
+    fn removing_by_name_judges_against_the_remote_as_it_is_not_as_last_fetched() {
         let tmp = crate::tempdir().unwrap();
         let (ctx, store, _project) = primary_with_cloned_store(tmp.path());
         let origin = tmp.path().join("origin");
@@ -17518,32 +17447,21 @@ mod tests {
         git(&store, &["pull", "-q", "--ff-only"]);
         git(&origin, &["reset", "-q", "--hard", "HEAD~1"]);
 
-        let err = prune_dropped_repo(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &ctx,
-            &dropped(),
-        )
-        .expect_err("a commit the remote no longer has is held by the clone alone");
+        let err = remove_by_name(&ctx)
+            .expect_err("a commit the remote no longer has is held by the clone alone");
         assert!(format!("{err:#}").contains("branch main"), "got:\n{err:#}");
         assert_eq!(git(&store, &["rev-parse", "main"]), rewound.id().as_str());
     }
 
     #[test]
-    fn prune_dropped_repo_counts_no_tracking_ref_of_a_remote_the_store_no_longer_has() {
+    fn removing_by_name_counts_no_tracking_ref_of_a_remote_the_store_no_longer_has() {
         let tmp = crate::tempdir().unwrap();
         let (ctx, store, _project) = primary_with_cloned_store(tmp.path());
         let forked = commit(&store, "only-on-a-gone-fork");
         git(&store, &["update-ref", "refs/remotes/fork/x", "HEAD"]);
         git(&store, &["reset", "-q", "--hard", "HEAD~1"]);
 
-        let err = prune_dropped_repo(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &ctx,
-            &dropped(),
-        )
-        .expect_err("no remote the store has reaches the commit");
+        let err = remove_by_name(&ctx).expect_err("no remote the store has reaches the commit");
         assert!(
             format!("{err:#}").contains("remote branch fork/x"),
             "got:\n{err:#}"
@@ -17555,7 +17473,7 @@ mod tests {
     }
 
     #[test]
-    fn prune_dropped_repo_keeps_a_clone_whose_remote_does_not_answer() {
+    fn removing_by_name_keeps_a_clone_whose_remote_does_not_answer() {
         let tmp = crate::tempdir().unwrap();
         let (ctx, store, _project) = primary_with_cloned_store(tmp.path());
         let fork = tmp.path().join("fork");
@@ -17564,13 +17482,8 @@ mod tests {
         git(&store, &["fetch", "-q", "fork"]);
         std::fs::remove_dir_all(&fork).unwrap();
 
-        let err = prune_dropped_repo(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &ctx,
-            &dropped(),
-        )
-        .expect_err("what an unanswering remote holds cannot be confirmed");
+        let err =
+            remove_by_name(&ctx).expect_err("what an unanswering remote holds cannot be confirmed");
         assert_eq!(
             crate::refusal::kind_of(&err),
             Some(RefusalKind::RemotesUnconfirmed),
@@ -17581,7 +17494,7 @@ mod tests {
     }
 
     #[test]
-    fn prune_dropped_repo_counts_every_tag_on_an_object_that_is_no_commit() {
+    fn removing_by_name_counts_every_tag_on_an_object_that_is_no_commit() {
         let tmp = crate::tempdir().unwrap();
         let (ctx, store, _project) = primary_with_cloned_store(tmp.path());
         let blob = git(&store, &["hash-object", "-w", "f"]);
@@ -17591,13 +17504,8 @@ mod tests {
         git(&store, &["tag", "pushed-blob", &blob]);
         git(&store, &["tag", "blobtag", &precious]);
 
-        let err = prune_dropped_repo(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &ctx,
-            &dropped(),
-        )
-        .expect_err("a tag on an object that is no commit is held whatever a remote holds");
+        let err = remove_by_name(&ctx)
+            .expect_err("a tag on an object that is no commit is held whatever a remote holds");
         let msg = format!("{err:#}");
         let short = |id: &str| id[..12].to_owned();
         assert!(
@@ -17618,6 +17526,45 @@ mod tests {
             msg.contains("delete with the VCS what you do not keep"),
             "got:\n{msg}"
         );
+    }
+
+    #[test]
+    fn prune_dropped_repo_leaves_a_store_and_counts_what_it_alone_holds() {
+        let tmp = crate::tempdir().unwrap();
+        let (ctx, store, project) = primary_with_cloned_store(tmp.path());
+        let edit = |text: &str| std::fs::write(store.join("f"), text).unwrap();
+        for text in ["once", "twice"] {
+            edit(text);
+            git(&store, &["stash", "push", "-q"]);
+        }
+        git(&store, &["switch", "-qc", "wip"]);
+        commit(&store, "one");
+        commit(&store, "two");
+        git(&store, &["switch", "-q", "main"]);
+        std::fs::write(store.join("notes"), "").unwrap();
+        init_repo(&store.join("nest"));
+
+        let settled = prune_dropped_repo(
+            git_vcs().as_ref(),
+            &crate::views::Views::new(),
+            &ctx,
+            &project,
+            &dropped(),
+        );
+
+        let Some(MemberOutput::Left(left)) = settled else {
+            panic!("the primary's store is left: {settled:?}");
+        };
+        assert_eq!(
+            left.holds,
+            [
+                "4 commits (branch wip, edits set aside)",
+                "2 untracked files (nest/, notes)",
+                "edits set aside 2 times",
+                "clone nest: 1 commit (branch main)",
+            ]
+        );
+        assert!(store.join("notes").exists());
     }
 
     // -----------------------------------------------------------------------
@@ -17682,7 +17629,7 @@ mod tests {
         let tmp = crate::tempdir().unwrap();
         let origin = tmp.path().join("origin");
         init_repo(&origin);
-        let (ctx, checkout, _project) = workweave_without_primary_canonical(tmp.path());
+        let (ctx, checkout, project) = workweave_without_primary_canonical(tmp.path());
         git(
             tmp.path(),
             &[
@@ -17699,14 +17646,16 @@ mod tests {
             .head(&*git_vcs(), &checkout)
             .unwrap();
 
-        let err = prune_dropped_repo(
+        let settled = prune_dropped_repo(
             git_vcs().as_ref(),
             &crate::views::Views::new(),
             &ctx,
+            &project,
             &dropped(),
-        )
-        .expect_err("a checkout that IS the store is not a working tree to delete");
-        let msg = format!("{err:#}");
+        );
+        let Some(MemberOutput::PruneRefused { message: msg, .. }) = settled else {
+            panic!("a checkout that IS the store is not a working tree to delete: {settled:?}");
+        };
         assert!(
             msg.contains("inverted clone topology"),
             "the refusal must name what it found, not blame uncommitted changes \
@@ -17736,7 +17685,7 @@ mod tests {
         let tmp = crate::tempdir().unwrap();
         let store = tmp.path().join("elsewhere/server");
         init_repo(&store);
-        let (ctx, checkout, _project) = workweave_without_primary_canonical(tmp.path());
+        let (ctx, checkout, project) = workweave_without_primary_canonical(tmp.path());
         git(
             &store,
             &["worktree", "add", "--detach", checkout.to_str().unwrap()],
@@ -17746,13 +17695,17 @@ mod tests {
             "the fixture must be a linked workspace, not a standalone clone"
         );
 
-        prune_dropped_repo(
+        let settled = prune_dropped_repo(
             git_vcs().as_ref(),
             &crate::views::Views::new(),
             &ctx,
+            &project,
             &dropped(),
-        )
-        .expect("a linked workspace is a working tree, and pruning it is what this arm is for");
+        );
+        assert!(
+            matches!(settled, Some(MemberOutput::Pruned { .. })),
+            "a linked workspace is a working tree, and pruning it is what this arm is for: {settled:?}"
+        );
         assert!(
             !checkout.exists(),
             "the dropped repo's working tree must actually be removed"

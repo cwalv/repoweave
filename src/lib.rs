@@ -170,6 +170,7 @@ pub mod integrations;
 pub mod known_schema;
 pub mod land;
 pub mod landing_claim;
+pub mod left_clone;
 pub(crate) mod lineage;
 pub(crate) mod liveness;
 #[cfg(test)]

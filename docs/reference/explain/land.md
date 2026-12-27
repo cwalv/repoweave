@@ -548,8 +548,12 @@ the pin the source's lock committed; a `re-pinned` member; a checkout
 `commits`, each pin it changed in `pins` with `backward`, and each entry in
 `member_changes`); a resumed landing reports them again.
 
-`members` lists the member checkouts a dropped entry pruned (`pruned`) or could
-not prune (`prune-refused`). A `prune-refused` record carries `refused`, each
+`members` lists the member checkouts a dropped entry pruned (`pruned`), could
+not prune (`prune-refused`) or left (`left`). `left` is the primary's clone of a member the entries drop, which stays where it
+is: `holds` lists what it holds that is nowhere else, `listed_by` the other
+projects that list the member, and `remove` the command that deletes the clone,
+absent where another project lists it. It leaves the exit status as it is.
+A `prune-refused` record carries `refused`, each
 state the checkout was judged in that refused the removal, with that state's
 choices, or the `refusal` token when the removal was refused on a condition, and
 the full `message`. Its checkout is left on disk with no manifest naming it: the

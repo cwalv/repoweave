@@ -53,7 +53,7 @@ pub use integrate::{
     Resumed, Rewrites, TreeFrom, VcsStop,
 };
 pub use nested::{
-    nested_lines, nested_name, refuse_over_nested, refuse_over_nested_since, LostRemote,
+    nested_lines, nested_name, refuse_over_nested, refuse_over_nested_since, several, LostRemote,
     NestedEdit, NestedHolds, RemotesLeft, RunRemoves,
 };
 pub use reach::{

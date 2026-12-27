@@ -9,6 +9,7 @@
 use crate::activate::ActivateOptions;
 use crate::diagnosis::{Report, State};
 use crate::fetch::{fetch_repos, FetchedRepoOutput};
+use crate::left_clone::LeftClone;
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoKey, RepoOperand, RepoPath};
 use crate::member_selection::MemberSelection;
 use crate::merge_upstream::{Flags, Op};
@@ -103,6 +104,9 @@ pub struct ProjectTakeInOutput {
     pub re_pinned: Vec<RePinnedOutput>,
     /// Member entries the pulled `rwv.toml` added, removed or changed.
     pub member_changes: Vec<MemberChangeOutput>,
+    /// The primary's clone of each member the pull dropped from `rwv.toml`,
+    /// which stays where it is. Empty, not absent, when it dropped none.
+    pub left: Vec<LeftClone>,
 }
 
 /// Top-level envelope for `rwv pull --json`.
@@ -326,7 +330,20 @@ fn take_in_project(
     output: OutputMode,
     how: &How,
 ) -> anyhow::Result<ProjectTakeInOutput> {
-    let taken = take_in_project_branch(views, ctx, project, output, how)?;
+    let at = project_dir(ctx.active_path(), project).join(Manifest::FILE_NAME);
+    let before = Manifest::from_path(&at);
+    let mut taken = take_in_project_branch(views, ctx, project, output, how)?;
+    if let (TakeIn::Advanced | TakeIn::Reset, Ok(before)) = (taken.result, before) {
+        let now = Manifest::from_path(&at)?;
+        for (path, entry) in before.iter_entries().filter(|(p, _)| !now.contains_repo(p)) {
+            let vcs = vcs_for(entry.vcs_type);
+            let left = LeftClone::of(vcs.as_ref(), views, ctx, project, path);
+            if let (Some(clone), OutputMode::Text) = (&left, output) {
+                outln!("rwv pull: {clone}");
+            }
+            taken.left.extend(left);
+        }
+    }
     if let Some((op, _)) = &how.resumed {
         if crate::op_state::read_owner(&op.workspace)?.is_some() {
             op.finish(views, &savepoint_repos(ctx, project));
@@ -359,6 +376,7 @@ fn take_in_project_branch(
         backup: None,
         re_pinned: Vec::new(),
         member_changes: Vec::new(),
+        left: Vec::new(),
     };
 
     let attached = match views.on(&*vcs, &dir)?.attached() {
@@ -807,6 +825,11 @@ fn merge_project(
                 say(line);
             }
             crate::sync::fail_on_refused_prunes(&pruning)?;
+            let left = |member| match member {
+                crate::sync::MemberOutput::Left(clone) => Some(clone),
+                _ => None,
+            };
+            taken.left.extend(pruning.into_iter().filter_map(left));
             Ok(commit)
         })?
     };

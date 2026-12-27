@@ -191,7 +191,8 @@ tag of the member's remotes still holds the pin.
 
 A merge of the project branch merges members first, then the project, in this order:
 the project merge is computed as a tree; the member set is read from that tree; the
-members merge; checkouts the result drops are pruned once all members have merged; the
+members merge; a workweave's checkouts the result drops are pruned once all members have
+merged, and the primary's clones stay; the
 project commit is written last, with rwv's relock, which records each merged member. A
 member the target's lock adds starts at the target's pin; one the feature added keeps
 the feature's; one the merged `rwv.toml` drops leaves.

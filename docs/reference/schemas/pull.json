@@ -592,6 +592,45 @@
         }
       }
     },
+    "LeftClone": {
+      "description": "The primary's clone of a member the project no longer lists. It stays where it is: only a command that names it deletes it.",
+      "type": "object",
+      "required": [
+        "absolute_path",
+        "holds",
+        "listed_by",
+        "path"
+      ],
+      "properties": {
+        "absolute_path": {
+          "$ref": "#/definitions/WirePath"
+        },
+        "holds": {
+          "description": "What the clone holds that is nowhere else, its remotes as last fetched: one entry for each kind of thing, counted, the first few named. Each is display text, not a typed discriminant. Empty, not absent, when it holds nothing alone; not read where another project lists the member.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "listed_by": {
+          "description": "The other projects here that list the member. Empty, not absent, when none does.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "path": {
+          "type": "string"
+        },
+        "remove": {
+          "description": "The command that deletes the clone. Absent where another project lists the member.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
     "MemberChangeOutput": {
       "description": "A member entry the pulled `rwv.toml` added, removed or changed.",
       "type": "object",
@@ -706,6 +745,7 @@
       "description": "What `rwv pull` did to the project branch.",
       "type": "object",
       "required": [
+        "left",
         "member_changes",
         "path",
         "re_pinned",
@@ -725,6 +765,13 @@
             "string",
             "null"
           ]
+        },
+        "left": {
+          "description": "The primary's clone of each member the pull dropped from `rwv.toml`, which stays where it is. Empty, not absent, when it dropped none.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/LeftClone"
+          }
         },
         "member_changes": {
           "description": "Member entries the pulled `rwv.toml` added, removed or changed.",

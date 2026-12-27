@@ -512,7 +512,7 @@ fn pull_merge_upstream_refuses_an_emptied_upstream_manifest_before_it_moves() {
 }
 
 #[test]
-fn a_pull_that_merges_a_drop_it_cannot_prune_says_which_checkout_it_kept_and_why() {
+fn a_pull_that_merges_a_drop_says_which_clone_it_left_and_what_is_in_it() {
     let weave = weave();
     weave.git_project(&["config", "user.email", "t@t.com"]);
     weave.git_project(&["config", "user.name", "T"]);
@@ -525,7 +525,8 @@ fn a_pull_that_merges_a_drop_it_cannot_prune_says_which_checkout_it_kept_and_why
     let text = format!("{}{}", stdout(&out), stderr(&out));
     assert!(
         text.contains(&format!(
-            "{MEMBER}: prune skipped: {MEMBER}: edits dirty\n    scratch.txt\n"
+            "{MEMBER}: its clone is left at {}\n    held nowhere else, as last fetched: 1 untracked file (scratch.txt)\n",
+            weave.member().display()
         )),
         "{text}"
     );

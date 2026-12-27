@@ -313,7 +313,7 @@ the op made. A kill during that alignment leaves no operation and a
 workweave `rwv doctor` reports as `workweave-drift` missing, which
 `rwv doctor --fix` makes. A member CWD's manifest named when the op started and this
 manifest no longer names is pruned, behind the dirty, unique-commit and
-store-claim refusals. A member it still names is kept, with a `kept` line
+store-claim refusals; in the primary its clone is left (`src/left_clone.rs`). A member it still names is kept, with a `kept` line
 when the source's lock lacks it (the target's lock, for `land`). So a member CWD dropped is not brought
 back because the source still names it, and a member CWD added, or
 dropped and added back, survives a source that dropped it. Histories with
@@ -445,7 +445,8 @@ workweave directory is a no-op).
 
 The unpruned set is `stranded_checkouts`: the repos CWD's manifest named
 when the op started (read at the project savepoint), named by no manifest
-now, and still on disk. It is derived rather than carried from replay, so a
+now, and still on disk; in the primary it is empty, since a clone there stays
+by rule. It is derived rather than carried from replay, so a
 `--continue` that re-entered past replay weighs the same set. The same set
 decides a completed op's exit: when it is non-empty after cleanup, the op
 has cleared its op-state and `fail_on_stranded_checkouts` exits 1 naming the
@@ -798,7 +799,7 @@ under the same op record. Its order is fixed:
    the upstream's pin into its branch, in its checkout or, with nothing having
    the branch attached, as refs.
 4. Checkouts the merged `rwv.toml` drops are pruned, after every member has
-   merged.
+   merged; in the primary the clones are left.
 5. The merge is staged in the project checkout (a tree-mode merge is replayed
    there now), the lock is written from `lock_merge::merge_pins`, the
    integration files are regenerated (when every member the merged manifest
@@ -854,7 +855,8 @@ judge-then-act, and it runs under the same op record as `pull
    moved replaced by its new tip; with the project repo reset, the target's
    lock with the moved members at their tips. It is committed as `lock:
    relock after sync from <branch>` when it differs.
-4. **Settle.** Members the new entries drop are pruned, the op's record and
+4. **Settle.** Members the new entries drop are pruned, or in the primary
+   left, the op's record and
    savepoints go, and only then `update` aligns the workspace, making the
    members the new entries add, so `rwv abort` never meets a checkout the
    sync made.

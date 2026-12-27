@@ -1617,9 +1617,16 @@ pub fn run_remove(
     if let Some(plan) = plan {
         let checkout = ctx.active_path().join(repo_path.as_path());
         let deleted = plan.removes_anything();
+        let goes = match plan.removes_a_store() {
+            true => crate::left_clone::goes_unasked(vcs.as_ref(), views, ctx, &project, &repo_path),
+            false => Vec::new(),
+        };
         plan.perform(vcs.as_ref(), views, &repo_path, None)?;
         if deleted {
             eprintln!("Deleted '{}'", checkout.display());
+        }
+        if !goes.is_empty() {
+            eprintln!("With it went {}", goes.join("; "));
         }
     }
 

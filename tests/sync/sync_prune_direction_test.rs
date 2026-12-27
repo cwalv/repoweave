@@ -911,51 +911,31 @@ fn json_under_two_workers_carries_the_pruned_member() {
     assert_one_member(envelope["members"].as_array().unwrap(), "pruned", &s1);
 }
 
-/// A landing that drops a member prunes the target's checkout of it; `rwv
-/// abort` after that leaves the checkout pruned and says so, with the verb that
-/// makes it again once the restored target lists it.
+/// `rwv abort` of a landing that dropped a member lists the member again, over the
+/// primary's clone the landing left.
 #[test]
-fn abort_after_a_landing_pruned_a_dropped_member_in_the_target_names_the_checkout() {
+fn abort_after_a_landing_dropped_a_member_lists_it_again_over_the_clone_left() {
     let weave = weave();
-    add_and_commit(&weave.root, &weave.extra_url, "dependency");
-    let s1 = seat(&weave, &weave.root, "s1");
-    succeed(&s1, &["member", "remove", EXTRA, "--delete"]);
-    succeed(&s1, &["lock"]);
-    let project = project_dir(&s1);
-    common::git_in(&project, &["add", "rwv.toml", "rwv.lock"]);
-    common::commit_staged(&project, "drop extra");
-
+    let s1 = seat_that_dropped_extra(&weave);
+    let clone = common::under(&weave.root, EXTRA);
+    let at = head(&clone);
+    std::fs::write(clone.join("notes"), "mine\n").unwrap();
     let mut land = common::rwv_std();
     land.args(["land", "--retire", "--allow-member-change", EXTRA])
         .current_dir(&s1);
     let held = common::pause::Paused::spawn(land, "landed", &weave.root.join("..").join("pause"))
         .expect("the landing is held before it releases its target");
-    if common::under(&weave.root, EXTRA).exists() {
-        let out = held.release();
-        panic!(
-            "the landing must have pruned the target's checkout of {EXTRA}:\n{}\n{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
+    assert!(!names_extra(&weave.root));
     drop(held);
 
-    let out = run(&s1, &["abort"]);
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(
-        stdout.contains(&format!(
-            "{EXTRA}: its checkout here was pruned as the landing dropped it"
-        )) && stdout.contains("`rwv update`"),
-        "{stdout}"
-    );
+    succeed(&s1, &["abort"]);
+
     assert!(names_extra(&weave.root));
-    succeed(&weave.root, &["update"]);
-    assert!(common::under(&weave.root, EXTRA).is_dir());
+    assert_eq!(head(&clone), at);
+    assert_eq!(
+        std::fs::read_to_string(clone.join("notes")).unwrap(),
+        "mine\n"
+    );
 }
 
 /// A ref at the starting state namespace's own name in `lib`'s store, below which
@@ -1182,4 +1162,251 @@ fn a_create_refused_for_a_missing_canonical_clone_goes_through_after_the_update_
 
     succeed(&weave.root, &create);
     assert!(common::under(&weave.root, LIB).join(".git").is_dir());
+}
+
+/// [`succeed`], with what it printed to either stream.
+fn told(dir: &Path, args: &[&str]) -> String {
+    let out = run(dir, args);
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "rwv {args:?}: {said}");
+    said
+}
+
+const HELD: &str =
+    "held nowhere else, as last fetched: 1 ignored file (.env); 1 ignored folder (dist/); \
+                    1 hook (pre-commit); 1 hidden edit (README.md)";
+
+/// Put in the primary's clone of [`EXTRA`] what git status does not show, and
+/// what the project's tools write again beside it.
+fn hold_what_status_hides(weave: &Weave) {
+    let clone = common::under(&weave.root, EXTRA);
+    std::fs::write(clone.join(".git/info/exclude"), ".env\ndist/\ntarget/\n").unwrap();
+    std::fs::write(clone.join(".env"), "secret\n").unwrap();
+    for built in ["dist", "target"] {
+        std::fs::create_dir(clone.join(built)).unwrap();
+        std::fs::write(clone.join(built).join("built"), "").unwrap();
+    }
+    std::fs::create_dir_all(clone.join(".git/hooks")).unwrap();
+    std::fs::write(clone.join(".git/hooks/pre-commit"), "#!/bin/sh\n").unwrap();
+    common::git_in(&clone, &["update-index", "--skip-worktree", "README.md"]);
+    std::fs::write(clone.join("README.md"), "my work\n").unwrap();
+}
+
+/// The clone stands whole, `said` names it and what it alone holds, and the
+/// command `said` gives, run in `reader`, deletes it.
+fn assert_left_whole_then_deleted_as_told(weave: &Weave, said: &str, reader: &Path) {
+    let clone = common::under(&weave.root, EXTRA);
+    let read = |file: &str| std::fs::read_to_string(clone.join(file)).unwrap();
+    assert_eq!(read(".env"), "secret\n");
+    assert_eq!(read("README.md"), "my work\n");
+    assert_eq!(read(".git/hooks/pre-commit"), "#!/bin/sh\n");
+    let at = clone.to_str().unwrap();
+    assert!(
+        said.contains(&format!("{EXTRA}: its clone is left at {at}\n    {HELD}\n")),
+        "{said}"
+    );
+
+    let line = common::advised_command(said, "rwv ");
+    let ran = common::run_advised(&line, reader);
+    let ending = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "`{line}`: {ending}");
+    assert!(!clone.exists());
+    let went = HELD.trim_start_matches("held nowhere else, as last fetched: ");
+    assert!(ending.contains(&format!("With it went {went}")), "{ending}");
+}
+
+/// A seat forked from the primary that has taken [`EXTRA`] off the list, its own
+/// checkout with it.
+fn seat_that_dropped_extra(weave: &Weave) -> PathBuf {
+    add_and_commit(&weave.root, &weave.extra_url, "owned");
+    let s1 = seat(weave, &weave.root, "s1");
+    succeed(&s1, &["member", "remove", EXTRA, "--delete"]);
+    s1
+}
+
+#[test]
+fn a_landing_leaves_the_primarys_clone_of_a_member_it_drops() {
+    let weave = weave();
+    let s1 = seat_that_dropped_extra(&weave);
+    hold_what_status_hides(&weave);
+
+    let said = told(&s1, &["land", "--allow-member-change", EXTRA]);
+
+    assert_left_whole_then_deleted_as_told(&weave, &said, &s1);
+}
+
+#[test]
+fn json_records_the_clone_a_landing_left() {
+    let weave = weave();
+    let s1 = seat_that_dropped_extra(&weave);
+    hold_what_status_hides(&weave);
+
+    let members = members_of(&s1, &["land", "--allow-member-change", EXTRA, "--json"]);
+
+    assert_one_member(&members, "left", &weave.root);
+    let held = HELD.trim_start_matches("held nowhere else, as last fetched: ");
+    let held: Vec<&str> = held.split("; ").collect();
+    assert_eq!(members[0]["holds"], serde_json::json!(held));
+    assert_eq!(members[0]["listed_by"], serde_json::json!([]));
+    let line = members[0]["remove"].as_str().unwrap();
+    assert!(
+        line.ends_with(&format!("member remove {EXTRA} --delete")),
+        "{line}"
+    );
+}
+
+/// The clone a landing left is on no list: each verb goes on beside it, and
+/// `member add` takes it back as it stands.
+#[test]
+fn a_left_clone_is_in_no_verbs_way_and_member_add_takes_it_back() {
+    let weave = weave();
+    let s1 = seat_that_dropped_extra(&weave);
+    hold_what_status_hides(&weave);
+    succeed(&s1, &["land", "--allow-member-change", EXTRA]);
+
+    for args in [&["lock"][..], &["update"], &["status"]] {
+        succeed(&weave.root, args);
+    }
+    commit_note(&common::under(&s1, LIB), "more\n");
+    succeed(&s1, &["lock", "--commit"]);
+    let second = succeed(&s1, &["land"]);
+    assert!(!second.contains(EXTRA), "{second}");
+    let doctor = run(&weave.root, &["doctor", "--all"]);
+    let findings = String::from_utf8_lossy(&doctor.stdout).into_owned();
+    assert!(findings.contains("orphaned-clone"), "{findings}");
+
+    succeed(
+        &weave.root,
+        &["member", "add", &weave.extra_url, "--role", "owned"],
+    );
+    assert!(names_extra(&weave.root));
+    let clone = common::under(&weave.root, EXTRA);
+    assert_eq!(
+        std::fs::read_to_string(clone.join(".env")).unwrap(),
+        "secret\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(clone.join("README.md")).unwrap(),
+        "my work\n"
+    );
+}
+
+#[test]
+fn a_sync_that_merges_a_branch_leaves_the_primarys_clone_of_a_member_it_drops() {
+    let weave = weave();
+    let _s1 = seat_that_dropped_extra(&weave);
+    hold_what_status_hides(&weave);
+
+    let said = told(&weave.root, &["sync", "--from", "app--s1"]);
+
+    assert_left_whole_then_deleted_as_told(&weave, &said, &weave.root);
+}
+
+/// The primary, on a feature of `main`, once `main` has dropped [`EXTRA`].
+fn primary_behind_a_drop() -> Weave {
+    let weave = weave();
+    succeed(&weave.root, &["branch", "set-history", "linear"]);
+    let s1 = seat_that_dropped_extra(&weave);
+    succeed(&weave.root, &["branch", "create", "feat"]);
+    succeed(&s1, &["land", "--allow-member-change", EXTRA]);
+    hold_what_status_hides(&weave);
+    commit_note(&project_dir(&weave.root), "mine\n");
+    weave
+}
+
+#[test]
+fn a_sync_leaves_the_primarys_clone_of_a_member_the_target_dropped() {
+    let weave = primary_behind_a_drop();
+
+    let said = told(&weave.root, &["sync"]);
+
+    assert_left_whole_then_deleted_as_told(&weave, &said, &weave.root);
+}
+
+#[test]
+fn a_landing_from_the_primary_leaves_its_clone_of_a_member_the_target_dropped() {
+    let weave = primary_behind_a_drop();
+
+    let said = told(&weave.root, &["land", "--history", "linear"]);
+
+    assert_left_whole_then_deleted_as_told(&weave, &said, &weave.root);
+}
+
+/// The primary's project once its upstream has dropped [`EXTRA`].
+fn primary_with_an_upstream_that_dropped() -> Weave {
+    let weave = weave();
+    add_and_commit(&weave.root, &weave.extra_url, "owned");
+    let project = project_dir(&weave.root);
+    let origin = weave.root.join("../project-origin.git");
+    let origin = origin.to_str().unwrap();
+    common::git_in(&weave.root, &["init", "-q", "--bare", "-b", "main", origin]);
+    common::git_in(&project, &["remote", "add", "origin", origin]);
+    common::git_in(&project, &["push", "-q", "-u", "origin", "main"]);
+    let with = head(&project);
+    drop_and_commit(&weave.root, "drop extra");
+    common::git_in(&project, &["push", "-q", "origin", "main"]);
+    common::git_in(&project, &["reset", "-q", "--hard", &with]);
+    hold_what_status_hides(&weave);
+    weave
+}
+
+#[test]
+fn a_pull_leaves_the_primarys_clone_of_a_member_the_upstream_dropped() {
+    let weave = primary_with_an_upstream_that_dropped();
+
+    let said = told(&weave.root, &["pull"]);
+
+    assert_left_whole_then_deleted_as_told(&weave, &said, &weave.root);
+}
+
+#[test]
+fn a_pull_that_merges_or_resets_leaves_the_primarys_clone_of_a_member_the_upstream_dropped() {
+    for how in ["--merge-upstream", "--reset-to-upstream"] {
+        let weave = primary_with_an_upstream_that_dropped();
+        commit_note(&project_dir(&weave.root), "mine\n");
+
+        let said = told(&weave.root, &["pull", how]);
+
+        assert_left_whole_then_deleted_as_told(&weave, &said, &weave.root);
+    }
+}
+
+#[test]
+fn json_records_the_clone_a_pull_left() {
+    let weave = primary_with_an_upstream_that_dropped();
+
+    let envelope: serde_json::Value =
+        serde_json::from_str(&succeed(&weave.root, &["pull", "--json"])).unwrap();
+
+    let left = &envelope["project"]["left"];
+    assert_eq!(left[0]["path"], EXTRA, "{envelope:#}");
+    assert_eq!(left[0]["holds"][0], "1 ignored file (.env)", "{envelope:#}");
+}
+
+#[test]
+fn a_clone_another_project_lists_is_left_without_the_line_that_deletes_it() {
+    let weave = weave();
+    let s1 = seat_that_dropped_extra(&weave);
+    let other = weave.root.join("projects/other");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::copy(
+        project_dir(&weave.root).join("rwv.toml"),
+        other.join("rwv.toml"),
+    )
+    .unwrap();
+
+    let said = told(&s1, &["land", "--allow-member-change", EXTRA]);
+
+    let at = common::under(&weave.root, EXTRA);
+    let line = format!(
+        "{EXTRA}: its clone is left at {}, which other lists\n",
+        at.display()
+    );
+    assert!(said.contains(&line), "{said}");
+    assert!(!said.contains("--delete"), "{said}");
+    assert!(at.is_dir());
 }

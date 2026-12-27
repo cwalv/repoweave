@@ -242,7 +242,8 @@ const ALLOWLIST: &[Allowed] = &[
             difference. A CheckoutRemoval is a sealed type: its \
             variants are private to sync.rs and plan_checkout_removal is \
             its only constructor, so every caller of perform (sync's \
-            prune_dropped_repo, and rwv member remove --delete, which in the \
+            prune_dropped_repo, which in the primary leaves the clone and \
+            plans no removal, and rwv member remove --delete, which in the \
             primary also runs the shared-clone check before it) holds a \
             removal that passed these guards. plan_checkout_removal: both \
             arms behind the uncommitted-changes judgment at the top of the \
@@ -253,7 +254,8 @@ const ALLOWLIST: &[Allowed] = &[
             before deleting it, because the two removals are different \
             operations and the preconditions that gate them do not \
             transfer. \
-            (1) PRIMARY arm — a DESTROY-STORE: \
+            (1) PRIMARY arm, which only rwv member remove --delete \
+            reaches — a DESTROY-STORE: \
             `dest` there IS the canonical store, so the delete would take \
             the object database and the worktree administration of every \
             live workweave checkout of that repo with it. Behind the \
@@ -266,7 +268,7 @@ const ALLOWLIST: &[Allowed] = &[
             stays inside that scan's predicate. The scan is fail-CLOSED: a \
             walk git could not take refuses with its own message \
             (mutation-verified by \
-            prune_dropped_repo_refuses_when_what_no_remote_has_cannot_be_read). \
+            removing_by_name_refuses_when_what_no_remote_has_cannot_be_read). \
             (2) WORKWEAVE arm — a checkout removal, and it is one because \
             the arm proves it rather than inferring it. The divergence \
             refusal covers only the `canonical.exists()` branch, which ends \

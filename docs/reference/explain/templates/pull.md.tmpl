@@ -47,7 +47,9 @@ the checkout has edits.
    - `re-pinned <member>: <was> -> <now>` for each member whose pin the pulled
      lock moves to a commit that does not descend from the old one;
    - `member-changed <member>: …` for each member entry the pulled `rwv.toml`
-     adds, removes or changes, with each changed field and both values.
+     adds, removes or changes, with each changed field and both values. The
+     primary's clone of a member it removes stays where it is, named with what
+     it holds that is nowhere else and the command that deletes it.
 3. **Update.** `rwv update`, narrowed by `--role` and `--repo`: members missing
    on disk are cloned, and the rest are aligned with the branch as it now
    stands: each member where its record and the lock, as the branch now holds
@@ -119,7 +121,11 @@ Under `--json`, `pull` emits a single envelope when every step is done:
 `result` (`advanced`, `even`, `ahead`, `no-upstream`, `detached`, `merged` or
 `reset`), `from` and `to` for `advanced`, `merged` and `reset`, `restore_point`
 for `reset`, naming the restore point that holds the tip it left, `re_pinned`
-(`path`, `from`, `to`) and `member_changes` (`path`, `change`, `fields`).
+(`path`, `from`, `to`), `member_changes` (`path`, `change`, `fields`) and
+`left`, the primary's clone of each member the pull dropped: where it stays
+(`absolute_path`), what it `holds` that is nowhere else, the other projects that
+list the member (`listed_by`), and the command that deletes it (`remove`, absent
+where another project lists it).
 `judged` lists each member the update left where it was, with that state's
 choices.
 

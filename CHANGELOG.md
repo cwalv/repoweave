@@ -6,6 +6,24 @@ claim that nothing changed in them.
 
 ## 0.28.4
 
+### Fixed: landing, syncing or pulling no longer deletes your clone of a member that was removed
+
+Where a workweave had removed a member with `rwv member remove <member> --delete`,
+`rwv land` also deleted the primary's clone of it, the only one there was, with its
+ignored files (`.env`), your own hooks and edits hidden with `git update-index
+--skip-worktree`, in one line that named none of them and with no restore point.
+`rwv sync` in the primary did the same, and `rwv pull --merge-upstream`.
+
+The clone now stays where it is, whatever it holds. The output says where, counts
+what in it is nowhere else and names the first few, and prints the command that
+deletes it: `rwv member remove <member> --delete`. A clone another project lists stays too, and that
+project is named in place of the command. `rwv pull` says all this now as well. The exit status is 0 also
+where the clone holds edits, over which `rwv sync` exited 1. In `--json`, `left` is a new `kind` in `members`, and a new list in
+`project` of `rwv pull`. Scripts that relied on the clone being gone have to run the command.
+
+`rwv member remove <member> --delete` in the primary still deletes ignored files, hooks and
+hidden edits without asking, and now names them.
+
 ### Fixed: clearing what a killed command left no longer drops another workweave's record
 
 Where `rwv doctor --fix --merge-edited-drift` (or a command like it) was killed and

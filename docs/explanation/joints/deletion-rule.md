@@ -161,8 +161,12 @@ refused (`inapplicable-flag`). No restore point is kept for it,
 because the restore point would be inside the store being removed. A removal that touches no
 store asks no remote at all.
 
-A sync or landing that would prune a member the new entries drop, and meets either
-refusal, still completes. A sync or pull that adds a member makes its checkout only after
+No sync, landing or pull removes a clone in the primary: one whose member the new
+entries drop stays, and the output names what it alone holds and the removal that takes
+it, `rwv member remove <repo> --delete`.
+
+A sync or landing that would prune a workweave's checkout of a member the new entries
+drop, and meets either refusal, still completes. A sync or pull that adds a member makes its checkout only after
 the operation ends. It keeps the checkout, says why, and names the removal that
 takes it later, `rwv member remove <repo> --delete`; a sync then exits 1, since a
 checkout it was asked to prune is still on disk.

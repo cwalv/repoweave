@@ -189,7 +189,7 @@ lists what it would remove.
 
 | Cause | Verb |
 |---|---|
-| `DroppedFromLock` | a replay or relock whose merged manifest drops a member (`prune_dropped_repo`); the prune follows every member merge, so an aborted op prunes nothing |
+| `DroppedFromLock` | a replay or relock whose merged manifest drops a member (`prune_dropped_repo`), in a workweave alone; the prune follows every member merge, so an aborted op prunes nothing |
 | `RemoveDelete` | `rwv member remove --delete` |
 | `WorkweaveDelete` | `rwv workweave delete` (`judge_nested_stores`, each checkout of the workweave) |
 | `Retire` | `rwv land --retire`, and `delete_workweave_for_retire`, which carries the consent a `--continue` of the retire passes |
@@ -199,6 +199,29 @@ removed, so a refused removal leaves the state as it was. A prune whose
 judgment refuses leaves the checkout in place: the next operation starts from
 a manifest that no longer names it, and `rwv member remove --delete` is the
 way to remove it.
+
+## A dropped member's clone in the primary
+
+A store goes only by a verb that names it, so `prune_dropped_repo` plans no
+removal in the primary. It returns `MemberOutput::Left` with what
+`LeftClone::of` (`src/left_clone.rs`) read: the other projects that list the
+member, or else what the clone alone holds and the line that deletes it.
+`rwv pull`, whose fast-forward and reset settle no checkout, reads the same.
+
+What the clone alone holds comes in two parts, both read without a remote:
+
+- `goes_unasked`: what the judgment above does not refuse over, so the line
+  printed beside it deletes it. Ignored files, less the names an enabled
+  integration declares (`Integration::tool_outputs`, at any depth) and the
+  `disposable` paths; the store's own hooks; edits in files the VCS is told not
+  to compare. `rwv member remove --delete` prints this part of a store it
+  deleted.
+- What the judgment refuses over: edits, a stopped operation, edits set aside,
+  commits no remote has as last fetched, and what nested stores hold. A
+  starting state that a branch or a checkout stands on too is not named
+  twice.
+
+A part that cannot be read is named as unread, and fails nothing.
 
 ## What it does not judge
 
@@ -216,6 +239,8 @@ way to remove it.
   `tests/scenario/scenario_harness_test/scenarios.rs` hold the refusals of an
   unconfirmed remote and of held items, each as a literal
   `RefusalKind::RemotesUnconfirmed` or `DroppedRepoHasUniqueCommits`.
+- `tests/sync/sync_prune_direction_test.rs` holds that each verb that drops a
+  member leaves the primary's clone, and that the line it prints deletes it.
 - `DiscardUnpublishedConsent` is minted only from the flag
   (`src/cli/consent.rs`); `src/sync.rs` has a unit test that
   `judge_store_checkouts` refuses when the claims cannot be read.

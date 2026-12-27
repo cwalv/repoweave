@@ -333,6 +333,11 @@ fn first_few(names: &[String]) -> String {
     said
 }
 
+/// How many `names` there are of `what`, and the first few; `None` for none.
+pub fn several(names: &[String], what: &str) -> Option<String> {
+    (!names.is_empty()).then(|| format!("{} ({})", counted(names.len(), what), first_few(names)))
+}
+
 fn counted(n: usize, what: &str) -> String {
     match n {
         1 => format!("1 {what}"),
@@ -351,9 +356,9 @@ pub fn nested_name(is_submodule: bool, dir: &Path) -> String {
     }
 }
 
-impl std::fmt::Display for NestedHolds {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: ", nested_name(self.is_submodule, &self.dir))?;
+impl NestedHolds {
+    /// Each kind of thing it holds, counted, the first few named.
+    pub fn kinds(&self) -> Vec<String> {
         let mut holds = Vec::new();
         let refs: Vec<String> = self.refs.iter().map(|(held, _)| held.to_string()).collect();
         match (self.commits, refs.is_empty()) {
@@ -364,10 +369,7 @@ impl std::fmt::Display for NestedHolds {
         for (is_tracked, what) in [(true, "edited file"), (false, "untracked file")] {
             let edits = self.edits.iter().filter(|e| e.is_tracked == is_tracked);
             let paths: Vec<String> = edits.map(|e| e.path.clone()).collect();
-            if !paths.is_empty() {
-                let count = counted(paths.len(), what);
-                holds.push(format!("{count} ({})", first_few(&paths)));
-            }
+            holds.extend(several(&paths, what));
         }
         if self.is_stopped {
             holds.push("an operation stopped in it".to_owned());
@@ -375,7 +377,14 @@ impl std::fmt::Display for NestedHolds {
         if let Some(why) = &self.unread {
             holds.push(format!("what could not be read ({why})"));
         }
-        f.write_str(&holds.join(", "))?;
+        holds
+    }
+}
+
+impl std::fmt::Display for NestedHolds {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: ", nested_name(self.is_submodule, &self.dir))?;
+        f.write_str(&self.kinds().join(", "))?;
         match self.refs.is_empty() || self.lost.is_empty() {
             true => Ok(()),
             false => {

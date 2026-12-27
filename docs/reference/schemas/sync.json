@@ -29,7 +29,7 @@
       "type": "boolean"
     },
     "members": {
-      "description": "What replay did with each member checkout its per-repo outcomes do not cover: kept, pruned, or a prune that was refused. Empty, not absent, when there are none. A `prune-refused` entry is a checkout left on disk that no manifest names; branch on it. The op still completes, and then exits 1.",
+      "description": "What replay did with each member checkout its per-repo outcomes do not cover: kept, pruned, a prune that was refused, or the primary's clone of a dropped member, left where it is. Empty, not absent, when there are none. A `prune-refused` entry is a checkout left on disk that no manifest names; branch on it. The op still completes, and then exits 1.",
       "type": "array",
       "items": {
         "$ref": "#/definitions/MemberOutput"
@@ -1209,6 +1209,52 @@
               "items": {
                 "$ref": "#/definitions/JudgedOutput"
               }
+            }
+          }
+        },
+        {
+          "description": "The replayed manifest no longer names this member, and the primary's clone of it stays where it is. The exit status does not speak of it.",
+          "type": "object",
+          "required": [
+            "absolute_path",
+            "holds",
+            "kind",
+            "listed_by",
+            "path"
+          ],
+          "properties": {
+            "absolute_path": {
+              "$ref": "#/definitions/WirePath"
+            },
+            "holds": {
+              "description": "What the clone holds that is nowhere else, its remotes as last fetched: one entry for each kind of thing, counted, the first few named. Each is display text, not a typed discriminant. Empty, not absent, when it holds nothing alone; not read where another project lists the member.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "left"
+              ]
+            },
+            "listed_by": {
+              "description": "The other projects here that list the member. Empty, not absent, when none does.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "path": {
+              "type": "string"
+            },
+            "remove": {
+              "description": "The command that deletes the clone. Absent where another project lists the member.",
+              "type": [
+                "string",
+                "null"
+              ]
             }
           }
         }

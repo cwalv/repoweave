@@ -212,6 +212,14 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     /// where the backend makes them.
     fn nested(&self) -> Option<&dyn super::NestedCheckouts>;
 
+    /// The programs the VCS runs at its steps in this store alone, by name,
+    /// sorted. For git: the files of its own `hooks` directory, but for the
+    /// `.sample` ones a clone comes with.
+    fn own_hooks(&self) -> Result<Vec<String>, VcsError>;
+
+    /// How many times edits were set aside in this store and are there still.
+    fn times_set_aside(&self) -> Result<usize, VcsError>;
+
     /// The remote that has `url`, as `seen` holds the store's remotes.
     /// Nothing is written: an absent remote comes back as the one
     /// [`StoreOps::add_remote`] would add, so a verb judges every repo before
@@ -357,6 +365,10 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// everything deleting the checkout would lose that its history would
     /// not give back.
     fn ignored(&self) -> Result<Vec<String>, VcsError>;
+
+    /// The files the VCS records but is told not to compare, which differ from
+    /// what it records: edits a view does not report.
+    fn hidden_edits(&self) -> Result<Vec<String>, VcsError>;
 
     /// The conflicts the checkout records, each with its sides.
     fn conflicts(&self, seen: &CheckoutView) -> Result<Vec<Conflict>, VcsError>;

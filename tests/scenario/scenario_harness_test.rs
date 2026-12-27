@@ -803,8 +803,8 @@ fn a_store_removal_runs_its_printed_untracked_commit_and_then_goes_through() {
 }
 
 #[test]
-fn a_landing_prune_runs_its_printed_untracked_commit() {
-    runner::run(scenarios::landing_prune_runs_its_printed_untracked_commit())
+fn a_landing_leaves_a_clone_whose_printed_removal_then_runs() {
+    runner::run(scenarios::landing_leaves_a_clone_whose_printed_removal_then_runs())
         .assert_fully_decided_green();
 }
 
@@ -820,16 +820,16 @@ fn the_printed_commit_line_clears_an_unstaged_edit_and_the_verb_runs() {
 }
 
 #[test]
-fn a_landing_prune_refuses_a_store_holding_edits_set_aside() {
-    runner::run(scenarios::landing_prune_refuses_a_store_holding(
+fn a_landing_leaves_a_store_holding_edits_set_aside() {
+    runner::run(scenarios::landing_leaves_a_store_holding(
         scenarios::StoreHolds::SetAsideEdits,
     ))
     .assert_fully_decided_green();
 }
 
 #[test]
-fn a_landing_prune_refuses_a_store_holding_a_commit_only_a_tag_reaches() {
-    runner::run(scenarios::landing_prune_refuses_a_store_holding(
+fn a_landing_leaves_a_store_holding_a_commit_only_a_tag_reaches() {
+    runner::run(scenarios::landing_leaves_a_store_holding(
         scenarios::StoreHolds::TaggedCommit,
     ))
     .assert_fully_decided_green();
@@ -1226,20 +1226,20 @@ fn a_submodules_own_commit_recorded_in_its_member_is_kept() {
 }
 
 #[test]
-fn a_landing_prune_asks_a_submodule_store_inside_the_clone() {
-    runner::run(scenarios::landing_prune_asks_a_submodule_store_inside_the_clone())
+fn a_landing_names_what_a_submodule_store_in_the_clone_it_leaves_holds() {
+    runner::run(scenarios::landing_names_what_a_submodule_store_in_the_clone_it_leaves_holds())
         .assert_fully_decided_green();
 }
 
 #[test]
-fn a_landing_prune_judges_against_the_remote_as_it_is() {
-    runner::run(scenarios::landing_prune_judges_against_the_remote_as_it_is())
+fn the_removal_a_landing_prints_judges_against_the_remote_as_it_is() {
+    runner::run(scenarios::the_removal_a_landing_prints_judges_against_the_remote_as_it_is())
         .assert_fully_decided_green();
 }
 
 #[test]
-fn a_landing_prune_skips_a_clone_whose_remote_does_not_answer() {
-    runner::run(scenarios::landing_prune_skips_a_clone_whose_remote_does_not_answer())
+fn a_landing_leaves_a_clone_whose_remote_does_not_answer() {
+    runner::run(scenarios::landing_leaves_a_clone_whose_remote_does_not_answer())
         .assert_fully_decided_green();
 }
 
@@ -2281,12 +2281,12 @@ every_scenario!(
     dc10_store_destroy,
     store_removal_refuses_edits_set_aside,
     store_removal_runs_its_printed_untracked_commit,
-    landing_prune_runs_its_printed_untracked_commit,
+    landing_leaves_a_clone_whose_printed_removal_then_runs,
     the_printed_commit_clears_an_unstaged_edit,
     a_sync_prune_leaves_no_savepoint_in_the_store,
-    landing_prune_refuses_a_store_holding(scenarios::StoreHolds::SetAsideEdits),
-    landing_prune_refuses_a_store_holding(scenarios::StoreHolds::TaggedCommit),
-    landing_prune_asks_a_submodule_store_inside_the_clone,
+    landing_leaves_a_store_holding(scenarios::StoreHolds::SetAsideEdits),
+    landing_leaves_a_store_holding(scenarios::StoreHolds::TaggedCommit),
+    landing_names_what_a_submodule_store_in_the_clone_it_leaves_holds,
     a_non_recursing_members_moved_submodule_is_offered_its_update,
     a_submodules_own_commit_is_kept_by_each_way_printed(scenarios::SubmoduleCommitKept::OnABranch),
     a_submodules_own_commit_is_kept_by_each_way_printed(
@@ -2378,8 +2378,8 @@ every_scenario!(
     store_removal_offers_an_exit_for_a_savepoint_it_holds,
     store_removal_offers_an_exit_for_an_unclaimed_ref_it_holds,
     a_detached_project_repo_offers_the_branch_it_left,
-    landing_prune_judges_against_the_remote_as_it_is,
-    landing_prune_skips_a_clone_whose_remote_does_not_answer,
+    the_removal_a_landing_prints_judges_against_the_remote_as_it_is,
+    landing_leaves_a_clone_whose_remote_does_not_answer,
     store_removal_refuses_while_its_remote_does_not_answer,
     tombstone_to_backup,
     workweave_without_b_given_up_after_publishing,
@@ -6316,9 +6316,9 @@ fn explained_choice_ids_in_row(sandbox: &Sandbox, kind: &str, cell: &str) -> Vec
 ///
 /// `rwv member remove --delete` judges the clone's edits and every checkout derived
 /// from it before refusing. It has no `--json`, so the JSON half drives the
-/// same judgment where a verb that has one reaches it: a sync whose merge
-/// drops the member prunes its clone through those same guards, and records
-/// the refused prune in its envelope.
+/// judgment of edits where a verb that has one reaches it: a sync that takes in
+/// the member's removal prunes the workweave's checkout through that same guard,
+/// and records the refused prune in its envelope.
 #[test]
 fn dc27_envelope_routes_once_per_kind_last_and_changes_nothing() {
     let sandbox = Sandbox::new(Seed::default());
@@ -6385,26 +6385,15 @@ fn dc27_envelope_routes_once_per_kind_last_and_changes_nothing() {
     );
     assert!(lib.join("scratch.txt").is_file() && raw.is_dir());
 
-    let seat = sandbox.place_root(&ww("drops"));
-    assert!(sandbox
-        .rwv(
-            &primary,
-            &["workweave", "create", "--project", "proj", "drops"]
-        )
-        .status
-        .success());
-    for args in [
-        &["member", "remove", lib_path.as_str(), "--delete"][..],
-        &["lock", "--commit"][..],
-    ] {
-        let out = sandbox.rwv(&seat, args);
-        assert!(
-            out.status.success(),
-            "rwv {args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-    let out = sandbox.rwv(&primary, &["sync", "--from", "proj--drops", "--json"]);
+    let seat = sandbox.place_root(&ww("other"));
+    std::fs::write(seat.join(&lib_path).join("scratch.txt"), "untracked\n").unwrap();
+    let dropped = sandbox.rwv(&primary, &["member", "remove", &lib_path]);
+    assert!(
+        dropped.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dropped.stderr)
+    );
+    let out = sandbox.rwv(&seat, &["sync", "--json"]);
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let envelope: serde_json::Value = serde_json::from_str(&stdout).unwrap_or_else(|e| {
         panic!(
@@ -6424,15 +6413,7 @@ fn dc27_envelope_routes_once_per_kind_last_and_changes_nothing() {
         .iter()
         .map(|r| (r["axis"].as_str().unwrap(), r["state"].as_str().unwrap()))
         .collect();
-    assert_eq!(
-        judged,
-        [
-            ("edits", "dirty"),
-            ("checkout", "in another workspace"),
-            ("checkout", "in a raw linked checkout"),
-        ],
-        "{envelope:#}"
-    );
+    assert_eq!(judged, [("edits", "dirty")], "{envelope:#}");
     for record in refused {
         let (kind, state) = (
             record["axis"].as_str().unwrap(),
@@ -6444,14 +6425,7 @@ fn dc27_envelope_routes_once_per_kind_last_and_changes_nothing() {
             .iter()
             .map(|c| c["id"].as_str().unwrap_or("-").to_owned())
             .collect();
-        let explained = match (kind, state) {
-            ("edits", "dirty") => explained_choice_ids_in_row(
-                &sandbox,
-                kind,
-                "`dirty`, for a removal of a clone that is the repo's only store",
-            ),
-            _ => explained_choice_ids(&sandbox, kind, state),
-        };
+        let explained = explained_choice_ids(&sandbox, kind, state);
         assert_eq!(ids, explained, "{kind} {state}");
     }
 }
