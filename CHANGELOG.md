@@ -120,6 +120,12 @@ say what they found and the line that leads on. A refused delete leaves no trace
   entry nothing declares.
 - Over work in a clone or a checkout of another clone that stands in a member's place,
   whatever flags you give: move it out.
+- Over the last copy of a branch in a workweave's submodule. rwv makes that submodule from
+  the primary's, and git calls the primary's own branches `origin/<branch>` there. A branch
+  you then deleted or amended in the primary went without a word with the workweave. What the
+  primary's submodule still has is not asked about, offline either.
+- Over the remote-tracking branches of a clone that git's log no longer says came from a
+  server, as after 90 days: its remotes are asked, and where one doesn't answer, it stays.
 
 **They no longer ask:**
 
@@ -135,7 +141,7 @@ say what they found and the line that leads on. A refused delete leaves no trace
 
 **They say what goes and is kept nowhere:** how many ignored files went with each checkout
 and the first few, single files such as `.env` before folders; every repository that went
-with a checkout; the hooks and settings a clone was set up with; a link you had made lead
+with a checkout, and the commits in it that only its log still named; the hooks and settings a clone was set up with; a link you had made lead
 elsewhere. Commits that only a bisect or a tool's refs in one checkout held are kept as a
 restore point. Beside edits and commits that were kept stands the command that brings them
 back.

@@ -77,6 +77,8 @@ const SEAM: &[Trait] = &[
                      checkout's place, which no walk of a folder comes by",
                 ),
             ),
+            ("logged", Designed),
+            ("made_from", Designed),
             ("record_holds", Designed),
             ("own_in_store", Designed),
             ("borrows_from", Designed),

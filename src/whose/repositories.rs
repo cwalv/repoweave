@@ -668,7 +668,11 @@ impl List<'_> {
         store: &StoreAt,
         word: bool,
     ) -> Result<(), Doubt> {
-        for (held, commit) in &self.only_here(&Thing::Store(store.clone()))?.tips {
+        let only = self.only_here(&Thing::Store(store.clone()))?;
+        if !only.logged.is_empty() {
+            found.named.push(Noted::LoggedGo(only.logged.clone()));
+        }
+        for (held, commit) in &only.tips {
             let gone = Persons::Commit(held.clone(), commit.clone());
             let here = Hold::Commit(held.clone(), commit.clone());
             if matches!(held.kind, HeldKind::Backup | HeldKind::SetAsideEdits) {

@@ -90,6 +90,19 @@ fn a_deleted_workweave_leaves_no_claim_that_stops_the_primary() {
     s.primary_goes_on();
 }
 
+#[test]
+fn a_record_that_goes_unasked_with_a_landing_is_named() {
+    let s = Stopped::new();
+    std::fs::remove_dir_all(s.seat.join(APP)).unwrap();
+
+    let delete = s.delete("seat");
+
+    let said = describe(&delete);
+    assert!(delete.status.success(), "{said}");
+    let why = "the record of a missing folder went unasked";
+    assert!(said.contains(why), "{said}");
+}
+
 #[cfg(feature = "test-pause")]
 #[test]
 fn a_delete_killed_where_it_ends_a_landing_is_run_again_and_releases_its_claim() {

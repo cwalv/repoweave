@@ -1025,7 +1025,7 @@ fn an_untouched_submodule_store_lets_the_retire_offline() {
 }
 
 #[test]
-fn a_commit_made_in_the_submodule_takes_the_fetch() {
+fn a_commit_only_the_submodules_log_still_has_is_named() {
     runner::run(
         scenarios::a_workweave_removal_judges_an_untouched_submodule_store_offline(
             scenarios::InTheSubmodule::Committed,
@@ -1036,7 +1036,7 @@ fn a_commit_made_in_the_submodule_takes_the_fetch() {
 }
 
 #[test]
-fn edits_set_aside_in_the_submodule_take_the_fetch() {
+fn edits_set_aside_in_the_submodule_keep_the_workweave() {
     runner::run(
         scenarios::a_workweave_removal_judges_an_untouched_submodule_store_offline(
             scenarios::InTheSubmodule::SetEditsAside,
@@ -1058,7 +1058,7 @@ fn a_commit_made_and_published_in_the_submodule_takes_the_fetch() {
 }
 
 #[test]
-fn a_tag_in_the_submodule_takes_the_fetch() {
+fn a_tag_in_the_submodule_on_what_the_primary_keeps_lets_the_delete_offline() {
     runner::run(
         scenarios::a_workweave_removal_judges_an_untouched_submodule_store_offline(
             scenarios::InTheSubmodule::Tagged,
@@ -1069,7 +1069,7 @@ fn a_tag_in_the_submodule_takes_the_fetch() {
 }
 
 #[test]
-fn an_expired_submodule_head_log_takes_the_fetch() {
+fn an_expired_submodule_head_log_lets_the_delete_offline() {
     runner::run(
         scenarios::a_workweave_removal_judges_an_untouched_submodule_store_offline(
             scenarios::InTheSubmodule::ExpiredItsHeadLog,
@@ -1080,8 +1080,8 @@ fn an_expired_submodule_head_log_takes_the_fetch() {
 }
 
 #[test]
-fn a_commit_only_the_primarys_stale_remote_branch_holds_keeps_the_workweave() {
-    runner::run(scenarios::a_workweave_delete_counts_no_stale_remote_branch_of_the_primary())
+fn a_commit_only_a_remote_branch_the_primary_fetched_holds_lets_the_workweave_go() {
+    runner::run(scenarios::a_workweave_delete_counts_a_remote_branch_the_primary_fetched())
         .assert_fully_decided_green();
 }
 
@@ -2311,7 +2311,7 @@ every_scenario!(
     removal_counts_a_commit_only_a_detached_worktree_of_a_submodule_holds(
         scenarios::DetachedWorktreeOf::Primary
     ),
-    a_workweave_delete_counts_no_stale_remote_branch_of_the_primary,
+    a_workweave_delete_counts_a_remote_branch_the_primary_fetched,
     a_workweave_removal_judges_an_untouched_submodule_store_offline(
         scenarios::InTheSubmodule::Nothing,
         false

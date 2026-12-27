@@ -739,6 +739,7 @@ fn noted(noted: &Noted) -> Option<&'static str> {
         Noted::LinkGoes { .. } => "a link",
         Noted::EntryGoes(_) => "a declared entry",
         Noted::OwnInStoreGoes(_) => "what is set up in a clone",
+        Noted::LoggedGo(_) => "what a clone's log names",
         Noted::CloneElsewhere(_) => "the other clone",
         Noted::RecordGoes(_) => "the record of a missing folder",
         Noted::GoesForGood(_)

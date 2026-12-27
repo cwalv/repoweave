@@ -68,6 +68,72 @@ impl Holders {
         })
     }
 
+    /// The remotes' branches it has that `tips` don't reach: a person's, unless
+    /// it came from a server.
+    pub fn copies_beyond(&self, tips: &Tips) -> Result<Tips, VcsError> {
+        let mut copies = self.refs();
+        copies.retain(|(at, _, _)| matches!(at, RefAt::RemoteCopy(_)));
+        let of = |(_, _, commit): &(_, _, CommitId)| commit.clone();
+        let reached = tips.iter().map(|(_, commit)| commit.clone()).collect();
+        let beyond = self.beyond(copies.iter().map(of).collect(), reached)?;
+        copies.retain(|copy| beyond.contains(&of(copy)));
+        Ok(copies
+            .into_iter()
+            .map(|(_, held, commit)| (held, commit))
+            .collect())
+    }
+
+    /// The commits the logs of its checkouts name that neither a ref nor `tips`
+    /// reach.
+    pub fn logged_beyond(&self, vcs: &dyn Vcs, tips: &Tips) -> Result<Vec<CommitId>, VcsError> {
+        let logged = vcs.untouched().logged(&self.at)?;
+        let logged = vcs.untouched().held(&self.at, &logged)?;
+        let refs = self.refs().into_iter().map(|(_, _, commit)| commit);
+        let named = tips.iter().map(|(_, commit)| commit.clone()).chain(refs);
+        let beyond = self.beyond(logged.into_iter().collect(), named.collect())?;
+        Ok(beyond.into_iter().collect())
+    }
+
+    /// Those of `commits` that a branch, a tag or a remote's branch as last
+    /// fetched keeps here. A store with a cut history keeps one where it keeps
+    /// every one before it, as `of` has them.
+    pub fn keeps(
+        &self,
+        vcs: &dyn Vcs,
+        commits: &BTreeSet<CommitId>,
+        of: &Holders,
+        is_cut: bool,
+    ) -> Result<BTreeSet<CommitId>, VcsError> {
+        let ids: Vec<CommitId> = commits.iter().cloned().collect();
+        let has = BTreeSet::from_iter(vcs.untouched().held(&self.at, &ids)?);
+        let named = |at: &RefAt| {
+            matches!(
+                at,
+                RefAt::Branch(_) | RefAt::Tag { .. } | RefAt::RemoteCopy(_)
+            )
+        };
+        let refs = self.refs().into_iter();
+        let named: BTreeSet<CommitId> = refs
+            .filter(|(at, _, _)| named(at))
+            .map(|(_, _, commit)| commit)
+            .collect();
+        let beyond = self.beyond(has.clone(), named.clone())?;
+        let mut kept: BTreeSet<CommitId> = has.difference(&beyond).cloned().collect();
+        if is_cut {
+            let named = named.iter().map(|id| id.as_str().to_owned()).collect();
+            let all = all_reached(&self.store, &named)?;
+            let mut whole = BTreeSet::new();
+            for id in kept {
+                let up_to_it = of.beyond(BTreeSet::from([id.clone()]), BTreeSet::new())?;
+                if up_to_it.iter().all(|commit| all.contains(commit.as_str())) {
+                    whole.insert(id);
+                }
+            }
+            kept = whole;
+        }
+        Ok(kept)
+    }
+
     /// Whether a remote that stays has each of `commits`, asked now, `run`
     /// being all that goes. One that hasn't answered `by` then gave no answer.
     /// Where that leaves some, this store is brought the commits its branches

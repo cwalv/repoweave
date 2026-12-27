@@ -583,6 +583,7 @@ pub struct Inside {
 pub enum WorkInside {
     /// Its log shows only clone, checkout and reset.
     OnlyFetched {
+        /// Or nothing says that it came from a server.
         from_a_folder_here: bool,
     },
     Possible,
@@ -611,6 +612,9 @@ impl Fact for RepositoriesInside {
 pub struct OnlyHere {
     pub beside: BTreeSet<Thing>,
     pub tips: Vec<(HeldAlone, CommitId)>,
+    /// Commits of a store that goes which nothing in it names but the log of
+    /// where its checkouts stood.
+    pub logged: Vec<CommitId>,
 }
 
 impl Fact for OnlyHere {

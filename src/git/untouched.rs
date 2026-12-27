@@ -9,8 +9,8 @@ use super::{
 use crate::op_state::OpId;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
-    CheckoutHolds, CommitId, HeldAlone, HeldKind, On, RawRefName, RecordHolds, RecordKey, Recorded,
-    Registered, SetBy, StoppedKind, StoreHolds, Untouched, VcsError,
+    CheckoutHolds, CommitId, HeldAlone, HeldKind, MadeFrom, On, RawRefName, RecordHolds, RecordKey,
+    Recorded, Registered, SetBy, StoppedKind, StoreHolds, Untouched, VcsError,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::{
@@ -74,6 +74,14 @@ impl Untouched for GitVcs {
 
     fn work_in(&self, store: &StoreAt) -> WorkInside {
         stores::work_in(&store.0, false)
+    }
+
+    fn logged(&self, store: &StoreAt) -> Result<Vec<CommitId>, VcsError> {
+        stores::logged(&store.0)
+    }
+
+    fn made_from(&self, store: &StoreAt) -> MadeFrom {
+        super::fetched_from::made_from(&store.0)
     }
 
     fn record_holds(

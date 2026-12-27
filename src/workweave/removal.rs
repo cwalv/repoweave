@@ -926,6 +926,14 @@ impl<'a> Removing<'a> {
         crate::test_pause::point("workweave-delete-checkouts-gone");
         if let Some(record) = &lost_operation {
             release_leases_of(record, dir);
+            let mut all = judged.plan.checkouts.iter();
+            if all.any(|goes| matches!(judged.stands(goes), Some(Stands::Missing { .. }))) {
+                done.gone.push(
+                    "the record of a missing folder went unasked, as this ends the operation that \
+                     stood here, too"
+                        .to_owned(),
+                );
+            }
         }
         if stands {
             self.empty_the_root(&judged, &mut done)?;

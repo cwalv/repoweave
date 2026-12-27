@@ -1654,6 +1654,17 @@ pub struct UnconfirmedRemote {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RemoteHandle(String);
 
+/// Where a repository came from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MadeFrom {
+    /// Its log names a server. Else what it has under a remote's name may be a
+    /// branch of a store on this machine, which no server ever had.
+    pub is_a_servers: bool,
+    /// The store here its log names, and the clone's own copy of a submodule
+    /// of a linked checkout.
+    pub here: Vec<FetchedFrom>,
+}
+
 /// Where a remote would be fetched from now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FetchedFrom {

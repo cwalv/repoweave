@@ -700,6 +700,14 @@ impl crate::vcs::Untouched for FakeVcs {
         crate::whose::facts::WorkInside::Possible
     }
 
+    fn logged(&self, _store: &crate::whose::change::StoreAt) -> Result<Vec<CommitId>, VcsError> {
+        unsupported("logged")
+    }
+
+    fn made_from(&self, _store: &crate::whose::change::StoreAt) -> crate::vcs::MadeFrom {
+        crate::vcs::MadeFrom::default()
+    }
+
     fn record_holds(
         &self,
         _at: &crate::whose::change::CheckoutAt,

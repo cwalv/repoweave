@@ -508,7 +508,7 @@ fn what_is_left_of_a_clone_is_looked_for_where_another_of_the_run_can_read_it() 
 }
 
 /// Make `nest`'s origin a server that has what `bare` has when asked.
-fn served(weave: &Weave, nest: &Path, bare: &Path) {
+pub(super) fn served(weave: &Weave, nest: &Path, bare: &Path) {
     let name = format!("serves-{}", bare.file_name().unwrap().to_str().unwrap());
     let serves = weave.outside().join(name);
     let upload = format!("exec git upload-pack {}\n", in_sh(bare));

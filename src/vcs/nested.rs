@@ -49,7 +49,7 @@ impl RunRemoves {
 
     /// Why a remote at `from` holds nothing once the run is done; `None` where
     /// all of it stays.
-    fn why_lost(&self, from: FetchedFrom) -> Option<String> {
+    pub(crate) fn why_lost(&self, from: FetchedFrom) -> Option<String> {
         let takes = |dir: &PathBuf| {
             let dir = CanonicalPath::of(dir);
             self.0.iter().any(|going| going.contains(&dir))

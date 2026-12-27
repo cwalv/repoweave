@@ -1036,11 +1036,11 @@ pub enum InTheSubmodule {
 }
 
 /// A workweave whose checkout of `app` has a submodule `sub`, the submodule's
-/// remote unreachable. A submodule store that holds only what it fetched,
-/// nothing made in it, is judged without its remote, and the workweave is
-/// deleted, or retired, with the network down; anything made or kept there,
-/// or a store whose record of where it stood does not reach back, takes the
-/// fetch, and the delete refuses while the remote does not answer.
+/// remote unreachable. What the primary's copy of the submodule keeps too is
+/// judged without the remote, and the workweave is deleted, or retired, with
+/// the network down, naming a commit only the submodule's log still had. A
+/// commit the primary's copy lacks takes the fetch, and edits set aside are on
+/// no remote.
 pub fn a_workweave_removal_judges_an_untouched_submodule_store_offline(
     done: InTheSubmodule,
     retire: bool,
@@ -1109,16 +1109,27 @@ pub fn a_workweave_removal_judges_an_untouched_submodule_store_offline(
         }
         false => Step::rwv(&a(), &["workweave", "delete", "w"]),
     };
-    steps.push(match done {
-        InTheSubmodule::Nothing => verb
-            .expect(Exit::Succeeds)
-            .claim(Claim::WorkweaveGone(ww("w"))),
-        _ => verb
-            .expect(Exit::refuses_kind(RefusalKind::RemotesUnconfirmed))
+    let refused = match done {
+        InTheSubmodule::CommittedAndPublished => Some(RefusalKind::RemotesUnconfirmed),
+        InTheSubmodule::SetEditsAside => Some(RefusalKind::DroppedRepoHasUniqueCommits),
+        _ => None,
+    };
+    let only_logged = "1 commit that only its log still named";
+    steps.push(match (refused, done) {
+        (Some(kind), _) => verb
+            .expect(Exit::refuses_kind(kind))
             .claim(Claim::DirStands(
                 Machine::A,
                 ".workweaves/proj--w/local/remotes/app",
             )),
+        (None, InTheSubmodule::Committed) => verb
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains(only_logged))
+            .claim(Claim::WorkweaveGone(ww("w"))),
+        (None, _) => verb
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLacks("only its log"))
+            .claim(Claim::WorkweaveGone(ww("w"))),
     });
     scenario(
         "a workweave removal judges an untouched submodule store offline",
@@ -1128,9 +1139,9 @@ pub fn a_workweave_removal_judges_an_untouched_submodule_store_offline(
 
 /// A submodule commit made in a workweave on `feat` and published, which the
 /// primary's submodule fetched before the remote dropped `feat`: the primary
-/// has it on a stale remote-tracking branch alone, which a pruning fetch there
-/// takes, so the workweave's delete refuses and names the branch.
-pub fn a_workweave_delete_counts_no_stale_remote_branch_of_the_primary() -> Scenario {
+/// has it on a remote-tracking branch alone, which the workweave's delete
+/// leaves as it is.
+pub fn a_workweave_delete_counts_a_remote_branch_the_primary_fetched() -> Scenario {
     let at = ww("w");
     let sub =
         |at: &Place, args: &[&str]| Step::git(at, Repo::App, &[&["-C", "sub"], args].concat());
@@ -1148,14 +1159,13 @@ pub fn a_workweave_delete_counts_no_stale_remote_branch_of_the_primary() -> Scen
         sub(&at, &["fetch", "-q", "--prune", "origin"]),
         sub(&at, &["checkout", "-q", "--detach", "HEAD~1"]),
         Step::rwv(&a(), &["workweave", "delete", "w"])
-            .expect(Exit::refuses_kind(RefusalKind::DroppedRepoHasUniqueCommits))
-            .claim(Claim::OutputContains("sub: branch feat (")),
-        sub(&a(), &["rev-parse", "--verify", "-q", "origin/feat"]),
-        Step::rwv(&a(), &["fetch"]).expect(Exit::Succeeds),
-        sub(&at, &["log", "-1", "--format=%s", "feat"]).claim(Claim::OutputContains("made-here")),
+            .expect(Exit::Succeeds)
+            .claim(Claim::WorkweaveGone(ww("w"))),
+        sub(&a(), &["log", "-1", "--format=%s", "origin/feat"])
+            .claim(Claim::OutputContains("made-here")),
     ]);
     scenario(
-        "a workweave delete counts no stale remote branch of the primary",
+        "a workweave delete counts a remote branch the primary fetched",
         steps,
     )
 }

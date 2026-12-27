@@ -23,7 +23,8 @@ use crate::records::{self, BranchName, Lookup, Mode, View};
 use crate::state_file::{StateFile, StatePath};
 use crate::sync::CLONES_ANSWER_WITHIN;
 use crate::vcs::{
-    BackupSource, CommitId, RawRefName, RemoteHandle, RestorePointMark, RunRemoves, Vcs, VcsError,
+    BackupSource, CommitId, FetchedFrom, RawRefName, RemoteHandle, RestorePointMark, RunRemoves,
+    Vcs, VcsError,
 };
 use crate::views::Views;
 use crate::workspace::{project_dir, project_rel_dir, WorkspaceSession};
@@ -473,6 +474,10 @@ fn notes_naming(views: &Views, asked: &Asked, root: &RootAt) -> anyhow::Result<V
     Ok(notes)
 }
 
+fn commits_in(only: &OnlyHere) -> BTreeSet<CommitId> {
+    only.tips.iter().map(|(_, commit)| commit.clone()).collect()
+}
+
 /// The facts the lines of one [`Removal`] are judged by, as they are read.
 struct Reader<'a> {
     asked: &'a Asked<'a>,
@@ -510,6 +515,7 @@ impl Removal {
                 reader.repositories_in(&folder, true);
             }
         }
+        reader.leave_what_their_sources_keep();
         reader.ask_the_remotes();
         reader.branches_go(self, records_of(views, asked));
         reader.facts
@@ -664,13 +670,58 @@ impl<'a> Reader<'a> {
         self.facts.only_here.take(this.clone(), read);
     }
 
-    /// The commits of a clone that goes, of which its remotes are to be asked.
+    /// The commits of a clone that goes, of which the store it was made from
+    /// and its remotes are to be asked.
     fn commits_of(&mut self, store: &StoreAt) {
         let this = Thing::Store(store.clone());
-        self.only_here(&this, store);
-        if let Ok(OnlyHere { tips, .. }) = self.facts.only_here.of(&this) {
-            let commits = tips.iter().map(|(_, commit)| commit.clone()).collect();
-            self.unasked.insert(store.clone(), commits);
+        let (vcs, beside) = (self.asked.vcs, self.beside.clone());
+        let is_a_servers = vcs.untouched().made_from(store).is_a_servers;
+        let read = self.in_store(store, |of| {
+            let mut only = of.only_here(&this, &beside)?;
+            only.logged = of.logged_beyond(vcs, &only.tips)?;
+            if !is_a_servers {
+                only.tips.extend(of.copies_beyond(&only.tips)?);
+            }
+            Ok::<_, VcsError>(only)
+        });
+        self.facts.only_here.take(this, read);
+        self.unasked.insert(store.clone(), BTreeSet::new());
+    }
+
+    /// Of each clone that goes, leave out what the store it was made from keeps,
+    /// where that stays. One that doesn't read keeps nothing.
+    fn leave_what_their_sources_keep(&mut self) {
+        let vcs = self.asked.vcs;
+        for store in self.unasked.keys().cloned().collect::<Vec<_>>() {
+            let this = Thing::Store(store.clone());
+            let Ok(mut only) = self.facts.only_here.of(&this).cloned() else {
+                continue;
+            };
+            for from in vcs.untouched().made_from(&store).here {
+                let (at, is_cut) = match &from {
+                    FetchedFrom::Repository {
+                        stands_on,
+                        is_shallow,
+                        ..
+                    } => (StoreAt(stands_on[0].clone()), *is_shallow),
+                    _ => continue,
+                };
+                if self.going.why_lost(from).is_some() {
+                    continue;
+                }
+                let _ = self.in_store(&at, |_| Ok::<_, VcsError>(()));
+                let (Ok(source), Ok(of)) = (&self.stores[&at], &self.stores[&store]) else {
+                    continue;
+                };
+                let kept = source.keeps(vcs, &commits_in(&only), of, is_cut);
+                let kept = kept.unwrap_or_default();
+                only.tips.retain(|(_, commit)| !kept.contains(commit));
+            }
+            match only.tips.is_empty() {
+                true => drop(self.unasked.remove(&store)),
+                false => drop(self.unasked.insert(store, commits_in(&only))),
+            }
+            self.facts.only_here.read(this, only);
         }
     }
 
@@ -1197,7 +1248,7 @@ mod tests {
         git(&home, &away);
         let (_, facts) = planned(&two);
         let state = facts.state.of(&CheckoutAt(home.clone())).unwrap();
-        assert!(matches!(&state.stands, Stands::CloneInstead { work, .. } if work.is_none()));
+        assert!(matches!(&state.stands, Stands::CloneInstead { .. }));
         let asked: BTreeSet<&StoreAt> = facts.at_remote.asked().map(|at| &at.store).collect();
         let worked = beside.join("worked/.git");
         let asked: Vec<bool> = asked

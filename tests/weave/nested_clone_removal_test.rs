@@ -17,7 +17,7 @@ pub(super) const LIB: &str = "github/acme/lib";
 const CREATE: &[&str] = &["workweave", "create", "--project", "proj", "seat"];
 const DELETE: &[&str] = &["workweave", "delete", "--project", "proj", "seat"];
 pub(super) const IGNORED: &str = "scratch/nest";
-const UNTRACKED: &str = "nest";
+pub(super) const UNTRACKED: &str = "nest";
 pub(super) const TYPED: &str = "only here\n";
 
 pub(super) struct Weave {
@@ -372,6 +372,7 @@ fn a_remote_that_does_not_answer_refuses_until_it_may_go() {
     let weave = Weave::with_a_seat();
     let nest = weave.clone_into(&common::under(weave.app(), IGNORED));
     unreachable(&weave, &nest);
+    std::fs::rename(weave.upstream(), weave.outside().join("gone")).unwrap();
     let says = ["scratch/nest: ", "and no answer from origin", "tag rel"];
     weave.stays(&weave.delete(&[]), &nest, &says);
     weave.goes(&weave.delete(&["--discard-unpublished"]));
@@ -432,6 +433,7 @@ fn what_a_remote_no_longer_configured_gave_does_not_count_as_its() {
     common::git_in(&nest, &["config", "--remove-section", "remote.origin"]);
     let left = common::git_in(&nest, &["for-each-ref", "refs/remotes"]);
     assert!(left.contains("origin/main"), "{left}");
+    std::fs::rename(weave.upstream(), weave.outside().join("gone")).unwrap();
     weave.stays(&weave.delete(&[]), &nest, &["remote branch origin/main"]);
 }
 
@@ -507,7 +509,7 @@ pub(super) fn reach_origin_through(nest: &Path, script: &Path) {
 }
 
 /// Make `nest`'s origin one that answers nobody.
-fn unreachable(weave: &Weave, nest: &Path) {
+pub(super) fn unreachable(weave: &Weave, nest: &Path) {
     let fails = weave.outside().join("fails");
     std::fs::write(&fails, "exit 1\n").unwrap();
     reach_origin_through(nest, &fails);

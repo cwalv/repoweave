@@ -3,7 +3,7 @@
 
 use super::{topology, GitVcs, GIT_DIR_ENTRY_NAME};
 use crate::path_spelling::CanonicalPath;
-use crate::vcs::{FetchedFrom, RemoteHandle, VcsError};
+use crate::vcs::{FetchedFrom, MadeFrom, RemoteHandle, VcsError};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -11,16 +11,27 @@ use std::path::{Path, PathBuf};
 pub(super) fn where_now(run_in: &Path, remote: &RemoteHandle) -> Result<FetchedFrom, VcsError> {
     let url = GitVcs::run(["remote", "get-url", "--", remote.name()], run_in)?;
     let url = url.strip_suffix('\n').unwrap_or(&url);
-    let unread = |why: &str| FetchedFrom::Unread {
-        at: url.to_owned(),
-        why: why.to_owned(),
+    if let Some(here) = here(run_in, url)? {
+        return Ok(here);
+    }
+    let ask = ["remote", "get-url", "--push", "--all", "--", remote.name()];
+    let pushed_to = GitVcs::run(ask, run_in)?;
+    Ok(FetchedFrom::Elsewhere {
+        is_pushed_to: pushed_to.lines().eq([url]),
+    })
+}
+
+/// What `url` finds on this machine, for a git run in `run_in`; `None` where
+/// it names a server.
+fn here(run_in: &Path, url: &str) -> Result<Option<FetchedFrom>, VcsError> {
+    let unread = |why: &str| {
+        Some(FetchedFrom::Unread {
+            at: url.to_owned(),
+            why: why.to_owned(),
+        })
     };
     let Some(path) = path_named(url) else {
-        let ask = ["remote", "get-url", "--push", "--all", "--", remote.name()];
-        let pushed_to = GitVcs::run(ask, run_in)?;
-        return Ok(FetchedFrom::Elsewhere {
-            is_pushed_to: pushed_to.lines().eq([url]),
-        });
+        return Ok(None);
     };
     let path = match path.starts_with('~') {
         true => match home_expanded(&path, run_in) {
@@ -40,7 +51,29 @@ pub(super) fn where_now(run_in: &Path, remote: &RemoteHandle) -> Result<FetchedF
             }
         },
     };
-    Ok(standing_at(&path))
+    Ok(Some(standing_at(&path)))
+}
+
+/// Where the repository whose store is `store` came from.
+pub(super) fn made_from(store: &Path) -> MadeFrom {
+    let named = source_logged(store).and_then(|url| here(store, &url).ok());
+    let of_the_clone = super::canonical_copy_of(store).map(|copy| standing_at(&copy));
+    MadeFrom {
+        is_a_servers: matches!(named, Some(None)),
+        here: named.flatten().into_iter().chain(of_the_clone).collect(),
+    }
+}
+
+/// The url the log of the store's own checkout says it was cloned from, as git
+/// rewrites it now.
+fn source_logged(store: &Path) -> Option<String> {
+    let log = std::fs::read_to_string(store.join("logs").join("HEAD")).ok()?;
+    let (_, message) = log.lines().next()?.split_once('\t')?;
+    let url = message.strip_prefix("clone: from ")?;
+    if path_named(url).is_some() {
+        return Some(url.to_owned());
+    }
+    GitVcs::run_trimmed(["ls-remote", "--get-url", "--", url], store).ok()
 }
 
 /// The path `url` is, as git reads one: where no `:` comes before the first

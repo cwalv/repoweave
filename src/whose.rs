@@ -68,6 +68,8 @@ pub enum Noted {
     },
     EntryGoes(EntryAt),
     OwnInStoreGoes(OwnInStore),
+    /// Commits only the log of a store that goes names.
+    LoggedGo(Vec<CommitId>),
     /// The clone whose checkout goes, and which keeps its record of it.
     CloneElsewhere(StoreAt),
     /// By the person's word, and no store stays that could keep it.
@@ -682,6 +684,7 @@ mod fixture {
         OnlyHere {
             beside: BTreeSet::new(),
             tips: tips.into(),
+            logged: Vec::new(),
         }
     }
 
@@ -1064,7 +1067,7 @@ mod tests {
             Thing::Checkout(app()),
             OnlyHere {
                 beside: BTreeSet::from([Thing::Ref(branch.clone())]),
-                tips: vec![],
+                ..OnlyHere::default()
             },
         );
         assert_eq!(first(&facts), Verdict::Free);

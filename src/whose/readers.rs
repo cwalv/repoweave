@@ -235,7 +235,11 @@ impl Holders {
         };
         let mut seen = HashSet::new();
         tips.retain(|tip| seen.insert(tip.clone()));
-        Ok(OnlyHere { beside, tips })
+        Ok(OnlyHere {
+            beside,
+            tips,
+            logged: Vec::new(),
+        })
     }
 
     fn is_this(&self, store: &StoreAt) -> bool {
@@ -287,7 +291,7 @@ impl Holders {
     }
 
     /// Every ref a person's commits may hang on.
-    fn refs(&self) -> Vec<(RefAt, HeldAlone, CommitId)> {
+    pub(super) fn refs(&self) -> Vec<(RefAt, HeldAlone, CommitId)> {
         let view = &self.holds.view;
         let store = || self.at.clone();
         let held = |kind, name: &str| HeldAlone {

@@ -77,7 +77,7 @@ Designed: `identity`, `open`, `open_store`, `project_store`, `untouched`, `advic
 
 ### `Untouched` (`src/vcs/untouched.rs`)
 
-Designed: `checkout_state`, `every_difference`, `recorded`, `store_holds`, `repositories_inside`, `record_holds`, `own_in_store`, `borrows_from`, `branch_moved`, `move_writes`, `submodule_recorded`, `texts_at`, `who_set`, `recorded_under`, `held`.
+Designed: `checkout_state`, `every_difference`, `recorded`, `store_holds`, `repositories_inside`, `logged`, `made_from`, `record_holds`, `own_in_store`, `borrows_from`, `branch_moved`, `move_writes`, `submodule_recorded`, `texts_at`, `who_set`, `recorded_under`, `held`.
 
 - `work_in`: whether anybody worked in one clone, asked of a clone that stands in a checkout's place, which no walk of a folder comes by.
 

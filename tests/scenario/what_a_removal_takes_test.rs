@@ -708,7 +708,12 @@ fn a_clone_in_a_checkouts_place_is_asked_about_only_where_somebody_worked_in_it(
 
     let seat = weave.seat("folder");
     let gone = weave.sb.root.join("gone.git");
-    from_now_on(&seat.clone_instead(APP, &from), gone.to_str().unwrap());
+    weave.git(
+        &from,
+        &["clone", "-q", "--bare", ".", gone.to_str().unwrap()],
+    );
+    seat.clone_instead(APP, &gone);
+    std::fs::remove_dir_all(&gone).unwrap();
     seat.delete(&[])
         .is(1, &["branch main", "Move the clone out"]);
 }
@@ -1232,7 +1237,7 @@ fn a_retire_with_no_checkout_left_ends_and_leaves_what_came_since_to_a_delete() 
     std::fs::write(seat.dir.join("since"), "mine\n").unwrap();
     let told = weave.told(weave.command(&seat.dir, &["land", "--continue"]));
     assert_eq!(told.exit, 3, "{}", told.said);
-    for said in ["since", "rwv workweave delete killed"] {
+    for said in ["since", "workweave delete killed"] {
         assert!(told.said.contains(said), "{said}: {}", told.said);
     }
     assert!(!told.said.contains("rwv update"), "{}", told.said);

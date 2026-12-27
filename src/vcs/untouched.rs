@@ -1,6 +1,6 @@
 //! Reading a repository so that nothing of it changes.
 
-use super::{CommitId, HeldAlone, RawRefName, StoreView, VcsError};
+use super::{CommitId, HeldAlone, MadeFrom, RawRefName, StoreView, VcsError};
 use crate::op_state::OpId;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::{
@@ -69,6 +69,12 @@ pub trait Untouched {
 
     /// Whether anybody worked in the clone whose store is `store`.
     fn work_in(&self, store: &StoreAt) -> WorkInside;
+
+    /// Every commit the logs of where the checkouts of `store` stood name.
+    fn logged(&self, store: &StoreAt) -> Result<Vec<CommitId>, VcsError>;
+
+    /// Where the repository whose store is `store` came from.
+    fn made_from(&self, store: &StoreAt) -> MadeFrom;
 
     /// What `store` keeps of the checkout at `at` beside the commits: `None`
     /// where it has no record of one.

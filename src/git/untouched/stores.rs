@@ -136,7 +136,19 @@ pub(super) fn work_in(store: &Path, is_submodule: bool) -> WorkInside {
             !matches!(from, Ok(FetchedFrom::Elsewhere { .. }))
         })
     });
-    WorkInside::OnlyFetched { from_a_folder_here }
+    WorkInside::OnlyFetched {
+        from_a_folder_here: from_a_folder_here || !fetched_from::made_from(store).is_a_servers,
+    }
+}
+
+pub(super) fn logged(store: &Path) -> Result<Vec<CommitId>, VcsError> {
+    let mut named = BTreeSet::new();
+    for dir in with_its_checkouts(store)? {
+        let log = text_of(&dir.join("logs").join("HEAD"))?.unwrap_or_default();
+        let ids = log.lines().filter_map(|line| line.split(' ').nth(1));
+        named.extend(ids.filter_map(|id| CommitId::parse(id).ok()));
+    }
+    Ok(named.into_iter().collect())
 }
 
 /// The places in the checkout at `dir` where its next commit has a submodule.
