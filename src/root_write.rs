@@ -9,21 +9,20 @@
 //! into the project directory and puts the link back; one that may not
 //! reports it.
 
-use crate::manifest::ProjectName;
-use crate::owned_state::{owned_digest, recorded_digest};
-use crate::vcs::{Vcs, VcsError};
-use crate::workspace::project_dir;
+use crate::manifest::{Manifest, ProjectName};
+use crate::vcs::Vcs;
+use crate::whose::parts::ProjectFiles;
+use crate::whose::{tools, Kept};
+use crate::workspace::{project_dir, WorkspaceSession};
 use std::path::{Path, PathBuf};
 
 /// Whether a root file can be taken into the project without losing the
 /// project's own copy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Verdict {
-    /// The project has no copy, the same bytes, the generation the ledger
-    /// records rwv accepted, or a copy its last commit holds as it stands.
-    Adopt,
-    /// The project's copy differs, and neither the ledger nor version control
-    /// holds it.
+    /// With what goes into a restore point first.
+    Adopt(Vec<Kept>),
+    /// The project's copy was changed and can't be kept, or nobody can say.
     Conflict,
 }
 
@@ -35,7 +34,6 @@ pub(crate) struct RootWrite {
     pub owner: ProjectName,
     pub bytes: Vec<u8>,
     project_copy: Option<Vec<u8>>,
-    recorded: Option<String>,
 }
 
 /// The real file at `name`, if that is what stands there. A link, a directory
@@ -64,52 +62,24 @@ pub(crate) fn read(
         owner: owner.clone(),
         bytes,
         project_copy,
-        recorded: recorded_digest(&dir, name)?,
     }))
 }
 
 impl RootWrite {
-    /// Adopt when taking this file in loses nothing: the project has no copy,
-    /// the same bytes, the generation rwv recorded, or a copy `vcs` can give
-    /// back from its last commit.
-    pub(crate) fn verdict(&self, vcs: &dyn Vcs, root: &Path) -> Result<Verdict, VcsError> {
-        let replaceable = match &self.project_copy {
-            None => true,
-            Some(copy) if *copy == self.bytes => true,
-            Some(copy) if self.recorded.as_deref() == Some(owned_digest(copy).as_str()) => true,
-            Some(copy) => self.committed(vcs, root)?.as_deref() == Some(copy.as_slice()),
-        };
-        Ok(if replaceable {
-            Verdict::Adopt
-        } else {
-            Verdict::Conflict
-        })
-    }
-
-    /// The bytes the commit the project's checkout stands on records for
-    /// this file; `None` where the project copy is no regular file, or the
-    /// project is no checkout, has no commit, or records no file there.
-    fn committed(&self, vcs: &dyn Vcs, root: &Path) -> Result<Option<Vec<u8>>, VcsError> {
-        let dir = project_dir(root, &self.owner);
-        let in_project = dir.join(crate::path_spelling::native_relative(&self.name));
-        if !std::fs::symlink_metadata(in_project).is_ok_and(|meta| meta.file_type().is_file()) {
-            return Ok(None);
+    pub(crate) fn verdict(&self, vcs: &dyn Vcs, root: &Path) -> anyhow::Result<Verdict> {
+        if self
+            .project_copy
+            .as_ref()
+            .is_none_or(|copy| *copy == self.bytes)
+        {
+            return Ok(Verdict::Adopt(Vec::new()));
         }
-        let checkout = match vcs.open(&dir) {
-            Ok(checkout) => checkout,
-            Err(VcsError::Open {
-                failure: crate::vcs::OpenFailure::NotACheckout,
-                ..
-            }) => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        let Some(head) = checkout.view()?.on.commit().cloned() else {
-            return Ok(None);
-        };
-        checkout
-            .store()
-            .history()
-            .file(crate::vcs::ContentAt::Commit(&head), &self.name)
+        let manifest =
+            Manifest::from_path(&project_dir(root, &self.owner).join(Manifest::FILE_NAME))?;
+        let session = WorkspaceSession::new(root);
+        let files = ProjectFiles::new(vcs, &session, &self.owner, &manifest, &manifest);
+        let kept = tools::before_replacing(vcs, &files, root, &self.name)?;
+        Ok(kept.map_or(Verdict::Conflict, Verdict::Adopt))
     }
 
     /// The file changes that take this root file into its project: the
@@ -152,8 +122,8 @@ impl RootWrite {
 
     fn conflict_reason(&self) -> String {
         format!(
-            "`{name}` at the weave root and `{project}` differ, and neither version control nor \
-             rwv's record holds the project's copy as it stands",
+            "`{name}` at the weave root and `{project}` differ, and the project's copy can't be \
+             kept before it is replaced",
             name = self.name,
             project = self.in_project()
         )
@@ -161,8 +131,9 @@ impl RootWrite {
 
     fn conflict_remedy(&self) -> String {
         format!(
-            "To keep the root's, commit the project's copy or delete it; to keep the project's, \
-             delete `{}` at the weave root",
+            "To keep the root's, delete `{}`; to keep the project's, delete `{}` at the weave \
+             root",
+            self.in_project(),
             self.name
         )
     }
@@ -324,150 +295,126 @@ mod tests {
         commit(repo);
     }
 
-    /// The verdict on a root `Cargo.lock` over a project repo `stage` left in
-    /// some state.
-    fn verdict_over(stage: impl FnOnce(&Path)) -> Verdict {
+    type State<'a> = (&'a str, &'a dyn Fn(&Path));
+
+    /// Whether taking a root `Cargo.lock` in keeps the copy of a project repo
+    /// that `stage` left in some state; `None` where it isn't taken in.
+    fn keeps_over(stage: impl FnOnce(&Path)) -> Option<bool> {
         let tmp = crate::tempdir().unwrap();
         let root = tmp.path();
-        let repo = root.join("projects/demo");
-        std::fs::create_dir_all(&repo).unwrap();
+        let repo = project(root);
         git(&repo, &["init", "-q"]);
-        std::fs::write(repo.join("rwv.toml"), "").unwrap();
         git(&repo, &["add", "rwv.toml"]);
         commit(&repo);
         stage(&repo);
-        std::fs::write(root.join("Cargo.lock"), "# the tool's\n").unwrap();
-        read(root, &ProjectName::new("demo").unwrap(), "Cargo.lock")
-            .unwrap()
-            .unwrap()
-            .verdict(crate::vcs::project_vcs().as_ref(), root)
-            .unwrap()
+        keeps(root)
     }
 
-    #[test]
-    fn a_root_write_is_adopted_when_the_project_loses_nothing() {
-        assert_eq!(verdict_over(|_| {}), Verdict::Adopt, "no project copy");
-        assert_eq!(
-            verdict_over(|repo| std::fs::write(repo.join("Cargo.lock"), "# the tool's\n").unwrap()),
-            Verdict::Adopt,
-            "the same bytes, though version control holds none of them"
-        );
-        assert_eq!(
-            verdict_over(|repo| {
-                std::fs::write(repo.join("Cargo.lock"), "# accepted\n").unwrap();
-                crate::owned_state::stamp_owned_digest(repo, "Cargo.lock", b"# accepted\n")
-                    .unwrap();
-            }),
-            Verdict::Adopt,
-            "the generation rwv recorded, though version control holds none of it"
-        );
-        assert_eq!(
-            verdict_over(|repo| commit_lock(repo, "# committed\n")),
-            Verdict::Adopt,
-            "a copy history gives back"
-        );
-        assert_eq!(
-            verdict_over(|repo| {
-                commit_lock(repo, "# committed\n");
-                std::fs::write(repo.join("rwv.toml"), "# edited\n").unwrap();
-            }),
-            Verdict::Adopt,
-            "another file's edit does not make the lock unrecoverable"
-        );
-    }
-
-    #[test]
-    fn a_root_write_over_a_copy_history_cannot_give_back_is_a_conflict() {
-        assert_eq!(
-            verdict_over(|repo| std::fs::write(repo.join("Cargo.lock"), "# untracked\n").unwrap()),
-            Verdict::Conflict,
-            "untracked"
-        );
-        assert_eq!(
-            verdict_over(|repo| {
-                std::fs::write(repo.join("Cargo.lock"), "# moved\n").unwrap();
-                crate::owned_state::stamp_owned_digest(repo, "Cargo.lock", b"# accepted\n")
-                    .unwrap();
-            }),
-            Verdict::Conflict,
-            "untracked, and moved since rwv recorded it"
-        );
-        assert_eq!(
-            verdict_over(|repo| {
-                commit_lock(repo, "# committed\n");
-                std::fs::write(repo.join("Cargo.lock"), "# edited\n").unwrap();
-            }),
-            Verdict::Conflict,
-            "edited since its commit"
-        );
-        assert_eq!(
-            verdict_over(|repo| {
-                commit_lock(repo, "# committed\n");
-                std::fs::write(repo.join("Cargo.lock"), "# staged\n").unwrap();
-                git(repo, &["add", "Cargo.lock"]);
-            }),
-            Verdict::Conflict,
-            "staged, which no commit holds"
-        );
-    }
-
-    #[test]
-    fn a_differing_copy_in_a_project_outside_version_control_is_a_conflict() {
-        let tmp = crate::tempdir().unwrap();
-        let root = tmp.path();
+    fn project(root: &Path) -> PathBuf {
+        let member = root.join("github/acme/server");
+        std::fs::create_dir_all(&member).unwrap();
+        let package = "[package]\nname = \"server\"\nversion = \"0.1.0\"\n";
+        std::fs::write(member.join("Cargo.toml"), package).unwrap();
         let project = root.join("projects/demo");
         std::fs::create_dir_all(&project).unwrap();
-        std::fs::write(project.join("Cargo.lock"), "# the project's\n").unwrap();
-        std::fs::write(root.join("Cargo.lock"), "# the tool's\n").unwrap();
-
-        let verdict = read(root, &ProjectName::new("demo").unwrap(), "Cargo.lock")
-            .unwrap()
-            .unwrap()
-            .verdict(crate::vcs::project_vcs().as_ref(), root);
-
-        assert_eq!(verdict.unwrap(), Verdict::Conflict);
+        let manifest = "[repositories.\"github/acme/server\"]\ntype = \"git\"\n\
+             url = \"https://example.com/server.git\"\nbranch = \"main\"\nrole = \"owned\"\n";
+        std::fs::write(project.join("rwv.toml"), manifest).unwrap();
+        project
     }
 
-    fn hidden_edit_under(flag: &str) -> Verdict {
-        verdict_over(|repo| {
+    fn keeps(root: &Path) -> Option<bool> {
+        std::fs::write(root.join("Cargo.lock"), "# the tool's\n").unwrap();
+        let write = read(root, &ProjectName::new("demo").unwrap(), "Cargo.lock");
+        let vcs = crate::vcs::project_vcs();
+        let verdict = write.unwrap().unwrap().verdict(vcs.as_ref(), root);
+        match verdict.unwrap() {
+            Verdict::Adopt(kept) => Some(!kept.is_empty()),
+            Verdict::Conflict => None,
+        }
+    }
+
+    fn write_lock(repo: &Path, text: &str) {
+        std::fs::write(repo.join("Cargo.lock"), text).unwrap();
+    }
+
+    fn note_lock(repo: &Path, text: &str) {
+        let digest = crate::owned_state::owned_digest(text.as_bytes());
+        let edit = |own: &mut crate::owned_state::OwnTexts| {
+            own.files.insert("Cargo.lock".to_owned(), digest);
+        };
+        crate::owned_state::edit_own_texts(repo, edit).unwrap();
+    }
+
+    #[test]
+    fn a_root_write_over_what_nobody_changed_keeps_nothing() {
+        let states: [State; 6] = [
+            ("no copy", &|_| {}),
+            ("the same text", &|repo| write_lock(repo, "# the tool's\n")),
+            ("as rwv last wrote it", &|repo| {
+                write_lock(repo, "# rwv's\n");
+                note_lock(repo, "# rwv's\n");
+            }),
+            ("as committed", &|repo| commit_lock(repo, "# committed\n")),
+            ("beside an edit of another file", &|repo| {
+                commit_lock(repo, "# committed\n");
+                std::fs::write(repo.join("notes"), "# edited\n").unwrap();
+            }),
+            ("as committed under a hiding flag", &|repo| {
+                commit_lock(repo, "# committed\n");
+                git(repo, &["update-index", "--assume-unchanged", "Cargo.lock"]);
+            }),
+        ];
+        for (state, stage) in states {
+            assert_eq!(keeps_over(stage), Some(false), "{state}");
+        }
+    }
+
+    #[test]
+    fn a_root_write_over_a_copy_somebody_changed_keeps_that_first() {
+        let hidden = |repo: &Path, flag: &str| {
             commit_lock(repo, "# committed\n");
             git(repo, &["update-index", flag, "Cargo.lock"]);
-            std::fs::write(repo.join("Cargo.lock"), "# hidden edit\n").unwrap();
-        })
-    }
-
-    #[test]
-    fn an_edit_hidden_by_assume_unchanged_is_a_conflict() {
-        assert_eq!(hidden_edit_under("--assume-unchanged"), Verdict::Conflict);
-    }
-
-    #[test]
-    fn an_edit_hidden_by_skip_worktree_is_a_conflict() {
-        assert_eq!(hidden_edit_under("--skip-worktree"), Verdict::Conflict);
-    }
-
-    #[test]
-    fn an_edited_staged_rename_target_is_a_conflict() {
-        assert_eq!(
-            verdict_over(|repo| {
+            write_lock(repo, "# hidden edit\n");
+        };
+        let states: [State; 7] = [
+            ("untracked", &|repo| write_lock(repo, "# untracked\n")),
+            ("changed since rwv wrote it", &|repo| {
+                write_lock(repo, "# moved\n");
+                note_lock(repo, "# rwv's\n");
+            }),
+            ("changed since its commit", &|repo| {
+                commit_lock(repo, "# committed\n");
+                write_lock(repo, "# edited\n");
+            }),
+            ("staged", &|repo| {
+                commit_lock(repo, "# committed\n");
+                write_lock(repo, "# staged\n");
+                git(repo, &["add", "Cargo.lock"]);
+            }),
+            ("assumed unchanged", &|repo| {
+                hidden(repo, "--assume-unchanged")
+            }),
+            ("outside the sparse checkout", &|repo| {
+                hidden(repo, "--skip-worktree")
+            }),
+            ("renamed to it and edited", &|repo| {
                 std::fs::write(repo.join("old.lock"), "# committed\n").unwrap();
                 git(repo, &["add", "old.lock"]);
                 commit(repo);
                 git(repo, &["mv", "old.lock", "Cargo.lock"]);
-                std::fs::write(repo.join("Cargo.lock"), "# edited on top\n").unwrap();
+                write_lock(repo, "# edited on top\n");
             }),
-            Verdict::Conflict
-        );
+        ];
+        for (state, stage) in states {
+            assert_eq!(keeps_over(stage), Some(true), "{state}");
+        }
     }
 
     #[test]
-    fn a_hiding_flag_over_the_committed_bytes_is_adopted() {
-        assert_eq!(
-            verdict_over(|repo| {
-                commit_lock(repo, "# committed\n");
-                git(repo, &["update-index", "--assume-unchanged", "Cargo.lock"]);
-            }),
-            Verdict::Adopt
-        );
+    fn a_root_write_over_a_changed_copy_in_no_repository_is_not_taken_in() {
+        let tmp = crate::tempdir().unwrap();
+        write_lock(&project(tmp.path()), "# the project's\n");
+        assert_eq!(keeps(tmp.path()), None);
     }
 }

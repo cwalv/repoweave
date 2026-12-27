@@ -2,7 +2,7 @@
 //! whether they may run can make one. Pinned by diagnostic code, from an
 //! external crate, where every visibility narrower than `pub` looks alike.
 //!
-//! Residue: privacy stops at `activate.rs`, where the tuple literal is
+//! Residue: privacy stops at `activate.rs`, where the literal is
 //! writable; `tests/integrations/hook_withhold_scope_test.rs` holds it to the mint.
 
 use crate::common;

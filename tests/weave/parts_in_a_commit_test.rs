@@ -754,8 +754,7 @@ fn a_setter_commits_the_lock_its_run_of_the_tool_made() {
     assert!(weave.committed(LOCK).contains("name = \"app\""));
 }
 
-/// Also where the tool then wrote it, as it does where nothing notes that the
-/// file was rwv's before.
+/// The tool goes on from it all the same.
 #[test]
 fn a_lock_somebody_changed_stays_out_of_every_commit_until_they_commit_it() {
     for is_noted in [true, false] {
@@ -769,12 +768,11 @@ fn a_lock_somebody_changed_stays_out_of_every_commit_until_they_commit_it() {
         }
         let said = weave.leaves_the_lock(REMOVE_AND_RUN, &committed);
         assert!(said.contains(OLD_LOCK), "{said}");
-        assert_eq!(weave.on_disk(LOCK).contains(LISTS_LIB), is_noted, "{said}");
+        assert!(!weave.on_disk(LOCK).contains(LISTS_LIB), "{said}");
         let said = weave.leaves_the_lock(&["member", "set-role", APP, "fork"], &committed);
         assert!(!said.contains(OLD_LOCK), "{said}");
         weave.stage(LOCK);
         common::commit_staged(weave.project(), "my lock");
-        weave.run(&["materialize", "--adopt-drifted"]);
         let said = weave.done(&["member", "set-role", APP, "owned"]);
         assert!(!said.contains("Cargo.lock ("), "{said}");
         assert!(!weave.committed(LOCK).contains(LISTS_LIB), "{said}");
@@ -883,7 +881,6 @@ fn what_was_changed_in_the_files_of_an_integration_turned_off_is_kept_before_the
         for file in ["took its part out of Cargo.toml", "removed Cargo.lock"] {
             assert!(said.contains(file), "{file}, {command:?}: {said}");
         }
-        assert!(!said.contains("--adopt-drifted"), "{command:?}: {said}");
         let point = said.split("kept as restore point ").nth(1);
         let point = point.unwrap_or_else(|| panic!("{command:?}: {said}"));
         let point = point.split([':', ' ']).next().unwrap();
@@ -1137,9 +1134,8 @@ fn no_older_lock_is_told_of_where_none_was_ever_committed() {
     assert!(!said.contains(OLD_LOCK), "{said}");
 }
 
-/// npm's too, which rwv keeps no digest of to stop over.
 #[test]
-fn beside_an_older_lock_somebody_changed_no_line_commits_it() {
+fn beside_an_older_lock_somebody_changed_the_output_says_that_it_goes_in_with_it() {
     let Some(weave) = Weave::with_a_lock() else {
         return;
     };
@@ -1149,8 +1145,7 @@ fn beside_an_older_lock_somebody_changed_no_line_commits_it() {
     assert!(said.contains(OLD_LOCK), "{said}");
     let theirs = "  package-lock.json holds a change that rwv can't call its own";
     assert!(said.contains(theirs), "{said}");
-    assert!(said.contains("\n    rwv materialize\n"), "{said}");
-    assert!(!said.contains(" commit -m "), "{said}");
+    assert!(said.contains(" commit -m "), "{said}");
 }
 
 /// No run of the tool would make a new one.
@@ -1220,4 +1215,145 @@ fn an_integration_turned_off_takes_its_tools_lock_out_of_the_commit_too() {
     weave.done(&["integration", "set-enabled", "cargo-workspace", "false"]);
     assert_eq!(git_in(weave.project(), &["ls-files", LOCK]), "");
     assert_eq!(git_in(weave.project(), &["status", "--porcelain"]), "");
+}
+
+impl Weave {
+    fn kept_of_tools(&self) -> usize {
+        let points = git_in(self.project(), &["for-each-ref", "refs/rwv/backup"]);
+        points.matches("/generated-").count()
+    }
+
+    /// With a member gone that the lock still lists, so that cargo writes it.
+    fn change_the_lock_and_give_cargo_work(&self) -> String {
+        self.edit(LOCK, "", "\n# mine\n");
+        let stood = self.on_disk(LOCK);
+        self.edit(&format!("../../{APP}/Cargo.toml"), "0.1.0", "0.2.0");
+        stood
+    }
+}
+
+/// An edit of the lock that cargo leaves as it is.
+const FORMAT: (&str, &str) = ("\nversion = 4\n", "\nversion = 3\n");
+
+const RUN_TOOLS: [&[&str]; 4] = [
+    &["materialize"],
+    &["activate", PROJECT],
+    &["member", "set-role", APP, "fork"],
+    &["materialize", "--regenerate"],
+];
+
+#[test]
+fn a_tool_goes_on_from_a_changed_lock_and_what_stood_there_comes_back_by_the_line_printed() {
+    for command in RUN_TOOLS {
+        let Some(weave) = Weave::with_a_lock() else {
+            return;
+        };
+        let stood = weave.change_the_lock_and_give_cargo_work();
+        let said = weave.done(command);
+        assert_ne!(weave.on_disk(LOCK), stood, "{command:?}: {said}");
+        assert!(weave.on_disk(LOCK).contains("0.2.0"), "{command:?}: {said}");
+        assert_eq!(weave.kept_of_tools(), 1, "{command:?}: {said}");
+        weave.done(&way_back(&said));
+        assert_eq!(weave.on_disk(LOCK), stood, "{command:?}");
+    }
+}
+
+#[test]
+fn a_change_a_tool_leaves_as_it_is_brings_no_line_and_one_restore_point_however_often_it_runs() {
+    let Some(weave) = Weave::with_a_lock() else {
+        return;
+    };
+    weave.edit(LOCK, FORMAT.0, FORMAT.1);
+    for _ in 0..3 {
+        let said = weave.done(&["materialize"]);
+        assert!(!said.contains("restore point"), "{said}");
+        assert!(weave.on_disk(LOCK).contains(FORMAT.1), "{said}");
+    }
+    assert_eq!(weave.kept_of_tools(), 1);
+}
+
+#[test]
+fn a_lock_nobody_changed_is_kept_nowhere_before_a_tool_runs() {
+    for command in RUN_TOOLS {
+        let Some(weave) = Weave::with_a_lock() else {
+            return;
+        };
+        let said = weave.done(command);
+        assert_eq!(weave.kept_of_tools(), 0, "{command:?}: {said}");
+        assert!(!said.contains("restore point"), "{command:?}: {said}");
+    }
+}
+
+#[test]
+fn a_lock_made_from_nothing_is_rwvs_even_where_it_is_what_somebody_had_made() {
+    let Some(weave) = Weave::with_a_lock() else {
+        return;
+    };
+    weave.edit(&format!("../../{APP}/Cargo.toml"), "0.1.0", "0.2.0");
+    let out = common::cleared_env::command("cargo")
+        .args(["generate-lockfile"])
+        .current_dir(weave.root())
+        .output();
+    assert!(out.unwrap().status.success());
+    let made = weave.on_disk(LOCK);
+    weave.done(&["materialize", "--regenerate"]);
+    assert_eq!(weave.on_disk(LOCK), made);
+    let said = weave.done(&["member", "set-role", APP, "fork"]);
+    assert_eq!(weave.committed(LOCK), made.trim(), "{said}");
+}
+
+#[test]
+fn a_lock_no_tool_made_anew_stands_as_it_stood() {
+    let Some(weave) = Weave::with_a_lock() else {
+        return;
+    };
+    let stood = weave.change_the_lock_and_give_cargo_work();
+    let member = format!("../../{APP}/Cargo.toml");
+    weave.edit(
+        &member,
+        "",
+        "\n[dependencies]\nnone = { path = \"../none\" }\n",
+    );
+    let out = weave.run(&["materialize", "--regenerate"]);
+    let said = common::cli::describe(&out);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert_eq!(weave.on_disk(LOCK), stood, "{said}");
+    assert!(!said.contains("restore point"), "{said}");
+}
+
+/// The tools of the other integrations are.
+#[test]
+fn a_tool_is_not_run_over_a_changed_lock_that_can_be_kept_nowhere() {
+    let Some(weave) = Weave::with_a_lock() else {
+        return;
+    };
+    let stood = weave.change_the_lock_and_give_cargo_work();
+    let npm = weave.project().join("package-lock.json");
+    let _ = std::fs::remove_file(&npm);
+    std::fs::remove_dir_all(weave.project().join(".git")).unwrap();
+    for command in [&["materialize"][..], &["materialize", "--regenerate"]] {
+        let said = weave.leaves_some(command);
+        let line = "cargo-workspace: its tool was not run, for Cargo.lock was changed";
+        assert!(said.contains(line), "{command:?}: {said}");
+        assert_eq!(weave.on_disk(LOCK), stood, "{command:?}: {said}");
+        assert_eq!(
+            npm.exists(),
+            which::which("npm").is_ok(),
+            "{command:?}: {said}"
+        );
+    }
+}
+
+#[test]
+fn doctor_says_nothing_of_a_lock_somebody_changed_and_its_repair_goes_on_from_it() {
+    let Some(weave) = Weave::with_a_lock() else {
+        return;
+    };
+    let clean = weave.done(&["doctor"]);
+    weave.edit(LOCK, FORMAT.0, FORMAT.1);
+    assert_eq!(weave.done(&["doctor"]), clean);
+    std::fs::remove_file(weave.project().join("Cargo.toml")).unwrap();
+    let said = weave.done(&["doctor", "--fix"]);
+    assert!(weave.on_disk("Cargo.toml").contains(APP), "{said}");
+    assert!(weave.on_disk(LOCK).contains(FORMAT.1), "{said}");
 }

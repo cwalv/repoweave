@@ -37,7 +37,6 @@
 //! cargo-workspace is the first consumer; uv/npm/pnpm lockfiles have the
 //! identical story and can port by calling the same three helpers.
 
-use crate::integration::{Issue, IssueKind, IssueSource, Severity};
 use crate::manifest::{LockFile, RepoPath};
 use crate::path_spelling::{weave_relative, wire_path, CanonicalPath};
 use crate::refusal::RefusalKind;
@@ -1291,37 +1290,6 @@ pub fn carry_attested_owned_files(
     Ok(names)
 }
 
-/// An attested owned file whose current bytes are not the ones rwv accepted,
-/// carrying the content that was read to reach that verdict.
-///
-/// The bytes travel with the verdict because the caller that adopts them must
-/// attest what was compared: a second read could stamp content the drift check
-/// never saw.
-pub struct DriftedOwnedFile {
-    pub name: String,
-    pub content: Vec<u8>,
-}
-
-/// Every attested owned file in `dir` whose on-disk bytes differ from the
-/// digest recorded for it, in ledger order.
-///
-/// The ledger is the enumeration, not the integrations' declared file sets: an
-/// entry exists only where some generator's output was accepted, and that
-/// acceptance is the thing drift is measured against. An entry whose file is
-/// gone is absent from the result — a missing generated file is regenerable
-/// and reports on its own axis.
-pub fn drifted_attested_owned_files(dir: &Path) -> anyhow::Result<Vec<DriftedOwnedFile>> {
-    Ok(read_owned_digests(dir)?
-        .into_iter()
-        .filter_map(|(name, recorded)| {
-            let content =
-                std::fs::read(dir.join(crate::path_spelling::native_relative(&name))).ok()?;
-            (owned_digest(&content) != recorded.digest())
-                .then_some(DriftedOwnedFile { name, content })
-        })
-        .collect())
-}
-
 /// Generated state whose attested inputs no longer describe the checkout.
 ///
 /// One read produces both renderings — the operator's sentence and the typed
@@ -1379,42 +1347,6 @@ pub fn stale_generations(
             })
         })
         .collect())
-}
-
-/// The canonical DRIFT-state issue for a **fully-owned** generated file whose
-/// on-disk content no longer matches the digest recorded when rwv last
-/// accepted a generation ([`stamp_owned_digest`]).
-///
-/// Report-not-mandate: the ecosystem tool rewriting its own lockfile is
-/// legitimate behavior the operator should SEE, not an error that fails
-/// doctor — so the severity is `Warning`.
-///
-/// `safe_to_fix` is **false**, and stays false for a stronger reason than
-/// caution: the two exits destroy opposite things. Regenerating discards
-/// content the operator may have produced on purpose; adopting attests content
-/// that may be an accident. `--fix` has no way to know which, so choosing
-/// either on the operator's behalf is the laundering the consent flags exist to
-/// prevent, and the finding names them instead.
-///
-/// Both named remedies run in the checkout where this fires. Its origin is a
-/// workweave carrying an attestation it never re-earned, and `rwv activate` is
-/// refused there.
-pub fn fully_owned_digest_mismatch_issue(name: &str, path: &Path) -> Issue {
-    Issue {
-        source: IssueSource::integration(name),
-        severity: Severity::Warning,
-        message: format!(
-            "{name} generated file has drift: {}; content differs from the last \
-             rwv-accepted generation. Run `rwv materialize --adopt-drifted` to \
-             record the current content as the accepted generation, \
-             `rwv materialize --regenerate-drifted` to discard it for good, for \
-             rwv keeps no copy of it, and regenerate from the current inputs, or restore the file to the recorded content",
-            path.display()
-        )
-        .into(),
-        kind: IssueKind::ManagedFileDrift(path.to_owned()),
-        safe_to_fix: false,
-    }
 }
 
 #[cfg(test)]
@@ -2032,45 +1964,6 @@ mod tests {
         assert!(
             !dest.join("Cargo.lock").exists(),
             "an unstamped file is not attested owned state"
-        );
-    }
-
-    #[test]
-    fn mismatch_issue_shape() {
-        let tmp = crate::tempdir().unwrap();
-        let path = tmp.path().join("Cargo.lock");
-        let i = fully_owned_digest_mismatch_issue("cargo-workspace", &path);
-        assert_eq!(i.source, IssueSource::integration("cargo-workspace"));
-        assert_eq!(
-            i.severity,
-            Severity::Warning,
-            "report-not-mandate: warning severity, doctor exit unchanged"
-        );
-        assert!(
-            !i.safe_to_fix,
-            "digest mismatch must NOT be auto-fixed — operator chooses an exit"
-        );
-        // House pattern: name the file, the state, and both exits — each
-        // spelled as it is invoked, and each runnable in a workweave,
-        // which is where a carried attestation puts this finding.
-        assert!(i.message.to_string().contains("Cargo.lock"));
-        assert!(i
-            .message
-            .to_string()
-            .contains("last rwv-accepted generation"));
-        assert!(i
-            .message
-            .to_string()
-            .contains("rwv materialize --adopt-drifted"));
-        assert!(i
-            .message
-            .to_string()
-            .contains("rwv materialize --regenerate-drifted"));
-        assert!(i.message.to_string().contains("restore the file"));
-        assert!(
-            !i.message.to_string().contains("rwv activate"),
-            "a workweave refuses that verb, so naming it is the dead end \
-             this finding used to be"
         );
     }
 }

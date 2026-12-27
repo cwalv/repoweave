@@ -512,51 +512,19 @@ impl ClaimReleases {
     }
 }
 
-/// Proof that the operator consented to discarding the current content of
-/// an rwv-attested generated file and regenerating it from the current
-/// inputs. Minted from `--regenerate-drifted`.
+/// The operator asked for each lock file made from nothing, not from the one
+/// that stands. Minted from `--regenerate`.
 ///
 /// `Copy`: see [`DiscardUnlandedConsent`]'s doc comment.
 #[derive(Debug, Clone, Copy)]
-pub struct RegenerateDriftedConsent(());
+pub struct RegenerateConsent(());
 
-impl RegenerateDriftedConsent {
-    /// Mint unconditionally. `#[cfg(test)]`: see
-    /// [`DiscardUnlandedConsent::granted`]'s doc comment.
-    #[cfg(test)]
-    pub(crate) fn granted() -> Self {
-        Self(())
-    }
-
-    /// Mint from the parsed `--regenerate-drifted` value: `Some` iff the
-    /// operator passed it. `pub(in crate::cli)`: see
+impl RegenerateConsent {
+    /// Mint from the parsed `--regenerate` value: `Some` iff the operator
+    /// passed it. `pub(in crate::cli)`: see
     /// [`DiscardUnlandedConsent::from_flag`]'s doc comment.
-    pub(in crate::cli) fn from_flag(regenerate_drifted: bool) -> Option<Self> {
-        regenerate_drifted.then_some(Self(()))
-    }
-}
-
-/// Proof that the operator consented to recording an rwv-attested
-/// generated file's current content as the accepted generation. Minted
-/// from `--adopt-drifted`.
-///
-/// `Copy`: see [`DiscardUnlandedConsent`]'s doc comment.
-#[derive(Debug, Clone, Copy)]
-pub struct AdoptDriftedConsent(());
-
-impl AdoptDriftedConsent {
-    /// Mint unconditionally. `#[cfg(test)]`: see
-    /// [`DiscardUnlandedConsent::granted`]'s doc comment.
-    #[cfg(test)]
-    pub(crate) fn granted() -> Self {
-        Self(())
-    }
-
-    /// Mint from the parsed `--adopt-drifted` value: `Some` iff the
-    /// operator passed it. `pub(in crate::cli)`: see
-    /// [`DiscardUnlandedConsent::from_flag`]'s doc comment.
-    pub(in crate::cli) fn from_flag(adopt_drifted: bool) -> Option<Self> {
-        adopt_drifted.then_some(Self(()))
+    pub(in crate::cli) fn from_flag(regenerate: bool) -> Option<Self> {
+        regenerate.then_some(Self(()))
     }
 }
 
@@ -584,20 +552,4 @@ impl RemoveUndeclaredLinksConsent {
     pub(in crate::cli) fn from_flag(remove_undeclared_links: bool) -> Option<Self> {
         remove_undeclared_links.then_some(Self(()))
     }
-}
-
-/// Which exit the operator chose out of drift in an rwv-attested generated
-/// file. `None` at the call site is the third state — no choice made — and
-/// the one that refuses.
-///
-/// One enum over two independent `Option`s because the exits destroy
-/// opposite things: regenerating discards content the operator may have
-/// produced deliberately, adopting attests content that may be an accident.
-/// Both at once is not a stricter request, it is two contradictory ones,
-/// and a type that cannot hold both is what keeps a precedence rule from
-/// being invented to break the tie.
-#[derive(Debug, Clone, Copy)]
-pub enum DriftConsent {
-    Regenerate(RegenerateDriftedConsent),
-    Adopt(AdoptDriftedConsent),
 }

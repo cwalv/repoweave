@@ -88,7 +88,8 @@ pub(crate) fn authored(files: &ProjectFiles, left: &[PartLeft]) -> anyhow::Resul
     })
 }
 
-/// `names` were copied from the project another workspace has.
+/// `names` were copied from the project another workspace has, or are what a
+/// tool wrote at the root.
 pub(crate) fn carried(files: &ProjectFiles, names: &[String]) -> anyhow::Result<()> {
     let standing = files.standing()?;
     edit_own_texts(&files.at().0, |own| {
@@ -111,6 +112,12 @@ impl<'a> Window<'a> {
     pub(crate) fn open(files: ProjectFiles<'a>) -> anyhow::Result<Self> {
         let before = files.standing()?;
         Ok(Self { files, before })
+    }
+
+    /// `path` is made from nothing, so what it then holds is rwv's even where it
+    /// is what stood there.
+    pub(crate) fn starts_anew(&mut self, path: &str) {
+        self.before.retain(|of, _| of.path().path != path);
     }
 
     /// Returns the files that differ.

@@ -129,9 +129,6 @@ pub enum RefusalKind {
     FilesystemWithoutExclusivePublish,
     /// An attested input changed while the file was being generated.
     DerivationInputsMoved,
-    /// Attested generated files hold content rwv never accepted, no consent
-    /// given.
-    UnacceptedGeneratedContent,
     /// The verb is defined for the other checkout kind.
     WrongCheckoutKind,
     /// Two projects claim one weave-root surfacing name.

@@ -2343,28 +2343,18 @@ report the file missing.
 Owned content on disk differs from what `rwv doctor --fix` or an authoring verb
 would write, or the owning tool can no longer read it.
 
-Two shapes with two answers, and `safe_to_fix` is what tells them apart. Drift
-in a file rwv regenerates from present inputs is repaired by regenerating it.
-Drift in a *generated* file — one whose accepted content rwv recorded a digest
-for — is not, because the content on disk may be something you meant: rwv
-cannot tell an edit you made from an edit you want discarded, and the finding
-carries `safe_to_fix: false` rather than guess.
+A lock file the ecosystem's tool rewrote is no drift: the tool goes on from it.
 
 A change you made inside `rwv`'s part of a file and did not commit, such as a
 path of your own in the marked `members` of `Cargo.toml`, is not repaired
-either (`safe_to_fix: false`). The message names the line, and every member
+(`safe_to_fix: false`). The message names the line, and every member
 that is missing from the file because of it.
 
-**What to do:** `rwv doctor --fix` for the first. It commits what it
+**What to do:** `rwv doctor --fix`. It commits what it
 rewrote in the project repo, one commit naming the findings it repaired; a
 rewritten file that also held edits of yours keeps the rewrite uncommitted,
 and the fix names it for your commit. For a change of yours inside `rwv`'s part,
-move it out of that part, then run `rwv doctor --fix`. For a drifted generated
-file the message
-names the three exits and they are all `rwv materialize`'s:
-`--adopt-drifted` records the current content as the accepted generation,
-`--regenerate-drifted` discards it, keeping no copy, and regenerates from present inputs, or
-restore the file to the recorded content yourself.
+move it out of that part, then run `rwv doctor --fix`.
 
 ### `managed-file-user-held`
 
@@ -2499,10 +2489,7 @@ On `--json` this finding also appears in the `advisories` array, in the same
 `inputs` names the paths that moved, and is empty exactly when the entry
 records no inputs to compare.
 
-**What to do:** run `rwv materialize`. If the generated file also holds content
-rwv never accepted, materialize refuses first and names the two consents — see
-`rwv explain materialize`; taking either one clears both conditions, because the
-generation that follows attests its own inputs.
+**What to do:** run `rwv materialize`.
 
 ### `disabled-integration-artifact`
 

@@ -46,16 +46,15 @@ rwv materialize
 
 Install hooks materialize current membership without advancing versions already pinned in ecosystem lockfiles.
 
-## Resolve unaccepted drift on generated files
+## Make a lock file from nothing
 
-When an attested generated file (`Cargo.lock`) holds edits that `rwv` never wrote or accepted, `rwv materialize` stops and lists the drifted paths, and a `rwv doctor --fix` that would regenerate withholds the regeneration and names the same choice. Choose whether to overwrite the file from current inputs or accept the on-disk content:
+The ecosystem's tool goes on from the lock file as it stands, a version you pinned there included. To have it resolve everything anew:
 
 ```bash
-rwv materialize --regenerate-drifted   # discard unaccepted edits for good and re-derive from inputs
-rwv materialize --adopt-drifted        # record current on-disk content as accepted
+rwv materialize --regenerate
 ```
 
-What `--regenerate-drifted` discards is not saved by `rwv`; copy anything you want to keep before running it.
+Both ways, a lock file that you or a build of yours changed is kept as a restore point first, and `rwv` prints the line that brings it back where the tool changes it. One that git ignores is kept nowhere.
 
 ## Remove weave-root symlinks for undeclared filenames
 

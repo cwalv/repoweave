@@ -40,30 +40,28 @@ materializing. One word names the operation on both sides.
 1. **Disabled-integration cleanup.** An integration turned off in `rwv.toml`
    implies the absence of what it authored, so this is where that absence is
    made real (see below).
-2. **Drift settlement.** Generated files rwv attests are compared against what
-   it accepted, and content it never accepted stops the run (see below).
-3. **Host-dependent settings.** A setting whose right value is a fact about
+2. **Host-dependent settings.** A setting whose right value is a fact about
    this machine rather than about `rwv.toml` is brought to this host's
    answer: cargo-workspace's `rustc-wrapper` key is written where the wrapper
    is on `PATH` and stripped where it is not.
-4. **Surfacing repair.** The weave root's symlinks onto the project's owned
+3. **Surfacing repair.** The weave root's symlinks onto the project's owned
    files are re-created if missing, scoped to this project's own files. The
    root's shared names are not moved — the root already presents this project,
    so there is nothing to move.
-5. **Install hooks.** Each enabled integration's hook runs against the
+4. **Install hooks.** Each enabled integration's hook runs against the
    now-in-place symlinks. A hook whose tool is not on `PATH` is skipped with a
    `tool-missing` warning and the others still run; a hook that runs and
    fails fails this verb, which is the only verb a failed hook fails. An
    integration whose `install` is `false` runs no hook and is reported as
    skipped.
-6. **Report.** The integrations' checks and verification run against what
+5. **Report.** The integrations' checks and verification run against what
    the steps above left, and print as `[warning: <kind>]`
    lines — the same pass, worded the same way, as `rwv activate` and
    `rwv workweave create` run.
 
 Beyond the host-dependent settings, it does **not** author managed content: it
 does not rewrite integration workspace files to pick up `rwv.toml` changes. A
-missing or drifted managed file is reported in step 6 as a warning naming
+missing or drifted managed file is reported in step 5 as a warning naming
 `rwv doctor --fix`, which is the verb that authors; a hook that cannot run
 without one refuses and names the same verb.
 
@@ -106,24 +104,22 @@ An attestation for a file nothing enabled here generates any more is dropped
 rather than carried: rwv will not redo that derivation, so it stops vouching for
 the result. The file itself is left alone.
 
-### Arriving at drift
+### A lock file that was changed
 
-rwv records a digest of each generated file at the moment it accepts that
-file's generation, so a lock file whose content differs from that record is
-content rwv never accepted — an ecosystem tool run by hand in this checkout, or
-an attestation a workweave inherited from a source sitting on the same
-difference.
+Each hook goes on from the lock file as it stands, so a version you or a tool
+pinned there stays where the ecosystem's tool keeps it. Where the file is
+neither as committed nor as rwv's last run of the tool left it, its text is
+kept as a restore point first, and where the tool then changes it, the output
+gives the line that brings the text back. rwv leaves such a file out of its own
+commits until you commit it. A lock file git ignores is kept nowhere.
 
-`materialize` **refuses** on arriving there, because the two ways out destroy
-opposite things and only the operator knows which applies:
+`rwv materialize --regenerate` has each tool write its lock file from nothing
+instead, for the integrations whose hooks run. What was changed there is kept
+first in the same way.
 
-| Flag | Effect |
-|---|---|
-| `--regenerate-drifted` | Discard the current content, of which rwv keeps no copy, and regenerate it from the current inputs |
-| `--adopt-drifted` | Record the current content as the accepted generation |
-
-Regenerating throws away a deliberate edit; adopting attests an accident.
-Passing both is refused — they are contradictory requests, not a stricter one.
+Every verb that runs the hooks asks the same and goes on the same way:
+`rwv activate`, the `rwv member` and `rwv integration` verbs that change the
+manifest, `rwv update --remote`, `rwv doctor --fix`, `rwv init` and `rwv clone`.
 
 ## Links at names the project no longer declares
 
@@ -150,27 +146,10 @@ that same path.
 Names belonging to a *disabled* integration are not included here — those have
 their own finding and plain `rwv materialize` removes what rwv authored.
 
-The refusal lists every path it would act on, so running once without a flag is
-how you see what is at stake. **What `--regenerate-drifted` discards is not
-recoverable through rwv**: the bytes are content rwv never accepted, so no
-digest, starting state or copy of them exists anywhere in the workspace. Copy the
-file aside first if you might want it back. `--adopt-drifted` discards nothing.
-
-Files with no difference never reach this fork, so the friction is paid only
-where the ambiguity is real.
-
-This is where the consent is given, and not the only verb it binds. The hooks
-are what settles drift, so every verb that runs them withholds them while drift
-stands, and says so on stderr: `rwv activate`, the `rwv member` and `rwv integration`
-verbs that change the manifest, `rwv update --remote`, `rwv doctor --fix`,
-`rwv init`, `rwv clone` and `rwv workweave create`. None of those carries a flag to answer
-with — the answer is given here, once, and then they go through.
-
 ## Invocation
 
 ```
-rwv materialize [--regenerate-drifted | --adopt-drifted]
-                [--remove-undeclared-links]
+rwv materialize [--regenerate] [--remove-undeclared-links]
 ```
 
 No arguments.
@@ -185,9 +164,10 @@ message.
 ## Exit codes
 
 - `0` — hooks ran successfully.
-- non-zero — no project is presented by this checkout, a generated file rwv
-  attests holds content it never accepted and no consent flag was passed, the
-  workspace could not be resolved, the manifest failed to parse, or an
+- `3` — the rest is done, and a file or rwv's part of one stays as it is, or an
+  integration's tool was not run over a lock file that can't be kept; the output
+  names each.
+- `1` — no project is presented by this checkout, the workspace could not be resolved, the manifest failed to parse, or an
   integration hook returned an error.
 
 ## Examples
@@ -216,10 +196,9 @@ rwv materialize
 - *managed file missing … run `rwv doctor --fix` to regenerate* — the project's
   ecosystem config was never authored (or was deleted). `materialize` never
   authors; `rwv doctor --fix` does.
-- *materialize stopped: content rwv never accepted is on disk* — pick an exit
-  with `--adopt-drifted` or `--regenerate-drifted`, per "Arriving at drift"
-  above. `rwv doctor` reports the same files, and its finding names the same
-  two flags.
+- *`<integration>`: its tool was not run, for `<file>` was changed, and there is
+  no repository to keep that in* — make the project a git repository, or move the
+  file away.
 - *`rival-integrations-enabled`* — `rwv.toml` enables two rival integrations,
   so the install hooks were not run. `rwv integration swap <from> <to>` keeps
   one of them, or `rwv integration set-enabled <name> false` turns one off.

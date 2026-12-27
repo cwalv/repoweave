@@ -1096,8 +1096,6 @@ An install hook whose tool is not on `PATH` does not fail the verb: it prints ``
 
 `.rwv-active` is the single source of truth for the active project; CWD does not override.
 
-The install hooks are withheld while a generated file rwv attests holds content it never accepted — see `rwv materialize` below, which is where that is settled.
-
 Refuses if an operation elsewhere holds the op record covering this workspace (`op-in-progress`).
 
 ### `rwv materialize [...]`
@@ -1111,9 +1109,8 @@ Reconcile integration-managed workspace files, weave-root symlinks, and install 
 | 1. Undeclared links | Only with `--remove-undeclared-links`: unlinks weave-root symlinks at names the project no longer declares, naming each one |
 | 2. Disabled-integration cleanup | Strips marked regions from co-owned files and deletes whole files authored by integrations now disabled in `rwv.toml`, along with their weave-root symlinks, what you changed there kept as a restore point first (`disabled-integration-artifact` in `rwv doctor`, which has no auto-fix arm so deletion stays explicit here). Drops attestations for files no enabled integration generates |
 | 3. Surfacing repair | Re-creates missing or broken weave-root symlinks for the project, and removes each one `rwv` recorded surfacing at a name the project no longer declares, naming it |
-| 4. Drift check | If an attested generated file's bytes differ from the accepted generation, refuses (`unaccepted-generated-content`) unless `--regenerate-drifted` or `--adopt-drifted` is passed |
-| 5. Host settings | Fits host-dependent settings, such as the cargo `rustc-wrapper` key, to this machine |
-| 6. Install hooks | Runs each enabled integration's non-advancing install command (`npm install`, `pnpm install`, `uv sync`, `cargo fetch`) without moving existing dependency pins, except for an integration whose `install` is `false`, which is reported as skipped. A hook that fails fails the verb, which is the only verb it does. A generated lock file whose inputs changed (`derived-state-stale`) is re-derived here, by the tool that writes it |
+| 4. Host settings | Fits host-dependent settings, such as the cargo `rustc-wrapper` key, to this machine |
+| 5. Install hooks | Runs each enabled integration's non-advancing install command (`npm install`, `pnpm install`, `uv sync`, `cargo fetch`) without moving existing dependency pins, except for an integration whose `install` is `false`, which is reported as skipped. A hook that fails fails the verb, which is the only verb it does. A generated lock file whose inputs changed (`derived-state-stale`) is re-derived here, by the tool that writes it. A tool goes on from its lock file as it stands; one that is neither as committed nor as `rwv`'s last run of the tool left it is kept as a restore point first, and the output gives the line that brings it back where the tool then changes it. A lock file git ignores is kept nowhere |
 
 `rwv materialize` does not rewrite integration workspace files to pick up `rwv.toml` changes: after the install hooks it reports a missing or drifted `package.json`, `go.work` or `Cargo.toml` region as a warning naming `rwv doctor --fix`, which regenerates it.
 
@@ -1121,11 +1118,10 @@ Every step reads what the project's integrations declare, so an integration that
 
 | Flag | Effect |
 |---|---|
-| `--regenerate-drifted` | Discard the drifted content, of which `rwv` keeps no copy, and regenerate it from the current inputs |
-| `--adopt-drifted` | Record the drifted content as the accepted generation |
+| `--regenerate` | Have each tool write its lock file from nothing instead of going on from the one that stands. One that was changed is kept as a restore point first, as above |
 | `--remove-undeclared-links` | Unlink weave-root symlinks at names the active project no longer declares (the files they point at are untouched) |
 
-Passing both `--regenerate-drifted` and `--adopt-drifted` is refused. The bare run lists every path it would act on, and what `--regenerate-drifted` discards is not recoverable through `rwv`. `rwv activate`, `rwv member add`, `rwv member remove`, `rwv member set-role`, `rwv member set-recurse-submodules`, `rwv update`, `rwv workweave create` and `rwv doctor --fix` run the same hooks and withhold them (naming both flags) while drift stands. `rwv activate --no-materialize` selects a project without running the hooks.
+`rwv activate`, `rwv member add`, `rwv member remove`, `rwv member set-role`, `rwv member set-recurse-submodules`, `rwv update --remote` and `rwv doctor --fix` run the same hooks and keep a changed lock file in the same way. `rwv activate --no-materialize` selects a project without running the hooks.
 
 ## Exit status
 

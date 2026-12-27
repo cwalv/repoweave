@@ -6,7 +6,6 @@ mod abort_either_workspace_test;
 mod abort_hardening_test;
 mod abort_project_resolution_test;
 mod advisory_op_check_test;
-mod arrived_drift_consent_scope_test;
 mod backup_restore_test;
 mod backup_verb_test;
 mod cherry_pick_refused_copy_test;

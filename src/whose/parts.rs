@@ -316,6 +316,16 @@ impl<'a> ProjectFiles<'a> {
         own.is_some_and(|own| is_enabled(own.as_ref(), &config_of(self.will_be, own.as_ref())))
     }
 
+    pub(crate) fn installs(&self, integration: &str) -> bool {
+        let config = self.will_be.integrations.get(integration);
+        config.is_none_or(IntegrationConfig::installs)
+    }
+
+    pub(super) fn stands(&self, path: &str) -> bool {
+        let at = self.at.0.join(native_relative(path));
+        at.symlink_metadata().is_ok()
+    }
+
     /// The setting that keeps `integration` from having its tool make a new
     /// lock file, as its table has it.
     pub(crate) fn keeps_tool_from_lock(&self, integration: &str) -> Option<&'static str> {

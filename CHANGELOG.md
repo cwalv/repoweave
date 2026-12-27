@@ -18,6 +18,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 
 - `rwv lock` and `rwv update --remote`: 3 where a pin you set by name stays and its checkout is at another commit; it was 0, and the pin moved.
 - `rwv member`, `rwv integration`, `rwv branch set-history`, `rwv workweave set-link`, `set-copy` and `set-disposable`, `rwv update --remote`, `rwv lock --commit` and `rwv materialize`: 3 where a generated file, or `rwv`'s part of a file, stays as it is because you changed it or nobody can say; the output names it with why. It was 0.
+- `rwv materialize`: 0 over a `Cargo.lock` that you or cargo changed; it was 1, and asked for a flag.
 - `rwv land --retire`: 3 where the landing is done and the workweave stays; it was 1, and the operation waited for `rwv land --continue`.
 - `rwv workweave delete`: 3 where a branch stays because others land into it or another checkout is on it, and the rest is gone; it was 1, and nothing was.
 - `rwv workweave delete`: 3 where a `git bisect` in another checkout goes back to the branch, or another checkout's `HEAD` can't be read, and the branch stays; it was 0, and the branch was deleted.
@@ -27,6 +28,8 @@ What a script or a colleague notices, one line each. The entries below say more.
 **A flag is gone:**
 
 - `rwv land --continue` takes no `--discard-unlanded`, `--discard-unpublished` or `--discard-unrecognized`. Run the `rwv workweave delete` line that the landing prints, which takes them.
+
+- `rwv materialize` takes no `--adopt-drifted` or `--regenerate-drifted`. Plain `rwv materialize` goes on from a changed `Cargo.lock`; `rwv materialize --regenerate` makes every lock file from nothing.
 
 **A command refuses, exit 1, where it went on:**
 
@@ -112,13 +115,27 @@ command says it now, with the two lines that make a new lock and commit it, or w
 setting that keeps `rwv` from making one. So does a command that changes `rwv.toml` in a
 workweave, where it runs no tool. It is the same for npm, pnpm and uv.
 
+### Changed: the tools go on from a lock file you changed, and `rwv` keeps what stood there
+
+After a `cargo update` of yours, `rwv materialize` refused, and `rwv activate`,
+`rwv member add` and the like ran no integration's tool at all until you chose
+between `--adopt-drifted` and `--regenerate-drifted`. The second threw your lock away for
+good. `package-lock.json`, `pnpm-lock.yaml`, `uv.lock` and `go.work.sum` weren't asked
+about: the tool ran over your change without a word. For all of them alike, the tool goes
+on from the file as it stands now, your versions included. What you changed is kept as a
+restore point first, and where the tool changes the file, the output gives the line that
+brings yours back. `rwv materialize --regenerate` makes the lock files from nothing.
+`rwv doctor` no longer reports a `Cargo.lock` that cargo rewrote. Where a tool left its
+lock file at the weave's root instead of behind the link, and you had changed the
+project's copy, that is kept the same way and the tool's taken in: `rwv` left both, and
+`rwv activate` refused to switch.
+
 ### Fixed: turning an integration off keeps what you had changed in its files
 
 `rwv integration set-enabled <x> false`, `rwv integration swap`, and `rwv materialize`
 after the same edit by hand removed `Cargo.lock`, `package-lock.json` and the like, and
 took `rwv`'s part out of `Cargo.toml`, with a `cargo update` or a line of yours in them
-and no word of it. In the same run they offered to keep that lock with
-`--adopt-drifted`. What isn't as `rwv` last wrote it is kept as a restore point first now,
+and no word of it. What isn't as `rwv` last wrote it is kept as a restore point first now,
 and the output gives the line that brings it back. A file git ignores goes as before,
 unless the integration was off already and you changed the file since. What nothing says
 is `rwv`'s stays, is named, and the command ends with status 3. `rwv lock --commit` after

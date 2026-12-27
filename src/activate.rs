@@ -36,7 +36,7 @@ use std::path::Path;
 
 use anyhow::Context;
 
-use crate::cli::consent::{DriftConsent, RemoveUndeclaredLinksConsent};
+use crate::cli::consent::{RegenerateConsent, RemoveUndeclaredLinksConsent};
 use crate::integration::{
     Integration, IntegrationContext, IntegrationContextBase, Issue, IssueKind, OwnedPath, Severity,
     SurfacedAuthor, SurfacedCopy, SurfacedSource,
@@ -49,9 +49,9 @@ use crate::integration_runner::{
 use crate::integrations::builtin_integrations;
 use crate::manifest::{IntegrationConfig, Manifest, ProjectName};
 use crate::owned_state::{
-    attested_owned_files, drifted_attested_owned_files, forget_owned_digest, ledger_path,
-    reset_unreadable_ledger, stamp_owned_digest,
+    attested_owned_files, forget_owned_digest, ledger_path, reset_unreadable_ledger,
 };
+use crate::path_spelling::native_relative;
 use crate::refusal::RefusalKind;
 use crate::skipped::{SkipReason, SkippedEffect};
 use crate::state_file::StatePath;
@@ -61,7 +61,7 @@ use crate::whose::change::{Region, RegionAt};
 use crate::whose::notes;
 use crate::whose::parts::ProjectFiles;
 use crate::whose::regions::{self, PartLeft};
-use crate::whose::tools::of_tools;
+use crate::whose::tools::{before_tools, BeforeTools};
 use crate::whose::{turned_off, Kept};
 use crate::workspace::{
     manifest_placements, observe_root, project_dir, project_rel_dir, strip_projects_prefix,
@@ -85,11 +85,7 @@ pub enum ActivationMode {
     /// the recorded pins is made real on disk. No authoring, and no claim on
     /// the weave root's shared names — the project acted on is the one the
     /// root already presents, so there is nothing to select.
-    ///
-    /// Carries the operator's [`DriftConsent`] because arriving at an attested
-    /// generated file whose content rwv never accepted is a fork this mode
-    /// alone reaches, and the choice out of it is the operator's.
-    Materialize(Option<DriftConsent>),
+    Materialize(Option<RegenerateConsent>),
 }
 
 /// What a surfacing call may do with the weave root's SHARED names — the
@@ -403,7 +399,7 @@ pub fn activate_intent_with_options(
 /// refuses is exactly the case with no project to name.
 pub fn materialize(
     ctx: &WorkspaceContext,
-    consent: Option<DriftConsent>,
+    regenerate: Option<RegenerateConsent>,
     undeclared: Option<RemoveUndeclaredLinksConsent>,
 ) -> anyhow::Result<Vec<SkippedEffect>> {
     let root = ctx.active_path();
@@ -428,7 +424,12 @@ pub fn materialize(
         remove_undeclared_links(root, &project)?;
     }
 
-    let skipped = activate_at(root, &project, None, ActivationMode::Materialize(consent))?;
+    let skipped = activate_at(
+        root,
+        &project,
+        None,
+        ActivationMode::Materialize(regenerate),
+    )?;
     rebuilt.report_recorded()?;
     Ok(skipped)
 }
@@ -580,16 +581,37 @@ fn remove_undeclared_links(root: &Path, project: &ProjectName) -> anyhow::Result
     unsurface_undeclared(&links)
 }
 
-/// Keep what of a disabled integration's files isn't as rwv last wrote them or
-/// as they are committed, before they go.
+/// A restore point taken before what it holds was written over or went.
+struct KeptBefore {
+    name: String,
+    project: String,
+    what: Vec<String>,
+}
+
+impl KeptBefore {
+    fn say(&self) {
+        let line = crate::workspace::spelled_here(format!(
+            "rwv restore-point restore {} {}",
+            crate::workspace::quoted(Path::new(&self.project)),
+            crate::path_spelling::shell_word(&self.name)
+        ));
+        eprintln!(
+            "what was changed there is kept as restore point {}: {}; to bring it back\n    {line}",
+            self.name,
+            self.what.join(", ")
+        );
+    }
+}
+
+/// `None` where nothing is to be kept.
 fn keep_before_it_goes(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
-    (dir, label): (&Path, String),
+    (dir, project): (&Path, &str),
     kept: &[Kept],
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<KeptBefore>> {
     if kept.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let generated: Option<Vec<String>> = kept
         .iter()
@@ -602,33 +624,15 @@ fn keep_before_it_goes(
         Some(paths) => views.keep_generated(vcs, dir, &paths)?,
         None => views.keep_edits(vcs, dir)?,
     };
-    if let Some(point) = point {
-        let name = point.backup().name.to_string();
-        let line = crate::workspace::spelled_here(format!(
-            "rwv restore-point restore {} {}",
-            crate::workspace::quoted(Path::new(&label)),
-            crate::path_spelling::shell_word(&name)
-        ));
-        eprintln!(
-            "what was changed there is kept as restore point {name}: {}; to bring it back\n    {line}",
-            crate::whose::said::kept(dir, kept).join(", ")
-        );
-    }
-    Ok(())
+    Ok(point.map(|point| KeptBefore {
+        name: point.backup().name.to_string(),
+        project: project.to_owned(),
+        what: crate::whose::said::kept(dir, kept),
+    }))
 }
 
 /// Remove what a disabled integration authored: the state disablement implies
 /// is absence, and this is the verb that makes an implied state real.
-///
-/// Runs before [`settle_arrived_drift`], and the order is the answer to a
-/// question neither rule settles alone. Drift asks which of two futures an
-/// attested file should have — accept these bytes, or discard them and generate
-/// again. A file whose author is disabled has neither future, so both consents
-/// would misdescribe what happens to it, and `--adopt-drifted` would read as
-/// "record this content" while the file is deleted. Stripping first means the
-/// fork is never reached for a file that is going away, and the ledger entry
-/// goes with the file, since an attestation of something absent is stale by
-/// construction.
 ///
 /// Each file removal is announced. Doctor's finding is the loss list an
 /// operator reads before choosing this verb, but an operator who never ran
@@ -665,7 +669,10 @@ fn strip_disabled_integrations(
         };
         let leaving = turned_off::leaving(&went, integrations, &found)?;
         let label = crate::workspace::project_rel_path(project).to_string();
-        keep_before_it_goes(vcs.as_ref(), &views, (output_dir, label), &leaving.kept)?;
+        let at = (output_dir, label.as_str());
+        if let Some(kept) = keep_before_it_goes(vcs.as_ref(), &views, at, &leaving.kept)? {
+            kept.say();
+        }
         left = leaving.left;
     }
 
@@ -997,73 +1004,6 @@ fn forget_unproduced_attestations(
     Ok(())
 }
 
-/// Settle attested generated files in `output_dir` whose content rwv never
-/// accepted, before anything downstream reads or rewrites them.
-///
-/// Runs ahead of the hooks because a hook that regenerates re-stamps whatever
-/// it produced, which turns arriving at drift into silently adopting it. The
-/// two exits destroy opposite things — regenerating discards content the
-/// operator may have written deliberately, adopting attests content that may be
-/// an accident — so with no consent this refuses and names both.
-///
-/// Regenerating is a removal here rather than a call into any integration:
-/// a ledger entry exists only where a generator's output was accepted, every
-/// such generator runs in the activate hook this function precedes, and each of
-/// those files is fully owned — whole-write and whole-delete safe by the
-/// declaration that put it in the ledger.
-fn settle_arrived_drift(output_dir: &Path, consent: Option<DriftConsent>) -> anyhow::Result<()> {
-    let drifted = drifted_attested_owned_files(output_dir)?;
-    if drifted.is_empty() {
-        return Ok(());
-    }
-
-    match consent {
-        None => {
-            let listed = drifted
-                .iter()
-                .map(|file| {
-                    format!(
-                        "\n  {}",
-                        output_dir
-                            .join(crate::path_spelling::native_relative(&file.name))
-                            .display()
-                    )
-                })
-                .collect::<String>();
-            crate::refuse!(
-                RefusalKind::UnacceptedGeneratedContent,
-                "materialize stopped: content rwv never accepted is on disk for \
-                 {} generated file(s) it attests:{listed}\n\
-                 Re-run with `--adopt-drifted` to record the current content as \
-                 the accepted generation, or `--regenerate-drifted` to discard it \
-                 for good, for rwv keeps no copy of it, and regenerate from the \
-                 current inputs.",
-                drifted.len()
-            );
-        }
-        Some(DriftConsent::Adopt(_)) => {
-            for file in &drifted {
-                stamp_owned_digest(output_dir, &file.name, &file.content).with_context(|| {
-                    format!(
-                        "adopting the current content of {}",
-                        output_dir
-                            .join(crate::path_spelling::native_relative(&file.name))
-                            .display()
-                    )
-                })?;
-            }
-        }
-        Some(DriftConsent::Regenerate(_)) => {
-            for file in &drifted {
-                let path = output_dir.join(crate::path_spelling::native_relative(&file.name));
-                std::fs::remove_file(&path)
-                    .with_context(|| format!("discarding drifted {}", path.display()))?;
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Options for [`activate_with_options`] and the other activations a verb
 /// drives.
 #[derive(Debug, Clone, Copy, Default)]
@@ -1298,22 +1238,11 @@ fn activate_in_phases(
         manifest.workweave.as_ref(),
     );
     let project_vcs = crate::vcs::project_vcs();
-    // Before anything is taken in from the root. A consent settles whose a
-    // changed one is.
-    let is_asked = skip.is_none() && !matches!(mode, ActivationMode::Materialize(Some(_)));
-    let files = ProjectFiles::new(
-        project_vcs.as_ref(),
-        &session,
-        project,
-        &manifest,
-        &manifest,
-    );
-    let before = is_asked.then(|| of_tools(project_vcs.as_ref(), &files, root, &|_| true));
-    let before = before
-        .transpose()
-        .map_err(ActivationFailure::BeforeHooks)?
-        .unwrap_or_default();
-    let own_window = skip.is_none().then(|| notes::Window::open(files));
+    let files = || {
+        let vcs = project_vcs.as_ref();
+        ProjectFiles::new(vcs, &session, project, &manifest, &manifest)
+    };
+    let own_window = skip.is_none().then(|| notes::Window::open(files()));
     let own_window = own_window
         .transpose()
         .map_err(ActivationFailure::BeforeHooks)?;
@@ -1345,7 +1274,7 @@ fn activate_in_phases(
         skip,
         mode,
         &noticed,
-        own_window.map(|window| (window, before.held)),
+        own_window,
     );
     match mode {
         ActivationMode::Context | ActivationMode::Materialize(_) => {
@@ -1361,8 +1290,7 @@ fn activate_in_phases(
 /// for `rwv doctor --fix` and goes on.
 ///
 /// After the hooks, because they are what write a generated lock: ahead of
-/// them this reports missing the lock they are about to write, including one
-/// `--regenerate-drifted` has just discarded for them to rewrite.
+/// them this reports missing the lock they are about to write.
 fn warn_integration_findings(
     integrations: &[&dyn Integration],
     manifest: &Manifest,
@@ -1404,7 +1332,7 @@ fn author_and_surface(
             }
             settle_per_weave(project_vcs, integrations, manifest, ctx_base)?;
         }
-        ActivationMode::Materialize(consent) => {
+        ActivationMode::Materialize(_) => {
             let views = &crate::views::Views::new();
             let dirty_before =
                 changed_tracked(project_vcs, views, ctx_base.output_dir())?.unwrap_or_default();
@@ -1418,17 +1346,6 @@ fn author_and_surface(
                 "materialize: strip what disabled integrations authored",
             )?;
             forget_unproduced_attestations(integrations, manifest, ctx_base)?;
-            // Before the drift check, so a tool's write that missed its link is
-            // judged in the project copy the check reads, as one that went
-            // through the link always is.
-            surface_with_notices(
-                project_vcs,
-                root,
-                project_name,
-                manifest,
-                SurfacingMode::Repair,
-            )?;
-            settle_arrived_drift(ctx_base.output_dir(), consent)?;
             fit_to_host(integrations, manifest, ctx_base)?;
             settle_per_weave(project_vcs, integrations, manifest, ctx_base)?;
         }
@@ -1528,14 +1445,14 @@ fn run_hooks(
     skip: Option<HookSkip>,
     mode: ActivationMode,
     noticed: &[String],
-    own_window: Option<(notes::Window<'_>, BTreeSet<String>)>,
+    own_window: Option<notes::Window<'_>>,
 ) -> anyhow::Result<Activated> {
     let (mut skipped, mut made) = (Vec::new(), BTreeSet::new());
     let permit = match skip {
-        None => permit_hooks(integrations, manifest, ctx_base)?,
+        None => Some(permit_hooks(project_vcs, integrations, manifest, ctx_base)?),
         Some(_) => None,
     };
-    if let Some(permit) = permit {
+    if let Some((permit, before)) = permit {
         let window = crate::owned_state::HookWindow::open(
             ctx_base.output_dir(),
             ctx_base.project(),
@@ -1543,14 +1460,54 @@ fn run_hooks(
         )?;
         let (session, project) = (ctx_base.session(), ctx_base.project());
         let files = || ProjectFiles::new(project_vcs, session, project, manifest, manifest);
+        let label = crate::workspace::project_rel_path(project).to_string();
+        let at = (ctx_base.output_dir(), label.as_str());
+        let views = crate::views::Views::new();
+        let kept = keep_before_it_goes(project_vcs, &views, at, &before.kept)?;
+        let in_project = |path: &String| ctx_base.output_dir().join(native_relative(path));
+        let changed = before.changed.clone();
+        let texts = || -> Vec<_> {
+            changed
+                .iter()
+                .map(|path| std::fs::read(in_project(path)).ok())
+                .collect()
+        };
+        let stood = texts();
+        let (mut own_window, mut held) = (own_window, before.changed);
+        let mut made_anew = Vec::new();
+        if let ActivationMode::Materialize(Some(_)) = mode {
+            for (path, integration) in files().by_tools() {
+                let at = in_project(&path);
+                if !at.is_file() || !permit.runs(integration) || !files().installs(integration) {
+                    continue;
+                }
+                let text = std::fs::read(&at).with_context(|| format!("reading {path}"))?;
+                std::fs::remove_file(&at).with_context(|| format!("removing {path}"))?;
+                if let Some(window) = own_window.as_mut() {
+                    window.starts_anew(&path);
+                }
+                made_anew.push((held.remove(&path), path, text));
+            }
+        }
         let hooks = run_activate_hooks(permit, integrations, manifest, ctx_base);
-        if let Some((own_window, held)) = own_window {
+        for (is_held, path, text) in made_anew {
+            // The tool failed or is missing.
+            if !in_project(&path).exists() {
+                std::fs::write(in_project(&path), text)
+                    .with_context(|| format!("putting {path} back"))?;
+                held.extend(is_held.then_some(path));
+            }
+        }
+        if let Some(own_window) = own_window {
             own_window.close_beside(&held)?;
         }
         for (path, integration) in files().by_tools() {
             if hooks.ran.contains(integration) {
                 made.insert(path);
             }
+        }
+        if texts() != stood {
+            kept.iter().for_each(KeptBefore::say);
         }
         hooks.skipped.iter().for_each(SkippedEffect::report);
         skipped.extend(hooks.skipped);
@@ -1606,93 +1563,49 @@ fn run_hooks(
     Ok(Activated { skipped, made })
 }
 
-/// Proof that the install hooks may run: no arrived drift is unsettled, and
-/// every integration's settings deserialize. `permit_hooks` is the only mint
-/// and [`run_activate_hooks`] consumes one, so the hooks run only behind both
-/// answers.
+/// Proof that the install hooks may run: it was asked whose each lock file is
+/// that their tools go on from, and every integration's settings deserialize.
+/// `permit_hooks` is the only mint and [`run_activate_hooks`] consumes one, so
+/// the hooks run only behind both answers.
 #[derive(Debug)]
-pub struct HooksPermit(());
+pub struct HooksPermit {
+    not_run: BTreeSet<String>,
+}
 
 impl HooksPermit {
     /// Mint unconditionally, for the runner's in-crate fixtures. `#[cfg(test)]`:
     /// absent from the library the binary and the integration tests link.
     #[cfg(test)]
     pub(crate) fn granted() -> Self {
-        Self(())
+        let not_run = BTreeSet::new();
+        Self { not_run }
+    }
+
+    pub(crate) fn runs(&self, integration: &str) -> bool {
+        !self.not_run.contains(integration)
     }
 }
 
-/// The install hooks' gate: `Ok(None)` withholds them over unsettled drift,
-/// and malformed settings refuse.
+/// The install hooks' gate: an integration whose lock file can't be kept, or
+/// nobody can say of whose it is, is left out and named, and malformed settings
+/// refuse.
 fn permit_hooks(
+    project_vcs: &dyn Vcs,
     integrations: &[&dyn Integration],
     manifest: &Manifest,
     ctx_base: &IntegrationContextBase,
-) -> anyhow::Result<Option<HooksPermit>> {
-    if withhold_hooks_over_unsettled_drift(ctx_base.output_dir())? {
-        return Ok(None);
-    }
+) -> anyhow::Result<(HooksPermit, BeforeTools)> {
     refuse_hooks_over_malformed_settings(integrations, manifest, ctx_base)?;
     refuse_hooks_over_rivals(ctx_base.workspace_root(), integrations, manifest)?;
-    Ok(Some(HooksPermit(())))
-}
-
-/// Whether the hooks must not run, because arrived drift is still unsettled.
-///
-/// A hook re-runs its generator and re-attests what it produced, so over an
-/// attested file rwv never accepted it takes one of the two drift exits with
-/// nobody's consent — and which exit is not even determined, since the
-/// ecosystem tool decides whether it rewrites the bytes or keeps them. That is
-/// the laundering the consents exist to prevent, so the answer here is the same
-/// for every verb that reaches this line, and this asks no question about which
-/// one did.
-///
-/// [`settle_arrived_drift`] leaves nothing for this to find in the one mode
-/// that carries a consent: without one it bails, and with one it has already
-/// stamped or discarded every drifted file by the time surfacing is done.
-///
-/// Withholding rather than refusing: the intent verbs write the manifest before
-/// they regenerate, so a bail here would exit non-zero over a change that
-/// already landed. The manifest change stands, the operator is told what did
-/// not happen, and the two consents that unblock it are named.
-///
-/// The unit is the workspace, not the integration whose file drifted: one
-/// drifted lock withholds every integration's hooks. Narrowing it to the
-/// declaring integration would let the others re-run over a membership the
-/// drifted one does not share, which is a partially regenerated workspace no
-/// verb afterwards can name. The cost is a `npm install` withheld over a
-/// `Cargo.lock`, and it is the accepted one.
-fn withhold_hooks_over_unsettled_drift(output_dir: &Path) -> anyhow::Result<bool> {
-    let drifted = drifted_attested_owned_files(output_dir)?;
-    if drifted.is_empty() {
-        return Ok(false);
+    let (session, project) = (ctx_base.session(), ctx_base.project());
+    let files = ProjectFiles::new(project_vcs, session, project, manifest, manifest);
+    let before = before_tools(project_vcs, &files, ctx_base.workspace_root())?;
+    for (integration, why) in &before.not_run {
+        eprintln!("[warning] {integration}: its tool was not run, for {why}");
+        crate::exit_status::something_stays();
     }
-    let listed = drifted
-        .iter()
-        .map(|file| {
-            format!(
-                "\n  {}",
-                output_dir
-                    .join(crate::path_spelling::native_relative(&file.name))
-                    .display()
-            )
-        })
-        .collect::<String>();
-    eprintln!(
-        "[withheld] core: the install hooks were not run. They re-run each \
-         generator and record what it produces as accepted, which would settle \
-         the content rwv never accepted on disk for {} generated file(s) it \
-         attests, without the consent that says which way:{listed}\n\
-         Everything else this command does has already happened, so any \
-         manifest or managed-file change it made is landed while the file(s) \
-         above have NOT been re-derived from it.\n\
-         Choose it: `rwv materialize --adopt-drifted` records the current \
-         content as the accepted generation, `rwv materialize \
-         --regenerate-drifted` discards it for good, for rwv keeps no copy of \
-         it, and regenerates from the current inputs. Then re-run this command.",
-        drifted.len()
-    );
-    Ok(true)
+    let not_run = before.not_run.keys().cloned().collect();
+    Ok((HooksPermit { not_run }, before))
 }
 
 /// Refuse the install hooks while an `[integrations.<name>]` block does not
@@ -2793,6 +2706,7 @@ fn surface_with_notices(
     let mut left_unlinked: BTreeSet<String> = BTreeSet::new();
     let mut notices = Vec::new();
     let mut outgoing_conflicts = Vec::new();
+    let mut taken_in: BTreeMap<ProjectName, TakenIn> = BTreeMap::new();
     for write in &root_writes {
         let owned_by_outgoing = &write.owner != project;
         if mode != SurfacingMode::Repair && !owned_by_outgoing {
@@ -2801,7 +2715,14 @@ fn surface_with_notices(
             continue;
         }
         match write.verdict(project_vcs, root)? {
-            crate::root_write::Verdict::Adopt => adoption.extend(write.adoption(root)),
+            crate::root_write::Verdict::Adopt(kept) => {
+                adoption.extend(write.adoption(root));
+                let of_owner = taken_in.entry(write.owner.clone()).or_default();
+                if kept.is_empty() {
+                    of_owner.rwvs.push(write.name.clone());
+                }
+                of_owner.kept.extend(kept);
+            }
             crate::root_write::Verdict::Conflict if owned_by_outgoing => {
                 outgoing_conflicts.push(write)
             }
@@ -2837,6 +2758,20 @@ fn surface_with_notices(
         })
         .collect();
 
+    let mut kept = Vec::new();
+    for (owner, taken_in) in &taken_in {
+        let label = crate::workspace::project_rel_path(owner).to_string();
+        let at = (project_dir(root, owner), label);
+        let views = crate::views::Views::new();
+        let at = (at.0.as_path(), at.1.as_str());
+        kept.extend(keep_before_it_goes(
+            project_vcs,
+            &views,
+            at,
+            &taken_in.kept,
+        )?);
+    }
+
     let mut journal = SurfacingJournal::default();
     if let Err(failure) = journal.apply(
         root,
@@ -2849,12 +2784,36 @@ fn surface_with_notices(
     ) {
         return Err(journal.roll_back(failure));
     }
+    kept.iter().for_each(KeptBefore::say);
+    for (owner, taken_in) in taken_in {
+        taken_in.note(project_vcs, root, &owner)?;
+    }
     let linked = to_create
         .iter()
         .map(|wanted| wanted.file.clone())
         .chain(already_linked);
     settle_surfaced_record(root, &sites, project, manifest, presents_project, linked)?;
     Ok(notices)
+}
+
+/// What tools left at the root of one project's files, as it is taken in.
+#[derive(Default)]
+struct TakenIn {
+    kept: Vec<Kept>,
+    /// The names of those over a file nobody had changed.
+    rwvs: Vec<String>,
+}
+
+impl TakenIn {
+    fn note(&self, vcs: &dyn Vcs, root: &Path, owner: &ProjectName) -> anyhow::Result<()> {
+        if self.rwvs.is_empty() {
+            return Ok(());
+        }
+        let manifest = Manifest::from_path(&project_dir(root, owner).join(Manifest::FILE_NAME))?;
+        let session = WorkspaceSession::new(root);
+        let files = ProjectFiles::new(vcs, &session, owner, &manifest, &manifest);
+        notes::carried(&files, &self.rwvs)
+    }
 }
 
 /// Record the links this surfacing holds into `project`, and take away each
@@ -3747,14 +3706,13 @@ pub fn verify_surfacing(
                 Ok(Some(write)) => Some(
                     write
                         .verdict(project_vcs, root)
-                        .map(|verdict| (verdict, write))
-                        .map_err(anyhow::Error::from),
+                        .map(|verdict| (verdict, write)),
                 ),
                 Err(e) => Some(Err(e)),
             };
             if let Some(judged) = judged {
                 let (severity, message, safe_to_fix) = match judged {
-                    Ok((crate::root_write::Verdict::Adopt, write)) => {
+                    Ok((crate::root_write::Verdict::Adopt(_), write)) => {
                         (Severity::Warning, write.unadopted_message(root), true)
                     }
                     Ok((crate::root_write::Verdict::Conflict, write)) => {
@@ -3865,6 +3823,7 @@ pub fn verify_surfacing(
 mod tests {
     use super::*;
     use crate::integration::{Issue, IssueKind, IssueSource};
+    use crate::owned_state::stamp_owned_digest;
     use crate::vcs::project_vcs;
 
     /// Windows reads `/` as a separator but `Path::join` keeps one it is
@@ -5054,11 +5013,10 @@ mod tests {
         let (tmp, project) = make_cargo_surfacing_workspace();
         let root = tmp.path();
         write_project_lock(root, "web-app", "# accepted\n");
-        stamp_owned_digest(
-            &root.join("projects/web-app"),
-            "Cargo.lock",
-            b"# accepted\n",
-        )
+        let digest = crate::owned_state::owned_digest(b"# accepted\n");
+        crate::owned_state::edit_own_texts(&root.join("projects/web-app"), |own| {
+            own.files.insert("Cargo.lock".to_owned(), digest);
+        })
         .unwrap();
         write_root_lock(root, "# regenerated\n");
 
@@ -5072,10 +5030,9 @@ mod tests {
     }
 
     #[test]
-    fn a_root_write_over_an_uncommitted_project_copy_leaves_both_and_the_link_out() {
+    fn a_root_write_over_a_changed_project_copy_in_no_repository_leaves_both_and_the_link_out() {
         let (tmp, project) = make_cargo_surfacing_workspace();
         let root = tmp.path();
-        commit_project_lock(root, "web-app", "# committed\n");
         write_project_lock(root, "web-app", "# edited\n");
         write_root_lock(root, "# the tool's\n");
 
@@ -5105,7 +5062,7 @@ mod tests {
             .find(|i| {
                 i.message
                     .to_string()
-                    .contains("neither version control nor")
+                    .contains("can't be kept before it is replaced")
             })
             .unwrap_or_else(|| panic!("the conflict must be a finding: {issues:?}"));
         assert!(
@@ -5232,7 +5189,6 @@ mod tests {
     fn conflicting_root_write_in_web_app() -> (tempfile::TempDir, ProjectName) {
         let (tmp, _web) = make_cargo_surfacing_workspace();
         let root = tmp.path();
-        commit_project_lock(root, "web-app", "# web\n");
         write_project_lock(root, "web-app", "# edited\n");
         write_root_lock(root, "# the tool's\n");
         let api = add_cargo_project(root, "api", "# api\n");
@@ -5284,35 +5240,6 @@ mod tests {
             read(&root.join("projects/web-app/Cargo.lock")).as_deref(),
             Some("# edited\n")
         );
-    }
-
-    #[test]
-    fn a_root_write_whose_verdict_errs_is_reported_as_an_error_not_as_adoptable() {
-        let (tmp, project) = make_cargo_surfacing_workspace();
-        let root = tmp.path();
-        write_project_lock(root, "web-app", "# project's\n");
-        write_root_lock(root, "# the tool's\n");
-        let vcs = crate::vcs::testing::FakeVcs::new();
-        vcs.fail_next(
-            crate::vcs::testing::VcsCall::Open,
-            crate::vcs::VcsError::io(
-                "the project repo could not be read",
-                std::io::Error::other("unreadable"),
-            ),
-        );
-
-        let issues = verify_surfacing(&vcs, root, &project, &load_manifest(root, &project));
-
-        let issue = issues
-            .iter()
-            .find(|issue| issue.message.to_string().contains("Cargo.lock"))
-            .unwrap_or_else(|| panic!("the root write must be reported: {issues:?}"));
-        assert_eq!(
-            issue.severity,
-            crate::integration::Severity::Error,
-            "{issue:?}"
-        );
-        assert!(!issue.safe_to_fix, "{issue:?}");
     }
 
     #[test]
@@ -5720,98 +5647,6 @@ mod tests {
             Path::new("projects/web-app/go.work"),
             "the refusal must leave the presented project's surfacing in place"
         );
-    }
-
-    // -----------------------------------------------------------------------
-    // Arriving at drift in an attested generated file
-    // -----------------------------------------------------------------------
-
-    mod arrived_drift {
-        use super::*;
-        use crate::cli::consent::{AdoptDriftedConsent, RegenerateDriftedConsent};
-        use crate::owned_state::{check_owned_digest, OwnedDigestCheck};
-
-        /// A directory where `name` was accepted holding `accepted`, and now
-        /// holds `on_disk`.
-        fn attested(name: &str, accepted: &[u8], on_disk: &[u8]) -> tempfile::TempDir {
-            let tmp = crate::tempdir().unwrap();
-            let dir = tmp.path();
-            std::fs::write(dir.join(name), accepted).unwrap();
-            stamp_owned_digest(dir, name, accepted).unwrap();
-            std::fs::write(dir.join(name), on_disk).unwrap();
-            tmp
-        }
-
-        fn regenerate() -> Option<DriftConsent> {
-            Some(DriftConsent::Regenerate(RegenerateDriftedConsent::granted()))
-        }
-
-        fn adopt() -> Option<DriftConsent> {
-            Some(DriftConsent::Adopt(AdoptDriftedConsent::granted()))
-        }
-
-        #[test]
-        fn content_rwv_accepted_is_not_a_fork() {
-            let tmp = attested("Cargo.lock", b"version = 4\n", b"version = 4\n");
-            settle_arrived_drift(tmp.path(), None)
-                .expect("the common case must not ask the operator anything");
-        }
-
-        #[test]
-        fn an_attested_file_that_is_gone_is_not_a_fork() {
-            let tmp = crate::tempdir().unwrap();
-            stamp_owned_digest(tmp.path(), "Cargo.lock", b"version = 4\n").unwrap();
-            settle_arrived_drift(tmp.path(), None)
-                .expect("a file to regenerate is not a choice between two losses");
-        }
-
-        #[test]
-        fn drift_with_no_consent_refuses_naming_the_path_and_both_exits() {
-            let tmp = attested("Cargo.lock", b"version = 4\n", b"version = 3\n");
-            let msg = settle_arrived_drift(tmp.path(), None)
-                .expect_err("drift with no consent must refuse")
-                .to_string();
-            assert!(
-                msg.contains(&tmp.path().join("Cargo.lock").display().to_string()),
-                "the refusal is the loss list the override is read against: {msg}"
-            );
-            assert!(
-                msg.contains("--adopt-drifted") && msg.contains("--regenerate-drifted"),
-                "a refusal that does not name both exits strands the operator: {msg}"
-            );
-            assert_eq!(
-                std::fs::read(tmp.path().join("Cargo.lock")).unwrap(),
-                b"version = 3\n",
-                "refusing must leave the file alone"
-            );
-        }
-
-        #[test]
-        fn adopt_attests_the_bytes_the_check_compared() {
-            let tmp = attested("Cargo.lock", b"version = 4\n", b"version = 3\n");
-            settle_arrived_drift(tmp.path(), adopt()).unwrap();
-            assert_eq!(
-                std::fs::read(tmp.path().join("Cargo.lock")).unwrap(),
-                b"version = 3\n",
-                "adopting must not rewrite the content it accepts"
-            );
-            assert_eq!(
-                check_owned_digest(tmp.path(), "Cargo.lock", b"version = 3\n").unwrap(),
-                OwnedDigestCheck::Matches,
-                "the ledger must now attest what is on disk"
-            );
-        }
-
-        #[test]
-        fn regenerate_discards_the_content_so_the_generator_makes_it_again() {
-            let tmp = attested("Cargo.lock", b"version = 4\n", b"version = 3\n");
-            settle_arrived_drift(tmp.path(), regenerate()).unwrap();
-            assert!(
-                !tmp.path().join("Cargo.lock").exists(),
-                "the hooks that follow create what is absent; content left in \
-                 place is content a generator may decline to replace"
-            );
-        }
     }
 
     fn workweave_sites(primary: PrimaryProjects) -> SurfacingSites {

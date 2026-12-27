@@ -360,11 +360,11 @@ fn a_missing_weave_lock_is_seeded_from_the_members_locks() {
     assert_seeded(&ws, &log, &report);
 }
 
-/// `materialize --regenerate-drifted` over a drifted weave lock discards it
-/// and reseeds from the members' locks: the versions come back to theirs, not
+/// `materialize --regenerate` over a changed weave lock reseeds it from the
+/// members' locks: the versions come back to theirs, not
 /// to the newest.
 #[test]
-fn regenerate_drifted_reseeds_the_weave_lock_from_the_members_locks() {
+fn regenerate_reseeds_the_weave_lock_from_the_members_locks() {
     let tmp = common::tempdir().unwrap();
     let url = crate_remote(tmp.path());
     let ws = weave(tmp.path(), &url);
@@ -377,7 +377,7 @@ fn regenerate_drifted_reseeds_the_weave_lock_from_the_members_locks() {
     std::fs::write(&lock, drifted).unwrap();
     std::fs::remove_file(&log).unwrap();
 
-    let report = rwv(&ws, &path, &["materialize", "--regenerate-drifted"]);
+    let report = rwv(&ws, &path, &["materialize", "--regenerate"]);
 
     assert_seeded(&ws, &log, &report);
 }

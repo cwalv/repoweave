@@ -81,8 +81,8 @@ flow:
    refused: it is the tool's write that missed its link. `activate` names it
    ("not yet taken into …; run `rwv doctor --fix`") and leaves it, with its
    link left out — except the outgoing project's on a switch, which is taken
-   into that project first. If that project's own copy differs and neither
-   version control nor rwv's record holds it, the switch is refused with
+   into that project first. That project's own copy, where it was changed, is
+   kept as a restore point; where it can't be, the switch is refused with
    nothing changed (`conflicting-root-write`). `add`, `remove`, `update --remote`,
    `materialize` and `rwv doctor --fix` take it in and restore the link.
 2. **Symlink creation:** new symlinks are created at the weave root pointing
@@ -96,12 +96,9 @@ flow:
    fails is a warning naming `rwv materialize` to retry it and `rwv
    integration set <name> install false` to stop it, and `activate` exits 0.
    An integration whose `install` is `false` runs no hook and is reported as
-   skipped. Suppressed by `--no-materialize`, and withheld while a generated
-   file rwv attests holds content it never accepted — a hook re-runs its
-   generator and records what it produces as accepted, which would answer that
-   fork on the operator's behalf. Settle it with `rwv materialize
-   --adopt-drifted` or `rwv materialize --regenerate-drifted`, which keeps no
-   copy of what it discards, then rerun.
+   skipped. Suppressed by `--no-materialize`. A hook goes on from
+   its lock file as it stands; one that was changed is kept as a restore point
+   first (`rwv explain materialize`).
 4. **Verification pass:** the integrations' checks and `verify()` run against
    what the steps above left — after the hooks, which are what write a
    generated lock file — to detect drift between on-disk generated content and

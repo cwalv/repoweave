@@ -12959,15 +12959,10 @@ fn collect_doctor_issues(
                 .into_iter()
                 .partition(Issue::fix_permitted);
             issues.extend(changed_by_a_person);
-            // Withholding is per project, because the repair is: activation runs
-            // every managed file's hooks, and a hook re-attests what it produces —
-            // so a user-held finding anywhere in the project is content this
-            // repair settles without being told which way to settle it. The
-            // per-finding `safe_to_fix` keeps `--fix` off the finding itself and
-            // says nothing about a repair entered for a different one; the drift
-            // refusal that would catch it lives in activation's materialize mode,
-            // and this is its intent mode.
-            let user_held_content = !user_held_issues.is_empty();
+            // A regeneration reads the settings of every integration.
+            let settings_read = !user_held_issues
+                .iter()
+                .any(|issue| issue.kind == IssueKind::MalformedSettings);
             // The block `check()` already reported is one finding, not two.
             issues.extend(user_held_issues.into_iter().filter(|issue| {
                 !(issue.kind == IssueKind::MalformedSettings
@@ -12977,7 +12972,7 @@ fn collect_doctor_issues(
                 && fixable_issues
                     .iter()
                     .any(|issue| kind_filter.is_none_or(|filter| filter.admits_issue(issue)));
-            if fix_content && !user_held_content {
+            if fix_content && settings_read {
                 // The repair primitive must be pointed at the same weave the
                 // detector scanned. `activate_intent` targets primary
                 // unconditionally, so from a workweave it would rewrite the
@@ -13055,26 +13050,6 @@ fn collect_doctor_issues(
                     }),
                 }
             } else {
-                if fix_content {
-                    issues.push(Issue {
-                        kind: IssueKind::CoreFinding,
-                        source: IssueSource::Core,
-                        severity: Severity::Warning,
-                        message: format!(
-                            "doctor --fix: withheld the regeneration of `{}`'s integration \
-                         content. Regenerating re-runs the hooks for every managed file \
-                         the project has, and they re-attest what they produce — which \
-                         settles the drift reported above without the consent that says \
-                         which way. Choose it: `rwv materialize --adopt-drifted` records \
-                         the current content as accepted, `rwv materialize \
-                         --regenerate-drifted` discards it for good, for rwv keeps no \
-                         copy of it, and regenerates from the current inputs. Then re-run `rwv doctor --fix`",
-                            project.name
-                        )
-                        .into(),
-                        safe_to_fix: false,
-                    });
-                }
                 issues.extend(fixable_issues);
             }
 

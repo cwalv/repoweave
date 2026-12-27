@@ -496,41 +496,6 @@ fn a_path_dependency_into_a_non_member_directory_fires_the_staleness_axis() {
     );
 }
 
-/// The one route that does catch it: something other than `rwv materialize`
-/// touching `Cargo.lock` first. Confirms the recorded-digest DRIFT axis is
-/// live for this file even though nothing upstream of it is watching the
-/// path dependency.
-#[test]
-fn a_bare_cargo_run_after_the_edit_is_caught_by_drift() {
-    if common::skip_without_tool("cargo") {
-        return;
-    }
-    let tmp = common::tempdir().unwrap();
-    let (ws, outside) = weave_with_a_path_dep(tmp.path());
-
-    let (ok, first) = rwv(&["materialize"], &ws);
-    assert!(ok, "{first}");
-
-    let helper_manifest = outside.join("Cargo.toml");
-    let declared = std::fs::read_to_string(&helper_manifest).unwrap();
-    std::fs::write(&helper_manifest, declared.replace("0.1.0", "0.2.0")).unwrap();
-
-    // Out-of-band: an operator building the workspace directly instead of
-    // going through rwv.
-    let status = crate::common::cleared_env::command("cargo")
-        .arg("update")
-        .current_dir(&ws)
-        .status()
-        .unwrap();
-    assert!(status.success(), "cargo fetch should resolve the bump");
-
-    let (_, report) = rwv(&["doctor"], &ws);
-    assert!(
-        report.contains("generated file has drift"),
-        "the reactive axis is what catches it once materialize is bypassed:\n{report}"
-    );
-}
-
 /// A second producer writing a tracked input between the generator and the
 /// record is refused, not absorbed. `activate_hook` runs `cargo fetch` and then
 /// records what it produced; an edit landing in that window used to be read by
@@ -634,16 +599,8 @@ fn a_second_producer_between_regenerate_and_stamp_is_refused() {
 
     // Control: with no producer inside the window the same route stamps and
     // stays clean, so the refusal above is the interleaving being caught and
-    // not the guard firing on every generation. The bare `cargo fetch` above
-    // left bytes rwv never accepted on disk, which is the case the refusal
-    // says it will be asked about first.
-    let (ok, unsettled) = rwv(&["materialize"], &ws);
-    assert!(!ok, "{unsettled}");
-    assert!(
-        unsettled.contains("content rwv never accepted is on disk"),
-        "{unsettled}"
-    );
-    let (ok, materialized) = rwv(&["materialize", "--regenerate-drifted"], &ws);
+    // not the guard firing on every generation.
+    let (ok, materialized) = rwv(&["materialize"], &ws);
     assert!(ok, "{materialized}");
     let lock_final = std::fs::read_to_string(project_dir.join("Cargo.lock")).unwrap();
     assert!(
@@ -781,38 +738,6 @@ fn a_producer_writing_while_the_generator_runs_is_refused_by_the_verb() {
         advisories(&ws).is_empty(),
         "and recorded it: {:?}",
         advisories(&ws)
-    );
-}
-
-/// A2 and A3 compose rather than deadlock. A stale entry on a drifted file
-/// still refuses, because drift is the more specific condition and its consents
-/// are the ones that describe the loss — and taking either consent clears both,
-/// because the generation that follows attests its inputs.
-#[test]
-fn a_stale_entry_on_a_drifted_file_is_not_a_deadlock() {
-    if common::skip_without_tool("cargo") {
-        return;
-    }
-    let tmp = common::tempdir().unwrap();
-    let ws = weave_with_a_producer(tmp.path());
-    let project_dir = ws.join("projects/app");
-
-    move_the_lock(&project_dir);
-    std::fs::write(project_dir.join("Cargo.lock"), "version = 3\n").unwrap();
-
-    let (ok, refused) = rwv(&["materialize"], &ws);
-    assert!(!ok, "drift still refuses:\n{refused}");
-    assert!(
-        refused.contains("--adopt-drifted") && refused.contains("--regenerate-drifted"),
-        "and still names both consents:\n{refused}"
-    );
-
-    let (ok, adopted) = rwv(&["materialize", "--adopt-drifted"], &ws);
-    assert!(ok, "a consent must get past both conditions:\n{adopted}");
-    assert!(
-        advisories(&ws).is_empty(),
-        "and the staleness must be gone with it — a flag that clears one \
-         condition into the other is the deadlock this asserts against"
     );
 }
 

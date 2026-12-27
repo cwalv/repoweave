@@ -373,10 +373,12 @@ pub fn run_activate_hooks(
     manifest: &Manifest,
     ctx_base: &IntegrationContextBase,
 ) -> HookRun {
-    let _ = permit;
     let (mut skipped, mut ran) = (Vec::new(), BTreeSet::new());
     let issues = for_each_enabled(integrations, manifest, |integration, config| {
         let ctx = ctx_base.build_context(config, manifest);
+        if !permit.runs(integration.name()) {
+            return Ok(Vec::new());
+        }
         if !config.installs() {
             if integration.hook_has_work(&ctx).unwrap_or(true) {
                 skipped.push(SkippedEffect::install_disabled(integration));

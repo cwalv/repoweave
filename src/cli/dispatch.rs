@@ -1276,22 +1276,14 @@ pub fn run() -> anyhow::Result<()> {
             eprintln!("rwv activate: {project} is the active project");
         }
         Some(Commands::Materialize {
-            regenerate_drifted,
-            adopt_drifted,
+            regenerate,
             remove_undeclared_links,
         }) => {
             let ctx = WorkspaceContext::resolve_invocation(origin_dir, None)?;
-            // clap refuses the two together, so this reads as the exclusive
-            // choice it is rather than a precedence.
-            let consent = consent::RegenerateDriftedConsent::from_flag(regenerate_drifted)
-                .map(consent::DriftConsent::Regenerate)
-                .or_else(|| {
-                    consent::AdoptDriftedConsent::from_flag(adopt_drifted)
-                        .map(consent::DriftConsent::Adopt)
-                });
+            let regenerate = consent::RegenerateConsent::from_flag(regenerate);
             let undeclared =
                 consent::RemoveUndeclaredLinksConsent::from_flag(remove_undeclared_links);
-            activate::materialize(&ctx, consent, undeclared)?;
+            activate::materialize(&ctx, regenerate, undeclared)?;
         }
         Some(Commands::Prime { no_suppress }) => {
             // `prime` tolerates the not-in-a-workspace case (silent unless

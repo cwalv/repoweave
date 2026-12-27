@@ -309,170 +309,6 @@ fn cargo_release_version_pin_workflow() {
     );
 }
 
-/// R34 end-to-end regression: an out-of-band cargo invocation
-/// rewriting the fully-owned `Cargo.lock` as VALID TOML must surface a
-/// digest-mismatch WARNING in `rwv doctor` — pre-fix, doctor exited 0 with
-/// no report at all.
-///
-/// Drives the REAL accept-and-stamp path: `activate_intent` runs the cargo
-/// activation hook (`cargo generate-lockfile`), which stamps the accepted
-/// generation's SHA-256 into `.rwv-owned-digests`. The out-of-band mutation
-/// is a genuine cargo rewrite (member version bump + direct
-/// `cargo generate-lockfile`, not through rwv).
-///
-/// Also anchors the decided exit semantics: the finding is
-/// Warning severity, so doctor's exit status is UNCHANGED by the mutation
-/// (report-not-mandate).
-#[test]
-fn e2e_cargo_lock_out_of_band_rewrite_surfaces_digest_warning() {
-    if common::skip_without_tool("cargo") {
-        return;
-    }
-
-    let tmp = common::tempdir().unwrap();
-    let root = tmp.path();
-    setup_weave(root);
-
-    // ---- Step 1: activation runs the hook: generate-lockfile + stamp ----
-    {
-        let ctx = repoweave::workspace::WorkspaceContext::resolve_invocation(root, None).unwrap();
-        repoweave::activate::activate_intent(
-            &repoweave::manifest::ProjectName::new("web-app").unwrap(),
-            &ctx,
-        )
-        .expect("activate should succeed");
-    }
-
-    let project_lock = root.join("projects/web-app/Cargo.lock");
-    assert!(
-        project_lock.exists(),
-        "hook must have generated Cargo.lock into the project dir (via the symlink)"
-    );
-    let digests_path = root.join("projects/web-app/.rwv-owned-digests");
-    assert!(
-        digests_path.exists(),
-        "hook must stamp the accepted generation's digest at the accept moment"
-    );
-    let accepted_lock = std::fs::read_to_string(&project_lock).unwrap();
-
-    // ---- Step 2: doctor baseline — no digest-mismatch report ----
-    let out_clean = common::rwv()
-        .arg("doctor")
-        .current_dir(root)
-        .output()
-        .expect("rwv doctor should run");
-    let stdout_clean = String::from_utf8_lossy(&out_clean.stdout).to_string();
-    assert!(
-        !stdout_clean.contains("rwv-accepted generation"),
-        "freshly-stamped lock must not report a digest mismatch:\n{stdout_clean}"
-    );
-
-    // ---- Step 3: out-of-band cargo rewrite (valid TOML) ----
-    // Bump the protocol crate version and re-run cargo DIRECTLY (not through
-    // rwv) — exactly the R34 evidence shape. cargo rewrites the lock as
-    // valid TOML; the parse check cannot see this.
-    let protocol_manifest = root.join("github/chatly/protocol/Cargo.toml");
-    let manifest_text = std::fs::read_to_string(&protocol_manifest).unwrap();
-    std::fs::write(
-        &protocol_manifest,
-        manifest_text.replace("version = \"0.1.0\"", "version = \"0.9.9\""),
-    )
-    .unwrap();
-    let status = crate::common::cleared_env::command("cargo")
-        .arg("generate-lockfile")
-        .current_dir(root)
-        .status()
-        .expect("cargo generate-lockfile should run");
-    assert!(status.success(), "out-of-band cargo run should succeed");
-
-    let rewritten_lock = std::fs::read_to_string(&project_lock).unwrap();
-    assert_ne!(
-        accepted_lock, rewritten_lock,
-        "sanity: the out-of-band cargo run must actually rewrite the lock"
-    );
-
-    // ---- Step 4: doctor surfaces the WARNING; exit status unchanged ----
-    let out_drift = common::rwv()
-        .arg("doctor")
-        .current_dir(root)
-        .output()
-        .expect("rwv doctor should run");
-    let stdout_drift = String::from_utf8_lossy(&out_drift.stdout).to_string();
-    assert!(
-        stdout_drift.contains("differs from the last rwv-accepted generation"),
-        "doctor must report the digest mismatch (R34):\n{stdout_drift}"
-    );
-    assert!(
-        stdout_drift.contains("rwv materialize --adopt-drifted"),
-        "finding must name the adopt exit:\n{stdout_drift}"
-    );
-    assert!(
-        stdout_drift.contains("rwv materialize --regenerate-drifted"),
-        "finding must name the regenerate exit:\n{stdout_drift}"
-    );
-    assert!(
-        stdout_drift.contains("restore the file"),
-        "finding must name the restore exit:\n{stdout_drift}"
-    );
-    assert!(
-        stdout_drift.contains("[warning: managed-file-drift] cargo-workspace:"),
-        "digest mismatch must be warning severity:\n{stdout_drift}"
-    );
-    assert_eq!(
-        out_clean.status.code(),
-        out_drift.status.code(),
-        "warning severity must leave doctor's exit status unchanged \
-         (clean stdout:\n{stdout_clean}\ndrift stdout:\n{stdout_drift})"
-    );
-
-    // ---- Step 5: re-activation is NOT an exit ----
-    // It re-stamps whatever the hook produced, so clearing the finding this
-    // way is the adopt exit taken without anyone asking for it. The three the
-    // finding names are the three there are.
-    {
-        let ctx = repoweave::workspace::WorkspaceContext::resolve_invocation(root, None).unwrap();
-        repoweave::activate::activate_intent(
-            &repoweave::manifest::ProjectName::new("web-app").unwrap(),
-            &ctx,
-        )
-        .expect("re-activate should succeed");
-    }
-    let out_restamped = common::rwv()
-        .arg("doctor")
-        .current_dir(root)
-        .output()
-        .expect("rwv doctor should run");
-    let stdout_restamped = String::from_utf8_lossy(&out_restamped.stdout).to_string();
-    assert!(
-        stdout_restamped.contains("rwv-accepted generation"),
-        "re-activation must not settle the finding — the operator never chose \
-         between the exits it names:\n{stdout_restamped}"
-    );
-
-    // ---- Step 6: the ACCEPT exit the finding actually names ----
-    let out_adopt = common::rwv()
-        .args(["materialize", "--adopt-drifted"])
-        .current_dir(root)
-        .output()
-        .expect("rwv materialize should run");
-    assert!(
-        out_adopt.status.success(),
-        "the remedy the finding names must run:\n{}\n{}",
-        String::from_utf8_lossy(&out_adopt.stdout),
-        String::from_utf8_lossy(&out_adopt.stderr)
-    );
-    let out_adopted = common::rwv()
-        .arg("doctor")
-        .current_dir(root)
-        .output()
-        .expect("rwv doctor should run");
-    let stdout_adopted = String::from_utf8_lossy(&out_adopted.stdout).to_string();
-    assert!(
-        !stdout_adopted.contains("rwv-accepted generation"),
-        "and taking it must clear the finding that named it:\n{stdout_adopted}"
-    );
-}
-
 /// End-to-end: `patch-surface: cargo-config` reaches a
 /// nested-workspace opt-out via cargo's UPWARD config discovery. That's
 /// the whole point.
@@ -658,6 +494,9 @@ fn materialize_over_an_unreadable_record_names_the_lock_it_records() {
     let tmp = common::tempdir().unwrap();
     let root = tmp.path();
     setup_weave(root);
+    let project = root.join("projects/web-app");
+    common::git_in(&project, &["init", "-q"]);
+    git_commit_all(&project, "the project");
     {
         let ctx = repoweave::workspace::WorkspaceContext::resolve_invocation(root, None).unwrap();
         repoweave::activate::activate_intent(
@@ -827,33 +666,21 @@ fn a_setter_in_a_workweave_prints_the_lines_beside_an_old_lock_too() {
 }
 
 #[test]
-fn beside_an_old_lock_somebody_changed_materialize_alone_is_printed() {
+fn the_lines_beside_an_old_lock_somebody_changed_say_so_and_lead_there_too() {
     if common::skip_without_tool("cargo") {
         return;
     }
-    for is_committed in [false, true] {
-        let weave = weave_with_a_lock_without_lib("");
-        let seat = &weave.workspace;
-        let lock = seat.join("projects/p/Cargo.lock");
-        let text = std::fs::read_to_string(&lock).unwrap();
-        std::fs::write(&lock, text + "\n# mine\n").unwrap();
-        if is_committed {
-            git_commit_all(&seat.join("projects/p"), "my lock");
-        }
-        let_lib_in(seat);
-        let said = done(&["lock", "--commit"], seat);
-        assert!(said.contains(OLD_LOCK), "{said}");
-        assert!(
-            said.contains("Cargo.lock holds a change that rwv can't call its own"),
-            "{said}"
-        );
-        assert!(said.contains("\n    rwv materialize\n"), "{said}");
-        assert!(!said.contains(" commit -m "), "{said}");
-        let out = common::rwv().arg("materialize").current_dir(seat).output();
-        let said = common::cli::describe(&out.unwrap());
-        let choices = ["--adopt-drifted", "--regenerate-drifted"];
-        assert!(choices.iter().all(|choice| said.contains(choice)), "{said}");
-    }
+    let weave = weave_with_a_lock_without_lib("");
+    let seat = &weave.workspace;
+    let lock = seat.join("projects/p/Cargo.lock");
+    let text = std::fs::read_to_string(&lock).unwrap();
+    std::fs::write(&lock, text + "\n# mine\n").unwrap();
+    let_lib_in(seat);
+    let said = done(&["lock", "--commit"], seat);
+    let changed = "Cargo.lock holds a change that rwv can't call its own, which goes in with it";
+    assert!(said.contains(changed), "{said}");
+    type_the_lines(&said, seat);
+    assert!(builds_locked(seat), "{said}");
 }
 
 #[test]

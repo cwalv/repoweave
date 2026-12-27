@@ -120,13 +120,9 @@ impl Weave {
 }
 
 /// An input the generation attests moved while `cargo` ran. The first message
-/// promises two steps: re-run, and where what the generator left differs from
-/// the last accepted generation, answer which of the two to keep. Taken as
-/// printed, the re-run stops on `unaccepted-generated-content`, and the flag it
-/// prints has to end in an accepted generation and a quiet doctor; a chain that
-/// stayed refused, or recorded nothing, would leave the file stale for good.
+/// promises that a re-run records it, which has to end in a quiet doctor.
 #[test]
-fn a_generation_whose_input_moved_is_recorded_by_the_rerun_and_the_printed_flag() {
+fn a_generation_whose_input_moved_is_recorded_by_the_rerun() {
     let weave = Weave::new();
     weave.with_a_cargo_that_edits_an_input_once();
 
@@ -140,16 +136,7 @@ fn a_generation_whose_input_moved_is_recorded_by_the_rerun_and_the_printed_flag(
     assert!(!weave.doctor_reports_nothing(), "nothing was recorded");
 
     let rerun = weave.rwv(&["materialize"]);
-    let text = common::cli::refused(&rerun, RefusalKind::UnacceptedGeneratedContent);
-    let flag = common::advised_command(&text, "--regenerate-drifted");
-    let settled = weave.rwv(&["materialize", &flag]);
-    assert!(
-        settled.status.success(),
-        "{}",
-        common::cli::describe(&settled)
-    );
+    assert!(rerun.status.success(), "{}", common::cli::describe(&rerun));
 
     assert!(weave.doctor_reports_nothing());
-    let again = weave.rwv(&["materialize"]);
-    assert!(again.status.success(), "{}", common::cli::describe(&again));
 }

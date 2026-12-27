@@ -1002,17 +1002,12 @@ const ALLOWLIST: &[Allowed] = &[
             workspace.rs's clear_active_project, audited under state_file.rs; \
             the two symlink unlinks moved behind symlink::remove, audited \
             under that pattern. \
-            (3) settle_arrived_drift's regenerate arm. Precondition: the file \
-            is named by the owned-digest ledger AND its bytes differ from the \
-            digest recorded when rwv accepted its generation — a fully-owned \
-            generated file, whole-delete safe by the declaration that put it \
-            there. Bare materialize REFUSES and lists every path it would \
-            discard, so the override is informed by the run before it; the \
-            consent is --regenerate-drifted, named for the discard, minted \
-            only in cli::dispatch and unforgeable elsewhere. NOT recoverable \
-            by rwv: the discarded bytes are content rwv never accepted, so no \
-            digest, starting state or copy of them exists — `rwv explain \
-            materialize` says so at the flag. \
+            (3) run_hooks under `materialize --regenerate`: the lock file of an \
+            enabled integration's tool, which that tool then writes from nothing. \
+            The flag is the consent. One a person or a tool changed since rwv's \
+            last run, and git tracks, is in a restore point before it goes; \
+            where it can't be kept, or nobody can say, permit_hooks left its \
+            integration out and it stays. \
             (4) strip_disabled_integrations. Precondition: the integration is \
             disabled in rwv.toml AND the file is one its own \
             `owned_paths_on_disk` reports as WholeFile — rwv wrote all of it, \

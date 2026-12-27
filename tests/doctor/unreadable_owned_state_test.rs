@@ -247,39 +247,6 @@ fn a_present_but_unparseable_record_is_reported() {
     );
 }
 
-/// The reason the finding is worth its noise: without it, losing the record
-/// also loses every drift it had already been reporting, and the report goes
-/// from naming a drifted file to naming nothing at all.
-#[test]
-fn losing_the_record_does_not_silently_lose_a_drift_it_was_reporting() {
-    let tmp = common::tempdir().unwrap();
-    let ws = weave(tmp.path());
-    let project_dir = ws.join("projects/app");
-
-    // A generated file rewritten behind rwv's back, with the record intact.
-    std::fs::write(project_dir.join("Cargo.lock"), "version = 3\n").unwrap();
-    let with_record = kinds(&ws);
-    assert!(
-        with_record.contains(&"managed-file-drift".to_owned()),
-        "precondition: the drift is reported while the record is readable: {with_record:?}"
-    );
-
-    // The same drift, with the record no longer readable.
-    std::fs::write(project_dir.join(LEDGER), "not a ledger {{{").unwrap();
-    let without_record = kinds(&ws);
-    assert!(
-        !without_record.contains(&"managed-file-drift".to_owned()),
-        "MEASURED: the drift axis cannot run without the record — if this ever \
-         starts reporting, the finding below is no longer carrying the silence \
-         and this test should say so instead: {without_record:?}"
-    );
-    assert!(
-        without_record.contains(&"unreadable-owned-state".to_owned()),
-        "so the report must say the check did not run, rather than going quiet: \
-         {without_record:?}"
-    );
-}
-
 /// The named remedy actually clears it. A finding whose fix does not work
 /// leaves the operator worse off than the silence did.
 ///

@@ -455,10 +455,10 @@ rwv doctor --fix
   link belongs* — a lock file's write that missed its link (a tool renaming
   over a link that dangled, or writing where the link was missing). Safe to
   `--fix`, which takes it into `projects/<project>/` and restores the link.
-  When the project's copy differs and neither version control nor rwv's record
-  holds it as it stands (never committed, or edited since), the finding names
-  both copies and is not auto-fixed: commit or delete the project's to keep
-  the root's, or delete the root's to keep the project's, then re-run `--fix`.
+  A project's copy that was changed is kept as a restore point first. Where it
+  can't be, the finding names both copies and is not auto-fixed: delete the
+  project's to keep the root's, or the root's to keep the project's, then re-run
+  `--fix`.
 - *surfacing: `<file>` resolves into project `<other>`* — a weave-root
   symlink surfaces a SHARED name out of a project other than the one the
   weave root presents. Shared names — every surfaced name except

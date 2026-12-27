@@ -909,18 +909,15 @@ pub enum Commands {
         no_materialize: bool,
     },
 
-    /// Settle drift and run install hooks for the presented project
+    /// Run install hooks for the presented project
     ///
     /// Cleans up disabled integrations, repairs missing weave-root symlinks, and runs
     /// integration install hooks for the project this checkout already presents, without
     /// selecting anything. Hooks materialize; they never move a pin.
     Materialize {
-        /// Consent to discarding the current content of drifted rwv-attested generated files, of which rwv keeps no copy, and regenerating them from the current inputs
-        #[arg(long, conflicts_with = "adopt_drifted")]
-        regenerate_drifted: bool,
-        /// Consent to recording drifted rwv-attested generated files' current content as the accepted generation
+        /// Make each lock file an enabled integration's tool writes from nothing instead of going on from the one that stands. One that was changed is kept in a restore point first
         #[arg(long)]
-        adopt_drifted: bool,
+        regenerate: bool,
         /// Consent to unlinking weave-root symlinks at names the active project no longer declares (the files they point at are untouched)
         #[arg(long)]
         remove_undeclared_links: bool,

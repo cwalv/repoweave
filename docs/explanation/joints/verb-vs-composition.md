@@ -201,9 +201,8 @@ these are `sync`/`land` and not `pull`/`push`.
 (writing `.rwv-active`), verifies integration files in `projects/<project>/`,
 surfaces symlinks at the weave root, and runs integration install hooks
 (`--no-materialize` skips hooks). `rwv materialize` runs integration install
-hooks, cleans up disabled-integration artifacts, and settles drifted attested
-generated files (`.rwv-owned-digests`) inside any workspace without switching
-projects.
+hooks and cleans up disabled-integration artifacts inside any workspace without
+switching projects.
 
 - *rwv-owned state?* `.rwv-active`, weave-root symlinks, `.rwv-owned-digests`,
   and attested generated files.

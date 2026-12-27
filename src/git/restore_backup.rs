@@ -226,8 +226,29 @@ pub(super) fn keep_generated(
     seen: &CheckoutView,
     paths: &[String],
 ) -> Result<Option<(BackupWitness, Effect)>, VcsError> {
-    let now = whole_state::snapshot_of(at.dir, files_at(seen).as_ref(), paths)?;
-    keep_snapshot(at, seen, &now, Some(RestorePointMark::Generated))
+    let files_at = files_at(seen);
+    let now = whole_state::snapshot_of(at.dir, files_at.as_ref(), paths)?;
+    let mark = RestorePointMark::Generated;
+    if let Some(files_at) = &files_at {
+        let source = source_of(seen);
+        if let Some((entry, _)) = whole_state::already_kept(at.dir, &source, mark, files_at, &now)?
+        {
+            let effect = Effect::Backup {
+                entry: entry.clone(),
+                kept: true,
+            };
+            let witness = BackupWitness::written(StoreId::of(at.common_dir)?, entry);
+            return Ok(Some((witness, effect)));
+        }
+    }
+    keep_snapshot(at, seen, &now, Some(mark))
+}
+
+fn source_of(seen: &CheckoutView) -> BackupSource {
+    match seen.on.branch() {
+        Some(b) => BackupSource::Branch(b.clone()),
+        None => BackupSource::DetachedHead,
+    }
 }
 
 /// The commit the files stand on.
@@ -252,11 +273,7 @@ fn keep_snapshot(
         return Ok(None);
     }
     let kept = whole_state::commit(dir, files_at.as_ref(), now, whole_state::Beside::Nothing)?;
-    let source = match seen.on.branch() {
-        Some(b) => BackupSource::Branch(b.clone()),
-        None => BackupSource::DetachedHead,
-    };
-    let backup = GitVcs::write_backup_ref(dir, &source, &kept.commit.into(), mark)?;
+    let backup = GitVcs::write_backup_ref(dir, &source_of(seen), &kept.commit.into(), mark)?;
     let effect = Effect::Backup {
         entry: backup.clone(),
         kept: true,

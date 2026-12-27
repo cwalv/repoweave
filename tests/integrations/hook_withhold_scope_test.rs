@@ -1,41 +1,6 @@
-//! Pins the UNIT of the drift withholding: the workspace, not the integration
-//! whose file drifted.
-//!
-//! One drifted `Cargo.lock` withholds `npm install` too. That is a chosen cost
-//! rather than an oversight, and the asymmetry is exactly what a later reader
-//! tidies: moving the question inside the per-integration loop looks like
-//! precision, and what it buys is a workspace where some ecosystems regenerated
-//! against a new membership and others did not.
-//!
-//! Membership is why the coarse unit is the right one. The verbs that reach
-//! this gate are the ones that CHANGE membership, and every integration derives
-//! its files from that same membership — so scoping the withholding to the
-//! integration whose file drifted does not confine the damage, it distributes
-//! it. Nothing afterwards can name the result: each ecosystem is internally
-//! consistent, so every per-integration check passes and `rwv doctor` reports a
-//! healthy workspace that no single member set explains. Withholding everything
-//! keeps one fact true of the whole workspace instead — nothing has regenerated
-//! since the drift arrived — and that is a state a verb can both describe and
-//! repair.
-//!
-//! The claim is an arity, so the pin is one: the question is asked once, and
-//! the hooks are run once. Narrowing the scope means calling the predicate from
-//! inside the runner, which moves or multiplies one of the two sites and fails
-//! here. That the ask guards the run is the types' job: `run_activate_hooks`
-//! takes a `HooksPermit`, and the gate that asks is the permit's one mint,
-//! which the last test here holds to one construction site.
-//!
-//! Residue: this reads the call graph's shape, not its behavior. A gate that
-//! kept both arities and computed the wrong answer is not a shape this sees —
-//! `tests/sync/arrived_drift_consent_scope_test.rs` is where the answer is checked.
-//!
-//! A second, by-construction reason per-integration scoping cannot arrive
-//! silently: the gate's own input carries no integration to scope by.
-//! `drifted_attested_owned_files` returns `DriftedOwnedFile { name, content }`
-//! — a filename and bytes, nothing recording which integration produced
-//! either. Narrowing the withhold to the drifted file's own integration is not
-//! a rewrite of the `if` this file pins; it needs a new column on the
-//! owned-digest ledger first, because nothing on this path has one to read.
+//! The install hooks run from one place, behind one permit, and whose each lock
+//! file is they go on from is asked once, where the permit is made. That the ask
+//! guards the run is the types' job: `run_activate_hooks` takes a `HooksPermit`.
 
 use crate::common;
 
@@ -44,11 +9,11 @@ use common::src_scan::{body_of, production_lines, SourceLine};
 /// The file that must own both sites, and the predicate that must guard the
 /// run.
 const OWNER_FILE: &str = "activate.rs";
-const GATE_FN: &str = "withhold_hooks_over_unsettled_drift";
+const GATE_FN: &str = "before_tools(";
 
 /// The permit's mint, and the literal only it may write.
 const MINT_FN: &str = "permit_hooks";
-const PERMIT_LITERAL: &str = "HooksPermit(())";
+const PERMIT_LITERAL: &str = "HooksPermit { ";
 
 /// The call form, not the declaration: `run_activate_hooks` is declared in
 /// `integration_runner.rs` and that line must not count as a use. Matched
@@ -104,7 +69,7 @@ fn the_hooks_are_run_from_exactly_one_site() {
         sites.len(),
         1,
         "the install hooks must run from exactly one site, because that site \
-         is where the drift question is asked. A second caller is a second \
+         is where the question is asked. A second caller is a second \
          answer, and the two can differ. Found: {sites:#?}"
     );
     assert!(
@@ -117,10 +82,10 @@ fn the_hooks_are_run_from_exactly_one_site() {
 /// The question is asked once, inside the permit's mint — not per integration
 /// inside the runner.
 #[test]
-fn the_drift_question_is_asked_once_by_the_permit_mint() {
+fn whose_a_lock_is_is_asked_once_by_the_permit_mint() {
     let calls: Vec<SourceLine> = production_lines_containing(GATE_FN)
         .into_iter()
-        .filter(|l| !l.text.contains(&format!("fn {GATE_FN}")))
+        .filter(|l| l.file == OWNER_FILE)
         .collect();
 
     let sites: Vec<String> = calls
@@ -130,9 +95,7 @@ fn the_drift_question_is_asked_once_by_the_permit_mint() {
     assert_eq!(
         sites.len(),
         1,
-        "the drift question must be asked once per run. More than one asker \
-         is per-something scoping arriving by accident — decide it and say so \
-         rather than letting the call graph decide. Found: {sites:#?}"
+        "the question must be asked once per run. Found: {sites:#?}"
     );
 
     let mint = body_of(&production_lines(), OWNER_FILE, MINT_FN);

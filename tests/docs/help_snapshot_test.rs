@@ -66,7 +66,7 @@ Configure a project:
   member         Add, remove, pin or configure a member repo
   integration    Turn an integration on or off, or set one of its keys
   activate       Make a project the active one and run its install hooks
-  materialize    Settle drift and run install hooks for the presented project
+  materialize    Run install hooks for the presented project
 
 Agents and scripting:
   prime          Print workspace context for an agent's system prompt

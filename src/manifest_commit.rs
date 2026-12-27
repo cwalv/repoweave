@@ -458,10 +458,7 @@ pub(crate) fn of_tools(
         taken.push(Taken::the_file(vcs, files.at(), &path)?);
     }
     if !old.to_make.is_empty() {
-        let changed = tools::of_tools(vcs, files, root, &|_| true)?.held;
-        let drifted = crate::owned_state::drifted_attested_owned_files(dir)?;
-        let drifted = drifted.into_iter().map(|file| file.name);
-        old.changed = changed.into_iter().chain(drifted).collect();
+        old.changed = tools::of_tools(vcs, files, root, &|_| true)?.held;
     }
     Ok((taken, old))
 }
@@ -473,7 +470,6 @@ pub(crate) struct OldLocks {
     to_make: Vec<String>,
     /// Each with the setting that keeps its tool from it, and whose that is.
     kept: Vec<(String, &'static str, String)>,
-    /// What a tool may not write over before its owner has said so.
     changed: BTreeSet<String>,
 }
 
@@ -507,15 +503,6 @@ impl OldLocks {
         }
         let materialize = crate::workspace::rwv_line(root, "materialize");
         let paths = self.to_make.join(", ");
-        if !self.changed.is_empty() {
-            let changed: Vec<&str> = self.changed.iter().map(String::as_str).collect();
-            eprintln!(
-                "  {} holds a change that rwv can't call its own; before it makes a new {paths}, \
-                 this says what you can choose:\n    {materialize}",
-                changed.join(", ")
-            );
-            return;
-        }
         let words = self.to_make.iter().map(|path| shell_word(path));
         let words = words.collect::<Vec<_>>().join(" ");
         let commit = Action::CommitPaths(&["<paths>"]);
@@ -523,6 +510,13 @@ impl OldLocks {
             .replace("<message>", &shell_word(&paths))
             .replace("<paths>", &words);
         eprintln!("  to make a new {paths} and commit it:\n    {materialize}\n    {commit}");
+        if !self.changed.is_empty() {
+            let changed: Vec<&str> = self.changed.iter().map(String::as_str).collect();
+            eprintln!(
+                "  {} holds a change that rwv can't call its own, which goes in with it",
+                changed.join(", ")
+            );
+        }
     }
 }
 

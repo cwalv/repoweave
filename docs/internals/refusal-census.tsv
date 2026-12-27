@@ -8,7 +8,6 @@ src/activate.rs	no-active-project	tests/weave/project_and_source_spelling_test.r
 src/activate.rs	rival-integrations-enabled	tests/integrations/integration_verbs_test.rs	1
 src/activate.rs	shared-name-contested	tests/weave/refusal_repair_test.rs	1
 src/activate.rs	surfacing-path-occupied	tests/integrations/intent_verb_atomicity_test.rs	1
-src/activate.rs	unaccepted-generated-content	tests/integrations/derivation_inputs_moved_repair_test.rs	1
 src/activate.rs	wrong-checkout-kind	tests/doctor/provenance_test.rs	1
 src/add_remove.rs	(untokened:internal-invariant)	-	3
 src/add_remove.rs	(untokened:owed)	-	1

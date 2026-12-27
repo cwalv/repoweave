@@ -156,10 +156,7 @@ use crate::integrations::merge::{
     KeyPath, ManagedDoc, MergeResult, OwnedValue, Ownership, Pen, Remedy, TomlDoc,
 };
 use crate::manifest::{CargoWorkspaceConfig, MemberSpec, PatchMode, PatchSurface};
-use crate::owned_state::{
-    check_owned_digest, fully_owned_digest_mismatch_issue, stamp_owned_generation, ObservedInputs,
-    OwnedDigestCheck,
-};
+use crate::owned_state::{stamp_owned_generation, ObservedInputs};
 use crate::path_spelling::CanonicalPath;
 use crate::tool_program::ToolProgram;
 use anyhow::Context;
@@ -991,8 +988,7 @@ impl Integration for CargoWorkspace {
         }
 
         // The ACCEPT moment: rwv just ran the generator, so what cargo wrote is
-        // by definition the rwv-accepted content, and `verify()` compares later
-        // bytes against this record. It is recorded only when cargo's write
+        // recorded with the inputs it was made from. It is recorded only when cargo's write
         // reached the project copy. A real file at the root path is a write that
         // missed its link — one this weave held before the hook ran — and
         // recording the project copy beside it would attest bytes cargo did not
@@ -1130,17 +1126,8 @@ impl Integration for CargoWorkspace {
     ///     via the ecosystem tool (`cargo generate-lockfile`).
     ///   - **DRIFT, parse-fail** (`safe_to_fix = true`): file present but not
     ///     parseable as TOML. `--fix` regenerates.
-    ///   - **DRIFT, digest mismatch** (`safe_to_fix = false`,
-    ///     report-not-mandate): file present and parseable, but its bytes
-    ///     differ from the SHA-256 recorded when rwv last accepted a
-    ///     generation (the R34 headline — cargo rewriting the lock as valid
-    ///     TOML). rwv cannot recompute lock content (registry-dependent), so
-    ///     the recorded digest ([`stamp_owned_generation`], written by
-    ///     [`Self::activate_hook`] at the accept moment) is the structural
-    ///     signal. Exits, all named in the finding: adopt the current content,
-    ///     regenerate from the current inputs, or restore the file. Workspaces
-    ///     without digest state (pre-upgrade) skip this axis silently.
-    ///   - **CLEAN**: present, parseable, digest matches (or not recorded).
+    ///   - **CLEAN**: present and parseable. Whether cargo or a person changed it
+    ///     since is asked where a tool runs over it.
     fn verify(&self, ctx: &IntegrationContext) -> anyhow::Result<Vec<Issue>> {
         let cfg: CargoWorkspaceConfig = match ctx.settings_or_issue(self.name()) {
             Ok(cfg) => cfg,
@@ -1614,26 +1601,11 @@ impl CargoWorkspace {
     /// state semantics (MISSING / DRIFT / CLEAN; USER-HELD does not apply
     /// to fully-owned files).
     ///
-    /// This closes the R34 gap: previously `verify()` only inspected the
-    /// hybrid `Cargo.toml`, so any mutation of `Cargo.lock` was invisible to
-    /// `rwv doctor`. Three axes, cheapest first:
-    ///
     /// 1. **MISSING** — file absent; `safe_to_fix=true`.
     /// 2. **Parse-fail DRIFT** — present but unreadable/unparseable;
     ///    `safe_to_fix=true` (`--fix` regenerates).
-    /// 3. **Recorded-digest DRIFT** — present, parseable, but the bytes
-    ///    differ from the SHA-256 recorded at the last rwv-accepted
-    ///    generation ([`Self::activate_hook`]'s stamp). This is the R34
-    ///    headline: cargo rewriting the lock as *valid TOML* is the common
-    ///    out-of-band mutation, and no parse check can see it. rwv cannot
-    ///    recompute lock content (registry-dependent), so the recorded
-    ///    digest is the structural signal. Report-not-mandate:
-    ///    `Severity::Warning`, `safe_to_fix=false` — the operator chooses
-    ///    between the two exits (re-run activation to accept + re-stamp, or
-    ///    restore the file). Workspaces with no digest state (pre-upgrade)
-    ///    skip this axis silently.
     ///
-    /// All three axes are asked of the file at `ctx.output_dir`, which is the
+    /// Both are asked of the file at `ctx.output_dir`, which is the
     /// committed location for every caller — `output_dir` is derived, not
     /// bound per-verb, so every verb names one path for one finding. That also
     /// keeps this pass on its own axis: whether the weave root carries the
@@ -1679,19 +1651,7 @@ impl CargoWorkspace {
                 &format!("TOML parse failed: {e:#}"),
             )];
         }
-
-        // ── DRIFT (recorded-digest mismatch) ──────────────────────────────
-        // The file is valid TOML but may still have been rewritten
-        // out-of-band since rwv last accepted a generation. Compare against
-        // the digest `activate_hook` stamped, in the same `output_dir` the
-        // stamp named. `NotRecorded` (no entry) skips the axis; a ledger that
-        // does not read is `unreadable-owned-state`'s to report.
-        match check_owned_digest(ctx.output_dir(), "Cargo.lock", text.as_bytes()) {
-            Ok(OwnedDigestCheck::Differs) => {
-                vec![fully_owned_digest_mismatch_issue(self.name(), &path)]
-            }
-            Ok(OwnedDigestCheck::Matches | OwnedDigestCheck::NotRecorded) | Err(_) => vec![],
-        }
+        Vec::new()
     }
 
     /// The owned key paths stripped on `deactivate(root)`. Static because

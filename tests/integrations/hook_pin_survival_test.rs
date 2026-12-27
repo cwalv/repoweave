@@ -894,6 +894,7 @@ fn audit_hooked_activation(node: &str, node_integrations: &str) {
         "version = 4\n\n[[package]]\nname = \"server\"\nversion = \"0.1.0\"\n",
     )
     .unwrap();
+    git_init_with_commit(&ws.join("projects/app"));
 
     write_shim(&bin, "cargo", &log, "");
     write_shim(&bin, "npm", &log, "");

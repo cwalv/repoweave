@@ -272,11 +272,10 @@ fn a_lock_written_where_its_link_was_missing_over_a_committed_copy_is_adopted() 
     );
 }
 
-/// The project copy holds an edit no commit has, so neither side may be taken
-/// over the other: the verb names both, leaves both, and carries on without
-/// the link.
+/// The project copy holds an edit no commit has: it is kept first, and the
+/// tool's goes on.
 #[test]
-fn a_lock_changed_at_the_root_and_in_the_project_is_named_and_both_are_left() {
+fn a_lock_changed_at_the_root_and_in_the_project_goes_on_from_the_root_and_the_other_is_kept() {
     let weave = Weave::new();
     weave.add_cargo_member();
     weave.commit_project_file("Cargo.lock");
@@ -285,31 +284,18 @@ fn a_lock_changed_at_the_root_and_in_the_project_is_named_and_both_are_left() {
     let plain = weave.origin("plain", &[]);
 
     let add = weave.rwv(&["member", "add", &plain]);
-    let stderr = stderr_of(&add);
 
-    assert!(
-        add.status.success(),
-        "a conflict is named, not refused: {stderr}"
-    );
-    assert!(
-        stderr.contains("neither version control nor")
-            && stderr.contains("projects/demo/Cargo.lock"),
-        "the finding must name both copies: {stderr}"
-    );
-    assert_eq!(
-        stderr.matches("neither version control nor").count(),
-        1,
-        "named once, though surfacing runs before and after the hooks: {stderr}"
-    );
-    assert!(weave.is_real_file("Cargo.lock"));
-    assert_eq!(
-        std::fs::read_to_string(weave.ws.join("Cargo.lock")).unwrap(),
-        "# the tool's\n"
-    );
-    assert_eq!(
-        weave.project_file("Cargo.lock").as_deref(),
-        Some("# edited\n")
-    );
+    let stderr = stderr_of(&add);
+    assert!(add.status.success(), "{stderr}");
+    assert!(weave.is_linked("Cargo.lock"), "{stderr}");
+    let taken = weave.project_file("Cargo.lock").unwrap();
+    assert!(taken.starts_with("# the tool's\n"), "{taken}");
+    let mut lines = stderr.lines().map(str::trim);
+    let back = lines.find(|line| line.starts_with("rwv restore-point restore "));
+    let back = run_advised_in(&weave, back.unwrap());
+    assert!(back.status.success(), "{}", stderr_of(&back));
+    let back = weave.project_file("Cargo.lock");
+    assert_eq!(back.as_deref(), Some("# edited\n"));
 }
 
 /// A context verb never writes the project: it names the file and the repair,
@@ -357,30 +343,23 @@ fn activate_reports_a_lock_written_past_its_link_and_doctor_fix_adopts_it() {
     assert!(weave.is_linked("Cargo.lock"));
 }
 
-/// `rwv materialize` reads a tool's write that missed its link as the drift
-/// it is: the same consent fork the write would have raised through the link.
+/// It is taken into the project first, and the tool goes on from it there.
 #[test]
-fn materialize_reads_a_lock_written_past_its_link_as_drift_to_settle() {
+fn materialize_goes_on_from_a_lock_written_past_its_link() {
     let weave = Weave::new();
     weave.add_cargo_member();
     weave.write_past_the_link("version = 4\n# out of band\n");
 
     let materialize = weave.rwv(&["materialize"]);
-    let stderr = stderr_of(&materialize);
 
-    assert!(
-        !materialize.status.success(),
-        "an unaccepted lock is a fork: {stderr}"
-    );
-    assert!(
-        stderr.contains("--adopt-drifted") && stderr.contains("--regenerate-drifted"),
-        "{stderr}"
-    );
+    let stderr = stderr_of(&materialize);
+    assert!(materialize.status.success(), "{stderr}");
     assert_eq!(
         weave.project_file("Cargo.lock").as_deref(),
         Some("version = 4\n# out of band\n"),
-        "the drift check reads the project copy, which must hold the tool's write"
+        "{stderr}"
     );
+    assert!(weave.is_linked("Cargo.lock"), "{stderr}");
 }
 
 fn assert_routes_to(stderr: &str, token: &str) {
@@ -395,12 +374,10 @@ fn assert_routes_to(stderr: &str, token: &str) {
     );
 }
 
-/// A lock the outgoing project's tool wrote past its link, over a project copy
-/// no commit holds, belongs to neither side yet. Switching would leave it at
-/// the root with nothing saying whose it is, so the switch is refused until
-/// the conflict is resolved.
+/// The project copy holds an edit that can be kept nowhere, so the switch is
+/// refused until one of the two is chosen.
 #[test]
-fn activate_refuses_to_switch_away_from_a_conflicting_lock_written_past_its_link() {
+fn activate_refuses_to_switch_away_from_a_changed_lock_that_can_be_kept_nowhere() {
     let weave = Weave::new();
     let init = weave.rwv(&["init", "other", "--history", "linear"]);
     assert!(init.status.success(), "fixture init: {}", stderr_of(&init));
@@ -414,6 +391,7 @@ fn activate_refuses_to_switch_away_from_a_conflicting_lock_written_past_its_link
     weave.commit_project_file("Cargo.lock");
     weave.write_past_the_link("# the tool's\n");
     std::fs::write(weave.ws.join("projects/demo/Cargo.lock"), "# edited\n").unwrap();
+    std::fs::remove_dir_all(weave.ws.join("projects/demo/.git")).unwrap();
     let active = || std::fs::read_to_string(weave.ws.join(".rwv-active")).unwrap();
 
     let switch = weave.rwv(&["activate", "other"]);
@@ -478,44 +456,4 @@ fn the_advised_command_adopts_a_lock_written_past_its_link_and_silences_the_noti
     let again = stderr_of(&weave.rwv(&["activate", "demo"]));
     assert!(!again.contains("not yet taken into"), "{again}");
     assert_eq!(common::doctor_findings(&weave.ws), Vec::<String>::new());
-}
-
-/// A switch refused over a conflicting lock, the remedy it names followed (the
-/// project's copy committed, then the advised `rwv doctor --fix`), and the
-/// advised re-run of the switch.
-#[test]
-fn the_conflicting_lock_refusal_remedy_followed_as_printed_lets_the_switch_through() {
-    let weave = Weave::new();
-    let init = weave.rwv(&["init", "other", "--history", "linear"]);
-    assert!(init.status.success(), "fixture init: {}", stderr_of(&init));
-    let back = weave.rwv(&["activate", "demo"]);
-    assert!(back.status.success(), "fixture: {}", stderr_of(&back));
-    weave.add_cargo_member();
-    weave.commit_project_file("Cargo.lock");
-    weave.write_past_the_link("# the tool's\n");
-    std::fs::write(weave.ws.join("projects/demo/Cargo.lock"), "# edited\n").unwrap();
-
-    let refusal = stderr_of(&weave.rwv(&["activate", "other"]));
-    let fix = common::advised_command(&refusal, "rwv doctor --fix");
-    let rerun = common::advised_command(&refusal, "rwv activate other");
-    weave.commit_project_file("Cargo.lock");
-    let fixed = run_advised_in(&weave, &fix);
-    assert!(fixed.status.success(), "`{fix}`: {}", stderr_of(&fixed));
-    let switched = run_advised_in(&weave, &rerun);
-
-    assert!(
-        switched.status.success(),
-        "`{rerun}`: {}",
-        stderr_of(&switched)
-    );
-    assert_eq!(
-        std::fs::read_to_string(weave.ws.join(".rwv-active"))
-            .unwrap()
-            .trim(),
-        "other"
-    );
-    assert_eq!(
-        weave.project_file("Cargo.lock").as_deref(),
-        Some("# the tool's\n")
-    );
 }

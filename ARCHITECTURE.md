@@ -79,7 +79,7 @@ is what lets the consent tokens in `src/cli/consent.rs` stay
 | Module | Owns |
 |---|---|
 | `cli` (`src/cli.rs`) | The clap type tree: `Cli` and `Commands`. |
-| `cli::consent` (`src/cli/consent.rs`) | The consent tokens and the `DriftConsent` either/or enum, each token minted only from its named flag by a `pub(in crate::cli)` `from_flag`. |
+| `cli::consent` (`src/cli/consent.rs`) | The consent tokens, each minted only from its named flag by a `pub(in crate::cli)` `from_flag`. |
 | `cli::operand` (`src/cli/operand.rs`) | `Operand`, a path argument as argv spelled it, and `InvocationDir`, the resolved directory it is read from; `Operand::locate` and the `InvocationDir` mint are `pub(in crate::cli)`. |
 | `cli::dispatch` (`src/cli/dispatch.rs`) | `run()` — argv interception, parse, the single resolution point, and the verb match. |
 | `workspace` (`src/workspace.rs`) | `WorkspaceContext` and its `resolve`; `Checkout`; `Resolution`; the `.rwv-active` / `.rwv-workweave` marker constants. `WorkweaveMarker` (`src/workspace/marker.rs`) and `RootObservation::require_exclusive` with the identity payloads it produces (`src/workspace/root_identity.rs`) each sit in a child module holding nothing else that sets their private fields, so the compiler admits one literal. |
