@@ -519,6 +519,10 @@ skip-worktree or assume-unchanged). With a clone go its own hooks too. What of
 these a deleted clone held is counted and the first few named, but for what the
 project's enabled integrations and its `disposable` list declare.
 
+What the remotes are asked about is commits. The files Git LFS keeps beside them
+(`.git/lfs`) go with the clone and are not looked at: where a push went past
+LFS's own hook, publish them first (git: `git lfs push --all <remote>` in the clone).
+
 (See `rwv explain workweave` for the workweave topology model.)
 
 ### Arguments

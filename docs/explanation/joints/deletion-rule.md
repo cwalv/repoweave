@@ -143,7 +143,9 @@ one refuses whatever the flags, until its own continue or abort ends it.
 
 The removal refuses before it changes anything in two cases:
 
-- **`dropped-repo-has-unique-commits`**: the store holds work no remote has. The refusal
+- **`dropped-repo-has-unique-commits`**: the store holds work no remote has: commits, edits,
+  what was set aside. Files kept beside the commits, such as Git LFS's in `.git/lfs`, are not
+  looked at. The refusal
   names each item, and gives each nested repository a line: its path, how many commits,
   how many edited and untracked files, the first few by name. Publish or merge the work, take back set-aside edits, or drop a restore point you do not want with
   `rwv restore-point drop`.
