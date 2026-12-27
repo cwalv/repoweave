@@ -285,6 +285,11 @@ fn delete_refuses_when_checkout_hosts_foreign_worktrees_even_with_waivers() {
         "refusal must name what it found and the way on. got:\n{msg}"
     );
     assert!(
+        msg.contains("worktree repair") && msg.contains("foreign-checkout"),
+        "moving the clone cuts off what is linked to it, so the line that links it again is \
+         named:\n{msg}"
+    );
+    assert!(
         msg.contains(&format!(
             "\n\nrwv explain {}\n",
             RefusalKind::StandaloneInWorkweave.token()

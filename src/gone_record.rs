@@ -43,19 +43,89 @@ pub(crate) struct Goes {
 /// A restore point of what one record held.
 pub(crate) struct Kept {
     pub(crate) backup: Backup,
-    holds: String,
+    pub(crate) staged: Option<String>,
+    pub(crate) commits: Vec<(String, CommitId)>,
 }
 
 impl Kept {
     fn line(&self, at: &Path) -> String {
+        let commits = self
+            .commits
+            .iter()
+            .map(|(name, commit)| match commit.short() {
+                short if short == name => format!("commit {short}"),
+                short => format!("{name} ({short})"),
+            });
+        let holds: Vec<String> = commits.chain(self.staged.clone()).collect();
         format!(
             "what only the record of {} held is kept as restore point {} (`rwv restore-point \
              list`): {}",
             at.display(),
             self.backup.name,
-            self.holds
+            holds.join(", ")
         )
     }
+}
+
+impl Goes {
+    /// As a caller that judged it itself has it.
+    pub(crate) fn judged(clone: PathBuf, at: PathBuf, record: GoneRecord) -> Self {
+        Self { clone, at, record }
+    }
+
+    /// Each restore point is in `kept` before the next step, which may fail.
+    pub(crate) fn keep_and_drop(
+        &self,
+        vcs: &dyn Vcs,
+        views: &Views,
+        kept: &mut Vec<Kept>,
+    ) -> Result<(), VcsError> {
+        let Goes { clone, at, record } = self;
+        let moved = || VcsError::refused(at, Why::Moved);
+        let mut kept_with_files = None;
+        if !record.staged.is_empty() {
+            let view = views.store(vcs, clone)?;
+            kept_with_files = view.registration(at).and_then(|record| record.at.clone());
+            let backup = views.linked(vcs, clone, |linked| linked.keep_of_gone(at))?;
+            kept.push(Kept {
+                backup: backup.ok_or_else(moved)?,
+                staged: Some(said::staged(record)),
+                commits: Vec::new(),
+            });
+        }
+        let commits = record.commits.iter();
+        let commits = commits.map(|commit| (commit.short().to_owned(), commit));
+        let own = record.own_refs.iter();
+        let own = own.map(|(name, commit)| (name.clone(), commit));
+        for (name, commit) in commits.chain(own) {
+            let named = (name, commit.clone());
+            if kept_with_files.as_ref() == Some(commit) {
+                kept[0].commits.push(named);
+                continue;
+            }
+            kept.push(Kept {
+                backup: keep_commit(vcs, views, clone, commit)?,
+                staged: None,
+                commits: vec![named],
+            });
+        }
+        let dropped = RegistrationRepair::DropGone { checkout: at };
+        match views.repair_registrations(vcs, clone, dropped)? {
+            Repaired::Done => Ok(()),
+            Repaired::NoRecord | Repaired::Left(_) => Err(moved()),
+        }
+    }
+}
+
+pub(crate) fn keep_commit(
+    vcs: &dyn Vcs,
+    views: &Views,
+    clone: &Path,
+    commit: &CommitId,
+) -> Result<Backup, VcsError> {
+    let source = crate::vcs::BackupSource::DetachedHead;
+    let kept = views.store_write(vcs, clone, |store, _| store.keep(&source, commit, None))?;
+    Ok(kept.backup().clone())
 }
 
 /// Whether `err` says no more than that a record stays.
@@ -148,8 +218,7 @@ impl<'a> Records<'a> {
             Answer::NoRecord => Ok(Vec::new()),
             Answer::Stays(why) => crate::refuse!(RefusalKind::WorkweaveDrift, "{why}"),
             Answer::Goes(goes) => {
-                let kept = self.keep_and_drop(&goes);
-                let kept = kept.with_context(|| {
+                let kept = self.keep_and_drop(&goes).with_context(|| {
                     let clone = clone.display();
                     format!(
                         "could not drop the record {clone} has of {}",
@@ -162,47 +231,9 @@ impl<'a> Records<'a> {
     }
 
     pub(crate) fn keep_and_drop(&self, goes: &Goes) -> Result<Vec<Kept>, VcsError> {
-        let (vcs, views) = (self.vcs, self.views);
-        let Goes { clone, at, record } = goes;
-        let moved = || VcsError::refused(at, Why::Moved);
-        let mut kept: Vec<Kept> = Vec::new();
-        let mut kept_with_files = None;
-        if !record.staged.is_empty() {
-            let view = views.store(vcs, clone)?;
-            kept_with_files = view.registration(at).and_then(|record| record.at.clone());
-            let backup = views.linked(vcs, clone, |linked| linked.keep_of_gone(at))?;
-            kept.push(Kept {
-                backup: backup.ok_or_else(moved)?,
-                holds: said::staged(record),
-            });
-        }
-        let commits = record.commits.iter();
-        let commits = commits.map(|commit| (format!("commit {}", commit.short()), commit));
-        let own = record.own_refs.iter();
-        let own = own.map(|(name, commit)| (format!("{name} ({})", commit.short()), commit));
-        for (name, commit) in commits.chain(own) {
-            if kept_with_files.as_ref() == Some(commit) {
-                kept[0].holds = format!("{name}, {}", kept[0].holds);
-                continue;
-            }
-            kept.push(Kept {
-                backup: self.keep_commit(clone, commit)?,
-                holds: name,
-            });
-        }
-        let dropped = RegistrationRepair::DropGone { checkout: at };
-        match views.repair_registrations(vcs, clone, dropped)? {
-            Repaired::Done => Ok(kept),
-            Repaired::NoRecord | Repaired::Left(_) => Err(moved()),
-        }
-    }
-
-    fn keep_commit(&self, clone: &Path, commit: &CommitId) -> Result<Backup, VcsError> {
-        self.views.store_write(self.vcs, clone, |store, _| {
-            let source = crate::vcs::BackupSource::DetachedHead;
-            let (witness, effect) = store.keep(&source, commit, None)?;
-            Ok((witness.backup().clone(), effect))
-        })
+        let mut kept = Vec::new();
+        goes.keep_and_drop(self.vcs, self.views, &mut kept)?;
+        Ok(kept)
     }
 
     fn why_it_stays(&self, clone: &Path, at: &Path, by: &[Hold], unknown: &[Doubt]) -> String {

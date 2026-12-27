@@ -478,8 +478,7 @@ const ALLOWLIST: &[Allowed] = &[
         callers: &[
             ("remove_linked", 3),
             ("remove_linked_letting_go", 2),
-            ("drop_gone", 1),
-            ("keep_and_drop", 2),
+            ("keep_and_drop", 4),
         ],
         justification: "remove_checkout and its recover, under the bracket \
             in the store's shared state. NOTE the `--force`: git removes a \
@@ -519,16 +518,15 @@ const ALLOWLIST: &[Allowed] = &[
             The fourth site is RegistrationRepair::DropGone, WITHOUT \
             `--force`, only after it read the registration as unlocked and \
             found nothing at its path, so git drops the administrative entry \
-            alone. Its callers are gone_record::Records::keep_and_drop, once \
+            alone. Its one caller is gone_record::Goes::keep_and_drop, once \
             judge says the record may go, and after it kept as restore points \
             what is staged there and each commit none but that record holds \
             (materialize_member and create_workweave, for the slot they are \
             about to fill, remake_project_checkout, the rollback of a failed \
             create, for the records at or inside a checkout it made, doctor's \
-            repair of a stale-checkout-registration, and \
-            `--forget-gone-workspace`), and workweave::drop_gone, from \
-            prune_registrations_under alone, for registrations at or inside a \
-            directory its caller removed.",
+            repair of a stale-checkout-registration, \
+            `--forget-gone-workspace`, and the delete of a workweave, for a \
+            checkout whose folder is gone).",
     },
     Allowed {
         file: "git/linked.rs",

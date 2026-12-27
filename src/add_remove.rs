@@ -109,7 +109,6 @@ fn create_worktree_in_workweave(
         role,
         recurse_submodules,
         start.id().as_str(),
-        crate::workweave::BranchPolicy::Restore,
         None,
     )
     .with_context(|| {

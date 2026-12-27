@@ -1728,10 +1728,6 @@ impl Materialized {
 /// A registration that does not bring the checkout back is dropped first, what
 /// only it holds kept in restore points, unless [`crate::gone_record`] says that
 /// it stays. A dangling checkout keeps its files: they are registered in place.
-///
-/// With [`BranchPolicy::Fresh`] a surviving branch is not attached: the
-/// worktree must stand at `start`, so a branch standing elsewhere is refused
-/// as a workweave create refuses it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn materialize_member(
     vcs: &dyn Vcs,
@@ -1744,7 +1740,6 @@ pub(crate) fn materialize_member(
     role: Role,
     recurse_submodules: SubmoduleRecursion,
     start: &str,
-    policy: BranchPolicy,
     key: Option<&crate::vcs::RecordKey>,
 ) -> anyhow::Result<Materialized> {
     let canonical = primary_root.join(repo_path.as_path());
@@ -1784,7 +1779,7 @@ pub(crate) fn materialize_member(
             branch,
         })
     };
-    if in_place || policy == BranchPolicy::Restore && dest.symlink_metadata().is_err() {
+    if in_place || dest.symlink_metadata().is_err() {
         let recorded = crate::vcs::RegistrationRepair::Reattach { checkout: &dest };
         let reattached = views.repair_registrations(vcs, &canonical, recorded);
         if reattached.with_context(|| format!("cannot relink {repo_path}"))?
@@ -1827,12 +1822,7 @@ pub(crate) fn materialize_member(
 
     let store = store_behind(vcs, views, &canonical);
     let raw = branch.to_raw();
-    let surviving = match policy {
-        BranchPolicy::Restore => views
-            .store(vcs, &store)
-            .map(|view| view.resolved_tip(&raw))?,
-        BranchPolicy::Fresh => None,
-    };
+    let surviving = views.store(vcs, &store)?.resolved_tip(&raw);
     let (at, relink) = match surviving {
         Some(tip) => (tip, Relink::Attached),
         None => (resolve_start()?, Relink::Created),
@@ -1850,7 +1840,7 @@ pub(crate) fn materialize_member(
             &branch,
             at.clone(),
             WorktreeFiles::Shared(&Filesystem, role),
-            policy,
+            BranchPolicy::Restore,
             key,
         )
         .with_context(|| format!("cannot materialize {repo_path}"))?;
@@ -2700,7 +2690,6 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
                         entry.role,
                         entry.recurse_submodules,
                         start.id().as_str(),
-                        BranchPolicy::Restore,
                         None,
                     )
                 }) {
@@ -4186,7 +4175,8 @@ pub(crate) fn release_checkout(
 }
 
 /// Remove the worktree at `path` from `store` as the operation step `key`,
-/// with what the stores `let_go` in it hold, and drop its registration.
+/// with what the stores `let_go` in it hold. Where it is gone, its
+/// registration stays.
 fn remove_checkout(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -4196,23 +4186,20 @@ fn remove_checkout(
     mark: Option<crate::vcs::RestorePointMark>,
     key: Option<&crate::vcs::RecordKey>,
 ) -> Result<Option<String>, VcsError> {
-    let removed = if path.exists() {
-        remove_linked_letting_go(vcs, views, store, path, let_go, mark, key).map(|removed| {
-            removed.kept.map(|kept| {
-                let name = kept.name.to_string();
-                eprintln!(
-                    "rwv: what {} held that no branch does is kept as restore point {name} (`rwv \
+    if !path.exists() {
+        return Ok(None);
+    }
+    remove_linked_letting_go(vcs, views, store, path, let_go, mark, key).map(|removed| {
+        removed.kept.map(|kept| {
+            let name = kept.name.to_string();
+            eprintln!(
+                "rwv: what {} held that no branch does is kept as restore point {name} (`rwv \
                      restore-point list`)",
-                    path.display()
-                );
-                name
-            })
+                path.display()
+            );
+            name
         })
-    } else {
-        Ok(None)
-    };
-    let _ = prune_registrations_under(vcs, views, store, path);
-    removed
+    })
 }
 
 /// Remove the checkout at `path` from `store` as the operation step `key`,
@@ -4629,38 +4616,6 @@ fn removal_step(
             kept: Vec::new(),
         },
     )
-}
-
-/// [`crate::vcs::RegistrationRepair::DropGone`] of `checkout` in `store`.
-fn drop_gone(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    store: &Path,
-    checkout: &Path,
-) -> Result<crate::vcs::Repaired, VcsError> {
-    views.repair_registrations(
-        vcs,
-        store,
-        crate::vcs::RegistrationRepair::DropGone { checkout },
-    )
-}
-
-/// Drop each of `repo`'s registrations of a worktree at or inside `dir`
-/// whose directory is gone. A registration elsewhere is another checkout's,
-/// which may only have moved, so it stays.
-pub(crate) fn prune_registrations_under(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    repo: &Path,
-    dir: &Path,
-) -> Result<(), VcsError> {
-    let dir = CanonicalPath::of(dir);
-    for registered in views.store(vcs, repo).map(|view| view.gone_checkouts())? {
-        if dir.contains(&CanonicalPath::of(&registered)) {
-            drop_gone(vcs, views, repo, &registered)?;
-        }
-    }
-    Ok(())
 }
 
 /// What a workweave delete took away, by kind. Each edit and commit is kept as
@@ -6080,7 +6035,6 @@ mod tests {
             Role::Owned,
             SubmoduleRecursion::Recurse,
             "main",
-            BranchPolicy::Restore,
             None,
         )
         .err()

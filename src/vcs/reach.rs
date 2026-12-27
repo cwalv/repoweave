@@ -544,68 +544,6 @@ fn unreached(
         .collect())
 }
 
-/// Every ref of `store`, and every checkout of it on no branch, naming what
-/// no ref of `other` reaches: history `other` lacks outright, or holds only
-/// where nothing names it. Empty when `other` reaches all of `store`'s named
-/// history. Sorted as shown.
-pub fn refs_unreachable_from(
-    view: &StoreView,
-    other: &Store,
-    other_view: &StoreView,
-) -> Result<Vec<HeldAlone>, VcsError> {
-    let mine = view.every_ref();
-    let theirs = other_view.every_ref();
-    let their_objects: HashSet<&String> = theirs
-        .iter()
-        .filter_map(|(_, named)| match named {
-            Named::Object { id, .. } => Some(id),
-            Named::Commit(_) => None,
-        })
-        .collect();
-    let excluding: Vec<CommitId> = theirs
-        .iter()
-        .filter_map(|(_, named)| match named {
-            Named::Commit(tip) => Some(tip.clone()),
-            Named::Object { .. } => None,
-        })
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let mut asked: Vec<(HeldAlone, Named)> = mine.clone();
-    let mut absent: HashSet<CommitId> = HashSet::new();
-    let unreached = loop {
-        match unreached(other, &asked, excluding.clone()) {
-            Ok(unreached) => break unreached,
-            Err(VcsError::NotInStore { id, .. }) => {
-                let lacking = asked.iter().find_map(|(_, named)| match named {
-                    Named::Commit(tip) if tip.as_str() == id => Some(tip.clone()),
-                    _ => None,
-                });
-                let Some(lacking) = lacking else {
-                    return Err(VcsError::NotInStore {
-                        repo: other.shared_dir().to_path_buf(),
-                        id,
-                    });
-                };
-                asked.retain(|(_, named)| named != &Named::Commit(lacking.clone()));
-                absent.insert(lacking);
-            }
-            Err(e) => return Err(e),
-        }
-    };
-    let mut names: Vec<HeldAlone> = mine
-        .into_iter()
-        .filter(|(_, named)| match named {
-            Named::Commit(tip) => absent.contains(tip) || unreached.contains_key(tip),
-            Named::Object { id, .. } => !their_objects.contains(id),
-        })
-        .map(|(held, _)| held)
-        .collect();
-    names.sort_by_key(ToString::to_string);
-    names.dedup();
-    Ok(names)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -758,34 +696,5 @@ mod tests {
             }],
             "a checkout at a held branch's tip is not named again"
         );
-    }
-
-    #[test]
-    fn a_tip_the_other_store_lacks_is_named_never_refused() {
-        let tmp = crate::tempdir().unwrap();
-        let dir = clone(tmp.path());
-        let origin = tmp.path().join("origin");
-        assert!(refs_unreachable_from(
-            &store(&dir).view().unwrap(),
-            &store(&origin),
-            &store(&origin).view().unwrap(),
-        )
-        .unwrap()
-        .iter()
-        .all(|held| held.kind == HeldKind::RemoteCopy));
-
-        git(&dir, &["switch", "-q", "-c", "own"]);
-        commit(&dir, "own");
-        git(&dir, &["tag", "v1"]);
-        let named: Vec<String> = refs_unreachable_from(
-            &store(&dir).view().unwrap(),
-            &store(&origin),
-            &store(&origin).view().unwrap(),
-        )
-        .unwrap()
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-        assert_eq!(named, ["branch own", "tag v1"]);
     }
 }

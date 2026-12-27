@@ -843,7 +843,6 @@ fn materialize_workweave_members(
             entry.role,
             entry.recurse_submodules,
             &start,
-            crate::workweave::BranchPolicy::Restore,
             step.as_ref(),
         );
         match materialized {

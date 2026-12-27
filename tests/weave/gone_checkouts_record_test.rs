@@ -547,3 +547,32 @@ fn one_fix_brings_back_the_projects_checkout_and_the_members() {
         assert!(status.contains("A  new"), "{status}{said}");
     }
 }
+
+#[test]
+fn taking_a_checkout_away_leaves_the_record_of_a_gone_one_inside_it() {
+    for take in [
+        &["workweave", "delete", "feat"][..],
+        &["member", "remove", MEMBER, "--delete"][..],
+    ] {
+        let weave = Weave::new();
+        let member = common::under(&weave.workweave, MEMBER);
+        let inside = member.join("inside");
+        let add = ["worktree", "add", "--quiet", "--detach"];
+        common::git_in(
+            &member,
+            &[&add[..], &[inside.to_str().unwrap()][..]].concat(),
+        );
+        stage(&inside, "mine", "mine\n");
+        std::fs::remove_dir_all(&inside).unwrap();
+
+        let from = match take[0] {
+            "workweave" => &weave.primary,
+            _ => &weave.workweave,
+        };
+        let said = ends(0, from, take);
+
+        assert!(!member.exists(), "{take:?}: {said}");
+        let clone = weave.clone_of(MEMBER);
+        assert!(has_a_record(&clone, &inside), "{take:?}: {said}");
+    }
+}

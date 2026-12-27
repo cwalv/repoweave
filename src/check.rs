@@ -7219,7 +7219,6 @@ pub(crate) fn remake_member(
         gap.role,
         gap.recurse_submodules,
         gap.revision.as_deref().unwrap_or_default(),
-        crate::workweave::BranchPolicy::Restore,
         None,
     )?;
     Ok(true)
@@ -7272,7 +7271,6 @@ fn repair_member_gaps(
             gap.role,
             gap.recurse_submodules,
             revision,
-            crate::workweave::BranchPolicy::Restore,
             None,
         ) {
             Ok(born) if abandoned.is_some() => outln!(

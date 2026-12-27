@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::diagnosis::{Report, State};
+use crate::gone_record::{keep_commit, Goes};
 use crate::records::BranchName;
 use crate::vcs::{CommitId, NestedHolds, RestorePointMark};
 use crate::whose::change::{CheckoutAt, RecordAt, RootAt, Thing};
@@ -334,12 +335,14 @@ impl Removing<'_> {
             ),
             Some(Stands::CloneInstead { .. } | Stands::HomeOf { .. }) => {
                 let holds = said::holds(dir, by).join("\n  ");
+                let linked = linked_to(project_vcs().as_ref(), self.views, dir);
+                let linked = links_again(&linked.unwrap_or_default());
                 refused.say(
                     RefusalKind::StandaloneInWorkweave,
                     format!(
                         "{label}: a clone of its own stands in the checkout's place, and no \
                          restore point outlives it. Only there:\n  {holds}\nMove the clone out of \
-                         the workweave, then `{again}`"
+                         the workweave, then `{again}`{linked}"
                     ),
                 );
             }
@@ -1035,7 +1038,9 @@ impl<'a> Removing<'a> {
                 Kept::Persons(Persons::Commit(held, commit))
                     if held.kind == crate::vcs::HeldKind::OfOneCheckout || is_on_a_branch =>
                 {
-                    let backup = self.keep_commit(vcs, &store, commit)?;
+                    let backup = keep_commit(vcs, self.views, &store, commit)?
+                        .name
+                        .to_string();
                     let holds = said::kept(at, std::slice::from_ref(kept));
                     let work = self.kept_commit(&goes.at, backup, holds, commit);
                     done.detached_commits.push(work);
@@ -1094,19 +1099,6 @@ impl<'a> Removing<'a> {
         Ok(Ok(()))
     }
 
-    fn keep_commit(
-        &self,
-        vcs: &dyn Vcs,
-        store: &Path,
-        commit: &CommitId,
-    ) -> Result<String, VcsError> {
-        let source = crate::vcs::BackupSource::DetachedHead;
-        let kept = self
-            .views
-            .store_write(vcs, store, |store, _| store.keep(&source, commit, None))?;
-        Ok(kept.backup().name.to_string())
-    }
-
     fn kept_edits(&self, at: &CheckoutAt, backup: String, holds: Vec<String>) -> KeptWork {
         let path = self.label(at);
         let args = format!(
@@ -1156,37 +1148,28 @@ impl<'a> Removing<'a> {
         if cut_short_at(vcs, self.views, &clone, at)?.is_some() {
             let ended = self.views.recover_linked_letting_go(vcs, &clone, at, &[])?;
             self.name_what_it_kept(&goes.at, ended, done);
-        } else if let Ok(record) = judged.facts.gone_record.of(&goes.at) {
-            let mut kept_with_files = None;
-            if !record.staged.is_empty() {
-                let view = self.views.store(vcs, &clone)?;
-                let stood_at = view.registration(at).and_then(|record| record.at.clone());
-                let kept = self
-                    .views
-                    .linked(vcs, &clone, |linked| linked.keep_of_gone(at))?;
-                let kept = kept.ok_or_else(|| VcsError::refused(at, crate::vcs::Why::Moved))?;
-                let (name, holds) = (kept.name.to_string(), vec![said::staged(record)]);
-                kept_with_files = stood_at.map(|commit| (commit, name.clone()));
-                done.edits.push(self.kept_edits(&goes.at, name, holds));
+            return Ok(());
+        }
+        if self.views.store(vcs, &clone)?.registration(at).is_none() {
+            return Ok(());
+        }
+        let record = judged.facts.gone_record.of(&goes.at);
+        let record = record.map_err(|_| VcsError::refused(at, crate::vcs::Why::Moved))?;
+        let record = Goes::judged(clone, at.clone(), record.clone());
+        let mut kept = Vec::new();
+        let dropped = record.keep_and_drop(vcs, self.views, &mut kept);
+        for kept in kept {
+            let backup = kept.backup.name.to_string();
+            if let Some(staged) = kept.staged {
+                let work = self.kept_edits(&goes.at, backup.clone(), vec![staged]);
+                done.edits.push(work);
             }
-            let own = record
-                .own_refs
-                .iter()
-                .map(|(name, commit)| (name.clone(), commit));
-            let commits = record
-                .commits
-                .iter()
-                .map(|commit| (commit.short().to_owned(), commit));
-            for (name, commit) in commits.chain(own) {
-                let backup = match &kept_with_files {
-                    Some((with, backup)) if with == commit => backup.clone(),
-                    _ => self.keep_commit(vcs, &clone, commit)?,
-                };
-                let work = self.kept_commit(&goes.at, backup, vec![name], commit);
+            for (name, commit) in kept.commits {
+                let work = self.kept_commit(&goes.at, backup.clone(), vec![name], &commit);
                 done.detached_commits.push(work);
             }
         }
-        prune_registrations_under(vcs, self.views, &clone, at)
+        dropped
     }
 
     /// Move everything out of the workweave's folder and delete it, but for what

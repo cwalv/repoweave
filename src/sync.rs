@@ -7570,7 +7570,6 @@ fn run_advance_target(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                         entry.role,
                         entry.recurse_submodules,
                         cwd_tip.id().as_str(),
-                        crate::workweave::BranchPolicy::Restore,
                         step.as_ref(),
                     )
                 }) {
@@ -13443,14 +13442,6 @@ fn run_step(
                                 kept.name
                             );
                         }
-                    })
-                    .map(|()| {
-                        let _ = crate::workweave::prune_registrations_under(
-                            at.vcs.as_ref(),
-                            views,
-                            &store,
-                            &at.dir,
-                        );
                     }),
                     Ok(Some(_)) => {
                         eprintln!(
