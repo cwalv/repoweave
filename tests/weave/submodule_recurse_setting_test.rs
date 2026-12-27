@@ -147,6 +147,19 @@ fn an_abort_leaves_and_names_a_submodule_committed_in_at_the_stop() {
 }
 
 #[test]
+fn an_abort_that_cannot_read_which_submodules_to_bring_says_so() {
+    let Stopped { seat, .. } = stopped("false", "app");
+    let manifest = seat.workweave().join("projects/proj/rwv.toml");
+    std::fs::write(manifest, "not a manifest").unwrap();
+
+    let (_, said) = rwv_output(&seat.workweave(), &["abort"]);
+
+    let all_back = "every repo the operation moved is back as it was";
+    assert!(!said.contains(all_back), "{said}");
+    assert!(said.contains("the submodules in "), "{said}");
+}
+
+#[test]
 fn a_switch_moves_a_clean_submodule_and_leaves_one_whose_ignored_file_it_would_overwrite() {
     for recurse in ON_AND_OFF {
         let seat = seat();
@@ -310,7 +323,6 @@ fn a_landing_overwrites_no_ignored_file_in_a_submodule_of_a_submodule() {
 fn a_pull_overwrites_no_ignored_file_in_a_submodule_of_a_submodule() {
     let deeper = Deeper::new();
     let canonical = deeper.weave.canonical(&deeper.member);
-    let was = head(&canonical);
     let project = deeper.weave.project_dir();
     let published = deeper.weave.upstream_app.with_file_name("project.git");
     let url = common::file_url(&published);
@@ -326,10 +338,8 @@ fn a_pull_overwrites_no_ignored_file_in_a_submodule_of_a_submodule() {
     let now = records(upstream, SUB, &deeper.sub_records);
     let theirs = published.with_file_name("theirs");
     git(upstream, &["clone", &url, theirs.to_str().unwrap()]);
-    let lock = theirs.join("rwv.lock");
-    let pins = std::fs::read_to_string(&lock).unwrap();
-    assert!(pins.contains(&was), "{pins}");
-    std::fs::write(&lock, pins.replace(&was, &now)).unwrap();
+    let app = common::file_url(upstream);
+    common::fixture_lock(&theirs, &[(&deeper.member, &app, &now)]);
     git(&theirs, &["commit", "-am", "relock"]);
     git(&theirs, &["push", "origin", "HEAD:main"]);
     ignored_file(&deep_of(&canonical), ".env");

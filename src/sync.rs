@@ -14953,7 +14953,14 @@ fn execute_abort_plan(
             &crate::member_selection::MemberSelection::only(&members.collect::<Vec<_>>()),
             "abort",
         );
-        tally.left.extend(left.unwrap_or_default());
+        match left {
+            Ok(left) => tally.left.extend(left),
+            Err(e) => {
+                let whose = format!("the submodules in {}", workspace.display());
+                eprintln!("  {whose}: {e:#}");
+                tally.leave(whose);
+            }
+        }
     }
 }
 
