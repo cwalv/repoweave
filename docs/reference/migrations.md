@@ -91,7 +91,7 @@ left anywhere in the weave.
 
 ### `digests-format`
 
-**Written by** rwv 0.14.0 to 0.28.3. **Waits on** `marker-name`, `member-keys`, `discard-unrecognized`.
+**Written by** rwv 0.14.0 to 0.28.4. **Waits on** `marker-name`, `member-keys`, `discard-unrecognized`.
 
 **State.** A project's `.rwv-owned-digests`, in a workspace's project directory, that records which generated files rwv accepted and not what rwv last wrote: it has no `last-wrote` field.
 

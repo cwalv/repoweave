@@ -97,7 +97,7 @@ impl Arm {
             Arm::MemberKeys => (Release(0, 17, 0), Release(0, 25, 0)),
             Arm::DiscardUnrecognized => (Release(0, 27, 1), Release(0, 27, 1)),
             Arm::LockDriver => (Release(0, 13, 0), Release(0, 28, 2)),
-            Arm::DigestsFormat => (Release(0, 14, 0), Release(0, 28, 3)),
+            Arm::DigestsFormat => (Release(0, 14, 0), Release(0, 28, 4)),
             Arm::OpRecordSchema => (Release(0, 6, 0), Release(0, 28, 1)),
             Arm::StartingStateRefs => (Release(0, 5, 0), Release(0, 25, 0)),
             Arm::BranchRecords => (Release(0, 9, 0), Release(0, 25, 0)),

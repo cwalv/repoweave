@@ -1424,6 +1424,27 @@
           ]
         },
         {
+          "description": "Another branch lands into it.",
+          "type": "string",
+          "enum": [
+            "dependents"
+          ]
+        },
+        {
+          "description": "Another checkout has it checked out.",
+          "type": "string",
+          "enum": [
+            "checked-out"
+          ]
+        },
+        {
+          "description": "What it holds or what stands on it could not be read.",
+          "type": "string",
+          "enum": [
+            "unread"
+          ]
+        },
+        {
           "description": "A remote it has a copy on could not be fetched, or did not take the delete.",
           "type": "string",
           "enum": [

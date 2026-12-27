@@ -391,6 +391,11 @@ repos the run visited. The lock write emits `Wrote <path>` on stderr, and a
 line `pinned at <commit>; it had no pin` for each member that took a first
 pin. Unchanged entries are not individually reported.
 
+A pin a person set stays where it is, as `rwv explain lock` says, unless
+`--reset-to-upstream` names its member: the run names it with the line that
+lets it follow the checkout again, and the envelope lists it in `left_pins`,
+with its `path`, its `pin`, and in `unknown` why nobody can say who set it.
+
 An unfiltered `--remote` also re-authors the enabled integrations' managed
 content against the advanced tree, and then reports any **member
 incompatibility** the advance exposed — a `[warning: member-incompatibility]
@@ -454,6 +459,8 @@ https://raw.githubusercontent.com/cwalv/repoweave/v0.28.4/docs/reference/schemas
 
 - `0` — every repo was aligned (or, with `--remote`, advanced and the lock
   written), or no changes were needed.
+- `3` — with `--remote`, the lock is written, and a pin a person set was left at
+  another commit than its checkout's.
 - non-zero — workspace could not be resolved, manifest parse failure, or one or
   more repos failed (with `--remote` the lock is then not written). Under
   `--json` the envelope is emitted before exit even on failure.

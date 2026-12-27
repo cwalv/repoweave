@@ -108,22 +108,17 @@ nothing could be landed into. Then, under an op record:
    new record where the dependent is checked out. That workspace reports
    `target` `record changed` until it does. When the workweave
    was the directory the verb ran in, the last line names the workspace to
-   continue in. An ignored file goes with its checkout, and so does an edit the VCS
-   was told not to look for (git: in a file marked skip-worktree or
-   assume-unchanged).
-   Entries outside the checkouts that nothing declares disposable, `projects/`
-   beside the project included, stop the retire after the landing, listed, with
-   the workweave in place (`unrecognized-root-entries`); so does a store nested in a
-   checkout, a submodule's or a clone's somebody made there, holding what no
-   remote is confirmed to have. A server is not asked about what a clone in a
-   checkout last fetched from it or pushed to it, so a branch it has dropped
-   since is not noticed: where that may be, fetch in the clone before the
-   landing, pruning (git: `git fetch --prune`). `rwv land --continue` retires it once
-   nothing refuses, or with the flag the stop names. An untracked file in a
-   checkout stops it as `edits` `dirty`, listing each path: generated output a
-   repo should never hold goes in that repo's `.gitignore`, and work to keep
-   is committed, then `rwv land --continue` (or, before the landing, `rwv land
-   --retire` again).
+   continue in. What it takes and asks about is what `rwv workweave delete` does
+   (`rwv explain workweave`). An edit in a member, one the VCS was told not to
+   look at included, a commit on no branch, a locked checkout and a member's missing
+   folder refuse before anything lands. What else holds the
+   workweave (an untracked file in the project's repo, a repository
+   somebody made in a checkout holding what no remote is confirmed to have, an
+   entry outside the checkouts that nothing declares disposable) is named
+   beforehand and does not stop the landing: the landing is done, the workweave is
+   **left**, with what holds it and the `rwv workweave delete` line that goes on,
+   and the exit status is 3. Generated output a
+   repo should never hold goes in that repo's `.gitignore`.
 
 Before anything is judged, `rwv land` reads the checked-out branch's record,
 with the records remotes' as last fetched merged in. A record that differs from
@@ -363,9 +358,6 @@ A repo that needs more than a fast-forward, where the target records no `history
 for it and no `--history` gives one, refuses as `unmigrated` `history-unset`:
 `rwv doctor --migrate` prints the `rwv branch set-history` line that records one.
 
-At the retire, after the landing, `unrecognized-root-entries` stops it where
-the workweave holds, outside its checkouts, entries nothing declares disposable.
-
 `missing-lock-merge-driver` refuses where
 the project repo's lock merge driver is absent or was set up by an earlier
 release, in this workspace or in the target's;
@@ -478,24 +470,6 @@ rwv land --continue [--allow-member-change <repo>]... [--keep <yours|incoming|te
   finished, because the checkout moved since. The checkout is left as it
   stands, what the write held is kept as a restore point (`rwv restore-point
   list`), and the operation goes on.
-- `--discard-unrecognized` — with `--continue`, only at a retire stopped over
-  entries of the workweave's root that nothing declares disposable: retire it
-  and remove them, with no restore point, as `rwv workweave delete
-  --discard-unrecognized` does. Anywhere else it is refused
-  (`inapplicable-flag`).
-- `--discard-unlanded` — with `--continue`, only at a retire stopped over a
-  checkout whose detached HEAD holds commits no branch reaches: retire it
-  anyway, keeping each such checkout's commits as a restore point first, and
-  back up and delete a branch of the workweave that has not landed, as `rwv
-  workweave delete --discard-unlanded` does. Anywhere else it is refused
-  (`inapplicable-flag`). A clone that is its own store, its commits on a
-  detached HEAD or a branch, is refused whatever the flags: move it out of the
-  workweave.
-- `--discard-unpublished` — with `--continue`, only at a retire stopped over
-  what a repository nested in its checkouts holds that no remote is confirmed to
-  have, edits included: retire it anyway, with no restore point of it, as `rwv workweave delete --discard-unpublished` does.
-  Anywhere else it is refused (`inapplicable-flag`).
-
 Run `rwv land --help` for the full clap surface.
 
 ## Output
@@ -568,7 +542,7 @@ https://raw.githubusercontent.com/cwalv/repoweave/v0.28.4/docs/reference/schemas
 ## Exit codes
 
 - `0` — the landing completed; the target is at this workspace's tip.
-- `3` — the landing completed and the workweave was retired, and the deletion
+- `3` — the landing completed, and the workweave was left, or the deletion
   rule kept at least one of its branches. `survivors` lists each with its
   `repo`, `branch`, `reason` and `detail`.
 - `1` — the landing completed with a member checkout it could not prune

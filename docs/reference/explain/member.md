@@ -35,8 +35,11 @@ rwv member move --continue [--abandon-interrupted] [--json]
 ```
 
 Every member verb but `member pin` commits its own change and nothing else:
-another uncommitted edit to `rwv.toml` stays uncommitted. `member pin` writes
-`rwv.lock` and commits it only with `--commit`. Every member verb refuses a
+another uncommitted edit to `rwv.toml` or `rwv.lock` stays uncommitted, and so
+does your part of a file `rwv` writes a part of, such as `Cargo.toml`; what you
+had marked for commit stays marked, and each such file is named. `member pin`
+writes `rwv.lock` and commits its pin only with `--commit`. Every member verb
+refuses a
 project whose `rwv.lock` is unreadable or written by a newer rwv, with the
 remedy in the refusal.
 
@@ -782,10 +785,16 @@ Then, in order:
 3. The member is aligned to the pin as `rwv update` aligns it. A `<rev>` behind
    the tip of the branch the member is on leaves the checkout at that tip, and
    the verb reports where it stands against the pin: `pin` `ahead`, or `unpinned`
-   when nothing else holds the commits beyond it. The next `rwv lock` records
-   the tip again, so without `--commit` the verb prints this command with it, which
-   commits the pin as it stands.
-4. With `--commit`, the lock is committed.
+   when nothing else holds the commits beyond it. Without `--commit` the verb
+   prints this command with it, which commits the pin as it stands.
+4. With `--commit`, the pin is committed, and nothing else that `rwv.lock` or
+   `rwv.toml` holds uncommitted.
+
+A pin at another commit than the one checked out is a decision: `rwv lock` and
+`rwv update --remote` leave it where it is, whatever is checked out later, and
+name it each time. `rwv member pin <repo> HEAD --commit` pins what is checked
+out, and from there the pin goes on with the checkout. The first pin a member
+gets is no decision.
 
 A workweave that holds no worktree of the member gets the pin only; `rwv
 update` creates the worktree at it. In the primary weave, a missing clone

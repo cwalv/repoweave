@@ -36,13 +36,13 @@ const fn verb(
 const V0_26_0: Release = Release(0, 26, 0);
 const V0_27_0: Release = Release(0, 27, 0);
 const V0_27_2: Release = Release(0, 27, 2);
-const V0_28_3: Release = Release(0, 28, 3);
+const V0_28_4: Release = Release(0, 28, 4);
 
 const fn let_go_by_land(flag: &'static str) -> Removal {
     Removal {
         under: &["land"],
         form: Form::Flag(flag),
-        removed_in: V0_28_3,
+        removed_in: V0_28_4,
         successor: "a landing that can't remove its workweave is done, and names the `rwv \
                     workweave delete` line that goes on, which takes this flag",
     }
