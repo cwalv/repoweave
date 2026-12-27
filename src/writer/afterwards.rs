@@ -89,12 +89,24 @@ impl Entry {
     }
 
     fn owed(&self, why: &str, did: fn(String) -> Did) -> Vec<After> {
+        match self.owes() {
+            true => self.each_act(why, did),
+            false => Vec::new(),
+        }
+    }
+
+    fn each_act(&self, why: &str, did: fn(String) -> Did) -> Vec<After> {
         let named = |act: &Act| After {
             act: act.clone(),
             did: did(why.to_owned()),
         };
-        let owed = self.afterwards.iter().filter(|_| self.owes());
-        owed.map(named).collect()
+        self.afterwards.iter().map(named).collect()
+    }
+
+    /// What was to come after one that a person ended where it stood.
+    pub(super) fn never_ran(&self) -> Vec<After> {
+        let why = "the entry it was to come after was ended where everything stood";
+        self.each_act(why, Did::Not)
     }
 }
 
@@ -153,6 +165,7 @@ impl Run<'_, '_> {
         kept: Result<StoreAt, String>,
         to_do: &[Afterwards],
     ) -> Outcome<Ended> {
+        let still_aside = self.asides_left_by(&entry, kept.is_ok());
         let file = self.entries.file_of(entry.id());
         let running = match to_do.is_empty() {
             true => Ok(None),
@@ -176,10 +189,15 @@ impl Run<'_, '_> {
             let ended = self.remove_entry(entry, kept)?;
             return Ok(Ended {
                 afterwards,
+                still_aside,
                 ..ended
             });
         }
-        let ended = super::ended(&entry, kept, None, afterwards);
+        let ended = Ended {
+            afterwards,
+            still_aside,
+            ..super::ended(&entry, kept)
+        };
         if let (Ok(running), None, false) = (running, why, to_do.is_empty()) {
             self.to_do.replace(Some(ToDo {
                 entry,
@@ -308,14 +326,25 @@ impl Run<'_, '_> {
         kept: Result<StoreAt, String>,
         never_began: bool,
     ) -> Option<Ended> {
-        let (owed, stays) = match self.writer.at_work(entry) {
-            AtWork::Yes => return None,
+        let at_work = self.writer.at_work(entry);
+        if at_work == AtWork::Yes {
+            return None;
+        }
+        let still_aside = self.asides_left_by(entry, kept.is_ok());
+        let by_word = matches!(&entry.ended, Some(how) if how.way == Way::Neither);
+        let (afterwards, file_stays) = match at_work {
+            _ if by_word => (entry.never_ran(), self.forget(entry.id()).err()),
             _ if !entry.owes() => (Vec::new(), self.forget(entry.id()).err()),
             AtWork::No if never_began => (entry.owed(CUT_SHORT, Did::Not), None),
-            AtWork::No => (entry.owed(CUT_SHORT, Did::Unknown), None),
+            AtWork::No | AtWork::Yes => (entry.owed(CUT_SHORT, Did::Unknown), None),
             AtWork::CantTell(why) => (entry.owed(&why, Did::Unknown), Some(why)),
         };
-        Some(super::ended(entry, kept, stays, owed))
+        Some(Ended {
+            afterwards,
+            file_stays,
+            still_aside,
+            ..super::ended(entry, kept)
+        })
     }
 
     fn remove_beside(&self, id: &str) -> Result<(), String> {

@@ -2,6 +2,7 @@
 //! back: everything stays where it stands, all of it is named, and what the
 //! entry held stays held.
 
+use super::afterwards::After;
 use super::entry::{Entry, HeldByGit, How, Needs, Unreadable};
 use super::{disk, listed_paths, refused, stuck, Became, Ended, NotWritten, Outcome, Run};
 use super::{Stands, Told, Way, Writer};
@@ -51,6 +52,8 @@ pub struct Stays {
 pub struct Was {
     pub verb: String,
     pub told: Vec<Told>,
+    /// What was to come once it was written, none of which ran.
+    pub never_ran: Vec<After>,
 }
 
 /// Where the entry's text is.
@@ -118,7 +121,7 @@ impl Run<'_, '_> {
         };
         let mut ended = Vec::new();
         let why = match self.end_all(vec![entry], &mut ended) {
-            Ok(()) => return Ok(ByWord::Whole(ended.remove(0))),
+            Ok(()) => return self.whole(id, ended.pop()),
             Err(NotWritten::Stuck { why, .. }) => why,
             Err(other) => return Err(other),
         };
@@ -127,6 +130,20 @@ impl Run<'_, '_> {
             Found::Entry(entry) => self.end_where_it_stands(*entry, why).map(ByWord::Stays),
             Found::Unreadable(it) => self.end_unread(it).map(ByWord::Stays),
         }
+    }
+
+    /// The person's word lets go of what an entry lists too, where nobody can
+    /// tell whether its run still works on it: [`Writer::told`] then removes it.
+    fn whole(&self, id: &str, ended: Option<Ended>) -> Outcome<ByWord> {
+        let Some(mut ended) = ended else {
+            return Err(refused(format!(
+                "entry {id} has ended, and its run still works on what comes after it"
+            )));
+        };
+        if ended.owed().next().is_some() {
+            ended.file_stays = None;
+        }
+        Ok(ByWord::Whole(ended))
     }
 
     fn end_where_it_stands(&self, entry: Entry, why: Vec<String>) -> Outcome<Stays> {
@@ -150,6 +167,7 @@ impl Run<'_, '_> {
         Ok(Stays {
             id: entry.id().to_owned(),
             was: Some(Was {
+                never_ran: entry.never_ran(),
                 verb: entry.verb,
                 told,
             }),
@@ -310,12 +328,17 @@ impl fmt::Display for Stays {
         let (id, why) = (&self.id, self.why.join("; "));
         write!(f, "entry {id} was ended with everything where it stands: ")?;
         match &self.was {
-            Some(was) => write!(
-                f,
-                "`rwv {}` could go neither on nor back: {why}; {}",
-                was.verb,
-                done_and_not(&was.told)
-            )?,
+            Some(was) => {
+                write!(
+                    f,
+                    "`rwv {}` could go neither on nor back: {why}; {}",
+                    was.verb,
+                    done_and_not(&was.told)
+                )?;
+                for after in &was.never_ran {
+                    write!(f, "; {after}")?;
+                }
+            }
             None => write!(f, "{why}; what it did and didn't do isn't known")?,
         }
         match self.locked.as_deref() {

@@ -1448,17 +1448,24 @@ impl Run<'_, '_> {
         told
     }
 
+    /// What stays aside of `entry`, which has ended, once all else there is gone.
+    fn asides_left_by(&self, entry: &Entry, keeps: bool) -> Vec<PathBuf> {
+        let became = entry.ended.as_ref().map_or(&[][..], |how| &how.became);
+        let mut still = self.empty_asides(entry, became, keeps);
+        still.append(&mut self.still_aside.borrow_mut());
+        still
+    }
+
     fn remove_entry(&self, entry: Entry, kept: Result<StoreAt, String>) -> Outcome<Ended> {
-        let how = entry.ended.clone().expect("only one that ended is removed");
-        let mut still_aside = self.empty_asides(&entry, &how.became, kept.is_ok());
-        still_aside.append(&mut self.still_aside.borrow_mut());
+        let still_aside = self.asides_left_by(&entry, kept.is_ok());
         let file = self.entries.file_of(entry.id());
         let removed = self
             .effects
             .make("remove the entry", |by| disk::clear(by, &file));
         let file_stays = removed.err().map(|e| format!("{}: {e:#}", file.display()));
         if let (Err(kept), Some(stays)) = (&kept, &file_stays) {
-            let all = match how.way {
+            let ended = ended(&entry, Err(kept.clone()));
+            let all = match ended.way {
                 Way::On => "all of it is written",
                 Way::Back => "all of it was taken back",
                 Way::Neither => "it was ended where everything stood",

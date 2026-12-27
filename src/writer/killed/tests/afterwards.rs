@@ -6,6 +6,7 @@ mod tests {
     use super::super::*;
     use crate::plan::afterwards::{Act, Does, Sent, Tool};
     use crate::writer::afterwards::{After, Did};
+    use crate::writer::ByWord;
     use std::time::{Duration, Instant};
 
     fn acts(case: &Case) -> Vec<Act> {
@@ -253,6 +254,13 @@ mod tests {
                     assert!(went.before.is_empty(), "{slow}: {:?}", went.before);
                 }
                 assert!(writer.open().unwrap().entries.is_empty(), "{slow}");
+                let file = weave.entry_files().remove(0);
+                let id = file.file_stem().unwrap().to_str().unwrap();
+                let by_word = writer.end_by_word(id);
+                assert!(
+                    matches!(&by_word, Err(NotWritten::Refused(why)) if why.contains("still works")),
+                    "{slow}: {by_word:?}"
+                );
                 assert_eq!(weave.entry_files().len(), 1, "{slow}");
                 drop(lets_go);
                 let ended = run.join().unwrap().unwrap().unwrap();
@@ -329,6 +337,35 @@ mod tests {
             assert!(goes_on.symlink_metadata().is_ok());
         }
         assert!(case.weave.ran().is_empty());
+        let ByWord::Whole(ended) = writer.end_by_word(open.id()).unwrap() else {
+            panic!("it had ended");
+        };
+        says_so(&owed(std::slice::from_ref(&ended)));
+        writer.told(&ended).unwrap();
+        assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn what_never_ran_is_named_where_a_person_ends_the_entry_it_was_to_come_after() {
+        let (_dir, template) = with_remotes(&[]);
+        let (_dir, case) = killed_where(&template, &all_and_acts(), Dies::Rwv, halfway);
+        for (clone, branch, at) in [("a", "moves", "three"), ("b", "back", "apart")] {
+            let (branch, at) = (format!("refs/heads/{branch}"), format!("refs/x/{at}"));
+            git(&case.weave.dir.join(clone), &["update-ref", &branch, &at]);
+        }
+        let writer = case.weave.writer();
+        let id = writer.open().unwrap().entries[0].id().to_owned();
+        let ByWord::Stays(stays) = writer.end_by_word(&id).unwrap() else {
+            panic!("it could go on or back");
+        };
+        let acts = acts(&case);
+        let never_ran = &stays.was.as_ref().unwrap().never_ran;
+        let named: Vec<&Act> = never_ran.iter().map(|after| &after.act).collect();
+        assert_eq!(named, acts.iter().collect::<Vec<_>>());
+        let said = stays.to_string();
+        assert!(acts.iter().all(|act| said.contains(&act.to_string())));
+        assert!(!done(&case.weave, &acts).contains(&true));
+        assert!(case.weave.entry_files().is_empty());
     }
 
     /// No file there can be locked, so what the file says is all there is.
