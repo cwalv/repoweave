@@ -49,8 +49,10 @@ from that clone's remote, and where one is not on disk, it clones it at the
 revision the primary's own `rwv.lock` pins (at the workweave's pin when the
 primary pins none); no branch of theirs moves. It then gives the workweave its
 worktree for every member its `rwv.lock` pins and the workweave lacks —
-nothing at the slot, a symlink there, which is replaced, or a checkout whose
-worktree link dangles, which keeps its files. An `owned` or `fork` member's
+nothing at the slot, or a checkout whose
+worktree link dangles, which keeps its files. A symlink at the slot, a full clone or a
+checkout of another clone is named and left as it is, with nothing written behind it;
+once you have moved it out, `rwv update` makes the checkout. An `owned` or `fork` member's
 worktree goes on the workweave's own branch at its own tip where that branch
 survives, and on that branch created at the pinned revision where it does not;
 a `dependency` or `reference` member's goes detached at the pinned revision, and
@@ -459,7 +461,11 @@ https://raw.githubusercontent.com/cwalv/repoweave/v0.28.4/docs/reference/schemas
 - `0` — every repo was aligned (or, with `--remote`, advanced and the lock
   written), or no changes were needed.
 - `3` — a member was left at a pin its clone lacks and its remote did not give; the
-  other members are aligned, and it is listed (`judged`). With `--remote`: the lock
+  other members are aligned, and it is listed (`judged`). In a workweave, also where a
+  member stays without its checkout, because a link, a full clone or a checkout of
+  another clone stands in its place, or its clone's record of a deleted one is locked,
+  holds a stopped operation or does not read; the output says what ends that, and
+  the other members are aligned. With `--remote`: the lock
   is written, and a pin a person set was left at
   another commit than its checkout's.
 - non-zero — workspace could not be resolved, manifest parse failure, or one or

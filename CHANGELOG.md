@@ -32,7 +32,6 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv update`, `rwv switch`, `rwv branch create` and `rwv member add` in a workweave: 3 where a link, a clone or a checkout of another clone stands in the place of a member's checkout; it was 0, after the link was taken away, or a branch made in that clone.
 - `rwv doctor --fix`: 1 while a link stands in the place of a member's checkout; it was 0 after taking the link away.
 - `rwv workweave create`, with the name of a workweave whose folder was deleted by hand: 0, with the workweave back; it was 1.
-- `rwv doctor --fix`: 1 while a clone stands in a checkout's place; it was 0 after renaming one that held nothing of its own.
 
 **A flag is gone:**
 
