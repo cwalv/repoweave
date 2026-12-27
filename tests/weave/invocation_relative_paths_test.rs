@@ -410,9 +410,10 @@ fn adopt_of_a_workweave_clone_that_is_not_the_primarys_refuses_naming_both() {
     let named = advised_primary_clone(&stderr);
     let findings_before = common::doctor_findings(&w.workweave);
     let followed = common::run_advised(&format!("rwv member add --adopt {named}"), &w.workweave);
-    assert!(
-        followed.status.success(),
-        "naming the primary's clone directly:\n{}",
+    assert_eq!(
+        followed.status.code(),
+        Some(3),
+        "naming the primary's clone directly, which leaves the workweave's own where it is:\n{}",
         String::from_utf8_lossy(&followed.stderr)
     );
     assert_eq!(
