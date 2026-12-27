@@ -7,7 +7,7 @@ pub mod snapshot;
 
 use crate::path_spelling::native_relative;
 use crate::state_file::OwnFile;
-use crate::vcs::{CommitId, Paths, Tracked};
+use crate::vcs::{CommitId, Paths, Place, Places, Stages, Stands, Tracked};
 use crate::whose::change::{
     BranchAt, CheckoutAt, EntryAt, PathAt, RecordAt, RefAt, RegionAt, RemoteBranchAt, StoreAt,
     Thing,
@@ -139,13 +139,13 @@ pub enum Change<C = CommitId> {
 pub struct OfCheckout<C = CommitId> {
     pub(crate) at: CheckoutAt,
     pub(crate) branch: Between<BranchAt, C>,
-    /// Every path the two commits have otherwise, and no other.
-    pub(crate) paths: BTreeMap<String, [Option<Tracked>; 2]>,
+    /// Every path that changes, in its file or in the index.
+    pub(crate) paths: BTreeMap<String, [Place; 2]>,
 }
 
 impl<C> OfCheckout<C> {
     fn reversed(self) -> Self {
-        let turned = |(path, [from, to]): (String, [Option<Tracked>; 2])| (path, [to, from]);
+        let turned = |(path, [from, to]): (String, [Place; 2])| (path, [to, from]);
         Self {
             at: self.at,
             branch: self.branch.reversed(),
@@ -154,9 +154,122 @@ impl<C> OfCheckout<C> {
     }
 
     /// Its paths as they were, or as they are to be.
-    pub(crate) fn side(&self, n: usize) -> Paths {
-        let of = |(path, sides): (&String, &[Option<Tracked>; 2])| (path.clone(), sides[n].clone());
+    pub(crate) fn side(&self, n: usize) -> Places {
+        let of = |(path, sides): (&String, &[Place; 2])| (path.clone(), sides[n].clone());
         self.paths.iter().map(of).collect()
+    }
+
+    /// The files that are written or go, as they are to be.
+    pub(crate) fn files(&self) -> Paths {
+        let changes = |(_, [from, to]): &(&String, &[Place; 2])| from.file() != to.file();
+        let changed = self.paths.iter().filter(changes);
+        changed
+            .map(|(path, [_, to])| (path.clone(), to.file().cloned()))
+            .collect()
+    }
+
+    /// The texts that neither of its commits need have.
+    pub(crate) fn texts_beside(&self) -> impl Iterator<Item = &Tracked> {
+        let places = self.paths.values().flatten();
+        let beside = places.filter(|place| !matches!(place, Place::Committed(_)));
+        beside.flat_map(Place::texts)
+    }
+
+    /// Why it can't be written where only the index or files change.
+    fn only_staged(&self) -> Option<String>
+    where
+        C: PartialEq,
+    {
+        let stays = self.branch.from == self.branch.to && !self.paths.is_empty();
+        stays.then(|| {
+            format!(
+                "{} stays on its commit, and rwv can't change only what is staged there yet",
+                self.at
+            )
+        })
+    }
+}
+
+/// Where paths of a checkout stand or come to stand otherwise than the two
+/// commits have them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Otherwise {
+    /// The index comes to have these stages, and the file is as the new commit
+    /// has it.
+    pub conflicts: BTreeMap<String, Stages>,
+    /// What stands there now. Nothing in it has to be in a commit.
+    pub taken_up: BTreeMap<String, Stands>,
+    /// What comes to stand there, in the file and in the index alike, for the
+    /// person to commit: `None` where they're to commit that it goes.
+    pub stays_staged: BTreeMap<String, Option<Tracked>>,
+}
+
+impl Otherwise {
+    /// How `path` stands and is to stand, where the two commits have `sides`.
+    fn places(
+        &self,
+        path: &str,
+        sides: [Option<Tracked>; 2],
+        lacks: &[String],
+    ) -> Result<[Place; 2], String> {
+        if path.contains(char::REPLACEMENT_CHARACTER) {
+            return Err("rwv can't write a name that isn't UTF-8".to_owned());
+        }
+        let [from, to] = sides;
+        let named = |is: Option<Stands>, committed| match is {
+            Some(is) => Place::Named(is),
+            None => Place::Committed(committed),
+        };
+        let from = named(self.taken_up.get(path).cloned(), from);
+        let stages = self.conflicts.get(path);
+        let to = match (stages, to) {
+            (None, to) => {
+                let stays = self.stays_staged.get(path);
+                named(stays.map(|is| Stands::alike(is.clone())), to)
+            }
+            (Some(stages), Some(file)) => Place::InConflict {
+                file,
+                stages: stages.clone(),
+            },
+            (Some(_), None) => {
+                return Err("it's in conflict, and the new commit has no file there".to_owned());
+            }
+        };
+        let places = [from, to];
+        let texts = || places.iter().flat_map(Place::texts);
+        if texts().any(Tracked::is_submodule) {
+            return Err("rwv can't move a submodule along yet".to_owned());
+        }
+        if let Some(text) = texts().find(|text| lacks.contains(&text.id)) {
+            return Err(format!("its text {} isn't in the store", text.id));
+        }
+        Ok(places)
+    }
+
+    /// Every text it names.
+    fn texts(&self) -> impl Iterator<Item = &Tracked> {
+        let taken_up = self.taken_up.values().flat_map(|is| [&is.index, &is.file]);
+        let staged = taken_up.chain(self.stays_staged.values());
+        staged.chain(self.conflicts.values().flatten()).flatten()
+    }
+
+    /// Every path it names, or why no checkout can stand so.
+    fn paths(&self) -> Result<BTreeSet<&str>, String> {
+        for (path, stages) in &self.conflicts {
+            if self.stays_staged.contains_key(path) {
+                return Err(format!("{path} can't be in conflict and staged at once"));
+            }
+            if stages.iter().all(Option::is_none) {
+                return Err(format!(
+                    "{path} is in conflict, and no side has a file there"
+                ));
+            }
+        }
+        let named = self.conflicts.keys().chain(self.taken_up.keys());
+        Ok(named
+            .chain(self.stays_staged.keys())
+            .map(String::as_str)
+            .collect())
     }
 }
 
@@ -243,15 +356,19 @@ impl<C: LeadsTo> Change<C> {
                 sides.map(|sides| Self::File(OfFile { sides, mode }))
             }
             (Self::Checkout(one), Self::Checkout(next)) => {
-                let branch = joined(one.branch, next.branch.to)?;
                 let mut paths = one.paths;
                 for (path, [from, to]) in next.paths {
-                    let [_, now] = paths.entry(path).or_insert([from, None]);
+                    let [_, now] = paths.entry(path).or_insert_with(|| [from.clone(), from]);
                     *now = to;
                 }
-                paths.retain(|_, [from, to]| from != to);
+                paths.retain(|_, [from, to]| !from.is_as(to));
+                let branch = Between {
+                    to: next.branch.to,
+                    ..one.branch
+                };
+                let stays = branch.from == branch.to && paths.is_empty();
                 let at = one.at;
-                Some(Self::Checkout(OfCheckout { at, branch, paths }))
+                (!stays).then_some(Self::Checkout(OfCheckout { at, branch, paths }))
             }
             (_, next) => Some(next),
         }
@@ -351,7 +468,7 @@ pub struct Draft<C: LeadsTo> {
 enum Leads<C> {
     Ref(RefAt, Option<C>),
     File(FileAt, Option<Content>),
-    Checkout(CheckoutAt, BranchAt, C),
+    Checkout(CheckoutAt, BranchAt, C, Otherwise),
 }
 
 /// An act without where the branch it is of stands.
@@ -392,7 +509,19 @@ impl<C: LeadsTo> Draft<C> {
 
     /// Bring the checkout at `at`, which is on `branch`, to `to` with it.
     pub fn brings(&mut self, at: CheckoutAt, branch: BranchAt, to: C) {
-        self.leads.push(Leads::Checkout(at, branch, to));
+        self.brings_otherwise(at, branch, to, Otherwise::default());
+    }
+
+    /// As [`brings`](Self::brings), but for the paths that `otherwise` names.
+    /// What it names is in the store already.
+    pub fn brings_otherwise(
+        &mut self,
+        at: CheckoutAt,
+        branch: BranchAt,
+        to: C,
+        otherwise: Otherwise,
+    ) {
+        self.leads.push(Leads::Checkout(at, branch, to, otherwise));
     }
 }
 
@@ -494,8 +623,8 @@ fn following<C: LeadsTo>(
                 let sides = Between { at, from, to };
                 (Change::File(OfFile { sides, mode }), stays)
             }
-            Leads::Checkout(at, branch, to) => {
-                let it = match brought(asking, at, branch, to)? {
+            Leads::Checkout(at, branch, to, otherwise) => {
+                let it = match brought(asking, &at, &branch, &to, &otherwise)? {
                     Ok(it) => it,
                     Err(why) => return Ok(Planned::Refused(why)),
                 };
@@ -602,15 +731,17 @@ fn act<C: LeadsTo>(
 }
 
 /// What brings a checkout to `to`, or why nothing can. The checkout is on the
-/// branch, alone, and every path to be written stands as the commit has it.
+/// branch, alone, and every path to be written stands as the commit has it, or
+/// as `otherwise` says.
 fn brought<C: LeadsTo>(
     asking: &Snapshot<'_>,
-    at: CheckoutAt,
-    branch: BranchAt,
-    to: C,
+    at: &CheckoutAt,
+    branch: &BranchAt,
+    to: &C,
+    otherwise: &Otherwise,
 ) -> Result<Result<OfCheckout<C>, String>, Unread> {
-    let at = snapshot::checkout_named(&at);
-    let RefAt::Branch(branch) = snapshot::named(&RefAt::Branch(branch)) else {
+    let at = snapshot::checkout_named(at);
+    let RefAt::Branch(branch) = snapshot::named(&RefAt::Branch(branch.clone())) else {
         unreachable!("naming a branch leaves it one");
     };
     let of = RefAt::Branch(branch.clone());
@@ -627,22 +758,91 @@ fn brought<C: LeadsTo>(
             "{at} can't go to a commit that isn't made yet"
         )));
     };
+    let refused = |why: String| Ok(Err(format!("{at}: {why}")));
+    let store = &branch.store;
+    let mut paths = match asking.places(store, [&first, &last], otherwise)? {
+        Ok(places) => places,
+        Err(why) => return refused(why),
+    };
+    let from_there = |(path, [from, _]): (&String, &[Place; 2])| (path.clone(), from.clone());
+    let stand = asking.stand(&at, store, &paths.iter().map(from_there).collect())?;
+    let in_the_way = stand.closed.or_else(|| {
+        let (path, why) = stand.differ.into_iter().next()?;
+        Some(format!("{path}: {why}"))
+    });
+    if let Some(why) = in_the_way {
+        return refused(why);
+    }
+    for (path, stages) in stand.conflicts {
+        if let Some([from, _]) = paths.get_mut(&path) {
+            if let Some(file) = from.file().cloned() {
+                *from = Place::InConflict { file, stages };
+            }
+        }
+    }
+    paths.retain(|_, [from, to]| !from.is_as(to));
+    let to = to.clone();
     let branch = Between {
         at: branch,
         from,
         to,
     };
-    let paths = asking.brings(&branch.at.store, &first, &last)?;
     let it = OfCheckout { at, branch, paths };
-    let stand = asking.stand(&it.at, &it.branch.at.store, &it.side(0))?;
-    let in_the_way = stand.closed.or_else(|| {
-        let (path, why) = stand.differ.into_iter().next()?;
-        Some(format!("{path}: {why}"))
-    });
-    Ok(match in_the_way {
-        Some(why) => Err(format!("{}: {why}", it.at)),
+    Ok(match it.only_staged() {
+        Some(why) => Err(why),
         None => Ok(it),
     })
+}
+
+impl Snapshot<'_> {
+    /// Why [`Draft::brings_otherwise`] would be refused with the same, `None`
+    /// where it wouldn't be by itself. What this asks isn't asked again for it.
+    pub fn why_not_brought<C: LeadsTo>(
+        &self,
+        at: &CheckoutAt,
+        branch: &BranchAt,
+        to: &C,
+        otherwise: &Otherwise,
+    ) -> Option<String> {
+        match brought(self, at, branch, to, otherwise) {
+            Ok(it) => it.err(),
+            Err(unread) => Some(snapshot::said(&unread)),
+        }
+    }
+
+    /// Every path that changes between the two commits or that `otherwise`
+    /// names, from how it stands to how it's to stand, or why that can't be.
+    fn places(
+        &self,
+        store: &StoreAt,
+        [first, last]: [&CommitId; 2],
+        otherwise: &Otherwise,
+    ) -> Result<Result<BTreeMap<String, [Place; 2]>, String>, Unread> {
+        let of = (first.clone(), last.clone(), otherwise.clone());
+        self.kept_places(store, of, || {
+            let mut same = match otherwise.paths() {
+                Ok(named) => named,
+                Err(why) => return Ok(Err(why)),
+            };
+            let texts: BTreeSet<&str> = otherwise.texts().map(|text| text.id.as_str()).collect();
+            let lacks = match texts.is_empty() {
+                true => Vec::new(),
+                false => self.lacks(store, &texts)?,
+            };
+            let mut paths = self.brings(store, first, last)?;
+            same.retain(|path| !paths.contains_key(*path));
+            if !same.is_empty() {
+                let has = self.has(store, last, &same)?;
+                paths.extend(has.into_iter().map(|(path, is)| (path, [is.clone(), is])));
+            }
+            let placed = paths.into_iter().map(|(path, sides)| {
+                let places = otherwise.places(&path, sides, &lacks);
+                let places = places.map_err(|why| format!("{path}: {why}"))?;
+                Ok((path, places))
+            });
+            Ok(placed.collect())
+        })
+    }
 }
 
 /// Why `changes` can't be made together. A store moves its refs all or none, so
@@ -660,6 +860,9 @@ fn clash<C: LeadsTo>(
                 refs.insert((it.at.store(), weave.full_name(&it.at)?), it);
             }
             Change::Checkout(it) => {
+                if let Some(why) = it.only_staged() {
+                    return Ok(Some(why));
+                }
                 if let Some(other) = brought.insert(&it.branch.at.store, &it.at) {
                     return Ok(Some(format!(
                         "{} and {other} have one store, and rwv can't move both in one go yet",
@@ -926,11 +1129,28 @@ impl<C: LeadsTo> Change<C> {
                 (side(from), side(to))
             }
             Self::Checkout(it) => {
-                let tip = |of: &C| Into::<Commit>::into(of.clone()).to_string();
-                let at = &it.branch.at.branch;
-                let paths = it.paths.len();
-                let to = format!("{}, on {at}, with {paths} paths", tip(&it.branch.to));
-                (tip(&it.branch.from), to)
+                let side = |of: &C, places: Places| {
+                    let tip = Into::<Commit>::into(of.clone()).to_string();
+                    let otherwise = places.iter().filter_map(|(path, placed)| match placed {
+                        Place::Committed(_) => None,
+                        Place::Named(is) => {
+                            let is = match (&is.index, &is.file) {
+                                (Some(index), Some(file)) if index == file => "staged",
+                                (Some(_), Some(_)) => "edited",
+                                (Some(_), None) => "removed",
+                                (None, Some(_)) => "not staged",
+                                (None, None) => "staged to go",
+                            };
+                            Some(format!(", {path} {is}"))
+                        }
+                        Place::InConflict { .. } => Some(format!(", {path} in conflict")),
+                    });
+                    tip + &otherwise.collect::<String>()
+                };
+                let from = side(&it.branch.from, it.side(0));
+                let to = side(&it.branch.to, it.side(1));
+                let (at, paths) = (&it.branch.at.branch, it.paths.len());
+                (from, format!("{to}, on {at}, with {paths} paths"))
             }
         }
     }

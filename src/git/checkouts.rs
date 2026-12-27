@@ -4,12 +4,15 @@
 use super::argv::GitArg;
 use super::nested::is_repository_folder;
 use super::untouched::{changed_between, Entry};
-use super::{topology, GitVcs, GITLINK};
+use super::{topology, tree_entries, GitVcs};
 use crate::path_spelling::native_relative;
-use crate::vcs::{CommitId, Paths, ReadsCheckouts, Stand, Tracked, VcsError, WritesCheckouts};
+use crate::vcs::{
+    CommitId, Paths, Place, Places, ReadsCheckouts, Stages, Stand, Tracked, VcsError,
+    WritesCheckouts,
+};
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::writer::effects::Numbered;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub fn checkouts() -> &'static dyn WritesCheckouts {
@@ -23,54 +26,95 @@ impl ReadsCheckouts for GitVcs {
         from: &CommitId,
         to: &CommitId,
     ) -> Result<BTreeMap<String, [Option<Tracked>; 2]>, VcsError> {
-        let refused = |path: &str, why| VcsError::unreadable(&store.0, format!("{path}: {why}"));
         let tracked = |entry: Entry| Tracked {
             mode: entry.mode,
             id: entry.id,
         };
-        let mut brings = BTreeMap::new();
-        for (path, sides) in changed_between(&store.0, from.as_str(), to.as_str())? {
-            if path.contains(char::REPLACEMENT_CHARACTER) {
-                return Err(refused(&path, "rwv can't write a name that isn't UTF-8"));
-            }
-            if sides.iter().flatten().any(|side| side.mode == GITLINK) {
-                return Err(refused(&path, "rwv can't move a submodule along yet"));
-            }
-            brings.insert(path, sides.map(|side| side.map(tracked)));
-        }
-        Ok(brings)
+        let changed = changed_between(&store.0, from.as_str(), to.as_str())?;
+        let changed = changed.into_iter();
+        Ok(changed
+            .map(|(path, sides)| (path, sides.map(|side| side.map(tracked))))
+            .collect())
     }
 
-    fn stand(&self, at: &CheckoutAt, paths: &Paths) -> Result<Stand, VcsError> {
+    fn has(
+        &self,
+        store: &StoreAt,
+        commit: &CommitId,
+        paths: &BTreeSet<&str>,
+    ) -> Result<Paths, VcsError> {
+        let has = tree_entries(&store.0, commit, paths)?;
+        let tracked = |entry: &String| {
+            let mut told = entry.split(' ');
+            let (mode, id) = (told.next()?.to_owned(), told.nth(1)?.to_owned());
+            Some(Tracked { mode, id })
+        };
+        let of = |path: &&str| ((*path).to_owned(), has.get(*path).and_then(tracked));
+        Ok(paths.iter().map(of).collect())
+    }
+
+    fn lacks(&self, store: &StoreAt, texts: &BTreeSet<&str>) -> Result<Vec<String>, VcsError> {
+        let args = ["cat-file", "--batch-check=%(objecttype)"];
+        let ids: String = texts.iter().map(|id| format!("{id}\n")).collect();
+        let kinds = GitVcs::run_with_stdin(args, &store.0, ids.as_bytes())?;
+        let kinds: Vec<&str> = kinds.lines().collect();
+        if kinds.len() != texts.len() {
+            let why = format!("git told {} of {} texts", kinds.len(), texts.len());
+            return Err(VcsError::unreadable(&store.0, why));
+        }
+        let lacks = texts.iter().zip(kinds).filter(|(_, kind)| *kind != "blob");
+        Ok(lacks.map(|(id, _)| (*id).to_owned()).collect())
+    }
+
+    fn stand(&self, at: &CheckoutAt, paths: &Places) -> Result<Stand, VcsError> {
         let mut stand = Stand {
             closed: closed(&at.0)?,
-            differ: BTreeMap::new(),
+            ..Stand::default()
         };
         let mut noted = entries_in(&at.0, None)?;
         let mut files = Paths::new();
-        for (path, side) in paths {
+        for (path, placed) in paths {
             let on_disk = at.0.join(native_relative(path)).symlink_metadata();
-            let is_noted = match (noted.remove(path), side) {
-                (None, None) => true,
-                (Some(noted), Some(side)) => noted.entry.as_ref() == Some(side),
-                _ => false,
+            let side = placed.file();
+            let (is_noted, conflict) = match (noted.remove(path), placed) {
+                (None, Place::InConflict { .. }) => (false, None),
+                (None, _) => (placed.index().is_none(), None),
+                (Some(noted), Place::InConflict { stages, .. }) => {
+                    (noted.stages.as_ref() == Some(stages), None)
+                }
+                (Some(noted), Place::Committed(Some(_))) if noted.stages.is_some() => {
+                    (true, noted.stages)
+                }
+                (Some(noted), _) => {
+                    let is = placed.index();
+                    (is.is_some() && noted.entry.as_ref() == is, None)
+                }
             };
             let why = if let Some(why) = self.in_the_way(at, path) {
                 why
             } else if !is_noted {
-                "what is staged isn't what the commit has".to_owned()
+                match placed {
+                    Place::Committed(_) => "what is staged isn't what the commit has",
+                    Place::Named(_) => "it isn't staged as the plan has it",
+                    Place::InConflict { .. } => "it's no longer in conflict as it was",
+                }
+                .to_owned()
             } else if side.is_none() && on_disk.is_ok() {
                 "a file that git doesn't track stands there".to_owned()
             } else {
-                files.extend(side.is_some().then(|| (path.clone(), side.clone())));
+                files.extend(side.map(|side| (path.clone(), Some(side.clone()))));
+                stand
+                    .conflicts
+                    .extend(conflict.map(|of| (path.clone(), of)));
                 continue;
             };
             stand.differ.insert(path.clone(), why);
         }
-        let changed = changed_since(&at.0, &files)?.into_iter();
-        stand
-            .differ
-            .extend(changed.map(|path| (path, "it was changed or removed".to_owned())));
+        for path in changed_since(&at.0, &files)? {
+            stand.conflicts.remove(&path);
+            let why = "it was changed or removed".to_owned();
+            stand.differ.insert(path, why);
+        }
         Ok(stand)
     }
 
@@ -125,13 +169,14 @@ impl WritesCheckouts for GitVcs {
         &self,
         _: &Numbered,
         at: &CheckoutAt,
-        paths: &Paths,
+        paths: &Places,
         index: &Path,
     ) -> Result<(), VcsError> {
         let marked = entries_in(&at.0, Some(index))?;
+        let is_there = |of: &Place| of.index().is_some();
         let marked = marked
             .iter()
-            .filter(|(path, noted)| noted.assumed && paths.get(*path).is_some_and(Option::is_some));
+            .filter(|(path, noted)| noted.assumed && paths.get(*path).is_some_and(is_there));
         let marked: String = marked.map(|(path, _)| format!("{path}\0")).collect();
         note(&at.0, paths, index)?;
         if !marked.is_empty() {
@@ -171,10 +216,11 @@ fn closed(dir: &Path) -> Result<Option<String>, VcsError> {
     Ok(None)
 }
 
-/// An entry of an index. `entry` is `None` where it has more than one version,
-/// or a sparse checkout leaves it out.
+/// What an index has of a path. `entry` is `None` where it is in conflict, or
+/// a sparse checkout leaves it out.
 struct Noted {
     entry: Option<Tracked>,
+    stages: Option<Stages>,
     assumed: bool,
 }
 
@@ -193,15 +239,23 @@ fn entries_in(dir: &Path, index: Option<&Path>) -> Result<BTreeMap<String, Noted
         let [tag, mode, id, stage] = told[..] else {
             return Err(unread());
         };
-        let is_whole = stage == "0" && !tag.eq_ignore_ascii_case("s");
-        let noted = Noted {
-            entry: is_whole.then(|| Tracked {
-                mode: mode.to_owned(),
-                id: id.to_owned(),
-            }),
-            assumed: tag.chars().all(char::is_lowercase),
+        let tracked = Tracked {
+            mode: mode.to_owned(),
+            id: id.to_owned(),
         };
-        entries.insert(path.to_owned(), noted);
+        let noted = entries.entry(path.to_owned()).or_insert_with(|| Noted {
+            entry: None,
+            stages: None,
+            assumed: tag.chars().all(char::is_lowercase),
+        });
+        match stage {
+            "0" => noted.entry = (!tag.eq_ignore_ascii_case("s")).then_some(tracked),
+            _ => {
+                let stage: usize = stage.parse().map_err(|_| unread())?;
+                let stages = noted.stages.get_or_insert_default();
+                *stages.get_mut(stage - 1).ok_or_else(unread)? = Some(tracked);
+            }
+        }
     }
     Ok(entries)
 }
@@ -231,15 +285,27 @@ fn refresh(dir: &Path, index: &Path) -> Result<(), VcsError> {
     }
 }
 
-fn note(dir: &Path, paths: &Paths, index: &Path) -> Result<(), VcsError> {
-    let ids = paths.values().flatten();
-    let nothing = "0".repeat(ids.map(|side| side.id.len()).next().unwrap_or(40));
-    let goes = paths.iter().filter(|(_, side)| side.is_none());
-    // A name that goes makes room for one below it.
+fn note(dir: &Path, paths: &Places, index: &Path) -> Result<(), VcsError> {
+    let any = paths
+        .values()
+        .flat_map(|side| side.stages().into_iter().flatten().flatten())
+        .chain(paths.values().filter_map(Place::index));
+    let nothing = "0".repeat(any.map(|side| side.id.len()).next().unwrap_or(40));
+    let goes = paths.iter().filter(|(_, side)| side.index().is_none());
+    // A name that goes makes room for one below it, and an entry for stages.
     let goes = goes.map(|(path, _)| format!("0 {nothing}\t{path}\0"));
-    let comes = paths.iter().filter_map(|(path, side)| {
-        let Tracked { mode, id } = side.as_ref()?;
-        Some(format!("{mode} {id}\t{path}\0"))
+    let comes = paths.iter().flat_map(|(path, side)| {
+        let entry = |stage: usize, of: &Tracked| {
+            let Tracked { mode, id } = of;
+            format!("{mode} {id} {stage}\t{path}\0")
+        };
+        match side.stages() {
+            Some(stages) => (1..)
+                .zip(stages)
+                .filter_map(|(n, of)| Some(entry(n, of.as_ref()?)))
+                .collect(),
+            None => Vec::from_iter(side.index().map(|of| entry(0, of))),
+        }
     });
     let lines: String = goes.chain(comes).collect();
     let args = ["update-index", "-z", "--index-info"];
@@ -265,7 +331,10 @@ impl OfItsOwn {
             at: folder.path().join("index"),
             _folder: folder,
         };
-        note(dir, paths, &index.at)?;
+        let committed = |(path, side): (&String, &Option<Tracked>)| {
+            (path.clone(), Place::Committed(side.clone()))
+        };
+        note(dir, &paths.iter().map(committed).collect(), &index.at)?;
         Ok(index)
     }
 

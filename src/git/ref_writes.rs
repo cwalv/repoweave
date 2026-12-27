@@ -132,6 +132,7 @@ impl RefWrites for GitVcs {
         _: &Numbered,
         store: &StoreAt,
         commits: &BTreeSet<CommitId>,
+        beside: &BTreeSet<&str>,
         text: &str,
     ) -> Result<Vec<CommitId>, VcsError> {
         let store = &store.0;
@@ -149,7 +150,9 @@ impl RefWrites for GitVcs {
                 }
             }
         }
-        let tree = GitVcs::run_with_stdin(["mktree"], store, b"")?;
+        let beside = beside.iter().map(|id| format!("100644 blob {id}\t{id}\n"));
+        let beside: String = beside.collect();
+        let tree = GitVcs::run_with_stdin(["mktree"], store, beside.as_bytes())?;
         let mut commit = format!("tree {}\n", tree.trim());
         for parent in &parents {
             commit.push_str(&format!("parent {parent}\n"));

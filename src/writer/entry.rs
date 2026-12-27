@@ -9,7 +9,7 @@ use crate::plan::afterwards::{Act, AtRemote, Does, Sent, Tool};
 use crate::plan::{Between, Change, Content, FileAt, OfCheckout, OfFile};
 use crate::state_file::OwnFile;
 use crate::vcs::{
-    BackupName, CommitId, Process, RawRefName, RemoteHandle, RestorePointMark, Tracked,
+    BackupName, CommitId, Place, Process, RawRefName, RemoteHandle, RestorePointMark,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, EntryAt, PathAt, RefAt};
 use crate::whose::change::{RemoteBranchAt, RootAt, StoreAt};
@@ -193,7 +193,7 @@ enum Spelled {
         branch: RawRefName,
         from: CommitId,
         to: CommitId,
-        paths: BTreeMap<String, [Option<Tracked>; 2]>,
+        paths: BTreeMap<String, [Place; 2]>,
     },
 }
 

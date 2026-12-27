@@ -1087,19 +1087,26 @@ impl Run<'_, '_> {
                     .flat_map(|act| act.commits_in(store)),
             )
             .collect();
-        self.hold_these(store, &commits, text)
+        let checkouts = entry.changes.iter().filter_map(checkout_of);
+        let beside = checkouts
+            .filter(|it| it.branch.at.store.0 == store)
+            .flat_map(OfCheckout::texts_beside)
+            .map(|text| text.id.as_str())
+            .collect();
+        self.hold_these(store, &commits, &beside, text)
     }
 
     fn hold_these(
         &self,
         store: &Path,
         commits: &BTreeSet<CommitId>,
+        beside: &BTreeSet<&str>,
         text: &str,
     ) -> Result<(), VcsError> {
         let store = StoreAt(store.to_path_buf());
         let refs = self.writer.refs;
         let made = self.effects.make("make what holds the commits", |by| {
-            refs.make_hold(by, &store, commits, text)
+            refs.make_hold(by, &store, commits, beside, text)
         })?;
         for id in made {
             let ready = self.prepared("lock what holds them", |by| {

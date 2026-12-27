@@ -225,7 +225,7 @@ impl Run<'_, '_> {
         let text = format!("{ENDED} {}\n\n{text}", unreadable.id());
         let mut why = Vec::new();
         for store in own.iter().chain(&head.needs.stores) {
-            match self.hold_these(store, &BTreeSet::new(), &text) {
+            match self.hold_these(store, &BTreeSet::new(), &BTreeSet::new(), &text) {
                 Ok(()) => return Ok(StoreAt(store.clone())),
                 Err(e) => why.push(format!("{}: {e:#}", store.display())),
             }

@@ -64,13 +64,15 @@ pub enum Logged {
 }
 
 pub trait RefWrites: StandingRefs {
-    /// Make what holds `commits` in `store`, with `text` beside them, once each
-    /// that this answers is held by [`prepare_to_hold`](Self::prepare_to_hold).
+    /// Make what holds `commits` and the files `beside` them in `store`, with
+    /// `text`, once each that this answers is held by
+    /// [`prepare_to_hold`](Self::prepare_to_hold).
     fn make_hold(
         &self,
         by: &Numbered,
         store: &StoreAt,
         commits: &BTreeSet<CommitId>,
+        beside: &BTreeSet<&str>,
         text: &str,
     ) -> Result<Vec<CommitId>, VcsError>;
 

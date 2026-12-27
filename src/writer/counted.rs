@@ -5,7 +5,7 @@
 #[cfg(feature = "test-pause")]
 mod tests {
     use crate::plan::snapshot::Snapshot;
-    use crate::plan::{Draft, Planned};
+    use crate::plan::{Draft, Otherwise, Planned};
     use crate::vcs::{CommitId, RawRefName};
     use crate::whose::change::{BranchAt, RefAt, StoreAt};
     use crate::writer::effects::Watch;
@@ -94,6 +94,22 @@ mod tests {
         let mut typed = weave.typed(&deed);
         typed.kept_in = store(&weave, 0);
         match deed.as_str() {
+            "asks" | "brings" => {
+                let (at, on, to) = (
+                    weave.member(),
+                    weave.members_branch(),
+                    weave.commit("a", "after"),
+                );
+                let otherwise = Otherwise::default();
+                let planned = crate::plan::planned(&writer.snapshot(), &|now, mut draft| {
+                    if deed == "asks" {
+                        assert_eq!(now.why_not_brought(&at, &on, &to, &otherwise), None);
+                    }
+                    draft.brings(at.clone(), on.clone(), to.clone());
+                    Ok(Planned::Plan(draft))
+                });
+                assert!(matches!(planned, Ok(Planned::Plan(_))), "{planned:?}");
+            }
             "end" => {
                 let stores = (0..size.stores).map(|n| store(&weave, n).0).collect();
                 let weave = false;
@@ -196,6 +212,15 @@ mod tests {
         killed.gits("killed");
         assert_eq!(killed.weave.entry_files().len(), 1);
         [write, undo, killed.gits("end")]
+    }
+
+    #[test]
+    fn to_ask_whether_a_checkout_can_be_brought_starts_no_git_twice() {
+        let size = Size { stores: 1, refs: 1 };
+        let counted = Counted::new(size, &[]);
+        let brings = by_step(&counted.gits("brings"));
+        assert!(brings.len() > 5, "{brings:?}");
+        assert_eq!(by_step(&counted.gits("asks")), brings);
     }
 
     #[test]

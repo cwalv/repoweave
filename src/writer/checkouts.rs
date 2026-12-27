@@ -41,7 +41,7 @@ pub(super) struct OnDisk {
     pub(super) index: PathBuf,
     /// The index as it stood.
     was: Option<Seen>,
-    /// The same paths as the change has.
+    /// Of each file that the change writes or takes away.
     paths: BTreeMap<String, [Option<Seen>; 2]>,
 }
 
@@ -156,7 +156,7 @@ impl Run<'_, '_> {
         let (files, to) = (self.writer.files, &it.branch.to);
         self.effects
             .make("lay the texts of a checkout aside", |by| {
-                files.lay(by, &it.at, to, &it.side(1), &new)
+                files.lay(by, &it.at, to, &it.files(), &new)
             })
             .map_err(|e| format!("{}: {e:#}", it.at))?;
         self.effects.make("have them on the disk", disk::flush);
@@ -171,8 +171,8 @@ impl Run<'_, '_> {
             self.lock_index(&index, &laid.id)?;
             let new = Aside::within(&it.at.0, &laid.id).new_texts();
             let mut paths = BTreeMap::new();
-            for (path, [_, to]) in &it.paths {
-                let name = native_relative(path);
+            for (path, to) in it.files() {
+                let name = native_relative(&path);
                 let said = |why| format!("{path} in {}: {why}", it.at);
                 let laid = Seen::at(&new.join(&name)).map_err(said)?;
                 if laid.is_some() != to.is_some() {
@@ -180,7 +180,7 @@ impl Run<'_, '_> {
                 }
                 // One that can't be read is the look's to name.
                 let stands = Seen::at(&it.at.0.join(&name)).unwrap_or(None);
-                paths.insert(path.clone(), [stands, laid]);
+                paths.insert(path, [stands, laid]);
             }
             let was = Seen::at(&index)?;
             Ok(OnDisk { index, was, paths })
@@ -349,8 +349,9 @@ impl Run<'_, '_> {
 #[cfg(test)]
 mod tests {
     use crate::plan::afterwards::Ground;
-    use crate::plan::{Change, OfCheckout, Plan, Planned};
-    use crate::vcs::{CommitId, RawRefName};
+    use crate::plan::snapshot::Snapshot;
+    use crate::plan::{Change, OfCheckout, Otherwise, Plan, Planned};
+    use crate::vcs::{CommitId, RawRefName, Stands, Tracked};
     use crate::whose::change::{BranchAt, CheckoutAt, RefAt, Thing};
     use crate::writer::effects::Watch;
     use crate::writer::on_disk::sample::{below, git, Kind, Side, Weave};
@@ -403,13 +404,26 @@ mod tests {
         (CheckoutAt(b), to)
     }
 
-    fn plan_to(weave: &Weave, at: &CheckoutAt, to: &CommitId) -> Planned<Plan> {
-        let branch = BranchAt {
+    fn main_of_b(weave: &Weave) -> BranchAt {
+        BranchAt {
             store: weave.store("b"),
             branch: RawRefName::new("main"),
-        };
+        }
+    }
+
+    fn plan_to(weave: &Weave, at: &CheckoutAt, to: &CommitId) -> Planned<Plan> {
+        plan_otherwise(weave, at, to, &Otherwise::default())
+    }
+
+    fn plan_otherwise(
+        weave: &Weave,
+        at: &CheckoutAt,
+        to: &CommitId,
+        otherwise: &Otherwise,
+    ) -> Planned<Plan> {
         let planned = crate::plan::planned(&weave.writer().snapshot(), &|_, mut draft| {
-            draft.brings(at.clone(), branch.clone(), to.clone());
+            let (at, branch) = (at.clone(), main_of_b(weave));
+            draft.brings_otherwise(at, branch, to.clone(), otherwise.clone());
             Ok(Planned::Plan(draft))
         });
         planned.unwrap()
@@ -588,6 +602,277 @@ mod tests {
             let why = refused(&weave, &at, &to);
             assert!(why.contains(path), "{n}: {why}");
         }
+    }
+
+    /// A text in the store of "b" that no commit has.
+    fn text_of_none(weave: &Weave, text: &str) -> Tracked {
+        let file = weave.dir.join("text-of-none");
+        std::fs::write(&file, text).unwrap();
+        let args = ["hash-object", "-w", "--no-filters", file.to_str().unwrap()];
+        Tracked {
+            mode: "100644".to_owned(),
+            id: git(&weave.dir.join("b"), &args),
+        }
+    }
+
+    fn named<T: Clone>(all: &[(&str, T)]) -> BTreeMap<String, T> {
+        let all = all
+            .iter()
+            .map(|(path, is)| ((*path).to_owned(), is.clone()));
+        all.collect()
+    }
+
+    /// The clone "b" with paths of every sort beside what a commit has, the
+    /// commit it can go to with them named, and one after that.
+    struct Sorts {
+        at: CheckoutAt,
+        to: CommitId,
+        then: CommitId,
+        otherwise: Otherwise,
+    }
+
+    fn sorts(weave: &Weave) -> Sorts {
+        let from: [(&str, &[u8]); 8] = [
+            ("added", b"marks\n"),
+            ("answered", b"marks\n"),
+            ("conflict", b"tip\n"),
+            ("generated", b"old\n"),
+            ("goes", b"tip\n"),
+            ("same", b"same\n"),
+            ("staged", b"tip\n"),
+            ("stays", b"stays\n"),
+        ];
+        let (at, to) = between(weave, &from, |b| {
+            write(
+                b,
+                &[
+                    ("added", b"answer and more\n"),
+                    ("answered", b"answer\n"),
+                    ("conflict", b"<<<\n"),
+                    ("copied", b"copied\n"),
+                    ("generated", b"new\n"),
+                    ("goes", b"still\n"),
+                    ("onesided", b"<<< gone\n"),
+                    ("staged", b"from to\n"),
+                ],
+            );
+        });
+        let b = &at.0;
+        git(b, &["checkout", "-q", "--detach", to.as_str()]);
+        write(b, &[("conflict", b"resolved\n"), ("same", b"changed\n")]);
+        git(b, &["rm", "-q", "onesided"]);
+        git(b, &["commit", "-q", "-a", "-m", "then"]);
+        let then = CommitId::parse(&git(b, &["rev-parse", "HEAD"])).unwrap();
+        git(b, &["checkout", "-q", "main"]);
+
+        let answer: &[u8] = b"answer\n";
+        write(b, &[("added", answer), ("answered", answer)]);
+        write(b, &[("staged", b"answer\nother\n")]);
+        git(b, &["add", "added", "answered", "staged"]);
+        git(b, &["rm", "-q", "goes"]);
+        write(b, &[("generated", b"rwv's\n"), ("copied", b"copied\n")]);
+
+        let of = |text| Some(text_of_none(weave, text));
+        let [base, ours, theirs] = ["base", "ours", "theirs"].map(of);
+        let alike = |text| Stands::alike(of(text));
+        let apart = |index, file| Stands { index, file };
+        let otherwise = Otherwise {
+            conflicts: named(&[
+                ("conflict", [base.clone(), ours.clone(), theirs.clone()]),
+                ("onesided", [base, None, theirs.clone()]),
+                ("same", [None, ours, theirs]),
+            ]),
+            taken_up: named(&[
+                ("added", alike("answer\n")),
+                ("answered", alike("answer\n")),
+                ("copied", apart(None, of("copied\n"))),
+                ("generated", apart(of("old\n"), of("rwv's\n"))),
+                ("goes", Stands::alike(None)),
+                ("staged", alike("answer\nother\n")),
+            ]),
+            stays_staged: named(&[("goes", None), ("staged", of("mended\n"))]),
+        };
+        Sorts {
+            at,
+            to,
+            then,
+            otherwise,
+        }
+    }
+
+    /// The files, what the index has, and what git makes of both.
+    fn state(at: &CheckoutAt) -> (BTreeMap<PathBuf, Vec<u8>>, String, String) {
+        let mut files = everything(&at.0);
+        files.retain(|file, _| file.strip_prefix(at.0.join(".git")).is_err());
+        (files, git(&at.0, &["ls-files", "-s"]), status(&at.0))
+    }
+
+    fn undo(weave: &Weave) {
+        let writer = weave.writer();
+        let kept = writer.finished(&weave.store("a")).unwrap();
+        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        writer.write(&undo, &weave.typed("undo")).this.unwrap();
+    }
+
+    #[test]
+    fn conflicts_and_staged_texts_come_to_stand_as_named_and_an_undo_takes_them_back() {
+        let (_dir, weave) = made();
+        let Sorts {
+            at,
+            to,
+            then,
+            otherwise,
+        } = sorts(&weave);
+        let first = state(&at);
+        let Planned::Plan(plan) = plan_otherwise(&weave, &at, &to, &otherwise) else {
+            panic!("no plan");
+        };
+        let said = plan.to_string();
+        let named = "added staged, copied not staged, generated edited, staged staged to ";
+        assert!(said.contains(named), "{said}");
+        let named = "conflict in conflict, onesided in conflict, same in conflict, staged staged, \
+                     on main, with 7 paths";
+        assert!(said.contains(named), "{said}");
+        let since = |path: &str| at.0.join(path).metadata().unwrap().modified().unwrap();
+        let untouched = ["answered", "copied", "same"];
+        let before = untouched.map(since);
+        let went = weave.writer().write(&plan, &weave.typed("write")).this;
+        let told = went.unwrap().unwrap().told;
+        assert!(told.iter().all(|told| told.became == Became::Written));
+        let second = state(&at);
+        assert_eq!(
+            second.2, "UU conflict\nD  goes\nDU onesided\nAA same\nM  staged",
+            "{said}"
+        );
+        for (path, text) in [
+            ("added", "answer and more\n"),
+            ("conflict", "<<<\n"),
+            ("generated", "new\n"),
+            ("onesided", "<<< gone\n"),
+            ("staged", "mended\n"),
+        ] {
+            assert_eq!(std::fs::read_to_string(at.0.join(path)).unwrap(), text);
+        }
+        assert_eq!(untouched.map(since), before);
+        for (n, stage) in otherwise.conflicts["conflict"].iter().enumerate() {
+            let id = git(&at.0, &["rev-parse", &format!(":{}:conflict", n + 1)]);
+            assert_eq!(id, stage.as_ref().unwrap().id);
+        }
+
+        brought(&weave, &at, &then);
+        assert_eq!(status(&at.0), "D  goes\nM  staged");
+        undo(&weave);
+        assert_eq!(state(&at), second);
+        // Nothing but what an entry holds has the person's texts by now.
+        git(&at.0, &["gc", "-q", "--prune=now"]);
+        let writer = weave.writer();
+        let finished = writer.finished(&weave.store("a")).unwrap();
+        let of_first = finished
+            .iter()
+            .flatten()
+            .find(|entry| entry.takes_back().is_none() && entry.changes() == plan.changes());
+        let back = writer.taking_back(of_first.unwrap()).unwrap();
+        writer.write(&back, &weave.typed("undo")).this.unwrap();
+        assert_eq!(state(&at), first);
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn what_cannot_be_brought_as_named_is_refused_in_the_words_the_question_gives() {
+        type Changes<'t> = &'t dyn Fn(&Path, &mut Otherwise);
+        let submodule = || {
+            Some(Tracked {
+                mode: "160000".to_owned(),
+                id: "1".repeat(40),
+            })
+        };
+        let ways: [(&str, Changes<'_>); 13] = [
+            ("conflict: it was changed", &|b, _| {
+                write(b, &[("conflict", b"edited\n")]);
+            }),
+            ("conflict can't be in conflict and staged", &|_, named| {
+                named.stays_staged.insert("conflict".to_owned(), None);
+            }),
+            ("conflict is in conflict, and no side", &|_, named| {
+                named
+                    .conflicts
+                    .insert("conflict".to_owned(), [None, None, None]);
+            }),
+            ("gone: it's in conflict, and the new commit", &|_, named| {
+                let stages = named.conflicts["conflict"].clone();
+                named.conflicts.insert("gone".to_owned(), stages);
+            }),
+            ("conflict: rwv can't move a submodule", &|_, named| {
+                named.conflicts.get_mut("conflict").unwrap()[1] = submodule();
+            }),
+            ("staged: its text 2222", &|_, named| {
+                let staged = named.stays_staged.get_mut("staged").unwrap();
+                staged.as_mut().unwrap().id = "2".repeat(40);
+            }),
+            ("generated: its text 2222", &|_, named| {
+                let generated = named.taken_up.get_mut("generated").unwrap();
+                generated.file.as_mut().unwrap().id = "2".repeat(40);
+            }),
+            ("answered: it was changed", &|b, _| {
+                write(b, &[("answered", b"another\n")]);
+            }),
+            ("answered: it isn't staged", &|b, _| {
+                drop(git(b, &["reset", "-q", "answered"]));
+            }),
+            ("copied: it isn't staged", &|b, _| {
+                drop(git(b, &["add", "copied"]));
+            }),
+            ("added: what is staged", &|_, named| {
+                named.taken_up.remove("added");
+            }),
+            ("goes: a file", &|b, _| write(b, &[("goes", b"again\n")])),
+            ("it's sparse", &|b, _| {
+                drop(git(b, &["config", "core.sparseCheckout", "true"]));
+            }),
+        ];
+        for (said, changes) in ways {
+            let (_dir, weave) = made();
+            let Sorts {
+                at,
+                to,
+                mut otherwise,
+                ..
+            } = sorts(&weave);
+            let writer = weave.writer();
+            let now = writer.snapshot();
+            let asks = |now: &Snapshot<'_>, otherwise: &Otherwise| {
+                now.why_not_brought(&at, &main_of_b(&weave), &to, otherwise)
+            };
+            assert_eq!(asks(&now, &otherwise), None);
+            changes(&at.0, &mut otherwise);
+            let before = everything(&at.0);
+            let Planned::Refused(why) = plan_otherwise(&weave, &at, &to, &otherwise) else {
+                panic!("{said}: it was planned");
+            };
+            assert!(why.contains(said), "{said}: {why}");
+            assert_eq!(asks(&writer.snapshot(), &otherwise), Some(why));
+            assert_eq!(everything(&at.0), before, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_checkout_that_stays_on_its_commit_is_not_only_staged_in() {
+        let (_dir, weave) = made();
+        let Sorts { at, otherwise, .. } = sorts(&weave);
+        let tip = CommitId::parse(&git(&at.0, &["rev-parse", "main"])).unwrap();
+        let conflicts = named(&[("same", otherwise.conflicts["same"].clone())]);
+        let otherwise = Otherwise {
+            conflicts,
+            ..Otherwise::default()
+        };
+        let Planned::Refused(why) = plan_otherwise(&weave, &at, &tip, &otherwise) else {
+            panic!("it was planned");
+        };
+        assert!(why.contains("stays on its commit"), "{why}");
+        let Planned::Plan(nothing) = plan_to(&weave, &at, &tip) else {
+            panic!("no plan");
+        };
+        assert!(nothing.does_nothing(), "{nothing}");
     }
 
     #[test]

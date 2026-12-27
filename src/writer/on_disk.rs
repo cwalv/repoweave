@@ -217,7 +217,8 @@ pub(crate) mod sample {
                     .side(n)
                     .into_iter()
                     .filter_map(|(path, side)| {
-                        side.map(|side| format!("{} {} 0\t{path}", side.mode, side.id))
+                        side.index()
+                            .map(|side| format!("{} {} 0\t{path}", side.mode, side.id))
                     })
                     .collect();
                 let others =

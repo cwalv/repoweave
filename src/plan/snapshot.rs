@@ -1,11 +1,11 @@
 //! The weave as a planner sees it: it asks, and what it asked is noted with the
 //! answer, so that a plan says what it rests on.
 
-use super::{Bytes, Change, Commit, Content, FileAt, LeadsTo, NewCommit, Plan};
+use super::{Bytes, Change, Commit, Content, FileAt, LeadsTo, NewCommit, Otherwise, Plan};
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
-    CommitId, ListedRefs, Paths, RawRefName, ReadsCheckouts, Stand, StandingRefs, Tracked,
-    Untouched,
+    CommitId, ListedRefs, Paths, Place, Places, RawRefName, ReadsCheckouts, Stand, StandingRefs,
+    Tracked, Untouched,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::{unread, Answers, Fact, Question, Unread, WhyUnread};
@@ -90,7 +90,7 @@ pub enum Relied {
     InUse(RefAt, Answer<Vec<CheckoutAt>>),
     File(FileAt, Answer<Option<Content>>),
     /// That paths of a checkout of the store stand so.
-    Paths(CheckoutAt, StoreAt, Paths, Answer<Stand>),
+    Paths(CheckoutAt, StoreAt, Places, Answer<Stand>),
 }
 
 #[derive(Clone)]
@@ -99,6 +99,10 @@ struct Sources<'w> {
     refs: &'w dyn StandingRefs,
     files: &'w dyn ReadsCheckouts,
 }
+
+/// A move of a branch, and how each path stands before and after it.
+type Moves = (CommitId, CommitId, Otherwise);
+type Moved = Result<BTreeMap<String, [Place; 2]>, String>;
 
 type OnBranches = Result<Vec<(CheckoutAt, Result<Vec<RawRefName>, String>)>, String>;
 
@@ -109,8 +113,11 @@ struct Read {
     files: Answers<Found>,
     checkouts: BTreeMap<StoreAt, OnBranches>,
     refs: BTreeMap<StoreAt, Option<Rc<ListedRefs>>>,
+    /// Of the last checkout of a store that was asked about.
+    moves: BTreeMap<StoreAt, (Moves, Rc<Moved>)>,
+    stood: BTreeMap<CheckoutAt, Rc<(Places, Result<Stand, String>)>>,
     /// What the plans before bring paths to.
-    brought: BTreeMap<CheckoutAt, Paths>,
+    brought: BTreeMap<CheckoutAt, Places>,
 }
 
 pub struct Snapshot<'w> {
@@ -259,30 +266,83 @@ impl<'w> Snapshot<'w> {
         answer
     }
 
-    /// How `paths` stand in the checkout at `at`, asked anew each time: of so
-    /// many none is kept.
-    pub fn stand(&self, at: &CheckoutAt, store: &StoreAt, paths: &Paths) -> Result<Stand, Unread> {
+    /// What `moved` answers of `of`, which nobody can change.
+    pub(super) fn kept_places(
+        &self,
+        store: &StoreAt,
+        of: Moves,
+        moved: impl FnOnce() -> Result<Moved, Unread>,
+    ) -> Result<Moved, Unread> {
+        if let Some((known, moved)) = self.read.borrow().moves.get(store) {
+            if *known == of {
+                return Ok(Moved::clone(moved));
+            }
+        }
+        let moved = Rc::new(moved()?);
+        let kept = (of, Rc::clone(&moved));
+        self.read.borrow_mut().moves.insert(store.clone(), kept);
+        Ok(Moved::clone(&moved))
+    }
+
+    /// How `paths` stand in the checkout at `at`, of which the last answer is
+    /// kept.
+    pub fn stand(&self, at: &CheckoutAt, store: &StoreAt, paths: &Places) -> Result<Stand, Unread> {
         let at = &checkout_named(at);
         let read = self.read.borrow();
         let brought = read.brought.get(at);
-        let (mut by_plan, mut asked) = (BTreeMap::new(), Paths::new());
+        let (mut by_plan, mut asked) = (Stand::default(), Places::new());
         for (path, side) in paths {
-            match brought.and_then(|brought| brought.get(path)) {
-                Some(is) if is == side => {}
-                Some(_) => {
-                    let why = "the plan before brings something else there".to_owned();
-                    by_plan.insert(path.clone(), why);
+            match (brought.and_then(|brought| brought.get(path)), side) {
+                (Some(is), side) if is.is_as(side) => {}
+                (Some(Place::InConflict { file, stages }), Place::Committed(Some(is)))
+                    if file == is =>
+                {
+                    by_plan.conflicts.insert(path.clone(), stages.clone());
                 }
-                None => drop(asked.insert(path.clone(), side.clone())),
+                (Some(_), _) => {
+                    let why = "the plan before brings something else there".to_owned();
+                    by_plan.differ.insert(path.clone(), why);
+                }
+                (None, _) => drop(asked.insert(path.clone(), side.clone())),
             }
         }
-        let stand = self.sources.files.stand(at, &asked);
-        let stand = stand.map_err(|e| format!("{e:#}"));
+        let known = read.stood.get(at).filter(|known| known.0 == asked).cloned();
+        drop(read);
+        let known = known.unwrap_or_else(|| {
+            let stand = self.sources.files.stand(at, &asked);
+            let stand = Rc::new((asked.clone(), stand.map_err(|e| format!("{e:#}"))));
+            let mut kept = self.read.borrow_mut();
+            kept.stood.insert(at.clone(), Rc::clone(&stand));
+            stand
+        });
+        let stand = known.1.clone();
         let asked = Relied::Paths(at.clone(), store.clone(), asked, Answer(stand.clone()));
         self.note(asked);
         let mut stand = stand.map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(e)))?;
-        stand.differ.extend(by_plan);
+        stand.differ.extend(by_plan.differ);
+        stand.conflicts.extend(by_plan.conflicts);
         Ok(stand)
+    }
+
+    /// Those of `texts` that `store` hasn't.
+    pub(super) fn lacks(
+        &self,
+        store: &StoreAt,
+        texts: &BTreeSet<&str>,
+    ) -> Result<Vec<String>, Unread> {
+        let lacks = self.sources.files.lacks(store, texts);
+        lacks.map_err(|e| unread::<Brings>(store, WhyUnread::CouldNotRead(format!("{e:#}"))))
+    }
+
+    /// `paths` as `commit` has them, which no one can change.
+    pub(super) fn has(
+        &self,
+        store: &StoreAt,
+        commit: &CommitId,
+        paths: &BTreeSet<&str>,
+    ) -> Result<Paths, Unread> {
+        let has = self.sources.files.has(store, commit, paths);
+        has.map_err(|e| unread::<Brings>(store, WhyUnread::CouldNotRead(format!("{e:#}"))))
     }
 
     /// Each path that two commits have otherwise, which no one can change.
@@ -431,10 +491,18 @@ fn not_asked(unread: Unread) -> Result<(), Unread> {
 }
 
 fn noted<T: Clone>(answer: &Result<T, Unread>) -> Answer<T> {
-    Answer(answer.clone().map_err(|unread| match unread.why {
-        WhyUnread::CouldNotRead(why) => why,
+    Answer(answer.clone().map_err(|unread| why_unread(&unread)))
+}
+
+fn why_unread(unread: &Unread) -> String {
+    match &unread.why {
+        WhyUnread::CouldNotRead(why) => why.clone(),
         WhyUnread::NotAsked | WhyUnread::AskedWithout(_) => "it wasn't asked".to_owned(),
-    }))
+    }
+}
+
+pub(super) fn said(unread: &Unread) -> String {
+    format!("{} can't be read: {}", unread.of, why_unread(unread))
 }
 
 pub(crate) fn content_at(at: &Path) -> Result<Option<Content>, String> {
@@ -543,7 +611,10 @@ impl fmt::Display for Relied {
                         .differ
                         .iter()
                         .map(|(path, why)| format!("{path}: {why}"));
-                    let differ: Vec<_> = stand.closed.clone().into_iter().chain(differ).collect();
+                    let conflicts = stand.conflicts.keys();
+                    let conflicts = conflicts.map(|path| format!("{path} in conflict still"));
+                    let closed = stand.closed.clone().into_iter();
+                    let differ: Vec<_> = closed.chain(differ).chain(conflicts).collect();
                     match differ.is_empty() {
                         true => format!("{} paths as the plan has them", paths.len()),
                         false => differ.join(", "),
