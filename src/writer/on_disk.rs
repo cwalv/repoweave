@@ -8,6 +8,7 @@ pub(crate) mod sample {
     use crate::path_spelling::CanonicalPath;
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{planned, Bytes, Change, Content, Draft, FileAt, LeadsTo, Plan, Planned};
+    use crate::state_file::StateFile;
     #[cfg(unix)]
     use crate::vcs::RemoteHandle;
     use crate::vcs::{CommitId, RawRefName, Vcs};
@@ -67,7 +68,7 @@ pub(crate) mod sample {
             let weave = Weave {
                 dir: dir.to_path_buf(),
             };
-            for folder in ["projects", "notes/in", "seat/in"] {
+            for folder in ["projects", "notes", "in", "seat/in"] {
                 std::fs::create_dir_all(weave.dir.join(folder)).unwrap();
             }
             for clone in CLONES {
@@ -345,9 +346,13 @@ pub(crate) mod sample {
                     };
                     draft.moves(self.branch(clone, "next"), Some(to));
                 }
-                let stands = std::fs::read(self.note("next")).unwrap_or_default();
-                let next = Bytes([&stands[..], b"+"].concat());
-                draft.writes(self.file("next"), Some(Content::Text(next)));
+                let own = StateFile::OwnedDigests.in_dir(&self.seat());
+                let own = FileAt::Own(own.only_rwv_writes().unwrap());
+                for at in [self.file("next"), own] {
+                    let stands = std::fs::read(at.path()).unwrap_or_default();
+                    let next = Bytes([&stands[..], b"+"].concat());
+                    draft.writes(at, Some(Content::Text(next)));
+                }
                 Ok(Planned::Plan(draft))
             };
             let went = writer.write_planned(&planner, &self.typed("next"));

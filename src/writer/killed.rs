@@ -1885,7 +1885,7 @@ mod tests {
             assert_eq!(ended.way, Way::Back);
             let left = left(ended);
             for name in ["changes", "made", "goes"] {
-                let at = case.weave.note(name).display().to_string();
+                let at = case.weave.file(name).to_string();
                 assert!(left.iter().any(|left| left.starts_with(&at)), "{left:?}");
             }
             let read = |name: &str| std::fs::read_to_string(case.weave.note(name)).ok();
