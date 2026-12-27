@@ -1070,7 +1070,9 @@ fn judge(
             }
         }
     }
-    let branch = request.branch.map(|branch| format!("--branch {}", crate::path_spelling::shell_word(&branch)));
+    let branch = request
+        .branch
+        .map(|branch| format!("--branch {}", crate::path_spelling::shell_word(&branch)));
     for flag in branch.into_iter().chain(request.filter.flags()) {
         refusals.join_also(format!("rwv push {flag}"));
     }

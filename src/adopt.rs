@@ -183,9 +183,7 @@ fn name_the_one_left(dest: &Path, source: &Path, path: &RepoPath) -> MemberClone
         incoming.display()
     );
     match crate::git::borrows_objects(&dest.join(path.as_path()), &incoming) {
-        Ok(false) => outln!(
-            "{stays}. Once you need nothing in it, delete it"
-        ),
+        Ok(false) => outln!("{stays}. Once you need nothing in it, delete it"),
         Ok(true) => outln!(
             "{stays}. This weave's clone borrows objects from it, so it must not be removed as it \
              stands: commits here would go with it"

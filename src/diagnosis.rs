@@ -6277,7 +6277,9 @@ impl Report {
     /// out: addressed to `workspace`, or behind a switch to it here.
     pub fn where_checked_out(&mut self, branch: &str, workspace: Option<&Path>) {
         let choices = self.lines.iter_mut().flat_map(|line| &mut line.choices);
-        for offered in choices.filter(|o| matches!(o.choice, ChoiceId::C1 | ChoiceId::C2 | ChoiceId::C3)) {
+        for offered in
+            choices.filter(|o| matches!(o.choice, ChoiceId::C1 | ChoiceId::C2 | ChoiceId::C3))
+        {
             match workspace {
                 Some(workspace) => {
                     for line in &mut offered.run {

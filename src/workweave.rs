@@ -1055,10 +1055,7 @@ impl<'v> CreateRollbackGuard<'v> {
         }
         if link_at_root.is_some() {
             let first = match made_again {
-                true => format!(
-                    "where it does, delete {}; ",
-                    root.display()
-                ),
+                true => format!("where it does, delete {}; ", root.display()),
                 false => String::new(),
             };
             said.push(format!("{first}this workweave can be created again"));
