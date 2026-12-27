@@ -72,19 +72,20 @@ pub(super) fn repositories_inside(folder: &Path) -> Result<RepositoriesInside, V
             let store = CanonicalPath::of(&store);
             going.iter().any(|going| going.contains(&store))
         };
+        let is_submodule = submodules.contains(&at)
+            || at
+                .ancestors()
+                .skip(1)
+                .any(|above| unread.iter().any(|dir| dir == above));
         let work = match reads && store_is_inside {
-            true => work_in(&store),
+            true => work_in(&store, is_submodule),
             false => WorkInside::Possible,
         };
         if store_is_inside {
             keeps_modules.extend(with_its_checkouts(&store)?);
         }
         let inside = Inside {
-            submodule: submodules.contains(&at)
-                || at
-                    .ancestors()
-                    .skip(1)
-                    .any(|above| unread.iter().any(|dir| dir == above)),
+            submodule: is_submodule,
             store: StoreAt(resolved(&store)),
             store_is_inside,
             work,
@@ -97,7 +98,7 @@ pub(super) fn repositories_inside(folder: &Path) -> Result<RepositoriesInside, V
         if known.insert(store.clone()) {
             let inside = Inside {
                 work: match store_read_at(&store) {
-                    Some(store) => work_in(&store),
+                    Some(store) => work_in(&store, true),
                     None => WorkInside::Possible,
                 },
                 store: StoreAt(store.clone()),
@@ -119,9 +120,11 @@ fn store_read_at(at: &Path) -> Option<PathBuf> {
     }
 }
 
-fn work_in(store: &Path) -> WorkInside {
+/// Cloning brings tags, so one that only names a commit is no work in a clone.
+/// In a submodule it counts as work, and its remotes are asked.
+fn work_in(store: &Path, is_submodule: bool) -> WorkInside {
     let at = GitVcs::work_dir_for_store(store);
-    if !GitVcs::holds_only_what_it_fetched_at(&at).unwrap_or(false) {
+    if !GitVcs::holds_only_what_it_fetched_at(&at, !is_submodule).unwrap_or(false) {
         return WorkInside::Possible;
     }
     let from_a_folder_here = GitVcs::remote_names(&at).map_or(true, |remotes| {

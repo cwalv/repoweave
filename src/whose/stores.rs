@@ -7,7 +7,8 @@ use super::facts::{AtRemote, CheckoutState, CommitAt, GoneRecord, Landed, OwnInS
 use super::readers::{Holders, Tips};
 use crate::push_branch::upstream_copy_in;
 use crate::vcs::{
-    CommitId, HeldKind, RawRefName, RemoteHandle, RemotesLeft, RunRemoves, Vcs, VcsError,
+    all_reached, CommitId, HeldKind, RawRefName, RemoteHandle, RemotesLeft, RunRemoves, Vcs,
+    VcsError,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -71,7 +72,8 @@ impl Holders {
     /// Whether a remote that stays has each of `commits`, asked now, `run`
     /// being all that goes. One that hasn't answered `by` then gave no answer.
     /// Nothing is fetched, so where a remote has commits this store hasn't, it
-    /// can't be told what those lead to.
+    /// can't be told what those lead to. One with a cut history has a commit
+    /// where it has every one before it too.
     pub fn at_remote(
         &self,
         vcs: &dyn Vcs,
@@ -80,7 +82,6 @@ impl Holders {
         by: Instant,
     ) -> Result<Vec<(CommitAt, AtRemote)>, VcsError> {
         let left = RemotesLeft::read(&self.store, Some(run))?;
-        let is_cut = |remote: &RemoteHandle| left.cut.iter().any(|(cut, _)| cut == remote);
         let mut without: BTreeMap<CommitId, Vec<RemoteHandle>> =
             commits.iter().map(|id| (id.clone(), Vec::new())).collect();
         let mut found = BTreeMap::new();
@@ -90,17 +91,27 @@ impl Holders {
                 without.values_mut().for_each(|by| by.push(remote.clone()));
                 continue;
             };
+            let cut = left.cut.iter().find(|(cut, _)| cut == remote);
+            let all_it_has = match cut {
+                Some((_, at)) => Some(all_reached(&vcs.open_store(at)?, &refs.ids)?),
+                None => None,
+            };
             let named = |id: &CommitId| refs.ids.contains(id.as_str());
             let tips: Vec<CommitId> = refs.ids.iter().flat_map(|id| CommitId::parse(id)).collect();
             let known = vcs.untouched().held(&self.at, &tips)?;
-            let says_all = known.len() == tips.len() && !is_cut(remote);
+            let says_all = known.len() == tips.len() || all_it_has.is_some();
             for id in commits {
                 let asked = BTreeSet::from([id.clone()]);
-                let has = named(id)
-                    || !is_cut(remote)
-                        && !self
-                            .beyond(asked, known.iter().cloned().collect())?
-                            .contains(id);
+                let has = match &all_it_has {
+                    Some(all) => {
+                        let mut up_to_it = self.beyond(asked, BTreeSet::new())?.into_iter();
+                        up_to_it.all(|commit| all.contains(commit.as_str()))
+                    }
+                    None => {
+                        let known = known.iter().cloned().collect();
+                        named(id) || !self.beyond(asked, known)?.contains(id)
+                    }
+                };
                 if has {
                     found.insert(id.clone(), remote.clone());
                 } else if !says_all {
@@ -281,7 +292,10 @@ mod tests {
         with_a_submodule(&weave);
         let (root, feat) = (weave.root.path(), weave.feat());
         commit(&feat, ".gitignore", "target/\n");
-        cloned(root, "library", "feat/fetched");
+        let fetched = cloned(root, "library", "feat/fetched");
+        git(&fetched, &["tag", "v1"]);
+        let tagged = cloned(root, "library", "feat/tagged");
+        git(&tagged, &["tag", "-a", "mine", "-m", "mine"]);
         let own = cloned(root, "library", "feat/target/deep/own");
         commit(&own, "mine", "mine\n");
         let elsewhere = feat.join("elsewhere");
@@ -323,6 +337,10 @@ mod tests {
             (
                 "fetched",
                 told(feat.join("fetched/.git"), true, false, from_here),
+            ),
+            (
+                "tagged",
+                told(tagged.join(".git"), true, false, WorkInside::Possible),
             ),
             (
                 "target/deep/own",
@@ -582,6 +600,26 @@ mod tests {
         commit(&other, "d", "unknown here\n");
         git(&other, &["push", "-q", "origin", "HEAD:main"]);
         assert_eq!(asked(&stays), [no_answer(), no_answer(), no_answer()]);
+
+        let cut = ["clone", "-q", "--bare", "--depth=1"];
+        let from = format!("file://{}", clone.display());
+        git(root, &[&cut[..], &[&from, "cut"]].concat());
+        let url = root.join("cut");
+        git(
+            &clone,
+            &["config", "remote.origin.url", url.to_str().unwrap()],
+        );
+        assert_eq!(
+            asked(&stays),
+            [AtRemote::None, AtRemote::None, AtRemote::None]
+        );
+        git(&url, &["fetch", "-q", "--unshallow", &from]);
+        assert_eq!(asked(&stays), [has(), has(), has()]);
+        git(
+            &clone,
+            &["config", "remote.origin.url", remote.to_str().unwrap()],
+        );
+
         assert!(try_git(&clone, &["cat-file", "-e", "origin/main^{commit}"])
             .status
             .success());

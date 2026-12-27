@@ -80,7 +80,7 @@ fn submodule_store(dir: PathBuf) -> NestedStore {
 fn excuse_what_it_fetched(checkout: &Path, store: &mut NestedStore) {
     let at = GitVcs::work_dir_for_store(&checkout.join(&store.store));
     if store.goes == NestedGoes::Store
-        && GitVcs::holds_only_what_it_fetched_at(&at).unwrap_or(false)
+        && GitVcs::holds_only_what_it_fetched_at(&at, false).unwrap_or(false)
     {
         store.goes = NestedGoes::OnlyFetched;
     }

@@ -274,13 +274,21 @@ impl GitVcs {
         Ok(Self::run(walk, repo)?.trim().is_empty())
     }
 
-    pub(super) fn holds_only_what_it_fetched_at(repo: &Path) -> Result<bool, VcsError> {
+    /// `or_tags` lets a tag that is only another name of a commit stand.
+    pub(super) fn holds_only_what_it_fetched_at(
+        repo: &Path,
+        or_tags: bool,
+    ) -> Result<bool, VcsError> {
         if !Self::reaches_only_fetched(repo)? {
             return Ok(false);
         }
-        let refs = Self::run(["for-each-ref", "--format=%(refname)"], repo)?;
-        if refs.lines().any(|refname| {
-            !refname.starts_with(REMOTE_TRACKING_ROOT) && !refname.starts_with("refs/heads/")
+        let refs = Self::run(["for-each-ref", "--format=%(objecttype) %(refname)"], repo)?;
+        if refs.lines().any(|line| {
+            let (kind, refname) = line.split_once(' ').unwrap_or(("", line));
+            let is_a_name = or_tags && kind == "commit" && refname.starts_with("refs/tags/");
+            !is_a_name
+                && !refname.starts_with(REMOTE_TRACKING_ROOT)
+                && !refname.starts_with("refs/heads/")
         }) {
             return Ok(false);
         }
