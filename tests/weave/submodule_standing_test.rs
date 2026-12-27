@@ -424,7 +424,6 @@ fn taken_back() -> TakenBack {
     });
     let one = seat.app.join(ONE);
     assert_eq!(git(&one, &["rev-parse", "HEAD"]), at);
-    assert_eq!(git(&one, &["for-each-ref", "--contains", &at]), "");
     primary_records(&seat.weave, &seat.member, &recorded);
     TakenBack { seat, at, recorded }
 }
@@ -686,4 +685,53 @@ fn a_landing_leaves_the_targets_submodule_whose_ignored_file_it_would_overwrite(
     let said = rwv(&seat.workweave(), &["land"]);
 
     assert_left_over(&said, &landed_on, ".env", ".env", &recorded);
+}
+
+/// Commits on a branch `mine` in the canonical clone's copy of each of `subs`,
+/// published nowhere, and stands it there; the commits, in order.
+fn branches_in_the_primary(canonical: &Path, subs: &[&str]) -> Vec<String> {
+    let made = subs.iter().map(|sub| {
+        let sub = canonical.join(sub);
+        git(&sub, &["switch", "-c", "mine"]);
+        commits_in(&sub, 1);
+        git(&sub, &["rev-parse", "HEAD"])
+    });
+    made.collect()
+}
+
+#[test]
+fn a_seats_submodule_has_the_copies_its_remote_has_and_no_branch_of_the_primarys() {
+    const RELATIVE: &str = "libs/relative";
+    const NESTED: &str = "libs/sub/deep";
+    let subs = [ONE, RELATIVE, NESTED];
+    let seat = seat_after(|weave, member| {
+        git(
+            &weave.upstream_app,
+            &["submodule", "add", "../lib", RELATIVE],
+        );
+        git(&weave.upstream_app, &["commit", "-m", "add relative"]);
+        rwv(&weave.primary, &["update", "--remote"]);
+        weave.lock_and_commit();
+        let canonical = weave.canonical(member);
+        git(
+            &canonical,
+            &["submodule", "update", "--init", "--", RELATIVE],
+        );
+        branches_in_the_primary(&canonical, &subs);
+    });
+    let canonical = seat.weave.canonical(&seat.member);
+    let refs = |sub: &Path| -> Vec<String> {
+        let listed = git(
+            sub,
+            &["for-each-ref", "--format=%(refname) %(objectname)%(symref)"],
+        );
+        let listed = listed.lines().map(str::to_owned);
+        listed.filter(|r| !r.contains("/HEAD ")).collect()
+    };
+    for sub in subs {
+        let mut published = refs(&canonical.join(sub));
+        published.retain(|r| !r.starts_with("refs/heads/"));
+        assert!(!published.is_empty(), "{sub}");
+        assert_eq!(refs(&seat.app.join(sub)), published, "{sub}");
+    }
 }

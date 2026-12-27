@@ -10,6 +10,7 @@ use crate::vcs::{
     Backup, BackupName, BackupSource, CommitId, CommitSummary, RemoteTracking, ResolvedRevisionId,
     RestorePointMark, VcsError,
 };
+use std::collections::BTreeSet;
 use std::path::Path;
 
 const REMOTE_TRACKING_ROOT: &str = "refs/remotes/";
@@ -337,15 +338,20 @@ impl GitVcs {
                 .map(|r| format!("--glob={REMOTE_TRACKING_ROOT}{r}/*")),
         );
         walk.push("--".to_owned());
-        Ok(Self::run_trimmed(walk, repo)?.is_empty() && !Self::has_pushed(repo)?)
+        Ok(Self::run_trimmed(walk, repo)?.is_empty() && Self::pushed(repo)?.is_empty())
     }
 
-    /// Whether a push wrote a remote-tracking branch: what it names may have
+    /// The commits a push wrote into remote-tracking branches: each may have
     /// been made here, and be nowhere the remote is fetched from.
-    fn has_pushed(repo: &Path) -> Result<bool, VcsError> {
-        let ask = ["log", "--walk-reflogs", "--remotes", "--format=%gs", "--"];
+    pub(super) fn pushed(repo: &Path) -> Result<BTreeSet<CommitId>, VcsError> {
+        let format = "--format=%H %gs";
+        let ask = ["log", "--walk-reflogs", "--remotes", format, "--"];
         let wrote = Self::run(ask, repo)?;
-        Ok(wrote.lines().any(|by| by == "update by push"))
+        let by_push = |line: &str| {
+            let commit = line.strip_suffix(" update by push")?;
+            CommitId::parse(commit).ok()
+        };
+        Ok(wrote.lines().filter_map(by_push).collect())
     }
 
     pub(super) fn holds_unreached(

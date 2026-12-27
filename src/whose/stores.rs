@@ -7,7 +7,7 @@ use super::facts::{AtRemote, CheckoutState, CommitAt, GoneRecord, Landed, OwnInS
 use super::readers::{Holders, Tips};
 use crate::push_branch::upstream_copy_in;
 use crate::vcs::{
-    all_reached, CommitId, HeldKind, RawRefName, RemotesLeft, RunRemoves, Vcs, VcsError,
+    all_reached, CommitId, HeldKind, MadeFrom, RawRefName, RemotesLeft, RunRemoves, Vcs, VcsError,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -68,11 +68,16 @@ impl Holders {
         })
     }
 
-    /// The remotes' branches it has that `tips` don't reach: a person's, unless
-    /// it came from a server.
-    pub fn copies_beyond(&self, tips: &Tips) -> Result<Tips, VcsError> {
+    /// What it has under the names of remotes that `tips` don't reach and that
+    /// no server brought, by where it was `made_from`.
+    pub fn copies_beyond(&self, tips: &Tips, made_from: &MadeFrom) -> Result<Tips, VcsError> {
         let mut copies = self.refs();
-        copies.retain(|(at, _, _)| matches!(at, RefAt::RemoteCopy(_)));
+        copies.retain(|(at, _, commit)| match at {
+            RefAt::RemoteCopy(at) => {
+                !made_from.of_servers.contains(&at.remote) || made_from.pushed.contains(commit)
+            }
+            _ => false,
+        });
         let of = |(_, _, commit): &(_, _, CommitId)| commit.clone();
         let reached = tips.iter().map(|(_, commit)| commit.clone()).collect();
         let beyond = self.beyond(copies.iter().map(of).collect(), reached)?;
@@ -81,6 +86,12 @@ impl Holders {
             .into_iter()
             .map(|(_, held, commit)| (held, commit))
             .collect())
+    }
+
+    pub fn tags(&self) -> BTreeSet<String> {
+        let refs = self.refs().into_iter();
+        let tags = refs.filter(|(_, held, _)| held.kind == HeldKind::Tag);
+        tags.map(|(_, held, _)| held.name).collect()
     }
 
     /// The commits the logs of its checkouts name that neither a ref nor `tips`

@@ -2,8 +2,8 @@
 //! folder is gone, and what a person set up in a store.
 
 use super::{
-    answered, checkout_state, entries_of, failed, is_a_store, is_reftable, metadata_of, objects,
-    output, read_failed, record_of, resolved, text_of,
+    answered, bytes_of, checkout_state, entries_of, failed, ids_logged, is_a_store, is_reftable,
+    metadata_of, objects, output, read_failed, record_of, resolved, text_of,
 };
 use crate::git::nested::{repositories_in, Place};
 use crate::git::{
@@ -130,23 +130,21 @@ pub(super) fn work_in(store: &Path, is_submodule: bool) -> WorkInside {
     if !GitVcs::holds_only_what_it_fetched_at(&at, !is_submodule).unwrap_or(false) {
         return WorkInside::Possible;
     }
+    let made_from = fetched_from::made_from(store);
+    let stands = |from: &FetchedFrom| matches!(from, FetchedFrom::Repository { .. });
     let from_a_folder_here = GitVcs::remote_names(&at).map_or(true, |remotes| {
-        remotes.into_iter().any(|remote| {
-            let from = fetched_from::where_now(&at, &RemoteHandle::new(remote));
-            !matches!(from, Ok(FetchedFrom::Elsewhere { .. }))
-        })
+        let mut remotes = remotes.into_iter().map(RemoteHandle::new);
+        remotes.any(|remote| !made_from.of_servers.contains(&remote))
     });
     WorkInside::OnlyFetched {
-        from_a_folder_here: from_a_folder_here || !fetched_from::made_from(store).is_a_servers,
+        from_a_folder_here: from_a_folder_here || made_from.here.iter().any(stands),
     }
 }
 
 pub(super) fn logged(store: &Path) -> Result<Vec<CommitId>, VcsError> {
     let mut named = BTreeSet::new();
     for dir in with_its_checkouts(store)? {
-        let log = text_of(&dir.join("logs").join("HEAD"))?.unwrap_or_default();
-        let ids = log.lines().filter_map(|line| line.split(' ').nth(1));
-        named.extend(ids.filter_map(|id| CommitId::parse(id).ok()));
+        named.extend(ids_logged(&dir.join("logs").join("HEAD"))?);
     }
     Ok(named.into_iter().collect())
 }
@@ -372,7 +370,7 @@ pub(super) fn branch_moved(at: &Path) -> Result<BranchMoved, VcsError> {
     let head = super::head_commit(&private_dir)?;
     let is_on_a_branch = super::branch_in(&private_dir)?.is_some();
     // Where this stands and doesn't read, the call below sees no entry.
-    text_of(&private_dir.join("logs").join("HEAD"))?;
+    bytes_of(&private_dir.join("logs").join("HEAD"))?;
     let entries = view::head_log(at, &private_dir, is_reftable(&common_dir), is_on_a_branch)?;
     let newest = entries.iter().find_map(|entry| entry.to.clone());
     let Some(files_at) = view::brought_to(entries, is_on_a_branch) else {

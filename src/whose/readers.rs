@@ -238,7 +238,7 @@ impl Holders {
         Ok(OnlyHere {
             beside,
             tips,
-            logged: Vec::new(),
+            ..OnlyHere::default()
         })
     }
 

@@ -1,9 +1,10 @@
 //! Where git would fetch a remote from: its url once `insteadOf` has rewritten
 //! it, and, where that names a directory of this machine, what stands there.
 
-use super::{topology, GitVcs, GIT_DIR_ENTRY_NAME};
+use super::{copies_of, topology, Absent, GitVcs, COPIES_OF_KEY, GIT_DIR_ENTRY_NAME};
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{FetchedFrom, MadeFrom, RemoteHandle, VcsError};
+use std::collections::BTreeSet;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -58,17 +59,52 @@ fn here(run_in: &Path, url: &str) -> Result<Option<FetchedFrom>, VcsError> {
 pub(super) fn made_from(store: &Path) -> MadeFrom {
     let named = source_logged(store).and_then(|url| here(store, &url).ok());
     let of_the_clone = super::canonical_copy_of(store).map(|copy| standing_at(&copy));
+    let is_a_servers = matches!(named, Some(None));
+    let (of_servers, pushed) = match (of_servers(store, is_a_servers), GitVcs::pushed(store)) {
+        (Ok(of_servers), Ok(pushed)) => (of_servers, pushed),
+        _ => Default::default(),
+    };
     MadeFrom {
-        is_a_servers: matches!(named, Some(None)),
+        of_servers,
+        pushed,
         here: named.flatten().into_iter().chain(of_the_clone).collect(),
     }
+}
+
+/// The remotes at a server whose branches come from there: none where neither
+/// the log nor rwv's note says that the store `is_a_servers` clone, and not one
+/// that was noted at another url.
+fn of_servers(store: &Path, is_a_servers: bool) -> Result<BTreeSet<RemoteHandle>, VcsError> {
+    let all = |key: &str| -> Result<Vec<String>, VcsError> {
+        let ask = ["config", "--local", "-z", "--get-all", key];
+        let said = GitVcs::run_or_absent(ask, store, Absent::ConfigKey)?.unwrap_or_default();
+        Ok(said.split_terminator('\0').map(str::to_owned).collect())
+    };
+    let noted = all(COPIES_OF_KEY)?;
+    let mut of_servers = BTreeSet::new();
+    for name in GitVcs::remote_names(store)? {
+        let urls = all(&format!("remote.{name}.url"))?;
+        let is_noted = |url: &String| noted.contains(&copies_of(&name, url));
+        let of_it = copies_of(&name, "");
+        let is_moved =
+            noted.iter().any(|noted| noted.starts_with(&of_it)) && !urls.iter().all(is_noted);
+        let remote = RemoteHandle::new(name);
+        if (is_a_servers || !noted.is_empty())
+            && !is_moved
+            && matches!(where_now(store, &remote)?, FetchedFrom::Elsewhere { .. })
+        {
+            of_servers.insert(remote);
+        }
+    }
+    Ok(of_servers)
 }
 
 /// The url the log of the store's own checkout says it was cloned from, as git
 /// rewrites it now.
 fn source_logged(store: &Path) -> Option<String> {
-    let log = std::fs::read_to_string(store.join("logs").join("HEAD")).ok()?;
-    let (_, message) = log.lines().next()?.split_once('\t')?;
+    let log = std::fs::read(store.join("logs").join("HEAD")).ok()?;
+    let first = std::str::from_utf8(log.split(|b| *b == b'\n').next()?).ok()?;
+    let (_, message) = first.split_once('\t')?;
     let url = message.strip_prefix("clone: from ")?;
     if path_named(url).is_some() {
         return Some(url.to_owned());

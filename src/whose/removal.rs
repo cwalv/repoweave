@@ -23,8 +23,8 @@ use crate::records::{self, BranchName, Lookup, Mode, View};
 use crate::state_file::{StateFile, StatePath};
 use crate::sync::CLONES_ANSWER_WITHIN;
 use crate::vcs::{
-    BackupSource, CommitId, FetchedFrom, RawRefName, RemoteHandle, RestorePointMark, RunRemoves,
-    Vcs, VcsError,
+    BackupSource, CommitId, FetchedFrom, HeldKind, MadeFrom, RawRefName, RemoteHandle,
+    RestorePointMark, RunRemoves, Vcs, VcsError,
 };
 use crate::views::Views;
 use crate::workspace::{project_dir, project_rel_dir, WorkspaceSession};
@@ -490,6 +490,7 @@ struct Reader<'a> {
     stores: BTreeMap<StoreAt, Result<Holders, String>>,
     /// The stores of the clones that go.
     clones: BTreeSet<StoreAt>,
+    made_from: BTreeMap<StoreAt, MadeFrom>,
     /// What only these hold, of which their remotes are asked.
     unasked: BTreeMap<StoreAt, BTreeSet<CommitId>>,
     facts: Facts,
@@ -556,6 +557,7 @@ impl<'a> Reader<'a> {
             per_weave,
             stores: BTreeMap::new(),
             clones: BTreeSet::new(),
+            made_from: BTreeMap::new(),
             unasked: BTreeMap::new(),
             facts: Facts::default(),
         }
@@ -675,16 +677,15 @@ impl<'a> Reader<'a> {
     fn commits_of(&mut self, store: &StoreAt) {
         let this = Thing::Store(store.clone());
         let (vcs, beside) = (self.asked.vcs, self.beside.clone());
-        let is_a_servers = vcs.untouched().made_from(store).is_a_servers;
+        let made_from = vcs.untouched().made_from(store);
         let read = self.in_store(store, |of| {
             let mut only = of.only_here(&this, &beside)?;
             only.logged = of.logged_beyond(vcs, &only.tips)?;
-            if !is_a_servers {
-                only.tips.extend(of.copies_beyond(&only.tips)?);
-            }
+            only.tips.extend(of.copies_beyond(&only.tips, &made_from)?);
             Ok::<_, VcsError>(only)
         });
         self.facts.only_here.take(this, read);
+        self.made_from.insert(store.clone(), made_from);
         self.unasked.insert(store.clone(), BTreeSet::new());
     }
 
@@ -697,7 +698,7 @@ impl<'a> Reader<'a> {
             let Ok(mut only) = self.facts.only_here.of(&this).cloned() else {
                 continue;
             };
-            for from in vcs.untouched().made_from(&store).here {
+            for from in self.made_from[&store].here.clone() {
                 let (at, is_cut) = match &from {
                     FetchedFrom::Repository {
                         stands_on,
@@ -715,7 +716,14 @@ impl<'a> Reader<'a> {
                 };
                 let kept = source.keeps(vcs, &commits_in(&only), of, is_cut);
                 let kept = kept.unwrap_or_default();
-                only.tips.retain(|(_, commit)| !kept.contains(commit));
+                let theirs = source.tags();
+                only.tips.retain(|(held, commit)| {
+                    let goes = kept.contains(commit);
+                    if goes && held.kind == HeldKind::Tag && !theirs.contains(&held.name) {
+                        only.own_tags.push(held.name.clone());
+                    }
+                    !goes
+                });
             }
             match only.tips.is_empty() {
                 true => drop(self.unasked.remove(&store)),

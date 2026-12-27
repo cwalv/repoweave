@@ -216,7 +216,7 @@ pub(crate) fn goes(label: &str, base: &Path, named: &[Noted]) -> Vec<String> {
     let mut ignored = Vec::new();
     // Told ahead of the repository they were in.
     let mut for_good = Vec::new();
-    let (mut own, mut logged) = (None, None);
+    let (mut own, mut had) = (None, Vec::new());
     let mut said = Vec::new();
     let is_link = named.iter().any(|n| matches!(n, Noted::LinkGoes { .. }));
     for noted in named {
@@ -241,15 +241,25 @@ pub(crate) fn goes(label: &str, base: &Path, named: &[Noted]) -> Vec<String> {
                 });
                 let own = own.take().map(|own| set_up(own).join(", "));
                 said.extend(own.map(|own| format!("{the} was set up with {own}")));
-                let logged = logged.take().map(only_logged);
-                said.extend(logged.map(|logged| format!("{the} {logged}")));
+                said.extend(had.drain(..).map(|had: String| format!("{the} had {had}")));
             }
             Noted::LinkGoes { to, .. } => said.push(format!(
                 "{label}: a link to {} stood there; the link went, and what it leads to stays",
                 to.display()
             )),
             Noted::OwnInStoreGoes(all) => own = Some(all),
-            Noted::LoggedGo(all) => logged = Some(all.as_slice()),
+            Noted::LoggedGo(all) => {
+                let names: Vec<String> = all.iter().map(|id| id.short().to_owned()).collect();
+                let count = counted(names.len(), "commit");
+                had.push(format!(
+                    "{count} that only its log still named: {}",
+                    first_few(&names)
+                ));
+            }
+            Noted::TagsGo(names) => {
+                let count = counted(names.len(), "tag");
+                had.push(format!("{count} of its own: {}", first_few(names)));
+            }
             Noted::CloneElsewhere(store) => said.push(format!(
                 "{label}: it was a checkout of the clone {store}, which still lists it"
             )),
@@ -274,7 +284,10 @@ pub(crate) fn goes(label: &str, base: &Path, named: &[Noted]) -> Vec<String> {
             set_up(own).join(", ")
         ));
     }
-    said.extend(logged.map(|logged| format!("{label}: the clone {}", only_logged(logged))));
+    said.extend(
+        had.iter()
+            .map(|had| format!("{label}: the clone had {had}")),
+    );
     if !for_good.is_empty() {
         let all = persons(base, for_good.into_iter()).join(", ");
         said.push(format!(
@@ -282,15 +295,6 @@ pub(crate) fn goes(label: &str, base: &Path, named: &[Noted]) -> Vec<String> {
         ));
     }
     said
-}
-
-fn only_logged(all: &[CommitId]) -> String {
-    let names: Vec<String> = all.iter().map(|id| id.short().to_owned()).collect();
-    let count = counted(names.len(), "commit");
-    format!(
-        "had {count} that only its log still named: {}",
-        first_few(&names)
-    )
 }
 
 fn set_up(own: &OwnInStore) -> Vec<String> {

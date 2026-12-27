@@ -583,7 +583,8 @@ pub struct Inside {
 pub enum WorkInside {
     /// Its log shows only clone, checkout and reset.
     OnlyFetched {
-        /// Or nothing says that it came from a server.
+        /// Or nothing says that it came from a server, or it is the submodule
+        /// of a linked checkout, whose clone has a copy to ask.
         from_a_folder_here: bool,
     },
     Possible,
@@ -615,6 +616,9 @@ pub struct OnlyHere {
     /// Commits of a store that goes which nothing in it names but the log of
     /// where its checkouts stood.
     pub logged: Vec<CommitId>,
+    /// Tags of a store that goes, on commits the store it was made from keeps,
+    /// which has no tag of that name.
+    pub own_tags: Vec<String>,
 }
 
 impl Fact for OnlyHere {

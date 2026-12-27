@@ -672,6 +672,9 @@ impl List<'_> {
         if !only.logged.is_empty() {
             found.named.push(Noted::LoggedGo(only.logged.clone()));
         }
+        if !only.own_tags.is_empty() {
+            found.named.push(Noted::TagsGo(only.own_tags.clone()));
+        }
         for (held, commit) in &only.tips {
             let gone = Persons::Commit(held.clone(), commit.clone());
             let here = Hold::Commit(held.clone(), commit.clone());

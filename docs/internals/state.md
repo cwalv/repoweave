@@ -96,6 +96,7 @@ compare-and-swap and published like any branch.
 | the stash | edits set aside by `--set-aside-edited-drift` (subject `rwv: edits set aside from <branch>`), read back to restore them | `src/git/carry_edits.rs` |
 | the HEAD reflog | the drift baseline: the entry a refresh compares the checkout against; a checkout with no entry refuses | `src/git.rs` |
 | git config `rwv.url-remote` (`--local`, project repo) | which remote the project's URL names | `src/git.rs` |
+| git config `rwv.remote-branches-of` (`--local`, a submodule's repository in a workweave) | one value for each remote rwv gave it, `<name> <url>`: the branches under that remote's name were written as the canonical clone's copy of the submodule had last fetched them. A removal then takes them for the remote's, as in a clone whose log names a server, and not for commits of the submodule's own. It says nothing of a remote that has another url since, or that is a directory of this machine | `src/git.rs` |
 | git config `merge.rwv-lock.*`, `merge.rwv-ours.*`, and a committed `.gitattributes` line for `rwv.lock` | the merge drivers git runs when merging `rwv.lock` | `src/git.rs`, `rwv setup` |
 | `.git/info/exclude` (`.gitignore` when the directory is no repo root) | lines that exclude machine-local state files, appended and never removed | `ensure_ignored_in_dir`, `src/workweave_index.rs` |
 | `.git/worktrees/<n>/` | a workweave's checkout registration | the VCS, through `rwv workweave create` |

@@ -7,17 +7,23 @@ use std::process::Output;
 
 use super::nested_clone_remote_test::served;
 use super::nested_clone_removal_test::{
-    add_a_submodule_to, commit, in_sh, unreachable, Weave, APP, IGNORED, TYPED, UNTRACKED,
+    add_a_submodule_to, commit, in_sh, reach_origin_through, unreachable, Weave, APP, IGNORED,
+    TYPED, UNTRACKED,
 };
 use crate::common;
 use crate::common::cli::{describe, run, succeed};
 
+/// Where [`served`] and [`unreachable`] have it.
+const SERVER: &str = "ssh://example.invalid/upstream";
 const CREATE: &[&str] = &["workweave", "create", "--project", "proj", "seat"];
 
 /// A seat whose app has a submodule, made from the primary's once `before` was
 /// done to that. Gives the primary's and the seat's.
 fn with_a_submodule(before: impl Fn(&Path)) -> (Weave, PathBuf, PathBuf) {
-    let weave = Weave::with_a_seat();
+    with_a_submodule_of(Weave::with_a_seat(), before)
+}
+
+fn with_a_submodule_of(weave: Weave, before: impl Fn(&Path)) -> (Weave, PathBuf, PathBuf) {
     weave.goes(&weave.delete(&[]));
     let app = common::under(weave.primary(), APP);
     add_a_submodule_to(&weave, &app);
@@ -34,6 +40,45 @@ fn unpublished(sub: &Path) {
     common::git_in(sub, &["checkout", "-q", "-b", "mine"]);
     commit(sub, "work.txt", TYPED);
     common::git_in(sub, &["checkout", "-q", "--detach", "main"]);
+}
+
+/// As a workweave made by an earlier rwv has it: the branches of `sub` under
+/// the remote's name, and nothing that says whose they are.
+fn made_before(nest: &Path, sub: &Path) {
+    let from = common::file_url(sub);
+    let fetch = ["fetch", "-q", &from, "+refs/heads/*:refs/remotes/origin/*"];
+    common::git_in(nest, &fetch);
+    let noted = "rwv.remote-branches-of";
+    common::git_in(nest, &["config", "--unset-all", noted]);
+}
+
+fn cloned_from_a_server(weave: &Weave) -> PathBuf {
+    let nest = common::under(weave.app(), IGNORED);
+    std::fs::create_dir_all(nest.parent().unwrap()).unwrap();
+    let serves = weave.outside().join("serves");
+    let upload = format!("exec git upload-pack {}\n", in_sh(&weave.upstream()));
+    std::fs::write(&serves, upload).unwrap();
+    let ssh = format!("core.sshCommand=sh {}", in_sh(&serves));
+    let clone = [
+        "-c",
+        &ssh,
+        "-c",
+        "ssh.variant=simple",
+        "clone",
+        "-q",
+        "--no-tags",
+        SERVER,
+    ];
+    let into = nest.to_str().unwrap();
+    common::git_in(weave.outside(), &[&clone[..], &[into]].concat());
+    nest
+}
+
+/// End what the log at `log` says last on a byte that is not UTF-8.
+fn said_in_latin_1(log: &Path) {
+    let mut said = std::fs::read(log).unwrap();
+    said.insert(said.len() - 1, 0xe9);
+    std::fs::write(log, said).unwrap();
 }
 
 fn removed(weave: &Weave, retires: bool) -> Output {
@@ -64,6 +109,7 @@ fn the_last_copy_of_a_branch_deleted_in_the_primarys_submodule_is_asked_about() 
         for is_worked_in in [false, true] {
             for (log, set) in logs {
                 let (weave, sub, nest) = with_a_submodule(unpublished);
+                made_before(&nest, &sub);
                 served(&weave, &nest, &weave.upstream());
                 if is_worked_in {
                     common::git_in(&nest, &["checkout", "-q", "-B", "main"]);
@@ -152,9 +198,169 @@ fn the_last_copy_is_asked_about_at_any_depth() {
     for nest in [&nest, &inner] {
         served(&weave, nest, &weave.upstream());
     }
+    made_before(&inner, &sub.join("inner"));
     common::git_in(sub.join("inner"), &["branch", "-q", "-D", "mine"]);
     let out = weave.delete(&[]);
     weave.stays(&out, &inner, &["origin/mine"]);
+}
+
+/// The primary's submodule had fetched `old` from the server, which has merged
+/// and dropped it since, and so has the primary.
+#[test]
+fn a_branch_the_server_dropped_is_no_commit_of_a_submodule_rwv_made() {
+    for is_moved in [false, true] {
+        let weave = Weave::with_a_seat();
+        let upstream = weave.upstream();
+        let before = |sub: &Path| {
+            common::git_in(&upstream, &["branch", "old", "rel^0"]);
+            common::git_in(&upstream, &["tag", "-d", "rel"]);
+            common::git_in(sub, &["tag", "-d", "rel"]);
+            common::git_in(sub, &["fetch", "-q", "--no-tags", "origin"]);
+            let url = ["remote", "set-url", "origin", SERVER];
+            common::git_in(sub, &url);
+        };
+        let (weave, sub, nest) = with_a_submodule_of(weave, before);
+        let listed = common::git_in(&nest, &["for-each-ref", "--format=%(refname)"]);
+        assert!(listed.contains("refs/remotes/origin/old"), "{listed}");
+        assert!(listed.contains("refs/heads/main"), "{listed}");
+        common::git_in(&upstream, &["branch", "-q", "-D", "old"]);
+        common::git_in(&sub, &["update-ref", "-d", "refs/remotes/origin/old"]);
+        served(&weave, &nest, &upstream);
+        if is_moved {
+            let url = "ssh://example.invalid/moved";
+            common::git_in(&nest, &["remote", "set-url", "origin", url]);
+            weave.stays(&weave.delete(&[]), &nest, &["origin/old"]);
+        } else {
+            unreachable(&weave, &nest);
+            weave.goes(&weave.delete(&[]));
+        }
+    }
+}
+
+/// Asked of a server that answers, and no longer has the branch.
+#[test]
+fn a_commit_that_only_a_push_left_under_a_remotes_name_is_asked_about() {
+    for is_a_submodule in [true, false] {
+        let (weave, nest, _) = with_a_servers_clone(is_a_submodule);
+        let (upstream, both) = (weave.upstream(), weave.outside().join("both"));
+        let at = in_sh(&upstream);
+        let takes = format!("*receive-pack*) exec git receive-pack {at};;");
+        let gives = format!("*) exec git upload-pack {at};;");
+        std::fs::write(&both, format!("case \"$2\" in {takes} {gives} esac\n")).unwrap();
+        reach_origin_through(&nest, &both);
+        commit(&nest, "work.txt", TYPED);
+        let made = common::git_in(&nest, &["rev-parse", "--short=12", "HEAD"]);
+        common::git_in(&nest, &["push", "-q", "origin", "HEAD:refs/heads/side"]);
+        common::git_in(&nest, &["checkout", "-q", "--detach", "HEAD~1"]);
+        common::git_in(&nest, &["branch", "-q", "-f", "main", "HEAD"]);
+        common::git_in(&upstream, &["branch", "-q", "-D", "side"]);
+
+        let out = weave.delete(&[]);
+
+        weave.stays(&out, &nest, &["origin/side", made.trim()]);
+        common::git_in(
+            &upstream,
+            &[
+                "fetch",
+                "-q",
+                &common::file_url(&nest),
+                "+refs/remotes/origin/side:refs/heads/kept",
+            ],
+        );
+        weave.goes(&weave.delete(&[]));
+    }
+}
+
+/// A member's checkout, and what was set aside in its clone.
+#[test]
+fn words_that_are_not_utf_8_in_gits_logs_hold_no_checkout() {
+    let weave = Weave::with_a_seat();
+    let app = weave.app();
+    common::git_in(&app, &["commit", "-q", "--allow-empty", "-m", "ends in e"]);
+    let primary = common::under(weave.primary(), APP);
+    common::git_in(&primary, &["merge", "-q", "proj--seat"]);
+    std::fs::write(app.join("aside.txt"), TYPED).unwrap();
+    common::git_in(&app, &["stash", "-q", "-u"]);
+    said_in_latin_1(&store_of(&app).join("logs/HEAD"));
+    said_in_latin_1(&primary.join(".git/logs/refs/stash"));
+
+    weave.goes(&weave.delete(&[]));
+
+    let aside = common::git_in(&primary, &["rev-list", "-g", "refs/stash"]);
+    assert_eq!(aside.lines().count(), 1);
+}
+
+/// A clone of a server's in the seat's app, by its log or by what rwv noted.
+/// Gives it and the primary's app.
+fn with_a_servers_clone(is_a_submodule: bool) -> (Weave, PathBuf, PathBuf) {
+    let weave = Weave::with_a_seat();
+    let (weave, nest) = match is_a_submodule {
+        true => {
+            let served_there = |sub: &Path| {
+                common::git_in(sub, &["remote", "set-url", "origin", SERVER]);
+            };
+            let (weave, _, nest) = with_a_submodule_of(weave, served_there);
+            (weave, nest)
+        }
+        false => {
+            let nest = cloned_from_a_server(&weave);
+            (weave, nest)
+        }
+    };
+    let primary = common::under(weave.primary(), APP);
+    (weave, nest, primary)
+}
+
+/// One that is a folder here says nothing by the log of the server's clone.
+#[test]
+fn a_second_remote_that_is_a_folder_here_may_have_had_the_last_copy() {
+    for is_a_submodule in [true, false] {
+        let (weave, nest, primary) = with_a_servers_clone(is_a_submodule);
+        served(&weave, &nest, &weave.upstream());
+        common::git_in(&primary, &["checkout", "-q", "-b", "mine"]);
+        commit(&primary, "mine.txt", TYPED);
+        common::git_in(&primary, &["checkout", "-q", "main"]);
+        let add = ["remote", "add", "prim", primary.to_str().unwrap()];
+        common::git_in(&nest, &add);
+        common::git_in(&nest, &["fetch", "-q", "--no-tags", "prim"]);
+        common::git_in(&primary, &["branch", "-q", "-D", "mine"]);
+        weave.stays(&weave.delete(&[]), &nest, &["prim/mine"]);
+    }
+}
+
+/// A fork beside the upstream.
+#[test]
+fn a_second_remote_at_a_server_is_not_asked_about() {
+    for is_a_submodule in [true, false] {
+        let (weave, nest, _) = with_a_servers_clone(is_a_submodule);
+        let fork = weave.upstream();
+        common::git_in(&fork, &["checkout", "-q", "-b", "theirs"]);
+        commit(&fork, "theirs.txt", TYPED);
+        common::git_in(&fork, &["checkout", "-q", "main"]);
+        served(&weave, &nest, &fork);
+        let add = ["remote", "add", "fork", "ssh://example.invalid/fork"];
+        common::git_in(&nest, &add);
+        common::git_in(&nest, &["fetch", "-q", "--no-tags", "fork"]);
+        let theirs = ["for-each-ref", "refs/remotes/fork/theirs"];
+        assert!(!common::git_in(&nest, &theirs).is_empty());
+        unreachable(&weave, &nest);
+        weave.goes(&weave.delete(&[]));
+    }
+}
+
+/// A folder was the remote, and is gone; the primary's branch has the rest.
+#[test]
+fn a_commit_only_a_submodules_log_has_is_named_where_its_remote_is_gone() {
+    let (weave, _, nest) = with_a_submodule(|_| {});
+    commit(&nest, "left.txt", TYPED);
+    said_in_latin_1(&store_of(&nest).join("logs/HEAD"));
+    common::git_in(&nest, &["checkout", "-q", "--detach", "HEAD~1"]);
+    common::git_in(&nest, &["branch", "-q", "-f", "main", "HEAD"]);
+    std::fs::rename(weave.upstream(), weave.outside().join("gone")).unwrap();
+    let out = weave.delete(&[]);
+    weave.goes(&out);
+    let said = "sub had 1 commit that only its log still named";
+    assert!(describe(&out).contains(said), "{}", describe(&out));
 }
 
 /// The one it was cloned from is a submodule of the seat, and goes with it.
@@ -178,25 +384,7 @@ fn a_store_that_goes_too_keeps_nothing() {
 fn a_clone_from_a_server_is_asked_about_once_its_log_has_expired() {
     for is_expired in [false, true] {
         let weave = Weave::with_a_seat();
-        let nest = common::under(weave.app(), IGNORED);
-        std::fs::create_dir_all(nest.parent().unwrap()).unwrap();
-        let serves = weave.outside().join("serves");
-        let upload = format!("exec git upload-pack {}\n", in_sh(&weave.upstream()));
-        std::fs::write(&serves, upload).unwrap();
-        let ssh = format!("core.sshCommand=sh {}", in_sh(&serves));
-        let url = "ssh://example.invalid/upstream";
-        let clone = [
-            "-c",
-            &ssh,
-            "-c",
-            "ssh.variant=simple",
-            "clone",
-            "-q",
-            "--no-tags",
-            url,
-        ];
-        let into = nest.to_str().unwrap();
-        common::git_in(weave.outside(), &[&clone[..], &[into]].concat());
+        let nest = cloned_from_a_server(&weave);
         unreachable(&weave, &nest);
         if !is_expired {
             weave.goes(&weave.delete(&[]));

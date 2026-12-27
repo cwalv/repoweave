@@ -1126,9 +1126,13 @@ pub fn a_workweave_removal_judges_an_untouched_submodule_store_offline(
             .expect(Exit::Succeeds)
             .claim(Claim::OutputContains(only_logged))
             .claim(Claim::WorkweaveGone(ww("w"))),
+        (None, InTheSubmodule::Tagged) => verb
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputContains("had 1 tag of its own: mine"))
+            .claim(Claim::WorkweaveGone(ww("w"))),
         (None, _) => verb
             .expect(Exit::Succeeds)
-            .claim(Claim::OutputLacks("only its log"))
+            .claim(Claim::OutputLacks("sub had"))
             .claim(Claim::WorkweaveGone(ww("w"))),
     });
     scenario(

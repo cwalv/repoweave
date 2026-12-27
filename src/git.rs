@@ -227,6 +227,11 @@ const ATTRIBUTES_FILE: &str = ".gitattributes";
 /// The local-config key recording the project repo's url remote.
 const PROJECT_URL_REMOTE_KEY: &str = "rwv.url-remote";
 
+/// The local-config key of a submodule's repository that names each remote,
+/// with its url, whose branches rwv wrote there as the canonical clone's copy
+/// had last fetched them.
+const COPIES_OF_KEY: &str = "rwv.remote-branches-of";
+
 /// `out`, which git printed for `args`, as the commit id it must be.
 /// `message` with each annotation appended as a trailer, in a paragraph of
 /// its own so git reads them as the message's trailer block.
@@ -990,6 +995,13 @@ fn listed_fields(args: &[&str], repo: &Path) -> Result<Vec<Vec<u8>>, VcsError> {
         .filter(|f| !f.is_empty())
         .map(<[u8]>::to_vec)
         .collect())
+}
+
+/// `bytes`, in which git wrote ids among people's words. The ids and git's own
+/// keywords are exact; the words are in any encoding, and a byte that is not
+/// UTF-8 is replaced, so no word is compared or written back.
+fn ids_among_words(bytes: Vec<u8>) -> String {
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// `field` as a path the reading names, refused where it is not UTF-8.
@@ -5158,17 +5170,32 @@ impl GitVcs {
         };
         let dest = workspace.join(&submodule.path);
         let cloned_remote = Self::only_remote(&dest)?;
+        // The clone took the branches of `source` for a remote's.
+        Self::run(["remote", "remove", cloned_remote.name()], &dest)?;
         Self::run(
-            [
-                "config",
-                "--remove-section",
-                &format!("remote.{}", cloned_remote.name()),
-            ],
+            Argv::from(["-c", "protocol.file.allow=always", "fetch", "--quiet"])
+                .text("--no-write-fetch-head")
+                .text("--update-shallow")
+                .path(&GitArg::from_path(source, "module data")?)
+                .text("+refs/remotes/*:refs/remotes/*")
+                .text("^refs/remotes/*/HEAD"),
             &dest,
         )?;
+        let made = Self::run(["for-each-ref", "--format=%(refname)", "refs/heads"], &dest)?;
+        for branch in made.lines() {
+            let published = ["for-each-ref", "--contains", branch, "refs/remotes"];
+            if Self::run(published, &dest)?.is_empty() {
+                Self::run(["update-ref", "-d", branch], &dest)?;
+            }
+        }
         for record in remotes.split_terminator('\0') {
             let (key, value) = record.split_once('\n').unwrap_or((record, ""));
             Self::run(["config", "--add", key, value], &dest)?;
+            let of = key.strip_prefix("remote.");
+            if let Some(name) = of.and_then(|of| of.strip_suffix(".url")) {
+                let copies = copies_of(name, value);
+                Self::run(["config", "--add", COPIES_OF_KEY, &copies], &dest)?;
+            }
         }
         Ok(())
     }
@@ -5193,6 +5220,11 @@ impl GitVcs {
         )
         .map(|_| ())
     }
+}
+
+/// The value under [`COPIES_OF_KEY`] for `remote` at `url`.
+fn copies_of(remote: &str, url: &str) -> String {
+    format!("{remote} {url}")
 }
 
 fn subdirectories(dir: &Path) -> Vec<PathBuf> {

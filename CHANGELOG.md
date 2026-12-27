@@ -100,6 +100,15 @@ every `rwv land --continue` failed with "has no object store to hold a landing c
 Nothing was lost, and `rwv workweave delete` ended it, but nothing said so. `rwv land
 --continue` now takes away the rest.
 
+### Fixed: a workweave's submodule has the branches of its remote, not the primary's own
+
+rwv makes a workweave's submodule from the primary's. git then showed the primary's own
+branches there as `origin/<branch>`, so one that nobody had published looked published.
+The submodule now has the remote-tracking branches the primary has fetched, and no
+others. `git switch <branch>` there no longer finds a branch that only the primary has;
+`git switch --detach <commit>` still reaches its commits. In workweaves made before,
+`git fetch --prune` in the submodule sets the branches right.
+
 ### Changed: `rwv workweave delete` and `rwv land --retire` ask about more, and about less
 
 Both now judge everything in the workweave in one go before they change anything, and
@@ -120,12 +129,16 @@ say what they found and the line that leads on. A refused delete leaves no trace
   entry nothing declares.
 - Over work in a clone or a checkout of another clone that stands in a member's place,
   whatever flags you give: move it out.
-- Over the last copy of a branch in a workweave's submodule. rwv makes that submodule from
-  the primary's, and git calls the primary's own branches `origin/<branch>` there. A branch
-  you then deleted or amended in the primary went without a word with the workweave. What the
-  primary's submodule still has is not asked about, offline either.
+- Over the last copy of a branch in the submodule of a workweave made before this release,
+  where it stands as `origin/<branch>`. A branch you had deleted or amended in the primary
+  went without a word with the workweave. What the primary's submodule still has is not
+  asked about, offline either.
 - Over the remote-tracking branches of a clone that git's log no longer says came from a
   server, as after 90 days: its remotes are asked, and where one doesn't answer, it stays.
+- Over the remote-tracking branches of a remote that is a folder on this machine, in a
+  clone inside that came from a server, too.
+- Over a commit that only `origin/<branch>` still names in a repository inside, where your
+  push put it there. If the server has dropped that branch since, it was the last copy.
 
 **They no longer ask:**
 
@@ -141,7 +154,7 @@ say what they found and the line that leads on. A refused delete leaves no trace
 
 **They say what goes and is kept nowhere:** how many ignored files went with each checkout
 and the first few, single files such as `.env` before folders; every repository that went
-with a checkout, and the commits in it that only its log still named; the hooks and settings a clone was set up with; a link you had made lead
+with a checkout, the commits in it that only its log still named, and tags of its own; the hooks and settings a clone was set up with; a link you had made lead
 elsewhere. Commits that only a bisect or a tool's refs in one checkout held are kept as a
 restore point. Beside edits and commits that were kept stands the command that brings them
 back.

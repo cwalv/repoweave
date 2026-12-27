@@ -275,8 +275,14 @@ fn is_absent(e: &std::io::Error) -> bool {
 
 /// The text of a file, `None` only where no such file stands.
 fn text_of(path: &Path) -> Result<Option<String>, VcsError> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
+    let unread = |e| std::io::Error::new(ErrorKind::InvalidData, e);
+    let text = bytes_of(path)?.map(String::from_utf8).transpose();
+    text.map_err(|e| read_failed(path)(unread(e)))
+}
+
+fn bytes_of(path: &Path) -> Result<Option<Vec<u8>>, VcsError> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
         Err(e) if is_absent(&e) => Ok(None),
         Err(e) => Err(read_failed(path)(e)),
     }
@@ -1453,15 +1459,20 @@ fn every_folder_reads(folder: &Path) -> Result<(), VcsError> {
     Ok(())
 }
 
+fn ids_logged(log: &Path) -> Result<Vec<CommitId>, VcsError> {
+    // One that stands and doesn't read has no entry below.
+    bytes_of(log)?;
+    let entries = view::logged_newest_first(log).into_iter();
+    Ok(entries.filter_map(|entry| entry.to).collect())
+}
+
 fn set_aside(common_dir: &Path, any: bool) -> Result<Vec<CommitId>, VcsError> {
     if !any {
         return Ok(Vec::new());
     }
     let log = common_dir.join("logs").join(STASH);
     if !is_reftable(common_dir) {
-        text_of(&log)?;
-        let entries = view::logged_newest_first(&log).into_iter();
-        return Ok(entries.filter_map(|entry| entry.to).collect());
+        return ids_logged(&log);
     }
     let args = [
         "log",

@@ -70,6 +70,8 @@ pub enum Noted {
     OwnInStoreGoes(OwnInStore),
     /// Commits only the log of a store that goes names.
     LoggedGo(Vec<CommitId>),
+    /// Names of its own that a store that goes had for what another keeps.
+    TagsGo(Vec<String>),
     /// The clone whose checkout goes, and which keeps its record of it.
     CloneElsewhere(StoreAt),
     /// By the person's word, and no store stays that could keep it.
@@ -684,7 +686,7 @@ mod fixture {
         OnlyHere {
             beside: BTreeSet::new(),
             tips: tips.into(),
-            logged: Vec::new(),
+            ..OnlyHere::default()
         }
     }
 

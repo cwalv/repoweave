@@ -10,6 +10,7 @@ use crate::registry::CloneUrl;
 use crate::wire_token::{parse_wire_token, wire_token};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -1657,9 +1658,12 @@ pub struct RemoteHandle(String);
 /// Where a repository came from.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MadeFrom {
-    /// Its log names a server. Else what it has under a remote's name may be a
-    /// branch of a store on this machine, which no server ever had.
-    pub is_a_servers: bool,
+    /// Those of its remotes that are at a server and whose branches it has from
+    /// there. What it has under another's name may be a branch of a store on
+    /// this machine, which no server ever had.
+    pub of_servers: BTreeSet<RemoteHandle>,
+    /// What a push wrote under a remote's name, which may have been made in it.
+    pub pushed: BTreeSet<CommitId>,
     /// The store here its log names, and the clone's own copy of a submodule
     /// of a linked checkout.
     pub here: Vec<FetchedFrom>,

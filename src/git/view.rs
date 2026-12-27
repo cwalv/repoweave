@@ -1,4 +1,4 @@
-use super::{git_command, head_log_newest_first, Absent, GitVcs};
+use super::{git_command, head_log_newest_first, ids_among_words, Absent, GitVcs};
 use crate::vcs::{
     Busy, BusyBy, CheckoutView, CommitId, ConflictKind, Edit, EditKind, NotCompared, On, Operation,
     RawRefName, Standing, Stopped, StoppedKind, Unknown, VcsError,
@@ -681,7 +681,7 @@ pub(super) fn brought_to(entries: Vec<HeadLogged>, attached: bool) -> Option<Com
 }
 
 pub(super) fn logged_newest_first(log: &Path) -> Vec<HeadLogged> {
-    let Ok(text) = std::fs::read_to_string(log) else {
+    let Ok(text) = std::fs::read(log).map(ids_among_words) else {
         return Vec::new();
     };
     let named = |id: CommitId| Some(id).filter(|id| !id.as_str().bytes().all(|b| b == b'0'));

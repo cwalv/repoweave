@@ -885,6 +885,31 @@ fn held_at(weave: &Weave, args: &[&str], cwd: &Path, point: &str) -> crate::comm
     crate::common::pause::Paused::spawn(rwv, point, &hold).unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// What the record had staged could no longer be kept.
+#[cfg(feature = "test-pause")]
+#[test]
+fn a_missing_folders_record_that_went_since_it_was_judged_is_told() {
+    let weave = Weave::with_a_seat();
+    let lib = common::under(&weave.seat, LIB);
+    std::fs::write(lib.join("staged.txt"), TYPED).unwrap();
+    common::git_in(&lib, &["add", "staged.txt"]);
+    std::fs::remove_dir_all(&lib).unwrap();
+    let delete = [DELETE, &["--discard-uncommitted"]].concat();
+    let held = held_at(&weave, &delete, weave.primary(), "remove-kept");
+    let clone = common::under(weave.primary(), LIB);
+    common::git_in(&clone, &["worktree", "prune"]);
+
+    let out = held.release();
+
+    let said = describe(&out);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains(LIB) && weave.seat.exists(), "{said}");
+    let line = common::advised_command(&said, "rwv workweave delete");
+    let out = common::run_advised(&line, weave.primary());
+    assert!(out.status.success(), "{line}: {}", describe(&out));
+    assert!(!weave.seat.exists(), "{line}");
+}
+
 /// Take from the mark of the app's cut removal what 0.28.2 wrote none of: the
 /// repositories in the checkout, and when they were judged.
 #[cfg(feature = "test-pause")]
