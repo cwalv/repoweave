@@ -68,7 +68,10 @@ shows what they hold; where a working copy's edits were kept, a second line
 gives the `rwv restore-point restore` command that brings them back.
 
 The op-state file (`.rwv-op`) is removed from all involved workspaces once
-every repo is restored.
+every repo is restored. A repo left where it stands, because it holds a tip or a
+stop the operation did not write, or because its checkout is missing, does not
+keep the operation open; the last line then says that every other repo the
+operation moved is back as it was and names each repo left where it stands.
 
 ### What is **not** restored
 
