@@ -354,19 +354,6 @@ fn take_in_project(
     let before = Manifest::from_path(&at);
     let mut taken = take_in_project_branch(views, ctx, project, output, how)?;
     let manifests = (before, Manifest::from_path(&at));
-    let mut listed_again = Vec::new();
-    if let (TakeIn::Advanced | TakeIn::Reset | TakeIn::Merged, (Ok(before), Ok(now))) =
-        (taken.result, &manifests)
-    {
-        listed_again.extend(
-            now.iter_entries()
-                .map(|(path, _)| path)
-                .filter(|path| {
-                    !before.contains_repo(path) && ctx.primary_path().join(path.as_path()).exists()
-                })
-                .cloned(),
-        );
-    }
     if let (TakeIn::Advanced | TakeIn::Reset, (Ok(before), Ok(now))) = (taken.result, &manifests) {
         for (path, entry) in before.iter_entries().filter(|(p, _)| !now.contains_repo(p)) {
             let vcs = vcs_for(entry.vcs_type);
@@ -382,13 +369,48 @@ fn take_in_project(
             op.finish(views, &savepoint_repos(ctx, project));
         }
     }
-    let fetched = if listed_again.is_empty() {
+    let unfetched_pins = match taken.result {
+        TakeIn::Advanced | TakeIn::Reset | TakeIn::Merged => {
+            members_whose_pin_the_clone_lacks(views, ctx, project)
+        }
+        _ => Vec::new(),
+    };
+    let fetched = if unfetched_pins.is_empty() {
         FetchedRepos::default()
     } else {
-        let only = MemberSelection::only(&listed_again);
+        let only = MemberSelection::only(&unfetched_pins);
         fetch_repos(views, ctx, &only, jobs, output)?
     };
     Ok((taken, fetched))
+}
+
+fn members_whose_pin_the_clone_lacks(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    project: &ProjectName,
+) -> Vec<RepoPath> {
+    let Ok(Recorded {
+        manifest,
+        lock: Some(lock),
+    }) = Recorded::read(&project_dir(ctx.active_path(), project))
+    else {
+        return Vec::new();
+    };
+    let mut lacking = Vec::new();
+    for (path, entry) in manifest.iter_entries() {
+        let dir = ctx.primary_path().join(path.as_path());
+        let (Some(pin), true) = (lock.get_entry(path), dir.exists()) else {
+            continue;
+        };
+        let vcs = vcs_for(entry.vcs_type);
+        let held = views
+            .handle(&*vcs, &dir)
+            .and_then(|checkout| checkout.resolve_spelled(&Spelled::in_lock(pin.version.as_str())));
+        if matches!(held, Ok(None)) {
+            lacking.push(path.clone());
+        }
+    }
+    lacking
 }
 
 fn take_in_project_branch(
