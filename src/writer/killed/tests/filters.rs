@@ -66,6 +66,12 @@ done
     enum Runs {
         Once,
         AsAProcess,
+        GitLfs,
+    }
+
+    fn has_git_lfs() -> bool {
+        let mut asks = crate::test_env::command("git-lfs");
+        asks.arg("version").output().is_ok()
     }
 
     /// A weave in whose clones every file goes through [`FILTER`].
@@ -84,16 +90,23 @@ done
             let attributes = dir.path().join("attributes");
             std::fs::write(&attributes, "* filter=it\n").unwrap();
             let starts = Self::starts(dir.path());
-            let ways: &[(&str, &str)] = match runs {
-                Runs::Once => &[("clean", " clean"), ("smudge", " smudge")],
-                Runs::AsAProcess => &[("process", "")],
+            let ways = match runs {
+                Runs::Once => ["clean", "smudge"]
+                    .map(|way| (way, format!("{starts} {way}")))
+                    .to_vec(),
+                Runs::AsAProcess => vec![("process", starts)],
+                Runs::GitLfs => vec![
+                    ("clean", "git-lfs clean -- %f".to_owned()),
+                    ("smudge", "git-lfs smudge -- %f".to_owned()),
+                    ("process", "git-lfs filter-process".to_owned()),
+                ],
             };
             let mut config = format!(
                 "[core]\n\tattributesFile = {}\n[filter \"it\"]\n\trequired = true\n",
                 attributes.display()
             );
             for (key, way) in ways {
-                config += &format!("\t{key} = {starts}{way}\n");
+                config += &format!("\t{key} = {way}\n");
             }
             std::fs::write(of_git.join("config"), config).unwrap();
             let of_git = format!("--template={}", of_git.display());
@@ -111,7 +124,12 @@ done
         }
 
         fn lose_the_new_contents(&self) {
-            for file in below(&self.dir.path().join("contents")) {
+            let of_lfs = self.weave.dir.join("a/.git/lfs/objects");
+            let mut contents = below(&self.dir.path().join("contents"));
+            if of_lfs.exists() {
+                contents.extend(below(&of_lfs));
+            }
+            for file in contents {
                 let text = std::fs::read_to_string(&file).unwrap();
                 if ["new\n", "made\n"].contains(&text.as_str()) {
                     std::fs::remove_file(file).unwrap();
@@ -255,5 +273,32 @@ done
         set(&case.weave, "process", "no-such-filter");
         assert_eq!(case.weave.end_open().unwrap()[0].way, Way::On);
         case.all_are(&Side::To, "its filter is gone");
+    }
+
+    #[test]
+    fn git_lfs_itself_does_as_the_filter_that_plays_it() {
+        if !has_git_lfs() {
+            return crate::report_skip("git-lfs is not on PATH");
+        }
+        let of = Filtered::made(Runs::GitLfs);
+        let stored = git(&of.weave.dir.join("a"), &["show", "refs/x/after:changes"]);
+        assert!(stored.starts_with("version https://git-lfs"), "{stored}");
+        for dies in [Dies::Rwv, Dies::GitToo] {
+            let stopped = killed_everywhere(&of.weave, &name_of(&[Kind::Checkout]), dies);
+            assert!(stopped > 6, "{stopped} effects");
+        }
+
+        of.lose_the_new_contents();
+        let before = of.stands();
+        let why = of.brought().this.unwrap_err().to_string();
+        assert!(why.contains("git-lfs") || why.contains("LFS"), "{why}");
+        assert_eq!(of.stands(), before, "{why}");
+        assert_eq!(of.weave.left_by_rwv(), Vec::<PathBuf>::new(), "{why}");
+
+        of.set("process", "git-lfs filter-process --skip");
+        of.brought().this.unwrap();
+        let text = std::fs::read_to_string(of.weave.member().0.join("changes")).unwrap();
+        assert!(text.starts_with("version https://git-lfs"), "{text}");
+        assert_eq!(of.status(), "");
     }
 }
