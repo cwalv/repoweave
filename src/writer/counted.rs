@@ -109,7 +109,10 @@ mod tests {
                 let otherwise = Otherwise::default();
                 let planned = crate::plan::planned(&writer.snapshot(), &|now, mut draft| {
                     if deed == "asks" {
-                        assert_eq!(now.why_not_brought(&at, &on, &to, &otherwise), None);
+                        assert_eq!(
+                            now.why_not_brought(&at, &on.clone().into(), &to, &otherwise),
+                            None
+                        );
                     }
                     draft.brings(at.clone(), on.clone(), to.clone());
                     Ok(Planned::Plan(draft))
