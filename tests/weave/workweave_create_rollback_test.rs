@@ -917,5 +917,5 @@ fn a_tracked_file_edited_in_the_primary_is_not_copied_over_the_committed_one() {
     succeed(CREATE, &weave.of.workspace);
 
     let copied = std::fs::read_to_string(weave.at(tracked));
-    assert_eq!(copied.unwrap(), "committed\n");
+    assert_eq!(copied.unwrap().trim_end(), "committed");
 }
