@@ -2,7 +2,7 @@
 //! hook that may refuse sees what will be committed, on disk and in the index.
 
 use super::argv::GitArg;
-use super::{topology, GitVcs, Scratch};
+use super::{topology, Absent, GitVcs, Scratch};
 use crate::vcs::{
     Authorship, CommitId, FileChange, MakesCommits, MessageFrom, NewCommit, ToMake, TreeFrom,
     TreeId, VcsError,
@@ -31,7 +31,7 @@ impl MakesCommits for GitVcs {
     }
 
     fn has_hooks_for(&self, dir: &Path, commit: &ToMake) -> Result<bool, VcsError> {
-        Ok(hooks_for(dir, commit)?.iter().any(Option::is_some))
+        Ok(hooks_for(dir, commit)?.iter().any(Hooks::are_any))
     }
 
     fn lay_whole(
@@ -74,14 +74,14 @@ impl MakesCommits for GitVcs {
         let named = GitArg::from_path(&message, "message")?;
         let named = named.as_str();
         let about: [&[&str]; 3] = [&[], &["--", named, source], &["--", named]];
-        for ((hook, place), about) in asked_about(&commit).into_iter().zip(hooks).zip(about) {
-            let Some(place) = place else {
+        for ((hook, hooks), about) in asked_about(&commit).into_iter().zip(hooks).zip(about) {
+            if !hooks.are_any() {
                 continue;
-            };
-            let passes_on = passes_on(folder, hook, &place)?;
-            let passes_on = GitArg::from_path(&passes_on, "folder")?;
-            let by = format!("core.hooksPath={}", passes_on.as_str());
-            let args = [&["-c", &by, "hook", "run", hook], about].concat();
+            }
+            let set = hooks.passed_on(&at.0, folder, hook)?;
+            let set = set.iter().flat_map(|set| ["-c", set]);
+            let args: Vec<_> = set.chain(["hook", "run", hook]).collect();
+            let args = [&args, about].concat();
             let shown = match &merging {
                 Some(merging) if hook != "pre-merge-commit" => &merging.laid,
                 _ => &laid,
@@ -127,15 +127,79 @@ fn asked_about(commit: &ToMake) -> [&'static str; 3] {
     [first, "prepare-commit-msg", "commit-msg"]
 }
 
-/// Where each of [`asked_about`] stands for the checkout at `dir`, `None` where
-/// git would find none to run.
-fn hooks_for(dir: &Path, commit: &ToMake) -> Result<[Option<String>; 3], VcsError> {
-    let names = asked_about(commit).map(|name| format!("hooks/{name}"));
+/// What git runs for one hook, in this order.
+#[derive(Default)]
+struct Hooks {
+    /// The names of those that git's configuration defines.
+    set: Vec<String>,
+    file: Option<String>,
+}
+
+/// What git would run for each of [`asked_about`] in the checkout at `dir`.
+fn hooks_for(dir: &Path, commit: &ToMake) -> Result<[Hooks; 3], VcsError> {
+    let asked = asked_about(commit);
+    let names = asked.map(|name| format!("hooks/{name}"));
     let mut args = vec!["rev-parse", "--path-format=absolute"];
     args.extend(names.iter().flat_map(|name| ["--git-path", name]));
     let places = GitVcs::run_trimmed(args.as_slice(), dir)?;
     let mut places = places.lines();
-    Ok(names.map(|_| places.next().filter(|at| runs(at)).map(str::to_owned)))
+    let mut hooks = asked.map(|_| Hooks::default());
+    for (hooks, hook) in hooks.iter_mut().zip(asked) {
+        hooks.file = places.next().filter(|at| runs(at)).map(str::to_owned);
+        hooks.set = set_for(dir, hook)?;
+    }
+    Ok(hooks)
+}
+
+fn set_for(dir: &Path, hook: &str) -> Result<Vec<String>, VcsError> {
+    let args = ["hook", "list", "-z", "--show-scope", hook];
+    let listed = GitVcs::run_or_absent(args, dir, Absent::Hook)?.unwrap_or_default();
+    // A file is listed too, but has no scope.
+    let set = listed
+        .split_terminator('\0')
+        .filter_map(|of| of.split_once('\t'));
+    let is_off =
+        |name: &str| name.starts_with("disabled\t") || name.starts_with("event-disabled\t");
+    let on = set.map(|(_, name)| name).filter(|name| !is_off(name));
+    Ok(on.map(str::to_owned).collect())
+}
+
+impl Hooks {
+    fn are_any(&self) -> bool {
+        self.file.is_some() || !self.set.is_empty()
+    }
+
+    /// The settings by which git runs them where the commit lies: from there a
+    /// relative path wouldn't lead to the file, and an `includeIf` may not hold.
+    /// Any git that a hook starts would take them for its own if they weren't
+    /// unset.
+    fn passed_on(&self, dir: &Path, folder: &Path, hook: &str) -> Result<Vec<String>, VcsError> {
+        let files = folder.join("hooks");
+        if let Some(place) = &self.file {
+            passes_on(&files, hook, place)?;
+        }
+        let files = GitArg::from_path(&files, "folder")?;
+        let mut set = vec![
+            format!("core.hooksPath={}", files.as_str()),
+            format!("hook.{hook}.jobs=1"),
+        ];
+        // Git takes what follows the first `=` for the value.
+        let named = self.set.iter().filter(|name| !name.contains('='));
+        // One that is named again stands elsewhere in git's order, unless all
+        // are taken from it first.
+        set.extend(named.clone().map(|name| format!("hook.{name}.event=")));
+        for name in named {
+            let command = format!("hook.{name}.command");
+            let runs = GitVcs::run(["config", "-z", "--get", &command], dir)?;
+            let runs = runs.trim_end_matches('\0');
+            set.extend([
+                format!("hook.{name}.event={hook}"),
+                format!("hook.{name}.enabled=true"),
+                format!("{command}=unset GIT_CONFIG_PARAMETERS; {runs}"),
+            ]);
+        }
+        Ok(set)
+    }
 }
 
 #[cfg(unix)]
@@ -152,22 +216,18 @@ fn runs(hook: &str) -> bool {
         .any(|at| Path::new(at).is_file())
 }
 
-/// Make a folder of hooks with one that runs the `hook` at `place`, which a
-/// relative path wouldn't lead to from where the commit lies. Any git that the
-/// hook starts would take this folder for its own setting if it weren't unset.
-fn passes_on(folder: &Path, hook: &str, place: &str) -> Result<PathBuf, VcsError> {
-    let hooks = folder.join("hooks");
+/// Make a `hook` in the folder `hooks` that runs the one at `place`.
+fn passes_on(hooks: &Path, hook: &str, place: &str) -> Result<(), VcsError> {
     let at = hooks.join(hook);
     let place = place.replace('\'', r"'\''");
     let text = format!("#!/bin/sh\nunset GIT_CONFIG_PARAMETERS\nexec '{place}' \"$@\"\n");
-    let made = std::fs::create_dir_all(&hooks).and_then(|()| std::fs::write(&at, text));
+    let made = std::fs::create_dir_all(hooks).and_then(|()| std::fs::write(&at, text));
     #[cfg(unix)]
     let made = made.and_then(|()| {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755))
     });
-    made.map_err(|e| VcsError::io(format!("failed to make {}", at.display()), e))?;
-    Ok(hooks)
+    made.map_err(|e| VcsError::io(format!("failed to make {}", at.display()), e))
 }
 
 /// The files and the index of a commit that isn't made yet, which git takes for

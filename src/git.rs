@@ -137,6 +137,17 @@ pub(crate) fn ref_storages() -> Vec<&'static [&'static str]> {
     storages
 }
 
+/// Whether the installed git runs hooks that its configuration defines: what a
+/// test holds of one goes through here, so an older git skips that part.
+#[cfg(test)]
+pub(crate) fn runs_hooks_of_its_config() -> bool {
+    let runs = matches!(git_reading(), GitReading::Release { release, .. } if *release >= (2, 54));
+    if !runs {
+        crate::report_skip("git before 2.54 runs no hook that its configuration defines");
+    }
+    runs
+}
+
 /// The two line-ending configurations a checkout meets in practice. A fixture
 /// pins one in its repository's own config, so the global config of the
 /// machine running the test cannot choose for it.
@@ -2678,6 +2689,9 @@ enum Absent {
     /// of any other cause reads as no entry, which holds the checkout rather
     /// than reading its differences.
     EmptyLog,
+    /// `hook list`: there is no such hook, or git knows no such listing and
+    /// runs no hook but a file.
+    Hook,
 }
 
 impl Absent {
@@ -2685,6 +2699,7 @@ impl Absent {
         match self {
             Absent::Revision | Absent::ConfigKey => output.status.code() == Some(1),
             Absent::EmptyLog => matches!(output.status.code(), Some(1 | 128)),
+            Absent::Hook => matches!(output.status.code(), Some(1 | 129)),
         }
     }
 }

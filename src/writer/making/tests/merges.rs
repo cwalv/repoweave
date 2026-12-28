@@ -1,5 +1,5 @@
-//! Commits with two parents, held against what `git merge` makes of the same
-//! two in a copy of the weave.
+//! Commits with two parents, and the hooks of any commit, held against what git
+//! makes of the same in a copy of the weave.
 
 #[cfg(test)]
 pub(super) mod tests {
@@ -10,7 +10,7 @@ pub(super) mod tests {
     pub(in super::super) struct Merge {
         pub(in super::super) at: CheckoutAt,
         branch: BranchAt,
-        parents: [CommitId; 2],
+        parents: Vec<CommitId>,
         tree: TreeId,
     }
 
@@ -29,7 +29,7 @@ pub(super) mod tests {
             let merged = git(dir, &["merge-tree", "--write-tree", "HEAD", "theirs"]);
             let commit = |of| CommitId::parse(&git(dir, &["rev-parse", of])).unwrap();
             Self {
-                parents: ["HEAD", "theirs"].map(commit),
+                parents: ["HEAD", "theirs"].map(commit).into(),
                 tree: TreeId::from_object_name(&merged),
                 branch,
                 at,
@@ -46,6 +46,32 @@ pub(super) mod tests {
 
         fn in_a_workweave(weave: &Weave) -> Self {
             Self::at(weave.member(), weave.members_branch())
+        }
+
+        /// What it comes to as a commit with one parent.
+        fn in_line(mut self) -> Self {
+            self.parents.truncate(1);
+            self
+        }
+
+        fn made_by_git(&self) {
+            let commit = ["commit", "-q", "-m", "of both"];
+            if self.parents.len() == 1 {
+                git(&self.at.0, &["read-tree", "-m", "-u", self.tree.as_str()]);
+                git(&self.at.0, &commit);
+            } else {
+                git(&self.at.0, &["merge", "-m", "of both", "theirs"]);
+            }
+        }
+
+        /// Have the configuration that `of` names define `name` for each of `hooks`.
+        fn sets(&self, of: &[&str], name: &str, hooks: &[&str], command: &str) {
+            let set = |args: &[&str]| git(&self.at.0, &[&["config"], of, args].concat());
+            for hook in hooks {
+                set(&["--add", &format!("hook.{name}.event"), hook]);
+            }
+            set(&[&format!("hook.{name}.command"), command]);
+            set(&[&format!("hook.{name}.parallel"), "true"]);
         }
 
         pub(in super::super) fn hook(&self, name: &str, script: &str) {
@@ -89,7 +115,8 @@ pub(super) mod tests {
 
     const WHAT_A_HOOK_SEES: &str = r#"
 {
-  echo "== $(basename "$0"), $# told, as ${2-nothing}"
+  echo "== $by $(basename "$0"), $# told, as ${2-nothing}"
+  git config --show-scope --name-only --get-regexp '^(hook|core.hookspath)' | grep ^command
   echo "editor $GIT_EDITOR"
   echo "on $(git symbolic-ref HEAD) at $(git rev-parse HEAD) with $(git rev-parse -q --verify MERGE_HEAD)"
   dir=$(git rev-parse --git-dir)
@@ -102,39 +129,114 @@ pub(super) mod tests {
 } >> 'LOG' 2>&1 || echo "exit $?" >> 'LOG'
 "#;
 
+    type Of = fn(&Weave) -> Merge;
+
+    const HOOKS: [&str; 4] = [
+        "pre-commit",
+        "pre-merge-commit",
+        "prepare-commit-msg",
+        "commit-msg",
+    ];
+
+    /// Have every hook note what it sees in `log`: as a file, and by each way
+    /// for git's configuration to define it.
+    fn note_what_hooks_see(merge: &Merge, log: &Path) {
+        let script = WHAT_A_HOOK_SEES.replace("LOG", log.to_str().unwrap());
+        for hook in HOOKS {
+            merge.hook(hook, &script);
+        }
+        hook_in(log.parent().unwrap(), "set", &script);
+        let script = log.with_file_name("set");
+        let own = git(&merge.at.0, &["rev-parse", "--absolute-git-dir"]);
+        let included = log.with_file_name("included");
+        let included = included.to_str().unwrap();
+        let by_folder = format!("includeIf.gitdir:{own}.path");
+        git(&merge.at.0, &["config", &by_folder, included]);
+        git(&merge.at.0, &["config", "hook.jobs", "8"]);
+        for (of, name) in [
+            (&["--local"][..], "the store's"),
+            (&["--worktree"], "the.checkout's"),
+            (&["--file", included], "by folder"),
+            (&["--local"], "another"),
+            (&["--local"], "off"),
+        ] {
+            let by = name.replace('\'', "");
+            let command = format!("by='{by}' '{}'", script.display());
+            merge.sets(of, name, &HOOKS, &command);
+        }
+        git(&merge.at.0, &["config", "hook.off.enabled", "false"]);
+    }
+
     #[test]
-    fn hooks_see_of_a_commit_with_two_parents_what_git_merge_shows_them() {
+    fn hooks_see_of_a_commit_what_git_shows_them() {
+        let runs_set = crate::git::runs_hooks_of_its_config();
+        let ways: [Of; 4] = [
+            Merge::in_a_clone,
+            Merge::in_a_workweave,
+            |weave| Merge::in_a_clone(weave).in_line(),
+            |weave| Merge::in_a_workweave(weave).in_line(),
+        ];
         for storage in crate::git::ref_storages() {
-            for of in [Merge::in_a_clone, Merge::in_a_workweave] {
+            for of in ways {
                 let dir = crate::tempdir().unwrap();
                 let weave = Weave::make(&dir.path().join("template/weave"), storage);
                 let at = of(&weave).at.0;
                 git(&at, &["config", "user.name", "t"]);
                 git(&at, &["config", "extensions.worktreeConfig", "true"]);
                 git(&at, &["config", "--worktree", "user.email", "t@t"]);
-                let sees = |by: &str, merges: &dyn Fn(&Weave, &Merge)| {
+                let sees = |by: &str, makes: &dyn Fn(&Weave, &Merge)| {
                     let weave = weave.copied(&dir.path().join(by).join("weave"));
                     let merge = of(&weave);
                     let log = dir.path().join(by).join("log");
-                    let script = WHAT_A_HOOK_SEES.replace("LOG", log.to_str().unwrap());
-                    for hook in [
-                        "pre-commit",
-                        "pre-merge-commit",
-                        "prepare-commit-msg",
-                        "commit-msg",
-                    ] {
-                        merge.hook(hook, &script);
-                    }
-                    merges(&weave, &merge);
+                    note_what_hooks_see(&merge, &log);
+                    makes(&weave, &merge);
                     let log = std::fs::read_to_string(log).unwrap();
                     format!("{log}{}", merge.stands())
                 };
-                let gits = sees("git", &|_, merge| {
-                    git(&merge.at.0, &["merge", "-m", "of both", "theirs"]);
-                });
+                let gits = sees("git", &|_, merge| merge.made_by_git());
                 let ours = sees("ours", &|weave, merge| merge.write(weave).unwrap());
                 assert_eq!(ours, gits, "{storage:?}");
+                for by in ["the stores", "the.checkouts", "by folder", "another"] {
+                    assert_eq!(gits.contains(&format!("== {by} set")), runs_set, "{gits}");
+                }
+                assert!(!gits.contains("== off"), "{gits}");
             }
+        }
+    }
+
+    #[test]
+    fn a_hook_that_only_the_config_defines_refuses_and_changes_as_a_file_does() {
+        if !crate::git::runs_hooks_of_its_config() {
+            return;
+        }
+        let ways: [(&[&str], Of); 2] = [
+            (&MERGES_HOOKS, Merge::in_a_workweave),
+            (
+                &["pre-commit", "prepare-commit-msg", "commit-msg"],
+                |weave| Merge::in_a_clone(weave).in_line(),
+            ),
+        ];
+        for (hooks, of) in ways {
+            let (_dir, weave) = made();
+            let merge = of(&weave);
+            for hook in hooks {
+                let refuses = format!("echo '{hook} says no'; false");
+                merge.sets(&["--local"], &format!("a = {hook}"), &[hook], &refuses);
+                let before = all_but_objects(&weave);
+                let why = merge.write(&weave).unwrap_err();
+                assert!(why.contains(&format!("{hook} says no")), "{why}");
+                assert_eq!(all_but_objects(&weave), before, "{why}");
+                let enabled = format!("hook.a = {hook}.enabled");
+                git(&merge.at.0, &["config", &enabled, "false"]);
+            }
+            let changes =
+                "f() { echo added > added; git add added; echo 'by a hook' >> \"$1\"; }; f";
+            merge.sets(&["--local"], "changes", &["commit-msg"], changes);
+            merge.write(&weave).unwrap();
+            assert_eq!(git(&merge.at.0, &["show", "HEAD:added"]), "added");
+            let message = git(&merge.at.0, &["log", "-1", "--format=%B"]);
+            assert_eq!(message, "of both\nby a hook");
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
         }
     }
 

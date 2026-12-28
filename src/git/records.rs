@@ -301,12 +301,9 @@ impl GitVcs {
     }
 
     pub(super) fn signs_commits(repo: &Path) -> Result<bool, VcsError> {
-        let output = git_command()
-            .args(["config", "--type=bool", "--get", "commit.gpgsign"])
-            .current_dir(repo)
-            .output()
-            .map_err(|e| VcsError::io("failed to spawn git config".to_owned(), e))?;
-        Ok(String::from_utf8_lossy(&output.stdout).trim() == "true")
+        let args = ["config", "--type=bool", "--get", "commit.gpgsign"];
+        let set = Self::run_trimmed_or_absent(args, repo, Absent::ConfigKey)?;
+        Ok(set.is_some_and(|signs| signs == "true"))
     }
 
     pub(super) fn has_identity(repo: &Path) -> Result<bool, VcsError> {

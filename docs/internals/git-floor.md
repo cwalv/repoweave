@@ -55,7 +55,9 @@ below the floor.
 
 None. A command newer than the floor is either a detected capability, a
 `Vcs` method returning an `Option` answered from the one `git version` reading
-with a fallback that does the same work, or it raises the floor.
+with a fallback that does the same work, or it raises the floor. `git hook
+list` is neither: it lists the hooks that git's configuration defines, and a
+git that has no such command (exit status 129) runs none of them.
 
 ## Commands newer than 2.25, and how each is held
 
@@ -74,6 +76,7 @@ passing at the floor.
 | `worktree list --porcelain` reporting `prunable` | 2.31 | the floor |
 | `git hook run` | 2.36 | the floor |
 | `merge-tree --write-tree` | 2.38 | the floor |
+| `git hook list --show-scope` | 2.54 | its exit status |
 | `--attr-source` given to `merge-tree --write-tree` | 2.43 (2.41 for the option; `merge-tree` crashes on it before 2.43) | the floor |
 
 The lock merge driver reads the heads a merge names from the `GITHEAD_<id>`

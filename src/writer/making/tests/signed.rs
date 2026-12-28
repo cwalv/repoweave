@@ -114,4 +114,18 @@ mod tests {
             writes("no-such-signer");
         }
     }
+
+    #[test]
+    fn where_git_cannot_read_whether_to_sign_nothing_is_written_but_objects() {
+        let (_dir, weave) = made();
+        let project = Project::made(&weave);
+        git(&project.at.0, &["config", "commit.gpgSign", "perhaps"]);
+        let before = all_but_objects(&weave);
+        let went = project.write(&weave, &Otherwise::default()).this;
+        let Err(NotWritten::Refused(why)) = went else {
+            panic!("{went:?}");
+        };
+        assert!(why.contains("'perhaps'"), "{why}");
+        assert_eq!(all_but_objects(&weave), before, "{why}");
+    }
 }
