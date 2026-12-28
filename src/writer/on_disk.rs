@@ -780,6 +780,18 @@ next = 0
             Ok(())
         }
 
+        /// As [`goes_and_comes_in_the_clones`](Self::goes_and_comes_in_the_clones),
+        /// in the clone whose files change their write bits: two runs of them.
+        #[cfg(unix)]
+        pub(crate) fn turns_write_bits(&self) -> Outcome<()> {
+            for side in [WriteBit::ReadOnly, WriteBit::Writable] {
+                let at = CheckoutAt(self.dir.join("c"));
+                let plan = self.plan(|draft| draft.has_files(at.clone(), self.store("c"), side));
+                self.writer().write(&plan, &self.typed("other")).this?;
+            }
+            Ok(())
+        }
+
         /// What [`sample_of_stores`](Self::sample_of_stores) finds beside commits.
         #[cfg(unix)]
         pub(crate) fn make_ready_for_stores(&self) {

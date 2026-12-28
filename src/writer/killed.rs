@@ -540,6 +540,9 @@ mod tests {
                 ]
                 .contains(&self.plan.as_str())
                     || self.plan.starts_with(DRIFTED);
+                let is_of_bits = |change: &Change| Kind::of(change) == Kind::Bits;
+                let has_bits = self.changes.iter().any(is_of_bits);
+                let elsewhere = elsewhere || has_bits;
                 let is_left = || elsewhere && !self.weave.left_by_rwv().is_empty();
                 if went.this.is_ok() && is_left() {
                     let goes = |ends| beside::tests::goes_and_comes(&self.weave, ends);
@@ -549,6 +552,7 @@ mod tests {
                         }
                         UNTRACKED => goes(["committed", "untracked"]),
                         plan if plan.starts_with(DRIFTED) => goes(["moved", "new"]),
+                        _ if has_bits => self.weave.turns_write_bits(),
                         _ => self.weave.goes_and_comes_in_the_clones(),
                     };
                     if let Err(why) = swept {
