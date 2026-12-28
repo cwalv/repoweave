@@ -514,12 +514,16 @@ fn refuse_a_copy(at: &Path, private_dir: &Path) -> Result<(), VcsError> {
 fn recorded_dir(private_dir: &Path) -> Result<PathBuf, VcsError> {
     let note = private_dir.join("gitdir");
     let named = text_of(&note)?.filter(|named| !named.trim().is_empty());
-    named
-        .map(|named| private_dir.join(printed_path(named.trim())))
+    let named = named.map(|named| private_dir.join(printed_path(named.trim())));
+    let dir = named
         .as_deref()
         .and_then(Path::parent)
-        .map(Path::to_path_buf)
-        .ok_or_else(|| VcsError::unreadable(private_dir, "it names no checkout"))
+        .ok_or_else(|| VcsError::unreadable(private_dir, "it names no checkout"))?;
+    // Git on a Mac composes the accents that the disk may keep apart.
+    Ok(match crate::vcs::link_on_the_way(dir) {
+        None => resolved(dir),
+        Some(_) => dir.to_path_buf(),
+    })
 }
 
 fn from_its_record(at: &Path, store: Option<&Path>, stands: Stands) -> Result<Told, VcsError> {
