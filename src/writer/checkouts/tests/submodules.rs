@@ -401,7 +401,7 @@ mod tests {
     fn a_name_that_is_not_utf_8_is_refused_with_its_repo_and_path() {
         let (_dir, weave) = made();
         let (at, _) = between(&weave, &[("f", b"one")], |b| write(b, &[("f", b"two")]));
-        let tree = std::process::Command::new("sh")
+        let tree = crate::test_env::command("sh")
             .args([
                 "-c",
                 "printf '100644 blob %s\\tna\\377me\\n' \"$0\" | git mktree",

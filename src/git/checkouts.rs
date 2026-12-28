@@ -164,7 +164,7 @@ impl ReadsCheckouts for GitVcs {
                        doesn't show it";
             return Ok(Some(why.to_owned()));
         }
-        let unread = |e| VcsError::unreadable(&at.0, format!("{path} is recorded at {e}"));
+        let unread = |e| VcsError::unreadable(&at.0, format!("{path} is recorded at {e:#}"));
         let recorded = RecordedSubmodule {
             name: path.to_owned(),
             path: path.to_owned(),
