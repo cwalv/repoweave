@@ -1156,6 +1156,9 @@ pub fn run() -> anyhow::Result<()> {
                  it from the primary or from inside any workweave, or place it with `-C`."
             );
         }
+        if let Some(root) = crate::workspace::enclosing_root(workspace_origin.as_path()) {
+            crate::open_entries::meet(&root, true)?;
+        }
         if crate::migrate::run(workspace_origin.as_path())? == check::Verdict::Fail {
             std::process::exit(1);
         }
@@ -1192,6 +1195,9 @@ pub fn run() -> anyhow::Result<()> {
     };
 
     let enclosing = crate::workspace::enclosing_root(origin_dir);
+    if let Some(root) = &enclosing {
+        crate::open_entries::meet(root, !super::during_op::only_reads(&spelling))?;
+    }
     super::during_op::refuse_where_held(
         views,
         &spelling,

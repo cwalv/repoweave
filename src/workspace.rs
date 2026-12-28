@@ -130,6 +130,16 @@ pub struct WorkspaceContext {
 pub struct WeaveRoot(CanonicalPath);
 
 impl WeaveRoot {
+    /// That of the weave which the workspace at `workspace` is of.
+    pub(crate) fn of(workspace: &Path) -> Self {
+        Self(match observe_root(workspace) {
+            Some(
+                RootObservation::Workweave { marker } | RootObservation::Disputed { marker, .. },
+            ) => marker.primary().clone(),
+            _ => CanonicalPath::of(workspace),
+        })
+    }
+
     pub fn as_path(&self) -> &Path {
         self.0.as_path()
     }

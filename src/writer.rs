@@ -118,7 +118,8 @@ pub enum Became {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
     pub id: String,
-    pub verb: String,
+    /// What ran, with its arguments, when and where.
+    pub run: String,
     pub way: Way,
     /// What closed the way on, where it went back.
     pub why: Vec<String>,
@@ -2002,7 +2003,7 @@ fn ended(entry: &Entry, kept: Result<StoreAt, String>) -> Ended {
     let told = pieces.iter().map(Piece::thing).zip(how.became);
     Ended {
         id: entry.id().to_owned(),
-        verb: entry.head.verb.clone(),
+        run: entry.run(),
         way: how.way,
         why: match how.way {
             Way::On => Vec::new(),
@@ -2068,7 +2069,11 @@ impl fmt::Display for NotWritten {
                     Ok(_) => {}
                 }
                 for text in &ended.still_aside {
-                    write!(f, "; a text of somebody's lies at {}", text.display())?;
+                    write!(
+                        f,
+                        "; a file that isn't rwv's was moved aside to {}",
+                        text.display()
+                    )?;
                 }
                 match &ended.file_stays {
                     Some(why) => write!(f, "; its entry has ended and its file stays: {why}"),

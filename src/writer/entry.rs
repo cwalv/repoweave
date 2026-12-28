@@ -101,9 +101,12 @@ impl Head {
 
     /// What ran, as a person is told of it: the command, when and where.
     pub(crate) fn run(&self) -> String {
+        self.run_as(&self.verb)
+    }
+
+    fn run_as(&self, typed: &str) -> String {
         format!(
-            "`rwv {}` of {} in {}",
-            self.verb,
+            "`rwv {typed}` of {} in {}",
             when(self.created_ms, now_ms()),
             self.who.workspace.display()
         )
@@ -708,6 +711,13 @@ impl Entry {
 
     pub fn verb(&self) -> &str {
         &self.head.verb
+    }
+
+    /// [`Head::run`], with its arguments.
+    pub(crate) fn run(&self) -> String {
+        let words = std::iter::once(&self.head.verb).chain(&self.args);
+        let words: Vec<&str> = words.map(String::as_str).collect();
+        self.head.run_as(&words.join(" "))
     }
 
     pub fn takes_back(&self) -> Option<&str> {

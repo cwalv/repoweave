@@ -208,6 +208,7 @@ pub mod naming;
 pub mod one_run_take;
 pub(crate) mod op_own_writes;
 pub mod op_state;
+mod open_entries;
 pub mod owned_state;
 pub mod parallel;
 pub mod path_spelling;

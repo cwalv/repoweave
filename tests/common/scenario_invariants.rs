@@ -478,9 +478,12 @@ impl Snapshot {
     }
 }
 
-/// An operation's records are rwv's bookkeeping, not a home for a version:
-/// a commit only a record reaches counts as reached by nothing.
-const RECORDS_EXCLUDED: &str = "--exclude=refs/rwv/records/*";
+/// An operation's records and the writer's entries are rwv's bookkeeping, not a
+/// home for a version: a commit only they reach counts as reached by nothing.
+const BOOKKEEPING_EXCLUDED: [&str; 2] = [
+    "--exclude=refs/rwv/records/*",
+    "--exclude=refs/rwv/entries/*",
+];
 
 fn tips(sandbox: &Sandbox, dir: &Path, prefix: &str) -> BTreeMap<String, String> {
     sandbox
@@ -540,7 +543,10 @@ pub fn snapshot(sandbox: &Sandbox) -> Snapshot {
 fn read_store(sandbox: &Sandbox, repo: Repo, store: Store, dir: &Path) -> Snapshot {
     let mut snap = Snapshot::default();
     let listed: BTreeSet<String> = sandbox
-        .git_ok(dir, &["rev-list", RECORDS_EXCLUDED, "--all"])
+        .git_ok(
+            dir,
+            &[&["rev-list"], &BOOKKEEPING_EXCLUDED[..], &["--all"]].concat(),
+        )
         .lines()
         .map(str::to_owned)
         .collect();
@@ -1268,7 +1274,12 @@ fn reachable_patch_ids(sandbox: &Sandbox, repo: Repo) -> BTreeSet<String> {
     for store in sandbox.ref_stores(repo) {
         let listed = sandbox.git_ok(
             &store,
-            &["rev-list", RECORDS_EXCLUDED, "--all", "--no-merges"],
+            &[
+                &["rev-list"],
+                &BOOKKEEPING_EXCLUDED[..],
+                &["--all", "--no-merges"],
+            ]
+            .concat(),
         );
         ids.extend(patch_ids(sandbox, &store, listed.lines()).into_values());
     }

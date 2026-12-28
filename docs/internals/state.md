@@ -53,7 +53,13 @@ pid and host it names stand in.
 `.rwv-entries/` at the primary's root is no `StateFile` either: a folder with
 one file for each run of the writer (`src/writer.rs`) that hasn't ended, and
 nothing once all have. The next command that looks at anything a run has to
-write in ends it first. An entry spells the paths below the root from there, so
+write in ends it first. Every command meets the open entries before it reads the
+weave (`meet` in `src/open_entries.rs`). One that writes ends those that write in
+a store its workspace has a checkout of, and, from whichever workspace of the weave
+it runs, those that write a link at a weave root, a file only rwv writes, or a file
+of a checkout without a commit; it names the others and leaves them. Where the workspace's own manifests don't read,
+its stores can't be told, and every entry counts as in its way. One that only
+reads ends none and names them. An entry spells the paths below the root from there, so
 it goes along when the weave is moved. While it writes, a run holds `rwv-writing`
 in that folder and in every store it looked at.
 

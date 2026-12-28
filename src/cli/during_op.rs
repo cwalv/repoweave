@@ -55,6 +55,29 @@ const RUN: &[&str] = &[
     PLUGIN,
 ];
 
+/// Those of [`RUN`] that write nothing in the weave.
+const READ: &[&str] = &[
+    "",
+    "restore-point list",
+    "restore-point show",
+    "branch list",
+    "completions",
+    "doctor",
+    "explain",
+    "log",
+    "prime",
+    "resolve",
+    "status",
+    "workweave list",
+    PLUGIN,
+];
+
+/// Whether `spelling` is listed as one that writes nothing: any other counts as
+/// one that does.
+pub(crate) fn only_reads(spelling: &str) -> bool {
+    READ.contains(&spelling)
+}
+
 /// The verbs decided as refused. [`during_an_operation`] refuses these and
 /// any verb no list names alike; the list is what a new verb is held to.
 const REFUSED: &[&str] = &[
@@ -254,6 +277,20 @@ mod tests {
             .filter(|s| listed.iter().filter(|t| t == s).count() > 1)
             .collect();
         assert!(twice.is_empty(), "listed more than once: {twice:?}");
+    }
+
+    #[test]
+    fn a_verb_that_only_reads_runs_during_an_operation() {
+        let refused: Vec<&&str> = READ.iter().filter(|verb| !RUN.contains(verb)).collect();
+        assert!(refused.is_empty(), "{refused:?}");
+        for writes in [
+            "member set-role",
+            "doctor --fix",
+            "abort",
+            "land --continue",
+        ] {
+            assert!(!only_reads(writes), "{writes}");
+        }
     }
 
     #[test]
