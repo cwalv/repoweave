@@ -341,8 +341,11 @@ impl Otherwise {
         let is_submodule = Tracked::is_submodule;
         let is_named = self.names(path);
         if let Err(why) = path.on_disk() {
-            let is_file = |of: &Tracked| !is_submodule(of);
-            return match is_named || !sides.iter().flatten().all(is_file) {
+            let has_a_submodule = sides.iter().flatten().any(is_submodule);
+            // Git goes on without such a file, but not without its folder.
+            let has_no_folder = path.above().any(|folder| folder.on_disk().is_err());
+            let comes_to_none = has_no_folder && sides[1].is_some();
+            return match is_named || has_a_submodule || comes_to_none {
                 true => Err(why.to_string()),
                 false => Ok(sides.map(|index| Place::Named(Stands { index, file: None }))),
             };

@@ -12,7 +12,7 @@ use crate::plan::part::{FileThen, OfPart, PartAt};
 use crate::plan::region::EitherOf;
 use crate::plan::{Between, Bytes, Change, Content, FileAt, HeadAt, OfCheckout, OfFile};
 use crate::state_file::OwnFile;
-use crate::tree_path::{NoSuchName, TreePath};
+use crate::tree_path::TreePath;
 use crate::vcs::{
     BackupName, CommitId, Linked, LinkedAt, Place, Process, RawRefName, RemoteHandle,
     RestorePointMark, StoreSeen, WriteBit,
@@ -729,7 +729,11 @@ impl Entry {
         &self.changes
     }
 
-    fn has_names_of_this_disk(&self) -> Result<(), NoSuchName> {
+    fn has_names_of_this_disk(&self) -> Result<(), String> {
+        let is_one = |path: &TreePath| match path.on_disk() {
+            Ok(_) => Ok(()),
+            Err(why) => Err(format!("{path}: {why}")),
+        };
         for change in &self.changes {
             let file = match change {
                 Change::File(it) => it.sides.at.in_its_root(),
@@ -739,10 +743,10 @@ impl Entry {
                 },
                 _ => None,
             };
-            file.map_or(Ok(()), |file| file.path.on_disk().map(drop))?;
+            file.map_or(Ok(()), |file| is_one(&file.path))?;
         }
         let mut written = self.on_disk.iter().flat_map(OnDisk::paths);
-        written.try_for_each(|path| path.on_disk().map(drop))
+        written.try_for_each(is_one)
     }
 
     /// A weave that was copied has clones of its own in the same places.
@@ -969,9 +973,7 @@ pub(crate) fn parse(bytes: &[u8], root: &Path) -> Result<Entry, Why> {
     }
     let read = serde_json::from_value::<Entry>(value).map_err(|e| format!("{e:#}"));
     let read = read.and_then(|entry| {
-        entry
-            .has_names_of_this_disk()
-            .map_err(|why| why.to_string())?;
+        entry.has_names_of_this_disk()?;
         Ok(entry)
     });
     match read {

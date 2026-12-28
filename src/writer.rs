@@ -936,6 +936,7 @@ impl Run<'_, '_> {
                 }
                 Piece::Index(it) if !entry.head.is_elsewhere(&it.store().0, root) => {
                     stay.extend(self.let_go_of_index(it, id, by_word));
+                    asides.insert(Aside::within(&it.checkout().0, id));
                 }
                 Piece::Bits(it) if !entry.head.is_elsewhere(&it.of.sides.at.0, root) => {
                     stay.extend(self.empty_bits_aside(it, id));

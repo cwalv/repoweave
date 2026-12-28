@@ -8,25 +8,26 @@ mod tests {
     use crate::writer::on_disk::sample::{copy, note};
 
     const HAS_ANY_NAME: bool = !cfg!(target_vendor = "apple");
-    const NAMES: [&[u8]; 6] = [
+    const NAMES: [&[u8]; 4] = [
         b"n\xff",
-        b"in\xff/deep",
         "caf\u{e9}\u{fffd}".as_bytes(),
         b"tab\there",
         b"\"quoted\"",
-        b"turns\xff/in",
     ];
 
-    /// The commits "none", "one", "two", in which a folder has become a file, and
-    /// "beside", which has the names as "one" does and another file.
-    fn commits(weave: &Weave) -> CheckoutAt {
+    /// The commits "none", "one" and "two", which have a text of their own at each
+    /// of `names`, and "beside", which has those of "one" and another file.
+    fn commits(weave: &Weave, names: &[&[u8]]) -> CheckoutAt {
         let b = weave.dir.join("b");
         let commit = |name: &str| {
             git(&b, &["commit", "-q", "-m", name]);
             git(&b, &["update-ref", &format!("refs/x/{name}"), "HEAD"]);
         };
-        let names = NAMES.map(TreePath::of_bytes);
-        let note_all = |text: &str| names.iter().for_each(|path| note(&b, path, Some(text)));
+        let note_all = |text: &str| {
+            for path in names.iter() {
+                note(&b, &TreePath::of_bytes(*path), Some(text));
+            }
+        };
         note(&b, &"before".into(), Some("before"));
         commit("none");
         note_all("one\n");
@@ -34,10 +35,12 @@ mod tests {
         note(&b, &"other".into(), Some("other"));
         commit("beside");
         note_all("two\n");
-        note(&b, &names[5], None);
-        note(&b, &TreePath::of_bytes(*b"turns\xff"), Some("two\n"));
         commit("two");
         CheckoutAt(b)
+    }
+
+    fn named(at: &CheckoutAt, name: &str) -> CommitId {
+        CommitId::parse(&git(&at.0, &["rev-parse", &format!("refs/x/{name}")])).unwrap()
     }
 
     fn stands(at: &Path) -> (BTreeMap<PathBuf, Vec<u8>>, String, String) {
@@ -47,11 +50,22 @@ mod tests {
         (files.collect(), index, status)
     }
 
-    fn at(name: &str) -> (tempfile::TempDir, Weave, CheckoutAt) {
+    fn at(name: &str, names: &[&[u8]]) -> (tempfile::TempDir, Weave, CheckoutAt) {
         let (dir, weave) = made();
-        let at = commits(&weave);
-        let of = format!("refs/x/{name}");
-        git(&at.0, &["reset", "-q", "--hard", &of]);
+        let at = commits(&weave, names);
+        git(
+            &at.0,
+            &["reset", "-q", "--mixed", &format!("refs/x/{name}")],
+        );
+        write(&at.0, &[("before", b"before")]);
+        if ["beside", "two"].contains(&name) {
+            write(&at.0, &[("other", b"other")]);
+        }
+        let text = if name == "two" { "two\n" } else { "one\n" };
+        let on_disk = names.iter().map(|path| TreePath::of_bytes(*path).on_disk());
+        for path in on_disk.flatten().filter(|_| name != "none") {
+            std::fs::write(at.0.join(path), text).unwrap();
+        }
         (dir, weave, at)
     }
 
@@ -67,14 +81,15 @@ mod tests {
             ("two", "none", false),
         ] {
             let way = format!("{from} to {to}");
-            let (_dir, weave, at) = at(from);
+            let (_dir, weave, at) = at(from, &NAMES);
             let before = stands(&at.0);
             let gits = weave.dir.join("gits");
             copy(&at.0, &gits);
             let of = format!("refs/x/{to}");
             git(&gits, &["checkout", "-q", "-B", "main", &of]);
-            let Planned::Plan(plan) = plan_to(&weave, &at, &weave.commit("b", to)) else {
-                panic!("{way} wasn't planned");
+            let plan = match plan_to(&weave, &at, &named(&at, to)) {
+                Planned::Plan(plan) => plan,
+                other => panic!("{way}: {other:?}"),
             };
             let is_told = plan.left().iter().any(|left| left.why.contains("UTF-8"));
             assert_eq!(is_told, is_brought && !HAS_ANY_NAME, "{way}");
@@ -91,7 +106,7 @@ mod tests {
 
     #[test]
     fn a_text_named_where_the_disk_has_no_such_file_is_refused_by_name() {
-        let (_dir, weave, at) = at("one");
+        let (_dir, weave, at) = at("one", &NAMES);
         let path = TreePath::of_bytes(NAMES[0]);
         let id = git(&at.0, &["rev-parse", "HEAD:before"]);
         let mode = "100644".to_owned();
@@ -100,7 +115,7 @@ mod tests {
             comes_to: [(path.clone(), comes)].into(),
             ..Otherwise::default()
         };
-        let two = weave.commit("b", "two");
+        let two = named(&at, "two");
         match plan_otherwise(&weave, &at, &two, &otherwise) {
             Planned::Plan(_) => assert!(HAS_ANY_NAME),
             Planned::Refused(why) => {
@@ -110,14 +125,40 @@ mod tests {
         }
     }
 
+    /// Git stops where it can't make the folder, and goes on where it needs none.
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn a_file_in_a_folder_the_disk_cannot_have_goes_and_never_comes() {
+        for (from, to, is_brought) in [
+            ("none", "one", true),
+            ("one", "two", true),
+            ("one", "beside", false),
+            ("one", "none", false),
+        ] {
+            let (_dir, weave, at) = at(from, &[b"in\xff/deep"]);
+            let before = stands(&at.0);
+            let to = named(&at, to);
+            if is_brought {
+                let why = refused(&weave, &at, &to);
+                assert!(why.contains(r#""in\377/deep": no file here"#), "{why}");
+                continue;
+            }
+            brought(&weave, &at, &to);
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{from}");
+            undo(&weave);
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{from} back");
+            assert_eq!(stands(&at.0), before, "{from}");
+        }
+    }
+
     #[cfg(not(target_vendor = "apple"))]
     #[test]
     fn a_persons_file_of_such_a_name_is_named_and_stays() {
         for (from, text) in [("none", "untracked"), ("one", "edited")] {
-            let (_dir, weave, at) = at(from);
+            let (_dir, weave, at) = at(from, &NAMES);
             let file = at.0.join(TreePath::of_bytes(NAMES[0]).on_disk().unwrap());
             std::fs::write(&file, text).unwrap();
-            let why = refused(&weave, &at, &weave.commit("b", "two"));
+            let why = refused(&weave, &at, &named(&at, "two"));
             assert!(why.contains(r#""n\377": "#), "{why}");
             assert_eq!(std::fs::read_to_string(file).unwrap(), text);
         }

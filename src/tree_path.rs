@@ -14,9 +14,9 @@ use std::path::PathBuf;
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TreePath(Vec<u8>);
 
-/// The disk here has no file of this name.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NoSuchName(TreePath);
+/// The disk here has no file of such a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoSuchName;
 
 impl TreePath {
     pub fn of_bytes(bytes: impl Into<Vec<u8>>) -> Self {
@@ -67,12 +67,10 @@ impl TreePath {
             let named = std::os::unix::ffi::OsStrExt::from_bytes(&self.0);
             (has_any || is_text.is_ok())
                 .then_some(named)
-                .ok_or_else(|| NoSuchName(self.clone()))
+                .ok_or(NoSuchName)
         }
         #[cfg(not(unix))]
-        is_text
-            .map(OsStr::new)
-            .map_err(|_| NoSuchName(self.clone()))
+        is_text.map(OsStr::new).map_err(|_| NoSuchName)
     }
 
     /// What stands in this folder under `below`.
@@ -144,8 +142,7 @@ impl<'de> Deserialize<'de> for TreePath {
 
 impl fmt::Display for NoSuchName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let why = "no file here can have this name, which isn't UTF-8";
-        write!(f, "{}: {why}", self.0)
+        f.write_str("no file here can have a name that isn't UTF-8")
     }
 }
 
@@ -273,10 +270,7 @@ mod tests {
                 named.unwrap().into_os_string().into_encoded_bytes(),
                 b"in/a\xff"
             ),
-            false => assert!(named
-                .unwrap_err()
-                .to_string()
-                .starts_with(r#""in/a\377": "#)),
+            false => assert_eq!(named, Err(NoSuchName)),
         }
         assert_eq!(
             TreePath::from("in/a").on_disk(),
