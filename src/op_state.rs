@@ -3359,7 +3359,7 @@ pub(crate) fn utc_now_rfc3339() -> String {
 /// Uses the algorithm from Richards (2013) — exact for all dates in the
 /// range 1970–2399. No overflow for u64 timestamps within that range.
 #[allow(clippy::many_single_char_names)]
-fn unix_secs_to_ymd_hms(secs: u64) -> (u64, u64, u64, u64, u64, u64) {
+pub(crate) fn unix_secs_to_ymd_hms(secs: u64) -> (u64, u64, u64, u64, u64, u64) {
     let hour = (secs / 3600) % 24;
     let min = (secs / 60) % 60;
     let sec = secs % 60;

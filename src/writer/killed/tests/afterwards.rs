@@ -331,7 +331,7 @@ pub(super) mod tests {
         let open = writer.open().unwrap().entries.remove(0);
         let why = format!(
             "whether rwv on {} (process {}) still works on it can't be told from here",
-            open.who.host, open.who.pid
+            open.head.who.host, open.head.who.pid
         );
         let says_so = |named: &[After]| {
             assert_eq!(named.len(), acts(&case).len());

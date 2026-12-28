@@ -158,7 +158,7 @@ pub enum NotWritten {
     /// from writing in what it needs.
     Stuck {
         id: String,
-        verb: String,
+        run: String,
         why: Vec<String>,
         told: Vec<Told>,
     },
@@ -609,14 +609,14 @@ impl<'a> Writer<'a> {
                 takes_back: typed.takes_back.clone(),
                 root: self.root.as_path().to_path_buf(),
                 needs,
+                verb: typed.verb.clone(),
+                who: Who {
+                    workspace: typed.workspace.clone(),
+                    host: liveness::host(),
+                    pid: std::process::id(),
+                },
             },
-            verb: typed.verb.clone(),
             args: typed.args.clone(),
-            who: Who {
-                workspace: typed.workspace.clone(),
-                host: liveness::host(),
-                pid: std::process::id(),
-            },
             kept_in,
             changes: plan.changes().to_vec(),
             on_disk: Vec::new(),
@@ -1266,7 +1266,7 @@ impl Run<'_, '_> {
             let files = files.filter(|file| !entry.head.is_elsewhere(&file.path, root));
             let files: Vec<&FileSeen> = files.collect();
             let gone =
-                || entry.who.host == liveness::host() && self.writer.refs.ended(&held.process);
+                || entry.head.who.host == liveness::host() && self.writer.refs.ended(&held.process);
             let until = Instant::now() + crate::durable_file::CLAIM_WAIT;
             while files.iter().any(|file| file.stands()) && !gone() {
                 if Instant::now() >= until {
@@ -1275,9 +1275,9 @@ impl Run<'_, '_> {
                     return Err(format!(
                         "the git that `rwv {}` ran (process {} on {}) had locked {}, which can be \
                          removed once no git runs there",
-                        entry.verb,
+                        entry.head.verb,
                         held.process.pid,
-                        entry.who.host,
+                        entry.head.who.host,
                         locks.join(", ")
                     ));
                 }
@@ -1489,9 +1489,13 @@ impl Run<'_, '_> {
         told: &mut [Became],
     ) -> Result<(), String> {
         let why = match way {
-            Way::On => format!("rwv {}, {}", doing.entry.verb, doing.entry.id()),
+            Way::On => format!("rwv {}, {}", doing.entry.head.verb, doing.entry.id()),
             Way::Back | Way::Neither => {
-                format!("rwv {}, taken back, {}", doing.entry.verb, doing.entry.id())
+                format!(
+                    "rwv {}, taken back, {}",
+                    doing.entry.head.verb,
+                    doing.entry.id()
+                )
             }
         };
         let moving = steps.moving();
@@ -1553,7 +1557,7 @@ impl Run<'_, '_> {
         let host = liveness::host();
         let mut entry = doing.entry.clone();
         entry.git = git;
-        entry.who.host = host;
+        entry.head.who.host = host;
         if doing.published {
             return self.write_again(doing, entry);
         }
@@ -1924,7 +1928,7 @@ fn ended(entry: &Entry, kept: Result<StoreAt, String>) -> Ended {
     let told = pieces.iter().map(Piece::thing).zip(how.became);
     Ended {
         id: entry.id().to_owned(),
-        verb: entry.verb.clone(),
+        verb: entry.head.verb.clone(),
         way: how.way,
         why: match how.way {
             Way::On => Vec::new(),
@@ -1942,7 +1946,7 @@ fn ended(entry: &Entry, kept: Result<StoreAt, String>) -> Ended {
 fn stuck(entry: &Entry, why: Vec<String>, told: Vec<Told>) -> NotWritten {
     NotWritten::Stuck {
         id: entry.id().to_owned(),
-        verb: entry.verb.clone(),
+        run: entry.head.run(),
         why,
         told,
     }
@@ -1997,14 +2001,9 @@ impl fmt::Display for NotWritten {
                     None => Ok(()),
                 }
             }
-            Self::Stuck {
-                id,
-                verb,
-                why,
-                told,
-            } => write!(
+            Self::Stuck { id, run, why, told } => write!(
                 f,
-                "`rwv {verb}` was cut short (entry {id}) and can go neither on nor back: {}; {}{}",
+                "{run} was cut short (entry {id}) and can go neither on nor back: {}; {}{}",
                 why.join("; "),
                 by_word::done_and_not(told),
                 by_word::line_that_ends(id)
@@ -3046,6 +3045,12 @@ mod tests {
         }
         let went = went.this;
         assert!(matches!(went, Err(NotWritten::Stuck { .. })), "{went:?}");
+        let said = went.unwrap_err().to_string();
+        let was = format!(" UTC in {} was cut short (entry ", weave.dir.display());
+        assert!(
+            said.starts_with("`rwv write` of ") && said.contains(&was),
+            "{said}"
+        );
         all_are(&weave, plan.changes(), &Side::From);
         assert_eq!(weave.end_open().unwrap()[0].way, Way::On);
         all_are(&weave, plan.changes(), &Side::To);
@@ -3210,6 +3215,8 @@ mod tests {
                 "version": 2, "release": "9.9.9", "id": "0000000000001-00000000",
                 "created_ms": 1, "takes_back": null, "root": weave.dir,
                 "needs": { "weave": false, "stores": [store] },
+                "verb": "sync",
+                "who": { "workspace": weave.dir, "host": "there", "pid": 1 },
             },
             "what": "no release of this version knows",
         });
@@ -3227,7 +3234,15 @@ mod tests {
         };
         let (change, why) = of("b");
         let why = why.unwrap_err().to_string();
-        for said in ["9.9.9", "version 2", file.to_str().unwrap()] {
+        let run = format!("`rwv sync` of 00:00 UTC in {}", weave.dir.display());
+        let said = [
+            "9.9.9",
+            "version 2",
+            "upgrade rwv first",
+            &run,
+            file.to_str().unwrap(),
+        ];
+        for said in said {
             assert!(why.contains(said), "{why}");
         }
         all_are(&weave, &[change], &Side::From);

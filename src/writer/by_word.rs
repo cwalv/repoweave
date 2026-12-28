@@ -171,7 +171,7 @@ impl Run<'_, '_> {
             id: entry.id().to_owned(),
             was: Some(Was {
                 never_ran: entry.never_ran(),
-                verb: entry.verb,
+                verb: entry.head.verb,
                 told,
             }),
             why,

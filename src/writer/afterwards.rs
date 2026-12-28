@@ -149,7 +149,7 @@ impl Writer<'_> {
             Runs::No => return AtWork::No,
             Runs::Unknown(named) => named,
         };
-        let who = &entry.who;
+        let who = &entry.head.who;
         let (host, pid) = named.map_or_else(|| (who.host.clone(), who.pid), |it| (it.host, it.pid));
         AtWork::CantTell(format!(
             "whether rwv on {host} (process {pid}) still works on it can't be told from here"

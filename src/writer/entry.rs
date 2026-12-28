@@ -35,9 +35,7 @@ pub(crate) const DIR: &str = ".rwv-entries";
 #[serde(deny_unknown_fields)]
 pub struct Entry {
     pub(crate) head: Head,
-    pub(crate) verb: String,
     pub(crate) args: Vec<String>,
-    pub(crate) who: Who,
     /// The store that keeps the entry once it has ended.
     pub(crate) kept_in: PathBuf,
     #[serde(with = "spelled")]
@@ -89,12 +87,25 @@ pub struct Head {
     /// whole, and one that was copied has them speak of the copy.
     pub(crate) root: PathBuf,
     pub(crate) needs: Needs,
+    pub(crate) verb: String,
+    pub(crate) who: Who,
 }
 
 impl Head {
     fn with_paths(mut self, spelled: &dyn Fn(PathBuf) -> PathBuf) -> Self {
+        self.who.workspace = spelled(self.who.workspace);
         self.needs.stores = self.needs.stores.into_iter().map(spelled).collect();
         self
+    }
+
+    /// What ran, as a person is told of it: the command, when and where.
+    pub(crate) fn run(&self) -> String {
+        format!(
+            "`rwv {}` of {} in {}",
+            self.verb,
+            when(self.created_ms, now_ms()),
+            self.who.workspace.display()
+        )
     }
 
     /// Whether `at` is no place of the weave at `root`: it lies outside it,
@@ -660,7 +671,7 @@ impl Entry {
     }
 
     pub fn verb(&self) -> &str {
-        &self.verb
+        &self.head.verb
     }
 
     pub fn takes_back(&self) -> Option<&str> {
@@ -746,10 +757,6 @@ impl Entry {
         Self {
             head: self.head.with_paths(spelled),
             on_disk: self.on_disk.into_iter().map(on_disk).collect(),
-            who: Who {
-                workspace: spelled(self.who.workspace),
-                ..self.who
-            },
             kept_in: spelled(self.kept_in),
             changes: self.changes.into_iter().map(change).collect(),
             afterwards: self
@@ -807,20 +814,42 @@ impl Unreadable {
     }
 }
 
+/// A time of day in UTC, with its date where that isn't `now_ms`'s.
+fn when(at_ms: u64, now_ms: u64) -> String {
+    let (y, mo, d, h, mi, _) = crate::op_state::unix_secs_to_ymd_hms(at_ms / 1000);
+    let (ny, nmo, nd, ..) = crate::op_state::unix_secs_to_ymd_hms(now_ms / 1000);
+    let date = match (y, mo, d) == (ny, nmo, nd) {
+        true => String::new(),
+        false => format!("{y:04}-{mo:02}-{d:02} "),
+    };
+    format!("{date}{h:02}:{mi:02} UTC")
+}
+
 impl std::fmt::Display for Why {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match &self.release {
-            Some(release) => write!(f, "rwv {release} wrote it, ")?,
-            None => f.write_str("an rwv release that records no version in it wrote it, ")?,
-        }
+        let by = match &self.release {
+            Some(release) => format!("rwv {release}"),
+            None => "an rwv release that records no version in it".to_owned(),
+        };
         match &self.head {
-            Some(head) if head.version != VERSION => write!(
+            Some(head) if head.version > VERSION => write!(
                 f,
-                "in version {}, and this release can't read that",
+                "{} was written by {by} in version {}: upgrade rwv first, since that \
+                 release can end it properly",
+                head.run(),
                 head.version
             ),
-            Some(_) => write!(f, "and it holds what this one can't read: {}", self.detail),
-            None => write!(f, "and it isn't whole: {}", self.detail),
+            Some(head) => write!(
+                f,
+                "{} was written by {by}, and it holds what this one can't read: {}",
+                head.run(),
+                self.detail
+            ),
+            None => write!(
+                f,
+                "{by} wrote it, and it isn't whole: {}; nobody can tell what the run was at",
+                self.detail
+            ),
         }
     }
 }
@@ -1116,14 +1145,14 @@ mod tests {
                     weave: true,
                     stores: BTreeSet::from([store().0]),
                 },
+                verb: "land".to_owned(),
+                who: Who {
+                    workspace: PathBuf::from("/weave"),
+                    host: "here".to_owned(),
+                    pid: 1,
+                },
             },
-            verb: "land".to_owned(),
             args: vec!["--retire".to_owned()],
-            who: Who {
-                workspace: PathBuf::from("/weave"),
-                host: "here".to_owned(),
-                pid: 1,
-            },
             kept_in: store().0,
             on_disk: Vec::new(),
             changes,
@@ -1190,7 +1219,7 @@ mod tests {
         let there = moved.join("a/.git");
         assert_eq!(read.head.needs.stores, BTreeSet::from([there.clone()]));
         assert_eq!(
-            (&read.kept_in, &read.who.workspace),
+            (&read.kept_in, &read.head.who.workspace),
             (&there, &moved.join(""))
         );
         assert!(read.changes.iter().all(|change| match change {
@@ -1240,6 +1269,12 @@ mod tests {
       "stores": [
         "a/.git"
       ]
+    },
+    "verb": "land",
+    "who": {
+      "workspace": "",
+      "host": "here",
+      "pid": 1
     }
   },
 "#;
@@ -1259,15 +1294,49 @@ mod tests {
             entry["changes"] = "spelled otherwise".into();
         });
         assert_eq!(newer.head.as_ref().unwrap().needs, entry().head.needs);
-        assert!(newer.to_string().contains("in version 2"), "{newer}");
+        assert_eq!(
+            newer.to_string(),
+            "`rwv land` of 1970-01-01 00:00 UTC in /weave was written by rwv 0.1.0 in version 2: \
+             upgrade rwv first, since that release can end it properly"
+        );
 
         let kind = with(|entry| entry["changes"][0]["kind"] = "hologram".into());
         assert!(kind.head.is_some());
+        assert!(kind
+            .to_string()
+            .starts_with("`rwv land` of 1970-01-01 00:00 UTC in /weave"));
+        assert!(
+            kind.to_string().contains("holds what this one can't read"),
+            "{kind}"
+        );
         assert!(kind.to_string().contains("hologram"), "{kind}");
 
         let field = with(|entry| entry["more"] = 1.into());
         assert!(field.head.is_some());
         assert!(field.to_string().contains("more"), "{field}");
+    }
+
+    #[test]
+    fn a_head_that_cannot_be_read_says_nobody_can_tell_what_ran() {
+        let no_verb = with(|entry| drop(entry["head"].as_object_mut().unwrap().remove("verb")));
+        assert!(no_verb.head.is_none());
+        let said = no_verb.to_string();
+        assert!(
+            said.starts_with("rwv 0.1.0 wrote it, and it isn't whole: "),
+            "{said}"
+        );
+        assert!(
+            said.ends_with("nobody can tell what the run was at"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_time_names_its_date_unless_it_is_today() {
+        let day = 86_400_000;
+        let at = 1_000 * day + 14 * 3_600_000 + 2 * 60_000;
+        assert_eq!(when(at, at + 1), "14:02 UTC");
+        assert_eq!(when(at, at + day), "1972-09-27 14:02 UTC");
     }
 
     #[test]
