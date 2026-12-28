@@ -374,7 +374,7 @@ mod tests {
     use crate::whose::change::Thing;
     use crate::writer::effects::Watch;
     use crate::writer::on_disk::sample::{git, plan_of, Kind, Side, Weave};
-    use crate::writer::{NotWritten, Writer};
+    use crate::writer::NotWritten;
     use std::cell::Cell;
     use std::path::PathBuf;
 
@@ -588,7 +588,7 @@ mod tests {
             stopped.set(stopped.get() || is_written());
             stopped.get()
         };
-        let writer = Writer {
+        let writer = crate::writer::Writer {
             stopped: &asked,
             ..weave.watched(&watch)
         };
@@ -604,6 +604,7 @@ mod tests {
         assert_eq!(Vec::from_iter(aside), [b"first\n"]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_file_that_is_a_link_is_refused_by_name_before_anything_is_written() {
         let (_dir, weave) = made(&[]);
