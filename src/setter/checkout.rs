@@ -7,6 +7,7 @@ use crate::plan::{
     Bytes, Commit, Content, Draft, FileAt, HeadAt, NewCommit, Otherwise, PlannedTree,
 };
 use crate::refusal::RefusalKind;
+use crate::tree_path::TreePath;
 use crate::uncommitted::{DriftReading, JudgedCheckout, PathDrift};
 use crate::vcs::{
     CheckoutView, CommitId, Files, KeepsTexts, On, OnDisk, Paths, ReadsCheckouts, Stands, Tracked,
@@ -63,7 +64,7 @@ pub(super) enum Comes {
     /// The files of the commit the branch was moved to, and no new commit.
     ItsTip,
     /// The paths that a new commit changes.
-    ACommit(Vec<String>),
+    ACommit(Vec<TreePath>),
 }
 
 impl<'a> ProjectAt<'a> {
@@ -161,10 +162,7 @@ impl<'a> ProjectAt<'a> {
     }
 
     pub(super) fn file_at(&self, path: &str) -> FileAt {
-        FileAt::InCheckout(PathAt {
-            checkout: self.at.clone(),
-            path: path.to_owned(),
-        })
+        FileAt::InCheckout(PathAt::new(&self.at, TreePath::of_text(path)))
     }
 
     /// The one place where a planner puts a text into the store.
@@ -183,19 +181,20 @@ impl<'a> ProjectAt<'a> {
         &self,
         draft: &mut Draft<Commit>,
         turns: &[Turn],
-        untracked: &BTreeMap<String, Stands>,
+        untracked: &BTreeMap<TreePath, Stands>,
         message: String,
     ) -> anyhow::Result<Comes> {
-        let paths = turns.iter().map(|turn| turn.path.as_str());
-        let paths: BTreeSet<&str> = paths.chain(untracked.keys().map(String::as_str)).collect();
+        let of_turns = turns.iter().map(|turn| TreePath::of_text(&turn.path));
+        let of_turns: Vec<TreePath> = of_turns.collect();
+        let paths: BTreeSet<&TreePath> = of_turns.iter().chain(untracked.keys()).collect();
         let committed = self
             .files
             .has(&self.store, &Files::Of(self.tip.clone()), &paths)?;
         let mut otherwise = self.left_behind()?;
         let mut goes_in = Paths::new();
         let mut alone = Vec::new();
-        for Turn { path, from, to } in turns {
-            let is = committed.get(path).cloned().flatten();
+        for (Turn { path, from, to }, named) in turns.iter().zip(&of_turns) {
+            let is = committed.get(named).cloned().flatten();
             let mode = is.as_ref().map_or("100644", |is| is.mode.as_str());
             let kept = |text: &Option<Vec<u8>>| {
                 self.kept(mode, text.as_deref())
@@ -222,24 +221,24 @@ impl<'a> ProjectAt<'a> {
                     then.index = now.index.clone();
                 }
             }
-            let moved = otherwise.taken_up.contains_key(path);
+            let moved = otherwise.taken_up.contains_key(named);
             if new != is {
-                goes_in.insert(path.clone(), new.clone());
+                goes_in.insert(named.clone(), new.clone());
             } else if !moved && now.index == then.index {
                 if from.file != to.file {
                     alone.push((path, to.file.clone()));
                 }
                 continue;
             }
-            match otherwise.taken_up.get_mut(path) {
+            match otherwise.taken_up.get_mut(named) {
                 Some(taken_up) if !is_stale => taken_up.file = now.file,
                 None if now != Stands::alike(is) => {
-                    otherwise.taken_up.insert(path.clone(), now);
+                    otherwise.taken_up.insert(named.clone(), now);
                 }
                 _ => {}
             }
             if then != Stands::alike(new) {
-                otherwise.comes_to.insert(path.clone(), then);
+                otherwise.comes_to.insert(named.clone(), then);
             }
         }
         for (path, now) in untracked {
@@ -271,7 +270,7 @@ impl<'a> ProjectAt<'a> {
             self.brings(draft, tip, otherwise);
             return Ok(Comes::ItsTip);
         }
-        let paths: Vec<String> = goes_in.keys().cloned().collect();
+        let paths: Vec<TreePath> = goes_in.keys().cloned().collect();
         let tree = self.keeps.keep_tree(&self.store, &self.tip, &goes_in)?;
         let new = draft.commit(NewCommit {
             store: self.store.clone(),
@@ -302,7 +301,7 @@ impl<'a> ProjectAt<'a> {
         let ends = [left_at, &self.tip].map(|commit| Files::Of(commit.clone()));
         let moved: BTreeMap<_, _> = self.files.brings(&self.store, &ends[0], &ends[1])?;
         for (path, [old, new]) in moved {
-            let file = match self.behind.left_behind(&path) {
+            let file = match self.behind.left_behind(&path.to_lossy()) {
                 Some(PathDrift::Stale) => old.clone(),
                 Some(_) => new,
                 None => continue,

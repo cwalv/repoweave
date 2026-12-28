@@ -342,13 +342,12 @@ impl<'w> Snapshot<'w> {
     /// What stands at `at`, which lies in no commit, `None` where nothing does.
     pub fn content_of(&self, at: &FileAt) -> Result<Option<Content>, Unread> {
         let of = file_named(at);
-        if let Some(Err(why)) = of.in_its_root().map(|at| at.path.on_disk()) {
-            return Err(unread::<Found>(
-                &of,
-                WhyUnread::CouldNotRead(why.to_string()),
-            ));
-        }
-        let known = match self.goes_with(&of.path()) {
+        let named = of.in_its_root().map(|at| at.path.on_disk());
+        let why = match named {
+            Some(Err(why)) => Some(WhyUnread::CouldNotRead(why.to_string())),
+            _ => self.goes_with(&of.path()),
+        };
+        let known = match why {
             Some(why) => Err(unread::<Found>(&of, why)),
             None => self.read.borrow().files.of(&of).cloned(),
         };
@@ -527,12 +526,15 @@ impl<'w> Snapshot<'w> {
     /// theirs, and is an error here.
     pub fn part_of(&self, at: &PartAt) -> Result<Vec<Bytes>, Unread> {
         let of = at.clone().named();
-        if let PartAt::Region(it) = &of {
-            let named = it.at.file.path.on_disk();
-            let unread = |why| unread::<Part>(&of, WhyUnread::CouldNotRead(format!("{why}")));
-            named.map_err(unread)?;
-        }
-        let known = match self.goes_with(&of.file()) {
+        let named = match &of {
+            PartAt::Region(it) => it.at.file.path.on_disk().map(drop),
+            PartAt::Config(_) | PartAt::Excluded(_) => Ok(()),
+        };
+        let why = match named {
+            Err(why) => Some(WhyUnread::CouldNotRead(why.to_string())),
+            Ok(()) => self.goes_with(&of.file()),
+        };
+        let known = match why {
             Some(why) => Err(unread::<Part>(&of, why)),
             None => self.read.borrow().parts.of(&of).cloned(),
         };

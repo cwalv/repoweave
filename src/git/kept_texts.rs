@@ -1,8 +1,9 @@
 //! Objects written for a plan, which no ref and no index names.
 
-use super::checkouts::{entries_in, in_index};
+use super::checkouts::{entries_in, in_index, listed};
 use super::records::failed;
-use super::{text_fields, GitVcs, Scratch};
+use super::{listed_fields, GitVcs, Scratch};
+use crate::tree_path::TreePath;
 use crate::vcs::{
     BackupName, CheckoutView, CommitId, KeepsTexts, OnDisk, Paths, Stands, TreeId, VcsError,
 };
@@ -28,13 +29,17 @@ impl KeepsTexts for GitVcs {
         };
         in_index(&["read-tree", of.as_str()], &[])?;
         let nothing = "0".repeat(of.as_str().len());
-        let lines = paths.iter().map(|(path, is)| match is {
-            Some(is) => format!("{} {}\t{path}\0", is.mode, is.id),
-            None => format!("0 {nothing}\t{path}\0"),
-        });
-        let lines: String = lines.collect();
+        let mut lines = Vec::new();
+        for (path, is) in paths {
+            let told = match is {
+                Some(is) => format!("{} {}\t", is.mode, is.id),
+                None => format!("0 {nothing}\t"),
+            };
+            lines.extend_from_slice(told.as_bytes());
+            lines.extend(listed([path].into_iter()));
+        }
         if !lines.is_empty() {
-            in_index(&["update-index", "-z", "--index-info"], lines.as_bytes())?;
+            in_index(&["update-index", "-z", "--index-info"], &lines)?;
         }
         let tree = in_index(&["write-tree"], &[])?;
         Ok(TreeId::from_object_name(
@@ -46,12 +51,9 @@ impl KeepsTexts for GitVcs {
         &self,
         at: &CheckoutAt,
         of: &CommitId,
-        folders: &BTreeSet<String>,
-    ) -> Result<BTreeMap<String, Stands>, VcsError> {
-        let is_below = |path: &String| {
-            let mut above = path.match_indices('/').map(|(end, _)| &path[..end]);
-            above.any(|folder| folders.contains(folder))
-        };
+        folders: &BTreeSet<TreePath>,
+    ) -> Result<BTreeMap<TreePath, Stands>, VcsError> {
+        let is_below = |path: &TreePath| path.above().any(|folder| folders.contains(&folder));
         let noted = entries_in(&at.0, None)?;
         let tree = [
             "ls-tree",
@@ -61,7 +63,8 @@ impl KeepsTexts for GitVcs {
             "--full-tree",
             of.as_str(),
         ];
-        let mut paths: BTreeSet<String> = text_fields(&tree, &at.0)?.into_iter().collect();
+        let of_the_commit = listed_fields(&tree, &at.0)?.into_iter();
+        let mut paths: BTreeSet<_> = of_the_commit.map(TreePath::of_bytes).collect();
         paths.extend(noted.keys().cloned());
         paths.retain(is_below);
         if paths.is_empty() {
@@ -70,14 +73,14 @@ impl KeepsTexts for GitVcs {
         let scratch = Scratch::take(&at.0)?;
         let index = scratch.path("files-below");
         let index = Path::new(&index);
-        let named: String = paths.iter().map(|path| format!("{path}\0")).collect();
+        let named = listed(paths.iter().filter(|path| path.on_disk().is_ok()));
         let args = ["update-index", "--add", "--remove", "-z", "--stdin"];
-        in_index(&args, &at.0, named.as_bytes(), index)?;
+        in_index(&args, &at.0, &named, index)?;
         let files = entries_in(&at.0, Some(index))?;
-        let entry = |of: &BTreeMap<_, super::checkouts::Noted>, path: &String| {
+        let entry = |of: &BTreeMap<_, super::checkouts::Noted>, path: &TreePath| {
             of.get(path).and_then(|noted| noted.entry.clone())
         };
-        let stands = |path: String| {
+        let stands = |path: TreePath| {
             let file = entry(&files, &path).map(OnDisk::Recorded);
             let index = entry(&noted, &path);
             (path, Stands { index, file })
@@ -108,5 +111,59 @@ impl KeepsTexts for GitVcs {
                 Err(failed(&args, &at.0, said.trim().to_owned()))
             }
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::writer::on_disk::sample::{git, made, note};
+
+    /// On a disk that can't have such a name it has no file, and is in the index.
+    #[test]
+    fn what_stands_below_a_folder_is_kept_whatever_its_name() {
+        let (_dir, weave) = made();
+        let b = weave.dir.join("b");
+        let names = [
+            &b"made/n\xff"[..],
+            b"made/in\xfe/n",
+            b"made/tab\t",
+            b"made/text",
+        ];
+        let [noted, others @ ..] = names.map(TreePath::of_bytes);
+        for path in &others {
+            note(&b, path, Some("committed"));
+        }
+        git(&b, &["commit", "-q", "-m", "below"]);
+        note(&b, &noted, Some("noted"));
+        note(&b, &others[0], None);
+        for path in others.iter().chain([&noted]) {
+            if let Ok(file) = path.on_disk().map(|path| b.join(path)) {
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, "a person's").unwrap();
+            }
+        }
+        let of = CommitId::parse(&git(&b, &["rev-parse", "HEAD"])).unwrap();
+        let (at, store) = (CheckoutAt(b.clone()), weave.store("b"));
+        let folders = [TreePath::of_text("made")].into();
+
+        let below = GitVcs.keep_below(&at, &of, &folders).unwrap();
+
+        let mut paths = Vec::from_iter(others.iter().chain([&noted]));
+        paths.sort();
+        assert_eq!(Vec::from_iter(below.keys()), paths);
+        for (path, stands) in &below {
+            assert_eq!(stands.index.is_some(), *path != others[0], "{path}");
+            let text = match &stands.file {
+                Some(OnDisk::Recorded(is)) => Some(git(&b, &["cat-file", "blob", &is.id])),
+                _ => None,
+            };
+            let is_there = path.on_disk().is_ok();
+            assert_eq!(text.as_deref(), is_there.then_some("a person's"), "{path}");
+        }
+        let goes = below.keys().map(|path| (path.clone(), None)).collect();
+        let tree = GitVcs.keep_tree(&store, &of, &goes).unwrap();
+        let left = git(&b, &["ls-tree", "-r", "--name-only", tree.as_str()]);
+        assert!(!left.contains("made"), "{left}");
     }
 }

@@ -444,7 +444,7 @@ fn unlisted(dir: &Path, line: &[u8]) -> VcsError {
 }
 
 /// As git takes names by its input.
-fn listed<'p>(paths: impl Iterator<Item = &'p TreePath>) -> Vec<u8> {
+pub(super) fn listed<'p>(paths: impl Iterator<Item = &'p TreePath>) -> Vec<u8> {
     paths
         .flat_map(|path| [path.as_bytes(), b"\0"])
         .flatten()

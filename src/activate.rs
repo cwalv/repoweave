@@ -289,10 +289,8 @@ pub(crate) fn written_over(
     handed_over: &[RegionAt],
     kept: &crate::vcs::BackupName,
 ) -> String {
-    let paths: Vec<&str> = handed_over
-        .iter()
-        .map(|part| part.file.path.as_str())
-        .collect();
+    let paths = handed_over.iter().map(|part| part.file.path.to_string());
+    let paths: Vec<String> = paths.collect();
     format!(
         "{}: the part of {} that was marked by hand as rwv's is written over; what stood there \
          is kept as restore point {kept} (`rwv restore-point list`)",

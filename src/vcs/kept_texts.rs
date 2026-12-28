@@ -1,6 +1,7 @@
 //! Texts and trees a plan names before anything of it is written.
 
 use super::{BackupName, CheckoutView, CommitId, Paths, Stands, TreeId, VcsError};
+use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,8 +20,8 @@ pub trait KeepsTexts {
         &self,
         at: &CheckoutAt,
         of: &CommitId,
-        folders: &BTreeSet<String>,
-    ) -> Result<BTreeMap<String, Stands>, VcsError>;
+        folders: &BTreeSet<TreePath>,
+    ) -> Result<BTreeMap<TreePath, Stands>, VcsError>;
 
     /// The commit a restore point of all that stands in the checkout leads to,
     /// and the name it is to have; `None` where nothing differs from the commit

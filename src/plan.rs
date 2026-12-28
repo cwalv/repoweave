@@ -1917,6 +1917,31 @@ mod tests {
         assert!(said.contains("folder is a folder"), "{said}");
     }
 
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn a_plan_relies_on_that_no_file_here_can_have_a_name() {
+        let (_dir, weave) = weave();
+        let at = CheckoutAt(weave.dir.join("b"));
+        let file = PathAt::new(&at, crate::tree_path::TreePath::of_bytes(*b"n\xff"));
+        let own = RegionAt {
+            file: file.clone(),
+            region: Region::Managed("own".to_owned()),
+        };
+        let region = PartAt::Region(region::EitherOf::new(own, Vec::new(), Vec::new()));
+        let writer = weave.writer();
+        let asks = planned::<CommitId>(&writer.snapshot(), &|now, mut draft| {
+            assert!(now.content_of(&FileAt::InCheckout(file.clone())).is_err());
+            assert!(now.part_of(&region).is_err());
+            draft.writes(weave.file("made"), text("made"));
+            Ok(Planned::Plan(draft))
+        });
+        let plan = made(asks);
+        let said = plan.relies_on().iter().map(ToString::to_string);
+        let of_such = said.filter(|said| said.contains("can't be read: no file here"));
+        assert_eq!(of_such.count(), 2, "{plan}");
+        writer.write(&plan, &weave.typed("write")).this.unwrap();
+    }
+
     #[test]
     fn a_plan_prints_what_it_does_and_two_that_do_the_same_are_equal() {
         let (_dir, weave) = weave();

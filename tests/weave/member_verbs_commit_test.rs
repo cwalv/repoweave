@@ -250,6 +250,12 @@ fn what_is_tracked_below_a_folder_each_weave_makes_is_untracked_and_stays() {
     }
     #[cfg(unix)]
     std::os::unix::fs::symlink("deep", modules.join("link")).unwrap();
+    #[cfg(target_os = "linux")]
+    let no_text = {
+        let name: &std::ffi::OsStr = std::os::unix::ffi::OsStrExt::from_bytes(b"n\xff");
+        std::fs::write(modules.join(name), "no text\n").unwrap();
+        modules.join(name)
+    };
     git_in(project(&w), &["add", "-A", "-f"]);
     git_in(project(&w), &["commit", "-qm", "all of it"]);
     std::fs::write(modules.join("edited"), "by hand\n").unwrap();
@@ -269,6 +275,8 @@ fn what_is_tracked_below_a_folder_each_weave_makes_is_untracked_and_stays() {
         ["made\n", "by hand\n", "made\n", "marked\n"]
     );
     assert!(!modules.join("gone").exists());
+    #[cfg(target_os = "linux")]
+    assert_eq!(std::fs::read_to_string(no_text).unwrap(), "no text\n");
     #[cfg(unix)]
     assert_eq!(
         std::fs::read_link(modules.join("link")).unwrap(),

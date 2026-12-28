@@ -353,6 +353,7 @@ mod tests {
     use crate::manifest::{RepoPath, SubmoduleRecursion};
     use crate::owned_state::LedgerClaim;
     use crate::refusal::RefusalKind;
+    use crate::tree_path::TreePath;
     use crate::vcs::{BackupName, CheckoutView, CommitId, Paths, Stands, TreeId, VcsError};
     use crate::whose::change::StoreAt;
     use crate::writer::on_disk::sample::git;
@@ -925,8 +926,8 @@ mod tests {
             &self,
             at: &CheckoutAt,
             of: &CommitId,
-            folders: &BTreeSet<String>,
-        ) -> Result<BTreeMap<String, Stands>, VcsError> {
+            folders: &BTreeSet<TreePath>,
+        ) -> Result<BTreeMap<TreePath, Stands>, VcsError> {
             self.asked("keep_below").keep_below(at, of, folders)
         }
 
@@ -1003,7 +1004,7 @@ mod tests {
         weave.set_while(&SavesAs::it_asks("passes_over", &save));
 
         let changed = crate::whose::regions::changed(vcs.as_ref(), &files, &weave.root).unwrap();
-        let left = changed.left.iter().map(|left| left.path());
+        let left = changed.left.iter().map(|left| left.path().to_string());
         assert_eq!(left.collect::<Vec<_>>(), ["Cargo.toml"]);
     }
 

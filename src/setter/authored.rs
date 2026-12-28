@@ -7,6 +7,7 @@ use crate::manifest_commit::{self, OldLocks};
 use crate::path_spelling::native_relative;
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Bytes, Commit, Content, Draft};
+use crate::tree_path::TreePath;
 use crate::uncommitted::PathDrift;
 use crate::vcs::{Files, Stands};
 use crate::whose::change::{LineAt, RefAt, RegionAt};
@@ -25,7 +26,7 @@ pub(super) struct Authored {
     /// What the commit no longer has, since each weave makes its own.
     pub(super) untracked: Vec<String>,
     /// Each file of a folder among them, as it stands.
-    pub(super) below: BTreeMap<String, Stands>,
+    pub(super) below: BTreeMap<TreePath, Stands>,
     /// The parts that somebody changed, which stay as they are in the file.
     pub(super) changed: Vec<PartLeft>,
     /// What stays as it is, and why, each after the name of who says so.
@@ -37,13 +38,14 @@ pub(super) struct Authored {
 
 impl Authored {
     /// `paths` with each untracked folder once, in place of what is below it.
-    pub(super) fn named<'p>(&'p self, paths: &'p [String]) -> Vec<&'p str> {
+    pub(super) fn named(&self, paths: &[TreePath]) -> Vec<String> {
+        let folders = self.untracked.iter().map(|path| TreePath::of_text(path));
+        let folders: Vec<TreePath> = folders.collect();
         let named = paths.iter().map(|path| {
-            let mut folders = self.untracked.iter();
-            let folder = folders.find(|folder| is_below(path, folder));
-            folder.unwrap_or(path).as_str()
+            let folder = folders.iter().find(|folder| path.is_below(folder));
+            folder.unwrap_or(path).to_string()
         });
-        let mut named: Vec<&str> = named.collect();
+        let mut named: Vec<String> = named.collect();
         named.dedup();
         named
     }
@@ -128,10 +130,11 @@ impl ProjectAt<'_> {
             mut handed_over,
         } = regions::changed(self.vcs, on_disk, self.root)?;
         // What stands there is nobody's change: it comes to the committed text.
-        let is_stale = |path: &str| self.behind.left_behind(path) == Some(PathDrift::Stale);
+        let is_stale =
+            |path: &TreePath| self.behind.left_behind(&path.to_lossy()) == Some(PathDrift::Stale);
         left.retain(|part| !is_stale(part.path()));
         handed_over.retain(|part| !is_stale(&part.file.path));
-        let stays: BTreeSet<&str> = left.iter().map(PartLeft::path).collect();
+        let stays: BTreeSet<&TreePath> = left.iter().map(PartLeft::path).collect();
         if !lacks_a_member {
             let said = left.iter().map(|left| {
                 let integration = left.integration();
@@ -156,7 +159,7 @@ impl ProjectAt<'_> {
         let mut parts = BTreeSet::new();
         for (path, from) in &from {
             let mut to = from.clone();
-            if !stays.contains(path.as_str()) {
+            if !stays.contains(&TreePath::of_text(path)) {
                 to.file = new.file.remove(path).flatten();
             }
             if links.contains(path) {
@@ -250,13 +253,16 @@ impl ProjectAt<'_> {
     fn below(
         &self,
         folders: &BTreeSet<String>,
-    ) -> anyhow::Result<BTreeMap<String, BTreeMap<String, Stands>>> {
+    ) -> anyhow::Result<BTreeMap<String, BTreeMap<TreePath, Stands>>> {
         let mut below: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
         if folders.is_empty() {
             return Ok(below);
         }
-        for (path, stands) in self.keeps.keep_below(&self.at, &self.tip, folders)? {
-            let folder = folders.iter().find(|folder| is_below(&path, folder));
+        let named = folders.iter().map(|folder| TreePath::of_text(folder));
+        let named: BTreeSet<TreePath> = named.collect();
+        for (path, stands) in self.keeps.keep_below(&self.at, &self.tip, &named)? {
+            let mut folders = folders.iter();
+            let folder = folders.find(|folder| path.is_below(&TreePath::of_text(folder)));
             let folder = folder.expect("it was asked for below one of them");
             let files = below.entry(folder.clone()).or_default();
             files.insert(path, stands);
@@ -267,20 +273,16 @@ impl ProjectAt<'_> {
     /// Those of `paths` that are links or lie behind one, in the checkout or in
     /// its commit.
     fn links_among(&self, paths: &BTreeSet<String>) -> anyhow::Result<BTreeSet<String>> {
-        let named = paths.iter().map(String::as_str).collect();
+        let named: Vec<_> = paths.iter().map(|path| TreePath::of_text(path)).collect();
         let tip = Files::Of(self.tip.clone());
-        let committed = self.files.has(&self.store, &tip, &named)?;
+        let committed = self.files.has(&self.store, &tip, &named.iter().collect())?;
         let is_link = |path: &&String| {
-            let is_committed_so = matches!(committed.get(*path), Some(Some(is)) if is.mode == LINK);
+            let is = committed.get(&TreePath::of_text(path));
+            let is_committed_so = matches!(is, Some(Some(is)) if is.mode == LINK);
             let file = native_relative(path);
             let mut above = file.ancestors().filter(|at| *at != Path::new(""));
             is_committed_so || above.any(|at| self.at.0.join(at).is_symlink())
         };
         Ok(paths.iter().filter(is_link).cloned().collect())
     }
-}
-
-fn is_below(path: &str, folder: &str) -> bool {
-    let rest = path.strip_prefix(folder);
-    rest.is_some_and(|rest| rest.starts_with('/'))
 }

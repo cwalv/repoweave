@@ -7,6 +7,7 @@ use crate::manifest::Manifest;
 use crate::path_spelling::native_relative;
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Commit, Content, Draft, FileAt};
+use crate::tree_path::TreePath;
 use crate::uncommitted::PathDrift;
 use crate::whose::change::{CheckoutAt, EntryAt, RootAt};
 use crate::workspace::WorkspaceSession;
@@ -69,7 +70,7 @@ impl ProjectAt<'_> {
     fn leave_what_is_a_persons(&self, links: &mut LinksToBe) {
         let root = CheckoutAt(self.root.to_path_buf());
         for (name, leads) in std::mem::take(&mut links.turns) {
-            let Some(why) = self.files.in_the_way(&root, &name) else {
+            let Some(why) = self.files.in_the_way(&root, &TreePath::of_text(&name)) else {
                 links.turns.insert(name, leads);
                 continue;
             };
