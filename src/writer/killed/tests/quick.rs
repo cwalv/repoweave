@@ -56,7 +56,12 @@ mod tests {
 
     #[test]
     fn write_bits_killed_at_a_few_effects_end_on_one_side() {
-        of_the_kind(Kind::Bits);
+        // The 18th is between the file that was taken and its copy.
+        in_files(|template| {
+            for n in [2, 18, 24] {
+                assert!(killed_once(template, &name_of(&[Kind::Bits]), Dies::Rwv, n));
+            }
+        });
     }
 
     #[test]
