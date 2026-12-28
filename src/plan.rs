@@ -285,8 +285,8 @@ impl Otherwise {
         let places = [from, to];
         let texts = || places.iter().flat_map(Place::texts);
         if texts().any(Tracked::is_submodule) {
-            let why = "rwv can't take up a submodule that is staged or in conflict, nor leave one \
-                       so, yet";
+            let why = "rwv can't take up a submodule that is ready to commit or in conflict, nor \
+                       leave one so, yet";
             return Err(why.to_owned());
         }
         if let Some(text) = texts().find(|text| lacks.contains(&text.id)) {
