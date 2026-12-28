@@ -15,6 +15,7 @@ mod tests {
     mod afterwards;
     mod by_word;
     mod filters;
+    mod manifest;
     mod quick;
     mod turned;
 
@@ -263,6 +264,9 @@ mod tests {
         if name == TURNED {
             let otherwise = Otherwise::default;
             return weave.plan(|draft| weave.brings_clone(draft, "b", TURNED, otherwise()));
+        }
+        if let Some(name) = name.strip_prefix(manifest::tests::NAMED) {
+            return manifest::tests::plan(weave, name);
         }
         let named = |kind: &&Kind| name.split(',').any(|name| name == format!("{kind:?}"));
         let kinds: Vec<Kind> = Kind::ALL.iter().filter(named).copied().collect();
