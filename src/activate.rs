@@ -3224,7 +3224,7 @@ fn surfaced_project(target: &Path, name: &str) -> Option<ProjectName> {
         return None;
     }
     project.to_str()?;
-    ProjectName::new(&crate::path_spelling::weave_relative(project)).ok()
+    ProjectName::new(crate::path_spelling::weave_relative(project)).ok()
 }
 
 /// A weave-root symlink rwv's surfacing shape claims, at a name the presented
