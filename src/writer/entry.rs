@@ -1092,6 +1092,7 @@ mod tests {
     use super::*;
     use crate::plan::reversed;
     use crate::state_file::StateFile;
+    use crate::vcs::Tracked;
 
     fn id(of: char) -> Option<CommitId> {
         Some(CommitId::parse(&of.to_string().repeat(40)).unwrap())
@@ -1180,6 +1181,24 @@ mod tests {
             let file = FileThen::WasNone;
             changes.push(Change::Part(OfPart { sides, file }));
         }
+        let text = Tracked {
+            mode: "100644".to_owned(),
+            id: "a".repeat(40),
+        };
+        let paths = [&b"no text\xff"[..], b"\"quoted\"", b"a\nline", b"text"];
+        let comes = [Place::Committed(None), Place::Committed(Some(text))];
+        changes.push(Change::Checkout(OfCheckout {
+            at: CheckoutAt(PathBuf::from("/weave/a")),
+            head: Between {
+                at: HeadAt::Lone(store()),
+                from: id('a').unwrap(),
+                to: id('b').unwrap(),
+            },
+            paths: paths
+                .map(|path| (TreePath::of_bytes(path), comes.clone()))
+                .into(),
+            bit: WriteBit::Writable,
+        }));
         let at = |name: &str| Some(CheckoutAt(Path::new("/weave").join(name)));
         let linked = [
             LinkedAt::Inside(PathBuf::from("in/it")),
@@ -1289,6 +1308,28 @@ mod tests {
             ..one
         };
         assert_eq!(parse(&back.text(root).unwrap(), root), Ok(back));
+    }
+
+    #[test]
+    fn a_path_is_written_as_it_prints_and_one_no_file_here_can_have_is_not_read() {
+        let one = entry();
+        let root = Path::new("/weave");
+        let text = String::from_utf8(one.text(root).unwrap()).unwrap();
+        for spelled in [
+            r#""\"no text\\377\"": ["#,
+            r#""\"\\\"quoted\\\"\"": ["#,
+            r#""\"a\\nline\"": ["#,
+            r#""text": ["#,
+        ] {
+            assert!(text.contains(spelled), "{spelled}: {text}");
+        }
+        let named = r#""path": "note""#;
+        assert!(text.contains(named), "{text}");
+        let other = text.replace(named, r#""path": "\"note\\377\"""#);
+        match parse(other.as_bytes(), root) {
+            Ok(_) => assert!(cfg!(not(target_vendor = "apple"))),
+            Err(why) => assert!(why.detail.starts_with(r#""note\377": no file"#), "{why}"),
+        }
     }
 
     /// What lies outside the root is nothing of another weave's, and what lies

@@ -126,6 +126,52 @@ mod tests {
         assert!(why.contains(r#""n\377": no file here"#), "{why}");
     }
 
+    #[test]
+    fn a_file_outside_commits_of_such_a_name_is_written_or_refused_and_no_other_is() {
+        let (_dir, weave, at) = at("none", &NAMES);
+        let file = PathAt::new(&at, TreePath::of_bytes(NAMES[0]));
+        let region = RegionAt {
+            file: file.clone(),
+            region: Region::Managed("own".to_owned()),
+        };
+        let before = stands(&at.0);
+        let whole = |draft: &mut Draft<CommitId>| {
+            draft.writes(FileAt::InCheckout(file.clone()), text("ours"));
+        };
+        let part = |draft: &mut Draft<CommitId>| {
+            draft.region(
+                region.clone(),
+                vec![(Bytes(Vec::new()), Bytes(b"ours\n".into()))],
+            );
+        };
+        for writes in [&whole as &dyn Fn(&mut Draft<CommitId>), &part] {
+            let planned = crate::plan::planned(&weave.writer().snapshot(), &|_, mut draft| {
+                writes(&mut draft);
+                Ok(Planned::Plan(draft))
+            });
+            let plan = match planned {
+                Ok(Planned::Plan(plan)) => plan,
+                other => {
+                    let why = format!("{other:?}");
+                    assert!(!HAS_ANY_NAME && why.contains("no file here"), "{why}");
+                    continue;
+                }
+            };
+            weave
+                .writer()
+                .write(&plan, &weave.typed("write"))
+                .this
+                .unwrap();
+            assert!(
+                HAS_ANY_NAME && status(&at.0) == r#"?? "n\377""#,
+                "{}",
+                status(&at.0)
+            );
+            undo(&weave);
+            assert_eq!(stands(&at.0), before);
+        }
+    }
+
     /// Git stops where it can't make the folder, and goes on where it needs none.
     #[cfg(target_vendor = "apple")]
     #[test]
