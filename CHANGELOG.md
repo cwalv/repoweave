@@ -39,7 +39,6 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv update`, `rwv switch`, `rwv branch create` and `rwv member add` in a workweave: 3 where a link, a clone or a checkout of another clone stands in the place of a member's checkout; it was 0, after the link was taken away, or a branch made in that clone.
 - `rwv doctor --fix`: 1 while a link stands in the place of a member's checkout; it was 0 after taking the link away.
 - `rwv workweave create`, with the name of a workweave whose folder was deleted by hand: 0, with the workweave back; it was 1.
-
 - `rwv switch` and `rwv pull`: 0 over a changed `Cargo.lock` or another tool's lock file; it was 1, and the output now names the restore point that holds what stood there.
 
 **A flag is gone:**
@@ -73,7 +72,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv update --remote`: over an edit in a file the move doesn't write, and over a submodule that stays where it stands. The lock is written, exit 0; it was 1, with the member moved and no lock.
 - `rwv pull --reset-to-upstream` and `rwv update --remote --reset-to-upstream`: over an edit in a file the move doesn't write. The edit stays.
 
-**In `--json`:** `rwv update --remote` has `left_pins`, and `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart. In `rwv sync` and `rwv land`, `prune-refused` has `holds`, `listed_by` and `remove` in place of `refusal`, `refused` and `message`. The finding `stale-checkout-registration` can have the `sub_kind` `record-held`, with `held_by`, and `workweave-drift` can have `link-in-place`, where it said `missing` or `missing-unfetched`.
+**In `--json`:** `rwv update --remote` has `left_pins`, and a member it left where it stands has the `kind` `failed`, with exit 3 and the others' lock written. `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart. In `rwv sync` and `rwv land`, `prune-refused` has `holds`, `listed_by`, `remove` and, where removing it failed, `failed` in place of `refusal`, `refused` and `message`, and `pruned` has `went`, what went with the checkout and is kept nowhere. The finding `stale-checkout-registration` can have the `sub_kind` `record-held`, with `held_by`, and `workweave-drift` can have `link-in-place`, where it said `missing` or `missing-unfetched`.
 
 ### Removed: the gita integration
 
