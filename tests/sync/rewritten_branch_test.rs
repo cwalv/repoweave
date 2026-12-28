@@ -364,22 +364,32 @@ fn another_branch_whose_lock_still_has_the_old_commit_is_named() {
 }
 
 #[test]
-fn on_a_branch_that_lands_nowhere_the_lock_follows_and_a_push_refuses() {
-    let weave = Weave::unlocked();
-    let app = weave.primary().join(APP);
-    let was = commit_in(&app, "published", "published\n");
-    weave.in_primary(LOCK);
-    weave.in_primary(&["push"]);
-    git_in(&app, &["commit", "-q", "--amend", "-m", "amended"]);
-    let text = weave.in_primary(LOCK);
-    assert!(
-        text.contains(&format!("{FOLLOWS}{})", &was[..12])),
-        "{text}"
-    );
-    let out = common::cli::run(&["push"], weave.primary());
-    refused(&out, State::PushBranchDiverged);
-    let published = git_in(&app, &["ls-remote", "origin", "refs/heads/main"]);
-    assert!(published.starts_with(&was), "{published}");
+fn on_a_branch_that_lands_nowhere_the_lock_follows_and_a_push_refuses_once_published() {
+    for published in [false, true] {
+        let weave = Weave::unlocked();
+        let app = weave.primary().join(APP);
+        let was = commit_in(&app, "work", "work\n");
+        weave.in_primary(LOCK);
+        if published {
+            weave.in_primary(&["push"]);
+        }
+        git_in(&app, &["commit", "-q", "--amend", "-m", "amended"]);
+        let text = weave.in_primary(LOCK);
+        let line = format!("{FOLLOWS}{})", &was[..12]);
+        assert!(text.contains(&line), "{text}");
+        let tip = git_in(&app, &["rev-parse", "HEAD"]);
+        assert_eq!(pin_at(weave.primary()), tip);
+
+        let out = common::cli::run(&["push"], weave.primary());
+        let on_the_remote = git_in(&app, &["ls-remote", "origin", "refs/heads/main"]);
+        if published {
+            refused(&out, State::PushBranchDiverged);
+            assert!(on_the_remote.starts_with(&was), "{on_the_remote}");
+        } else {
+            assert!(out.status.success(), "{}", said(&out));
+            assert!(on_the_remote.starts_with(&tip), "{on_the_remote}");
+        }
+    }
 }
 
 #[test]

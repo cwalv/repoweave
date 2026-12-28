@@ -839,14 +839,27 @@ fn judge_member(
     }
 
     let branch_tip = relocking.moved_as_refs.and_then(|moved| moved.get(path));
-    let placed = match (relocking.unaligned, views.head(&*vcs, dir)) {
+    let is_named = relocking.by_name.is_some_and(|named| named.contains(path));
+    let tip = branch_tip.map_or_else(|| views.head(&*vcs, dir), |tip| Ok(tip.clone()));
+    let off = match (&plan.pin, &tip, whose) {
+        (Pin::At(pin), Ok(tip), Some(Whose::Rwvs) | None) => {
+            let store = views.store_handle(&*vcs, dir)?;
+            match store.history().is_ancestor(pin.id(), tip.id())? {
+                true => None,
+                false => Some(following.off_pin(&member, tip, pin, &Whose::Rwvs)?),
+            }
+        }
+        _ => None,
+    };
+    let follows = matches!(off, Some(OffPin::Follows(_)));
+    let placed = match (relocking.unaligned, &tip) {
         _ if branch_tip.is_some() => None,
-        (Unaligned::Placed, Ok(head)) => Some(
+        (unaligned, Ok(head)) if follows || unaligned == Unaligned::Placed => Some(
             aligner
                 .plan(
                     views,
                     &member,
-                    Some(&with_pins(manifest, old, [(path, &head)])),
+                    Some(&with_pins(manifest, old, [(path, head)])),
                 )
                 .map_err(|e| crate::untokened!(EnvironmentPassthrough, "{path}: {e:#}"))?,
         ),
@@ -912,25 +925,15 @@ fn judge_member(
         }
         Pin::None => How::First,
         Pin::At(pin) if *pin == head => How::Same,
-        Pin::At(pin)
-            if views
-                .store_handle(&*vcs, dir)?
-                .history()
-                .is_ancestor(pin.id(), head.id())? =>
-        {
-            How::Forward
-        }
-        _ if relocking.by_name.is_some_and(|named| named.contains(path)) => How::ByName,
-        pin => {
-            let off = match pin {
-                Pin::At(pin) => following.off_pin(&member, &head, pin, &Whose::Rwvs)?,
-                _ => {
-                    let was = was.as_ref().map_or("", |v| v.short());
-                    let subject = format!("the pin {was} is in no ref here");
-                    let line = backwards_line(path, dir, subject, Some(head.id().as_str()));
-                    OffPin::Asks(Box::new(line))
-                }
-            };
+        Pin::At(_) if off.is_none() => How::Forward,
+        _ if is_named => How::ByName,
+        _ => {
+            let off = off.unwrap_or_else(|| {
+                let was = was.as_ref().map_or("", |v| v.short());
+                let subject = format!("the pin {was} is in no ref here");
+                let line = backwards_line(path, dir, subject, Some(head.id().as_str()));
+                OffPin::Asks(Box::new(line))
+            });
             match off {
                 OffPin::Follows(line) => How::Follows(line),
                 OffPin::Asks(judging) => {
