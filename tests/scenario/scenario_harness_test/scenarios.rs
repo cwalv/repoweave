@@ -9613,15 +9613,14 @@ pub fn a_sync_relock_records_a_member_it_rebased() -> Scenario {
     )
 }
 
-/// A seat whose locked `app` commit was amended away with no re-pin by name:
-/// `rwv sync` refuses it before anything moves, as `rwv land` does, and the
-/// printed re-pin by name clears it. The sync then rebases `app` onto the
-/// target with a record of the move, and machine B lands after A's push.
+/// A seat whose locked `app` commit was amended away: `rwv sync` follows the
+/// rewritten branch and says so, rebases `app` onto the target with a record of
+/// the move, and machine B lands after A's push.
 /// `project` is the project's history setting, `merge` or `linear`.
-pub fn sync_refuses_a_pin_its_member_no_longer_holds(project: &'static str) -> Scenario {
+pub fn sync_follows_a_member_amended_off_its_pin(project: &'static str) -> Scenario {
     let app = Repo::App.rel_path();
     scenario(
-        "sync refuses a pin its member no longer holds",
+        "sync follows a member amended off its pin",
         vec![
             Step::rwv(&a(), &["branch", "set-history", project]).expect(Exit::Succeeds),
             Step::rwv(&a(), &["branch", "set-history", "linear", "--repo", &app])
@@ -9639,13 +9638,9 @@ pub fn sync_refuses_a_pin_its_member_no_longer_holds(project: &'static str) -> S
             Step::commit(&a(), Repo::App, "main-app"),
             Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
             Step::rwv(&ww("w"), &["sync"])
-                .expect(Exit::refuses(Repo::App, State::PinBackwards))
-                .claim(Claim::LocalStateUnchanged(ww("w"))),
-            Step::rwv_printed_filling(&ww("w"), "rwv member pin", "", &[("<rev>", "HEAD")])
-                .expect(Exit::Succeeds),
-            Step::rwv(&ww("w"), &["sync"])
                 .expect(Exit::Succeeds)
-                .may_rewrite(&[Repo::App]),
+                .may_rewrite(&[Repo::App])
+                .claim(Claim::OutputOnce("the lock follows your rewritten branch")),
             Step::rwv(&ww("w"), &["land", "--retire"])
                 .expect(Exit::Succeeds)
                 .may_rewrite(&[Repo::App])
@@ -10746,7 +10741,7 @@ pub fn a_landing_without_a_sync_lands_what_a_clone_holding_the_pin_refuses(cut: 
         Cut::After => {
             steps.extend([
                 b_lands(&[]).expect(Exit::refuses(Repo::App, State::PinBackwards)),
-                Step::rwv_printed_filling(&b_ww("w2"), "rwv member pin", "", &[("<rev>", "HEAD")])
+                Step::rwv_printed(&b_ww("w2"), "rwv member pin")
                     .may_rewind(&[Repo::App])
                     .expect(Exit::Succeeds),
             ]);

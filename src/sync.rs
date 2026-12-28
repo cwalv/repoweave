@@ -15,6 +15,7 @@ use crate::member_removal::Taken;
 use crate::op_state::{self, OpId, OpVerb, OwnerHeader, OwnerRecord, SavepointKey};
 use crate::parallel::{run_in_parallel, OutputMode};
 use crate::path_spelling::CanonicalPath;
+use crate::pins::{Following, OffPin};
 use crate::placement::PlacementOutput;
 use crate::refusal::RefusalKind;
 use crate::set_history::Integration;
@@ -1206,7 +1207,9 @@ fn emit_landing_report(handler: &dyn OutputHandler, report: &op_state::LandingRe
 /// A landing's report of a checkout it records over the source's committed
 /// pin. It is read from the op record's relocked tips, never journaled.
 fn emit_relock(handler: &dyn OutputHandler, relock: &crate::land::Relock) {
-    if handler.emit_text() {
+    if let (true, Some(line)) = (handler.emit_text(), &relock.follows) {
+        eprintln!("  {line}");
+    } else if handler.emit_text() {
         eprintln!(
             "  {}: lock behind the checkout by {} — the landing records {} in place of the pin {}",
             RepoKey::Member(relock.repo.clone()),
@@ -3341,16 +3344,19 @@ struct PreconditionOutcome {
 }
 
 /// The landing's judgment of where a source checkout stands to its pin: a
-/// forward relock records a checkout ahead of it; a pin the relock would move
-/// backward, or a member with none, refuses.
+/// forward relock records a checkout ahead of it; a member with none refuses,
+/// and so does a pin its checkout left, but for those given back, whose
+/// rewritten branch the lock follows.
 fn judge_source_relations(
-    views: &crate::views::Views,
+    following: &Following<'_>,
     class: &LockClassification,
-    root: &Path,
     manifest: &Manifest,
     verb: &'static str,
     report: &mut Report,
-) {
+) -> Vec<crate::land::CheckoutAhead> {
+    let (views, root) = (following.views, following.workspace);
+    let whose = WhosePins::of(Some(root), following.project, manifest);
+    let mut followed = Vec::new();
     for (repo_path, raw, vcs_type) in &class.unresolvable {
         let dir = root.join(repo_path.as_path());
         let vcs = vcs_for(*vcs_type);
@@ -3389,18 +3395,47 @@ fn judge_source_relations(
         {
             continue;
         }
-        report.add(
-            state
-                .of(&r.repo_path)
-                .member()
-                .checkout(&dir)
-                .bind("<m>", &r.repo_path)
-                .bind("<repo>", &r.repo_path)
-                .subject(format!("the checkout {} the lock's pin", r.relation))
-                .by_verb(verb)
-                .judge(vcs.as_ref()),
-        );
+        let judging = state
+            .of(&r.repo_path)
+            .member()
+            .checkout(&dir)
+            .bind("<m>", &r.repo_path)
+            .bind("<repo>", &r.repo_path)
+            .subject(format!("the checkout {} the lock's pin", r.relation));
+        let is_off = matches!(r.relation, LockRelation::Behind | LockRelation::Diverged);
+        let judging = match (&r.tip, &r.lock_pin) {
+            (Some(tip), Some(pin)) if is_off => {
+                let member = crate::alignment::Member {
+                    path: &r.repo_path,
+                    entry,
+                    dir: &dir,
+                    vcs: vcs.as_ref(),
+                };
+                match following.off_pin(&member, tip, pin, &whose.whose(&r.repo_path)) {
+                    Ok(OffPin::Follows(line)) => {
+                        if !matches!(
+                            entry.role,
+                            crate::manifest::Role::Owned | crate::manifest::Role::Fork
+                        ) {
+                            continue;
+                        }
+                        followed.push(crate::land::CheckoutAhead {
+                            repo: r.repo_path.clone(),
+                            pin: pin.id().clone(),
+                            checkout: tip.id().clone(),
+                            follows: Some(line),
+                        });
+                        continue;
+                    }
+                    Ok(OffPin::Asks(asks)) => *asks,
+                    Err(e) => judging.listing([format!("{e:#}")]),
+                }
+            }
+            _ => judging,
+        };
+        report.add(judging.by_verb(verb).judge(vcs.as_ref()));
     }
+    followed
 }
 
 /// The source's own refusals, which a landing owes whatever its target: edits
@@ -3417,22 +3452,23 @@ pub(crate) fn judge_landing_source(
     let dir = project_dir(root, &project);
     let source = Project::from_dir(&dir, project)?;
     let read = judge_edits_source_preflight(views, &source, root, &dir, report, None);
-    judge_source_pins(views, root, &source, "land", &[], report);
+    let following = Following::of(views, ctx, &source.name, None);
+    judge_source_pins(&following, &source, "land", &[], report);
     read
 }
 
-/// Where each member of `source` but those `named`, checked out under
-/// `root`, stands to the pin its lock holds, judged for `verb`, which moves
-/// the pins on from there: a pin its checkout does not contain moves only by
-/// name.
+/// Where each member of `source` but those `named`, checked out in the
+/// workspace `following` is of, stands to the pin its lock holds, judged for
+/// `verb`, which moves the pins on from there. Given back are those off their
+/// pin whose rewritten branch the lock follows.
 pub(crate) fn judge_source_pins(
-    views: &crate::views::Views,
-    root: &Path,
+    following: &Following<'_>,
     source: &Project,
     verb: &'static str,
     named: &[RepoPath],
     report: &mut Report,
-) {
+) -> Vec<crate::land::CheckoutAhead> {
+    let (views, root) = (following.views, following.workspace);
     let (resolved, unresolvable) = match source.lock.as_ref() {
         Some(raw) => {
             let (resolved, failures) = raw.clone().resolve_versions(views, root);
@@ -3451,7 +3487,7 @@ pub(crate) fn judge_source_pins(
     class
         .unresolvable
         .retain(|(path, _, _)| !named.contains(path));
-    judge_source_relations(views, &class, root, &source.manifest, verb, report);
+    judge_source_relations(following, &class, &source.manifest, verb, report)
 }
 
 /// Each pin of a lock `T`'s landing reads, `T`'s tip's or its workspace's,
@@ -3697,10 +3733,14 @@ fn run_preconditions_after_acquire(
             unresolvable,
         )
     };
-    judge_source_relations(
-        views,
+    let followed = judge_source_relations(
+        &Following::of(
+            views,
+            cwd_ctx,
+            cwd_project_name,
+            Some(landing.target.as_str()),
+        ),
         &cwd_class,
-        cwd_workspace_dir,
         &cwd_project.manifest,
         "land",
         &mut report,
@@ -3736,8 +3776,10 @@ fn run_preconditions_after_acquire(
                 pin: r.lock_pin?.id().clone(),
                 checkout: r.tip?.id().clone(),
                 repo: r.repo_path,
+                follows: None,
             })
         })
+        .chain(followed)
         .collect();
     let source = crate::land::Source {
         typed: started_as,

@@ -156,7 +156,7 @@ merged manifest.
 
 The source's pins are `W`'s committed lock overlaid with `Plan::relocked`,
 which `Sides::relocks` selects before any judgment from the checkouts ahead of
-their pins (`CheckoutAhead`): an `owned` or `fork` member whose checkout `T`'s
+their pins, or rewritten off them (`CheckoutAhead`, `pins::Following`): an `owned` or `fork` member whose checkout `T`'s
 pin does not reach, or, for a member `T` does not pin, that no pin
 `rwv member pin` moved it off reaches (`repin::moved_off`, read from the
 [re-pin records](./repin-record.md) of the feature's commits). `Sides::our_pin` reads the overlay, so `entry_changes`, the

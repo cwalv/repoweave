@@ -33,7 +33,7 @@ Rwv-Repin: "<member>" <old> <new> <verb>
 - `<verb>` is the rest of the line: the verb as the operator ran it
   (`member pin`, `member set-branch`, `branch create`, `workweave create`,
   `lock --commit`, `update --remote`), `rebase` for a record of a rebase
-  rwv made, or `unknown` where nobody could say who set the pin
+  rwv made or of a branch a person rewrote, or `unknown` where nobody could say who set the pin
   (`repin::NOBODY_CAN_SAY`).
 
 A commit carries several when its verb names several members. The record is
@@ -89,7 +89,9 @@ where the replay record maps the pin the checkout's side held to the pin the
 commit records, or to a commit on that pin's first-parent chain, the
 commit records `<that pin> <the new pin> rebase`. The landing's project commit
 (merge or relock), `rwv sync`'s project merge (`ProjectMerge::rebases`) and
-its relock pass these as extra annotations. Without a replay record nothing is
+its relock pass these as extra annotations. So does it record each member of
+`take_in.relocked` that left its pin sideways, whose rewritten branch the lock
+follows (`pins::Following`); `rwv lock` names those in its `Naming`. Without a replay record nothing is
 written: `remap::member_replays` refuses before the commit.
 
 A project commit a replay copies (`remap::remap_project`, behind a linear

@@ -1,4 +1,4 @@
-//! `rwv lock` moves a pin forward only, `--repo` included: a backward pin
+//! `rwv lock` moves no pin back to an older commit, `--repo` included: that
 //! refuses and prints the by-name verb, which succeeds as printed. A member's
 //! dirt refuses and prints `--dirty`, which records the committed HEAD.
 
@@ -88,7 +88,7 @@ fn the_by_name_choice_a_backward_pin_prints_succeeds_as_printed() {
     let out = common::cli::run(&["lock"], &w.workspace);
     let text = refused(&out, State::PinBackwards);
     let choice = printed(&text, "rwv member pin");
-    assert_eq!(choice, format!("rwv member pin {APP} {behind} --commit"));
+    assert_eq!(choice, format!("rwv member pin {APP} HEAD --commit"));
 
     let ran = common::run_advised(&choice, &w.workspace);
     assert!(ran.status.success(), "{}", common::cli::describe(&ran));

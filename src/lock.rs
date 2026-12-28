@@ -1,12 +1,13 @@
 //! Lock logic: record where member checkouts are as `rwv.lock`'s pins.
 
 use crate::alignment::{Accounting, Aligner, Member, Mode, Pin, ProjectStanding, Target};
-use crate::diagnosis::{Judged, Report, State};
+use crate::diagnosis::{ChoiceId, Judged, Report, State};
 use crate::integrations::merge::holds_text;
 use crate::manifest::{
     LockEntry, LockFile, Manifest, Project, RepoPath, ResolvedLockEntry, ResolvedLockFile,
 };
 use crate::manifest_commit::{commit_taken, of_tools, own_parts, report_left, Taken};
+use crate::pins::{Following, OffPin};
 use crate::repin::{pins_of, Naming};
 use crate::selector::RepoFilter;
 use crate::uncommitted::{Counting, JudgedCheckout};
@@ -716,12 +717,14 @@ pub(crate) struct WholeFile<'a> {
 }
 
 /// How a member's new pin stands to its old one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum How {
     First,
     Same,
     Forward,
     ByName,
+    /// The branch was rewritten off the old one: the line that says so.
+    Follows(String),
 }
 
 struct Recorded {
@@ -770,7 +773,9 @@ pub(crate) fn backwards_line(
         .bind("<repo>", repo.as_str())
         .subject(subject);
     match repin {
-        Some(rev) => judging.bind("<rev>", rev),
+        Some(rev) => judging
+            .bind("<rev>", rev)
+            .without(&[ChoiceId::BringPinBack, ChoiceId::FollowCheckout]),
         None => judging.only(&[]),
     }
 }
@@ -804,6 +809,7 @@ fn judge_member(
     views: &crate::views::Views,
     relocking: &Relocking<'_>,
     aligner: &Aligner,
+    following: &Following<'_>,
     pins: &mut Pins<'_>,
     whose: Option<&Whose>,
     manifest: &Manifest,
@@ -905,43 +911,39 @@ fn judge_member(
             return Ok(Judgment::kept(lines));
         }
         Pin::None => How::First,
-        Pin::Unreachable | Pin::At(_) => {
-            let backwards = match &plan.pin {
-                Pin::At(pin) => match views
-                    .store_handle(&*vcs, dir)?
-                    .history()
-                    .relation(head.id(), pin.id())?
-                {
-                    Relation::Same => None,
-                    Relation::Ahead(_) => None,
-                    relation @ (Relation::Behind(_)
-                    | Relation::Diverged { .. }
-                    | Relation::Unrelated) => Some(backwards_subject(
-                        "the checkout's commit",
-                        &head,
-                        pin,
-                        relation,
-                    )),
-                },
-                _ => Some(format!(
-                    "the pin {} is in no ref here",
-                    was.as_ref().map_or("", |v| v.short())
-                )),
-            };
-            match backwards {
-                None if matches!(&plan.pin, Pin::At(pin) if *pin == head) => How::Same,
-                None => How::Forward,
-                Some(_) if relocking.by_name.is_some_and(|named| named.contains(path)) => {
-                    How::ByName
+        Pin::At(pin) if *pin == head => How::Same,
+        Pin::At(pin)
+            if views
+                .store_handle(&*vcs, dir)?
+                .history()
+                .is_ancestor(pin.id(), head.id())? =>
+        {
+            How::Forward
+        }
+        _ if relocking.by_name.is_some_and(|named| named.contains(path)) => How::ByName,
+        pin => {
+            let off = match pin {
+                Pin::At(pin) => following.off_pin(&member, &head, pin, &Whose::Rwvs)?,
+                _ => {
+                    let was = was.as_ref().map_or("", |v| v.short());
+                    let subject = format!("the pin {was} is in no ref here");
+                    let line = backwards_line(path, dir, subject, Some(head.id().as_str()));
+                    OffPin::Asks(Box::new(line))
                 }
-                Some(subject) => {
+            };
+            match off {
+                OffPin::Follows(line) => How::Follows(line),
+                OffPin::Asks(judging) => {
                     let candidate = with_pins(manifest, old, [(path, &head)]);
-                    let repin = crate::member_pin::pin_refusals(
+                    let runs = crate::member_pin::pin_refusals(
                         views, aligner, &member, &candidate, aligns,
                     )?
-                    .is_empty()
-                    .then_some(head.id().as_str());
-                    refusals.add(backwards_line(path, dir, subject, repin).judge(vcs.as_ref()));
+                    .is_empty();
+                    let judging = match runs {
+                        true => *judging,
+                        false => judging.without(&[ChoiceId::C25, ChoiceId::FollowCheckout]),
+                    };
+                    refusals.add(judging.judge(vcs.as_ref()));
                     return Ok(Judgment::kept(lines));
                 }
             }
@@ -1273,6 +1275,7 @@ pub(crate) fn relock(
         workweave_dir.is_some().then(|| ctx.primary_path()),
         relocking.by_name.into_iter().flatten(),
     );
+    let following = Following::of(views, ctx, &project_name, None);
     let committed = committed_lock(projects.as_ref(), views, &project_dir);
     let uncommitted = uncommitted_pins(old.as_ref(), committed.as_ref());
     let acting = manifest.iter_entries().filter_map(|(path, entry)| {
@@ -1321,6 +1324,7 @@ pub(crate) fn relock(
             views,
             relocking,
             &aligner,
+            &following,
             &mut pins,
             whose.get(path),
             &project.manifest,
@@ -1394,6 +1398,10 @@ pub(crate) fn relock(
         eprint!("{}", report.render(relocking.verb));
     }
 
+    let followed = recorded
+        .into_iter()
+        .filter(|one| matches!(one.how, How::Follows(_)))
+        .map(|one| one.path);
     let pending = commit.map(|message| PendingLockCommit {
         root: ctx.active_path().to_path_buf(),
         project_name,
@@ -1401,7 +1409,7 @@ pub(crate) fn relock(
         before,
         new_lock: new,
         message,
-        naming: Naming::of_those_left(&whose),
+        naming: Naming::of_those_left(&whose).and_by_name(crate::remap::REBASE_VERB, followed),
     });
     Ok(Relocked {
         pending,
@@ -1507,8 +1515,9 @@ fn report_recorded(
     for one in recorded {
         let path = &one.path;
         let to = one.to.id().short();
-        match one.how {
+        match &one.how {
             How::Same => {}
+            How::Follows(line) => eprintln!("rwv {verb}: {line}"),
             How::First => eprintln!("rwv {verb}: {path}: pinned at {to}; it had no pin"),
             How::ByName => eprintln!(
                 "{}",

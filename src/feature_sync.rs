@@ -587,6 +587,11 @@ fn fresh(
             .iter()
             .map(ToString::to_string)
             .collect(),
+        relocked: planned
+            .followed
+            .iter()
+            .map(|followed| (followed.repo.clone(), followed.checkout.clone()))
+            .collect(),
         one_run: sync
             .one_run
             .clone()
@@ -662,6 +667,9 @@ fn fresh(
         take_in.clone(),
         &repos,
     )?;
+    for line in planned.followed.iter().filter_map(|f| f.follows.as_ref()) {
+        say(output, line);
+    }
     if let Some(merge) = &planned.merged {
         report_integration(
             output,
@@ -827,6 +835,8 @@ struct Planned {
     /// integrated by a merge commit under a rebasing setting.
     merged: Option<CommitId>,
     members: Vec<Member>,
+    /// Those off their pin whose rewritten branch the lock follows.
+    followed: Vec<crate::land::CheckoutAhead>,
     /// The branches this one landed into for one run whose landing the target
     /// does not hold, where the sync replays what it landed there.
     as_own: BTreeSet<String>,
@@ -973,6 +983,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
     let head = views.head(vcs, dir)?.id().clone();
     let ours = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
     let our_lock = lock_at(vcs, dir, &head)?;
+    let mut followed = Vec::new();
     if !resets.contains(&RepoOperand::Project(sync.project.clone())) {
         let named: Vec<RepoPath> = resets
             .iter()
@@ -981,9 +992,16 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
                 RepoOperand::Project(_) => None,
             })
             .collect();
-        crate::sync::judge_source_pins(
-            views,
-            sync.ctx.active_path(),
+        followed = crate::sync::judge_source_pins(
+            &crate::pins::Following::of(
+                views,
+                sync.ctx,
+                &sync.project,
+                match &sync.from {
+                    SyncFrom::Target(target) => Some(target),
+                    SyncFrom::From(_) => None,
+                },
+            ),
             &crate::manifest::Project::from_dir(dir, sync.project.clone())?,
             "sync",
             &named,
@@ -1355,6 +1373,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
         project: project_act,
         merged: project_merged,
         members,
+        followed,
         as_own: match sync.takes_in_its_target() {
             true => as_own,
             false => BTreeSet::new(),
@@ -2089,7 +2108,7 @@ fn act(
     };
     carrier.finish_stopped(views)?;
 
-    let mut moved: BTreeMap<RepoPath, CommitId> = BTreeMap::new();
+    let mut moved: BTreeMap<RepoPath, CommitId> = take_in.relocked.clone();
     for (path, entry) in pre_manifest.iter_entries() {
         let Some(member_source) = take_in.upstream_tips.get(&RepoKey::Member(path.clone())) else {
             continue;

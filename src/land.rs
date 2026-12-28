@@ -163,12 +163,14 @@ pub struct Receiving {
 }
 
 /// A source checkout whose commit descends from the pin `W`'s lock commits
-/// for it.
+/// for it, or whose rewritten branch that lock follows.
 #[derive(Debug, Clone)]
 pub struct CheckoutAhead {
     pub repo: RepoPath,
     pub pin: CommitId,
     pub checkout: CommitId,
+    /// The line that says so, where the lock follows it.
+    pub follows: Option<String>,
 }
 
 /// A checkout `now` the landing records in place of the pin `was` the
@@ -179,6 +181,7 @@ pub struct Relock {
     pub was: CommitId,
     pub now: CommitId,
     pub commits: Option<usize>,
+    pub follows: Option<String>,
 }
 
 /// Each relock of `relocked`, the source's checkout tips a landing recorded,
@@ -198,16 +201,22 @@ pub fn relocks_recorded(
         .filter_map(|(repo, now)| {
             let was = pin_of(lock.as_ref(), repo)?;
             let entry = manifest.as_ref()?.get_entry(repo)?;
-            let commits = vcs_for(entry.vcs_type)
+            let store = vcs_for(entry.vcs_type)
                 .open_store(&workspace.join(repo.as_path()))
-                .and_then(|store| store.history().commits(&Range::beyond(now, &was)))
-                .map(|commits| commits.len())
                 .ok();
+            let store = store.as_ref().map(|store| store.history());
+            let commits = store
+                .and_then(|history| history.commits(&Range::beyond(now, &was)).ok())
+                .map(|commits| commits.len());
+            let follows = store
+                .is_some_and(|history| history.is_ancestor(&was, now).is_ok_and(|is| !is))
+                .then(|| crate::pins::follows_line(repo, &was, &[]));
             Some(Relock {
                 repo: repo.clone(),
                 was,
                 now: now.clone(),
                 commits,
+                follows,
             })
         })
         .collect()
@@ -791,6 +800,7 @@ impl Sides {
                     })
                     .map(|commits| commits.len())
                     .ok(),
+                follows: ahead.follows.clone(),
             });
         }
         Ok(relocks)

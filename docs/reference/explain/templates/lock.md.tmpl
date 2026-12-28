@@ -42,12 +42,21 @@ holds for it. Every other pin stays as it was.
   `none`. A first pin comes from a
   verb that names the commit: `rwv member add`, `rwv member pin`, `rwv
   update --remote`.
-- **Backward** (the checkout is behind its pin or has diverged from it, or the
-  pin is in no ref here): refused as `pin` `backwards`, with or without
-  `--repo`, before anything is written. A pin moves backward only by name:
-  `rwv member pin <m> <rev> [--commit]` (printed with `HEAD` where it would
-  succeed), a setter, or a hand edit of the entry that `lock --commit`
-  commits, which is reported `re-pinned`.
+- **Rewritten** (git's log of the branch says that it stood on the pin and was
+  moved off it by a reword, an amend or a rebase): the pin follows, and one line
+  names the old commit and each other live lock that still pins it. Git's log
+  has the old commit, so no restore point is made.
+- **Backward**: refused as `pin` `backwards`, with or without `--repo`, before
+  anything is written. The lock follows where something stands in the old
+  commit's place. Where nothing does, because the checkout is behind its pin or
+  its tip is in the target, the work is gone and not rewritten. The refusal
+  prints the git line that brings it back, and `rwv member pin <m> HEAD
+  --commit`, which says that you meant it. It refuses too where the target has
+  the pinned commit, where the branch's log does not have it (expired, turned
+  off, or of a branch made anew), and where the pin is in no ref here. Else a pin
+  moves backward only by name: `rwv member pin <m> <rev> [--commit]`, a setter,
+  or a hand edit of the entry that `lock --commit` commits, which is reported
+  `re-pinned`.
 - **A lock that does not parse**: refused, naming what puts its pins back. A
   lock a newer rwv wrote is refused naming the upgrade.
 - **Not the member's checkout**: in a workweave, a full clone, a checkout of
@@ -129,9 +138,9 @@ gives it a pin.
 A checkout that does not stand at its pin (`rwv doctor` finding `pin`,
 sub-kinds `ahead`, `unpinned`, `behind` and `diverged`) means the current repo
 HEADs no longer match what `rwv.lock` records. Running `rwv lock` clears it for
-a checkout ahead of its pin; one behind or diverged is cleared by `rwv member
-pin <repo> HEAD` (pin the checkout by name) or `rwv update` (move the checkout
-to the pin). A member the lock has no entry for is `pin` `none`, and `rwv lock` gives it
+a checkout ahead of its pin or rewritten off it; any other is cleared by `rwv
+member pin <repo> HEAD` (pin the checkout by name) or `rwv update` (move the
+checkout to the pin). A member the lock has no entry for is `pin` `none`, and `rwv lock` gives it
 none.
 
 `rwv doctor --locked` is the scriptable precondition check: zero exit iff
@@ -185,7 +194,8 @@ Run `rwv lock --help` for the full clap surface.
 ## Output
 
 `Wrote <path>` to stderr on success (one line naming the lock file written),
-then a line for each pin the run moved backward by name (`re-pinned`) and the
+then a line for each pin that follows a rewritten branch, one for each the run
+moved backward by name (`re-pinned`) and the
 `pin` `none` lines for the members that keep no pin.
 
 When `--commit` is set, also prints `Committed rwv.lock`, or `Committed rwv.lock,
@@ -245,9 +255,10 @@ rwv lock --dirty
   `--dirty` to record the committed portion of HEAD anyway.
 - *workspace could not be resolved* — CWD is not inside a weave or workweave;
   run from within the workspace.
-- *pin backwards* — a member's HEAD is behind the pin, has diverged from it, or
-  the pin is in no ref here. `rwv member pin <repo> HEAD --commit` pins the
-  checkout by name; `rwv update` moves the checkout to the pin instead.
+- *pin backwards* — a member's HEAD does not descend from the pin, and nothing
+  says that it was rewritten from it. `rwv member pin <repo> HEAD --commit` pins
+  the checkout by name, and the pin goes on with it; the git line, where one is
+  printed, brings the pinned commit back.
 - *pin none* — the lock has no pin for a member. `rwv member pin <repo> <rev>
   --commit` gives it one.
 - *target unrecorded* — the checked-out branch of the project repo has no record

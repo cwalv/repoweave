@@ -420,12 +420,7 @@ fn a_landed_commit_the_clone_no_longer_holds_bounds_nothing() {
         )
         .may_rewrite(&[Repo::App])
         .may_strand(&[Repo::App]),
-        Step::rwv(&ww("ws"), &["lock", "--commit"])
-            .expect(Exit::refuses(Repo::App, State::PinBackwards)),
-        moves(Step::rwv_printed(
-            &ww("ws"),
-            "rwv member pin local/remotes/app",
-        )),
+        moves(Step::rwv(&ww("ws"), &["lock", "--commit"])),
         Step::rwv(
             &a(),
             &[
@@ -850,9 +845,7 @@ fn main_drops_b() -> Vec<Step> {
         Step::git(&a(), Repo::App, &["reset", "-q", "--hard", "HEAD~1"]).may_rewrite(&[Repo::App]),
         Step::hand_commit(&a(), Repo::App, "main", &[("c.txt", "c\n")]),
         Step::git(&a(), Repo::App, &["reset", "-q", "--hard"]),
-        Step::rwv(&a(), &["lock", "--commit"])
-            .expect(Exit::refuses(Repo::App, State::PinBackwards)),
-        moves(Step::rwv_printed(&a(), "rwv member pin local/remotes/app")),
+        moves(Step::rwv(&a(), &["lock", "--commit"])),
     ]
 }
 

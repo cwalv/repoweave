@@ -38,13 +38,22 @@ disk. It is not a coordinator, not a config, not a constraint.
 - Mutate any member repo's working tree.
 - Give a member a pin it does not have.
 
-It does read the previous lock, because a pin moves forward only. A member whose checkout is ahead of its pin takes the checkout's
+It does read the previous lock, because a pin moves forward, or follows a
+rewritten branch, and nowhere else unasked. A member whose checkout is ahead of its pin takes the checkout's
 commit. A member with no pin keeps none, because the commit a first pin
 names is a choice a verb makes by name (`rwv member add`, `rwv member
-pin`, `rwv update --remote`). A member whose checkout is behind its pin
-or has diverged from it, or whose pin no ref here reaches, is refused,
-`--repo` included, which only narrows: moving a pin backward is something
-you say, with `rwv member pin`, a setter, or a hand edit of the entry.
+pin`, `rwv update --remote`).
+
+The lock follows where something stands in the old commit's place. A branch
+that git reworded, amended or rebased no longer has the commit the lock pins,
+and git's log of the branch says that it stood there: the pin goes along, and
+one line names the old commit. Where nothing stands in its place, because the
+branch is behind the pin or its tip is in the target, the work is gone and not
+rewritten, and that is asked once. So is a pin that is not this branch's alone,
+because the target has it, and one the log says nothing of. `rwv sync` and `rwv
+land` judge it the same way. Moving a pin backward otherwise is something you
+say, with `rwv member pin`, a setter, or a hand edit of the entry; `--repo` only
+narrows.
 
 A pin you set at another commit than the one checked out is the one value
 in the lock no checkout holds: it is your decision. So `rwv lock` and `rwv
@@ -125,7 +134,7 @@ elsewhere.
 
 A hand edit does not compound: the next `rwv lock` reads it as the
 previous pin and moves it forward to where the checkout is, or refuses to
-move it backward.
+move it backward where the branch was not rewritten off it.
 
 ## Related concepts
 

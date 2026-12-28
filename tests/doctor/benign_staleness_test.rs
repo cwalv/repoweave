@@ -525,13 +525,13 @@ fn relation_behind_land_refuses_and_names_relation() {
 }
 
 // ===========================================================================
-// LockRelation::Diverged — refuse, additionally hint `rwv lock --commit`
+// LockRelation::Diverged — the lock follows a branch rewritten off its pin
 // ===========================================================================
 
 /// land: CWD's lock and HEAD have diverged past a shared base (out-of-band
-/// rewrite). Its relock would move the pin backward, so it refuses.
+/// rewrite). The branch stood on its pin, so its relock follows the branch.
 #[test]
-fn relation_diverged_land_refuses_and_hints_lock_commit() {
+fn relation_diverged_land_follows_the_rewritten_branch() {
     let f = fixture();
     // Build divergence: lock pins a commit on one branch; HEAD is a DIFFERENT
     // commit on a sibling branch (neither an ancestor of the other).
@@ -546,28 +546,16 @@ fn relation_diverged_land_refuses_and_hints_lock_commit() {
     // Reset back to c1 and make a sibling commit c2b so HEAD (c2b) and lock (c2a)
     // diverge.
     common::git_in(&f.ww.manifest_repo, &["reset", "--hard", &c1]);
-    commit_file(&f.ww.manifest_repo, "b.txt", "b\n", "ww: c2b");
-    assert_ne!(head(&f.ww.manifest_repo), c2a);
-    let target_project_before = head(&f.main.project_dir);
-    let target_lib_before = head(&f.main.manifest_repo);
+    let c2b = commit_file(&f.ww.manifest_repo, "b.txt", "b\n", "ww: c2b");
+    assert_ne!(c2b, c2a);
 
-    let out = common::cli::run(&["land"], &f.ww.root);
-    let stderr = common::cli::refused(&out, State::PinBackwards);
+    let out = common::cli::succeed(&["land"], &f.ww.root);
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("diverged") && stderr.contains("rwv member pin"),
-        "a checkout diverged from its pin must refuse naming the relation and the \
-         by-name pin; got:\n{stderr}"
+        stderr.contains("the lock follows your rewritten branch"),
+        "a checkout rewritten off its pin lands, and the output says so; got:\n{stderr}"
     );
-    assert_eq!(
-        head(&f.main.project_dir),
-        target_project_before,
-        "a refused land must leave the target's project repo untouched"
-    );
-    assert_eq!(
-        head(&f.main.manifest_repo),
-        target_lib_before,
-        "a refused land must leave the target's manifest repo untouched"
-    );
+    assert_eq!(head(&f.main.manifest_repo), c2b);
 }
 
 // ===========================================================================

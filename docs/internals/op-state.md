@@ -117,7 +117,7 @@ is the operator's, and is not stored).
 | `sync_from` | For `sync`: the branch it takes in, `{"kind": "target" or "from", "branch": ...}` |
 | `reset_to_target` | The repos `sync --reset-to-target` named, spelled as an operand |
 | `source_tip` | For `land`: the source's project tip the landing composes from |
-| `relocked` | For `land`: the tip of each member the source's lock was behind, read once before anything moved and recorded by the landing's project commit; a `--continue` reads it, never re-reading the members. Omitted while empty |
+| `relocked` | For `land`: the tip of each member the source's lock was behind; for `land` and `sync`: the tip of each whose rewritten branch the lock follows. Read once before anything moved and recorded by the operation's project commit; a `--continue` reads it, never re-reading the members. Omitted while empty |
 | `allow_member_change` | The repos `land --allow-member-change` named, at the start or by a `--continue` |
 | `receiving` | For `land`: the one map of the landing's receiving branches, holding under `(project)` the target branch and its tip and under each planned member's path its receiving branch, that branch's tip as the landing read it, and how the landing moves it. A `Receiving`, below. A `land` record without the target's entry here is refused on `--continue`, naming `rwv abort` |
 | `realigned` | The members of the target's workspace a landing moves only by re-pinning them, which aligning that workspace then moves |

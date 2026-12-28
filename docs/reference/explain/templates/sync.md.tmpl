@@ -37,7 +37,9 @@ together. Then, under an op record:
    target's top-level `history`.
 3. **The lock** is recorded and committed: each member's pin merged three ways
    against the merge base's lock, with every member the sync moved at its new
-   tip.
+   tip, and at its tip each `owned` or `fork` member whose branch you reworded,
+   amended or rebased off its pin, named in one line. A sync with nothing to take
+   in leaves the lock to `rwv lock` and `rwv land`.
 4. **Alignment.** Members the new entries drop are pruned in a workweave (a
    checkout goes with its ignored files, as when the VCS removes a working tree;
    one holding uncommitted changes or work no other clone reaches is left,

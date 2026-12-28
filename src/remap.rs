@@ -269,13 +269,15 @@ pub(crate) fn member_replays(
     Ok(replays)
 }
 
-/// The verb a re-pin records where a rebase of the member moved its pin.
+/// The verb a re-pin records where a rebase of the member, or a person's
+/// rewrite of its branch, moved its pin.
 pub(crate) const REBASE_VERB: &str = "rebase";
 
 /// Each member of `rebases` whose pin in `from` its replay maps to its pin in
 /// `to`, or to a commit on that pin's first-parent chain: the rebase's re-pin
-/// of it by name, from the one pin to the other. A member the replay did not
-/// hold, or whose pins it does not map so, is left out.
+/// of it by name, from the one pin to the other. So is the move of a member
+/// whose checkout the operation recorded off the pin it had. A member the
+/// replay did not hold, or whose pins it does not map so, is left out.
 pub(crate) fn rebase_jumps(
     views: &crate::views::Views,
     root: &Path,
@@ -290,11 +292,38 @@ pub(crate) fn rebase_jumps(
         .filter(|rebase| matches!(rebase.intent.repo, RepoKey::Member(_)))
         .cloned()
         .collect();
-    if rebases.is_empty() {
-        return Ok(Vec::new());
-    }
+    let followed = crate::op_state::read_owner(workspace)?
+        .and_then(|owner| owner.take_in)
+        .map(|take_in| take_in.relocked)
+        .unwrap_or_default();
+    let replays = match rebases.is_empty() {
+        true => BTreeMap::new(),
+        false => member_replays(views, root, manifest, &rebases, &[], workspace)?,
+    };
     let mut jumps = Vec::new();
-    for (member, replays) in &member_replays(views, root, manifest, &rebases, &[], workspace)? {
+    for member in followed.keys() {
+        let (Some(was), Some(now), Some(entry)) =
+            (from.get(member), to.get(member), manifest.get_entry(member))
+        else {
+            continue;
+        };
+        let store = views.store_handle(
+            vcs_for(entry.vcs_type).as_ref(),
+            &root.join(member.as_path()),
+        )?;
+        if !store.history().is_ancestor(was, now)? {
+            jumps.push(crate::repin::Repin {
+                member: member.clone(),
+                from: Some(was.clone()),
+                to: now.clone(),
+                verb: REBASE_VERB.to_owned(),
+            });
+        }
+    }
+    for (member, replays) in &replays {
+        if jumps.iter().any(|jump| jump.member == *member) {
+            continue;
+        }
         let (Some(was), Some(now)) = (from.get(member), to.get(member)) else {
             continue;
         };

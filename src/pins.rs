@@ -13,13 +13,13 @@ use anyhow::Context;
 
 use crate::alignment::Member;
 use crate::branch_ref::BranchRef;
-use crate::diagnosis::{ChoiceId, Fact, FactKind, Form, Judged, State};
+use crate::diagnosis::{ChoiceId, Fact, FactKind, Form, Judged, Judging, State};
 use crate::manifest::{LockFile, ProjectName, RepoPath};
 use crate::vcs::{
     project_vcs, CommitId, CommitSummary, Relation, ResolvedRevisionId, Spelled, Vcs,
 };
-use crate::whose::pins::WhosePins;
-use crate::workspace::{discover_projects, project_dir};
+use crate::whose::pins::{Whose, WhosePins};
+use crate::workspace::{discover_projects, project_dir, WorkspaceContext};
 
 const LISTED_COMMITS_CAP: usize = 20;
 
@@ -220,6 +220,149 @@ pub(crate) fn standing(
             }
         },
     )
+}
+
+/// What becomes of a pin the checkout's commit does not descend from.
+pub(crate) enum OffPin {
+    /// With the line that says so.
+    Follows(String),
+    Asks(Box<Judging>),
+}
+
+/// The lock whose pins are judged, and the target this run names, if it does.
+pub(crate) struct Following<'a> {
+    pub(crate) views: &'a crate::views::Views,
+    pub(crate) workspace: &'a Path,
+    primary: &'a Path,
+    pub(crate) project: &'a ProjectName,
+    target: Option<&'a str>,
+}
+
+impl<'a> Following<'a> {
+    pub(crate) fn of(
+        views: &'a crate::views::Views,
+        ctx: &'a WorkspaceContext,
+        project: &'a ProjectName,
+        target: Option<&'a str>,
+    ) -> Self {
+        Self {
+            views,
+            workspace: ctx.active_path(),
+            primary: ctx.primary_path(),
+            project,
+            target,
+        }
+    }
+
+    /// The lock follows where something stands in the pinned commit's place.
+    /// Where nothing does, because the branch is behind the pin or its tip is
+    /// the target's, the work is gone and not rewritten, and that is asked.
+    pub(crate) fn off_pin(
+        &self,
+        member: &Member<'_>,
+        tip: &ResolvedRevisionId,
+        pin: &ResolvedRevisionId,
+        whose: &Whose,
+    ) -> anyhow::Result<OffPin> {
+        let (views, vcs, dir) = (self.views, member.vcs, member.dir);
+        let store = views.store_handle(vcs, dir)?;
+        let history = store.history();
+        let relation = history.relation(tip.id(), pin.id())?;
+        let is_behind = matches!(relation, Relation::Behind(_));
+        let stands = crate::lock::backwards_subject("the checkout's commit", tip, pin, relation);
+        let asks = |why: String, back: Option<Form>| {
+            let forms: Vec<Form> = back.into_iter().chain([Form::FollowCheckout]).collect();
+            let judging = State::PinBackwards
+                .of(member.path)
+                .member()
+                .checkout(dir)
+                .bind("<m>", member.path)
+                .bind("<pin>", pin.id())
+                .subject(format!("{stands}{why}"))
+                .only_forms(&forms);
+            Ok(OffPin::Asks(Box::new(judging)))
+        };
+        match whose {
+            Whose::Rwvs => {}
+            Whose::Persons => return asks(", which was set by name".to_owned(), None),
+            Whose::NobodyCanSay(why) => {
+                let why = format!("; nobody can say whether that was set by name: {why}");
+                return asks(why, None);
+            }
+        }
+        if is_behind {
+            return asks(String::new(), Some(Form::ForwardToPin));
+        }
+        let Some(on) = views.on(vcs, dir)?.attached().cloned() else {
+            return asks("; the checkout is on no branch".to_owned(), None);
+        };
+
+        let projects = project_vcs();
+        let records = project_dir(self.workspace, self.project);
+        let branch = views.on(&*projects, &records)?.attached().cloned();
+        let recorded = match &branch {
+            Some(branch) => {
+                crate::alignment::recorded_target(&*projects, views, &records, branch.as_str())?
+            }
+            None => None,
+        };
+        let targets: Vec<&str> = recorded.as_deref().into_iter().chain(self.target).collect();
+        let live = live_pins_sharing(views, self.primary, self.workspace, self.project)?;
+        let live = live.get(member.path).map(Vec::as_slice).unwrap_or_default();
+        let is_of = |pin: &LivePin, names: &[&str]| {
+            pin.project == *self.project && names.contains(&pin.branch.name().as_str())
+        };
+        if let Some(target) = targets.last() {
+            let pinned: Vec<CommitId> = live
+                .iter()
+                .filter(|pin| is_of(pin, &targets))
+                .map(|pin| pin.commit.clone())
+                .collect();
+            let mut theirs: Vec<CommitId> = history.held(&pinned)?.into_iter().collect();
+            let declared = member.entry.branch.local_counterpart();
+            let is_theirs = |name: &str| targets.contains(&name) || name == declared.as_str();
+            let tips = views.store(vcs, dir)?.branch_tips().into_iter();
+            theirs.extend(
+                tips.filter(|tip| {
+                    tip.branch.name() != &on && is_theirs(tip.branch.name().as_str())
+                })
+                .map(|tip| tip.tip.id().clone()),
+            );
+            let held = history.contained(&[pin.id().clone(), tip.id().clone()], &theirs)?;
+            if held.contains(pin.id()) {
+                return asks(format!(", which '{target}' has too"), None);
+            }
+            if held.contains(tip.id()) {
+                let why = format!(", and has nothing that '{target}' lacks");
+                return asks(why, Some(Form::BackToPin));
+            }
+        }
+        if !store.stood_at(&on)?.contains(pin.id()) {
+            return asks(format!(", which the log of '{on}' does not have"), None);
+        }
+        let own: Vec<&str> = branch.iter().map(|branch| branch.as_str()).collect();
+        let others: BTreeSet<&str> = live
+            .iter()
+            .filter(|held| held.commit == *pin.id() && !is_of(held, &own))
+            .map(|held| held.held_by.as_str())
+            .collect();
+        Ok(OffPin::Follows(follows_line(
+            member.path,
+            pin.id(),
+            &others.into_iter().collect::<Vec<_>>(),
+        )))
+    }
+}
+
+/// `others` are the other live locks that pin `was`.
+pub(crate) fn follows_line(member: &RepoPath, was: &CommitId, others: &[&str]) -> String {
+    let was = was.short();
+    let line = format!("{member}: the lock follows your rewritten branch (it pinned {was})");
+    match others {
+        [] => line,
+        [one] => format!("{line}; the lock of {one} still pins {was}"),
+        _ => format!("{line}; the locks of {} still pin {was}", others.join(", ")),
+    }
 }
 
 fn commits_text(count: usize) -> String {

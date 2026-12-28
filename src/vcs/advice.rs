@@ -111,6 +111,11 @@ pub enum Action {
     /// Merge the commit into the branch the checkout stands on, recording a
     /// merge even where the branch could move to it.
     MergeRecorded(Arg),
+    /// Move the branch the checkout stands on forward to the commit, and refuse
+    /// where that would leave a commit behind.
+    MoveForward(Arg),
+    /// Move the branch the checkout stands on to the commit, keeping the edits.
+    MoveKeepingEdits(Arg),
     /// Delete the ignored files and directories.
     RemoveIgnored,
     /// Link the checkouts at the paths to their store again after it was moved,
@@ -209,6 +214,8 @@ impl Action {
             Action::CopyCommits { .. } => "copy the commits onto the branch",
             Action::UndoCommits(_) => "add commits undoing the commits",
             Action::MergeRecorded(_) => "merge the commit, recording a merge",
+            Action::MoveForward(_) => "move the branch forward to the commit",
+            Action::MoveKeepingEdits(_) => "move the branch to the commit, keeping the edits",
             Action::RemoveIgnored => "delete the ignored files",
             Action::LinkAgain(_) => "link the checkouts to their store again",
             Action::TakeInFrom(_) => "take in what the remote holds",

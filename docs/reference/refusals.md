@@ -927,14 +927,17 @@ there.
 
 ### `pin/backwards`
 
-**Means.** recording the commit the checkout is at would move the pin to one that does not descend from the pinned commit: it is behind the pin or has diverged from it, or the pinned commit is in no ref here
+**Means.** the checkout's commit does not descend from the pinned one. The lock follows where something stands in the old commit's place: the branch's own log says that it stood on the pinned commit and was rewritten off it, by a reword, an amend or a rebase. It asks where nothing does, because the branch is behind the pin or has nothing that the target lacks: that work is gone and not rewritten. It asks too where the pin was set by name or nobody can say, where the target has the pinned commit, and where the branch's log does not have it
 
-**Refused by.** `rwv lock`, with or without `--repo`; `rwv update --remote`; `rwv cherry-pick`, for a member `--except` names; `rwv land` and `rwv sync`, for a member of the workspace it runs in, before anything moves; a pin moves backward only by name: `rwv member pin` moves it, as does a setter or a hand edit of the member's entry that `rwv lock --commit` commits
+**Refused by.** `rwv lock`, with or without `--repo`; `rwv update --remote`; `rwv cherry-pick`, for a member `--except` names; `rwv land` and `rwv sync`, for a member of the workspace it runs in, before anything moves; else such a pin moves only by name: `rwv member pin` moves it, as does a setter or a hand edit of the member's entry that `rwv lock --commit` commits
 
 **Choices.**
 
 | Choice | Spelled | Where | Keeps work because |
 |---|---|---|---|
+| bring the branch back to the pinned commit | VCS action (git: `git -C <checkout> merge --ff-only <pin>`) | the checkout | refuses over an edit in its way; the pinned commit or the target holds every commit the branch had |
+| bring the branch back to the pinned commit | VCS action (git: `git -C <checkout> reset --keep <pin>`) | the checkout | refuses over an edit in its way; the pinned commit or the target holds every commit the branch had |
+| pin what is checked out, and follow it from there on | `rwv member pin <m> HEAD --commit` | a workspace with the branch checked out | re-pins by name; the next lock takes the pin along again |
 | C25: pin it at a commit you choose on its declared branch | `rwv member pin <m> <rev> --commit` | a workspace with the branch checked out | re-pins by name; restore point for a checkout on no branch |
 | C3: take the incoming; yours is kept in a restore point (for `rwv update`) | `rwv update --remote --reset-to-upstream <repo> --commit` | a workspace with the branch checked out | restore point first |
 

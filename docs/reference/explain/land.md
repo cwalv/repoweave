@@ -189,9 +189,10 @@ of the member's remotes still holds the pin.
 
 **The source's lock.** A member whose checkout is beyond its pin is relocked
 forward at op start, after the starting states, so `rwv abort` rolls the relock back
-with the rest; one line per member names the pin it took. A member whose relock
-would move its pin backward refuses as `pin` `backwards`; one with no pin as
-`pin` `none`.
+with the rest; one line per member names the pin it took. So is a member whose
+branch was reworded, amended or rebased off its pin, as `rwv lock` follows it.
+One whose relock would move its pin backward otherwise refuses as `pin`
+`backwards`; one with no pin as `pin` `none`.
 
 A member whose checkout is gone from the source refuses as `workweave-drift`
 where the feature holds a commit of it that has not landed: the pin the feature

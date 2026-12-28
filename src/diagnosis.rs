@@ -2571,23 +2571,33 @@ impl State {
             Self::PinBackwards => &StateRow {
                 axis: Axis::Pin,
                 name: "backwards",
-                means: "recording the commit the checkout is at would move the pin to one that \
-                        does not descend from the pinned commit: it is behind the pin or has \
-                        diverged from it, or the pinned commit is in no ref here",
+                means: "the checkout's commit does not descend from the pinned one. The lock \
+                        follows where something stands in the old commit's place: the branch's \
+                        own log says that it stood on the pinned commit and was rewritten off \
+                        it, by a reword, an amend or a rebase. It asks where nothing does, \
+                        because the branch is behind the pin or has nothing that the target \
+                        lacks: that work is gone and not rewritten. It asks too where the pin \
+                        was set by name or nobody can say, where the target has the pinned \
+                        commit, and where the branch's log does not have it",
                 refused_by: &[
                     When("lock", "with or without `--repo`"),
                     By(UPDATE_REMOTE),
                     When("cherry-pick", "for a member `--except` names"),
                     When("land", "for a member of the workspace it runs in, before anything moves"),
                     When("sync", "for a member of the workspace it runs in, before anything moves"),
-                    Note("a pin moves backward only by name:"),
+                    Note("else such a pin moves only by name:"),
                     Meets(
                         &["member pin"],
                         "moves it, as does a setter or a hand edit of the member's entry that \
                          `rwv lock --commit` commits",
                     ),
                 ],
-                offers: &[Form::C25],
+                offers: &[
+                    Form::ForwardToPin,
+                    Form::BackToPin,
+                    Form::FollowCheckout,
+                    Form::C25,
+                ],
                 verb_offers: &[("update", Form::C3UpdateRemote)],
             },
             Self::TargetDependents => &StateRow {
@@ -3005,6 +3015,7 @@ pub enum ChoiceId {
     C23,
     C24,
     C25,
+    BringPinBack,
     FollowCheckout,
     KeepOwnPin,
     C26,
@@ -3237,6 +3248,12 @@ impl ChoiceId {
                 id: Some("C25"),
                 phrase: "pin it at a commit you choose on its declared branch",
                 keeps_work: "re-pins by name; restore point for a checkout on no branch",
+            },
+            Self::BringPinBack => &ChoiceRow {
+                id: None,
+                phrase: "bring the branch back to the pinned commit",
+                keeps_work: "refuses over an edit in its way; the pinned commit or the target \
+                             holds every commit the branch had",
             },
             Self::FollowCheckout => &ChoiceRow {
                 id: None,
@@ -3805,6 +3822,8 @@ pub enum Form {
     C23SetHistoryRepo,
     C24,
     C25,
+    ForwardToPin,
+    BackToPin,
     FollowCheckout,
     KeepOwnPin,
     KeepOwnPinPull,
@@ -3917,7 +3936,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 148] = [
+    pub const ALL: [Form; 150] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -3983,6 +4002,8 @@ impl Form {
         Self::C23SetHistoryRepo,
         Self::C24,
         Self::C25,
+        Self::ForwardToPin,
+        Self::BackToPin,
         Self::FollowCheckout,
         Self::KeepOwnPin,
         Self::KeepOwnPinPull,
@@ -4531,6 +4552,18 @@ impl Form {
                 choice: C::C25,
                 steps: &[Rwv("rwv member pin <m> <rev> --commit")],
                 at: W::WithBranch,
+                shipped: true,
+            },
+            Self::ForwardToPin => &FormRow {
+                choice: C::BringPinBack,
+                steps: &[Do(Action::MoveForward("<pin>"))],
+                at: W::Checkout,
+                shipped: true,
+            },
+            Self::BackToPin => &FormRow {
+                choice: C::BringPinBack,
+                steps: &[Do(Action::MoveKeepingEdits("<pin>"))],
+                at: W::Checkout,
                 shipped: true,
             },
             Self::FollowCheckout => &FormRow {

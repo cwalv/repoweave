@@ -2196,9 +2196,9 @@ every_scenario!(
     merged_project_with_rebased_members_on_a_second_machine,
     sync_rebased_members_in_a_merged_project_on_a_second_machine("linear"),
     sync_rebased_members_in_a_merged_project_on_a_second_machine("ff-only"),
-    sync_refuses_a_pin_its_member_no_longer_holds("merge"),
+    sync_follows_a_member_amended_off_its_pin("merge"),
     a_sync_relock_records_a_member_it_rebased,
-    sync_refuses_a_pin_its_member_no_longer_holds("linear"),
+    sync_follows_a_member_amended_off_its_pin("linear"),
     a_landing_stops_before_its_project_commit_where_no_record_describes_a_member_rebase,
     a_landing_takes_a_hand_rewritten_member_rebase_as_finished,
     a_landing_whose_replay_record_was_deleted_is_taken_as_finished,
@@ -7189,9 +7189,9 @@ fn a_sync_relock_records_a_member_it_rebased() {
 }
 
 #[test]
-fn sync_refuses_a_pin_its_member_no_longer_holds() {
+fn sync_follows_a_member_amended_off_its_pin() {
     for project in ["merge", "linear"] {
-        runner::run(scenarios::sync_refuses_a_pin_its_member_no_longer_holds(
+        runner::run(scenarios::sync_follows_a_member_amended_off_its_pin(
             project,
         ))
         .assert_fully_decided_green();

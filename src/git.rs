@@ -2970,6 +2970,8 @@ impl Vcs for GitVcs {
             }
             Action::UndoCommits(ids) => format!("revert {}", words(&[ids])),
             Action::MergeRecorded(at) => format!("merge --no-ff {}", words(&[at])),
+            Action::MoveForward(to) => format!("merge --ff-only {}", words(&[to])),
+            Action::MoveKeepingEdits(to) => format!("reset --keep {}", words(&[to])),
             Action::RemoveIgnored => "clean -X -d -f".to_owned(),
             Action::LinkAgain(paths) => {
                 return Some(Spelling(format!("git worktree repair {paths}")));

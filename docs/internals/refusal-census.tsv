@@ -265,6 +265,7 @@ src/owned_state.rs	derivation-inputs-moved	tests/integrations/derivation_inputs_
 src/owned_state.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/owned_state.rs	unreadable-owned-state	-	2
 src/pins.rs	pin ahead	-	1
+src/pins.rs	pin backwards	tests/docs/doc_claims_lock_test.rs	1
 src/pins.rs	pin behind	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/pins.rs	pin diverged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/pins.rs	pin off remote	-	1
