@@ -78,16 +78,20 @@ done
         fn made(runs: Runs) -> Self {
             let dir = crate::tempdir().unwrap();
             let of_git = dir.path().join("of-git");
-            std::fs::create_dir_all(of_git.join("info")).unwrap();
+            std::fs::create_dir(&of_git).unwrap();
             std::fs::create_dir(dir.path().join("contents")).unwrap();
             std::fs::write(dir.path().join("filter"), FILTER).unwrap();
-            std::fs::write(of_git.join("info/attributes"), "* filter=it\n").unwrap();
+            let attributes = dir.path().join("attributes");
+            std::fs::write(&attributes, "* filter=it\n").unwrap();
             let starts = Self::starts(dir.path());
             let ways: &[(&str, &str)] = match runs {
                 Runs::Once => &[("clean", " clean"), ("smudge", " smudge")],
                 Runs::AsAProcess => &[("process", "")],
             };
-            let mut config = "[filter \"it\"]\n\trequired = true\n".to_owned();
+            let mut config = format!(
+                "[core]\n\tattributesFile = {}\n[filter \"it\"]\n\trequired = true\n",
+                attributes.display()
+            );
             for (key, way) in ways {
                 config += &format!("\t{key} = {starts}{way}\n");
             }
