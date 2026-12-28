@@ -55,6 +55,11 @@ mod tests {
     }
 
     #[test]
+    fn write_bits_killed_at_a_few_effects_end_on_one_side() {
+        of_the_kind(Kind::Bits);
+    }
+
+    #[test]
     fn submodules_killed_at_a_few_effects_end_on_one_side_untouched() {
         in_files(|template| {
             submodules::tests::with_submodules(template);

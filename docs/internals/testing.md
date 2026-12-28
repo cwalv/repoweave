@@ -680,9 +680,10 @@ They run under nextest, one process per test: in one process their children,
 many for each case, meet the limit of open files. The kind has an hour for a
 test, as the `kill_matrix` binary has. What stays in `unit` is one test of a
 few kills for each kind of change, in `writer::killed::tests::quick`: a ref, a
-file, a checkout, a config, an excluded line, a region, a clone, submodules,
-the commits a run makes, and what a kill leaves undone, each killed at three
-effects of its run, and so each run by the pre-push hook and by CI's unit job.
+file, a checkout, a config, an excluded line, a region, a clone, write bits,
+submodules, the commits a run makes, and what a kill leaves undone, each killed
+at three effects of its run, and so each run by the pre-push hook and by CI's
+unit job.
 
 Nor is the content check. `scripts/ci-local.sh --stages=e2e-content` runs
 the e2e kind with `RWV_SCENARIO_CONTENT` set: every scenario step rwv runs is
