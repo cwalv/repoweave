@@ -76,4 +76,27 @@ pub(super) mod tests {
             }
         });
     }
+
+    /// While another file is still to be brought.
+    #[test]
+    fn a_file_that_a_person_saves_where_a_kill_left_none_is_theirs() {
+        in_files(|template| {
+            let c = template.dir.join("c");
+            std::fs::write(c.join("later"), "later\n").unwrap();
+            git(&c, &["add", "later"]);
+            git(&c, &["commit", "-qm", "later"]);
+            let bits = name_of(&[Kind::Bits]);
+            let is_away = |case: &Case| !case.weave.dir.join("c/f").exists();
+            let (_dir, case) = killed_where(template, &bits, Dies::Rwv, is_away);
+            let c = case.weave.dir.join("c");
+            assert!(!is_read_only(&c.join("later")));
+            std::fs::write(c.join("f"), "a person's").unwrap();
+            assert_eq!(case.weave.end_open().unwrap()[0].way, Way::On);
+            assert_eq!(std::fs::read_to_string(c.join("f")).unwrap(), "a person's");
+            assert_eq!(
+                [c.join("f"), c.join("later")].map(|at| is_read_only(&at)),
+                [false, true]
+            );
+        });
+    }
 }
