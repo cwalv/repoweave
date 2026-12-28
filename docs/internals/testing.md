@@ -643,7 +643,7 @@ With no `--tier` or `--stages`, shard 1 of N also runs every stage that is not
 the suite but `stop-kinds`, which shard N runs, and the others run only the
 suite stages; an explicit `--tier` or
 `--stages` names what runs in every share. `windows-tests.yml` partitions the
-scenario binary into three jobs the same way, with `cargo nextest run --partition hash:K/3`. `kill-matrix` is one test and
+scenario binary, and the rest of the suite, into three jobs each the same way, with `cargo nextest run --partition hash:K/3`. `kill-matrix` is one test and
 is not split. `tests/source/ci_local_stages_test.rs` holds that every suite
 stage takes the partition, that the doctests run in exactly one share, and that
 a malformed shard is refused before any stage runs.

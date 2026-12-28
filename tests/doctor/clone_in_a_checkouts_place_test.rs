@@ -54,7 +54,7 @@ impl Weave {
             .assert()
             .success();
 
-        let seat = tmp.path().join(".workweaves/app--seat");
+        let seat = common::under(tmp.path(), ".workweaves/app--seat");
         let clone = common::under(&seat, MEMBER);
         if role == "owned" {
             git_in(&clone, &["commit", "-qm", "mine", "--allow-empty"]);
@@ -510,7 +510,7 @@ fn a_verb_leaves_what_stands_in_a_checkouts_place_and_the_line_brings_the_checko
             assert!(said.contains(&place), "{said}");
             let line = common::advised_command(&said, "rwv update");
             match weave.clone.is_symlink() {
-                true => std::fs::remove_file(&weave.clone).unwrap(),
+                true => repoweave::symlink::remove(&weave.clone).unwrap(),
                 false => std::fs::rename(&weave.clone, weave.tmp.path().join("away")).unwrap(),
             }
             let ran = common::run_advised(&line, &weave.seat);
@@ -556,7 +556,7 @@ fn member_add_lists_the_member_and_leaves_the_link_in_its_place() {
     let committed = git_in(weave.seat.join("projects/app"), &["show", "HEAD:rwv.toml"]);
     assert!(committed.contains(added), "{committed}\n{said}");
     let line = common::advised_command(&said, "rwv update");
-    std::fs::remove_file(&place).unwrap();
+    repoweave::symlink::remove(&place).unwrap();
     let ran = common::run_advised(&line, &weave.seat);
     let said = common::cli::describe(&ran);
     assert!(ran.status.success(), "{said}");

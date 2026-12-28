@@ -1440,12 +1440,15 @@ mod tests {
             git(&from, &["config", key, "true"]);
         }
         let url = format!("file://{}", from.display());
-        for (how, set_last_reads, set_first_reads) in [
+        for (n, (how, set_last_reads, set_first_reads)) in [
             ("--no-tags", true, true),
             ("--depth=2", true, false),
             ("--depth=1", false, false),
             ("--filter=tree:0", true, true),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let dir = project.dir();
             let clone = ["clone", "-q", how, &url, dir.to_str().unwrap()];
             git(project.root.path(), &clone);
@@ -1456,7 +1459,7 @@ mod tests {
                 assert_eq!(last.is_ok(), reads, "{how} {member}: {last:?}");
             }
             assert_eq!(everything_below(project.root.path()), before, "{how}");
-            std::fs::rename(&dir, project.root.path().join(how)).unwrap();
+            std::fs::rename(&dir, project.root.path().join(format!("clone-{n}"))).unwrap();
         }
 
         let named = Repin {

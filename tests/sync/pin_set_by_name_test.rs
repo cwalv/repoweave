@@ -390,7 +390,13 @@ fn the_lines_for_a_branch_not_checked_out_here_run_where_it_is() {
         assert!(!said.contains("push --repo"), "all of it is pushed: {said}");
         assert!(!said.contains("lock --commit"), "{said}");
         let (whose, lines) = match is_in_a_workweave {
-            true => ("name", format!("    rwv -C {} {line}\n", seat.display())),
+            true => (
+                "name",
+                format!(
+                    "    rwv -C {} {line}\n",
+                    repoweave::path_spelling::command_word(&seat)
+                ),
+            ),
             false => (
                 "nobody can say",
                 format!("    rwv switch feat\n    rwv {line}\n"),

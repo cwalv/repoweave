@@ -2604,8 +2604,10 @@ mod tests {
             let (_dir, weave) = made(storage);
             let store = weave.store("a").0;
             let lock = match storage.is_empty() {
-                true => store.join("refs/rwv/entries/log.lock"),
-                false => store.join("reftable/tables.list.lock"),
+                true => store.join(crate::path_spelling::native_relative(
+                    "refs/rwv/entries/log.lock",
+                )),
+                false => store.join("reftable").join("tables.list.lock"),
             };
             weave.next(&weave.writer()).this.unwrap();
             std::fs::write(&lock, "").unwrap();

@@ -1274,7 +1274,12 @@ mod tests {
     fn a_lock_of_gits_own_on_the_index_is_named_and_stays() {
         let (_dir, weave) = made();
         let plan = weave.plan_of_all(&[Kind::Checkout]);
-        let lock = weave.store("a").0.join("worktrees/member/index.lock");
+        let lock = weave
+            .store("a")
+            .0
+            .join(crate::path_spelling::native_relative(
+                "worktrees/member/index.lock",
+            ));
         for text in ["", "rwv another\nno process of ours"] {
             std::fs::write(&lock, text).unwrap();
             let went = weave.writer().write(&plan, &weave.typed("write")).this;

@@ -1946,8 +1946,11 @@ fn owner_dir_under_projects(rel_from_root: &Path, under_projects: &Path) -> Opti
     if under_components[split..] != rel_components[..] {
         return None;
     }
-    let project: std::path::PathBuf = under_components[..split].iter().collect();
-    project.to_str().map(str::to_string)
+    let owner = &under_components[..split];
+    owner
+        .iter()
+        .all(|part| part.as_os_str().to_str().is_some())
+        .then(|| crate::workspace::slash_separated(owner.iter().copied()))
 }
 
 fn remove_activation_symlinks_in(
@@ -3220,7 +3223,8 @@ fn surfaced_project(target: &Path, name: &str) -> Option<ProjectName> {
     if project.as_os_str().is_empty() || rest.file_name()? != std::ffi::OsStr::new(name) {
         return None;
     }
-    ProjectName::new(project.to_str()?).ok()
+    project.to_str()?;
+    ProjectName::new(&crate::path_spelling::weave_relative(project)).ok()
 }
 
 /// A weave-root symlink rwv's surfacing shape claims, at a name the presented
@@ -5636,6 +5640,20 @@ mod tests {
                 .unwrap();
             assert_eq!(planned.adopts_root_writes(&entry), adopts, "{copy:?}");
         }
+    }
+
+    #[test]
+    fn a_project_of_two_components_is_named_with_a_slash_whatever_joined_its_parts() {
+        let under: std::path::PathBuf = ["team", "app", ".tool", "a.md"].iter().collect();
+        assert_eq!(
+            owner_dir_under_projects(Path::new(".tool/a.md"), &under).as_deref(),
+            Some("team/app")
+        );
+        let target: std::path::PathBuf = ["projects", "team", "app", "CLAUDE.md"].iter().collect();
+        assert_eq!(
+            surfaced_project(&target, "CLAUDE.md").map(|p| p.as_str().to_owned()),
+            Some("team/app".to_owned())
+        );
     }
 
     #[test]

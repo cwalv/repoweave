@@ -268,7 +268,7 @@ fn a_link_at_a_member_path_stays_and_once_moved_away_update_makes_the_checkout()
     }
     let line = common::advised_command(&run(&["doctor"], 1), "rwv update");
     for (path, _) in links {
-        std::fs::remove_file(common::under(&weave.seat, path)).unwrap();
+        repoweave::symlink::remove(&common::under(&weave.seat, path)).unwrap();
     }
     let out = common::run_advised(&line, &weave.seat);
     assert!(out.status.success(), "{}", common::cli::describe(&out));
