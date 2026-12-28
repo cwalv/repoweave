@@ -921,7 +921,7 @@ fn generation_inputs(
             ProjectFiles::new(vcs.as_ref(), &session, project, &manifest, &manifest)
                 .given_for(generated)
         });
-    let pins = LockFile::from_path(&project_dir.join(LockFile::FILE_NAME)).ok();
+    let pins = LockFile::from_state(&LockFile::path_in(project_dir)).ok();
     let pins = pins.map(|lock| {
         let pins = lock.iter_entries();
         let pins = pins.map(|(member, entry)| format!("{member} {}\n", entry.version.as_str()));

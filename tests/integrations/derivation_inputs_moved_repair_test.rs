@@ -81,7 +81,7 @@ impl Weave {
 impl Weave {
     /// A weave with one cargo member whose generation rwv has accepted, then
     /// a `cargo` that, the first time it generates, rewrites `Cargo.lock` and
-    /// edits `rwv.toml`, an input the generation attests, mid-run.
+    /// types one of the integration's own settings into `rwv.toml` mid-run.
     fn with_a_cargo_that_edits_an_input_once(&self) {
         let server = self.origin(
             "server",
@@ -99,7 +99,7 @@ impl Weave {
         common::write_executable(
             &self.bin.join("cargo"),
             format!(
-                "#!/bin/sh\ncase \"$1\" in\n  generate-lockfile|fetch|update)\n    [ -s Cargo.lock ] || printf 'version = 4\\n' > Cargo.lock\n    [ -e {once} ] || {{ : > {once}; echo '# resolved again' >> Cargo.lock; echo '# edited mid-generation' >> projects/demo/rwv.toml; }} ;;\nesac\nexit 0\n",
+                "#!/bin/sh\ncase \"$1\" in\n  generate-lockfile|fetch|update)\n    [ -s Cargo.lock ] || printf 'version = 4\\n' > Cargo.lock\n    [ -e {once} ] || {{ : > {once}; echo '# resolved again' >> Cargo.lock; printf '\\n[integrations.cargo-workspace]\\nworkspace-package = false\\n' >> projects/demo/rwv.toml; }} ;;\nesac\nexit 0\n",
                 once = once.display()
             ),
         );

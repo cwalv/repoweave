@@ -941,7 +941,8 @@ fn moved_inputs(ws: &Path) -> serde_json::Value {
 fn what_no_integration_reads_of_rwv_toml_or_the_lock_leaves_a_generation_current() {
     let tmp = common::tempdir().unwrap();
     let ws = weave_with_a_producer(tmp.path());
-    let edits: [(&str, fn(&str) -> String); 6] = [
+    type Edit = fn(&str) -> String;
+    let edits: [(&str, Edit); 6] = [
         ("a comment", |text| format!("# mine\n{text}")),
         ("recurse-submodules", |text| {
             text.replace("role =", "recurse-submodules = false\nrole =")
