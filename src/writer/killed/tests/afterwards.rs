@@ -189,11 +189,13 @@ pub(super) mod tests {
         assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new());
     }
 
-    /// What a shell does that says it began and then waits to be let go.
+    /// What a shell does that says it began and then waits to be let go: five
+    /// minutes at the most, for a test that was killed lets nobody go.
     fn waits(dir: &Path) -> String {
         let (began, go) = (dir.join("began"), dir.join("go"));
         format!(
-            "touch '{}'\nwhile [ ! -e '{}' ]; do sleep 0.01; done\n",
+            "touch '{}'\nn=0\nwhile [ ! -e '{}' ] && [ $n -lt 30000 ]; do\n\
+             n=$((n + 1))\nsleep 0.01\ndone\n",
             began.display(),
             go.display()
         )
@@ -444,7 +446,8 @@ pub(super) mod tests {
 
     #[test]
     fn a_remote_says_yes_or_no_or_nothing_and_the_copy_moves_with_a_yes_alone() {
-        let cuts = "[ \"$1\" = committed ] && kill -9 $PPID; exit 0";
+        let kills = crate::ends_its_own::ends_its_own("$PPID", "git*");
+        let cuts = &format!("[ \"$1\" = committed ] || exit 0\n{kills}");
         for (at, script, takes) in [
             ("remotes/a/hooks/pre-receive", "exit 1", false),
             ("a/.git/hooks/pre-push", "exit 1", false),

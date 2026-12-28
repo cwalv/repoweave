@@ -233,3 +233,27 @@ fn without_advisory_locks_a_holder_that_cannot_be_shown_gone_is_never_read_as_go
     std::fs::write(beside(&state), "not a holder's file\n").unwrap();
     assert_eq!(ask_in_child(&state, true), "Unknown(None)");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_hook_ends_what_runs_the_program_it_names_and_nothing_else() {
+    use std::os::unix::process::ExitStatusExt;
+    for (program, is_ended) in [("git*", false), ("sleep", true)] {
+        let mut other = common::cleared_env::command("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let script = common::ends_its_own::ends_its_own(&other.id().to_string(), program);
+        let hook = common::cleared_env::command("sh")
+            .args(["-c", &script])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&hook.stderr).into_owned();
+        assert_eq!(said.contains("not killed"), !is_ended, "{said}");
+        if !is_ended {
+            assert_eq!(other.try_wait().unwrap(), None);
+            other.kill().unwrap();
+        }
+        assert_eq!(other.wait().unwrap().signal(), Some(9));
+    }
+}

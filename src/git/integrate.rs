@@ -412,7 +412,11 @@ fn test_kill_lines(dir: &Path, operation: Operation) -> Result<Vec<String>, VcsE
         "{own} n=0; while IFS= read -r l || [ -n \"$l\" ]; do case $l in exec*) n=$((n + 1));; \
          esac; done < {done}"
     );
-    let killed = format!("printf k > {marker}; while [ -e {marker} ]; do :; done");
+    // By count, for builtins tell no time: minutes, and more on a slower machine.
+    let killed = format!(
+        "printf k > {marker}; w=0; while [ -e {marker} ] && [ $w -lt 100000000 ]; do \
+         w=$((w + 1)); done"
+    );
     Ok(match mode {
         "between" => vec![
             "--exec".to_owned(),

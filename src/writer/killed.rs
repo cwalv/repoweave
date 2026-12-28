@@ -1877,9 +1877,19 @@ mod tests {
                 }
                 let (process, file, waits) = (git[0], self.moves_early.clone(), self.waits);
                 let stood = std::fs::read(&file).unwrap();
+                let born = crate::git::process_birth(process);
                 self.scope.spawn(move || {
-                    while std::fs::read(&file).is_ok_and(|now| now == stood) {}
+                    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                    while std::fs::read(&file).is_ok_and(|now| now == stood) {
+                        if std::time::Instant::now() > until {
+                            return;
+                        }
+                    }
                     std::thread::sleep(waits);
+                    // Once git has ended, its number may be anybody's.
+                    if born.is_none() || crate::git::process_birth(process) != born {
+                        return;
+                    }
                     let process = nix::unistd::Pid::from_raw(i32::try_from(process).unwrap());
                     let _ = nix::sys::signal::kill(process, nix::sys::signal::Signal::SIGKILL);
                 });

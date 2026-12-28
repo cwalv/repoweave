@@ -155,6 +155,9 @@ pub mod declarations;
 pub mod deletion;
 pub mod diagnosis;
 pub mod durable_file;
+#[cfg(all(test, unix))]
+#[path = "../tests/common/ends_its_own.rs"]
+pub(crate) mod ends_its_own;
 pub mod entry_report;
 pub mod exit_status;
 pub mod explain;

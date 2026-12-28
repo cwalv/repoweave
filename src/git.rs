@@ -24,6 +24,8 @@ use std::process::Stdio;
 mod argv;
 mod backup;
 mod bracket;
+#[cfg(all(test, unix))]
+pub(crate) use bracket::process_birth;
 pub(crate) use bracket::{HOLD_FILE, MARKER_FILE};
 pub(crate) use checkout_record::RECORD_FILE;
 mod bring;

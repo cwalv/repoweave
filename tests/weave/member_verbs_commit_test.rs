@@ -465,8 +465,12 @@ fn killed_as_the_branch_moves(w: &PushWorkspace) {
     use std::os::unix::process::ExitStatusExt;
     let hook = project(w).join(".git/hooks/reference-transaction");
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    let script = "#!/bin/sh\n[ \"$1\" = committed ] || exit 0\ngrep -q refs/heads/main || exit 0\n\
-                  rm -f \"$0\"\nkill -9 \"$(ps -o ppid= -p $PPID | tr -d ' ')\"\n";
+    let gits_parent = "\"$(ps -o ppid= -p $PPID | tr -d ' ')\"";
+    let kills = common::ends_its_own::ends_its_own(gits_parent, "rwv");
+    let script = format!(
+        "#!/bin/sh\n[ \"$1\" = committed ] || exit 0\ngrep -q refs/heads/main || exit 0\n\
+         rm -f \"$0\"\n{kills}\n"
+    );
     common::write_executable(&hook, script);
     let out = run(w, &SETS_LIB);
     let said = String::from_utf8_lossy(&out.stderr);

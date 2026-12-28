@@ -575,7 +575,7 @@ pub(super) fn group_leader_runs(pgid: u32, born: Option<&str>) -> bool {
 /// Other Unixes read none, so whatever names a process there names it by
 /// number alone.
 #[cfg(target_os = "linux")]
-pub(super) fn process_birth(pid: u32) -> Option<String> {
+pub(crate) fn process_birth(pid: u32) -> Option<String> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let after_name = &stat[stat.rfind(')')? + 1..];
     let started = after_name.split_whitespace().nth(19)?;
@@ -584,7 +584,7 @@ pub(super) fn process_birth(pid: u32) -> Option<String> {
 }
 
 #[cfg(target_os = "macos")]
-pub(super) fn process_birth(pid: u32) -> Option<String> {
+pub(crate) fn process_birth(pid: u32) -> Option<String> {
     let mut info = std::mem::MaybeUninit::<nix::libc::proc_bsdinfo>::zeroed();
     let size = std::mem::size_of::<nix::libc::proc_bsdinfo>() as i32;
     // SAFETY: `info` is a writable buffer of `size` bytes, which is all
@@ -610,7 +610,7 @@ pub(super) fn process_birth(pid: u32) -> Option<String> {
 }
 
 #[cfg(windows)]
-pub(super) fn process_birth(pid: u32) -> Option<String> {
+pub(crate) fn process_birth(pid: u32) -> Option<String> {
     use windows::Win32::Foundation::{CloseHandle, FILETIME};
     use windows::Win32::System::Threading::{
         GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -631,7 +631,7 @@ pub(super) fn process_birth(pid: u32) -> Option<String> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-pub(super) fn process_birth(_pid: u32) -> Option<String> {
+pub(crate) fn process_birth(_pid: u32) -> Option<String> {
     None
 }
 

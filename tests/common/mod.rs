@@ -5,6 +5,7 @@ pub mod cli;
 pub mod compile_probe;
 pub mod contract;
 pub mod doctor_corpus;
+pub mod ends_its_own;
 pub mod job;
 pub mod json_schema;
 pub mod known_failures;
