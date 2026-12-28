@@ -102,22 +102,12 @@ impl RootWrite {
     }
 
     fn in_project(&self) -> String {
-        format!(
-            "{}/{}",
-            crate::workspace::project_rel_path(&self.owner),
-            self.name
-        )
+        in_project(&self.owner, &self.name)
     }
 
     /// What a verb that may not write says about it.
     pub(crate) fn unadopted_message(&self, root: &Path) -> String {
-        format!(
-            "`{}` at the weave root is a real file a tool wrote where its link belongs, not \
-             yet taken into `{}`; its link is left out until it is. Run `{}` to adopt it",
-            self.name,
-            self.in_project(),
-            crate::workspace::rwv_line(root, "doctor --fix")
-        )
+        unadopted(root, &self.owner, &self.name, "doctor --fix")
     }
 
     fn conflict_reason(&self) -> String {
@@ -160,6 +150,21 @@ impl RootWrite {
             remedy = self.conflict_remedy(),
         )
     }
+}
+
+fn in_project(owner: &ProjectName, name: &str) -> String {
+    format!("{}/{name}", crate::workspace::project_rel_path(owner))
+}
+
+/// What is said of a tool's file at `name` that stays at the root, with the
+/// `verb` that takes it in.
+pub(crate) fn unadopted(root: &Path, owner: &ProjectName, name: &str, verb: &str) -> String {
+    format!(
+        "`{name}` at the weave root is a real file a tool wrote where its link belongs, not yet \
+         taken into `{}`; its link is left out until it is. Run `{}` to adopt it",
+        in_project(owner, name),
+        crate::workspace::rwv_line(root, verb)
+    )
 }
 
 /// One file change, in order.

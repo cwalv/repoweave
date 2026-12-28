@@ -257,17 +257,11 @@ fn write_what_is_authored(
     };
     left.retain(|left| is_written(&left.at));
     handed_over.retain(is_written);
-    if let [first, more @ ..] = handed_over.as_slice() {
+    if !handed_over.is_empty() {
         let kept = crate::views::Views::new().keep_edits(vcs.as_ref(), &files.at().0)?;
-        let more = more.iter().map(|part| format!(", {}", part.file.path));
-        let paths = first.file.path.clone() + &more.collect::<String>();
         if let Some(kept) = kept {
-            eprintln!(
-                "{}: the part of {paths} that was marked by hand as rwv's is written over; what \
-                 stood there is kept as restore point {} (`rwv restore-point list`)",
-                crate::workspace::project_rel_path(ctx_base.project()),
-                kept.backup().name
-            );
+            let said = written_over(ctx_base.project(), &handed_over, &kept.backup().name);
+            eprintln!("{said}");
         }
     }
     let act = |integration: &dyn Integration, ctx: &IntegrationContext| integration.activate(ctx);
@@ -287,6 +281,24 @@ fn write_what_is_authored(
         crate::exit_status::something_stays();
     }
     Ok(left)
+}
+
+/// What is said of the parts `handed_over` to rwv by whoever marked them.
+pub(crate) fn written_over(
+    project: &ProjectName,
+    handed_over: &[RegionAt],
+    kept: &crate::vcs::BackupName,
+) -> String {
+    let paths: Vec<&str> = handed_over
+        .iter()
+        .map(|part| part.file.path.as_str())
+        .collect();
+    format!(
+        "{}: the part of {} that was marked by hand as rwv's is written over; what stood there \
+         is kept as restore point {kept} (`rwv restore-point list`)",
+        crate::workspace::project_rel_path(project),
+        paths.join(", ")
+    )
 }
 
 /// How an integration writes that has a part among `left`: without that one.
@@ -1776,6 +1788,12 @@ impl<'a> RootLinks<'a> {
         }
     }
 
+    /// Whether a link of rwv's stands at `name`.
+    fn has(&self, name: &str) -> bool {
+        let target = std::fs::read_link(surfaced_link(self.root, name));
+        target.is_ok_and(|target| self.is_rwvs(name, &target))
+    }
+
     /// Whether the link `name`, reading `target`, is rwv's to replace or take
     /// away: it leads where rwv would link, or rwv's record of the project it
     /// leads into has it, or that project is gone and it leads nowhere. Any
@@ -1848,11 +1866,8 @@ fn sweep_skips(dir: &Path, skip: &BTreeSet<std::path::PathBuf>) -> bool {
 /// not counted as surfacing.
 pub fn surfaced_names(root: &Path, names: &[String]) -> Vec<String> {
     with_presented_links(root, |links| {
-        let is_rwvs = |name: &&String| {
-            let target = std::fs::read_link(surfaced_link(root, name));
-            target.is_ok_and(|target| links.is_rwvs(name, &target))
-        };
-        names.iter().filter(is_rwvs).cloned().collect()
+        let has = |name: &&String| links.has(name);
+        names.iter().filter(has).cloned().collect()
     })
 }
 
@@ -2130,8 +2145,8 @@ impl SurfacedEntry {
 /// The one predicate [`surface_symlinks`] and [`verify_surfacing`] share, so
 /// what the creator declines to make is exactly what the check declines to
 /// expect. Splitting it is how the two came to disagree at the same root.
-fn link_waits_for_its_source(entry: &SurfacedEntry, source: &Path) -> bool {
-    entry.source == SurfacedSource::WrittenAtSource && !source.exists()
+fn link_waits_for_its_source(entry: &SurfacedEntry, is_there: bool) -> bool {
+    entry.source == SurfacedSource::WrittenAtSource && !is_there
 }
 
 /// Compute the owner-scoped surfacing set for `project` at `root`: the union
@@ -2607,19 +2622,9 @@ fn surface_with_notices(
             );
         }
     }
-    let wanted: Vec<WantedLink> = owned
-        .iter()
-        .filter(|(file, _)| new_owned.contains(file.as_str()))
-        .filter_map(|(file, entry)| {
-            let planned = sites.link(root, project, file, entry.copy)?;
-            (!link_waits_for_its_source(entry, &planned.source)).then(|| WantedLink {
-                file: file.clone(),
-                kind: LinkTarget::on_disk(&planned.source),
-                written_through: planned.adopts_root_writes(entry),
-                target: planned.target,
-            })
-        })
-        .collect();
+    let is_there = |_: &str, planned: &PlannedLink| planned.source.exists();
+    let mut wanted = wanted_links(&links, project, &owned, &is_there);
+    wanted.retain(|wanted| new_owned.contains(&wanted.file));
 
     // Selecting a project in place of another: what the outgoing one's tools
     // left at the root is that project's, and goes home before anything of
@@ -2826,18 +2831,12 @@ fn settle_surfaced_record(
         let declared: BTreeSet<String> = compute_owned_set(root, project, manifest)
             .into_keys()
             .collect();
-        let withdrawn: Vec<UndeclaredLink> =
-            undeclared_project_links(root, project, manifest, &declared)
-                .into_iter()
-                .filter(|link| recorded.contains(link.name()))
-                .collect();
+        let session = &WorkspaceSession::new(root);
+        let mut withdrawn =
+            undeclared_project_links_in(session, root, project, manifest, &declared);
+        withdrawn.retain(|link| recorded.contains(link.name()));
         for link in &withdrawn {
-            eprintln!(
-                "[removed] core: `{}` -> {} (rwv surfaced it at a name `{project}` no longer \
-                 declares; the file it pointed at is untouched)",
-                link.name(),
-                link.quoted_target(),
-            );
+            eprintln!("{}", link.withdrawn_from(project));
         }
         unsurface_undeclared(&withdrawn)?;
     }
@@ -2888,6 +2887,24 @@ fn root_write_notices(root: &Path, project: &ProjectName, manifest: &Manifest) -
             },
         )
         .collect()
+}
+
+fn wanted_links(
+    links: &RootLinks,
+    project: &ProjectName,
+    owned: &BTreeMap<String, SurfacedEntry>,
+    is_there: &dyn Fn(&str, &PlannedLink) -> bool,
+) -> Vec<WantedLink> {
+    let wanted = owned.iter().filter_map(|(file, entry)| {
+        let planned = links.sites.link(links.root, project, file, entry.copy)?;
+        (!link_waits_for_its_source(entry, is_there(file, &planned))).then(|| WantedLink {
+            file: file.clone(),
+            kind: LinkTarget::on_disk(&planned.source),
+            written_through: planned.adopts_root_writes(entry),
+            target: planned.target,
+        })
+    });
+    wanted.collect()
 }
 
 /// A link surfacing wants at `<root>/<file>`, reading `target`.
@@ -3258,6 +3275,15 @@ impl UndeclaredLink {
     /// What the link resolved to when it was classified.
     pub fn target(&self) -> &Path {
         &self.target
+    }
+
+    fn withdrawn_from(&self, project: &ProjectName) -> String {
+        format!(
+            "[removed] core: `{}` -> {} (rwv surfaced it at a name `{project}` no longer \
+             declares; the file it pointed at is untouched)",
+            self.name(),
+            self.quoted_target(),
+        )
     }
 
     fn quoted_target(&self) -> String {
@@ -3688,7 +3714,7 @@ pub fn verify_surfacing(
             continue;
         };
         let source = &planned.source;
-        let source_missing = link_waits_for_its_source(entry, source);
+        let source_missing = link_waits_for_its_source(entry, source.exists());
         let integration = &entry.integration;
 
         let link = surfaced_link(root, file);

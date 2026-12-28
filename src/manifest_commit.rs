@@ -437,17 +437,8 @@ pub(crate) fn of_tools(
             }
         }
         let is_new = goes_in && made.contains(&path);
-        if !is_new && !new.is_empty() && files.is_on(integration) {
-            let was = vcs.untouched().recorded(files.at(), &path, None)?;
-            if was.committed.is_some() {
-                old.beside.extend(new.into_iter().map(str::to_owned));
-                match files.keeps_tool_from_lock(integration) {
-                    Some(setting) => old
-                        .kept
-                        .push((path.clone(), setting, integration.to_owned())),
-                    None => old.to_make.push(path.clone()),
-                }
-            }
+        if !is_new {
+            old.add(vcs, files, (&path, integration), new)?;
         }
         if !goes_in || !shown(&path) {
             continue;
@@ -458,9 +449,7 @@ pub(crate) fn of_tools(
         }
         taken.push(Taken::the_file(vcs, files.at(), &path)?);
     }
-    if !old.to_make.is_empty() {
-        old.changed = tools::of_tools(vcs, files, root, &|_| true)?.held;
-    }
+    old.ask_whose(vcs, files, root)?;
     Ok((taken, old))
 }
 
@@ -475,6 +464,45 @@ pub(crate) struct OldLocks {
 }
 
 impl OldLocks {
+    /// The lock at `path`, where it is committed and the part in each file of
+    /// `beside`, from which `integration` has it made, is new.
+    fn add(
+        &mut self,
+        vcs: &dyn Vcs,
+        files: &ProjectFiles<'_>,
+        (path, integration): (&str, &str),
+        beside: Vec<&str>,
+    ) -> anyhow::Result<()> {
+        if beside.is_empty() || !files.is_on(integration) {
+            return Ok(());
+        }
+        let was = vcs.untouched().recorded(files.at(), path, None)?;
+        if was.committed.is_none() {
+            return Ok(());
+        }
+        self.beside.extend(beside.into_iter().map(str::to_owned));
+        match files.keeps_tool_from_lock(integration) {
+            Some(setting) => {
+                let kept = (path.to_owned(), setting, integration.to_owned());
+                self.kept.push(kept);
+            }
+            None => self.to_make.push(path.to_owned()),
+        }
+        Ok(())
+    }
+
+    fn ask_whose(
+        &mut self,
+        vcs: &dyn Vcs,
+        files: &ProjectFiles<'_>,
+        root: &Path,
+    ) -> anyhow::Result<()> {
+        if !self.to_make.is_empty() {
+            self.changed = tools::of_tools(vcs, files, root, &|_| true)?.held;
+        }
+        Ok(())
+    }
+
     /// Once the commit stands.
     pub(crate) fn report(&self, vcs: &dyn Vcs, root: &Path, dir: &Path) {
         let kept = self.kept.iter().map(|(path, ..)| path);

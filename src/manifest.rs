@@ -2349,12 +2349,16 @@ impl Manifest {
                     .with_context(|| format!("failed to read {}", path.display()));
             }
         };
-        if let Some(earlier) =
-            crate::migrate::recognize(crate::migrate::Subject::Manifest(&content))
+        Self::read_at(path, &content)
+    }
+
+    /// `content` as the file at `path` has it.
+    pub(crate) fn read_at(path: &Path, content: &str) -> anyhow::Result<Self> {
+        if let Some(earlier) = crate::migrate::recognize(crate::migrate::Subject::Manifest(content))
         {
             return Err(earlier.refusal(path));
         }
-        Self::from_toml_str(&content).map_err(|e| match e.downcast::<UnknownManifestKeys>() {
+        Self::from_toml_str(content).map_err(|e| match e.downcast::<UnknownManifestKeys>() {
             Ok(unknown) => anyhow::Error::new(UnknownManifestKeys {
                 path: Some(path.to_path_buf()),
                 ..unknown

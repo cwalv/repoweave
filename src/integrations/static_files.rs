@@ -288,10 +288,8 @@ impl Integration for StaticFiles {
                 .join(crate::path_spelling::native_relative(file))
                 .exists()
             {
-                eprintln!(
-                    "[warning] static-files: {}",
-                    missing_message(ctx.workspace_root(), file, &cfg)
-                );
+                let missing = missing_message(ctx.workspace_root(), file, &cfg);
+                ctx.warn(format_args!("static-files: {missing}"));
             }
         }
         Ok(Vec::new())

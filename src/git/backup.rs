@@ -173,38 +173,43 @@ impl GitVcs {
                 source: source.clone(),
             });
         }
+        let (name, is_there) = Self::name_for(&repo, source, tip, mark)?;
+        let made = Backup {
+            name,
+            tip: tip.clone(),
+            mark,
+            source: source.clone(),
+        };
+        if !is_there {
+            let absent = "0".repeat(full.len());
+            Self::run(
+                ["update-ref", &backup_ref(&made.name), full, &absent],
+                &repo,
+            )?;
+        }
+        Ok(made)
+    }
+
+    /// The shortest name for a restore point at `tip` that no other commit has,
+    /// and whether one stands there already.
+    pub(super) fn name_for(
+        repo: &Path,
+        source: &BackupSource,
+        tip: &ResolvedRevisionId,
+        mark: Option<RestorePointMark>,
+    ) -> Result<(BackupName, bool), VcsError> {
+        let full = tip.id().as_str();
         for width in ID_WIDTH..=full.len() {
-            let name = BackupName::new(format!(
-                "{}/{}",
-                source_component(source),
-                id_text(mark, &full[..width])
-            ));
-            let refname = backup_ref(&name);
-            match Self::ref_tip(&repo, &refname)? {
-                None => {
-                    let absent = "0".repeat(full.len());
-                    Self::run(["update-ref", &refname, full, &absent], &repo)?;
-                    return Ok(Backup {
-                        name,
-                        tip: tip.clone(),
-                        mark,
-                        source: source.clone(),
-                    });
-                }
-                Some(held) if held == *tip => {
-                    return Ok(Backup {
-                        name,
-                        tip: tip.clone(),
-                        mark,
-                        source: source.clone(),
-                    })
-                }
-                Some(_) => {}
+            let id = id_text(mark, &full[..width]);
+            let name = BackupName::new(format!("{}/{id}", source_component(source)));
+            let held = Self::ref_tip(repo, &backup_ref(&name))?;
+            if held.as_ref().is_none_or(|held| held == tip) {
+                return Ok((name, held.is_some()));
             }
         }
         Err(failed(
             &["backup"],
-            &repo,
+            repo,
             format!("no unused restore point name for {full}"),
         ))
     }
