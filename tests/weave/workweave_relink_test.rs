@@ -1224,7 +1224,8 @@ fn a_record_of_a_gone_checkout_that_does_not_read_holds_a_delete_and_goes_by_the
         let mut lines = said.split('`').skip(1).step_by(2);
         let line = lines.find(|line| line.contains(" worktree remove "));
         let line = line.unwrap_or_else(|| panic!("{said}"));
-        assert!(line.contains(&*common::under(&w.primary, place).to_string_lossy()));
+        let clone = repoweave::path_spelling::command_word(&common::under(&w.primary, place));
+        assert!(line.contains(&clone), "{line}");
         let ran = common::run_advised(line, &w.primary);
         assert!(ran.status.success(), "`{line}`: {}", text(&ran));
         rwv(&w.primary, &DELETE);
