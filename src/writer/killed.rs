@@ -1370,7 +1370,10 @@ mod tests {
     #[test]
     fn what_can_go_neither_on_nor_back_stays_and_keeps_out_only_who_needs_it() {
         in_files(|template| {
-            let (_dir, case) = killed_where(template, &name_of(Kind::ALL), Dies::Rwv, halfway);
+            // Else `c` would be of the entry too.
+            let mut kinds = Kind::ALL.to_vec();
+            kinds.retain(|kind| *kind != Kind::Bits);
+            let (_dir, case) = killed_where(template, &name_of(&kinds), Dies::Rwv, halfway);
             let weave = &case.weave;
             let (a, b) = (weave.dir.join("a"), weave.dir.join("b"));
             let stood = weave.stands("b", "refs/heads/back").unwrap();
