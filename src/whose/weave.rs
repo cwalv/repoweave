@@ -306,8 +306,12 @@ pub fn root_entries(
     let beside = checkouts_beside(project_vcs().as_ref(), root, primary, &manifests)?;
     let beside: Vec<PathBuf> = beside.into_iter().map(|(place, _)| place).collect();
     let source = Some(source);
-    let stands =
-        crate::workweave::what_stands_at_root(&root.0, project, &manifests, &beside, source)?;
+    // Where the notes don't read, more is asked about, and nothing less.
+    let noted = crate::owned_state::own_texts(&workspace::project_dir(&root.0, project));
+    let copied = noted.map(|own| own.copies).unwrap_or_default();
+    let stands = crate::workweave::what_stands_at_root(
+        &root.0, project, &manifests, &beside, source, &copied,
+    )?;
     let entries = stands.into_iter().map(|at| (at.name, at.entry));
     Ok(RootEntries(entries.collect()))
 }
@@ -750,7 +754,14 @@ pub(super) mod tests {
         let manifest = Manifest::from_toml_str(&listing(LIB, "")).unwrap();
         let at_root = || {
             let source = two.primary();
-            crate::workweave::what_stands_at_root(&feat, &app(), &[&manifest], &[], Some(&source))
+            crate::workweave::what_stands_at_root(
+                &feat,
+                &app(),
+                &[&manifest],
+                &[],
+                Some(&source),
+                &BTreeMap::new(),
+            )
         };
         let undeclared = |at: &crate::workweave::AtRoot| at.entry == RootEntry::Undeclared;
         assert!(at_root().unwrap().iter().any(undeclared));
@@ -819,6 +830,30 @@ pub(super) mod tests {
         ];
         let expected = expected.map(|(name, entry)| (name.to_owned(), entry));
         assert_eq!(at_root(&two).unwrap().0, expected.into());
+    }
+
+    #[test]
+    fn a_copy_is_told_by_the_note_of_it_and_without_one_by_its_original() {
+        let two = Two::new();
+        let (primary, feat) = (two.primary(), two.feat());
+        let project = primary.join("projects/app");
+        let declares = "[workweave]\ncopy = [\".env\"]\n";
+        write(&project, "rwv.toml", &listing(LIB, declares));
+        write(&primary, ".env", "changed since\n");
+        write(&feat, ".env", "as copied\n");
+        let told = || at_root(&two).unwrap().0.remove(".env").unwrap();
+        assert_eq!(told(), RootEntry::CopyChanged);
+
+        let (copied, _) = crate::workweave::digest_of_copy(&feat.join(".env")).unwrap();
+        crate::owned_state::edit_own_texts(&feat.join("projects/app"), |own| {
+            own.copies.insert(".env".to_owned(), copied);
+        })
+        .unwrap();
+        assert_eq!(told(), RootEntry::CopyAsMade);
+        write(&feat, ".env", "changed here\n");
+        assert_eq!(told(), RootEntry::CopyChanged);
+        write(&primary, ".env", "as copied\n");
+        assert_eq!(told(), RootEntry::CopyChanged);
     }
 
     #[test]

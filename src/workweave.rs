@@ -5049,15 +5049,18 @@ pub(crate) struct AtRoot {
 /// project itself, a member's first path component, a file an integration owns,
 /// a link rwv surfaced, what an enabled integration's tools generate at the
 /// root, rwv's own state, a `[workweave]` `link` or `disposable` entry, and a
-/// `copy` entry still identical to the copy of it `source` holds. `beside` are
-/// the checkouts told as a member's though no manifest lists them. Nothing is
-/// judged by age, size or name. A file Finder writes again is left out.
+/// `copy` entry still as it was copied, or identical to what `source` holds.
+/// `copied` is what `create` noted of each copy, and one without a note is
+/// compared with its source alone. `beside` are the checkouts told as a
+/// member's though no manifest lists them. Nothing is judged by age, size or
+/// name. A file Finder writes again is left out.
 pub(crate) fn what_stands_at_root(
     workweave_dir: &Path,
     project: &ProjectName,
     manifests: &[&Manifest],
     beside: &[PathBuf],
     source: Option<&Path>,
+    copied: &BTreeMap<String, String>,
 ) -> anyhow::Result<Vec<AtRoot>> {
     let mut made: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut declared = vec![(project_rel_dir(project), Declared::Checkout)];
@@ -5079,12 +5082,10 @@ pub(crate) fn what_stands_at_root(
             declared.push((PathBuf::from(path), Declared::Disposable));
         }
         if let Some(source) = source {
-            declared.extend(
-                config
-                    .copy
-                    .iter()
-                    .map(|path| (PathBuf::from(path), Declared::CopyOf(source.join(path)))),
-            );
+            declared.extend(config.copy.iter().map(|path| {
+                let (source, digest) = (source.join(path), copied.get(path).cloned());
+                (PathBuf::from(path), Declared::CopyOf { source, digest })
+            }));
         }
     }
     let names = names_in(workweave_dir)?;
@@ -5133,8 +5134,11 @@ enum Declared {
     Disposable,
     /// Only a link goes, made to lead there: what it leads to stays.
     Link(Option<PathBuf>),
-    /// Only while it is still the same as this.
-    CopyOf(PathBuf),
+    /// Only while it is still as it was copied, or the same as its source.
+    CopyOf {
+        source: PathBuf,
+        digest: Option<String>,
+    },
 }
 
 /// Whether `at` is the file macOS writes in each folder its Finder shows, and
@@ -5175,11 +5179,13 @@ fn by_declaration(
                 false => one(RootEntry::PersonsLink { to }),
             };
         }
-        (Some((_, Declared::CopyOf(source))), _) if same_tree(&at, source, Copied::Whole) => {
+        (Some((_, Declared::CopyOf { source, digest })), _)
+            if is_as_copied(&at, digest.as_deref()) || same_tree(&at, source, Copied::Whole) =>
+        {
             return one(RootEntry::CopyAsMade);
         }
         _ if holds_only_surfaced(root, rel) => return one(RootEntry::Rwvs),
-        (Some((_, Declared::CopyOf(_))), _) => return one(RootEntry::CopyChanged),
+        (Some((_, Declared::CopyOf { .. })), _) => return one(RootEntry::CopyChanged),
         (_, Some(_)) if is_surfaced(root, rel) => return one(RootEntry::Rwvs),
         (_, Some(to)) => return one(RootEntry::PersonsLink { to }),
         (Some((_, Declared::Link(_))), None) => return one(RootEntry::Undeclared),
@@ -5198,6 +5204,14 @@ fn by_declaration(
         found.extend(by_declaration(root, &format!("{rel}/{name}"), declared)?);
     }
     Ok(found)
+}
+
+/// Whether all there is at `at` is what `digest` was made of.
+fn is_as_copied(at: &Path, digest: Option<&str>) -> bool {
+    let is_it = |(now, left_out): (String, Vec<PathBuf>)| {
+        left_out.is_empty() && digest == Some(now.as_str())
+    };
+    digest.is_some() && digest_of_copy(at).is_ok_and(is_it)
 }
 
 fn is_surfaced(root: &Path, rel: &str) -> bool {

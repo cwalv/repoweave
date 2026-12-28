@@ -828,15 +828,32 @@ fn a_branch_stays_over_a_pin_and_goes_where_it_has_landed_here_though_its_remote
 }
 
 #[test]
-fn a_colleagues_branch_the_server_dropped_goes_from_the_clone_by_todays_prune_alone() {
+fn a_colleagues_fetched_branch_stays_in_the_clone_though_the_server_dropped_it() {
     let weave = Weave::new();
-    weave.pushed_elsewhere(Repo::App, "colleague");
-    weave.git(&weave.clone_of(APP), &["fetch", "-q"]);
-    let seat = weave.seat("pruned");
-    weave.git(&seat.at(APP), &["push", "-q", "origin", &seat.branch()]);
+    let clone = weave.clone_of(APP);
     let server = weave.remote_of(Repo::App);
-    weave.git(&server, &["branch", "-D", "colleague"]);
-    seat.delete(&[]).is(0, GOES);
+    let seat = weave.seat("pruned");
+    let (own, alike) = (seat.branch(), format!("{}0", seat.branch()));
+    weave.commit_in(&seat.at(APP), "mine", "mine\n");
+    weave.git(&seat.at(APP), &["push", "-q", "origin", &own]);
+    let theirs = [
+        format!("{own}:refs/heads/colleague"),
+        format!("{own}:refs/heads/{alike}"),
+    ];
+    weave.git(&clone, &["push", "-q", "origin", &theirs[0], &theirs[1]]);
+    weave.git(&server, &["branch", "-D", "colleague", &alike, &own]);
+    let has_copy = |of: &str| {
+        let copies = ["branch", "-r", "--format=%(refname:short)"];
+        let copies = weave.git(&clone, &copies);
+        copies.lines().any(|copy| copy == format!("origin/{of}"))
+    };
+    assert!(has_copy("colleague") && has_copy(&alike) && has_copy(&own));
+
+    let told = seat.delete(&[]);
+    told.is(3, &["unlanded"]);
+    assert!(!has_copy(&own), "the remote was asked: {}", told.said);
+    assert!(has_copy("colleague"), "{}", told.said);
+    assert!(has_copy(&alike), "{}", told.said);
 }
 
 #[test]
@@ -970,7 +987,9 @@ fn what_is_declared_at_the_root_goes_and_a_copy_only_as_it_was_made() {
     let seat = weave.seat("copies");
     write(&weave.root, "older", "changed since\n");
     write(&seat.dir, "changed", "changed here\n");
-    seat.delete(&[]).is(1, &["changed, older"]);
+    seat.delete(&[])
+        .is(1, &["changed"])
+        .says_none_of(&["changed, older"]);
 
     let with_a_clone_at = |name, at| {
         let seat = weave.seat(name);

@@ -487,6 +487,8 @@ say what they found and the line that leads on. A refused delete leaves no trace
   changed. Yours is kept as a restore point, and `rwv restore-point prune` clears it away.
 - Over a link in a checkout's place or at the root. The link goes, named with where it led;
   what it leads to stays.
+- Over a file or folder at the root that the `copy` list had copied, that you never changed,
+  when its original changed since. In a workweave made before the upgrade it still asks.
 - Over a branch that others land into, or that another checkout is on: the branch stays and
   is named, the rest goes, and the exit status is 3.
 - Over a branch whose work is in its target here, when the remote doesn't answer.

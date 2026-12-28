@@ -824,6 +824,28 @@ fn a_copied_entry_goes_while_identical_to_its_source_and_refuses_once_modified()
 }
 
 #[test]
+fn a_copied_entry_nobody_changed_goes_though_its_source_changed_since() {
+    let weave = weave();
+    std::fs::create_dir_all(weave.root.join("seed")).unwrap();
+    std::fs::write(weave.root.join("seed").join("a"), "1\n").unwrap();
+    std::fs::write(weave.root.join(".env"), "K=1\n").unwrap();
+    succeed(&weave.root, &["workweave", "set-copy", "seed", ".env"]);
+    let s1 = weave.seat("s1");
+    std::fs::write(weave.root.join(".env"), "K=2\n").unwrap();
+    std::fs::write(weave.root.join("seed").join("b"), "2\n").unwrap();
+
+    std::fs::write(s1.join(".env"), "K=mine\n").unwrap();
+    let stderr = refused_unrecognized(&delete(&weave, &[]));
+    assert!(stderr.contains(".env"), "{stderr}");
+    assert!(!stderr.contains("seed"), "{stderr}");
+
+    std::fs::write(s1.join(".env"), "K=1\n").unwrap();
+    let out = delete(&weave, &[]);
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(!s1.exists());
+}
+
+#[test]
 fn delete_of_a_root_holding_only_what_rwv_made_names_nothing() {
     let weave = weave();
     let s1 = weave.seat("s1");
