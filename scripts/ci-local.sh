@@ -508,6 +508,14 @@ account_kinds() {
         [ "${line%%:*}" = passed-kind ] || all_passed=0
         printf '%s\n' "$line"
     done
+    if [ -z "${deselect:-}${test_shard:-}" ] && [ "${#named_kinds[@]}" -gt 0 ]; then
+        local system toolchain
+        system="$(uname -s | tr 'A-Z' 'a-z')${RWV_GATE_TMPFS:+-tmpfs}"
+        toolchain="${RUSTUP_TOOLCHAIN:-$(rustc --version 2>/dev/null | cut -d' ' -f2)}"
+        printf '%s\n' ${done_kind_lines[@]+"${done_kind_lines[@]}"} |
+            "$(dirname "$0")/gate-notes.sh" record --system="$system" --toolchain="$toolchain" \
+                --exit="$status" --run="ci-local.sh --kinds=$(join_by_comma "${named_kinds[@]}")" || true
+    fi
     if [ "$status" -eq 0 ] && [ "$all_passed" = 1 ] && [ "${#named_kinds[@]}" -gt 0 ]; then
         printf '\nAll checks passed (kinds: %s).\n' "$(join_by_comma "${named_kinds[@]}")"
         exit 0

@@ -203,6 +203,12 @@ fn fixture_repo() -> tempfile::TempDir {
     )
     .unwrap();
 
+    std::fs::write(
+        root.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.0.0\"\n",
+    )
+    .unwrap();
+
     for sub in [
         "docs/reference/explain",
         "docs/reference/schemas",
@@ -1233,4 +1239,212 @@ fn the_items_verb_fails_for_a_tag_the_repository_lacks() {
     let out = run_items(repo.path(), "v9.9.9");
 
     assert!(!out.status.success());
+}
+
+fn gate_notes(root: &Path, args: &[&str], stdin: &str) -> String {
+    let mut cmd = crate::common::cleared_env::command(root.join("scripts/gate-notes.sh"));
+    let mut child = cmd
+        .current_dir(root)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("gate-notes.sh runs");
+    use std::io::Write;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stdin.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+const CHEAP_PASSES: &str =
+    "passed-kind: fmt\npassed-kind: clippy\npassed-kind: model-build\npassed-kind: doc\npassed-kind: drift\n";
+
+fn record_from_the_vm(root: &Path, passes: &str) {
+    gate_notes(
+        root,
+        &[
+            "record",
+            "--system=vm",
+            "--toolchain=pinned",
+            "--run=vm run 7",
+        ],
+        passes,
+    );
+}
+
+fn asked_from(root: &Path, system: &str, kinds: &[&str]) -> String {
+    let system = format!("--system={system}");
+    let mut args = vec!["passed", system.as_str()];
+    args.extend_from_slice(kinds);
+    gate_notes(root, &args, "")
+}
+
+#[test]
+fn a_push_does_not_run_again_the_kinds_that_passed_on_this_tree() {
+    let fixture = fixture_repo();
+    let head = head_sha(fixture.path());
+    record_from_the_vm(fixture.path(), CHEAP_PASSES);
+
+    let out = run_hook(fixture.path(), &branch_push(&head));
+
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains(&format!(
+            "pre-push: fmt not run on {head}: it passed on this very tree, on vm in vm run 7, at "
+        )),
+        "{stdout}"
+    );
+    let runs = stub_cargo_lines(&out);
+    assert!(
+        runs.iter().any(|r| r.contains("--profile kind-unit")),
+        "{runs:?}"
+    );
+    assert!(
+        runs.len() < cargo_runs_of_the_hook_kinds().len(),
+        "{runs:?}"
+    );
+    assert!(
+        stdout.lines().last().unwrap().contains(
+            "unit ran; fmt,clippy,model-build,doc,drift had passed on the same tree and did not"
+        ),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn a_push_of_a_tree_with_no_notes_runs_every_kind() {
+    let fixture = fixture_repo();
+    record_from_the_vm(fixture.path(), CHEAP_PASSES);
+    std::fs::write(fixture.path().join("changed.txt"), "x\n").unwrap();
+    common::git_in(fixture.path(), &["add", "-A"]);
+    common::git_in(fixture.path(), &["commit", "-q", "-m", "another tree"]);
+    let head = head_sha(fixture.path());
+
+    let out = run_hook(fixture.path(), &branch_push(&head));
+
+    assert_green(&out, 1);
+}
+
+#[test]
+fn a_note_of_another_version_or_toolchain_is_no_pass() {
+    let fixture = fixture_repo();
+    record_from_the_vm(fixture.path(), "passed-kind: fmt\npassed-kind: doc\n");
+    assert!(asked_from(fixture.path(), "darwin", &["fmt", "doc"]).starts_with("fmt vm vm_run_7 "));
+
+    let notes = String::from_utf8(
+        crate::common::cleared_env::command("git")
+            .args(["rev-parse", "--git-common-dir"])
+            .current_dir(fixture.path())
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let tree = common::git_in(fixture.path(), &["rev-parse", "HEAD^{tree}"]);
+    let dir = fixture
+        .path()
+        .join(notes.trim())
+        .join("gate-passed")
+        .join(tree);
+    for (kind, from, to) in [
+        ("fmt", "version=1", "version=0"),
+        ("doc", "toolchain=1.0.0", "toolchain=1.0.1"),
+    ] {
+        let text = std::fs::read_to_string(dir.join(kind)).unwrap();
+        assert!(text.contains(from), "{text}");
+        std::fs::write(dir.join(kind), text.replace(from, to)).unwrap();
+    }
+
+    assert_eq!(asked_from(fixture.path(), "darwin", &["fmt", "doc"]), "");
+}
+
+#[test]
+fn a_note_that_cannot_be_read_is_no_pass() {
+    let fixture = fixture_repo();
+    record_from_the_vm(fixture.path(), "passed-kind: fmt\n");
+    let tree = common::git_in(fixture.path(), &["rev-parse", "HEAD^{tree}"]);
+    let note = fixture
+        .path()
+        .join(".git/gate-passed")
+        .join(tree)
+        .join("fmt");
+    std::fs::write(&note, [0xff, 0xfe, 0x00]).unwrap();
+
+    assert_eq!(asked_from(fixture.path(), "darwin", &["fmt"]), "");
+    let head = head_sha(fixture.path());
+    assert_green(&run_hook(fixture.path(), &branch_push(&head)), 1);
+}
+
+#[test]
+fn a_unit_pass_on_the_vm_counts_for_a_mac_and_not_for_linux() {
+    let fixture = fixture_repo();
+    record_from_the_vm(fixture.path(), "passed-kind: unit\npassed-kind: fmt\n");
+
+    assert!(asked_from(fixture.path(), "darwin", &["unit"]).starts_with("unit vm "));
+    assert_eq!(asked_from(fixture.path(), "linux", &["unit"]), "");
+    assert!(asked_from(fixture.path(), "linux", &["fmt"]).starts_with("fmt vm "));
+}
+
+#[test]
+fn a_run_that_was_ended_or_a_checkout_with_changes_leaves_no_note() {
+    let fixture = fixture_repo();
+    let record = |exit: &str| {
+        gate_notes(
+            fixture.path(),
+            &[
+                "record",
+                "--system=vm",
+                "--toolchain=pinned",
+                "--run=r",
+                &format!("--exit={exit}"),
+            ],
+            "passed-kind: fmt\n",
+        )
+    };
+    record("143");
+    record("124");
+    assert_eq!(asked_from(fixture.path(), "darwin", &["fmt"]), "");
+
+    std::fs::write(fixture.path().join("Cargo.toml"), "changed\n").unwrap();
+    record("0");
+    assert_eq!(asked_from(fixture.path(), "darwin", &["fmt"]), "");
+
+    common::git_in(fixture.path(), &["checkout", "-q", "--", "Cargo.toml"]);
+    record("1");
+    assert!(asked_from(fixture.path(), "darwin", &["fmt"]).starts_with("fmt vm r "));
+}
+
+#[test]
+fn a_run_of_another_rust_than_the_pin_is_no_pass() {
+    let fixture = fixture_repo();
+    gate_notes(
+        fixture.path(),
+        &["record", "--system=darwin", "--toolchain=1.0.1", "--run=r"],
+        "passed-kind: fmt\n",
+    );
+    assert_eq!(asked_from(fixture.path(), "darwin", &["fmt"]), "");
+}
+
+#[test]
+fn the_gate_script_notes_what_a_run_made_here_passed() {
+    let fixture = fixture_repo();
+    let (_stubs, path) = stub_path();
+    let out = crate::common::cleared_env::command(fixture.path().join("scripts/ci-local.sh"))
+        .current_dir(fixture.path())
+        .arg("--kinds=fmt")
+        .env("PATH", &path)
+        .env("RUSTUP_TOOLCHAIN", "1.0.0")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(asked_from(fixture.path(), "linux", &["fmt"]).starts_with("fmt "));
+    assert!(asked_from(fixture.path(), "darwin", &["fmt"]).contains(" ci-local.sh_--kinds=fmt "));
 }

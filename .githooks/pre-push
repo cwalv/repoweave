@@ -156,6 +156,10 @@ if command -v sccache >/dev/null 2>&1; then
   rustc_wrapper=sccache
 fi
 
+notes="$(dirname "$0")/../scripts/gate-notes.sh"
+system=$(uname -s | tr 'A-Z' 'a-z')
+skipped_kinds=""
+ran_kinds=""
 gated=""
 while read -r local_ref local_sha remote_ref remote_sha; do
   # Deletions (an all-zero sha) and anything else that does not peel to a
@@ -164,15 +168,32 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   case " $gated " in *" $commit "*) continue ;; esac
   gated="$gated $commit"
 
+  # A kind that has passed on this commit's tree, here or on the VM, is not run
+  # again; a note that cannot be read counts as no pass.
+  passed_lines=$("$notes" passed --system="$system" --commit="$commit" $(printf '%s' "$hook_kinds" | tr ',' ' ') 2>/dev/null) || passed_lines=""
+  run_kinds=""
+  for kind in $(printf '%s' "$hook_kinds" | tr ',' ' '); do
+    line=$(printf '%s\n' "$passed_lines" | grep "^$kind " | head -1)
+    if [ -n "$line" ]; then
+      set -- $line
+      echo "pre-push: $kind not run on $commit: it passed on this very tree, on $2 in $(printf '%s' "$3" | tr '_' ' '), at $4"
+      case ",$skipped_kinds," in *",$kind,"*) ;; *) skipped_kinds="${skipped_kinds:+$skipped_kinds,}$kind" ;; esac
+    else
+      run_kinds="${run_kinds:+$run_kinds,}$kind"
+      case ",$ran_kinds," in *",$kind,"*) ;; *) ran_kinds="${ran_kinds:+$ran_kinds,}$kind" ;; esac
+    fi
+  done
+  [ -n "$run_kinds" ] || continue
+
   if [ -n "$kept_held" ] && check_out_kept_dir "$commit"; then
-    echo "pre-push: gating $commit with scripts/ci-local.sh --kinds=$hook_kinds"
+    echo "pre-push: gating $commit with scripts/ci-local.sh --kinds=$run_kinds"
     if [ -d "$kept_dir/target" ]; then
       echo "pre-push: in $kept_dir, the worktree this clone keeps, building on its target/."
     else
       echo "pre-push: in $kept_dir, the worktree this clone keeps, built from nothing on this first push: minutes of silence are the gate running. Later pushes build on it and are quick."
     fi
     (cd "$kept_dir" && CARGO_TARGET_DIR="$kept_dir/target" CARGO_INCREMENTAL=1 RUSTC_WRAPPER= \
-      ./scripts/ci-local.sh --kinds="$hook_kinds") 9>&-
+      ./scripts/ci-local.sh --kinds="$run_kinds") 9>&-
   else
     if [ -n "$kept_held" ]; then
       echo "pre-push: $kept_dir could not be checked out at $commit; using a throwaway worktree."
@@ -183,10 +204,10 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     fi
     throwaway_dir=$(mktemp -d "${TMPDIR:-/tmp}/repoweave-pre-push.XXXXXX")
     git -C "$common_dir" worktree add --detach --quiet "$throwaway_dir" "$commit"
-    echo "pre-push: gating $commit with scripts/ci-local.sh --kinds=$hook_kinds"
+    echo "pre-push: gating $commit with scripts/ci-local.sh --kinds=$run_kinds"
     echo "pre-push: in $throwaway_dir, a throwaway worktree, built from nothing: minutes of silence are the gate running."
     (cd "$throwaway_dir" && CARGO_TARGET_DIR="$throwaway_dir/target" CARGO_INCREMENTAL=0 RUSTC_WRAPPER="$rustc_wrapper" \
-      ./scripts/ci-local.sh --kinds="$hook_kinds") 9>&-
+      ./scripts/ci-local.sh --kinds="$run_kinds") 9>&-
     rm -rf "$throwaway_dir"
     git -C "$common_dir" worktree prune
     throwaway_dir=""
@@ -195,7 +216,9 @@ done <<EOF
 $refs
 EOF
 
-if [ -n "$gated" ]; then
+if [ -n "$skipped_kinds" ]; then
+  echo "pre-push: all checks passed: ${ran_kinds:-nothing} ran; $skipped_kinds had passed on the same tree and did not; GitHub's CI runs the rest of the full gate: $ci_only_kinds"
+elif [ -n "$gated" ]; then
   echo "pre-push: all checks passed: $hook_kinds ran on each pushed commit; GitHub's CI runs the rest of the full gate: $ci_only_kinds"
 else
   echo "pre-push: all checks passed: no pushed ref names a commit to gate"
