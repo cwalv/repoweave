@@ -1040,7 +1040,6 @@ impl State {
                 verb_offers: &[
                     ("workweave delete", Form::C13WorkweaveDelete),
                     ("lock", Form::LockDirty),
-                    ("update --remote", Form::UpdateRemoteDirty),
                 ],
             },
             Self::EditsDriftLeftInPlace => &StateRow {
@@ -3835,7 +3834,6 @@ pub enum Form {
     RemoveUnknownKeys,
     SplitMemberBranch,
     LockDirty,
-    UpdateRemoteDirty,
     KeepRecordedHistory,
     MigrateLockDriver,
     FinishCheckoutWrite,
@@ -3916,7 +3914,7 @@ impl FormRow {
 }
 
 impl Form {
-    pub const ALL: [Form; 149] = [
+    pub const ALL: [Form; 148] = [
         Self::C1Pull,
         Self::C1UpdateRemote,
         Self::C1UpdateRemoteCommit,
@@ -4012,7 +4010,6 @@ impl Form {
         Self::OpenWorkweave,
         Self::DoctorFix,
         Self::LockDirty,
-        Self::UpdateRemoteDirty,
         Self::KeepRecordedHistory,
         Self::MigrateLockDriver,
         Self::FinishCheckoutWrite,
@@ -4740,12 +4737,6 @@ impl Form {
                 at: W::Here,
                 shipped: true,
             },
-            Self::UpdateRemoteDirty => &FormRow {
-                choice: C::RecordCommitted,
-                steps: &[Rwv("rwv update --remote --dirty")],
-                at: W::Here,
-                shipped: true,
-            },
             Self::KeepRecordedHistory => &FormRow {
                 choice: C::KeepRecordedHistory,
                 steps: &[RerunWithout("--history")],
@@ -5123,8 +5114,7 @@ impl Form {
             | Self::C7PushRepo
             | Self::C11SetBranchNew
             | Self::C18
-            | Self::LockDirty
-            | Self::UpdateRemoteDirty => Some(Scope::Member),
+            | Self::LockDirty => Some(Scope::Member),
             _ => None,
         }
     }

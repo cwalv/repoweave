@@ -2455,7 +2455,6 @@ pub fn run() -> anyhow::Result<()> {
             merge_upstream,
             reset_to_upstream,
             do_continue,
-            dirty,
             commit,
             message,
             project,
@@ -2502,7 +2501,6 @@ pub fn run() -> anyhow::Result<()> {
                 let commit = commit.then(|| lock::CommitMessage::from_flag(message));
                 update_remote::run_update_remote(
                     &ctx,
-                    dirty,
                     commit,
                     output,
                     remote_selection,

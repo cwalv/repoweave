@@ -350,33 +350,81 @@ fn a_switch_is_refused_over_a_lock_file_somebody_removed() {
     assert_eq!(branch(&project), "main");
 }
 
+/// The second member with a tracked `other.txt` that its upstream's new tip
+/// leaves alone, one commit behind that tip, and the tip.
+fn behind_its_upstream() -> (Weave, String) {
+    let weave = Weave::new();
+    let lib = weave.lib();
+    write(&lib, "other.txt", "other\n");
+    git_in(&lib, &["add", "-A"]);
+    git_in(&lib, &["commit", "-qm", "another file"]);
+    weave.done(&["lock", "--commit"]);
+    commit_the_new_file(&lib);
+    git_in(&lib, &["push", "-q", "origin", "main"]);
+    let upstream = git_in(&lib, &["rev-parse", "HEAD"]);
+    git_in(&lib, &["reset", "-q", "--hard", "HEAD~1"]);
+    (weave, upstream)
+}
+
 #[test]
-fn a_member_is_reset_past_an_edit_off_its_way_only_where_the_lock_is_written_over_one() {
-    for dirty in [false, true] {
-        let weave = Weave::new();
+fn an_update_from_the_remote_goes_past_an_edit_off_its_way_and_writes_the_lock() {
+    let plain: &[&str] = &["update", "--remote"];
+    let reset: &[&str] = &["update", "--remote", "--reset-to-upstream", LIB];
+    for args in [plain, &["update", "--remote", "--commit"], reset] {
+        let (weave, upstream) = behind_its_upstream();
         let lib = weave.lib();
-        write(&lib, "other.txt", "other\n");
-        git_in(&lib, &["add", "-A"]);
-        git_in(&lib, &["commit", "-qm", "another file"]);
-        weave.done(&["lock", "--commit"]);
-        commit_the_new_file(&lib);
-        git_in(&lib, &["push", "-q", "origin", "main"]);
-        let upstream = git_in(&lib, &["rev-parse", "HEAD"]);
-        git_in(&lib, &["reset", "-q", "--hard", "HEAD~1"]);
-        git_in(&lib, &["commit", "-q", "--allow-empty", "-m", "mine"]);
-        let stood = git_in(&lib, &["rev-parse", "HEAD"]);
+        if args == reset {
+            git_in(&lib, &["commit", "-q", "--allow-empty", "-m", "mine"]);
+        }
         write(&lib, "other.txt", "an edit\n");
 
-        let reset = ["update", "--remote", "--reset-to-upstream", LIB];
-        let (said, stands) = if dirty {
-            (weave.done(&[&reset[..], &["--dirty"]].concat()), upstream)
-        } else {
-            (weave.refused(&reset), stood)
-        };
+        let said = weave.done(args);
 
-        assert_eq!(git_in(&lib, &["rev-parse", "main"]), stands, "{said}");
-        assert_eq!(branch(&lib), "main", "{said}");
+        assert_eq!(git_in(&lib, &["rev-parse", "main"]), upstream, "{said}");
         assert_eq!(read(&lib, "other.txt"), "an edit\n", "{said}");
-        assert!(!weave.root().join(".rwv-op").exists(), "{said}");
+        assert!(
+            read(&weave.project(), "rwv.lock").contains(&upstream),
+            "{said}"
+        );
     }
+}
+
+#[test]
+fn an_update_from_the_remote_leaves_a_member_with_an_edit_in_its_way_and_the_lock() {
+    let (weave, _) = behind_its_upstream();
+    let lib = weave.lib();
+    let stood = git_in(&lib, &["rev-parse", "HEAD"]);
+    let lock = read(&weave.project(), "rwv.lock");
+    write(&lib, "README", "an edit\n");
+
+    let said = weave.refused(&["update", "--remote"]);
+
+    assert_eq!(git_in(&lib, &["rev-parse", "main"]), stood, "{said}");
+    assert_eq!(read(&lib, "README"), "an edit\n", "{said}");
+    assert_eq!(read(&weave.project(), "rwv.lock"), lock, "{said}");
+}
+
+/// The member that is asked last holds a file both moved and edited; the one
+/// before it has a new commit to take in.
+#[test]
+fn an_update_from_the_remote_moves_no_member_where_one_was_moved_from_outside_and_edited() {
+    let weave = Weave::new();
+    let (app, lib) = (weave.root().join(APP), weave.lib());
+    let stood = git_in(&app, &["rev-parse", "HEAD"]);
+    commit_the_new_file(&app);
+    git_in(&app, &["push", "-q", "origin", "main"]);
+    git_in(&app, &["reset", "-q", "--hard", "HEAD~1"]);
+    let old = git_in(&lib, &["rev-parse", "HEAD"]);
+    commit_the_new_file(&lib);
+    git_in(&lib, &["push", "-q", "origin", "main"]);
+    let new = git_in(&lib, &["rev-parse", "HEAD"]);
+    git_in(&lib, &["reset", "-q", "--hard", &old]);
+    git_in(&lib, &["update-ref", "refs/heads/main", &new]);
+    write(&lib, "README", "an edit\n");
+
+    let said = weave.refused(&["update", "--remote"]);
+
+    assert!(said.contains("moved and edited"), "{said}");
+    assert_eq!(git_in(&app, &["rev-parse", "main"]), stood, "{said}");
+    assert_eq!(read(&lib, "README"), "an edit\n", "{said}");
 }

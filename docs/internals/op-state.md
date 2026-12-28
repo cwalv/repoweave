@@ -109,7 +109,7 @@ is the operator's, and is not stored).
 | `reset_to_upstream` | The repos `--reset-to-upstream` named, spelled as an operand |
 | `roles` | The `--role` selection `--continue` re-applies |
 | `repos` | The `--repo` selection `--continue` re-applies |
-| `dirty` | `update --remote --dirty` was passed |
+| `dirty` | Always `false`, and read by nothing. It goes with the next change that moves the schema's number |
 | `commit` | `update --remote --commit` was passed |
 | `message` | The `-m` message for `--commit`, or `null` |
 | `no_materialize` | `--no-materialize` was passed |

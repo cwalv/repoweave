@@ -11221,7 +11221,8 @@ pub enum HeldVerb {
 
 /// A seat holding a file both moved and edited, judged by `verb`: it names
 /// the checkout `moved and edited`, offers no commit, and the printed merge
-/// clears the state, after which the verb judges the merged edit `dirty`.
+/// clears the state, after which the verb judges the merged edit `dirty`,
+/// or goes past it where it moves nothing over an edit.
 pub fn moved_and_edited_judged_by(verb: HeldVerb) -> Scenario {
     let me = ww("me");
     let (at, args): (Place, &[&str]) = match verb {
@@ -11288,8 +11289,10 @@ pub fn moved_and_edited_judged_by(verb: HeldVerb) -> Scenario {
         )
         .expect(Exit::Succeeds),
     ]);
-    if verb != HeldVerb::Doctor {
-        steps.push(Step::rwv(&at, args).expect(Exit::refuses(Repo::Lib, State::EditsDirty)));
+    match verb {
+        HeldVerb::Doctor => {}
+        HeldVerb::UpdateRemote => steps.push(Step::rwv(&at, args).expect(Exit::Succeeds)),
+        _ => steps.push(Step::rwv(&at, args).expect(Exit::refuses(Repo::Lib, State::EditsDirty))),
     }
     scenario(
         match verb {
@@ -11309,8 +11312,8 @@ pub fn moved_and_edited_judged_by(verb: HeldVerb) -> Scenario {
 /// tip's content, with `other.txt` edited, judged by `verb`. A verb that
 /// judges edits refreshes the drift first and judges `other.txt` alone
 /// `dirty`, so each choice it prints sets aside the edit and not the move's
-/// reverse. Two write nothing: plain doctor names the drift as drift, and a
-/// delete refuses naming the refresh.
+/// reverse. `update --remote` goes past the edit. Two write nothing: plain
+/// doctor names the drift as drift, and a delete refuses naming the refresh.
 pub fn plain_drift_judged_by(verb: HeldVerb) -> Scenario {
     let me = ww("me");
     let (at, args): (Place, &[&str]) = match verb {
@@ -11384,6 +11387,16 @@ pub fn plain_drift_judged_by(verb: HeldVerb) -> Scenario {
         ]);
         return scenario("plain drift, judged by workweave delete", steps);
     }
+    if verb == HeldVerb::UpdateRemote {
+        steps.extend([
+            Step::rwv(&at, args)
+                .expect(Exit::Succeeds)
+                .claim(Claim::OutputContains("refreshed drift")),
+            stale_untouched.expect(Exit::Succeeds),
+            Step::git(&me, Repo::Lib, &["grep", "-q", "mine", "--", "other.txt"]),
+        ]);
+        return scenario("plain drift, judged by update --remote", steps);
+    }
     let refused = || {
         Step::rwv(&at, args)
             .expect(Exit::refuses(Repo::Lib, State::EditsDirty))
@@ -11394,14 +11407,9 @@ pub fn plain_drift_judged_by(verb: HeldVerb) -> Scenario {
         refused().claim(Claim::OutputContains("refreshed drift")),
         stale_untouched.expect(Exit::Succeeds),
     ]);
-    let recorded_past = match verb {
-        HeldVerb::Lock => Some("rwv lock --dirty"),
-        HeldVerb::UpdateRemote => Some("rwv update --remote --dirty"),
-        _ => None,
-    };
-    if let Some(choice) = recorded_past {
+    if verb == HeldVerb::Lock {
         steps.extend([
-            Step::rwv_printed(&at, choice).expect(Exit::Succeeds),
+            Step::rwv_printed(&at, "rwv lock --dirty").expect(Exit::Succeeds),
             refused().claim(Claim::OutputLacks("refreshed drift")),
         ]);
     }
@@ -11421,10 +11429,11 @@ pub fn plain_drift_judged_by(verb: HeldVerb) -> Scenario {
         match verb {
             HeldVerb::Lock => "plain drift, judged by lock",
             HeldVerb::LockCommit => "plain drift, judged by lock --commit",
-            HeldVerb::UpdateRemote => "plain drift, judged by update --remote",
             HeldVerb::Switch => "plain drift, judged by switch",
             HeldVerb::Sync => "plain drift, judged by sync",
-            HeldVerb::Doctor | HeldVerb::WorkweaveDelete => unreachable!("returned above"),
+            HeldVerb::UpdateRemote | HeldVerb::Doctor | HeldVerb::WorkweaveDelete => {
+                unreachable!("returned above")
+            }
         },
         steps,
     )

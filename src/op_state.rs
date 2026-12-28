@@ -430,6 +430,7 @@ pub struct TakeInRecord {
     pub reset_to_upstream: Vec<String>,
     pub roles: Vec<String>,
     pub repos: Vec<String>,
+    /// Always `false`; a record without it would be of another schema.
     pub dirty: bool,
     pub commit: bool,
     pub message: Option<String>,

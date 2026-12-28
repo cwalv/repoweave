@@ -45,6 +45,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 
 - `rwv land --continue` takes no `--discard-unlanded`, `--discard-unpublished` or `--discard-unrecognized`. Run the `rwv workweave delete` line that the landing prints, which takes them.
 - `rwv member remove` takes no `--delete-shared-clone` or `--discard-unpublished`. A clone that something holds stays, and the output names what.
+- `rwv update --remote` takes no `--dirty`. An edit in a member no longer keeps the lock from being written.
 - `rwv materialize` takes no `--adopt-drifted` or `--regenerate-drifted`. Plain `rwv materialize` goes on from a changed `Cargo.lock`; `rwv materialize --regenerate` makes every lock file from nothing.
 
 **A command does less, at the same exit status:**
@@ -68,7 +69,8 @@ What a script or a colleague notices, one line each. The entries below say more.
 
 - `rwv update`, with `--remote` too: a member moves along though a submodule in it has an edit, a new file or a commit of its own. The submodule stays where it is, and the output names it.
 - `rwv switch`, `rwv update` and `rwv pull`: over a new file with the very bytes the move brings.
-- `rwv pull --reset-to-upstream`, and `rwv update --remote --reset-to-upstream` with `--dirty`: over an edit in a file the move doesn't write. The edit stays.
+- `rwv update --remote`: over an edit in a file the move doesn't write, and over a submodule that stays where it stands. The lock is written, exit 0; it was 1, with the member moved and no lock.
+- `rwv pull --reset-to-upstream` and `rwv update --remote --reset-to-upstream`: over an edit in a file the move doesn't write. The edit stays.
 
 **In `--json`:** `rwv update --remote` has `left_pins`, and `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart. In `rwv sync` and `rwv land`, `prune-refused` has `holds`, `listed_by` and `remove` in place of `refusal`, `refused` and `message`. The finding `stale-checkout-registration` can have the `sub_kind` `record-held`, with `held_by`, and `workweave-drift` can have `link-in-place`, where it said `missing` or `missing-unfetched`.
 
@@ -169,12 +171,21 @@ was, though the move changes only the commit the member records for it. Now the 
 moves and the submodule stays where it is. The output names it, and warns that until it
 is moved `git commit --all` in the member records the commit the submodule stands on.
 
+### Changed: `rwv update --remote` no longer stops half-way over an edit the move doesn't touch
+
+With an uncommitted edit anywhere in a member, `rwv update --remote` moved the member and then
+refused to write the lock, unless you gave `--dirty`. Now the edit stays as it is, the member
+moves, and the lock records the commit it is at; `--dirty` is gone. An edit in a file
+the move would write still keeps the member where it is, and the lock isn't written.
+
+A member whose branch was moved from another checkout, with an edit in a file that move
+changed, is refused before any member moves; it was after.
+
 ### Changed: a reset to the upstream leaves edits that aren't in its way
 
-`rwv pull --reset-to-upstream` refused over any edit in the checkout, and so did
-`rwv update --remote --reset-to-upstream`, with `--dirty` too. The first, and the second
-with `--dirty`, refuse now only where the edit is in a file the move writes, and the
-others stay as they are.
+`rwv pull --reset-to-upstream` and `rwv update --remote --reset-to-upstream` refused over
+any edit in the checkout. They refuse now only where the edit is in a file the move
+writes, and the others stay as they are.
 
 ### Fixed: `rwv cherry-pick` leaves a pin you set by name yours
 

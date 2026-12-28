@@ -366,7 +366,7 @@ fn update_reports_breach_it_newly_created() {
     advance_member_go_version(&fx.member_bare, "1.26");
 
     let output = rwv()
-        .args(["update", "--remote", "--dirty"])
+        .args(["update", "--remote"])
         .current_dir(&fx.workspace)
         .output()
         .expect("rwv update should run");
@@ -402,7 +402,7 @@ fn update_silent_when_advance_keeps_members_compatible() {
     advance_member_go_version(&fx.member_bare, "1.24");
 
     let output = rwv()
-        .args(["update", "--remote", "--dirty"])
+        .args(["update", "--remote"])
         .current_dir(&fx.workspace)
         .output()
         .expect("rwv update should run");

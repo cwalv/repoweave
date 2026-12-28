@@ -487,7 +487,7 @@ pub enum Commands {
         /// With --remote, merge each acted-on member branch that has diverged from its upstream, first parent the upstream. A branch no checkout has attached merges as refs, and the lock records the merge, which a checkout detached at a commit the merge holds follows, while a checkout on another branch refuses, naming `rwv update`; a member branch a commit of the project branch's unpushed range declares, which `push` publishes, named `--repo <repo>:<branch>`, merges as refs too, touching no working tree. Runs under an operation record: a conflict stops it, `--continue` resumes it, and `rwv abort` puts everything back
         #[arg(long, requires = "remote")]
         merge_upstream: bool,
-        /// With --remote, move this member's branch to its upstream, keeping the tip it leaves in a restore point. `<repo>` moves the branch this workspace expects for that member; `<repo>:<branch>` moves that one other branch, which a commit of the project branch's unpushed range declares and no checkout holds, moved as refs. Repeat the flag per repo; refused where the upstream is gone, a record lands into the branch, or the checkout has edits
+        /// With --remote, move this member's branch to its upstream, keeping the tip it leaves in a restore point. `<repo>` moves the branch this workspace expects for that member; `<repo>:<branch>` moves that one other branch, which a commit of the project branch's unpushed range declares and no checkout holds, moved as refs. Repeat the flag per repo; refused where the upstream is gone, a record lands into the branch, or the checkout has edits the move would overwrite
         #[arg(long, value_name = "REPO", requires = "remote")]
         reset_to_upstream: Vec<crate::manifest::ResetOperand>,
         /// With --remote, resume the update a conflict stopped, from the workspace it runs in
@@ -495,9 +495,6 @@ pub enum Commands {
         do_continue: bool,
         #[command(flatten)]
         consent: ContinueConsent,
-        /// Record each member's committed HEAD although it has uncommitted changes to tracked files. The lock then pins a commit that does not hold those edits, so a clone from it reproduces the members without them
-        #[arg(long, requires = "remote")]
-        dirty: bool,
         /// Commit rwv.lock together with the integration files regenerated against the new tips, and with rwv.toml when it has uncommitted changes
         #[arg(long, requires = "remote")]
         commit: bool,

@@ -176,9 +176,15 @@ For each repo in the active project's manifest it runs the pruning fetch of the
 repo's object store (the one `rwv fetch` runs, under the store's fetch claim, but
 leaving the repo's tags as they are), resolves the manifest's `branch` on the remote, advances the
 checkout onto it, moves the member's submodules to the commits it records, and then
-records the new tips in `rwv.lock`. A submodule with an ignored file in the way is left
-where it stands, with a warning, and the lock is not written over it. So is one that
-holds edits, new files or commits of its own; its member advances all the same.
+records the new tips in `rwv.lock`. A submodule with an ignored file in the way, or one
+that holds edits, new files or commits of its own, is left where it stands, with a
+warning; its member advances all the same, and the lock records the member's new tip.
+
+An uncommitted change in a member stays as it is and out of the lock, which records the
+commit the member is at. A member with one in a file the move would write stays where it
+is, and the lock is not written. Files that a move of the branch from another checkout
+left behind are brought along first; where one of them was edited too, the run refuses
+before any member moves.
 
 ### What the lock records
 
@@ -228,8 +234,7 @@ upstream (first parent the upstream; a branch no checkout has attached merges as
 refs, and a conflict there is refused), and
 `--reset-to-upstream <repo>` moves it to its upstream after keeping the tip it
 leaves in a restore point, refusing where the upstream is gone, a record lands into the
-branch, or the checkout has edits; with `--dirty`, only edits the move would
-overwrite. Where that branch is checked out nowhere and
+branch, or the checkout has edits the move would overwrite. Where that branch is checked out nowhere and
 holds its upstream's tip, by the merge, the reset or already, the lock records
 the branch's tip, and a checkout detached at a commit that tip holds, or at the
 tip the reset left, moves to it, still detached. A checkout attached to another
@@ -255,7 +260,7 @@ stay out of the commit and as they are, recorded for the next commit or not, nam
 ```
 rwv update [--project <name>] [--role <role>]...
            [--repo <selector>]... [-j <n>] [--json] [--no-materialize]
-rwv update --remote [--dirty] [--commit [-m <MSG>]]
+rwv update --remote [--commit [-m <MSG>]]
            [--merge-upstream] [--reset-to-upstream <repo>[:<branch>]]...
            [--project <name>] [--role <role>]... [--repo <selector>]...
            [-j <n>] [--json] [--no-materialize]
@@ -287,8 +292,6 @@ rwv update --remote --continue
   finished, because the checkout moved since. The checkout is left as it
   stands, what the write held is kept as a restore point (`rwv restore-point
   list`), and the operation goes on.
-- `--dirty` — with `--remote`: allow recording the lock with uncommitted
-  changes in repos.
 - `--commit` — with `--remote`: commit the new `rwv.lock` in the project repo,
   together with the integration files regenerated against the new tips and with
   `rwv.toml` when it has uncommitted changes, under an auto-generated message

@@ -278,10 +278,10 @@ fn an_unbound_choice_leaves_only_operator_chosen_placeholders() {
     );
 }
 
-/// `--dirty` is offered for a member's edits at the two verbs that take it,
-/// and never for the project repo's or at another verb.
+/// `--dirty` is offered for a member's edits at the verb that takes it, and
+/// never for the project repo's or at another verb.
 #[test]
-fn dirty_is_offered_for_a_members_edits_at_lock_and_update_remote_only() {
+fn dirty_is_offered_for_a_members_edits_at_lock_only() {
     let vcs = repoweave::git::git_vcs();
     let lines = |judging: repoweave::diagnosis::Judging| {
         let mut report = Report::default();
@@ -296,8 +296,8 @@ fn dirty_is_offered_for_a_members_edits_at_lock_and_update_remote_only() {
         })
     };
     assert!(member(Some("lock")).contains("    rwv lock --dirty\n"));
-    assert!(member(Some("update --remote")).contains("    rwv update --remote --dirty\n"));
-    for verb in [None, Some("sync"), Some("workweave delete"), Some("pull")] {
+    let others = ["update --remote", "sync", "workweave delete", "pull"];
+    for verb in [None].into_iter().chain(others.map(Some)) {
         assert!(!member(verb).contains("--dirty"), "{verb:?}");
     }
     for verb in ["lock", "update --remote"] {

@@ -206,7 +206,7 @@ fn update_remote_role_filter_only_advances_matching_role() {
     assert_ne!(new_p_sha, new_d_sha);
 
     rwv()
-        .args(["update", "--remote", "--role", "owned", "--dirty"])
+        .args(["update", "--remote", "--role", "owned"])
         .current_dir(&ws.workspace)
         .assert()
         .success();
@@ -249,7 +249,7 @@ fn update_remote_repo_exact_filter_advances_only_that_path() {
     let new_b_sha = advance_bare_main(b_bare);
 
     rwv()
-        .args(["update", "--remote", "--repo", "local/org/a", "--dirty"])
+        .args(["update", "--remote", "--repo", "local/org/a"])
         .current_dir(&ws.workspace)
         .assert()
         .success();
@@ -281,13 +281,7 @@ fn update_remote_repo_glob_filter_advances_matching() {
         .collect();
 
     rwv()
-        .args([
-            "update",
-            "--remote",
-            "--repo",
-            "glob:local/org/*",
-            "--dirty",
-        ])
+        .args(["update", "--remote", "--repo", "glob:local/org/*"])
         .current_dir(&ws.workspace)
         .assert()
         .success();
@@ -324,13 +318,7 @@ fn update_remote_repo_regex_filter_advances_matching() {
         .collect();
 
     rwv()
-        .args([
-            "update",
-            "--remote",
-            "--repo",
-            "re:^local/cwalv/",
-            "--dirty",
-        ])
+        .args(["update", "--remote", "--repo", "re:^local/cwalv/"])
         .current_dir(&ws.workspace)
         .assert()
         .success();
@@ -373,7 +361,6 @@ fn update_remote_role_and_repo_selectors_union() {
             "owned",
             "--repo",
             "local/external/dep",
-            "--dirty",
         ])
         .current_dir(&ws.workspace)
         .assert()
@@ -413,7 +400,7 @@ fn update_remote_missing_clone_names_rwv_update_repair_verb() {
     std::fs::write(project_dir.join("rwv.toml"), manifest).unwrap();
 
     let output = rwv()
-        .args(["update", "--remote", "--dirty"])
+        .args(["update", "--remote"])
         .current_dir(&ws.workspace)
         .output()
         .expect("failed to spawn rwv update");
@@ -516,7 +503,7 @@ fn update_prune_detects_deleted_branch_with_actionable_message() {
 
     // rwv update must fail and produce a house-pattern error.
     let output = rwv()
-        .args(["update", "--remote", "--dirty"])
+        .args(["update", "--remote"])
         .current_dir(&ws.workspace)
         .output()
         .expect("failed to spawn rwv update");
@@ -573,7 +560,7 @@ fn update_prune_does_not_break_normal_update() {
     let new_sha = advance_bare_main(bare);
 
     rwv()
-        .args(["update", "--remote", "--dirty"])
+        .args(["update", "--remote"])
         .current_dir(&ws.workspace)
         .assert()
         .success();
@@ -634,7 +621,7 @@ fn update_prune_does_not_lose_lock_pinned_sha() {
     // (git prune/gc would be needed to actually remove it, which rwv never
     // calls). Confirm update succeeds.
     rwv()
-        .args(["update", "--remote", "--dirty"])
+        .args(["update", "--remote"])
         .current_dir(&ws.workspace)
         .assert()
         .success();

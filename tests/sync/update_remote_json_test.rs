@@ -305,7 +305,7 @@ fn update_json_envelope_emitted_under_j1() {
     let new_sha = advance_bare_main(bare);
 
     let assert = rwv()
-        .args(["update", "--remote", "--dirty", "--json", "-j", "1"])
+        .args(["update", "--remote", "--json", "-j", "1"])
         .current_dir(&ws.workspace)
         .assert()
         .success();
@@ -355,7 +355,7 @@ fn update_json_is_one_envelope_whatever_the_worker_count() {
             advance_bare_main(bare);
         }
         let out = rwv()
-            .args(["update", "--remote", "--dirty", "--json", "-j", jobs])
+            .args(["update", "--remote", "--json", "-j", jobs])
             .current_dir(&ws.workspace)
             .assert()
             .success();
@@ -378,7 +378,7 @@ fn update_json_up_to_date_when_already_at_head() {
     // Do NOT advance the bare — repo is already at branch HEAD.
 
     let assert = rwv()
-        .args(["update", "--remote", "--dirty", "--json", "-j", "1"])
+        .args(["update", "--remote", "--json", "-j", "1"])
         .current_dir(&ws.workspace)
         .assert()
         .success();
@@ -417,7 +417,7 @@ fn update_json_tagged_member_at_tip_is_up_to_date_with_commit_ids() {
     let head = common::git_in(&clone, &["rev-parse", "HEAD"]);
 
     let assert = rwv()
-        .args(["update", "--remote", "--dirty", "--json", "-j", "1"])
+        .args(["update", "--remote", "--json", "-j", "1"])
         .current_dir(&ws.workspace)
         .assert()
         .success();

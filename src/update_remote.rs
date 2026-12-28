@@ -129,8 +129,8 @@ impl LeftPinOutput {
 /// 3. Checkout that revision in the local clone.
 ///
 /// After all repos are advanced, record the tips of the members the filter
-/// selects in `rwv.lock`, every other pin as it was; `dirty` controls whether
-/// to bypass the uncommitted-changes check of the members recorded.
+/// selects in `rwv.lock`, every other pin as it was. A member's uncommitted
+/// changes stay as they are and out of the lock.
 ///
 /// The enabled integrations then re-author their managed/generated content
 /// against the advanced tree, so it can be committed alongside the lock. This
@@ -151,7 +151,6 @@ impl LeftPinOutput {
 #[allow(clippy::too_many_arguments)]
 pub fn run_update_remote(
     ctx: &WorkspaceContext,
-    dirty: bool,
     commit: Option<lock::CommitMessage>,
     output: OutputMode,
     selection: &Selection,
@@ -168,16 +167,14 @@ pub fn run_update_remote(
         views.enter_operation(op.id.clone());
     }
     let record_selection;
-    let (dirty, commit, selection, opts, state) = match (take, resumed) {
+    let (commit, selection, opts, state) = match (take, resumed) {
         (Take::Fresh(flags, wire), None) => (
-            dirty,
             commit,
             selection,
             opts,
             State {
                 flags,
                 wire,
-                dirty,
                 committing: None,
                 resumed: None,
             },
@@ -185,7 +182,6 @@ pub fn run_update_remote(
         (_, Some((op, _, record))) => {
             record_selection = Selection::parse(&record.roles, &record.repos)?;
             (
-                record.dirty,
                 record
                     .commit
                     .then(|| lock::CommitMessage::from_flag(record.message.clone())),
@@ -197,7 +193,6 @@ pub fn run_update_remote(
                 State {
                     flags: Flags::default().recorded(&record),
                     wire: Wire::default(),
-                    dirty: record.dirty,
                     committing: None,
                     resumed: Some((op, record)),
                 },
@@ -228,7 +223,6 @@ pub fn run_update_remote(
         ctx,
         &project_name,
         workweave_dir.as_deref(),
-        dirty,
         commit,
         output,
         selection,
@@ -255,7 +249,6 @@ pub struct Wire {
 struct State {
     flags: Flags,
     wire: Wire,
-    dirty: bool,
     committing: Option<Option<String>>,
     resumed: Option<(Op, TakeInRecord)>,
 }
@@ -376,6 +369,36 @@ struct WorkItem {
     planned: Option<crate::url_remote::Planned>,
 }
 
+/// Brings along the files a member's branch left behind where it was moved
+/// from outside, and refuses over those that were edited too. Every member is
+/// asked before one moves.
+fn settle_member_drift(
+    views: &crate::views::Views,
+    aligner: &crate::alignment::Aligner,
+    items: &[WorkItem],
+) -> anyhow::Result<()> {
+    let mut report = crate::diagnosis::Report::default();
+    for item in items {
+        let dir = item.checkout.path();
+        let vcs = item.vcs.as_ref();
+        let member = crate::alignment::Member {
+            path: &item.repo_path,
+            entry: &item.entry,
+            dir,
+            vcs,
+        };
+        if item.old.is_none()
+            || views.files_stand_at_head(vcs, dir)
+            || aligner.stand_in(views, &member).is_some()
+        {
+            continue;
+        }
+        let held = JudgedCheckout::here(&item.repo_path, dir).held_by_drift(vcs, views)?;
+        report.extend(held.map(|held| held.member().judge(vcs)));
+    }
+    report.into_result()
+}
+
 /// Internal: do the update for a specific project under `ctx.active_path()`.
 #[allow(clippy::too_many_arguments)]
 fn update_for_project(
@@ -383,7 +406,6 @@ fn update_for_project(
     ctx: &WorkspaceContext,
     project_name: &ProjectName,
     workweave_dir: Option<&Path>,
-    dirty: bool,
     commit: Option<lock::CommitMessage>,
     output: OutputMode,
     selection: &Selection,
@@ -515,6 +537,9 @@ fn update_for_project(
         )?,
         workweave_dir.is_some(),
     )?;
+    if state.resumed.is_none() {
+        settle_member_drift(views, &aligner, &work_items)?;
+    }
     let settled = settle_diverged(
         views,
         ctx,
@@ -710,7 +735,7 @@ fn update_for_project(
         &lock::Relocking {
             verb: "update --remote",
             acting: filter,
-            dirty,
+            dirty: true,
             first_pins: lock::FirstPins::Taken,
             unaligned: lock::Unaligned::Placed,
             whole: lock::WholeFile::default(),
@@ -1817,11 +1842,10 @@ fn settle_diverged(
             };
             let member = JudgedCheckout::here(&item.repo_path, dir);
             let held = match d.site {
-                Site::Checkout(_) if state.dirty => {
+                Site::Checkout(_) => {
                     let (held, _) = member.held_on_the_way(vcs, views, tip.id(), None, &[])?;
                     held
                 }
-                Site::Checkout(_) => member.held_by_edits(vcs, views, Counting::Tracked)?,
                 Site::Refs(_) => member.held_by_operation(vcs, views)?,
             };
             crate::merge_upstream::judge_dependents(
@@ -2006,7 +2030,6 @@ fn settle_diverged(
             let mut record = state.flags.to_record();
             record.roles = state.wire.roles.clone();
             record.repos = state.wire.repos.clone();
-            record.dirty = state.dirty;
             record.commit = state.committing.is_some();
             record.message = state.committing.clone().flatten();
             record.no_materialize = state.wire.no_materialize;

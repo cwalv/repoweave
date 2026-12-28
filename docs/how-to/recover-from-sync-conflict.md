@@ -131,7 +131,7 @@ Take the upstream's branch when yours is not wanted:
 rwv pull --reset-to-upstream
 ```
 
-The branch moves to its upstream and the tip it leaves is kept as a restore point, which [Recover work an abort, a delete or a reset discarded](./recover-discarded-work.md) reads back. It refuses where the checkout has uncommitted edits.
+The branch moves to its upstream and the tip it leaves is kept as a restore point, which [Recover work an abort, a delete or a reset discarded](./recover-discarded-work.md) reads back. It refuses where the move would overwrite an uncommitted edit.
 
 A member branch that diverged from its upstream is the same choice at `rwv update --remote`: `--merge-upstream` merges each acted-on member branch with its upstream, `--reset-to-upstream <repo>` moves the one it names to its upstream after keeping the tip it leaves in a restore point, and `rwv update --remote --continue` resumes a conflict it stopped on.
 

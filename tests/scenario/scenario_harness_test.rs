@@ -7453,7 +7453,7 @@ fn lock_commit_refreshes_plain_drift_and_judges_only_the_edit_left() {
 }
 
 #[test]
-fn update_remote_refreshes_plain_drift_and_judges_only_the_edit_left() {
+fn update_remote_refreshes_plain_drift_and_goes_past_the_edit_left() {
     runner::run(scenarios::plain_drift_judged_by(
         scenarios::HeldVerb::UpdateRemote,
     ))

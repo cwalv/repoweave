@@ -204,7 +204,7 @@ fn update_re_snapshots_lock_from_branch_head() {
     assert_ne!(initial_lock_sha, new_remote_head);
 
     rwv()
-        .args(["update", "--remote", "--dirty"])
+        .args(["update", "--remote"])
         .current_dir(&ws.workspace)
         .assert()
         .success();
@@ -257,7 +257,7 @@ fn update_remote_advances_lock_while_clone_does_not() {
     assert_ne!(initial_lock_sha_update, new_head_update);
 
     rwv()
-        .args(["update", "--remote", "--dirty"])
+        .args(["update", "--remote"])
         .current_dir(&ws_update.workspace)
         .assert()
         .success();
@@ -374,7 +374,7 @@ fn update_dash_j_parallel_advances_all_and_emits_prefix() {
     }
 
     let output = rwv()
-        .args(["update", "--remote", "--dirty", "-j", "2"])
+        .args(["update", "--remote", "-j", "2"])
         .current_dir(&ws.workspace)
         .output()
         .expect("rwv update -j 2");
@@ -430,7 +430,7 @@ fn update_json_emits_envelope_under_j1() {
     let new_sha = advance_bare_main(bare);
 
     let assert = rwv()
-        .args(["update", "--remote", "--dirty", "--json", "-j", "1"])
+        .args(["update", "--remote", "--json", "-j", "1"])
         .current_dir(&ws.workspace)
         .assert()
         .success();
@@ -488,7 +488,7 @@ fn update_json_emits_the_envelope_under_j_gt_1() {
     }
 
     let assert = rwv()
-        .args(["update", "--remote", "--dirty", "--json", "-j", "2"])
+        .args(["update", "--remote", "--json", "-j", "2"])
         .current_dir(&ws.workspace)
         .assert()
         .success();
@@ -552,7 +552,7 @@ fn update_commit_lands_generated_files_in_the_lock_commit() {
     advance_bare_main_adding_go_mod(bare, "example.com/a");
 
     rwv()
-        .args(["update", "--remote", "--dirty", "--commit"])
+        .args(["update", "--remote", "--commit"])
         .current_dir(&ws.workspace)
         .assert()
         .success();
@@ -591,13 +591,7 @@ fn update_filtered_commit_is_lock_only() {
     advance_bare_main_adding_go_mod(bare, "example.com/a");
 
     rwv()
-        .args([
-            "update",
-            "--remote",
-            "--dirty",
-            "--commit",
-            "--repo=local/org/a",
-        ])
+        .args(["update", "--remote", "--commit", "--repo=local/org/a"])
         .current_dir(&ws.workspace)
         .assert()
         .success();
@@ -626,7 +620,7 @@ fn update_commit_leaves_unrelated_dirt_out_of_its_commit() {
     advance_bare_main(bare);
 
     rwv()
-        .args(["update", "--remote", "--dirty", "--commit"])
+        .args(["update", "--remote", "--commit"])
         .current_dir(&ws.workspace)
         .assert()
         .success()
@@ -663,7 +657,7 @@ fn update_commit_leaves_out_a_renames_removal_onto_an_authored_path() {
     advance_bare_main(bare);
 
     rwv()
-        .args(["update", "--remote", "--dirty", "--commit"])
+        .args(["update", "--remote", "--commit"])
         .current_dir(&ws.workspace)
         .assert()
         .success()
@@ -690,7 +684,7 @@ fn update_commit_skips_a_gitignored_generated_file() {
     advance_bare_main_adding_go_mod(bare, "example.com/a");
 
     rwv()
-        .args(["update", "--remote", "--dirty", "--commit"])
+        .args(["update", "--remote", "--commit"])
         .current_dir(&ws.workspace)
         .assert()
         .success();
@@ -721,7 +715,7 @@ fn update_commit_carries_a_modified_manifest() {
     advance_bare_main(bare);
 
     rwv()
-        .args(["update", "--remote", "--dirty", "--commit"])
+        .args(["update", "--remote", "--commit"])
         .current_dir(&ws.workspace)
         .assert()
         .success();
@@ -751,7 +745,6 @@ fn update_commit_message_flag_replaces_the_generated_summary() {
         .args([
             "update",
             "--remote",
-            "--dirty",
             "--commit",
             "--message",
             "bump alpha's members",

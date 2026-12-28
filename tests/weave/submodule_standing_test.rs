@@ -723,17 +723,12 @@ fn a_seats_submodule_has_the_copies_its_remote_has_and_no_branch_of_the_primarys
 #[test]
 fn an_update_takes_the_member_along_and_leaves_a_submodule_with_work_of_a_persons() {
     let update: &[&str] = &["update"];
-    let cases = [
-        (update, false),
-        (update, true),
-        (&["update", "--remote"], false),
-        (&["update", "--remote"], true),
-    ];
-    for (verb, new_file) in cases {
+    let remote: &[&str] = &["update", "--remote"];
+    let works = [Some("lib.txt"), Some("mine.txt"), None];
+    for (verb, work) in works.iter().flat_map(|w| [(update, *w), (remote, *w)]) {
         let seat = seat();
         let canonical = seat.weave.canonical(&seat.member);
         let one = canonical.join(ONE);
-        let stood = git(&one, &["rev-parse", "HEAD"]);
         commits_in(&upstream_lib(&seat.weave), 1);
         let upstream = &seat.weave.upstream_app;
         git(&upstream.join(ONE), &["pull", "-q", "origin", "main"]);
@@ -742,18 +737,21 @@ fn an_update_takes_the_member_along_and_leaves_a_submodule_with_work_of_a_person
         seat.weave.lock_and_commit_with(&["--dirty"]);
         let recorded = git(&canonical, &["rev-parse", "HEAD"]);
         git(&canonical, &["reset", "-q", "--hard", "HEAD~1"]);
-        let file = if new_file { "mine.txt" } else { "lib.txt" };
-        std::fs::write(one.join(file), "mine\n").unwrap();
+        match work {
+            Some(file) => std::fs::write(one.join(file), "mine\n").unwrap(),
+            None => drop(git(&one, &["commit", "--allow-empty", "-m", "mine"])),
+        }
+        let stood = git(&one, &["rev-parse", "HEAD"]);
 
-        let (_, said) = rwv_output(&seat.weave.primary, verb);
+        let (done, said) = rwv_output(&seat.weave.primary, verb);
 
+        assert!(done, "{said}");
         assert_eq!(git(&canonical, &["rev-parse", "HEAD"]), recorded, "{said}");
         assert_eq!(git(&one, &["rev-parse", "HEAD"]), stood, "{said}");
-        assert_eq!(
-            std::fs::read_to_string(one.join(file)).unwrap(),
-            "mine\n",
-            "{said}"
-        );
+        if let Some(file) = work {
+            let text = std::fs::read_to_string(one.join(file)).unwrap();
+            assert_eq!(text, "mine\n", "{said}");
+        }
         for line in [
             format!("{ONE}: submodule left where it stands"),
             format!("`git commit --all` in {}", seat.member),

@@ -271,7 +271,7 @@ fn a_reset_to_upstream_moves_a_clean_submodule_and_leaves_one_whose_ignored_file
                 None => rwv_output(&seat.weave.primary, &reset),
             };
 
-            assert_eq!(done, !in_the_way, "{said}");
+            assert!(done, "{said}");
             if in_the_way {
                 assert_left_over(&said, &one, ".env", ".env", &recorded);
             } else {
