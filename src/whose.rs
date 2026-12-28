@@ -26,7 +26,6 @@ pub(crate) mod tools;
 pub(crate) mod turned_off;
 pub mod weave;
 
-use crate::tree_path::TreePath;
 use crate::vcs::{CommitId, HeldAlone, RawRefName, RestorePointMark, StoppedKind};
 use change::{
     BranchAt, Change, CheckoutAt, ConfigAt, EntryAt, PathAt, RefAt, RegionAt, StoreAt, Thing, Words,
@@ -423,6 +422,7 @@ mod fixture {
     use super::change::*;
     use super::facts::*;
     use super::*;
+    use crate::tree_path::TreePath;
     use std::collections::BTreeMap;
 
     pub(super) const COMMIT: &str = "1111111111111111111111111111111111111111";

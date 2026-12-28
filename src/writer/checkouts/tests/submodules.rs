@@ -400,28 +400,4 @@ mod tests {
         assert_eq!(head(&sub), theirs);
         assert_eq!(status(&at.0), format!("M {FOLDER}"));
     }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_name_that_is_not_utf_8_is_refused_with_its_repo_and_path() {
-        let (_dir, weave) = made();
-        let (at, _) = between(&weave, &[("f", b"one")], |b| write(b, &[("f", b"two")]));
-        let tree = crate::test_env::command("sh")
-            .args([
-                "-c",
-                "printf '100644 blob %s\\tna\\377me\\n' \"$0\" | git mktree",
-            ])
-            .arg(git(&at.0, &["rev-parse", "HEAD:f"]))
-            .current_dir(&at.0)
-            .output()
-            .unwrap();
-        let tree = String::from_utf8(tree.stdout).unwrap();
-        let to = git(
-            &at.0,
-            &["commit-tree", "-p", "HEAD", "-m", "to", tree.trim()],
-        );
-        let why = refused(&weave, &at, &CommitId::parse(&to).unwrap());
-        let of = format!("{at}: na{}me: ", char::REPLACEMENT_CHARACTER);
-        assert!(why.starts_with(&of) && why.contains("UTF-8"), "{why}");
-    }
 }

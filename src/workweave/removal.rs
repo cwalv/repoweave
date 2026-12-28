@@ -473,7 +473,7 @@ impl Removing<'_> {
                     seen: crate::whose::Seen::Hidden,
                 } => hidden.push(at.path.to_lossy()),
                 Hold::Edit { at, .. } | Hold::Unsettled(at) => {
-                    drop(edits.insert(at.path.to_lossy()))
+                    edits.insert(at.path.to_lossy());
                 }
                 Hold::Region(at) | Hold::Pin(at) => drop(edits.insert(at.file.path.to_lossy())),
                 Hold::Commit(..) | Hold::Inside(..) => rest.push(hold.clone()),

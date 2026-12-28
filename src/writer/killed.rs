@@ -15,6 +15,8 @@ mod tests {
     mod afterwards;
     mod beside;
     mod by_word;
+    #[cfg(not(target_vendor = "apple"))]
+    mod bytes;
     mod clones;
     mod drifted;
     mod filters;
@@ -61,6 +63,7 @@ mod tests {
     const FILE_ALONE: &str = "file alone";
     const LONE: &str = "lone";
     const TO_THE_BYTE: &str = "to the byte";
+    const BYTES: &str = "bytes";
     const WITH_BITS: &str = "with bits";
     const DRIFTED: &str = "drifted to ";
     const LOCKED: &str = "locked";
@@ -295,6 +298,10 @@ mod tests {
         }
         if name == BESIDE {
             return weave.plan(|draft| beside::tests::brings_ours(weave, draft));
+        }
+        #[cfg(not(target_vendor = "apple"))]
+        if name == BYTES {
+            return weave.plan(|draft| bytes::tests::brings(weave, draft));
         }
         if name == TO_THE_BYTE {
             return weave.plan(|draft| to_the_byte::tests::brings(weave, draft));
@@ -541,6 +548,7 @@ mod tests {
                     FILE_ALONE,
                     LONE,
                     TO_THE_BYTE,
+                    BYTES,
                 ]
                 .contains(&self.plan.as_str())
                     || self.plan.starts_with(DRIFTED);
@@ -551,7 +559,7 @@ mod tests {
                 if went.this.is_ok() && is_left() {
                     let goes = |ends| beside::tests::goes_and_comes(&self.weave, ends);
                     let swept = match self.plan.as_str() {
-                        BESIDE | INDEX_ALONE | FILE_ALONE | TO_THE_BYTE => {
+                        BESIDE | INDEX_ALONE | FILE_ALONE | TO_THE_BYTE | BYTES => {
                             goes(["committed", "ours"])
                         }
                         UNTRACKED => goes(["committed", "untracked"]),

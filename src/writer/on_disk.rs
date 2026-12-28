@@ -72,7 +72,35 @@ pub(crate) mod sample {
         TreePath::of_bytes(crate::tree_path::unquoted(path).unwrap())
     }
 
-    pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
+    /// Have the next commit of `clone` have `text` at `path`, which the disk may
+    /// have no file for.
+    #[cfg(unix)]
+    pub(crate) fn note(clone: &Path, path: &TreePath, text: Option<&str>) {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::OsStr::from_bytes(path.as_bytes());
+        let Some(text) = text else {
+            let args = ["update-index", "--force-remove", "--"].map(std::ffi::OsStr::new);
+            git(clone, &[&args[..], &[path]].concat());
+            return;
+        };
+        let Tracked { mode, id } = kept(clone, "100644", text);
+        let mut entry = std::ffi::OsString::from(format!("{mode},{id},"));
+        entry.push(path);
+        git(
+            clone,
+            &[
+                "update-index".as_ref(),
+                "--add".as_ref(),
+                "--cacheinfo".as_ref(),
+                &*entry,
+            ],
+        );
+    }
+
+    pub(crate) fn git<S: AsRef<std::ffi::OsStr> + std::fmt::Debug>(
+        dir: &Path,
+        args: &[S],
+    ) -> String {
         let out = git_command_in_test()
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
             .args(args)

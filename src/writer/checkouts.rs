@@ -384,6 +384,8 @@ impl Run<'_, '_> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    mod bytes;
     mod submodules;
     mod to_the_byte;
 
