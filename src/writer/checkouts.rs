@@ -139,11 +139,15 @@ impl Run<'_, '_> {
     pub(super) fn lay_checkout(&self, it: &OfCheckout, id: &str) -> Result<(), String> {
         let new = Aside::within(&it.at.0, id).new_texts();
         let (files, to) = (self.writer.files, &it.branch.to);
-        self.effects
+        let said = self
+            .effects
             .make("lay the texts of a checkout aside", |by| {
                 files.lay(by, &it.at, to, &it.files(), &new)
             })
             .map_err(|e| format!("{}: {e:#}", it.at))?;
+        if !said.trim().is_empty() {
+            eprintln!("{}: {}", it.at, said.trim());
+        }
         self.effects.make("have them on the disk", disk::flush);
         Ok(())
     }

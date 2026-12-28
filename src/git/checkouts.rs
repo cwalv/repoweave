@@ -146,7 +146,7 @@ impl WritesCheckouts for GitVcs {
         to: &CommitId,
         paths: &Paths,
         folder: &Path,
-    ) -> Result<(), VcsError> {
+    ) -> Result<String, VcsError> {
         let index = OfItsOwn::with(&at.0, paths)?;
         let inside = folder.strip_prefix(&at.0).unwrap_or(folder);
         let inside = GitArg::from_path(inside, "folder")?;
@@ -157,7 +157,9 @@ impl WritesCheckouts for GitVcs {
         let args = [&attributes, "checkout-index", "-z", "--stdin", &prefix];
         let files = paths.iter().filter(|(_, side)| side.is_some());
         let names: String = files.map(|(path, _)| format!("{path}\0")).collect();
-        index.git(&args, &at.0, names.as_bytes()).map(|_| ())
+        let own = GitArg::from_path(&index.at, "index")?;
+        let env = [("GIT_INDEX_FILE", own.as_str())];
+        GitVcs::run_heard(&args, &at.0, names.as_bytes(), &env).map(|(_, said)| said)
     }
 
     fn note_in(
@@ -182,7 +184,12 @@ impl WritesCheckouts for GitVcs {
     }
 
     fn refresh(&self, _: &Numbered, at: &CheckoutAt, index: &Path) -> Result<(), VcsError> {
-        refresh(&at.0, index)
+        // One whose filter fails here stays unknown to the index, and its file
+        // is no other for that.
+        match refresh(&at.0, index) {
+            Err(VcsError::Failed { ran: true, .. }) => Ok(()),
+            refreshed => refreshed,
+        }
     }
 }
 
@@ -271,13 +278,10 @@ fn changed_since(dir: &Path, files: &Paths) -> Result<Vec<String>, VcsError> {
         .collect())
 }
 
-/// Git fails here where a file isn't as recorded, and then says so again when
-/// it's asked which.
+/// Git fails here only where it can't tell, such as by a filter that fails.
 fn refresh(dir: &Path, index: &Path) -> Result<(), VcsError> {
-    match in_index(&["update-index", "-q", "--refresh"], dir, &[], index) {
-        Err(VcsError::Failed { .. }) | Ok(_) => Ok(()),
-        Err(e) => Err(e),
-    }
+    let args = ["update-index", "-q", "--unmerged", "--refresh"];
+    in_index(&args, dir, &[], index).map(|_| ())
 }
 
 fn note(dir: &Path, paths: &Places, index: &Path) -> Result<(), VcsError> {

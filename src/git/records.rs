@@ -221,6 +221,16 @@ impl GitVcs {
         input: &[u8],
         env: &[(&str, &str)],
     ) -> Result<Vec<u8>, VcsError> {
+        Self::run_heard(args, repo, input, env).map(|(printed, _)| printed)
+    }
+
+    /// What git printed, and what it said beside that though it succeeded.
+    pub(super) fn run_heard(
+        args: &[&str],
+        repo: &Path,
+        input: &[u8],
+        env: &[(&str, &str)],
+    ) -> Result<(Vec<u8>, String), VcsError> {
         let mut command = git_command();
         command
             .args(Argv::from(args.iter().copied()))
@@ -241,15 +251,12 @@ impl GitVcs {
             (writer.join().expect("stdin writer panicked"), output)
         });
         let output = output.map_err(|e| VcsError::io(format!("failed to read git {args:?}"), e))?;
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
         if !output.status.success() {
-            return Err(failed(
-                args,
-                repo,
-                String::from_utf8_lossy(&output.stderr).into_owned(),
-            ));
+            return Err(failed(args, repo, said));
         }
         written.map_err(|e| VcsError::io(format!("failed to feed git {args:?}"), e))?;
-        Ok(output.stdout)
+        Ok((output.stdout, said))
     }
 
     pub(super) fn write_tree_commit(

@@ -175,7 +175,9 @@ pub trait WritesCheckouts: ReadsCheckouts + MakesCommits {
     fn index_of(&self, at: &CheckoutAt) -> Result<PathBuf, VcsError>;
 
     /// Lay the files of `paths` in `folder`, which is inside the checkout,
-    /// each as `to` has it and as the VCS would write it at its own place.
+    /// each as `to` has it and as the VCS would write it at its own place. It
+    /// answers what the VCS has to say to the person of files it wrote, such as
+    /// that a filter failed which needn't work.
     fn lay(
         &self,
         by: &Numbered,
@@ -183,7 +185,7 @@ pub trait WritesCheckouts: ReadsCheckouts + MakesCommits {
         to: &CommitId,
         paths: &Paths,
         folder: &Path,
-    ) -> Result<(), VcsError>;
+    ) -> Result<String, VcsError>;
 
     /// Bring `paths` into `index`, a copy of that of the checkout at `at`. All
     /// else in it stays, and so does what the person had marked.

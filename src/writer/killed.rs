@@ -14,6 +14,7 @@
 mod tests {
     mod afterwards;
     mod by_word;
+    mod filters;
     mod quick;
 
     use crate::plan::part::{OfPart, PartAt};
