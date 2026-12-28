@@ -138,6 +138,7 @@ impl Run<'_, '_> {
 
 #[cfg(test)]
 pub(super) mod tests {
+    mod below;
     mod merges;
     #[cfg(unix)]
     mod signed;
@@ -162,6 +163,24 @@ pub(super) mod tests {
     fn hook_in(hooks: &Path, name: &str, script: &str) {
         std::fs::create_dir_all(hooks).unwrap();
         crate::write_executable(&hooks.join(name), format!("#!/bin/sh\n{script}\n"));
+    }
+
+    const BROUGHT: &str = "refs/x/brought";
+
+    /// The commit after the one that the checkout at `dir` stays at: somebody
+    /// else's, left with a conflict's markers and white space at a line's end.
+    fn brought_on(dir: &Path) -> CommitId {
+        if git(dir, &["for-each-ref", BROUGHT]).is_empty() {
+            let stands = git(dir, &["rev-parse", "HEAD"]);
+            let text = "<<<<<<< a\nx  \n=======\ny\n>>>>>>> b\n";
+            let stood = std::fs::read_to_string(dir.join("brought")).unwrap_or_default();
+            std::fs::write(dir.join("brought"), stood + text).unwrap();
+            git(dir, &["add", "brought"]);
+            git(dir, &["commit", "-q", "--no-verify", "-m", "brought"]);
+            git(dir, &["update-ref", BROUGHT, "HEAD"]);
+            git(dir, &["reset", "-q", "--keep", &stands]);
+        }
+        CommitId::parse(&git(dir, &["rev-parse", BROUGHT])).unwrap()
     }
 
     /// A project in the clone "b" that pins the member, with an edit of a
@@ -191,6 +210,20 @@ pub(super) mod tests {
             git(&b, &["update-ref", "refs/x/next", &next]);
             git(&b, &["reset", "-q", "--hard"]);
             std::fs::write(b.join("own"), "a person's\n").unwrap();
+            Self::of(weave)
+        }
+
+        /// The same whose next commit goes on one the branch isn't at yet.
+        pub(in super::super) fn brought(weave: &Weave) -> Self {
+            let b = Self::made(weave).at.0;
+            brought_on(&b);
+            let text = git(&b, &["rev-parse", &format!("{BROUGHT}:brought")]);
+            let of_it = format!("100644,{text},brought");
+            git(&b, &["read-tree", "refs/x/next"]);
+            git(&b, &["update-index", "--add", "--cacheinfo", &of_it]);
+            let next = git(&b, &["write-tree"]);
+            git(&b, &["update-ref", "refs/x/next", &next]);
+            git(&b, &["reset", "-q"]);
             Self::of(weave)
         }
 
@@ -238,7 +271,9 @@ pub(super) mod tests {
                 path: LOCK.into(),
             };
             let region = Region::Pin(RepoPath::new(MEMBER).unwrap());
-            let head = CommitId::parse(&git(&self.at.0, &["rev-parse", "HEAD"])).unwrap();
+            let brought = git(&self.at.0, &["for-each-ref", BROUGHT]);
+            let on = if brought.is_empty() { "HEAD" } else { BROUGHT };
+            let head = CommitId::parse(&git(&self.at.0, &["rev-parse", on])).unwrap();
             let of_project = draft.commit(NewCommit {
                 store: weave.store("b"),
                 parents: vec![Commit::There(head)],

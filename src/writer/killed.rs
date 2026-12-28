@@ -21,6 +21,7 @@ mod tests {
     mod drifted;
     mod filters;
     mod folders;
+    mod hooks;
     mod index_alone;
     mod line_endings;
     mod locks;

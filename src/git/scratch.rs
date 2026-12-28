@@ -4,7 +4,7 @@ use crate::path_spelling::printed_path;
 use crate::vcs::VcsError;
 use std::path::{Path, PathBuf};
 
-const PREFIX: &str = "rwv-scratch-";
+pub(super) const PREFIX: &str = "rwv-scratch-";
 
 /// The scratch files of one call in a checkout's git dir, each named for the
 /// process beside an owner file the process holds locked while it runs. The

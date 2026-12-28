@@ -157,6 +157,75 @@ fn platform_symlink(target: &Path, link: &Path, _kind: LinkTarget) -> std::io::R
     std::os::unix::fs::symlink(target, link)
 }
 
+/// Have `link` lead to the folder at `target`, an absolute path, on Windows by
+/// a junction: that takes no privilege, as a symbolic link does.
+#[cfg(unix)]
+pub(crate) fn lead_to_folder(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(windows)]
+pub(crate) fn lead_to_folder(target: &Path, link: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+    use windows::Win32::System::IO::DeviceIoControl;
+
+    const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00A4;
+    const IO_REPARSE_TAG_MOUNT_POINT: u32 = 0xA000_0003;
+
+    let target = target.to_string_lossy().replace('/', "\\");
+    let shown = target.strip_prefix(r"\\?\").unwrap_or(&target);
+    let wide = |text: &str| -> Vec<u8> {
+        let units = std::ffi::OsStr::new(text).encode_wide();
+        units.flat_map(u16::to_le_bytes).collect()
+    };
+    let (leads, shown) = (wide(&format!(r"\??\{shown}")), wide(shown));
+    let size = |bytes: usize| {
+        let size = u16::try_from(bytes).map_err(std::io::Error::other)?;
+        Ok::<_, std::io::Error>(size.to_le_bytes())
+    };
+    let point = [
+        &IO_REPARSE_TAG_MOUNT_POINT.to_le_bytes()[..],
+        &size(8 + leads.len() + 2 + shown.len() + 2)?,
+        &[0; 2],
+        &[0; 2],
+        &size(leads.len())?,
+        &size(leads.len() + 2)?,
+        &size(shown.len())?,
+        &leads,
+        &[0; 2],
+        &shown,
+        &[0; 2],
+    ]
+    .concat();
+    std::fs::create_dir(link)?;
+    let flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
+    let folder = std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(flags.0)
+        .open(link)?;
+    let length = u32::try_from(point.len()).map_err(std::io::Error::other)?;
+    // SAFETY: `point` and `folder` outlive the call, which writes to neither.
+    unsafe {
+        DeviceIoControl(
+            HANDLE(folder.as_raw_handle()),
+            FSCTL_SET_REPARSE_POINT,
+            Some(point.as_ptr().cast()),
+            length,
+            None,
+            0,
+            None,
+            None,
+        )
+    }
+    .map_err(std::io::Error::other)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +236,21 @@ mod tests {
         let dir = tmp.path().join("claude");
         std::fs::create_dir(&dir).unwrap();
         assert_eq!(LinkTarget::on_disk(&dir), LinkTarget::Directory);
+    }
+
+    #[test]
+    fn a_folder_is_led_to_and_stays_whole_when_the_link_to_it_goes() {
+        let tmp = crate::tempdir().unwrap();
+        let [kept, holds] = ["a folder", "holds"].map(|name| tmp.path().join(name));
+        std::fs::create_dir_all(kept.join("deep")).unwrap();
+        std::fs::create_dir(&holds).unwrap();
+        lead_to_folder(&kept, &holds.join("link")).unwrap();
+        std::fs::write(holds.join("link/deep/text"), "kept").unwrap();
+        let link = std::fs::symlink_metadata(holds.join("link")).unwrap();
+        assert!(link.file_type().is_symlink());
+        std::fs::remove_dir_all(&holds).unwrap();
+        let text = std::fs::read_to_string(kept.join("deep/text")).unwrap();
+        assert_eq!(text, "kept");
     }
 
     #[test]

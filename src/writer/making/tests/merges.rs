@@ -44,17 +44,55 @@ pub(super) mod tests {
             Self::at(CheckoutAt(weave.dir.join("b")), branch)
         }
 
-        fn in_a_workweave(weave: &Weave) -> Self {
+        pub(in super::super) fn in_a_workweave(weave: &Weave) -> Self {
             Self::at(weave.member(), weave.members_branch())
         }
 
         /// What it comes to as a commit with one parent.
-        fn in_line(mut self) -> Self {
+        pub(in super::super) fn in_line(mut self) -> Self {
             self.parents.truncate(1);
             self
         }
 
+        /// The same on a commit that the branch isn't at yet: somebody else's,
+        /// left with a conflict's markers and white space at a line's end.
+        pub(in super::super) fn brought(mut self) -> Self {
+            let dir = &self.at.0;
+            self.parents[0] = brought_on(dir);
+            let merged = git(dir, &["merge-tree", "--write-tree", BROUGHT, "theirs"]);
+            self.tree = TreeId::from_object_name(&merged);
+            self
+        }
+
+        /// One more like it, on where the branch is by now.
+        pub(in super::super) fn again(&self) -> Self {
+            let dir = &self.at.0;
+            git(dir, &["update-ref", "-d", BROUGHT]);
+            let mut parents = self.parents.clone();
+            parents[0] = brought_on(dir);
+            git(dir, &["read-tree", BROUGHT]);
+            std::fs::write(dir.join("more"), "more\n").unwrap();
+            git(dir, &["add", "more"]);
+            let tree = TreeId::from_object_name(&git(dir, &["write-tree"]));
+            git(dir, &["reset", "-q", "--hard"]);
+            Self {
+                at: self.at.clone(),
+                branch: self.branch.clone(),
+                parents,
+                tree,
+            }
+        }
+
+        /// The commit that the new one goes on.
+        pub(in super::super) fn on(&self) -> &str {
+            self.parents[0].as_str()
+        }
+
         fn made_by_git(&self) {
+            git(
+                &self.at.0,
+                &["reset", "-q", "--hard", self.parents[0].as_str()],
+            );
             let commit = ["commit", "-q", "-m", "of both"];
             if self.parents.len() == 1 {
                 git(&self.at.0, &["read-tree", "-m", "-u", self.tree.as_str()]);
@@ -172,14 +210,26 @@ pub(super) mod tests {
         git(&merge.at.0, &["config", "hook.off.enabled", "false"]);
     }
 
+    /// `line` with the store's own folder for the one that hooks are shown.
+    fn of_the_store(line: &str) -> &str {
+        let shown = line.contains("rwv-scratch-");
+        let ends = ["/worktrees/", "/rwv-scratch-"].map(|of| line.find(of));
+        let end = ends.into_iter().flatten().min().filter(|_| shown);
+        end.map_or(line, |end| &line[..end])
+    }
+
     #[test]
     fn hooks_see_of_a_commit_what_git_shows_them() {
         let runs_set = crate::git::runs_hooks_of_its_config();
-        let ways: [Of; 4] = [
+        let ways: [Of; 8] = [
             Merge::in_a_clone,
             Merge::in_a_workweave,
             |weave| Merge::in_a_clone(weave).in_line(),
             |weave| Merge::in_a_workweave(weave).in_line(),
+            |weave| Merge::in_a_clone(weave).brought(),
+            |weave| Merge::in_a_workweave(weave).brought(),
+            |weave| Merge::in_a_clone(weave).in_line().brought(),
+            |weave| Merge::in_a_workweave(weave).in_line().brought(),
         ];
         for storage in crate::git::ref_storages() {
             for of in ways {
@@ -196,7 +246,8 @@ pub(super) mod tests {
                     note_what_hooks_see(&merge, &log);
                     makes(&weave, &merge);
                     let log = std::fs::read_to_string(log).unwrap();
-                    format!("{log}{}", merge.stands())
+                    let log: Vec<_> = log.lines().map(of_the_store).collect();
+                    format!("{}\n{}", log.join("\n"), merge.stands())
                 };
                 let gits = sees("git", &|_, merge| merge.made_by_git());
                 let ours = sees("ours", &|weave, merge| merge.write(weave).unwrap());

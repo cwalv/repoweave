@@ -1,6 +1,8 @@
 //! Commits made beside a checkout, whose files and index stay as they are. A
 //! hook that may refuse sees what will be committed, on disk and in the index.
 
+mod below;
+
 use super::argv::GitArg;
 use super::{topology, Absent, GitVcs, Scratch};
 use crate::tree_path::TreePath;
@@ -11,6 +13,7 @@ use crate::vcs::{
 use crate::vcs::{Files, ReadsCheckouts};
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::writer::effects::Numbered;
+use below::{copy_if_any, Below};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -73,50 +76,16 @@ impl MakesCommits for GitVcs {
         folder: &Path,
     ) -> Result<Result<ToMake, String>, VcsError> {
         let laid = Laid::of(at, folder)?;
-        let hooks = hooks_for(&at.0, &commit)?;
-        let (source, merging) = match commit.parents.get(1..) {
-            None | Some([]) => ("message", None),
-            Some(theirs) => ("merge", Some(Merging::of(at, &laid, theirs)?)),
-        };
-        let message = match &merging {
-            Some(merging) => merging.laid.git_dir.join("MERGE_MSG"),
-            None => folder.join("COMMIT_EDITMSG"),
-        };
-        let io = |e| VcsError::io(format!("failed to pass on {}", message.display()), e);
-        std::fs::write(&message, format!("{}\n", commit.message.trim_end())).map_err(io)?;
-        let named = GitArg::from_path(&message, "message")?;
-        let named = named.as_str();
-        let about: [&[&str]; 3] = [&[], &["--", named, source], &["--", named]];
-        for ((hook, hooks), about) in asked_about(&commit).into_iter().zip(hooks).zip(about) {
-            if !hooks.are_any() {
-                continue;
-            }
-            let set = hooks.passed_on(&at.0, folder, hook)?;
-            let set = set.iter().flat_map(|set| ["-c", set]);
-            let args: Vec<_> = set.chain(["hook", "run", hook]).collect();
-            let args = [&args, about].concat();
-            let shown = match &merging {
-                Some(merging) if hook != "pre-merge-commit" => &merging.laid,
-                _ => &laid,
-            };
-            match shown.git(&args, &[]) {
-                Err(VcsError::Failed { detail, .. }) => {
-                    return Ok(Err(format!("its {hook} hook refused: {}", detail.trim())));
-                }
-                asked => drop(asked?),
-            }
-        }
-        let left = std::fs::read(&message).map_err(io)?;
-        let left = GitVcs::run_bytes_in(&["stripspace"], &at.0, &left, &[])?;
+        let below = Below::of(at, &laid, commit.parents.first())?;
+        let answered = laid.answered(at, commit, folder, below.as_ref());
+        // It would have stayed though a hook refuses, had git run them.
+        let left = below.map_or(Ok(Vec::new()), |below| below.bring_back(at))?;
+        let answered = answered?;
         if left.is_empty() {
-            return Ok(Err("its hooks left no message".to_owned()));
+            return Ok(answered);
         }
-        let tree = laid.git(&["write-tree"], &[])?;
-        Ok(Ok(ToMake {
-            tree: TreeId::from_object_name(&String::from_utf8_lossy(&tree)),
-            message: String::from_utf8_lossy(&left).into_owned(),
-            ..commit
-        }))
+        let why = answered.err().into_iter().chain(left);
+        Ok(Err(why.collect::<Vec<_>>().join("; ")))
     }
 
     fn make(&self, _: &Numbered, dir: &Path, commit: &ToMake) -> Result<CommitId, VcsError> {
@@ -260,41 +229,27 @@ struct Merging {
 }
 
 impl Merging {
-    fn of(at: &CheckoutAt, laid: &Laid, theirs: &[CommitId]) -> Result<Self, VcsError> {
+    fn of(
+        at: &CheckoutAt,
+        shown: &Laid,
+        store: &Path,
+        theirs: &[CommitId],
+    ) -> Result<Self, VcsError> {
         let held = Scratch::take(&at.0)?;
-        let git_dir = PathBuf::from(held.path("merging"));
-        let store = topology::of(&at.0)?.common_dir.clone();
-        let store = GitArg::from_path(&store, "store")?;
+        let laid = shown.shown_by(Path::new(&held.path("merging")));
+        let branch = GitVcs::run_trimmed(["symbolic-ref", "HEAD"], &at.0)?;
+        laid.be_a_checkout_of(store, &branch)?;
+        let io = |e| VcsError::io(format!("failed to make {}", laid.git_dir.display()), e);
         let theirs: Vec<_> = theirs.iter().map(|id| format!("{id}\n")).collect();
-        let texts = [
-            ("commondir", store.as_str()),
-            ("HEAD", "ref: refs/heads/.invalid"),
-            ("MERGE_HEAD", &theirs.concat()),
-            ("MERGE_MODE", ""),
-        ];
-        let io = |e| VcsError::io(format!("failed to make {}", git_dir.display()), e);
-        // Where git keeps a checkout's own refs, in a store that has them in tables.
-        std::fs::create_dir_all(git_dir.join("reftable")).map_err(io)?;
-        for (name, text) in texts {
-            std::fs::write(git_dir.join(name), text).map_err(io)?;
+        for (name, text) in [
+            ("MERGE_HEAD", theirs.concat()),
+            ("MERGE_MODE", String::new()),
+        ] {
+            std::fs::write(laid.git_dir.join(name), text).map_err(io)?;
         }
-        let [own, shown] = [&laid.git_dir, &git_dir].map(|dir| dir.join("config.worktree"));
-        match std::fs::copy(own, shown) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)),
-            _ => {}
-        }
-        let head = GitVcs::run_trimmed(["symbolic-ref", "HEAD"], &at.0)?;
-        let merging = Laid {
-            git_dir,
-            files: laid.files.clone(),
-            index: laid.index.clone(),
-        };
-        let no_hooks = format!("core.hooksPath={}", merging.git_dir.display());
-        merging.git(&["-c", &no_hooks, "symbolic-ref", "HEAD", &head], &[])?;
-        Ok(Self {
-            laid: merging,
-            _held: held,
-        })
+        let [own, shown] = [&shown.git_dir, &laid.git_dir].map(|dir| dir.join("config.worktree"));
+        copy_if_any(&own, &shown).map_err(io)?;
+        Ok(Self { laid, _held: held })
     }
 }
 
@@ -318,5 +273,100 @@ impl Laid {
             ("GIT_EDITOR", ":"),
         ];
         GitVcs::run_bytes_in(args, &self.files, input, &env)
+    }
+
+    /// What the hooks answer about `commit`, asked where it goes on the commit
+    /// that its branch stands at, or by what shows them `below`.
+    fn answered(
+        &self,
+        at: &CheckoutAt,
+        commit: ToMake,
+        folder: &Path,
+        below: Option<&Below>,
+    ) -> Result<Result<ToMake, String>, VcsError> {
+        let hooks = hooks_for(&at.0, &commit)?;
+        let shown = below.map_or(self, |below| &below.laid);
+        let store = match below {
+            Some(below) => below.store.clone(),
+            None => topology::of(&at.0)?.common_dir.clone(),
+        };
+        let (source, merging) = match commit.parents.get(1..) {
+            None | Some([]) => ("message", None),
+            Some(theirs) => ("merge", Some(Merging::of(at, shown, &store, theirs)?)),
+        };
+        let message = match &merging {
+            Some(merging) => merging.laid.git_dir.join("MERGE_MSG"),
+            None => folder.join("COMMIT_EDITMSG"),
+        };
+        let io = |e| VcsError::io(format!("failed to pass on {}", message.display()), e);
+        std::fs::write(&message, format!("{}\n", commit.message.trim_end())).map_err(io)?;
+        let named = GitArg::from_path(&message, "message")?;
+        let named = named.as_str();
+        let about: [&[&str]; 3] = [&[], &["--", named, source], &["--", named]];
+        for ((hook, hooks), about) in asked_about(&commit).into_iter().zip(hooks).zip(about) {
+            if !hooks.are_any() {
+                continue;
+            }
+            let set = hooks.passed_on(&at.0, folder, hook)?;
+            let set = set.iter().flat_map(|set| ["-c", set]);
+            let args: Vec<_> = set.chain(["hook", "run", hook]).collect();
+            let args = [&args, about].concat();
+            let by = match &merging {
+                Some(merging) if hook != "pre-merge-commit" => &merging.laid,
+                _ => shown,
+            };
+            match by.git(&args, &[]) {
+                Err(VcsError::Failed { detail, .. }) => {
+                    return Ok(Err(format!("its {hook} hook refused: {}", detail.trim())));
+                }
+                asked => drop(asked?),
+            }
+        }
+        let left = std::fs::read(&message).map_err(io)?;
+        let left = GitVcs::run_bytes_in(&["stripspace"], &at.0, &left, &[])?;
+        if left.is_empty() {
+            return Ok(Err("its hooks left no message".to_owned()));
+        }
+        let tree = self.git(&["write-tree"], &[])?;
+        Ok(Ok(ToMake {
+            tree: TreeId::from_object_name(&String::from_utf8_lossy(&tree)),
+            message: String::from_utf8_lossy(&left).into_owned(),
+            ..commit
+        }))
+    }
+
+    /// The same as another git directory shows it.
+    fn shown_by(&self, git_dir: &Path) -> Self {
+        Self {
+            git_dir: git_dir.to_owned(),
+            files: self.files.clone(),
+            index: self.index.clone(),
+        }
+    }
+
+    /// Have git take its git directory for that of a checkout of `store` on
+    /// `branch`.
+    fn be_a_checkout_of(&self, store: &Path, branch: &str) -> Result<(), VcsError> {
+        let io = |e| VcsError::io(format!("failed to make {}", self.git_dir.display()), e);
+        let store = GitArg::from_path(store, "store")?;
+        // Where git keeps a checkout's own refs, in a store that has them in tables.
+        std::fs::create_dir_all(self.git_dir.join("reftable")).map_err(io)?;
+        for (name, text) in [
+            ("commondir", store.as_str()),
+            ("HEAD", "ref: refs/heads/.invalid"),
+        ] {
+            std::fs::write(self.git_dir.join(name), text).map_err(io)?;
+        }
+        self.git_unasked(&["symbolic-ref", "HEAD", branch], &[])?;
+        Ok(())
+    }
+
+    /// The setting by which git finds no hook in a file.
+    fn no_hooks(&self) -> String {
+        format!("core.hooksPath={}", self.git_dir.display())
+    }
+
+    fn git_unasked(&self, args: &[&str], input: &[u8]) -> Result<Vec<u8>, VcsError> {
+        self.git(&[&["-c", &self.no_hooks()], args].concat(), input)
     }
 }
