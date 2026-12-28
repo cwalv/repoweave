@@ -85,7 +85,9 @@ impl ReadsCheckouts for GitVcs {
                     (is.is_some() && noted.entry.as_ref() == is, None)
                 }
             };
-            let why = if let Some(why) = self.in_the_way(at, path) {
+            let makes_room = side.is_none() && makes_room(&at.0, path, paths);
+            let in_the_way = || self.in_the_way(at, path);
+            let why = if let Some(why) = (!makes_room).then(in_the_way).flatten() {
                 why
             } else if !is_noted {
                 match placed {
@@ -94,7 +96,7 @@ impl ReadsCheckouts for GitVcs {
                     Place::InConflict { .. } => "it's no longer in conflict as it was",
                 }
                 .to_owned()
-            } else if side.is_none() && on_disk.is_ok() {
+            } else if side.is_none() && on_disk.is_ok() && !makes_room {
                 "a file that git doesn't track stands there".to_owned()
             } else {
                 files.extend(side.map(|side| (path.clone(), Some(side.clone()))));
@@ -191,6 +193,33 @@ impl WritesCheckouts for GitVcs {
             refreshed => refreshed,
         }
     }
+}
+
+/// Whether all that stands where a file comes to `path` goes with the same plan,
+/// which has it in `paths`: a file above it, or a folder of nothing else.
+fn makes_room(root: &Path, path: &str, paths: &Places) -> bool {
+    let goes = |path: &str| paths.get(path).is_some_and(|is| is.file().is_some());
+    let mut above = path.match_indices('/').map(|(end, _)| &path[..end]);
+    above.any(goes) || has_only(&root.join(native_relative(path)), path, &goes)
+}
+
+/// Whether the folder at `at`, called `named`, has files and each of them
+/// `goes`. One that has an empty folder in it hasn't.
+fn has_only(at: &Path, named: &str, goes: &impl Fn(&str) -> bool) -> bool {
+    let is_folder = at.symlink_metadata().is_ok_and(|meta| meta.is_dir());
+    if !is_folder || is_repository_folder(at) {
+        return false;
+    }
+    let goes_too = |entry: &std::fs::DirEntry| {
+        let within = format!("{named}/{}", entry.file_name().to_string_lossy());
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => has_only(&entry.path(), &within, goes),
+            Ok(_) => goes(&within),
+            Err(_) => false,
+        }
+    };
+    let entries = std::fs::read_dir(at).and_then(Iterator::collect::<std::io::Result<Vec<_>>>);
+    entries.is_ok_and(|entries| !entries.is_empty() && entries.iter().all(goes_too))
 }
 
 /// What git makes of a checkout that rwv doesn't write in yet, or that is in

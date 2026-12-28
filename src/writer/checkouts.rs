@@ -23,8 +23,12 @@ use std::path::{Path, PathBuf};
 pub(super) struct Seen(String);
 
 impl Seen {
+    /// A folder is no file.
     pub(super) fn at(at: &Path) -> Result<Option<Self>, String> {
-        disk::digest_at(at).map(|digest| digest.map(Self))
+        match at.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+            true => Ok(None),
+            false => disk::digest_at(at).map(|digest| digest.map(Self)),
+        }
     }
 }
 
@@ -160,6 +164,7 @@ impl Run<'_, '_> {
             self.lock(&GitsFile::index(&index, &laid.id))?;
             let new = Aside::within(&it.at.0, &laid.id).new_texts();
             let mut paths = BTreeMap::new();
+            let from = it.side(0);
             for (path, to) in it.files() {
                 let name = native_relative(&path);
                 let said = |why| format!("{path} in {}: {why}", it.at);
@@ -167,8 +172,11 @@ impl Run<'_, '_> {
                 if laid.is_some() != to.is_some() {
                     return Err(said("its new text wasn't laid".to_owned()));
                 }
-                // One that can't be read is the look's to name.
-                let stands = Seen::at(&it.at.0.join(&name)).unwrap_or(None);
+                // One that can't be read is the look's to name, and so is one that
+                // stands where none is to.
+                let stood = from[&path].file().is_some();
+                let stands = stood.then(|| Seen::at(&it.at.0.join(&name)).unwrap_or(None));
+                let stands = stands.flatten();
                 paths.insert(path, [stands, laid]);
             }
             let was = Seen::at(&index)?;
@@ -462,7 +470,10 @@ mod tests {
                     .any(|own| gits == Ok(Path::new(own)))
         });
         let read = |file: PathBuf| {
-            let bytes = std::fs::read(&file).unwrap();
+            let bytes = match std::fs::read_link(&file) {
+                Ok(to) => to.into_os_string().into_encoded_bytes(),
+                Err(_) => std::fs::read(&file).unwrap(),
+            };
             (file, bytes)
         };
         files.into_iter().map(read).collect()
@@ -545,6 +556,78 @@ mod tests {
         undo(&weave);
         assert_eq!(state(&at), before);
         assert!(!at.0.join("src/foo").exists());
+    }
+
+    /// A file that becomes a folder, a folder that becomes a file, and a link
+    /// that becomes a folder with the very text it led to.
+    fn turned(weave: &Weave) -> (CheckoutAt, CommitId) {
+        let from: [(&str, &[u8]); 4] = [
+            (".gitignore", b"ignored"),
+            ("both", b"a file\n"),
+            ("turns/deep/it", b"in a folder\n"),
+            ("led/it", b"the same\n"),
+        ];
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("led", weave.dir.join("b/link")).unwrap();
+        between(weave, &from, |b| {
+            std::fs::remove_file(b.join("both")).unwrap();
+            std::fs::remove_dir_all(b.join("turns")).unwrap();
+            #[cfg(unix)]
+            std::fs::remove_file(b.join("link")).unwrap();
+            write(b, &[("both/it", b"in a folder\n"), ("turns", b"a file\n")]);
+            write(b, &[("link/it", b"the same\n")]);
+        })
+    }
+
+    #[test]
+    fn a_file_and_a_folder_of_one_name_change_places_and_back() {
+        let (_dir, weave) = made();
+        let (at, to) = turned(&weave);
+        let before = state(&at);
+        let ended = brought(&weave, &at, &to);
+        assert_eq!(ended.still_aside, Vec::<PathBuf>::new());
+        let read = |path: &str| std::fs::read_to_string(at.0.join(path)).unwrap();
+        let texts = ["both/it", "turns", "link/it", "led/it"].map(read);
+        assert_eq!(
+            texts,
+            ["in a folder\n", "a file\n", "the same\n", "the same\n"]
+        );
+        assert_eq!(status(&at.0), "");
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        undo(&weave);
+        assert_eq!(state(&at), before);
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_folder_with_more_in_it_than_goes_is_named_and_stays() {
+        let ways: [(&str, Does<'_>); 6] = [
+            ("turns", &|at| write(at, &[("turns/theirs", b"untracked")])),
+            ("turns", &|at| write(at, &[("turns/deep/ignored", b"")])),
+            ("turns", &|at| {
+                std::fs::create_dir(at.join("turns/empty")).unwrap()
+            }),
+            ("turns", &|at| {
+                drop(git(at, &["init", "-q", "turns/deep/theirs"]))
+            }),
+            ("turns/deep/it", &|at| {
+                write(at, &[("turns/deep/it", b"edited")])
+            }),
+            ("both", &|at| write(at, &[("both", b"edited")])),
+        ];
+        for (n, (path, disturbs)) in ways.into_iter().enumerate() {
+            let (_dir, weave) = made();
+            let (at, to) = turned(&weave);
+            disturbs(&at.0);
+            let folders = || {
+                let empty = at.0.join("turns/empty").is_dir();
+                (empty, at.0.join("turns/deep/theirs/.git/HEAD").exists())
+            };
+            let before = folders();
+            let why = refused(&weave, &at, &to);
+            assert!(why.contains(path), "{n}: {why}");
+            assert_eq!(folders(), before, "{n}");
+        }
     }
 
     /// The workweave's checkout of "a" and that clone itself, brought on as one.

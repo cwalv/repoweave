@@ -16,6 +16,7 @@ mod tests {
     mod by_word;
     mod filters;
     mod quick;
+    mod turned;
 
     use crate::plan::part::{OfPart, PartAt};
     use crate::plan::snapshot::Snapshot;
@@ -39,6 +40,7 @@ mod tests {
     const PLAN: &str = "RWV_TEST_WRITER_PLAN";
     const FETCH: &str = "fetch";
     const STORES: &str = "stores";
+    const TURNED: &str = "turned";
     const TOLD: &str = "told";
     const STOP: &str = "RWV_TEST_WRITER_STOP";
     const DIES: &str = "RWV_TEST_WRITER_DIES";
@@ -258,6 +260,10 @@ mod tests {
         if name == STORES {
             return weave.plan(|draft| weave.sample_of_stores(draft));
         }
+        if name == TURNED {
+            let otherwise = Otherwise::default;
+            return weave.plan(|draft| weave.brings_clone(draft, "b", TURNED, otherwise()));
+        }
         let named = |kind: &&Kind| name.split(',').any(|name| name == format!("{kind:?}"));
         let kinds: Vec<Kind> = Kind::ALL.iter().filter(named).copied().collect();
         let named = |kind: &&ActKind| name.split(',').any(|name| name == format!("{kind:?}"));
@@ -461,7 +467,8 @@ mod tests {
             let writer = self.the_next_commands(at);
             let next = || {
                 let mut went = self.weave.next(&writer);
-                let is_left = || self.plan == STORES && !self.weave.left_by_rwv().is_empty();
+                let elsewhere = [STORES, TURNED].contains(&self.plan.as_str());
+                let is_left = || elsewhere && !self.weave.left_by_rwv().is_empty();
                 if went.this.is_ok() && is_left() {
                     if let Err(why) = self.weave.goes_and_comes_in_the_clones() {
                         went.this = Err(why);

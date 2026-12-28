@@ -156,8 +156,8 @@ impl<'s, S: Side> Swap<'s, S> {
 
     /// A second name of what stands in its place is left from a move there.
     fn lies(&self, aside: &Path) -> Result<bool, String> {
-        let exists = disk::exists(aside).map_err(|e| format!("{e:#}"))?;
-        Ok(self.whole && exists && !disk::is_one_file(aside, &self.at))
+        let is_file = disk::is_file(aside).map_err(|e| format!("{e:#}"))?;
+        Ok(self.whole && is_file && !disk::is_one_file(aside, &self.at))
     }
 
     pub(super) fn stands(&self) -> Result<Stands, String> {
@@ -169,7 +169,11 @@ impl<'s, S: Side> Swap<'s, S> {
             });
         }
         let (went, waits) = (self.lies(&self.old)?, self.lies(&self.new)?);
-        let empty = !disk::exists(&self.at).map_err(|e| format!("{e:#}"))?;
+        let exists = match &self.writes {
+            Writes::InCheckout(root) => disk::is_file_in(&self.at, root),
+            _ => disk::exists(&self.at),
+        };
+        let empty = !exists.map_err(|e| format!("{e:#}"))?;
         let is = |side: Option<&S>, at: &Path| side.map_or(Ok(false), |side| side.stands_at(at));
         let half = match (went, waits) {
             (true, true) => true,

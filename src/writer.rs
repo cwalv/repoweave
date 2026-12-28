@@ -896,13 +896,13 @@ impl Run<'_, '_> {
         let is = |side: Option<&S>, at: &Path| side.is_some_and(|it| it.stands_at(at) == Ok(true));
         // What a kill cut off while it was kept is no whole text.
         let is_ours = is(swap.from, &swap.old) || swap.over().is_some();
-        if !matches!(disk::exists(&swap.old), Ok(false)) {
+        if !matches!(disk::is_file(&swap.old), Ok(false)) {
             match !keeps_old && is_ours {
                 true => drop(self.clear_if_there(&swap.old)),
                 false => stay.push(swap.old.clone()),
             }
         }
-        if !matches!(disk::exists(&swap.new), Ok(false)) {
+        if !matches!(disk::is_file(&swap.new), Ok(false)) {
             match is(swap.to, &swap.new) || disk::is_one_file(&swap.new, &swap.at) {
                 true => drop(self.clear_if_there(&swap.new)),
                 false => {

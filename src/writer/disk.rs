@@ -90,6 +90,23 @@ pub(super) fn exists(at: &Path) -> std::io::Result<bool> {
     }
 }
 
+/// Whether a file or a link stands at `at`. A folder may be there for others.
+pub(super) fn is_file(at: &Path) -> std::io::Result<bool> {
+    Ok(exists(at)? && !at.symlink_metadata()?.is_dir())
+}
+
+/// Whether the checkout at `root` has a file at `at`. What a link above it leads
+/// to is elsewhere.
+pub(super) fn is_file_in(at: &Path, root: &Path) -> std::io::Result<bool> {
+    let above = at.ancestors().skip(1).take_while(|above| *above != root);
+    for above in above {
+        if is_file(above)? {
+            return Ok(false);
+        }
+    }
+    is_file(at)
+}
+
 /// Whether two names are of one file, which a move by a link leaves for a
 /// moment.
 pub(super) fn is_one_file(one: &Path, other: &Path) -> bool {
