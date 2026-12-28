@@ -750,7 +750,8 @@ fn a_checkout_of_another_clone_goes_named_and_no_word_covers_what_is_in_it() {
     write(&seat.at(APP), ".env", "secret\n");
     seat.delete(&[]).is(0, &named);
     let list = weave.git(&other, &["worktree", "list", "--porcelain"]);
-    assert!(list.contains(seat.dir.to_str().unwrap()), "{list}");
+    let as_git_says = seat.dir.to_str().unwrap().replace('\\', "/");
+    assert!(list.contains(&as_git_says), "{list}");
 
     let seat = instead("retired");
     write(&seat.at(APP), ".env", "secret\n");
