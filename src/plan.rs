@@ -996,6 +996,9 @@ fn clash<C: LeadsTo>(
     weave: &Snapshot<'_>,
     changes: &[Change<C>],
 ) -> Result<Option<String>, Unread> {
+    if let Some(why) = beside_what_is_brought(changes) {
+        return Ok(Some(why));
+    }
     let mut refs = BTreeMap::new();
     for change in changes {
         match change {
@@ -1030,6 +1033,29 @@ fn clash<C: LeadsTo>(
         }
     }
     Ok(None)
+}
+
+/// Each would write the file from what stood before the other did.
+fn beside_what_is_brought<C>(changes: &[Change<C>]) -> Option<String> {
+    let brought = changes.iter().flat_map(|change| match change {
+        Change::Checkout(it) => it.paths.keys().map(|path| (path, &it.at)).collect(),
+        _ => Vec::new(),
+    });
+    let brought: BTreeMap<PathBuf, _> = brought
+        .map(|(path, at)| (at.0.join(native_relative(path)), (path, at)))
+        .collect();
+    changes.iter().find_map(|change| {
+        let file = match change {
+            Change::File(it) => it.sides.at.path(),
+            Change::Part(it) => it.sides.at.file(),
+            Change::Ref(_) | Change::Checkout(_) => return None,
+        };
+        let (path, at) = brought.get(&file)?;
+        let thing = change.thing();
+        Some(format!(
+            "{thing} can't be changed in one go with {at}, which brings {path} itself"
+        ))
+    })
 }
 
 /// The plan that takes `changes` back and does without `left`. What they relied
@@ -1192,6 +1218,9 @@ impl Plan<Commit> {
                 },
                 Change::Part(it) => Change::Part(it),
             });
+        }
+        if let Some(why) = beside_what_is_brought(&changes) {
+            return Ok(Planned::Refused(why));
         }
         let relies_on = self.relies_on.into_iter();
         let relies_on = relies_on.map(|relied| relied.once_made(made));

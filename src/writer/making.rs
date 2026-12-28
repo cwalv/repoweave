@@ -137,10 +137,10 @@ impl Run<'_, '_> {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::super::on_disk::sample::{git, made, Weave};
+    use super::super::on_disk::sample::{git, made, text, Weave};
     use super::super::{NotWritten, Went, Writer};
     use super::*;
-    use crate::plan::{Commit, Draft, Otherwise, Planned, PlannedTree};
+    use crate::plan::{Commit, Draft, FileAt, Otherwise, Planned, PlannedTree};
     use crate::vcs::{RawRefName, Tracked, TreeId};
     use crate::whose::change::{BranchAt, PathAt, RegionAt};
     use crate::whose::facts::Unread;
@@ -391,6 +391,30 @@ pub(super) mod tests {
             assert_eq!(project.has("by-hook"), theirs, "{why}");
             assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{why}");
         }
+    }
+
+    #[test]
+    fn a_file_that_a_hook_brings_is_not_written_beside_it_in_one_go() {
+        let (_dir, weave) = made();
+        let project = Project::made(&weave);
+        project.hook("pre-commit", "echo added > by-hook; git add by-hook");
+        let before = project.stands(&weave);
+        let planner = |_: &Snapshot<'_>, mut draft: Draft<Commit>| {
+            let file = PathAt {
+                checkout: project.at.clone(),
+                path: "by-hook".to_owned(),
+            };
+            draft.writes(FileAt::InCheckout(file), text("mine"));
+            project.plan(&weave, draft, Otherwise::default())
+        };
+        let writer = weave.writer();
+        let went = writer.write_planned(&planner, &weave.typed("write")).this;
+        let Err(NotWritten::Refused(why)) = went else {
+            panic!("{went:?}, and {:?} stands", project.has("by-hook"));
+        };
+        assert!(why.contains("in one go"), "{why}");
+        assert_eq!(project.stands(&weave), before);
+        assert_eq!(project.has("by-hook"), None);
     }
 
     #[test]

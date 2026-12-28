@@ -290,11 +290,13 @@ impl Run<'_, '_> {
 mod tests {
     use crate::plan::afterwards::Ground;
     use crate::plan::snapshot::Snapshot;
-    use crate::plan::{planned_after, Change, OfCheckout, Otherwise, Plan, Planned};
+    use crate::plan::{
+        planned_after, Bytes, Change, Draft, FileAt, OfCheckout, Otherwise, Plan, Planned,
+    };
     use crate::vcs::{CommitId, RawRefName, Stands, Tracked};
-    use crate::whose::change::{BranchAt, CheckoutAt, RefAt, Thing};
+    use crate::whose::change::{BranchAt, CheckoutAt, PathAt, RefAt, Region, RegionAt, Thing};
     use crate::writer::effects::Watch;
-    use crate::writer::on_disk::sample::{below, git, made, Kind, Side, Weave};
+    use crate::writer::on_disk::sample::{below, git, made, text, Kind, Side, Weave};
     use crate::writer::{Became, Ended, NotWritten};
     use std::cell::Cell;
     use std::collections::BTreeMap;
@@ -379,6 +381,52 @@ mod tests {
         let went = weave.writer().write(&plan, &weave.typed("write")).this;
         assert_eq!(went.unwrap().unwrap().way, crate::writer::Way::On);
         assert_eq!(weave.ran(), ["after"]);
+    }
+
+    #[test]
+    fn a_file_a_checkout_brings_is_not_changed_beside_it_in_one_go() {
+        let (_dir, weave) = made();
+        let texts = [&b"brought = 0\nown = 0\n"[..], b"brought = 1\nown = 0\n"];
+        let [from, to] = texts.map(|text| [("top", text), ("in/a", text)]);
+        let (at, to) = between(&weave, &from, |b| write(b, &to));
+        for path in ["top", "in/a"] {
+            let file = PathAt {
+                checkout: at.clone(),
+                path: path.to_owned(),
+            };
+            let region = |draft: &mut Draft<CommitId>| {
+                let region = Region::Managed("own".to_owned());
+                let region = RegionAt {
+                    file: file.clone(),
+                    region,
+                };
+                let [from, to] = ["own = 0\n", "own = 1\n"].map(|text| Bytes(text.into()));
+                draft.region(region, vec![(from, to)]);
+            };
+            let whole = |draft: &mut Draft<CommitId>| {
+                draft.writes(FileAt::InCheckout(file.clone()), text("mine"));
+            };
+            for beside in [&region as &dyn Fn(&mut Draft<CommitId>), &whole] {
+                let planned = crate::plan::planned(&weave.writer().snapshot(), &|_, mut draft| {
+                    draft.brings(at.clone(), main_of_b(&weave), to.clone());
+                    beside(&mut draft);
+                    Ok(Planned::Plan(draft))
+                });
+                let why = match planned.unwrap() {
+                    Planned::Refused(why) => why,
+                    Planned::Plan(plan) => {
+                        let went = weave.writer().write(&plan, &weave.typed("write")).this;
+                        let stands = std::fs::read_to_string(at.0.join(path)).unwrap();
+                        panic!(
+                            "{path}: {went:?}, and {stands:?} stands, {:?}",
+                            status(&at.0)
+                        );
+                    }
+                    other => panic!("{other:?}"),
+                };
+                assert!(why.contains(path) && why.contains("in one go"), "{why}");
+            }
+        }
     }
 
     fn brought(weave: &Weave, at: &CheckoutAt, to: &CommitId) -> Ended {
@@ -814,7 +862,7 @@ mod tests {
             panic!("no plan");
         };
         let watch = Before(|_, what: &str| {
-            if what == "put the index in its place" {
+            if what == "put git's file in its place" {
                 git(&again, &["symbolic-ref", "HEAD", "refs/heads/main"]);
             }
         });
