@@ -220,7 +220,7 @@ fn nothing_goes_from_the_store_by_a_gc_in_a_hook_or_with_what_the_hook_was_shown
             "b"
         });
         let stood = below(&store);
-        merge.hook(hook, "git gc -q --prune=now; ! git prune --expire=now");
+        merge.hook(hook, "git gc -q --prune=now; git prune --expire=now; exit 0");
         merge.write(weave).unwrap();
         assert_eq!(git(at, &["cat-file", "-t", &logged]), "commit");
         let stands = below(&store);
