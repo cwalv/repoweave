@@ -2023,9 +2023,9 @@ mod tests {
     use super::on_disk::sample::{below, git, text, that_go_back, ActKind, Kind, Side, Weave};
     use super::{NotWritten, Way, Writer};
     use crate::plan::snapshot::Snapshot;
-    use crate::plan::{Change, Draft, Planned};
+    use crate::plan::{Change, Draft, FileAt, Planned};
     use crate::vcs::CommitId;
-    use crate::whose::change::{RefAt, StoreAt};
+    use crate::whose::change::{CheckoutAt, PathAt, RefAt, StoreAt};
     use std::cell::{Cell, RefCell};
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::{Path, PathBuf};
@@ -2212,6 +2212,7 @@ mod tests {
             include_str!("writer/checkouts.rs"),
             include_str!("writer/clones.rs"),
             include_str!("writer/entry.rs"),
+            include_str!("writer/folders.rs"),
             include_str!("writer/effects.rs"),
             include_str!("writer/part.rs"),
             include_str!("writer/gits_file.rs"),
@@ -2508,16 +2509,20 @@ mod tests {
     #[test]
     fn a_text_that_cannot_be_laid_refuses_before_anything_is_claimed() {
         let (_dir, weave) = made(&[]);
+        let note = FileAt::InCheckout(PathAt {
+            checkout: CheckoutAt(weave.dir.join("no-checkout")),
+            path: "note".to_owned(),
+        });
         let plan = weave.plan(|draft| {
             weave.sample(Kind::ALL, draft);
-            draft.writes(weave.file("no-folder/note"), text("x"));
+            draft.writes(note.clone(), text("x"));
         });
         let effects = RefCell::new(Vec::new());
         let watch = Before(|_, what: &str| effects.borrow_mut().push(what.to_owned()));
         let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
         let why = went.this.unwrap_err();
         assert!(matches!(why, NotWritten::Refused(_)), "{why:?}");
-        assert!(why.to_string().contains("no-folder"), "{why}");
+        assert!(why.to_string().contains("no-checkout"), "{why}");
         assert!(!effects.borrow().iter().any(|what| what == "claim"));
         all_are(&weave, plan.changes(), &Side::From);
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
