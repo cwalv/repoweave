@@ -476,7 +476,8 @@ mod tests {
         let native: PathBuf = ["store", "refs", "rwv", "entries", "log.lock"]
             .iter()
             .collect();
-        assert_eq!(locks, [native.clone()]);
+        assert_eq!(locks.len(), 1);
+        assert_eq!(locks[0], native);
         assert_eq!(locks[0].to_str(), native.to_str());
     }
 
