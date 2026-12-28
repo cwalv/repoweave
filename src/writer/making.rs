@@ -3,6 +3,7 @@
 //! happened but that commits lie in the store which nothing leads to.
 
 use super::aside::Aside;
+use super::effects::Numbered;
 use super::{disk, entry, refused, NotWritten, Outcome, Run};
 use crate::manifest::RepoPath;
 use crate::plan::snapshot::Snapshot;
@@ -121,10 +122,9 @@ impl Run<'_, '_> {
                     files.lay_whole(by, at, &commit, &folder)
                 })
                 .map_err(|e| format!("{e:#}"))?;
+            let ask = |by: &Numbered| files.ask_hooks(by, at, commit, &folder);
             self.effects
-                .make("ask the hooks", |by| {
-                    files.ask_hooks(by, at, commit, &folder)
-                })
+                .with_hooks(|| self.effects.make("ask the hooks", ask))
                 .map_err(|e| format!("{e:#}"))?
         });
         let _ = self.effects.make("remove what was laid for hooks", |by| {
@@ -148,7 +148,9 @@ pub(super) mod tests {
     use crate::vcs::{RawRefName, Tracked, TreeId};
     use crate::whose::change::{BranchAt, PathAt, RegionAt};
     use crate::whose::facts::Unread;
+    use crate::writer::effects::Watch;
     use crate::writer::Ended;
+    use std::cell::Cell;
     use std::path::{Path, PathBuf};
 
     const LOCK: &str = "rwv.lock";
@@ -309,6 +311,52 @@ pub(super) mod tests {
         let kept = writer.finished(&weave.store("a")).unwrap();
         let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
         writer.write(&undo, &weave.typed("undo")).this.unwrap();
+    }
+
+    /// Holds the file for as long as no hook runs.
+    struct Holds {
+        file: PathBuf,
+        asked: Cell<usize>,
+    }
+
+    impl Watch for Holds {
+        fn before(&self, _: usize, _: &str, _: &[u32]) {}
+
+        fn after(&self, _: usize) {}
+
+        fn before_hooks(&self) {
+            std::fs::remove_file(&self.file).unwrap();
+        }
+
+        fn after_hooks(&self) {
+            std::fs::write(&self.file, "").unwrap();
+            self.asked.set(self.asked.get() + 1);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_a_hook_waits_for_is_let_go_of_while_it_runs_and_held_again() {
+        for (then, goes) in [("exit 0", true), ("exit 1", false)] {
+            let (_dir, weave) = made();
+            let project = Project::made(&weave);
+            let file = weave.dir.join("held");
+            let script = format!(
+                "for i in $(seq 100); do [ -e '{}' ] || {then}; sleep 0.1; done; exit 1",
+                file.display()
+            );
+            project.hook("pre-commit", &script);
+            let holds = Holds {
+                file: file.clone(),
+                asked: Cell::new(0),
+            };
+            std::fs::write(&file, "").unwrap();
+            let writer = weave.watched(&holds);
+            let went = project.write_with(&writer, &weave, &Otherwise::default());
+            assert_eq!(went.this.is_ok(), goes, "{then}: {went:?}");
+            assert_eq!(holds.asked.get(), 1, "{then}");
+            assert!(file.exists(), "{then}");
+        }
     }
 
     #[test]

@@ -12,6 +12,13 @@ pub trait Watch {
     /// The effect `n` is about to be made, while the processes `git` hold locks.
     fn before(&self, n: usize, what: &str, git: &[u32]);
     fn after(&self, n: usize);
+
+    /// A person's hooks are about to be asked of a commit, and may wait for
+    /// whatever is held here.
+    fn before_hooks(&self) {}
+
+    /// They have answered, or couldn't be asked.
+    fn after_hooks(&self) {}
 }
 
 pub struct Unwatched;
@@ -43,6 +50,13 @@ impl<'a> Effects<'a> {
         let done = deed(&Numbered(()));
         self.watch.after(n);
         done
+    }
+
+    pub(super) fn with_hooks<T>(&self, asked: impl FnOnce() -> T) -> T {
+        self.watch.before_hooks();
+        let answered = asked();
+        self.watch.after_hooks();
+        answered
     }
 
     pub(super) fn git_runs(&self, process: u32) {
