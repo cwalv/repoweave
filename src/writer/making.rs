@@ -235,7 +235,7 @@ pub(super) mod tests {
             );
             let file = PathAt {
                 checkout: self.at.clone(),
-                path: LOCK.to_owned(),
+                path: LOCK.into(),
             };
             let region = Region::Pin(RepoPath::new(MEMBER).unwrap());
             let head = CommitId::parse(&git(&self.at.0, &["rev-parse", "HEAD"])).unwrap();
@@ -406,7 +406,7 @@ pub(super) mod tests {
             "commit-msg",
             "sed /^drop/d \"$1\" > \"$1.x\"; mv \"$1.x\" \"$1\"",
         );
-        let conflicts = [("f".to_owned(), project.conflict.clone())].into();
+        let conflicts = [("f".into(), project.conflict.clone())].into();
         let otherwise = Otherwise {
             conflicts,
             ..Otherwise::default()
@@ -467,7 +467,7 @@ pub(super) mod tests {
         let planner = |_: &Snapshot<'_>, mut draft: Draft<Commit>| {
             let file = PathAt {
                 checkout: project.at.clone(),
-                path: "by-hook".to_owned(),
+                path: "by-hook".into(),
             };
             draft.writes(FileAt::InCheckout(file), text("mine"));
             project.plan(&weave, draft, Otherwise::default())

@@ -1357,12 +1357,12 @@ mod tests {
         let from = snapshot(&[("a", b"declared".to_vec())]);
         let to = snapshot(&[("a", b"declared".to_vec()), ("a/b", b"declared".to_vec())]);
 
-        let paths: Vec<(String, bool)> = changes_between(&from, &to)
+        let paths: Vec<(TreePath, bool)> = changes_between(&from, &to)
             .into_iter()
             .map(|c| (c.path, c.content.is_some()))
             .collect();
 
-        assert_eq!(paths, vec![("a%2Fb".to_owned(), true)]);
+        assert_eq!(paths, vec![("a%2Fb".into(), true)]);
     }
 
     fn store_repo() -> (tempfile::TempDir, std::path::PathBuf) {

@@ -80,11 +80,11 @@ pub(super) mod tests {
         let mut otherwise = Otherwise::default();
         for (path, written) in THEIRS {
             let [now, then] = ENDS.map(|(_, text)| stands(path, text, written));
-            otherwise.taken_up.insert(path.to_owned(), now);
-            otherwise.comes_to.insert(path.to_owned(), then);
+            otherwise.taken_up.insert(path.into(), now);
+            otherwise.comes_to.insert(path.into(), then);
         }
         let now = stands(GIVEN_BACK, ENDS[0].1, with_crlf);
-        otherwise.taken_up.insert(GIVEN_BACK.to_owned(), now);
+        otherwise.taken_up.insert(GIVEN_BACK.into(), now);
         weave.brings_clone(draft, "b", "ours", otherwise);
     }
 

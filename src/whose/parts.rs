@@ -1229,7 +1229,7 @@ mod tests {
             f(&files)
         }
 
-        fn differing(&self) -> BTreeMap<String, PathTexts> {
+        fn differing(&self) -> BTreeMap<TreePath, PathTexts> {
             let at = CheckoutAt(self.dir());
             let vcs = git_vcs();
             let read =
@@ -1238,7 +1238,7 @@ mod tests {
         }
 
         fn split(&self, path: &str) -> (BTreeMap<Region, Versions>, Versions) {
-            match self.differing().remove(path) {
+            match self.differing().remove(&TreePath::of_text(path)) {
                 Some(PathTexts::Compared {
                     versions: Parts::Split { rwvs, rest },
                     ..
@@ -1253,7 +1253,7 @@ mod tests {
             let Some(PathTexts::Compared {
                 versions: Parts::Whole(versions),
                 ..
-            }) = self.differing().remove(path)
+            }) = self.differing().remove(&TreePath::of_text(path))
             else {
                 panic!("{path} was split")
             };
@@ -1267,7 +1267,7 @@ mod tests {
         fn file(&self, path: &str) -> Written {
             Written::File(PathAt {
                 checkout: CheckoutAt(self.dir()),
-                path: path.to_owned(),
+                path: TreePath::of_text(path),
             })
         }
 
@@ -1634,14 +1634,14 @@ mod tests {
         for path in ["package.json", "Cargo.toml"] {
             assert!(
                 matches!(
-                    differing[path],
+                    differing[&TreePath::of_text(path)],
                     PathTexts::Compared {
                         versions: Parts::Whole(_),
                         ..
                     }
                 ),
                 "{path}: {:?}",
-                differing[path]
+                differing[&TreePath::of_text(path)]
             );
         }
         let (_, rest) = project.split("app.code-workspace");
@@ -1669,7 +1669,7 @@ mod tests {
 
         write(&project.dir(), path, "[workspace]\nmembers = [\"mine\"]\n");
         assert!(matches!(
-            project.differing()[path],
+            project.differing()[&TreePath::of_text(path)],
             PathTexts::Compared {
                 versions: Parts::Whole(_),
                 ..
@@ -1730,7 +1730,7 @@ mod tests {
         assert_eq!(project.would_write(&notes).unwrap(), WouldWrite::Nothing);
         let elsewhere = Written::File(PathAt {
             checkout: CheckoutAt(project.root.path().join(LIB)),
-            path: "Cargo.lock".to_owned(),
+            path: "Cargo.lock".into(),
         });
         assert_eq!(
             project.would_write(&elsewhere).unwrap(),
@@ -1761,9 +1761,10 @@ mod tests {
             write(&project.dir(), path, "x\n");
         }
         write(&project.dir(), "a/.rwv-owned-digests", "x\n");
-        let ignored = |differing: BTreeMap<String, PathTexts>| -> Vec<String> {
-            let ignored =
-                |(path, texts)| matches!(texts, PathTexts::Ignored { .. }).then_some(path);
+        let ignored = |differing: BTreeMap<TreePath, PathTexts>| -> Vec<String> {
+            let ignored = |(path, texts)| {
+                matches!(texts, PathTexts::Ignored { .. }).then(|| TreePath::to_string(&path))
+            };
             differing.into_iter().filter_map(ignored).collect()
         };
         let persons = [".env", ".rwv-notes", "a/.env", "a/.rwv-owned-digests"];

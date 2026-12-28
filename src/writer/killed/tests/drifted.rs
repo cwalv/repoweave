@@ -66,9 +66,9 @@ pub(super) mod tests {
                     file: file.map(OnDisk::Recorded),
                 }
             };
-            otherwise.taken_up.insert(path.to_owned(), stands(old));
+            otherwise.taken_up.insert(path.into(), stands(old));
             if edits && path == "changed" {
-                otherwise.comes_to.insert(path.to_owned(), stands(new));
+                otherwise.comes_to.insert(path.into(), stands(new));
             }
         }
         otherwise

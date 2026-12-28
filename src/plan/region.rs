@@ -136,7 +136,7 @@ mod tests {
         let at = RegionAt {
             file: PathAt {
                 checkout: CheckoutAt("/weave".into()),
-                path: "f".to_owned(),
+                path: "f".into(),
             },
             region: Region::Managed("cargo".to_owned()),
         };

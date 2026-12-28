@@ -765,7 +765,7 @@ mod tests {
         let checkout = CheckoutAt(weave.dir.join("a"));
         let path = PathAt {
             checkout: checkout.clone(),
-            path: "f".to_owned(),
+            path: "f".into(),
         };
         let [mut left] = left;
         left.thing = Thing::Path(path);

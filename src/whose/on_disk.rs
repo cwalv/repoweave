@@ -147,7 +147,10 @@ impl Weave {
     }
 
     pub(super) fn differing(&self) -> BTreeMap<String, PathTexts> {
-        self.texts().unwrap().all().unwrap().clone()
+        let texts = self.texts().unwrap();
+        let all = texts.all().unwrap().iter();
+        all.map(|(path, texts)| (path.to_string(), texts.clone()))
+            .collect()
     }
 
     pub(super) fn only_here(&self, this: &Thing) -> Result<OnlyHere, VcsError> {

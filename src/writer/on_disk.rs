@@ -21,6 +21,7 @@ pub(crate) mod sample {
         planned, Bytes, Change, Content, Draft, FileAt, HeadAt, LeadsTo, OfCheckout, Plan, Planned,
     };
     use crate::state_file::StateFile;
+    use crate::tree_path::TreePath;
     use crate::vcs::{CommitId, OnDisk, Place, RawRefName, RemoteHandle, Tracked, Vcs, WriteBit};
     use crate::whose::change::{
         BranchAt, CheckoutAt, ConfigAt, LineAt, PathAt, RefAt, Region, RegionAt, RemoteBranchAt,
@@ -64,6 +65,12 @@ pub(crate) mod sample {
         Bits: Change::Bits(_),
     );
     kinds!(ActKind of Does: Tool: Does::Tool(_), Remote: Does::Remote(_));
+
+    /// The path in a line of `ls-files -s`.
+    fn listed_path(line: &str) -> TreePath {
+        let (_, path) = line.split_once('\t').unwrap();
+        TreePath::of_bytes(crate::tree_path::unquoted(path).unwrap())
+    }
 
     pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
         let out = git_command_in_test()
@@ -282,13 +289,14 @@ next = 0
 
         /// Whether the text at `path` in the checkout of `it` is that of the side
         /// `n`.
-        pub(crate) fn file_is(&self, it: &OfCheckout, path: &str, n: usize) -> bool {
+        pub(crate) fn file_is(&self, it: &OfCheckout, path: &TreePath, n: usize) -> bool {
             match it.at == self.member() {
                 true => self.members_file_is(path, n),
                 false => {
                     let place = &it.paths[path][n];
+                    let at = it.at.0.join(path.on_disk().unwrap());
                     if let Place::Submodule(is) = place {
-                        return self.submodules_folder_is(&it.at.0.join(path), is.is_some());
+                        return self.submodules_folder_is(&at, is.is_some());
                     }
                     let as_a_path = format!("--path={path}");
                     let shown = place.on_disk().map(|file| {
@@ -299,7 +307,7 @@ next = 0
                         let args = [&["cat-file"], how, &[&file.text().id]].concat();
                         git(&it.at.0, &args)
                     });
-                    std::fs::read_to_string(it.at.0.join(path)).ok() == shown
+                    std::fs::read_to_string(at).ok() == shown
                 }
             }
         }
@@ -315,15 +323,15 @@ next = 0
             }
         }
 
-        fn members_file_is(&self, path: &str, n: usize) -> bool {
-            let is = |(at, _): &&(&str, &str)| *at == path;
+        fn members_file_is(&self, path: &TreePath, n: usize) -> bool {
+            let is = |(at, _): &&(&str, &str)| Some(*at) == path.as_text();
             let ends = match self.dir.join(CRLF).exists() {
                 true => "\r\n",
                 false => "\n",
             };
             let text = FILES[n].iter().find(is).map(|(_, text)| *text);
             let expected = text.map(|text| text.replace('\n', ends));
-            std::fs::read_to_string(self.member().0.join(path)).ok() == expected
+            std::fs::read_to_string(self.member().0.join(path.on_disk().unwrap())).ok() == expected
         }
 
         fn checkout_stands(&self, it: &OfCheckout) -> Side {
@@ -332,10 +340,10 @@ next = 0
             }
             let tip = git(&it.at.0, &["rev-parse", "HEAD"]);
             let index = git(&it.at.0, &["ls-files", "-s"]);
-            let is_its = |line: &&str| it.paths.contains_key(line.split_once('\t').unwrap().1);
+            let is_its = |line: &&str| it.paths.contains_key(&listed_path(line));
             let index: Vec<_> = index.lines().filter(is_its).collect();
             let is_at = |n: usize| {
-                let noted = |(path, place): (String, Place)| {
+                let noted = |(path, place): (TreePath, Place)| {
                     let entries = [place.index().cloned()].into_iter();
                     let entries = entries.chain(place.stages().into_iter().flatten().cloned());
                     let line = |(stage, of): (usize, Option<Tracked>)| {
@@ -371,8 +379,7 @@ next = 0
                             .map(|side| format!("{} {} 0\t{path}", side.mode, side.id))
                     })
                     .collect();
-                let others =
-                    |line: &&&str| !it.paths.contains_key(line.split_once('\t').unwrap().1);
+                let others = |line: &&&str| !it.paths.contains_key(&listed_path(line));
                 let ends = [&it.head.from, &it.head.to];
                 let name = ["before", "after"]
                     .into_iter()
@@ -494,7 +501,7 @@ next = 0
         pub(crate) fn file(&self, name: &str) -> FileAt {
             FileAt::InCheckout(PathAt {
                 checkout: CheckoutAt(self.dir.join("notes")),
-                path: name.to_owned(),
+                path: TreePath::of_text(name),
             })
         }
 
@@ -511,7 +518,7 @@ next = 0
             RegionAt {
                 file: PathAt {
                     checkout: CheckoutAt(self.dir.join("notes")),
-                    path: "manifest".to_owned(),
+                    path: "manifest".into(),
                 },
                 region: Region::Managed(name.to_owned()),
             }
@@ -824,13 +831,13 @@ next = 0
                 })
             };
             let stages = ["one", "three", "two"].map(|of| text(&format!("refs/x/{of}:f")));
-            let (index, own) = (None, "own".to_owned());
+            let (index, own) = (None, TreePath::from("own"));
             let stands = crate::vcs::Stands {
                 index,
                 file: text("refs/x/own").map(crate::vcs::OnDisk::Recorded),
             };
             let otherwise = crate::plan::Otherwise {
-                conflicts: [("f".to_owned(), stages)].into(),
+                conflicts: [("f".into(), stages)].into(),
                 taken_up: [(own.clone(), stands)].into(),
                 comes_to: [(own, crate::vcs::Stands::alike(text("refs/x/mended")))].into(),
             };

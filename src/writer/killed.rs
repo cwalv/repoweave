@@ -422,7 +422,8 @@ mod tests {
                     let old = it.at.0.join(format!(".rwv-{}/old", self.entry_of_it()));
                     for path in it.paths.keys() {
                         let is_at = |n| self.weave.file_is(it, path, n);
-                        let is_gap = !it.at.0.join(path).exists() && old.join(path).exists();
+                        let name = path.on_disk().unwrap();
+                        let is_gap = !it.at.0.join(&name).exists() && old.join(name).exists();
                         assert!(is_at(0) || is_at(1) || is_gap, "{at}: {path}");
                     }
                     continue;

@@ -1137,7 +1137,7 @@ mod tests {
         });
         let in_checkout = FileAt::InCheckout(PathAt {
             checkout: CheckoutAt(PathBuf::from("/weave/")),
-            path: "note".to_owned(),
+            path: "note".into(),
         });
         for (at, from, to, mode) in [
             (own, text(b"text\n"), text(&[0, 0xff, b'"']), Some(0o600)),
@@ -1165,7 +1165,7 @@ mod tests {
                 RegionAt {
                     file: PathAt {
                         checkout: CheckoutAt(PathBuf::from("/weave/a")),
-                        path: "in/f".to_owned(),
+                        path: "in/f".into(),
                     },
                     region: Region::Pin(crate::manifest::RepoPath::new("github/x/a").unwrap()),
                 },

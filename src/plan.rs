@@ -1970,7 +1970,7 @@ mod tests {
         let pin = RegionAt {
             file: PathAt {
                 checkout: CheckoutAt(weave.dir.join("b")),
-                path: "rwv.lock".to_owned(),
+                path: "rwv.lock".into(),
             },
             region: Region::Pin(RepoPath::new("github/x/a").unwrap()),
         };

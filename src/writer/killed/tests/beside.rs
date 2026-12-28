@@ -108,9 +108,9 @@ pub(super) mod tests {
                 file: tracked(b, &of(&edited)).map(OnDisk::Recorded),
             };
             let now = stands(&str::to_owned);
-            otherwise.taken_up.insert(path.to_owned(), now);
+            otherwise.taken_up.insert(path.into(), now);
             let then = stands(&|text| with(OURS, text));
-            otherwise.comes_to.insert(path.to_owned(), then);
+            otherwise.comes_to.insert(path.into(), then);
         }
         otherwise
     }

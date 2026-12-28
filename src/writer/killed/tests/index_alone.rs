@@ -64,11 +64,9 @@ pub(super) mod tests {
                     file: file.map(OnDisk::Recorded),
                 }
             };
-            otherwise
-                .taken_up
-                .insert(path.to_owned(), stands(&|text| text));
+            otherwise.taken_up.insert(path.into(), stands(&|text| text));
             let ours = stands(&|text| text.replace(TYPED.1, TYPED.0));
-            otherwise.comes_to.insert(path.to_owned(), ours);
+            otherwise.comes_to.insert(path.into(), ours);
         }
         weave.brings_clone(draft, "b", "committed", otherwise);
     }

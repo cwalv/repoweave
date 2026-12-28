@@ -112,7 +112,7 @@ pub(super) mod tests {
         let bytes = |text: &str| Bytes(text.as_bytes().to_vec());
         let file = PathAt {
             checkout: project.at.clone(),
-            path: Manifest::FILE_NAME.to_owned(),
+            path: Manifest::FILE_NAME.into(),
         };
         weave.plan(|draft| match way {
             "checkout" => {

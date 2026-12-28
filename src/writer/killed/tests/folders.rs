@@ -94,7 +94,7 @@ pub(super) mod tests {
             let member = weave.member();
             let beside = PathAt {
                 checkout: member.clone(),
-                path: "made/beside".to_owned(),
+                path: "made/beside".into(),
             };
             let plan = weave.plan(|draft| {
                 weave.sample(&[Kind::Checkout], draft);

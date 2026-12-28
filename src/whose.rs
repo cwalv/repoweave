@@ -26,6 +26,7 @@ pub(crate) mod tools;
 pub(crate) mod turned_off;
 pub mod weave;
 
+use crate::tree_path::TreePath;
 use crate::vcs::{CommitId, HeldAlone, RawRefName, RestorePointMark, StoppedKind};
 use change::{
     BranchAt, Change, CheckoutAt, ConfigAt, EntryAt, PathAt, RefAt, RegionAt, StoreAt, Thing, Words,
@@ -445,7 +446,7 @@ mod fixture {
     }
 
     pub(super) fn at(path: &str) -> PathAt {
-        PathAt::new(&app(), path)
+        PathAt::new(&app(), TreePath::of_text(path))
     }
 
     pub(super) fn part(path: &str, region: Region) -> RegionAt {
@@ -498,7 +499,7 @@ mod fixture {
     }
 
     pub(super) fn differing<const N: usize>(paths: [(&str, PathTexts); N]) -> Texts {
-        Texts::of_the_whole_checkout(paths.map(|(p, t)| (p.to_owned(), t)).into())
+        Texts::of_the_whole_checkout(paths.map(|(p, t)| (TreePath::of_text(p), t)).into())
     }
 
     pub(super) fn state(stands: Stands) -> CheckoutState {
@@ -605,8 +606,8 @@ mod fixture {
             Writes {
                 from: commit(COMMIT),
                 to: commit(NEXT),
-                paths: paths.map(|(p, b)| (p.to_owned(), b)).into(),
-                submodules: submodules.map(str::to_owned).into(),
+                paths: paths.map(|(p, b)| (TreePath::of_text(p), b)).into(),
+                submodules: submodules.map(TreePath::of_text).into(),
             },
         );
     }
@@ -755,7 +756,7 @@ mod tests {
         let mut half_asked = nothing_in_it();
         half_asked.texts.read(
             app(),
-            Texts::of_only(BTreeSet::from(["src/a.rs".to_owned()]), BTreeMap::new()),
+            Texts::of_only(BTreeSet::from(["src/a.rs".into()]), BTreeMap::new()),
         );
         let why = |facts: &Facts| {
             let verdict = one(facts, goes(Leaving::WithItsWorkweave), &no_word());

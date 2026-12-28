@@ -762,7 +762,7 @@ mod tests {
         assert!(is_same_place(&found.0, &store), "{found}");
         let typed = compared(None, None, Some("typed\n"), false);
         let edits = texts_in(&nest).unwrap().all().unwrap().clone();
-        assert_eq!(edits, BTreeMap::from([("b".to_owned(), typed)]));
+        assert_eq!(edits, BTreeMap::from([("b".into(), typed)]));
     }
 
     #[test]
@@ -1089,7 +1089,7 @@ mod tests {
         let before = everything_below(weave.root.path());
         if let Ok(texts) = weave.texts() {
             let differing = texts.all().unwrap();
-            assert!(matches!(differing["a"], PathTexts::CouldNotRead(_)));
+            assert!(matches!(differing[&"a".into()], PathTexts::CouldNotRead(_)));
         }
         assert_eq!(everything_below(weave.root.path()), before);
         assert_eq!(git(&weave.feat(), &["cat-file", "blob", &id]), "a");

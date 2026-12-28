@@ -2097,7 +2097,7 @@ mod tests {
 
     #[test]
     fn a_named_clone_stays_for_everything_that_is_only_there_whatever_was_said() {
-        let in_primary = |path: &str| PathAt::new(&primary(), path);
+        let in_primary = |path: &'static str| PathAt::new(&primary(), path);
         let mut facts = the_primarys_clone();
         let hidden = PathTexts::Compared {
             hidden: true,

@@ -156,8 +156,8 @@ mod tests {
                     index: Some(kept(&b, mode, text)),
                     file: Some(OnDisk::Bytes(kept(&b, mode, &(way.written)(text)))),
                 });
-                otherwise.taken_up.insert(path.to_owned(), now);
-                otherwise.comes_to.insert(path.to_owned(), then);
+                otherwise.taken_up.insert(path.into(), now);
+                otherwise.comes_to.insert(path.into(), then);
             }
             Self {
                 _dir: dir,

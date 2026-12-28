@@ -392,6 +392,7 @@ mod tests {
     use crate::plan::{
         planned_after, Bytes, Change, Draft, FileAt, OfCheckout, Otherwise, Plan, Planned,
     };
+    use crate::tree_path::TreePath;
     use crate::vcs::{CommitId, OnDisk, RawRefName, Stands, Tracked, WriteBit};
     use crate::whose::change::{BranchAt, CheckoutAt, PathAt, RefAt, Region, RegionAt, Thing};
     use crate::writer::effects::Watch;
@@ -497,7 +498,7 @@ mod tests {
         for path in ["top", "in/a"] {
             let file = PathAt {
                 checkout: at.clone(),
-                path: path.to_owned(),
+                path: path.into(),
             };
             let region = |draft: &mut Draft<CommitId>| {
                 let region = Region::Managed("own".to_owned());
@@ -605,7 +606,10 @@ mod tests {
         let Change::Checkout(OfCheckout { paths, .. }) = &plan.changes()[0] else {
             panic!("{plan}");
         };
-        let named: Vec<_> = paths.keys().map(|path| member.join(path)).collect();
+        let named: Vec<_> = paths
+            .keys()
+            .map(|path| member.join(path.on_disk().unwrap()))
+            .collect();
         assert_eq!(differ, named.iter().collect::<Vec<_>>());
         assert!(!member.join("goes").exists());
         assert_eq!(status(&member), theirs);
@@ -707,7 +711,7 @@ mod tests {
         for (path, brought) in [("turns/theirs", "turns"), ("made", "made/deep/it")] {
             let file = PathAt {
                 checkout: at.clone(),
-                path: path.to_owned(),
+                path: path.into(),
             };
             let planned = crate::plan::planned(&weave.writer().snapshot(), &|_, mut draft| {
                 draft.brings(
@@ -899,11 +903,10 @@ mod tests {
         }
     }
 
-    fn named<T: Clone>(all: &[(&str, T)]) -> BTreeMap<String, T> {
-        let all = all
-            .iter()
-            .map(|(path, is)| ((*path).to_owned(), is.clone()));
-        all.collect()
+    fn named<T: Clone>(all: &[(&str, T)]) -> BTreeMap<TreePath, T> {
+        let all = all.iter();
+        all.map(|(path, is)| (TreePath::of_text(path), is.clone()))
+            .collect()
     }
 
     /// The clone "b" with paths of every sort beside what a commit has, the
@@ -1042,7 +1045,7 @@ mod tests {
             assert_eq!(std::fs::read_to_string(at.0.join(path)).unwrap(), text);
         }
         assert_eq!(untouched.map(since), before);
-        for (n, stage) in otherwise.conflicts["conflict"].iter().enumerate() {
+        for (n, stage) in otherwise.conflicts[&"conflict".into()].iter().enumerate() {
             let id = git(&at.0, &["rev-parse", &format!(":{}:conflict", n + 1)]);
             assert_eq!(id, stage.as_ref().unwrap().id);
         }
@@ -1175,26 +1178,26 @@ mod tests {
             }),
             ("conflict can't be in conflict and come", &|_, named| {
                 let none = Stands::alike(None);
-                named.comes_to.insert("conflict".to_owned(), none);
+                named.comes_to.insert("conflict".into(), none);
             }),
             ("conflict is in conflict, and no side", &|_, named| {
                 named
                     .conflicts
-                    .insert("conflict".to_owned(), [None, None, None]);
+                    .insert("conflict".into(), [None, None, None]);
             }),
             ("gone: it's in conflict, and the new commit", &|_, named| {
-                let stages = named.conflicts["conflict"].clone();
-                named.conflicts.insert("gone".to_owned(), stages);
+                let stages = named.conflicts[&"conflict".into()].clone();
+                named.conflicts.insert("gone".into(), stages);
             }),
             ("conflict: rwv can't take up a submodule", &|_, named| {
-                named.conflicts.get_mut("conflict").unwrap()[1] = submodule();
+                named.conflicts.get_mut(&"conflict".into()).unwrap()[1] = submodule();
             }),
             ("staged: its text 2222", &|_, named| {
-                let staged = named.comes_to.get_mut("staged").unwrap();
+                let staged = named.comes_to.get_mut(&"staged".into()).unwrap();
                 staged.index.as_mut().unwrap().id = "2".repeat(40);
             }),
             ("generated: its text 2222", &|_, named| {
-                let generated = named.taken_up.get_mut("generated").unwrap();
+                let generated = named.taken_up.get_mut(&"generated".into()).unwrap();
                 let id = "2".repeat(40);
                 let mode = "100644".to_owned();
                 generated.file = Some(OnDisk::Recorded(Tracked { mode, id }));
@@ -1209,7 +1212,7 @@ mod tests {
                 drop(git(b, &["add", "copied"]));
             }),
             ("added: what is staged", &|_, named| {
-                named.taken_up.remove("added");
+                named.taken_up.remove(&"added".into());
             }),
             ("goes: a file", &|b, _| write(b, &[("goes", b"again\n")])),
             ("it's sparse", &|b, _| {
@@ -1246,7 +1249,7 @@ mod tests {
         let (_dir, weave) = made();
         let Sorts { at, otherwise, .. } = sorts(&weave);
         let tip = CommitId::parse(&git(&at.0, &["rev-parse", "main"])).unwrap();
-        let conflicts = named(&[("same", otherwise.conflicts["same"].clone())]);
+        let conflicts = named(&[("same", otherwise.conflicts[&"same".into()].clone())]);
         let otherwise = Otherwise {
             conflicts,
             ..Otherwise::default()

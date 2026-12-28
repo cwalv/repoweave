@@ -2589,7 +2589,7 @@ mod tests {
         let (_dir, weave) = made(&[]);
         let note = FileAt::InCheckout(PathAt {
             checkout: CheckoutAt(weave.dir.join("no-checkout")),
-            path: "note".to_owned(),
+            path: "note".into(),
         });
         let plan = weave.plan(|draft| {
             weave.sample(Kind::ALL, draft);

@@ -695,7 +695,8 @@ impl crate::vcs::Untouched for FakeVcs {
         &self,
         _at: &crate::whose::change::CheckoutAt,
         _files_at: Option<&CommitId>,
-    ) -> Result<BTreeMap<String, crate::whose::facts::PathTexts>, VcsError> {
+    ) -> Result<BTreeMap<crate::tree_path::TreePath, crate::whose::facts::PathTexts>, VcsError>
+    {
         unsupported("every_difference")
     }
 
@@ -712,7 +713,7 @@ impl crate::vcs::Untouched for FakeVcs {
         &self,
         _at: &crate::whose::change::CheckoutAt,
         _writes: &crate::whose::facts::Writes,
-    ) -> Result<BTreeMap<String, crate::whose::facts::Standing>, VcsError> {
+    ) -> Result<BTreeMap<crate::tree_path::TreePath, crate::whose::facts::Standing>, VcsError> {
         unsupported("standing")
     }
 
@@ -720,8 +721,9 @@ impl crate::vcs::Untouched for FakeVcs {
         &self,
         _at: &crate::whose::change::CheckoutAt,
         _files_at: &CommitId,
-        _paths: &std::collections::BTreeSet<String>,
-    ) -> Result<BTreeMap<String, crate::whose::facts::PathTexts>, VcsError> {
+        _paths: &std::collections::BTreeSet<crate::tree_path::TreePath>,
+    ) -> Result<BTreeMap<crate::tree_path::TreePath, crate::whose::facts::PathTexts>, VcsError>
+    {
         unsupported("differences_at")
     }
 

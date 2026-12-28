@@ -498,8 +498,8 @@ mod tests {
             file: text("untracked").map(OnDisk::Recorded),
         };
         let otherwise = Otherwise {
-            taken_up: [("plain".to_owned(), stands)].into(),
-            comes_to: [("plain".to_owned(), both)].into(),
+            taken_up: [("plain".into(), stands)].into(),
+            comes_to: [("plain".into(), both)].into(),
             ..Otherwise::default()
         };
         let plan = weave.plan(|draft| {
@@ -529,7 +529,7 @@ mod tests {
             file: committed.map(OnDisk::Recorded),
         };
         let otherwise = Otherwise {
-            taken_up: [("plain".to_owned(), stands)].into(),
+            taken_up: [("plain".into(), stands)].into(),
             ..Otherwise::default()
         };
         let stays = CommitId::parse(&git(&c, &["rev-parse", "HEAD"])).unwrap();
@@ -575,7 +575,7 @@ mod tests {
         let next = to_next(&weave);
         let file = PathAt {
             checkout: at(&weave),
-            path: "f".to_owned(),
+            path: "f".into(),
         };
         let region = RegionAt {
             file: file.clone(),

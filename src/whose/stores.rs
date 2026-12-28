@@ -316,6 +316,7 @@ mod tests {
     use super::super::on_disk::*;
     use super::*;
     use crate::git::git_vcs;
+    use crate::tree_path::TreePath;
     use crate::vcs::{RemoteHandle, StoppedKind};
     use std::path::{Path, PathBuf};
 
@@ -922,7 +923,7 @@ mod tests {
         [left, to]
     }
 
-    fn differing_from(weave: &Weave, files_at: &CommitId) -> BTreeMap<String, PathTexts> {
+    fn differing_from(weave: &Weave, files_at: &CommitId) -> BTreeMap<TreePath, PathTexts> {
         let (vcs, at) = (git_vcs(), CheckoutAt(weave.feat()));
         let texts =
             super::super::readers::texts(vcs.as_ref(), &at, Some(files_at), &BTreeSet::new(), None);
@@ -953,7 +954,7 @@ mod tests {
             ("a", one("a\n", "a\n", "mine\n")),
             ("in/added", one("", "", "mine\n")),
         ];
-        let expected = expected.map(|(path, texts)| (path.to_owned(), texts));
+        let expected = expected.map(|(path, texts)| (TreePath::from(path), texts));
         assert_eq!(differing_from(&weave, &left), BTreeMap::from(expected));
     }
 
@@ -979,13 +980,13 @@ mod tests {
                     text.digest = recorded(content);
                 }
             }
-            (path.to_owned(), Parts::Whole(brings))
+            (TreePath::from(path), Parts::Whole(brings))
         });
         let expected = Writes {
             from: left.clone(),
             to,
             paths: paths.collect(),
-            submodules: BTreeSet::from(["sub".to_owned()]),
+            submodules: BTreeSet::from(["sub".into()]),
         };
         assert_eq!(writes, expected);
         let none = git_vcs()

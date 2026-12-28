@@ -1226,7 +1226,7 @@ mod tests {
             "a",
             Parts::Whole(brings("", "new")),
             Standing::Folder {
-                files: vec!["mine".to_owned(), "log".to_owned(), "tracked".to_owned()],
+                files: vec!["mine".into(), "log".into(), "tracked".into()],
                 repositories: vec![app().inside("a/clone")],
             },
         );
