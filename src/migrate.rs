@@ -762,8 +762,8 @@ fn floor_state(row: &Row) -> String {
     )
 }
 
-/// The project checkout `place` is, or holds a file of: a directory standing
-/// directly in a weave's `projects` directory.
+/// The project checkout `place` is, or holds a file of: a project's directory
+/// in a weave's `projects` tree.
 struct ProjectCheckout {
     dir: PathBuf,
     project: crate::naming::ProjectName,
@@ -771,16 +771,10 @@ struct ProjectCheckout {
 
 impl ProjectCheckout {
     fn holding(place: &Path) -> Option<Self> {
-        [Some(place), place.parent()]
-            .into_iter()
-            .flatten()
-            .find_map(|dir| {
-                let in_projects = dir.parent()?.file_name()? == crate::workspace::PROJECTS_DIR;
-                let project = crate::naming::ProjectName::new(dir.file_name()?.to_str()?).ok()?;
-                in_projects.then(|| ProjectCheckout {
-                    dir: dir.to_path_buf(),
-                    project,
-                })
+        crate::workspace::enclosing_weaves(place, crate::workspace::WeaveSearch::AbovePath)
+            .find_map(|root| {
+                let (project, dir) = crate::workspace::project_holding(root, place)?;
+                Some(ProjectCheckout { dir, project })
             })
     }
 }
@@ -1721,5 +1715,20 @@ mod tests {
             before,
             "a floor refusal writes nothing"
         );
+    }
+
+    #[test]
+    fn a_file_below_a_two_part_projects_floor_names_its_checkout() {
+        let tmp = crate::tempdir().unwrap();
+        let primary = tmp.path().join("weave");
+        std::fs::create_dir_all(&primary).unwrap();
+        let project = primary.join("projects/team/app");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("rwv.toml"), "").unwrap();
+
+        let at = ProjectCheckout::holding(&project.join(".rwv-workweave-index")).unwrap();
+
+        assert_eq!(at.project.as_str(), "team/app");
+        assert_eq!(at.dir, project);
     }
 }

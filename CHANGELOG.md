@@ -91,6 +91,10 @@ from now on yours.
 
 In a project named with a slash, such as `team/app`, `rwv workweave delete` refused on Windows and said the workweave held `.cargo` and `.tool`, which nothing declares disposable. They held only links rwv had made. It now takes the workweave away, as it does elsewhere.
 
+### Fixed: `rwv lock` and `rwv status` work from inside a project named with a slash
+
+In a project named `team/app`, run from its folder or from one below it, `rwv lock` refused: it took the project to be `team`, which does not exist, and told you to pass `--project team`. `rwv status` warned the same. The project is now the folder at or above where you stand that holds an `rwv.toml`, so `team/app` and `team/lib` side by side are told apart. A folder under `projects/` with no `rwv.toml` is no project, and gives no hint.
+
 ### Changed: `rwv workweave create` under its old name brings a deleted workweave back
 
 After you deleted a workweave's folder by hand, `rwv workweave create` under the same

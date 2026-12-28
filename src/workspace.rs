@@ -831,21 +831,30 @@ fn home_ceiling_blocks(
     }
 }
 
-/// Detect the project name if `cwd` is inside `{root}/projects/{name}/...`.
+/// The project `path` lies in or at, where `path` is below `root`'s projects
+/// tree: the nearest directory at or above it that holds a manifest, with its
+/// name and path.
+///
+/// A project's name may have several parts, so the first folder below
+/// `projects/` is not the project, and a folder holding no manifest is none.
+pub(crate) fn project_holding(root: &Path, path: &Path) -> Option<(ProjectName, PathBuf)> {
+    path.ancestors()
+        .take_while(|dir| project_name_from_dir(root, dir).is_some())
+        .find(|dir| dir.join(Manifest::FILE_NAME).is_file())
+        .and_then(|dir| {
+            let name = ProjectName::new(project_name_from_dir(root, dir)?).ok()?;
+            Some((name, dir.to_path_buf()))
+        })
+}
+
+/// The project `cwd` lies in, if it is inside `{root}/projects/`.
 ///
 /// This is a *soft hint* only: action verbs must not use it to override
 /// `.rwv-active`. It feeds [`WorkspaceContext::cwd_project_hint`], which is
 /// read only to warn about — never to act on — a CWD ≠ active-project
 /// divergence.
-///
-/// The previous behavior — silently substituting this for the active
-/// project on `rwv lock`, `rwv member add`, etc. — let symlinks and manifests
-/// disagree without any signal. Removing the override collapses the two
-/// notions of "active" into one (`.rwv-active`).
 pub fn detect_project(cwd: &Path, root: &Path) -> Option<ProjectName> {
-    let rel = cwd.strip_prefix(root).ok()?;
-    let project_name = strip_projects_prefix(rel)?.components().next()?;
-    ProjectName::new(project_name.as_os_str().to_string_lossy().to_string()).ok()
+    project_holding(root, cwd).map(|(name, _)| name)
 }
 
 // ---------------------------------------------------------------------------
@@ -3022,6 +3031,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_folder_belongs_to_the_listed_project_it_is_at_or_below() {
+        let tmp = crate::tempdir().unwrap();
+        let root = tmp.path().join("ws");
+        for project in ["team/app", "team/lib", "solo"] {
+            let dir = root.join("projects").join(project);
+            std::fs::create_dir_all(dir.join("docs")).unwrap();
+            std::fs::write(dir.join(Manifest::FILE_NAME), "").unwrap();
+        }
+        std::fs::create_dir_all(root.join("projects/team/other")).unwrap();
+        let named = |dir: &str| {
+            detect_project(&root.join("projects").join(dir), &root)
+                .map(|name| name.as_str().to_owned())
+        };
+
+        assert_eq!(named("team/app").as_deref(), Some("team/app"));
+        assert_eq!(named("team/app/docs").as_deref(), Some("team/app"));
+        assert_eq!(named("team/lib").as_deref(), Some("team/lib"));
+        assert_eq!(named("solo/docs").as_deref(), Some("solo"));
+        assert_eq!(named("team"), None);
+        assert_eq!(named("team/other"), None);
+        assert_eq!(detect_project(&root, &root), None);
+    }
+
     // ========================================================================
     // Resolve from inside a project directory
     //
@@ -3036,6 +3069,7 @@ mod tests {
         let root = make_workspace(tmp.path(), "ws");
         let project_dir = root.join("projects").join("web-app");
         std::fs::create_dir_all(&project_dir).unwrap();
+        std::fs::write(project_dir.join(Manifest::FILE_NAME), "").unwrap();
 
         let ctx = WorkspaceContext::resolve_invocation(&project_dir, None).unwrap();
         assert_eq!(ctx.primary_path(), resolve(&root).unwrap());
@@ -3378,6 +3412,7 @@ mod tests {
         let root = make_workspace(tmp.path(), "ws");
         let project_dir = root.join("projects").join("from-cwd");
         std::fs::create_dir_all(&project_dir).unwrap();
+        std::fs::write(project_dir.join(Manifest::FILE_NAME), "").unwrap();
         std::fs::write(root.join(".rwv-active"), "from-file\n").unwrap();
 
         // CWD is inside projects/from-cwd, but `.rwv-active` should still win.

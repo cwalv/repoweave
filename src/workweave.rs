@@ -4502,6 +4502,10 @@ pub(crate) fn remake_removed(
     Ok(())
 }
 
+fn repo_operand_of(rel: &Path) -> Option<crate::manifest::RepoOperand> {
+    crate::path_spelling::weave_relative(rel).parse().ok()
+}
+
 /// Where restore point `name` of the repo at `store` is read from.
 fn shows_kept(ctx: &crate::workspace::WorkspaceContext, store: &Path, name: &str) -> String {
     let at = CanonicalPath::of(store);
@@ -4510,8 +4514,7 @@ fn shows_kept(ctx: &crate::workspace::WorkspaceContext, store: &Path, name: &str
         .as_path()
         .strip_prefix(primary.as_path())
         .ok()
-        .and_then(|rel| rel.to_str())
-        .and_then(|rel| rel.parse::<crate::manifest::RepoOperand>().ok());
+        .and_then(repo_operand_of);
     match operand {
         Some(operand) => format!(
             "this shows it: {}",
@@ -6929,5 +6932,15 @@ mod tests {
         assert!(!text.contains("workweave delete"), "{text}");
         assert!(!text.contains("<ww>"), "{text}");
         assert!(text.contains("use another name"), "{text}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_kept_stores_operand_is_read_from_its_windows_spelling() {
+        let operand = repo_operand_of(Path::new(r"github\cwalv\repoweave"));
+        assert_eq!(
+            operand.map(|o| o.to_string()).as_deref(),
+            Some("github/cwalv/repoweave")
+        );
     }
 }

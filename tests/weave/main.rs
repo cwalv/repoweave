@@ -48,6 +48,7 @@ mod placement_json_test;
 mod pre_schema_manifest_test;
 mod project_and_source_spelling_test;
 mod project_enumeration_test;
+mod project_from_cwd_test;
 mod project_override_test;
 mod project_unrelated_edits_test;
 mod reference_member_worktree_test;

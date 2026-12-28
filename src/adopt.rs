@@ -276,7 +276,9 @@ fn source_of(arg: &Path) -> anyhow::Result<Source> {
         let Some(name) = name.to_str() else {
             return refuse("names a project whose name is not UTF-8");
         };
-        let project = ProjectName::new(name.replace(std::path::MAIN_SEPARATOR, "/"))?;
+        let project = ProjectName::new(
+            crate::workspace::project_name_from_dir(root, &dir).unwrap_or_default(),
+        )?;
         return Ok(Source {
             root: root.to_path_buf(),
             project,
