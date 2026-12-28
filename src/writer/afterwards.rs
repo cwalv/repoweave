@@ -636,7 +636,11 @@ mod tests {
     fn a_commit_at_a_remote_is_no_other_remotes() {
         let (_dir, weave) = made(&[]);
         let a = weave.dir.join("a");
-        git(&a, &["remote", "add", "origin/other", "../remotes/a"]);
+        let fetch = "+refs/heads/*:refs/remotes/origin/other/*";
+        for (key, value) in [("url", "../remotes/a"), ("fetch", fetch)] {
+            let key = format!("remote.origin/other.{key}");
+            git(&a, &["config", &key, value]);
+        }
         let copy = "refs/remotes/origin/other/on";
         git(&a, &["update-ref", copy, "refs/x/apart"]);
         let remotes = weave.writer().remotes;

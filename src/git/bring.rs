@@ -3253,7 +3253,8 @@ mod tests {
             match lock_taken {
                 false => {
                     let said = refused.to_string();
-                    assert!(said.contains("aborted by hook"), "{said}");
+                    let is_gits = said.contains("aborted by") && said.contains("hook");
+                    assert!(is_gits, "{said}");
                     assert!(after.interrupted.is_none(), "{after:?}");
                 }
                 true => {
