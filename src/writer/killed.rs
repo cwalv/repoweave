@@ -513,7 +513,7 @@ mod tests {
             left.retain(|left| !aside.contains(&left.join("old/manifest")));
             // A claim goes along with a store that somebody moves.
             let elsewhere = self.weave.dir.join("elsewhere");
-            left.retain(|left| !left.starts_with(&elsewhere));
+            left.retain(|left| left.strip_prefix(&elsewhere).is_err());
             assert_eq!(left, Vec::<PathBuf>::new(), "{at}");
         }
 

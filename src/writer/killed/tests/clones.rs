@@ -70,7 +70,7 @@ mod tests {
                 let lies = lies_at(weave);
                 let ended = weave.next(&weave.writer()).before.remove(0);
                 assert_eq!(ended.way, Way::Back, "{at}");
-                assert_eq!(ended.still_aside, [lies.clone()], "{at}");
+                assert_eq!(ended.still_aside, std::slice::from_ref(&lies), "{at}");
                 let why = left(&ended);
                 let named = |why: &String| why.contains(lies.to_str().unwrap());
                 assert!(why.iter().any(named), "{at}: {why:?}");
@@ -92,7 +92,7 @@ mod tests {
                 let ByWord::Stays(ended) = ended else {
                     panic!("{at}: {ended:?}");
                 };
-                assert_eq!(ended.still_aside, [lies.clone()], "{at}");
+                assert_eq!(ended.still_aside, std::slice::from_ref(&lies), "{at}");
                 let was = format!("{} is what stood at", lies.display());
                 assert!(ended.to_string().contains(&was), "{at}: {ended}");
                 std::fs::write(&branch, stood).unwrap();
@@ -110,7 +110,7 @@ mod tests {
             std::fs::write(lies.join("ignored"), "a person's").unwrap();
             let ended = weave.next(&weave.writer()).before.remove(0);
             assert_eq!(ended.way, Way::On);
-            assert_eq!(ended.still_aside, [lies.clone()]);
+            assert_eq!(ended.still_aside, std::slice::from_ref(&lies));
             assert_eq!(weave.entry_files(), Vec::<PathBuf>::new());
             stays_whole(weave, &lies, "worked in");
             assert_eq!(std::fs::read(lies.join("ignored")).unwrap(), b"a person's");

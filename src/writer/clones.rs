@@ -578,7 +578,7 @@ mod tests {
         }
         assert!(ended.kept.is_err(), "{ended:?}");
         let lies = weave.asides()[0].join("old/goes");
-        assert_eq!(ended.still_aside, [lies.clone()]);
+        assert_eq!(ended.still_aside, std::slice::from_ref(&lies));
         assert_eq!((ended.file_stays, weave.entry_files()), (None, Vec::new()));
         assert_eq!(git(&lies, &["log", "--format=%s"]), "goes");
         assert_eq!(std::fs::read(lies.join("ignored")).unwrap(), b"goes");
