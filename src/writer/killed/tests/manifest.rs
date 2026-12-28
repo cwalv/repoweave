@@ -6,6 +6,7 @@ pub(super) mod tests {
     use super::super::*;
     use crate::manifest::Manifest;
     use crate::plan::{Bytes, Content};
+    use crate::state_file::StateFile;
     use crate::vcs::RawRefName;
     use crate::whose::change::{BranchAt, CheckoutAt, PathAt, Region, RegionAt, StoreAt};
     use crate::workspace::{project_dir, WorkspaceContext};
@@ -74,7 +75,8 @@ pub(super) mod tests {
     fn make(weave: &Weave, first: &Path) {
         std::fs::create_dir_all(first).unwrap();
         std::fs::create_dir_all(weave.dir.join("seat/projects")).unwrap();
-        std::fs::write(weave.dir.join(".rwv-active"), "p\n").unwrap();
+        let active = StateFile::ActiveProject.in_dir(&weave.dir);
+        active.publish(b"p\n").unwrap();
         let args = ["init", "-q", "--initial-branch=main", "--template="];
         git(first, &args);
         crate::git::LineEndings::Verbatim.pin(first);
