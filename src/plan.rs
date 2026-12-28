@@ -21,7 +21,7 @@ use clones::{Goes, OfClone};
 use part::{OfPart, PartAt};
 use region::EitherOf;
 use serde::{Deserialize, Serialize};
-use snapshot::{After, Relied, Snapshot};
+use snapshot::{After, Moved, Relied, Snapshot};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::PathBuf;
@@ -207,7 +207,10 @@ impl<C> OfCheckout<C> {
     /// The texts that neither of its commits need have.
     pub(crate) fn texts_beside(&self) -> impl Iterator<Item = &Tracked> {
         let places = self.paths.values().flatten();
-        let beside = places.filter(|place| !matches!(place, Place::Committed(_)));
+        let beside = places.filter(|place| match place {
+            Place::Committed(_) | Place::Submodule(_) => false,
+            Place::Named(_) | Place::InConflict { .. } => true,
+        });
         beside.flat_map(Place::texts)
     }
 
@@ -251,6 +254,14 @@ impl Otherwise {
         if path.contains(char::REPLACEMENT_CHARACTER) {
             return Err("rwv can't write a name that isn't UTF-8".to_owned());
         }
+        let is_submodule = Tracked::is_submodule;
+        if sides.iter().flatten().any(is_submodule) && !self.names(path) {
+            let placed = |side| match side {
+                Some(file) if !is_submodule(&file) => Place::Committed(Some(file)),
+                side => Place::Submodule(side),
+            };
+            return Ok(sides.map(placed));
+        }
         let [from, to] = sides;
         let named = |is: Option<Stands>, committed| match is {
             Some(is) => Place::Named(is),
@@ -274,12 +285,20 @@ impl Otherwise {
         let places = [from, to];
         let texts = || places.iter().flat_map(Place::texts);
         if texts().any(Tracked::is_submodule) {
-            return Err("rwv can't move a submodule along yet".to_owned());
+            let why = "rwv can't take up a submodule that is staged or in conflict, nor leave one \
+                       so, yet";
+            return Err(why.to_owned());
         }
         if let Some(text) = texts().find(|text| lacks.contains(&text.id)) {
             return Err(format!("its text {} isn't in the store", text.id));
         }
         Ok(places)
+    }
+
+    fn names(&self, path: &str) -> bool {
+        self.conflicts.contains_key(path)
+            || self.taken_up.contains_key(path)
+            || self.stays_staged.contains_key(path)
     }
 
     /// Every text it names.
@@ -309,6 +328,54 @@ impl Otherwise {
             .map(String::as_str)
             .collect())
     }
+}
+
+/// Why a submodule in `paths` can't change: the folder that stays the submodule's
+/// own would have to make room for files, or files for it.
+fn changes_places_with_a_submodule(paths: &BTreeMap<String, [Place; 2]>) -> Option<String> {
+    let is = |place: &Place| matches!(place, Place::Submodule(_));
+    paths.iter().find_map(|(path, sides)| {
+        if !sides.iter().any(is) {
+            return None;
+        }
+        let below = format!("{path}/");
+        let below = || {
+            let (next, _) = paths.range(below.clone()..).next()?;
+            next.starts_with(&below).then_some(next)
+        };
+        let above = path.match_indices('/').map(|(end, _)| &path[..end]);
+        let above = above.filter_map(|above| paths.get_key_value(above)).next();
+        let other = match sides.iter().all(is) {
+            true => above.map(|(above, _)| above).or_else(below)?,
+            false => path,
+        };
+        Some(format!(
+            "{path}: rwv can't have a submodule and the file or folder at {other} change places yet"
+        ))
+    })
+}
+
+/// What stays of submodules whose entries `changes` move. No plan relies on it,
+/// for where a submodule stands keeps no entry from moving.
+fn submodules_left<C>(weave: &Snapshot<'_>, changes: &[Change<C>]) -> Vec<Left> {
+    let mut left = Vec::new();
+    for change in changes {
+        let Change::Checkout(it) = change else {
+            continue;
+        };
+        for (path, [_, to]) in &it.paths {
+            let Place::Submodule(to) = to else {
+                continue;
+            };
+            let thing = Thing::Path(PathAt {
+                checkout: it.at.clone(),
+                path: path.clone(),
+            });
+            let why = weave.submodule_stays(&it.at, path, to.as_ref());
+            left.extend(why.map(|why| Left { thing, why }));
+        }
+    }
+    left
 }
 
 /// Where a file or a link stands that no commit has, by who writes it.
@@ -785,6 +852,7 @@ fn following<C: LeadsTo>(
     }
     afterwards::in_order(&mut afterwards);
     let (relies_on, by_the_one_before) = asking.relied_on();
+    left.extend(submodules_left(asking, &changes));
     let plan = Plan {
         to_make: draft.to_make,
         changes,
@@ -973,6 +1041,9 @@ impl OfCheckout<Commit> {
             }
         }
         paths.retain(|_, [from, to]| !from.is_as(to));
+        if let Some(why) = changes_places_with_a_submodule(&paths) {
+            return Ok(Err(format!("{at}: {why}")));
+        }
         let Between { at: of, from, to } = self.branch;
         let branch = Between {
             at: of,
@@ -1029,7 +1100,11 @@ impl Snapshot<'_> {
                 let places = places.map_err(|why| format!("{path}: {why}"))?;
                 Ok((path, places))
             });
-            Ok(placed.collect())
+            let placed: Moved = placed.collect();
+            Ok(placed.and_then(|paths| {
+                let turns = changes_places_with_a_submodule(&paths);
+                turns.map_or(Ok(paths), Err)
+            }))
         })
     }
 }
@@ -1077,7 +1152,9 @@ fn clash<C: LeadsTo>(
                 refs.insert((it.at.store(), weave.full_name(&it.at)?), it);
             }
             Change::Checkout(it) => {
-                if let Some(why) = it.only_staged() {
+                let turns = changes_places_with_a_submodule(&it.paths);
+                let turns = turns.map(|why| format!("{}: {why}", it.at));
+                if let Some(why) = it.only_staged().or(turns) {
                     return Ok(Some(why));
                 }
             }
@@ -1167,6 +1244,7 @@ pub fn taking_back(
         }
         back.push(change.reversed());
     }
+    left.extend(submodules_left(&asking, &back));
     Ok(Plan {
         to_make: (),
         relies_on: as_it_led.into_iter().chain(asking.relied_on().0).collect(),
@@ -1243,6 +1321,8 @@ impl<C: LeadsTo> Plan<C> {
         next: Following<C>,
     ) -> Result<Planned<Self>, Unread> {
         let next = next.plan;
+        let mut on_the_way = submodules_left(weave, &self.changes);
+        on_the_way.extend(submodules_left(weave, &next.changes));
         for change in next.changes {
             let same = |one: &Change<C>| one.thing() == change.thing();
             match self.changes.iter().position(same) {
@@ -1262,6 +1342,8 @@ impl<C: LeadsTo> Plan<C> {
         }
         self.to_make = next.to_make;
         self.left.extend(next.left);
+        self.left.retain(|left| !on_the_way.contains(left));
+        self.left.extend(submodules_left(weave, &self.changes));
         self.afterwards.extend(next.afterwards);
         afterwards::in_order(&mut self.afterwards);
         Ok(match clash(weave, &self.changes)? {
@@ -1440,6 +1522,10 @@ impl<C: LeadsTo> Change<C> {
                             Some(format!(", {path} {is}"))
                         }
                         Place::InConflict { .. } => Some(format!(", {path} in conflict")),
+                        Place::Submodule(is) => {
+                            let at = CommitId::parse(&is.as_ref()?.id).ok()?;
+                            Some(format!(", {path} a submodule at {}", at.short()))
+                        }
                     });
                     tip + &otherwise.collect::<String>()
                 };

@@ -261,10 +261,25 @@ next = 0
             match it.at == self.member() {
                 true => self.members_file_is(path, n),
                 false => {
-                    let file = it.paths[path][n].file();
+                    let place = &it.paths[path][n];
+                    if let Place::Submodule(is) = place {
+                        return self.submodules_folder_is(&it.at.0.join(path), is.is_some());
+                    }
+                    let file = place.file();
                     let shown = file.map(|file| git(&it.at.0, &["cat-file", "blob", &file.id]));
                     std::fs::read_to_string(it.at.0.join(path)).ok() == shown
                 }
+            }
+        }
+
+        /// Git has one for each submodule, and leaves none that is empty.
+        fn submodules_folder_is(&self, at: &Path, is_recorded: bool) -> bool {
+            let is_empty = std::fs::read_dir(at)
+                .ok()
+                .map(|mut all| all.next().is_none());
+            match is_recorded {
+                true => is_empty.is_some(),
+                false => is_empty != Some(true),
             }
         }
 
@@ -1231,7 +1246,7 @@ next = 0
         found
     }
 
-    fn copy(from: &Path, to: &Path) {
+    pub(crate) fn copy(from: &Path, to: &Path) {
         std::fs::create_dir_all(to).unwrap();
         for entry in std::fs::read_dir(from).unwrap() {
             let entry = entry.unwrap();

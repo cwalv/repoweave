@@ -12,6 +12,7 @@ use super::gits_file::GitsFile;
 use super::{disk, Laid, Run, Stands};
 use crate::path_spelling::native_relative;
 use crate::plan::OfCheckout;
+use crate::vcs::Place;
 use crate::whose::change::{CheckoutAt, PathAt, StoreAt};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -279,9 +280,46 @@ impl Run<'_, '_> {
         }
     }
 
+    /// Git has an empty folder for a submodule that isn't checked out, and calls
+    /// the submodule deleted without one.
+    fn folders_of_submodules(&self, it: &OfCheckout) {
+        for (path, sides) in &it.paths {
+            let [Place::Submodule(from), Place::Submodule(to)] = sides else {
+                continue;
+            };
+            if self
+                .writer
+                .files
+                .in_a_submodules_way(&it.at, path)
+                .is_some()
+            {
+                continue;
+            }
+            let (root, at) = (&it.at.0, it.at.0.join(native_relative(path)));
+            match (from, to) {
+                (None, Some(_)) => {
+                    let made = self
+                        .effects
+                        .make("make a submodule's folder", |by| disk::make_folder(by, &at));
+                    if let Err(e) = made {
+                        eprintln!("{}: {path}: its folder can't be made: {e:#}", it.at);
+                    }
+                }
+                (Some(_), None) => self.effects.make("clear a submodule's empty folder", |by| {
+                    disk::clear_folder(by, &at, root)
+                }),
+                _ => {}
+            }
+        }
+    }
+
     /// Both indexes are the run's own, and so is the lock. The one that stood
     /// stays where the run ended with everything where it was.
     pub(super) fn let_go_of_index(&self, it: &OfIndex, id: &str, keeps: bool) -> Option<PathBuf> {
+        let went_on = Seen::at(&it.index).is_ok_and(|now| now != it.was);
+        if went_on && it.file(id).is_locked_by_us() {
+            self.folders_of_submodules(&it.of);
+        }
         it.file(id).unlock(&self.effects);
         let aside = it.aside(id);
         let folders = [aside.new_texts(), aside.old_texts(), aside.texts_before()];
@@ -300,6 +338,8 @@ impl Run<'_, '_> {
 
 #[cfg(test)]
 mod tests {
+    mod submodules;
+
     use crate::plan::afterwards::Ground;
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{
@@ -1074,7 +1114,7 @@ mod tests {
                 let stages = named.conflicts["conflict"].clone();
                 named.conflicts.insert("gone".to_owned(), stages);
             }),
-            ("conflict: rwv can't move a submodule", &|_, named| {
+            ("conflict: rwv can't take up a submodule", &|_, named| {
                 named.conflicts.get_mut("conflict").unwrap()[1] = submodule();
             }),
             ("staged: its text 2222", &|_, named| {

@@ -54,6 +54,9 @@ pub enum Place {
     Named(Stands),
     /// In the file as the commit has it, and in conflict in the index.
     InConflict { file: Tracked, stages: Stages },
+    /// A submodule's commit in the index, or that there is none. What stands in
+    /// its folder is the submodule's own.
+    Submodule(Option<Tracked>),
 }
 
 pub type Places = BTreeMap<String, Place>;
@@ -64,13 +67,14 @@ impl Place {
             Self::Committed(is) => is.as_ref(),
             Self::Named(is) => is.file.as_ref(),
             Self::InConflict { file, .. } => Some(file),
+            Self::Submodule(_) => None,
         }
     }
 
     /// Its one entry in the index, which one in conflict hasn't.
     pub fn index(&self) -> Option<&Tracked> {
         match self {
-            Self::Committed(is) => is.as_ref(),
+            Self::Committed(is) | Self::Submodule(is) => is.as_ref(),
             Self::Named(is) => is.index.as_ref(),
             Self::InConflict { .. } => None,
         }
@@ -78,7 +82,7 @@ impl Place {
 
     pub fn stages(&self) -> Option<&Stages> {
         match self {
-            Self::Committed(_) | Self::Named(_) => None,
+            Self::Committed(_) | Self::Named(_) | Self::Submodule(_) => None,
             Self::InConflict { stages, .. } => Some(stages),
         }
     }
@@ -94,7 +98,7 @@ impl Place {
     pub(crate) fn has_become(&mut self, is: Self) -> Result<(), String> {
         match self {
             Self::Named(_) => {}
-            Self::Committed(_) => *self = is,
+            Self::Committed(_) | Self::Submodule(_) => *self = is,
             Self::InConflict { file, .. } => {
                 let why = "it's in conflict, and the new commit has no file there";
                 *file = is.file().cloned().ok_or(why)?;
@@ -156,6 +160,19 @@ pub trait ReadsCheckouts {
     /// What of a person's a file at `path` would be written into or over that
     /// is no file: a link or a repository above it, a folder in its place.
     fn in_the_way(&self, at: &CheckoutAt, path: &str) -> Option<String>;
+
+    /// What keeps a submodule from having its folder at `path`. One that is
+    /// there does for it, with whatever is in it.
+    fn in_a_submodules_way(&self, at: &CheckoutAt, path: &str) -> Option<String>;
+
+    /// What to tell a person of the folder of the submodule at `path`, which
+    /// stays as it is where the submodule is recorded at `to`, or no more.
+    fn submodule_stays(
+        &self,
+        at: &CheckoutAt,
+        path: &str,
+        to: Option<&Tracked>,
+    ) -> Result<Option<String>, VcsError>;
 }
 
 /// How a checkout stands beside what a plan has of it.

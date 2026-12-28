@@ -19,6 +19,7 @@ mod tests {
     mod line_endings;
     mod manifest;
     mod quick;
+    mod submodules;
     mod turned;
 
     use crate::plan::part::{OfPart, PartAt};
@@ -44,6 +45,7 @@ mod tests {
     const FETCH: &str = "fetch";
     const STORES: &str = "stores";
     const TURNED: &str = "turned";
+    const SUBMODULES: &str = "submodules";
     const TOLD: &str = "told";
     const STOP: &str = "RWV_TEST_WRITER_STOP";
     const DIES: &str = "RWV_TEST_WRITER_DIES";
@@ -263,9 +265,9 @@ mod tests {
         if name == STORES {
             return weave.plan(|draft| weave.sample_of_stores(draft));
         }
-        if name == TURNED {
+        if [TURNED, SUBMODULES].contains(&name) {
             let otherwise = Otherwise::default;
-            return weave.plan(|draft| weave.brings_clone(draft, "b", TURNED, otherwise()));
+            return weave.plan(|draft| weave.brings_clone(draft, "b", name, otherwise()));
         }
         if let Some(name) = name.strip_prefix(manifest::tests::NAMED) {
             return manifest::tests::plan(weave, name);
@@ -474,7 +476,7 @@ mod tests {
             let writer = self.the_next_commands(at);
             let next = || {
                 let mut went = self.weave.next(&writer);
-                let elsewhere = [STORES, TURNED].contains(&self.plan.as_str());
+                let elsewhere = [STORES, TURNED, SUBMODULES].contains(&self.plan.as_str());
                 let is_left = || elsewhere && !self.weave.left_by_rwv().is_empty();
                 if went.this.is_ok() && is_left() {
                     if let Err(why) = self.weave.goes_and_comes_in_the_clones() {
@@ -541,6 +543,9 @@ mod tests {
         fn all_are(&self, side: &Side, at: &str) {
             let sides = self.sides();
             assert!(sides.iter().all(|now| now == side), "{at}: {sides:?}");
+            if self.plan == SUBMODULES {
+                submodules::tests::are_untouched(&self.weave, at);
+            }
         }
     }
 
@@ -1120,9 +1125,13 @@ mod tests {
     }
 
     fn undone_everywhere(template: &Weave, kinds: &[Kind], dies: Dies) {
+        plan_undone_everywhere(template, &name_of(kinds), dies);
+    }
+
+    fn plan_undone_everywhere(template: &Weave, plan: &str, dies: Dies) {
         until_through(|n| {
             let dir = crate::tempdir().unwrap();
-            let mut case = Case::new(template, dir.path(), kinds, dies);
+            let mut case = Case::of(template, dir.path(), plan, dies);
             let at = format!("undo, {dies:?} dies, effect {n}");
             assert!(!case.killed(Deed::Write, usize::MAX));
             case.all_are(&Side::To, &at);

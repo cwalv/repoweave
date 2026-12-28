@@ -7,8 +7,8 @@ use super::untouched::{changed_between, Entry};
 use super::{topology, tree_entries, GitVcs};
 use crate::path_spelling::native_relative;
 use crate::vcs::{
-    CommitId, Files, Paths, Place, Places, ReadsCheckouts, Stages, Stand, Tracked, VcsError,
-    WritesCheckouts,
+    CommitId, Files, Paths, Place, Places, ReadsCheckouts, RecordedSubmodule, Stages, Stand,
+    SubmoduleCheckout, Tracked, Vcs, VcsError, WritesCheckouts,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::writer::effects::Numbered;
@@ -85,18 +85,26 @@ impl ReadsCheckouts for GitVcs {
                     (is.is_some() && noted.entry.as_ref() == is, None)
                 }
             };
-            let makes_room = side.is_none() && makes_room(&at.0, path, paths);
-            let in_the_way = || self.in_the_way(at, path);
-            let why = if let Some(why) = (!makes_room).then(in_the_way).flatten() {
+            let is_submodule = matches!(placed, Place::Submodule(_));
+            let makes_room = side.is_none() && !is_submodule && makes_room(&at.0, path, paths);
+            let in_the_way = match placed {
+                Place::Submodule(Some(_)) => None,
+                Place::Submodule(None) => self.in_a_submodules_way(at, path),
+                _ if makes_room => None,
+                _ => self.in_the_way(at, path),
+            };
+            let why = if let Some(why) = in_the_way {
                 why
             } else if !is_noted {
                 match placed {
-                    Place::Committed(_) => "what is staged isn't what the commit has",
+                    Place::Committed(_) | Place::Submodule(_) => {
+                        "what is staged isn't what the commit has"
+                    }
                     Place::Named(_) => "it isn't staged as the plan has it",
                     Place::InConflict { .. } => "it's no longer in conflict as it was",
                 }
                 .to_owned()
-            } else if side.is_none() && on_disk.is_ok() && !makes_room {
+            } else if side.is_none() && !is_submodule && on_disk.is_ok() && !makes_room {
                 "a file that git doesn't track stands there".to_owned()
             } else {
                 files.extend(side.map(|side| (path.clone(), Some(side.clone()))));
@@ -116,24 +124,78 @@ impl ReadsCheckouts for GitVcs {
     }
 
     fn in_the_way(&self, at: &CheckoutAt, path: &str) -> Option<String> {
-        let mut above = at.0.clone();
-        let path = native_relative(path);
-        let last = path.components().count();
-        for (n, name) in path.components().enumerate() {
-            above.push(name);
-            let there = above.symlink_metadata().ok()?;
-            let named = above.display();
-            if is_repository_folder(&above) {
-                return Some(format!("{named} is a repository"));
-            }
-            match (there.is_dir(), n + 1 == last) {
-                (true, true) => return Some(format!("{named} is a folder")),
-                (false, false) => return Some(format!("{named} is no folder")),
-                _ => {}
-            }
-        }
-        None
+        let at = at.0.join(native_relative(path));
+        let above = above_in_the_way(&at, path);
+        above.or_else(|| match at.symlink_metadata() {
+            Ok(there) if there.is_dir() => Some(match is_repository_folder(&at) {
+                true => format!("{} is a repository", at.display()),
+                false => format!("{} is a folder", at.display()),
+            }),
+            _ => None,
+        })
     }
+
+    fn in_a_submodules_way(&self, at: &CheckoutAt, path: &str) -> Option<String> {
+        let at = at.0.join(native_relative(path));
+        let above = above_in_the_way(&at, path);
+        above.or_else(|| {
+            let there = at.symlink_metadata().ok()?;
+            (!there.is_dir()).then(|| format!("{} is no folder", at.display()))
+        })
+    }
+
+    fn submodule_stays(
+        &self,
+        at: &CheckoutAt,
+        path: &str,
+        to: Option<&Tracked>,
+    ) -> Result<Option<String>, VcsError> {
+        let folder = at.0.join(native_relative(path));
+        let is_empty = std::fs::read_dir(&folder).map_or(true, |mut all| all.next().is_none());
+        if is_empty {
+            return Ok(None);
+        }
+        let Some(to) = to else {
+            let why = "the submodule's folder stays as it is, and git no longer tracks it";
+            return Ok(Some(why.to_owned()));
+        };
+        if !is_repository_folder(&folder) {
+            let why = "what stands in the submodule's folder isn't its checkout, and git status \
+                       doesn't show it";
+            return Ok(Some(why.to_owned()));
+        }
+        let unread = |e| VcsError::unreadable(&at.0, format!("{path} is recorded at {e}"));
+        let recorded = RecordedSubmodule {
+            name: path.to_owned(),
+            path: path.to_owned(),
+            commit: CommitId::parse(&to.id).map_err(unread)?,
+            checkout: SubmoduleCheckout::Wanted,
+        };
+        let store = self.open_store(&at.0)?;
+        let Some(nested) = store.nested() else {
+            return Ok(None);
+        };
+        let stands = nested.standing(&at.0, &recorded)?;
+        Ok(stands.map(|stands| format!("the submodule stays where it stands, {stands}")))
+    }
+}
+
+/// What a file or a folder at `at`, which its checkout calls `path`, would be
+/// written into.
+fn above_in_the_way(at: &Path, path: &str) -> Option<String> {
+    let depth = path.matches('/').count();
+    let above: Vec<&Path> = at.ancestors().skip(1).take(depth).collect();
+    for above in above.into_iter().rev() {
+        let there = above.symlink_metadata().ok()?;
+        let named = above.display();
+        if is_repository_folder(above) {
+            return Some(format!("{named} is a repository"));
+        }
+        if !there.is_dir() {
+            return Some(format!("{named} is no folder"));
+        }
+    }
+    None
 }
 
 impl WritesCheckouts for GitVcs {

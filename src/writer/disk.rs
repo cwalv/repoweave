@@ -255,13 +255,22 @@ pub(super) fn take_from(_: &Numbered, at: &Path, aside: &Path, root: &Path) -> s
         std::fs::create_dir_all(folder)?;
     }
     std::fs::rename(at, aside)?;
-    let folders = at.ancestors().skip(1).take_while(|folder| *folder != root);
-    for folder in folders {
+    remove_empty(at.ancestors().skip(1), root);
+    Ok(())
+}
+
+/// Remove the submodule's folder at `at` where nothing is in it, and those
+/// above it that this leaves empty.
+pub(super) fn clear_folder(_: &Numbered, at: &Path, root: &Path) {
+    remove_empty(at.ancestors(), root);
+}
+
+fn remove_empty<'p>(folders: impl Iterator<Item = &'p Path>, root: &Path) {
+    for folder in folders.take_while(|folder| *folder != root) {
         if std::fs::remove_dir(folder).is_err() {
             break;
         }
     }
-    Ok(())
 }
 
 pub(super) fn with_end(file: &Path, end: &str) -> PathBuf {

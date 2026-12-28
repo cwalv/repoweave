@@ -141,7 +141,7 @@ struct Sources<'w> {
 
 /// A move of a branch, and how each path stands before and after it.
 type Moves = (Files, Files, Otherwise);
-type Moved = Result<BTreeMap<String, [Place; 2]>, String>;
+pub(super) type Moved = Result<BTreeMap<String, [Place; 2]>, String>;
 
 /// The places a checkout was asked about, and what was answered.
 type StoodAs = (Places, Result<Stand, String>);
@@ -439,6 +439,18 @@ impl<'w> Snapshot<'w> {
         clones.any(|it| it.has(at)).then(|| {
             WhyUnread::CouldNotRead("a plan before this one changes the clone it's in".to_owned())
         })
+    }
+
+    /// What to tell a person of the submodule at `path` once it's recorded at
+    /// `to`. It isn't noted as asked.
+    pub(super) fn submodule_stays(
+        &self,
+        at: &CheckoutAt,
+        path: &str,
+        to: Option<&Tracked>,
+    ) -> Option<String> {
+        let stays = self.sources.files.submodule_stays(at, path, to);
+        stays.unwrap_or_else(|e| Some(format!("where the submodule stands can't be read: {e:#}")))
     }
 
     /// The mode of what [`content_of`](Self::content_of) found at `at`.
