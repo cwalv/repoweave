@@ -26,6 +26,7 @@ mod tests {
     mod manifest;
     mod quick;
     mod submodules;
+    mod to_the_byte;
     mod turned;
 
     use crate::plan::part::{OfPart, PartAt};
@@ -58,6 +59,7 @@ mod tests {
     const INDEX_ALONE: &str = "index alone";
     const FILE_ALONE: &str = "file alone";
     const LONE: &str = "lone";
+    const TO_THE_BYTE: &str = "to the byte";
     const DRIFTED: &str = "drifted to ";
     const LOCKED: &str = "locked";
     const TOLD: &str = "told";
@@ -288,6 +290,9 @@ mod tests {
         }
         if name == BESIDE {
             return weave.plan(|draft| beside::tests::brings_ours(weave, draft));
+        }
+        if name == TO_THE_BYTE {
+            return weave.plan(|draft| to_the_byte::tests::brings(weave, draft));
         }
         if name == UNTRACKED {
             return weave.plan(|draft| beside::tests::untracks(weave, draft));
@@ -524,6 +529,7 @@ mod tests {
                     INDEX_ALONE,
                     FILE_ALONE,
                     LONE,
+                    TO_THE_BYTE,
                 ]
                 .contains(&self.plan.as_str())
                     || self.plan.starts_with(DRIFTED);
@@ -531,7 +537,9 @@ mod tests {
                 if went.this.is_ok() && is_left() {
                     let goes = |ends| beside::tests::goes_and_comes(&self.weave, ends);
                     let swept = match self.plan.as_str() {
-                        BESIDE | INDEX_ALONE | FILE_ALONE => goes(["committed", "ours"]),
+                        BESIDE | INDEX_ALONE | FILE_ALONE | TO_THE_BYTE => {
+                            goes(["committed", "ours"])
+                        }
                         UNTRACKED => goes(["committed", "untracked"]),
                         plan if plan.starts_with(DRIFTED) => goes(["moved", "new"]),
                         _ => self.weave.goes_and_comes_in_the_clones(),

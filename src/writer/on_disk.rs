@@ -21,7 +21,7 @@ pub(crate) mod sample {
         planned, Bytes, Change, Content, Draft, FileAt, HeadAt, LeadsTo, OfCheckout, Plan, Planned,
     };
     use crate::state_file::StateFile;
-    use crate::vcs::{CommitId, Place, RawRefName, RemoteHandle, Tracked, Vcs};
+    use crate::vcs::{CommitId, OnDisk, Place, RawRefName, RemoteHandle, Tracked, Vcs};
     use crate::whose::change::{
         BranchAt, CheckoutAt, ConfigAt, LineAt, PathAt, RefAt, Region, RegionAt, RemoteBranchAt,
         StoreAt, Thing,
@@ -96,6 +96,17 @@ pub(crate) mod sample {
         let dir = crate::tempdir().unwrap();
         let weave = Weave::make(&dir.path().join("weave"), &[]);
         (dir, weave)
+    }
+
+    /// `text` in the store of `clone` as it is, by no filter and no setting.
+    pub(crate) fn kept(clone: &Path, mode: &str, text: &str) -> Tracked {
+        let file = clone.join(".git/a-text");
+        std::fs::write(&file, text).unwrap();
+        let args = ["hash-object", "-w", "--no-filters", file.to_str().unwrap()];
+        Tracked {
+            mode: mode.to_owned(),
+            id: git(clone, &args),
+        }
     }
 
     pub(crate) struct Weave {
@@ -278,8 +289,15 @@ next = 0
                     if let Place::Submodule(is) = place {
                         return self.submodules_folder_is(&it.at.0.join(path), is.is_some());
                     }
-                    let file = place.file();
-                    let shown = file.map(|file| git(&it.at.0, &["cat-file", "blob", &file.id]));
+                    let as_a_path = format!("--path={path}");
+                    let shown = place.on_disk().map(|file| {
+                        let how = match &file {
+                            OnDisk::Recorded(_) => &["--filters", &as_a_path][..],
+                            OnDisk::Bytes(_) => &["blob"],
+                        };
+                        let args = [&["cat-file"], how, &[&file.text().id]].concat();
+                        git(&it.at.0, &args)
+                    });
                     std::fs::read_to_string(it.at.0.join(path)).ok() == shown
                 }
             }

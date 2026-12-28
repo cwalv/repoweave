@@ -140,7 +140,7 @@ impl Run<'_, '_> {
         Ok([Aside::within(&it.at.0, id), Aside::beside(&index, id)])
     }
 
-    /// Lay the new texts of `it` aside, as the VCS writes them.
+    /// Lay the new texts of `it` aside, each as it's to stand.
     pub(super) fn lay_checkout(&self, it: &OfCheckout, id: &str) -> Result<(), String> {
         let new = Aside::within(&it.at.0, id).new_texts();
         let (files, to) = (self.writer.files, &it.head.to);
@@ -339,6 +339,7 @@ impl Run<'_, '_> {
 #[cfg(test)]
 mod tests {
     mod submodules;
+    mod to_the_byte;
 
     use crate::plan::afterwards::Ground;
     use crate::plan::snapshot::Snapshot;
