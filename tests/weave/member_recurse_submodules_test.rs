@@ -151,6 +151,72 @@ fn a_value_the_manifest_already_holds_changes_nothing() {
 }
 
 #[test]
+fn a_value_typed_by_hand_is_named_where_the_argument_replaces_it() {
+    let tmp = common::tempdir().unwrap();
+    let weave = make_weave(tmp.path());
+    let as_committed = weave.manifest_text();
+    let by_hand = format!("{}recurse-submodules = false\n", as_committed);
+    std::fs::write(weave.manifest_path(), &by_hand).unwrap();
+    assert_eq!(weave.recursion_of(ALPHA), SubmoduleRecursion::Skip);
+    let head = || common::git_in(weave.ws.join("projects/demo"), &["rev-parse", "HEAD"]);
+    let before = head();
+
+    let out = succeed(
+        &["member", "set-recurse-submodules", ALPHA, "true"],
+        &weave.ws,
+    );
+
+    assert_eq!(weave.manifest_text(), as_committed);
+    assert_eq!(head(), before);
+    let said = String::from_utf8_lossy(&out.stderr);
+    let named =
+        "recurse-submodules of 'local/origin/alpha': true; your uncommitted false is replaced";
+    assert!(said.contains(named), "{}", describe(&out));
+}
+
+#[test]
+fn a_commit_that_no_branch_leads_to_is_said_to_be_on_none() {
+    let tmp = common::tempdir().unwrap();
+    let weave = make_weave(tmp.path());
+    let project = weave.ws.join("projects/demo");
+    let set = |value| {
+        let args = ["member", "set-recurse-submodules", ALPHA, value];
+        String::from_utf8(succeed(&args, &weave.ws).stderr).unwrap()
+    };
+    let on_a_branch = set("false");
+    assert!(!on_a_branch.contains("on no branch"), "{on_a_branch}");
+    common::git_in(&project, &["checkout", "-q", "--detach"]);
+
+    let said = set("true");
+
+    assert!(said.contains("Committed rwv.toml, on no branch"), "{said}");
+    assert_eq!(common::git_in(&project, &["branch", "--show-current"]), "");
+}
+
+#[test]
+fn a_marked_manifest_that_does_not_parse_is_named_and_the_verb_ends_with_3() {
+    let tmp = common::tempdir().unwrap();
+    let weave = make_weave(tmp.path());
+    let project = weave.ws.join("projects/demo");
+    let before = weave.manifest_text();
+    std::fs::write(weave.manifest_path(), "history =\n").unwrap();
+    common::git_in(&project, &["add", "rwv.toml"]);
+    std::fs::write(weave.manifest_path(), before).unwrap();
+
+    let args = ["member", "set-recurse-submodules", ALPHA, "false"];
+    let out = run(&args, &weave.ws);
+
+    assert_eq!(out.status.code(), Some(3), "{}", describe(&out));
+    let said = String::from_utf8_lossy(&out.stderr);
+    let named = "what is marked for commit of rwv.toml does not parse";
+    assert!(said.contains(named), "{said}");
+    assert_eq!(
+        common::git_in(&project, &["show", ":rwv.toml"]),
+        "history ="
+    );
+}
+
+#[test]
 fn a_path_the_manifest_does_not_list_is_refused() {
     let tmp = common::tempdir().unwrap();
     let weave = make_weave(tmp.path());

@@ -231,6 +231,7 @@ pub mod root_write;
 mod schema_url;
 pub mod selector;
 pub mod set_history;
+mod setter;
 pub mod settle;
 pub mod setup;
 pub mod share;

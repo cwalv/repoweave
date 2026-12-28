@@ -46,6 +46,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv land --continue` takes no `--discard-unlanded`, `--discard-unpublished` or `--discard-unrecognized`. Run the `rwv workweave delete` line that the landing prints, which takes them.
 - `rwv member remove` takes no `--delete-shared-clone` or `--discard-unpublished`. A clone that something holds stays, and the output names what.
 - `rwv update --remote` takes no `--dirty`. An edit in a member no longer keeps the lock from being written.
+- `rwv member set-recurse-submodules` takes no `--no-materialize`. It runs no install hook any more; `rwv materialize` runs them.
 - `rwv materialize` takes no `--adopt-drifted` or `--regenerate-drifted`. Plain `rwv materialize` goes on from a changed `Cargo.lock`; `rwv materialize --regenerate` makes every lock file from nothing.
 
 **A command does less, at the same exit status:**
@@ -73,6 +74,30 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv pull --reset-to-upstream` and `rwv update --remote --reset-to-upstream`: over an edit in a file the move doesn't write. The edit stays.
 
 **In `--json`:** `rwv update --remote` has `left_pins`, and a member it left where it stands has the `kind` `failed`, with exit 3 and the others' lock written. `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart. In `rwv sync` and `rwv land`, `prune-refused` has `holds`, `listed_by`, `remove` and, where removing it failed, `failed` in place of `refusal`, `refused` and `message`, and `pruned` has `went`, what went with the checkout and is kept nowhere. The finding `stale-checkout-registration` can have the `sub_kind` `record-held`, with `held_by`, and `workweave-drift` can have `link-in-place`, where it said `missing` or `missing-unfetched`.
+
+### Changed: `rwv member set-recurse-submodules` writes all of its change or none
+
+The setting, `rwv`'s part of `Cargo.toml` and the like, and the end of tracking for what
+each weave generates for itself went in with two commits, and a kill or a hook that refused
+left the files changed with nothing committed. Now it is one commit, and where that can't be
+made no file is touched. If it's killed in the middle, the next `rwv` command that writes
+there finishes it and says so; one that only reads tells you.
+
+It runs no install hook, so it no longer waits for `cargo`, `npm` or `uv`. A lock file that
+is now older than the part beside it is named, and so is one that a tool left at the root
+where a link belongs: it stays, exit 3, and `rwv materialize` takes it in. A value you typed
+into `rwv.toml` and didn't commit gives way to the one you name, and the output says so; it
+was silent before. A file that each weave generates for itself and that was committed or
+marked for commit with settings of yours in it stays tracked and is named, exit 3; it was
+untracked, and what you had marked was gone. A weave-root link whose place lies behind a
+link of yours, such as one from `.claude` to your dotfiles, is named and left, exit 3; it was
+made in the folder your link leads to, where it led nowhere. In a project repo on no branch
+the change is committed there, and the output says that no branch leads to that commit; it
+was refused. A project repo without a first commit is refused, where it went on before.
+
+As before, every file keeps the line endings you gave it, whatever `core.autocrlf` says. But
+where git would write other ones and a hook of yours changes the same file as the commit is
+made, the command now refuses and writes nothing; it went through before.
 
 ### Removed: the gita integration
 

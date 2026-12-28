@@ -1,0 +1,324 @@
+//! The project's checkout as a setter has it: each text in the places where it
+//! stands, and how those come to others in one change.
+
+use crate::manifest::ProjectName;
+use crate::plan::snapshot::Snapshot;
+use crate::plan::{
+    Bytes, Commit, Content, Draft, FileAt, HeadAt, NewCommit, Otherwise, PlannedTree,
+};
+use crate::refusal::RefusalKind;
+use crate::uncommitted::{DriftReading, JudgedCheckout, PathDrift};
+use crate::vcs::{
+    CheckoutView, CommitId, Files, KeepsTexts, On, OnDisk, Paths, ReadsCheckouts, Stands, Tracked,
+    Vcs, WriteBit,
+};
+use crate::views::Views;
+use crate::whose::change::{BranchAt, CheckoutAt, PathAt, RefAt, StoreAt};
+use crate::whose::facts::Unread;
+use anyhow::Context;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::Arc;
+
+/// A text in each place that has one of its own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct InEach<T> {
+    pub(super) committed: T,
+    pub(super) staged: T,
+    pub(super) file: T,
+}
+
+pub(super) type Texts = InEach<Option<Vec<u8>>>;
+
+/// A file the setting reaches, as it stands and as it is to be.
+#[derive(Debug, Clone)]
+pub(super) struct Turn {
+    pub(super) path: String,
+    pub(super) from: Texts,
+    pub(super) to: Texts,
+}
+
+/// The project's checkout, and the commit that `head` leads to.
+pub(super) struct ProjectAt<'a> {
+    pub(super) root: &'a Path,
+    pub(super) project: &'a ProjectName,
+    pub(super) vcs: &'a dyn Vcs,
+    pub(super) files: &'a dyn ReadsCheckouts,
+    pub(super) keeps: &'a dyn KeepsTexts,
+    pub(super) at: CheckoutAt,
+    pub(super) store: StoreAt,
+    pub(super) head: HeadAt,
+    pub(super) tip: CommitId,
+    pub(super) seen: Arc<CheckoutView>,
+    /// What a move of the branch from elsewhere left behind here.
+    pub(super) behind: DriftReading,
+}
+
+/// What the plan comes to in the project.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Comes {
+    /// Every file is as it is to be.
+    Nothing,
+    FilesAlone,
+    /// The files of the commit the branch was moved to, and no new commit.
+    ItsTip,
+    /// The paths that a new commit changes.
+    ACommit(Vec<String>),
+}
+
+impl<'a> ProjectAt<'a> {
+    pub(super) fn open(
+        (vcs, keeps): (&'a dyn Vcs, &'a dyn KeepsTexts),
+        asking: &Snapshot<'_>,
+        (root, project): (&'a Path, &'a ProjectName),
+        at: &CheckoutAt,
+        store: &StoreAt,
+    ) -> anyhow::Result<Self> {
+        let views = &Views::new();
+        let seen = views.checkout(vcs, &at.0)?;
+        let (head, of) = match &seen.on {
+            On::Branch { name, tip: Some(_) } => {
+                let branch = BranchAt {
+                    store: store.clone(),
+                    branch: name.clone(),
+                };
+                (branch.clone().into(), RefAt::Branch(branch))
+            }
+            On::Detached { .. } => {
+                let (store, checkout) = (store.clone(), at.clone());
+                let head = HeadAt::Lone(store.clone());
+                (head, RefAt::Head { store, checkout })
+            }
+            On::Branch { tip: None, .. } => {
+                crate::refuse!(
+                    RefusalKind::RepoWithoutCommits,
+                    "{at} has no commit yet, so there is none to change: commit what is there, \
+                     and run this again"
+                )
+            }
+        };
+        let label = crate::workspace::project_rel_path(project);
+        let behind = JudgedCheckout::here(label, &at.0).left_by_a_move(vcs, views)?;
+        let behind = behind.map_err(|held| held.project_repo().judge(vcs).refused())?;
+        crate::commit_guard::refuse_commit_mid_operation(vcs, views, at.0.display(), &at.0, None)?;
+        let tip = asking.tip(&of).map_err(unread)?;
+        match (tip, seen.on.commit()) {
+            (Some(Commit::There(tip)), Some(stands)) if tip == *stands => Ok(Self {
+                root,
+                project,
+                vcs,
+                files: crate::git::checkouts(),
+                keeps,
+                at: at.clone(),
+                store: store.clone(),
+                head,
+                tip,
+                seen: Arc::clone(&seen),
+                behind,
+            }),
+            _ => Err(crate::untokened!(
+                EnvironmentPassthrough,
+                "{of} was moved while rwv looked at it; run this again"
+            )),
+        }
+    }
+
+    pub(super) fn label(&self) -> impl std::fmt::Display {
+        crate::workspace::project_rel_path(self.project)
+    }
+
+    /// `path` in its three places. What only a move of the branch left behind
+    /// reads as if it had come along.
+    pub(super) fn texts(&self, asking: &Snapshot<'_>, path: &str) -> anyhow::Result<Texts> {
+        let was = self.vcs.untouched().recorded(&self.at, path, None)?;
+        let file = match asking.content_of(&self.file_at(path)) {
+            Ok(Some(Content::Text(Bytes(text)))) => Some(text),
+            Ok(None) => None,
+            Ok(Some(Content::Link(_))) => {
+                return Err(crate::untokened!(Owed, "{path} is a link in {}", self.at))
+            }
+            Err(why) => return Err(unread(why)),
+        };
+        let behind = self.behind.left_behind(path);
+        let committed = was.committed;
+        Ok(InEach {
+            staged: match behind {
+                None if !self.is_intended_only(path) => was.next,
+                _ => committed.clone(),
+            },
+            file: match behind {
+                Some(PathDrift::Stale) => committed.clone(),
+                _ => file,
+            },
+            committed,
+        })
+    }
+
+    /// Whether the index only has it noted that a file is to come there.
+    fn is_intended_only(&self, path: &str) -> bool {
+        let mut edits = self.seen.edits.iter();
+        edits.any(|edit| edit.path == path && edit.intended_only())
+    }
+
+    pub(super) fn file_at(&self, path: &str) -> FileAt {
+        FileAt::InCheckout(PathAt {
+            checkout: self.at.clone(),
+            path: path.to_owned(),
+        })
+    }
+
+    /// The one place where a planner puts a text into the store.
+    fn kept(&self, mode: &str, text: Option<&[u8]>) -> anyhow::Result<Option<Tracked>> {
+        let kept = text.map(|text| self.keeps.keep(&self.at, text));
+        let id = kept.transpose()?;
+        Ok(id.map(|id| Tracked {
+            mode: mode.to_owned(),
+            id,
+        }))
+    }
+
+    /// Have every file of `turns` come to its new texts, in a commit where that
+    /// one changes, and each of the `untracked` go from there and from the index.
+    pub(super) fn turns(
+        &self,
+        draft: &mut Draft<Commit>,
+        turns: &[Turn],
+        untracked: &BTreeMap<String, Stands>,
+        message: String,
+    ) -> anyhow::Result<Comes> {
+        let paths = turns.iter().map(|turn| turn.path.as_str());
+        let paths: BTreeSet<&str> = paths.chain(untracked.keys().map(String::as_str)).collect();
+        let committed = self
+            .files
+            .has(&self.store, &Files::Of(self.tip.clone()), &paths)?;
+        let mut otherwise = self.left_behind()?;
+        let mut goes_in = Paths::new();
+        let mut alone = Vec::new();
+        for Turn { path, from, to } in turns {
+            let is = committed.get(path).cloned().flatten();
+            let mode = is.as_ref().map_or("100644", |is| is.mode.as_str());
+            let kept = |text: &Option<Vec<u8>>| {
+                self.kept(mode, text.as_deref())
+                    .with_context(|| format!("failed to keep the new text of {path}"))
+            };
+            // A person's line ends stay as they are. A file that only comes along
+            // with the branch is read as the store has it, and has none of its own.
+            let is_stale = self.behind.left_behind(path) == Some(PathDrift::Stale);
+            let on_disk = match is_stale {
+                true => OnDisk::Recorded,
+                false => OnDisk::Bytes,
+            };
+            let new = kept(&to.committed)?;
+            let stands = |of: &Texts| -> anyhow::Result<Stands> {
+                Ok(Stands {
+                    index: kept(&of.staged)?,
+                    file: kept(&of.file)?.map(on_disk),
+                })
+            };
+            let (mut now, mut then) = (stands(from)?, stands(to)?);
+            if self.is_intended_only(path) {
+                now.index = self.kept(mode, Some(b""))?;
+                if from.staged == to.staged {
+                    then.index = now.index.clone();
+                }
+            }
+            let moved = otherwise.taken_up.contains_key(path);
+            if new != is {
+                goes_in.insert(path.clone(), new.clone());
+            } else if !moved && now.index == then.index {
+                if from.file != to.file {
+                    alone.push((path, to.file.clone()));
+                }
+                continue;
+            }
+            match otherwise.taken_up.get_mut(path) {
+                Some(taken_up) if !is_stale => taken_up.file = now.file,
+                None if now != Stands::alike(is) => {
+                    otherwise.taken_up.insert(path.clone(), now);
+                }
+                _ => {}
+            }
+            if then != Stands::alike(new) {
+                otherwise.comes_to.insert(path.clone(), then);
+            }
+        }
+        for (path, now) in untracked {
+            let is = committed.get(path).cloned().flatten();
+            if is.is_some() {
+                goes_in.insert(path.clone(), None);
+            }
+            let (index, file) = (None, now.file.clone());
+            otherwise
+                .comes_to
+                .insert(path.clone(), Stands { index, file });
+            if !otherwise.taken_up.contains_key(path) && *now != Stands::alike(is) {
+                otherwise.taken_up.insert(path.clone(), now.clone());
+            }
+        }
+        let writes_alone = !alone.is_empty();
+        for (path, text) in alone {
+            let text = text.map(|text| Content::Text(Bytes(text)));
+            draft.writes(self.file_at(path), text);
+        }
+        if goes_in.is_empty() {
+            if otherwise == Otherwise::default() {
+                return Ok(match writes_alone {
+                    true => Comes::FilesAlone,
+                    false => Comes::Nothing,
+                });
+            }
+            let tip = Commit::There(self.tip.clone());
+            self.brings(draft, tip, otherwise);
+            return Ok(Comes::ItsTip);
+        }
+        let paths: Vec<String> = goes_in.keys().cloned().collect();
+        let tree = self.keeps.keep_tree(&self.store, &self.tip, &goes_in)?;
+        let new = draft.commit(NewCommit {
+            store: self.store.clone(),
+            parents: vec![Commit::There(self.tip.clone())],
+            message,
+            tree: PlannedTree {
+                planned: tree,
+                pins: Vec::new(),
+            },
+        });
+        self.brings(draft, new, otherwise);
+        Ok(Comes::ACommit(paths))
+    }
+
+    /// The project's own checkout is one a person writes in, whatever the roles of
+    /// its members.
+    fn brings(&self, draft: &mut Draft<Commit>, to: Commit, otherwise: Otherwise) {
+        let (at, head) = (self.at.clone(), self.head.clone());
+        draft.brings_otherwise(at, head, to, WriteBit::Writable, otherwise);
+    }
+
+    /// Each path that the move of the branch changed, as it still stands.
+    fn left_behind(&self) -> anyhow::Result<Otherwise> {
+        let mut otherwise = Otherwise::default();
+        let Some(left_at) = &self.behind.left else {
+            return Ok(otherwise);
+        };
+        let ends = [left_at, &self.tip].map(|commit| Files::Of(commit.clone()));
+        let moved: BTreeMap<_, _> = self.files.brings(&self.store, &ends[0], &ends[1])?;
+        for (path, [old, new]) in moved {
+            let file = match self.behind.left_behind(&path) {
+                Some(PathDrift::Stale) => old.clone(),
+                Some(_) => new,
+                None => continue,
+            };
+            let file = file.map(OnDisk::Recorded);
+            otherwise.taken_up.insert(path, Stands { index: old, file });
+        }
+        Ok(otherwise)
+    }
+}
+
+pub(super) fn unread(it: Unread) -> anyhow::Error {
+    crate::untokened!(
+        EnvironmentPassthrough,
+        "{} can't be read: {:?}",
+        it.of,
+        it.why
+    )
+}

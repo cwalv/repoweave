@@ -365,13 +365,16 @@ fn closed(dir: &Path) -> Result<Option<String>, VcsError> {
 
 /// What an index has of a path. `entry` is `None` where it is in conflict, or
 /// a sparse checkout leaves it out.
-struct Noted {
-    entry: Option<Tracked>,
+pub(super) struct Noted {
+    pub(super) entry: Option<Tracked>,
     stages: Option<Stages>,
     assumed: bool,
 }
 
-fn entries_in(dir: &Path, index: Option<&Path>) -> Result<BTreeMap<String, Noted>, VcsError> {
+pub(super) fn entries_in(
+    dir: &Path,
+    index: Option<&Path>,
+) -> Result<BTreeMap<String, Noted>, VcsError> {
     let args = ["ls-files", "-s", "-v", "-z"];
     let printed = match index {
         Some(index) => in_index(&args, dir, &[], index)?,
@@ -573,7 +576,12 @@ fn note(dir: &Path, paths: &Places, index: &Path) -> Result<(), VcsError> {
     in_index(&args, dir, lines.as_bytes(), index).map(|_| ())
 }
 
-fn in_index(args: &[&str], dir: &Path, input: &[u8], index: &Path) -> Result<Vec<u8>, VcsError> {
+pub(super) fn in_index(
+    args: &[&str],
+    dir: &Path,
+    input: &[u8],
+    index: &Path,
+) -> Result<Vec<u8>, VcsError> {
     let index = GitArg::from_path(index, "index")?;
     GitVcs::run_bytes_in(args, dir, input, &[("GIT_INDEX_FILE", index.as_str())])
 }

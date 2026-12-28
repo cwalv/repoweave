@@ -2889,6 +2889,98 @@ fn root_write_notices(root: &Path, project: &ProjectName, manifest: &Manifest) -
         .collect()
 }
 
+/// What the links at a weave root come to with a manifest and the files that go
+/// with it, where the root presents that project.
+#[derive(Default)]
+pub(crate) struct LinksToBe {
+    /// Where each link that changes leads then, `None` where it goes.
+    pub(crate) turns: BTreeMap<String, Option<std::path::PathBuf>>,
+    /// For the project's record: the links rwv has made into it.
+    pub(crate) recorded: BTreeSet<String>,
+    /// What stands in the way of a link, and stays.
+    pub(crate) left: Vec<String>,
+    pub(crate) told: Vec<String>,
+}
+
+/// `recorded` is what the project's record has of them so far, and `is_there`
+/// whether a file of the project will stand. A file that a tool wrote in a
+/// link's place stays: to take it in is no part of this.
+pub(crate) fn links_to_be(
+    session: &WorkspaceSession,
+    project: &ProjectName,
+    manifest: &Manifest,
+    mut recorded: BTreeSet<String>,
+    is_there: &dyn Fn(&str) -> bool,
+) -> anyhow::Result<Option<LinksToBe>> {
+    let root = session.root();
+    let observed = observe_root(root);
+    let presented = observed
+        .as_ref()
+        .and_then(RootObservation::presented_project);
+    if presented != Some(project) {
+        return Ok(None);
+    }
+    let links = RootLinks::of(root, Some(project));
+    let owned = compute_owned_set_in(session, root, project, manifest);
+    let mut then = LinksToBe::default();
+    let is_there = |file: &str, planned: &PlannedLink| match planned.own_copy {
+        true => is_there(file),
+        false => planned.source.exists(),
+    };
+    let mut stays = BTreeSet::new();
+    for wanted in wanted_links(&links, project, &owned, &is_there) {
+        let WantedLink { file, target, .. } = &wanted;
+        match link_slot(&links, &wanted) {
+            LinkSlot::AlreadyLinked => {
+                stays.insert(file.clone());
+                recorded.insert(file.clone());
+            }
+            LinkSlot::Clear => {
+                then.turns.insert(file.clone(), Some(target.clone()));
+            }
+            LinkSlot::RootWrite => {
+                let stays = crate::root_write::unadopted(root, project, file, "materialize");
+                then.left.push(stays);
+            }
+            LinkSlot::Occupied(occupant) => then.left.push(no_link_over(root, file, &occupant)),
+        }
+    }
+    let mut names: BTreeSet<String> = owned.keys().cloned().collect();
+    names.extend(compute_active_owned_set(root).unwrap_or_default());
+    let is_wanted = |name: &str| stays.contains(name) || then.turns.contains_key(name);
+    let goes = names
+        .iter()
+        .filter(|name| !is_wanted(name) && links.has(name));
+    let goes: Vec<String> = goes.cloned().collect();
+    for link in foreign_shared_name_links(&links, project, &names) {
+        match link.is_rwvs {
+            true => drop(then.turns.insert(link.name, None)),
+            false => {
+                let stays = link.stays();
+                then.told
+                    .push(format!("[warning] core: surfacing: {stays}"));
+            }
+        }
+    }
+    then.turns.extend(goes.into_iter().map(|name| (name, None)));
+    let declared = owned.into_keys().collect();
+    for link in undeclared_project_links_in(session, root, project, manifest, &declared) {
+        if recorded.contains(link.name()) {
+            then.told.push(link.withdrawn_from(project));
+            then.turns.insert(link.name().to_owned(), None);
+        }
+    }
+    recorded.retain(|name| surfaces_into(root, &links.sites, project, name));
+    for (name, to) in &then.turns {
+        match to {
+            Some(_) => recorded.insert(name.clone()),
+            None => recorded.remove(name),
+        };
+    }
+    then.recorded = recorded;
+    Ok(Some(then))
+}
+
 fn wanted_links(
     links: &RootLinks,
     project: &ProjectName,
@@ -3590,6 +3682,24 @@ pub fn member_incompatibilities(
         manifest.workweave.as_ref(),
     );
     crate::integration_runner::run_member_incompatibilities(&integrations, manifest, &ctx_base)
+}
+
+/// The files `manifest` has linked at the root as a person wrote them, and which
+/// `project` doesn't have.
+pub(crate) fn static_files_missing(
+    root: &Path,
+    project: &ProjectName,
+    manifest: &Manifest,
+) -> Vec<crate::integration::Issue> {
+    let session = WorkspaceSession::new(root);
+    let looked_up_as_asked = std::collections::HashMap::new();
+    let ctx_base = IntegrationContextBase::new(
+        &session,
+        project,
+        &looked_up_as_asked,
+        manifest.workweave.as_ref(),
+    );
+    run_checks(&[&crate::integrations::StaticFiles], manifest, &ctx_base)
 }
 
 /// Framework-level **Axis-1 surfacing** check: assert that every file in the

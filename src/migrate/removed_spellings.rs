@@ -135,6 +135,13 @@ pub const REMOVALS: &[Removal] = &[
     let_go_by_land("--discard-unrecognized"),
     let_go_by_member_remove("--delete-shared-clone"),
     let_go_by_member_remove("--discard-unpublished"),
+    Removal {
+        under: &["member", "set-recurse-submodules"],
+        form: Form::Flag("--no-materialize"),
+        removed_in: V0_28_4,
+        successor: "this verb runs no install hook, so there is nothing to skip: leave the flag \
+                    out",
+    },
 ];
 
 fn spelled(removal: &Removal) -> String {

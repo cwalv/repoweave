@@ -61,6 +61,9 @@ pub(crate) const OWNED_DIGESTS_FILE: &str = ".rwv-owned-digests";
 /// a second rwv cannot publish a snapshot it took before the first landed.
 pub(crate) const OWNED_DIGESTS_CLAIM_FILE: &str = ".rwv-owned-digests.lock";
 
+/// What no commit of the project is to take in.
+pub(crate) const LEDGER_FILES: [&str; 2] = [OWNED_DIGESTS_FILE, OWNED_DIGESTS_CLAIM_FILE];
+
 /// Outcome of comparing on-disk content against the recorded digest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OwnedDigestCheck {
@@ -416,6 +419,9 @@ pub fn unreadable_ledger(dir: &Path) -> Option<LedgerFault> {
 ///
 /// A crash between acquisition and release leaves a file that the next
 /// claimant takes over: the claim is a lock the kernel drops with the process.
+///
+/// Whoever takes both takes this claim before the writer's own, and nothing that
+/// holds the writer's asks for this one.
 #[derive(Debug)]
 pub struct LedgerClaim {
     dir: std::path::PathBuf,
@@ -443,7 +449,7 @@ impl LedgerClaim {
         crate::durable_file::after_release(outcome, released)
     }
 
-    fn acquire(dir: &Path) -> anyhow::Result<Self> {
+    pub(crate) fn acquire(dir: &Path) -> anyhow::Result<Self> {
         let path = claim_path(dir);
         match path.claim() {
             Ok(file) => Ok(Self {
@@ -566,6 +572,31 @@ pub(crate) fn edit_own_texts(dir: &Path, edit: impl FnOnce(&mut OwnTexts)) -> an
             false => write_owned_digests(claim, &ledger),
         }
     })
+}
+
+/// `dir`'s ledger once `edit` has noted what rwv last wrote, and the links are
+/// those in `surfaced`, where that is any other; `None` where nothing changes.
+pub(crate) fn ledger_to_be(
+    dir: &Path,
+    edit: impl FnOnce(&mut OwnTexts),
+    surfaced: Option<BTreeSet<String>>,
+) -> anyhow::Result<Option<Vec<u8>>> {
+    let mut ledger = read_ledger(dir)?;
+    let before = (ledger.last_wrote.clone(), ledger.surfaced_links.clone());
+    edit(&mut ledger.last_wrote);
+    ledger.surfaced_links = surfaced.unwrap_or(ledger.surfaced_links);
+    if before == (ledger.last_wrote.clone(), ledger.surfaced_links.clone()) {
+        return Ok(None);
+    }
+    text_of(&ledger, dir).map(Some)
+}
+
+fn text_of(ledger: &Ledger, dir: &Path) -> anyhow::Result<Vec<u8>> {
+    let json = serde_json::to_string_pretty(ledger).with_context(|| {
+        let path = ledger_path(dir);
+        format!("serializing owned-digest state for {path}")
+    })?;
+    Ok(json.into_bytes())
 }
 
 /// Write `dir`'s ledger as `text`, what an earlier rwv wrote there, made whole
@@ -708,14 +739,12 @@ pub(crate) fn note_pin(dir: &Path, member: &RepoPath, noted: PinWritten) -> anyh
 fn write_owned_digests(claim: &LedgerClaim, ledger: &Ledger) -> anyhow::Result<()> {
     let dir = claim.dir.as_path();
     let path = ledger_path(dir);
-    let json = serde_json::to_string_pretty(ledger)
-        .with_context(|| format!("serializing owned-digest state for {path}"))?;
-    path.publish(json.as_bytes())
+    path.publish(&text_of(ledger, dir)?)
         .with_context(|| format!("writing owned-digest state {path}"))?;
     // Best effort — an ignore failure must never fail the stamp itself. Under
     // the claim, so two rwv processes cannot each append one name and publish
     // an ignore surface missing the other's.
-    for name in [OWNED_DIGESTS_FILE, OWNED_DIGESTS_CLAIM_FILE] {
+    for name in LEDGER_FILES {
         let _ = workweave_index::ensure_ignored_in_dir(dir, name);
     }
     Ok(())

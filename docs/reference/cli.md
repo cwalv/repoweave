@@ -1066,11 +1066,10 @@ Change the repo's `role` in `rwv.toml`, regenerate integration-managed workspace
 
 ### `rwv member set-recurse-submodules <path> <true|false>`
 
-Set the repo's `recurse-submodules` in `rwv.toml` and regenerate integration-managed workspace files. The setting says whether a new checkout of the member populates the submodules it records, and whether the alignment of `rwv update`, `rwv sync`, `rwv land` and `rwv pull` moves a populated one, on no branch and holding no edits, to the commit its member records; a checkout that already exists keeps the submodules it has. `true` is the default and is not written out. If the key was already edited in `rwv.toml` by hand, `rwv member set-recurse-submodules` converges the integration files to match. The change is committed alone, as `member set-role`'s is.
+Set the repo's `recurse-submodules` in `rwv.toml` and regenerate integration-managed workspace files. The setting says whether a new checkout of the member populates the submodules it records, and whether the alignment of `rwv update`, `rwv sync`, `rwv land` and `rwv pull` moves a populated one, on no branch and holding no edits, to the commit its member records; a checkout that already exists keeps the submodules it has. `true` is the default and is not written out. If the key was already edited in `rwv.toml` by hand, `rwv member set-recurse-submodules` converges the integration files to match, and a value you typed there and did not commit gives way to the one you name, which the output says. The change is committed alone, as `member set-role`'s is, in one commit, which also stops tracking what each weave generates for itself. No install hook runs. All of it is written or none. If it's killed in the middle, the next `rwv` command that writes there finishes it and says so; one that only reads tells you. Exit 3 where something stays as it is, named with why.
 
 | Flag | Effect |
 |---|---|
-| `--no-materialize` | Skip the install hooks; regeneration still runs, and `rwv materialize` runs the hooks later |
 | `--project <name>` | Operate on this project instead of the active project (does not change `.rwv-active`) |
 
 ### `rwv integration`
@@ -1147,7 +1146,7 @@ Every step reads what the project's integrations declare, so an integration that
 | `--regenerate` | Have each tool write its lock file from nothing instead of going on from the one that stands. One that was changed is kept as a restore point first, as above |
 | `--remove-undeclared-links` | Unlink weave-root symlinks at names the active project no longer declares (the files they point at are untouched) |
 
-`rwv activate`, `rwv member add`, `rwv member remove`, `rwv member set-role`, `rwv member set-recurse-submodules`, `rwv update --remote` and `rwv doctor --fix` run the same hooks and keep a changed lock file in the same way. `rwv activate --no-materialize` selects a project without running the hooks.
+`rwv activate`, `rwv member add`, `rwv member remove`, `rwv member set-role`, `rwv update --remote` and `rwv doctor --fix` run the same hooks and keep a changed lock file in the same way. `rwv activate --no-materialize` selects a project without running the hooks.
 
 ## Exit status
 
@@ -1246,7 +1245,7 @@ Generate shell completions (bash, zsh, fish, etc.). Source the output in your sh
 
 Each verb below commits to the project repo (`projects/<name>/`) as part of its work, and leaves every other uncommitted edit where it is. The verb's own section says what its commit holds.
 
-A setter (`rwv member`, `rwv integration`, `rwv branch set-history`, `rwv workweave set-link`, `set-copy` and `set-disposable`) commits HEAD's `rwv.toml` and `rwv.lock` with its own change in them. Of a file both `rwv` and you write (`Cargo.toml`, `package.json`, `pyproject.toml`, `<project>.code-workspace` and the like), `rwv`'s part goes in, as the committed `rwv.toml` asks for it, and your part stays uncommitted. A change of yours inside `rwv`'s part stays in the file too, named with its line and with every member that is missing from the file because of it. `rwv lock --commit` takes `rwv.toml` whole and does the same with the other files. What you had marked for commit in any of them stays marked, with the change in it, and every file that still holds an edit of yours is named. A marked `rwv.toml` or `rwv.lock` that does not parse is kept as a restore point first. Where a hook of yours refuses the commit, what was marked for commit is as it was, and the files the verb wrote stay as it wrote them.
+A setter (`rwv member`, `rwv integration`, `rwv branch set-history`, `rwv workweave set-link`, `set-copy` and `set-disposable`) commits HEAD's `rwv.toml` and `rwv.lock` with its own change in them. Of a file both `rwv` and you write (`Cargo.toml`, `package.json`, `pyproject.toml`, `<project>.code-workspace` and the like), `rwv`'s part goes in, as the committed `rwv.toml` asks for it, and your part stays uncommitted. A change of yours inside `rwv`'s part stays in the file too, named with its line and with every member that is missing from the file because of it. `rwv lock --commit` takes `rwv.toml` whole and does the same with the other files. What you had marked for commit in any of them stays marked, with the change in it, and every file that still holds an edit of yours is named. A marked `rwv.toml` or `rwv.lock` that does not parse is kept as a restore point first; `rwv member set-recurse-submodules` leaves it marked as it is and names it. Where a hook of yours refuses the commit, what was marked for commit is as it was, and the files the verb wrote stay as it wrote them; `rwv member set-recurse-submodules` writes none then.
 
 | Verb | Commit |
 |---|---|

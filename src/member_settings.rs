@@ -182,71 +182,56 @@ pub fn run_set_recurse_submodules(
     repo: &str,
     recursion: SubmoduleRecursion,
     ctx: &WorkspaceContext,
-    opts: ActivateOptions,
 ) -> anyhow::Result<()> {
-    let (project, project_dir) = find_project(ctx)?;
-    let views = &crate::views::Views::new();
-    crate::uncommitted::settle_project_drift(views, &project, &project_dir)?;
-    let manifest_path = project_dir.join(Manifest::FILE_NAME);
-    let repo_path = RepoPath::new(repo)?;
-    let mut manifest = Manifest::from_path(&manifest_path)
-        .with_context(|| format!("failed to load manifest at {}", manifest_path.display()))?;
-
-    let Some(mut entry) = manifest.get_entry(&repo_path).cloned() else {
-        crate::refuse!(
-            RefusalKind::RepoNotInManifest,
-            "path '{}' not found in manifest",
-            repo_path.as_str()
-        );
-    };
-    let was = entry.recurse_submodules;
+    let repo_path = &RepoPath::new(repo)?;
     let recurse = bool::from(recursion);
-    crate::manifest_commit::judge(views, &project_dir)?;
-    if was == recursion {
-        let made = settle_manifest(ctx, &project, None, opts)?;
-        commit_entry(
-            views,
-            ctx,
-            &project,
-            &project_dir,
-            Some(&made),
-            &repo_path,
-            |entry| entry.recurse_submodules = recursion,
-            format!(
-                "member set-recurse-submodules {repo_path} {recurse}\n\n  - {repo_path}: \
-                 recurse-submodules {recurse}"
-            ),
-        )?;
-        eprintln!("'{repo_path}' already has recurse-submodules = {recurse}; nothing to change");
-        return Ok(());
-    }
-
-    entry.recurse_submodules = recursion;
-    manifest.insert_repo(repo_path.clone(), entry);
-    let landed = settle_manifest(ctx, &project, Some(&manifest), opts);
-    let on_disk = Manifest::from_path(&manifest_path)
-        .ok()
-        .and_then(|m| m.get_entry(&repo_path).map(|e| e.recurse_submodules));
-    if landed.is_ok() || on_disk == Some(recursion) {
-        commit_entry(
-            views,
-            ctx,
-            &project,
-            &project_dir,
-            landed.as_ref().ok(),
-            &repo_path,
-            |entry| entry.recurse_submodules = recursion,
-            format!(
-                "member set-recurse-submodules {repo_path} {recurse}\n\n  - {repo_path}: \
-                 recurse-submodules {} -> {recurse}",
-                bool::from(was)
-            ),
-        )?;
-    }
-    landed?;
-    eprintln!(
-        "Changed recurse-submodules of '{repo_path}' from {} to {recurse}",
-        bool::from(was)
-    );
-    Ok(())
+    let setting = "recurse-submodules";
+    crate::setter::set(
+        ctx,
+        (
+            "member set-recurse-submodules",
+            &[repo, &recurse.to_string()],
+        ),
+        &|declared| {
+            let of = |manifest: &Manifest| {
+                let entry = manifest.get_entry(repo_path)?;
+                Some(bool::from(entry.recurse_submodules))
+            };
+            let Some(was) = of(&declared.file) else {
+                crate::refuse!(
+                    RefusalKind::RepoNotInManifest,
+                    "path '{}' not found in manifest",
+                    repo_path.as_str()
+                );
+            };
+            let committed = declared.committed.as_ref().and_then(of);
+            let changed = match committed.unwrap_or(was) {
+                from if from == recurse => String::new(),
+                from => format!("{from} -> "),
+            };
+            Ok(crate::setter::Edit {
+                makes: Box::new(move |manifest| {
+                    if let Some(mut entry) = manifest.get_entry(repo_path).cloned() {
+                        entry.recurse_submodules = recursion;
+                        manifest.insert_repo(repo_path.clone(), entry);
+                    }
+                }),
+                message: format!(
+                    "member set-recurse-submodules {repo_path} {recurse}\n\n  - {repo_path}: \
+                     {setting} {changed}{recurse}"
+                ),
+                says: if was == recurse && committed == Some(recurse) {
+                    format!("'{repo_path}' already has {setting} = {recurse}")
+                } else if was == recurse {
+                    format!("{setting} of '{repo_path}': {recurse}, as rwv.toml had it uncommitted")
+                } else if committed == Some(recurse) {
+                    format!(
+                        "{setting} of '{repo_path}': {recurse}; your uncommitted {was} is replaced"
+                    )
+                } else {
+                    format!("Changed {setting} of '{repo_path}' from {was} to {recurse}")
+                },
+            })
+        },
+    )
 }

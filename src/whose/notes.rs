@@ -65,14 +65,39 @@ pub(crate) fn made_anew(files: &ProjectFiles) -> anyhow::Result<OwnTexts> {
 /// The integrations have just written what they write themselves, but for the
 /// parts that were `left`: what rwv last wrote there is what it was.
 pub(crate) fn authored(files: &ProjectFiles, left: &[PartLeft]) -> anyhow::Result<()> {
-    let standing = files.standing()?;
+    let note = noting(files, left, files.standing()?, |_| true);
+    edit_own_texts(&files.at().0, note)
+}
+
+/// What [`authored`] writes down of the files in `texts`, once they hold what
+/// they have there. What is noted of any other stays: nobody looked at it.
+pub(crate) fn as_authored<'a>(
+    files: &ProjectFiles,
+    left: &'a [PartLeft],
+    texts: &'a BTreeMap<String, Option<Vec<u8>>>,
+) -> anyhow::Result<impl FnOnce(&mut OwnTexts) + 'a> {
+    let standing = files.standing_with(&|path| Ok(texts.get(path).cloned().flatten()))?;
+    Ok(noting(files, left, standing, |path| {
+        texts.contains_key(path)
+    }))
+}
+
+fn noting<'a>(
+    files: &ProjectFiles,
+    left: &'a [PartLeft],
+    mut standing: BTreeMap<Written, Digest>,
+    is_looked_at: impl Fn(&str) -> bool + 'a,
+) -> impl FnOnce(&mut OwnTexts) + 'a {
     let generated = files.generated();
-    let is_authored = |of: &Written| match of {
+    standing.retain(|of, _| match of {
         Written::File(at) => generated.get(&at.path) == Some(&SurfacedSource::WrittenAtSource),
         Written::Region(at) => left.iter().all(|left| left.at != *at),
-    };
-    edit_own_texts(&files.at().0, |own| {
+    });
+    move |own: &mut OwnTexts| {
         own.regions.retain(|path, of_file| {
+            if !is_looked_at(path) {
+                return true;
+            }
             let is_left = |integration: &str| {
                 let mut left = left.iter().filter(|left| left.path() == path);
                 left.any(|left| left.integration() == integration)
@@ -80,12 +105,13 @@ pub(crate) fn authored(files: &ProjectFiles, left: &[PartLeft]) -> anyhow::Resul
             of_file.retain(|integration, _| is_left(integration));
             !of_file.is_empty()
         });
-        own.files
-            .retain(|name, _| name == LockFile::FILE_NAME || generated.contains_key(name));
-        for (of, digest) in standing.iter().filter(|(of, _)| is_authored(of)) {
+        own.files.retain(|name, _| {
+            name == LockFile::FILE_NAME || generated.contains_key(name) || !is_looked_at(name)
+        });
+        for (of, digest) in &standing {
             own.put(of, digest.to_record());
         }
-    })
+    }
 }
 
 /// `names` were copied from the project another workspace has, or are what a

@@ -1,0 +1,37 @@
+//! Texts and trees a plan names before anything of it is written.
+
+use super::{BackupName, CheckoutView, CommitId, Paths, Stands, TreeId, VcsError};
+use crate::whose::change::{CheckoutAt, StoreAt};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Puts objects into a store that nothing leads to, so that no one sees them
+/// and the VCS lets them go by itself where no plan is written.
+pub trait KeepsTexts {
+    /// The id of `text`, kept to the byte in the store of the checkout at `at`.
+    fn keep(&self, at: &CheckoutAt, text: &[u8]) -> Result<String, VcsError>;
+
+    /// The tree of `of` with `paths` as they say, whose texts the store has.
+    fn keep_tree(&self, store: &StoreAt, of: &CommitId, paths: &Paths) -> Result<TreeId, VcsError>;
+
+    /// Each path below one of `folders` that `of` or the index of the checkout at
+    /// `at` has, as it stands there, with the text of its file kept.
+    fn keep_below(
+        &self,
+        at: &CheckoutAt,
+        of: &CommitId,
+        folders: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, Stands>, VcsError>;
+
+    /// The commit a restore point of all that stands in the checkout leads to,
+    /// and the name it is to have; `None` where nothing differs from the commit
+    /// `seen` has the files at.
+    fn keep_state(
+        &self,
+        at: &CheckoutAt,
+        seen: &CheckoutView,
+    ) -> Result<Option<(BackupName, CommitId)>, VcsError>;
+
+    /// Whether the VCS is told to pass over a file at `path` that it doesn't
+    /// track, be one there or not.
+    fn passes_over(&self, at: &CheckoutAt, path: &str) -> Result<bool, VcsError>;
+}

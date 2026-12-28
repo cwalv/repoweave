@@ -25,6 +25,7 @@ mod config_file;
 mod handle;
 mod history;
 mod integrate;
+mod kept_texts;
 mod nested;
 mod reach;
 mod ref_writes;
@@ -65,6 +66,7 @@ pub use integrate::{
     Authorship, Conclude, Integrated, Integration, MergeOrder, Merged, MessageFrom, NewCommit,
     Resumed, Rewrites, TreeFrom, VcsStop,
 };
+pub use kept_texts::KeepsTexts;
 pub use nested::{
     counted, first_few, nested_lines, nested_name, read_each, refuse_over_nested,
     refuse_over_nested_since, several, NestedEdit, NestedHolds, RemotesLeft, RunRemoves,

@@ -1,0 +1,1328 @@
+//! What every verb shares that changes a setting of a project and commits that
+//! change alone: a person's own edits stay where they are, staged or not.
+
+mod authored;
+mod checkout;
+mod ledger;
+mod links;
+
+use crate::integration_runner::{left_without, missing_active_members};
+use crate::manifest::{Manifest, ProjectName};
+use crate::manifest_commit;
+use crate::open_entries::{not_written, tell_ended, tell_left};
+use crate::plan::snapshot::Snapshot;
+use crate::plan::{Commit, Draft, HeadAt, Planned};
+use crate::skipped::SkippedEffect;
+use crate::uncommitted::DriftReading;
+use crate::vcs::{KeepsTexts, Vcs};
+use crate::views::Views;
+use crate::whose::change::CheckoutAt;
+use crate::whose::parts::ProjectFiles;
+use crate::workspace::{WorkspaceContext, WorkspaceSession};
+use crate::writer::{NotWritten, Typed, Writer};
+use anyhow::Context;
+use authored::Authored;
+use checkout::{Comes, InEach, ProjectAt, Turn};
+use ledger::LedgerHeld;
+use std::cell::RefCell;
+use std::path::Path;
+
+/// `rwv.toml` as a setter finds it.
+pub(crate) struct Declared {
+    pub(crate) committed: Option<Manifest>,
+    pub(crate) file: Manifest,
+}
+
+/// The change to `rwv.toml` that a setter makes, in each place where it stands.
+pub(crate) struct Edit<'v> {
+    pub(crate) makes: Box<dyn Fn(&mut Manifest) + 'v>,
+    pub(crate) message: String,
+    /// The setting as it is then. That nothing had to change is said after it.
+    pub(crate) says: String,
+}
+
+pub(crate) type Setter<'v> = dyn Fn(&Declared) -> anyhow::Result<Edit<'v>> + 'v;
+
+/// What a look at the project came to.
+struct Look {
+    says: String,
+    comes: Comes,
+    behind: DriftReading,
+    on_no_branch: bool,
+    /// The manifest in the file, as it is then.
+    file: Manifest,
+    beside: Beside,
+}
+
+/// What comes with a change to `rwv.toml`.
+struct Beside {
+    authored: Authored,
+    /// Whether a member's folder is missing, so that no link was looked at.
+    lacks_a_member: bool,
+    root_shows_another: bool,
+}
+
+/// Make the change that `setter` answers in the project of `ctx`, whole or not
+/// at all, for the verb that was `typed` with its arguments. It is asked anew
+/// where something moved meanwhile, and so it says and writes nothing itself.
+pub(crate) fn set(
+    ctx: &WorkspaceContext,
+    typed: (&str, &[&str]),
+    setter: &Setter<'_>,
+) -> anyhow::Result<()> {
+    set_keeping(ctx, typed, crate::git::kept_texts(), setter)
+}
+
+fn set_keeping(
+    ctx: &WorkspaceContext,
+    (verb, args): (&str, &[&str]),
+    keeps: &dyn KeepsTexts,
+    setter: &Setter<'_>,
+) -> anyhow::Result<()> {
+    let vcs = crate::vcs::project_vcs();
+    let vcs = vcs.as_ref();
+    let (project, dir) = crate::add_remove::find_project(ctx)?;
+    manifest_commit::judge(&Views::new(), &dir)?;
+    let at = CheckoutAt(dir);
+    let store = crate::whose::removal::store_at(vcs, &at.0)?;
+    let store = store.ok_or_else(|| {
+        crate::untokened!(EnvironmentPassthrough, "{at} is no checkout of its own")
+    })?;
+    let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
+        let project = ProjectAt::open(
+            (vcs, keeps),
+            asking,
+            (ctx.active_path(), &project),
+            &at,
+            &store,
+        )?;
+        project.sets(asking, draft, setter)
+    };
+    let ledger = LedgerHeld::from_now(&at.0)?;
+    let is_lost = || ledger.is_lost();
+    let writer = Writer {
+        stopped: &is_lost,
+        ..crate::open_entries::writer(ctx.weave_root(), vcs, &ledger)
+    };
+    let typed = Typed {
+        verb: verb.to_owned(),
+        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+        workspace: ctx.active_path().to_path_buf(),
+        kept_in: store.clone(),
+        takes_back: None,
+    };
+    let look = written(&writer, &typed, &look).map_err(|why| ledger.why_stopped(why))?;
+    drop(ledger);
+    look.tell(vcs, ctx.active_path(), &project, &at.0);
+    Ok(())
+}
+
+impl Look {
+    /// It has no error to give: by now all is written.
+    fn tell(self, vcs: &dyn Vcs, root: &Path, project: &ProjectName, dir: &Path) {
+        let Beside {
+            authored,
+            lacks_a_member,
+            root_shows_another,
+        } = self.beside;
+        if root_shows_another {
+            let [links, _] = SkippedEffect::not_presented(project);
+            links.report();
+        }
+        if let Some(brought) = self.behind.brought() {
+            let label = crate::workspace::project_rel_path(project);
+            eprintln!("rwv: {label}: {}", brought.describe());
+        }
+        if let Comes::ACommit(paths) = &self.comes {
+            let on = match self.on_no_branch {
+                true => ", on no branch: nothing but this checkout leads to that commit",
+                false => "",
+            };
+            let paths = authored.named(paths);
+            eprintln!("Committed {}{on}", paths.join(", "));
+            if !authored.untracked.is_empty() {
+                let untracked = authored.untracked.join(", ");
+                eprintln!("{untracked}: untracked, since each weave generates its own");
+            }
+            authored.old_locks.report(vcs, root, dir);
+        }
+        for told in &authored.told {
+            eprintln!("{told}");
+        }
+        for left in &authored.left {
+            eprintln!("[warning] {left}");
+            crate::exit_status::something_stays();
+        }
+        if !lacks_a_member {
+            use crate::activate::{member_incompatibilities, static_files_missing};
+            let missing = static_files_missing(root, project, &self.file);
+            for issue in member_incompatibilities(root, project, &self.file)
+                .iter()
+                .chain(&missing)
+            {
+                eprintln!("{}", issue.line());
+            }
+        }
+        let left = manifest_commit::report_left(vcs, &Views::new(), root, project, &self.file);
+        if let Err(why) = left {
+            eprintln!(
+                "[warning] core: the change is made, but not what stays uncommitted: {why:#}"
+            );
+            crate::exit_status::something_stays();
+        }
+        let nothing = match self.comes {
+            Comes::Nothing => "; nothing to change",
+            _ => "",
+        };
+        eprintln!("{}{nothing}", self.says);
+    }
+}
+
+/// Write what `look` plans, and answer what the look came to that was written.
+fn written<T>(
+    writer: &Writer<'_>,
+    typed: &Typed,
+    look: &dyn Fn(&Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let last = RefCell::new(None);
+    let went = writer.write_planned(
+        &|asking, mut draft| {
+            let came = look(asking, &mut draft);
+            let refused = came.as_ref().err().map(|why| format!("{why:#}"));
+            last.replace(Some(came));
+            Ok(match refused {
+                Some(why) => Planned::Refused(why),
+                None => Planned::Plan(draft),
+            })
+        },
+        typed,
+    );
+    went.before.iter().for_each(tell_ended);
+    let last = last.into_inner();
+    match (went.this, last) {
+        (Err(why), _) => Err(not_written(why)),
+        (Ok(Planned::Refused(_)), Some(Err(why))) => Err(why),
+        (Ok(Planned::Refused(why)), _) => Err(not_written(NotWritten::Refused(why))),
+        (Ok(Planned::Plan(ended)), Some(Ok(came))) => {
+            ended.iter().for_each(tell_left);
+            Ok(came)
+        }
+        (Ok(_), _) => Err(crate::untokened!(
+            InternalInvariant,
+            "internal: a setter answers with a plan or a refusal"
+        )),
+    }
+}
+
+impl ProjectAt<'_> {
+    fn sets(
+        &self,
+        asking: &Snapshot<'_>,
+        draft: &mut Draft<Commit>,
+        setter: &Setter<'_>,
+    ) -> anyhow::Result<Look> {
+        let from = self.texts(asking, Manifest::FILE_NAME)?;
+        let file = self.at.0.join(Manifest::FILE_NAME);
+        let load = || format!("failed to load manifest at {}", file.display());
+        let Some(text) = &from.file else {
+            let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+            return Err(anyhow::Error::new(missing)
+                .context(format!("failed to read {}", file.display()))
+                .context(load()));
+        };
+        let read = Manifest::read_at(&file, as_text(text)?).with_context(load)?;
+        let committed = from.committed.as_deref().map(|text| {
+            let read = Manifest::at_commit(as_text(text)?, &self.at.0, &self.tip);
+            read.with_context(|| {
+                format!(
+                    "the committed {name} does not parse, and the one in the file does: commit \
+                     your {name} first, and run this again",
+                    name = Manifest::FILE_NAME
+                )
+            })
+        });
+        let declared = Declared {
+            committed: committed.transpose()?,
+            file: read,
+        };
+        let edit = setter(&declared)?;
+        let edited = |text: &Vec<u8>| -> anyhow::Result<(Vec<u8>, Manifest)> {
+            let (text, then) = Manifest::edit_text(as_text(text)?, |it| (edit.makes)(it))?;
+            Ok((text.into_bytes(), then))
+        };
+        let (new, committed_then) = edited(from.committed.as_ref().unwrap_or(text))?;
+        let (file_then, on_disk_then) = edited(text)?;
+        let mut marked_unread = None;
+        let staged = match &from.staged {
+            staged if *staged == from.committed => Some(new.clone()),
+            Some(staged) => Some(edited(staged).map_or_else(
+                |_| {
+                    marked_unread = Some(self.marked_unread());
+                    staged.clone()
+                },
+                |(text, _)| text,
+            )),
+            None => None,
+        };
+        let to = InEach {
+            committed: Some(new),
+            staged,
+            file: Some(file_then),
+        };
+        let was = declared.committed.as_ref().unwrap_or(&declared.file);
+        let mut beside = self.beside(asking, draft, was, [&committed_then, &on_disk_then])?;
+        beside.authored.left.extend(marked_unread);
+        let path = Manifest::FILE_NAME.to_owned();
+        let turns = &mut beside.authored.turns;
+        turns.insert(0, Turn { path, from, to });
+        let untracked = beside.authored.untracked.iter();
+        let untracked = untracked.map(|path| format!("\n  - {path}: untracked, each weave's own"));
+        let message = edit.message + &untracked.collect::<String>();
+        let comes = self.turns(draft, turns, &beside.authored.below, message)?;
+        Ok(Look {
+            says: edit.says,
+            comes,
+            behind: self.behind.clone(),
+            on_no_branch: matches!(self.head, HeadAt::Lone(_)),
+            file: on_disk_then,
+            beside,
+        })
+    }
+
+    fn marked_unread(&self) -> String {
+        let (label, name) = (self.label(), Manifest::FILE_NAME);
+        format!(
+            "core: {label}: what is marked for commit of {name} does not parse, so it stays \
+             without this change: mend it, or mark {name} as it is in the file"
+        )
+    }
+
+    /// What the integrations write, the links at the root and the ledger, where
+    /// `was` comes to the manifest that is `committed` and to the one in the
+    /// `file`.
+    fn beside(
+        &self,
+        asking: &Snapshot<'_>,
+        draft: &mut Draft<Commit>,
+        was: &Manifest,
+        [committed, file]: [&Manifest; 2],
+    ) -> anyhow::Result<Beside> {
+        let ledger = self.ledger(asking)?;
+        let session = &WorkspaceSession::new(self.root);
+        let to = |then| ProjectFiles::new(self.vcs, session, self.project, was, then);
+        let (in_commit, on_disk) = (to(committed), to(file));
+        let missing = missing_active_members(self.root, file.iter_entries());
+        let lacks_a_member = !missing.is_empty();
+        let mut authored = self.authored(asking, draft, &in_commit, &on_disk, lacks_a_member)?;
+        if lacks_a_member {
+            let stays = left_without(self.root, &missing);
+            authored
+                .left
+                .push(format!("core: each managed file is {stays}"));
+            return Ok(Beside {
+                authored,
+                lacks_a_member,
+                root_shows_another: false,
+            });
+        }
+        let links = self.links(asking, draft, session, file, &authored)?;
+        let root_shows_another = links.is_none();
+        let surfaced = links.map(|links| {
+            let stays = links.left.into_iter();
+            let stays = stays.map(|said| format!("core: surfacing: {said}"));
+            authored.left.extend(stays);
+            authored.told.extend(links.told);
+            links.recorded
+        });
+        self.notes(draft, ledger, &on_disk, &authored, surfaced)?;
+        Ok(Beside {
+            authored,
+            lacks_a_member,
+            root_shows_another,
+        })
+    }
+}
+
+fn as_text(text: &[u8]) -> anyhow::Result<&str> {
+    std::str::from_utf8(text).context("it is no text")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::manifest::{RepoPath, SubmoduleRecursion};
+    use crate::owned_state::LedgerClaim;
+    use crate::refusal::RefusalKind;
+    use crate::vcs::{BackupName, CheckoutView, CommitId, Paths, Stands, TreeId, VcsError};
+    use crate::whose::change::StoreAt;
+    use crate::writer::on_disk::sample::git;
+    use std::cell::Cell;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::path::PathBuf;
+
+    const LIB: &str = "github/acme/lib";
+    const LIB_URL: &str = "https://example.invalid/acme/lib.git";
+    const SKIPS: &str = "recurse-submodules = false\n";
+
+    struct Weave {
+        _tmp: tempfile::TempDir,
+        root: PathBuf,
+        project: PathBuf,
+    }
+
+    fn manifest(comment: &str, setting: &str) -> String {
+        format!(
+            "history = \"linear\"\n# {comment}\n\n[repositories.\"{LIB}\"]\ntype = \"git\"\nurl = \
+             \"{LIB_URL}\"\nbranch = \"main\"\nrole = \"owned\"\n{setting}"
+        )
+    }
+
+    impl Weave {
+        fn made() -> Self {
+            let tmp = crate::tempdir().unwrap();
+            let root = tmp.path().join("ws");
+            let project = root.join("projects/demo");
+            std::fs::create_dir_all(&project).unwrap();
+            std::fs::write(root.join(".rwv-active"), "demo\n").unwrap();
+            let weave = Self {
+                _tmp: tmp,
+                root,
+                project,
+            };
+            weave.git(&["init", "-q", "-b", "main"]);
+            weave.git(&["config", "user.name", "t"]);
+            weave.git(&["config", "user.email", "t@t"]);
+            weave.write("README", "old\n");
+            weave.write(Manifest::FILE_NAME, &manifest("as committed", ""));
+            weave.commit("a project");
+            weave
+        }
+
+        fn git(&self, args: &[&str]) -> String {
+            git(&self.project, args)
+        }
+
+        fn write(&self, path: &str, text: &str) {
+            std::fs::write(self.project.join(path), text).unwrap();
+        }
+
+        fn commit(&self, message: &str) {
+            self.git(&["add", "-A"]);
+            self.git(&["commit", "-q", "-m", message]);
+        }
+
+        fn hook(&self, name: &str, script: &str) {
+            let hook = self.project.join(".git/hooks").join(name);
+            std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+            crate::write_executable(&hook, format!("#!/bin/sh\n{script}\n"));
+        }
+
+        /// The branch is led to a commit with `texts`, and no file or mark here
+        /// comes along.
+        fn moved_from_elsewhere(&self, texts: &[(&str, &str)]) {
+            let other = self.root.join("other");
+            self.git(&["worktree", "add", "-q", "--detach", path(&other)]);
+            for (path, text) in texts {
+                std::fs::write(other.join(path), text).unwrap();
+            }
+            git(&other, &["add", "-A"]);
+            git(&other, &["commit", "-q", "-m", "elsewhere"]);
+            let tip = git(&other, &["rev-parse", "HEAD"]);
+            self.git(&["worktree", "remove", path(&other)]);
+            self.git(&["update-ref", "refs/heads/main", &tip]);
+        }
+
+        fn stands(&self, path: &str) -> [String; 3] {
+            let recorded = |of: &str| self.git(&["show", &format!("{of}:{path}")]) + "\n";
+            let file = std::fs::read_to_string(self.project.join(path)).unwrap();
+            [recorded("HEAD"), recorded(""), file]
+        }
+
+        fn commits(&self) -> usize {
+            let count = self.git(&["rev-list", "--count", "HEAD"]);
+            count.parse().unwrap()
+        }
+
+        fn set(&self, recurse: bool) -> anyhow::Result<()> {
+            self.set_as(recurse, &|| {})
+        }
+
+        fn set_in(&self, project: &str, recurse: bool) -> anyhow::Result<()> {
+            let project = ProjectName::new(project).unwrap();
+            let ctx = WorkspaceContext::resolve_invocation(&self.root, Some(project)).unwrap();
+            self.set_by(&ctx, recurse, &|| {})
+        }
+
+        /// `meanwhile` happens as rwv plans, after it read `rwv.toml`.
+        fn set_as(&self, recurse: bool, meanwhile: &dyn Fn()) -> anyhow::Result<()> {
+            let ctx = WorkspaceContext::resolve_invocation(&self.root, None).unwrap();
+            self.set_by(&ctx, recurse, meanwhile)
+        }
+
+        fn set_by(
+            &self,
+            ctx: &WorkspaceContext,
+            recurse: bool,
+            meanwhile: &dyn Fn(),
+        ) -> anyhow::Result<()> {
+            self.set_with(ctx, recurse, meanwhile, crate::git::kept_texts())
+        }
+
+        fn set_with(
+            &self,
+            ctx: &WorkspaceContext,
+            recurse: bool,
+            meanwhile: &dyn Fn(),
+            keeps: &dyn KeepsTexts,
+        ) -> anyhow::Result<()> {
+            let lib = RepoPath::new(LIB).unwrap();
+            let typed = ("a setter", [].as_slice());
+            set_keeping(ctx, typed, keeps, &|_| {
+                meanwhile();
+                let lib = lib.clone();
+                Ok(Edit {
+                    makes: Box::new(move |manifest| {
+                        let mut entry = manifest.get_entry(&lib).cloned().unwrap();
+                        entry.recurse_submodules = SubmoduleRecursion::from(recurse);
+                        manifest.insert_repo(lib.clone(), entry);
+                    }),
+                    message: format!("recurse {recurse}"),
+                    says: String::new(),
+                })
+            })
+        }
+    }
+
+    fn path(of: &Path) -> &str {
+        of.to_str().unwrap()
+    }
+
+    #[test]
+    fn the_commit_has_the_change_alone_and_each_edit_stays_where_it_was() {
+        let as_is = "as committed";
+        for (staged, file) in [
+            (as_is, as_is),
+            (as_is, "by hand"),
+            ("by hand", "by hand"),
+            ("by hand", as_is),
+            ("by hand", "by hand, again"),
+        ] {
+            let weave = Weave::made();
+            weave.write(Manifest::FILE_NAME, &manifest(staged, ""));
+            weave.git(&["add", Manifest::FILE_NAME]);
+            weave.write(Manifest::FILE_NAME, &manifest(file, ""));
+
+            weave.set(false).unwrap();
+
+            let with = |comment| manifest(comment, SKIPS);
+            assert_eq!(
+                weave.stands(Manifest::FILE_NAME),
+                [with(as_is), with(staged), with(file)],
+                "staged {staged:?}, in the file {file:?}"
+            );
+            assert_eq!(weave.commits(), 2);
+            assert_eq!(weave.git(&["log", "-1", "--format=%B"]), "recurse false");
+            let clean = staged == as_is && file == as_is;
+            assert_eq!(weave.git(&["status", "--porcelain"]).is_empty(), clean);
+        }
+    }
+
+    #[test]
+    fn a_value_typed_by_hand_gives_way_and_no_commit_is_made() {
+        let weave = Weave::made();
+        weave.write(Manifest::FILE_NAME, &manifest("by hand", SKIPS));
+
+        weave.set(true).unwrap();
+
+        let as_committed = manifest("as committed", "");
+        assert_eq!(
+            weave.stands(Manifest::FILE_NAME),
+            [as_committed.clone(), as_committed, manifest("by hand", "")]
+        );
+        assert_eq!(weave.commits(), 1);
+    }
+
+    #[test]
+    fn nothing_is_written_where_every_text_has_the_value() {
+        let weave = Weave::made();
+        let before = weave.git(&["rev-parse", "HEAD"]);
+
+        weave.set(true).unwrap();
+
+        assert_eq!(weave.git(&["rev-parse", "HEAD"]), before);
+        assert_eq!(weave.git(&["status", "--porcelain"]), "");
+    }
+
+    #[test]
+    fn a_project_on_no_branch_takes_the_commit_and_its_branches_stay() {
+        let weave = Weave::made();
+        weave.git(&["checkout", "-q", "--detach"]);
+        let main = weave.git(&["rev-parse", "main"]);
+
+        weave.set(false).unwrap();
+
+        assert_eq!(
+            weave.git(&["rev-parse", "main", "HEAD~1"]),
+            format!("{main}\n{main}")
+        );
+        assert_eq!(weave.git(&["branch", "--show-current"]), "");
+        assert_eq!(weave.git(&["status", "--porcelain"]), "");
+    }
+
+    #[test]
+    fn files_that_a_move_of_the_branch_left_behind_come_along() {
+        for (recurse, commits, setting) in [(false, 3, SKIPS), (true, 2, "")] {
+            let weave = Weave::made();
+            let moved = manifest("moved", "");
+            weave.moved_from_elsewhere(&[("README", "new\n"), (Manifest::FILE_NAME, &moved)]);
+            weave.write("own", "untracked\n");
+
+            weave.set(recurse).unwrap();
+
+            let new = "new\n".to_owned();
+            for (path, is) in [
+                ("README", new),
+                (Manifest::FILE_NAME, manifest("moved", setting)),
+            ] {
+                let [committed, staged, file] = weave.stands(path);
+                assert_eq!([committed, staged], [is.clone(), is]);
+                let as_the_vcs_writes_it = ["cat-file", "--filters", &format!("HEAD:{path}")];
+                assert_eq!(file.trim_end(), weave.git(&as_the_vcs_writes_it));
+            }
+            assert_eq!(weave.commits(), commits);
+            assert_eq!(weave.git(&["status", "--porcelain"]), "?? own");
+        }
+    }
+
+    #[test]
+    fn a_file_that_is_new_already_and_only_marked_as_old_comes_along() {
+        for (recurse, setting) in [(false, SKIPS), (true, "")] {
+            let weave = Weave::made();
+            let moved = manifest("moved", "");
+            weave.moved_from_elsewhere(&[("README", "new\n"), (Manifest::FILE_NAME, &moved)]);
+            weave.write("README", "new\n");
+            weave.write(Manifest::FILE_NAME, &moved);
+
+            weave.set(recurse).unwrap();
+
+            let is = manifest("moved", setting);
+            assert_eq!(
+                weave.stands(Manifest::FILE_NAME),
+                [is.clone(), is.clone(), is]
+            );
+            assert_eq!(weave.git(&["status", "--porcelain"]), "");
+        }
+    }
+
+    #[test]
+    fn a_file_both_moved_and_edited_refuses_and_nothing_is_written() {
+        let weave = Weave::made();
+        weave.moved_from_elsewhere(&[("README", "new\n")]);
+        weave.write("README", "by hand\n");
+        let before = (weave.stands("README"), weave.stands(Manifest::FILE_NAME));
+
+        let refused = weave.set(false).unwrap_err();
+
+        assert!(format!("{refused:#}").contains("README"), "{refused:#}");
+        let after = (weave.stands("README"), weave.stands(Manifest::FILE_NAME));
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn what_a_person_saves_as_rwv_plans_is_in_the_file_afterwards() {
+        let weave = Weave::made();
+        let looks = Cell::new(0);
+
+        weave
+            .set_as(false, &|| {
+                looks.set(looks.get() + 1);
+                if looks.get() == 1 {
+                    weave.write(Manifest::FILE_NAME, &manifest("just saved", ""));
+                }
+            })
+            .unwrap();
+
+        assert_eq!(looks.get(), 2);
+        let [committed, _, file] = weave.stands(Manifest::FILE_NAME);
+        assert_eq!(committed, manifest("as committed", SKIPS));
+        assert_eq!(file, manifest("just saved", SKIPS));
+        assert_eq!(weave.commits(), 2);
+    }
+
+    #[test]
+    fn a_hook_that_rewrites_a_file_a_person_has_edited_refuses_the_change() {
+        let weave = Weave::made();
+        weave.write(Manifest::FILE_NAME, &manifest("by hand", ""));
+        weave.hook(
+            "pre-commit",
+            "echo '# by a hook' >> rwv.toml && git add rwv.toml",
+        );
+        let before = weave.stands(Manifest::FILE_NAME);
+
+        let refused = weave.set(false).unwrap_err();
+
+        assert!(format!("{refused:#}").contains("rwv.toml"), "{refused:#}");
+        assert_eq!(weave.stands(Manifest::FILE_NAME), before);
+        assert_eq!(weave.commits(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_manifest_made_executable_and_not_committed_is_named_and_nothing_is_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let weave = Weave::made();
+        let file = weave.project.join(Manifest::FILE_NAME);
+        std::fs::set_permissions(&file, PermissionsExt::from_mode(0o755)).unwrap();
+        let before = weave.stands(Manifest::FILE_NAME);
+
+        let refused = weave.set(false).unwrap_err();
+
+        assert!(format!("{refused:#}").contains("rwv.toml"), "{refused:#}");
+        assert_eq!(weave.stands(Manifest::FILE_NAME), before);
+        assert_eq!(weave.commits(), 1);
+        let mode = file.metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o755);
+    }
+
+    #[test]
+    fn what_a_hook_adds_goes_in_where_nobody_has_an_edit() {
+        let weave = Weave::made();
+        weave.hook(
+            "pre-commit",
+            "echo '# by a hook' >> rwv.toml && git add rwv.toml",
+        );
+
+        weave.set(false).unwrap();
+
+        let is = manifest("as committed", SKIPS) + "# by a hook\n";
+        assert_eq!(
+            weave.stands(Manifest::FILE_NAME),
+            [is.clone(), is.clone(), is]
+        );
+    }
+
+    #[test]
+    fn a_marked_text_that_does_not_read_stays_marked() {
+        let weave = Weave::made();
+        weave.write(Manifest::FILE_NAME, "history =\n");
+        weave.git(&["add", Manifest::FILE_NAME]);
+        weave.write(Manifest::FILE_NAME, &manifest("as committed", ""));
+
+        weave.set(false).unwrap();
+
+        let is = manifest("as committed", SKIPS);
+        assert_eq!(
+            weave.stands(Manifest::FILE_NAME),
+            [is.clone(), "history =\n".to_owned(), is]
+        );
+    }
+
+    #[test]
+    fn a_manifest_mended_by_hand_over_a_committed_one_that_does_not_read_is_to_be_committed_first()
+    {
+        let weave = Weave::made();
+        weave.write(Manifest::FILE_NAME, "history =\n");
+        weave.commit("broken");
+        weave.write(Manifest::FILE_NAME, &manifest("mended", ""));
+        let before = weave.stands(Manifest::FILE_NAME);
+
+        let refused = format!("{:#}", weave.set(false).unwrap_err());
+
+        assert!(refused.contains("commit your rwv.toml first"), "{refused}");
+        assert_eq!(weave.stands(Manifest::FILE_NAME), before);
+    }
+
+    #[test]
+    fn a_value_marked_by_hand_beside_an_edit_gives_way_and_the_edit_stays() {
+        let weave = Weave::made();
+        weave.write(Manifest::FILE_NAME, &manifest("as committed", SKIPS));
+        weave.git(&["add", Manifest::FILE_NAME]);
+        weave.write(Manifest::FILE_NAME, &manifest("by hand", SKIPS));
+
+        weave.set(true).unwrap();
+
+        let is = |comment| manifest(comment, "");
+        assert_eq!(
+            weave.stands(Manifest::FILE_NAME),
+            [is("as committed"), is("as committed"), is("by hand")]
+        );
+        assert_eq!(weave.commits(), 1);
+    }
+
+    #[test]
+    fn a_project_without_a_commit_is_refused() {
+        let weave = Weave::made();
+        weave.git(&["checkout", "-q", "--orphan", "new"]);
+        let file = || std::fs::read_to_string(weave.project.join(Manifest::FILE_NAME)).unwrap();
+        let before = file();
+
+        let refused = weave.set(false).unwrap_err();
+
+        let kind = crate::refusal::kind_of(&refused);
+        assert_eq!(kind, Some(RefusalKind::RepoWithoutCommits), "{refused:#}");
+        assert_eq!(file(), before);
+    }
+
+    #[test]
+    fn a_manifest_never_committed_goes_in_whole() {
+        let weave = Weave::made();
+        weave.git(&["rm", "-q", "--cached", Manifest::FILE_NAME]);
+        weave.git(&["commit", "-q", "-m", "without it"]);
+
+        weave.set(false).unwrap();
+
+        let is = manifest("as committed", SKIPS);
+        assert_eq!(
+            weave.stands(Manifest::FILE_NAME),
+            [is.clone(), is.clone(), is]
+        );
+    }
+
+    #[test]
+    fn a_manifest_that_is_only_intended_for_adding_goes_in_whole_and_stays_so_in_the_index() {
+        let weave = Weave::made();
+        weave.git(&["rm", "-q", "--cached", Manifest::FILE_NAME]);
+        weave.git(&["commit", "-q", "-m", "without it"]);
+        weave.git(&["add", "-N", Manifest::FILE_NAME]);
+
+        weave.set(false).unwrap();
+
+        let is = manifest("as committed", SKIPS);
+        assert_eq!(
+            weave.stands(Manifest::FILE_NAME),
+            [is.clone(), is.clone(), is]
+        );
+    }
+
+    #[test]
+    fn what_another_verb_notes_in_the_ledger_meanwhile_stands_beside_what_a_setter_notes() {
+        struct Another<'a>(&'a Path, std::sync::mpsc::Receiver<()>);
+        impl Another<'_> {
+            fn notes(self) {
+                LedgerClaim::hold(self.0, |claim| {
+                    let read = crate::owned_state::ledger_path(self.0).read_to_string()?;
+                    let _ = self.1.recv_timeout(std::time::Duration::from_secs(2));
+                    let mut notes: serde_json::Value = serde_json::from_str(&read)?;
+                    notes["surfaced-links"] = serde_json::json!(["one", "theirs"]);
+                    let _ = claim;
+                    std::fs::write(self.0.join(".rwv-owned-digests"), notes.to_string())?;
+                    Ok(())
+                })
+                .unwrap();
+            }
+        }
+        let weave = Weave::with_a_link();
+        weave.write(Manifest::FILE_NAME, &with_static("\"one\", \"two\""));
+        let target = Path::new("projects/demo/theirs");
+        weave.write("theirs", "");
+        let kind = crate::symlink::LinkTarget::on_disk(&weave.project.join("theirs"));
+        crate::symlink::create(target, &weave.root.join("theirs"), kind).unwrap();
+
+        std::thread::scope(|threads| {
+            let (done, is_done) = std::sync::mpsc::channel();
+            let another = Another(&weave.project, is_done);
+            threads.spawn(move || another.notes());
+            let claim = weave
+                .project
+                .join(crate::owned_state::OWNED_DIGESTS_CLAIM_FILE);
+            while !claim.exists() {
+                std::thread::yield_now();
+            }
+            weave.set(false).unwrap();
+            let _ = done.send(());
+        });
+
+        assert_eq!(weave.leads("two").as_deref(), Some("projects/demo/two"));
+        assert!(weave.recorded().contains(&"two".to_owned()));
+    }
+
+    #[test]
+    fn a_hook_can_run_a_verb_that_writes_the_ledger() {
+        let weave = Weave::made();
+        let claim = weave
+            .project
+            .join(crate::owned_state::OWNED_DIGESTS_CLAIM_FILE);
+        let claim = path(&claim);
+        weave.hook(
+            "pre-commit",
+            &format!("for i in 1 2 3 4 5; do [ -e '{claim}' ] || exit 0; sleep 0.2; done; exit 1"),
+        );
+
+        weave.set(false).unwrap();
+
+        assert_eq!(weave.commits(), 2);
+    }
+
+    #[test]
+    fn a_ledger_that_cant_be_claimed_again_after_the_hooks_keeps_all_from_being_written() {
+        for notes_something in [true, false] {
+            let weave = Weave::with_a_link();
+            if notes_something {
+                weave.write(Manifest::FILE_NAME, &with_static("\"one\", \"two\""));
+            }
+            let claim = crate::owned_state::OWNED_DIGESTS_CLAIM_FILE;
+            let claim = weave.project.join(claim);
+            weave.hook("pre-commit", &format!("mkdir '{}'", path(&claim)));
+            let stood = (weave.stands(Manifest::FILE_NAME), weave.recorded());
+
+            let refused = weave.set(false).unwrap_err();
+
+            let refused = format!("{refused:#}");
+            assert!(refused.contains("owned-digest ledger"), "{refused}");
+            let stands = (weave.stands(Manifest::FILE_NAME), weave.recorded());
+            assert_eq!(stands, stood);
+            assert_eq!(weave.leads("two"), None);
+            assert_eq!(open_entries(&weave.root), 0);
+        }
+    }
+
+    fn open_entries(root: &Path) -> usize {
+        let entries = std::fs::read_dir(root.join(".rwv-entries"));
+        let names = entries.into_iter().flatten().flatten();
+        let names = names.filter(|entry| entry.path().extension().is_some_and(|it| it == "json"));
+        names.count()
+    }
+
+    /// A person's save in the midst of a look: as it asks `when`, once.
+    struct SavesAs<'d> {
+        when: &'static str,
+        save: &'d dyn Fn(),
+        is_saved: Cell<bool>,
+    }
+
+    impl<'d> SavesAs<'d> {
+        fn it_asks(when: &'static str, save: &'d dyn Fn()) -> Self {
+            Self {
+                when,
+                save,
+                is_saved: Cell::new(false),
+            }
+        }
+
+        fn asked(&self, what: &str) -> &'static dyn KeepsTexts {
+            if what == self.when && !self.is_saved.replace(true) {
+                (self.save)();
+            }
+            crate::git::kept_texts()
+        }
+    }
+
+    impl KeepsTexts for SavesAs<'_> {
+        fn keep(&self, at: &CheckoutAt, text: &[u8]) -> Result<String, VcsError> {
+            self.asked("keep").keep(at, text)
+        }
+
+        fn keep_tree(
+            &self,
+            store: &StoreAt,
+            of: &CommitId,
+            paths: &Paths,
+        ) -> Result<TreeId, VcsError> {
+            self.asked("keep_tree").keep_tree(store, of, paths)
+        }
+
+        fn keep_below(
+            &self,
+            at: &CheckoutAt,
+            of: &CommitId,
+            folders: &BTreeSet<String>,
+        ) -> Result<BTreeMap<String, Stands>, VcsError> {
+            self.asked("keep_below").keep_below(at, of, folders)
+        }
+
+        fn keep_state(
+            &self,
+            at: &CheckoutAt,
+            seen: &CheckoutView,
+        ) -> Result<Option<(BackupName, CommitId)>, VcsError> {
+            self.asked("keep_state").keep_state(at, seen)
+        }
+
+        fn passes_over(&self, at: &CheckoutAt, path: &str) -> Result<bool, VcsError> {
+            self.asked("passes_over").passes_over(at, path)
+        }
+    }
+
+    impl Weave {
+        fn set_while(&self, saves: &SavesAs<'_>) {
+            let ctx = WorkspaceContext::resolve_invocation(&self.root, None).unwrap();
+            self.set_with(&ctx, false, &|| {}, saves).unwrap();
+            assert!(saves.is_saved.get());
+        }
+    }
+
+    #[test]
+    fn a_setting_a_person_adds_to_a_weaves_own_file_during_the_look_keeps_it_as_it_was() {
+        const CONFIG: &str = ".cargo/config.toml";
+        for is_tracked in [true, false] {
+            let weave = Weave::made();
+            let lib = weave.root.join(LIB);
+            std::fs::create_dir_all(&lib).unwrap();
+            let package = "[package]\nname = \"lib\"\nversion = \"0.0.0\"\n";
+            std::fs::write(lib.join("Cargo.toml"), package).unwrap();
+            let wrapper = "\n[integrations.cargo-workspace]\nrustc-wrapper = \"env\"\n";
+            weave.write(Manifest::FILE_NAME, &(manifest("", "") + wrapper));
+            weave.commit("a wrapper");
+            std::fs::create_dir(weave.project.join(".cargo")).unwrap();
+            let made = "[build]\n# managed by rwv\nrustc-wrapper = \"env\"\n";
+            weave.write(CONFIG, made);
+            if is_tracked {
+                weave.commit("tracked by accident");
+            }
+            let theirs = format!("{made}\n[alias]\nmine = \"check\"\n");
+            let save = || weave.write(CONFIG, &theirs);
+
+            weave.set_while(&SavesAs::it_asks("keep_below", &save));
+
+            let stands = std::fs::read_to_string(weave.project.join(CONFIG)).unwrap();
+            assert!(stands.contains("mine = \"check\""), "{stands}");
+            let shown = weave.git(&["status", "--porcelain", "-uall"]);
+            assert!(shown.contains(CONFIG), "{shown}");
+            let excluded = weave.project.join(".git/info/exclude");
+            let excluded = std::fs::read_to_string(excluded).unwrap();
+            assert!(!excluded.contains(CONFIG), "{excluded}");
+            let tracked = weave.git(&["ls-files", CONFIG]);
+            assert!(!is_tracked || tracked == CONFIG);
+        }
+    }
+
+    #[test]
+    fn what_a_person_changes_in_a_part_that_no_setter_writes_is_never_noted_as_rwvs() {
+        let weave = Weave::made();
+        std::fs::create_dir_all(weave.root.join(LIB)).unwrap();
+        let part =
+            |member: &str| format!("[workspace]\n# managed by rwv\nmembers = [\"{member}\"]\n");
+        weave.write("Cargo.toml", &part("github/acme/old"));
+        let (vcs, project) = (crate::vcs::project_vcs(), ProjectName::new("demo").unwrap());
+        let session = WorkspaceSession::new(&weave.root);
+        let is = Manifest::from_path(&weave.project.join(Manifest::FILE_NAME)).unwrap();
+        let files = ProjectFiles::new(vcs.as_ref(), &session, &project, &is, &is);
+        crate::whose::notes::authored(&files, &[]).unwrap();
+        let save = || weave.write("Cargo.toml", &part("github/acme/mine"));
+
+        weave.set_while(&SavesAs::it_asks("passes_over", &save));
+
+        let changed = crate::whose::regions::changed(vcs.as_ref(), &files, &weave.root).unwrap();
+        let left = changed.left.iter().map(|left| left.path());
+        assert_eq!(left.collect::<Vec<_>>(), ["Cargo.toml"]);
+    }
+
+    #[test]
+    fn a_link_whose_file_is_gone_goes_and_no_record_has_it() {
+        let weave = Weave::with_a_link();
+        assert_eq!(weave.leads("one").as_deref(), Some("projects/demo/one"));
+        std::fs::remove_file(weave.project.join("one")).unwrap();
+
+        weave.set(false).unwrap();
+
+        assert_eq!(weave.leads("one"), None);
+        assert_eq!(weave.recorded(), [""; 0]);
+    }
+
+    fn with_static(files: &str) -> String {
+        manifest("as committed", "")
+            + &format!("\n[integrations.vscode-workspace]\nenabled = false\n\n[integrations.static-files]\nenabled = true\nfiles = [{files}]\n")
+    }
+
+    impl Weave {
+        /// It has `one` and `two`, and the root shows `one` by a link of rwv's.
+        fn with_a_link() -> Self {
+            let weave = Self::made();
+            std::fs::create_dir_all(weave.root.join(LIB)).unwrap();
+            weave.write("one", "1\n");
+            weave.write("two", "2\n");
+            weave.write(Manifest::FILE_NAME, &with_static("\"one\""));
+            weave.commit("static files");
+            weave.set(true).unwrap();
+            weave
+        }
+
+        fn leads(&self, name: &str) -> Option<String> {
+            let to = std::fs::read_link(self.root.join(name)).ok()?;
+            Some(crate::path_spelling::weave_relative(&to).to_string())
+        }
+
+        fn recorded(&self) -> Vec<String> {
+            let links = crate::owned_state::surfaced_links(&self.project).unwrap();
+            links.into_iter().collect()
+        }
+    }
+
+    #[test]
+    fn the_links_at_the_root_and_their_record_go_by_the_manifest_in_the_file() {
+        let weave = Weave::with_a_link();
+        assert_eq!(weave.leads("one").as_deref(), Some("projects/demo/one"));
+        assert_eq!(weave.recorded(), ["one"]);
+        let excluded = std::fs::read_to_string(weave.project.join(".git/info/exclude")).unwrap();
+        assert!(excluded.lines().any(|line| line == ".rwv-owned-digests"));
+        assert_eq!(weave.git(&["status", "--porcelain"]), "");
+        weave.write(Manifest::FILE_NAME, &with_static("\"two\""));
+
+        weave.set(false).unwrap();
+
+        assert_eq!(weave.leads("one"), None);
+        assert_eq!(weave.leads("two").as_deref(), Some("projects/demo/two"));
+        assert_eq!(weave.recorded(), ["two"]);
+    }
+
+    #[test]
+    fn what_a_person_put_in_a_links_place_stays_and_no_record_has_it() {
+        let weave = Weave::with_a_link();
+        let before = weave.commits();
+        weave.write(Manifest::FILE_NAME, &with_static("\"one\", \"two\""));
+        std::fs::write(weave.root.join("two"), "mine\n").unwrap();
+
+        weave.set(false).unwrap();
+
+        let stands = std::fs::read_to_string(weave.root.join("two")).unwrap();
+        assert_eq!(stands, "mine\n");
+        assert_eq!(weave.recorded(), ["one"]);
+        assert_eq!(weave.commits(), before + 1);
+    }
+
+    /// Does its deed once, as the look it goes with ends.
+    struct AsTheLookEnds<'d>(&'d Cell<bool>, &'d dyn Fn());
+
+    impl Drop for AsTheLookEnds<'_> {
+        fn drop(&mut self) {
+            if !self.0.replace(true) {
+                self.1();
+            }
+        }
+    }
+
+    #[test]
+    fn what_a_person_puts_in_a_links_place_after_the_look_stays() {
+        let weave = Weave::with_a_link();
+        weave.write(Manifest::FILE_NAME, &with_static("\"one\", \"two\""));
+        let ctx = WorkspaceContext::resolve_invocation(&weave.root, None).unwrap();
+        let (did, looks) = (Cell::new(false), Cell::new(0));
+        let deed = || std::fs::write(weave.root.join("two"), "mine\n").unwrap();
+
+        set(&ctx, ("a setter", &[]), &|_| {
+            looks.set(looks.get() + 1);
+            let ends = AsTheLookEnds(&did, &deed);
+            Ok(Edit {
+                makes: Box::new(move |_| {
+                    let _ = &ends;
+                }),
+                message: "a change".to_owned(),
+                says: String::new(),
+            })
+        })
+        .unwrap();
+
+        assert_eq!(looks.get(), 2);
+        let stands = std::fs::read_to_string(weave.root.join("two")).unwrap();
+        assert_eq!(stands, "mine\n");
+        assert_eq!(weave.recorded(), ["one"]);
+    }
+
+    #[test]
+    fn a_root_that_shows_another_project_keeps_its_links() {
+        let weave = Weave::with_a_link();
+        std::fs::create_dir_all(weave.root.join("projects/other")).unwrap();
+        std::fs::write(
+            weave.root.join("projects/other/rwv.toml"),
+            "history = \"linear\"\n",
+        )
+        .unwrap();
+        std::fs::write(weave.root.join(".rwv-active"), "other\n").unwrap();
+        weave.write(Manifest::FILE_NAME, &with_static("\"two\""));
+
+        weave.set_in("demo", false).unwrap();
+
+        assert_eq!(weave.leads("one").as_deref(), Some("projects/demo/one"));
+        assert_eq!(weave.leads("two"), None);
+        assert_eq!(weave.recorded(), ["one"]);
+    }
+
+    #[test]
+    fn a_file_that_comes_along_with_the_branch_gets_its_link() {
+        let weave = Weave::with_a_link();
+        let moved = with_static("\"one\", \"three\"");
+        weave.moved_from_elsewhere(&[("three", "3\n"), (Manifest::FILE_NAME, &moved)]);
+
+        weave.set(true).unwrap();
+
+        assert_eq!(weave.leads("three").as_deref(), Some("projects/demo/three"));
+        assert!(weave.root.join("three").exists());
+        assert_eq!(weave.recorded(), ["one", "three"]);
+    }
+
+    #[test]
+    fn a_link_that_another_project_has_at_the_root_goes_where_rwv_made_it() {
+        let weave = Weave::with_a_link();
+        let other = weave.root.join("projects/other");
+        std::fs::create_dir_all(&other).unwrap();
+        for name in ["rwvs", "mine"] {
+            std::fs::write(other.join(name), "").unwrap();
+            let target = Path::new("projects/other").join(name);
+            crate::symlink::create(
+                &target,
+                &weave.root.join(name),
+                crate::symlink::LinkTarget::on_disk(&other.join(name)),
+            )
+            .unwrap();
+        }
+        crate::owned_state::record_surfaced_links(&other, ["rwvs".to_owned()].into()).unwrap();
+
+        weave.set(false).unwrap();
+
+        assert_eq!(weave.leads("rwvs"), None);
+        assert_eq!(weave.leads("mine").as_deref(), Some("projects/other/mine"));
+    }
+
+    #[test]
+    fn a_file_that_rwv_makes_is_in_the_one_commit_and_gets_its_link() {
+        let weave = Weave::made();
+        std::fs::create_dir_all(weave.root.join(LIB)).unwrap();
+
+        weave.set(false).unwrap();
+
+        let name = "demo.code-workspace";
+        let [committed, staged, file] = weave.stands(name);
+        assert!(file.contains("rwv.generated"), "{file}");
+        assert_eq!([committed.trim(), staged.trim()], [file.trim(); 2]);
+        assert_eq!(weave.commits(), 2);
+        let leads = format!("projects/demo/{name}");
+        assert_eq!(weave.leads(name), Some(leads));
+        assert_eq!(weave.recorded(), [name]);
+        assert_eq!(weave.git(&["status", "--porcelain"]), "");
+    }
+
+    #[test]
+    fn a_link_that_no_record_has_is_noted_where_it_is_declared_and_else_a_persons() {
+        let weave = Weave::with_a_link();
+        crate::owned_state::record_surfaced_links(&weave.project, [].into()).unwrap();
+        let target = Path::new("projects/demo/two");
+        let kind = crate::symlink::LinkTarget::on_disk(&weave.project.join("two"));
+        crate::symlink::create(target, &weave.root.join("two"), kind).unwrap();
+
+        weave.set(false).unwrap();
+
+        assert_eq!(weave.recorded(), ["one"]);
+        assert_eq!(weave.leads("two").as_deref(), Some("projects/demo/two"));
+    }
+
+    #[test]
+    fn a_link_whose_folder_is_missing_is_made_with_it() {
+        let weave = Weave::with_a_link();
+        std::fs::create_dir(weave.project.join("deep")).unwrap();
+        weave.write("deep/file", "");
+        weave.write(Manifest::FILE_NAME, &with_static("\"one\", \"deep/file\""));
+
+        weave.set(false).unwrap();
+
+        let leads = weave.leads("deep/file");
+        assert_eq!(leads.as_deref(), Some("../projects/demo/deep/file"));
+        assert_eq!(weave.recorded(), ["deep/file", "one"]);
+    }
+
+    /// `mine` at the root is a link of the person's, to a folder of theirs.
+    #[cfg(unix)]
+    fn with_a_folder_of_a_persons(files: &str) -> (Weave, PathBuf) {
+        let weave = Weave::with_a_link();
+        let theirs = weave.root.parent().unwrap().join("theirs");
+        std::fs::create_dir(&theirs).unwrap();
+        std::os::unix::fs::symlink(&theirs, weave.root.join("mine")).unwrap();
+        std::fs::create_dir(weave.project.join("mine")).unwrap();
+        weave.write("mine/deep", "");
+        weave.write(Manifest::FILE_NAME, &with_static(files));
+        (weave, theirs)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_link_is_made_through_a_link_of_a_persons_and_all_else_is_done() {
+        let (weave, theirs) = with_a_folder_of_a_persons("\"one\", \"two\", \"mine/deep\"");
+        let before = weave.commits();
+
+        weave.set(false).unwrap();
+
+        assert_eq!(std::fs::read_dir(&theirs).unwrap().count(), 0);
+        assert_eq!(weave.leads("two").as_deref(), Some("projects/demo/two"));
+        assert_eq!(weave.recorded(), ["one", "two"]);
+        assert_eq!(weave.commits(), before + 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_stands_through_a_link_of_a_persons_is_not_removed() {
+        let (weave, theirs) = with_a_folder_of_a_persons("\"two\", \"mine/deep\"");
+        let target = Path::new("../projects/demo/mine/deep");
+        std::os::unix::fs::symlink(target, theirs.join("deep")).unwrap();
+        std::fs::remove_file(weave.project.join("mine/deep")).unwrap();
+
+        weave.set(false).unwrap();
+
+        assert_eq!(std::fs::read_link(theirs.join("deep")).unwrap(), target);
+        assert_eq!(weave.leads("one"), None);
+        assert_eq!(weave.leads("two").as_deref(), Some("projects/demo/two"));
+    }
+
+    #[test]
+    fn line_ends_stay_as_the_file_has_them_where_the_vcs_would_write_others() {
+        for comment in ["as committed", "by hand"] {
+            let weave = Weave::made();
+            weave.git(&["config", "core.autocrlf", "true"]);
+            weave.write(Manifest::FILE_NAME, &manifest(comment, ""));
+
+            weave.set(false).unwrap();
+
+            let is = |comment| manifest(comment, SKIPS);
+            assert_eq!(
+                weave.stands(Manifest::FILE_NAME),
+                [is("as committed"), is("as committed"), is(comment)]
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_that_comes_along_with_the_branch_has_the_line_ends_the_vcs_writes() {
+        let weave = Weave::made();
+        let crlf = |text: String| text.replace('\n', "\r\n");
+        weave.git(&["config", "core.autocrlf", "true"]);
+        weave.write(Manifest::FILE_NAME, &crlf(manifest("as committed", "")));
+        weave.git(&["add", Manifest::FILE_NAME]);
+        weave.moved_from_elsewhere(&[(Manifest::FILE_NAME, &manifest("moved", ""))]);
+
+        weave.set(false).unwrap();
+
+        let is = manifest("moved", SKIPS);
+        assert_eq!(
+            weave.stands(Manifest::FILE_NAME),
+            [is.clone(), is.clone(), crlf(is)]
+        );
+    }
+
+    #[test]
+    fn line_ends_that_the_vcs_turns_are_no_edit_and_stay_beside_no_hooks_change() {
+        for by_a_hook in [false, true] {
+            let weave = Weave::made();
+            weave.git(&["config", "core.autocrlf", "true"]);
+            let crlf = |text: String| text.replace('\n', "\r\n");
+            weave.write(Manifest::FILE_NAME, &crlf(manifest("as committed", "")));
+            if by_a_hook {
+                weave.hook(
+                    "pre-commit",
+                    "echo '# by a hook' >> rwv.toml && git add rwv.toml",
+                );
+                let before = weave.stands(Manifest::FILE_NAME);
+                let refused = weave.set(false).unwrap_err();
+                assert!(format!("{refused:#}").contains("rwv.toml"), "{refused:#}");
+                assert_eq!(weave.stands(Manifest::FILE_NAME), before);
+                continue;
+            }
+
+            weave.set(false).unwrap();
+
+            let is = manifest("as committed", SKIPS);
+            assert_eq!(
+                weave.stands(Manifest::FILE_NAME),
+                [is.clone(), is.clone(), crlf(is)]
+            );
+            assert_eq!(weave.git(&["status", "--porcelain"]), "");
+        }
+    }
+}

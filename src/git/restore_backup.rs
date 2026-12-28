@@ -221,6 +221,22 @@ pub(super) fn keep_edits(
     keep_snapshot(at, seen, &now, None)
 }
 
+/// The commit of [`keep_edits`] with the name it would have, which nothing
+/// leads to yet.
+pub(super) fn whole_state_aside(
+    dir: &Path,
+    seen: &CheckoutView,
+) -> Result<Option<(BackupName, CommitId)>, VcsError> {
+    let now = whole_state::snapshot(dir, &[])?;
+    let files_at = files_at(seen);
+    if now.is_clean(dir, files_at.as_ref())? {
+        return Ok(None);
+    }
+    let kept = whole_state::commit(dir, files_at.as_ref(), &now, whole_state::Beside::Nothing)?;
+    let (name, _) = GitVcs::name_for(dir, &source_of(seen), &kept.commit.clone().into(), None)?;
+    Ok(Some((name, kept.commit)))
+}
+
 pub(super) fn keep_generated(
     at: At<'_>,
     seen: &CheckoutView,

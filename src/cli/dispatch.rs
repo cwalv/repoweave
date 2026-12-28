@@ -1598,7 +1598,6 @@ pub fn run() -> anyhow::Result<()> {
                 repo,
                 recurse,
                 project,
-                no_materialize,
             } => {
                 let project_override =
                     project.map(crate::manifest::ProjectName::new).transpose()?;
@@ -1607,10 +1606,6 @@ pub fn run() -> anyhow::Result<()> {
                     &repo,
                     crate::manifest::SubmoduleRecursion::from(recurse),
                     &ctx,
-                    activate::ActivateOptions {
-                        no_materialize,
-                        ..Default::default()
-                    },
                 )?;
             }
         },

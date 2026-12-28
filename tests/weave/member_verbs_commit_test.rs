@@ -86,10 +86,9 @@ fn set_role_commits_the_role_and_leaves_another_hand_edit_of_the_file_uncommitte
     );
 }
 
-#[test]
-fn a_member_verb_commits_the_generated_files_an_integration_writes_into_a_new_directory() {
-    let w = two_members();
-    for (member, needs) in [(APP, "[dependencies]\nlib = \"0.1\"\n"), (LIB, "")] {
+/// Each member a cargo package, `app` with what it `needs`.
+fn make_packages(w: &PushWorkspace, needs: &str) {
+    for (member, needs) in [(APP, needs), (LIB, "")] {
         let member = w.workspace.join(member);
         let name = member.file_name().unwrap().to_str().unwrap();
         std::fs::create_dir(member.join("src")).unwrap();
@@ -99,6 +98,446 @@ fn a_member_verb_commits_the_generated_files_an_integration_writes_into_a_new_di
         git_in(&member, &["add", "-A"]);
         git_in(&member, &["commit", "-qm", "a package"]);
     }
+}
+
+/// Both members are packages, and all that rwv makes of that is committed.
+fn two_packages() -> PushWorkspace {
+    let w = two_members();
+    make_packages(&w, "");
+    succeeded(&run(&w, &["member", "set-role", LIB, "owned"]));
+    let status = git_in(project(&w), &["status", "--porcelain"]);
+    assert_eq!(status, "", "all that was made is committed");
+    let text = committed(&w, "Cargo.toml");
+    assert!(text.contains(APP) && text.contains(LIB), "{text}");
+    w
+}
+
+fn committed(w: &PushWorkspace, path: &str) -> String {
+    git_in(project(w), &["show", &format!("HEAD:{path}")])
+}
+
+fn in_file(w: &PushWorkspace, path: &str) -> String {
+    std::fs::read_to_string(project(w).join(path)).unwrap()
+}
+
+/// `app` a reference, which no build graph has.
+fn with_app_a_reference(w: &PushWorkspace) -> String {
+    let text = manifest(w);
+    let (before, app) = text
+        .split_once(&format!("[repositories.\"{APP}\"]"))
+        .unwrap();
+    let app = app.replacen("role = \"owned\"", "role = \"reference\"", 1);
+    format!("{before}[repositories.\"{APP}\"]{app}")
+}
+
+const SETS_LIB: [&str; 4] = ["member", "set-recurse-submodules", LIB, "false"];
+
+#[test]
+fn the_commit_has_rwvs_part_by_its_own_manifest_and_the_file_by_the_one_in_the_file() {
+    let w = two_packages();
+    std::fs::write(project(&w).join("rwv.toml"), with_app_a_reference(&w)).unwrap();
+    let before = commits(&w);
+
+    succeeded(&run(&w, &SETS_LIB));
+
+    assert_eq!(commits(&w), before + 1);
+    let committed = committed(&w, "Cargo.toml");
+    assert!(committed.contains(APP), "{committed}");
+    let in_file = in_file(&w, "Cargo.toml");
+    assert!(!in_file.contains(APP) && in_file.contains(LIB), "{in_file}");
+}
+
+#[test]
+fn rwvs_part_that_a_committed_manifest_was_left_without_goes_into_the_one_commit() {
+    let w = two_packages();
+    std::fs::write(project(&w).join("rwv.toml"), with_app_a_reference(&w)).unwrap();
+    git_in(project(&w), &["commit", "-qam", "app is a reference"]);
+    let before = commits(&w);
+
+    let said = succeeded(&run(&w, &SETS_LIB));
+
+    assert_eq!(commits(&w), before + 1, "{said}");
+    for text in [committed(&w, "Cargo.toml"), in_file(&w, "Cargo.toml")] {
+        assert!(!text.contains(APP) && text.contains(LIB), "{text}");
+    }
+    assert!(said.contains("beside an older Cargo.lock"), "{said}");
+}
+
+#[test]
+fn a_part_of_rwvs_that_somebody_changed_stays_and_the_setting_is_committed() {
+    let w = two_packages();
+    let by_hand = in_file(&w, "Cargo.toml").replace(LIB, "github/acme/by-hand");
+    std::fs::write(project(&w).join("Cargo.toml"), &by_hand).unwrap();
+    let before = commits(&w);
+
+    let out = run(&w, &SETS_LIB);
+
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    assert_eq!(in_file(&w, "Cargo.toml"), by_hand);
+    assert_eq!(commits(&w), before + 1);
+    assert!(committed_manifest(&w).contains("recurse-submodules = false"));
+}
+
+#[cfg(unix)]
+#[test]
+fn what_each_weave_makes_for_itself_is_untracked_in_the_same_commit_and_its_file_stays() {
+    let w = two_packages();
+    let text = manifest(&w) + "\n[integrations.cargo-workspace]\nrustc-wrapper = \"env\"\n";
+    std::fs::write(project(&w).join("rwv.toml"), text).unwrap();
+    git_in(project(&w), &["commit", "-qam", "a wrapper"]);
+    succeeded(&run(&w, &["member", "set-role", LIB, "owned"]));
+    let config = ".cargo/config.toml";
+    let made = in_file(&w, config);
+    git_in(project(&w), &["add", "-f", config]);
+    git_in(project(&w), &["commit", "-qm", "track it"]);
+    let exclude = project(&w).join(".git/info/exclude");
+    std::fs::remove_file(&exclude).unwrap();
+    let before = commits(&w);
+
+    let said = succeeded(&run(&w, &SETS_LIB));
+
+    assert_eq!(commits(&w), before + 1, "{said}");
+    let tracked = git_in(project(&w), &["ls-tree", "-r", "--name-only", "HEAD"]);
+    assert!(!tracked.contains(config), "{tracked}");
+    assert!(said.contains(&format!("{config}: untracked")), "{said}");
+    assert_eq!(in_file(&w, config), made);
+    let excluded = std::fs::read_to_string(&exclude).unwrap();
+    assert!(excluded.lines().any(|line| line == "/.cargo/config.toml"));
+    assert_eq!(git_in(project(&w), &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn settings_of_a_person_in_what_each_weave_makes_stay_tracked_and_are_named() {
+    for is_committed in [true, false] {
+        let w = two_packages();
+        let text = manifest(&w) + "\n[integrations.cargo-workspace]\nrustc-wrapper = \"env\"\n";
+        std::fs::write(project(&w).join("rwv.toml"), text).unwrap();
+        git_in(project(&w), &["commit", "-qam", "a wrapper"]);
+        succeeded(&run(&w, &["member", "set-role", LIB, "owned"]));
+        let config = ".cargo/config.toml";
+        let made = in_file(&w, config);
+        git_in(project(&w), &["add", "-f", config]);
+        git_in(project(&w), &["commit", "-qm", "track it"]);
+        let theirs = format!("{made}\n[alias]\nmine = \"check\"\n");
+        std::fs::write(project(&w).join(config), &theirs).unwrap();
+        git_in(project(&w), &["add", "-f", config]);
+        if is_committed {
+            git_in(project(&w), &["commit", "-qm", "an alias"]);
+        }
+        std::fs::write(project(&w).join(config), &made).unwrap();
+
+        let said = sets_and_leaves_something(&w);
+
+        assert!(said.contains(config), "{said}");
+        let marked = git_in(project(&w), &["show", &format!(":{config}")]);
+        assert_eq!(marked.trim(), theirs.trim());
+        assert_eq!(in_file(&w, config), made);
+    }
+}
+
+#[test]
+fn what_is_tracked_below_a_folder_each_weave_makes_is_untracked_and_stays() {
+    let w = two_members();
+    let app = w.workspace.join(APP);
+    std::fs::write(app.join("package.json"), "{\"name\": \"app\"}\n").unwrap();
+    let text = manifest(&w) + "\n[integrations.pnpm-workspaces]\nenabled = true\n";
+    std::fs::write(project(&w).join("rwv.toml"), text).unwrap();
+    let modules = project(&w).join("node_modules");
+    std::fs::create_dir_all(modules.join("deep")).unwrap();
+    for file in ["kept", "edited", "gone", "deep/kept"] {
+        std::fs::write(modules.join(file), "made\n").unwrap();
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("deep", modules.join("link")).unwrap();
+    git_in(project(&w), &["add", "-A", "-f"]);
+    git_in(project(&w), &["commit", "-qm", "all of it"]);
+    std::fs::write(modules.join("edited"), "by hand\n").unwrap();
+    std::fs::remove_file(modules.join("gone")).unwrap();
+    std::fs::write(modules.join("marked"), "marked\n").unwrap();
+    git_in(project(&w), &["add", "-f", "node_modules/marked"]);
+
+    let said = succeeded(&run(&w, &SETS_LIB));
+
+    let tracked = git_in(project(&w), &["ls-files", "node_modules"]);
+    assert_eq!(tracked, "");
+    let committed = git_in(project(&w), &["ls-tree", "-r", "--name-only", "HEAD"]);
+    assert!(!committed.contains("node_modules"), "{committed}");
+    let text = |file| std::fs::read_to_string(modules.join(file)).unwrap();
+    assert_eq!(
+        ["kept", "edited", "deep/kept", "marked"].map(text),
+        ["made\n", "by hand\n", "made\n", "marked\n"]
+    );
+    assert!(!modules.join("gone").exists());
+    #[cfg(unix)]
+    assert_eq!(
+        std::fs::read_link(modules.join("link")).unwrap(),
+        std::path::Path::new("deep")
+    );
+    assert!(said.contains("node_modules: untracked"), "{said}");
+    assert!(!said.contains("node_modules/"), "{said}");
+}
+
+#[test]
+fn a_value_that_stood_uncommitted_is_said_to_be_committed_and_not_that_nothing_changes() {
+    let w = two_packages();
+    let by_hand = manifest(&w) + "recurse-submodules = false\n";
+    std::fs::write(project(&w).join("rwv.toml"), by_hand).unwrap();
+
+    let said = succeeded(&run(&w, &SETS_LIB));
+
+    assert!(said.contains("Committed rwv.toml"), "{said}");
+    assert!(!said.contains("nothing to change"), "{said}");
+    assert!(said.contains("had it uncommitted"), "{said}");
+    let again = succeeded(&run(&w, &SETS_LIB));
+    assert!(again.contains("nothing to change"), "{again}");
+}
+
+/// The project's branch is led to a commit with `texts` made elsewhere, and no
+/// file here comes along.
+fn moved_from_elsewhere(w: &PushWorkspace, texts: &[(&str, &str)]) {
+    let other = w.workspace.join("elsewhere");
+    let at = other.to_str().unwrap();
+    git_in(project(w), &["worktree", "add", "-q", "--detach", at]);
+    for (path, text) in texts {
+        std::fs::write(other.join(path), text).unwrap();
+    }
+    git_in(other.clone(), &["commit", "-qam", "elsewhere"]);
+    let tip = git_in(other.clone(), &["rev-parse", "HEAD"]);
+    git_in(project(w), &["worktree", "remove", at]);
+    git_in(project(w), &["update-ref", "refs/heads/main", tip.trim()]);
+}
+
+#[test]
+fn rwvs_own_old_part_that_a_move_of_the_branch_left_behind_is_nobodys_change() {
+    let w = two_packages();
+    let both = [manifest(&w), in_file(&w, "Cargo.toml")];
+    let lib_alone = both[1].replace(&format!("\"{APP}\", "), "");
+    assert_ne!(lib_alone, both[1]);
+    let app_apart = with_app_a_reference(&w);
+    moved_from_elsewhere(&w, &[("rwv.toml", &app_apart), ("Cargo.toml", &lib_alone)]);
+    git_in(project(&w), &["reset", "-q", "--hard"]);
+    moved_from_elsewhere(&w, &[("rwv.toml", &both[0]), ("Cargo.toml", &both[1])]);
+    let part = || in_file(&w, "Cargo.toml").replace("\r\n", "\n");
+    assert_eq!(part(), lib_alone);
+
+    succeeded(&run(&w, &SETS_LIB));
+
+    assert_eq!(part(), both[1]);
+}
+
+#[test]
+fn no_part_of_rwvs_is_written_while_a_members_folder_is_missing() {
+    let w = two_packages();
+    std::fs::rename(w.workspace.join(APP), w.workspace.join("aside")).unwrap();
+    let parts = || [committed(&w, "Cargo.toml"), in_file(&w, "Cargo.toml")];
+    let (before, stood) = (commits(&w), parts());
+
+    let out = run(&w, &SETS_LIB);
+
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    assert!(said.contains(APP), "{said}");
+    assert_eq!(parts(), stood);
+    assert_eq!(commits(&w), before + 1);
+    assert!(committed_manifest(&w).contains("recurse-submodules = false"));
+}
+
+fn sets_and_leaves_something(w: &PushWorkspace) -> String {
+    let before = commits(w);
+    let out = run(w, &SETS_LIB);
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    assert_eq!(commits(w), before + 1, "{said}");
+    assert!(committed_manifest(w).contains("recurse-submodules = false"));
+    said
+}
+
+#[test]
+fn a_part_that_a_setter_wrote_into_the_file_alone_is_rwvs_for_the_next_one() {
+    let w = two_packages();
+    let both = manifest(&w);
+    std::fs::write(project(&w).join("rwv.toml"), with_app_a_reference(&w)).unwrap();
+    succeeded(&run(&w, &SETS_LIB));
+    let lib_alone = both.replace("role = \"owned\"", "role = \"reference\"");
+    let lib_alone = lib_alone.replacen("role = \"reference\"", "role = \"owned\"", 1);
+    std::fs::write(project(&w).join("rwv.toml"), lib_alone).unwrap();
+
+    succeeded(&run(&w, &["member", "set-recurse-submodules", LIB, "true"]));
+
+    let in_file = in_file(&w, "Cargo.toml");
+    assert!(in_file.contains(APP) && !in_file.contains(LIB), "{in_file}");
+}
+
+#[test]
+fn a_lock_file_that_a_tool_left_in_its_links_place_stays_and_materialize_is_named() {
+    let w = two_packages();
+    let at_root = w.workspace.join("Cargo.lock");
+    let text = std::fs::read_to_string(&at_root).unwrap();
+    std::fs::remove_file(&at_root).unwrap();
+    std::fs::write(&at_root, &text).unwrap();
+
+    let said = sets_and_leaves_something(&w);
+
+    assert!(said.contains("`Cargo.lock`"), "{said}");
+    assert!(said.contains("rwv materialize"), "{said}");
+    assert!(at_root.symlink_metadata().unwrap().is_file());
+}
+
+#[test]
+fn a_part_marked_as_rwvs_by_hand_is_written_and_what_stood_there_is_kept() {
+    let w = two_packages();
+    let marked = in_file(&w, "Cargo.toml").replace(LIB, "github/acme/by-hand");
+    git_in(project(&w), &["rm", "-q", "Cargo.toml"]);
+    git_in(project(&w), &["commit", "-qm", "without it"]);
+    std::fs::write(project(&w).join("Cargo.toml"), &marked).unwrap();
+    let ledger = project(&w).join(".rwv-owned-digests");
+    let mut notes: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&ledger).unwrap()).unwrap();
+    notes["last-wrote"]["regions"] = serde_json::json!({});
+    std::fs::write(&ledger, notes.to_string()).unwrap();
+
+    let said = succeeded(&run(&w, &SETS_LIB));
+
+    assert!(said.contains("marked by hand"), "{said}");
+    assert!(in_file(&w, "Cargo.toml").contains(LIB));
+    let kept = git_in(
+        project(&w),
+        &["for-each-ref", "--format=%(refname)", "refs/rwv/"],
+    );
+    let kept = kept.lines().find(|kept| kept.contains("/main/")).unwrap();
+    let text = git_in(project(&w), &["show", &format!("{kept}:Cargo.toml")]);
+    assert_eq!(text, marked.trim());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_where_a_file_of_rwvs_belongs_stays_and_the_setting_is_committed() {
+    let w = two_packages();
+    let (cargo, elsewhere) = (
+        project(&w).join("Cargo.toml"),
+        w.workspace.join("elsewhere"),
+    );
+    std::fs::rename(&cargo, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &cargo).unwrap();
+    git_in(project(&w), &["commit", "-qam", "a link"]);
+    std::fs::write(project(&w).join("rwv.toml"), with_app_a_reference(&w)).unwrap();
+    let text = std::fs::read_to_string(&elsewhere).unwrap();
+
+    let said = sets_and_leaves_something(&w);
+
+    assert!(said.contains("`Cargo.toml`"), "{said}");
+    assert_eq!(std::fs::read_link(&cargo).unwrap(), elsewhere);
+    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), text);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_that_each_weave_makes_for_itself_stays_tracked_and_is_named() {
+    let w = two_packages();
+    let text = manifest(&w) + "\n[integrations.cargo-workspace]\nrustc-wrapper = \"env\"\n";
+    std::fs::write(project(&w).join("rwv.toml"), text).unwrap();
+    git_in(project(&w), &["commit", "-qam", "a wrapper"]);
+    let folder = project(&w).join(".cargo");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::os::unix::fs::symlink("elsewhere", folder.join("config.toml")).unwrap();
+    git_in(project(&w), &["add", "-f", ".cargo/config.toml"]);
+    git_in(project(&w), &["commit", "-qm", "a link"]);
+
+    let said = sets_and_leaves_something(&w);
+
+    assert!(said.contains("tracked as a link"), "{said}");
+    let tracked = git_in(project(&w), &["ls-tree", "-r", "--name-only", "HEAD"]);
+    assert!(tracked.contains(".cargo/config.toml"), "{tracked}");
+}
+
+/// The project is on `main`, and rwv dies once git has moved that branch.
+#[cfg(unix)]
+fn killed_as_the_branch_moves(w: &PushWorkspace) {
+    use std::os::unix::process::ExitStatusExt;
+    let hook = project(w).join(".git/hooks/reference-transaction");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let script = "#!/bin/sh\n[ \"$1\" = committed ] || exit 0\ngrep -q refs/heads/main || exit 0\n\
+                  rm -f \"$0\"\nkill -9 \"$(ps -o ppid= -p $PPID | tr -d ' ')\"\n";
+    common::write_executable(&hook, script);
+    let out = run(w, &SETS_LIB);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.signal(), Some(9), "{said}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_setter_that_was_killed_is_named_by_a_reading_command_and_ended_by_the_next_that_writes() {
+    let w = two_packages();
+    std::fs::write(project(&w).join("rwv.toml"), with_app_a_reference(&w)).unwrap();
+    git_in(project(&w), &["commit", "-qam", "app is a reference"]);
+    killed_as_the_branch_moves(&w);
+
+    let named = String::from_utf8_lossy(&run(&w, &["status"]).stderr).into_owned();
+    let typed = format!("rwv member set-recurse-submodules {LIB} false");
+    assert!(named.contains(&typed), "{named}");
+    let said = succeeded(&run(&w, &["lock"]));
+
+    let ended = said.lines().find(|line| line.contains("was cut short and"));
+    let ended = ended.unwrap_or_else(|| panic!("{said}"));
+    assert!(ended.contains(&format!("`{typed}` of ")), "{ended}");
+    assert!(committed_manifest(&w).contains("recurse-submodules = false"));
+    assert!(manifest(&w).contains("recurse-submodules = false"));
+    let part = committed(&w, "Cargo.toml");
+    assert!(!part.contains(APP), "{part}");
+    assert_eq!(in_file(&w, "Cargo.toml").trim(), part);
+    let after = String::from_utf8_lossy(&run(&w, &["status"]).stderr).into_owned();
+    assert!(!after.contains("cut short"), "{after}");
+}
+
+#[cfg(unix)]
+#[test]
+fn what_an_earlier_run_left_and_nobody_can_read_is_named_by_a_reading_command() {
+    let w = two_packages();
+    killed_as_the_branch_moves(&w);
+    let entries = std::fs::read_dir(w.workspace.join(".rwv-entries")).unwrap();
+    let is_entry = |at: &PathBuf| at.extension().is_some_and(|end| end == "json");
+    let entry = entries.map(|entry| entry.unwrap().path()).find(is_entry);
+    let entry = entry.unwrap();
+    std::fs::write(&entry, "{").unwrap();
+
+    let said = String::from_utf8_lossy(&run(&w, &["status"]).stderr).into_owned();
+
+    let name = entry.file_name().unwrap().to_str().unwrap();
+    assert!(said.contains(name), "{said}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_setter_that_was_killed_is_ended_before_anything_is_migrated() {
+    let w = two_packages();
+    killed_as_the_branch_moves(&w);
+
+    let said = succeeded(&run(&w, &["doctor", "--migrate"]));
+
+    assert!(said.contains("was cut short and"), "{said}");
+    assert!(manifest(&w).contains("recurse-submodules = false"));
+}
+
+#[cfg(unix)]
+#[test]
+fn what_cant_be_told_after_the_change_is_made_is_a_warning() {
+    let w = two_packages();
+    let hook = project(&w).join(".git/hooks/reference-transaction");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let script = "#!/bin/sh\n[ \"$1\" = committed ] || exit 0\ngrep -q refs/heads/main || exit 0\n\
+                  echo broken > \"$(git rev-parse --absolute-git-dir)/index\"\n";
+    common::write_executable(&hook, script);
+
+    let said = sets_and_leaves_something(&w);
+
+    assert!(said.contains("the change is made"), "{said}");
+}
+
+#[test]
+fn a_member_verb_commits_the_generated_files_an_integration_writes_into_a_new_directory() {
+    let w = two_members();
+    make_packages(&w, "[dependencies]\nlib = \"0.1\"\n");
     let manifest_path = project(&w).join("rwv.toml");
     let mut text = manifest(&w);
     text.push_str(

@@ -453,6 +453,24 @@ pub(crate) fn of_tools(
     Ok((taken, old))
 }
 
+/// The committed lock files that a commit with rwv's part of each file in `new`
+/// leaves older than that, where no tool runs.
+pub(crate) fn old_locks(
+    vcs: &dyn Vcs,
+    files: &ProjectFiles<'_>,
+    root: &Path,
+    new: &BTreeSet<&str>,
+) -> anyhow::Result<OldLocks> {
+    let mut old = OldLocks::default();
+    for (path, integration) in files.by_tools() {
+        let shared = files.shared_by(integration);
+        let beside = shared.filter(|shared| new.contains(shared)).collect();
+        old.add(vcs, files, (&path, integration), beside)?;
+    }
+    old.ask_whose(vcs, files, root)?;
+    Ok(old)
+}
+
 /// The committed lock files that are older than rwv's part beside them.
 #[derive(Debug, Default)]
 pub(crate) struct OldLocks {

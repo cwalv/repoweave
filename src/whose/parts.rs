@@ -314,6 +314,32 @@ impl<'a> ProjectFiles<'a> {
         by_tools
     }
 
+    /// The files that each weave makes for itself, which no commit has.
+    pub(crate) fn per_weave(&self) -> BTreeSet<String> {
+        self.per_weave_in(&self.at.0)
+    }
+
+    /// Whether `path` is one of [`Self::per_weave`] where it holds `text`, and
+    /// not a person's own.
+    pub(crate) fn is_per_weave_with(&self, path: &str, text: &[u8]) -> anyhow::Result<bool> {
+        let folder = folder_with(path, Some(text))?;
+        Ok(self.per_weave_in(folder.path()).contains(path))
+    }
+
+    fn per_weave_in(&self, folder: &Path) -> BTreeSet<String> {
+        let all = self.integrations.iter().enumerate();
+        let on = all.filter(|(_, own)| {
+            let config = config_of(self.will_be, own.as_ref());
+            is_enabled(own.as_ref(), &config)
+        });
+        on.flat_map(|(n, own)| {
+            self.in_context(n, self.will_be, Some(folder), |ctx| {
+                own.per_weave_files(ctx)
+            })
+        })
+        .collect()
+    }
+
     /// What the integration that makes `path` is given of the manifest to be,
     /// where one does.
     pub(crate) fn given_for(&self, path: &str) -> Option<String> {
@@ -774,13 +800,21 @@ impl<'a> ProjectFiles<'a> {
     /// The generated files and the parts integrations have of others, as they
     /// stand. A part that can't be told from the rest isn't in it.
     pub(crate) fn standing(&self) -> anyhow::Result<BTreeMap<Written, Digest>> {
+        self.standing_with(&|path| self.on_disk(path))
+    }
+
+    /// [`Self::standing`], where each file holds what `text_of` answers.
+    pub(super) fn standing_with(
+        &self,
+        text_of: &dyn Fn(&str) -> anyhow::Result<Option<Vec<u8>>>,
+    ) -> anyhow::Result<BTreeMap<Written, Digest>> {
         let mut standing = BTreeMap::new();
         let at = |path: &str| PathAt::new(&self.at, path);
         for (path, &integration) in self.shared_files() {
             if self.integration_state(integration).is_none() {
                 continue;
             }
-            let content = self.on_disk(path)?;
+            let content = text_of(path)?;
             let pieces = self.pieces(path, content.as_deref()).ok().flatten();
             for (region, own) in pieces.map(|pieces| pieces.rwvs).unwrap_or_default() {
                 let file = at(path);
@@ -789,7 +823,7 @@ impl<'a> ProjectFiles<'a> {
             }
         }
         for path in self.generated().into_keys() {
-            if let Some(content) = self.on_disk(&path)? {
+            if let Some(content) = text_of(&path)? {
                 standing.insert(Written::File(at(&path)), Digest::of(&content));
             }
         }

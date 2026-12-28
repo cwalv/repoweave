@@ -1460,9 +1460,6 @@ pub enum MemberAction {
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,
-        /// Skip integration install hooks (e.g., `npm install`, `uv sync`); `rwv materialize` runs them later
-        #[arg(long)]
-        no_materialize: bool,
     },
 }
 

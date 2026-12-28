@@ -24,7 +24,7 @@ rwv member add <path> --adopt [--role <role>] [--no-recurse-submodules] [--proje
 rwv member add <creation-address> --new [--param <name>=<value>]... [--params-json <json>] [--role <role>] [--no-recurse-submodules] [--project <name>] [--no-materialize]
 rwv member remove <path> [--delete] [--project <name>] [--no-materialize]
 rwv member set-role <repo> <role> [--project <name>] [--no-materialize]
-rwv member set-recurse-submodules <repo> <true|false> [--project <name>] [--no-materialize]
+rwv member set-recurse-submodules <repo> <true|false> [--project <name>]
 rwv member pin <repo> <rev> [--commit] [--project <name>]
 rwv member set-branch <repo> <branch> [--new] [--at <rev>] [--url <url>] [--project <name>] [--no-materialize]
 rwv member split-branch <repo>... [--project <name>] [--no-materialize]
@@ -676,7 +676,13 @@ submodules it has. The key is written only when it is `false`: `true` is the
 default and is not written out.
 
 The change is local to this workspace until it lands, as `member set-role`'s
-is. A hand edit of `recurse-submodules` in `rwv.toml` converges the same way.
+is. A hand edit of `recurse-submodules` in `rwv.toml` converges the same way,
+and one that says another value and is not committed gives way to the value you
+name.
+
+The setting, `rwv`'s part of each file it writes a part of, and the end of
+tracking for what each weave generates for itself go into one commit. No install
+hook runs: `rwv materialize` runs them.
 
 ### Arguments
 
@@ -687,17 +693,24 @@ is. A hand edit of `recurse-submodules` in `rwv.toml` converges the same way.
 
 ### Output
 
-Progress messages go to stderr: the integration activation output, then the
+Messages go to stderr: what was committed, what stays as it is and why, then the
 change made. When the repo already has the setting, the verb leaves `rwv.toml`
 alone, regenerates from it, and says nothing changed.
 
 ### Exit codes
 
 - `0` — the setting changed (or already was the one asked for).
-- non-zero — the path is not in the manifest, or the regeneration failed.
+- `3` — the setting changed, and something stays as it is, named with why: a part
+  of `rwv`'s that you changed, a file or link of yours where a link of `rwv`'s
+  belongs or in the way there, a link where `rwv` writes a file, a file that each weave generates for
+  itself where it is tracked as a link or with settings of yours, an `rwv.toml`
+  marked for commit that doesn't parse, or every generated file while a member's
+  folder is missing.
+- `1` — nothing was written: the path is not in the manifest, a hook of the
+  project's refused the commit, or something kept changing meanwhile.
 
-The manifest edit and the regeneration land together or not at all, as for
-`member set-role`.
+All of it is written or none of it. If it's killed in the middle, the next `rwv`
+command that writes there finishes it and says so; one that only reads tells you.
 
 ### Examples
 

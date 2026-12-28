@@ -69,12 +69,14 @@ rwv lock --project mobile-app
 
 `rwv update`, `rwv pull` and `rwv update --remote` given `--project` for a project the weave root does not present move no member the two projects share: one that is not aligned for that project refuses the run and names `rwv activate <name> --update`.
 
-An authoring verb (`member add`, `member remove`, `member set-role`, `member set-recurse-submodules`, `update --remote`) given `--project` for a project the weave root does not present regenerates that project's files and stops there, saying so:
+An authoring verb (`member add`, `member remove`, `member set-role`, `update --remote`) given `--project` for a project the weave root does not present regenerates that project's files and stops there, saying so:
 
 ```text
 [skipped] core: the weave-root links were not refreshed (`mobile-app` is not the project this weave root presents); `rwv activate mobile-app` refreshes them
 [skipped] core: the install hooks did not run (`mobile-app` is not the project this weave root presents); `rwv activate mobile-app` runs them
 ```
+
+`member set-recurse-submodules` runs no install hooks anywhere, so it says the first line alone.
 
 ## When switching is too slow
 

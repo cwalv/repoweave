@@ -125,6 +125,23 @@ impl DriftReading {
             .collect()
     }
 
+    /// What a verb says that brought the files along, where any were behind.
+    pub(crate) fn brought(&self) -> Option<Refreshed> {
+        let moved = self.moved_under()?;
+        self.is_refreshable().then(|| Refreshed {
+            moved_from: moved.from,
+            moved_to: moved.to,
+            wrote: self.stale(),
+        })
+    }
+
+    /// How `path` was left behind, where a refresh replaces it.
+    pub(crate) fn left_behind(&self, path: &str) -> Option<PathDrift> {
+        let of_path = self.paths.iter().find(|(p, _)| p.path == path);
+        let drift = of_path.map(|(_, drift)| *drift);
+        drift.filter(|drift| matches!(drift, PathDrift::Stale | PathDrift::StaleRecord))
+    }
+
     /// Where the checkout's branch moved, when it moved under it.
     pub fn moved_under(&self) -> Option<MovedUnder> {
         Some(MovedUnder {
@@ -1317,6 +1334,31 @@ impl JudgedCheckout {
             _ => self.held_after_refresh(vcs, views, &view, Counting::Tracked)?,
         };
         Ok(held.filter(Self::is_no_edit))
+    }
+
+    /// [`JudgedCheckout::held_by_drift`] for a verb that brings the files a move
+    /// of the branch left behind along with its own change: those hold nothing,
+    /// and are answered. An operation in progress is for
+    /// [`crate::commit_guard`] to refuse.
+    pub(crate) fn left_by_a_move(
+        &self,
+        vcs: &dyn Vcs,
+        views: &Views,
+    ) -> Result<Result<DriftReading, Judging>, VcsError> {
+        let now = self.read(vcs, views, Counting::Tracked)?;
+        let conflicted = now.view.unresolved_paths();
+        let held = match self.operation(vcs, views, &now.view)? {
+            Some(held) if held.judged_state() != State::EditsMidOperation => Some(held),
+            _ if !conflicted.is_empty() => Some(self.placed(unresolved(&self.repo, conflicted))),
+            Some(_) => None,
+            None if now.refreshable().is_some() => None,
+            None => now.held_by_its_edits(vcs, views)?,
+        };
+        let held = held.filter(Self::is_no_edit);
+        Ok(match held {
+            Some(held) => Err(held),
+            None => Ok(now.drift.unwrap_or_default()),
+        })
     }
 
     fn is_no_edit(held: &Judging) -> bool {
