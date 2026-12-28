@@ -112,6 +112,19 @@ fn a_path_does_not_fill_a_path_slot() {
 }
 
 #[test]
+fn a_path_does_not_fill_the_slot_of_a_recorded_one() {
+    refuses(
+        "E0308",
+        "`Argv::recorded` takes the bytes git records, which no `&Path` is",
+        r#"
+        pub fn slot(p: &std::path::Path) -> Option<argv::Argv> {
+            argv::Argv::from(["hash-object"]).recorded("--path=", p)
+        }
+        "#,
+    );
+}
+
+#[test]
 fn text_does_not_fill_a_path_slot() {
     refuses(
         "E0308",

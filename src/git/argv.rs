@@ -10,7 +10,6 @@
 //! This module names nothing outside `std`, so a compile probe can include the
 //! file on its own.
 
-use crate::tree_path::{NoSuchName, TreePath};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io;
@@ -218,17 +217,17 @@ impl Argv {
         self
     }
 
-    pub(super) fn file(mut self, at: &Path) -> Argv {
-        self.words.push(at.into());
-        self
-    }
-
-    /// `name`, which ends on its `=`, with `path` in the same word.
-    pub(super) fn of_path(mut self, name: &str, path: &TreePath) -> Result<Argv, NoSuchName> {
+    /// `name`, which ends on its `=`, with a path as git records it in the same
+    /// word: `None` where a program here can't be told those bytes.
+    pub(super) fn recorded(mut self, name: &str, path: &[u8]) -> Option<Argv> {
+        #[cfg(unix)]
+        let path: &OsStr = std::os::unix::ffi::OsStrExt::from_bytes(path);
+        #[cfg(not(unix))]
+        let path = OsStr::new(std::str::from_utf8(path).ok()?);
         let mut word = OsString::from(name);
-        word.push(path.as_os()?);
+        word.push(path);
         self.words.push(word);
-        Ok(self)
+        Some(self)
     }
 
     pub(super) fn words(&self) -> &[OsString] {

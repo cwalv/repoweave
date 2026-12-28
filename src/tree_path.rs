@@ -3,7 +3,6 @@
 
 use crate::manifest::RepoPath;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::ffi::OsStr;
 use std::fmt;
 use std::path::PathBuf;
 
@@ -51,26 +50,16 @@ impl TreePath {
 
     /// The name below the root of its checkout, as the disk has it.
     pub fn on_disk(&self) -> Result<PathBuf, NoSuchName> {
-        let named = self.as_os()?;
-        Ok(match named.to_str() {
-            Some(text) => crate::path_spelling::native_relative(text),
-            None => named.into(),
-        })
-    }
-
-    /// As a program is told it.
-    pub(crate) fn as_os(&self) -> Result<&OsStr, NoSuchName> {
-        let is_text = std::str::from_utf8(&self.0);
-        #[cfg(unix)]
-        {
-            let has_any = !cfg!(target_vendor = "apple");
-            let named = std::os::unix::ffi::OsStrExt::from_bytes(&self.0);
-            (has_any || is_text.is_ok())
-                .then_some(named)
-                .ok_or(NoSuchName)
+        match self.as_text() {
+            Some(text) => Ok(crate::path_spelling::native_relative(text)),
+            #[cfg(all(unix, not(target_vendor = "apple")))]
+            None => {
+                let name: &std::ffi::OsStr = std::os::unix::ffi::OsStrExt::from_bytes(&self.0);
+                Ok(name.into())
+            }
+            #[cfg(not(all(unix, not(target_vendor = "apple"))))]
+            None => Err(NoSuchName),
         }
-        #[cfg(not(unix))]
-        is_text.map(OsStr::new).map_err(|_| NoSuchName)
     }
 
     /// What stands in this folder under `below`.

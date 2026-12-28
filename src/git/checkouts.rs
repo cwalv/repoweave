@@ -5,7 +5,7 @@ use super::argv::{Argv, GitArg};
 use super::nested::is_repository_folder;
 use super::untouched::{changed_between, objects, raw_changes, whole_status, Entry};
 use super::{listed_fields, topology, GitVcs};
-use crate::tree_path::TreePath;
+use crate::tree_path::{NoSuchName, TreePath};
 use crate::vcs::{
     Bit, Bits, CommitId, Files, FilesOnDisk, OnDisk, Paths, Place, Places, ReadsCheckouts,
     RecordedSubmodule, Stages, Stand, SubmoduleCheckout, Tracked, Vcs, VcsError, WritesCheckouts,
@@ -293,10 +293,13 @@ impl WritesCheckouts for GitVcs {
         laid: &Path,
     ) -> Result<String, VcsError> {
         let args = [&format!("--attr-source={to}"), "hash-object"];
-        let args = Argv::from(args).of_path("--path=", path);
-        let args = args.map_err(|why| VcsError::io("failed to ask git".to_owned(), why.into()))?;
-        let args = args.text("--").file(laid);
-        Ok(GitVcs::run(args, &at.0)?.trim_end().to_owned())
+        let args = Argv::from(args).recorded("--path=", path.as_bytes());
+        let io = |e| VcsError::io(format!("failed to read {}", laid.display()), e);
+        let args = args.ok_or_else(|| io(NoSuchName.into()))?.text("--stdin");
+        let laid = std::fs::File::open(laid).map_err(io)?;
+        Ok(GitVcs::run_reading(args, &at.0, laid.into())?
+            .trim_end()
+            .to_owned())
     }
 
     fn note_in(

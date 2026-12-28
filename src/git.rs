@@ -1825,10 +1825,15 @@ impl GitVcs {
     /// caller that tells failures apart asks by exit status, a machine format
     /// or the repository's state.
     fn run(args: impl Into<Argv>, dir: &Path) -> Result<String, VcsError> {
+        Self::run_reading(args, dir, Stdio::null())
+    }
+
+    fn run_reading(args: impl Into<Argv>, dir: &Path, input: Stdio) -> Result<String, VcsError> {
         let args = args.into();
         let output = git_command()
             .args(&args)
             .current_dir(dir)
+            .stdin(input)
             .output()
             .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
 
