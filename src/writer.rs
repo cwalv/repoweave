@@ -1174,7 +1174,12 @@ impl Run<'_, '_> {
         if plan.does_nothing() {
             return Ok(None);
         }
+        let moves = |at: &CheckoutAt| {
+            let is_at = |change: &Change| matches!(change, Change::Checkout(it) if it.at == *at);
+            plan.changes().iter().any(is_at)
+        };
         let looked = plan.relies_on().iter().filter_map(Relied::bits);
+        let looked = looked.filter(|(at, _)| !moves(at));
         let looked = looked.map(|(at, bits)| (at.clone(), bits.clone()));
         self.looked.replace(looked.collect());
         let entry = self.writer.entry_of(plan, needs, typed, &laid.id);

@@ -494,6 +494,39 @@ mod tests {
         assert_eq!(of, [false, true, true]);
     }
 
+    #[test]
+    fn a_file_whose_index_alone_comes_to_the_commit_is_read_only_with_the_rest() {
+        let (_dir, weave) = made();
+        let (c, _) = with_files(&weave);
+        let committed = Some(text_at(&c, "HEAD:plain"));
+        std::fs::write(c.join("plain"), "staged\n").unwrap();
+        git(&c, &["add", "plain"]);
+        std::fs::write(c.join("plain"), "plain\n").unwrap();
+        let stands = Stands {
+            index: Some(text_at(&c, ":plain")),
+            file: committed,
+        };
+        let otherwise = Otherwise {
+            taken_up: [("plain".to_owned(), stands)].into(),
+            ..Otherwise::default()
+        };
+        let stays = CommitId::parse(&git(&c, &["rev-parse", "HEAD"])).unwrap();
+        let plan = weave.plan(|draft| {
+            let head = weave.head_of(&at(&weave), "c");
+            draft.brings_otherwise(at(&weave), head, stays.clone(), ReadOnly, otherwise.clone());
+            draft.has_files(at(&weave), weave.store("c"), ReadOnly);
+        });
+        write(&weave, &weave.writer(), &plan);
+        let of = ["plain", "f", "edited"].map(|it| is_read_only(&c.join(it)));
+        assert_eq!(of, [true, true, false], "{plan}");
+        let left = plan.left().iter().map(|left| left.why.as_str());
+        assert!(left.clone().all(|why| !why.contains("plain")), "{plan}");
+        undone(&weave);
+        let of = ["plain", "f", "edited"].map(|it| is_read_only(&c.join(it)));
+        assert_eq!(of, [false; 3]);
+        assert_eq!(git(&c, &["show", ":plain"]), "staged");
+    }
+
     fn text_at(c: &Path, of: &str) -> crate::vcs::Tracked {
         crate::vcs::Tracked {
             mode: "100644".to_owned(),

@@ -3,7 +3,7 @@
 
 use super::snapshot::Snapshot;
 use super::{Between, Change, Left};
-use crate::vcs::{Bit, WriteBit};
+use crate::vcs::{Bit, Place, WriteBit};
 use crate::whose::change::{CheckoutAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
 
@@ -50,11 +50,14 @@ pub(super) fn made<C>(
     if let Some(why) = &bits.closed {
         return Ok(Err(format!("{at}: {why}")));
     }
-    let brought = beside.iter().find_map(|change| match change {
-        Change::Checkout(it) if it.at == *at => Some(it.read_only()),
-        _ => None,
-    });
-    let brought = brought.unwrap_or_default();
+    let comes_to_the_commit = |path: &str| {
+        beside.iter().any(|change| match change {
+            Change::Checkout(it) if it.at == *at => {
+                matches!(it.paths.get(path), Some([_, Place::Committed(_)]))
+            }
+            _ => false,
+        })
+    };
     let those = |is: &dyn Fn(&Bit) -> bool| {
         let those = bits.files.iter().filter(|(_, bit)| is(bit));
         let those = those.map(|(path, _)| path.as_str());
@@ -66,7 +69,7 @@ pub(super) fn made<C>(
         named.push(Left { thing, why });
     };
     let mut edited = those(&|bit| bit.stays(to));
-    edited.retain(|path| !brought.contains(path));
+    edited.retain(|path| !comes_to_the_commit(path));
     if !edited.is_empty() {
         let edited = edited.join(", ");
         names(format!("edited, and so not made read-only: {edited}"));
