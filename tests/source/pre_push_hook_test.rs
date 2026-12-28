@@ -1394,40 +1394,66 @@ fn a_unit_pass_on_the_vm_counts_for_a_mac_and_not_for_linux() {
 }
 
 #[test]
-fn a_run_that_was_ended_or_a_checkout_with_changes_leaves_no_note() {
+fn a_run_that_was_ended_leaves_no_note() {
     let fixture = fixture_repo();
-    let record = |exit: &str| {
+    let tree = format!("--tree={}", tree_of(fixture.path()));
+    for exit in ["143", "124"] {
         gate_notes(
             fixture.path(),
             &[
                 "record",
+                &tree,
                 "--system=vm",
                 "--toolchain=pinned",
                 "--run=r",
                 &format!("--exit={exit}"),
             ],
             "passed-kind: fmt\n",
-        )
-    };
-    record("143");
-    record("124");
+        );
+    }
     assert_eq!(asked_from(fixture.path(), "darwin", &["fmt"]), "");
+
+    gate_notes(
+        fixture.path(),
+        &[
+            "record",
+            &tree,
+            "--system=vm",
+            "--toolchain=pinned",
+            "--run=r",
+            "--exit=1",
+        ],
+        "passed-kind: fmt\n",
+    );
+    assert!(asked_from(fixture.path(), "darwin", &["fmt"]).starts_with("fmt vm r "));
+}
+
+#[test]
+fn a_checkout_with_a_change_or_a_forgotten_file_has_no_tree_to_note() {
+    let fixture = fixture_repo();
+    assert_eq!(tree_of(fixture.path()).len(), 40);
+
+    std::fs::write(fixture.path().join("x.rs"), "fn x() {}\n").unwrap();
+    assert_eq!(tree_of(fixture.path()), "", "an untracked file is a change");
+    std::fs::remove_file(fixture.path().join("x.rs")).unwrap();
 
     std::fs::write(fixture.path().join("Cargo.toml"), "changed\n").unwrap();
-    record("0");
-    assert_eq!(asked_from(fixture.path(), "darwin", &["fmt"]), "");
-
-    common::git_in(fixture.path(), &["checkout", "-q", "--", "Cargo.toml"]);
-    record("1");
-    assert!(asked_from(fixture.path(), "darwin", &["fmt"]).starts_with("fmt vm r "));
+    assert_eq!(tree_of(fixture.path()), "", "a tracked change is a change");
 }
 
 #[test]
 fn a_run_of_another_rust_than_the_pin_is_no_pass() {
     let fixture = fixture_repo();
+    let tree = format!("--tree={}", tree_of(fixture.path()));
     gate_notes(
         fixture.path(),
-        &["record", "--system=darwin", "--toolchain=1.0.1", "--run=r"],
+        &[
+            "record",
+            &tree,
+            "--system=darwin",
+            "--toolchain=1.0.1",
+            "--run=r",
+        ],
         "passed-kind: fmt\n",
     );
     assert_eq!(asked_from(fixture.path(), "darwin", &["fmt"]), "");
@@ -1447,4 +1473,47 @@ fn the_gate_script_notes_what_a_run_made_here_passed() {
     assert!(out.status.success(), "{out:?}");
     assert!(asked_from(fixture.path(), "linux", &["fmt"]).starts_with("fmt "));
     assert!(asked_from(fixture.path(), "darwin", &["fmt"]).contains(" ci-local.sh_--kinds=fmt "));
+}
+
+const STUB_CARGO_THAT_COMMITS: &str = "#!/bin/sh\n\
+if [ \"$1\" = metadata ]; then printf '{\"target_directory\":\"%s/target\"}\\n' \"$PWD\"; exit 0; fi\n\
+if [ \"$(git rev-list --count HEAD)\" = 1 ]; then echo x > moved.txt; git add moved.txt; git commit -q -m moved; fi\n\
+exit 0\n";
+
+fn gate_in(fixture: &Path, cargo: &str) {
+    let (_stubs, path) = stub_path_with(cargo);
+    let out = crate::common::cleared_env::command(fixture.join("scripts/ci-local.sh"))
+        .current_dir(fixture)
+        .arg("--kinds=fmt")
+        .env("PATH", &path)
+        .env("RUSTUP_TOOLCHAIN", "1.0.0")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
+fn a_commit_made_while_the_gate_runs_leaves_no_note_for_either_tree() {
+    let fixture = fixture_repo();
+    let before = tree_of(fixture.path());
+
+    gate_in(fixture.path(), STUB_CARGO_THAT_COMMITS);
+
+    let after = tree_of(fixture.path());
+    assert_ne!(before, after, "the stub did not commit");
+    assert_eq!(asked_from(fixture.path(), "linux", &["fmt"]), "");
+    assert_eq!(
+        gate_notes(fixture.path(), &["passed", "--commit=HEAD~1", "fmt"], ""),
+        ""
+    );
+}
+
+#[test]
+fn a_forgotten_file_leaves_no_note() {
+    let fixture = fixture_repo();
+    std::fs::write(fixture.path().join("forgotten.rs"), "fn f() {}\n").unwrap();
+
+    gate_in(fixture.path(), STUB_CARGO);
+
+    assert_eq!(asked_from(fixture.path(), "linux", &["fmt"]), "");
 }

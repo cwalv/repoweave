@@ -478,6 +478,7 @@ named_kinds=()
 done_kinds=()
 done_kind_lines=()
 kind_running=""
+notes_tree=""
 kinds_unreached="the run was refused before any kind ran"
 unrun_file=""
 
@@ -508,12 +509,13 @@ account_kinds() {
         [ "${line%%:*}" = passed-kind ] || all_passed=0
         printf '%s\n' "$line"
     done
-    if [ -z "${deselect:-}${test_shard:-}" ] && [ "${#named_kinds[@]}" -gt 0 ]; then
+    if [ -z "${deselect:-}${test_shard:-}" ] && [ -n "$notes_tree" ] && [ "${#named_kinds[@]}" -gt 0 ] &&
+        [ "$("$(dirname "$0")/gate-notes.sh" tree)" = "$notes_tree" ]; then
         local system toolchain
         system="$(uname -s | tr 'A-Z' 'a-z')${RWV_GATE_TMPFS:+-tmpfs}"
         toolchain="${RUSTUP_TOOLCHAIN:-$(rustc --version 2>/dev/null | cut -d' ' -f2)}"
         printf '%s\n' ${done_kind_lines[@]+"${done_kind_lines[@]}"} |
-            "$(dirname "$0")/gate-notes.sh" record --system="$system" --toolchain="$toolchain" \
+            "$(dirname "$0")/gate-notes.sh" record --tree="$notes_tree" --system="$system" --toolchain="$toolchain" \
                 --exit="$status" --run="ci-local.sh --kinds=$(join_by_comma "${named_kinds[@]}")" || true
     fi
     if [ "$status" -eq 0 ] && [ "$all_passed" = 1 ] && [ "${#named_kinds[@]}" -gt 0 ]; then
@@ -718,6 +720,7 @@ if [ -n "$test_shard" ] && [ -z "$selector" ] && [ "$test_shard" != 1/1 ]; then
 fi
 
 if [ -n "$kinds_given" ]; then
+    notes_tree="$("$(dirname "$0")/gate-notes.sh" tree)"
     kinds_unreached="never reached: the run stopped first"
     trap 'kinds_stopped 143' TERM
     trap 'kinds_stopped 130' INT

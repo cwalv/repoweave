@@ -603,9 +603,11 @@ version, the system, the run, the time and the Rust it ran on. It counts only
 at that version, on the toolchain the tree pins, and for `unit` only from the
 asking system, or from the VM when a Mac pushes (GitHub runs every unit test
 on a Mac, and the VM has no reflink filesystem, so a Linux push runs `unit`
-itself). A run that was ended, a checkout with changes to tracked files, a
-shard, a `--deselect` and a tier leave no note, and a note that cannot be read
-is no pass. A version tag is refused unless GitHub's CI concluded
+itself). A run notes the tree it started on: it asks `gate-notes.sh tree` first, which
+prints nothing where `git status` shows any change, an untracked file
+included, and `ci-local.sh` asks again at the end and notes nothing if the
+tree moved meanwhile. A run that was ended, a shard and a `--deselect` leave no
+note, and a note that cannot be read is no pass. A version tag is refused unless GitHub's CI concluded
 `success` on the tagged commit, whatever the hook ran.
 
 Every run is bounded by `RWV_GATE_TIMEOUT_SECS`, default 10800 seconds. On
