@@ -66,7 +66,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 
 - `rwv update`, with `--remote` too: a member moves along though a submodule in it has an edit, a new file or a commit of its own. The submodule stays where it is, and the output names it.
 - `rwv switch`, `rwv update` and `rwv pull`: over a new file with the very bytes the move brings.
-- `rwv pull --reset-to-upstream` and `rwv update --remote --reset-to-upstream`: over an edit in a file the move doesn't write. The edit stays.
+- `rwv pull --reset-to-upstream`, and `rwv update --remote --reset-to-upstream` with `--dirty`: over an edit in a file the move doesn't write. The edit stays.
 
 **In `--json`:** `rwv update --remote` has `left_pins`, and `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart. In `rwv sync` and `rwv land`, `prune-refused` has `holds`, `listed_by` and `remove` in place of `refusal`, `refused` and `message`. The finding `stale-checkout-registration` can have the `sub_kind` `record-held`, with `held_by`, and `workweave-drift` can have `link-in-place`, where it said `missing` or `missing-unfetched`.
 
@@ -156,9 +156,10 @@ is moved `git commit --all` in the member records the commit the submodule stand
 
 ### Changed: a reset to the upstream leaves edits that aren't in its way
 
-`rwv pull --reset-to-upstream` and `rwv update --remote --reset-to-upstream` refused over
-any edit in the checkout. They refuse now only where the edit is in a file the move
-writes, and the others stay as they are.
+`rwv pull --reset-to-upstream` refused over any edit in the checkout, and so did
+`rwv update --remote --reset-to-upstream`, with `--dirty` too. The first, and the second
+with `--dirty`, refuse now only where the edit is in a file the move writes, and the
+others stay as they are.
 
 ### Fixed: `rwv cherry-pick` leaves a pin you set by name yours
 

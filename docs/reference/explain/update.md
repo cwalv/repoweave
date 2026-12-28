@@ -228,7 +228,8 @@ upstream (first parent the upstream; a branch no checkout has attached merges as
 refs, and a conflict there is refused), and
 `--reset-to-upstream <repo>` moves it to its upstream after keeping the tip it
 leaves in a restore point, refusing where the upstream is gone, a record lands into the
-branch, or the checkout has edits the move would overwrite. Where that branch is checked out nowhere and
+branch, or the checkout has edits; with `--dirty`, only edits the move would
+overwrite. Where that branch is checked out nowhere and
 holds its upstream's tip, by the merge, the reset or already, the lock records
 the branch's tip, and a checkout detached at a commit that tip holds, or at the
 tip the reset left, moves to it, still detached. A checkout attached to another

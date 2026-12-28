@@ -91,7 +91,7 @@ fn write(dir: &Path, file: &str, text: &str) {
 }
 
 fn read(dir: &Path, file: &str) -> String {
-    std::fs::read_to_string(dir.join(file)).unwrap()
+    common::read_normalized(dir.join(file))
 }
 
 fn branch(dir: impl AsRef<Path>) -> String {
@@ -171,6 +171,42 @@ fn an_update_goes_through_over_a_new_file_with_the_very_bytes_it_brings() {
 
     assert_eq!(git_in(&lib, &["status", "--porcelain"]), "");
     assert_eq!(read(&lib, "README"), "changed\n");
+}
+
+#[test]
+fn an_update_leaves_a_submodule_git_is_told_to_ignore_where_a_file_comes_in_its_place() {
+    let weave = Weave::new();
+    let lib = weave.lib();
+    let sub = lib.join("sub");
+    let url = common::file_url(&weave.0.manifest_bares[0].1);
+    let with_submodules = |args: &[&str]| {
+        let from_a_file = [("protocol.file.allow", "always")];
+        common::git_in_configured(&lib, &from_a_file, &[&["submodule"], args].concat())
+    };
+    with_submodules(&["add", "-q", &url, "sub"]);
+    let ignore = ["config", "-f", ".gitmodules", "submodule.sub.ignore", "all"];
+    git_in(&lib, &ignore);
+    git_in(&lib, &["commit", "-qam", "a submodule"]);
+    git_in(&lib, &["rm", "-q", "sub"]);
+    write(&lib, "sub", BROUGHT);
+    git_in(&lib, &["add", "-A"]);
+    git_in(&lib, &["commit", "-qm", "a file in its place"]);
+    git_in(&lib, &["push", "-q", "origin", "main"]);
+    weave.done(&["lock", "--commit"]);
+    git_in(&lib, &["reset", "-q", "--hard", "HEAD~1"]);
+    with_submodules(&["update", "-q", "--init"]);
+    let stood = git_in(&lib, &["rev-parse", "HEAD"]);
+    write(&sub, "README", "mine\n");
+    write(&sub, "new.txt", "mine\n");
+    assert_eq!(git_in(&lib, &["status", "--porcelain"]), "");
+
+    let said = weave.refused(&["update"]);
+
+    assert_eq!(git_in(&lib, &["rev-parse", "HEAD"]), stood, "{said}");
+    assert_eq!(read(&sub, "README"), "mine\n", "{said}");
+    assert_eq!(read(&sub, "new.txt"), "mine\n", "{said}");
+    let sub = Path::new(LIB).join("sub");
+    assert!(said.contains(sub.to_str().unwrap()), "{said}");
 }
 
 /// Replaces the second member's clone by one that has no file contents but
@@ -312,4 +348,35 @@ fn a_switch_is_refused_over_a_lock_file_somebody_removed() {
 
     assert!(said.contains("Cargo.lock"), "{said}");
     assert_eq!(branch(&project), "main");
+}
+
+#[test]
+fn a_member_is_reset_past_an_edit_off_its_way_only_where_the_lock_is_written_over_one() {
+    for dirty in [false, true] {
+        let weave = Weave::new();
+        let lib = weave.lib();
+        write(&lib, "other.txt", "other\n");
+        git_in(&lib, &["add", "-A"]);
+        git_in(&lib, &["commit", "-qm", "another file"]);
+        weave.done(&["lock", "--commit"]);
+        commit_the_new_file(&lib);
+        git_in(&lib, &["push", "-q", "origin", "main"]);
+        let upstream = git_in(&lib, &["rev-parse", "HEAD"]);
+        git_in(&lib, &["reset", "-q", "--hard", "HEAD~1"]);
+        git_in(&lib, &["commit", "-q", "--allow-empty", "-m", "mine"]);
+        let stood = git_in(&lib, &["rev-parse", "HEAD"]);
+        write(&lib, "other.txt", "an edit\n");
+
+        let reset = ["update", "--remote", "--reset-to-upstream", LIB];
+        let (said, stands) = if dirty {
+            (weave.done(&[&reset[..], &["--dirty"]].concat()), upstream)
+        } else {
+            (weave.refused(&reset), stood)
+        };
+
+        assert_eq!(git_in(&lib, &["rev-parse", "main"]), stands, "{said}");
+        assert_eq!(branch(&lib), "main", "{said}");
+        assert_eq!(read(&lib, "other.txt"), "an edit\n", "{said}");
+        assert!(!weave.root().join(".rwv-op").exists(), "{said}");
+    }
 }
