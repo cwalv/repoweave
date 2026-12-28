@@ -18,7 +18,7 @@ pub(crate) mod sample {
     #[cfg(unix)]
     use crate::plan::Between;
     use crate::plan::{
-        planned, Bytes, Change, Content, Draft, FileAt, LeadsTo, OfCheckout, Plan, Planned,
+        planned, Bytes, Change, Content, Draft, FileAt, HeadAt, LeadsTo, OfCheckout, Plan, Planned,
     };
     use crate::state_file::StateFile;
     use crate::vcs::{CommitId, Place, RawRefName, RemoteHandle, Tracked, Vcs};
@@ -248,6 +248,19 @@ next = 0
             CheckoutAt(self.seat().join("member"))
         }
 
+        /// What the checkout at `at` of `clone` is on by now.
+        pub(crate) fn head_of(&self, at: &CheckoutAt, clone: &str) -> HeadAt {
+            let store = self.store(clone);
+            let name = git(&at.0, &["rev-parse", "--abbrev-ref", "HEAD"]);
+            match name.as_str() {
+                "HEAD" => HeadAt::Lone(store),
+                branch => HeadAt::Branch(BranchAt {
+                    store,
+                    branch: RawRefName::new(branch),
+                }),
+            }
+        }
+
         pub(crate) fn members_branch(&self) -> BranchAt {
             BranchAt {
                 store: self.store("a"),
@@ -300,6 +313,8 @@ next = 0
             }
             let tip = git(&it.at.0, &["rev-parse", "HEAD"]);
             let index = git(&it.at.0, &["ls-files", "-s"]);
+            let beside = |line: &&str| line.ends_with("\tf") && !it.paths.contains_key("f");
+            let index: Vec<_> = index.lines().filter(|line| !beside(line)).collect();
             let is_at = |n: usize| {
                 let noted = |(path, place): (String, Place)| {
                     let entries = [place.index().cloned()].into_iter();
@@ -310,14 +325,14 @@ next = 0
                     Vec::from_iter(entries.enumerate().filter_map(line))
                 };
                 let noted: Vec<_> = it.side(n).into_iter().flat_map(noted).collect();
-                tip == [&it.branch.from, &it.branch.to][n].as_str()
-                    && index.lines().eq(noted.iter().map(String::as_str))
+                tip == [&it.head.from, &it.head.to][n].as_str()
+                    && index.iter().copied().eq(noted.iter().map(String::as_str))
                     && it.paths.keys().all(|path| self.file_is(it, path, n))
             };
             match (is_at(0), is_at(1)) {
                 (true, _) => Side::From,
                 (_, true) => Side::To,
-                _ => Side::Neither(Some(format!("{tip} {index}"))),
+                _ => Side::Neither(Some(format!("{tip} {index:?}"))),
             }
         }
 
@@ -327,7 +342,7 @@ next = 0
                 .lines()
                 .filter(|line| !line.ends_with("\tnext"))
                 .collect();
-            let tip = self.stands("a", "refs/heads/member").unwrap();
+            let tip = git(&self.member().0, &["rev-parse", "HEAD"]);
             let is_at = |n: usize| {
                 let listed: Vec<_> = it
                     .side(n)
@@ -339,7 +354,7 @@ next = 0
                     .collect();
                 let others =
                     |line: &&&str| !it.paths.contains_key(line.split_once('\t').unwrap().1);
-                let ends = [&it.branch.from, &it.branch.to];
+                let ends = [&it.head.from, &it.head.to];
                 let name = ["before", "after"]
                     .into_iter()
                     .find(|name| self.commit("a", name) == *ends[n]);
@@ -663,7 +678,8 @@ next = 0
                     }
                     Kind::Checkout => {
                         let after = self.commit("a", "after");
-                        draft.brings(self.member(), self.members_branch(), after);
+                        let head = self.head_of(&self.member(), "a");
+                        draft.brings(self.member(), head, after);
                     }
                     Kind::Config => {
                         let value = |text: &str| Bytes(text.as_bytes().to_vec());
@@ -702,22 +718,24 @@ next = 0
             to: &str,
             otherwise: crate::plan::Otherwise,
         ) {
-            let main = BranchAt {
-                store: self.store(clone),
-                branch: RawRefName::new("main"),
-            };
             let at = CheckoutAt(self.dir.join(clone));
-            draft.brings_otherwise(at, main, self.commit(clone, to), otherwise);
+            let head = self.head_of(&at, clone);
+            draft.brings_otherwise(at, head, self.commit(clone, to), otherwise);
         }
 
         /// Commands that write where [`next`](Self::next) doesn't, and by that
         /// sweep there what a killed run laid for an entry that never came.
         #[cfg(unix)]
         pub(crate) fn goes_and_comes_in_the_clones(&self) -> Outcome<()> {
-            for to in ["one", "three"] {
+            let clones = ["a", "b"].map(|clone| (clone, CheckoutAt(self.dir.join(clone))));
+            let stood = clones.map(|(clone, at)| {
+                let stands = CommitId::parse(&git(&at.0, &["rev-parse", "HEAD"])).unwrap();
+                (clone, at, [self.commit(clone, "one"), stands])
+            });
+            for n in 0..2 {
                 let plan = self.plan(|draft| {
-                    for clone in ["a", "b"] {
-                        self.brings_clone(draft, clone, to, crate::plan::Otherwise::default());
+                    for (clone, at, ends) in &stood {
+                        draft.brings(at.clone(), self.head_of(at, clone), ends[n].clone());
                     }
                 });
                 self.writer().write(&plan, &self.typed("other")).this?;
@@ -759,7 +777,7 @@ next = 0
             let otherwise = crate::plan::Otherwise {
                 conflicts: [("f".to_owned(), stages)].into(),
                 taken_up: [(own.clone(), stands)].into(),
-                stays_staged: [(own, text("refs/x/mended"))].into(),
+                comes_to: [(own, crate::vcs::Stands::alike(text("refs/x/mended")))].into(),
             };
             self.brings_clone(draft, "a", "two", crate::plan::Otherwise::default());
             self.brings_clone(draft, "b", "two", otherwise);
@@ -1050,7 +1068,7 @@ next = 0
                     let next = Bytes([&stands[..], b"+"].concat());
                     draft.writes(at, Some(Content::Text(next)));
                 }
-                let member = self.stands("a", "refs/heads/member").unwrap();
+                let member = git(&self.member().0, &["rev-parse", "HEAD"]);
                 for of in ["before", "after"] {
                     let ends = [of.to_owned(), format!("next-{of}")];
                     let [stands, next] = ends.map(|name| self.commit("a", &name));
@@ -1059,7 +1077,8 @@ next = 0
                         _ if member == next.as_str() => stands,
                         _ => continue,
                     };
-                    draft.brings(self.member(), self.members_branch(), to);
+                    let head = self.head_of(&self.member(), "a");
+                    draft.brings(self.member(), head, to);
                 }
                 Ok(Planned::Plan(draft))
             };

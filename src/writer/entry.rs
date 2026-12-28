@@ -9,7 +9,7 @@ use crate::plan::afterwards::{Act, AtRemote, Does, Sent, Tool};
 use crate::plan::clones::OfClone;
 use crate::plan::part::{FileThen, OfPart, PartAt};
 use crate::plan::region::EitherOf;
-use crate::plan::{Between, Bytes, Change, Content, FileAt, OfCheckout, OfFile};
+use crate::plan::{Between, Bytes, Change, Content, FileAt, HeadAt, OfCheckout, OfFile};
 use crate::state_file::OwnFile;
 use crate::vcs::{
     BackupName, CommitId, Linked, LinkedAt, Place, Process, RawRefName, RemoteHandle,
@@ -194,7 +194,8 @@ enum Spelled {
     Checkout {
         checkout: PathBuf,
         store: PathBuf,
-        branch: RawRefName,
+        /// `None` where it's on none.
+        branch: Option<RawRefName>,
         from: CommitId,
         to: CommitId,
         paths: BTreeMap<String, [Place; 2]>,
@@ -280,15 +281,19 @@ impl From<Change> for Spelled {
                     mode,
                 }
             }
-            Change::Checkout(OfCheckout { at, branch, paths }) => {
+            Change::Checkout(OfCheckout { at, head, paths }) => {
+                let (store, branch) = match head.at {
+                    HeadAt::Branch(BranchAt { store, branch }) => (store, Some(branch)),
+                    HeadAt::Lone(store) => (store, None),
+                };
                 return Self::Checkout {
                     checkout: at.0,
-                    store: branch.at.store.0,
-                    branch: branch.at.branch,
-                    from: branch.from,
-                    to: branch.to,
+                    store: store.0,
+                    branch,
+                    from: head.from,
+                    to: head.to,
                     paths,
-                }
+                };
             }
             Change::Part(OfPart { sides, file }) => {
                 let (from, to) = (sides.from, sides.to);
@@ -345,6 +350,7 @@ impl From<Change> for Spelled {
                 from,
                 to,
             },
+            RefAt::Head { .. } => unreachable!("a HEAD moves with its checkout"),
             RefAt::Tag { store, tag } => Self::Tag {
                 store: store.0,
                 tag,
@@ -392,10 +398,13 @@ impl From<Spelled> for Change {
                 paths,
             } => {
                 let store = StoreAt(store);
-                let at = BranchAt { store, branch };
+                let at = match branch {
+                    Some(branch) => HeadAt::Branch(BranchAt { store, branch }),
+                    None => HeadAt::Lone(store),
+                };
                 return Self::Checkout(OfCheckout {
                     at: CheckoutAt(checkout),
-                    branch: Between { at, from, to },
+                    head: Between { at, from, to },
                     paths,
                 });
             }
@@ -671,7 +680,8 @@ impl Entry {
             }
             Change::Checkout(mut it) => {
                 it.at.0 = spelled(it.at.0);
-                it.branch.at.store.0 = spelled(it.branch.at.store.0);
+                let store = StoreAt(spelled(it.head.at.store().0.clone()));
+                it.head.at = it.head.at.in_store(store);
                 Change::Checkout(it)
             }
             Change::Part(mut it) => {
@@ -1166,7 +1176,7 @@ mod tests {
         assert!(read.changes.iter().all(|change| match change {
             Change::Ref(it) => it.at.store().0 == there,
             Change::File(it) => it.sides.at.path().parent() == Some(moved),
-            Change::Checkout(it) => it.branch.at.store.0 == there,
+            Change::Checkout(it) => it.head.at.store().0 == there,
             Change::Part(it) => it.sides.at.file().strip_prefix(moved).is_ok(),
             Change::Clone(it) => {
                 let linked = it.linked.iter().filter_map(|one| match &one.at {

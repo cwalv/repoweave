@@ -543,7 +543,8 @@ impl RefAt {
         match self {
             RefAt::Branch(at) => &at.store,
             RefAt::RemoteCopy(at) => &at.store,
-            RefAt::Tag { store, .. }
+            RefAt::Head { store, .. }
+            | RefAt::Tag { store, .. }
             | RefAt::RestorePoint { store, .. }
             | RefAt::Other { store, .. } => store,
         }
@@ -554,7 +555,8 @@ impl RefAt {
         *match &mut self {
             RefAt::Branch(at) => &mut at.store,
             RefAt::RemoteCopy(at) => &mut at.store,
-            RefAt::Tag { store, .. }
+            RefAt::Head { store, .. }
+            | RefAt::Tag { store, .. }
             | RefAt::RestorePoint { store, .. }
             | RefAt::Other { store, .. } => store,
         } = store;
@@ -576,7 +578,8 @@ impl RefAt {
         match &mut same {
             RefAt::Branch(at) => at.store = store.clone(),
             RefAt::RemoteCopy(at) => at.store = store.clone(),
-            RefAt::Tag { store: at, .. }
+            RefAt::Head { store: at, .. }
+            | RefAt::Tag { store: at, .. }
             | RefAt::RestorePoint { store: at, .. }
             | RefAt::Other { store: at, .. } => *at = store.clone(),
         }

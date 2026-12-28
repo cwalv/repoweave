@@ -94,7 +94,7 @@ pub(super) mod tests {
         in_files(|template| {
             with_submodules(template);
             for dies in [Dies::Rwv, Dies::GitToo] {
-                plan_undone_everywhere(template, SUBMODULES, dies);
+                undone_everywhere(template, SUBMODULES, dies);
             }
         });
     }

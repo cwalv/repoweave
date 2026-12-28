@@ -119,7 +119,7 @@ fn recorded_elsewhere(at: &Layout) -> Option<std::path::PathBuf> {
     (!super::same_location(&recorded, at.dir)).then_some(recorded)
 }
 
-fn symbolic_head(at: &Layout, reftable: bool) -> Result<Option<RawRefName>, VcsError> {
+pub(super) fn symbolic_head(at: &Layout, reftable: bool) -> Result<Option<RawRefName>, VcsError> {
     let full = if reftable {
         GitVcs::run_trimmed_or_absent(["symbolic-ref", "-q", "HEAD"], at.dir, Absent::Revision)?
     } else {

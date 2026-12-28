@@ -47,7 +47,10 @@ impl List<'_> {
             RefDeed::Goes => match at {
                 RefAt::Branch(_) => self.branch_goes(found, at),
                 RefAt::RestorePoint { mark, .. } => self.restore_point_goes(found, at, *mark),
-                RefAt::Tag { .. } | RefAt::RemoteCopy(_) | RefAt::Other { .. } => {
+                RefAt::Head { .. }
+                | RefAt::Tag { .. }
+                | RefAt::RemoteCopy(_)
+                | RefAt::Other { .. } => {
                     if self.words.refs.contains(at) {
                         self.commits_only_a_ref_holds(found, at, true)
                     } else {
@@ -307,7 +310,8 @@ fn store_of(at: &RefAt) -> &StoreAt {
     match at {
         RefAt::Branch(branch) => &branch.store,
         RefAt::RemoteCopy(branch) => &branch.store,
-        RefAt::Tag { store, .. }
+        RefAt::Head { store, .. }
+        | RefAt::Tag { store, .. }
         | RefAt::RestorePoint { store, .. }
         | RefAt::Other { store, .. } => store,
     }

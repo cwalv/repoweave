@@ -164,7 +164,10 @@ fn walked(store: &Path, names: &[&str], format: &str) -> Result<Vec<String>, Vcs
 
 /// Git shows a log it can't open as if there were none.
 fn log_opens(store: &Path, name: &str) -> Result<(), VcsError> {
-    let log = store.join("logs").join(name);
+    let log = match name.strip_suffix("/HEAD") {
+        Some(linked) => store.join(linked).join("logs/HEAD"),
+        None => store.join("logs").join(name),
+    };
     if is_reftable(store) {
         every_table_opens(store)?;
     } else if metadata_of(&log)?.is_some_and(|meta| !meta.is_dir()) {

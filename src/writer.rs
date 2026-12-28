@@ -30,7 +30,7 @@ use crate::liveness;
 use crate::plan::afterwards::Afterwards;
 use crate::plan::clones::OfClone;
 use crate::plan::part::OfPart;
-use crate::plan::snapshot::{isnt_there_alone, Relied, Snapshot};
+use crate::plan::snapshot::{isnt_there, isnt_there_alone, Relied, Snapshot};
 use crate::plan::{
     self, Between, Change, Content, FileAt, LeadsTo, Left, Looked, OfCheckout, OfFile, Plan,
     Planned, Planner,
@@ -316,11 +316,10 @@ impl Entry {
                 Change::Part(it) => pieces.push(Piece::Part(it.clone())),
                 Change::Clone(it) => pieces.push(Piece::Clone(it.clone())),
                 Change::Checkout(it) => {
-                    let of = &it.branch;
                     let sides = Between {
-                        at: RefAt::Branch(of.at.clone()),
-                        from: Some(of.from.clone()),
-                        to: Some(of.to.clone()),
+                        at: it.moves(),
+                        from: Some(it.head.from.clone()),
+                        to: Some(it.head.to.clone()),
                     };
                     pieces.push(Piece::Ref(sides, Some(it.at.clone())));
                     let Some(on_disk) = on_disk.next() else {
@@ -379,7 +378,7 @@ impl<'a> Writer<'a> {
             let why = match change {
                 Change::File(it) => Ok(self.of_another_weave(entry, &it.sides.at.path())),
                 Change::Ref(it) => self.store_out_of_reach(entry, &it.at.store().0),
-                Change::Checkout(it) => self.store_out_of_reach(entry, &it.branch.at.store.0),
+                Change::Checkout(it) => self.store_out_of_reach(entry, &it.head.at.store().0),
                 Change::Part(it) => match it.sides.at.store() {
                     Some(store) => self.store_out_of_reach(entry, &store.0),
                     None => Ok(self.of_another_weave(entry, &it.sides.at.file())),
@@ -643,7 +642,7 @@ fn looked_at(asked: &[Relied]) -> Needs {
 fn store_of(change: &Change) -> Option<&StoreAt> {
     match change {
         Change::Ref(it) => Some(it.at.store()),
-        Change::Checkout(it) => Some(&it.branch.at.store),
+        Change::Checkout(it) => Some(it.head.at.store()),
         Change::Part(it) => it.sides.at.store(),
         Change::File(_) | Change::Clone(_) => None,
     }
@@ -1199,7 +1198,7 @@ impl Run<'_, '_> {
             .collect();
         let checkouts = entry.changes.iter().filter_map(checkout_of);
         let beside = checkouts
-            .filter(|it| it.branch.at.store.0 == store)
+            .filter(|it| it.head.at.store().0 == store)
             .flat_map(OfCheckout::texts_beside)
             .map(|text| text.id.as_str())
             .collect();
@@ -1317,7 +1316,12 @@ impl Run<'_, '_> {
             let Some((it, to)) = piece.as_ref().and_then(|it| Some((it, it.to.as_ref()?))) else {
                 continue;
             };
-            if in_reach() && matches!(now.tip(&it.at), Ok(Some(_))) {
+            // The log of a HEAD stays, whatever branch it was put on since.
+            let stands = match &it.at {
+                RefAt::Head { checkout, .. } => checkout.0.is_dir(),
+                at => matches!(now.tip(at), Ok(Some(_))),
+            };
+            if in_reach() && stands {
                 led.entry(it.at.store()).or_default().push((&it.at, to));
             }
         }
@@ -1372,6 +1376,9 @@ impl Run<'_, '_> {
                 ours: logged == Logged::Last,
             },
             Some(tip) => Stands::Theirs(format!("{} was moved to {}", piece.thing(), tip.short())),
+            None if matches!(it.at, RefAt::Head { .. }) => {
+                Stands::Theirs(format!("{} {}", it.at, isnt_there(&it.at)))
+            }
             None => Stands::Theirs(format!("{} was removed", piece.thing())),
         })
     }
@@ -1468,7 +1475,7 @@ impl Run<'_, '_> {
         for (at, stays_in) in refs {
             let in_use = now.in_use(at).map_err(|unread| why_unread(&unread))?;
             let why = match (stays_in, in_use.first()) {
-                (Some(checkout), _) => isnt_there_alone(&in_use, checkout),
+                (Some(checkout), _) => isnt_there_alone(at, &in_use, checkout),
                 (None, Some(checkout)) => Some(format!("is in use in {checkout}")),
                 (None, None) => None,
             };

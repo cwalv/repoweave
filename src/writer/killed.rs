@@ -13,10 +13,12 @@
 #[cfg(test)]
 mod tests {
     mod afterwards;
+    mod beside;
     mod by_word;
     mod clones;
     mod filters;
     mod line_endings;
+    mod lone;
     mod manifest;
     mod quick;
     mod submodules;
@@ -46,6 +48,8 @@ mod tests {
     const STORES: &str = "stores";
     const TURNED: &str = "turned";
     const SUBMODULES: &str = "submodules";
+    const BESIDE: &str = "beside";
+    const LONE: &str = "lone";
     const TOLD: &str = "told";
     const STOP: &str = "RWV_TEST_WRITER_STOP";
     const DIES: &str = "RWV_TEST_WRITER_DIES";
@@ -269,6 +273,17 @@ mod tests {
             let otherwise = Otherwise::default;
             return weave.plan(|draft| weave.brings_clone(draft, "b", name, otherwise()));
         }
+        if name == BESIDE {
+            return weave.plan(|draft| beside::tests::brings_ours(weave, draft));
+        }
+        if name == LONE {
+            return weave.plan(|draft| {
+                weave.sample(&[Kind::Checkout], draft);
+                for clone in ["a", "b"] {
+                    weave.brings_clone(draft, clone, "two", Otherwise::default());
+                }
+            });
+        }
         if let Some(name) = name.strip_prefix(manifest::tests::NAMED) {
             return manifest::tests::plan(weave, name);
         }
@@ -476,10 +491,15 @@ mod tests {
             let writer = self.the_next_commands(at);
             let next = || {
                 let mut went = self.weave.next(&writer);
-                let elsewhere = [STORES, TURNED, SUBMODULES].contains(&self.plan.as_str());
+                let elsewhere =
+                    [STORES, TURNED, SUBMODULES, BESIDE, LONE].contains(&self.plan.as_str());
                 let is_left = || elsewhere && !self.weave.left_by_rwv().is_empty();
                 if went.this.is_ok() && is_left() {
-                    if let Err(why) = self.weave.goes_and_comes_in_the_clones() {
+                    let swept = match self.plan == BESIDE {
+                        true => beside::tests::goes_and_comes(&self.weave),
+                        false => self.weave.goes_and_comes_in_the_clones(),
+                    };
+                    if let Err(why) = swept {
                         went.this = Err(why);
                     }
                 }
@@ -1120,15 +1140,11 @@ mod tests {
 
     #[test]
     fn an_undo_killed_before_any_effect_is_all_or_nothing_after_the_next_command() {
-        storages(|template| undone_everywhere(template, Kind::ALL, Dies::Rwv));
-        in_files(|template| undone_everywhere(template, Kind::ALL, Dies::GitToo));
+        storages(|template| undone_everywhere(template, &name_of(Kind::ALL), Dies::Rwv));
+        in_files(|template| undone_everywhere(template, &name_of(Kind::ALL), Dies::GitToo));
     }
 
-    fn undone_everywhere(template: &Weave, kinds: &[Kind], dies: Dies) {
-        plan_undone_everywhere(template, &name_of(kinds), dies);
-    }
-
-    fn plan_undone_everywhere(template: &Weave, plan: &str, dies: Dies) {
+    fn undone_everywhere(template: &Weave, plan: &str, dies: Dies) {
         until_through(|n| {
             let dir = crate::tempdir().unwrap();
             let mut case = Case::of(template, dir.path(), plan, dies);
@@ -2096,7 +2112,7 @@ mod tests {
                 let in_b = |change: &Change| match change {
                     Change::Ref(it) => it.at.store().0 == b,
                     Change::Part(it) => it.sides.at.store().is_some_and(|store| store.0 == b),
-                    Change::Checkout(it) => it.branch.at.store.0 == b,
+                    Change::Checkout(it) => it.head.at.store().0 == b,
                     Change::File(_) | Change::Clone(_) => false,
                 };
                 let rest: Vec<Change> = case

@@ -60,6 +60,12 @@ pub struct BranchAt {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RefAt {
     Branch(BranchAt),
+    /// The HEAD of a checkout that is on no branch. One that is on a branch has
+    /// none.
+    Head {
+        store: StoreAt,
+        checkout: CheckoutAt,
+    },
     Tag {
         store: StoreAt,
         tag: RawRefName,
@@ -447,6 +453,7 @@ impl fmt::Display for RefAt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Branch(at) => at.fmt(f),
+            Self::Head { checkout, .. } => write!(f, "the HEAD of {checkout}"),
             Self::Tag { store, tag } => write!(f, "tag {tag} in {store}"),
             Self::RemoteCopy(at) => at.fmt(f),
             Self::RestorePoint { store, name, .. } => {

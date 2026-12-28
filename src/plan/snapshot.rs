@@ -3,13 +3,13 @@
 
 use super::clones::OfClone;
 use super::part::{part_in, FileThen, PartAt};
-use super::{Bytes, Change, Commit, Content, FileAt, LeadsTo, NewCommit, Otherwise, Plan};
+use super::{Bytes, Change, Commit, Content, FileAt, HeadAt, LeadsTo, NewCommit, Otherwise, Plan};
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
     AtPlace, CommitId, ConfigFile, Files, ListedRefs, Look, Paths, Place, Places, RawRefName,
     ReadsCheckouts, Stand, StandingRefs, Tracked, Untouched,
 };
-use crate::whose::change::{BranchAt, CheckoutAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing};
+use crate::whose::change::{CheckoutAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::{unread, Answers, Fact, Question, Unread, WhyUnread};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -180,7 +180,17 @@ pub struct Snapshot<'w> {
 /// it's one.
 pub(super) fn named(at: &RefAt) -> RefAt {
     let store = CanonicalPath::of(&at.store().0);
-    at.clone().in_store(StoreAt(store.into_path_buf()))
+    let mut at = at.clone().in_store(StoreAt(store.into_path_buf()));
+    if let RefAt::Head { checkout, .. } = &mut at {
+        *checkout = checkout_named(checkout);
+    }
+    at
+}
+
+/// As [`named`].
+pub(super) fn head_named(head: &HeadAt) -> HeadAt {
+    let store = CanonicalPath::of(&head.store().0);
+    head.clone().in_store(StoreAt(store.into_path_buf()))
 }
 
 pub(super) fn file_named(at: &FileAt) -> FileAt {
@@ -212,12 +222,27 @@ pub(super) fn checkout_named(at: &CheckoutAt) -> CheckoutAt {
     CheckoutAt(CanonicalPath::of(&at.0).into_path_buf())
 }
 
-/// Why a branch that the checkouts `on_it` are on isn't that of `at` alone.
-pub(crate) fn isnt_there_alone(on_it: &[CheckoutAt], at: &CheckoutAt) -> Option<String> {
+/// What to say of `at` where nothing stands.
+pub(crate) fn isnt_there(at: &RefAt) -> &'static str {
+    match at {
+        RefAt::Head { .. } => "is on a branch, or no checkout stands there",
+        _ => "isn't there",
+    }
+}
+
+/// Why `of`, which the checkouts `on_it` are on, isn't that of `at` alone.
+pub(crate) fn isnt_there_alone(
+    of: &RefAt,
+    on_it: &[CheckoutAt],
+    at: &CheckoutAt,
+) -> Option<String> {
     let is_it = |other: &&CheckoutAt| checkout_named(other) == checkout_named(at);
     match on_it.iter().find(|other| !is_it(other)) {
         Some(other) => Some(format!("is in use in {other}")),
-        None if on_it.is_empty() => Some(format!("isn't checked out in {at}")),
+        None if on_it.is_empty() => Some(match of {
+            RefAt::Head { .. } => isnt_there(of).to_owned(),
+            _ => format!("isn't checked out in {at}"),
+        }),
         None => None,
     }
 }
@@ -272,8 +297,8 @@ impl<'w> Snapshot<'w> {
             // One ref that can't be read keeps nobody from the others.
             let listed = listed.or_insert_with(|| refs.listed(at.store()).ok().map(Rc::new));
             let read = match listed {
-                Some(listed) => refs.stands_among(listed, at),
-                None => refs.stands(at),
+                Some(listed) if !matches!(at, RefAt::Head { .. }) => refs.stands_among(listed, at),
+                _ => refs.stands(at),
             };
             kept.tips
                 .take(at.clone(), read.map(|tip| Tip(tip.map(Commit::There))));
@@ -526,10 +551,10 @@ impl<'w> Snapshot<'w> {
                     read.files.read(it.sides.at.clone(), Found(found));
                 }
                 Change::Checkout(it) => {
-                    let branch = RefAt::Branch(it.branch.at.clone());
-                    let tip = Tip(Some(it.branch.to.clone().into()));
-                    read.tips.read(branch.clone(), tip);
-                    after.by_plan.insert(Thing::Ref(branch));
+                    let head = it.moves();
+                    let tip = Tip(Some(it.head.to.clone().into()));
+                    read.tips.read(head.clone(), tip);
+                    after.by_plan.insert(Thing::Ref(head));
                     let brought = read.brought.entry(it.at.clone()).or_default();
                     brought.extend(it.side(1));
                 }
@@ -596,8 +621,14 @@ impl<'w> Snapshot<'w> {
     }
 
     fn read_in_use(&self, kept: &mut Read, at: &RefAt) -> Result<Vec<CheckoutAt>, String> {
-        let RefAt::Branch(branch) = at else {
-            return Ok(Vec::new());
+        let branch = match at {
+            RefAt::Branch(branch) => branch,
+            RefAt::Head { checkout, .. } => {
+                let stands = self.sources.refs.stands(at);
+                let stands = stands.map_err(|e| format!("{e:#}"))?;
+                return Ok(stands.map(|_| checkout.clone()).into_iter().collect());
+            }
+            _ => return Ok(Vec::new()),
         };
         let checkouts = kept
             .checkouts
@@ -691,11 +722,11 @@ impl Relied {
                 vec![Self::File(it.sides.at.clone(), Answer(Ok(to)))]
             }
             Change::Checkout(it) => {
-                let BranchAt { store, .. } = &it.branch.at;
-                let tip = Some(Commit::There(it.branch.to.clone()));
+                let store = it.head.at.store();
+                let tip = Some(Commit::There(it.head.to.clone()));
                 let as_it_is = Answer(Ok(Stand::default()));
                 vec![
-                    Self::Tip(RefAt::Branch(it.branch.at.clone()), Answer(Ok(tip))),
+                    Self::Tip(it.moves(), Answer(Ok(tip))),
                     Self::Paths(it.at.clone(), store.clone(), it.side(1), as_it_is),
                 ]
             }
@@ -748,7 +779,7 @@ impl fmt::Display for Relied {
         match self {
             Self::Tip(at, tip) => say(f, at, tip, |tip| match tip {
                 Some(tip) => format!("at {tip}"),
-                None => "not there".to_owned(),
+                None => isnt_there(at).to_owned(),
             }),
             Self::InUse(at, checkouts) => say(f, at, checkouts, |checkouts| {
                 let named: Vec<_> = checkouts.iter().map(ToString::to_string).collect();

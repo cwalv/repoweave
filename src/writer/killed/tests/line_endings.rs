@@ -44,7 +44,7 @@ mod tests {
         with_crlf(|template| {
             stopped_everywhere(template, &[Kind::Checkout]);
             for dies in [Dies::Rwv, Dies::GitToo] {
-                undone_everywhere(template, &[Kind::Checkout], dies);
+                undone_everywhere(template, &name_of(&[Kind::Checkout]), dies);
             }
         });
     }

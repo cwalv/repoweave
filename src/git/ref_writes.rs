@@ -4,7 +4,7 @@
 use super::bracket::process_birth;
 use super::records::FALLBACK_IDENTITY;
 use super::untouched::refs;
-use super::{git_command, remote_tracking, topology, GitVcs, RwvRef, LOCAL_BRANCH_NAMESPACE};
+use super::{git_command, remote_tracking, topology, view, GitVcs, RwvRef, LOCAL_BRANCH_NAMESPACE};
 use crate::liveness;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
@@ -29,6 +29,9 @@ fn log_of_entries() -> String {
 
 impl StandingRefs for GitVcs {
     fn stands(&self, at: &RefAt) -> Result<Option<CommitId>, VcsError> {
+        if let RefAt::Head { store, checkout } = at {
+            return lone_head(store, checkout);
+        }
         refs::stands(&at.store().0, &self.full_name(at)?)
     }
 
@@ -47,6 +50,10 @@ impl StandingRefs for GitVcs {
         let restore_points = format!("{}/", RwvRef::Backup.namespace());
         let (store, spelled) = match at {
             RefAt::Branch(at) => return Ok(format!("{LOCAL_BRANCH_NAMESPACE}{}", at.branch)),
+            RefAt::Head { store, checkout } => {
+                let head = head_of(store, checkout)?;
+                return Ok(head.replace(HOME, "HEAD"));
+            }
             RefAt::Tag { tag, .. } => return Ok(format!("{tags}{tag}")),
             RefAt::RemoteCopy(at) => return Ok(remote_tracking(&at.remote, at.branch.as_str())),
             RefAt::RestorePoint { name, .. } => return Ok(format!("{restore_points}{name}")),
@@ -192,7 +199,10 @@ impl RefWrites for GitVcs {
         let mut names = Vec::new();
         let mut checkouts: Vec<&CheckoutAt> = Vec::new();
         let is_of_tables = store.0.join("reftable").is_dir();
-        for (one, checkout) in moves {
+        // One that is on no branch comes first, and git runs in it.
+        let is_lone = |(one, _): &&(RefMove, _)| matches!(one.at, RefAt::Head { .. });
+        let (lone, others): (Vec<_>, Vec<_>) = moves.iter().partition(is_lone);
+        for (one, checkout) in lone.into_iter().chain(others) {
             let name = self.full_name(&one.at)?;
             if name.contains('\0') {
                 return Err(VcsError::unreadable(
@@ -205,6 +215,24 @@ impl RefWrites for GitVcs {
             // By its HEAD git writes the log of a checkout that it doesn't run in,
             // which it can't write in tables. That it's still on this branch is
             // for the caller to see, once this is locked.
+            if let (RefAt::Head { .. }, Some(at), Some(from), Some(to)) =
+                (&one.at, checkout, &one.from, &one.to)
+            {
+                // Git takes its own HEAD under no other name, and in tables no
+                // other's under any.
+                let head = match checkouts.len() {
+                    1 => "HEAD".to_owned(),
+                    _ if is_of_tables => {
+                        let why = "it's on no branch, and in tables git moves the HEAD of only \
+                                   one checkout in one go";
+                        return Err(VcsError::unreadable(&at.0, why));
+                    }
+                    _ => head_of(store, at)?,
+                };
+                updates += &format!("{ITSELF}update {head}\0{to}\0{from}\0");
+                names.push(name);
+                continue;
+            }
             let by_its_head = checkout.filter(|_| checkouts.len() > 1 && !is_of_tables);
             if let (Some(at), Some(from), Some(to)) = (by_its_head, &one.from, &one.to) {
                 let head = head_of(store, at)?;
@@ -257,6 +285,27 @@ fn own_folder(store: &StoreAt, at: &Path) -> Result<PathBuf, VcsError> {
     Ok(of.git_dir.clone())
 }
 
+/// The commit that the checkout at `at` is on without a branch.
+fn lone_head(store: &StoreAt, at: &CheckoutAt) -> Result<Option<CommitId>, VcsError> {
+    if !at.0.is_dir() {
+        return Ok(None);
+    }
+    let layout = view::Layout {
+        dir: &at.0,
+        private_dir: &own_folder(store, &at.0)?,
+        common_dir: &store.0,
+    };
+    if view::symbolic_head(&layout, store.0.join("reftable").is_dir())?.is_some() {
+        return Ok(None);
+    }
+    let args = ["rev-parse", "--verify", "HEAD"];
+    let head = GitVcs::run_trimmed(args, &at.0)?;
+    super::records::commit_id(&head, &args, &at.0).map(Some)
+}
+
+/// What the HEAD of a store's own checkout is called in the others.
+const HOME: &str = "main-worktree/HEAD";
+
 /// The name that the HEAD of the checkout at `at` has in all others.
 fn head_of(store: &StoreAt, at: &CheckoutAt) -> Result<String, VcsError> {
     let folder = CanonicalPath::of(&own_folder(store, &at.0)?).into_path_buf();
@@ -264,7 +313,7 @@ fn head_of(store: &StoreAt, at: &CheckoutAt) -> Result<String, VcsError> {
     let linked = folder.strip_prefix(store.as_path().join("worktrees"));
     Ok(match linked.ok().and_then(Path::to_str) {
         Some(linked) => format!("worktrees/{linked}/HEAD"),
-        None => "main-worktree/HEAD".to_owned(),
+        None => HOME.to_owned(),
     })
 }
 

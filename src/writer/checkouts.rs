@@ -93,7 +93,7 @@ impl OfIndex {
     }
 
     pub(super) fn store(&self) -> &StoreAt {
-        &self.of.branch.at.store
+        self.of.head.at.store()
     }
 
     fn aside(&self, id: &str) -> Aside {
@@ -143,7 +143,7 @@ impl Run<'_, '_> {
     /// Lay the new texts of `it` aside, as the VCS writes them.
     pub(super) fn lay_checkout(&self, it: &OfCheckout, id: &str) -> Result<(), String> {
         let new = Aside::within(&it.at.0, id).new_texts();
-        let (files, to) = (self.writer.files, &it.branch.to);
+        let (files, to) = (self.writer.files, &it.head.to);
         let said = self
             .effects
             .make("lay the texts of a checkout aside", |by| {
@@ -911,7 +911,7 @@ mod tests {
                 ("goes", Stands::alike(None)),
                 ("staged", alike("answer\nother\n")),
             ]),
-            stays_staged: named(&[("goes", None), ("staged", of("mended\n"))]),
+            comes_to: named(&[("goes", Stands::alike(None)), ("staged", alike("mended\n"))]),
         };
         Sorts {
             at,
@@ -1102,8 +1102,9 @@ mod tests {
             ("conflict: it was changed", &|b, _| {
                 write(b, &[("conflict", b"edited\n")]);
             }),
-            ("conflict can't be in conflict and ready", &|_, named| {
-                named.stays_staged.insert("conflict".to_owned(), None);
+            ("conflict can't be in conflict and come", &|_, named| {
+                let none = Stands::alike(None);
+                named.comes_to.insert("conflict".to_owned(), none);
             }),
             ("conflict is in conflict, and no side", &|_, named| {
                 named
@@ -1118,8 +1119,8 @@ mod tests {
                 named.conflicts.get_mut("conflict").unwrap()[1] = submodule();
             }),
             ("staged: its text 2222", &|_, named| {
-                let staged = named.stays_staged.get_mut("staged").unwrap();
-                staged.as_mut().unwrap().id = "2".repeat(40);
+                let staged = named.comes_to.get_mut("staged").unwrap();
+                staged.index.as_mut().unwrap().id = "2".repeat(40);
             }),
             ("generated: its text 2222", &|_, named| {
                 let generated = named.taken_up.get_mut("generated").unwrap();
@@ -1153,7 +1154,7 @@ mod tests {
             let writer = weave.writer();
             let now = writer.snapshot();
             let asks = |now: &Snapshot<'_>, otherwise: &Otherwise| {
-                now.why_not_brought(&at, &main_of_b(&weave), &to, otherwise)
+                now.why_not_brought(&at, &main_of_b(&weave).into(), &to, otherwise)
             };
             assert_eq!(asks(&now, &otherwise), None);
             changes(&at.0, &mut otherwise);

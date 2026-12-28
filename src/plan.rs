@@ -170,11 +170,53 @@ pub enum Change<C = CommitId> {
     Clone(OfClone),
 }
 
-/// A checkout that stays on its branch, which moves with its files and index.
+/// What leads a checkout to its commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeadAt {
+    /// The branch it's on, which moves.
+    Branch(BranchAt),
+    /// It's on none, and its own HEAD moves.
+    Lone(StoreAt),
+}
+
+impl From<BranchAt> for HeadAt {
+    fn from(branch: BranchAt) -> Self {
+        Self::Branch(branch)
+    }
+}
+
+impl HeadAt {
+    pub(crate) fn store(&self) -> &StoreAt {
+        match self {
+            Self::Branch(branch) => &branch.store,
+            Self::Lone(store) => store,
+        }
+    }
+
+    pub(crate) fn in_store(self, store: StoreAt) -> Self {
+        match self {
+            Self::Branch(BranchAt { branch, .. }) => Self::Branch(BranchAt { store, branch }),
+            Self::Lone(_) => Self::Lone(store),
+        }
+    }
+
+    fn of(&self, at: &CheckoutAt) -> RefAt {
+        match self.clone() {
+            Self::Branch(branch) => RefAt::Branch(branch),
+            Self::Lone(store) => RefAt::Head {
+                store,
+                checkout: at.clone(),
+            },
+        }
+    }
+}
+
+/// A checkout that stays on its branch or on none, whose head moves with its
+/// files and index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OfCheckout<C = CommitId> {
     pub(crate) at: CheckoutAt,
-    pub(crate) branch: Between<BranchAt, C>,
+    pub(crate) head: Between<HeadAt, C>,
     /// Every path that changes, in its file or in the index.
     pub(crate) paths: BTreeMap<String, [Place; 2]>,
 }
@@ -184,9 +226,14 @@ impl<C> OfCheckout<C> {
         let turned = |(path, [from, to]): (String, [Place; 2])| (path, [to, from]);
         Self {
             at: self.at,
-            branch: self.branch.reversed(),
+            head: self.head.reversed(),
             paths: self.paths.into_iter().map(turned).collect(),
         }
+    }
+
+    /// The ref that moves with it.
+    pub(crate) fn moves(&self) -> RefAt {
+        self.head.at.of(&self.at)
     }
 
     /// Its paths as they were, or as they are to be.
@@ -219,7 +266,7 @@ impl<C> OfCheckout<C> {
     where
         C: PartialEq,
     {
-        let stays = self.branch.from == self.branch.to && !self.paths.is_empty();
+        let stays = self.head.from == self.head.to && !self.paths.is_empty();
         stays.then(|| {
             format!(
                 "{} stays on its commit, and rwv can't change only what is ready to commit there yet",
@@ -238,9 +285,10 @@ pub struct Otherwise {
     pub conflicts: BTreeMap<String, Stages>,
     /// What stands there now. Nothing in it has to be in a commit.
     pub taken_up: BTreeMap<String, Stands>,
-    /// What comes to stand there, in the file and in the index alike, for the
-    /// person to commit: `None` where they're to commit that it goes.
-    pub stays_staged: BTreeMap<String, Option<Tracked>>,
+    /// What comes to stand there, whatever the new commit has: a person's part
+    /// is in the file, and in the index too where it's staged. Both texts are
+    /// whole, and nothing is merged into them.
+    pub comes_to: BTreeMap<String, Stands>,
 }
 
 impl Otherwise {
@@ -270,10 +318,7 @@ impl Otherwise {
         let from = named(self.taken_up.get(path).cloned(), from);
         let stages = self.conflicts.get(path);
         let to = match (stages, to) {
-            (None, to) => {
-                let stays = self.stays_staged.get(path);
-                named(stays.map(|is| Stands::alike(is.clone())), to)
-            }
+            (None, to) => named(self.comes_to.get(path).cloned(), to),
             (Some(stages), Some(file)) => Place::InConflict {
                 file,
                 stages: stages.clone(),
@@ -298,22 +343,22 @@ impl Otherwise {
     fn names(&self, path: &str) -> bool {
         self.conflicts.contains_key(path)
             || self.taken_up.contains_key(path)
-            || self.stays_staged.contains_key(path)
+            || self.comes_to.contains_key(path)
     }
 
     /// Every text it names.
     fn texts(&self) -> impl Iterator<Item = &Tracked> {
-        let taken_up = self.taken_up.values().flat_map(|is| [&is.index, &is.file]);
-        let staged = taken_up.chain(self.stays_staged.values());
-        staged.chain(self.conflicts.values().flatten()).flatten()
+        let named = self.taken_up.values().chain(self.comes_to.values());
+        let named = named.flat_map(|is| [&is.index, &is.file]);
+        named.chain(self.conflicts.values().flatten()).flatten()
     }
 
     /// Every path it names, or why no checkout can stand so.
     fn paths(&self) -> Result<BTreeSet<&str>, String> {
         for (path, stages) in &self.conflicts {
-            if self.stays_staged.contains_key(path) {
+            if self.comes_to.contains_key(path) {
                 return Err(format!(
-                    "{path} can't be in conflict and ready to commit at once"
+                    "{path} can't be in conflict and come to a text of its own at once"
                 ));
             }
             if stages.iter().all(Option::is_none) {
@@ -324,7 +369,7 @@ impl Otherwise {
         }
         let named = self.conflicts.keys().chain(self.taken_up.keys());
         Ok(named
-            .chain(self.stays_staged.keys())
+            .chain(self.comes_to.keys())
             .map(String::as_str)
             .collect())
     }
@@ -469,13 +514,13 @@ impl<C: LeadsTo> Change<C> {
                     *now = to;
                 }
                 paths.retain(|_, [from, to]| !from.is_as(to));
-                let branch = Between {
-                    to: next.branch.to,
-                    ..one.branch
+                let head = Between {
+                    to: next.head.to,
+                    ..one.head
                 };
-                let stays = branch.from == branch.to && paths.is_empty();
+                let stays = head.from == head.to && paths.is_empty();
                 let at = one.at;
-                (!stays).then_some(Self::Checkout(OfCheckout { at, branch, paths }))
+                (!stays).then_some(Self::Checkout(OfCheckout { at, head, paths }))
             }
             (Self::Part(OfPart { sides, file }), Self::Part(next)) => {
                 let sides = joined(sides, next.sides.to);
@@ -584,7 +629,7 @@ pub struct Draft<C: LeadsTo> {
 enum Leads<C> {
     Ref(RefAt, Option<C>),
     File(FileAt, Option<Content>),
-    Checkout(CheckoutAt, BranchAt, C, Otherwise),
+    Checkout(CheckoutAt, HeadAt, C, Otherwise),
     Part(PartAt, Vec<Bytes>),
     Clone(Goes),
 }
@@ -625,9 +670,10 @@ impl<C: LeadsTo> Draft<C> {
         self.acts.push((asked, by_hand.to_owned(), only_if));
     }
 
-    /// Bring the checkout at `at`, which is on `branch`, to `to` with it.
-    pub fn brings(&mut self, at: CheckoutAt, branch: BranchAt, to: C) {
-        self.brings_otherwise(at, branch, to, Otherwise::default());
+    /// Bring the checkout at `at` to `to` with its branch, or by itself where it's
+    /// on none.
+    pub fn brings(&mut self, at: CheckoutAt, head: impl Into<HeadAt>, to: C) {
+        self.brings_otherwise(at, head, to, Otherwise::default());
     }
 
     /// As [`brings`](Self::brings), but for the paths that `otherwise` names.
@@ -635,11 +681,12 @@ impl<C: LeadsTo> Draft<C> {
     pub fn brings_otherwise(
         &mut self,
         at: CheckoutAt,
-        branch: BranchAt,
+        head: impl Into<HeadAt>,
         to: C,
         otherwise: Otherwise,
     ) {
-        self.leads.push(Leads::Checkout(at, branch, to, otherwise));
+        let head = head.into();
+        self.leads.push(Leads::Checkout(at, head, to, otherwise));
     }
 
     /// Have the key say `to` in the store's own config, one value after the
@@ -778,6 +825,10 @@ fn following<C: LeadsTo>(
     let (mut parts, mut with_parts) = (BTreeSet::new(), BTreeSet::new());
     for leads in draft.leads {
         let (change, stays) = match leads {
+            Leads::Ref(at @ RefAt::Head { .. }, _) => {
+                let why = format!("{at} moves only with the files there");
+                return Ok(Planned::Refused(why));
+            }
             Leads::Ref(at, to) => {
                 let at = snapshot::named(&at);
                 let from = asking.tip_as(&at)?;
@@ -792,12 +843,12 @@ fn following<C: LeadsTo>(
                 let sides = Between { at, from, to };
                 (Change::File(OfFile { sides, mode }), stays)
             }
-            Leads::Checkout(at, branch, to, otherwise) => {
-                let it = match brought(asking, &at, &branch, &to, &otherwise)? {
+            Leads::Checkout(at, head, to, otherwise) => {
+                let it = match brought(asking, &at, &head, &to, &otherwise)? {
                     Ok(it) => it,
                     Err(why) => return Ok(Planned::Refused(why)),
                 };
-                let stays = it.branch.from == it.branch.to;
+                let stays = it.head.from == it.head.to;
                 (Change::Checkout(it), stays)
             }
             Leads::Part(at, to) => {
@@ -819,7 +870,7 @@ fn following<C: LeadsTo>(
         let is_the_first = match &change {
             Change::Ref(it) => refs.insert(it.at.clone()),
             Change::File(it) => files.insert(snapshot::place_of(&it.sides.at.path())),
-            Change::Checkout(it) => refs.insert(RefAt::Branch(it.branch.at.clone())),
+            Change::Checkout(it) => refs.insert(it.moves()),
             Change::Part(it) => {
                 with_parts.insert(snapshot::place_of(&it.sides.at.file()));
                 parts.insert(it.sides.at.thing())
@@ -835,7 +886,7 @@ fn following<C: LeadsTo>(
             return Ok(Planned::Refused(format!("{thing} was given two ends")));
         }
         if let Change::Checkout(it) = &change {
-            led.insert(Thing::Ref(RefAt::Branch(it.branch.at.clone())));
+            led.insert(Thing::Ref(it.moves()));
         }
         led.insert(thing);
         changes.extend((!stays).then_some(change));
@@ -925,30 +976,28 @@ fn act<C: LeadsTo>(
     }))
 }
 
-/// What brings a checkout to `to`, or why nothing can. The checkout is on the
-/// branch, alone, and every path to be written stands as the commit has it, or
+/// What brings a checkout to `to`, or why nothing can. The checkout is on its
+/// branch, alone, or on none as `head` says, and every path to be written stands as the commit has it, or
 /// as `otherwise` says.
 fn brought<C: LeadsTo>(
     asking: &Snapshot<'_>,
     at: &CheckoutAt,
-    branch: &BranchAt,
+    head: &HeadAt,
     to: &C,
     otherwise: &Otherwise,
 ) -> Result<Result<OfCheckout<C>, String>, Unread> {
     let at = snapshot::checkout_named(at);
-    let RefAt::Branch(branch) = snapshot::named(&RefAt::Branch(branch.clone())) else {
-        unreachable!("naming a branch leaves it one");
-    };
-    let of = RefAt::Branch(branch.clone());
+    let head = snapshot::head_named(head);
+    let of = head.of(&at);
     let Some(from) = asking.tip_as::<C>(&of)? else {
-        return Ok(Err(format!("{of} isn't there")));
+        return Ok(Err(format!("{of} {}", snapshot::isnt_there(&of))));
     };
     let on_it = asking.in_use(&of)?;
-    if let Some(why) = snapshot::isnt_there_alone(&on_it, &at) {
+    if let Some(why) = snapshot::isnt_there_alone(&of, &on_it, &at) {
         return Ok(Err(format!("{of} {why}")));
     }
     let ends: [Commit; 2] = [from.clone().into(), to.clone().into()];
-    let store = &branch.store;
+    let store = head.store();
     let paths = match asking.places(store, ends.each_ref().map(Commit::files), otherwise)? {
         Ok(places) => places,
         Err(why) => return Ok(Err(format!("{at}: {why}"))),
@@ -958,12 +1007,8 @@ fn brought<C: LeadsTo>(
         Err(why) => return Ok(Err(why)),
     };
     let to = to.clone();
-    let branch = Between {
-        at: branch,
-        from,
-        to,
-    };
-    let it = OfCheckout { at, branch, paths };
+    let head = Between { at: head, from, to };
+    let it = OfCheckout { at, head, paths };
     Ok(match it.only_staged() {
         Some(why) => Err(why),
         None => Ok(it),
@@ -1007,9 +1052,9 @@ impl OfCheckout<Commit> {
         made: &[CommitId],
     ) -> Result<Result<OfCheckout, String>, Unread> {
         let (at, mut paths) = (self.at, self.paths);
-        let store = &self.branch.at.store;
+        let store = self.head.at.store();
         let mut news = BTreeMap::new();
-        for (n, side) in [&self.branch.from, &self.branch.to].into_iter().enumerate() {
+        for (n, side) in [&self.head.from, &self.head.to].into_iter().enumerate() {
             let Commit::New(new) = side else {
                 continue;
             };
@@ -1024,8 +1069,8 @@ impl OfCheckout<Commit> {
                 let looked_at = n == 1 && known.is_some();
                 let mut places = known
                     .or_else(|| news.remove(&path))
-                    .unwrap_or_else(|| [planned.clone(), planned]);
-                if let Err(why) = places[n].has_become(is) {
+                    .unwrap_or_else(|| [planned.clone(), planned.clone()]);
+                if let Err(why) = places[n].has_become(&planned, is) {
                     return Ok(Err(format!("{at}: {path}: {why}")));
                 }
                 match looked_at {
@@ -1044,13 +1089,13 @@ impl OfCheckout<Commit> {
         if let Some(why) = changes_places_with_a_submodule(&paths) {
             return Ok(Err(format!("{at}: {why}")));
         }
-        let Between { at: of, from, to } = self.branch;
-        let branch = Between {
+        let Between { at: of, from, to } = self.head;
+        let head = Between {
             at: of,
             from: from.once_made(made),
             to: to.once_made(made),
         };
-        Ok(Ok(OfCheckout { at, branch, paths }))
+        Ok(Ok(OfCheckout { at, head, paths }))
     }
 }
 
@@ -1060,11 +1105,11 @@ impl Snapshot<'_> {
     pub fn why_not_brought<C: LeadsTo>(
         &self,
         at: &CheckoutAt,
-        branch: &BranchAt,
+        head: &HeadAt,
         to: &C,
         otherwise: &Otherwise,
     ) -> Option<String> {
-        match brought(self, at, branch, to, otherwise) {
+        match brought(self, at, head, to, otherwise) {
             Ok(it) => it.err(),
             Err(unread) => Some(snapshot::said(&unread)),
         }
@@ -1136,7 +1181,7 @@ fn clash<C: LeadsTo>(
             Change::File(other) => it.has(&other.sides.at.path()),
             Change::Part(other) => it.has(&other.sides.at.file()),
             Change::Clone(other) => other.places().any(|at| it.meets(at)),
-            Change::Checkout(other) => it.has(&other.at.0) || it.has(&other.branch.at.store.0),
+            Change::Checkout(other) => it.has(&other.at.0) || it.has(&other.head.at.store().0),
         });
         if let Some((_, other)) = meets.next() {
             let (one, other) = (change.thing(), other.thing());
@@ -1226,7 +1271,7 @@ pub fn taking_back(
     for change in changes.into_iter().rev() {
         match &change {
             Change::Ref(it) => drop(asking.in_use(&it.at)?),
-            Change::Checkout(it) => drop(asking.in_use(&RefAt::Branch(it.branch.at.clone()))?),
+            Change::Checkout(it) => drop(asking.in_use(&it.moves())?),
             Change::File(_) | Change::Part(_) => {}
             Change::Clone(it) => {
                 match clones::back(&asking, it)? {
@@ -1275,7 +1320,7 @@ impl<C: LeadsTo> Plan<C> {
             let Change::Checkout(it) = change else {
                 continue;
             };
-            let mut comes: Vec<Commit> = vec![it.branch.to.clone().into()];
+            let mut comes: Vec<Commit> = vec![it.head.to.clone().into()];
             while let Some(commit) = comes.pop() {
                 if let Commit::New(new) = commit {
                     made_in[new.n].get_or_insert(&it.at);
@@ -1529,10 +1574,16 @@ impl<C: LeadsTo> Change<C> {
                     });
                     tip + &otherwise.collect::<String>()
                 };
-                let from = side(&it.branch.from, it.side(0));
-                let to = side(&it.branch.to, it.side(1));
-                let (at, paths) = (&it.branch.at.branch, it.paths.len());
-                (from, format!("{to}, on {at}, with {paths} paths"))
+                let from = side(&it.head.from, it.side(0));
+                let to = side(&it.head.to, it.side(1));
+                let on = match &it.head.at {
+                    HeadAt::Branch(at) => at.branch.as_str(),
+                    HeadAt::Lone(_) => "no branch",
+                };
+                (
+                    from,
+                    format!("{to}, on {on}, with {} paths", it.paths.len()),
+                )
             }
             Self::Part(it) => (texts(&it.sides.from), texts(&it.sides.to)),
             Self::Clone(it) => it.said(),

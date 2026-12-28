@@ -94,11 +94,15 @@ impl Place {
         of_both.chain(of_stages)
     }
 
-    /// Have the commit it's of bring `is` there instead.
-    pub(crate) fn has_become(&mut self, is: Self) -> Result<(), String> {
+    /// Have the commit it's of bring `is` there instead of what was `planned`.
+    pub(crate) fn has_become(&mut self, planned: &Self, is: Self) -> Result<(), String> {
         match self {
-            Self::Named(_) => {}
-            Self::Committed(_) | Self::Submodule(_) => *self = is,
+            Self::Named(_) if !self.is_as(planned) => {
+                let why = "it was changed as the commit was made, and a text of its own is to \
+                           stand there that knows nothing of that";
+                return Err(why.to_owned());
+            }
+            Self::Named(_) | Self::Committed(_) | Self::Submodule(_) => *self = is,
             Self::InConflict { file, .. } => {
                 let why = "it's in conflict, and the new commit has no file there";
                 *file = is.file().cloned().ok_or(why)?;
