@@ -1085,6 +1085,7 @@ impl Run<'_, '_> {
             };
             ended.push(self.end(&mut doing, &ways, Vec::new())?);
         }
+        self.clear_nobodys_locks();
         Ok(())
     }
 

@@ -303,9 +303,9 @@ pub(super) fn clear_copies(_: &Numbered, was: &Path, new: &Path) -> std::io::Res
 /// With what a git that was killed left at `new`, and a run at `was`.
 fn clear_all_of(was: &Path, new: &Path) -> std::io::Result<()> {
     for file in [was, new] {
-        for file in [file, &with_end(file, ".lock"), &with_end(file, ".old")] {
-            if exists(file)? {
-                durable_file::remove_named(file)?;
+        for file in ["", ".lock", ".old", ".held"].map(|end| with_end(file, end)) {
+            if exists(&file)? {
+                durable_file::remove_named(&file)?;
             }
         }
     }

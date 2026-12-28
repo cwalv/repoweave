@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 pub(super) struct GitsFile {
     at: PathBuf,
     lock: PathBuf,
-    /// Where the lock waits until it's needed.
+    /// Where the lock waits, by a name that locks nothing: a kill may leave it.
     laid: PathBuf,
     /// The entry it's of, by which it's told from anybody else's.
     id: String,
@@ -32,26 +32,17 @@ impl GitsFile {
     }
 
     fn new(at: PathBuf, id: &str) -> Self {
-        let lock = disk::with_end(&at, ".lock");
-        let name = lock.file_name().unwrap_or_default();
+        let was = Aside::beside(&at, id).texts_before();
         Self {
-            laid: Aside::beside(&at, id).texts_before().join(name),
+            laid: disk::with_end(&was.join(at.file_name().unwrap_or_default()), ".held"),
             id: id.to_owned(),
-            lock,
+            lock: disk::with_end(&at, ".lock"),
             at,
         }
     }
 
-    /// The entry that has it locked and its process, `None` where that is
-    /// anybody else's lock.
-    fn holder(&self) -> Option<(String, String)> {
-        let text = std::fs::read_to_string(&self.lock).ok()?;
-        let (id, process) = text.strip_prefix("rwv ")?.split_once('\n')?;
-        Some((id.to_owned(), process.to_owned()))
-    }
-
     pub(super) fn is_locked_by_us(&self) -> bool {
-        self.holder().is_some_and(|(id, _)| id == self.id)
+        holder(&self.lock).is_some_and(|(id, _)| id == self.id)
     }
 
     /// A lock of anybody else's stays.
@@ -92,41 +83,50 @@ impl GitsFile {
     }
 }
 
+/// The entry that `lock` is of and its process, `None` where it's no run's.
+fn holder(lock: &Path) -> Option<(String, String)> {
+    let text = std::fs::read_to_string(lock).ok()?;
+    let (id, process) = text.strip_prefix("rwv ")?.split_once('\n')?;
+    Some((id.to_owned(), process.to_owned()))
+}
+
 impl Run<'_, '_> {
-    /// One that a killed run of the same entry left counts as taken. Claimed is
-    /// the store already, so one with a run's words whose process is gone and
-    /// whose entry never came waits for nobody.
+    /// One that a killed run of the same entry left counts as taken.
     pub(super) fn lock(&self, file: &GitsFile) -> Result<(), String> {
-        let text = format!("rwv {}\n{}", file.id, liveness::holder_body());
-        for last in [false, true] {
-            if file.is_locked_by_us() {
-                return Ok(());
-            }
-            self.effects
-                .make("lay a lock", |by| {
-                    disk::lay_lock(by, &file.laid, text.as_bytes())
-                })
-                .map_err(|e| format!("{}: {e:#}", file.laid.display()))?;
-            let locked = self.effects.make("lock git's file", |by| {
-                disk::put(by, &file.laid, &file.lock, None)
-            });
-            let Err(why) = locked else { return Ok(()) };
-            let is_nobodys = file.holder().is_some_and(|(of, process)| {
-                let entry = self.entries.file_of(&of);
-                liveness::holder_is_gone(&process) && matches!(disk::exists(&entry), Ok(false))
-            });
-            let lock = file.lock.display();
-            if last || !is_nobodys {
-                return Err(match disk::exists(&file.lock) {
-                    Ok(true) => {
-                        format!("{lock} stands there, which can be removed once no git runs there")
-                    }
-                    _ => format!("{lock}: {why}"),
-                });
-            }
-            self.clear_if_there(&file.lock)
-                .map_err(|e| format!("{lock}: {e:#}"))?;
+        if file.is_locked_by_us() {
+            return Ok(());
         }
-        Ok(())
+        let text = format!("rwv {}\n{}", file.id, liveness::holder_body());
+        self.effects
+            .make("lay a lock", |by| {
+                disk::lay_lock(by, &file.laid, text.as_bytes())
+            })
+            .map_err(|e| format!("{}: {e:#}", file.laid.display()))?;
+        let locked = self.effects.make("lock git's file", |by| {
+            disk::put(by, &file.laid, &file.lock, None)
+        });
+        let lock = file.lock.display();
+        locked.map_err(|why| match disk::exists(&file.lock) {
+            Ok(true) => format!("{lock} stands there, which can be removed once no git runs there"),
+            _ => format!("{lock}: {why}"),
+        })
+    }
+
+    /// Remove each lock of a run that was killed before its entry came, in the
+    /// stores this one has claimed, where no other puts its own in that place.
+    pub(super) fn clear_nobodys_locks(&self) {
+        for claim in &self.held.borrow().0 {
+            let store = claim.path().parent().unwrap_or(Path::new(""));
+            let linked = std::fs::read_dir(store.join("worktrees"));
+            let linked = linked.into_iter().flatten().flatten();
+            let linked = linked.map(|it| it.path().join("index.lock"));
+            let locks = linked.chain(["index.lock", "config.lock"].map(|name| store.join(name)));
+            for (lock, (of, process)) in locks.filter_map(|it| holder(&it).map(|of| (it, of))) {
+                let entry = disk::exists(&self.entries.file_of(&of));
+                if liveness::holder_is_gone(&process) && matches!(entry, Ok(false)) {
+                    let _ = self.clear_if_there(&lock);
+                }
+            }
+        }
     }
 }

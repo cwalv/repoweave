@@ -19,6 +19,7 @@ mod tests {
     mod drifted;
     mod filters;
     mod line_endings;
+    mod locks;
     mod lone;
     mod manifest;
     mod quick;
@@ -53,6 +54,7 @@ mod tests {
     const UNTRACKED: &str = "untracked";
     const LONE: &str = "lone";
     const DRIFTED: &str = "drifted to ";
+    const LOCKED: &str = "locked";
     const TOLD: &str = "told";
     const STOP: &str = "RWV_TEST_WRITER_STOP";
     const DIES: &str = "RWV_TEST_WRITER_DIES";
@@ -268,6 +270,9 @@ mod tests {
                     draft.moves(weave.of_origin("a", branch), Some(two.clone()));
                 }
             });
+        }
+        if name == LOCKED {
+            return locks::tests::plan(weave);
         }
         if name == STORES {
             return weave.plan(|draft| weave.sample_of_stores(draft));

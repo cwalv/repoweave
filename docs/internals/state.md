@@ -103,7 +103,8 @@ A store's `config` and a checkout's `index` change as git changes them, under
 `config.lock` and `index.lock` and by one move over them
 (`src/writer/gits_file.rs`). Such a lock says "rwv", the entry and the process,
 so one that a killed run left is told from git's. The end of the entry removes
-it, and till then git writes nothing in that file.
+it, and till then git writes nothing in that file. Where the run died before its
+entry stood, the next run that claims the store removes it.
 
 ## Refs
 
