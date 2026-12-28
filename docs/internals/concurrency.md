@@ -384,6 +384,35 @@ silent false attestation into a loud retry. Prevention is neither required nor
 attempted: the edit itself may be entirely legitimate; only the stale record of
 it is a defect.
 
+## What a plan judges
+
+A verb that goes through the writer (`src/writer.rs`) plans from looks at the
+disk that a person or git may overtake. What it asks the `Snapshot` is asked
+again under the writer's claims, and where an answer is another by then it plans
+anew. A look of its own is safe only where the thing was asked for *before* it: a
+change that comes earlier shows in the look, a later one under the claims.
+
+`Snapshot::judged` (`src/plan/snapshot.rs`) holds that order. It gives a judge an
+`Asked`, and where the judge needs what nobody asked for, that is asked for and
+the judge runs again. So a judge of a person's text takes `&Asked`, asks it for
+every file it may have a word on, and has no effect of its own.
+
+What `src/setter/` reads without it, and why that may stay so:
+
+| Read | If it changes in between |
+|---|---|
+| the commit's texts, by the commit's id | nobody can change them |
+| the index: `recorded`, `is_intended_only`, `keep_below` | the plan's own question about each path it changes covers index and file |
+| what a move of the branch left behind: `left_by_a_move` | each such file is in the plan with its old text, so the same question covers it |
+| whether a path is a link, or lies behind one: `links_among` | a file is asked for by its place, which a link changes; what lies above a path is part of the plan's question |
+| a stopped operation: `refuse_commit_mid_operation` | the plan's question asks it again wherever the checkout changes |
+| the text behind a link | rwv writes nothing there: only the warning is old |
+| the members' folders and manifests, `.gitignore` | rwv's part of a file is a little old; the text around it is the one asked for |
+| which project the root shows, which links stay, whether a link's file is there | a link of rwv's too many or too few, until the next `rwv materialize` |
+| what is only told: old lock files, what stays uncommitted | a sentence is old |
+
+A read that fits no row goes through `Asked`.
+
 ## Advisory refusals
 
 Where an in-flight-operation marker exists, a verb that would interleave with

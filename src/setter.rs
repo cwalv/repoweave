@@ -307,7 +307,6 @@ impl ProjectAt<'_> {
         was: &Manifest,
         [committed, file]: [&Manifest; 2],
     ) -> anyhow::Result<Beside> {
-        let ledger = self.ledger(asking)?;
         let session = &WorkspaceSession::new(self.root);
         let to = |then| ProjectFiles::new(self.vcs, session, self.project, was, then);
         let (in_commit, on_disk) = (to(committed), to(file));
@@ -334,7 +333,7 @@ impl ProjectAt<'_> {
             authored.told.extend(links.told);
             links.recorded
         });
-        self.notes(draft, ledger, &on_disk, &authored, surfaced)?;
+        self.notes(asking, draft, &on_disk, &authored, surfaced.as_ref())?;
         Ok(Beside {
             authored,
             lacks_a_member,
@@ -352,10 +351,12 @@ mod tests {
     use super::*;
     use crate::manifest::{RepoPath, SubmoduleRecursion};
     use crate::owned_state::LedgerClaim;
+    use crate::plan::{Bytes, Content, FileAt};
     use crate::refusal::RefusalKind;
     use crate::tree_path::TreePath;
     use crate::vcs::{BackupName, CheckoutView, CommitId, Paths, Stands, TreeId, VcsError};
-    use crate::whose::change::StoreAt;
+    use crate::whose::change::{PathAt, StoreAt};
+    use crate::whose::regions;
     use crate::writer::on_disk::sample::git;
     use std::cell::Cell;
     use std::collections::{BTreeMap, BTreeSet};
@@ -1003,9 +1004,73 @@ mod tests {
 
         weave.set_while(&SavesAs::it_asks("passes_over", &save));
 
-        let changed = crate::whose::regions::changed(vcs.as_ref(), &files, &weave.root).unwrap();
+        let changed = regions::changed_unplanned(vcs.as_ref(), &files, &weave.root).unwrap();
         let left = changed.left.iter().map(|left| left.path().to_string());
         assert_eq!(left.collect::<Vec<_>>(), ["Cargo.toml"]);
+    }
+
+    #[test]
+    fn a_text_that_is_had_after_the_judging_is_the_one_that_was_judged() {
+        let weave = Weave::made();
+        std::fs::create_dir_all(weave.root.join(LIB)).unwrap();
+        let part = "[workspace]\n# managed by rwv\nmembers = [\"github/acme/old\"]\n";
+        weave.write("Cargo.toml", part);
+        let (vcs, project) = (crate::vcs::project_vcs(), ProjectName::new("demo").unwrap());
+        let session = WorkspaceSession::new(&weave.root);
+        let is = Manifest::from_path(&weave.project.join(Manifest::FILE_NAME)).unwrap();
+        let files = ProjectFiles::new(vcs.as_ref(), &session, &project, &is, &is);
+        crate::whose::notes::authored(&files, &[]).unwrap();
+        let ledger = LedgerHeld::from_now(&weave.project).unwrap();
+        let ctx = WorkspaceContext::resolve_invocation(&weave.root, None).unwrap();
+        let writer = crate::open_entries::writer(ctx.weave_root(), vcs.as_ref(), &ledger);
+        let asking = writer.snapshot();
+
+        let judge = |asked: &_| regions::changed(asked, vcs.as_ref(), &files, &weave.root);
+        let changed = asking.judged(&judge).unwrap();
+        weave.write("Cargo.toml", &part.replace("old", "mine"));
+
+        assert!(changed.left.is_empty());
+        let file = PathAt::new(files.at(), "Cargo.toml");
+        let text = asking.content_of(&FileAt::InCheckout(file)).unwrap();
+        assert_eq!(text, Some(Content::Text(Bytes(part.into()))));
+    }
+
+    #[test]
+    fn of_a_file_that_is_a_link_the_older_note_stays() {
+        const FILE: &str = "Cargo.toml";
+        let weave = Weave::made();
+        let lib = weave.root.join(LIB);
+        std::fs::create_dir_all(&lib).unwrap();
+        let package = "[package]\nname = \"lib\"\nversion = \"0.0.0\"\n";
+        std::fs::write(lib.join(FILE), package).unwrap();
+        weave.set(false).unwrap();
+        let file = weave.project.join(FILE);
+        let as_rwv_writes_it = std::fs::read_to_string(&file).unwrap();
+        let older = as_rwv_writes_it.replace(LIB, "github/acme/old");
+        assert_ne!(older, as_rwv_writes_it);
+        weave.write(FILE, &older);
+        let (vcs, project) = (crate::vcs::project_vcs(), ProjectName::new("demo").unwrap());
+        let session = WorkspaceSession::new(&weave.root);
+        let is = Manifest::from_path(&weave.project.join(Manifest::FILE_NAME)).unwrap();
+        let files = ProjectFiles::new(vcs.as_ref(), &session, &project, &is, &is);
+        crate::whose::notes::authored(&files, &[]).unwrap();
+        let theirs = weave.root.join("theirs.toml");
+        std::fs::write(&theirs, &as_rwv_writes_it).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        crate::symlink::create(&theirs, &file, crate::symlink::LinkTarget::File).unwrap();
+        weave.commit("a link");
+        let noted = || {
+            let ledger = crate::owned_state::ledger_path(&weave.project);
+            let ledger = ledger.read_to_string().unwrap();
+            let ledger: serde_json::Value = serde_json::from_str(&ledger).unwrap();
+            ledger["last-wrote"]["regions"][FILE].clone()
+        };
+        let before = noted();
+        assert!(before.is_object(), "{before}");
+
+        weave.set(true).unwrap();
+
+        assert_eq!(noted(), before);
     }
 
     #[test]

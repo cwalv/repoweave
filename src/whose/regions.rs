@@ -1,7 +1,7 @@
 //! What is asked before the integrations write their parts of the files a
 //! person edits too.
 
-use super::change::{Change, Region, RegionAt, RegionDeed, RootAt, Words};
+use super::change::{Change, PathAt, Region, RegionAt, RegionDeed, RootAt, Words};
 use super::facts::{Digest, Facts, Folder, PathTexts, Text, TextKind, Texts, Written};
 use super::facts::{Parts, Staged, Versions};
 use super::parts::ProjectFiles;
@@ -9,7 +9,9 @@ use super::pins::doubts;
 use super::readers::texts;
 use super::{judge, weave, Hold, Verdict};
 use crate::manifest::RepoPath;
-use crate::owned_state::own_texts;
+use crate::owned_state::{own_texts, own_texts_asked, OwnTexts};
+use crate::plan::snapshot::{Asked, Seen};
+use crate::plan::FileAt;
 use crate::tree_path::TreePath;
 use crate::vcs::{Vcs, VcsErrorKind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -156,26 +158,64 @@ pub(crate) struct Changed {
     pub(crate) handed_over: Vec<RegionAt>,
 }
 
+/// Those of the files that have a text of their own: rwv writes to no other.
 pub(crate) fn changed(
+    asked: &Asked,
     vcs: &dyn Vcs,
     files: &ProjectFiles<'_>,
     root: &Path,
 ) -> anyhow::Result<Changed> {
-    let mut asked = BTreeMap::new();
-    let noted = own_texts(&files.at().0)?.regions;
+    let noted = own_texts_asked(asked, &files.at().0)?;
+    let mut with_text = BTreeSet::new();
+    // Each file, though its part be as noted: who takes the text only after this is
+    // then given the one that was judged.
+    for path in files.with_parts() {
+        let file = PathAt::new(files.at(), TreePath::of_text(path));
+        if matches!(asked.text(&FileAt::InCheckout(file.clone())), Seen::Is(_)) {
+            with_text.insert(file);
+        }
+    }
+    if asked.lacks_any() {
+        return Ok(Changed::default());
+    }
+    changed_among(vcs, files, root, noted, &|file| with_text.contains(file))
+}
+
+/// [`changed`] for a verb that writes as it goes, and so has no plan that could
+/// be made anew where somebody changes a file meanwhile.
+pub(crate) fn changed_unplanned(
+    vcs: &dyn Vcs,
+    files: &ProjectFiles<'_>,
+    root: &Path,
+) -> anyhow::Result<Changed> {
+    changed_among(vcs, files, root, own_texts(&files.at().0)?, &|_| true)
+}
+
+fn changed_among(
+    vcs: &dyn Vcs,
+    files: &ProjectFiles<'_>,
+    root: &Path,
+    noted: OwnTexts,
+    is_judged: &dyn Fn(&PathAt) -> bool,
+) -> anyhow::Result<Changed> {
+    let mut parts = BTreeSet::new();
+    let noted = noted.regions;
     let has_notes = crate::owned_state::ledger_path(&files.at().0).exists();
     for (of, stands) in files.standing()? {
         let Written::Region(at) = of else { continue };
         let Region::Managed(integration) = &at.region else {
             continue;
         };
+        if !is_judged(&at.file) {
+            continue;
+        }
         let of_file = at.file.path.as_text().and_then(|path| noted.get(path));
         let last = of_file.and_then(|of_file| of_file.get(integration)?.as_ref());
         if last.map(Digest::recorded).as_ref() != Some(&stands) {
-            asked.insert(at, stands);
+            parts.insert(at);
         }
     }
-    if asked.is_empty() {
+    if parts.is_empty() {
         return Ok(Changed::default());
     }
     let (at, folder) = (files.at(), Folder(files.at().0.clone()));
@@ -191,7 +231,7 @@ pub(crate) fn changed(
     facts.texts.take(at.clone(), read);
     let mut changes = Vec::new();
     let mut words = Words::default();
-    for region in asked.into_keys() {
+    for region in parts {
         let Some(path) = region.file.path.as_text() else {
             continue;
         };

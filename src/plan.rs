@@ -1809,7 +1809,8 @@ mod tests {
     use crate::whose::change::RootAt;
     use crate::whose::change::{CheckoutAt, PathAt, Region};
     use crate::writer::on_disk::sample::{plan_of, text, Kind, Weave};
-    use snapshot::Answer;
+    use snapshot::{Answer, Seen};
+    use std::cell::Cell;
 
     fn weave() -> (tempfile::TempDir, Weave) {
         let dir = crate::tempdir().unwrap();
@@ -1940,6 +1941,65 @@ mod tests {
         let of_such = said.filter(|said| said.contains("can't be read: no file here"));
         assert_eq!(of_such.count(), 2, "{plan}");
         writer.write(&plan, &weave.typed("write")).this.unwrap();
+    }
+
+    #[test]
+    fn what_a_judge_lacks_is_asked_for_and_judged_anew() {
+        let (_dir, weave) = weave();
+        let (file, rounds) = (weave.file("changes"), Cell::new(0));
+        let plan = planned::<CommitId>(&weave.writer().snapshot(), &|now, draft| {
+            let judged = now.judged(&|asked| {
+                rounds.set(rounds.get() + 1);
+                Ok(match asked.text(&file) {
+                    Seen::Is(text) => text.map(<[u8]>::to_vec),
+                    _ => None,
+                })
+            });
+            assert_eq!(judged.unwrap().as_deref(), Some(&b"old"[..]));
+            Ok(Planned::Plan(draft))
+        });
+        let relies_on = made(plan).to_string();
+        assert!(relies_on.contains(&file.to_string()), "{relies_on}");
+        assert_eq!(rounds.get(), 2);
+    }
+
+    #[test]
+    fn a_judge_that_names_a_file_through_a_link_to_its_folder_gets_what_stands_there() {
+        let (dir, weave) = weave();
+        let link = dir.path().join("link");
+        let kind = crate::symlink::LinkTarget::Directory;
+        crate::symlink::create(&weave.dir.join("a"), &link, kind).unwrap();
+        let file = FileAt::InCheckout(PathAt::new(&CheckoutAt(link), "f"));
+        let judged = weave.writer().snapshot().judged(&|asked| {
+            let is_file = matches!(asked.place(&file), Seen::Is(Some(Content::Text(_))));
+            Ok((is_file, matches!(asked.text(&file), Seen::Is(Some(_)))))
+        });
+        assert_eq!(judged.unwrap(), (true, true));
+    }
+
+    #[test]
+    fn a_judge_that_asks_for_something_new_each_time_is_an_error() {
+        let (_dir, weave) = weave();
+        let rounds = Cell::new(0);
+        let judged = weave.writer().snapshot().judged(&|asked| {
+            rounds.set(rounds.get() + 1);
+            asked.place(&weave.file(&format!("new-{}", rounds.get())));
+            Ok(())
+        });
+        let why = judged.unwrap_err().to_string();
+        assert!(why.contains("never has all it asks for"), "{why}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_has_a_place_and_no_text() {
+        let (_dir, weave) = weave();
+        let link = weave.file("link");
+        let judged = weave.writer().snapshot().judged(&|asked| {
+            let place = matches!(asked.place(&link), Seen::Is(Some(Content::Link(_))));
+            Ok((place, matches!(asked.text(&link), Seen::Cannot(_))))
+        });
+        assert_eq!(judged.unwrap(), (true, true));
     }
 
     #[test]

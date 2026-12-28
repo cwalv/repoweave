@@ -39,6 +39,8 @@
 
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoPath};
 use crate::path_spelling::{weave_relative, wire_path, CanonicalPath};
+use crate::plan::snapshot::{Asked, Seen};
+use crate::plan::FileAt;
 use crate::refusal::RefusalKind;
 use crate::state_file::{StateFile, StatePath};
 use crate::vcs::CommitId;
@@ -538,6 +540,57 @@ pub fn surfaced_links(dir: &Path) -> anyhow::Result<BTreeSet<String>> {
     Ok(read_ledger(dir)?.surfaced_links)
 }
 
+/// `dir`'s ledger as a place that a plan can ask for.
+pub(crate) fn ledger_at(dir: &Path) -> FileAt {
+    let ledger = ledger_path(dir).only_rwv_writes();
+    FileAt::Own(ledger.expect("nobody but rwv writes the ledger"))
+}
+
+/// `dir`'s ledger for a plan that is made from it: it was asked for before.
+fn read_ledger_asked(asked: &Asked, dir: &Path) -> anyhow::Result<Ledger> {
+    match asked.place(&ledger_at(dir)) {
+        Seen::NotYet => Ok(Ledger::default()),
+        Seen::Is(_) | Seen::Cannot(_) => read_ledger(dir),
+    }
+}
+
+/// [`surfaced_links`] for a plan that is made from them.
+///
+/// ```no_run
+/// use repoweave::owned_state::surfaced_links_asked;
+/// use repoweave::plan::snapshot::Snapshot;
+/// use std::path::Path;
+/// fn judges(asking: &Snapshot<'_>, dir: &Path) {
+///     let _links = asking.judged(&|asked| surfaced_links_asked(asked, dir));
+/// }
+/// ```
+///
+/// Nothing is judged before it was asked for:
+///
+/// ```compile_fail
+/// use repoweave::owned_state::surfaced_links_asked;
+/// use repoweave::plan::snapshot::Snapshot;
+/// use std::path::Path;
+/// fn judges(asking: &Snapshot<'_>, dir: &Path) {
+///     let _links = surfaced_links_asked(asking, dir);
+/// }
+/// ```
+///
+/// And nobody but the snapshot says what was:
+///
+/// ```compile_fail
+/// use repoweave::owned_state::surfaced_links_asked;
+/// use repoweave::plan::snapshot::Asked;
+/// use std::path::Path;
+/// fn judges(dir: &Path) {
+///     let forged = Asked { relied: Vec::new(), lacks: Default::default() };
+///     let _links = surfaced_links_asked(&forged, dir);
+/// }
+/// ```
+pub fn surfaced_links_asked(asked: &Asked, dir: &Path) -> anyhow::Result<BTreeSet<String>> {
+    Ok(read_ledger_asked(asked, dir)?.surfaced_links)
+}
+
 /// Record `links` as the weave-root links rwv holds surfaced into `dir`,
 /// replacing what the ledger recorded. Writes nothing when that is already
 /// the record, so a directory rwv never surfaced into gains no ledger. A
@@ -562,6 +615,11 @@ pub(crate) fn own_texts(dir: &Path) -> anyhow::Result<OwnTexts> {
     Ok(read_ledger(dir)?.last_wrote)
 }
 
+/// [`own_texts`] for a plan that is made from them.
+pub(crate) fn own_texts_asked(asked: &Asked, dir: &Path) -> anyhow::Result<OwnTexts> {
+    Ok(read_ledger_asked(asked, dir)?.last_wrote)
+}
+
 pub(crate) fn edit_own_texts(dir: &Path, edit: impl FnOnce(&mut OwnTexts)) -> anyhow::Result<()> {
     LedgerClaim::hold(dir, |claim| {
         let mut ledger = read_ledger(claim.dir.as_path())?;
@@ -577,11 +635,12 @@ pub(crate) fn edit_own_texts(dir: &Path, edit: impl FnOnce(&mut OwnTexts)) -> an
 /// `dir`'s ledger once `edit` has noted what rwv last wrote, and the links are
 /// those in `surfaced`, where that is any other; `None` where nothing changes.
 pub(crate) fn ledger_to_be(
+    asked: &Asked,
     dir: &Path,
     edit: impl FnOnce(&mut OwnTexts),
     surfaced: Option<BTreeSet<String>>,
 ) -> anyhow::Result<Option<Vec<u8>>> {
-    let mut ledger = read_ledger(dir)?;
+    let mut ledger = read_ledger_asked(asked, dir)?;
     let before = (ledger.last_wrote.clone(), ledger.surfaced_links.clone());
     edit(&mut ledger.last_wrote);
     ledger.surfaced_links = surfaced.unwrap_or(ledger.surfaced_links);

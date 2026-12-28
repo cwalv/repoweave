@@ -1,10 +1,10 @@
 //! What rwv writes down of its own files in the project, as a setter leaves it.
 
 use super::authored::Authored;
-use super::checkout::{unread, ProjectAt};
-use crate::owned_state::{ledger_path, ledger_to_be, LedgerClaim, LEDGER_FILES};
+use super::checkout::ProjectAt;
+use crate::owned_state::{ledger_at, ledger_to_be, LedgerClaim, LEDGER_FILES};
 use crate::plan::snapshot::Snapshot;
-use crate::plan::{Bytes, Commit, Content, Draft, FileAt};
+use crate::plan::{Bytes, Commit, Content, Draft};
 use crate::whose::change::LineAt;
 use crate::whose::notes;
 use crate::whose::parts::ProjectFiles;
@@ -64,31 +64,24 @@ impl Watch for LedgerHeld<'_> {
 }
 
 impl ProjectAt<'_> {
-    /// Ask for the ledger, before anything is read from it: what is planned from
-    /// it holds only while it stands so.
-    pub(super) fn ledger(&self, asking: &Snapshot<'_>) -> anyhow::Result<FileAt> {
-        let ledger = ledger_path(&self.at.0).only_rwv_writes();
-        let ledger = FileAt::Own(ledger.expect("nobody but rwv writes the ledger"));
-        asking.content_of(&ledger).map_err(unread)?;
-        crate::owned_state::require_readable_ledger(&self.at.0)?;
-        Ok(ledger)
-    }
-
     /// Note what the integrations wrote in `authored`, and the links that are
     /// `surfaced` then.
     pub(super) fn notes(
         &self,
+        asking: &Snapshot<'_>,
         draft: &mut Draft<Commit>,
-        ledger: FileAt,
         on_disk: &ProjectFiles<'_>,
         authored: &Authored,
-        surfaced: Option<BTreeSet<String>>,
+        surfaced: Option<&BTreeSet<String>>,
     ) -> anyhow::Result<()> {
-        let note = notes::as_authored(on_disk, &authored.changed, &authored.then)?;
-        let Some(text) = ledger_to_be(&self.at.0, note, surfaced)? else {
+        let text = asking.judged(&|asked| {
+            let note = notes::as_authored(on_disk, &authored.changed, &authored.then)?;
+            ledger_to_be(asked, &self.at.0, note, surfaced.cloned())
+        })?;
+        let Some(text) = text else {
             return Ok(());
         };
-        draft.writes(ledger, Some(Content::Text(Bytes(text))));
+        draft.writes(ledger_at(&self.at.0), Some(Content::Text(Bytes(text))));
         for line in LEDGER_FILES {
             let (store, line) = (self.store.clone(), line.to_owned());
             draft.excludes(LineAt { store, line }, true);

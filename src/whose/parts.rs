@@ -835,6 +835,13 @@ impl<'a> ProjectFiles<'a> {
         Ok(standing)
     }
 
+    /// The files that an integration has a part of, or may, by what it's set to.
+    pub(super) fn with_parts(&self) -> impl Iterator<Item = &str> {
+        let shared = self.shared_files().iter();
+        let shared = shared.filter(|(_, &n)| self.integration_state(n).is_some());
+        shared.map(|(path, _)| path.as_str())
+    }
+
     /// The parts of [`Self::standing`], each with its integration.
     pub(super) fn standing_parts(&self) -> anyhow::Result<Vec<(String, String)>> {
         let standing = self.standing()?.into_keys();

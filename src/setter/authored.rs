@@ -5,8 +5,8 @@ use super::checkout::{InEach, ProjectAt, Texts, Turn};
 use crate::integration::SurfacedSource;
 use crate::manifest_commit::{self, OldLocks};
 use crate::path_spelling::native_relative;
-use crate::plan::snapshot::Snapshot;
-use crate::plan::{Bytes, Commit, Content, Draft};
+use crate::plan::snapshot::{Seen, Snapshot};
+use crate::plan::{Commit, Draft};
 use crate::tree_path::TreePath;
 use crate::uncommitted::PathDrift;
 use crate::vcs::{Files, Stands};
@@ -32,7 +32,8 @@ pub(super) struct Authored {
     /// What stays as it is, and why, each after the name of who says so.
     pub(super) left: Vec<String>,
     pub(super) told: Vec<String>,
-    /// Each file that was looked at, as it stands then.
+    /// Each file that was asked for, as it stands then. A link is none of them: rwv
+    /// writes nothing through it, and so notes nothing of what it leads to.
     pub(super) then: BTreeMap<String, Option<Vec<u8>>>,
 }
 
@@ -78,7 +79,10 @@ impl ProjectAt<'_> {
         for path in &per_weave {
             let (store, line) = (self.store.clone(), format!("/{path}"));
             draft.excludes(LineAt { store, line }, true);
-            let was = self.vcs.untouched().recorded(&self.at, path, None)?;
+            let was = self
+                .vcs
+                .untouched()
+                .recorded(&self.at, path, Some(&self.tip))?;
             let is_tracked = was.committed.is_some() || was.next.is_some();
             let of_folder = below.remove(path).filter(|_| !links.contains(path));
             if let Some(of_folder) = of_folder {
@@ -124,11 +128,10 @@ impl ProjectAt<'_> {
             from.insert(path.clone(), texts);
         }
 
-        // After every text was asked for: a change that comes between shows then.
         let regions::Changed {
             mut left,
             mut handed_over,
-        } = regions::changed(self.vcs, on_disk, self.root)?;
+        } = asking.judged(&|asked| regions::changed(asked, self.vcs, on_disk, self.root))?;
         // What stands there is nobody's change: it comes to the committed text.
         let is_stale =
             |path: &TreePath| self.behind.left_behind(&path.to_lossy()) == Some(PathDrift::Stale);
@@ -172,7 +175,6 @@ impl ProjectAt<'_> {
                         crate::workspace::rwv_line(self.root, "doctor --fix")
                     ));
                 }
-                authored.then.insert(path.clone(), from.file.clone());
                 continue;
             }
             let text = new.committed.remove(path).flatten();
@@ -208,25 +210,24 @@ impl ProjectAt<'_> {
         Ok(authored)
     }
 
-    /// The files that each weave makes for itself, by what the snapshot answers
-    /// of each: a person may put settings of their own into one at any time.
+    /// The files that each weave makes for itself, but for one that a person put
+    /// settings of their own into.
     fn per_weave(
         &self,
         asking: &Snapshot<'_>,
         on_disk: &ProjectFiles<'_>,
     ) -> anyhow::Result<BTreeSet<String>> {
-        let mut per_weave = on_disk.per_weave();
-        for path in per_weave.clone() {
-            // A folder, or what lies behind a link, has no text to answer with.
-            let Ok(Some(Content::Text(Bytes(text)))) = asking.content_of(&self.file_at(&path))
-            else {
-                continue;
-            };
-            if !on_disk.is_per_weave_with(&path, &text)? {
-                per_weave.remove(&path);
+        asking.judged(&|asked| {
+            let mut per_weave = on_disk.per_weave();
+            for path in per_weave.clone() {
+                if let Seen::Is(Some(text)) = asked.text(&self.file_at(&path)) {
+                    if !on_disk.is_per_weave_with(&path, text)? {
+                        per_weave.remove(&path);
+                    }
+                }
             }
-        }
-        Ok(per_weave)
+            Ok(per_weave)
+        })
     }
 
     /// The restore point of what stands where a part is marked as rwv's that

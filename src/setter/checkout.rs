@@ -131,7 +131,10 @@ impl<'a> ProjectAt<'a> {
     /// `path` in its three places. What only a move of the branch left behind
     /// reads as if it had come along.
     pub(super) fn texts(&self, asking: &Snapshot<'_>, path: &str) -> anyhow::Result<Texts> {
-        let was = self.vcs.untouched().recorded(&self.at, path, None)?;
+        let was = self
+            .vcs
+            .untouched()
+            .recorded(&self.at, path, Some(&self.tip))?;
         let file = match asking.content_of(&self.file_at(path)) {
             Ok(Some(Content::Text(Bytes(text)))) => Some(text),
             Ok(None) => None,

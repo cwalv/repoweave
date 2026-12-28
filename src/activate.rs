@@ -50,14 +50,17 @@ use crate::integrations::builtin_integrations;
 use crate::manifest::{IntegrationConfig, Manifest, ProjectName};
 use crate::owned_state::{
     attested_owned_files, forget_owned_digest, ledger_path, reset_unreadable_ledger,
+    surfaced_links_asked,
 };
 use crate::path_spelling::native_relative;
+use crate::plan::snapshot::{Asked, Seen};
+use crate::plan::FileAt;
 use crate::refusal::RefusalKind;
 use crate::skipped::{SkipReason, SkippedEffect};
 use crate::state_file::StatePath;
 use crate::symlink::LinkTarget;
 use crate::vcs::Vcs;
-use crate::whose::change::{Region, RegionAt};
+use crate::whose::change::{EntryAt, Region, RegionAt, RootAt};
 use crate::whose::notes;
 use crate::whose::parts::ProjectFiles;
 use crate::whose::regions::{self, PartLeft};
@@ -250,7 +253,7 @@ fn write_what_is_authored(
     let regions::Changed {
         mut left,
         mut handed_over,
-    } = regions::changed(vcs.as_ref(), files, root)?;
+    } = regions::changed_unplanned(vcs.as_ref(), files, root)?;
     let is_written = |part: &RegionAt| {
         let mut writing = integrations.iter();
         writing.any(|writing| part.region == Region::Managed(writing.name().to_owned()))
@@ -334,7 +337,8 @@ pub(crate) fn told_from_a_persons(
     let (session, vcs) = (WorkspaceSession::new(root), crate::vcs::project_vcs());
     let files = ProjectFiles::new(vcs.as_ref(), &session, project, manifest, manifest);
     // Where the notes don't read, the verb that would write says so and doesn't.
-    let Ok(regions::Changed { left, .. }) = regions::changed(vcs.as_ref(), &files, root) else {
+    let Ok(regions::Changed { left, .. }) = regions::changed_unplanned(vcs.as_ref(), &files, root)
+    else {
         return findings;
     };
     let told = findings.into_iter().map(|issue| {
@@ -1416,7 +1420,7 @@ fn fit_to_host(
     let (session, project) = (ctx_base.session(), ctx_base.project());
     let files = || ProjectFiles::new(vcs.as_ref(), session, project, manifest, manifest);
     let root = ctx_base.workspace_root();
-    let changed = regions::changed(vcs.as_ref(), &files(), root)?;
+    let changed = regions::changed_unplanned(vcs.as_ref(), &files(), root)?;
     let left = changed.left.into_iter().map(|left| left.at);
     let left = left.chain(changed.handed_over).collect();
     let window = notes::Window::open(files())?;
@@ -2899,14 +2903,24 @@ pub(crate) struct LinksToBe {
     pub(crate) told: Vec<String>,
 }
 
-/// `recorded` is what the project's record has of them so far, and `is_there`
-/// whether a file of the project will stand. A file that a tool wrote in a
-/// link's place stays: to take it in is no part of this.
+impl LinksToBe {
+    pub(crate) fn place(root: &Path, name: &str) -> FileAt {
+        FileAt::AtRoot(EntryAt {
+            root: RootAt(root.to_path_buf()),
+            name: name.to_owned(),
+        })
+    }
+}
+
+/// `is_there` says whether a file of the project will stand. A file that a tool
+/// wrote in a link's place stays: to take it in is no part of this. So does what
+/// would be made or removed through a person's own link, or in a repository of
+/// theirs.
 pub(crate) fn links_to_be(
+    asked: &Asked,
     session: &WorkspaceSession,
     project: &ProjectName,
     manifest: &Manifest,
-    mut recorded: BTreeSet<String>,
     is_there: &dyn Fn(&str) -> bool,
 ) -> anyhow::Result<Option<LinksToBe>> {
     let root = session.root();
@@ -2917,6 +2931,7 @@ pub(crate) fn links_to_be(
     if presented != Some(project) {
         return Ok(None);
     }
+    let mut recorded = surfaced_links_asked(asked, &project_dir(root, project))?;
     let links = RootLinks::of(root, Some(project));
     let owned = compute_owned_set_in(session, root, project, manifest);
     let mut then = LinksToBe::default();
@@ -2968,11 +2983,21 @@ pub(crate) fn links_to_be(
         }
     }
     recorded.retain(|name| surfaces_into(root, &links.sites, project, name));
-    for (name, to) in &then.turns {
-        match to {
-            Some(_) => recorded.insert(name.clone()),
-            None => recorded.remove(name),
+    for (name, to) in std::mem::take(&mut then.turns) {
+        match (asked.place(&LinksToBe::place(root, &name)), &to) {
+            (Seen::Cannot(why), leads) => {
+                let what = match leads {
+                    Some(_) => "is not linked",
+                    None => "has nothing to lead to any more, and its link stays",
+                };
+                then.left.push(format!("`{name}` {what}: {why}"));
+                recorded.remove(&name);
+                continue;
+            }
+            (_, Some(_)) => recorded.insert(name.clone()),
+            (_, None) => recorded.remove(&name),
         };
+        then.turns.insert(name, to);
     }
     then.recorded = recorded;
     Ok(Some(then))

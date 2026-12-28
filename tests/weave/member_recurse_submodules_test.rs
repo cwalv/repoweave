@@ -217,6 +217,33 @@ fn a_marked_manifest_that_does_not_parse_is_named_and_the_verb_ends_with_3() {
 }
 
 #[test]
+fn a_file_that_is_a_link_is_said_to_be_one_whatever_stands_behind_it() {
+    let tmp = common::tempdir().unwrap();
+    let weave = make_weave(tmp.path());
+    let package = "[package]\nname = \"alpha\"\nversion = \"0.0.0\"\n";
+    std::fs::write(weave.ws.join(ALPHA).join("Cargo.toml"), package).unwrap();
+    let set = |to: &str| run(&["member", "set-recurse-submodules", ALPHA, to], &weave.ws);
+    set("false");
+    let file = weave.ws.join("projects/demo/Cargo.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let changed = text.replace(ALPHA, "local/origin/mine");
+    assert_ne!(changed, text);
+    let theirs = tmp.path().join("theirs.toml");
+    std::fs::write(&theirs, &changed).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    repoweave::symlink::create(&theirs, &file, repoweave::symlink::LinkTarget::File).unwrap();
+
+    let out = set("true");
+
+    assert_eq!(out.status.code(), Some(3), "{}", describe(&out));
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("is a link where a file belongs"), "{said}");
+    assert!(!said.contains("a change of yours"), "{said}");
+    assert!(!weave.manifest_text().contains("recurse-submodules"));
+    assert_eq!(std::fs::read_to_string(&theirs).unwrap(), changed);
+}
+
+#[test]
 fn a_path_the_manifest_does_not_list_is_refused() {
     let tmp = common::tempdir().unwrap();
     let weave = make_weave(tmp.path());

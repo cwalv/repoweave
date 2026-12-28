@@ -266,6 +266,62 @@ pub(super) fn place_of(at: &Path) -> PathBuf {
     }
 }
 
+/// What was asked for by the time this was had. A look at the disk that is given
+/// it comes after the asking, so that a change in between shows in that look, or
+/// in the one the writer takes under its locks.
+pub struct Asked {
+    relied: Vec<Relied>,
+    lacks: RefCell<BTreeSet<FileAt>>,
+}
+
+/// What an [`Asked`] has of a place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Seen<T> {
+    Is(T),
+    /// It was asked for, and there is no such answer, for this reason.
+    Cannot(String),
+    /// Whatever is judged without it is dropped: it's asked for, and judged anew.
+    NotYet,
+}
+
+impl Asked {
+    /// What stands at `at`: a file, a link by where it leads, or nothing.
+    pub fn place(&self, at: &FileAt) -> Seen<Option<&Content>> {
+        let of = file_named(at);
+        let answer = self.relied.iter().find_map(|relied| match relied {
+            Relied::File(at, Answer(answer)) if *at == of => Some(answer),
+            _ => None,
+        });
+        match answer {
+            Some(Ok(found)) => Seen::Is(found.as_ref()),
+            Some(Err(why)) => Seen::Cannot(why.clone()),
+            None => {
+                self.lacks.borrow_mut().insert(of);
+                Seen::NotYet
+            }
+        }
+    }
+
+    /// The bytes of the file at `at`. Who has them has the [`place`](Self::place)
+    /// too, but not the other way round: a link has no text of its own.
+    pub fn text(&self, at: &FileAt) -> Seen<Option<&[u8]>> {
+        match self.place(at) {
+            Seen::Is(None) => Seen::Is(None),
+            Seen::Is(Some(Content::Text(Bytes(text)))) => Seen::Is(Some(text)),
+            Seen::Is(Some(Content::Link(_))) => Seen::Cannot(format!("{at} is a link")),
+            Seen::Cannot(why) => Seen::Cannot(why),
+            Seen::NotYet => Seen::NotYet,
+        }
+    }
+
+    pub(crate) fn lacks_any(&self) -> bool {
+        !self.lacks.borrow().is_empty()
+    }
+}
+
+/// Only a judge that asks for something new each time gets so far.
+const ROUNDS_THAT_NO_JUDGE_NEEDS: usize = 1000;
+
 /// The weave as it would be once a plan is written.
 pub struct After<'w>(pub(super) Snapshot<'w>);
 
@@ -365,6 +421,37 @@ impl<'w> Snapshot<'w> {
         let answer = answer.map(|Found(found)| found.map(|(content, _)| content));
         self.note(Relied::File(of, noted(&answer)));
         answer
+    }
+
+    /// What `judge` says once all that it judges was asked for before it. It may
+    /// run more than once, and only its last word counts, so it writes and prints
+    /// nothing.
+    pub fn judged<T>(&self, judge: &dyn Fn(&Asked) -> anyhow::Result<T>) -> anyhow::Result<T> {
+        let mut was_asked = BTreeSet::new();
+        for _ in 0..ROUNDS_THAT_NO_JUDGE_NEEDS {
+            let asked = Asked {
+                relied: self.asked.borrow().clone(),
+                lacks: RefCell::default(),
+            };
+            let judged = judge(&asked);
+            let lacks = asked.lacks.into_inner();
+            if lacks.is_empty() {
+                return judged;
+            }
+            if lacks.is_subset(&was_asked) {
+                break;
+            }
+            for at in &lacks {
+                // An answer that can't be read is one too, and is noted.
+                let _ = self.content_of(at);
+            }
+            was_asked.extend(lacks);
+        }
+        Err(crate::untokened!(
+            InternalInvariant,
+            "internal: what is judged here never has all it asks for, last {}",
+            was_asked.last().map_or_else(String::new, FileAt::to_string)
+        ))
     }
 
     /// What `moved` answers of `of`, which nobody can change.
