@@ -290,6 +290,7 @@ impl Run<'_, '_> {
                 Ok(Stands::From) => Became::Left(was_to_go(piece, "it wasn't moved")),
                 Ok(Stands::Between) => {
                     let why = match piece {
+                        Piece::Bits(_) => "some of them stand on either side",
                         Piece::Clone(_) => "not every checkout linked to it leads there",
                         _ => "it was taken away and nothing was put there",
                     };

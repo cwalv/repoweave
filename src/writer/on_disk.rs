@@ -21,7 +21,7 @@ pub(crate) mod sample {
         planned, Bytes, Change, Content, Draft, FileAt, HeadAt, LeadsTo, OfCheckout, Plan, Planned,
     };
     use crate::state_file::StateFile;
-    use crate::vcs::{CommitId, OnDisk, Place, RawRefName, RemoteHandle, Tracked, Vcs};
+    use crate::vcs::{CommitId, OnDisk, Place, RawRefName, RemoteHandle, Tracked, Vcs, WriteBit};
     use crate::whose::change::{
         BranchAt, CheckoutAt, ConfigAt, LineAt, PathAt, RefAt, Region, RegionAt, RemoteBranchAt,
         StoreAt, Thing,
@@ -61,6 +61,7 @@ pub(crate) mod sample {
         Excluded: Change::Part(OfPart { sides: Between { at: PartAt::Excluded(_), .. }, .. }),
         Region: Change::Part(OfPart { sides: Between { at: PartAt::Region(_), .. }, .. }),
         Clone: Change::Clone(_),
+        Bits: Change::Bits(_),
     );
     kinds!(ActKind of Does: Tool: Does::Tool(_), Remote: Does::Remote(_));
 
@@ -724,6 +725,13 @@ next = 0
                         draft.puts_clone(self.dir.join("brought/new"), at("made"));
                         draft.takes_clone_away(at("goes"));
                     }
+                    Kind::Bits => {
+                        let (at, other) = (self.dir.join("c"), self.dir.join("other-name"));
+                        if !other.exists() {
+                            std::fs::hard_link(at.join("f"), other).unwrap();
+                        }
+                        draft.has_files(CheckoutAt(at), self.store("c"), WriteBit::ReadOnly);
+                    }
                 }
             }
         }
@@ -863,6 +871,12 @@ next = 0
                         true
                     }
                 },
+                Change::Bits(it) => {
+                    let saved = self.dir.join("saved");
+                    std::fs::write(&saved, "a person's").unwrap();
+                    std::fs::rename(saved, it.sides.at.0.join("f")).unwrap();
+                    true
+                }
                 Change::Clone(it) => {
                     let mut places = it.places();
                     let stands = places.find(|at| at.exists());
@@ -932,6 +946,16 @@ next = 0
             let side = |change: &Change| {
                 let (now, from, to) = match change {
                     Change::Clone(it) => return self.side_of_clone(it),
+                    Change::Bits(it) => {
+                        let file = it.sides.at.0.join("f");
+                        let text = std::fs::read_to_string(&file).ok();
+                        if text.as_ref().is_none_or(|text| text == "a person's") {
+                            return Side::Neither(text);
+                        }
+                        let is_read_only = file.metadata().unwrap().permissions().readonly();
+                        let is_to = is_read_only == (it.sides.to == WriteBit::ReadOnly);
+                        return if is_to { Side::To } else { Side::From };
+                    }
                     Change::Ref(it) => {
                         let name = format!("{} ", name_of(&it.at));
                         let lines = stand[it.at.store()].lines();

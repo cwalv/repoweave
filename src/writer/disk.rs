@@ -7,6 +7,7 @@ use crate::liveness::Running;
 use crate::plan::{afterwards::Tool, Content};
 use crate::symlink::{self, LinkTarget};
 use crate::tool_program::ToolProgram;
+use crate::vcs::WriteBit;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
@@ -279,6 +280,52 @@ fn remove_empty<'p>(folders: impl Iterator<Item = &'p Path>) {
             break;
         }
     }
+}
+
+/// Copy the file at `at` to `new`, which is no other name of it.
+pub(super) fn lay_own_copy(
+    _: &Numbered,
+    at: &Path,
+    new: &Path,
+    side: WriteBit,
+) -> std::io::Result<()> {
+    if exists(new)? {
+        durable_file::remove_named(new)?;
+    }
+    if let Some(folder) = new.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::copy(at, new)?;
+    give_write_bit(new, side)
+}
+
+fn give_write_bit(at: &Path, side: WriteBit) -> std::io::Result<()> {
+    let meta = at.symlink_metadata()?;
+    match meta.is_file() {
+        true => crate::settle::set_writable(at, &meta, side == WriteBit::Writable),
+        false => Err(std::io::Error::other("no file stands there any more")),
+    }
+}
+
+pub(super) fn set_write_bit(_: &Numbered, at: &Path, side: WriteBit) -> std::io::Result<()> {
+    give_write_bit(at, side)
+}
+
+/// [`take_from`], where the folder stays.
+pub(super) fn take_file(_: &Numbered, at: &Path, aside: &Path) -> std::io::Result<()> {
+    if let Some(folder) = aside.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::rename(at, aside)
+}
+
+pub(super) fn are_alike(one: &Path, other: &Path) -> std::io::Result<bool> {
+    Ok(std::fs::read(one)? == std::fs::read(other)?)
+}
+
+pub(super) fn has_another_name(at: &Path) -> bool {
+    at.symlink_metadata()
+        .is_ok_and(|meta| crate::settle::shares_inode(&meta))
 }
 
 pub(super) fn with_end(file: &Path, end: &str) -> PathBuf {

@@ -6,8 +6,8 @@ use super::part::{part_in, FileThen, PartAt};
 use super::{Bytes, Change, Commit, Content, FileAt, HeadAt, LeadsTo, NewCommit, Otherwise, Plan};
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
-    AtPlace, CommitId, ConfigFile, Files, ListedRefs, Look, Paths, Place, Places, RawRefName,
-    ReadsCheckouts, Stand, StandingRefs, Tracked, Untouched,
+    AtPlace, Bits, CommitId, ConfigFile, Files, ListedRefs, Look, Paths, Place, Places, RawRefName,
+    ReadsCheckouts, Stand, StandingRefs, Tracked, Untouched, WriteBit,
 };
 use crate::whose::change::{CheckoutAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::{unread, Answers, Fact, Question, Unread, WhyUnread};
@@ -54,6 +54,13 @@ impl Fact for Stood {
 }
 
 /// What the move of a branch writes.
+struct WriteBits;
+
+impl Fact for WriteBits {
+    const ASKS: Question = Question::StateOfTheCheckout;
+    type Of = CheckoutAt;
+}
+
 struct Brings;
 
 impl Fact for Brings {
@@ -129,6 +136,7 @@ pub enum Relied {
     Paths(CheckoutAt, StoreAt, Places, Answer<Stand>),
     Part(PartAt, Answer<Vec<Bytes>>),
     Clone(LookedAt, Answer<AtPlace>),
+    Bits(CheckoutAt, StoreAt, Answer<Bits>),
 }
 
 #[derive(Clone)]
@@ -159,6 +167,7 @@ struct Read {
     refs: BTreeMap<StoreAt, Option<Rc<ListedRefs>>>,
     moves: BTreeMap<StoreAt, Vec<(Moves, Rc<Moved>)>>,
     stood: BTreeMap<CheckoutAt, Rc<StoodAs>>,
+    bits: BTreeMap<CheckoutAt, Result<Bits, String>>,
     /// What the plans before bring paths to.
     brought: BTreeMap<CheckoutAt, Places>,
 }
@@ -462,6 +471,24 @@ impl<'w> Snapshot<'w> {
         answer
     }
 
+    /// Of every tracked file, so nobody asks it for a checkout whose files are
+    /// to stay as they are.
+    pub(super) fn bits(&self, at: &CheckoutAt, store: &StoreAt) -> Result<Bits, Unread> {
+        let known = self.read.borrow().bits.get(at).cloned();
+        let read = || self.sources.files.bits(at).map_err(|e| format!("{e:#}"));
+        let bits = match self.by_plan.contains(&Thing::Checkout(at.clone())) {
+            true => Err("a plan before this one changes its files".to_owned()),
+            false => known.unwrap_or_else(read),
+        };
+        self.read.borrow_mut().bits.insert(at.clone(), bits.clone());
+        self.note(Relied::Bits(
+            at.clone(),
+            store.clone(),
+            Answer(bits.clone()),
+        ));
+        bits.map_err(|e| unread::<WriteBits>(at, WhyUnread::CouldNotRead(e)))
+    }
+
     fn goes_with(&self, at: &Path) -> Option<WhyUnread> {
         let mut clones = self.clones_by_plan.iter();
         clones.any(|it| it.has(at)).then(|| {
@@ -566,6 +593,7 @@ impl<'w> Snapshot<'w> {
                     read.parts.read(it.sides.at.clone(), part);
                 }
                 Change::Clone(it) => after.clones_by_plan.push(it.clone()),
+                Change::Bits(_) => {}
             }
             after.by_plan.insert(change.thing());
         }
@@ -596,6 +624,7 @@ impl<'w> Snapshot<'w> {
             Relied::Tip(at, _) => !self.by_plan.contains(&Thing::Ref(at.clone())),
             Relied::File(at, _) => !self.by_plan.contains(&at.thing()),
             Relied::InUse(..) | Relied::Paths(..) | Relied::Clone(..) => true,
+            Relied::Bits(..) => true,
             Relied::Part(at, _) => !self.by_plan.contains(&at.thing()),
         };
         self.asked.borrow().iter().cloned().partition(of_the_weave)
@@ -613,6 +642,9 @@ impl<'w> Snapshot<'w> {
             }
             Relied::Part(at, _) => Relied::Part(at.clone(), noted(&self.part_of(at))),
             Relied::Clone(at, _) => Relied::Clone(at.clone(), noted(&self.clone_at(at))),
+            Relied::Bits(at, store, _) => {
+                Relied::Bits(at.clone(), store.clone(), noted(&self.bits(at, store)))
+            }
         }
     }
 
@@ -715,7 +747,7 @@ impl Relied {
     /// looked at as it stands then.
     pub(super) fn where_it_leads(change: &Change) -> Vec<Self> {
         match change {
-            Change::Clone(_) => Vec::new(),
+            Change::Clone(_) | Change::Bits(_) => Vec::new(),
             Change::Ref(it) => {
                 let tip = it.to.clone().map(Commit::There);
                 vec![Self::Tip(it.at.clone(), Answer(Ok(tip)))]
@@ -744,7 +776,7 @@ impl Relied {
     pub(crate) fn store(&self) -> Option<&StoreAt> {
         match self {
             Self::Tip(at, _) | Self::InUse(at, _) => Some(at.store()),
-            Self::Paths(_, store, ..) => Some(store),
+            Self::Paths(_, store, ..) | Self::Bits(_, store, _) => Some(store),
             Self::Clone(at, _) => Some(&at.store),
             Self::File(..) => None,
             Self::Part(at, _) => at.store(),
@@ -761,7 +793,8 @@ impl Relied {
             | Self::File(..)
             | Self::Paths(..)
             | Self::Part(..)
-            | Self::Clone(..) => self,
+            | Self::Clone(..)
+            | Self::Bits(..) => self,
         }
     }
 }
@@ -809,6 +842,13 @@ impl fmt::Display for Relied {
                 })
             }
             Self::Part(at, texts) => say(f, at, texts, |it| super::texts(it)),
+            Self::Bits(at, _, bits) => say(f, &Thing::Checkout(at.clone()), bits, |bits| {
+                let is_read_only = |bit: &&crate::vcs::Bit| bit.holds(WriteBit::ReadOnly);
+                let read_only = bits.files.values().filter(is_read_only).count();
+                let edited = bits.files.values().filter(|bit| bit.edited).count();
+                let all = bits.files.len();
+                format!("{read_only} of {all} files read-only, {edited} edited")
+            }),
             Self::Clone(at, found) => say(f, at, found, |found| match found {
                 AtPlace::Nothing => "not there".to_owned(),
                 AtPlace::Clone(_) => "there, as it was read".to_owned(),

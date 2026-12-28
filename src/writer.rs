@@ -9,6 +9,7 @@
 
 pub mod afterwards;
 mod aside;
+mod bits;
 mod by_word;
 mod checkouts;
 mod clones;
@@ -29,6 +30,7 @@ mod part;
 use crate::durable_file::{ClaimError, ClaimFile};
 use crate::liveness;
 use crate::plan::afterwards::Afterwards;
+use crate::plan::bits::OfBits;
 use crate::plan::clones::OfClone;
 use crate::plan::part::OfPart;
 use crate::plan::snapshot::{isnt_there, isnt_there_alone, Relied, Snapshot};
@@ -44,6 +46,7 @@ use crate::whose::facts::Unread;
 use crate::workspace::WeaveRoot;
 use afterwards::{After, AtWork, ToDo};
 use aside::{Aside, Swap};
+use bits::bits_of;
 pub use by_word::{ByWord, Kept, Stays, Was};
 use checkouts::{OfIndex, OfPath};
 use clones::{aside_of, clone_of};
@@ -207,6 +210,7 @@ struct Laid {
     files: Vec<OfFile>,
     checkouts: Vec<OfCheckout>,
     parts: Vec<OfPart>,
+    bits: Vec<OfBits>,
     entered: Cell<bool>,
 }
 
@@ -272,6 +276,7 @@ enum Piece {
     Index(OfIndex),
     Part(OfPart),
     Clone(OfClone),
+    Bits(OfBits),
 }
 
 impl Piece {
@@ -283,6 +288,7 @@ impl Piece {
             Self::Index(it) => Thing::Checkout(it.checkout().clone()),
             Self::Part(it) => it.sides.at.thing(),
             Self::Clone(it) => it.thing(),
+            Self::Bits(it) => it.thing(),
         }
     }
 
@@ -295,6 +301,7 @@ impl Piece {
             Self::Part(it) => Change::<CommitId>::Part(it.clone()).sides(),
             Self::Index(_) => ("its index".to_owned(), "the new one".to_owned()),
             Self::Clone(it) => it.said(),
+            Self::Bits(it) => it.said(),
         }
     }
 
@@ -316,6 +323,7 @@ impl Entry {
                 Change::File(it) => pieces.push(Piece::File(it.clone())),
                 Change::Part(it) => pieces.push(Piece::Part(it.clone())),
                 Change::Clone(it) => pieces.push(Piece::Clone(it.clone())),
+                Change::Bits(it) => pieces.push(Piece::Bits(it.clone())),
                 Change::Checkout(it) => {
                     if it.head.from != it.head.to {
                         let sides = Between {
@@ -386,6 +394,7 @@ impl<'a> Writer<'a> {
                     Some(store) => self.store_out_of_reach(entry, &store.0),
                     None => Ok(self.of_another_weave(entry, &it.sides.at.file())),
                 },
+                Change::Bits(it) => self.store_out_of_reach(entry, &it.store.0),
                 Change::Clone(it) => {
                     Ok(it.places().find_map(|at| self.of_another_weave(entry, at)))
                 }
@@ -419,6 +428,10 @@ impl<'a> Writer<'a> {
             Piece::Part(it) => match it.sides.at.store() {
                 Some(store) => self.store_out_of_reach(entry, &store.0),
                 None => Ok(self.of_another_weave(entry, &it.sides.at.file())),
+            },
+            Piece::Bits(it) => match self.store_out_of_reach(entry, &it.store.0)? {
+                None if is_gone(&it.sides.at) => Ok(Some("its folder is gone".to_owned())),
+                why => Ok(why),
             },
             Piece::Clone(it) => Ok(it.places().find_map(|at| self.of_another_weave(entry, at))),
         }
@@ -647,6 +660,7 @@ fn store_of(change: &Change) -> Option<&StoreAt> {
         Change::Ref(it) => Some(it.at.store()),
         Change::Checkout(it) => Some(it.head.at.store()),
         Change::Part(it) => it.sides.at.store(),
+        Change::Bits(it) => Some(&it.store),
         Change::File(_) | Change::Clone(_) => None,
     }
 }
@@ -654,21 +668,31 @@ fn store_of(change: &Change) -> Option<&StoreAt> {
 fn file_of(change: &Change) -> Option<&OfFile> {
     match change {
         Change::File(it) => Some(it),
-        Change::Ref(_) | Change::Checkout(_) | Change::Part(_) | Change::Clone(_) => None,
+        Change::Ref(_)
+        | Change::Checkout(_)
+        | Change::Part(_)
+        | Change::Clone(_)
+        | Change::Bits(_) => None,
     }
 }
 
 fn checkout_of(change: &Change) -> Option<&OfCheckout> {
     match change {
         Change::Checkout(it) => Some(it),
-        Change::Ref(_) | Change::File(_) | Change::Part(_) | Change::Clone(_) => None,
+        Change::Ref(_) | Change::File(_) | Change::Part(_) | Change::Clone(_) | Change::Bits(_) => {
+            None
+        }
     }
 }
 
 fn part_of(change: &Change) -> Option<&OfPart> {
     match change {
         Change::Part(it) => Some(it),
-        Change::Ref(_) | Change::File(_) | Change::Checkout(_) | Change::Clone(_) => None,
+        Change::Ref(_)
+        | Change::File(_)
+        | Change::Checkout(_)
+        | Change::Clone(_)
+        | Change::Bits(_) => None,
     }
 }
 
@@ -685,8 +709,13 @@ impl Run<'_, '_> {
         let checkouts = plan.changes().iter().filter_map(checkout_of).cloned();
         let checkouts: Vec<OfCheckout> = checkouts.collect();
         let parts: Vec<OfPart> = plan.changes().iter().filter_map(part_of).cloned().collect();
-        let is_for_these =
-            |laid: &Laid| laid.files == files && laid.checkouts == checkouts && laid.parts == parts;
+        let bits: Vec<OfBits> = plan.changes().iter().filter_map(bits_of).cloned().collect();
+        let is_for_these = |laid: &Laid| {
+            laid.files == files
+                && laid.checkouts == checkouts
+                && laid.parts == parts
+                && laid.bits == bits
+        };
         if laid.as_ref().is_some_and(|laid| !is_for_these(laid)) {
             self.let_go_of(laid.take());
         }
@@ -696,6 +725,7 @@ impl Run<'_, '_> {
                 files,
                 checkouts,
                 parts,
+                bits,
                 entered: Cell::new(false),
             });
             self.lay_first(new).map_err(refused)?;
@@ -715,9 +745,22 @@ impl Run<'_, '_> {
             self.make_its_folder(whole)?;
             asides.insert(whole.aside(&laid.id));
         }
+        let mut to_part = Vec::new();
+        for it in &laid.bits {
+            let paths = self.to_part(it)?;
+            if !paths.is_empty() {
+                asides.insert(bits::aside_of(it, &laid.id));
+                to_part.push((it, paths));
+            }
+        }
         asides
             .iter()
             .try_for_each(|aside| self.claim_aside(aside))?;
+        for (it, paths) in to_part {
+            for path in paths {
+                self.lay_copy_of(it, &path, &laid.id, it.sides.to)?;
+            }
+        }
         for it in &laid.files {
             if (self.writer.stopped)() {
                 return Err("it was stopped".to_owned());
@@ -841,6 +884,9 @@ impl Run<'_, '_> {
                 let _ = self.clear_if_there(&new);
             }
             self.let_go_of_checkouts(&laid);
+            for it in &laid.bits {
+                self.sweep_copies(&bits::aside_of(it, &laid.id));
+            }
             for whole in Whole::all(&numbered(&laid.parts), &laid.id) {
                 self.empty_parts_aside(&whole, false);
             }
@@ -877,6 +923,10 @@ impl Run<'_, '_> {
                 }
                 Piece::Index(it) if !entry.head.is_elsewhere(&it.store().0, root) => {
                     stay.extend(self.let_go_of_index(it, id, by_word));
+                }
+                Piece::Bits(it) if !entry.head.is_elsewhere(&it.sides.at.0, root) => {
+                    stay.extend(self.empty_bits_aside(it, id));
+                    asides.insert(bits::aside_of(it, id));
                 }
                 Piece::Clone(it) => match self.lies_aside(it, entry) {
                     Some(lies) if to_delete.iter().any(|(_, at)| *at == lies) => {}
@@ -1354,6 +1404,7 @@ impl Run<'_, '_> {
             Piece::Index(it) => return named(self.index_stands(it, entry.id())),
             Piece::Part(it) => return named(self.part_stands(it, entry.id())),
             Piece::Clone(it) => return self.clone_stands(it, entry.id()),
+            Piece::Bits(it) => return self.bits_stand(it, entry.id()),
             Piece::Ref(it, _) => it,
         };
         let tip = read.now.tip_as(&it.at).map_err(|e| why_unread(&e))?;
@@ -1632,6 +1683,8 @@ impl Run<'_, '_> {
             }
             Piece::Index(it) if on => self.index_on(it, id),
             Piece::Index(it) => self.index_back(it, id),
+            Piece::Bits(it) if on => self.bring_bits(it, id, it.sides.to),
+            Piece::Bits(it) => self.bring_bits(it, id, it.sides.from),
             Piece::Clone(it) if on => self.carry_clone(it, id, Way::On),
             Piece::Clone(it) => self.carry_clone(it, id, Way::Back),
             Piece::Ref(..) => unreachable!("the VCS moves the refs"),
@@ -1661,7 +1714,7 @@ impl Run<'_, '_> {
             }
         }
         self.unless_stopped(doing, moved)?;
-        if !doing.entry.on_disk.is_empty() {
+        if !doing.entry.on_disk.is_empty() || Self::has_bits(files) {
             self.effects.make("have the files on the disk", disk::flush);
         }
         for n in put {

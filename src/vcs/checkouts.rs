@@ -200,6 +200,10 @@ pub trait ReadsCheckouts {
     /// [`Bytes`](OnDisk::Bytes).
     fn stand(&self, at: &CheckoutAt, paths: &Places) -> Result<Stand, VcsError>;
 
+    /// How the tracked files of the checkout at `at` can be written in. It
+    /// reads every one's metadata.
+    fn bits(&self, at: &CheckoutAt) -> Result<Bits, VcsError>;
+
     /// What of a person's a file at `path` would be written into or over that
     /// is no file: a link or a repository above it, a folder in its place.
     fn in_the_way(&self, at: &CheckoutAt, path: &str) -> Option<String>;
@@ -216,6 +220,92 @@ pub trait ReadsCheckouts {
         path: &str,
         to: Option<&Tracked>,
     ) -> Result<Option<String>, VcsError>;
+}
+
+/// Whether the files of a checkout can be written in, as its role has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WriteBit {
+    Writable,
+    ReadOnly,
+}
+
+impl WriteBit {
+    pub fn other(self) -> Self {
+        match self {
+            Self::Writable => Self::ReadOnly,
+            Self::ReadOnly => Self::Writable,
+        }
+    }
+}
+
+impl std::fmt::Display for WriteBit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Writable => "writable",
+            Self::ReadOnly => "read-only",
+        })
+    }
+}
+
+/// The tracked regular files of a checkout that stand.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Bits {
+    pub closed: Option<String>,
+    pub files: BTreeMap<String, Bit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bit {
+    owner_writes: bool,
+    anybody_writes: bool,
+    /// Another name leads to the same file.
+    pub shared: bool,
+    /// Its text isn't the recorded one, or the VCS is told not to look.
+    pub edited: bool,
+    written: (u64, Option<std::time::SystemTime>),
+}
+
+impl Bit {
+    /// `None` where no regular file stands at `at`.
+    pub(crate) fn of(at: &Path) -> std::io::Result<Option<Self>> {
+        let meta = match at.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        Ok(meta.file_type().is_file().then(|| Self {
+            owner_writes: crate::settle::owner_can_write(&meta),
+            anybody_writes: crate::settle::any_write_bit(&meta),
+            shared: crate::settle::shares_inode(&meta),
+            edited: false,
+            written: (meta.len(), meta.modified().ok()),
+        }))
+    }
+
+    pub(crate) fn holds(&self, side: WriteBit) -> bool {
+        match side {
+            WriteBit::Writable => self.owner_writes,
+            WriteBit::ReadOnly => !self.anybody_writes,
+        }
+    }
+
+    /// Whether it's left as it is on the way to `side`.
+    pub(crate) fn stays(&self, side: WriteBit) -> bool {
+        self.edited && side == WriteBit::ReadOnly
+    }
+
+    pub(crate) fn is_still(&self, at: &Path) -> bool {
+        matches!(Self::of(at), Ok(Some(now)) if now.written == self.written)
+    }
+}
+
+impl Bits {
+    pub(crate) fn to_bring(&self, side: WriteBit) -> impl Iterator<Item = (&String, &Bit)> {
+        let to_bring = move |(_, bit): &(&String, &Bit)| !bit.holds(side) && !bit.stays(side);
+        self.files.iter().filter(to_bring)
+    }
 }
 
 /// How a checkout stands beside what a plan has of it.

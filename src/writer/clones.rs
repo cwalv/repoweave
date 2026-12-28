@@ -18,7 +18,11 @@ const CHANGED: &str =
 pub(super) fn clone_of(change: &Change) -> Option<&OfClone> {
     match change {
         Change::Clone(it) => Some(it),
-        Change::Ref(_) | Change::File(_) | Change::Checkout(_) | Change::Part(_) => None,
+        Change::Ref(_)
+        | Change::File(_)
+        | Change::Checkout(_)
+        | Change::Part(_)
+        | Change::Bits(_) => None,
     }
 }
 

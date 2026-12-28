@@ -3,12 +3,12 @@
 
 use super::argv::GitArg;
 use super::nested::is_repository_folder;
-use super::untouched::{changed_between, objects, raw_changes, Entry};
+use super::untouched::{changed_between, objects, raw_changes, whole_status, Entry};
 use super::{topology, tree_entries, GitVcs};
 use crate::path_spelling::native_relative;
 use crate::vcs::{
-    CommitId, Files, FilesOnDisk, OnDisk, Paths, Place, Places, ReadsCheckouts, RecordedSubmodule,
-    Stages, Stand, SubmoduleCheckout, Tracked, Vcs, VcsError, WritesCheckouts,
+    Bit, Bits, CommitId, Files, FilesOnDisk, OnDisk, Paths, Place, Places, ReadsCheckouts,
+    RecordedSubmodule, Stages, Stand, SubmoduleCheckout, Tracked, Vcs, VcsError, WritesCheckouts,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::writer::effects::Numbered;
@@ -125,6 +125,43 @@ impl ReadsCheckouts for GitVcs {
             stand.differ.insert(path, why);
         }
         Ok(stand)
+    }
+
+    fn bits(&self, at: &CheckoutAt) -> Result<Bits, VcsError> {
+        let mut bits = Bits {
+            closed: closed(&at.0)?,
+            ..Bits::default()
+        };
+        let mut hidden = BTreeSet::new();
+        for (path, noted) in entries_in(&at.0, None)? {
+            if path.contains(char::REPLACEMENT_CHARACTER) {
+                let why = format!("rwv can't write a name that isn't UTF-8: {path}");
+                bits.closed.get_or_insert(why);
+                continue;
+            }
+            let modes = noted
+                .entry
+                .iter()
+                .chain(noted.stages.iter().flatten().flatten());
+            if !modes.into_iter().any(|entry| entry.mode.starts_with("100")) {
+                continue;
+            }
+            let file = at.0.join(native_relative(&path));
+            let unread = |e| VcsError::unreadable(&file, format!("{e:#}"));
+            if let Some(bit) = Bit::of(&file).map_err(unread)? {
+                if noted.assumed {
+                    hidden.insert(path.clone());
+                }
+                bits.files.insert(path, bit);
+            }
+        }
+        // Read after them, so that a later save shows in one or the other.
+        for path in edited_in(&at.0)?.into_iter().chain(hidden) {
+            if let Some(bit) = bits.files.get_mut(&path) {
+                bit.edited = true;
+            }
+        }
+        Ok(bits)
     }
 
     fn in_the_way(&self, at: &CheckoutAt, path: &str) -> Option<String> {
@@ -361,6 +398,23 @@ fn entries_in(dir: &Path, index: Option<&Path>) -> Result<BTreeMap<String, Noted
         }
     }
     Ok(entries)
+}
+
+/// The tracked paths that differ from the commit, in the index or in the file.
+fn edited_in(dir: &Path) -> Result<Vec<String>, VcsError> {
+    let args = [
+        "status",
+        "--porcelain",
+        "-z",
+        "--no-renames",
+        "--untracked-files=no",
+        "--ignore-submodules=all",
+    ];
+    let printed = whole_status(&args, dir)?;
+    let changed = printed.split(|b| *b == 0).filter_map(|line| line.get(3..));
+    Ok(changed
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .collect())
 }
 
 /// The files that git writes and compares, and those that are what is stored to

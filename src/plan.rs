@@ -3,6 +3,7 @@
 //! prints and compares, and one in which nothing is open reverses.
 
 pub mod afterwards;
+pub mod bits;
 pub mod clones;
 pub mod part;
 pub mod region;
@@ -11,7 +12,7 @@ pub mod snapshot;
 use crate::path_spelling::native_relative;
 use crate::state_file::OwnFile;
 use crate::vcs::{
-    CommitId, Files, FilesOnDisk, OnDisk, Place, Places, Stages, Stands, Tracked, TreeId,
+    CommitId, Files, FilesOnDisk, OnDisk, Place, Places, Stages, Stands, Tracked, TreeId, WriteBit,
 };
 use crate::whose::change::{
     BranchAt, CheckoutAt, ConfigAt, EntryAt, LineAt, PathAt, RecordAt, RefAt, RegionAt,
@@ -19,6 +20,7 @@ use crate::whose::change::{
 };
 use crate::whose::facts::Unread;
 use afterwards::{Act, Afterwards, AtRemote, Does, Ground, Sent, Tool};
+use bits::OfBits;
 use clones::{Goes, OfClone};
 use part::{OfPart, PartAt};
 use region::EitherOf;
@@ -170,6 +172,7 @@ pub enum Change<C = CommitId> {
     Checkout(OfCheckout<C>),
     Part(OfPart),
     Clone(OfClone),
+    Bits(OfBits),
 }
 
 /// What leads a checkout to its commit.
@@ -510,6 +513,7 @@ impl<C> Change<C> {
             Self::Checkout(it) => Thing::Checkout(it.at.clone()),
             Self::Part(it) => it.sides.at.thing(),
             Self::Clone(it) => it.thing(),
+            Self::Bits(it) => it.thing(),
         }
     }
 }
@@ -546,6 +550,10 @@ impl<C: LeadsTo> Change<C> {
                 let sides = joined(sides, next.sides.to);
                 sides.map(|sides| Self::Part(OfPart { sides, file }))
             }
+            (Self::Bits(one), Self::Bits(next)) => {
+                let sides = joined(one.sides.clone(), next.sides.to);
+                sides.map(|sides| Self::Bits(OfBits { sides, ..one }))
+            }
             (_, next) => Some(next),
         }
     }
@@ -562,6 +570,7 @@ impl Change {
                 file,
             }),
             Self::Clone(it) => Self::Clone(it.reversed()),
+            Self::Bits(it) => Self::Bits(it.reversed()),
         }
     }
 }
@@ -652,6 +661,7 @@ enum Leads<C> {
     Checkout(CheckoutAt, HeadAt, C, Otherwise),
     Part(PartAt, Vec<Bytes>),
     Clone(Goes),
+    Bits(CheckoutAt, StoreAt, WriteBit),
 }
 
 /// An act without where the branch it is of stands.
@@ -723,6 +733,13 @@ impl<C: LeadsTo> Draft<C> {
         let (from, to): (Vec<_>, Vec<_>) = stretches.into_iter().unzip();
         let at = PartAt::Region(EitherOf::new(at, from, to.clone()));
         self.leads.push(Leads::Part(at, to));
+    }
+
+    /// Have every tracked file of the checkout at `at`, which is of `store`, be
+    /// `to`. An edited one stays writable. Asked only where a role changes, for
+    /// each file is looked at.
+    pub fn has_files(&mut self, at: CheckoutAt, store: StoreAt, to: WriteBit) {
+        self.leads.push(Leads::Bits(at, store, to));
     }
 
     pub fn excludes(&mut self, at: LineAt, stands: bool) {
@@ -841,7 +858,7 @@ fn following<C: LeadsTo>(
     };
     let (mut changes, mut left) = (Vec::new(), draft.left);
     let (mut refs, mut files) = (BTreeSet::new(), BTreeSet::new());
-    let mut led = BTreeSet::new();
+    let (mut led, mut with_bits) = (BTreeSet::new(), BTreeSet::new());
     let (mut parts, mut with_parts) = (BTreeSet::new(), BTreeSet::new());
     for leads in draft.leads {
         let (change, stays) = match leads {
@@ -884,6 +901,14 @@ fn following<C: LeadsTo>(
                 let sides = Between { at, from, to };
                 (Change::Part(OfPart { sides, file }), stays)
             }
+            Leads::Bits(at, store, to) => match bits::made(asking, &at, &store, to)? {
+                Ok((it, edited)) => {
+                    left.extend(edited);
+                    let Some(it) = it else { continue };
+                    (Change::Bits(it), false)
+                }
+                Err(why) => return Ok(Planned::Refused(why)),
+            },
             Leads::Clone(goes) => match clones::made(asking, &goes)? {
                 Ok((it, missing)) => {
                     left.extend(missing.into_iter().map(not_led_there));
@@ -900,6 +925,7 @@ fn following<C: LeadsTo>(
                 with_parts.insert(snapshot::place_of(&it.sides.at.file()));
                 parts.insert(it.sides.at.thing())
             }
+            Change::Bits(it) => with_bits.insert(it.sides.at.clone()),
             Change::Clone(it) => {
                 let mut places = it.places().map(snapshot::place_of);
                 places.all(|place| files.insert(place))
@@ -1195,7 +1221,7 @@ fn clash<C: LeadsTo>(
     weave: &Snapshot<'_>,
     changes: &[Change<C>],
 ) -> Result<Option<String>, Unread> {
-    if let Some(why) = beside_what_is_brought(changes) {
+    if let Some(why) = beside_what_is_brought(changes).or_else(|| beside_bits(changes)) {
         return Ok(Some(why));
     }
     for (n, change) in changes.iter().enumerate() {
@@ -1207,6 +1233,7 @@ fn clash<C: LeadsTo>(
             Change::Part(other) => it.has(&other.sides.at.file()),
             Change::Clone(other) => other.places().any(|at| it.meets(at)),
             Change::Checkout(other) => it.has(&other.at.0) || it.has(&other.head.at.store().0),
+            Change::Bits(other) => it.has(&other.sides.at.0) || it.has(&other.store.0),
         });
         if let Some((_, other)) = meets.next() {
             let (one, other) = (change.thing(), other.thing());
@@ -1228,7 +1255,7 @@ fn clash<C: LeadsTo>(
                     return Ok(Some(why));
                 }
             }
-            Change::File(_) | Change::Part(_) | Change::Clone(_) => {}
+            Change::File(_) | Change::Part(_) | Change::Clone(_) | Change::Bits(_) => {}
         }
     }
     let goes = refs.iter().filter(|(_, it)| it.to.is_none());
@@ -1267,7 +1294,9 @@ fn beside_what_is_brought<C>(changes: &[Change<C>]) -> Option<String> {
         let file = match change {
             Change::File(it) => it.sides.at.path(),
             Change::Part(it) => it.sides.at.file(),
-            Change::Ref(_) | Change::Checkout(_) | Change::Clone(_) => return None,
+            Change::Ref(_) | Change::Checkout(_) | Change::Clone(_) | Change::Bits(_) => {
+                return None;
+            }
         };
         let above = file.ancestors().find_map(|above| brought.get(above));
         let below = || {
@@ -1278,6 +1307,29 @@ fn beside_what_is_brought<C>(changes: &[Change<C>]) -> Option<String> {
         let thing = change.thing();
         Some(format!(
             "{thing} can't be changed in one go with {at}, which brings {path} itself"
+        ))
+    })
+}
+
+/// What else changes in the files of a checkout whose write bits change. What
+/// lies in its store does not.
+fn beside_bits<C>(changes: &[Change<C>]) -> Option<String> {
+    let bits = changes.iter().filter_map(|change| match change {
+        Change::Bits(it) => Some(it),
+        _ => None,
+    });
+    bits.into_iter().find_map(|it| {
+        let at = &it.sides.at.0;
+        let meets = |change: &&Change<C>| match change {
+            Change::File(it) => it.sides.at.path().starts_with(at),
+            Change::Part(it) => it.sides.at.store().is_none() && it.sides.at.file().starts_with(at),
+            Change::Checkout(it) => it.at.0 == *at,
+            Change::Ref(_) | Change::Clone(_) | Change::Bits(_) => false,
+        };
+        let other = changes.iter().find(meets)?.thing();
+        Some(format!(
+            "{other} can't be changed in one go with whether the files of {} are writable",
+            it.sides.at
         ))
     })
 }
@@ -1298,6 +1350,19 @@ pub fn taking_back(
             Change::Ref(it) => drop(asking.in_use(&it.at)?),
             Change::Checkout(it) => drop(asking.in_use(&it.moves())?),
             Change::File(_) | Change::Part(_) => {}
+            Change::Bits(it) => {
+                match bits::made(&asking, &it.sides.at, &it.store, it.sides.from)? {
+                    Ok((it, edited)) => {
+                        left.extend(edited);
+                        back.extend(it.map(Change::Bits));
+                    }
+                    Err(why) => left.push(Left {
+                        thing: change.thing(),
+                        why,
+                    }),
+                }
+                continue;
+            }
             Change::Clone(it) => {
                 match clones::back(&asking, it)? {
                     Ok((it, missing)) => {
@@ -1394,7 +1459,9 @@ impl<C: LeadsTo> Plan<C> {
         let mut on_the_way = submodules_left(weave, &self.changes);
         on_the_way.extend(submodules_left(weave, &next.changes));
         for change in next.changes {
-            let same = |one: &Change<C>| one.thing() == change.thing();
+            let kind = std::mem::discriminant::<Change<C>>;
+            let same =
+                |one: &Change<C>| one.thing() == change.thing() && kind(one) == kind(&change);
             match self.changes.iter().position(same) {
                 Some(n) => {
                     let one = self.changes.remove(n);
@@ -1463,6 +1530,7 @@ impl Plan<Commit> {
                 },
                 Change::Part(it) => Change::Part(it),
                 Change::Clone(it) => Change::Clone(it),
+                Change::Bits(it) => Change::Bits(it),
             });
         }
         if let Some(why) = beside_what_is_brought(&changes) {
@@ -1616,6 +1684,7 @@ impl<C: LeadsTo> Change<C> {
             }
             Self::Part(it) => (texts(&it.sides.from), texts(&it.sides.to)),
             Self::Clone(it) => it.said(),
+            Self::Bits(it) => it.said(),
         }
     }
 }

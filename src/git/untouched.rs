@@ -280,7 +280,7 @@ fn every_ref(args: &[&str], dir: &Path) -> Result<Vec<u8>, VcsError> {
 /// What git's status prints. A folder it may not open it warns of, leaves out
 /// and succeeds; it warns as well of settings it passes over, which leaves
 /// nothing out. So where it warns, whether everything opens is looked at here.
-fn whole_status(args: &[&str], dir: &Path) -> Result<Vec<u8>, VcsError> {
+pub(super) fn whole_status(args: &[&str], dir: &Path) -> Result<Vec<u8>, VcsError> {
     let out = output(args, dir, &[])?;
     if out.status.success() && (out.stderr.is_empty() || every_folder_reads(dir).is_ok()) {
         return Ok(out.printed);

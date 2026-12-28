@@ -6,6 +6,7 @@ use super::checkouts::OnDisk;
 use super::disk::FileSeen;
 use super::{Became, Way};
 use crate::plan::afterwards::{Act, AtRemote, Does, Sent, Tool};
+use crate::plan::bits::OfBits;
 use crate::plan::clones::OfClone;
 use crate::plan::part::{FileThen, OfPart, PartAt};
 use crate::plan::region::EitherOf;
@@ -13,7 +14,7 @@ use crate::plan::{Between, Bytes, Change, Content, FileAt, HeadAt, OfCheckout, O
 use crate::state_file::OwnFile;
 use crate::vcs::{
     BackupName, CommitId, Linked, LinkedAt, Place, Process, RawRefName, RemoteHandle,
-    RestorePointMark, StoreSeen,
+    RestorePointMark, StoreSeen, WriteBit,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, EntryAt, PathAt, RefAt};
 use crate::whose::change::{ConfigAt, LineAt, Region, RegionAt, RemoteBranchAt, RootAt, StoreAt};
@@ -243,6 +244,14 @@ enum Spelled {
         linked: Vec<Linked>,
         makes: Vec<PathBuf>,
     },
+    WriteBits {
+        checkout: PathBuf,
+        store: PathBuf,
+        from: WriteBit,
+        to: WriteBit,
+        stood_there: usize,
+        named: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -355,6 +364,16 @@ impl From<Change> for Spelled {
                     holds,
                     linked,
                     makes,
+                };
+            }
+            Change::Bits(it) => {
+                return Self::WriteBits {
+                    checkout: it.sides.at.0,
+                    store: it.store.0,
+                    from: it.sides.from,
+                    to: it.sides.to,
+                    stood_there: it.stood_there,
+                    named: it.named,
                 };
             }
             Change::Ref(it) => it,
@@ -473,6 +492,22 @@ impl From<Spelled> for Change {
                 let at = PartAt::Region(EitherOf::new(at, from.clone(), to.clone()));
                 let sides = Between { at, from, to };
                 return Self::Part(OfPart { sides, file });
+            }
+            Spelled::WriteBits {
+                checkout,
+                store,
+                from,
+                to,
+                stood_there,
+                named,
+            } => {
+                let at = CheckoutAt(checkout);
+                return Self::Bits(OfBits {
+                    sides: Between { at, from, to },
+                    store: StoreAt(store),
+                    stood_there,
+                    named,
+                });
             }
             Spelled::Clone {
                 which,
@@ -710,6 +745,11 @@ impl Entry {
                 let store = StoreAt(spelled(it.head.at.store().0.clone()));
                 it.head.at = it.head.at.in_store(store);
                 Change::Checkout(it)
+            }
+            Change::Bits(mut it) => {
+                it.sides.at.0 = spelled(it.sides.at.0);
+                it.store.0 = spelled(it.store.0);
+                Change::Bits(it)
             }
             Change::Part(mut it) => {
                 it.sides.at = it.sides.at.in_folder(spelled);
@@ -1112,6 +1152,16 @@ mod tests {
             id: "it".to_owned(),
             at,
         });
+        changes.push(Change::Bits(OfBits {
+            sides: Between {
+                at: CheckoutAt(PathBuf::from("/weave/a")),
+                from: WriteBit::Writable,
+                to: WriteBit::ReadOnly,
+            },
+            store: StoreAt(PathBuf::from("/weave/a/.git")),
+            stood_there: 1,
+            named: vec!["f".to_owned()],
+        }));
         for (from, to, waits) in [
             (at("a"), at("b"), None),
             (None, at("c"), Some(PathBuf::from("/weave/brought"))),
@@ -1226,6 +1276,7 @@ mod tests {
             Change::Ref(it) => it.at.store().0 == there,
             Change::File(it) => it.sides.at.path().parent() == Some(moved),
             Change::Checkout(it) => it.head.at.store().0 == there,
+            Change::Bits(it) => it.store.0 == there && it.sides.at.0.parent() == Some(moved),
             Change::Part(it) => it.sides.at.file().strip_prefix(moved).is_ok(),
             Change::Clone(it) => {
                 let linked = it.linked.iter().filter_map(|one| match &one.at {

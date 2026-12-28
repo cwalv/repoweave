@@ -353,19 +353,19 @@ pub(crate) fn any_write_bit(meta: &Metadata) -> bool {
 }
 
 #[cfg(unix)]
-fn owner_can_write(meta: &Metadata) -> bool {
+pub(crate) fn owner_can_write(meta: &Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt;
     meta.permissions().mode() & 0o200 != 0
 }
 
 #[cfg(unix)]
-fn shares_inode(meta: &Metadata) -> bool {
+pub(crate) fn shares_inode(meta: &Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     meta.nlink() > 1
 }
 
 #[cfg(unix)]
-fn set_writable(path: &Path, meta: &Metadata, writable: bool) -> std::io::Result<()> {
+pub(crate) fn set_writable(path: &Path, meta: &Metadata, writable: bool) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let mode = meta.permissions().mode();
     let mode = if writable {
@@ -382,19 +382,19 @@ pub(crate) fn any_write_bit(meta: &Metadata) -> bool {
 }
 
 #[cfg(windows)]
-fn owner_can_write(meta: &Metadata) -> bool {
+pub(crate) fn owner_can_write(meta: &Metadata) -> bool {
     !meta.permissions().readonly()
 }
 
 /// Stable Rust exposes no link count on Windows, and no backend declares the
 /// hardlink mode there, so nothing rwv makes shares an inode on Windows.
 #[cfg(windows)]
-fn shares_inode(_meta: &Metadata) -> bool {
+pub(crate) fn shares_inode(_meta: &Metadata) -> bool {
     false
 }
 
 #[cfg(windows)]
-fn set_writable(path: &Path, meta: &Metadata, writable: bool) -> std::io::Result<()> {
+pub(crate) fn set_writable(path: &Path, meta: &Metadata, writable: bool) -> std::io::Result<()> {
     let mut permissions = meta.permissions();
     permissions.set_readonly(!writable);
     std::fs::set_permissions(path, permissions)
