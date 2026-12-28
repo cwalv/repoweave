@@ -231,3 +231,16 @@ fn nothing_goes_from_the_store_by_a_gc_in_a_hook_or_with_what_the_hook_was_shown
         assert_eq!(gone, Vec::<&PathBuf>::new());
     });
 }
+
+#[test]
+fn a_setting_from_a_file_that_the_config_names_from_its_own_folder_holds_for_a_hook() {
+    each(|weave, hook, merge| {
+        let at = &merge.at.0;
+        let common = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+        let shared = Path::new(&git(at, &common)).join("../shared");
+        std::fs::write(shared, "[x]\n\tshared = yes\n").unwrap();
+        git(at, &["config", "include.path", "../shared"]);
+        merge.hook(hook, "[ \"$(git config x.shared)\" = yes ]");
+        merge.write(weave).unwrap();
+    });
+}
