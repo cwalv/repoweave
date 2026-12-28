@@ -241,7 +241,7 @@ impl Run<'_, '_> {
 mod tests {
     use super::*;
     use crate::path_spelling::resolve;
-    use crate::plan::{planned, Bytes, Draft, Plan, Planned};
+    use crate::plan::{planned, planned_after, Bytes, Draft, Plan, Planned};
     use crate::vcs::CommitId;
     use crate::whose::change::CheckoutAt;
     use crate::writer::effects::Watch;
@@ -585,6 +585,30 @@ mod tests {
     }
 
     type Leads = fn(&Weave, &mut Draft<CommitId>);
+    #[test]
+    fn nothing_in_a_clone_that_a_plan_moves_is_known_to_the_next_one() {
+        let (_dir, weave) = made();
+        let first = weave.plan(|draft| draft.moves_clone(at(&weave, "c"), at(&weave, "to")));
+        let leads: [Leads; 4] = [
+            |weave, draft| draft.moves(weave.branch("c", "goes"), None),
+            |weave, draft| draft.sets(weave.key("c", "made"), vec![Bytes(b"new".to_vec())]),
+            |weave, draft| draft.excludes(weave.line("c", "made/"), true),
+            |weave, draft| draft.takes_clone_away(at(weave, "c")),
+        ];
+        for (n, leads) in leads.into_iter().enumerate() {
+            let now = weave.writer().snapshot();
+            let next = planned_after(&now.after(&first), &|_, mut draft| {
+                leads(&weave, &mut draft);
+                Ok(Planned::Plan(draft))
+            });
+            let why = match next {
+                Err(why) => format!("{why:?}"),
+                Ok(next) => panic!("{n}: {next:?}"),
+            };
+            assert!(why.contains("a plan before this one"), "{n}: {why}");
+        }
+    }
+
     /// What was done to the weave, what is asked then, and what it's refused by.
     type Refused = (fn(&Path), Leads, &'static str);
 

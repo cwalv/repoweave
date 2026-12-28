@@ -453,7 +453,10 @@ impl<'w> Snapshot<'w> {
     /// theirs, and is an error here.
     pub fn part_of(&self, at: &PartAt) -> Result<Vec<Bytes>, Unread> {
         let of = at.clone().named();
-        let known = self.read.borrow().parts.of(&of).cloned();
+        let known = match self.goes_with(&of.file()) {
+            Some(why) => Err(unread::<Part>(&of, why)),
+            None => self.read.borrow().parts.of(&of).cloned(),
+        };
         let answer = known.or_else(|unread| {
             not_asked(unread)?;
             let mut kept = self.read.borrow_mut();
