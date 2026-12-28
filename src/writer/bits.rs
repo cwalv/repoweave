@@ -216,6 +216,7 @@ impl Run<'_, '_> {
 
 #[cfg(test)]
 mod tests {
+    use crate::plan::snapshot::Snapshot;
     use crate::plan::{planned, planned_after, Bytes, Draft, FileAt, Otherwise, Plan, Planned};
     use crate::state_file::StateFile;
     use crate::vcs::{CommitId, OnDisk, Stands, WriteBit};
@@ -294,6 +295,25 @@ mod tests {
             .iter()
             .all(|it| !is_read_only(&c.join(it))));
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn what_a_plan_did_without_is_told_after_it_where_it_changed_nothing_too() {
+        let (_dir, weave) = made();
+        with_files(&weave);
+        let planner = |_: &Snapshot<'_>, mut draft: Draft<CommitId>| {
+            draft.has_files(at(&weave), weave.store("c"), ReadOnly);
+            Ok(Planned::Plan(draft))
+        };
+        for changes in [true, false] {
+            let typed = weave.typed("write");
+            let went = weave.writer().write_planned(&planner, &typed);
+            assert!(went.left[0].why.contains("edited"), "{went:?}");
+            assert!(
+                matches!(went.this, Ok(Planned::Plan(it)) if it.is_some() == changes),
+                "{changes}"
+            );
+        }
     }
 
     #[test]

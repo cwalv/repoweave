@@ -144,12 +144,12 @@ done
             };
             let typed = self.weave.typed("write");
             let went = self.weave.writer().write_planned(&planner, &typed);
-            let Went { before, this } = went;
+            let Went { before, left, this } = went;
             let this = this.map(|planned| match planned {
                 Planned::Plan(ended) => ended,
                 other => panic!("{other:?}"),
             });
-            Went { before, this }
+            Went { before, left, this }
         }
 
         fn stands(&self) -> Vec<(PathBuf, Vec<u8>)> {

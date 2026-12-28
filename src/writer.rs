@@ -143,6 +143,8 @@ pub struct Went<T = Option<Ended>> {
     /// The entries of earlier runs that were ended on the way, whatever became
     /// of this one.
     pub before: Vec<Ended>,
+    /// What the last plan did without, also where it changed nothing.
+    pub left: Vec<Left>,
     pub this: Outcome<T>,
 }
 
@@ -484,7 +486,8 @@ impl<'a> Writer<'a> {
         if let Ok(Some(ended)) = &mut this {
             run.do_afterwards(ended);
         }
-        Went { before, this }
+        let left = plan.left().to_vec();
+        Went { before, left, this }
     }
 
     /// Make so what `planner` plans of the weave. Where something moved between
@@ -501,6 +504,7 @@ impl<'a> Writer<'a> {
         if let Err(why) = run.no_hook_of_ours() {
             return Went {
                 before,
+                left: Vec::new(),
                 this: Err(why),
             };
         }
@@ -508,6 +512,10 @@ impl<'a> Writer<'a> {
         loop {
             let now = self.snapshot();
             let Looked { planned, asked } = plan::looked(&now, planner);
+            let left = match &planned {
+                Ok(Planned::Plan(plan)) => plan.left().to_vec(),
+                _ => Vec::new(),
+            };
             let planned = match planned {
                 Ok(Planned::Plan(plan)) => match run.settle(&now, plan, &mut made) {
                     Ok(plan) => Ok(Planned::Plan(plan)),
@@ -515,6 +523,7 @@ impl<'a> Writer<'a> {
                         run.let_go_of(laid);
                         return Went {
                             before,
+                            left,
                             this: Err(why),
                         };
                     }
@@ -547,7 +556,7 @@ impl<'a> Writer<'a> {
                 if let Ok(Planned::Plan(Some(ended))) = &mut this {
                     run.do_afterwards(ended);
                 }
-                return Went { before, this };
+                return Went { before, left, this };
             }
             moved = true;
         }

@@ -1168,6 +1168,7 @@ next = 0
             let went = writer.write_planned(&planner, &self.typed("next"));
             Went {
                 before: went.before,
+                left: went.left,
                 this: went.this.map(|planned| match planned {
                     Planned::Plan(ended) => ended,
                     other => panic!("{other:?}"),

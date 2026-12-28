@@ -176,6 +176,7 @@ mod tests {
                 let went = Project::of(&weave).write_with(&writer, &weave, &Otherwise::default());
                 Went {
                     before: went.before,
+                    left: went.left,
                     this: went.this.map(|_| None),
                 }
             }
@@ -194,6 +195,7 @@ mod tests {
                 let id = file.file_stem().unwrap().to_str().unwrap();
                 Went {
                     before: Vec::new(),
+                    left: Vec::new(),
                     this: writer.end_by_word(id).map(|_| None),
                 }
             }
@@ -233,6 +235,7 @@ mod tests {
                 std::fs::write(dir.join(SO), format!("{}", went.this.is_ok())).unwrap();
                 Went {
                     before: Vec::new(),
+                    left: Vec::new(),
                     this: Ok(None),
                 }
             }
