@@ -8,6 +8,7 @@ use super::{disk, entry, refused, NotWritten, Outcome, Run};
 use crate::manifest::RepoPath;
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{LeadsTo, NewCommit, Plan, Planned};
+use crate::tree_path::TreePath;
 use crate::vcs::{CommitId, FileChange, ToMake};
 use crate::whose::change::{CheckoutAt, Region};
 use std::collections::BTreeMap;
@@ -88,7 +89,7 @@ impl Run<'_, '_> {
 
     /// The files of `commit` in which it pins others, each with their commits.
     fn pinned(&self, commit: &NewCommit, made: &[CommitId]) -> Result<Vec<FileChange>, String> {
-        let mut pins: BTreeMap<&str, Vec<(&RepoPath, CommitId)>> = BTreeMap::new();
+        let mut pins: BTreeMap<&TreePath, Vec<(&RepoPath, CommitId)>> = BTreeMap::new();
         for (at, to) in &commit.tree.pins {
             let Region::Pin(member) = &at.region else {
                 return Err(format!("{at} is no pin"));
@@ -96,7 +97,7 @@ impl Run<'_, '_> {
             let to = to.clone().once_made(made);
             pins.entry(&at.file.path).or_default().push((member, to));
         }
-        let of_file = |(path, pins): (&str, Vec<(&RepoPath, CommitId)>)| {
+        let of_file = |(path, pins): (&TreePath, Vec<(&RepoPath, CommitId)>)| {
             let said = |why: String| format!("{path} of {commit}: {why}");
             let files = self.writer.files;
             let text = files.text_in(&commit.store, &commit.tree.planned, path);
@@ -104,7 +105,7 @@ impl Run<'_, '_> {
             let pins: Vec<_> = pins.iter().map(|(member, to)| (*member, to)).collect();
             let text = crate::lock::text_with_pins(&String::from_utf8_lossy(&text), &pins);
             Ok(FileChange {
-                path: path.to_owned(),
+                path: path.clone(),
                 content: Some(text.map_err(|e| said(format!("{e:#}")))?.into_bytes()),
             })
         };

@@ -6,7 +6,6 @@
 use super::aside::{Aside, Side, Swap, Writes};
 use super::checkouts::Seen;
 use super::{checkout_of, disk, Run, Stands};
-use crate::path_spelling::native_relative;
 use crate::plan::bits::OfBits;
 use crate::plan::{Change, Plan};
 use crate::vcs::{Bit, Bits, WriteBit};
@@ -30,7 +29,10 @@ impl OfRest {
         let brought = brings.map(|it| it.files()).unwrap_or_default();
         Self {
             of: of.clone(),
-            brought: brought.keys().map(|path| native_relative(path)).collect(),
+            brought: brought
+                .keys()
+                .filter_map(|path| path.on_disk().ok())
+                .collect(),
         }
     }
 
@@ -71,7 +73,7 @@ impl OfRest {
         side: WriteBit,
     ) -> impl Iterator<Item = (PathBuf, &'b Bit)> {
         let named = bits.to_bring(side);
-        let named = named.map(|(path, bit)| (native_relative(path), bit));
+        let named = named.filter_map(|(path, bit)| Some((path.on_disk().ok()?, bit)));
         named.filter(|(name, _)| !self.brought.contains(name))
     }
 

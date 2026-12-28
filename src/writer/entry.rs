@@ -12,6 +12,7 @@ use crate::plan::part::{FileThen, OfPart, PartAt};
 use crate::plan::region::EitherOf;
 use crate::plan::{Between, Bytes, Change, Content, FileAt, HeadAt, OfCheckout, OfFile};
 use crate::state_file::OwnFile;
+use crate::tree_path::{NoSuchName, TreePath};
 use crate::vcs::{
     BackupName, CommitId, Linked, LinkedAt, Place, Process, RawRefName, RemoteHandle,
     RestorePointMark, StoreSeen, WriteBit,
@@ -214,7 +215,7 @@ enum Spelled {
         branch: Option<RawRefName>,
         from: CommitId,
         to: CommitId,
-        paths: BTreeMap<String, [Place; 2]>,
+        paths: BTreeMap<TreePath, [Place; 2]>,
         bit: WriteBit,
     },
     Config {
@@ -233,7 +234,7 @@ enum Spelled {
     },
     Region {
         checkout: PathBuf,
-        path: String,
+        path: TreePath,
         region: Region,
         from: Vec<Bytes>,
         to: Vec<Bytes>,
@@ -261,7 +262,7 @@ enum Spelled {
 enum SpelledAt {
     Own(OwnFile),
     AtRoot { root: PathBuf, name: String },
-    InCheckout { checkout: PathBuf, path: String },
+    InCheckout { checkout: PathBuf, path: TreePath },
 }
 
 impl From<FileAt> for SpelledAt {
@@ -728,6 +729,22 @@ impl Entry {
         &self.changes
     }
 
+    fn has_names_of_this_disk(&self) -> Result<(), NoSuchName> {
+        for change in &self.changes {
+            let file = match change {
+                Change::File(it) => it.sides.at.in_its_root(),
+                Change::Part(OfPart { sides, .. }) => match &sides.at {
+                    PartAt::Region(it) => Some(it.at.file.clone()),
+                    PartAt::Config(_) | PartAt::Excluded(_) => None,
+                },
+                _ => None,
+            };
+            file.map_or(Ok(()), |file| file.path.on_disk().map(drop))?;
+        }
+        let mut written = self.on_disk.iter().flat_map(OnDisk::paths);
+        written.try_for_each(|path| path.on_disk().map(drop))
+    }
+
     /// A weave that was copied has clones of its own in the same places.
     fn tells_clones_by_place(&mut self) {
         for change in &mut self.changes {
@@ -950,7 +967,14 @@ pub(crate) fn parse(bytes: &[u8], root: &Path) -> Result<Entry, Why> {
     if head.version != VERSION {
         return Err(why(Some(head), "another version's".to_owned()));
     }
-    match serde_json::from_value::<Entry>(value) {
+    let read = serde_json::from_value::<Entry>(value).map_err(|e| format!("{e:#}"));
+    let read = read.and_then(|entry| {
+        entry
+            .has_names_of_this_disk()
+            .map_err(|why| why.to_string())?;
+        Ok(entry)
+    });
+    match read {
         Ok(mut entry) => {
             if head.root != root {
                 entry.tells_clones_by_place();
@@ -960,7 +984,7 @@ pub(crate) fn parse(bytes: &[u8], root: &Path) -> Result<Entry, Why> {
                 ..entry.with_paths(&at_root)
             })
         }
-        Err(e) => Err(why(Some(head), format!("{e:#}"))),
+        Err(detail) => Err(why(Some(head), detail)),
     }
 }
 

@@ -10,7 +10,8 @@
 //! This module names nothing outside `std`, so a compile probe can include the
 //! file on its own.
 
-use std::ffi::OsStr;
+use crate::tree_path::{NoSuchName, TreePath};
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -203,26 +204,43 @@ impl GitArg {
 /// The words after `git`, in order.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Argv {
-    words: Vec<String>,
+    words: Vec<OsString>,
 }
 
 impl Argv {
     pub(super) fn text(mut self, word: impl AsRef<str>) -> Argv {
-        self.words.push(word.as_ref().to_owned());
+        self.words.push(word.as_ref().into());
         self
     }
 
     pub(super) fn path(mut self, path: &GitArg) -> Argv {
-        self.words.push(path.text.clone());
+        self.words.push(path.text.clone().into());
         self
     }
 
-    pub(super) fn words(&self) -> &[String] {
+    pub(super) fn file(mut self, at: &Path) -> Argv {
+        self.words.push(at.into());
+        self
+    }
+
+    /// `name`, which ends on its `=`, with `path` in the same word.
+    pub(super) fn of_path(mut self, name: &str, path: &TreePath) -> Result<Argv, NoSuchName> {
+        let mut word = OsString::from(name);
+        word.push(path.as_os()?);
+        self.words.push(word);
+        Ok(self)
+    }
+
+    pub(super) fn words(&self) -> &[OsString] {
         &self.words
     }
 
+    /// As text for an operator's message.
     pub(super) fn into_words(self) -> Vec<String> {
-        self.words
+        let words = self.words.into_iter();
+        words
+            .map(|word| word.to_string_lossy().into_owned())
+            .collect()
     }
 }
 
@@ -239,10 +257,7 @@ where
 {
     fn from(words: I) -> Argv {
         Argv {
-            words: words
-                .into_iter()
-                .map(|word| word.as_ref().to_owned())
-                .collect(),
+            words: words.into_iter().map(|word| word.as_ref().into()).collect(),
         }
     }
 }

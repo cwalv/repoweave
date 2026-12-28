@@ -2,6 +2,7 @@
 //! writer that puts both in place by itself.
 
 use super::{CommitId, FileChange, TreeId, VcsError};
+use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::writer::effects::Numbered;
 use serde::{Deserialize, Serialize};
@@ -23,7 +24,7 @@ impl Tracked {
 }
 
 /// Paths of a checkout, `None` where there is to be no file.
-pub type Paths = BTreeMap<String, Option<Tracked>>;
+pub type Paths = BTreeMap<TreePath, Option<Tracked>>;
 
 /// A text as the file of a checkout has it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,7 +46,7 @@ impl OnDisk {
 }
 
 /// Files of a checkout, `None` where there is to be none.
-pub type FilesOnDisk = BTreeMap<String, Option<OnDisk>>;
+pub type FilesOnDisk = BTreeMap<TreePath, Option<OnDisk>>;
 
 /// What is recorded of a path in conflict: base, ours and theirs, each `None`
 /// where that side has no file.
@@ -82,7 +83,7 @@ pub enum Place {
     Submodule(Option<Tracked>),
 }
 
-pub type Places = BTreeMap<String, Place>;
+pub type Places = BTreeMap<TreePath, Place>;
 
 impl Place {
     /// The text of its file, however that is written.
@@ -180,16 +181,21 @@ impl Files {
 
 pub trait ReadsCheckouts {
     /// Each path that `from` and `to` have otherwise, as the first and as the
-    /// second has it. What isn't UTF-8 in its name is replaced.
+    /// second has it.
     fn brings(
         &self,
         store: &StoreAt,
         from: &Files,
         to: &Files,
-    ) -> Result<BTreeMap<String, [Option<Tracked>; 2]>, VcsError>;
+    ) -> Result<BTreeMap<TreePath, [Option<Tracked>; 2]>, VcsError>;
 
     /// `paths` as `of` has them, each `None` where it has no file.
-    fn has(&self, store: &StoreAt, of: &Files, paths: &BTreeSet<&str>) -> Result<Paths, VcsError>;
+    fn has(
+        &self,
+        store: &StoreAt,
+        of: &Files,
+        paths: &BTreeSet<&TreePath>,
+    ) -> Result<Paths, VcsError>;
 
     /// Those of `texts` that `store` hasn't.
     fn lacks(&self, store: &StoreAt, texts: &BTreeSet<&str>) -> Result<Vec<String>, VcsError>;
@@ -206,18 +212,18 @@ pub trait ReadsCheckouts {
 
     /// What of a person's a file at `path` would be written into or over that
     /// is no file: a link or a repository above it, a folder in its place.
-    fn in_the_way(&self, at: &CheckoutAt, path: &str) -> Option<String>;
+    fn in_the_way(&self, at: &CheckoutAt, path: &TreePath) -> Option<String>;
 
     /// What keeps a submodule from having its folder at `path`. One that is
     /// there does for it, with whatever is in it.
-    fn in_a_submodules_way(&self, at: &CheckoutAt, path: &str) -> Option<String>;
+    fn in_a_submodules_way(&self, at: &CheckoutAt, path: &TreePath) -> Option<String>;
 
     /// What to tell a person of the folder of the submodule at `path`, which
     /// stays as it is where the submodule is recorded at `to`, or no more.
     fn submodule_stays(
         &self,
         at: &CheckoutAt,
-        path: &str,
+        path: &TreePath,
         to: Option<&Tracked>,
     ) -> Result<Option<String>, VcsError>;
 }
@@ -252,7 +258,7 @@ impl std::fmt::Display for WriteBit {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Bits {
     pub closed: Option<String>,
-    pub files: BTreeMap<String, Bit>,
+    pub files: BTreeMap<TreePath, Bit>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -302,8 +308,8 @@ impl Bit {
 }
 
 impl Bits {
-    pub(crate) fn to_bring(&self, side: WriteBit) -> impl Iterator<Item = (&String, &Bit)> {
-        let to_bring = move |(_, bit): &(&String, &Bit)| !bit.holds(side) && !bit.stays(side);
+    pub(crate) fn to_bring(&self, side: WriteBit) -> impl Iterator<Item = (&TreePath, &Bit)> {
+        let to_bring = move |(_, bit): &(&TreePath, &Bit)| !bit.holds(side) && !bit.stays(side);
         self.files.iter().filter(to_bring)
     }
 }
@@ -314,10 +320,10 @@ pub struct Stand {
     /// What keeps rwv from writing in the checkout at all.
     pub closed: Option<String>,
     /// The paths that aren't as the plan has them, each with why.
-    pub differ: BTreeMap<String, String>,
+    pub differ: BTreeMap<TreePath, String>,
     /// Those whose file is as committed and which are in conflict still: a
     /// conflict that was left alone is no edit.
-    pub conflicts: BTreeMap<String, Stages>,
+    pub conflicts: BTreeMap<TreePath, Stages>,
 }
 
 pub trait WritesCheckouts: ReadsCheckouts + MakesCommits {
@@ -343,7 +349,7 @@ pub trait WritesCheckouts: ReadsCheckouts + MakesCommits {
         &self,
         at: &CheckoutAt,
         to: &CommitId,
-        path: &str,
+        path: &TreePath,
         laid: &Path,
     ) -> Result<String, VcsError>;
 
@@ -373,7 +379,8 @@ pub struct ToMake {
 /// Commits that no checkout's files or index are touched for.
 pub trait MakesCommits {
     /// The text at `path` in `tree`.
-    fn text_in(&self, store: &StoreAt, tree: &TreeId, path: &str) -> Result<Vec<u8>, VcsError>;
+    fn text_in(&self, store: &StoreAt, tree: &TreeId, path: &TreePath)
+        -> Result<Vec<u8>, VcsError>;
 
     /// `tree` with `changes` made to it.
     fn tree_with(

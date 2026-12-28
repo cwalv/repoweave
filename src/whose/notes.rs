@@ -17,15 +17,16 @@ use std::path::{Path, PathBuf};
 
 impl OwnTexts {
     fn put(&mut self, of: &Written, digest: String) {
+        let Some(path) = of.name() else { return };
         match of {
-            Written::File(at) => {
-                self.files.insert(at.path.clone(), digest);
+            Written::File(_) => {
+                self.files.insert(path.to_owned(), digest);
             }
             Written::Region(RegionAt {
-                file,
                 region: Region::Managed(integration),
+                ..
             }) => {
-                let of_file = self.regions.entry(file.path.clone()).or_default();
+                let of_file = self.regions.entry(path.to_owned()).or_default();
                 of_file.insert(integration.clone(), Some(digest));
             }
             Written::Region(_) => {}
@@ -90,7 +91,10 @@ fn noting<'a>(
 ) -> impl FnOnce(&mut OwnTexts) + 'a {
     let generated = files.generated();
     standing.retain(|of, _| match of {
-        Written::File(at) => generated.get(&at.path) == Some(&SurfacedSource::WrittenAtSource),
+        Written::File(_) => {
+            let source = of.name().and_then(|path| generated.get(path));
+            source == Some(&SurfacedSource::WrittenAtSource)
+        }
         Written::Region(at) => left.iter().all(|left| left.at != *at),
     });
     move |own: &mut OwnTexts| {
@@ -99,7 +103,9 @@ fn noting<'a>(
                 return true;
             }
             let is_left = |integration: &str| {
-                let mut left = left.iter().filter(|left| left.path() == path);
+                let mut left = left
+                    .iter()
+                    .filter(|left| left.path().as_text() == Some(path.as_str()));
                 left.any(|left| left.integration() == integration)
             };
             of_file.retain(|integration, _| is_left(integration));
@@ -120,7 +126,7 @@ pub(crate) fn carried(files: &ProjectFiles, names: &[String]) -> anyhow::Result<
     let standing = files.standing()?;
     edit_own_texts(&files.at().0, |own| {
         for (of, digest) in &standing {
-            if names.contains(&of.path().path) {
+            if names.iter().any(|name| of.name() == Some(name)) {
                 own.put(of, digest.to_record());
             }
         }
@@ -143,7 +149,7 @@ impl<'a> Window<'a> {
     /// `path` is made from nothing, so what it then holds is rwv's even where it
     /// is what stood there.
     pub(crate) fn starts_anew(&mut self, path: &str) {
-        self.before.retain(|of, _| of.path().path != path);
+        self.before.retain(|of, _| of.name() != Some(path));
     }
 
     /// Returns the files that differ.
@@ -156,7 +162,8 @@ impl<'a> Window<'a> {
     pub(crate) fn close_beside(self, held: &BTreeSet<String>) -> anyhow::Result<BTreeSet<String>> {
         let mut written = self.files.standing()?;
         written.retain(|of, digest| {
-            let is_held = matches!(of, Written::File(at) if held.contains(&at.path));
+            let is_held =
+                matches!(of, Written::File(_)) && of.name().is_some_and(|path| held.contains(path));
             !is_held && self.before.get(of) != Some(digest)
         });
         edit_own_texts(&self.files.at().0, |own| {
@@ -164,8 +171,8 @@ impl<'a> Window<'a> {
                 own.put(of, digest.to_record());
             }
         })?;
-        let files = written.into_keys().map(|of| of.path().path.clone());
-        Ok(files.collect())
+        let files = written.keys().filter_map(Written::name);
+        Ok(files.map(str::to_owned).collect())
     }
 }
 
@@ -217,8 +224,8 @@ pub(crate) fn told(
     )
     .ok();
     for (of, digest) in files.standing()? {
-        let path = &of.path().path;
-        let as_committed = match seen.as_ref().map(|seen| seen.at(path)) {
+        let Some(path) = of.name() else { continue };
+        let as_committed = match seen.as_ref().map(|seen| seen.at(&of.path().path)) {
             Some(AtPath::AsCommitted) => true,
             Some(AtPath::Differs(PathTexts::Ignored { .. })) => {
                 told.own.put(&of, digest.to_record());
@@ -238,11 +245,11 @@ pub(crate) fn told(
         if !is_rwvs {
             match (&seen, &of) {
                 (None, _) => {
-                    told.maybe_theirs.push(path.clone());
+                    told.maybe_theirs.push(path.to_owned());
                     continue;
                 }
-                (_, Written::File(_)) => told.changed_files.push(path.clone()),
-                (_, Written::Region(_)) => told.changed_regions.push(path.clone()),
+                (_, Written::File(_)) => told.changed_files.push(path.to_owned()),
+                (_, Written::Region(_)) => told.changed_regions.push(path.to_owned()),
             }
         }
         told.own.put(&of, digest.to_record());
@@ -359,5 +366,10 @@ impl Written {
             Self::File(at) => at,
             Self::Region(at) => &at.file,
         }
+    }
+
+    /// Text wherever rwv writes it.
+    fn name(&self) -> Option<&str> {
+        self.path().path.as_text()
     }
 }

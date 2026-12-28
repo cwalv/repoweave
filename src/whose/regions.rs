@@ -10,6 +10,7 @@ use super::readers::texts;
 use super::{judge, weave, Hold, Verdict};
 use crate::manifest::RepoPath;
 use crate::owned_state::own_texts;
+use crate::tree_path::TreePath;
 use crate::vcs::{Vcs, VcsErrorKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -39,7 +40,7 @@ impl PartLeft {
         }
     }
 
-    pub(crate) fn path(&self) -> &str {
+    pub(crate) fn path(&self) -> &TreePath {
         &self.at.file.path
     }
 
@@ -168,7 +169,7 @@ pub(crate) fn changed(
         let Region::Managed(integration) = &at.region else {
             continue;
         };
-        let of_file = noted.get(&at.file.path);
+        let of_file = at.file.path.as_text().and_then(|path| noted.get(path));
         let last = of_file.and_then(|of_file| of_file.get(integration)?.as_ref());
         if last.map(Digest::recorded).as_ref() != Some(&stands) {
             asked.insert(at, stands);
@@ -191,7 +192,9 @@ pub(crate) fn changed(
     let mut changes = Vec::new();
     let mut words = Words::default();
     for region in asked.into_keys() {
-        let path = &region.file.path;
+        let Some(path) = region.file.path.as_text() else {
+            continue;
+        };
         if is_repository
             && has_notes
             && !noted.contains_key(path)
@@ -206,7 +209,8 @@ pub(crate) fn changed(
     }
     let verdicts = judge(&facts, &changes, &words);
     let is_noted = |at: &RegionAt| {
-        let mut of_file = noted.get(&at.file.path).into_iter().flatten();
+        let of_file = at.file.path.as_text().and_then(|path| noted.get(path));
+        let mut of_file = of_file.into_iter().flatten();
         !of_file.any(|(of, last)| last.is_none() && at.region == Region::Managed(of.clone()))
     };
     let mut changed = Changed::default();
@@ -214,7 +218,10 @@ pub(crate) fn changed(
         let Change::Region(at, _) = change else {
             continue;
         };
-        let texts = files.texts_of(&at.file.path)?;
+        let Some(path) = at.file.path.as_text() else {
+            continue;
+        };
+        let texts = files.texts_of(path)?;
         let [stands, would, committed] = texts.map(|text| text.unwrap_or_default());
         let lines = || LinesApart::of(&stands, &[&would, &committed]);
         let why = match verdict {

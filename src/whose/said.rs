@@ -47,7 +47,7 @@ pub(crate) fn below(base: &Path, at: &Path) -> String {
 }
 
 fn path(base: &Path, at: &PathAt) -> String {
-    below(base, &at.checkout.0.join(&at.path))
+    below(base, &at.checkout.0.join(at.path.to_string()))
 }
 
 fn commit(held: &HeldAlone, commit: &CommitId) -> String {
@@ -86,9 +86,7 @@ pub(crate) fn holds(base: &Path, by: &[Hold]) -> Vec<String> {
     let mut unconfirmed: BTreeMap<String, (Vec<String>, Vec<String>)> = BTreeMap::new();
     for hold in by {
         said.push(match hold {
-            Hold::Edit { at, .. }
-                if crate::git::store_path_in(&at.checkout.0.join(&at.path)).exists() =>
-            {
+            Hold::Edit { at, .. } if crate::git::store_path_in(&at.as_told()).exists() => {
                 format!(
                     "the submodule {} stands on another commit than the recorded one",
                     path(base, at)
@@ -299,7 +297,7 @@ pub(crate) fn goes(label: &str, base: &Path, named: &[Noted]) -> Vec<String> {
     for noted in named {
         match noted {
             Noted::IgnoredGoes(at) => {
-                let file = at.checkout.0.join(&at.path);
+                let file = at.as_told();
                 let is_folder = file.is_dir() && !file.is_symlink();
                 let end = if is_folder { "/" } else { "" };
                 ignored.push((is_folder, format!("{}{end}", path(base, at))));

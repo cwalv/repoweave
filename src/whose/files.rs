@@ -111,7 +111,7 @@ impl List<'_> {
                 repositories,
             } => {
                 for file in files {
-                    let below = PathAt::new(&at.checkout, format!("{}/{file}", at.path));
+                    let below = PathAt::new(&at.checkout, at.path.join(file.as_bytes()));
                     let part = self.file_in_the_way(found, &below, None, manner, true);
                     found.note(part);
                 }
@@ -134,7 +134,7 @@ impl List<'_> {
         match self.facts.texts.of(&at.checkout)?.at(&at.path) {
             AtPath::AsCommitted => Ok(None),
             AtPath::InRepository(place) => {
-                found.held.push(Hold::Clone(at.checkout.inside(&place)));
+                found.held.push(Hold::Clone(at.checkout.inside(place)));
                 Ok(None)
             }
             AtPath::Differs(PathTexts::CouldNotRead(why)) => Err(unread_path(at, why)),
@@ -663,11 +663,13 @@ fn unread_path(at: &PathAt, why: &str) -> Doubt {
 }
 
 fn is_unsettled_lock(at: &PathAt, versions: &Parts<Versions>) -> bool {
-    at.path == LockFile::FILE_NAME && versions.any(&|_| true, Versions::is_unsettled)
+    at.path.as_text() == Some(LockFile::FILE_NAME)
+        && versions.any(&|_| true, Versions::is_unsettled)
 }
 
 fn is_an_input(at: &PathAt) -> bool {
-    [Manifest::FILE_NAME, LockFile::FILE_NAME].contains(&at.path.as_str())
+    let inputs = [Manifest::FILE_NAME, LockFile::FILE_NAME];
+    at.path.as_text().is_some_and(|path| inputs.contains(&path))
 }
 
 impl WouldWrite {

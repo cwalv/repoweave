@@ -3,7 +3,7 @@
 
 use super::region::EitherOf;
 use super::{Between, Bytes};
-use crate::path_spelling::{native_relative, CanonicalPath};
+use crate::path_spelling::CanonicalPath;
 use crate::vcs::ConfigFile;
 use crate::whose::change::{CheckoutAt, ConfigAt, LineAt, StoreAt, Thing};
 use serde::{Deserialize, Serialize};
@@ -93,10 +93,7 @@ impl PartAt {
         match self {
             Self::Config(at) => at.store.0.join("config"),
             Self::Excluded(at) => at.store.0.join("info").join("exclude"),
-            Self::Region(it) => {
-                let file = &it.at.file;
-                file.checkout.0.join(native_relative(&file.path))
-            }
+            Self::Region(it) => it.at.file.on_disk(),
         }
     }
 }

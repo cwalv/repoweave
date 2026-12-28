@@ -192,7 +192,9 @@ impl JudgedMove {
         let changed = bytes_of(&self.dir, &self.generated)?;
         let kept = self.generated.iter();
         let kept: Vec<Kept> = kept
-            .map(|path| Kept::GeneratedFile(PathAt::new(&at, path)))
+            .map(|path| {
+                Kept::GeneratedFile(PathAt::new(&at, crate::tree_path::TreePath::of_text(path)))
+            })
             .collect();
         let name = label(project).to_string();
         let of = (self.dir.as_path(), name.as_str());

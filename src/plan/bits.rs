@@ -3,6 +3,7 @@
 
 use super::snapshot::Snapshot;
 use super::{Between, Change, Left};
+use crate::tree_path::TreePath;
 use crate::vcs::{Bit, Place, WriteBit};
 use crate::whose::change::{CheckoutAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
@@ -33,6 +34,11 @@ impl OfBits {
     }
 }
 
+fn listed(paths: &[&TreePath]) -> String {
+    let paths = paths.iter().map(ToString::to_string);
+    paths.collect::<Vec<_>>().join(", ")
+}
+
 /// The change with what is to be said of single files. `Ok(None)` where every
 /// file stands so already.
 pub(super) type Made = Result<(Option<OfBits>, Vec<Left>), String>;
@@ -50,7 +56,7 @@ pub(super) fn made<C>(
     if let Some(why) = &bits.closed {
         return Ok(Err(format!("{at}: {why}")));
     }
-    let comes_to_the_commit = |path: &str| {
+    let comes_to_the_commit = |path: &TreePath| {
         beside.iter().any(|change| match change {
             Change::Checkout(it) if it.at == *at => {
                 matches!(it.paths.get(path), Some([_, Place::Committed(_)]))
@@ -60,7 +66,7 @@ pub(super) fn made<C>(
     };
     let those = |is: &dyn Fn(&Bit) -> bool| {
         let those = bits.files.iter().filter(|(_, bit)| is(bit));
-        let those = those.map(|(path, _)| path.as_str());
+        let those = those.map(|(path, _)| path);
         those.collect::<Vec<_>>()
     };
     let mut named = Vec::new();
@@ -71,7 +77,7 @@ pub(super) fn made<C>(
     let mut edited = those(&|bit| bit.stays(to));
     edited.retain(|path| !comes_to_the_commit(path));
     if !edited.is_empty() {
-        let edited = edited.join(", ");
+        let edited = listed(&edited);
         names(format!("edited, and so not made read-only: {edited}"));
     }
     if bits.to_bring(to).next().is_none() {
@@ -84,7 +90,7 @@ pub(super) fn made<C>(
         names(format!(
             "{} of its files stood {to} before, and a way back has them {from} too: {}{more}",
             there.len(),
-            there[..there.len().min(NAMED)].join(", ")
+            listed(&there[..there.len().min(NAMED)])
         ));
     }
     let at = at.clone();

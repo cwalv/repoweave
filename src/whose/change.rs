@@ -2,6 +2,7 @@
 //! it said may go.
 
 use crate::manifest::RepoPath;
+use crate::tree_path::TreePath;
 use crate::vcs::{BackupName, CommitId, RawRefName, RemoteHandle, RestorePointMark};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -22,11 +23,10 @@ pub struct StoreAt(pub PathBuf);
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RootAt(pub PathBuf);
 
-/// A path in a checkout, with forward slashes and none at its end.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PathAt {
     pub checkout: CheckoutAt,
-    pub path: String,
+    pub path: TreePath,
 }
 
 /// A part of a file that rwv writes while a person edits the rest.
@@ -377,18 +377,34 @@ pub struct Words {
 }
 
 impl PathAt {
-    pub fn new(checkout: &CheckoutAt, path: impl Into<String>) -> Self {
+    pub fn new(checkout: &CheckoutAt, path: impl Into<TreePath>) -> Self {
         Self {
             checkout: checkout.clone(),
             path: path.into(),
         }
     }
+
+    /// Where a name that was read lossily is looked for, which may be nowhere.
+    pub(crate) fn as_told(&self) -> PathBuf {
+        self.checkout.0.join(self.path.to_lossy())
+    }
+
+    /// Only of one whose name the disk here can have: what may be another is
+    /// refused before it's asked for.
+    pub(crate) fn name(&self) -> PathBuf {
+        self.path.on_disk().expect("such a name is refused")
+    }
+
+    /// As [`name`](Self::name).
+    pub(crate) fn on_disk(&self) -> PathBuf {
+        self.checkout.0.join(self.name())
+    }
 }
 
 impl CheckoutAt {
     /// The place of a repository inside this checkout.
-    pub fn inside(&self, path: &str) -> CheckoutAt {
-        CheckoutAt(self.0.join(path))
+    pub fn inside(&self, path: impl Into<TreePath>) -> CheckoutAt {
+        CheckoutAt(PathAt::new(self, path).as_told())
     }
 }
 

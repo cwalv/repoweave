@@ -116,16 +116,19 @@ pub fn texts(
     let mut differing = vcs.untouched().every_difference(at, files_at)?;
     for (path, texts) in &mut differing {
         if let PathTexts::Ignored { tool_output } = texts {
-            let name = path.rsplit('/').next().unwrap_or(path);
-            *tool_output = tool_outputs.contains(name);
+            let name = path.as_text().and_then(|path| path.rsplit('/').next());
+            *tool_output = name.is_some_and(|name| tool_outputs.contains(name));
         }
     }
     if let Some(files) = files {
         differing.retain(|path, texts| {
-            !matches!(texts, PathTexts::Ignored { .. }) || !crate::state_file::is_rwvs_own(path)
+            !matches!(texts, PathTexts::Ignored { .. })
+                || !path.as_text().is_some_and(crate::state_file::is_rwvs_own)
         });
         for (path, texts) in &mut differing {
-            if let PathTexts::Compared { versions, .. } = texts {
+            if let (PathTexts::Compared { versions, .. }, Some(path)) =
+                (&mut *texts, path.as_text())
+            {
                 match files.parts(path, versions, files_at) {
                     Ok(parts) => *versions = parts,
                     Err(why) => *texts = PathTexts::CouldNotRead(format!("{why:#}")),

@@ -9,6 +9,7 @@ use super::change::{
 };
 use crate::manifest::RepoPath;
 use crate::naming::ProjectName;
+use crate::tree_path::TreePath;
 use crate::vcs::{CommitId, HeldAlone, RawRefName, RemoteHandle, StoppedKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -220,13 +221,13 @@ pub struct Texts {
     /// what differs from that is told.
     pub(super) files_at: Option<CommitId>,
     looked_at: LookedAt,
-    differing: BTreeMap<String, PathTexts>,
+    differing: BTreeMap<TreePath, PathTexts>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum LookedAt {
     Everything,
-    Only(BTreeSet<String>),
+    Only(BTreeSet<TreePath>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -276,12 +277,12 @@ pub(super) enum AtPath<'a> {
     AsCommitted,
     Differs(&'a PathTexts),
     /// In another repository, which stands at this path here.
-    InRepository(String),
+    InRepository(TreePath),
     NotLookedAt,
 }
 
 impl Texts {
-    pub(super) fn of_the_whole_checkout(differing: BTreeMap<String, PathTexts>) -> Self {
+    pub(super) fn of_the_whole_checkout(differing: BTreeMap<TreePath, PathTexts>) -> Self {
         Self {
             files_at: None,
             looked_at: LookedAt::Everything,
@@ -289,7 +290,7 @@ impl Texts {
         }
     }
 
-    pub fn of_only(paths: BTreeSet<String>, differing: BTreeMap<String, PathTexts>) -> Self {
+    pub fn of_only(paths: BTreeSet<TreePath>, differing: BTreeMap<TreePath, PathTexts>) -> Self {
         Self {
             files_at: None,
             looked_at: LookedAt::Only(paths),
@@ -298,7 +299,7 @@ impl Texts {
     }
 
     /// Everything that differs, where the whole checkout was looked at.
-    pub(super) fn all(&self) -> Option<&BTreeMap<String, PathTexts>> {
+    pub(super) fn all(&self) -> Option<&BTreeMap<TreePath, PathTexts>> {
         match self.looked_at {
             LookedAt::Everything => Some(&self.differing),
             LookedAt::Only(_) => None,
@@ -307,15 +308,12 @@ impl Texts {
 
     /// An ignored folder and another repository answer for everything below
     /// them.
-    pub(super) fn at(&self, path: &str) -> AtPath<'_> {
-        let above = path.match_indices('/').map(|(end, _)| &path[..end]);
-        for place in above.chain([path]) {
-            match self.differing.get(place) {
-                Some(PathTexts::Repository { .. }) => {
-                    return AtPath::InRepository(place.to_owned())
-                }
+    pub(super) fn at(&self, path: &TreePath) -> AtPath<'_> {
+        for place in path.above().chain([path.clone()]) {
+            match self.differing.get(&place) {
+                Some(PathTexts::Repository { .. }) => return AtPath::InRepository(place),
                 Some(ignored @ PathTexts::Ignored { .. }) => return AtPath::Differs(ignored),
-                Some(texts) if place == path => return AtPath::Differs(texts),
+                Some(texts) if place == *path => return AtPath::Differs(texts),
                 _ => {}
             }
         }
@@ -336,8 +334,8 @@ impl Fact for Texts {
 pub struct Writes {
     pub from: CommitId,
     pub to: CommitId,
-    pub paths: BTreeMap<String, Parts<Brings>>,
-    pub submodules: BTreeSet<String>,
+    pub paths: BTreeMap<TreePath, Parts<Brings>>,
+    pub submodules: BTreeSet<TreePath>,
 }
 
 /// What a move does to one path, or to one part of a file; `to` is `None`
@@ -369,7 +367,7 @@ pub enum Standing {
     /// A file with this in it, where its being ignored doesn't answer for it.
     Text(Digest),
     Folder {
-        files: Vec<String>,
+        files: Vec<TreePath>,
         repositories: Vec<CheckoutAt>,
     },
     Repository(CheckoutAt),

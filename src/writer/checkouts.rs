@@ -10,8 +10,8 @@
 use super::aside::{Aside, Side, Swap, Writes};
 use super::gits_file::GitsFile;
 use super::{disk, Laid, Run, Stands};
-use crate::path_spelling::native_relative;
 use crate::plan::OfCheckout;
+use crate::tree_path::{NoSuchName, TreePath};
 use crate::vcs::{Files, Place, VcsError, WriteBit};
 use crate::whose::change::{CheckoutAt, PathAt, StoreAt};
 use serde::{Deserialize, Serialize};
@@ -47,7 +47,13 @@ pub(super) struct OnDisk {
     /// The index as it stood.
     was: Option<Seen>,
     /// Of each file that the change writes or takes away.
-    paths: BTreeMap<String, [Option<Seen>; 2]>,
+    paths: BTreeMap<TreePath, [Option<Seen>; 2]>,
+}
+
+impl OnDisk {
+    pub(super) fn paths(&self) -> impl Iterator<Item = &TreePath> {
+        self.paths.keys()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,7 +81,7 @@ impl OfPath {
 
     pub(super) fn swap(&self, id: &str) -> Swap<'_, Seen> {
         let root = &self.at.checkout.0;
-        let name = native_relative(&self.at.path);
+        let name = self.at.name();
         let [from, to] = &self.sides;
         Swap::of(
             &Aside::within(root, id),
@@ -111,7 +117,7 @@ impl OfIndex {
 
 /// The pieces of `it` in the order they change: what goes makes room.
 pub(super) fn pieces_of(it: &OfCheckout, on_disk: &OnDisk) -> (Vec<OfPath>, OfIndex) {
-    let path = |(path, sides): (&String, &[Option<Seen>; 2])| OfPath {
+    let path = |(path, sides): (&TreePath, &[Option<Seen>; 2])| OfPath {
         at: PathAt {
             checkout: it.at.clone(),
             path: path.clone(),
@@ -159,10 +165,12 @@ impl Run<'_, '_> {
         if !read_only.is_empty() {
             self.effects
                 .make("have them read-only", |by| {
-                    let mut laid = read_only.iter().map(|path| new.join(native_relative(path)));
-                    laid.try_for_each(|laid| match laid.is_symlink() {
-                        true => Ok(()),
-                        false => disk::set_write_bit(by, &laid, WriteBit::ReadOnly),
+                    read_only.iter().try_for_each(|path| {
+                        let laid = new.join(path.on_disk()?);
+                        match laid.is_symlink() {
+                            true => Ok(()),
+                            false => disk::set_write_bit(by, &laid, WriteBit::ReadOnly),
+                        }
                     })
                 })
                 .map_err(|e| format!("{}: {e:#}", it.at))?;
@@ -175,7 +183,7 @@ impl Run<'_, '_> {
         &self,
         it: &'o OfCheckout,
         new: &Path,
-    ) -> Result<BTreeSet<&'o str>, VcsError> {
+    ) -> Result<BTreeSet<&'o TreePath>, VcsError> {
         let mut read_only = it.read_only();
         let named = it.named();
         if it.bit == WriteBit::Writable || named.is_empty() {
@@ -185,7 +193,9 @@ impl Run<'_, '_> {
         let paths = named.keys().copied().collect();
         let committed = files.has(it.head.at.store(), &Files::Of(to.clone()), &paths)?;
         for (path, index) in named {
-            let laid = new.join(native_relative(path));
+            let unnamed =
+                |why: NoSuchName| VcsError::io(format!("failed to read {path}"), why.into());
+            let laid = new.join(path.on_disk().map_err(unnamed)?);
             let is_committed = committed[path].as_ref() == Some(index);
             if is_committed
                 && !laid.is_symlink()
@@ -207,8 +217,8 @@ impl Run<'_, '_> {
             let mut paths = BTreeMap::new();
             let from = it.side(0);
             for (path, to) in it.files() {
-                let name = native_relative(&path);
                 let said = |why| format!("{path} in {}: {why}", it.at);
+                let name = path.on_disk().map_err(|why| said(why.to_string()))?;
                 let laid = Seen::at(&new.join(&name)).map_err(said)?;
                 if laid.is_some() != to.is_some() {
                     return Err(said("its new text wasn't laid".to_owned()));
@@ -327,15 +337,11 @@ impl Run<'_, '_> {
             let [Place::Submodule(from), Place::Submodule(to)] = sides else {
                 continue;
             };
-            if self
-                .writer
-                .files
-                .in_a_submodules_way(&it.at, path)
-                .is_some()
-            {
+            let in_the_way = self.writer.files.in_a_submodules_way(&it.at, path);
+            let (None, Ok(named)) = (in_the_way, path.on_disk()) else {
                 continue;
-            }
-            let (root, at) = (&it.at.0, it.at.0.join(native_relative(path)));
+            };
+            let (root, at) = (&it.at.0, it.at.0.join(named));
             match (from, to) {
                 (None, Some(_)) => {
                     let made = self

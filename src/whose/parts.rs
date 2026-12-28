@@ -14,6 +14,7 @@ use crate::manifest::{IntegrationConfig, LockFile, Manifest, ProjectName, RepoPa
 use crate::owned_state::{own_texts, PinSetBy};
 use crate::path_spelling::native_relative;
 use crate::repin::{self, Repin};
+use crate::tree_path::TreePath;
 use crate::vcs::{CommitId, Recorded, SetBy, Vcs, VcsError};
 use crate::workspace::{project_dir, WorkspaceSession};
 use anyhow::Context;
@@ -658,9 +659,9 @@ impl<'a> ProjectFiles<'a> {
             file: PathAt { checkout, path },
             ..
         })) = of;
-        if *checkout != self.at {
+        let Some(path) = path.as_text().filter(|_| *checkout == self.at) else {
             return Ok(WouldWrite::Nothing);
-        }
+        };
         let region = match of {
             Written::File(_) if path == LockFile::FILE_NAME => {
                 return Ok(WouldWrite::RwvsOwn { now: None })
@@ -697,10 +698,13 @@ impl<'a> ProjectFiles<'a> {
 
     /// Whether the whole file holds what rwv noted that it wrote there.
     pub(super) fn is_as_last_written(&self, of: &Written) -> anyhow::Result<bool> {
-        let Written::File(at) = of else {
+        let Written::File(PathAt { path, .. }) = of else {
             return Ok(false);
         };
-        let stands = self.on_disk(&at.path)?.map(|text| Digest::of(&text));
+        let Some(path) = path.as_text() else {
+            return Ok(false);
+        };
+        let stands = self.on_disk(path)?.map(|text| Digest::of(&text));
         let last = self.last_wrote(of)?;
         Ok(stands.is_some_and(|stands| last == LastWrote::Content(stands)))
     }
@@ -708,13 +712,14 @@ impl<'a> ProjectFiles<'a> {
     pub fn last_wrote(&self, of: &Written) -> anyhow::Result<LastWrote> {
         let recorded = match of {
             Written::File(at) if at.checkout == self.at => {
-                own_texts(&self.at.0)?.files.remove(&at.path)
+                let mut files = own_texts(&self.at.0)?.files;
+                at.path.as_text().and_then(|path| files.remove(path))
             }
             Written::Region(at) if at.file.checkout == self.at => match &at.region {
                 Region::Pin(member) => return self.pin_last_written(member),
                 Region::Managed(integration) => {
                     let mut noted = own_texts(&self.at.0)?.regions;
-                    let of_file = noted.get_mut(&at.file.path);
+                    let of_file = at.file.path.as_text().and_then(|path| noted.get_mut(path));
                     match of_file.and_then(|of_file| of_file.remove(integration)) {
                         Some(None) => return Err(made_anew()),
                         noted => noted.flatten(),
@@ -809,7 +814,7 @@ impl<'a> ProjectFiles<'a> {
         text_of: &dyn Fn(&str) -> anyhow::Result<Option<Vec<u8>>>,
     ) -> anyhow::Result<BTreeMap<Written, Digest>> {
         let mut standing = BTreeMap::new();
-        let at = |path: &str| PathAt::new(&self.at, path);
+        let at = |path: &str| PathAt::new(&self.at, TreePath::of_text(path));
         for (path, &integration) in self.shared_files() {
             if self.integration_state(integration).is_none() {
                 continue;
@@ -837,7 +842,7 @@ impl<'a> ProjectFiles<'a> {
             Written::Region(RegionAt {
                 file,
                 region: Region::Managed(integration),
-            }) => Some((file.path, integration)),
+            }) => Some((file.path.as_text()?.to_owned(), integration)),
             _ => None,
         });
         Ok(parts.collect())

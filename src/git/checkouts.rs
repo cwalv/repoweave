@@ -1,11 +1,11 @@
 //! A checkout's files and index, read and made with git's own tools. Paths go
 //! to git by its input and one after the other, never as patterns.
 
-use super::argv::GitArg;
+use super::argv::{Argv, GitArg};
 use super::nested::is_repository_folder;
 use super::untouched::{changed_between, objects, raw_changes, whole_status, Entry};
-use super::{topology, tree_entries, GitVcs};
-use crate::path_spelling::native_relative;
+use super::{listed_fields, topology, GitVcs};
+use crate::tree_path::TreePath;
 use crate::vcs::{
     Bit, Bits, CommitId, Files, FilesOnDisk, OnDisk, Paths, Place, Places, ReadsCheckouts,
     RecordedSubmodule, Stages, Stand, SubmoduleCheckout, Tracked, Vcs, VcsError, WritesCheckouts,
@@ -29,7 +29,7 @@ impl ReadsCheckouts for GitVcs {
         store: &StoreAt,
         from: &Files,
         to: &Files,
-    ) -> Result<BTreeMap<String, [Option<Tracked>; 2]>, VcsError> {
+    ) -> Result<BTreeMap<TreePath, [Option<Tracked>; 2]>, VcsError> {
         let tracked = |entry: Entry| Tracked {
             mode: entry.mode,
             id: entry.id,
@@ -41,15 +41,28 @@ impl ReadsCheckouts for GitVcs {
             .collect())
     }
 
-    fn has(&self, store: &StoreAt, of: &Files, paths: &BTreeSet<&str>) -> Result<Paths, VcsError> {
-        let has = tree_entries(&store.0, of.as_str(), paths)?;
-        let tracked = |entry: &String| {
-            let mut told = entry.split(' ');
-            let (mode, id) = (told.next()?.to_owned(), told.nth(1)?.to_owned());
-            Some(Tracked { mode, id })
-        };
-        let placed = |path: &&str| ((*path).to_owned(), has.get(*path).and_then(tracked));
-        Ok(paths.iter().map(placed).collect())
+    fn has(
+        &self,
+        store: &StoreAt,
+        of: &Files,
+        paths: &BTreeSet<&TreePath>,
+    ) -> Result<Paths, VcsError> {
+        let mut has: Paths = paths
+            .iter()
+            .map(|path| (TreePath::clone(path), None))
+            .collect();
+        let args = ["ls-tree", "-r", "-z", "--full-tree", of.as_str()];
+        for line in listed_fields(&args, &store.0)? {
+            let (told, path) = told_of(&line).ok_or_else(|| unlisted(&store.0, &line))?;
+            if let Some(is) = has.get_mut(&path) {
+                let [mode, _, id] = told[..] else {
+                    return Err(unlisted(&store.0, &line));
+                };
+                let (mode, id) = (mode.to_owned(), id.to_owned());
+                *is = Some(Tracked { mode, id });
+            }
+        }
+        Ok(has)
     }
 
     fn lacks(&self, store: &StoreAt, texts: &BTreeSet<&str>) -> Result<Vec<String>, VcsError> {
@@ -73,7 +86,9 @@ impl ReadsCheckouts for GitVcs {
         let mut noted = entries_in(&at.0, None)?;
         let mut files = FilesOnDisk::new();
         for (path, placed) in paths {
-            let on_disk = at.0.join(native_relative(path)).symlink_metadata();
+            let stands = path
+                .on_disk()
+                .is_ok_and(|path| at.0.join(path).symlink_metadata().is_ok());
             let side = placed.on_disk();
             let (is_noted, conflict) = match (noted.remove(path), placed) {
                 (None, Place::InConflict { .. }) => (false, None),
@@ -108,7 +123,7 @@ impl ReadsCheckouts for GitVcs {
                     Place::InConflict { .. } => "it's no longer in conflict as it was",
                 }
                 .to_owned()
-            } else if side.is_none() && !is_submodule && on_disk.is_ok() && !makes_room {
+            } else if side.is_none() && !is_submodule && stands && !makes_room {
                 "a file that git doesn't track stands there".to_owned()
             } else {
                 files.extend(side.map(|side| (path.clone(), Some(side))));
@@ -134,12 +149,10 @@ impl ReadsCheckouts for GitVcs {
         };
         let mut hidden = BTreeSet::new();
         for (path, noted) in entries_in(&at.0, None)? {
-            if path.contains(char::REPLACEMENT_CHARACTER) {
-                let why = format!("rwv can't write a name that isn't UTF-8: {path}");
-                bits.closed.get_or_insert(why);
+            let Ok(named) = path.on_disk() else {
                 continue;
-            }
-            let file = at.0.join(native_relative(&path));
+            };
+            let file = at.0.join(named);
             let unread = |e| VcsError::unreadable(&file, format!("{e:#}"));
             if let Some(bit) = Bit::of(&file).map_err(unread)? {
                 if noted.assumed {
@@ -157,8 +170,8 @@ impl ReadsCheckouts for GitVcs {
         Ok(bits)
     }
 
-    fn in_the_way(&self, at: &CheckoutAt, path: &str) -> Option<String> {
-        let at = at.0.join(native_relative(path));
+    fn in_the_way(&self, at: &CheckoutAt, path: &TreePath) -> Option<String> {
+        let at = at.0.join(path.on_disk().ok()?);
         let above = above_in_the_way(&at, path);
         above.or_else(|| match at.symlink_metadata() {
             Ok(there) if there.is_dir() => Some(match is_repository_folder(&at) {
@@ -169,8 +182,11 @@ impl ReadsCheckouts for GitVcs {
         })
     }
 
-    fn in_a_submodules_way(&self, at: &CheckoutAt, path: &str) -> Option<String> {
-        let at = at.0.join(native_relative(path));
+    fn in_a_submodules_way(&self, at: &CheckoutAt, path: &TreePath) -> Option<String> {
+        let at = match path.on_disk() {
+            Ok(path) => at.0.join(path),
+            Err(why) => return Some(why.to_string()),
+        };
         let above = above_in_the_way(&at, path);
         above.or_else(|| {
             let there = at.symlink_metadata().ok()?;
@@ -181,10 +197,13 @@ impl ReadsCheckouts for GitVcs {
     fn submodule_stays(
         &self,
         at: &CheckoutAt,
-        path: &str,
+        path: &TreePath,
         to: Option<&Tracked>,
     ) -> Result<Option<String>, VcsError> {
-        let folder = at.0.join(native_relative(path));
+        let Ok(folder) = path.on_disk() else {
+            return Ok(None);
+        };
+        let folder = at.0.join(folder);
         let is_empty = std::fs::read_dir(&folder).map_or(true, |mut all| all.next().is_none());
         if is_empty {
             return Ok(None);
@@ -200,8 +219,8 @@ impl ReadsCheckouts for GitVcs {
         }
         let unread = |e| VcsError::unreadable(&at.0, format!("{path} is recorded at {e:#}"));
         let recorded = RecordedSubmodule {
-            name: path.to_owned(),
-            path: path.to_owned(),
+            name: path.to_string(),
+            path: path.to_string(),
             commit: CommitId::parse(&to.id).map_err(unread)?,
             checkout: SubmoduleCheckout::Wanted,
         };
@@ -216,8 +235,8 @@ impl ReadsCheckouts for GitVcs {
 
 /// What a file or a folder at `at`, which its checkout calls `path`, would be
 /// written into.
-fn above_in_the_way(at: &Path, path: &str) -> Option<String> {
-    let depth = path.matches('/').count();
+fn above_in_the_way(at: &Path, path: &TreePath) -> Option<String> {
+    let depth = path.above().count();
     let above: Vec<&Path> = at.ancestors().skip(1).take(depth).collect();
     for above in above.into_iter().rev() {
         let there = above.symlink_metadata().ok()?;
@@ -254,14 +273,14 @@ impl WritesCheckouts for GitVcs {
         let attributes = format!("--attr-source={to}");
         let prefix = format!("--prefix={inside}/");
         let args = [&attributes, "checkout-index", "-z", "--stdin", &prefix];
-        let names: String = by_git.keys().map(|path| format!("{path}\0")).collect();
+        let names = listed(by_git.keys());
         let own = GitArg::from_path(&index.at, "index")?;
         let env = [("GIT_INDEX_FILE", own.as_str())];
-        let (_, said) = GitVcs::run_heard(&args, &at.0, names.as_bytes(), &env)?;
+        let (_, said) = GitVcs::run_heard(&args, &at.0, &names, &env)?;
         for (path, text) in stored(&at.0, &to_the_byte)? {
-            let new = folder.join(native_relative(path));
-            write_new(&new, &text, to_the_byte[path].mode == PROGRAM)
-                .map_err(|e| VcsError::io(format!("failed to write {}", new.display()), e))?;
+            let io = |e| VcsError::io(format!("failed to write {path}"), e);
+            let new = folder.join(path.on_disk().map_err(|why| io(why.into()))?);
+            write_new(&new, &text, to_the_byte[path].mode == PROGRAM).map_err(io)?;
         }
         Ok(said)
     }
@@ -270,13 +289,13 @@ impl WritesCheckouts for GitVcs {
         &self,
         at: &CheckoutAt,
         to: &CommitId,
-        path: &str,
+        path: &TreePath,
         laid: &Path,
     ) -> Result<String, VcsError> {
-        let attributes = format!("--attr-source={to}");
-        let path = format!("--path={path}");
-        let laid = GitArg::from_path(laid, "file")?;
-        let args = [&attributes, "hash-object", &path, "--", laid.as_str()];
+        let args = [&format!("--attr-source={to}"), "hash-object"];
+        let args = Argv::from(args).of_path("--path=", path);
+        let args = args.map_err(|why| VcsError::io("failed to ask git".to_owned(), why.into()))?;
+        let args = args.text("--").file(laid);
         Ok(GitVcs::run(args, &at.0)?.trim_end().to_owned())
     }
 
@@ -292,11 +311,11 @@ impl WritesCheckouts for GitVcs {
         let marked = marked
             .iter()
             .filter(|(path, noted)| noted.assumed && paths.get(*path).is_some_and(is_there));
-        let marked: String = marked.map(|(path, _)| format!("{path}\0")).collect();
+        let marked = listed(marked.map(|(path, _)| path));
         note(&at.0, paths, index)?;
         if !marked.is_empty() {
             let args = ["update-index", "--assume-unchanged", "-z", "--stdin"];
-            in_index(&args, &at.0, marked.as_bytes(), index)?;
+            in_index(&args, &at.0, &marked, index)?;
         }
         Ok(())
     }
@@ -313,21 +332,21 @@ impl WritesCheckouts for GitVcs {
 
 /// Whether all that stands where a file comes to `path` goes with the same plan,
 /// which has it in `paths`: a file above it, or a folder of nothing else.
-fn makes_room(root: &Path, path: &str, paths: &Places) -> bool {
-    let goes = |path: &str| paths.get(path).is_some_and(|is| is.file().is_some());
-    let mut above = path.match_indices('/').map(|(end, _)| &path[..end]);
-    above.any(goes) || has_only(&root.join(native_relative(path)), path, &goes)
+fn makes_room(root: &Path, path: &TreePath, paths: &Places) -> bool {
+    let goes = |path: &TreePath| paths.get(path).is_some_and(|is| is.file().is_some());
+    let has_only = |at: PathBuf| has_only(&root.join(at), path, &goes);
+    path.above().any(|above| goes(&above)) || path.on_disk().is_ok_and(has_only)
 }
 
 /// Whether the folder at `at`, called `named`, has files and each of them
 /// `goes`. One that has an empty folder in it hasn't.
-fn has_only(at: &Path, named: &str, goes: &impl Fn(&str) -> bool) -> bool {
+fn has_only(at: &Path, named: &TreePath, goes: &impl Fn(&TreePath) -> bool) -> bool {
     let is_folder = at.symlink_metadata().is_ok_and(|meta| meta.is_dir());
     if !is_folder || is_repository_folder(at) {
         return false;
     }
     let goes_too = |entry: &std::fs::DirEntry| {
-        let within = format!("{named}/{}", entry.file_name().to_string_lossy());
+        let within = named.join(entry.file_name().as_encoded_bytes());
         match entry.file_type() {
             Ok(kind) if kind.is_dir() => has_only(&entry.path(), &within, goes),
             Ok(_) => goes(&within),
@@ -374,7 +393,7 @@ pub(super) struct Noted {
 pub(super) fn entries_in(
     dir: &Path,
     index: Option<&Path>,
-) -> Result<BTreeMap<String, Noted>, VcsError> {
+) -> Result<BTreeMap<TreePath, Noted>, VcsError> {
     let args = ["ls-files", "-s", "-v", "-z"];
     let printed = match index {
         Some(index) => in_index(&args, dir, &[], index)?,
@@ -382,10 +401,8 @@ pub(super) fn entries_in(
     };
     let mut entries = BTreeMap::new();
     for line in printed.split(|b| *b == 0).filter(|line| !line.is_empty()) {
-        let line = String::from_utf8_lossy(line);
-        let unread = || VcsError::unreadable(dir, format!("git lists {line:?} in its index"));
-        let (told, path) = line.split_once('\t').ok_or_else(unread)?;
-        let told: Vec<&str> = told.split(' ').collect();
+        let unread = || unlisted(dir, line);
+        let (told, path) = told_of(line).ok_or_else(unread)?;
         let [tag, mode, id, stage] = told[..] else {
             return Err(unread());
         };
@@ -393,7 +410,7 @@ pub(super) fn entries_in(
             mode: mode.to_owned(),
             id: id.to_owned(),
         };
-        let noted = entries.entry(path.to_owned()).or_insert_with(|| Noted {
+        let noted = entries.entry(path).or_insert_with(|| Noted {
             entry: None,
             stages: None,
             assumed: tag.chars().all(char::is_lowercase),
@@ -410,8 +427,30 @@ pub(super) fn entries_in(
     Ok(entries)
 }
 
+/// The words git tells of a path and, after a tab, the path itself.
+fn told_of(line: &[u8]) -> Option<(Vec<&str>, TreePath)> {
+    let tab = line.iter().position(|b| *b == b'\t')?;
+    let told = std::str::from_utf8(&line[..tab]).ok()?;
+    let path = TreePath::of_bytes(&line[tab + 1..]);
+    Some((told.split(' ').collect(), path))
+}
+
+fn unlisted(dir: &Path, line: &[u8]) -> VcsError {
+    let line = String::from_utf8_lossy(line);
+    VcsError::unreadable(dir, format!("git lists {line:?}"))
+}
+
+/// As git takes names by its input.
+fn listed<'p>(paths: impl Iterator<Item = &'p TreePath>) -> Vec<u8> {
+    paths
+        .flat_map(|path| [path.as_bytes(), b"\0"])
+        .flatten()
+        .copied()
+        .collect()
+}
+
 /// The tracked paths that differ from the commit, in the index or in the file.
-fn edited_in(dir: &Path) -> Result<Vec<String>, VcsError> {
+fn edited_in(dir: &Path) -> Result<Vec<TreePath>, VcsError> {
     let args = [
         "status",
         "--porcelain",
@@ -422,19 +461,17 @@ fn edited_in(dir: &Path) -> Result<Vec<String>, VcsError> {
     ];
     let printed = whole_status(&args, dir)?;
     let changed = printed.split(|b| *b == 0).filter_map(|line| line.get(3..));
-    Ok(changed
-        .map(|path| String::from_utf8_lossy(path).into_owned())
-        .collect())
+    Ok(changed.map(TreePath::of_bytes).collect())
 }
 
 /// The files that git writes and compares, and those that are what is stored to
 /// the byte. Of a link git changes nothing either.
-fn apart(files: &FilesOnDisk) -> (FilesOnDisk, BTreeMap<&str, &Tracked>) {
+fn apart(files: &FilesOnDisk) -> (FilesOnDisk, BTreeMap<&TreePath, &Tracked>) {
     let (mut by_git, mut to_the_byte) = (FilesOnDisk::new(), BTreeMap::new());
     for (path, file) in files {
         match file {
             Some(OnDisk::Bytes(text)) if text.mode != LINK => {
-                to_the_byte.insert(path.as_str(), text);
+                to_the_byte.insert(path, text);
             }
             Some(_) => drop(by_git.insert(path.clone(), file.clone())),
             None => {}
@@ -446,8 +483,8 @@ fn apart(files: &FilesOnDisk) -> (FilesOnDisk, BTreeMap<&str, &Tracked>) {
 /// Each of `files` with its text.
 fn stored<'f>(
     dir: &Path,
-    files: &BTreeMap<&'f str, &Tracked>,
-) -> Result<Vec<(&'f str, Vec<u8>)>, VcsError> {
+    files: &BTreeMap<&'f TreePath, &Tracked>,
+) -> Result<Vec<(&'f TreePath, Vec<u8>)>, VcsError> {
     if files.is_empty() {
         return Ok(Vec::new());
     }
@@ -479,7 +516,7 @@ fn write_new(at: &Path, text: &[u8], is_program: bool) -> std::io::Result<()> {
 }
 
 /// Those of `files` whose file isn't what it's to be.
-fn changed_since(dir: &Path, files: &FilesOnDisk) -> Result<Vec<String>, VcsError> {
+fn changed_since(dir: &Path, files: &FilesOnDisk) -> Result<Vec<TreePath>, VcsError> {
     let (by_git, to_the_byte) = apart(files);
     let mut changed = changed_by_git(dir, &by_git)?;
     changed.extend(changed_to_the_byte(dir, &to_the_byte)?);
@@ -490,19 +527,19 @@ fn changed_since(dir: &Path, files: &FilesOnDisk) -> Result<Vec<String>, VcsErro
 /// that was never refreshed has git tell that and run no filter.
 fn changed_to_the_byte(
     dir: &Path,
-    files: &BTreeMap<&str, &Tracked>,
-) -> Result<Vec<String>, VcsError> {
+    files: &BTreeMap<&TreePath, &Tracked>,
+) -> Result<Vec<TreePath>, VcsError> {
     if files.is_empty() {
         return Ok(Vec::new());
     }
-    let recorded = |(path, text): (&&str, &&Tracked)| {
+    let recorded = |(path, text): (&&TreePath, &&Tracked)| {
         let file = OnDisk::Recorded((*text).clone());
-        ((*path).to_owned(), Some(file))
+        (TreePath::clone(path), Some(file))
     };
     let index = OfItsOwn::with(dir, &files.iter().map(recorded).collect())?;
     let args = ["diff-files", "--raw", "--no-abbrev", "-z"];
     let told = raw_changes(&args, dir, &index.git(&args, dir, &[])?)?;
-    let has_its_mode = |path: &str| match told.get(path) {
+    let has_its_mode = |path: &TreePath| match told.get(path) {
         Some([was, is]) => {
             let mode = |of: &Option<Entry>| of.as_ref().map(|of| of.mode.clone());
             mode(was) == mode(is)
@@ -511,17 +548,16 @@ fn changed_to_the_byte(
     };
     let mut changed = Vec::new();
     for (path, text) in stored(dir, files)? {
-        let at = dir.join(native_relative(path));
+        let unread = |e| VcsError::io(format!("failed to read {path}"), e);
+        let at = dir.join(path.on_disk().map_err(|why| unread(why.into()))?);
         let is_as_stored = has_its_mode(path)
             && match std::fs::read(&at) {
                 Ok(stands) => stands == text,
                 Err(e) if e.kind() == ErrorKind::NotFound => false,
-                Err(e) => {
-                    return Err(VcsError::io(format!("failed to read {}", at.display()), e));
-                }
+                Err(e) => return Err(unread(e)),
             };
         if !is_as_stored {
-            changed.push(path.to_owned());
+            changed.push(path.clone());
         }
     }
     Ok(changed)
@@ -529,7 +565,7 @@ fn changed_to_the_byte(
 
 /// Those that git finds changed. An index that has nothing but `files` knows no
 /// stat and no mark, so git reads each.
-fn changed_by_git(dir: &Path, files: &FilesOnDisk) -> Result<Vec<String>, VcsError> {
+fn changed_by_git(dir: &Path, files: &FilesOnDisk) -> Result<Vec<TreePath>, VcsError> {
     if files.is_empty() {
         return Ok(Vec::new());
     }
@@ -538,9 +574,7 @@ fn changed_by_git(dir: &Path, files: &FilesOnDisk) -> Result<Vec<String>, VcsErr
     let args = ["diff-files", "--name-only", "-z"];
     let changed = index.git(&args, dir, &[])?;
     let changed = changed.split(|b| *b == 0).filter(|path| !path.is_empty());
-    Ok(changed
-        .map(|path| String::from_utf8_lossy(path).into_owned())
-        .collect())
+    Ok(changed.map(TreePath::of_bytes).collect())
 }
 
 /// Git fails here only where it can't tell, such as by a filter that fails.
@@ -557,11 +591,11 @@ fn note(dir: &Path, paths: &Places, index: &Path) -> Result<(), VcsError> {
     let nothing = "0".repeat(any.map(|side| side.id.len()).next().unwrap_or(40));
     let goes = paths.iter().filter(|(_, side)| side.index().is_none());
     // A name that goes makes room for one below it, and an entry for stages.
-    let goes = goes.map(|(path, _)| format!("0 {nothing}\t{path}\0"));
+    let goes = goes.map(|(path, _)| (format!("0 {nothing}\t"), path));
     let comes = paths.iter().flat_map(|(path, side)| {
         let entry = |stage: usize, of: &Tracked| {
             let Tracked { mode, id } = of;
-            format!("{mode} {id} {stage}\t{path}\0")
+            (format!("{mode} {id} {stage}\t"), path)
         };
         match side.stages() {
             Some(stages) => (1..)
@@ -571,9 +605,13 @@ fn note(dir: &Path, paths: &Places, index: &Path) -> Result<(), VcsError> {
             None => Vec::from_iter(side.index().map(|of| entry(0, of))),
         }
     });
-    let lines: String = goes.chain(comes).collect();
+    let mut lines = Vec::new();
+    for (told, path) in goes.chain(comes) {
+        lines.extend_from_slice(told.as_bytes());
+        lines.extend(listed([path].into_iter()));
+    }
     let args = ["update-index", "-z", "--index-info"];
-    in_index(&args, dir, lines.as_bytes(), index).map(|_| ())
+    in_index(&args, dir, &lines, index).map(|_| ())
 }
 
 pub(super) fn in_index(
@@ -600,7 +638,7 @@ impl OfItsOwn {
             at: folder.path().join("index"),
             _folder: folder,
         };
-        let committed = |(path, file): (&String, &Option<OnDisk>)| {
+        let committed = |(path, file): (&TreePath, &Option<OnDisk>)| {
             let text = file.as_ref().map(OnDisk::text);
             (path.clone(), Place::Committed(text.cloned()))
         };

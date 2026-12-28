@@ -15,6 +15,7 @@ use super::records::{commit_id, FALLBACK_IDENTITY};
 use super::scratch::Scratch;
 use super::{git_command, GitVcs, DERIVED_CONTENT_DRIVER_CONFIG_KEY, DERIVED_CONTENT_DRIVER_NAME};
 use crate::path_spelling::{printed_path, resolve};
+use crate::tree_path;
 use crate::vcs::{CommitId, VcsError};
 use crate::whose::moves::first_non_folder;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1646,65 +1647,16 @@ fn parse_path_line(line: &str) -> Option<PlannedPath> {
 }
 
 /// `text` as git quotes a path under `core.quotePath`: verbatim unless it
-/// holds a byte git escapes, else in double quotes with C escapes and every
-/// other byte outside printable ASCII in octal.
+/// holds a byte git escapes.
 fn quoted(text: &str) -> String {
-    let needs = |b: u8| !(0x20..0x7f).contains(&b) || b == b'"' || b == b'\\';
-    if !text.bytes().any(needs) {
-        return text.to_owned();
+    match text.bytes().any(tree_path::is_quoted) {
+        true => tree_path::quoted(text.as_bytes()),
+        false => text.to_owned(),
     }
-    let mut out = String::from("\"");
-    for b in text.bytes() {
-        match b {
-            b'"' => out.push_str("\\\""),
-            b'\\' => out.push_str("\\\\"),
-            b'\t' => out.push_str("\\t"),
-            b'\n' => out.push_str("\\n"),
-            b'\r' => out.push_str("\\r"),
-            0x07 => out.push_str("\\a"),
-            0x08 => out.push_str("\\b"),
-            0x0b => out.push_str("\\v"),
-            0x0c => out.push_str("\\f"),
-            b if needs(b) => out.push_str(&format!("\\{b:03o}")),
-            b => out.push(char::from(b)),
-        }
-    }
-    out.push('"');
-    out
 }
 
 fn unquoted(text: &str) -> Option<String> {
-    let Some(inner) = text.strip_prefix('"') else {
-        return Some(text.to_owned());
-    };
-    let inner = inner.strip_suffix('"')?;
-    let mut bytes = Vec::new();
-    let mut chars = inner.bytes();
-    while let Some(b) = chars.next() {
-        if b != b'\\' {
-            bytes.push(b);
-            continue;
-        }
-        let escaped = chars.next()?;
-        bytes.push(match escaped {
-            b'"' => b'"',
-            b'\\' => b'\\',
-            b't' => b'\t',
-            b'n' => b'\n',
-            b'r' => b'\r',
-            b'a' => 0x07,
-            b'b' => 0x08,
-            b'v' => 0x0b,
-            b'f' => 0x0c,
-            b'0'..=b'7' => {
-                let digits = [escaped, chars.next()?, chars.next()?];
-                let text = std::str::from_utf8(&digits).ok()?;
-                u8::from_str_radix(text, 8).ok()?
-            }
-            _ => return None,
-        });
-    }
-    String::from_utf8(bytes).ok()
+    String::from_utf8(tree_path::unquoted(text)?).ok()
 }
 
 #[cfg(test)]

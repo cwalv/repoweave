@@ -310,7 +310,7 @@ fn beside<'a>(
     move |integration| {
         let of_it = Region::Managed(integration.name().to_owned());
         let own = left.iter().filter(|left| left.region == of_it);
-        let own: BTreeSet<&str> = own.map(|left| left.file.path.as_str()).collect();
+        let own: BTreeSet<&str> = own.filter_map(|left| left.file.path.as_text()).collect();
         (!own.is_empty())
             .then(|| files.write_beside(&own, integration, &|ctx| act(integration, ctx)))
     }
@@ -342,8 +342,7 @@ pub(crate) fn told_from_a_persons(
     let told = findings.into_iter().map(|issue| {
         let source = issue.source.to_string();
         let of_it = left.iter().find(|left| {
-            let part = crate::path_spelling::native_relative(left.path());
-            left.integration() == source && drifted(&issue) == Some(&files.at().0.join(part))
+            left.integration() == source && drifted(&issue) == Some(&left.at.file.on_disk())
         });
         match of_it {
             Some(left) => Issue {
@@ -628,7 +627,7 @@ pub(crate) fn keep_before_it_goes(
     let generated: Option<Vec<String>> = kept
         .iter()
         .map(|kept| match kept {
-            Kept::GeneratedFile(at) => Some(at.path.clone()),
+            Kept::GeneratedFile(at) => at.path.as_text().map(str::to_owned),
             _ => None,
         })
         .collect();

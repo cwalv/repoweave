@@ -11,6 +11,7 @@ use crate::integration::{is_enabled_in, Integration, OwnedPath};
 use crate::integration_runner::DisabledIntegrationArtifacts;
 use crate::manifest::{Manifest, ProjectName};
 use crate::owned_state::{edit_own_texts, own_texts};
+use crate::tree_path::TreePath;
 use crate::vcs::{Vcs, VcsErrorKind};
 use crate::workspace::{project_dir, WorkspaceSession};
 use std::collections::{BTreeMap, BTreeSet};
@@ -85,7 +86,7 @@ pub(crate) fn leaving(
     for artifacts in found {
         let was_off = off_before.contains(artifacts.integration.as_str());
         for path in &artifacts.paths {
-            let file = PathAt::new(at, path.name());
+            let file = PathAt::new(at, TreePath::of_text(path.name()));
             let (of, change) = match path {
                 OwnedPath::WholeFile(_) => {
                     let text = files.on_disk(path.name());

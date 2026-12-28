@@ -2,6 +2,7 @@
 
 use super::{CommitId, HeldAlone, MadeFrom, RawRefName, StoreView, VcsError};
 use crate::op_state::OpId;
+use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::{
     BranchMoved, CheckoutState, Folder, OwnInStore, PathTexts, RepositoriesInside, Standing,
@@ -35,7 +36,7 @@ pub trait Untouched: super::WholeClones {
         &self,
         at: &CheckoutAt,
         files_at: Option<&CommitId>,
-    ) -> Result<BTreeMap<String, PathTexts>, VcsError>;
+    ) -> Result<BTreeMap<TreePath, PathTexts>, VcsError>;
 
     /// The texts recorded of one file of the checkout at `at`, as they are,
     /// with that of `files_at` for its commit's where one is given.
@@ -61,7 +62,7 @@ pub trait Untouched: super::WholeClones {
         &self,
         at: &CheckoutAt,
         writes: &Writes,
-    ) -> Result<BTreeMap<String, Standing>, VcsError>;
+    ) -> Result<BTreeMap<TreePath, Standing>, VcsError>;
 
     /// [`every_difference`](Self::every_difference) at `paths` alone, whose
     /// texts are the only ones read, for files brought to `files_at`.
@@ -69,8 +70,8 @@ pub trait Untouched: super::WholeClones {
         &self,
         at: &CheckoutAt,
         files_at: &CommitId,
-        paths: &BTreeSet<String>,
-    ) -> Result<BTreeMap<String, PathTexts>, VcsError>;
+        paths: &BTreeSet<TreePath>,
+    ) -> Result<BTreeMap<TreePath, PathTexts>, VcsError>;
 
     /// Everything in `store` that names a commit.
     fn store_holds(&self, store: &StoreAt) -> Result<StoreHolds, VcsError>;

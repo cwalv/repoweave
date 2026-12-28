@@ -252,7 +252,7 @@ impl List<'_> {
                 }
                 PathTexts::Repository {
                     in_a_files_place: true,
-                } => found.held.push(Hold::Clone(at.checkout.inside(&at.path))),
+                } => found.held.push(Hold::Clone(CheckoutAt(at.as_told()))),
                 _ => {}
             }
         }
@@ -538,7 +538,7 @@ impl List<'_> {
     /// Another repository at `at` is judged with everything found inside
     /// `folder`, and is unread where it wasn't found there.
     fn told_inside(&self, found: &mut Found, folder: &Folder, at: &PathAt) {
-        let place = at.checkout.inside(&at.path);
+        let place = CheckoutAt(at.as_told());
         if let Ok(inside) = self.facts.inside.of(folder) {
             if !inside.0.contains_key(&place) {
                 let why = WhyUnread::CouldNotRead(format!("it says nothing of {place}"));

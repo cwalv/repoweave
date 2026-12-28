@@ -2266,7 +2266,7 @@ mod tests {
         let of = id(d, "topic");
         let c = open(d);
         let changes = [crate::vcs::FileChange {
-            path: "t2".to_owned(),
+            path: "t2".into(),
             content: Some(b"changed\n".to_vec()),
         }];
         let notes = [Annotation {
@@ -3386,7 +3386,7 @@ mod tests {
         let c = replayed(d, &base, &k);
         let (tip, _) = integrated(&c, &k);
         let changes = [crate::vcs::FileChange {
-            path: "t2".to_owned(),
+            path: "t2".into(),
             content: Some(b"repinned\n".to_vec()),
         }];
         let rewrite = c
@@ -3429,7 +3429,7 @@ mod tests {
         let c = replayed(d, &base, &k);
         let (tip, _) = integrated(&c, &k);
         let changes = [crate::vcs::FileChange {
-            path: "t2".to_owned(),
+            path: "t2".into(),
             content: Some(b"repinned\n".to_vec()),
         }];
         let rewrite = c
@@ -3502,7 +3502,7 @@ mod tests {
         let c = replayed(d, &base, &k);
         let (tip, _) = integrated(&c, &k);
         let changes = [crate::vcs::FileChange {
-            path: "t2".to_owned(),
+            path: "t2".into(),
             content: Some(b"repinned\n".to_vec()),
         }];
         let rewrite = c

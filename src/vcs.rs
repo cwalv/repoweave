@@ -7,6 +7,7 @@ use crate::cli::consent::{DiscardUnlandedConsent, DroppingKeptVersionsConsent, L
 use crate::naming::FlatAddress;
 use crate::op_state::SavepointKey;
 use crate::registry::CloneUrl;
+use crate::tree_path::TreePath;
 use crate::wire_token::{parse_wire_token, wire_token};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -1816,7 +1817,7 @@ pub struct CommittedFile {
 /// A change to one file of a tree: its new bytes, or `None` to remove it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileChange {
-    pub path: String,
+    pub path: TreePath,
     pub content: Option<Vec<u8>>,
 }
 

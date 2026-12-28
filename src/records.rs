@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::tree_path::TreePath;
 use crate::vcs::{
     CommitId, CommittedFile, FileChange, Range, RawRefName, RecordsAdvance, RecordsPublish,
     RecordsSite, RemoteHandle, Vcs, VcsError,
@@ -352,7 +353,7 @@ fn changes_between(from: &Snapshot, to: &Snapshot) -> Vec<FileChange> {
         .keys()
         .filter(|name| !to.contains_key(*name))
         .map(|name| FileChange {
-            path: entry_path(name),
+            path: TreePath::of_text(&entry_path(name)),
             content: None,
         })
         .collect();
@@ -360,7 +361,7 @@ fn changes_between(from: &Snapshot, to: &Snapshot) -> Vec<FileChange> {
         to.iter()
             .filter(|(name, bytes)| from.get(*name) != Some(*bytes))
             .map(|(name, bytes)| FileChange {
-                path: entry_path(name),
+                path: TreePath::of_text(&entry_path(name)),
                 content: Some(bytes.clone()),
             }),
     );

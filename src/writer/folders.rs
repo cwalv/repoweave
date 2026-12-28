@@ -5,14 +5,13 @@
 
 use super::aside::{Aside, Swap, Writes};
 use super::{disk, Entry, Run};
-use crate::path_spelling::native_relative;
 use crate::plan::{Change, Content, FileAt, OfFile};
 use std::path::{Path, PathBuf};
 
 /// The folder aside of `it`, and what that calls it.
 fn aside_and_name(it: &OfFile, id: &str) -> (Aside, PathBuf) {
     match it.sides.at.in_its_root() {
-        Some(at) => (Aside::within(&at.checkout.0, id), native_relative(&at.path)),
+        Some(at) => (Aside::within(&at.checkout.0, id), at.name()),
         None => {
             let at = it.sides.at.path();
             let name = at.file_name().unwrap_or_default().into();

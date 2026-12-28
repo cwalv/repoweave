@@ -5,6 +5,7 @@ use super::clones::OfClone;
 use super::part::{part_in, FileThen, PartAt};
 use super::{Bytes, Change, Commit, Content, FileAt, HeadAt, LeadsTo, NewCommit, Otherwise, Plan};
 use crate::path_spelling::CanonicalPath;
+use crate::tree_path::TreePath;
 use crate::vcs::{
     AtPlace, Bits, CommitId, ConfigFile, Files, ListedRefs, Look, Paths, Place, Places, RawRefName,
     ReadsCheckouts, Stand, StandingRefs, Tracked, Untouched, WriteBit,
@@ -149,7 +150,7 @@ struct Sources<'w> {
 
 /// A move of a branch, and how each path stands before and after it.
 type Moves = (Files, Files, Otherwise);
-pub(super) type Moved = Result<BTreeMap<String, [Place; 2]>, String>;
+pub(super) type Moved = Result<BTreeMap<TreePath, [Place; 2]>, String>;
 
 /// The places a checkout was asked about, and what was answered.
 type StoodAs = (Places, Result<Stand, String>);
@@ -341,6 +342,12 @@ impl<'w> Snapshot<'w> {
     /// What stands at `at`, which lies in no commit, `None` where nothing does.
     pub fn content_of(&self, at: &FileAt) -> Result<Option<Content>, Unread> {
         let of = file_named(at);
+        if let Some(Err(why)) = of.in_its_root().map(|at| at.path.on_disk()) {
+            return Err(unread::<Found>(
+                &of,
+                WhyUnread::CouldNotRead(why.to_string()),
+            ));
+        }
         let known = match self.goes_with(&of.path()) {
             Some(why) => Err(unread::<Found>(&of, why)),
             None => self.read.borrow().files.of(&of).cloned(),
@@ -435,7 +442,7 @@ impl<'w> Snapshot<'w> {
         &self,
         store: &StoreAt,
         of: &Files,
-        paths: &BTreeSet<&str>,
+        paths: &BTreeSet<&TreePath>,
     ) -> Result<Paths, Unread> {
         let has = self.sources.files.has(store, of, paths);
         has.map_err(|e| unread::<Brings>(store, WhyUnread::CouldNotRead(format!("{e:#}"))))
@@ -447,7 +454,7 @@ impl<'w> Snapshot<'w> {
         store: &StoreAt,
         from: &Files,
         to: &Files,
-    ) -> Result<BTreeMap<String, [Option<Tracked>; 2]>, Unread> {
+    ) -> Result<BTreeMap<TreePath, [Option<Tracked>; 2]>, Unread> {
         let brings = self.sources.files.brings(store, from, to);
         brings.map_err(|e| unread::<Brings>(store, WhyUnread::CouldNotRead(format!("{e:#}"))))
     }
@@ -501,7 +508,7 @@ impl<'w> Snapshot<'w> {
     pub(super) fn submodule_stays(
         &self,
         at: &CheckoutAt,
-        path: &str,
+        path: &TreePath,
         to: Option<&Tracked>,
     ) -> Option<String> {
         let stays = self.sources.files.submodule_stays(at, path, to);
@@ -520,6 +527,11 @@ impl<'w> Snapshot<'w> {
     /// theirs, and is an error here.
     pub fn part_of(&self, at: &PartAt) -> Result<Vec<Bytes>, Unread> {
         let of = at.clone().named();
+        if let PartAt::Region(it) = &of {
+            let named = it.at.file.path.on_disk();
+            let unread = |why| unread::<Part>(&of, WhyUnread::CouldNotRead(format!("{why}")));
+            named.map_err(unread)?;
+        }
         let known = match self.goes_with(&of.file()) {
             Some(why) => Err(unread::<Part>(&of, why)),
             None => self.read.borrow().parts.of(&of).cloned(),

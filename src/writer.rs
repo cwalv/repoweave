@@ -2378,7 +2378,7 @@ mod tests {
         let store = vcs.open_store(&weave.dir.join("a")).unwrap();
         let recorded = |parents: &[CommitId], text: &str| {
             let change = crate::vcs::FileChange {
-                path: "work.toml".to_owned(),
+                path: "work.toml".into(),
                 content: Some(text.into()),
             };
             project

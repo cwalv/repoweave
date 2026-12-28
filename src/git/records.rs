@@ -77,16 +77,15 @@ pub(super) fn tree_with(
     }
     let mut info: Vec<u8> = Vec::new();
     for change in changes {
-        let path = &change.path;
-        let line = match &change.content {
+        let told = match &change.content {
             Some(content) => {
                 let args = ["hash-object", "-w", "--stdin"];
                 let blob = GitVcs::run_with_stdin(args, repo, content)?;
-                format!("100644 {}\t{path}\0", blob.trim())
+                format!("100644 {}\t", blob.trim())
             }
-            None => format!("0 {}\t{path}\0", "0".repeat(of.map_or(40, str::len))),
+            None => format!("0 {}\t", "0".repeat(of.map_or(40, str::len))),
         };
-        info.extend_from_slice(line.as_bytes());
+        info.extend([told.as_bytes(), change.path.as_bytes(), b"\0"].concat());
     }
     if !info.is_empty() {
         in_index(&["update-index", "-z", "--index-info"], &info)?;

@@ -8,6 +8,7 @@ use super::{
 };
 use crate::op_state::OpId;
 use crate::path_spelling::CanonicalPath;
+use crate::tree_path::TreePath;
 use crate::vcs::{
     BranchesHeld, CheckoutHolds, CommitId, HeldAlone, HeldKind, MadeFrom, On, RawRefName,
     RecordHolds, RecordKey, Recorded, Registered, SetBy, StoppedKind, StoreHolds, Untouched,
@@ -42,8 +43,8 @@ impl Untouched for GitVcs {
         &self,
         at: &CheckoutAt,
         files_at: Option<&CommitId>,
-    ) -> Result<BTreeMap<String, PathTexts>, VcsError> {
-        every_difference(&at.0, files_at, None)
+    ) -> Result<BTreeMap<TreePath, PathTexts>, VcsError> {
+        every_difference(&at.0, files_at, None).map(by_lossy)
     }
 
     fn recorded(
@@ -68,7 +69,7 @@ impl Untouched for GitVcs {
         &self,
         at: &CheckoutAt,
         writes: &Writes,
-    ) -> Result<BTreeMap<String, Standing>, VcsError> {
+    ) -> Result<BTreeMap<TreePath, Standing>, VcsError> {
         what_stands(&at.0, writes)
     }
 
@@ -76,12 +77,13 @@ impl Untouched for GitVcs {
         &self,
         at: &CheckoutAt,
         files_at: &CommitId,
-        paths: &BTreeSet<String>,
-    ) -> Result<BTreeMap<String, PathTexts>, VcsError> {
+        paths: &BTreeSet<TreePath>,
+    ) -> Result<BTreeMap<TreePath, PathTexts>, VcsError> {
         let head = output(&["rev-parse", "--verify", "-q", "HEAD"], &at.0, &[])?;
         let elsewhere =
             head.status.success() && head.printed.trim_ascii() != files_at.as_str().as_bytes();
-        every_difference(&at.0, elsewhere.then_some(files_at), Some(paths))
+        let paths = paths.iter().map(TreePath::to_lossy).collect();
+        every_difference(&at.0, elsewhere.then_some(files_at), Some(&paths)).map(by_lossy)
     }
 
     fn store_holds(&self, store: &StoreAt) -> Result<StoreHolds, VcsError> {
@@ -757,6 +759,13 @@ impl Compared {
     }
 }
 
+fn by_lossy<T>(found: BTreeMap<String, T>) -> BTreeMap<TreePath, T> {
+    let found = found.into_iter();
+    found
+        .map(|(path, it)| (TreePath::of_lossy(&path), it))
+        .collect()
+}
+
 /// `every_difference` reads one status and one listing of the index: git's
 /// status passes over the paths it is told not to look at, and only the
 /// listing names those.
@@ -816,7 +825,7 @@ fn every_difference(
         }
     }
     if let Some(files_at) = files_at {
-        for (path, [left, now]) in changed_between(dir, files_at.as_str(), "HEAD")? {
+        for (path, [left, now]) in changed_between_lossily(dir, files_at.as_str(), "HEAD")? {
             if let Some(at) = compared.get_mut(&path) {
                 at.committed = left;
                 at.moved_to = Some(now);
@@ -877,7 +886,7 @@ pub(super) fn changed_between(
     dir: &Path,
     from: &str,
     to: &str,
-) -> Result<BTreeMap<String, [Option<Entry>; 2]>, VcsError> {
+) -> Result<BTreeMap<TreePath, [Option<Entry>; 2]>, VcsError> {
     let args = [
         "diff-tree",
         "-r",
@@ -893,12 +902,24 @@ pub(super) fn changed_between(
     raw_changes(&args, dir, &answered(&args, dir)?)
 }
 
+/// The same with a replacement in each name for what isn't text.
+pub(super) fn changed_between_lossily(
+    dir: &Path,
+    from: &str,
+    to: &str,
+) -> Result<BTreeMap<String, [Option<Entry>; 2]>, VcsError> {
+    let changed = changed_between(dir, from, to)?.into_iter();
+    Ok(changed
+        .map(|(path, sides)| (path.to_lossy(), sides))
+        .collect())
+}
+
 /// What `args` had git print as `--raw -z` has it.
 pub(super) fn raw_changes(
     args: &[&str],
     dir: &Path,
     printed: &[u8],
-) -> Result<BTreeMap<String, [Option<Entry>; 2]>, VcsError> {
+) -> Result<BTreeMap<TreePath, [Option<Entry>; 2]>, VcsError> {
     let mut fields = printed.split(|b| *b == 0).filter(|field| !field.is_empty());
     let mut changed = BTreeMap::new();
     while let Some(told) = fields.next() {
@@ -909,7 +930,7 @@ pub(super) fn raw_changes(
             return Err(unread());
         };
         let mode = mode.strip_prefix(b":").ok_or_else(unread)?;
-        let path = String::from_utf8_lossy(path).into_owned();
+        let path = TreePath::of_bytes(path);
         changed.insert(path, [Entry::new(mode, id), Entry::new(next_mode, next_id)]);
     }
     Ok(changed)
@@ -946,42 +967,45 @@ fn move_writes(dir: &Path, from: &CommitId, to: &CommitId) -> Result<Writes, Vcs
 /// What stands at each path of `writes`. Of the folders on the way to one, what
 /// is no folder is told as what stands at the path, but for a file that the
 /// same move takes away. A repository is told only where it would lose something.
-fn what_stands(dir: &Path, writes: &Writes) -> Result<BTreeMap<String, Standing>, VcsError> {
-    let whole = |path: &str| match writes.paths.get(path) {
+fn what_stands(dir: &Path, writes: &Writes) -> Result<BTreeMap<TreePath, Standing>, VcsError> {
+    let whole = |path: &TreePath| match writes.paths.get(path) {
         Some(Parts::Whole(brings)) => Some(brings),
         _ => None,
     };
-    let goes = |path: &str| whole(path).is_some_and(|b| b.from.is_some() && b.to.is_none());
+    let goes = |path: &TreePath| whole(path).is_some_and(|b| b.from.is_some() && b.to.is_none());
     let mut standing = BTreeMap::new();
-    let mut new: Vec<(&str, &Text)> = Vec::new();
+    let mut new: Vec<(&TreePath, &Text)> = Vec::new();
     let mut by_a_repository = BTreeSet::new();
     for path in writes.paths.keys() {
-        let above = path.match_indices('/').map(|(end, _)| &path[..end]);
         let mut stands = None;
-        for place in above.chain([path.as_str()]) {
-            let Some(meta) = metadata_of(&dir.join(place))? else {
+        for place in path.above().chain([path.clone()]) {
+            let Ok(named) = place.on_disk() else {
                 break;
             };
-            if meta.is_dir() && (place == path || is_a_repository(&dir.join(place))) {
+            let here = dir.join(named);
+            let Some(meta) = metadata_of(&here)? else {
+                break;
+            };
+            if meta.is_dir() && (place == *path || is_a_repository(&here)) {
                 by_a_repository.insert(path.clone());
             }
-            if place != path && meta.is_dir() {
+            if place != *path && meta.is_dir() {
                 continue;
             }
-            if place == path || !goes(place) {
-                stands = Some((meta, place == path));
+            if place == *path || !goes(&place) {
+                stands = Some((meta, (place == *path).then_some(here)));
             }
             break;
         }
         let stands = match stands {
             None => Standing::Nothing,
-            Some((meta, true)) if meta.is_dir() => Standing::Folder {
-                files: files_below(&dir.join(path))?,
+            Some((meta, Some(here))) if meta.is_dir() => Standing::Folder {
+                files: files_below(&here)?,
                 repositories: Vec::new(),
             },
-            Some((meta, true)) if meta.is_file() => {
+            Some((meta, Some(_))) if meta.is_file() => {
                 let brings = whole(path).filter(|brings| brings.from.is_none());
-                new.extend(brings.and_then(|brings| Some((path.as_str(), brings.to.as_ref()?))));
+                new.extend(brings.and_then(|brings| Some((path, brings.to.as_ref()?))));
                 Standing::File
             }
             Some(_) => Standing::File,
@@ -989,30 +1013,35 @@ fn what_stands(dir: &Path, writes: &Writes) -> Result<BTreeMap<String, Standing>
         standing.insert(path.clone(), stands);
     }
     for path in by_a_repository {
-        if let Some(found) = nested::repository_in_the_way(dir, &BTreeSet::from([path.clone()]))? {
+        if let Some(found) = nested::repository_in_the_way(dir, &BTreeSet::from([path.to_lossy()]))?
+        {
             standing.insert(path, Standing::Repository(CheckoutAt(found.at)));
         }
     }
-    let names: Vec<&str> = new.iter().map(|(path, _)| *path).collect();
+    let names: Vec<String> = new.iter().map(|(path, _)| path.to_lossy()).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
     for ((path, brings), id) in new.iter().zip(ids_of(dir, &names)?) {
         let is_link = brings.kind == TextKind::Link;
         if !is_link && id.is_ok_and(|id| Digest::recorded(id) == brings.digest) {
-            standing.insert((*path).to_owned(), Standing::SameBytes);
+            standing.insert(TreePath::clone(path), Standing::SameBytes);
         }
     }
     Ok(standing)
 }
 
 /// Every file in `folder` and the folders in it, by its path from there.
-fn files_below(folder: &Path) -> Result<Vec<String>, VcsError> {
+fn files_below(folder: &Path) -> Result<Vec<TreePath>, VcsError> {
     let mut files = Vec::new();
-    let mut pending = vec![String::new()];
-    while let Some(within) = pending.pop() {
-        for entry in entries_of(&folder.join(&within))? {
-            let path = format!("{within}{}", entry.file_name().to_string_lossy());
+    let mut pending = vec![(folder.to_path_buf(), None::<TreePath>)];
+    while let Some((folder, within)) = pending.pop() {
+        for entry in entries_of(&folder)? {
+            let name = entry.file_name();
+            let name = name.as_encoded_bytes();
+            let path = within.as_ref().map(|within| within.join(name));
+            let path = path.unwrap_or_else(|| TreePath::of_bytes(name));
             let kind = entry.file_type().map_err(read_failed(&entry.path()))?;
             match kind.is_dir() {
-                true => pending.push(format!("{path}/")),
+                true => pending.push((entry.path(), Some(path))),
                 false => files.push(path),
             }
         }

@@ -9,8 +9,8 @@ pub mod part;
 pub mod region;
 pub mod snapshot;
 
-use crate::path_spelling::native_relative;
 use crate::state_file::OwnFile;
+use crate::tree_path::TreePath;
 use crate::vcs::{
     CommitId, Files, FilesOnDisk, OnDisk, Place, Places, Stages, Stands, Tracked, TreeId, WriteBit,
 };
@@ -223,7 +223,7 @@ pub struct OfCheckout<C = CommitId> {
     pub(crate) at: CheckoutAt,
     pub(crate) head: Between<HeadAt, C>,
     /// Every path that changes, in its file or in the index.
-    pub(crate) paths: BTreeMap<String, [Place; 2]>,
+    pub(crate) paths: BTreeMap<TreePath, [Place; 2]>,
     /// How the files are that it brings. One that comes back from aside in the
     /// same run is as it was.
     pub(crate) bit: WriteBit,
@@ -231,7 +231,7 @@ pub struct OfCheckout<C = CommitId> {
 
 impl<C> OfCheckout<C> {
     fn reversed(self) -> Self {
-        let turned = |(path, [from, to]): (String, [Place; 2])| (path, [to, from]);
+        let turned = |(path, [from, to]): (TreePath, [Place; 2])| (path, [to, from]);
         Self {
             at: self.at,
             head: self.head.reversed(),
@@ -247,13 +247,13 @@ impl<C> OfCheckout<C> {
 
     /// Its paths as they were, or as they are to be.
     pub(crate) fn side(&self, n: usize) -> Places {
-        let of = |(path, sides): (&String, &[Place; 2])| (path.clone(), sides[n].clone());
+        let of = |(path, sides): (&TreePath, &[Place; 2])| (path.clone(), sides[n].clone());
         self.paths.iter().map(of).collect()
     }
 
     /// The files that are written or go, as they are to be.
     pub(crate) fn files(&self) -> FilesOnDisk {
-        let changes = |(_, [from, to]): &(&String, &[Place; 2])| from.on_disk() != to.on_disk();
+        let changes = |(_, [from, to]): &(&TreePath, &[Place; 2])| from.on_disk() != to.on_disk();
         let changed = self.paths.iter().filter(changes);
         changed
             .map(|(path, [_, to])| (path.clone(), to.on_disk()))
@@ -263,25 +263,25 @@ impl<C> OfCheckout<C> {
     /// The files that are brought read-only, but for one that is
     /// [`named`](Self::named): that has to be laid for the VCS to say whether a
     /// person's part is in it, which is theirs to write in, as one in conflict is.
-    pub(crate) fn read_only(&self) -> BTreeSet<&str> {
-        let is_brought = |(_, [from, to]): &(&String, &[Place; 2])| {
+    pub(crate) fn read_only(&self) -> BTreeSet<&TreePath> {
+        let is_brought = |(_, [from, to]): &(&TreePath, &[Place; 2])| {
             let is_committed = matches!(to, Place::Committed(Some(_)));
             is_committed && from.on_disk() != to.on_disk()
         };
         let paths = self.paths.iter().filter(is_brought);
         let paths = paths.filter(|_| self.bit == WriteBit::ReadOnly);
-        paths.map(|(path, _)| path.as_str()).collect()
+        paths.map(|(path, _)| path).collect()
     }
 
     /// The files that are brought to a text of their own, each with what the index
     /// is to have there.
-    pub(crate) fn named(&self) -> BTreeMap<&str, &Tracked> {
+    pub(crate) fn named(&self) -> BTreeMap<&TreePath, &Tracked> {
         let named = self.paths.iter().filter_map(|(path, [from, to])| match to {
             Place::Named(Stands {
                 index: Some(index),
                 file: Some(file),
             }) if from.on_disk() != to.on_disk() && file.text().mode == index.mode => {
-                Some((path.as_str(), index))
+                Some((path, index))
             }
             _ => None,
         });
@@ -321,28 +321,33 @@ impl<C> OfCheckout<C> {
 pub struct Otherwise {
     /// The index comes to have these stages, and the file is as the new commit
     /// has it.
-    pub conflicts: BTreeMap<String, Stages>,
+    pub conflicts: BTreeMap<TreePath, Stages>,
     /// What stands there now. Nothing in it has to be in a commit.
-    pub taken_up: BTreeMap<String, Stands>,
+    pub taken_up: BTreeMap<TreePath, Stands>,
     /// What comes to stand there, whatever the new commit has: a person's part
     /// is in the file, and in the index too where it's staged. Both texts are
     /// whole, and nothing is merged into them.
-    pub comes_to: BTreeMap<String, Stands>,
+    pub comes_to: BTreeMap<TreePath, Stands>,
 }
 
 impl Otherwise {
     /// How `path` stands and is to stand, where the two commits have `sides`.
     fn places(
         &self,
-        path: &str,
+        path: &TreePath,
         sides: [Option<Tracked>; 2],
         lacks: &[String],
     ) -> Result<[Place; 2], String> {
-        if path.contains(char::REPLACEMENT_CHARACTER) {
-            return Err("rwv can't write a name that isn't UTF-8".to_owned());
-        }
         let is_submodule = Tracked::is_submodule;
-        if sides.iter().flatten().any(is_submodule) && !self.names(path) {
+        let is_named = self.names(path);
+        if let Err(why) = path.on_disk() {
+            let is_file = |of: &Tracked| !is_submodule(of);
+            return match is_named || !sides.iter().flatten().all(is_file) {
+                true => Err(why.to_string()),
+                false => Ok(sides.map(|index| Place::Named(Stands { index, file: None }))),
+            };
+        }
+        if sides.iter().flatten().any(is_submodule) && !is_named {
             let placed = |side| match side {
                 Some(file) if !is_submodule(&file) => Place::Committed(Some(file)),
                 side => Place::Submodule(side),
@@ -379,7 +384,7 @@ impl Otherwise {
         Ok(places)
     }
 
-    fn names(&self, path: &str) -> bool {
+    fn names(&self, path: &TreePath) -> bool {
         self.conflicts.contains_key(path)
             || self.taken_up.contains_key(path)
             || self.comes_to.contains_key(path)
@@ -394,7 +399,7 @@ impl Otherwise {
     }
 
     /// Every path it names, or why no checkout can stand so.
-    fn paths(&self) -> Result<BTreeSet<&str>, String> {
+    fn paths(&self) -> Result<BTreeSet<&TreePath>, String> {
         for (path, stages) in &self.conflicts {
             if self.comes_to.contains_key(path) {
                 return Err(format!(
@@ -408,28 +413,27 @@ impl Otherwise {
             }
         }
         let named = self.conflicts.keys().chain(self.taken_up.keys());
-        Ok(named
-            .chain(self.comes_to.keys())
-            .map(String::as_str)
-            .collect())
+        Ok(named.chain(self.comes_to.keys()).collect())
     }
 }
 
 /// Why a submodule in `paths` can't change: the folder that stays the submodule's
 /// own would have to make room for files, or files for it.
-fn changes_places_with_a_submodule(paths: &BTreeMap<String, [Place; 2]>) -> Option<String> {
+fn changes_places_with_a_submodule(paths: &BTreeMap<TreePath, [Place; 2]>) -> Option<String> {
     let is = |place: &Place| matches!(place, Place::Submodule(_));
     paths.iter().find_map(|(path, sides)| {
         if !sides.iter().any(is) {
             return None;
         }
-        let below = format!("{path}/");
         let below = || {
-            let (next, _) = paths.range(below.clone()..).next()?;
-            next.starts_with(&below).then_some(next)
+            let mut after = paths.range(path.join("")..);
+            after
+                .next()
+                .map(|(next, _)| next)
+                .filter(|next| next.is_below(path))
         };
-        let above = path.match_indices('/').map(|(end, _)| &path[..end]);
-        let above = above.filter_map(|above| paths.get_key_value(above)).next();
+        let mut above = path.above().filter_map(|above| paths.get_key_value(&above));
+        let above = above.next();
         let other = match sides.iter().all(is) {
             true => above.map(|(above, _)| above).or_else(below)?,
             false => path,
@@ -440,23 +444,25 @@ fn changes_places_with_a_submodule(paths: &BTreeMap<String, [Place; 2]>) -> Opti
     })
 }
 
-/// What stays of submodules whose entries `changes` move. No plan relies on it,
-/// for where a submodule stands keeps no entry from moving.
-fn submodules_left<C>(weave: &Snapshot<'_>, changes: &[Change<C>]) -> Vec<Left> {
+/// What the files won't be as `changes` have the commit: submodules whose entries
+/// move, and names no file here can have, which git then calls deleted. No plan
+/// relies on it, for it keeps no entry from moving.
+fn left_beside<C>(weave: &Snapshot<'_>, changes: &[Change<C>]) -> Vec<Left> {
     let mut left = Vec::new();
     for change in changes {
         let Change::Checkout(it) = change else {
             continue;
         };
         for (path, [_, to]) in &it.paths {
-            let Place::Submodule(to) = to else {
-                continue;
+            let why = match (to, path.on_disk()) {
+                (Place::Submodule(to), _) => weave.submodule_stays(&it.at, path, to.as_ref()),
+                (to, Err(why)) if to.index().is_some() => Some(why.to_string()),
+                _ => None,
             };
             let thing = Thing::Path(PathAt {
                 checkout: it.at.clone(),
                 path: path.clone(),
             });
-            let why = weave.submodule_stays(&it.at, path, to.as_ref());
             left.extend(why.map(|why| Left { thing, why }));
         }
     }
@@ -476,7 +482,7 @@ impl FileAt {
         match self {
             Self::Own(at) => at.path(),
             Self::AtRoot(at) => at.root.0.join(&at.name),
-            Self::InCheckout(at) => at.checkout.0.join(native_relative(&at.path)),
+            Self::InCheckout(at) => at.on_disk(),
         }
     }
 
@@ -486,7 +492,7 @@ impl FileAt {
             Self::Own(_) => None,
             Self::AtRoot(EntryAt { root, name }) => Some(PathAt {
                 checkout: CheckoutAt(root.0),
-                path: name,
+                path: TreePath::of_text(&name),
             }),
             Self::InCheckout(at) => Some(at),
         }
@@ -1000,7 +1006,7 @@ fn following<C: LeadsTo>(
     }
     afterwards::in_order(&mut afterwards);
     let (relies_on, by_the_one_before) = asking.relied_on();
-    left.extend(submodules_left(asking, &changes));
+    left.extend(left_beside(asking, &changes));
     let plan = Plan {
         to_make: draft.to_make,
         changes,
@@ -1123,9 +1129,9 @@ fn as_they_stand(
     asking: &Snapshot<'_>,
     at: &CheckoutAt,
     store: &StoreAt,
-    mut paths: BTreeMap<String, [Place; 2]>,
-) -> Result<Result<BTreeMap<String, [Place; 2]>, String>, Unread> {
-    let from_there = |(path, [from, _]): (&String, &[Place; 2])| (path.clone(), from.clone());
+    mut paths: BTreeMap<TreePath, [Place; 2]>,
+) -> Result<Result<BTreeMap<TreePath, [Place; 2]>, String>, Unread> {
+    let from_there = |(path, [from, _]): (&TreePath, &[Place; 2])| (path.clone(), from.clone());
     let stand = asking.stand(at, store, &paths.iter().map(from_there).collect())?;
     let in_the_way = stand.closed.or_else(|| {
         let (path, why) = stand.differ.into_iter().next()?;
@@ -1229,7 +1235,7 @@ impl Snapshot<'_> {
         store: &StoreAt,
         [first, last]: [Files; 2],
         otherwise: &Otherwise,
-    ) -> Result<Result<BTreeMap<String, [Place; 2]>, String>, Unread> {
+    ) -> Result<Result<BTreeMap<TreePath, [Place; 2]>, String>, Unread> {
         let of = (first.clone(), last.clone(), otherwise.clone());
         self.kept_places(store, of, || {
             let mut same = match otherwise.paths() {
@@ -1242,7 +1248,7 @@ impl Snapshot<'_> {
                 false => self.lacks(store, &texts)?,
             };
             let mut paths = self.brings(store, &first, &last)?;
-            same.retain(|path| !paths.contains_key(*path));
+            same.retain(|path| !paths.contains_key(path));
             if !same.is_empty() {
                 let has = self.has(store, &last, &same)?;
                 paths.extend(has.into_iter().map(|(path, is)| (path, [is.clone(), is])));
@@ -1344,7 +1350,7 @@ fn beside_what_is_brought<C>(changes: &[Change<C>]) -> Option<String> {
         _ => Vec::new(),
     });
     let brought: BTreeMap<PathBuf, _> = brought
-        .map(|(path, at)| (at.0.join(native_relative(path)), (path, at)))
+        .filter_map(|(path, at)| Some((at.0.join(path.on_disk().ok()?), (path, at))))
         .collect();
     changes.iter().find_map(|change| {
         let file = match change {
@@ -1448,7 +1454,7 @@ pub fn taking_back(
             }
         }
     }
-    left.extend(submodules_left(&asking, &back));
+    left.extend(left_beside(&asking, &back));
     Ok(Plan {
         to_make: (),
         relies_on: as_it_led.into_iter().chain(asking.relied_on().0).collect(),
@@ -1525,8 +1531,8 @@ impl<C: LeadsTo> Plan<C> {
         next: Following<C>,
     ) -> Result<Planned<Self>, Unread> {
         let next = next.plan;
-        let mut on_the_way = submodules_left(weave, &self.changes);
-        on_the_way.extend(submodules_left(weave, &next.changes));
+        let mut on_the_way = left_beside(weave, &self.changes);
+        on_the_way.extend(left_beside(weave, &next.changes));
         for change in next.changes {
             let kind = std::mem::discriminant::<Change<C>>;
             let same =
@@ -1549,7 +1555,7 @@ impl<C: LeadsTo> Plan<C> {
         self.to_make = next.to_make;
         self.left.extend(next.left);
         self.left.retain(|left| !on_the_way.contains(left));
-        self.left.extend(submodules_left(weave, &self.changes));
+        self.left.extend(left_beside(weave, &self.changes));
         self.afterwards.extend(next.afterwards);
         afterwards::in_order(&mut self.afterwards);
         Ok(match clash(weave, &self.changes)? {

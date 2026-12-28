@@ -449,11 +449,11 @@ pub(crate) fn copy_with_lock(
         })
         .collect();
     let changes: Vec<crate::vcs::FileChange> = std::iter::once(crate::vcs::FileChange {
-        path: LockFile::FILE_NAME.to_owned(),
+        path: LockFile::FILE_NAME.into(),
         content: Some(lock),
     })
     .chain(manifest.map(|content| crate::vcs::FileChange {
-        path: crate::manifest::Manifest::FILE_NAME.to_owned(),
+        path: crate::manifest::Manifest::FILE_NAME.into(),
         content: Some(content),
     }))
     .collect();

@@ -7,6 +7,7 @@ use super::facts::{
 };
 use super::parts::ProjectFiles;
 use super::{judge, Hold, Seen};
+use crate::tree_path::TreePath;
 use crate::vcs::{CommitId, Held, HeldWhy, OnTheWay, Vcs, VcsError};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -41,23 +42,23 @@ pub(crate) fn judged(
     let at = CheckoutAt(dir.to_path_buf());
     let writes = vcs.untouched().move_writes(&at, from, to)?;
     let standing = vcs.untouched().standing(&at, &writes)?;
-    let is_new = |path: &String| matches!(writes.paths.get(path), Some(Parts::Whole(brings)) if brings.from.is_none());
-    let is_taken = |(path, stands): (&String, &Standing)| {
+    let is_new = |path: &TreePath| matches!(writes.paths.get(path), Some(Parts::Whole(brings)) if brings.from.is_none());
+    let is_taken = |(path, stands): (&TreePath, &Standing)| {
         *stands != Standing::Nothing
             && (is_new(path) || matches!(stands, Standing::Folder { .. } | Standing::Repository(_)))
     };
     if !has_edits && !standing.iter().any(is_taken) {
         return Ok(OnTheWay::default());
     }
-    let mut paths: BTreeSet<String> = writes.paths.keys().cloned().collect();
+    let mut paths: BTreeSet<TreePath> = writes.paths.keys().cloned().collect();
     let mut same = Vec::new();
     let mut facts = Facts::default();
     for (path, stands) in standing {
         match &stands {
             Standing::Folder { files, .. } => {
-                paths.extend(files.iter().map(|file| format!("{path}/{file}")));
+                paths.extend(files.iter().map(|file| path.join(file.as_bytes())));
             }
-            Standing::SameBytes => same.push(path.clone()),
+            Standing::SameBytes => same.push(path.to_lossy()),
             _ => {}
         }
         facts.standing.read(PathAt::new(&at, path), stands);
@@ -111,19 +112,19 @@ pub(crate) fn judged(
     for (at, verdict) in mine.iter().zip(&verdicts) {
         let is_as_from = as_from.get(&at.path);
         if is_as_from == Some(&true) {
-            unmerged.push(at.path.clone());
+            unmerged.push(at.path.to_lossy());
             continue;
         }
         let by = match (verdict.held(), verdict.kept()) {
             (Some((by, _)), _) => by,
             (None, []) => {
                 if files.is_some() && unlike_the_commit.contains(&at.path) {
-                    rwvs.push(at.path.clone());
+                    rwvs.push(at.path.to_lossy());
                 }
                 continue;
             }
             (None, kept) if kept.iter().all(|kept| kept.mark().is_some()) => {
-                generated.push(at.path.clone());
+                generated.push(at.path.to_lossy());
                 continue;
             }
             // Nothing keeps a person's text before a move.
@@ -146,7 +147,7 @@ pub(crate) fn judged(
         });
         let not_told = by.is_empty().then_some((at, HeldWhy::InTheWay));
         held.extend(told.chain(not_told).map(|(at, why)| Held {
-            path: at.path.clone(),
+            path: at.path.to_lossy(),
             why,
         }));
     }

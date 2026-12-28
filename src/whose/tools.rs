@@ -7,6 +7,7 @@ use super::parts::ProjectFiles;
 use super::pins::doubts;
 use super::readers::texts;
 use super::{judge, said, weave, Hold, Kept, Persons, Verdict};
+use crate::tree_path::TreePath;
 use crate::vcs::{Vcs, VcsErrorKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -38,7 +39,7 @@ pub(crate) fn before_tools(
     let runs = |path: &str| by_tools.get(path).is_some_and(|of| files.installs(of));
     let Some(asked) = asked(vcs, files, root, &|_| PathDeed::ToolWrites)? else {
         for (path, integration) in by_tools.iter().filter(|(path, _)| runs(path)) {
-            let of = Written::File(PathAt::new(files.at(), path));
+            let of = Written::File(PathAt::new(files.at(), TreePath::of_text(path)));
             if files.stands(path) && !files.is_as_last_written(&of)? {
                 let why = format!("{path} was changed, and there is no repository to keep that in");
                 before.not_run.insert((*integration).to_owned(), why);
@@ -85,7 +86,7 @@ pub(crate) fn before_replacing(
     path: &str,
 ) -> anyhow::Result<Option<Vec<Kept>>> {
     let Some(asked) = asked(vcs, files, root, &|_| PathDeed::ToolWrites)? else {
-        let of = Written::File(PathAt::new(files.at(), path));
+        let of = Written::File(PathAt::new(files.at(), TreePath::of_text(path)));
         return Ok(files.is_as_last_written(&of)?.then(Vec::new));
     };
     let verdict = asked.into_iter().find(|(at, _)| at == path);
@@ -146,7 +147,7 @@ fn asked(
     let paths: Vec<String> = files.by_tools().into_keys().collect();
     let mut changes = Vec::new();
     for path in &paths {
-        let at = PathAt::new(project, path);
+        let at = PathAt::new(project, TreePath::of_text(path));
         let of = Written::File(at.clone());
         facts.would_write.take(of.clone(), files.would_write(&of));
         facts.last_wrote.take(of.clone(), files.last_wrote(&of));

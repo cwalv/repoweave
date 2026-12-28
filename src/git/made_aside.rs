@@ -3,18 +3,31 @@
 
 use super::argv::GitArg;
 use super::{topology, Absent, GitVcs, Scratch};
+use crate::tree_path::TreePath;
 use crate::vcs::{
     Authorship, CommitId, FileChange, MakesCommits, MessageFrom, NewCommit, ToMake, TreeFrom,
     TreeId, VcsError,
 };
+use crate::vcs::{Files, ReadsCheckouts};
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::writer::effects::Numbered;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 impl MakesCommits for GitVcs {
-    fn text_in(&self, store: &StoreAt, tree: &TreeId, path: &str) -> Result<Vec<u8>, VcsError> {
-        let of = format!("{}:{path}", tree.as_str());
-        GitVcs::run_bytes_in(&["cat-file", "blob", &of], &store.0, &[], &[])
+    fn text_in(
+        &self,
+        store: &StoreAt,
+        tree: &TreeId,
+        path: &TreePath,
+    ) -> Result<Vec<u8>, VcsError> {
+        let of = Files::Planned(tree.clone());
+        let mut has = GitVcs.has(store, &of, &BTreeSet::from([path]))?;
+        let Some(text) = has.remove(path).flatten() else {
+            let why = format!("{} has no {path}", tree.as_str());
+            return Err(VcsError::unreadable(&store.0, why));
+        };
+        GitVcs::run_bytes_in(&["cat-file", "blob", &text.id], &store.0, &[], &[])
     }
 
     fn tree_with(
