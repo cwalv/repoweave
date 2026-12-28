@@ -73,7 +73,7 @@ impl KeepsTexts for GitVcs {
         let scratch = Scratch::take(&at.0)?;
         let index = scratch.path("files-below");
         let index = Path::new(&index);
-        let named = listed(paths.iter().filter(|path| path.on_disk().is_ok()));
+        let named = listed(paths.iter());
         let args = ["update-index", "--add", "--remove", "-z", "--stdin"];
         in_index(&args, &at.0, &named, index)?;
         let files = entries_in(&at.0, Some(index))?;
