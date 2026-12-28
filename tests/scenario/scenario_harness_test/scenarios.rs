@@ -7772,6 +7772,35 @@ pub fn land_retire_from_the_primary_deletes_what_landed() -> Scenario {
     scenario("land --retire from the primary deletes what landed", steps)
 }
 
+/// `land --retire` from the primary killed once the feature's branches went and
+/// before their record did: `--continue` drops it.
+pub fn a_retire_from_the_primary_killed_before_the_record_went_is_continued() -> Scenario {
+    let mut steps = two_member_feature_in_primary();
+    steps.extend([
+        Step::rwv_paused(&a(), &["land", "--retire"], "records-write", "retiring"),
+        Step::git(
+            &a(),
+            Repo::Proj,
+            &["rev-parse", "--verify", "-q", "refs/heads/feat-x"],
+        )
+        .expect(Exit::Code(1)),
+        Step::kill("retiring"),
+        Step::rwv(&a(), &["land", "--continue"])
+            .expect(Exit::Succeeds)
+            .may_rewrite(&[Repo::App, Repo::Lib])
+            .claim(Claim::OutputContains("dropped the record of feat-x"))
+            .claim(Claim::RecordIs {
+                machine: Machine::A,
+                branch: "feat-x",
+                record: None,
+            }),
+    ]);
+    scenario(
+        "a retire from the primary killed before the record went",
+        steps,
+    )
+}
+
 /// A landing's rebase of `app` stops on a file both sides changed. The
 /// refusal names the verb that ran, the repo and the file, and each printed
 /// line runs as printed: the file marked resolved, then the landing continued.

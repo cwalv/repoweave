@@ -6831,6 +6831,12 @@ fn land_retire_from_the_primary_deletes_what_landed() {
 }
 
 #[test]
+fn a_retire_from_the_primary_killed_before_the_record_went_is_continued() {
+    runner::run(scenarios::a_retire_from_the_primary_killed_before_the_record_went_is_continued())
+        .assert_fully_decided_green();
+}
+
+#[test]
 fn a_landing_stopped_on_a_member_conflict_prints_its_way_on() {
     runner::run(scenarios::a_landing_stopped_on_a_member_conflict_prints_the_way_on())
         .assert_fully_decided_green();

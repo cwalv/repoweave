@@ -2496,23 +2496,11 @@ fn already_ended(shape: &Shape, point: &str) -> bool {
 
 /// How the end state of a cell killed at `point` differs from an unkilled
 /// run's, as [`line_diff`] prints it. A retiring landing killed as it writes
-/// the records has deleted the seat's branch and not yet dropped its record;
-/// the next `rwv doctor --fix` drops it
-/// (`a_stale_record_stays_when_another_workweave_goes_until_a_doctor_fix`); a workweave delete
-/// killed there, or as it takes the project checkout's scratch once the
-/// members' branches are gone (a clean member takes none), leaves the same. Killed there, at its end, or with its seat
-/// moved into the trash, the next `rwv doctor --fix` keeps the seat's two
-/// pre-rebase tips as restore points.
+/// the records, at its end, or with its seat moved into the trash, has its
+/// seat's two pre-rebase tips kept as restore points by the next
+/// `rwv doctor --fix`.
 fn left_by_the_kill(shape: &Shape, point: &str) -> &'static str {
-    if retires_its_seat(shape) && point == "records-write" {
-        "  only unkilled: refs/heads/rwv-records [records: drop proj--w1 #3]\n  \
-         only continued: refs/heads/rwv-records [records: set proj--w1 feature #2]\n  \
-         only continued: refs/rwv/backup/HEAD/<tip> [w1-proj #2]\n  \
-         only continued: refs/rwv/backup/HEAD/<tip> [w1-app #2]\n"
-    } else if shape.id == "workweave_delete" && matches!(point, "records-write" | "scratch-taken") {
-        "  only unkilled: refs/heads/rwv-records [records: drop proj--w #3]\n  \
-         only continued: refs/heads/rwv-records [records: set proj--w feature #2]\n"
-    } else if retires_its_seat(shape) && matches!(point, "ending" | "tree-trashed") {
+    if already_ended(shape, point) {
         "  only continued: refs/rwv/backup/HEAD/<tip> [w1-proj #2]\n  \
          only continued: refs/rwv/backup/HEAD/<tip> [w1-app #2]\n"
     } else {

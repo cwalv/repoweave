@@ -4915,7 +4915,8 @@ fn feature_of(
     }
 }
 
-/// [`feature_of`], where the project still has that branch.
+/// [`feature_of`], where the project still has that branch, or a record of it,
+/// as a delete killed between the two leaves it.
 fn standing_feature_of(
     views: &crate::views::Views,
     ws_root: &Path,
@@ -4924,13 +4925,18 @@ fn standing_feature_of(
 ) -> anyhow::Result<Option<(crate::records::BranchName, crate::records::BranchName)>> {
     let vcs = project_vcs();
     let feature = feature_of(views, ws_root, project, workweave_dir)?;
+    let dir = project_dir(ws_root, project);
     Ok(feature.filter(|(branch, _)| {
-        views
-            .store(vcs.as_ref(), &project_dir(ws_root, project))
-            .is_ok_and(|store| {
-                let branch = crate::vcs::RawRefName::new(branch.as_str().to_owned());
-                store.tip(&branch).is_some()
-            })
+        let stands = views.store(vcs.as_ref(), &dir).is_ok_and(|store| {
+            let branch = crate::vcs::RawRefName::new(branch.as_str().to_owned());
+            store.tip(&branch).is_some()
+        });
+        let is_recorded = || {
+            crate::records::Store::open(vcs.as_ref(), views, &dir)
+                .and_then(|store| store.view())
+                .is_ok_and(|view| matches!(view.lookup(branch), crate::records::Lookup::Value(_)))
+        };
+        stands || is_recorded()
     }))
 }
 
