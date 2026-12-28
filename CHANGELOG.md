@@ -105,7 +105,9 @@ stands there onto it. Now all of these leave it as it is, write nothing behind i
 what to do, and go on with the other members. `rwv sync`, `rwv land` and `rwv pull` refuse
 over one they would have to move, and say what stands there; they sent you to `rwv update`
 before, which did not help. Move it out of the workweave, and `rwv update` makes the
-checkout.
+checkout. The same holds where a folder above the members is a link into the primary or another
+workspace: `rwv update` and `rwv switch` put the primary's own checkout on the workweave's
+branch there. A folder linked to a disk no workspace has is used as before.
 
 ### Fixed: `rwv member add` and `rwv clone` leave what isn't theirs
 

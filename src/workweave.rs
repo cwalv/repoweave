@@ -1904,13 +1904,25 @@ pub(crate) fn anothers_store(
 
 /// What stands at `slot`, a member's place in a workweave, where the checkout of
 /// the member's clone at `home` belongs, and the way on. rwv leaves it as it is
-/// and writes nothing behind it. A slot that doesn't read is not one of these.
+/// and writes nothing behind it. A link above the slot is one of these where it
+/// leads into another workspace, the primary included; to any other place it is
+/// followed. A slot that doesn't read is not one of these.
 pub(crate) fn stand_in(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     slot: &Path,
     home: &Path,
 ) -> Option<String> {
+    let is_workweave = |at: &&Path| matches!(WorkweaveMarker::read(at), Ok(Some(_)));
+    let root = slot.ancestors().skip(1).find(is_workweave);
+    let above = slot.parent().zip(root);
+    if let Some(link) = above.and_then(|(at, root)| crate::workspace::link_into_another(root, at)) {
+        return Some(format!(
+            "{link}. rwv writes nothing behind it; move the link out of the workweave, then run \
+             `{}`, which makes the checkout",
+            crate::workspace::rwv_line_for(slot, "update"),
+        ));
+    }
     let mut linked = String::new();
     let what = if slot.is_symlink() {
         let to = std::fs::read_link(slot).ok();

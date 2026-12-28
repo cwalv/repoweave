@@ -562,3 +562,68 @@ fn member_add_lists_the_member_and_leaves_the_link_in_its_place() {
     assert!(ran.status.success(), "{said}");
     assert!(place.join(".git").is_file(), "{said}");
 }
+
+#[test]
+fn a_link_above_the_members_into_the_primary_moves_none_of_the_primarys_checkouts() {
+    for is_recorded in [true, false] {
+        for verb in [&["update"][..], &["switch", "--detach", "HEAD"][..]] {
+            let weave = Weave::with_a_clone("owned");
+            let folder = weave.seat.join("local");
+            std::fs::rename(&folder, weave.tmp.path().join("away")).unwrap();
+            if !is_recorded {
+                git_in(&weave.canonical, &["worktree", "prune"]);
+            }
+            let behind = weave.tmp.path().join("primary/local");
+            let kind = repoweave::symlink::LinkTarget::Directory;
+            repoweave::symlink::create(&behind, &folder, kind).unwrap();
+            let before = tree(&weave.canonical);
+
+            let ran = common::rwv()
+                .args(verb)
+                .current_dir(&weave.seat)
+                .output()
+                .unwrap();
+
+            let told = common::cli::describe(&ran);
+            let said = format!("{verb:?}, recorded: {is_recorded}: {told}");
+            let stands = git_in(&weave.canonical, &["rev-parse", "--abbrev-ref", "HEAD"]);
+            assert_eq!(stands.trim(), "main", "{said}");
+            let mut changed = differing(&before, &tree(&weave.canonical));
+            changed.retain(|at| !at.ends_with(".git/rwv-settled"));
+            assert!(changed.is_empty(), "{changed:#?}\n{said}");
+            assert_eq!(ran.status.code(), Some(3), "{said}");
+            let link = format!("a link stands at {}", folder.display());
+            assert!(told.contains(&link), "{said}");
+            let line = common::advised_command(&told, "rwv update");
+            std::fs::rename(&folder, weave.tmp.path().join("link")).unwrap();
+            let ran = common::run_advised(&line, &weave.seat);
+            assert!(ran.status.success(), "{}", common::cli::describe(&ran));
+            assert!(weave.clone.join(".git").is_file(), "{said}");
+        }
+    }
+}
+
+#[test]
+fn a_folder_of_members_linked_to_a_place_no_workspace_has_stays_in_use() {
+    let weave = Weave::with_a_clone("owned");
+    let (folder, disk) = (weave.seat.join("local"), weave.tmp.path().join("disk"));
+    std::fs::rename(&folder, weave.tmp.path().join("away")).unwrap();
+    std::fs::create_dir(&disk).unwrap();
+    let kind = repoweave::symlink::LinkTarget::Directory;
+    repoweave::symlink::create(&disk, &folder, kind).unwrap();
+
+    for verb in [&["update"][..], &["switch", "--detach", "HEAD"][..]] {
+        let ran = common::rwv()
+            .args(verb)
+            .current_dir(&weave.seat)
+            .output()
+            .unwrap();
+
+        let said = common::cli::describe(&ran);
+        assert!(ran.status.success(), "{verb:?}: {said}");
+        assert!(disk.join("org/widget/.git").is_file(), "{verb:?}: {said}");
+    }
+    let member = disk.join("org/widget");
+    let stands = git_in(&member, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    assert_eq!(stands.trim(), "HEAD");
+}
