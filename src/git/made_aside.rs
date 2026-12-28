@@ -61,15 +61,18 @@ impl MakesCommits for GitVcs {
     ) -> Result<Result<ToMake, String>, VcsError> {
         let laid = Laid::of(at, folder)?;
         let hooks = hooks_for(&at.0, &commit)?;
-        let message = folder.join("COMMIT_EDITMSG");
+        let (source, merging) = match commit.parents.get(1..) {
+            None | Some([]) => ("message", None),
+            Some(theirs) => ("merge", Some(Merging::of(at, &laid, theirs)?)),
+        };
+        let message = match &merging {
+            Some(merging) => merging.laid.git_dir.join("MERGE_MSG"),
+            None => folder.join("COMMIT_EDITMSG"),
+        };
         let io = |e| VcsError::io(format!("failed to pass on {}", message.display()), e);
         std::fs::write(&message, format!("{}\n", commit.message.trim_end())).map_err(io)?;
         let named = GitArg::from_path(&message, "message")?;
         let named = named.as_str();
-        let source = match commit.parents.len() {
-            0 | 1 => "message",
-            _ => "merge",
-        };
         let about: [&[&str]; 3] = [&[], &["--", named, source], &["--", named]];
         for ((hook, place), about) in asked_about(&commit).into_iter().zip(hooks).zip(about) {
             let Some(place) = place else {
@@ -79,7 +82,11 @@ impl MakesCommits for GitVcs {
             let passes_on = GitArg::from_path(&passes_on, "folder")?;
             let by = format!("core.hooksPath={}", passes_on.as_str());
             let args = [&["-c", &by, "hook", "run", hook], about].concat();
-            match laid.git(&args, &[]) {
+            let shown = match &merging {
+                Some(merging) if hook != "pre-merge-commit" => &merging.laid,
+                _ => &laid,
+            };
+            match shown.git(&args, &[]) {
                 Err(VcsError::Failed { detail, .. }) => {
                     return Ok(Err(format!("its {hook} hook refused: {}", detail.trim())));
                 }
@@ -169,6 +176,53 @@ struct Laid {
     git_dir: PathBuf,
     files: PathBuf,
     index: PathBuf,
+}
+
+/// What git shows the hooks it asks about the message of a merge: the checkout
+/// with that merge under way. Only here is it so, in a git directory beside the
+/// checkout's own.
+struct Merging {
+    laid: Laid,
+    _held: Scratch,
+}
+
+impl Merging {
+    fn of(at: &CheckoutAt, laid: &Laid, theirs: &[CommitId]) -> Result<Self, VcsError> {
+        let held = Scratch::take(&at.0)?;
+        let git_dir = PathBuf::from(held.path("merging"));
+        let store = topology::of(&at.0)?.common_dir.clone();
+        let store = GitArg::from_path(&store, "store")?;
+        let theirs: Vec<_> = theirs.iter().map(|id| format!("{id}\n")).collect();
+        let texts = [
+            ("commondir", store.as_str()),
+            ("HEAD", "ref: refs/heads/.invalid"),
+            ("MERGE_HEAD", &theirs.concat()),
+            ("MERGE_MODE", ""),
+        ];
+        let io = |e| VcsError::io(format!("failed to make {}", git_dir.display()), e);
+        // Where git keeps a checkout's own refs, in a store that has them in tables.
+        std::fs::create_dir_all(git_dir.join("reftable")).map_err(io)?;
+        for (name, text) in texts {
+            std::fs::write(git_dir.join(name), text).map_err(io)?;
+        }
+        let [own, shown] = [&laid.git_dir, &git_dir].map(|dir| dir.join("config.worktree"));
+        match std::fs::copy(own, shown) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)),
+            _ => {}
+        }
+        let head = GitVcs::run_trimmed(["symbolic-ref", "HEAD"], &at.0)?;
+        let merging = Laid {
+            git_dir,
+            files: laid.files.clone(),
+            index: laid.index.clone(),
+        };
+        let no_hooks = format!("core.hooksPath={}", merging.git_dir.display());
+        merging.git(&["-c", &no_hooks, "symbolic-ref", "HEAD", &head], &[])?;
+        Ok(Self {
+            laid: merging,
+            _held: held,
+        })
+    }
 }
 
 impl Laid {

@@ -137,6 +137,10 @@ impl Run<'_, '_> {
 
 #[cfg(test)]
 pub(super) mod tests {
+    mod merges;
+    #[cfg(unix)]
+    mod signed;
+
     use super::super::on_disk::sample::{git, made, text, Weave};
     use super::super::{NotWritten, Went, Writer};
     use super::*;
