@@ -454,6 +454,110 @@ pub(super) mod tests {
         assert_eq!(message.trim_end(), "a person's, .githooks");
     }
 
+    /// The binary that was built beside this test's own.
+    #[cfg(unix)]
+    fn rwv() -> Option<PathBuf> {
+        let own = std::env::current_exe().unwrap();
+        let rwv = own.parent()?.parent()?.join("rwv");
+        rwv.is_file().then_some(rwv)
+    }
+
+    /// Were it to wait for the run that its hook belongs to, neither would end.
+    #[cfg(unix)]
+    #[test]
+    fn a_hook_that_asks_rwv_of_the_weave_is_answered_as_anywhere_in_the_project() {
+        let Some(rwv) = rwv() else {
+            return crate::report_skip("no rwv was built beside this test");
+        };
+        let dir = crate::tempdir().unwrap();
+        let weave = Weave {
+            dir: dir.path().join("weave"),
+        };
+        let asks = |at: &Path, args: &[&str]| {
+            let mut asks = crate::test_env::command(&rwv);
+            let out = asks.args(args).current_dir(at).output().unwrap();
+            let said = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(out.status.success(), "{args:?}: {said}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let member = weave.dir.join(MEMBER);
+        std::fs::create_dir_all(&member).unwrap();
+        git(&member, &["init", "-q", "--initial-branch=main"]);
+        git(&member, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        let url = "https://example.invalid/a.git";
+        git(&member, &["remote", "add", "origin", url]);
+        std::fs::create_dir(weave.dir.join("projects")).unwrap();
+        asks(&weave.dir, &["init", "--history", "merge", "p"]);
+        let project = weave.dir.join("projects/p");
+        let manifest = project.join("rwv.toml");
+        let listed = format!(
+            "[repositories.\"{MEMBER}\"]\ntype = \"git\"\nurl = \"{url}\"\n\
+             branch = \"main\"\nrole = \"owned\"\n"
+        );
+        let text = std::fs::read_to_string(&manifest).unwrap() + &listed;
+        std::fs::write(&manifest, text).unwrap();
+        asks(&project, &["lock"]);
+        git(&project, &["commit", "-q", "-a", "-m", "a member"]);
+        asks(&project, &["workweave", "create", "seat"]);
+        let seats = asks(&project, &["workweave", "list", "--json"]);
+        let seats: serde_json::Value = serde_json::from_str(&seats).unwrap();
+        let seat = PathBuf::from(seats["workweaves"][0]["path"].as_str().unwrap());
+
+        let answers = [
+            dir.path().join("in-gits-hands"),
+            dir.path().join("by-itself"),
+        ];
+        let [first, second] = answers.each_ref().map(|at| at.display());
+        let hook = format!(
+            "'{0}' status --json > '{first}' || exit 1\n\
+             unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\n\
+             '{0}' status --json > '{second}' || exit 1",
+            rwv.display()
+        );
+        hook_in(&project.join(".git/hooks"), "commit-msg", &hook);
+        for (workspace, branch) in [(&weave.dir, "main"), (&seat, "p--seat")] {
+            let at = CheckoutAt(workspace.join("projects/p"));
+            let store = weave.store("projects/p");
+            std::fs::write(at.0.join("new"), branch).unwrap();
+            git(&at.0, &["add", "new"]);
+            let next = TreeId::from_object_name(&git(&at.0, &["write-tree"]));
+            git(&at.0, &["reset", "-q", "--hard"]);
+            let head = CommitId::parse(&git(&at.0, &["rev-parse", "HEAD"])).unwrap();
+            let planner = |_: &Snapshot<'_>, mut draft: Draft<Commit>| {
+                let new = draft.commit(NewCommit {
+                    store: store.clone(),
+                    parents: vec![Commit::There(head.clone())],
+                    message: "new".to_owned(),
+                    tree: PlannedTree {
+                        planned: next.clone(),
+                        pins: Vec::new(),
+                    },
+                });
+                let branch = BranchAt {
+                    store: store.clone(),
+                    branch: RawRefName::new(branch),
+                };
+                draft.brings(at.clone(), branch, new);
+                Ok(Planned::Plan(draft))
+            };
+            let mut typed = weave.typed("write");
+            typed.kept_in = store.clone();
+            let went = weave.writer().write_planned(&planner, &typed).this;
+            assert!(matches!(went, Ok(Planned::Plan(Some(_)))), "{went:?}");
+            for answer in &answers {
+                let text = std::fs::read(answer).unwrap();
+                let told: serde_json::Value = serde_json::from_slice(&text).unwrap();
+                let member = workspace.join(MEMBER);
+                assert_eq!(
+                    told["repos"][0]["absolute_path"].as_str(),
+                    member.to_str(),
+                    "{branch}: {told}"
+                );
+                std::fs::remove_file(answer).unwrap();
+            }
+        }
+    }
+
     #[test]
     fn a_commit_that_no_checkout_comes_to_is_not_made_past_the_hooks() {
         let (_dir, weave) = made();
