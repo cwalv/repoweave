@@ -3046,11 +3046,10 @@ mod tests {
         let went = went.this;
         assert!(matches!(went, Err(NotWritten::Stuck { .. })), "{went:?}");
         let said = went.unwrap_err().to_string();
+        let verb = weave.typed("write").verb;
         let was = format!(" UTC in {} was cut short (entry ", weave.dir.display());
-        assert!(
-            said.starts_with("`rwv write` of ") && said.contains(&was),
-            "{said}"
-        );
+        let begins = format!("`rwv {verb}` of ");
+        assert!(said.starts_with(&begins) && said.contains(&was), "{said}");
         all_are(&weave, plan.changes(), &Side::From);
         assert_eq!(weave.end_open().unwrap()[0].way, Way::On);
         all_are(&weave, plan.changes(), &Side::To);
