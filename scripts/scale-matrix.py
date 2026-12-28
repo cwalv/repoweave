@@ -67,6 +67,8 @@ EXCEPTIONS = [
     ("doctor --fix", "procs_unch", 348),
     ("doctor --fix", "procs_other_proj", 16),
     ("doctor --migrate", "procs_unch", 203),
+    ("each --shell true", "procs_unch", 174),
+    ("each --shell true", "procs_other_proj", 4),
     ("fetch", "procs_unch", 435),
     ("pull", "procs_unch", 522),
     ("update", "procs_unch", 145),
@@ -140,6 +142,8 @@ class Fixture:
 
     def env(self, extra=None):
         env = {name: os.environ[name] for name in PASSED_THROUGH if name in os.environ}
+        # `rwv each` is the plugin that was built beside this rwv, not one installed here.
+        env["PATH"] = os.pathsep.join([os.path.dirname(self.rwv), env.get("PATH", os.defpath)])
         env.update(HOME=self.home, XDG_CONFIG_HOME=self.home + "/.config")
         env["GIT_CONFIG_NOSYSTEM"] = "1"
         env["GIT_TERMINAL_PROMPT"] = "0"
@@ -428,11 +432,12 @@ def write_counts(fx, run_dir, before, after, files, marker_ns):
 
 class Verb:
     def __init__(self, name, state, where, argv, reads, net="none", writes=(), wide=False, prep=(), focus=None,
-                 places=False):
+                 places=False, exits=0):
         self.name, self.state, self.where, self.argv = name, state, where, argv
         self.reads, self.net, self.writes, self.wide, self.prep = reads, net, writes, wide, prep
         self.focus = focus
         self.places = places
+        self.exits = exits
 
 
 def verbs(fx):
@@ -452,7 +457,7 @@ def verbs(fx):
         Verb("doctor --all", "B", "seat", ["doctor", "--all"], reads=True, wide=True),
         Verb("doctor (primary)", "B", "primary", ["doctor"], reads=True),
         Verb("doctor --all (primary)", "B", "primary", ["doctor", "--all"], reads=True, wide=True),
-        Verb("doctor --locked", "B", "seat", ["doctor", "--locked"], reads=True),
+        Verb("doctor --locked", "B", "seat", ["doctor", "--locked"], reads=True, exits=1),
         Verb("doctor --fix", "B", "seat", ["doctor", "--fix"], reads=True),
         Verb("doctor --migrate", "B", "seat", ["doctor", "--migrate"], reads=True, wide=True),
         Verb("prime", "B", "seat", ["prime"], reads=False),
@@ -487,7 +492,7 @@ def verbs(fx):
              prep=[("sh", None, seed_new)]),
         Verb("member remove", "B", "seat", ["member", "remove", last], reads=False),
         Verb("integration set-enabled", "B", "seat", ["integration", "set-enabled", "static-files", "false"], reads=False),
-        Verb("abort", "B", "seat", ["abort"], reads=False),
+        Verb("abort", "B", "seat", ["abort"], reads=False, exits=1),
         Verb("init", "B", "primary", ["init", "--history", "linear", "--no-activate", "pnew"], reads=False),
     ]
 
@@ -562,6 +567,8 @@ def targets(fx, verb):
 
 
 def judge(fx, verb, counts, exit_code):
+    if exit_code != verb.exits:
+        return ["%s: exit %d where %d belongs, so its counts say nothing" % (verb.name, exit_code, verb.exits)]
     failures = []
     entries = {m: allowed for v, m, allowed in EXCEPTIONS if v == verb.name}
     for metric, target in targets(fx, verb).items():
