@@ -309,6 +309,7 @@ impl Run<'_, '_> {
                 Ok(Stands::Between) => {
                     let why = match piece {
                         Piece::Bits(_) => "some of them stand on either side",
+                        Piece::Linked(_) => "it and its record don't all say so yet",
                         Piece::Clone(_) => "not every checkout linked to it leads there",
                         _ => "it was taken away and nothing was put there",
                     };

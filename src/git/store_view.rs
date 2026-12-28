@@ -390,7 +390,7 @@ impl GitVcs {
                     bare = true;
                 }
             }
-            let Some(mut dir) = dir.filter(|_| !bare) else {
+            let Some(mut dir) = dir.filter(|dir| !bare && !crate::writer::is_aside(dir)) else {
                 continue;
             };
             if n == 0 && git_dir_link(&dir).is_none() {

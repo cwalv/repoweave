@@ -438,9 +438,11 @@ mod tests {
                 let file = match change {
                     Change::File(it) => Some(it.sides.at.path()),
                     Change::Part(it) => Some(it.sides.at.file()),
-                    Change::Ref(_) | Change::Checkout(_) | Change::Clone(_) | Change::Bits(_) => {
-                        None
-                    }
+                    Change::Ref(_)
+                    | Change::Checkout(_)
+                    | Change::Clone(_)
+                    | Change::Linked(_)
+                    | Change::Bits(_) => None,
                 };
                 let lies = |of: &str| {
                     let at = file.as_ref().unwrap();
@@ -451,8 +453,10 @@ mod tests {
                     self.weave.asides().iter().any(lies_in)
                 };
                 let is_between = side == Side::Neither(None)
-                    && (matches!(change, Change::Clone(_) | Change::Bits(_))
-                        || has_a_third_side(change) && lies("old") && lies("new"));
+                    && (matches!(
+                        change,
+                        Change::Clone(_) | Change::Linked(_) | Change::Bits(_)
+                    ) || has_a_third_side(change) && lies("old") && lies("new"));
                 assert!(
                     is_between || !matches!(side, Side::Neither(_)),
                     "{at}: {change}: {side:?}"
@@ -552,9 +556,9 @@ mod tests {
                 ]
                 .contains(&self.plan.as_str())
                     || self.plan.starts_with(DRIFTED);
-                let is_of_bits = |change: &Change| Kind::of(change) == Kind::Bits;
-                let has_bits = self.changes.iter().any(is_of_bits);
-                let elsewhere = elsewhere || has_bits;
+                let has = |kind| self.changes.iter().any(|it| Kind::of(it) == kind);
+                let (has_bits, has_linked) = (has(Kind::Bits), has(Kind::Linked));
+                let elsewhere = elsewhere || has_bits || has_linked;
                 let is_left = || elsewhere && !self.weave.left_by_rwv().is_empty();
                 if went.this.is_ok() && is_left() {
                     let goes = |ends| beside::tests::goes_and_comes(&self.weave, ends);
@@ -566,6 +570,10 @@ mod tests {
                         plan if plan.starts_with(DRIFTED) => goes(["moved", "new"]),
                         _ if has_bits => self.weave.turns_write_bits(),
                         _ => self.weave.goes_and_comes_in_the_clones(),
+                    };
+                    let swept = match has_linked {
+                        true => swept.and_then(|()| self.weave.has_a_checkout_for_a_while()),
+                        false => swept,
                     };
                     if let Err(why) = swept {
                         went.this = Err(why);
@@ -984,7 +992,7 @@ mod tests {
             Change::Checkout(_) => moved || was_put,
             Change::File(_) | Change::Part(_) => moved || sides[theirs] == Side::To,
             // What stands in none of its places closes no way.
-            Change::Clone(_) | Change::Bits(_) => true,
+            Change::Clone(_) | Change::Linked(_) | Change::Bits(_) => true,
         }
     }
 
@@ -1044,7 +1052,7 @@ mod tests {
 
         each_by_itself!(
             Ref in refs, File in files, Checkout in checkouts, Config in configs,
-            Region in regions, Clone in clones, Bits in write_bits
+            Region in regions, Clone in clones, Linked in linked, Bits in write_bits
         );
 
         #[test]
@@ -1277,7 +1285,7 @@ mod tests {
             Ref in refs_alone: (a), File in files: (a b), Checkout in checkouts: (a b c),
             Config in configs: (a b c d), Excluded in excluded_lines: (a b c),
             Region in regions: (a), Clone in clones: (a b c d e f),
-            Bits in write_bits: (a b)
+            Linked in linked: (a b c d), Bits in write_bits: (a b)
         );
 
         #[test]
@@ -2212,7 +2220,7 @@ mod tests {
     }
 
     /// How many of the samples' changes are in the store `b`.
-    const IN_B: usize = 5;
+    const IN_B: usize = 11;
 
     fn left(ended: &Ended) -> Vec<String> {
         let told = ended.told.iter().filter_map(|told| match &told.became {
@@ -2275,6 +2283,7 @@ mod tests {
                     Change::Part(it) => it.sides.at.store().is_some_and(|store| store.0 == b),
                     Change::Checkout(it) => it.head.at.store().0 == b,
                     Change::Bits(it) => it.store.0 == b,
+                    Change::Linked(it) => it.store.0 == b,
                     Change::File(_) | Change::Clone(_) => false,
                 };
                 let rest: Vec<Change> = case

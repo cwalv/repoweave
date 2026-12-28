@@ -90,6 +90,11 @@ mod tests {
     }
 
     #[test]
+    fn a_linked_checkout_killed_at_a_few_effects_ends_on_one_side() {
+        of_the_kind(Kind::Linked);
+    }
+
+    #[test]
     fn write_bits_killed_at_a_few_effects_end_on_one_side() {
         of_the_kind(Kind::Bits);
     }

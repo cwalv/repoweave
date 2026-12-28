@@ -1,0 +1,267 @@
+//! A linked checkout read as a whole: its folder, and its record in the store.
+
+use super::{
+    entries_of, is_absent, leads_from, metadata_of, named_in, plain, read_failed, same, spelled,
+    store_path_in, walk, GitVcs, Part, Tells, Walked, LEADS,
+};
+use crate::git::untouched::{branch_in, checkout_state, output, record_of, stores};
+use crate::git::{module_stores, VcsError};
+use crate::path_spelling::CanonicalPath;
+use crate::vcs::{
+    AtCheckout, Bit, CheckoutSeen, CommitId, GoneRecord, LinkText, OnCommit, RawRefName, StoreSeen,
+    Which, WholeCheckouts, WriteBit,
+};
+use crate::whose::change::{CheckoutAt, StoreAt};
+use crate::workspace::quoted;
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+const LOCKED: &str = "locked";
+const LEADS_BACK: &str = "gitdir";
+
+fn record(store: &StoreAt, id: &str) -> PathBuf {
+    store.0.join("worktrees").join(id)
+}
+
+fn locked_line(at: &Path, store: &StoreAt, reason: &str) -> String {
+    let reason = reason.trim();
+    let why = match reason.is_empty() {
+        true => String::new(),
+        false => format!(" ({reason})"),
+    };
+    let clone = GitVcs::work_dir_for_store(&store.0);
+    let (clone, at) = (quoted(&clone), quoted(at));
+    format!("it's locked{why}; `git -C {clone} worktree unlock {at}` unlocks it")
+}
+
+impl WholeCheckouts for GitVcs {
+    fn checkout_at(&self, at: &CheckoutAt, store: &StoreAt) -> Result<AtCheckout, VcsError> {
+        let stays = |why: &str| Ok(AtCheckout::Stays(why.to_owned()));
+        let Some(meta) = metadata_of(&at.0)? else {
+            return gone(at, store).map(AtCheckout::Nothing);
+        };
+        if meta.is_symlink() {
+            return stays("it's a link, and what it leads to lies elsewhere");
+        }
+        if !meta.is_dir() {
+            return stays("a file stands there");
+        }
+        match metadata_of(&store_path_in(&at.0))? {
+            None => return stays("a folder stands there that is no checkout"),
+            Some(meta) if meta.is_dir() => return stays("a clone stands there"),
+            Some(_) => {}
+        }
+        let leads = leads_from(&at.0)?.map(|at| plain(&at));
+        let id = leads.as_deref().and_then(Path::file_name);
+        let id = id.and_then(|id| id.to_str()).unwrap_or_default().to_owned();
+        let record = record(store, &id);
+        if !leads.is_some_and(|leads| same(&leads, &record)) || metadata_of(&record)?.is_none() {
+            return stays("what stands there is linked to no checkout of this store");
+        }
+        if self.record_of(&at.0)?.is_none() {
+            return stays("its store has it elsewhere, which `git worktree repair` mends");
+        }
+        match std::fs::read_to_string(record.join(LOCKED)) {
+            Ok(reason) => return Ok(AtCheckout::Stays(locked_line(&at.0, store, &reason))),
+            Err(e) if is_absent(&e) => {}
+            Err(e) => return Err(read_failed(&record.join(LOCKED))(e)),
+        }
+        let folder = StoreSeen::at(&at.0).map_err(read_failed(&at.0))?;
+        if folder.is_none() {
+            return stays("nothing here tells its folder from another");
+        }
+        let (branch, Some(commit)) = self.head_in(&at.0)? else {
+            return stays("the branch it's on isn't there");
+        };
+        let bit = bit_of(&at.0)?;
+        let submodules = !module_stores(&record.join("modules")).is_empty();
+        let holds = match walk_both(&at.0, &record)? {
+            Walked::All(holds) => holds,
+            Walked::Stays(why) => return Ok(AtCheckout::Stays(why)),
+        };
+        Ok(AtCheckout::Linked(CheckoutSeen {
+            which: Which { id, folder },
+            on: OnCommit { branch, commit },
+            bit,
+            submodules,
+            holds,
+        }))
+    }
+
+    fn checkout_holds(&self, lies: &Path, store: &StoreAt, id: &str) -> Result<String, VcsError> {
+        match walk_both(lies, &record(store, id))? {
+            Walked::All(holds) => Ok(holds),
+            Walked::Stays(why) => Err(VcsError::unreadable(lies, why)),
+        }
+    }
+
+    fn head_in(&self, folder: &Path) -> Result<(Option<RawRefName>, Option<CommitId>), VcsError> {
+        let branch = branch_in(folder)?;
+        let args = ["rev-parse", "--verify", "-q", "HEAD"];
+        let head = output(&args, folder, &[])?;
+        if !head.status.success() {
+            return Ok((branch, None));
+        }
+        let head = String::from_utf8_lossy(&head.printed);
+        let head = CommitId::parse(head.trim());
+        let head = head.map_err(|e| VcsError::unreadable(folder, format!("{e:#}")))?;
+        Ok((branch, Some(head)))
+    }
+
+    fn to_lead(&self, store: &StoreAt, id: &str, folder: &Path) -> Result<Vec<LinkText>, VcsError> {
+        let record = record(store, id);
+        let link = store_path_in(folder);
+        let mut write = Vec::new();
+        for (file, begins, to) in [
+            (link.clone(), LEADS, &record),
+            (record.join(LEADS_BACK), "", &link),
+        ] {
+            let named = named_in(&file, begins)?;
+            if named.as_ref().is_some_and(|(now, _)| same(now, to)) {
+                continue;
+            }
+            let relative = named.is_some_and(|(_, relative)| relative);
+            let from = file.parent().unwrap_or(Path::new(""));
+            let text = format!("{begins}{}\n", spelled(from, to, relative));
+            write.push(LinkText { file, text });
+        }
+        Ok(write)
+    }
+
+    fn lock_of(&self, store: &StoreAt, id: &str) -> PathBuf {
+        record(store, id).join(LOCKED)
+    }
+
+    fn record_of(&self, lies: &Path) -> Result<Option<PathBuf>, VcsError> {
+        let Some(record) = leads_from(lies)?.map(|at| plain(&at)) else {
+            return Ok(None);
+        };
+        let back = named_in(&record.join(LEADS_BACK), "")?;
+        let leads_here = back.is_some_and(|(back, _)| same(&back, &store_path_in(lies)));
+        Ok(leads_here.then_some(record))
+    }
+
+    fn waiting_in(&self, store: &StoreAt) -> Result<Vec<(PathBuf, PathBuf)>, VcsError> {
+        let mut waiting = Vec::new();
+        for entry in entries_of(&store.0.join("worktrees"))? {
+            let record = entry.path();
+            let Some((link, _)) = named_in(&record.join(LEADS_BACK), "")? else {
+                continue;
+            };
+            let link = plain(&link);
+            if crate::writer::is_aside(&link) {
+                let lies = link.parent().unwrap_or(&link).to_path_buf();
+                waiting.push((record, lies));
+            }
+        }
+        Ok(waiting)
+    }
+}
+
+/// A read-only file that is tracked is there only where all of them are.
+fn bit_of(at: &Path) -> Result<WriteBit, VcsError> {
+    for path in crate::git::checkouts::entries_in(at, None)?.keys() {
+        let Ok(name) = path.on_disk() else { continue };
+        let file = at.join(name);
+        let bit = Bit::of(&file).map_err(read_failed(&file))?;
+        if bit.is_some_and(|bit| bit.holds(WriteBit::ReadOnly)) {
+            return Ok(WriteBit::ReadOnly);
+        }
+    }
+    Ok(WriteBit::Writable)
+}
+
+fn walk_both(folder: &Path, record: &Path) -> Result<Walked, VcsError> {
+    let mut all = Sha256::new();
+    let link = store_path_in(folder);
+    let but = |names: Vec<PathBuf>| {
+        move |at: &Path| match names.iter().any(|name| name == at) {
+            true => Tells::Nothing,
+            false => Tells::All,
+        }
+    };
+    let of_folder = but(vec![link.clone()]);
+    let of_record = but(vec![record.join(LEADS_BACK), record.join(LOCKED)]);
+    let own = || CanonicalPath::of(record);
+    for part in [
+        Part {
+            root: folder,
+            store: &link,
+            own: own(),
+            told: &of_folder,
+        },
+        Part {
+            root: record,
+            store: record,
+            own: own(),
+            told: &of_record,
+        },
+    ] {
+        if let Walked::Stays(why) = walk(&mut all, &part)? {
+            return Ok(Walked::Stays(why));
+        }
+    }
+    Ok(Walked::All(format!("{:x}", all.finalize())))
+}
+
+fn gone(at: &CheckoutAt, store: &StoreAt) -> Result<Option<GoneRecord>, VcsError> {
+    if metadata_of(&store.0)?.is_none() {
+        return Ok(None);
+    }
+    let Some(record) = record_of(&at.0, &store.0)? else {
+        return Ok(None);
+    };
+    let id = record.file_name().and_then(|id| id.to_str());
+    let id = id.ok_or_else(|| VcsError::unreadable(&record, "its name isn't UTF-8"))?;
+    let (state, _) = checkout_state(&at.0, Some(&store.0))?;
+    let holds = stores::record_holds(&at.0, &store.0)?;
+    let staged = holds.as_ref().map_or(0, |holds| holds.staged.len());
+    let has_submodules = holds.is_some_and(|holds| !holds.submodule_stores.is_empty());
+    let stays = match (&state.locked, &state.stopped) {
+        (Some(reason), _) => Some(locked_line(&at.0, store, reason)),
+        (None, Some(_)) => Some("an operation of git's is stopped in it".to_owned()),
+        (None, None) if has_submodules => Some("the stores of its submodules are in it".to_owned()),
+        (None, None) => None,
+    };
+    let alone = match state.on {
+        Some(_) => None,
+        None => only_there(&record)?,
+    };
+    let keeps = match (staged, alone) {
+        (0, None) => None,
+        (0, Some(commit)) => Some(format!(
+            "the commit {}, which is on no branch",
+            commit.short()
+        )),
+        (staged, None) => Some(format!("{staged} paths ready to commit")),
+        (staged, Some(commit)) => Some(format!(
+            "{staged} paths ready to commit, and the commit {}, which is on no branch",
+            commit.short()
+        )),
+    };
+    Ok(Some(GoneRecord {
+        id: id.to_owned(),
+        keeps,
+        stays,
+    }))
+}
+
+/// The commit that the HEAD in `record` alone leads to.
+fn only_there(record: &Path) -> Result<Option<CommitId>, VcsError> {
+    let args = [
+        "rev-list",
+        "-n1",
+        "HEAD",
+        "--not",
+        "--branches",
+        "--tags",
+        "--remotes",
+    ];
+    let first = GitVcs::run_trimmed(args, record)?;
+    match first.is_empty() {
+        true => Ok(None),
+        false => CommitId::parse(&first)
+            .map(Some)
+            .map_err(|e| VcsError::unreadable(record, format!("{e:#}"))),
+    }
+}

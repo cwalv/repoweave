@@ -182,6 +182,25 @@ pub(crate) fn create_detached_populated(
     Ok(placed.map(|placed| placer.placement(&placed)))
 }
 
+/// What places the files of a checkout at `dest`, for a member of `role`, from
+/// the other checkouts of `store`.
+pub(crate) fn placer<'a>(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    store: &Path,
+    dest: &Path,
+    at: &ResolvedRevisionId,
+    role: Role,
+    fs: &'a dyn FilePrimitives,
+) -> impl Placer + 'a {
+    SharePlacer::new(
+        role,
+        sources(vcs, views, store, dest, at),
+        fs,
+        vcs.identity().updates_replace_files,
+    )
+}
+
 /// After the backend rewrote `changed` in the member of `role` checked out at
 /// `member`, replace each rewritten file with one placed from another
 /// workspace's copy of the same content. A file that no longer holds what the

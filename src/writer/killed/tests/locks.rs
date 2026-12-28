@@ -53,7 +53,10 @@ pub(super) mod tests {
         });
         let clones = ["a", "b"].into_iter().filter_map(|clone| {
             let looks = weave.writer().untouched;
-            match looks.clone_at(&weave.dir.join(clone), Look::Puts).unwrap() {
+            match looks
+                .clone_at(&weave.dir.join(clone), Look::Puts, &Default::default())
+                .unwrap()
+            {
                 AtPlace::Clone(_) => None,
                 other => Some(format!("{other:?}")),
             }

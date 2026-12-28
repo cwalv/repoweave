@@ -6,6 +6,7 @@
 //! itself ever does an act.
 
 use super::entry::{Entry, Needs};
+use super::linked::Rest;
 use super::{disk, Became, Ended, Outcome, Run, Told, Way, Writer};
 use crate::liveness::{Running, Runs};
 use crate::plan::afterwards::{Act, Afterwards, AtRemote, Does, Ground};
@@ -169,7 +170,7 @@ impl Run<'_, '_> {
     ) -> Outcome<Ended> {
         let mut still_aside = self.asides_left_by(&entry, kept.is_ok());
         let file = self.entries.file_of(entry.id());
-        let deletes = !self.to_delete(&entry).is_empty();
+        let deletes = self.has_a_rest(&entry);
         let does_nothing = to_do.is_empty() && !deletes;
         let running = match does_nothing {
             true => Ok(None),
@@ -193,6 +194,14 @@ impl Run<'_, '_> {
             // After a kill nothing would say that what is left of one isn't a person's.
             let whole = self.to_delete(&entry).into_iter().map(|(_, lies)| lies);
             still_aside.extend(whole);
+            still_aside.extend(
+                self.rest_of(&entry)
+                    .into_iter()
+                    .filter_map(|rest| match rest {
+                        Rest::Delete(_, lies) => Some(lies),
+                        Rest::Forget(_) | Rest::Fill(_) => None,
+                    }),
+            );
             let ended = self.remove_entry(entry, kept)?;
             return Ok(Ended {
                 afterwards,
@@ -237,10 +246,18 @@ impl Run<'_, '_> {
         self.delete_for(&owed, running, ended);
     }
 
+    /// Whether something of `entry`, which has ended, is still to be deleted or
+    /// filled.
+    pub(super) fn has_a_rest(&self, entry: &Entry) -> bool {
+        !self.to_delete(entry).is_empty() || !self.rest_of(entry).is_empty()
+    }
+
     /// Delete what `entry` took away, and have `ended` say what stays of it, and
     /// why the entry's file does, where that's not for what it owes.
     fn delete_for(&self, entry: &Entry, running: Option<Running>, ended: &mut Ended) {
-        let deleted = self.delete_clones(entry, &mut ended.still_aside);
+        let deleted = self
+            .do_the_rest(entry, ended)
+            .and_then(|()| self.delete_clones(entry, &mut ended.still_aside));
         drop(running);
         let file_stays = match (deleted, entry.owes()) {
             (Ok(()), false) => self.forget(entry.id()).err(),
@@ -376,7 +393,7 @@ impl Run<'_, '_> {
         }
         let still_aside = self.asides_left_by(entry, kept.is_ok());
         let by_word = matches!(&entry.ended, Some(how) if how.way == Way::Neither);
-        let deletes = !self.to_delete(entry).is_empty();
+        let deletes = self.has_a_rest(entry);
         let mut not_deleted = None;
         if deletes {
             let file = self.entries.file_of(entry.id());
@@ -391,7 +408,7 @@ impl Run<'_, '_> {
                 }),
                 Err(e) => {
                     not_deleted = Some(format!(
-                        "{}: a clone it took away isn't all deleted: {e:#}",
+                        "{}: what it took away isn't all deleted: {e:#}",
                         file.display()
                     ));
                 }

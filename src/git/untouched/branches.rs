@@ -46,6 +46,9 @@ pub(super) fn standing_in<'r>(
     for entry in entries_of(&common_dir.join("worktrees"))? {
         let private_dir = entry.path();
         let recorded = recorded_dir(&private_dir);
+        if recorded.as_deref().is_ok_and(crate::writer::is_aside) {
+            continue;
+        }
         let linked = || registered.iter().filter(|checkout| !checkout.home);
         let dir = recorded.as_ref().map_err(|e| format!("{e:#}"));
         let listed = dir.and_then(|dir| {

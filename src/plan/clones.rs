@@ -7,6 +7,7 @@ use crate::path_spelling::CanonicalPath;
 use crate::vcs::{AtPlace, Linked, Look, StoreSeen};
 use crate::whose::change::{CheckoutAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -96,11 +97,24 @@ impl OfClone {
     }
 }
 
+pub(super) fn missing_above(to: &Path) -> Vec<PathBuf> {
+    let above = to.ancestors().skip(1);
+    let missing = above.take_while(|at| at.symlink_metadata().is_err());
+    let mut missing: Vec<_> = missing.map(Path::to_path_buf).collect();
+    missing.reverse();
+    missing
+}
+
 /// A change of a clone, with the checkouts linked to it that can't be led to
 /// its new place, or why there is none.
 pub(super) type Made = Result<(OfClone, Vec<CheckoutAt>), String>;
 
-pub(super) fn made(weave: &Snapshot<'_>, goes: &Goes) -> Result<Made, Unread> {
+/// `beside` are the checkouts that come or go in the same plan.
+pub(super) fn made(
+    weave: &Snapshot<'_>,
+    goes: &Goes,
+    beside: &BTreeSet<PathBuf>,
+) -> Result<Made, Unread> {
     let stands = place_of(&goes.stands);
     let to = goes.to.as_deref().map(place_of);
     let look = match (&to, goes.is_new) {
@@ -108,7 +122,7 @@ pub(super) fn made(weave: &Snapshot<'_>, goes: &Goes) -> Result<Made, Unread> {
         (Some(_), true) => Look::Puts,
         (Some(_), false) => Look::Moves,
     };
-    let at = LookedAt::new(stands.clone(), look);
+    let at = LookedAt::new(stands.clone(), look, beside);
     let seen = match weave.clone_at(&at)? {
         AtPlace::Clone(seen) => seen,
         AtPlace::Nothing => return Ok(Err(format!("no clone stands at {}", stands.display()))),
@@ -116,7 +130,7 @@ pub(super) fn made(weave: &Snapshot<'_>, goes: &Goes) -> Result<Made, Unread> {
     };
     let mut makes = Vec::new();
     if let Some(to) = &to {
-        let at = LookedAt::new(to.clone(), Look::Moves);
+        let at = LookedAt::new(to.clone(), Look::Moves, beside);
         if !matches!(weave.clone_at(&at)?, AtPlace::Nothing) {
             return Ok(Err(format!("something stands at {}", to.display())));
         }
@@ -124,10 +138,7 @@ pub(super) fn made(weave: &Snapshot<'_>, goes: &Goes) -> Result<Made, Unread> {
             let (stands, to) = (stands.display(), to.display());
             return Ok(Err(format!("{to} lies in {stands} itself")));
         }
-        let above = to.ancestors().skip(1);
-        let missing = above.take_while(|at| at.symlink_metadata().is_err());
-        makes = missing.map(Path::to_path_buf).collect();
-        makes.reverse();
+        makes = missing_above(to);
     }
     let beside = to.as_ref().unwrap_or(&stands).ancestors();
     let beside = beside.skip(1).find(|at| at.exists());
@@ -167,7 +178,11 @@ pub(super) fn made(weave: &Snapshot<'_>, goes: &Goes) -> Result<Made, Unread> {
 }
 
 /// What takes `was` back, by how all of it stands now, or why it's left.
-pub(super) fn back(weave: &Snapshot<'_>, was: &OfClone) -> Result<Made, Unread> {
+pub(super) fn back(
+    weave: &Snapshot<'_>,
+    was: &OfClone,
+    beside: &BTreeSet<PathBuf>,
+) -> Result<Made, Unread> {
     let Some(stands) = &was.sides.to else {
         return Ok(Err("it was taken away for good".to_owned()));
     };
@@ -176,7 +191,7 @@ pub(super) fn back(weave: &Snapshot<'_>, was: &OfClone) -> Result<Made, Unread> 
         is_new: false,
         to: was.sides.from.as_ref().map(|at| at.0.clone()),
     };
-    Ok(made(weave, &goes)?.and_then(|(now, missing)| {
+    Ok(made(weave, &goes, beside)?.and_then(|(now, missing)| {
         if was.sides.at.is_some() && was.sides.at != now.sides.at {
             return Err("another clone stands there".to_owned());
         }

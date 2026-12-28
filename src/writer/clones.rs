@@ -9,6 +9,7 @@ use super::{disk, Became, Piece, Run, Stands, Way};
 use crate::path_spelling::CanonicalPath;
 use crate::plan::clones::OfClone;
 use crate::plan::Change;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 const CHANGED: &str =
@@ -22,6 +23,7 @@ pub(super) fn clone_of(change: &Change) -> Option<&OfClone> {
         | Change::File(_)
         | Change::Checkout(_)
         | Change::Part(_)
+        | Change::Linked(_)
         | Change::Bits(_) => None,
     }
 }
@@ -64,7 +66,9 @@ impl Run<'_, '_> {
         let Some(holds) = &it.holds else {
             return Ok(true);
         };
-        let now = self.writer.untouched.holds(at).map_err(failed)?;
+        // A checkout that goes with it lies aside by then, and one that comes with it still does.
+        let now = self.writer.untouched.holds(at, &BTreeSet::new());
+        let now = now.map_err(failed)?;
         Ok(now == *holds)
     }
 

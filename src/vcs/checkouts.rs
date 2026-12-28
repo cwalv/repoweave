@@ -326,7 +326,7 @@ pub struct Stand {
     pub conflicts: BTreeMap<TreePath, Stages>,
 }
 
-pub trait WritesCheckouts: ReadsCheckouts + MakesCommits {
+pub trait WritesCheckouts: ReadsCheckouts + MakesCommits + super::WritesWholeCheckouts {
     /// Where the index of the checkout at `at` stands.
     fn index_of(&self, at: &CheckoutAt) -> Result<PathBuf, VcsError>;
 

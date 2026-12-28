@@ -654,6 +654,7 @@ impl crate::vcs::WholeClones for FakeVcs {
         &self,
         _at: &Path,
         _look: crate::vcs::Look,
+        _beside: &std::collections::BTreeSet<PathBuf>,
     ) -> Result<crate::vcs::AtPlace, VcsError> {
         unsupported("clone_at")
     }
@@ -662,7 +663,11 @@ impl crate::vcs::WholeClones for FakeVcs {
         unsupported("store_at")
     }
 
-    fn holds(&self, _at: &Path) -> Result<String, VcsError> {
+    fn holds(
+        &self,
+        _at: &Path,
+        _beside: &std::collections::BTreeSet<PathBuf>,
+    ) -> Result<String, VcsError> {
         unsupported("holds")
     }
 
@@ -673,6 +678,53 @@ impl crate::vcs::WholeClones for FakeVcs {
         _stands: &Path,
     ) -> Result<Vec<crate::vcs::LinkText>, VcsError> {
         unsupported("links_to_write")
+    }
+}
+
+impl crate::vcs::WholeCheckouts for FakeVcs {
+    fn checkout_at(
+        &self,
+        _at: &crate::whose::change::CheckoutAt,
+        _store: &crate::whose::change::StoreAt,
+    ) -> Result<crate::vcs::AtCheckout, VcsError> {
+        unsupported("checkout_at")
+    }
+
+    fn checkout_holds(
+        &self,
+        _lies: &Path,
+        _store: &crate::whose::change::StoreAt,
+        _id: &str,
+    ) -> Result<String, VcsError> {
+        unsupported("checkout_holds")
+    }
+
+    fn head_in(&self, _folder: &Path) -> Result<(Option<RawRefName>, Option<CommitId>), VcsError> {
+        unsupported("head_in")
+    }
+
+    fn to_lead(
+        &self,
+        _store: &crate::whose::change::StoreAt,
+        _id: &str,
+        _folder: &Path,
+    ) -> Result<Vec<crate::vcs::LinkText>, VcsError> {
+        unsupported("to_lead")
+    }
+
+    fn lock_of(&self, store: &crate::whose::change::StoreAt, _id: &str) -> PathBuf {
+        store.0.clone()
+    }
+
+    fn record_of(&self, _lies: &Path) -> Result<Option<PathBuf>, VcsError> {
+        unsupported("record_of")
+    }
+
+    fn waiting_in(
+        &self,
+        _store: &crate::whose::change::StoreAt,
+    ) -> Result<Vec<(PathBuf, PathBuf)>, VcsError> {
+        unsupported("waiting_in")
     }
 }
 

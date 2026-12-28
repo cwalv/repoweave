@@ -1,0 +1,134 @@
+//! A checkout linked to a store as a whole: its folder with the record the store
+//! keeps of it, which lead to each other by path.
+
+use super::{CommitId, LinkText, RawRefName, StoreSeen, VcsError, WriteBit};
+use crate::whose::change::{CheckoutAt, StoreAt};
+use crate::writer::effects::Numbered;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// Which checkout it is, wherever its folder lies.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Which {
+    /// The name the store has for it.
+    pub(crate) id: String,
+    /// `None` where its place alone says so.
+    pub(crate) folder: Option<StoreSeen>,
+}
+
+/// What a checkout is on: a commit by itself, or as where its branch stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OnCommit {
+    pub(crate) branch: Option<RawRefName>,
+    pub(crate) commit: CommitId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AtCheckout {
+    /// No folder, and what the store still records of one that stood there.
+    Nothing(Option<GoneRecord>),
+    Linked(CheckoutSeen),
+    /// Something rwv leaves as it is, and why.
+    Stays(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckoutSeen {
+    pub(crate) which: Which,
+    pub(crate) on: OnCommit,
+    pub(crate) bit: WriteBit,
+    /// Whether any of its submodules has a store.
+    pub(crate) submodules: bool,
+    /// Tells every file in it and in its record as it stood.
+    pub(crate) holds: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoneRecord {
+    pub(crate) id: String,
+    /// What only it leads to: what is ready to commit there, or a commit that is
+    /// on no branch.
+    pub(crate) keeps: Option<String>,
+    /// Why it can't be replaced.
+    pub(crate) stays: Option<String>,
+}
+
+/// Reads of linked checkouts as wholes, each of which leaves every byte as it
+/// was.
+pub trait WholeCheckouts {
+    fn checkout_at(&self, at: &CheckoutAt, store: &StoreAt) -> Result<AtCheckout, VcsError>;
+
+    /// What all that is in the folder at `lies` and in the record `id` comes to
+    /// now, but for what leads the two to each other.
+    fn checkout_holds(&self, lies: &Path, store: &StoreAt, id: &str) -> Result<String, VcsError>;
+
+    /// What the checkout whose folder is `folder` is on; of a branch that isn't
+    /// there yet no commit.
+    fn head_in(&self, folder: &Path) -> Result<(Option<RawRefName>, Option<CommitId>), VcsError>;
+
+    /// What is to be written for the record `id` and the checkout at `folder` to
+    /// lead to each other.
+    fn to_lead(&self, store: &StoreAt, id: &str, folder: &Path) -> Result<Vec<LinkText>, VcsError>;
+
+    /// The file that keeps every VCS command from clearing the record `id` away.
+    fn lock_of(&self, store: &StoreAt, id: &str) -> PathBuf;
+
+    /// The record of the checkout at `lies`, by what each says of the other.
+    fn record_of(&self, lies: &Path) -> Result<Option<PathBuf>, VcsError>;
+
+    /// Every record in `store` of a checkout in the folder of some run, with that
+    /// place.
+    fn waiting_in(&self, store: &StoreAt) -> Result<Vec<(PathBuf, PathBuf)>, VcsError>;
+}
+
+/// Makes linked checkouts in folders of a run's own and leads them on. Which of
+/// what stands in the way may go is for the caller to know.
+pub trait WritesWholeCheckouts {
+    /// Have `store` keep a locked record of a checkout at `lies`, which is on no
+    /// branch and has no files yet. `why` it's locked is for a person to read.
+    fn add_checkout(
+        &self,
+        by: &Numbered,
+        store: &StoreAt,
+        lies: &Path,
+        commit: &CommitId,
+        why: &str,
+    ) -> Result<Which, VcsError>;
+
+    /// Have the files of its commit in it, those that another checkout of the
+    /// store has shared with that where the disk can.
+    fn fill_checkout(
+        &self,
+        by: &Numbered,
+        store: &StoreAt,
+        lies: &Path,
+        commit: &CommitId,
+        bit: WriteBit,
+    ) -> Result<(), VcsError>;
+
+    /// Have the HEAD of the checkout at `folder` be `on` that, whether its branch
+    /// is there yet or not. Files and index stay.
+    fn put_on(
+        &self,
+        by: &Numbered,
+        folder: &Path,
+        on: &OnCommit,
+        why: &str,
+    ) -> Result<(), VcsError>;
+
+    /// Keep in a restore point what the record of the checkout at `at` leads to,
+    /// whose folder is gone.
+    fn keep_of_gone(&self, by: &Numbered, store: &StoreAt, at: &CheckoutAt)
+        -> Result<(), VcsError>;
+
+    /// Fill the submodules of the checkout at `at` from what its clone has, and
+    /// answer which are left, each with why. No remote is asked.
+    fn fill_submodules(
+        &self,
+        by: &Numbered,
+        at: &CheckoutAt,
+        bit: WriteBit,
+    ) -> Vec<(String, String)>;
+}

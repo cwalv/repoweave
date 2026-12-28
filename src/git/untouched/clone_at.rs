@@ -4,21 +4,28 @@
 
 use super::{entries_of, is_absent, metadata_of, printed_path, read_failed, store_path_in, GitVcs};
 use crate::git::{git_dir_link, module_stores, GitDirLink, GIT_DIR_ENTRY_NAME};
-use crate::liveness;
 use crate::path_spelling::{weave_relative, wire_path, CanonicalPath};
 use crate::vcs::{
     AtPlace, CloneSeen, LinkText, Linked, LinkedAt, Look, StoreSeen, VcsError, WholeClones,
 };
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::fs::Metadata;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+mod whole_checkout;
+
 const LEADS: &str = "gitdir: ";
 
 impl WholeClones for GitVcs {
-    fn clone_at(&self, at: &Path, look: Look) -> Result<AtPlace, VcsError> {
+    fn clone_at(
+        &self,
+        at: &Path,
+        look: Look,
+        beside: &BTreeSet<PathBuf>,
+    ) -> Result<AtPlace, VcsError> {
         let stays = |why: String| Ok(AtPlace::Stays(why));
         let Some(meta) = metadata_of(at)? else {
             return Ok(AtPlace::Nothing);
@@ -35,13 +42,16 @@ impl WholeClones for GitVcs {
         let Some(seen) = self.store_at(at)? else {
             return stays("nothing here tells its store from another".to_owned());
         };
-        let holds = match walk(at)? {
+        let holds = match walk_clone(at, beside)? {
             Walked::All(holds) => holds,
             Walked::Stays(why) => return stays(why),
         };
         let (mut linked, mut missing) = (Vec::new(), Vec::new());
         for one in linked_to(at)? {
             let folder = one.folder(at);
+            if is_beside(&folder, beside) {
+                continue;
+            }
             match leads_from(&folder)? {
                 None => missing.push(folder),
                 Some(to) if same(&to, &registration(at, &one.id)) => linked.push(one),
@@ -77,24 +87,11 @@ impl WholeClones for GitVcs {
 
     fn store_at(&self, at: &Path) -> Result<Option<StoreSeen>, VcsError> {
         let store = store_path_in(at);
-        let Some(meta) = metadata_of(&store)?.filter(Metadata::is_dir) else {
-            return Ok(None);
-        };
-        let identity = match liveness::identity_at(&store) {
-            Ok(identity) => identity,
-            Err(e) if e.kind() == ErrorKind::NotFound => None,
-            Err(e) => return Err(read_failed(&store)(e)),
-        };
-        let born = meta.created().ok();
-        let born = born.and_then(|at| at.duration_since(UNIX_EPOCH).ok());
-        Ok(identity.map(|(_, inode)| StoreSeen {
-            inode: inode.to_string(),
-            born_ns: born.and_then(|since| u64::try_from(since.as_nanos()).ok()),
-        }))
+        StoreSeen::at(&store).map_err(read_failed(&store))
     }
 
-    fn holds(&self, at: &Path) -> Result<String, VcsError> {
-        match walk(at)? {
+    fn holds(&self, at: &Path, beside: &BTreeSet<PathBuf>) -> Result<String, VcsError> {
+        match walk_clone(at, beside)? {
             Walked::All(holds) => Ok(holds),
             Walked::Stays(why) => Err(VcsError::unreadable(at, why)),
         }
@@ -143,6 +140,12 @@ impl Linked {
             LinkedAt::Elsewhere(at) => at.clone(),
         }
     }
+}
+
+/// Whether the checkout at `folder` is one of `beside`, or in the folder of some
+/// run.
+fn is_beside(folder: &Path, beside: &BTreeSet<PathBuf>) -> bool {
+    beside.contains(folder) || crate::writer::is_aside(folder)
 }
 
 /// Whether a link that names `now` has still to be led to `is`: it leads
@@ -249,25 +252,65 @@ enum Walked {
     Stays(String),
 }
 
-/// Look at every name below `clone`, no link followed. What tells one state
+/// Every name in `clone`, but for the records of the checkouts in `beside`.
+fn walk_clone(clone: &Path, beside: &BTreeSet<PathBuf>) -> Result<Walked, VcsError> {
+    let store = store_path_in(clone);
+    let records = store.join("worktrees");
+    let of_beside = linked_to(clone)?.into_iter().filter_map(|one| {
+        is_beside(&one.folder(clone), beside).then(|| registration(clone, &one.id))
+    });
+    let of_beside: BTreeSet<PathBuf> = of_beside.collect();
+    let mut all = Sha256::new();
+    let part = Part {
+        root: clone,
+        store: &store,
+        own: CanonicalPath::of(clone),
+        told: &|at| match at == records {
+            true => Tells::Below,
+            false if of_beside.contains(at) => Tells::Nothing,
+            false => Tells::All,
+        },
+    };
+    walk(&mut all, &part)
+}
+
+/// How much of a name and of what is below it tells one state from another.
+enum Tells {
+    All,
+    Below,
+    Nothing,
+}
+
+struct Part<'a> {
+    root: &'a Path,
+    /// Where the VCS's own files are.
+    store: &'a Path,
+    /// A repository in it is part of it if its store is in here.
+    own: CanonicalPath,
+    told: &'a dyn Fn(&Path) -> Tells,
+}
+
+/// Look at every name below a folder, no link followed. What tells one state
 /// from another is where each file is, how long it is and when it was written.
-fn walk(clone: &Path) -> Result<Walked, VcsError> {
+fn walk(all: &mut Sha256, part: &Part<'_>) -> Result<Walked, VcsError> {
     let stays = |why: String| Ok(Walked::Stays(why));
-    let home = CanonicalPath::of(clone);
-    if let Some(at) = mounted_below(&home)? {
+    let (root, store) = (part.root, part.store);
+    if let Some(at) = mounted_below(&CanonicalPath::of(root))? {
         return stays(format!("another disk is mounted in it at {}", at.display()));
     }
-    let store = store_path_in(clone);
-    let disk = disk_of(clone)?;
-    let mut all = Sha256::new();
-    let mut folders = vec![clone.to_path_buf()];
+    let disk = disk_of(root)?;
+    let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
         let mut entries = entries_of(&folder)?;
         entries.sort_by_key(std::fs::DirEntry::file_name);
         for entry in entries {
             let at = entry.path();
+            let tells = (part.told)(&at);
+            if matches!(tells, Tells::Nothing) {
+                continue;
+            }
             let meta = entry.metadata().map_err(read_failed(&at))?;
-            let in_store = folder.strip_prefix(&store).is_ok();
+            let in_store = folder.strip_prefix(store).is_ok();
             if in_store && entry.file_name() == crate::writer::CLAIM {
                 continue;
             }
@@ -280,7 +323,9 @@ fn walk(clone: &Path) -> Result<Walked, VcsError> {
             if entry.file_name() == GIT_DIR_ENTRY_NAME && at != store {
                 match git_dir_link(&folder) {
                     Some(GitDirLink::Linked(to))
-                        if home.contains(&CanonicalPath::of(&plain(&folder.join(&to)))) => {}
+                        if part
+                            .own
+                            .contains(&CanonicalPath::of(&plain(&folder.join(&to)))) => {}
                     _ => {
                         return stays(format!("another repository is in it: {}", folder.display()))
                     }
@@ -292,11 +337,13 @@ fn walk(clone: &Path) -> Result<Walked, VcsError> {
                 }
                 folders.push(at.clone());
             }
-            let name = at.strip_prefix(clone).unwrap_or(&at);
-            line_of(&mut all, &at, name, &meta)?;
+            if matches!(tells, Tells::All) {
+                let name = at.strip_prefix(root).unwrap_or(&at);
+                line_of(all, &at, name, &meta)?;
+            }
         }
     }
-    Ok(Walked::All(format!("{:x}", all.finalize())))
+    Ok(Walked::All(format!("{:x}", all.clone().finalize())))
 }
 
 /// A folder is told by its name alone: what comes and goes in it touches its

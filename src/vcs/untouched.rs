@@ -14,7 +14,7 @@ use std::path::PathBuf;
 /// Reads that write no file, take no lock, ask no remote and start nothing
 /// that stays. What can't be read whole is an error, never an answer with a
 /// part left out.
-pub trait Untouched: super::WholeClones {
+pub trait Untouched: super::WholeClones + super::WholeCheckouts {
     /// How the checkout at `at` stands. Where no checkout of its own stands
     /// there, what is locked, stopped and checked out is told from the record
     /// `store` keeps of it. Whether more than its own folder is missing is not

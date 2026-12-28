@@ -38,16 +38,22 @@ impl Aside {
         Self::beside(&root.join(PREFIX), id)
     }
 
-    /// The place of what was taken to `text`.
-    pub(super) fn stood_at(text: &Path) -> Option<PathBuf> {
+    /// The one that `at` is in.
+    pub(super) fn around(at: &Path) -> Option<Self> {
         let is_aside = |at: &&Path| {
             let name = at.file_name().and_then(|name| name.to_str());
             name.and_then(|name| name.strip_prefix(PREFIX))
                 .is_some_and(is_id)
         };
-        let aside = text.ancestors().find(is_aside)?;
-        let name = text.strip_prefix(aside.join("old")).ok()?;
-        Some(aside.parent()?.join(name))
+        let dir = at.ancestors().find(is_aside)?.to_path_buf();
+        Some(Self { dir })
+    }
+
+    /// The place of what was taken to `text`.
+    pub(super) fn stood_at(text: &Path) -> Option<PathBuf> {
+        let aside = Self::around(text)?;
+        let name = text.strip_prefix(aside.old_texts()).ok()?;
+        Some(aside.dir.parent()?.join(name))
     }
 
     pub(super) fn new_texts(&self) -> PathBuf {

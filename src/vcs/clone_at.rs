@@ -3,7 +3,10 @@
 
 use super::VcsError;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 /// A store told from any other that may come to stand under its name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -12,6 +15,30 @@ pub struct StoreSeen {
     pub(crate) inode: String,
     /// `None` where the file system doesn't say when a folder was made.
     pub(crate) born_ns: Option<u64>,
+}
+
+impl StoreSeen {
+    /// The folder at `at`, `None` where none stands or nothing here tells it from
+    /// another.
+    pub(crate) fn at(at: &Path) -> std::io::Result<Option<Self>> {
+        let meta = match at.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => meta,
+            Ok(_) => return Ok(None),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let identity = match crate::liveness::identity_at(at) {
+            Ok(identity) => identity,
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        let born = meta.created().ok();
+        let born = born.and_then(|at| at.duration_since(UNIX_EPOCH).ok());
+        Ok(identity.map(|(_, inode)| Self {
+            inode: inode.to_string(),
+            born_ns: born.and_then(|since| u64::try_from(since.as_nanos()).ok()),
+        }))
+    }
 }
 
 /// What is to be done with a clone, which decides what has to be known of it.
@@ -69,14 +96,21 @@ pub struct LinkText {
 
 /// Reads of clones as wholes, each of which leaves every byte as it was.
 pub trait WholeClones {
-    fn clone_at(&self, at: &Path, look: Look) -> Result<AtPlace, VcsError>;
+    /// The checkouts in `beside`, by their folders, come or go in the same plan and
+    /// are no part of the answer.
+    fn clone_at(
+        &self,
+        at: &Path,
+        look: Look,
+        beside: &BTreeSet<PathBuf>,
+    ) -> Result<AtPlace, VcsError>;
 
     /// The store of the clone at `at`, `None` where none stands there.
     fn store_at(&self, at: &Path) -> Result<Option<StoreSeen>, VcsError>;
 
     /// What all that is in the folder at `at` comes to now, by which a change in
-    /// any of it is seen.
-    fn holds(&self, at: &Path) -> Result<String, VcsError>;
+    /// any of it is seen, but for the records of the checkouts in `beside`.
+    fn holds(&self, at: &Path, beside: &BTreeSet<PathBuf>) -> Result<String, VcsError>;
 
     /// What is still to be written once a clone that stood at `stood` stands at
     /// `stands`. A checkout that somebody has led elsewhere since is theirs.

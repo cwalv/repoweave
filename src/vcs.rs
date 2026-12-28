@@ -37,6 +37,7 @@ mod store_view;
 pub(crate) mod testing;
 mod untouched;
 mod view;
+mod whole_checkout;
 
 pub use advice::{resolving, spelled, spelled_in, Action, Arg, Args, Including, Spelling, Unseen};
 pub use backup_read::{
@@ -96,6 +97,9 @@ pub use untouched::{
 pub use view::{
     Busy, BusyBy, CheckoutView, ConflictKind, Edit, EditKind, Hold, Holder, Interrupted,
     NotCompared, On, Operation, Progress, Standing, StepFailed, Stopped, StoppedKind, Unknown,
+};
+pub use whole_checkout::{
+    AtCheckout, CheckoutSeen, GoneRecord, OnCommit, Which, WholeCheckouts, WritesWholeCheckouts,
 };
 
 /// The key the operation `op` writes the checkout at `dir` under: one key

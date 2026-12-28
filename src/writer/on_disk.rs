@@ -11,6 +11,7 @@ pub(crate) mod sample {
     use crate::path_spelling::CanonicalPath;
     use crate::plan::afterwards::{Act, Does, Ground, Sent, Tool};
     use crate::plan::clones::OfClone;
+    use crate::plan::linked::{NewCheckout, OfLinked, On};
     #[cfg(unix)]
     use crate::plan::part::OfPart;
     use crate::plan::part::PartAt;
@@ -62,6 +63,7 @@ pub(crate) mod sample {
         Excluded: Change::Part(OfPart { sides: Between { at: PartAt::Excluded(_), .. }, .. }),
         Region: Change::Part(OfPart { sides: Between { at: PartAt::Region(_), .. }, .. }),
         Clone: Change::Clone(_),
+        Linked: Change::Linked(_),
         Bits: Change::Bits(_),
     );
     kinds!(ActKind of Does: Tool: Does::Tool(_), Remote: Does::Remote(_));
@@ -231,6 +233,9 @@ next = 0
                 if clone == "a" {
                     weave.make_member();
                 }
+                if clone == "b" {
+                    weave.make_linked(&at);
+                }
                 git(&at, &["pack-refs", "--all"]);
                 let listed = [
                     "for-each-ref",
@@ -290,6 +295,38 @@ next = 0
             }
             git(&member, &["reset", "-q", "--hard", "refs/x/before"]);
         }
+
+        /// A checkout that goes, one whose folder is gone, and a branch no checkout
+        /// is on.
+        fn make_linked(&self, clone: &Path) {
+            for name in ["leaves", "again"] {
+                let to = format!("../{name}");
+                git(
+                    clone,
+                    &["worktree", "add", "-q", "-b", name, &to, "refs/x/two"],
+                );
+            }
+            std::fs::remove_dir_all(self.dir.join("again")).unwrap();
+            git(clone, &["branch", "joins", "refs/x/three"]);
+        }
+
+        fn lead_linked(&self) {
+            let dir = crate::path_spelling::CanonicalPath::of(&self.dir).into_path_buf();
+            let slashed = |at: PathBuf| at.display().to_string().replace('\\', "/");
+            for name in ["leaves", "again"] {
+                let record = dir.join("b/.git/worktrees").join(name);
+                let link = dir.join(name).join(".git");
+                if link.is_file() {
+                    let text = format!("gitdir: {}\n", slashed(record.clone()));
+                    std::fs::write(&link, text).unwrap();
+                }
+                let text = format!("{}\n", slashed(link));
+                std::fs::write(record.join("gitdir"), text).unwrap();
+            }
+        }
+
+        /// The places of the checkouts that the sample makes.
+        pub(crate) const MADE: [&'static str; 4] = ["linked", "seat/deep/joins", "pinned", "again"];
 
         pub(crate) fn member(&self) -> CheckoutAt {
             CheckoutAt(self.seat().join("member"))
@@ -439,6 +476,7 @@ next = 0
             let moves = ["moves", "new/owner/moves"].map(|at| self.dir.join(at));
             let stands = moves.iter().find(|at| at.join(".git").exists()).unwrap();
             self.lead_links(stands);
+            self.lead_linked();
         }
 
         /// One that moves, with checkouts linked to it in it and beside it, one
@@ -760,6 +798,34 @@ next = 0
                         draft.puts_clone(self.dir.join("brought/new"), at("made"));
                         draft.takes_clone_away(at("goes"));
                     }
+                    Kind::Linked => {
+                        let in_b = |name: &str| BranchAt {
+                            store: self.store("b"),
+                            branch: RawRefName::new(name),
+                        };
+                        let ons = [
+                            On::New(in_b("linked"), self.commit("b", "two")),
+                            On::Standing(in_b("joins")),
+                            On::None(self.store("b"), self.commit("b", "one")),
+                            On::Standing(in_b("again")),
+                        ];
+                        for (name, on) in Self::MADE.into_iter().zip(ons) {
+                            let bit = match on {
+                                On::None(..) => WriteBit::ReadOnly,
+                                _ => WriteBit::Writable,
+                            };
+                            draft.makes_checkout(NewCheckout {
+                                at: CheckoutAt(self.dir.join(name)),
+                                on,
+                                bit,
+                                submodules: false,
+                            });
+                        }
+                        let leaves = CheckoutAt(self.dir.join("leaves"));
+                        let now = self.writer().snapshot();
+                        let goes = now.checkout_that_goes(&leaves, &self.store("b"));
+                        draft.takes_checkout_away(goes.unwrap());
+                    }
                     Kind::Bits => {
                         let (at, other) = (self.dir.join("c"), self.dir.join("other-name"));
                         if !other.exists() {
@@ -812,6 +878,33 @@ next = 0
                 });
                 self.writer().write(&plan, &self.typed("other")).this?;
             }
+            Ok(())
+        }
+
+        /// As [`goes_and_comes_in_the_clones`](Self::goes_and_comes_in_the_clones),
+        /// beside the checkouts of the sample.
+        #[cfg(unix)]
+        pub(crate) fn has_a_checkout_for_a_while(&self) -> Outcome<()> {
+            let at = ["while", "seat/while"].map(|name| CheckoutAt(self.dir.join(name)));
+            let store = self.store("b");
+            let make = self.plan(|draft| {
+                for at in &at {
+                    draft.makes_checkout(NewCheckout {
+                        at: at.clone(),
+                        on: On::None(store.clone(), self.commit("b", "one")),
+                        bit: WriteBit::Writable,
+                        submodules: false,
+                    });
+                }
+            });
+            self.writer().write(&make, &self.typed("other")).this?;
+            let take = self.plan(|draft| {
+                let now = self.writer().snapshot();
+                for at in &at {
+                    draft.takes_checkout_away(now.checkout_that_goes(at, &store).unwrap());
+                }
+            });
+            self.writer().write(&take, &self.typed("other")).this?;
             Ok(())
         }
 
@@ -953,6 +1046,12 @@ next = 0
                     std::fs::rename(saved, it.sides.at.0.join("f")).unwrap();
                     true
                 }
+                Change::Linked(it) => {
+                    let at = &it.sides.at.0;
+                    std::fs::create_dir_all(at).unwrap();
+                    std::fs::write(at.join("theirs"), "a person's").unwrap();
+                    true
+                }
                 Change::Clone(it) => {
                     let mut places = it.places();
                     let stands = places.find(|at| at.exists());
@@ -964,6 +1063,45 @@ next = 0
                     std::fs::write(at.join("theirs"), "a person's").unwrap();
                     true
                 }
+            }
+        }
+
+        /// By what git says of the checkout and of its store.
+        fn side_of_linked(&self, it: &OfLinked) -> Side {
+            let at = &it.sides.at.0;
+            if let Ok(theirs) = std::fs::read_to_string(at.join("theirs")) {
+                return Side::Neither(Some(theirs));
+            }
+            let (there, gone) = match it.is_taken_away() {
+                true => (Side::From, Side::To),
+                false => (Side::To, Side::From),
+            };
+            if !at.exists() {
+                return gone;
+            }
+            let says = |dir: &Path, args: &[&str]| {
+                let out = git_command_in_test().args(args).current_dir(dir).output();
+                let out = out.unwrap();
+                let said = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+                out.status.success().then_some(said)
+            };
+            let on = it.on();
+            let branch = on.branch.as_ref().map(|branch| branch.as_str());
+            let name = says(at, &["rev-parse", "--abbrev-ref", "HEAD"]);
+            let is_on = name.as_deref() == Some(branch.unwrap_or("HEAD"));
+            let is_at = says(at, &["rev-parse", "HEAD"]).as_deref() == Some(on.commit.as_str());
+            let is_clean = says(at, &["status", "--porcelain", "--ignored"]).as_deref() == Some("");
+            let records = below(&it.store.0.join("worktrees"));
+            let of_it = records.iter().filter(|file| {
+                let of = std::fs::read_to_string(file).unwrap_or_default();
+                let link = Path::new(of.trim()).to_path_buf();
+                file.ends_with("gitdir") && link == resolved(at).join(".git")
+            });
+            let is_free = |file: &&PathBuf| !file.with_file_name("locked").exists();
+            let is_kept = of_it.filter(is_free).count() > 0;
+            match is_on && is_at && is_clean && is_kept {
+                true => there,
+                false => Side::Neither(None),
             }
         }
 
@@ -1022,6 +1160,7 @@ next = 0
             let side = |change: &Change| {
                 let (now, from, to) = match change {
                     Change::Clone(it) => return self.side_of_clone(it),
+                    Change::Linked(it) => return self.side_of_linked(it),
                     Change::Bits(it) => {
                         let name = if it.sides.at == self.member() {
                             "stays"
@@ -1315,12 +1454,17 @@ next = 0
                 name == CLAIM
                     || name.contains(".tmp.")
                     || name.ends_with(".running")
+                    || name == "locked"
                     || is_ours(file)
             });
             files.extend(self.entry_files());
             files.extend(self.asides());
             files
         }
+    }
+
+    fn resolved(at: &Path) -> PathBuf {
+        crate::path_spelling::resolve(at).unwrap()
     }
 
     fn is_ours(lock: &Path) -> bool {

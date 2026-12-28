@@ -1,0 +1,1245 @@
+//! A linked checkout on its way: made whole in the folder aside, where its store
+//! keeps a locked record of it, and brought to its place by one move, after
+//! which the two are led to each other. One that is taken away goes the same way
+//! back, and is deleted once nothing leads back.
+
+use super::aside::Aside;
+use super::entry::Entry;
+use super::{disk, Became, Ended, Laid, Piece, Run, Stands, Way};
+use crate::path_spelling::CanonicalPath;
+use crate::plan::linked::{own_in, OfLinked};
+use crate::plan::{Change, Left};
+use crate::tree_path::TreePath;
+use crate::vcs::{AtCheckout, OnCommit, RefMove, StoreSeen, Which};
+use crate::whose::change::{CheckoutAt, PathAt, RefAt, StoreAt, Thing};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+const CHANGED: &str =
+    "something in it changed in between, which the look of another program at it \
+                       can do; the same command again finds it as it is now";
+const LOCKED: &str =
+    "rwv is making this checkout or taking it away, and removes this lock itself, \
+                      at the latest with its next command here";
+
+pub(super) fn linked_of(change: &Change) -> Option<&OfLinked> {
+    match change {
+        Change::Linked(it) => Some(it),
+        Change::Ref(_)
+        | Change::File(_)
+        | Change::Checkout(_)
+        | Change::Part(_)
+        | Change::Clone(_)
+        | Change::Bits(_) => None,
+    }
+}
+
+fn aside_of(it: &OfLinked, id: &str) -> Aside {
+    Aside::beside(it.makes.first().unwrap_or(&it.sides.at.0), id)
+}
+
+/// Where it lies while it isn't at its place.
+fn lies(it: &OfLinked, id: &str) -> PathBuf {
+    let aside = aside_of(it, id);
+    let folder = match it.is_taken_away() {
+        true => aside.old_texts(),
+        false => aside.new_texts(),
+    };
+    let beside = aside.dir.parent().unwrap_or(Path::new(""));
+    let at = &it.sides.at.0;
+    folder.join(at.strip_prefix(beside).unwrap_or(at))
+}
+
+/// What is still to do for an entry that went on.
+pub(super) enum Rest {
+    Delete(OfLinked, PathBuf),
+    /// The record that a checkout which is gone left.
+    Forget(PathBuf),
+    Fill(OfLinked),
+}
+
+fn failed(e: impl std::fmt::Display) -> String {
+    format!("{e:#}")
+}
+
+fn is(which: &Which, folder: &Path) -> Result<bool, String> {
+    match &which.folder {
+        Some(_) => Ok(StoreSeen::at(folder).map_err(failed)? == which.folder),
+        None => disk::exists(&crate::git::store_path_in(folder)).map_err(failed),
+    }
+}
+
+impl Run<'_, '_> {
+    /// Where the store of `it` is now: its clone may come in the same run, or go.
+    fn store_now(&self, it: &OfLinked, id: &str) -> StoreAt {
+        let taken = it.store.0.parent().and_then(|clone| {
+            let lies = Aside::beside(clone, id)
+                .old_texts()
+                .join(clone.file_name()?);
+            Some(StoreAt(crate::git::store_path_in(&lies)))
+        });
+        let places = [Some(&it.store), it.waits_in.as_ref(), taken.as_ref()];
+        let mut places = places.into_iter().flatten();
+        let stands = places.find(|store| store.0.is_dir());
+        stands.unwrap_or(&it.store).clone()
+    }
+
+    pub(super) fn has_a_store(&self, it: &OfLinked, id: &str) -> bool {
+        self.store_now(it, id).0.is_dir()
+    }
+
+    /// Make it aside, whole but for its branch.
+    pub(super) fn lay_linked(&self, it: &OfLinked, id: &str) -> Result<Which, String> {
+        let store = self.store_now(it, id);
+        let (files, lies) = (self.writer.files, lies(it, id));
+        let commit = &it.on().commit;
+        let named = |e| format!("{}: {e:#}", it.sides.at);
+        let which = self
+            .effects
+            .make("have the store keep a new checkout", |by| {
+                files.add_checkout(by, &store, &lies, commit, LOCKED)
+            })
+            .map_err(named)?;
+        self.effects
+            .make("write its files", |by| {
+                files.fill_checkout(by, &store, &lies, commit, it.bit)
+            })
+            .map_err(named)?;
+        Ok(which)
+    }
+
+    /// Have the clones that wait to come in have the branches of the checkouts that
+    /// come with them, and note of each what is in it then.
+    pub(super) fn ready_the_waiting(&self, entry: &mut Entry) -> Result<(), String> {
+        let linked = entry.changes.iter().filter_map(linked_of);
+        let linked = linked.filter(|it| it.waits_in.is_some());
+        let mut readied = BTreeSet::new();
+        for it in linked {
+            let store = self.store_now(it, entry.id());
+            readied.insert(store.clone());
+            let Some(mut branch) = it.branch() else {
+                continue;
+            };
+            branch.store = store.clone();
+            let at = RefAt::Branch(branch);
+            let refs = self.writer.refs;
+            if refs.stands(&at).map_err(failed)?.is_some() {
+                continue;
+            }
+            let to = Some(it.on().commit.clone());
+            let moves = vec![(RefMove { at, from: None, to }, None)];
+            let why = format!("rwv {}, {}", entry.head.verb, entry.id());
+            let ready = self.prepared("prepare the branch of a new clone", |by| {
+                refs.prepare(by, &store, &moves, &why)
+            });
+            self.commit("make it", ready.map_err(failed)?)
+                .map_err(failed)?;
+        }
+        for change in &mut entry.changes {
+            let Change::Clone(it) = change else { continue };
+            let waits = it.waits.as_ref();
+            let waits =
+                waits.filter(|at| readied.contains(&StoreAt(crate::git::store_path_in(at))));
+            if let Some(waits) = waits {
+                let holds = self.writer.untouched.holds(waits, &BTreeSet::new());
+                it.holds = Some(holds.map_err(failed)?);
+            }
+        }
+        Ok(())
+    }
+
+    /// Have a restore point keep what only the records of checkouts that are gone
+    /// lead to, which new ones take the place of.
+    pub(super) fn keep_what_is_gone(&self, entry: &Entry) -> Result<(), String> {
+        let (files, untouched) = (self.writer.files, self.writer.untouched);
+        let linked = entry.changes.iter().filter_map(linked_of);
+        for it in linked.filter(|it| it.gone.is_some()) {
+            let found = untouched.checkout_at(&it.sides.at, &it.store);
+            let found = found.map_err(failed)?;
+            if matches!(found, AtCheckout::Nothing(Some(gone)) if gone.keeps.is_some()) {
+                self.effects
+                    .make("keep what a checkout that is gone left", |by| {
+                        files.keep_of_gone(by, &it.store, &it.sides.at)
+                    })
+                    .map_err(failed)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn linked_stands(&self, it: &OfLinked, id: &str) -> Result<Stands, String> {
+        let Some(which) = &it.which else {
+            return Ok(Stands::From);
+        };
+        let (at, lies) = (&it.sides.at.0, lies(it, id));
+        let store = self.store_now(it, id);
+        let leads = |folder: &Path| {
+            let write = self.writer.untouched.to_lead(&store, &which.id, folder);
+            Ok::<_, String>(write.map_err(failed)?.is_empty())
+        };
+        let (at_place, aside) = match it.is_taken_away() {
+            true => (Stands::From, Stands::To { ours: true }),
+            false => (Stands::To { ours: true }, Stands::From),
+        };
+        if is(which, at)? {
+            let is_whole = leads(at)?
+                && !self.is_locked_by_us(it, &store, which)?
+                && self.still_to_put_on(it)?.is_none();
+            return Ok(if is_whole { at_place } else { Stands::Between });
+        }
+        if is(which, &lies)? {
+            return Ok(if leads(&lies)? {
+                aside
+            } else {
+                Stands::Between
+            });
+        }
+        let (at, lies) = (at.display(), lies.display());
+        let why = format!("it stands neither at {at} nor at {lies}");
+        Ok(Stands::OutOfReach(why))
+    }
+
+    fn is_locked_by_us(
+        &self,
+        it: &OfLinked,
+        store: &StoreAt,
+        which: &Which,
+    ) -> Result<bool, String> {
+        let lock = self.writer.untouched.lock_of(store, &which.id);
+        match std::fs::read_to_string(&lock) {
+            Ok(why) => Ok(why.trim_end() == LOCKED),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(format!("{}: {e:#}", it.sides.at)),
+        }
+    }
+
+    /// What it's still to be put on where it stands: its branch, or, where that
+    /// went for good, its commit by itself.
+    fn still_to_put_on(&self, it: &OfLinked) -> Result<Option<OnCommit>, String> {
+        let (on, head) = self
+            .writer
+            .untouched
+            .head_in(&it.sides.at.0)
+            .map_err(failed)?;
+        let was = it.on();
+        let is_as_laid = on.is_none() && head.as_ref() == Some(&was.commit);
+        Ok((is_as_laid && was.branch.is_some() && !it.is_taken_away()).then(|| was.clone()))
+    }
+
+    /// Have one that stays where its branch is no more be on its commit alone.
+    fn put_on_its_commit(&self, it: &OfLinked, id: &str) -> Result<bool, String> {
+        let at = &it.sides.at.0;
+        let (on, head) = self.writer.untouched.head_in(at).map_err(failed)?;
+        let has_none = on.is_some() && head.is_none();
+        if has_none {
+            let alone = OnCommit {
+                branch: None,
+                commit: it.on().commit.clone(),
+            };
+            self.put_on(at, &alone, id)?;
+        }
+        Ok(on.is_none() || has_none)
+    }
+
+    fn put_on(&self, folder: &Path, on: &OnCommit, id: &str) -> Result<(), String> {
+        let (files, why) = (self.writer.files, format!("rwv, {id}"));
+        self.effects
+            .make("have a checkout on its branch or commit", |by| {
+                files.put_on(by, folder, on, &why)
+            })
+            .map_err(failed)
+    }
+
+    pub(super) fn carry_linked(&self, it: &OfLinked, id: &str, way: Way) -> Result<(), String> {
+        match it.is_taken_away() == (way == Way::On) {
+            true => self.put_checkout_aside(it, id),
+            false => self.bring_checkout(it, id),
+        }
+    }
+
+    fn which<'i>(&self, it: &'i OfLinked) -> Result<&'i Which, String> {
+        it.which
+            .as_ref()
+            .ok_or_else(|| "nothing says which one it is".to_owned())
+    }
+
+    fn bring_checkout(&self, it: &OfLinked, id: &str) -> Result<(), String> {
+        let (which, at) = (self.which(it)?, &it.sides.at.0);
+        if !is(which, at)? {
+            if let (Some(above), false) = (at.parent(), it.makes.is_empty()) {
+                self.effects
+                    .make("make the folder above it", |by| {
+                        disk::make_folder(by, above)
+                    })
+                    .map_err(failed)?;
+            }
+            let lies = lies(it, id);
+            self.move_folder("bring the checkout to its place", &lies, at)
+                .map_err(|why| format!("it lies at {}: {why}", lies.display()))?;
+        }
+        self.have_it_stand(it, id)?;
+        let Some(on) = self.still_to_put_on(it)? else {
+            return Ok(());
+        };
+        self.put_on(at, &on, id)?;
+        // The branch is made later, if it's a new one.
+        let (_, head) = self.writer.untouched.head_in(at).map_err(failed)?;
+        match head.filter(|head| *head != on.commit) {
+            None => Ok(()),
+            Some(head) => Err(format!(
+                "its branch was moved to {} in between",
+                head.short()
+            )),
+        }
+    }
+
+    /// Lead its record and it, where it stands now, to each other, and have it be
+    /// one like any other.
+    fn have_it_stand(&self, it: &OfLinked, id: &str) -> Result<(), String> {
+        let (which, store) = (self.which(it)?, self.store_now(it, id));
+        self.lead(&store, which, &it.sides.at.0)?;
+        if self.is_locked_by_us(it, &store, which)? {
+            let lock = self.writer.untouched.lock_of(&store, &which.id);
+            self.effects
+                .make("unlock the checkout", |by| disk::clear(by, &lock))
+                .map_err(|e| format!("{}: {e:#}", lock.display()))?;
+        }
+        Ok(())
+    }
+
+    fn lead(&self, store: &StoreAt, which: &Which, folder: &Path) -> Result<(), String> {
+        let links = self.writer.untouched.to_lead(store, &which.id, folder);
+        for link in links.map_err(failed)? {
+            self.effects
+                .make("lead a checkout and its record to each other", |by| {
+                    disk::publish_again(by, &link.file, link.text.as_bytes())
+                })
+                .map_err(|e| format!("{}: {e:#}", link.file.display()))?;
+        }
+        Ok(())
+    }
+
+    fn is_as_seen(&self, it: &OfLinked, folder: &Path, id: &str) -> Result<bool, String> {
+        let (Some(holds), which) = (&it.holds, self.which(it)?) else {
+            return Ok(true);
+        };
+        let store = self.store_now(it, id);
+        let untouched = self.writer.untouched;
+        let now = untouched.checkout_holds(folder, &store, &which.id);
+        Ok(now.map_err(failed)? == *holds)
+    }
+
+    fn put_checkout_aside(&self, it: &OfLinked, id: &str) -> Result<(), String> {
+        let (which, store) = (self.which(it)?, self.store_now(it, id));
+        let (at, lies) = (&it.sides.at.0, lies(it, id));
+        if !is(which, at)? {
+            return self.lead(&store, which, &lies);
+        }
+        let lock = self.writer.untouched.lock_of(&store, &which.id);
+        let is_ours = self.is_locked_by_us(it, &store, which)?;
+        if !is_ours && disk::exists(&lock).map_err(failed)? {
+            return Err("somebody locked it".to_owned());
+        }
+        match it.is_taken_away() {
+            true if !self.is_as_seen(it, at, id)? => {
+                self.have_it_stand(it, id)?;
+                return Err(CHANGED.to_owned());
+            }
+            true => {}
+            false => {
+                if let Some(why) = self.own_in_one_made(it, id)? {
+                    self.have_it_stand(it, id)?;
+                    return Err(why);
+                }
+            }
+        }
+        let aside = aside_of(it, id);
+        if !aside.is_whole() {
+            let (new, old) = (aside.new_texts(), aside.old_texts());
+            self.effects
+                .make("make a folder for what goes", |by| {
+                    disk::fill_aside(by, &aside.dir, &new)?;
+                    disk::finish_aside(by, &old)
+                })
+                .map_err(|e| format!("{}: {e:#}", aside.dir.display()))?;
+        }
+        if !is_ours {
+            self.effects
+                .make("lock the checkout", |by| {
+                    disk::publish_again(by, &lock, format!("{LOCKED}\n").as_bytes())
+                })
+                .map_err(|e| format!("{}: {e:#}", lock.display()))?;
+        }
+        if let Some(above) = lies.parent().filter(|above| !above.is_dir()) {
+            self.effects
+                .make("make the folder it goes to", |by| {
+                    disk::make_folder(by, above)
+                })
+                .map_err(failed)?;
+        }
+        self.move_folder("move the checkout aside", at, &lies)?;
+        self.lead(&store, which, &lies)?;
+        if it.is_taken_away() {
+            if self.is_as_seen(it, &lies, id) != Ok(true) {
+                return Err(self.put_checkout_back(it, id));
+            }
+            return Ok(());
+        }
+        for folder in it.makes.iter().rev() {
+            self.effects.make("remove a folder made for it", |by| {
+                disk::remove_if_empty(by, folder);
+            });
+        }
+        Ok(())
+    }
+
+    /// What somebody has by now in one that this run made. Where its new branch
+    /// went back already it's put on its commit first, so that git can tell.
+    fn own_in_one_made(&self, it: &OfLinked, id: &str) -> Result<Option<String>, String> {
+        let is_alone = self.put_on_its_commit(it, id)?;
+        let mut was = it.on().clone();
+        was.branch = was.branch.filter(|_| !is_alone);
+        own_in(self.writer.untouched, &it.sides.at, &was).map_err(failed)
+    }
+
+    fn put_checkout_back(&self, it: &OfLinked, id: &str) -> String {
+        let back = self.bring_checkout(it, id);
+        let back = back.and_then(|()| self.put_on_its_commit(it, id));
+        match back {
+            Ok(_) => CHANGED.to_owned(),
+            Err(why) => format!("{CHANGED}. {why}"),
+        }
+    }
+
+    /// Put each checkout that `entry`, which went on, took away back to its place
+    /// where somebody worked in it since, and have what `became` of it say so.
+    pub(super) fn put_changed_checkouts_back(&self, entry: &Entry, became: &mut [Became]) {
+        for (piece, became) in entry.pieces().iter().zip(became) {
+            let Piece::Linked(it) = piece else { continue };
+            let lies = lies(it, entry.id());
+            let is_aside =
+                it.is_taken_away() && self.which(it).and_then(|which| is(which, &lies)) == Ok(true);
+            if is_aside && self.is_as_seen(it, &lies, entry.id()) != Ok(true) {
+                *became = Became::Left(self.put_checkout_back(it, entry.id()));
+            }
+        }
+    }
+
+    /// Where in this weave the checkout lies that is aside for `entry`, or what is
+    /// left of it.
+    fn checkout_aside(&self, it: &OfLinked, entry: &Entry) -> Option<PathBuf> {
+        let lies = lies(it, entry.id());
+        let is_here = !entry.head.is_elsewhere(&lies, &self.entries.root);
+        let lies_there = || !matches!(disk::exists(&lies), Ok(false));
+        (is_here && lies_there()).then_some(lies)
+    }
+
+    /// What is still to do now that `entry` has ended.
+    pub(super) fn rest_of(&self, entry: &Entry) -> Vec<Rest> {
+        let went_on = entry.ended.as_ref().filter(|how| how.way == Way::On);
+        let became = went_on.map_or(&[][..], |how| &how.became);
+        let mut rest = Vec::new();
+        for (piece, became) in entry.pieces().into_iter().zip(became) {
+            let (Piece::Linked(it), false) = (piece, matches!(became, Became::Left(_))) else {
+                continue;
+            };
+            let at = &it.sides.at.0;
+            if entry.head.is_elsewhere(at, &self.entries.root) {
+                continue;
+            }
+            if it.is_taken_away() {
+                if let Some(lies) = self.checkout_aside(&it, entry) {
+                    rest.push(Rest::Delete(it, lies));
+                }
+                continue;
+            }
+            rest.extend(self.record_left(&it).map(Rest::Forget));
+            if it.submodules && at.join(".gitmodules").is_file() {
+                rest.push(Rest::Fill(it));
+            }
+        }
+        rest
+    }
+
+    /// The record of the one that stood there before, as long as it isn't that of
+    /// the one that stands there.
+    fn record_left(&self, it: &OfLinked) -> Option<PathBuf> {
+        let gone = it.gone.as_ref()?;
+        let lock = self.writer.untouched.lock_of(&it.store, gone);
+        let record = lock.parent()?.to_path_buf();
+        let own = self.writer.untouched.record_of(&it.sides.at.0).ok()??;
+        let is_another = CanonicalPath::of(&own) != CanonicalPath::of(&record);
+        let leads = std::fs::read_to_string(record.join("gitdir")).ok()?;
+        let link = CanonicalPath::of(&crate::git::store_path_in(&it.sides.at.0));
+        let leads_here = CanonicalPath::of(&record.join(leads.trim_end())) == link;
+        (is_another && leads_here).then_some(record)
+    }
+
+    /// Do it, and have `ended` say what of it stays.
+    pub(super) fn do_the_rest(&self, entry: &Entry, ended: &mut Ended) -> Result<(), String> {
+        for rest in self.rest_of(entry) {
+            match rest {
+                Rest::Delete(it, lies) => {
+                    let is_whole = disk::is_clone(&lies);
+                    if is_whole && self.is_as_seen(&it, &lies, entry.id()) != Ok(true) {
+                        ended.still_aside.push(lies);
+                        continue;
+                    }
+                    self.delete_checkout(&self.store_now(&it, entry.id()), &lies)
+                        .map_err(|why| {
+                            let lies = lies.display();
+                            format!("what is left of {} lies at {lies}: {why}", it.sides.at)
+                        })?;
+                    self.remove_if_ours(&aside_of(&it, entry.id()));
+                }
+                Rest::Forget(record) => self
+                    .effects
+                    .make("remove the record of a checkout that was gone", |by| {
+                        disk::delete_record(by, &record)
+                    })
+                    .map_err(|e| format!("{}: {e:#}", record.display()))?,
+                Rest::Fill(it) => {
+                    let files = self.writer.files;
+                    let left = self.effects.make("fill its submodules", |by| {
+                        files.fill_submodules(by, &it.sides.at, it.bit)
+                    });
+                    ended.left.extend(left.into_iter().map(|(path, why)| Left {
+                        thing: Thing::Path(PathAt {
+                            checkout: it.sides.at.clone(),
+                            path: TreePath::of_lossy(&path),
+                        }),
+                        why: format!("the submodule isn't filled: {why}"),
+                    }));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn delete_checkout(&self, store: &StoreAt, lies: &Path) -> Result<(), String> {
+        let waiting = self.writer.untouched.waiting_in(store).map_err(failed)?;
+        let place = CanonicalPath::of(lies);
+        let mut its = waiting.into_iter();
+        let record = its.find(|(_, at)| CanonicalPath::of(at) == place);
+        let record = record.map(|(record, _)| record);
+        self.effects
+            .make("delete the checkout", |by| {
+                disk::delete_checkout(by, lies, record.as_deref())
+            })
+            .map_err(failed)
+    }
+
+    /// Clear away what lies aside of `it` for `entry`, and answer what stays there:
+    /// one with something of somebody's in it.
+    pub(super) fn empty_checkout_aside(&self, it: &OfLinked, entry: &Entry) -> Option<PathBuf> {
+        let lies = self.checkout_aside(it, entry)?;
+        let deletes = |rest: &Rest| matches!(rest, Rest::Delete(_, at) if *at == lies);
+        if self.rest_of(entry).iter().any(deletes) {
+            return None;
+        }
+        if it.is_taken_away() {
+            return Some(lies);
+        }
+        let at = CheckoutAt(lies.clone());
+        let head = self.writer.untouched.head_in(&lies);
+        let was = head.map(|(branch, _)| OnCommit {
+            branch,
+            commit: it.on().commit.clone(),
+        });
+        let own = was.and_then(|was| own_in(self.writer.untouched, &at, &was));
+        let store = self.store_now(it, entry.id());
+        if matches!(own, Ok(None)) && self.delete_checkout(&store, &lies).is_ok() {
+            return None;
+        }
+        // In `new/` the next run would take it for its own kind's.
+        let old = aside_of(it, entry.id()).old_texts();
+        let kept = old.join(it.sides.at.0.file_name()?);
+        let moved = self.move_folder("keep a checkout of somebody's", &lies, &kept);
+        let which = it.which.as_ref();
+        let led =
+            moved.and_then(|()| which.map_or(Ok(()), |which| self.lead(&store, which, &kept)));
+        Some(led.map_or(lies, |()| kept))
+    }
+
+    pub(super) fn aside_of_linked(it: &OfLinked, id: &str) -> Aside {
+        aside_of(it, id)
+    }
+
+    /// Of a run whose entry never stood.
+    pub(super) fn let_go_of_linked(&self, laid: &Laid) {
+        for it in &laid.linked {
+            let lies = lies(it, &laid.id);
+            let _ = self.delete_checkout(&self.store_now(it, &laid.id), &lies);
+        }
+    }
+
+    /// Delete each checkout that waits in `aside`, which no entry will come for.
+    pub(super) fn sweep_checkouts(&self, aside: &Aside) {
+        for lies in aside.waiting().unwrap_or_default() {
+            let record = self.writer.untouched.record_of(&lies);
+            let store = record.ok().flatten();
+            let store = store
+                .as_deref()
+                .and_then(|record| record.parent()?.parent());
+            if let Some(store) = store {
+                let _ = self.delete_checkout(&StoreAt(store.to_path_buf()), &lies);
+            }
+        }
+    }
+
+    /// Remove the records that a killed run left of checkouts it had begun to make,
+    /// with what is there of them, in the stores this one has claimed.
+    pub(super) fn sweep_records(&self) {
+        let held = self.held.borrow();
+        let stores = held.0.iter().filter_map(|claim| claim.path().parent());
+        let stores: Vec<_> = stores.map(|at| StoreAt(at.to_path_buf())).collect();
+        drop(held);
+        stores.iter().for_each(|store| self.sweep_records_in(store));
+    }
+
+    fn sweep_records_in(&self, store: &StoreAt) {
+        for (_, lies) in self.writer.untouched.waiting_in(store).unwrap_or_default() {
+            let Some(aside) = Aside::around(&lies) else {
+                continue;
+            };
+            let waits = lies.strip_prefix(aside.new_texts()).is_ok();
+            let is_ours = self.asides.borrow().contains_key(&aside);
+            if !waits || is_ours || self.is_of_an_entry(&aside) {
+                continue;
+            }
+            match disk::exists(&aside.dir) {
+                Ok(true) => self.sweep_beside(&aside),
+                Ok(false) => {}
+                Err(_) => continue,
+            }
+            if matches!(disk::exists(&aside.dir), Ok(false)) {
+                let _ = self.delete_checkout(store, &lies);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::linked::{NewCheckout, On};
+    use crate::plan::{planned, Bytes, Content, Draft, Plan, Planned};
+    use crate::vcs::{CommitId, RawRefName, WriteBit};
+    use crate::whose::change::BranchAt;
+    use crate::writer::effects::Watch;
+    use crate::writer::on_disk::sample::{git, made, Kind, Side, Weave};
+    use crate::writer::{NotWritten, Outcome};
+    use std::cell::RefCell;
+
+    fn at(weave: &Weave, name: &str) -> CheckoutAt {
+        CheckoutAt(weave.dir.join(name))
+    }
+
+    fn branch(weave: &Weave, clone: &str, name: &str) -> BranchAt {
+        BranchAt {
+            store: weave.store(clone),
+            branch: RawRefName::new(name),
+        }
+    }
+
+    fn new(at: CheckoutAt, on: On) -> NewCheckout {
+        NewCheckout {
+            at,
+            on,
+            bit: WriteBit::Writable,
+            submodules: false,
+        }
+    }
+
+    fn makes(weave: &Weave, new: &NewCheckout) -> Plan {
+        weave.plan(|draft| draft.makes_checkout(new.clone()))
+    }
+
+    fn takes(weave: &Weave, name: &str, clone: &str) -> Plan {
+        weave.plan(|draft| takes_in(weave, draft, name, clone))
+    }
+
+    fn takes_in(weave: &Weave, draft: &mut Draft<CommitId>, name: &str, clone: &str) {
+        let now = weave.writer().snapshot();
+        let goes = now.checkout_that_goes(&at(weave, name), &weave.store(clone));
+        draft.takes_checkout_away(goes.unwrap());
+    }
+
+    fn why_not(weave: &Weave, draft: impl Fn(&mut Draft<CommitId>)) -> String {
+        let now = weave.writer().snapshot();
+        let planned = planned::<CommitId>(&now, &|_, mut empty| {
+            draft(&mut empty);
+            Ok(Planned::Plan(empty))
+        });
+        match planned.unwrap() {
+            Planned::Refused(why) => why,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn write(weave: &Weave, plan: &Plan) -> Outcome<Option<Ended>> {
+        weave.writer().write(plan, &weave.typed("write")).this
+    }
+
+    fn written(weave: &Weave, plan: &Plan) -> Ended {
+        let ended = write(weave, plan).unwrap().unwrap();
+        let sides = weave.sides_of(plan.changes());
+        assert!(sides.iter().all(|side| *side == Side::To), "{sides:?}");
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        ended
+    }
+
+    fn undo(weave: &Weave) -> Plan {
+        let kept = weave.writer().finished(&weave.store("a")).unwrap();
+        let last = kept[0].as_ref().unwrap();
+        weave.writer().taking_back(last).unwrap()
+    }
+
+    fn undone(weave: &Weave) -> Vec<String> {
+        let plan = undo(weave);
+        let ended = write(weave, &plan).unwrap();
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{ended:?}");
+        plan.left().iter().map(ToString::to_string).collect()
+    }
+
+    fn records(weave: &Weave, clone: &str) -> String {
+        git(&weave.dir.join(clone), &["worktree", "list", "--porcelain"])
+    }
+
+    /// Looks at the weave before each effect, by its name.
+    struct Before<F: Fn(&str)>(F);
+
+    impl<F: Fn(&str)> Watch for Before<F> {
+        fn before(&self, _: usize, what: &str, _: &[u32]) {
+            (self.0)(what);
+        }
+
+        fn after(&self, _: usize) {}
+    }
+
+    #[test]
+    fn a_branch_with_work_in_it_is_taken_up_where_it_stands_whatever_a_text_beside_it_pins() {
+        let (_dir, weave) = made();
+        let stood = weave.stands("b", "refs/heads/joins");
+        let pins = weave.commit("b", "one").to_string();
+        let plan = weave.plan(|draft| {
+            let on = On::Standing(branch(&weave, "b", "joins"));
+            draft.makes_checkout(new(at(&weave, "seat/deep/joins"), on));
+            let text = Content::Text(Bytes(pins.clone().into_bytes()));
+            draft.writes(weave.file("rwv.lock"), Some(text));
+        });
+        written(&weave, &plan);
+        assert_eq!(weave.stands("b", "refs/heads/joins"), stood);
+        let there = at(&weave, "seat/deep/joins").0;
+        assert_eq!(std::fs::read_to_string(there.join("f")).unwrap(), "three");
+        assert_eq!(
+            std::fs::read_to_string(weave.note("rwv.lock")).unwrap(),
+            pins
+        );
+    }
+
+    #[test]
+    fn a_checkout_on_a_new_branch_on_a_standing_one_or_on_none_comes_and_goes_with_an_undo() {
+        let (_dir, weave) = made();
+        let before = records(&weave, "b");
+        written(&weave, &weave.plan_of_all(&[Kind::Linked]));
+        let now = records(&weave, "b");
+        for of in ["linked", "deep/joins", "again"] {
+            assert!(now.contains(&format!("/{of}\n")), "{now}");
+        }
+        assert!(
+            !now.contains("locked") && !now.contains("prunable"),
+            "{now}"
+        );
+        assert!(!weave.dir.join("leaves").exists());
+        assert_eq!(undone(&weave), Vec::<String>::new());
+        assert!(!weave.dir.join("seat/deep/joins").exists());
+        assert_eq!(weave.stands("b", "refs/heads/linked"), None);
+        let leaves = git(&weave.dir.join("leaves"), &["status", "-sb", "--ignored"]);
+        assert_eq!(leaves, "## leaves");
+        // All but the one whose folder was gone.
+        let stood = before.matches("worktree ").count() - 1;
+        assert_eq!(records(&weave, "b").matches("worktree ").count(), stood);
+    }
+
+    #[test]
+    fn a_reference_members_files_are_read_only_and_any_others_are_not() {
+        let (_dir, weave) = made();
+        written(&weave, &weave.plan_of_all(&[Kind::Linked]));
+        let is_read_only = |name: &str| {
+            let file = weave.dir.join(name).join("f");
+            file.metadata().unwrap().permissions().readonly()
+        };
+        assert!(is_read_only("pinned"));
+        assert!(!is_read_only("linked"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_whose_name_is_no_text_comes_and_goes_with_its_checkout() {
+        use std::os::unix::ffi::OsStrExt;
+        let (_dir, weave) = made();
+        let b = weave.dir.join("b");
+        let name = std::ffi::OsStr::from_bytes(b"odd\xff");
+        std::fs::write(b.join(name), "odd").unwrap();
+        git(&b, &["add", "-A"]);
+        git(&b, &["commit", "-q", "-m", "odd"]);
+        let commit = CommitId::parse(&git(&b, &["rev-parse", "HEAD"])).unwrap();
+        let new = NewCheckout {
+            bit: WriteBit::ReadOnly,
+            ..new(at(&weave, "fresh"), On::None(weave.store("b"), commit))
+        };
+        written(&weave, &makes(&weave, &new));
+        let file = weave.dir.join("fresh").join(name);
+        assert!(file.metadata().unwrap().permissions().readonly());
+        assert_eq!(undone(&weave), Vec::<String>::new());
+        assert!(!weave.dir.join("fresh").exists());
+    }
+
+    #[test]
+    fn what_the_record_of_a_gone_folder_alone_leads_to_is_kept_and_named() {
+        for is_staged in [true, false] {
+            let (_dir, weave) = made();
+            let b = weave.dir.join("b");
+            let gone = weave.dir.join("lost");
+            git(
+                &b,
+                &["worktree", "add", "-q", "--detach", "../lost", "refs/x/two"],
+            );
+            std::fs::write(gone.join("f"), "only here").unwrap();
+            git(&gone, &["add", "f"]);
+            if !is_staged {
+                git(&gone, &["commit", "-q", "-m", "only here"]);
+            }
+            std::fs::remove_dir_all(&gone).unwrap();
+            let on = On::None(weave.store("b"), weave.commit("b", "one"));
+            let plan = makes(&weave, &new(at(&weave, "lost"), on));
+            let left = plan.left()[0].to_string();
+            let what = match is_staged {
+                true => "1 paths ready to commit",
+                false => "which is on no branch",
+            };
+            assert!(left.contains(what), "{left}");
+            assert!(left.contains("rwv restore-point list"), "{left}");
+            written(&weave, &plan);
+            let backups = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup"];
+            let backups = git(&b, &backups);
+            let kept = |of: &str| {
+                let args = ["log", "--format=%H", of];
+                let all = git(&b, &args);
+                all.lines().any(|commit| {
+                    let shown = ["show", &format!("{commit}:f")].map(str::to_owned);
+                    git(&b, &shown) == "only here"
+                })
+            };
+            let any_parent = |of: &str| {
+                let all = git(&b, &["rev-list", of]);
+                all.lines().any(kept)
+            };
+            assert!(backups.lines().any(any_parent), "{backups}");
+            assert_eq!(records(&weave, "b").matches("/lost\n").count(), 1);
+        }
+    }
+
+    #[test]
+    fn a_locked_record_is_refused_with_the_line_that_unlocks_it() {
+        let (_dir, weave) = made();
+        let b = weave.dir.join("b");
+        std::fs::create_dir(weave.dir.join("again")).unwrap();
+        let again = weave.dir.join("again");
+        let lock = ["worktree", "lock", "--reason", "on a stick"];
+        git(&b, &[&lock[..], &[again.to_str().unwrap()]].concat());
+        std::fs::remove_dir(&again).unwrap();
+        let on = On::Standing(branch(&weave, "b", "again"));
+        let why = why_not(&weave, |draft| {
+            draft.makes_checkout(new(at(&weave, "again"), on.clone()));
+        });
+        assert!(why.contains("on a stick"), "{why}");
+        let line = why.split('`').nth(1).unwrap();
+        let args: Vec<_> = line.split(' ').skip(1).collect();
+        git(&weave.dir, &args);
+        written(&weave, &makes(&weave, &new(at(&weave, "again"), on)));
+    }
+
+    #[test]
+    fn whatever_stands_in_the_way_is_named_and_stays() {
+        let (_dir, weave) = made();
+        let on = || On::None(weave.store("b"), weave.commit("b", "one"));
+        std::fs::write(weave.dir.join("a-file"), "theirs").unwrap();
+        std::fs::create_dir(weave.dir.join("a-folder")).unwrap();
+        for (name, what) in [
+            ("a-file", "a file stands there"),
+            ("a-folder", "a folder stands there"),
+            ("a", "a clone stands there"),
+            ("leaves", "is at"),
+        ] {
+            let why = why_not(&weave, |draft| {
+                draft.makes_checkout(new(at(&weave, name), on()));
+            });
+            assert!(why.contains(what) && why.contains(name), "{why}");
+        }
+        let plan = makes(&weave, &new(at(&weave, "late"), on()));
+        std::fs::write(weave.dir.join("late"), "theirs").unwrap();
+        let went = write(&weave, &plan);
+        assert!(matches!(went, Err(NotWritten::Moved(_))), "{went:?}");
+        assert_eq!(std::fs::read(weave.dir.join("late")).unwrap(), b"theirs");
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_branch_that_is_in_use_or_there_or_missing_is_named() {
+        let (_dir, weave) = made();
+        for (on, what) in [
+            (On::Standing(branch(&weave, "b", "leaves")), "is in use in"),
+            (On::Standing(branch(&weave, "b", "nowhere")), "isn't there"),
+            (
+                On::New(branch(&weave, "b", "joins"), weave.commit("b", "one")),
+                "is there already",
+            ),
+        ] {
+            let why = why_not(&weave, |draft| {
+                draft.makes_checkout(new(at(&weave, "x"), on.clone()));
+            });
+            assert!(why.contains(what), "{why}");
+        }
+        let why = why_not(&weave, |draft| {
+            draft.moves(weave.branch("b", "joins"), Some(weave.commit("b", "one")));
+            let on = On::Standing(branch(&weave, "b", "joins"));
+            draft.makes_checkout(new(at(&weave, "x"), on));
+        });
+        assert!(why.contains("two ends"), "{why}");
+    }
+
+    /// Each is done once the checkout was looked at and before it's written.
+    #[test]
+    fn nothing_somebody_has_in_a_checkout_that_goes_is_deleted() {
+        type Deed = fn(&Path, &Path);
+        let deeds: [(&str, Deed); 7] = [
+            ("an edit", |at, _| {
+                std::fs::write(at.join("f"), "theirs").unwrap()
+            }),
+            ("a file", |at, _| {
+                std::fs::write(at.join("own"), "theirs").unwrap()
+            }),
+            ("an ignored file", |at, clone| {
+                std::fs::create_dir_all(clone.join(".git/info")).unwrap();
+                std::fs::write(clone.join(".git/info/exclude"), "own\n").unwrap();
+                std::fs::write(at.join("own"), "theirs").unwrap();
+            }),
+            ("the index", |at, _| {
+                std::fs::write(at.join("f"), "theirs").unwrap();
+                git(at, &["add", "f"]);
+                std::fs::write(at.join("f"), "two").unwrap();
+            }),
+            ("a commit on no branch", |at, _| {
+                git(at, &["checkout", "-q", "--detach"]);
+                git(at, &["commit", "-q", "--allow-empty", "-m", "theirs"]);
+            }),
+            ("a stopped operation", |at, _| {
+                let mut merges = crate::git::git_command_in_test();
+                let merges = merges.args(["-c", "user.name=t", "-c", "user.email=t@t"]);
+                let args = ["merge", "-q", "--no-commit", "--no-ff", "refs/x/three"];
+                assert!(merges
+                    .args(args)
+                    .current_dir(at)
+                    .output()
+                    .unwrap()
+                    .status
+                    .success());
+            }),
+            ("a lock", |at, clone| {
+                git(clone, &["worktree", "lock", at.to_str().unwrap()]);
+            }),
+        ];
+        for (what, deed) in deeds {
+            let (_dir, weave) = made();
+            let plan = takes(&weave, "leaves", "b");
+            let leaves = weave.dir.join("leaves");
+            deed(&leaves, &weave.dir.join("b"));
+            let all = || {
+                let record = weave.store("b").0.join("worktrees/leaves");
+                let files = [leaves.clone(), record].into_iter();
+                let files = files.flat_map(|at| crate::writer::on_disk::sample::below(&at));
+                let read = |at: PathBuf| (std::fs::read(&at).unwrap(), at);
+                files.map(read).collect::<Vec<_>>()
+            };
+            let before = all();
+            let went = write(&weave, &plan);
+            assert!(
+                matches!(went, Err(NotWritten::Moved(_))),
+                "{what}: {went:?}"
+            );
+            assert_eq!(all(), before, "{what}");
+        }
+    }
+
+    /// As it goes, an editor saves into it: before it's moved and after.
+    #[test]
+    fn what_comes_into_a_checkout_as_it_goes_has_it_stay_and_is_named() {
+        for (when, ways_on) in [("move the checkout aside", false), ("move the refs", true)] {
+            let (_dir, weave) = made();
+            let plan = weave.plan(|draft| {
+                takes_in(&weave, draft, "leaves", "b");
+                draft.moves(weave.branch("b", "leaves"), None);
+            });
+            let saved = Before(|what: &str| {
+                if what == when {
+                    let aside = weave.asides().into_iter().map(|at| at.join("old/leaves"));
+                    let mut places = aside.chain([weave.dir.join("leaves")]);
+                    let there = places.find(|at| at.join("f").exists()).unwrap();
+                    std::fs::write(there.join("own"), "theirs").unwrap();
+                }
+            });
+            let writer = weave.watched(&saved);
+            let went = writer.write(&plan, &weave.typed("write")).this;
+            let ended = match went {
+                Ok(ended) => ended.unwrap(),
+                Err(NotWritten::WentBack(ended)) => *ended,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(ended.way == Way::On, ways_on, "{ended:?}");
+            let leaves = weave.dir.join("leaves");
+            assert_eq!(std::fs::read(leaves.join("own")).unwrap(), b"theirs");
+            let head = git(&leaves, &["rev-parse", "HEAD"]);
+            assert_eq!(head, weave.commit("b", "two").as_str());
+            assert_eq!(git(&leaves, &["status", "--porcelain"]), "?? own");
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        }
+    }
+
+    #[test]
+    fn a_checkout_goes_with_its_branch_and_its_commits_stay_where_the_entry_holds_them() {
+        let (_dir, weave) = made();
+        let plan = weave.plan(|draft| {
+            draft.moves(weave.branch("b", "leaves"), None);
+            takes_in(&weave, draft, "leaves", "b");
+        });
+        written(&weave, &plan);
+        assert!(!records(&weave, "b").contains("leaves"));
+        assert_eq!(undone(&weave), Vec::<String>::new());
+        let leaves = weave.dir.join("leaves");
+        assert_eq!(git(&leaves, &["status", "-sb", "--ignored"]), "## leaves");
+        let two = weave.commit("b", "two").to_string();
+        assert_eq!(weave.stands("b", "refs/heads/leaves"), Some(two));
+    }
+
+    #[test]
+    fn a_clone_goes_with_the_checkouts_linked_to_it_and_not_without_them() {
+        let (_dir, weave) = made();
+        let goes = weave.dir.join("goes");
+        git(&goes, &["worktree", "add", "-q", "-b", "out", "../of-goes"]);
+        let clone = at(&weave, "goes");
+        let why = why_not(&weave, |draft| draft.takes_clone_away(clone.clone()));
+        assert!(why.contains("of-goes is linked to it"), "{why}");
+        let plan = weave.plan(|draft| {
+            draft.takes_clone_away(clone.clone());
+            takes_in(&weave, draft, "of-goes", "goes");
+        });
+        written(&weave, &plan);
+        assert!(!goes.exists() && !weave.dir.join("of-goes").exists());
+    }
+
+    #[test]
+    fn a_checkout_neither_comes_nor_goes_in_one_plan_with_a_move_of_its_clone() {
+        let (_dir, weave) = made();
+        let goes = weave.dir.join("goes");
+        git(&goes, &["worktree", "add", "-q", "-b", "out", "../of-goes"]);
+        let moves = |draft: &mut Draft<CommitId>| {
+            draft.moves_clone(at(&weave, "goes"), at(&weave, "went"));
+        };
+        let why = why_not(&weave, |draft| {
+            moves(draft);
+            takes_in(&weave, draft, "of-goes", "goes");
+        });
+        assert!(why.contains("in one go"), "{why}");
+        let why = why_not(&weave, |draft| {
+            moves(draft);
+            let on = On::New(branch(&weave, "went", "x"), weave.commit("b", "one"));
+            draft.makes_checkout(new(at(&weave, "x"), on));
+        });
+        assert!(
+            why.contains("in one go with the move of its clone"),
+            "{why}"
+        );
+    }
+
+    fn brings_both(weave: &Weave) -> Plan {
+        let at_head = git(&weave.dir.join("brought/new"), &["rev-parse", "HEAD"]);
+        let commit = CommitId::parse(&at_head).unwrap();
+        weave.plan(|draft| {
+            let on = On::New(branch(weave, "comes", "proj--w"), commit.clone());
+            draft.makes_checkout(new(at(weave, "seat/comes"), on));
+            draft.puts_clone(weave.dir.join("brought/new"), at(weave, "comes"));
+        })
+    }
+
+    #[test]
+    fn a_checkout_comes_with_its_clone_in_one_plan_and_an_undo_takes_both() {
+        let (_dir, weave) = made();
+        written(&weave, &brings_both(&weave));
+        let there = weave.dir.join("seat/comes");
+        assert_eq!(git(&there, &["status", "-sb"]), "## proj--w");
+        assert_eq!(git(&weave.dir.join("comes"), &["fsck", "--strict"]), "");
+        assert_eq!(undone(&weave), Vec::<String>::new());
+        assert!(!there.exists() && !weave.dir.join("comes").exists());
+    }
+
+    #[test]
+    fn an_undo_leaves_a_checkout_somebody_works_in_and_the_branch_and_the_clone_it_needs() {
+        type Deed = fn(&Path);
+        let deeds: [Deed; 3] = [
+            |at| std::fs::write(at.join("own"), "theirs").unwrap(),
+            |at| drop(git(at, &["commit", "-q", "--allow-empty", "-m", "theirs"])),
+            |at| drop(git(at, &["checkout", "-q", "--detach"])),
+        ];
+        for deed in deeds {
+            for has_its_clone in [true, false] {
+                let (_dir, weave) = made();
+                let (plan, name) = match has_its_clone {
+                    true => (brings_both(&weave), "seat/comes"),
+                    false => {
+                        let on = On::New(branch(&weave, "b", "fresh"), weave.commit("b", "two"));
+                        (makes(&weave, &new(at(&weave, "fresh"), on)), "fresh")
+                    }
+                };
+                written(&weave, &plan);
+                let there = weave.dir.join(name);
+                deed(&there);
+                let status = git(&there, &["status", "-sb"]);
+                let left = undone(&weave);
+                assert!(left[0].contains(name), "{left:?}");
+                assert_eq!(left.len(), 2, "{left:?}");
+                assert_eq!(git(&there, &["status", "-sb"]), status);
+            }
+        }
+    }
+
+    /// Clone "b" at a commit that has the submodule `in/sub`, of which it holds the
+    /// first commit alone. Where it came from is gone.
+    fn with_a_submodule(weave: &Weave) -> [CommitId; 2] {
+        let (b, source) = (weave.dir.join("b"), weave.dir.join("source"));
+        std::fs::create_dir(&source).unwrap();
+        git(&source, &["init", "-q", "-b", "main"]);
+        std::fs::write(source.join("s"), "sub").unwrap();
+        git(&source, &["add", "s"]);
+        git(&source, &["commit", "-q", "-m", "one"]);
+        let from = source.to_str().unwrap();
+        let allow = ["-c", "protocol.file.allow=always"];
+        git(
+            &b,
+            &[&allow[..], &["submodule", "-q", "add", from, "in/sub"]].concat(),
+        );
+        git(&b, &["commit", "-q", "-m", "held"]);
+        let held = git(&b, &["rev-parse", "HEAD"]);
+        let entry = format!("160000,{},in/sub", "1".repeat(40));
+        git(&b, &["update-index", "--cacheinfo", &entry]);
+        git(&b, &["commit", "-q", "-m", "not held"]);
+        let not_held = git(&b, &["rev-parse", "HEAD"]);
+        std::fs::remove_dir_all(source).unwrap();
+        [held, not_held].map(|id| CommitId::parse(&id).unwrap())
+    }
+
+    fn with_submodules(weave: &Weave, commit: &CommitId) -> Plan {
+        let on = On::New(branch(weave, "b", "fresh"), commit.clone());
+        let new = NewCheckout {
+            submodules: true,
+            ..new(at(weave, "fresh"), on)
+        };
+        makes(weave, &new)
+    }
+
+    #[test]
+    fn submodules_come_after_the_plan_with_no_network_and_an_undo_takes_them_along() {
+        let (_dir, weave) = made();
+        let [held, not_held] = with_a_submodule(&weave);
+        let sub = weave.dir.join("fresh/in/sub");
+        let ended = written(&weave, &with_submodules(&weave, &held));
+        assert_eq!(ended.left, Vec::new());
+        assert_eq!(std::fs::read_to_string(sub.join("s")).unwrap(), "sub");
+        let own = sub.join("own");
+        std::fs::write(&own, "theirs").unwrap();
+        let left = undone(&weave);
+        assert!(left[0].contains("fresh"), "{left:?}");
+        assert_eq!(std::fs::read(&own).unwrap(), b"theirs");
+        std::fs::remove_file(own).unwrap();
+        assert_eq!(undone(&weave), Vec::<String>::new());
+        assert!(!weave.dir.join("fresh").exists());
+        let ended = written(&weave, &with_submodules(&weave, &not_held));
+        let left = ended.left[0].to_string();
+        assert!(
+            left.starts_with("in/sub in ") && left.contains("the submodule isn't filled"),
+            "{left}"
+        );
+    }
+
+    #[test]
+    fn a_run_killed_before_it_filled_submodules_has_the_next_one_fill_them() {
+        let (_dir, weave) = made();
+        let [held, _] = with_a_submodule(&weave);
+        let plan = with_submodules(&weave, &held);
+        let dies = Before(|what: &str| {
+            if what == "fill its submodules" {
+                std::panic::resume_unwind(Box::new("killed"));
+            }
+        });
+        let writer = weave.watched(&dies);
+        let write = std::panic::AssertUnwindSafe(|| writer.write(&plan, &weave.typed("write")));
+        assert!(std::panic::catch_unwind(write).is_err(), "it got through");
+        let file = weave.dir.join("fresh/in/sub/s");
+        assert!(!file.exists());
+        weave.next(&weave.writer()).this.unwrap();
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "sub");
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    /// A copy of a file with a name of its own is told by its time, which git
+    /// doesn't set.
+    #[cfg(unix)]
+    #[test]
+    fn a_reference_members_files_are_those_of_another_checkout_of_it() {
+        use std::os::unix::fs::MetadataExt;
+        let (_dir, weave) = made();
+        let on = || On::None(weave.store("b"), weave.commit("b", "one"));
+        let made = ["first", "second"].map(|name| {
+            let new = NewCheckout {
+                bit: WriteBit::ReadOnly,
+                ..new(at(&weave, name), on())
+            };
+            written(&weave, &makes(&weave, &new));
+            weave.dir.join(name).join("f").metadata().unwrap()
+        });
+        let [first, second] = made;
+        let is_one_file = first.ino() == second.ino();
+        let is_a_copy = first.modified().unwrap() == second.modified().unwrap();
+        assert!(is_one_file || is_a_copy);
+    }
+
+    /// At every effect of a run that makes and takes some.
+    #[test]
+    fn whoever_reads_the_store_meanwhile_sees_no_checkout_of_the_writers() {
+        let (_dir, weave) = made();
+        let plan = weave.plan_of_all(&[Kind::Linked]);
+        let (seen, reasons) = (RefCell::new(0), RefCell::new(String::new()));
+        let looks = Before(|_: &str| {
+            let listed = records(&weave, "b");
+            if listed.contains("/.rwv-") {
+                *seen.borrow_mut() += 1;
+                let why = listed.lines().find_map(|line| line.strip_prefix("locked "));
+                reasons.replace(why.unwrap_or_default().to_owned());
+            }
+            let vcs = crate::git::git_vcs();
+            let views = crate::views::Views::new();
+            let view = views.store(&*vcs, &weave.dir.join("b")).unwrap();
+            let is_ours = |at: &Path| at.to_string_lossy().contains("/.rwv-");
+            let mut all = view.missing_checkouts();
+            all.extend(view.checkout_dirs());
+            let holds = vcs.untouched().store_holds(&weave.store("b")).unwrap();
+            all.extend(holds.checkouts.into_iter().map(|one| one.dir));
+            assert!(!all.iter().any(|at| is_ours(at)), "{all:?}");
+        });
+        let went = weave.watched(&looks).write(&plan, &weave.typed("write"));
+        went.this.unwrap();
+        assert!(*seen.borrow() > 5);
+        assert!(reasons.borrow().contains("removes this lock itself"));
+    }
+}

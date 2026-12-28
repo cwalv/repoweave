@@ -8,14 +8,15 @@ use super::{Became, Way};
 use crate::plan::afterwards::{Act, AtRemote, Does, Sent, Tool};
 use crate::plan::bits::OfBits;
 use crate::plan::clones::OfClone;
+use crate::plan::linked::OfLinked;
 use crate::plan::part::{FileThen, OfPart, PartAt};
 use crate::plan::region::EitherOf;
 use crate::plan::{Between, Bytes, Change, Content, FileAt, HeadAt, OfCheckout, OfFile};
 use crate::state_file::OwnFile;
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    BackupName, CommitId, Linked, LinkedAt, Place, Process, RawRefName, RemoteHandle,
-    RestorePointMark, StoreSeen, WriteBit,
+    BackupName, CommitId, Linked, LinkedAt, OnCommit, Place, Process, RawRefName, RemoteHandle,
+    RestorePointMark, StoreSeen, Which, WriteBit,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, EntryAt, PathAt, RefAt};
 use crate::whose::change::{ConfigAt, LineAt, Region, RegionAt, RemoteBranchAt, RootAt, StoreAt};
@@ -249,6 +250,19 @@ enum Spelled {
         linked: Vec<Linked>,
         makes: Vec<PathBuf>,
     },
+    LinkedCheckout {
+        checkout: PathBuf,
+        store: PathBuf,
+        waits_in: Option<PathBuf>,
+        from: Option<OnCommit>,
+        to: Option<OnCommit>,
+        bit: WriteBit,
+        submodules: bool,
+        makes: Vec<PathBuf>,
+        which: Option<Which>,
+        holds: Option<String>,
+        gone: Option<String>,
+    },
     WriteBits {
         checkout: PathBuf,
         store: PathBuf,
@@ -373,6 +387,32 @@ impl From<Change> for Spelled {
                     holds,
                     linked,
                     makes,
+                };
+            }
+            Change::Linked(it) => {
+                let OfLinked {
+                    sides,
+                    store,
+                    waits_in,
+                    bit,
+                    submodules,
+                    makes,
+                    which,
+                    holds,
+                    gone,
+                } = it;
+                return Self::LinkedCheckout {
+                    checkout: sides.at.0,
+                    store: store.0,
+                    waits_in: waits_in.map(|store| store.0),
+                    from: sides.from,
+                    to: sides.to,
+                    bit,
+                    submodules,
+                    makes,
+                    which,
+                    holds,
+                    gone,
                 };
             }
             Change::Bits(it) => {
@@ -512,6 +552,32 @@ impl From<Spelled> for Change {
                 return Self::Bits(OfBits {
                     sides: Between { at, from, to },
                     store: StoreAt(store),
+                });
+            }
+            Spelled::LinkedCheckout {
+                checkout,
+                store,
+                waits_in,
+                from,
+                to,
+                bit,
+                submodules,
+                makes,
+                which,
+                holds,
+                gone,
+            } => {
+                let at = CheckoutAt(checkout);
+                return Self::Linked(OfLinked {
+                    sides: Between { at, from, to },
+                    store: StoreAt(store),
+                    waits_in: waits_in.map(StoreAt),
+                    bit,
+                    submodules,
+                    makes,
+                    which,
+                    holds,
+                    gone,
                 });
             }
             Spelled::Clone {
@@ -749,11 +815,16 @@ impl Entry {
         written.try_for_each(is_one)
     }
 
-    /// A weave that was copied has clones of its own in the same places.
+    /// A weave that was copied has clones and checkouts of its own in the same
+    /// places.
     fn tells_clones_by_place(&mut self) {
         for change in &mut self.changes {
-            if let Change::Clone(it) = change {
-                it.sides.at = None;
+            match change {
+                Change::Clone(it) => it.sides.at = None,
+                Change::Linked(it) => {
+                    it.which.iter_mut().for_each(|which| which.folder = None);
+                }
+                _ => {}
             }
         }
     }
@@ -782,6 +853,13 @@ impl Entry {
                 it.sides.at.0 = spelled(it.sides.at.0);
                 it.store.0 = spelled(it.store.0);
                 Change::Bits(it)
+            }
+            Change::Linked(mut it) => {
+                it.sides.at.0 = spelled(it.sides.at.0);
+                it.store.0 = spelled(it.store.0);
+                it.waits_in = it.waits_in.map(|store| StoreAt(spelled(store.0)));
+                it.makes = it.makes.into_iter().map(spelled).collect();
+                Change::Linked(it)
             }
             Change::Part(mut it) => {
                 it.sides.at = it.sides.at.in_folder(spelled);
@@ -1279,6 +1357,36 @@ mod tests {
                 makes: vec![PathBuf::from("/weave/above")],
             }));
         }
+        let on = |branch: Option<&str>| {
+            Some(OnCommit {
+                branch: branch.map(RawRefName::new),
+                commit: id('a').unwrap(),
+            })
+        };
+        for (from, to) in [(None, on(Some("main"))), (on(None), None)] {
+            let is_made = from.is_none();
+            changes.push(Change::Linked(OfLinked {
+                sides: Between {
+                    at: CheckoutAt(PathBuf::from("/weave/above/linked")),
+                    from,
+                    to,
+                },
+                store: store(),
+                waits_in: is_made.then(|| StoreAt(PathBuf::from("/weave/brought/.git"))),
+                bit: WriteBit::ReadOnly,
+                submodules: is_made,
+                makes: vec![PathBuf::from("/weave/above")],
+                which: Some(Which {
+                    id: "linked".to_owned(),
+                    folder: Some(StoreSeen {
+                        inode: "7".to_owned(),
+                        born_ns: None,
+                    }),
+                }),
+                holds: (!is_made).then(|| "all".to_owned()),
+                gone: is_made.then(|| "linked1".to_owned()),
+            }));
+        }
         Entry {
             head: Head {
                 version: VERSION,
@@ -1401,6 +1509,16 @@ mod tests {
             Change::Checkout(it) => it.head.at.store().0 == there,
             Change::Bits(it) => it.store.0 == there && it.sides.at.0.parent() == Some(moved),
             Change::Part(it) => it.sides.at.file().strip_prefix(moved).is_ok(),
+            Change::Linked(it) => {
+                let waits = it.waits_in.iter().map(|store| store.0.as_path());
+                let makes = it.makes.iter().map(PathBuf::as_path);
+                let mut all = makes.chain(waits).chain([it.sides.at.0.as_path()]);
+                let which = it.which.as_ref().unwrap();
+                let is_told_by_place = which.folder.is_none();
+                it.store.0 == there
+                    && is_told_by_place
+                    && all.all(|at| at.strip_prefix(moved).is_ok())
+            }
             Change::Clone(it) => {
                 let linked = it.linked.iter().filter_map(|one| match &one.at {
                     LinkedAt::Elsewhere(at) => Some(at.as_path()),

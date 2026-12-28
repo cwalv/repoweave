@@ -68,6 +68,7 @@ mod store_view;
 mod topology;
 mod untouched;
 mod view;
+mod whole_checkout;
 mod whole_state;
 
 use argv::{Argv, GitArg, GitCommand, NotUtf8};

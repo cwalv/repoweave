@@ -307,7 +307,7 @@ fn give_write_bit(at: &Path, side: WriteBit) -> std::io::Result<()> {
     }
 }
 
-pub(super) fn set_write_bit(_: &Numbered, at: &Path, side: WriteBit) -> std::io::Result<()> {
+pub(crate) fn set_write_bit(_: &Numbered, at: &Path, side: WriteBit) -> std::io::Result<()> {
     give_write_bit(at, side)
 }
 
@@ -558,6 +558,34 @@ pub(super) fn delete_clone(_: &Numbered, at: &Path) -> anyhow::Result<()> {
     crate::workweave::delete_tree(at)?;
     sync_folder_of(at)?;
     Ok(())
+}
+
+/// Delete the checkout at `lies` with the `record` its store has of it, where it
+/// has one. What a kill leaves of it is no checkout any more.
+pub(super) fn delete_checkout(
+    _: &Numbered,
+    lies: &Path,
+    record: Option<&Path>,
+) -> std::io::Result<()> {
+    let link = crate::git::store_path_in(lies);
+    if exists(&link)? {
+        std::fs::rename(&link, lies.join(NO_STORE))?;
+    }
+    if let Some(record) = record {
+        crate::workweave::delete_tree(record)?;
+        sync_folder_of(record)?;
+    }
+    if exists(lies)? {
+        crate::workweave::delete_tree(lies)?;
+        sync_folder_of(lies)?;
+    }
+    Ok(())
+}
+
+/// Delete what a store has of a checkout that is gone.
+pub(super) fn delete_record(_: &Numbered, record: &Path) -> std::io::Result<()> {
+    crate::workweave::delete_tree(record)?;
+    sync_folder_of(record)
 }
 
 pub(super) fn said(e: &CreateNewError) -> String {

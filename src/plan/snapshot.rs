@@ -7,8 +7,8 @@ use super::{Bytes, Change, Commit, Content, FileAt, HeadAt, LeadsTo, NewCommit, 
 use crate::path_spelling::CanonicalPath;
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    AtPlace, Bits, CommitId, ConfigFile, Files, ListedRefs, Look, Paths, Place, Places, RawRefName,
-    ReadsCheckouts, Stand, StandingRefs, Tracked, Untouched, WriteBit,
+    AtCheckout, AtPlace, Bits, CommitId, ConfigFile, Files, ListedRefs, Look, Paths, Place, Places,
+    RawRefName, ReadsCheckouts, Stand, StandingRefs, Tracked, Untouched, WriteBit,
 };
 use crate::whose::change::{CheckoutAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::{unread, Answers, Fact, Question, Unread, WhyUnread};
@@ -54,6 +54,14 @@ impl Fact for Stood {
     type Of = CheckoutAt;
 }
 
+/// A checkout with all that is in it.
+struct WholeCheckout;
+
+impl Fact for WholeCheckout {
+    const ASKS: Question = Question::StateOfTheCheckout;
+    type Of = CheckoutAt;
+}
+
 /// What the move of a branch writes.
 struct WriteBits;
 
@@ -83,14 +91,17 @@ pub struct LookedAt {
     pub(super) at: CheckoutAt,
     store: StoreAt,
     look: Look,
+    /// The checkouts that come or go in the same plan.
+    beside: BTreeSet<PathBuf>,
 }
 
 impl LookedAt {
-    pub(super) fn new(at: PathBuf, look: Look) -> Self {
+    pub(super) fn new(at: PathBuf, look: Look, beside: &BTreeSet<PathBuf>) -> Self {
         Self {
             store: StoreAt(crate::git::store_path_in(&at)),
             at: CheckoutAt(at),
             look,
+            beside: beside.clone(),
         }
     }
 }
@@ -138,6 +149,7 @@ pub enum Relied {
     Part(PartAt, Answer<Vec<Bytes>>),
     Clone(LookedAt, Answer<AtPlace>),
     Bits(CheckoutAt, StoreAt, Answer<Bits>),
+    Linked(CheckoutAt, StoreAt, Answer<AtCheckout>),
 }
 
 #[derive(Clone)]
@@ -169,6 +181,7 @@ struct Read {
     moves: BTreeMap<StoreAt, Vec<(Moves, Rc<Moved>)>>,
     stood: BTreeMap<CheckoutAt, Rc<StoodAs>>,
     bits: BTreeMap<CheckoutAt, Result<Bits, String>>,
+    linked: BTreeMap<(CheckoutAt, StoreAt), Result<AtCheckout, String>>,
     /// What the plans before bring paths to.
     brought: BTreeMap<CheckoutAt, Places>,
 }
@@ -183,6 +196,8 @@ pub struct Snapshot<'w> {
     /// The clones that they make, move or take away, of which nothing is known
     /// until they are written.
     clones_by_plan: Vec<OfClone>,
+    /// The checkouts that they make or take away, as those.
+    linked_by_plan: Vec<CanonicalPath>,
     to_make: Vec<NewCommit>,
 }
 
@@ -228,7 +243,7 @@ pub(super) fn folder_named(at: &Path) -> PathBuf {
     CanonicalPath::of(at).into_path_buf()
 }
 
-pub(super) fn checkout_named(at: &CheckoutAt) -> CheckoutAt {
+pub(crate) fn checkout_named(at: &CheckoutAt) -> CheckoutAt {
     CheckoutAt(CanonicalPath::of(&at.0).into_path_buf())
 }
 
@@ -343,6 +358,7 @@ impl<'w> Snapshot<'w> {
             asked: RefCell::default(),
             by_plan: BTreeSet::new(),
             clones_by_plan: Vec::new(),
+            linked_by_plan: Vec::new(),
             to_make: Vec::new(),
         }
     }
@@ -554,7 +570,10 @@ impl<'w> Snapshot<'w> {
         let answer = known.or_else(|unread| {
             not_asked(unread)?;
             let mut kept = self.read.borrow_mut();
-            let read = self.sources.untouched.clone_at(&at.at.0, at.look);
+            let read = self
+                .sources
+                .untouched
+                .clone_at(&at.at.0, at.look, &at.beside);
             let read = read.map_err(|e| format!("{e:#}"));
             kept.clones.take(at.clone(), read.map(Whole));
             kept.clones.of(at).cloned()
@@ -582,11 +601,42 @@ impl<'w> Snapshot<'w> {
         bits.map_err(|e| unread::<WriteBits>(at, WhyUnread::CouldNotRead(e)))
     }
 
+    /// The checkout in a folder, whole, or that nothing stands there.
+    pub(super) fn checkout_at(
+        &self,
+        at: &CheckoutAt,
+        store: &StoreAt,
+    ) -> Result<AtCheckout, Unread> {
+        let of = (at.clone(), store.clone());
+        let known = self.read.borrow().linked.get(&of).cloned();
+        let read = || {
+            let read = self.sources.untouched.checkout_at(at, store);
+            read.map_err(|e| format!("{e:#}"))
+        };
+        let found = match self.goes_with(&at.0) {
+            Some(_) => Err("a plan before this one changes it".to_owned()),
+            None => known.unwrap_or_else(read),
+        };
+        self.read.borrow_mut().linked.insert(of, found.clone());
+        let (of, in_store) = (at.clone(), store.clone());
+        self.note(Relied::Linked(of, in_store, Answer(found.clone())));
+        found.map_err(|e| unread::<WholeCheckout>(at, WhyUnread::CouldNotRead(e)))
+    }
+
+    pub(super) fn untouched(&self) -> &'w dyn Untouched {
+        self.sources.untouched
+    }
+
     fn goes_with(&self, at: &Path) -> Option<WhyUnread> {
-        let mut clones = self.clones_by_plan.iter();
-        clones.any(|it| it.has(at)).then(|| {
-            WhyUnread::CouldNotRead("a plan before this one changes the clone it's in".to_owned())
-        })
+        let place = CanonicalPath::of(at);
+        let why = if self.clones_by_plan.iter().any(|it| it.has(at)) {
+            "a plan before this one changes the clone it's in"
+        } else if self.linked_by_plan.iter().any(|own| own.contains(&place)) {
+            "a plan before this one makes the checkout it's in, or takes it away"
+        } else {
+            return None;
+        };
+        Some(WhyUnread::CouldNotRead(why.to_owned()))
     }
 
     /// What to tell a person of the submodule at `path` once it's recorded at
@@ -694,6 +744,7 @@ impl<'w> Snapshot<'w> {
                     read.parts.read(it.sides.at.clone(), part);
                 }
                 Change::Clone(it) => after.clones_by_plan.push(it.clone()),
+                Change::Linked(it) => after.linked_by_plan.push(CanonicalPath::of(&it.sides.at.0)),
                 Change::Bits(_) => {}
             }
             after.by_plan.insert(change.thing());
@@ -714,6 +765,7 @@ impl<'w> Snapshot<'w> {
             asked: RefCell::default(),
             by_plan: self.by_plan.clone(),
             clones_by_plan: self.clones_by_plan.clone(),
+            linked_by_plan: self.linked_by_plan.clone(),
             to_make: self.to_make.clone(),
         }
     }
@@ -725,7 +777,7 @@ impl<'w> Snapshot<'w> {
             Relied::Tip(at, _) => !self.by_plan.contains(&Thing::Ref(at.clone())),
             Relied::File(at, _) => !self.by_plan.contains(&at.thing()),
             Relied::InUse(..) | Relied::Paths(..) | Relied::Clone(..) => true,
-            Relied::Bits(..) => true,
+            Relied::Bits(..) | Relied::Linked(..) => true,
             Relied::Part(at, _) => !self.by_plan.contains(&at.thing()),
         };
         self.asked.borrow().iter().cloned().partition(of_the_weave)
@@ -745,6 +797,10 @@ impl<'w> Snapshot<'w> {
             Relied::Clone(at, _) => Relied::Clone(at.clone(), noted(&self.clone_at(at))),
             Relied::Bits(at, store, _) => {
                 Relied::Bits(at.clone(), store.clone(), noted(&self.bits(at, store)))
+            }
+            Relied::Linked(at, store, _) => {
+                let found = noted(&self.checkout_at(at, store));
+                Relied::Linked(at.clone(), store.clone(), found)
             }
         }
     }
@@ -844,11 +900,11 @@ fn mode_at(at: &Path) -> Option<u32> {
 }
 
 impl Relied {
-    /// That a thing stands where `change` leads: nothing of a clone, which is
-    /// looked at as it stands then.
+    /// That a thing stands where `change` leads: nothing of a clone or of a linked
+    /// checkout, which are looked at as they stand then.
     pub(super) fn where_it_leads(change: &Change) -> Vec<Self> {
         match change {
-            Change::Clone(_) | Change::Bits(_) => Vec::new(),
+            Change::Clone(_) | Change::Linked(_) | Change::Bits(_) => Vec::new(),
             Change::Ref(it) => {
                 let tip = it.to.clone().map(Commit::There);
                 vec![Self::Tip(it.at.clone(), Answer(Ok(tip)))]
@@ -884,7 +940,9 @@ impl Relied {
     pub(crate) fn store(&self) -> Option<&StoreAt> {
         match self {
             Self::Tip(at, _) | Self::InUse(at, _) => Some(at.store()),
-            Self::Paths(_, store, ..) | Self::Bits(_, store, _) => Some(store),
+            Self::Paths(_, store, ..) | Self::Bits(_, store, _) | Self::Linked(_, store, _) => {
+                Some(store)
+            }
             Self::Clone(at, _) => Some(&at.store),
             Self::File(..) => None,
             Self::Part(at, _) => at.store(),
@@ -902,7 +960,8 @@ impl Relied {
             | Self::Paths(..)
             | Self::Part(..)
             | Self::Clone(..)
-            | Self::Bits(..) => self,
+            | Self::Bits(..)
+            | Self::Linked(..) => self,
         }
     }
 }
@@ -957,6 +1016,21 @@ impl fmt::Display for Relied {
                 let all = bits.files.len();
                 format!("{read_only} of {all} files read-only, {edited} edited")
             }),
+            Self::Linked(at, _, found) => {
+                say(
+                    f,
+                    &Thing::Checkout(at.clone()),
+                    found,
+                    |found| match found {
+                        AtCheckout::Nothing(None) => "not there".to_owned(),
+                        AtCheckout::Nothing(Some(_)) => "gone, with a record left".to_owned(),
+                        AtCheckout::Linked(seen) => {
+                            format!("at {}, as it was read", seen.on.commit.short())
+                        }
+                        AtCheckout::Stays(why) => why.clone(),
+                    },
+                )
+            }
             Self::Clone(at, found) => say(f, at, found, |found| match found {
                 AtPlace::Nothing => "not there".to_owned(),
                 AtPlace::Clone(_) => "there, as it was read".to_owned(),

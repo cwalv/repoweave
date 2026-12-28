@@ -4,7 +4,10 @@
 use super::bracket::process_birth;
 use super::records::FALLBACK_IDENTITY;
 use super::untouched::refs;
-use super::{git_command, remote_tracking, topology, view, GitVcs, RwvRef, LOCAL_BRANCH_NAMESPACE};
+use super::{
+    git_command, remote_tracking, topology, view, GitCommand, GitVcs, RwvRef,
+    LOCAL_BRANCH_NAMESPACE,
+};
 use crate::liveness;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
@@ -408,6 +411,13 @@ struct Transaction {
     files: Vec<PathBuf>,
 }
 
+/// Have a hook that `git` runs tell an rwv it starts who waits for it.
+pub(super) fn by_a_writer(git: &mut GitCommand) -> &mut GitCommand {
+    let us = std::process::id();
+    let born = process_birth(us).unwrap_or_default();
+    git.env("RWV_WRITING", &format!("{us} {born}"))
+}
+
 const ARGS: [&str; 4] = ["update-ref", "--create-reflog", "--stdin", "-z"];
 
 impl Transaction {
@@ -421,15 +431,12 @@ impl Transaction {
         let failed = |e| VcsError::io(format!("failed to run git {ARGS:?}"), e);
         let complaints = tempfile::tempfile().map_err(failed)?;
         let args = [&ARGS[..], &["-m", why]].concat();
-        let us = std::process::id();
-        let us = format!("{us} {}", process_birth(us).unwrap_or_default());
         let mut git = git_command();
         for (key, value) in identity {
             git.env(key, value);
         }
-        let mut git = git
+        let mut git = by_a_writer(&mut git)
             .args(args)
-            .env("RWV_WRITING", &us)
             .current_dir(run_in)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
