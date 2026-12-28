@@ -932,37 +932,73 @@ mod tests {
         }
     }
 
-    #[test]
-    fn what_a_person_did_since_the_kill_stands_whatever_it_was_and_whenever() {
-        in_files(|template| {
-            let plan = template.plan_of_all(Kind::ALL);
-            let changes = plan.changes().iter().enumerate();
-            let each = changes.filter(|(_, change)| has_a_third_side(change));
-            let each = each.map(|(n, _)| n).collect();
-            let undone = one_of_each_kind(plan.changes());
-            for (deed, of) in [(Deed::Write, each), (Deed::Undo, undone)] {
-                for theirs in of {
-                    until_through(|n| {
-                        let dir = crate::tempdir().unwrap();
-                        let mut case = Case::new(template, dir.path(), Kind::ALL, Dies::Rwv);
-                        if deed == Deed::Undo {
-                            assert!(!case.killed(Deed::Write, usize::MAX));
-                            case.turn_round();
-                        }
-                        if !case.killed(deed, n) {
-                            return false;
-                        }
-                        if !case.weave.entry_files().is_empty() {
-                            let at = format!("{deed:?}, effect {n}, {}", case.changes[theirs]);
-                            let on = disturb(&case, theirs, &at);
-                            case.the_next_command_ends_it(&at);
-                            theirs_stands(&case, theirs, on, &at);
-                        }
-                        true
-                    });
+    /// At each change of one kind in a plan of all of them.
+    mod a_person_at {
+        use super::*;
+
+        fn killed_and_then_disturbed(kind: Kind) {
+            in_files(|template| {
+                let plan = template.plan_of_all(Kind::ALL);
+                let changes = plan.changes();
+                let is_of = |n: &usize| Kind::of(&changes[*n]) == kind;
+                let each = (0..changes.len()).filter(|n| has_a_third_side(&changes[*n]));
+                let each: Vec<usize> = each.filter(is_of).collect();
+                let undone = one_of_each_kind(changes).into_iter().filter(is_of);
+                assert!(!each.is_empty());
+                for (deed, of) in [(Deed::Write, each), (Deed::Undo, undone.collect())] {
+                    for theirs in of {
+                        until_through(|n| {
+                            let dir = crate::tempdir().unwrap();
+                            let mut case = Case::new(template, dir.path(), Kind::ALL, Dies::Rwv);
+                            if deed == Deed::Undo {
+                                assert!(!case.killed(Deed::Write, usize::MAX));
+                                case.turn_round();
+                            }
+                            if !case.killed(deed, n) {
+                                return false;
+                            }
+                            if !case.weave.entry_files().is_empty() {
+                                let at = format!("{deed:?}, effect {n}, {}", case.changes[theirs]);
+                                let on = disturb(&case, theirs, &at);
+                                case.the_next_command_ends_it(&at);
+                                theirs_stands(&case, theirs, on, &at);
+                            }
+                            true
+                        });
+                    }
                 }
-            }
-        });
+            });
+        }
+
+        macro_rules! each_by_itself {
+            ($($kind:ident in $named:ident),*) => {
+                const TRIED: &[Kind] = &[$(Kind::$kind),*];
+
+                $(mod $named {
+                    use super::*;
+
+                    #[test]
+                    fn what_they_did_since_the_kill_stands_whenever() {
+                        killed_and_then_disturbed(Kind::$kind);
+                    }
+                })*
+            };
+        }
+
+        each_by_itself!(
+            Ref in refs, File in files, Checkout in checkouts, Config in configs,
+            Region in regions, Clone in clones
+        );
+
+        #[test]
+        fn no_kind_is_left_out() {
+            in_files(|template| {
+                let plan = template.plan_of_all(Kind::ALL);
+                let each = one_of_each_kind(plan.changes()).into_iter();
+                let kinds: Vec<Kind> = each.map(|n| Kind::of(&plan.changes()[n])).collect();
+                assert_eq!(TRIED, kinds);
+            });
+        }
     }
 
     /// Killed with a copy of the config in `old/` and the new one still in `new/`.
@@ -1055,23 +1091,35 @@ mod tests {
     }
 
     /// Two kills in a row. Their pairs grow with the square of the effects, so each
-    /// plan has refs, by which a run is halfway, and at most one kind beside them;
-    /// a plan of all kinds is only killed once.
+    /// plan has refs, by which a run is halfway, and at most one kind beside them,
+    /// and the first kills are dealt out among tests; a plan of all kinds is only
+    /// killed once.
     mod twice {
         use super::*;
 
-        /// The first kill at every effect that leaves an entry, and the second at
-        /// every effect of the command that ends it, up to where that entry is gone,
-        /// where a person may have been at the change `theirs` in between.
-        fn tried(template: &Weave, kinds: &[Kind], dies: Dies, theirs: Option<usize>) -> usize {
+        /// Every `of`th first kill, from the one after `skipped`.
+        #[derive(Clone, Copy)]
+        struct Share {
+            skipped: usize,
+            of: usize,
+        }
+
+        /// The first kill at every effect of `share` that leaves an entry, and the
+        /// second at every effect of the command that ends it, up to where that entry
+        /// is gone, where a person may have been at the change `theirs` in between.
+        fn tried(
+            template: &Weave,
+            kinds: &[Kind],
+            dies: Dies,
+            theirs: Option<usize>,
+            share: Share,
+        ) -> usize {
             let went = AtomicUsize::new(0);
-            let mut first = 0;
-            loop {
-                first += 1;
+            for first in (share.skipped + 1..).step_by(share.of) {
                 let dir = crate::tempdir().unwrap();
                 let once = Case::new(template, dir.path(), kinds, dies);
                 if !once.killed(Deed::Write, first) {
-                    return went.into_inner();
+                    break;
                 }
                 if once.weave.entry_files().is_empty() {
                     continue;
@@ -1098,6 +1146,7 @@ mod tests {
                     killed && still
                 });
             }
+            went.into_inner()
         }
 
         fn with_refs(kind: Kind) -> Vec<Kind> {
@@ -1106,48 +1155,71 @@ mod tests {
             kinds
         }
 
-        fn goes_on(kind: Kind, dies: Dies) {
-            in_files(|template| assert!(tried(template, &with_refs(kind), dies, None) > 50));
+        fn goes_on(kind: Kind, dies: Dies, share: Share) {
+            in_files(|template| {
+                assert!(tried(template, &with_refs(kind), dies, None, share) > 50);
+            });
         }
 
-        fn leaves_what_a_person_did_to(kind: Kind) {
+        fn leaves_what_a_person_did_to(kind: Kind, share: Share) {
             in_files(|template| {
                 let kinds = with_refs(kind);
                 let plan = template.plan_of_all(&kinds);
                 let theirs = one_of_each_kind(plan.changes()).pop();
-                assert!(tried(template, &kinds, Dies::Rwv, theirs) > 50);
+                assert!(tried(template, &kinds, Dies::Rwv, theirs, share) > 50);
             });
         }
 
         macro_rules! each_by_itself {
-            ($($kind:ident in $named:ident),*) => {
+            ($($kind:ident in $named:ident: $shares:tt),*) => {
                 const TRIED: &[Kind] = &[$(Kind::$kind),*];
 
                 $(mod $named {
                     use super::*;
 
+                    const KIND: Kind = Kind::$kind;
+                    dealt_out!($shares);
+                })*
+            };
+        }
+
+        macro_rules! dealt_out {
+            (($($share:ident)*)) => {
+                const SHARES: &[&str] = &[$(stringify!($share)),*];
+
+                $(mod $share {
+                    use super::*;
+
+                    fn share() -> Share {
+                        let mut shares = SHARES.iter();
+                        Share {
+                            skipped: shares.position(|it| *it == stringify!($share)).unwrap(),
+                            of: SHARES.len(),
+                        }
+                    }
+
                     #[test]
                     fn going_on_killed_before_any_effect_still_goes_on() {
-                        goes_on(Kind::$kind, Dies::Rwv);
+                        goes_on(KIND, Dies::Rwv, share());
                     }
 
                     #[test]
                     fn going_on_killed_with_its_git_is_all_or_nothing_after_the_next_command() {
-                        goes_on(Kind::$kind, Dies::GitToo);
+                        goes_on(KIND, Dies::GitToo, share());
                     }
 
                     #[test]
                     fn an_end_killed_before_any_effect_leaves_what_a_person_did_in_between() {
-                        leaves_what_a_person_did_to(Kind::$kind);
+                        leaves_what_a_person_did_to(KIND, share());
                     }
                 })*
             };
         }
 
         each_by_itself!(
-            Ref in refs_alone, File in files, Checkout in checkouts,
-            Config in configs, Excluded in excluded_lines, Region in regions,
-            Clone in clones
+            Ref in refs_alone: (a), File in files: (a b), Checkout in checkouts: (a b c),
+            Config in configs: (a b c d), Excluded in excluded_lines: (a b c),
+            Region in regions: (a), Clone in clones: (a b c d e f)
         );
 
         #[test]

@@ -2407,7 +2407,7 @@ fn the_kill_matrix_stage_alone_runs_the_writer_killed_at_every_effect() {
     assert!(!run.contains("RWV_TEST_FSYNC"), "{run}");
     let config = std::fs::read_to_string(repo_root().join(".config/nextest.toml")).unwrap();
     let kills =
-        "kind(lib) & ((test(/^writer::killed::/) & not test(/^writer::killed::tests::quick::/)) | test(=writer::tests::what_a_person_does_while_it_runs_stands_afterwards) | test(=writer::tests::a_stop_leads_back_until_the_first_ref_moves_and_not_after))";
+        "kind(lib) & ((test(/^writer::killed::/) & not test(/^writer::killed::tests::quick::/)) | test(=writer::tests::what_a_person_does_while_it_runs_stands_afterwards) | test(=writer::tests::a_stop_leads_back_until_the_first_ref_moves_and_not_after) | test(=writer::part::tests::what_a_person_writes_beside_it_while_it_runs_stays))";
     assert!(
         config.contains(&format!(
             "\n[profile.kind-writer-kills]\ndefault-filter = '{kills}'\n"

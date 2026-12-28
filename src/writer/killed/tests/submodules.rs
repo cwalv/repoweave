@@ -30,7 +30,7 @@ pub(super) mod tests {
 
     /// "b" at a commit that has the submodules at `from`, with those that are
     /// checked out edited, and one that has them at `to`.
-    fn with_submodules(template: &Weave) {
+    pub(in super::super) fn with_submodules(template: &Weave) {
         let b = template.dir.join("b");
         let source = template.dir.join("source");
         std::fs::create_dir(&source).unwrap();

@@ -35,6 +35,34 @@ mod tests {
     }
 
     #[test]
+    fn a_config_killed_at_a_few_effects_ends_on_one_side() {
+        of_the_kind(Kind::Config);
+    }
+
+    #[test]
+    fn an_excluded_line_killed_at_a_few_effects_ends_on_one_side() {
+        of_the_kind(Kind::Excluded);
+    }
+
+    #[test]
+    fn a_region_killed_at_a_few_effects_ends_on_one_side() {
+        of_the_kind(Kind::Region);
+    }
+
+    #[test]
+    fn a_clone_killed_at_a_few_effects_ends_on_one_side() {
+        of_the_kind(Kind::Clone);
+    }
+
+    #[test]
+    fn submodules_killed_at_a_few_effects_end_on_one_side_untouched() {
+        in_files(|template| {
+            submodules::tests::with_submodules(template);
+            killed_at_a_few(template, SUBMODULES);
+        });
+    }
+
+    #[test]
     fn a_run_killed_while_it_makes_commits_at_a_few_effects_has_changed_nothing() {
         in_files(|template| {
             let before = stands_before_making(template);

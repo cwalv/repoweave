@@ -168,8 +168,7 @@ selects its tests.
   `scenario`, `kill_matrix` and `tool_matrix` binaries and every module whose
   name starts `e2e_`.
 - `writer-kills`: the tests of `writer::killed` that kill the writer at every
-  effect of a plan, which is all of that module but `writer::killed::tests::quick`,
-  and the tests of `writer::tests` that disturb or stop a run at every effect.
+  effect of a plan, which is all of that module but `writer::killed::tests::quick`.
   Only the `kill-matrix` stage runs this kind (below). The default profile
   leaves it out, so no other stage, the autocrlf pass, the Windows jobs or the
   git floor runs it either, and a test added to the module is in it without
@@ -674,12 +673,13 @@ it, and the cells' `RWV_TEST_FSYNC=1` is not set for it. Run it when a change
 touches `src/plan*`, `src/writer*` or the version-control seam they use
 (`src/vcs*`, `src/git*`); `--stages=kill-matrix` is the run, and it names the
 kind's own results after the cells'. Its tests take minutes each on a slow
-host. They run under nextest,
+host, and the whole kind about as long as the cells. They run under nextest,
 one process per test: in one process their children, many for each case, meet
 the limit of open files. The kind has an hour for a test, as the
 `kill_matrix` binary has. What stays in `unit` is one test of a few kills for
 each kind of change, in `writer::killed::tests::quick`: a ref, a file, a
-checkout, the commits a run makes, and what a kill leaves undone, each killed at three effects of
+checkout, a config, an excluded line, a region, a clone, submodules, the commits
+a run makes, and what a kill leaves undone, each killed at three effects of
 its run, and so each run by the pre-push hook and by CI's unit job.
 
 Nor is the content check. `scripts/ci-local.sh --stages=e2e-content` runs
