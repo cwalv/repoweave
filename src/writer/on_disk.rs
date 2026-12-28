@@ -781,10 +781,16 @@ next = 0
         }
 
         /// As [`goes_and_comes_in_the_clones`](Self::goes_and_comes_in_the_clones),
-        /// in the clone whose files change their write bits: two runs of them.
+        /// in the clone whose files change their write bits: two runs of them, which
+        /// leave them as they found them.
         #[cfg(unix)]
         pub(crate) fn turns_write_bits(&self) -> Outcome<()> {
-            for side in [WriteBit::ReadOnly, WriteBit::Writable] {
+            let file = self.dir.join("c/f").metadata();
+            let stands = match file.is_ok_and(|file| file.permissions().readonly()) {
+                true => WriteBit::ReadOnly,
+                false => WriteBit::Writable,
+            };
+            for side in [stands.other(), stands] {
                 let at = CheckoutAt(self.dir.join("c"));
                 let plan = self.plan(|draft| draft.has_files(at.clone(), self.store("c"), side));
                 self.writer().write(&plan, &self.typed("other")).this?;

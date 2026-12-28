@@ -2551,7 +2551,8 @@ mod tests {
         storages(|weave| {
             for kind in Kind::ALL {
                 let plan = weave.plan_of_all(&[*kind]);
-                assert!(plan.changes().len() > usize::from(*kind != Kind::Checkout));
+                let has_one = matches!(kind, Kind::Checkout | Kind::Bits);
+                assert!(plan.changes().len() > usize::from(!has_one));
                 assert!(plan
                     .changes()
                     .iter()
