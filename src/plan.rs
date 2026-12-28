@@ -261,12 +261,14 @@ impl<C> OfCheckout<C> {
         beside.flat_map(Place::texts)
     }
 
-    /// Why it can't be written where only the index or files change.
+    /// Why it can't be written where only the index or files change, and not to
+    /// what the commit has.
     fn only_staged(&self) -> Option<String>
     where
         C: PartialEq,
     {
-        let stays = self.head.from == self.head.to && !self.paths.is_empty();
+        let is_committed = |[_, to]: &[Place; 2]| matches!(to, Place::Committed(_));
+        let stays = self.head.from == self.head.to && !self.paths.values().all(is_committed);
         stays.then(|| {
             format!(
                 "{} stays on its commit, and rwv can't change only what is ready to commit there yet",
@@ -848,7 +850,7 @@ fn following<C: LeadsTo>(
                     Ok(it) => it,
                     Err(why) => return Ok(Planned::Refused(why)),
                 };
-                let stays = it.head.from == it.head.to;
+                let stays = it.head.from == it.head.to && it.paths.is_empty();
                 (Change::Checkout(it), stays)
             }
             Leads::Part(at, to) => {

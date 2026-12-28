@@ -16,6 +16,7 @@ mod tests {
     mod beside;
     mod by_word;
     mod clones;
+    mod drifted;
     mod filters;
     mod line_endings;
     mod lone;
@@ -49,7 +50,9 @@ mod tests {
     const TURNED: &str = "turned";
     const SUBMODULES: &str = "submodules";
     const BESIDE: &str = "beside";
+    const UNTRACKED: &str = "untracked";
     const LONE: &str = "lone";
+    const DRIFTED: &str = "drifted to ";
     const TOLD: &str = "told";
     const STOP: &str = "RWV_TEST_WRITER_STOP";
     const DIES: &str = "RWV_TEST_WRITER_DIES";
@@ -276,6 +279,12 @@ mod tests {
         if name == BESIDE {
             return weave.plan(|draft| beside::tests::brings_ours(weave, draft));
         }
+        if name == UNTRACKED {
+            return weave.plan(|draft| beside::tests::untracks(weave, draft));
+        }
+        if let Some(to) = name.strip_prefix(DRIFTED) {
+            return weave.plan(|draft| drifted::tests::brings(weave, draft, to));
+        }
         if name == LONE {
             return weave.plan(|draft| {
                 weave.sample(&[Kind::Checkout], draft);
@@ -491,13 +500,17 @@ mod tests {
             let writer = self.the_next_commands(at);
             let next = || {
                 let mut went = self.weave.next(&writer);
-                let elsewhere =
-                    [STORES, TURNED, SUBMODULES, BESIDE, LONE].contains(&self.plan.as_str());
+                let elsewhere = [STORES, TURNED, SUBMODULES, BESIDE, UNTRACKED, LONE]
+                    .contains(&self.plan.as_str())
+                    || self.plan.starts_with(DRIFTED);
                 let is_left = || elsewhere && !self.weave.left_by_rwv().is_empty();
                 if went.this.is_ok() && is_left() {
-                    let swept = match self.plan == BESIDE {
-                        true => beside::tests::goes_and_comes(&self.weave),
-                        false => self.weave.goes_and_comes_in_the_clones(),
+                    let goes = |ends| beside::tests::goes_and_comes(&self.weave, ends);
+                    let swept = match self.plan.as_str() {
+                        BESIDE => goes(["committed", "ours"]),
+                        UNTRACKED => goes(["committed", "untracked"]),
+                        plan if plan.starts_with(DRIFTED) => goes(["moved", "new"]),
+                        _ => self.weave.goes_and_comes_in_the_clones(),
                     };
                     if let Err(why) = swept {
                         went.this = Err(why);

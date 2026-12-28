@@ -316,12 +316,14 @@ impl Entry {
                 Change::Part(it) => pieces.push(Piece::Part(it.clone())),
                 Change::Clone(it) => pieces.push(Piece::Clone(it.clone())),
                 Change::Checkout(it) => {
-                    let sides = Between {
-                        at: it.moves(),
-                        from: Some(it.head.from.clone()),
-                        to: Some(it.head.to.clone()),
-                    };
-                    pieces.push(Piece::Ref(sides, Some(it.at.clone())));
+                    if it.head.from != it.head.to {
+                        let sides = Between {
+                            at: it.moves(),
+                            from: Some(it.head.from.clone()),
+                            to: Some(it.head.to.clone()),
+                        };
+                        pieces.push(Piece::Ref(sides, Some(it.at.clone())));
+                    }
                     let Some(on_disk) = on_disk.next() else {
                         continue;
                     };
@@ -1186,8 +1188,12 @@ impl Run<'_, '_> {
         let pieces = entry.pieces();
         let of_store = pieces.iter().filter_map(Piece::as_ref);
         let of_store = of_store.filter(|it| it.at.store().0 == store);
+        let checkouts = entry.changes.iter().filter_map(checkout_of);
+        let checkouts = checkouts.filter(|it| it.head.at.store().0 == store);
+        let stays = checkouts.clone().map(|it| Some(it.head.to.clone()));
         let commits = of_store
             .flat_map(|it| [it.from.clone(), it.to.clone()])
+            .chain(stays)
             .flatten()
             .chain(
                 entry
@@ -1196,9 +1202,7 @@ impl Run<'_, '_> {
                     .flat_map(|act| act.commits_in(store)),
             )
             .collect();
-        let checkouts = entry.changes.iter().filter_map(checkout_of);
         let beside = checkouts
-            .filter(|it| it.head.at.store().0 == store)
             .flat_map(OfCheckout::texts_beside)
             .map(|text| text.id.as_str())
             .collect();

@@ -313,8 +313,8 @@ next = 0
             }
             let tip = git(&it.at.0, &["rev-parse", "HEAD"]);
             let index = git(&it.at.0, &["ls-files", "-s"]);
-            let beside = |line: &&str| line.ends_with("\tf") && !it.paths.contains_key("f");
-            let index: Vec<_> = index.lines().filter(|line| !beside(line)).collect();
+            let is_its = |line: &&str| it.paths.contains_key(line.split_once('\t').unwrap().1);
+            let index: Vec<_> = index.lines().filter(is_its).collect();
             let is_at = |n: usize| {
                 let noted = |(path, place): (String, Place)| {
                     let entries = [place.index().cloned()].into_iter();

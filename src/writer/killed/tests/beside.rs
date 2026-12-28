@@ -14,13 +14,14 @@ pub(super) mod tests {
     const STAGED: (&str, &str) = ("staged = 0", "staged = 1");
     const EDITED: (&str, &str) = ("edited = 0", "edited = 1");
     const OURS: (&str, &str) = ("ours = 0", "ours = 1");
-    const FILES: [(&str, [bool; 2]); 3] = [
+    const FILES: [(&str, [bool; 2]); 4] = [
         ("both", [true, true]),
+        ("clean", [false, false]),
         ("edited", [false, true]),
         ("staged", [true, false]),
     ];
 
-    fn with((from, to): (&str, &str), text: &str) -> String {
+    pub(in super::super) fn with((from, to): (&str, &str), text: &str) -> String {
         assert!(text.contains(from), "{text}");
         text.replace(from, to)
     }
@@ -31,14 +32,15 @@ pub(super) mod tests {
         git(b, &["hash-object", "-w", file.to_str().unwrap()])
     }
 
-    fn tracked(b: &Path, text: &str) -> Option<Tracked> {
+    pub(in super::super) fn tracked(b: &Path, text: &str) -> Option<Tracked> {
         let mode = "100644".to_owned();
         let id = id_of(b, text);
         Some(Tracked { mode, id })
     }
 
-    /// The clone "b" one commit behind rwv's change, with the person's in all of
-    /// [`FILES`]. After either commit there is one that only changes "f".
+    /// The clone "b" one commit behind rwv's change, and one behind a commit that
+    /// has none of [`FILES`], with the person's in them. After each commit there
+    /// is one that only changes "f".
     fn make(weave: &Weave) -> PathBuf {
         let b = weave.dir.join("b");
         let commits = |name: &str, text: &str| {
@@ -48,13 +50,18 @@ pub(super) mod tests {
             git(&b, &["add", "."]);
             git(&b, &["commit", "-q", "-m", name]);
             git(&b, &["update-ref", &format!("refs/x/{name}"), "HEAD"]);
-            std::fs::write(b.join("f"), name).unwrap();
-            git(&b, &["commit", "-q", "-a", "-m", "swept"]);
-            git(&b, &["update-ref", &format!("refs/x/swept-{name}"), "HEAD"]);
-            git(&b, &["reset", "-q", "--hard", &format!("refs/x/{name}")]);
+            make_swept(&b, name);
         };
         commits("committed", COMMITTED);
         commits("ours", &with(OURS, COMMITTED));
+        git(&b, &["reset", "-q", "--hard", "refs/x/committed"]);
+        git(
+            &b,
+            &[&["rm", "-q"], &FILES.map(|(path, _)| path)[..]].concat(),
+        );
+        git(&b, &["commit", "-q", "-m", "untracked"]);
+        git(&b, &["update-ref", "refs/x/untracked", "HEAD"]);
+        make_swept(&b, "untracked");
         git(&b, &["reset", "-q", "--hard", "refs/x/committed"]);
         for (path, [staged, edited]) in FILES {
             let mut text = COMMITTED.to_owned();
@@ -67,13 +74,26 @@ pub(super) mod tests {
                 std::fs::write(b.join(path), with(EDITED, &text)).unwrap();
             }
         }
+        list(weave);
+        b
+    }
+
+    /// A commit after `name`, which is here, that only changes "f".
+    pub(in super::super) fn make_swept(b: &Path, name: &str) {
+        std::fs::write(b.join("f"), name).unwrap();
+        git(b, &["commit", "-q", "-a", "-m", "swept"]);
+        git(b, &["update-ref", &format!("refs/x/swept-{name}"), "HEAD"]);
+        git(b, &["reset", "-q", "--hard", &format!("refs/x/{name}")]);
+    }
+
+    pub(in super::super) fn list(weave: &Weave) {
         let listed = [
             "for-each-ref",
             "--format=%(refname) %(objectname)",
             "refs/x",
         ];
-        std::fs::write(weave.dir.join("b-commits"), git(&b, &listed)).unwrap();
-        b
+        let listed = git(&weave.dir.join("b"), &listed);
+        std::fs::write(weave.dir.join("b-commits"), listed).unwrap();
     }
 
     /// What a planner does that has read what the person has: rwv's change goes
@@ -101,10 +121,24 @@ pub(super) mod tests {
         weave.brings_clone(draft, "b", "ours", otherwise);
     }
 
-    pub(in super::super) fn goes_and_comes(weave: &Weave) -> Result<(), NotWritten> {
+    /// The files stay where they are, as the person has them.
+    pub(in super::super) fn untracks(weave: &Weave, draft: &mut Draft<CommitId>) {
+        let mut otherwise = otherwise(&weave.dir.join("b"));
+        for (path, now) in &otherwise.taken_up {
+            let (index, file) = (None, now.file.clone());
+            let then = Stands { index, file };
+            otherwise.comes_to.insert(path.clone(), then);
+        }
+        weave.brings_clone(draft, "b", "untracked", otherwise);
+    }
+
+    pub(in super::super) fn goes_and_comes(
+        weave: &Weave,
+        ends: [&str; 2],
+    ) -> Result<(), NotWritten> {
         let at = weave.stands("b", "refs/heads/main").unwrap();
-        let name = ["committed", "ours"].map(|name| (name, weave.commit("b", name)));
-        let (name, _) = name.into_iter().find(|(_, id)| id.as_str() == at).unwrap();
+        let is_at = |name: &&str| weave.commit("b", name).as_str() == at;
+        let name = ends.into_iter().find(is_at).unwrap();
         for to in [format!("swept-{name}"), name.to_owned()] {
             let plan = weave.plan(|draft| {
                 weave.brings_clone(draft, "b", &to, Otherwise::default());
@@ -163,6 +197,40 @@ pub(super) mod tests {
                 let stopped = killed_everywhere(template, BESIDE, dies);
                 assert!(stopped > 20, "{stopped} effects");
                 undone_everywhere(template, BESIDE, dies);
+            }
+        });
+    }
+
+    #[test]
+    fn files_that_are_untracked_stay_as_the_person_has_them_and_are_tracked_again_on_the_way_back()
+    {
+        let (_dir, weave, b) = made();
+        let texts = || FILES.map(|(path, _)| std::fs::read_to_string(b.join(path)).unwrap());
+        let (before, had) = (theirs(&b), texts());
+        let plan = weave.plan(|draft| untracks(&weave, draft));
+        let writer = weave.writer();
+        writer.write(&plan, &weave.typed("write")).this.unwrap();
+        assert_eq!(texts(), had);
+        let status = git(&b, &["status", "--porcelain"]);
+        assert_eq!(status, "?? both\n?? clean\n?? edited\n?? staged");
+        let tip = git(&b, &["rev-parse", "HEAD"]);
+        assert_eq!(tip, weave.commit("b", "untracked").as_str());
+
+        let kept = writer.finished(&weave.store("a")).unwrap();
+        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        writer.write(&undo, &weave.typed("undo")).this.unwrap();
+        assert_eq!(texts(), had);
+        assert_eq!(theirs(&b), before);
+    }
+
+    #[test]
+    fn files_that_are_untracked_killed_anywhere_on_and_back_stay_as_the_person_has_them() {
+        in_files(|template| {
+            make(template);
+            for dies in [Dies::Rwv, Dies::GitToo] {
+                let stopped = killed_everywhere(template, UNTRACKED, dies);
+                assert!(stopped > 10, "{stopped} effects");
+                undone_everywhere(template, UNTRACKED, dies);
             }
         });
     }
