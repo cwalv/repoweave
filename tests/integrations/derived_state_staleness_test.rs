@@ -78,19 +78,24 @@ fn violation_kinds_for(ws: &Path, repo: &str) -> Vec<String> {
 const LEDGER: &str = ".rwv-owned-digests";
 const LOCK: &str = "version = 4\n";
 
-/// Rewrite the lock with a body that parses and is not the bytes already
-/// there — what a recorded input looks like once it has moved.
+const MEMBER: &str = "github/acme/lib";
+
+/// Pin the member at another commit.
 fn move_the_lock(project_dir: &Path) {
-    // raw lock bytes: the empty lock plus one more newline. The subject is an
-    // input whose bytes changed while its content did not, which the shared
-    // builder cannot write: it emits the canonical bytes for content and
-    // nothing else. An unparseable body would test doctor's manifest gate
-    // instead, and that gate reports first and returns.
-    std::fs::write(
-        project_dir.join("rwv.lock"),
-        "{\n  \"repositories\": {}\n}\n\n",
-    )
-    .unwrap();
+    let url = "https://github.com/acme/lib.git";
+    common::fixture_lock(project_dir, &[(MEMBER, url, &"b".repeat(40))]);
+}
+
+/// Record the project's `Cargo.lock` as generated from the inputs as they stand.
+fn attest(ws: &Path) {
+    let project = repoweave::manifest::ProjectName::new("app").unwrap();
+    let inputs = repoweave::owned_state::ObservedInputs::observe(
+        &ws.join("projects/app"),
+        &project,
+        ws,
+        "Cargo.lock",
+    );
+    repoweave::owned_state::stamp_owned_generation(LOCK.as_bytes(), inputs).unwrap();
 }
 
 /// A weave whose `Cargo.lock` is attested as a generation, with the inputs that
@@ -112,14 +117,7 @@ fn weave(root: &Path) -> PathBuf {
     std::fs::write(ws.join(".rwv-active"), "app\n").unwrap();
 
     std::fs::write(project_dir.join("Cargo.lock"), LOCK).unwrap();
-    let project = repoweave::manifest::ProjectName::new("app").unwrap();
-    repoweave::owned_state::stamp_owned_generation(
-        &project_dir,
-        "Cargo.lock",
-        LOCK.as_bytes(),
-        repoweave::owned_state::ObservedInputs::observe(&project_dir, &project, &ws),
-    )
-    .unwrap();
+    attest(&ws);
     ws
 }
 
@@ -230,14 +228,7 @@ fn an_input_that_appeared_since_the_generation_counts_as_moved() {
     let project_dir = ws.join("projects/app");
 
     std::fs::remove_file(project_dir.join("rwv.lock")).unwrap();
-    let project = repoweave::manifest::ProjectName::new("app").unwrap();
-    repoweave::owned_state::stamp_owned_generation(
-        &project_dir,
-        "Cargo.lock",
-        LOCK.as_bytes(),
-        repoweave::owned_state::ObservedInputs::observe(&project_dir, &project, &ws),
-    )
-    .unwrap();
+    attest(&ws);
     assert!(
         advisories(&ws).is_empty(),
         "precondition: a generation over the inputs that exist is current"
@@ -348,14 +339,7 @@ fn weave_with_a_producer(root: &Path) -> PathBuf {
     .expect("intent activation should author the workspace manifest");
 
     std::fs::write(project_dir.join("Cargo.lock"), LOCK).unwrap();
-    let project = repoweave::manifest::ProjectName::new("app").unwrap();
-    repoweave::owned_state::stamp_owned_generation(
-        &project_dir,
-        "Cargo.lock",
-        LOCK.as_bytes(),
-        repoweave::owned_state::ObservedInputs::observe(&project_dir, &project, &ws),
-    )
-    .unwrap();
+    attest(&ws);
     ws
 }
 
@@ -539,7 +523,8 @@ fn a_second_producer_between_regenerate_and_stamp_is_refused() {
 
     // Producer A's three steps, in the hook's order.
     let project = repoweave::manifest::ProjectName::new("app").unwrap();
-    let observed = repoweave::owned_state::ObservedInputs::observe(&project_dir, &project, &ws);
+    let observed =
+        repoweave::owned_state::ObservedInputs::observe(&project_dir, &project, &ws, "Cargo.lock");
     let status = crate::common::cleared_env::command("cargo")
         .arg("update")
         .current_dir(&ws)
@@ -559,14 +544,9 @@ fn a_second_producer_between_regenerate_and_stamp_is_refused() {
 
     let ledger_before = std::fs::read_to_string(project_dir.join(LEDGER)).unwrap();
     let lock_bytes = std::fs::read(project_dir.join("Cargo.lock")).unwrap();
-    let refusal = repoweave::owned_state::stamp_owned_generation(
-        &project_dir,
-        "Cargo.lock",
-        &lock_bytes,
-        observed,
-    )
-    .expect_err("the stamp must refuse rather than attest a derivation that did not happen")
-    .to_string();
+    let refusal = repoweave::owned_state::stamp_owned_generation(&lock_bytes, observed)
+        .expect_err("the stamp must refuse rather than attest a derivation that did not happen")
+        .to_string();
     assert!(
         refusal.contains("../outside-helper/Cargo.toml"),
         "the refusal names the input that moved, spelled as the ledger keys \
@@ -940,4 +920,122 @@ fn a_member_manifest_is_not_a_recorded_input() {
         serde_json::json!(["projects/app/rwv.lock"]),
         "and the member manifest is not among what moved"
     );
+}
+
+fn edit_the_manifest(ws: &Path, edit: impl Fn(&str) -> String) {
+    let manifest = ws.join("projects/app/rwv.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    let edited = edit(&text);
+    assert_ne!(edited, text, "the edit must change something");
+    std::fs::write(&manifest, edited).unwrap();
+}
+
+/// The inputs doctor says have moved, of the one stale generation.
+fn moved_inputs(ws: &Path) -> serde_json::Value {
+    let found = advisories(ws);
+    assert_eq!(found.len(), 1, "{found:?}");
+    found[0]["inputs"].clone()
+}
+
+#[test]
+fn what_no_integration_reads_of_rwv_toml_or_the_lock_leaves_a_generation_current() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave_with_a_producer(tmp.path());
+    let edits: [(&str, fn(&str) -> String); 6] = [
+        ("a comment", |text| format!("# mine\n{text}")),
+        ("recurse-submodules", |text| {
+            text.replace("role =", "recurse-submodules = false\nrole =")
+        }),
+        ("history", |text| {
+            text.replace("role =", "history = \"merge\"\nrole =")
+        }),
+        ("branch", |text| text.replace("\"main\"", "\"next\"")),
+        ("a [workweave] list", |text| {
+            format!("{text}\n[workweave]\ndisposable = [\"tmp\"]\n")
+        }),
+        ("another integration's setting", |text| {
+            format!("{text}\n[integrations.uv-workspace]\nlocked = true\n")
+        }),
+    ];
+    for (what, edit) in edits {
+        edit_the_manifest(&ws, edit);
+        assert_eq!(advisories(&ws), Vec::<serde_json::Value>::new(), "{what}");
+    }
+
+    // raw lock bytes: the empty lock laid out otherwise.
+    std::fs::write(
+        ws.join("projects/app/rwv.lock"),
+        "{\n  \"repositories\": {}\n}\n\n",
+    )
+    .unwrap();
+    assert_eq!(advisories(&ws), Vec::<serde_json::Value>::new());
+}
+
+#[test]
+fn what_the_integration_reads_of_rwv_toml_makes_its_generation_stale() {
+    let another = "\n[repositories.\"github/acme/more\"]\ntype = \"git\"\n\
+                   url = \"https://github.com/acme/more.git\"\nbranch = \"main\"\n\
+                   role = \"owned\"\n";
+    let with_another = |text: &str| format!("{text}{another}");
+    let without = |text: &str| text.replace(another, "");
+    let tmp = common::tempdir().unwrap();
+    let ws = weave_with_a_producer(tmp.path());
+    type Edit<'a> = &'a dyn Fn(&str) -> String;
+    let edits: [(&str, Edit<'_>); 4] = [
+        ("one member more", &with_another),
+        ("one member less", &without),
+        ("the integration's own setting", &|text| {
+            format!("{text}\n[integrations.cargo-workspace]\nworkspace-package = true\n")
+        }),
+        ("a role", &|text| text.replace("\"owned\"", "\"reference\"")),
+    ];
+    for (what, edit) in edits {
+        attest(&ws);
+        assert_eq!(advisories(&ws), Vec::<serde_json::Value>::new(), "{what}");
+        edit_the_manifest(&ws, edit);
+        assert_eq!(
+            moved_inputs(&ws),
+            serde_json::json!(["projects/app/rwv.toml"]),
+            "{what}"
+        );
+    }
+}
+
+/// Write the ledger as 0.28 did: each input by the digest of its whole file,
+/// and nothing of what rwv last wrote.
+fn as_0_28_wrote_it(ws: &Path) {
+    let project_dir = ws.join("projects/app");
+    let ledger = project_dir.join(LEDGER);
+    let generated = || -> serde_json::Value {
+        let text = std::fs::read_to_string(&ledger).unwrap();
+        serde_json::from_str::<serde_json::Value>(&text).unwrap()["generated"].clone()
+    };
+    let mut entry = generated()["Cargo.lock"].clone();
+    for name in ["rwv.toml", "rwv.lock"] {
+        let text = std::fs::read(project_dir.join(name)).unwrap();
+        repoweave::owned_state::stamp_owned_digest(&project_dir, name, &text).unwrap();
+        entry["inputs"][format!("projects/app/{name}")] = generated()[name].clone();
+    }
+    let old = serde_json::json!({"generated": {"Cargo.lock": entry}, "surfaced-links": []});
+    std::fs::write(&ledger, old.to_string()).unwrap();
+}
+
+#[test]
+fn a_ledger_of_0_28_is_as_current_or_as_stale_after_the_migration_as_before() {
+    for (moves, stale) in [(false, None), (true, Some("projects/app/rwv.toml"))] {
+        let tmp = common::tempdir().unwrap();
+        let ws = weave_with_a_producer(tmp.path());
+        as_0_28_wrote_it(&ws);
+        if moves {
+            edit_the_manifest(&ws, |text| {
+                format!("{text}\n[integrations.cargo-workspace]\nworkspace-package = true\n")
+            });
+        }
+        let (_, migrated) = rwv(&["doctor", "--migrate"], &ws);
+        assert!(migrated.contains("[migrated] digests-format"), "{migrated}");
+        let found = advisories(&ws);
+        let inputs = found.first().map(|found| found["inputs"].clone());
+        let stale = stale.map(|path| serde_json::json!([path]));
+        assert_eq!(inputs, stale, "{migrated}");
+    }
 }

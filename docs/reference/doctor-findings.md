@@ -2526,11 +2526,14 @@ the observation and stops.
 ### `derived-state-stale`
 
 The standing form of the note `rwv sync` prints once.
-rwv records the digests of the inputs each generation read — the project
-manifest and `rwv.lock` — beside the digest of what it produced, so whether a
-lock file still follows from this checkout is answerable at any later moment
-from present state alone: nothing is regenerated to compare against, no other
-workspace is consulted, and no history is kept. A workweave answers for itself.
+Beside the digest of each lock file, rwv records digests of what it was made
+from: of `rwv.toml`, the members with their roles and the settings of the
+integration that makes the file; of `rwv.lock`, the pins. A comment, a
+`history`, or any other key that no lock file is made from leaves it current.
+So whether a lock file still follows from this checkout is answerable at any
+later moment from present state alone: nothing is regenerated to compare
+against, no other workspace is consulted, and no history is kept. A workweave
+answers for itself.
 
 An entry that records no inputs reads as stale: rwv accepted those bytes
 without recording what produced them, so it cannot verify they still follow

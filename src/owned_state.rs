@@ -37,11 +37,13 @@
 //! cargo-workspace is the first consumer; uv/npm/pnpm lockfiles have the
 //! identical story and can port by calling the same three helpers.
 
-use crate::manifest::{LockFile, RepoPath};
+use crate::manifest::{LockFile, Manifest, ProjectName, RepoPath};
 use crate::path_spelling::{weave_relative, wire_path, CanonicalPath};
 use crate::refusal::RefusalKind;
 use crate::state_file::{StateFile, StatePath};
 use crate::vcs::CommitId;
+use crate::whose::parts::ProjectFiles;
+use crate::workspace::WorkspaceSession;
 use crate::workweave_index;
 use anyhow::Context;
 use std::collections::{BTreeMap, BTreeSet};
@@ -571,11 +573,19 @@ pub(crate) fn edit_own_texts(dir: &Path, edit: impl FnOnce(&mut OwnTexts)) -> an
 /// that text.
 pub(crate) fn complete_ledger(
     dir: &Path,
+    project: &ProjectName,
+    workspace_root: &Path,
     text: Option<&str>,
     own: OwnTexts,
 ) -> anyhow::Result<bool> {
     let mut ledger = text.and_then(ledger_of_earlier).unwrap_or_default();
     ledger.last_wrote = own;
+    for (generated, entry) in &mut ledger.generated {
+        if let LedgerEntry::Generated { inputs, .. } = entry {
+            let now = generation_inputs(dir, project, workspace_root, generated);
+            respell_unmoved(inputs, now, dir, project);
+        }
+    }
     LedgerClaim::hold(dir, |claim| {
         if ledger_path(dir).read_to_string().ok().as_deref() != text {
             return Ok(false);
@@ -584,6 +594,26 @@ pub(crate) fn complete_ledger(
         write_owned_digests(claim, &ledger)?;
         Ok(true)
     })
+}
+
+/// Take the digest `now` has for the manifest and the lock, where `inputs` has
+/// the one an earlier rwv recorded, of the whole file, and that file is still
+/// the same. One that has moved keeps the old digest, which no reading matches.
+fn respell_unmoved(
+    inputs: &mut BTreeMap<String, String>,
+    mut now: BTreeMap<String, String>,
+    dir: &Path,
+    project: &ProjectName,
+) {
+    let project_rel = crate::workspace::project_rel_path(project);
+    for name in [Manifest::FILE_NAME, LockFile::FILE_NAME] {
+        let key = format!("{project_rel}/{name}");
+        let whole = std::fs::read(dir.join(name)).map(|text| owned_digest(&text));
+        if whole.is_ok_and(|whole| inputs.get(&key) == Some(&whole)) {
+            inputs.remove(&key);
+            inputs.extend(now.remove_entry(&key));
+        }
+    }
 }
 
 /// The ledger an earlier rwv wrote, which recorded only the generated files it
@@ -710,9 +740,9 @@ pub fn stamp_owned_digest(dir: &Path, file_name: &str, content: &[u8]) -> anyhow
     })
 }
 
-/// Record `content` as the generation rwv produced for `file_name` in `dir`,
-/// together with the digests of the inputs that generation read — or refuse,
-/// when one of them moved between [`ObservedInputs::observe`] and here.
+/// Record `content` as the generation rwv produced from `inputs`, with their
+/// digests — or refuse, when one of them moved between
+/// [`ObservedInputs::observe`] and here.
 ///
 /// The distinction from [`stamp_owned_digest`] is not bookkeeping detail. That
 /// one accepts bytes; this one attests a derivation. Recording inputs beside
@@ -724,13 +754,9 @@ pub fn stamp_owned_digest(dir: &Path, file_name: &str, content: &[u8]) -> anyhow
 /// and a generation nobody recorded is what [`stale_generations`] reports until
 /// a rerun earns the record — where a stamp taken across the disagreement would
 /// be silent forever.
-pub fn stamp_owned_generation(
-    dir: &Path,
-    file_name: &str,
-    content: &[u8],
-    inputs: ObservedInputs,
-) -> anyhow::Result<()> {
+pub fn stamp_owned_generation(content: &[u8], inputs: ObservedInputs) -> anyhow::Result<()> {
     let (at_record, moved) = inputs.reread();
+    let (dir, file_name) = (&inputs.project_dir, &inputs.generated);
     if !moved.is_empty() {
         let listed = moved
             .iter()
@@ -774,23 +800,26 @@ pub fn stamp_owned_generation(
 ///
 /// The window before the first reading is not covered and does not need to be —
 /// what precedes the observation is what the generation ran on.
-#[derive(Clone)]
 pub struct ObservedInputs {
     project_dir: std::path::PathBuf,
-    project: crate::manifest::ProjectName,
+    project: ProjectName,
     workspace_root: std::path::PathBuf,
+    generated: String,
     at_observation: BTreeMap<String, String>,
 }
 
 impl ObservedInputs {
-    /// Read what a generation in `project_dir` is about to consume.
+    /// Read what the generation of `generated` in `project_dir` is about to
+    /// consume.
     pub fn observe(
         project_dir: &Path,
-        project: &crate::manifest::ProjectName,
+        project: &ProjectName,
         workspace_root: &Path,
+        generated: &str,
     ) -> Self {
         Self {
-            at_observation: generation_inputs(project_dir, project, workspace_root),
+            at_observation: generation_inputs(project_dir, project, workspace_root, generated),
+            generated: generated.to_owned(),
             project_dir: project_dir.to_path_buf(),
             project: project.clone(),
             workspace_root: workspace_root.to_path_buf(),
@@ -800,7 +829,12 @@ impl ObservedInputs {
     /// The inputs as they stand now, and which of them moved since the
     /// observation.
     fn reread(&self) -> (BTreeMap<String, String>, Vec<String>) {
-        let now = generation_inputs(&self.project_dir, &self.project, &self.workspace_root);
+        let now = generation_inputs(
+            &self.project_dir,
+            &self.project,
+            &self.workspace_root,
+            &self.generated,
+        );
         let moved = moved_inputs(&self.at_observation, &now);
         (now, moved)
     }
@@ -826,12 +860,12 @@ fn moved_inputs(
         .collect()
 }
 
-/// The inputs a generation reads, as workspace-relative path to digest, for the
-/// project `output_dir` belongs to.
+/// The inputs the generation of `generated` reads, as workspace-relative path
+/// to digest, for the project `output_dir` belongs to.
 ///
-/// The project manifest decides membership and integration configuration; the
-/// rwv lock decides which commit of each member is on disk. Both are the
-/// weave's own record of itself, and both are files rwv writes.
+/// Of the project manifest that is what its integration is given; of the rwv
+/// lock, which commit of each member is on disk. What else either file says
+/// moves no digest here.
 ///
 /// **What is deliberately absent: the members' own manifests.** A member
 /// `Cargo.toml` is a genuine input to the `Cargo.lock` cargo-workspace
@@ -872,20 +906,35 @@ fn moved_inputs(
 /// second reading rather than another path.
 fn generation_inputs(
     project_dir: &Path,
-    project: &crate::manifest::ProjectName,
+    project: &ProjectName,
     workspace_root: &Path,
+    generated: &str,
 ) -> BTreeMap<String, String> {
     let project_rel = crate::workspace::project_rel_path(project);
-    let mut inputs: BTreeMap<String, String> = [
-        crate::manifest::Manifest::FILE_NAME,
-        crate::manifest::LockFile::FILE_NAME,
-    ]
-    .into_iter()
-    .filter_map(|name| {
-        let content = std::fs::read(project_dir.join(name)).ok()?;
-        Some((format!("{project_rel}/{name}"), owned_digest(&content)))
-    })
-    .collect();
+    let given = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))
+        .ok()
+        .and_then(|manifest| {
+            let (session, vcs) = (
+                WorkspaceSession::new(workspace_root),
+                crate::vcs::project_vcs(),
+            );
+            ProjectFiles::new(vcs.as_ref(), &session, project, &manifest, &manifest)
+                .given_for(generated)
+        });
+    let pins = LockFile::from_path(&project_dir.join(LockFile::FILE_NAME)).ok();
+    let pins = pins.map(|lock| {
+        let pins = lock.iter_entries();
+        let pins = pins.map(|(member, entry)| format!("{member} {}\n", entry.version.as_str()));
+        pins.collect::<String>()
+    });
+    let read = [(Manifest::FILE_NAME, given), (LockFile::FILE_NAME, pins)];
+    let mut inputs: BTreeMap<String, String> = read
+        .into_iter()
+        .filter_map(|(name, text)| {
+            let digest = owned_digest(text?.as_bytes());
+            Some((format!("{project_rel}/{name}"), digest))
+        })
+        .collect();
     inputs.extend(non_member_path_dep_manifest_digests(workspace_root));
     inputs
 }
@@ -1166,14 +1215,13 @@ pub(crate) fn reset_unreadable_ledger(
 /// owns, whichever integration's hook it was.
 pub struct HookWindow {
     dir: std::path::PathBuf,
-    before: BTreeMap<String, Option<String>>,
-    inputs: ObservedInputs,
+    before: BTreeMap<String, (Option<String>, ObservedInputs)>,
 }
 
 impl HookWindow {
     pub fn open(
         project_dir: &Path,
-        project: &crate::manifest::ProjectName,
+        project: &ProjectName,
         workspace_root: &Path,
     ) -> anyhow::Result<Self> {
         let before = attested_owned_files(project_dir)?
@@ -1182,13 +1230,13 @@ impl HookWindow {
                 let digest = std::fs::read(project_dir.join(&name))
                     .ok()
                     .map(|content| owned_digest(&content));
-                (name, digest)
+                let inputs = ObservedInputs::observe(project_dir, project, workspace_root, &name);
+                (name, (digest, inputs))
             })
             .collect();
         Ok(Self {
             dir: project_dir.to_path_buf(),
             before,
-            inputs: ObservedInputs::observe(project_dir, project, workspace_root),
         })
     }
 
@@ -1196,17 +1244,17 @@ impl HookWindow {
     /// itself, as a generation from the inputs as they stood when the hooks
     /// began. A file the hooks did not touch keeps its record.
     pub fn close(self) -> anyhow::Result<()> {
-        for (name, before) in &self.before {
-            let Ok(content) = std::fs::read(self.dir.join(name)) else {
+        for (name, (before, inputs)) in self.before {
+            let Ok(content) = std::fs::read(self.dir.join(&name)) else {
                 continue;
             };
             let now = owned_digest(&content);
             if before.as_deref() == Some(now.as_str())
-                || recorded_digest(&self.dir, name)?.as_deref() == Some(now.as_str())
+                || recorded_digest(&self.dir, &name)?.as_deref() == Some(now.as_str())
             {
                 continue;
             }
-            stamp_owned_generation(&self.dir, name, &content, self.inputs.clone())?;
+            stamp_owned_generation(&content, inputs)?;
         }
         Ok(())
     }
@@ -1330,11 +1378,10 @@ impl StaleGeneration {
 /// they still follow from anything.
 pub fn stale_generations(
     project_dir: &Path,
-    project: &crate::manifest::ProjectName,
+    project: &ProjectName,
     workspace_root: &Path,
 ) -> anyhow::Result<Vec<StaleGeneration>> {
     let entries = read_owned_digests(project_dir)?;
-    let current = generation_inputs(project_dir, project, workspace_root);
     let project_rel = crate::workspace::project_rel_path(project);
     Ok(entries
         .into_iter()
@@ -1346,6 +1393,7 @@ pub fn stale_generations(
                     moved_inputs: Vec::new(),
                 });
             };
+            let current = generation_inputs(project_dir, project, workspace_root, &name);
             let moved = moved_inputs(recorded, &current);
             (!moved.is_empty()).then_some(StaleGeneration {
                 generated,

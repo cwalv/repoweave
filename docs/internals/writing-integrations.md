@@ -197,7 +197,7 @@ fixture reaches one the way a verb does.
 | `workspace_root()` | The weave root the verb is acting on — the primary root at the primary, the workweave directory inside one. Repo detection scans under it |
 | `container_kind()` | `ContainerKind::Primary` or `ContainerKind::Workweave`, as the session observed the root. Read it here rather than probing `workspace_root` for a marker file |
 | `project()` | The active project name |
-| `repos()` | Repo entries from the project's `rwv.toml`, as an ordered `(path, entry)` list |
+| `repos()` | The members in the project's `rwv.toml`, as an ordered `(path, role)` list |
 | `config()` | Per-integration config from the `[integrations.<name>]` table in `rwv.toml` |
 | `all_project_paths()` | All project paths. Computed once, shared across integrations |
 | `workweave()` | The project's `[workweave]` config, if any. Present so an integration can detect a name claimed by two sections at once |

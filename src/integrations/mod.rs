@@ -116,7 +116,7 @@ pub(crate) fn require_listed_members_present(
 ) -> anyhow::Result<()> {
     for entry in listed.iter().filter(|e| !e.starts_with('!')) {
         let entry = entry.strip_prefix("./").unwrap_or(entry);
-        let Some((member, _)) = ctx.active_repos().find(|(rp, _)| {
+        let Some(member) = ctx.active_repos().find(|rp| {
             entry == rp.as_str()
                 || entry
                     .strip_prefix(rp.as_str())

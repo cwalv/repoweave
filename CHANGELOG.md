@@ -220,6 +220,15 @@ any edit in the checkout. Now only an edit in a file the move writes is in the w
 stay as they are. `rwv pull` refuses over one; `rwv update --remote` leaves that member and
 goes on.
 
+### Fixed: a comment in `rwv.toml` no longer makes `Cargo.lock` read as out of date
+
+`rwv doctor` said that a `Cargo.lock` may no longer match (`derived-state-stale`) after any
+change of `rwv.toml`: a comment, `rwv branch set-history`, `rwv workweave set-link`, a
+member's `recurse-submodules`. It says so now only after a change that such a file is made
+from: a member more or less, a member's role or pin, or a setting of the integration that
+makes the file. A file that was up to date before `rwv doctor --migrate` is so after it,
+and one that was not still is not.
+
 ### Fixed: `rwv cherry-pick` leaves a pin you set by name yours
 
 After you picked a project commit in which you had set a pin with `rwv member pin`, the new

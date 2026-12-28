@@ -4,9 +4,7 @@
 //! from the repo list. Each integration participates in activation (write path)
 //! and check (read-only inspection).
 
-use crate::manifest::{
-    IntegrationConfig, Manifest, ProjectName, RepoEntry, RepoPath, WorkweaveConfig,
-};
+use crate::manifest::{IntegrationConfig, Manifest, ProjectName, RepoPath, Role, WorkweaveConfig};
 use crate::workspace::{project_dir, ContainerKind, WorkspaceSession};
 use std::collections::HashMap;
 use std::fmt;
@@ -108,7 +106,7 @@ impl<'a> IntegrationContextBase<'a> {
             base: self,
             repos: manifest
                 .iter_entries()
-                .map(|(rp, e)| (rp.clone(), e.clone()))
+                .map(|(rp, e)| (rp.clone(), e.role))
                 .collect(),
             config,
         }
@@ -122,7 +120,7 @@ impl<'a> IntegrationContextBase<'a> {
 /// filesystem.
 pub struct IntegrationContext<'a> {
     base: &'a IntegrationContextBase<'a>,
-    repos: Vec<(RepoPath, RepoEntry)>,
+    repos: Vec<(RepoPath, Role)>,
     config: &'a IntegrationConfig,
 }
 
@@ -173,9 +171,18 @@ impl<'a> IntegrationContext<'a> {
         self.base.project
     }
 
-    /// Repo entries from the project's `rwv.toml`, sorted by `RepoPath`.
-    pub fn repos(&self) -> &[(RepoPath, RepoEntry)] {
+    /// The members in the project's `rwv.toml`, sorted by `RepoPath`.
+    pub fn repos(&self) -> &[(RepoPath, Role)] {
         &self.repos
+    }
+
+    /// All that a file made with this context can depend on of `rwv.toml`. The
+    /// `[workweave]` lists aren't in it: they name what stands at a root, and
+    /// say nothing of a file's text.
+    pub(crate) fn given(&self) -> String {
+        let settings = self.config.settings::<toml::Table>();
+        let settings = settings.expect("a table reads as a table");
+        serde_json::to_string(&(settings, &self.repos)).expect("paths, roles and TOML are JSON")
     }
 
     /// This integration's `[integrations.<name>]` block from `rwv.toml`.
@@ -227,11 +234,9 @@ impl<'a> IntegrationContext<'a> {
 
     /// Repos that should appear in ecosystem workspace configs.
     /// Excludes `reference` repos — they're read-only, not part of the build graph.
-    pub fn active_repos(&self) -> impl Iterator<Item = (&RepoPath, &RepoEntry)> {
-        self.repos
-            .iter()
-            .filter(|(_, e)| e.role.is_active())
-            .map(|(rp, e)| (rp, e))
+    pub fn active_repos(&self) -> impl Iterator<Item = &RepoPath> {
+        let active = self.repos.iter().filter(|(_, role)| role.is_active());
+        active.map(|(rp, _)| rp)
     }
 
     /// Active repos whose directory contains a given manifest file.
@@ -256,12 +261,12 @@ impl<'a> IntegrationContext<'a> {
 /// and the cache pre-computation in the integration runner.
 pub fn detect_repos_with_manifest_impl(
     workspace_root: &Path,
-    repos: &[(RepoPath, RepoEntry)],
+    repos: &[(RepoPath, Role)],
     filename: &str,
 ) -> Vec<String> {
     let mut paths: Vec<String> = repos
         .iter()
-        .filter(|(_, e)| e.role.is_active())
+        .filter(|(_, role)| role.is_active())
         .filter(|(rp, _)| workspace_root.join(rp.as_path()).join(filename).exists())
         .map(|(rp, _)| rp.as_str().to_string())
         .collect();

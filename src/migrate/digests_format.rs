@@ -98,7 +98,13 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
             }
         };
         let (maybe_theirs, left_out) = (told.maybe_theirs, told.left_out);
-        match complete_ledger(&checkout.dir, text.as_deref(), told.own) {
+        match complete_ledger(
+            &checkout.dir,
+            &checkout.project,
+            &checkout.workspace,
+            text.as_deref(),
+            told.own,
+        ) {
             Ok(true) => {
                 wrote = true;
                 outln!("[migrated] digests-format: {path}: records what rwv last wrote");

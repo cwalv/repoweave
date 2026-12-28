@@ -15,7 +15,7 @@ use crate::integration::{
     is_enabled, HookOutcome, Integration, IntegrationContextBase, Issue, IssueKind, IssueMessage,
     IssueSource, Severity,
 };
-use crate::manifest::{IntegrationConfig, Manifest, RepoEntry, RepoPath};
+use crate::manifest::{IntegrationConfig, Manifest, RepoEntry, RepoPath, Role};
 use crate::skipped::SkippedEffect;
 
 /// The manifest filenames `integrations` detect repos by, deduplicated across
@@ -49,9 +49,9 @@ pub fn build_detection_cache<'a>(
         ),
     >,
 ) -> HashMap<String, Vec<String>> {
-    let repos: Vec<(RepoPath, RepoEntry)> = repos
+    let repos: Vec<(RepoPath, Role)> = repos
         .into_iter()
-        .map(|(rp, e)| (rp.clone(), e.clone()))
+        .map(|(rp, e)| (rp.clone(), e.role))
         .collect();
     detection_vocabulary(integrations)
         .into_iter()

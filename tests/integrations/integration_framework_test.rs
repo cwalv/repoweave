@@ -168,7 +168,7 @@ fn active_repos_excludes_reference() {
 
     let active: Vec<_> = ctx.active_repos().collect();
     assert_eq!(active.len(), 1);
-    assert_eq!(active[0].0.as_str(), "primary-repo");
+    assert_eq!(active[0].as_str(), "primary-repo");
 }
 
 #[test]
@@ -203,7 +203,7 @@ fn active_repos_includes_primary_fork_dependency() {
     let active: Vec<_> = ctx.active_repos().collect();
     assert_eq!(active.len(), 3);
 
-    let paths: Vec<&str> = active.iter().map(|(p, _)| p.as_str()).collect();
+    let paths: Vec<&str> = active.iter().map(|p| p.as_str()).collect();
     assert!(paths.contains(&"a-primary"));
     assert!(paths.contains(&"b-fork"));
     assert!(paths.contains(&"c-dep"));

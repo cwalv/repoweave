@@ -152,13 +152,9 @@ fn weave(root: &Path) -> PathBuf {
 
     std::fs::write(project_dir.join("Cargo.lock"), LOCK).unwrap();
     let project = repoweave::manifest::ProjectName::new("app").unwrap();
-    repoweave::owned_state::stamp_owned_generation(
-        &project_dir,
-        "Cargo.lock",
-        LOCK.as_bytes(),
-        repoweave::owned_state::ObservedInputs::observe(&project_dir, &project, &ws),
-    )
-    .unwrap();
+    let inputs =
+        repoweave::owned_state::ObservedInputs::observe(&project_dir, &project, &ws, "Cargo.lock");
+    repoweave::owned_state::stamp_owned_generation(LOCK.as_bytes(), inputs).unwrap();
     ws
 }
 

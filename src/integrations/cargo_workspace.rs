@@ -320,7 +320,7 @@ impl CargoWorkspace {
         }
         // Any configured-members repo that is active in the manifest counts.
         ctx.active_repos()
-            .any(|(rp, _)| cfg.members.contains_key(rp.as_str()))
+            .any(|rp| cfg.members.contains_key(rp.as_str()))
     }
 
     /// The member paths `manifest_text` names that have no package on disk
@@ -445,7 +445,7 @@ impl CargoWorkspace {
         // misses it; the explicit cfg.members entry provides the signal.
         let active_members_in_cfg: BTreeSet<String> = ctx
             .active_repos()
-            .map(|(rp, _)| rp.as_str().to_string())
+            .map(|rp| rp.as_str().to_string())
             .filter(|p| cfg.members.contains_key(p))
             .collect();
 
@@ -533,7 +533,7 @@ impl CargoWorkspace {
 
         let active_members_in_cfg: BTreeSet<String> = ctx
             .active_repos()
-            .map(|(rp, _)| rp.as_str().to_string())
+            .map(|rp| rp.as_str().to_string())
             .filter(|p| cfg.members.contains_key(p))
             .collect();
 
@@ -962,7 +962,12 @@ impl Integration for CargoWorkspace {
         let subcommand = args.join(" ");
         // Before the generator runs, not after it returns: an input that moves
         // while cargo is resolving is exactly what the record must not absorb.
-        let inputs = ObservedInputs::observe(ctx.output_dir(), ctx.project(), ctx.workspace_root());
+        let inputs = ObservedInputs::observe(
+            ctx.output_dir(),
+            ctx.project(),
+            ctx.workspace_root(),
+            "Cargo.lock",
+        );
         let Some(status) = super::run_install_tool(Self::TOOL, args, ctx.workspace_root())? else {
             return Ok(HookOutcome::ToolMissing(MissingTool::of::<Self>()));
         };
@@ -1010,7 +1015,7 @@ impl Integration for CargoWorkspace {
                 lock_path.display()
             )
         })?;
-        stamp_owned_generation(ctx.output_dir(), "Cargo.lock", &lock_bytes, inputs)?;
+        stamp_owned_generation(&lock_bytes, inputs)?;
 
         Ok(HookOutcome::Done)
     }
@@ -1977,7 +1982,7 @@ impl CargoWorkspace {
         let reference_repos: Vec<String> = ctx
             .repos()
             .iter()
-            .filter(|(_, e)| !e.role.is_active())
+            .filter(|(_, role)| !role.is_active())
             .map(|(rp, _)| rp.as_str().to_string())
             .filter(|p| ctx.workspace_root().join(p).join("Cargo.toml").exists())
             .collect();

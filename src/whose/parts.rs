@@ -314,6 +314,18 @@ impl<'a> ProjectFiles<'a> {
         by_tools
     }
 
+    /// What the integration that makes `path` is given of the manifest to be,
+    /// where one does.
+    pub(crate) fn given_for(&self, path: &str) -> Option<String> {
+        let makes_it = |n: &usize| {
+            let integration = self.integrations[*n].as_ref();
+            is_enabled(integration, &config_of(self.will_be, integration))
+                && self.authored_by(*n, self.will_be, None).contains_key(path)
+        };
+        let n = (0..self.integrations.len()).find(makes_it)?;
+        Some(self.in_context(n, self.will_be, None, |ctx| ctx.given()))
+    }
+
     /// Whether the manifest to be has `integration` on.
     pub(crate) fn is_on(&self, integration: &str) -> bool {
         let mut own = self.integrations.iter();
