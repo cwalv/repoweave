@@ -325,12 +325,15 @@ mod tests {
                 let noted = |case: &Case| !case.noted().is_empty();
                 let (_dir, case) = killed_where(template, &all(), Dies::GitToo, noted);
                 let locks = case.noted();
-                rewritten(&case.weave, |entry| entry["who"]["host"] = "another".into());
+                rewritten(&case.weave, |entry| {
+                    entry["head"]["who"]["host"] = "another".into()
+                });
                 let id = id_of(&case.weave);
                 if let Some(unread) = unread {
                     unread(&case.weave);
                 }
                 let ended = stays(case.weave.writer().end_by_word(&id).unwrap());
+                assert_eq!(ended.was.is_some(), unread.is_none(), "{ended}");
                 assert_eq!(ended.locked.as_ref(), Some(&locks));
                 for lock in &locks {
                     assert!(lock.exists());

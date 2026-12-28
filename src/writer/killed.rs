@@ -1909,7 +1909,7 @@ mod tests {
             let file = &case.weave.entry_files()[0];
             let mut entry: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-            entry["who"]["host"] = "another-host".into();
+            entry["head"]["who"]["host"] = "another-host".into();
             std::fs::write(file, entry.to_string()).unwrap();
             let why = case.weave.end_open().unwrap_err();
             assert!(matches!(why, NotWritten::Stuck { .. }), "{why}");
