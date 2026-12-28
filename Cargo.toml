@@ -128,6 +128,10 @@ rwv-model = { path = "model" }
 assert_cmd = "2"
 predicates = "3"
 
+[target.'cfg(unix)'.dev-dependencies]
+# The kill tests raise their own limit of open files.
+nix = { version = "0.31", default-features = false, features = ["resource"] }
+
 [target.'cfg(windows)'.dev-dependencies]
 # Tests raise Ctrl-C in a console of their own to interrupt a foreground job.
 windows = { version = "0.62", features = ["Win32_System_Console"] }

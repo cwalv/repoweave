@@ -77,6 +77,19 @@ pub(crate) mod sample {
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     }
 
+    /// Many weaves at once in one process, each with gits and pipes, pass the
+    /// limit that Linux sets a process at first.
+    #[cfg(unix)]
+    fn open_as_many_files_as_may_be() {
+        use nix::sys::resource::{getrlimit, setrlimit, Resource::RLIMIT_NOFILE};
+        static RAISED: std::sync::Once = std::sync::Once::new();
+        RAISED.call_once(|| {
+            if let Ok((_, most)) = getrlimit(RLIMIT_NOFILE) {
+                let _ = setrlimit(RLIMIT_NOFILE, most, most);
+            }
+        });
+    }
+
     pub(crate) fn made() -> (tempfile::TempDir, Weave) {
         let dir = crate::tempdir().unwrap();
         let weave = Weave::make(&dir.path().join("weave"), &[]);
@@ -134,6 +147,8 @@ next = 0
 
     impl Weave {
         pub(crate) fn make(dir: &Path, storage: &[&str]) -> Weave {
+            #[cfg(unix)]
+            open_as_many_files_as_may_be();
             let weave = Weave {
                 dir: dir.to_path_buf(),
             };
