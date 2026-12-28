@@ -2941,10 +2941,11 @@ mod tests {
     }
 
     /// What may take minutes, while every other command goes on.
-    const LAYS: [&str; 7] = [
+    const LAYS: [&str; 8] = [
         "make a folder aside",
         "fill it",
         "lay a text aside",
+        "lay a copy of its own aside",
         "lay the texts of a checkout aside",
         "have them on the disk",
         "have it whole",
@@ -3175,8 +3176,8 @@ mod tests {
         let plan = weave.plan_of_all(Kind::ALL);
         let writer = weave.writer();
         writer.write(&plan, &weave.typed("write")).this.unwrap();
-        let is_clone = |change: &&Change| matches!(change, Change::Clone(_));
-        let (clones, others): (Vec<_>, Vec<_>) = plan.changes().iter().partition(is_clone);
+        let is_apart = |change: &&Change| matches!(change, Change::Clone(_) | Change::Bits(_));
+        let (apart, others): (Vec<_>, Vec<_>) = plan.changes().iter().partition(is_apart);
         for change in [others[0], others[others.len() - 1]] {
             let kept = writer.finished(&weave.store("a")).unwrap();
             assert!(weave.disturb(change));
@@ -3188,7 +3189,7 @@ mod tests {
             let thing = change.thing().to_string();
             assert!(what.iter().any(|what| what.contains(&thing)), "{what:?}");
         }
-        let rest = others[1..others.len() - 1].iter().chain(&clones);
+        let rest = others[1..others.len() - 1].iter().chain(&apart);
         let rest: Vec<Change> = rest.map(|change| (*change).clone()).collect();
         all_are(&weave, &rest, &Side::To);
     }

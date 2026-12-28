@@ -139,13 +139,6 @@ impl ReadsCheckouts for GitVcs {
                 bits.closed.get_or_insert(why);
                 continue;
             }
-            let modes = noted
-                .entry
-                .iter()
-                .chain(noted.stages.iter().flatten().flatten());
-            if !modes.into_iter().any(|entry| entry.mode.starts_with("100")) {
-                continue;
-            }
             let file = at.0.join(native_relative(&path));
             let unread = |e| VcsError::unreadable(&file, format!("{e:#}"));
             if let Some(bit) = Bit::of(&file).map_err(unread)? {
