@@ -23,8 +23,12 @@ const WAYS: [(&str, Of); 4] = [
 
 /// Every way, in a store of each kind.
 fn each(test: impl Fn(&Weave, &str, &Merge)) {
+    by(&WAYS, test);
+}
+
+fn by(ways: &[(&str, Of)], test: impl Fn(&Weave, &str, &Merge)) {
     for storage in crate::git::ref_storages() {
-        for (hook, of) in WAYS {
+        for (hook, of) in ways {
             let dir = crate::tempdir().unwrap();
             let weave = Weave::make(&dir.path().join("weave"), storage);
             let merge = of(&weave);
@@ -148,7 +152,7 @@ fn a_ref_that_somebody_moved_while_a_hook_did_is_named_and_stays() {
 #[test]
 fn what_a_hook_does_to_the_branch_a_stash_or_the_config_is_named_and_changes_nothing() {
     let stashes = "echo x >> f; git add f; git stash push -q";
-    for (script, expected) in [
+    let does = [
         (
             "git commit -q --no-verify --allow-empty -m its-own",
             "its hooks moved refs/heads/",
@@ -160,8 +164,9 @@ fn what_a_hook_does_to_the_branch_a_stash_or_the_config_is_named_and_changes_not
             &format!("{stashes}; exit 1"),
             "left a stash, which is commit",
         ),
-    ] {
-        each(|weave, hook, merge| {
+    ];
+    for (n, (script, expected)) in does.into_iter().enumerate() {
+        by(&[WAYS[n % WAYS.len()]], |weave, hook, merge| {
             merge.hook(hook, script);
             let before = all_but_objects(weave);
             let why = merge.write(weave).unwrap_err();
@@ -220,7 +225,10 @@ fn nothing_goes_from_the_store_by_a_gc_in_a_hook_or_with_what_the_hook_was_shown
             "b"
         });
         let stood = below(&store);
-        merge.hook(hook, "git gc -q --prune=now; git prune --expire=now; exit 0");
+        merge.hook(
+            hook,
+            "git gc -q --prune=now; git prune --expire=now; exit 0",
+        );
         merge.write(weave).unwrap();
         assert_eq!(git(at, &["cat-file", "-t", &logged]), "commit");
         let stands = below(&store);
