@@ -2572,13 +2572,13 @@ impl State {
                 axis: Axis::Pin,
                 name: "backwards",
                 means: "the checkout's commit does not descend from the pinned one. The lock \
-                        follows where something stands in the old commit's place: the branch's \
-                        own log says that it stood on the pinned commit and was rewritten off \
-                        it, by a reword, an amend or a rebase. It asks where nothing does, \
+                        follows where something stands in the old commit's place: the branch \
+                        stood on the pinned commit and was rewritten off it, by a reword, an \
+                        amend or a rebase. It asks where nothing does, \
                         because the branch is behind the pin or has nothing that the target \
                         lacks: that work is gone and not rewritten. It asks too where the pin \
                         was set by name or nobody can say, where the target has the pinned \
-                        commit, and where the branch's log does not have it",
+                        commit, and where git no longer knows that the branch once stood there",
                 refused_by: &[
                     When("lock", "with or without `--repo`"),
                     By(UPDATE_REMOTE),

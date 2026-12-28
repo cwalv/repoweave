@@ -131,10 +131,14 @@ fn said(out: &Output) -> String {
 }
 
 fn pin_at(workspace: &Path) -> String {
+    pin_of(workspace, APP)
+}
+
+fn pin_of(workspace: &Path, repo: &str) -> String {
     let project = workspace.join("projects").join(PROJECT);
     let lock = git_in(project, &["show", "HEAD:rwv.lock"]);
     let lock: serde_json::Value = serde_json::from_str(&lock).unwrap();
-    let pin = &lock["repositories"][APP]["version"];
+    let pin = &lock["repositories"][repo]["version"];
     pin.as_str().unwrap().to_owned()
 }
 
@@ -292,7 +296,10 @@ fn a_log_that_does_not_have_the_pin_asks() {
             let weave = Weave::locked();
             lost(&weave);
             let text = weave.asks(verb);
-            assert!(text.contains("the log of"), "{text}");
+            assert!(
+                text.contains("; git no longer knows that 'p--w' once stood there"),
+                "{text}"
+            );
             weave.types(&text, "rwv member pin");
             weave.done(verb);
         }
@@ -428,4 +435,76 @@ fn a_sync_stopped_in_another_member_records_the_followed_tip_when_it_goes_on() {
     git_in(&lib, &["add", "both"]);
     weave.done(&["sync", "--continue"]);
     assert_eq!(weave.pin(), weave.head());
+}
+
+#[test]
+fn each_later_rewrite_is_followed_off_the_pin_just_before_it() {
+    for verb in [LOCK, SYNC] {
+        let weave = Weave::locked();
+        for n in ["once", "twice", "three times", "at last"] {
+            let verb = if n == "at last" { LAND } else { verb };
+            if verb == SYNC {
+                commit_in(&weave.primary().join(APP), n, n);
+                weave.in_primary(LOCK);
+            }
+            git_in(weave.app(), &["commit", "-q", "--amend", "-m", n]);
+            let was = weave.pin();
+            let text = weave.done(verb);
+            let line = format!("{FOLLOWS}{})\n", &was[..12]);
+            assert_eq!(text.matches(&line).count(), 1, "{verb:?} {n}:\n{text}");
+            assert_eq!(weave.pin(), weave.head(), "{verb:?} {n}");
+        }
+        assert_eq!(pin_at(weave.primary()), weave.head());
+    }
+}
+
+/// On a feature in the primary, where the dependency is on its own branch: a
+/// workweave has it on none. Its amended commit moves no pin but by `rwv lock`,
+/// and where another rule of its branch stops the verb, that rule says so.
+#[test]
+fn a_dependency_amended_off_its_pin_is_followed_by_lock_alone() {
+    let stopped_by = |published: bool, verb: &[&str]| match (published, verb == SYNC) {
+        (true, true) => None,
+        (true, false) => Some(State::PushBranchDiverged),
+        (false, _) => Some(State::AlignmentOnBranchWithStrayCommits),
+    };
+    for (published, verb) in [(true, SYNC), (true, LAND), (false, SYNC), (false, LAND)] {
+        let w = common::build_workspace(PROJECT, &[(APP, "dependency"), (LIB, "owned")]);
+        let done = |args: &[&str], at: &Path| said(&common::cli::succeed(args, at));
+        let primary = &w.workspace;
+        let app = primary.join(APP);
+        done(&["workweave", "create", "--project", PROJECT, "w"], primary);
+        done(&["branch", "create", "feat"], primary);
+        done(&["switch", "feat"], primary);
+        let was = commit_in(&app, "work", "work\n");
+        if published {
+            git_in(&app, &["push", "-q", "origin", "main"]);
+        }
+        commit_in(&primary.join(LIB), "ours", "ours\n");
+        done(LOCK, primary);
+        git_in(&app, &["commit", "-q", "--amend", "-m", "amended"]);
+        let beside = primary.parent().unwrap().join(".workweaves/p--w");
+        commit_in(&beside.join(LIB), "theirs", "theirs\n");
+        done(LAND, &beside);
+
+        let text = match stopped_by(published, verb) {
+            Some(state) => refused(&common::cli::run(verb, primary), state),
+            None => {
+                let before = pin_of(primary, LIB);
+                let text = done(verb, primary);
+                assert_ne!(pin_of(primary, LIB), before, "it wrote the lock:\n{text}");
+                text
+            }
+        };
+        assert!(!text.contains("the lock follows"), "{verb:?}:\n{text}");
+        assert!(!text.contains("pin backwards"), "{verb:?}:\n{text}");
+        assert_eq!(pin_at(primary), was, "{verb:?}:\n{text}");
+
+        let text = done(LOCK, primary);
+        assert!(text.contains(FOLLOWS), "{text}");
+        assert_eq!(pin_at(primary), git_in(&app, &["rev-parse", "HEAD"]));
+        if !published {
+            done(verb, primary);
+        }
+    }
 }

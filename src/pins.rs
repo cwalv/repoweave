@@ -338,7 +338,10 @@ impl<'a> Following<'a> {
             }
         }
         if !store.stood_at(&on)?.contains(pin.id()) {
-            return asks(format!(", which the log of '{on}' does not have"), None);
+            return asks(
+                format!("; git no longer knows that '{on}' once stood there"),
+                None,
+            );
         }
         let own: Vec<&str> = branch.iter().map(|branch| branch.as_str()).collect();
         let others: BTreeSet<&str> = live

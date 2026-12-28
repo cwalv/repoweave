@@ -353,15 +353,16 @@ main` in that member made all three refuse with `pin backwards`, and the way out
 pin the member by name. Now the lock follows your branch, and one line names the commit
 it pinned before: `app: the lock follows your rewritten branch (it pinned
 1a2b3c4d5e6f)`. It says as well which other branch's lock still pins that commit. Git
-keeps the old commit in the branch's log, as after every amend.
+keeps the old commit for a while, as after every amend.
 
-They still ask where nothing stands in the old commit's place: where the branch was reset
-back behind it, or to what the target has. The refusal prints two lines to choose from, the
-one that brings the commit back (`git merge --ff-only` or `git reset --keep`) and `rwv
-member pin <member> HEAD --commit`, which says that you meant it. The pin then goes on with the
-checkout. They ask too where the target has the old commit, where you set the pin by name
-(`rwv lock` leaves that one and goes on), and where git's log of the branch no longer has
-it. `rwv sync` and `rwv land` printed `<rev>` for you to fill in; the line can be typed as it stands.
+They still ask where nothing stands in the old commit's place: where the branch was
+reset back behind it, or to what the target has. The refusal prints two lines to choose
+from, the one that brings the commit back (`git merge --ff-only` or `git reset --keep`)
+and `rwv member pin <member> HEAD --commit`, which says that you meant it. The pin then
+goes on with the checkout. They ask too where the target has the old commit, where you
+set the pin by name (`rwv lock` leaves that one and goes on), and where git no longer
+knows that your branch once stood there. `rwv sync` and `rwv land` printed `<rev>` for
+you to fill in; the line can be typed as it stands.
 
 ### Changed: a commit of rwv's holds its own part of a file, and never yours
 

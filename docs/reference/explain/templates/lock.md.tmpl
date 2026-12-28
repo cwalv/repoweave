@@ -42,18 +42,18 @@ holds for it. Every other pin stays as it was.
   `none`. A first pin comes from a
   verb that names the commit: `rwv member add`, `rwv member pin`, `rwv
   update --remote`.
-- **Rewritten** (git's log of the branch says that it stood on the pin and was
-  moved off it by a reword, an amend or a rebase): the pin follows, and one line
-  names the old commit and each other live lock that still pins it. Git's log
-  has the old commit, so no restore point is made.
+- **Rewritten** (the branch stood on the pin and was moved off it by a reword, an
+  amend or a rebase): the pin follows, and one line names the old commit and
+  each other live lock that still pins it. Git keeps the old commit as after
+  every amend, so no restore point is made.
 - **Backward**: refused as `pin` `backwards`, with or without `--repo`, before
   anything is written. The lock follows where something stands in the old
   commit's place. Where nothing does, because the checkout is behind its pin or
   its tip is in the target, the work is gone and not rewritten. The refusal
   prints the git line that brings it back, and `rwv member pin <m> HEAD
   --commit`, which says that you meant it. It refuses too where the target has
-  the pinned commit, where the branch's log does not have it (expired, turned
-  off, or of a branch made anew), and where the pin is in no ref here. Else a pin
+  the pinned commit, where git no longer knows that the branch once stood there
+  (a long time ago, or on a branch deleted and made anew), and where the pin is in no ref here. Else a pin
   moves backward only by name: `rwv member pin <m> <rev> [--commit]`, a setter,
   or a hand edit of the entry that `lock --commit` commits, which is reported
   `re-pinned`.

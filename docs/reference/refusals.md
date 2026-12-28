@@ -927,7 +927,7 @@ there.
 
 ### `pin/backwards`
 
-**Means.** the checkout's commit does not descend from the pinned one. The lock follows where something stands in the old commit's place: the branch's own log says that it stood on the pinned commit and was rewritten off it, by a reword, an amend or a rebase. It asks where nothing does, because the branch is behind the pin or has nothing that the target lacks: that work is gone and not rewritten. It asks too where the pin was set by name or nobody can say, where the target has the pinned commit, and where the branch's log does not have it
+**Means.** the checkout's commit does not descend from the pinned one. The lock follows where something stands in the old commit's place: the branch stood on the pinned commit and was rewritten off it, by a reword, an amend or a rebase. It asks where nothing does, because the branch is behind the pin or has nothing that the target lacks: that work is gone and not rewritten. It asks too where the pin was set by name or nobody can say, where the target has the pinned commit, and where git no longer knows that the branch once stood there
 
 **Refused by.** `rwv lock`, with or without `--repo`; `rwv update --remote`; `rwv cherry-pick`, for a member `--except` names; `rwv land` and `rwv sync`, for a member of the workspace it runs in, before anything moves; else such a pin moves only by name: `rwv member pin` moves it, as does a setter or a hand edit of the member's entry that `rwv lock --commit` commits
 
