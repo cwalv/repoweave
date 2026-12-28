@@ -892,8 +892,9 @@ impl Bracket {
     }
 }
 
-/// Run git in `repo` until `by`, when it is ended with all it started. It asks
-/// nobody for a password: nobody could finish typing one by then.
+/// Run git in `repo` until `by`, when it is ended with all it started; where
+/// that has passed, start none. It asks nobody for a password: nobody could
+/// finish typing one by then.
 pub(super) fn run_until(
     args: &[&str],
     repo: &Path,
@@ -909,12 +910,15 @@ pub(super) fn run_until(
         .env("GCM_INTERACTIVE", "false")
         .env("SSH_ASKPASS_REQUIRE", "force")
         .env("SSH_ASKPASS", "false");
-    let said = match led::run(command, input, Some(ending::At::Time(by)), |_| Ok(())) {
-        Ok(out) if out.status.success() => return Ok(out.stdout),
-        Err(led::Failed::Vcs(e)) => return Err(e),
-        _ if Instant::now() >= by => "no answer in time".to_owned(),
-        Ok(out) => String::from_utf8_lossy(&out.stderr).into_owned(),
-        Err(led::Failed::Io(source)) => {
+    let is_late = || Instant::now() >= by;
+    let run = || led::run(command, input, Some(ending::At::Time(by)), |_| Ok(()));
+    let said = match (!is_late()).then(run) {
+        None => "no answer in time".to_owned(),
+        Some(Ok(out)) if out.status.success() => return Ok(out.stdout),
+        Some(Err(led::Failed::Vcs(e))) => return Err(e),
+        Some(_) if is_late() => "no answer in time".to_owned(),
+        Some(Ok(out)) => String::from_utf8_lossy(&out.stderr).into_owned(),
+        Some(Err(led::Failed::Io(source))) => {
             return Err(io(format!("failed to run git {}", args.join(" ")), source))
         }
     };
