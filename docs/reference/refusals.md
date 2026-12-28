@@ -107,7 +107,6 @@ The others follow.
 | `dirty` | C13: commit your edits, or set them aside | VCS action (git: `git -C <checkout> commit --all -m <message>`, `git -C <checkout> stash push`) | the checkout | both keep edits |
 | `dirty`, for `rwv workweave delete` | C13: commit your edits, or set them aside | `rwv workweave delete <ww> --project <project> --discard-uncommitted` | the primary | both keep edits |
 | `dirty`, for `rwv lock` | record the checkout's commit, leaving these uncommitted edits out of the lock | `rwv lock --dirty` | here | the edits stay in the checkout, uncommitted |
-| `dirty`, for `rwv update --remote` | record the checkout's commit, leaving these uncommitted edits out of the lock | `rwv update --remote --dirty` | here | the edits stay in the checkout, uncommitted |
 | `dirty`, for a member whose role is `reference` | set your edits aside: a `reference` member holds no local changes | VCS action (git: `git -C <checkout> stash push`) | the checkout | the VCS keeps them, set aside |
 | `dirty`, for a member whose role is `reference` | keep your edits: make the member `owned`, which holds local changes | `rwv member set-role <m> owned` | any workspace | keeps the edits; changes the member's role |
 | `drift left in place` | land again once nothing else is changing the checkout: the landing reads it afresh and refreshes what still holds the old tip | `rwv land` | here | a refresh writes only paths that still hold the old tip's content |
@@ -530,7 +529,6 @@ there.
 | C13: commit your edits, or set them aside | VCS action (git: `git -C <checkout> commit --all -m <message>`, `git -C <checkout> stash push`) | the checkout | both keep edits |
 | C13: commit your edits, or set them aside (for `rwv workweave delete`) | `rwv workweave delete <ww> --project <project> --discard-uncommitted` | the primary | both keep edits |
 | record the checkout's commit, leaving these uncommitted edits out of the lock (for `rwv lock`) | `rwv lock --dirty` | here | the edits stay in the checkout, uncommitted |
-| record the checkout's commit, leaving these uncommitted edits out of the lock (for `rwv update --remote`) | `rwv update --remote --dirty` | here | the edits stay in the checkout, uncommitted |
 | set your edits aside: a `reference` member holds no local changes (for a member whose role is `reference`) | VCS action (git: `git -C <checkout> stash push`) | the checkout | the VCS keeps them, set aside |
 | keep your edits: make the member `owned`, which holds local changes (for a member whose role is `reference`) | `rwv member set-role <m> owned` | any workspace | keeps the edits; changes the member's role |
 
