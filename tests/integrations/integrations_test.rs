@@ -123,7 +123,6 @@ fn one_integration_rwv_toml(integration: &str) -> String {
         "go-work",
         "uv-workspace",
         "cargo-workspace",
-        "gita",
         "vscode-workspace",
         "static-files",
     ] {
@@ -350,8 +349,6 @@ fn tool_missing_fires_then_clears(absent: &str, present: &str, integration: &str
 mod activate_hooks;
 #[path = "integrations_test/cargo_workspace.rs"]
 mod cargo_workspace;
-#[path = "integrations_test/gita.rs"]
-mod gita;
 #[path = "integrations_test/go_work.rs"]
 mod go_work;
 #[path = "integrations_test/npm_workspaces.rs"]

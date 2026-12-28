@@ -32,10 +32,5 @@ docs/reference/*/templates/**  !merge
 # core.eol says; Git for Windows installs core.autocrlf=true. This repository's
 # bytes are read as well as compiled: the tests scan them, include_str! embeds
 # the docs in the binary, and a POSIX shell reads a CR after a shebang as part
-# of the interpreter's name. A path that must hold CRLF is named below with
-# -text, and tests/source/repo_line_endings_test.rs holds the rule and that list.
+# of the interpreter's name. tests/source/repo_line_endings_test.rs holds the rule.
 * text=auto eol=lf
-
-# gita writes its CSVs with CRLF line endings, Python's csv default, and these
-# fixtures are the bytes it writes.
-tests/fixtures/gita/*.csv -text

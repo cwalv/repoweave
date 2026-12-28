@@ -16,7 +16,7 @@ Run `rwv init` from an empty directory that is not inside another weave: it acts
 
 ## Enable ecosystem integrations
 
-By default, `cargo-workspace`, `npm-workspaces`, `go-work`, `uv-workspace`, and `vscode-workspace` are enabled. The first four act only when a member repo carries their marker (`Cargo.toml`, `package.json`, `go.mod`, `pyproject.toml`); `vscode-workspace` covers every member repo. `pnpm-workspaces`, `gita`, and `static-files` are opt-in in `projects/web-app/rwv.toml`, and you can set `enabled` to `true` or `false` on any integration with `rwv integration set-enabled`:
+By default, `cargo-workspace`, `npm-workspaces`, `go-work`, `uv-workspace`, and `vscode-workspace` are enabled. The first four act only when a member repo carries their marker (`Cargo.toml`, `package.json`, `go.mod`, `pyproject.toml`); `vscode-workspace` covers every member repo. `pnpm-workspaces` and `static-files` are opt-in in `projects/web-app/rwv.toml`, and you can set `enabled` to `true` or `false` on any integration with `rwv integration set-enabled`:
 
 ```bash
 rwv integration set-enabled npm-workspaces false

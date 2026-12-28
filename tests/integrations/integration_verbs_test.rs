@@ -63,13 +63,15 @@ fn set_enabled_authors_the_managed_files_and_commits_them_with_the_key() {
     let w = weave();
     let before = commits(&w);
 
-    succeeded(&run(&w, &["integration", "set-enabled", "gita", "true"]));
+    succeeded(&run(
+        &w,
+        &["integration", "set-enabled", "vscode-workspace", "true"],
+    ));
 
     assert_eq!(commits(&w), before + 1);
-    assert!(committed_manifest(&w).contains("[integrations.gita]\nenabled = true"));
-    assert!(project(&w).join("gita/repos.csv").is_file());
-    let tracked = git_in(project(&w), &["ls-tree", "-r", "--name-only", "HEAD"]);
-    assert!(tracked.contains("gita/groups.csv"), "{tracked}");
+    assert!(committed_manifest(&w).contains("[integrations.vscode-workspace]\nenabled = true"));
+    assert!(project(&w).join(WORKSPACE_FILE).is_file());
+    assert!(tracked(&w).contains(WORKSPACE_FILE), "{}", tracked(&w));
     assert_eq!(status(&w), "");
 }
 
@@ -206,7 +208,7 @@ fn a_name_or_key_no_integration_takes_refuses_naming_the_accepted_ones() {
         repoweave::refusal::RefusalKind::UnknownIntegrationSetting,
     );
     assert!(
-        said.contains("`npm-workspaces`") && said.contains("`gita`"),
+        said.contains("`npm-workspaces`") && said.contains("`static-files`"),
         "{said}"
     );
 
@@ -236,9 +238,15 @@ fn a_name_or_key_no_integration_takes_refuses_naming_the_accepted_ones() {
     );
     assert!(said.contains("quote a string"), "{said}");
 
-    let enabled = run(&w, &["integration", "set", "gita", "enabled", "true"]);
+    let enabled = run(
+        &w,
+        &["integration", "set", "static-files", "enabled", "true"],
+    );
     let said = common::cli::refused(&enabled, repoweave::refusal::RefusalKind::InapplicableFlag);
-    assert!(said.contains("rwv integration set-enabled gita"), "{said}");
+    assert!(
+        said.contains("rwv integration set-enabled static-files"),
+        "{said}"
+    );
 
     assert_eq!(commits(&w), before, "nothing was committed");
     assert_eq!(status(&w), "");
@@ -249,7 +257,7 @@ fn install_is_refused_on_an_integration_with_no_install_hook_and_taken_on_one_wi
     let w = weave();
     let before = commits(&w);
 
-    for hookless in ["gita", "go-work", "vscode-workspace", "static-files"] {
+    for hookless in ["go-work", "vscode-workspace", "static-files"] {
         let out = run(&w, &["integration", "set", hookless, "install", "false"]);
         let said = common::cli::refused(
             &out,
@@ -271,9 +279,12 @@ fn a_manifest_holding_install_on_a_hookless_integration_is_named_by_doctor_and_f
     let w = weave();
     let manifest = project(&w).join("rwv.toml");
     let mut held = std::fs::read_to_string(&manifest).unwrap();
-    held.push_str("\n[integrations.gita]\ninstall = false\n");
+    held.push_str("\n[integrations.go-work]\ninstall = false\n");
     std::fs::write(&manifest, held).unwrap();
-    git_in(project(&w), &["commit", "-qam", "install on gita, by hand"]);
+    git_in(
+        project(&w),
+        &["commit", "-qam", "install on go-work, by hand"],
+    );
 
     let doctor = text(&run(&w, &["doctor"]));
     assert!(doctor.contains("install"), "{doctor}");
@@ -291,10 +302,16 @@ fn a_manifest_holding_install_on_a_hookless_integration_is_named_by_doctor_and_f
 #[test]
 fn a_value_rwv_toml_already_holds_changes_nothing() {
     let w = weave();
-    succeeded(&run(&w, &["integration", "set-enabled", "gita", "true"]));
+    succeeded(&run(
+        &w,
+        &["integration", "set-enabled", "static-files", "true"],
+    ));
     let before = commits(&w);
 
-    let said = succeeded(&run(&w, &["integration", "set-enabled", "gita", "true"]));
+    let said = succeeded(&run(
+        &w,
+        &["integration", "set-enabled", "static-files", "true"],
+    ));
 
     assert!(said.contains("nothing to change"), "{said}");
     assert_eq!(commits(&w), before);
@@ -323,63 +340,6 @@ fn a_second_project_leaves_the_first_ones_tracked_files_and_doctor_clean() {
         git_in(&one, &["status", "--porcelain", "--untracked-files=all"]),
         ""
     );
-}
-
-/// gita's `repos.csv` names each repo by its absolute path in one weave, so it
-/// is never tracked: a workweave elsewhere writes its own, with no drift and
-/// nothing uncommitted, and a project that tracks one from before is
-/// converged by the next materialization.
-#[test]
-fn gita_repos_csv_is_generated_per_weave_and_never_tracked() {
-    let w = weave();
-    succeeded(&run(&w, &["integration", "set-enabled", "gita", "true"]));
-    assert!(!tracked(&w).contains("gita/repos.csv"), "{}", tracked(&w));
-    assert_eq!(status(&w), "");
-
-    let said = succeeded(&run(
-        &w,
-        &["workweave", "create", "--project", "proj", "seat"],
-    ));
-    assert!(!said.contains("drift"), "{said}");
-    let seat = w
-        .workspace
-        .parent()
-        .unwrap()
-        .join(".workweaves")
-        .join("proj--seat");
-    let seat_project = seat.join("projects").join(&w.project_name);
-    let csv = std::fs::read_to_string(seat_project.join("gita/repos.csv")).unwrap();
-    assert!(csv.contains(&*seat.to_string_lossy()), "{csv}");
-    assert_eq!(
-        git_in(
-            &seat_project,
-            &["status", "--porcelain", "--untracked-files=all"]
-        ),
-        ""
-    );
-    let doctor = text(
-        &common::rwv()
-            .args(["doctor"])
-            .current_dir(&seat)
-            .output()
-            .unwrap(),
-    );
-    assert!(!doctor.contains("gita/repos.csv"), "{doctor}");
-}
-
-#[test]
-fn a_tracked_repos_csv_is_untracked_by_the_next_materialization() {
-    let w = weave();
-    succeeded(&run(&w, &["integration", "set-enabled", "gita", "true"]));
-    git_in(project(&w), &["add", "-f", "gita/repos.csv"]);
-    git_in(project(&w), &["commit", "-qm", "repos.csv, tracked"]);
-    assert!(tracked(&w).contains("gita/repos.csv"));
-
-    let said = succeeded(&run(&w, &["materialize"]));
-
-    assert!(!tracked(&w).contains("gita/repos.csv"), "{said}");
-    assert!(project(&w).join("gita/repos.csv").is_file(), "{said}");
-    assert_eq!(status(&w), "", "{said}");
 }
 
 /// A `.code-workspace` holding an exclude key the integration no longer
@@ -588,39 +548,6 @@ fn pnpm_install_state_in_the_project_directory_stays_out_of_the_project_repo() {
         ],
     );
     assert_eq!(left, "", "{said}");
-}
-
-/// A checkout that converts line endings holds the tracked `gita/groups.csv`
-/// with CRLF: the same content rwv generates, so a workweave made there
-/// reads no drift.
-#[test]
-fn gita_groups_csv_checked_out_with_crlf_is_not_drift() {
-    let w = weave();
-    succeeded(&run(&w, &["integration", "set-enabled", "gita", "true"]));
-    git_in(project(&w), &["config", "core.autocrlf", "true"]);
-
-    let said = succeeded(&run(
-        &w,
-        &["workweave", "create", "--project", "proj", "seat"],
-    ));
-
-    assert!(!said.contains("drift"), "{said}");
-    let seat = w
-        .workspace
-        .parent()
-        .unwrap()
-        .join(".workweaves")
-        .join("proj--seat");
-    let groups = std::fs::read(
-        seat.join("projects")
-            .join(&w.project_name)
-            .join("gita/groups.csv"),
-    )
-    .unwrap();
-    assert!(
-        groups.windows(2).any(|pair| pair == b"\r\n"),
-        "fixture check: the checkout converts line endings: {groups:?}"
-    );
 }
 
 #[test]

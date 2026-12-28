@@ -90,7 +90,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`unreadable-active-project`](#unreadable-active-project) | Error | Auto-fixable |
 | [`weave-root-identity-conflict`](#weave-root-identity-conflict) / `registered-workweave` | Error | Auto-fixable |
 | [`weave-root-identity-conflict`](#weave-root-identity-conflict) / `marker-unverifiable`, `unwitnessed` | Error | Report-only |
-| [`unmigrated`](#unmigrated) / `marker-name`, `index-path`, `member-keys`, `discard-unrecognized`, `lock-driver`, `digests-format`, `op-record-schema`, `starting-state-refs`, `branch-records`, `history-unset` | Error | Migrated by `rwv doctor --migrate` |
+| [`unmigrated`](#unmigrated) / `marker-name`, `index-path`, `member-keys`, `discard-unrecognized`, `gita-integration`, `lock-driver`, `digests-format`, `op-record-schema`, `starting-state-refs`, `branch-records`, `history-unset` | Error | Migrated by `rwv doctor --migrate` |
 | [`unmigrated`](#unmigrated) / `below-floor` | Error | Report-only |
 | [`unreadable-holder`](#unreadable-holder) | Warning | Report-only by default (`--forget-gone-workspace`) |
 | [`unreadable-owned-state`](#unreadable-owned-state) | Error | Report-only |
@@ -821,6 +821,10 @@ State an earlier release wrote, which this release does not read until `rwv doct
 #### `discard-unrecognized`
 
 **Error. Migrated by `rwv doctor --migrate`.** A `discard-unrecognized` key in the `[workweave]` table of `rwv.toml`, and any `ignore-if-unknown` entry that names it. See [`discard-unrecognized`](./migrations.md#discard-unrecognized).
+
+#### `gita-integration`
+
+**Error. Migrated by `rwv doctor --migrate`.** A table `[integrations.gita]` in `rwv.toml`, on or off, for an integration rwv no longer has. See [`gita-integration`](./migrations.md#gita-integration).
 
 #### `lock-driver`
 

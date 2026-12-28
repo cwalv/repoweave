@@ -73,8 +73,8 @@ fn integration_names_are_not_respelled_outside_their_modules() {
     // The needles are the names the integrations return, not names typed here.
     let names: Vec<String> = builtin.iter().map(|b| b.name().to_string()).collect();
     assert!(
-        names.len() >= 8,
-        "expected the builtin registry to carry at least 8 integrations; \
+        names.len() >= 7,
+        "expected the builtin registry to carry at least 7 integrations; \
          got {}: {names:?}",
         names.len()
     );

@@ -1569,7 +1569,7 @@ fn an_unreadable_manifest_is_named_and_fixing_it_lets_the_run_proceed() {
     let pristine = std::fs::read_to_string(&manifest).unwrap();
     std::fs::write(
         &manifest,
-        format!("{pristine}[integrations.gita]\nenabled = \"false\"\n"),
+        format!("{pristine}[integrations.static-files]\nenabled = \"false\"\n"),
     )
     .unwrap();
 
@@ -1578,7 +1578,7 @@ fn an_unreadable_manifest_is_named_and_fixing_it_lets_the_run_proceed() {
     assert!(
         !refused.status.success()
             && err.contains("project demo's rwv.toml or rwv.lock did not load")
-            && err.contains("`enabled` in `[integrations.gita]`")
+            && err.contains("`enabled` in `[integrations.static-files]`")
             && !err.contains("--role"),
         "{err}"
     );

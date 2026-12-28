@@ -1203,3 +1203,85 @@ fn every_text_arm_migrates_a_crlf_working_file_and_leaves_it_crlf() {
     let done = migrate_under_autocrlf(&w.root);
     assert!(done.status.success(), "{}", said(&done));
 }
+
+/// The primary as an earlier release left it: `table` and one member in a
+/// committed `rwv.toml`, and beside it the two lists of gita's with their
+/// weave-root links, the one with paths of this weave ignored.
+fn with_gita(w: &Weave, table: &str, more: &str) -> PathBuf {
+    let manifest = w.project.join("rwv.toml");
+    let held = std::fs::read_to_string(&manifest).unwrap();
+    let member = "[repositories.\"local/owner/lib\"]\ntype = \"git\"\n\
+                  url = \"file:///nowhere\"\nbranch = \"main\"\nrole = \"owned\"\n";
+    std::fs::write(&manifest, format!("{held}\n{member}\n{table}")).unwrap();
+    std::fs::write(w.project.join(".git/info/exclude"), "/gita/repos.csv\n").unwrap();
+    for dir in [&w.root, &w.project] {
+        std::fs::create_dir(dir.join("gita")).unwrap();
+    }
+    let lib = common::under(
+        repoweave::path_spelling::resolve(&w.root).unwrap(),
+        "local/owner/lib",
+    );
+    let repos = w.project.join("gita/repos.csv");
+    std::fs::write(&repos, format!("{},lib,,\n{more}", lib.display())).unwrap();
+    std::fs::write(w.project.join("gita/groups.csv"), "owned:lib:\n").unwrap();
+    for name in ["repos.csv", "groups.csv"] {
+        repoweave::symlink::create(
+            &Path::new("../projects/web/gita").join(name),
+            &w.root.join("gita").join(name),
+            repoweave::symlink::LinkTarget::File,
+        )
+        .unwrap();
+    }
+    common::git_in(&w.project, &["add", "-A"]);
+    common::git_in(&w.project, &["commit", "-qm", "with gita"]);
+    repos
+}
+
+fn the_gita_table_goes(w: &Weave) {
+    let refused = rwv_at(&w.root, &["lock"]);
+    assert!(!refused.status.success(), "{}", said(&refused));
+    for words in [
+        "[integrations.gita]",
+        "an integration rwv no longer has",
+        "rwv doctor --migrate",
+    ] {
+        assert!(
+            said(&refused).contains(words),
+            "{words}: {}",
+            said(&refused)
+        );
+    }
+
+    let out = migrate(&w.root);
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(
+        said(&out).contains("[migrated] gita-integration"),
+        "{}",
+        said(&out)
+    );
+    let committed = common::git_in(&w.project, &["show", "HEAD:rwv.toml"]);
+    assert!(
+        committed.contains("local/owner/lib") && !committed.contains("gita"),
+        "{committed}"
+    );
+    assert_eq!(common::git_in(&w.project, &["status", "--short"]), "");
+    assert!(w.root.join("gita").symlink_metadata().is_err());
+    assert!(w.project.join("gita/groups.csv").is_file());
+}
+
+#[test]
+fn a_gita_table_that_is_on_goes_with_its_links_and_the_list_rwv_wrote() {
+    let w = weave();
+    let repos = with_gita(&w, "[integrations.gita]\nenabled = true\n", "");
+    the_gita_table_goes(&w);
+    assert!(!repos.exists());
+}
+
+#[test]
+fn a_gita_table_that_is_off_goes_and_a_list_with_a_row_of_the_persons_stays() {
+    let w = weave();
+    let mine = "/elsewhere/mine,mine,,\n";
+    let repos = with_gita(&w, "[integrations.gita]\nenabled = false\n", mine);
+    the_gita_table_goes(&w);
+    assert!(std::fs::read_to_string(repos).unwrap().ends_with(mine));
+}

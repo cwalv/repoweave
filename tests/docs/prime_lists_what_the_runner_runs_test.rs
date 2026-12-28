@@ -2,10 +2,10 @@
 //!
 //! The regression it exists for: prime read an `[integrations.<name>]` table
 //! without an `enabled` key as on, while the runner read the same table as the
-//! integration's own default. `[integrations.gita]` alone made prime tell an
-//! agent gita was enabled while `rwv doctor` raised no gita finding. Prime also
-//! walked only the tables the manifest wrote, so an integration that runs by
-//! default with no table at all was never listed.
+//! integration's own default, so an opt-in integration's bare table made prime
+//! tell an agent it was enabled while the runner left it off. Prime also walked
+//! only the tables the manifest wrote, so an integration that runs by default
+//! with no table at all was never listed.
 //!
 //! Every builtin integration is driven through each state its table can take —
 //! no table, a table without an `enabled` key, `enabled = true`, `enabled =

@@ -63,7 +63,7 @@ fn weave() -> Weave {
     std::fs::create_dir_all(&project).unwrap();
     common::git_in(&project, &["init", "-b", "main"]);
     common::set_up_lock_driver(&project);
-    std::fs::write(project.join(".gitignore"), "*.code-workspace\ngita/\n").unwrap();
+    std::fs::write(project.join(".gitignore"), "*.code-workspace\n").unwrap();
     std::fs::write(
         project.join("rwv.toml"),
         format!(

@@ -70,10 +70,6 @@ toml_edit = "0.22"
 # facade over the same `toml_edit` version already resolved here, so this adds
 # an API, not a second TOML parser.
 toml = "0.8"
-# For gita hardening: `csv` provides RFC-4180-compliant quoting so repo
-# paths containing commas, quotes, or newlines are emitted as valid CSV
-# rather than corrupting the output.
-csv = "1"
 # For recorded-digest verify of fully-owned generated files: rwv cannot
 # recompute ecosystem lockfile content (cargo/uv/npm own the generation and
 # it depends on registry state), so verify() compares on-disk content

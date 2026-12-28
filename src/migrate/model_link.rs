@@ -1,7 +1,7 @@
 use super::Arm;
 use rwv_model::migrate::Shape;
 
-/// The shape of the explorer's model that stands for `arm`. The two content
+/// The shape of the explorer's model that stands for `arm`. The content
 /// arms are one shape there: they are composed into one write.
 fn shape(arm: Arm) -> Shape {
     match arm {
@@ -9,7 +9,9 @@ fn shape(arm: Arm) -> Shape {
         Arm::IndexPath => Shape::Index,
         Arm::OpRecordSchema => Shape::ChoiceAfterHolds,
         Arm::StartingStateRefs => Shape::RefsAfterRecords,
-        Arm::MemberKeys | Arm::DiscardUnrecognized => Shape::CommittedContent,
+        Arm::MemberKeys | Arm::DiscardUnrecognized | Arm::GitaIntegration => {
+            Shape::CommittedContent
+        }
         Arm::LockDriver => Shape::Config,
         Arm::DigestsFormat => Shape::UncommittedContent,
         Arm::BranchRecords => Shape::Record,
@@ -24,7 +26,11 @@ fn arms(shape: Shape) -> &'static [Arm] {
         Shape::Index => &[Arm::IndexPath],
         Shape::ChoiceAfterHolds => &[Arm::OpRecordSchema],
         Shape::RefsAfterRecords => &[Arm::StartingStateRefs],
-        Shape::CommittedContent => &[Arm::MemberKeys, Arm::DiscardUnrecognized],
+        Shape::CommittedContent => &[
+            Arm::MemberKeys,
+            Arm::DiscardUnrecognized,
+            Arm::GitaIntegration,
+        ],
         Shape::Config => &[Arm::LockDriver],
         Shape::UncommittedContent => &[Arm::DigestsFormat],
         Shape::Record => &[Arm::BranchRecords],
@@ -61,8 +67,8 @@ fn every_arm_maps_to_a_shape_and_every_shape_to_its_arms_and_back() {
         .collect();
     assert_eq!(
         named.len(),
-        Arm::ALL.len() - 1,
-        "every arm but the one composed into another's write carries the model's name"
+        Arm::ALL.len() - 2,
+        "every arm but those composed into another's write carries the model's name"
     );
 }
 

@@ -1,5 +1,5 @@
 //! Every text file this repository tracks checks out LF on a host whose git
-//! converts line endings, and the only paths kept from that are named here.
+//! converts line endings.
 //!
 //! What reads this repository's bytes is not only a compiler: the suite scans
 //! its own sources and docs, `include_str!` embeds the docs in the binary, and
@@ -22,12 +22,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::common;
-
-/// The tracked paths that hold CRLF on purpose.
-const KEPT_FROM_LF: &[&str] = &[
-    "tests/fixtures/gita/groups.csv",
-    "tests/fixtures/gita/repos.csv",
-];
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -151,18 +145,16 @@ fn every_text_file_checks_out_lf_on_a_host_that_converts_line_endings() {
     );
 
     let dest = head.tmp.path().join("checkout");
-    let with_cr: BTreeSet<String> = head
+    let with_cr: Vec<String> = head
         .check_out(&dest, &tracked)
         .into_iter()
         .filter(|(_, bytes)| holds_cr(bytes))
         .map(|(path, _)| path)
         .collect();
-    let kept: BTreeSet<String> = KEPT_FROM_LF.iter().map(|p| (*p).to_owned()).collect();
-    assert_eq!(
-        with_cr, kept,
-        "a checkout under core.autocrlf=true wrote CR into the left-hand paths; \
-         every text file must check out LF, and a file that must hold CRLF is \
-         named in .gitattributes with -text and in KEPT_FROM_LF"
+    assert!(
+        with_cr.is_empty(),
+        "a checkout under core.autocrlf=true wrote CR into {with_cr:?}; every text file must \
+         check out LF"
     );
 }
 
@@ -182,7 +174,7 @@ fn the_same_checkout_without_the_declaration_converts() {
 }
 
 #[test]
-fn the_only_paths_kept_from_lf_are_the_named_crlf_fixtures() {
+fn no_path_is_kept_from_lf() {
     let head = HeadCheckout::new();
     let tracked = head.tracked();
     let input: Vec<u8> = tracked.iter().flat_map(|p| p.bytes().chain([0])).collect();
@@ -211,11 +203,9 @@ fn the_only_paths_kept_from_lf_are_the_named_crlf_fixtures() {
             kept.insert((*path).to_owned());
         }
     }
-    let named: BTreeSet<String> = KEPT_FROM_LF.iter().map(|p| (*p).to_owned()).collect();
-    assert_eq!(
-        kept, named,
-        "the paths .gitattributes keeps from `text eol=lf` must be exactly the \
-         named CRLF fixtures"
+    assert!(
+        kept.is_empty(),
+        ".gitattributes keeps {kept:?} from `text eol=lf`"
     );
 }
 

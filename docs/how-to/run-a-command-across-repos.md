@@ -104,6 +104,3 @@ behavior — is in the [`rwv each` reference](../reference/rwv-each.md).
   `rwv explain status`. It takes the same `--role` and `--repo` selectors, so
   `rwv status --json --role owned` lists only the repos `rwv each --role owned`
   would run in.
-- **gita.** The opt-in [gita integration](../reference/integrations/gita.md)
-  keeps `gita/repos.csv` and `gita/groups.csv` (grouped by role) in step with
-  the manifest, for `gita ll owned` and gita's tabular display.

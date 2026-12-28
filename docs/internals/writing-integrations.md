@@ -127,8 +127,8 @@ defense, never the only report.
   belongs to `activate`. An `Err` becomes `integration-failed` and stops the
   install hooks for that run.
 - **`per_weave_files`** — files whose content depends on this host or on
-  where the weave sits (gita's `repos.csv`, absolute paths; cargo-workspace's
-  wrapper config). A tracked file must read the same in every clone, so these
+  where the weave sits (cargo-workspace's wrapper config, pnpm's install
+  state). A tracked file must read the same in every clone, so these
   are never tracked: the activation that writes them adds each to the project
   repo's local ignore file, and untracks one the repo tracks from before in a
   commit of its own. Content that is the same everywhere is not per-weave.
@@ -283,8 +283,8 @@ the order everything runs in.
 - **Auto-detection over explicit config.** Where possible, detect whether there
   is work to do (`npm-workspaces` checks for repos with `package.json`) rather
   than requiring the user to opt in. Reserve explicit opt-in for cases where
-  auto-detection is not safe — `gita` is opt-in because it depends on an
-  external tool the user may not have installed.
+  auto-detection is not safe — `pnpm-workspaces` is opt-in because it acts on
+  the same `package.json` as `npm-workspaces`.
 - **No-op on no-match.** If auto-detection finds nothing, generate nothing and
   raise no error. Activation should succeed.
 

@@ -1039,8 +1039,7 @@ pub trait Integration {
     /// **fully owns** — rwv writes 100% of the content, no user-authored
     /// surface, whole-write and whole-delete safe, gitignore-eligible.
     ///
-    /// Examples: lockfiles (`Cargo.lock`, `package-lock.json`), gita CSVs,
-    /// a fully-owned `.code-workspace`.
+    /// Examples: lockfiles (`Cargo.lock`, `package-lock.json`).
     ///
     /// Every file here is symlinked from the weave root into the project
     /// directory, and each declaration states where its own write lands (see
@@ -1069,7 +1068,7 @@ pub trait Integration {
     /// `generated_files()` continues to participate in symlink surfacing
     /// unchanged. As each integration is ported, it
     /// moves the hybrid entries from `generated_files()` to `managed_files()`
-    /// explicitly. Integrations that have no hybrid files (e.g. gita) may
+    /// explicitly. Integrations that have no hybrid files may
     /// leave the default in place — the union of the two methods is what
     /// drives surfacing, so duplication is harmless.
     ///

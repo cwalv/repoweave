@@ -48,8 +48,8 @@ fn rwv(args: &[&str], cwd: &Path) -> (bool, String) {
 /// real cargo run would make every one of them need cargo on PATH.
 const LOCK: &str = "version = 4\n";
 
-/// A primary weave with one Rust member, `gita` and `static-files` enabled, and
-/// every integration's content authored and attested.
+/// A primary weave with one Rust member and `static-files` enabled, and every
+/// integration's content authored and attested.
 ///
 /// `notes.md` is the operator's own file, declared to `static-files` so it is
 /// surfaced. That integration authors nothing — it points at files the operator
@@ -77,8 +77,6 @@ fn weave(root: &Path) -> PathBuf {
          url = \"https://github.com/acme/lib.git\"\n\
          branch = \"main\"\n\
          role = \"owned\"\n\
-         \n[integrations.gita]\n\
-         enabled = true\n\
          \n[integrations.static-files]\n\
          enabled = true\n\
          files = [\"notes.md\"]\n",
@@ -103,7 +101,7 @@ fn weave(root: &Path) -> PathBuf {
     repoweave::owned_state::stamp_owned_digest(&project_dir, "Cargo.lock", LOCK.as_bytes())
         .unwrap();
 
-    for file in ["Cargo.toml", "Cargo.lock", "gita/repos.csv", "notes.md"] {
+    for file in ["Cargo.toml", "Cargo.lock", "app.code-workspace", "notes.md"] {
         assert!(
             project_dir.join(file).is_file(),
             "fixture: {file} should have been authored"
@@ -138,11 +136,12 @@ fn disabling_an_integration_reports_both_artifact_classes() {
     let tmp = common::tempdir().unwrap();
     let ws = weave(tmp.path());
     disable(&ws, "cargo-workspace");
-    disable(&ws, "gita");
+    disable(&ws, "vscode-workspace");
 
     let (_, report) = rwv(&["doctor"], &ws);
     assert!(
-        report.contains("cargo-workspace is disabled") && report.contains("gita is disabled"),
+        report.contains("cargo-workspace is disabled")
+            && report.contains("vscode-workspace is disabled"),
         "every disabled integration holding content must be named:\n{report}"
     );
     assert!(
@@ -150,8 +149,7 @@ fn disabling_an_integration_reports_both_artifact_classes() {
         "a marked region inside a file the operator co-owns is one class:\n{report}"
     );
     assert!(
-        report.contains("Cargo.lock (generated file)")
-            && report.contains("repos.csv (generated file)"),
+        report.contains("Cargo.lock (generated file)"),
         "a file rwv wrote whole is the other:\n{report}"
     );
     assert!(
@@ -177,16 +175,17 @@ fn doctor_fix_reports_the_finding_and_strips_nothing() {
     let ws = weave(tmp.path());
     let project_dir = ws.join("projects/app");
     disable(&ws, "cargo-workspace");
-    disable(&ws, "gita");
+    disable(&ws, "vscode-workspace");
 
-    let before: Vec<(PathBuf, String)> = ["Cargo.toml", "Cargo.lock", "gita/repos.csv"]
+    let before: Vec<(PathBuf, String)> = ["Cargo.toml", "Cargo.lock", "app.code-workspace"]
         .iter()
         .map(|f| (project_dir.join(f), read(&project_dir.join(f))))
         .collect();
 
     let (_, report) = rwv(&["doctor", "--fix"], &ws);
     assert!(
-        report.contains("cargo-workspace is disabled") && report.contains("gita is disabled"),
+        report.contains("cargo-workspace is disabled")
+            && report.contains("vscode-workspace is disabled"),
         "--fix must still report what it refuses to touch:\n{report}"
     );
     for (path, content) in &before {
@@ -212,12 +211,12 @@ fn materialize_strips_what_the_finding_named() {
     let ws = weave(tmp.path());
     let project_dir = ws.join("projects/app");
     disable(&ws, "cargo-workspace");
-    disable(&ws, "gita");
+    disable(&ws, "vscode-workspace");
 
     let (ok, report) = rwv(&["materialize"], &ws);
     assert!(ok, "materialize should succeed:\n{report}");
     assert!(
-        report.contains("Cargo.lock") && report.contains("repos.csv"),
+        report.contains("Cargo.lock") && report.contains("app.code-workspace"),
         "the operation must name what it removed, for an operator who never ran \
          doctor:\n{report}"
     );
@@ -227,9 +226,8 @@ fn materialize_strips_what_the_finding_named() {
         "a file rwv wrote whole is removed"
     );
     assert!(
-        !project_dir.join("gita/repos.csv").exists()
-            && !project_dir.join("gita/groups.csv").exists(),
-        "gita's CSVs are removed"
+        !project_dir.join("app.code-workspace").exists(),
+        "a shared file with nothing of the operator's in it is removed"
     );
     assert!(
         !ws.join("Cargo.lock").exists() && !ws.join("Cargo.toml").exists(),
@@ -312,6 +310,12 @@ fn an_unmarked_file_is_not_attributed_to_the_integration() {
         project_dir.join("Cargo.lock").exists(),
         "the lock of a workspace rwv did not author is not rwv's to remove"
     );
+    for link in ["Cargo.toml", "Cargo.lock"] {
+        assert!(
+            ws.join(link).symlink_metadata().is_err(),
+            "the weave-root link {link} is rwv's and goes with the integration"
+        );
+    }
 }
 
 /// The control. Everything enabled is the state this scan must be silent in,
@@ -335,7 +339,7 @@ fn nothing_is_reported_or_stripped_while_the_integrations_are_enabled() {
         !materialized.contains("[stripped]"),
         "materialize must strip nothing while every integration is enabled:\n{materialized}"
     );
-    for file in ["Cargo.toml", "Cargo.lock", "gita/repos.csv", "notes.md"] {
+    for file in ["Cargo.toml", "Cargo.lock", "app.code-workspace", "notes.md"] {
         assert!(
             project_dir.join(file).is_file(),
             "{file} must survive a materialize with nothing disabled"
@@ -353,7 +357,7 @@ fn nothing_is_reported_or_stripped_while_the_integrations_are_enabled() {
 fn the_finding_reaches_the_json_surface_marked_unfixable() {
     let tmp = common::tempdir().unwrap();
     let ws = weave(tmp.path());
-    disable(&ws, "gita");
+    disable(&ws, "vscode-workspace");
 
     let output = common::rwv()
         .args(["doctor", "--json"])
@@ -370,7 +374,7 @@ fn the_finding_reaches_the_json_surface_marked_unfixable() {
         .find(|issue| issue["kind"] == "disabled-integration-artifact")
         .unwrap_or_else(|| panic!("the finding must arrive on --json:\n{parsed:#}"));
 
-    assert_eq!(found["integration"], "gita");
+    assert_eq!(found["integration"], "vscode-workspace");
     assert_eq!(
         found["safe_to_fix"], false,
         "an agent must be told this one is not waiting on --fix:\n{found:#}"
@@ -380,203 +384,6 @@ fn the_finding_reaches_the_json_surface_marked_unfixable() {
             .as_str()
             .is_some_and(|m| m.contains("rwv materialize")),
         "the remedy must travel with the finding:\n{found:#}"
-    );
-}
-
-/// The pen test for the whole-file class, which needed a different answer from
-/// the region class rather than the same one.
-///
-/// A hybrid file proves rwv's authorship with a marker. A file rwv writes whole
-/// has no marker to carry — and presence at the declared path is not evidence,
-/// because keeping a hand-written `gita/repos.csv` is a reason to disable this
-/// integration in the first place. Attributing it by location would make the
-/// remedy delete exactly what the config change was protecting.
-///
-/// The weave root itself surfaces this file through a link that is rwv's own
-/// creation rather than the operator's, though: unlike the file, that link is
-/// removed, and materialize's own output must not name the file either, on
-/// the same "would propose deleting it" grounds as doctor's report.
-#[test]
-fn a_hand_authored_whole_file_is_not_attributed_to_the_integration() {
-    let tmp = common::tempdir().unwrap();
-    let ws = weave(tmp.path());
-    let project_dir = ws.join("projects/app");
-    disable(&ws, "gita");
-
-    let mine = "path,name,flags\n/elsewhere/mine,mine,\n";
-    std::fs::write(project_dir.join("gita/repos.csv"), mine).unwrap();
-
-    let (_, report) = rwv(&["doctor"], &ws);
-    assert!(
-        !report.contains("gita/repos.csv"),
-        "a CSV rwv did not write must not be named as its artifact:\n{report}"
-    );
-
-    let link = ws.join("gita/repos.csv");
-    assert!(
-        link.symlink_metadata().is_ok(),
-        "fixture: the weave root must still surface the pre-disable link"
-    );
-
-    let (ok, materialized) = rwv(&["materialize"], &ws);
-    assert!(ok, "materialize should succeed:\n{materialized}");
-    assert!(
-        !materialized.contains("gita/repos.csv"),
-        "the operator's file must not be named under this remedy either:\n{materialized}"
-    );
-    assert_eq!(
-        read(&project_dir.join("gita/repos.csv")),
-        mine,
-        "the operator's own file must survive the verb whose job is removal"
-    );
-    assert!(
-        link.symlink_metadata().is_err(),
-        "rwv's own surfacing link must not survive stranded, even though the file it \
-         pointed at does"
-    );
-}
-
-/// The other half of the same predicate, so it is a discriminator rather than a
-/// blanket refusal: the CSV rwv actually authored is still named and still
-/// removed. Without this arm, an implementation that attributed nothing at all
-/// would pass the test above.
-///
-/// The control for the link-removal behavior too: here the file is rwv's, so
-/// both it and the link that surfaced it go, unlike the hand-authored case
-/// where only the link does.
-#[test]
-fn the_csv_rwv_authored_is_still_named_and_removed() {
-    let tmp = common::tempdir().unwrap();
-    let ws = weave(tmp.path());
-    let project_dir = ws.join("projects/app");
-    disable(&ws, "gita");
-
-    let (_, report) = rwv(&["doctor"], &ws);
-    assert!(
-        report.contains("gita/repos.csv"),
-        "content rwv wrote is content rwv owns:\n{report}"
-    );
-
-    let link = ws.join("gita/repos.csv");
-    assert!(
-        link.symlink_metadata().is_ok(),
-        "fixture: the weave root must surface the link before materialize runs"
-    );
-
-    let (ok, materialized) = rwv(&["materialize"], &ws);
-    assert!(ok, "materialize should succeed:\n{materialized}");
-    assert!(
-        !project_dir.join("gita/repos.csv").exists(),
-        "and it is removed"
-    );
-    assert!(
-        link.symlink_metadata().is_err(),
-        "the link goes with the content it surfaced"
-    );
-}
-
-/// An rwv-authored CSV the operator then edited is theirs from that moment on.
-///
-/// The edit is what a marker's absence means one class over: rwv's content is
-/// no longer what is in the file. Reporting it would offer to delete an edit,
-/// and rwv cannot tell a deliberate edit from an accident — the same fork A2
-/// refuses at, reached from the other side.
-///
-/// Same link-removal obligation as the hand-authored case: the edit makes the
-/// file the operator's, but the link stays rwv's to clean up, and silently.
-#[test]
-fn an_edited_whole_file_stops_being_the_integrations() {
-    let tmp = common::tempdir().unwrap();
-    let ws = weave(tmp.path());
-    let project_dir = ws.join("projects/app");
-    disable(&ws, "gita");
-
-    let edited = format!(
-        "{}/tmp/extra,extra,\n",
-        read(&project_dir.join("gita/repos.csv"))
-    );
-    std::fs::write(project_dir.join("gita/repos.csv"), &edited).unwrap();
-
-    let (_, report) = rwv(&["doctor"], &ws);
-    assert!(
-        !report.contains("gita/repos.csv"),
-        "an edited file is no longer rwv's content:\n{report}"
-    );
-
-    let link = ws.join("gita/repos.csv");
-    assert!(
-        link.symlink_metadata().is_ok(),
-        "fixture: the weave root must still surface the pre-disable link"
-    );
-
-    let (ok, materialized) = rwv(&["materialize"], &ws);
-    assert!(ok, "materialize should succeed");
-    assert!(
-        !materialized.contains("gita/repos.csv"),
-        "the edited file must not be named under this remedy either:\n{materialized}"
-    );
-    assert_eq!(
-        read(&project_dir.join("gita/repos.csv")),
-        edited,
-        "the edit must survive"
-    );
-    assert!(
-        link.symlink_metadata().is_err(),
-        "rwv's own surfacing link must not survive stranded, even though the edit does"
-    );
-}
-
-/// The wider input the unconditional link removal exists for: not one
-/// hand-authored file among several, but every file the integration ever
-/// wrote — so `owned_paths_on_disk` returns nothing at all and this
-/// integration never appears in `disabled_integration_artifacts`'s output.
-/// The per-artifact loop above therefore never runs for it, and the
-/// unconditional link pass is the only thing that can still find its links.
-#[test]
-fn a_disabled_integration_with_nothing_left_on_disk_still_loses_its_links() {
-    let tmp = common::tempdir().unwrap();
-    let ws = weave(tmp.path());
-    let project_dir = ws.join("projects/app");
-    disable(&ws, "gita");
-
-    let mine_repos = "path,name,flags\n/elsewhere/mine,mine,\n";
-    let mine_groups = "group,repos\nmine,mine\n";
-    std::fs::write(project_dir.join("gita/repos.csv"), mine_repos).unwrap();
-    std::fs::write(project_dir.join("gita/groups.csv"), mine_groups).unwrap();
-
-    let (_, report) = rwv(&["doctor"], &ws);
-    assert!(
-        !report.contains("gita is disabled"),
-        "an integration with nothing left on disk holds no artifact to name:\n{report}"
-    );
-
-    let repos_link = ws.join("gita/repos.csv");
-    let groups_link = ws.join("gita/groups.csv");
-    assert!(
-        repos_link.symlink_metadata().is_ok() && groups_link.symlink_metadata().is_ok(),
-        "fixture: the weave root must still surface both pre-disable links"
-    );
-
-    let (ok, materialized) = rwv(&["materialize"], &ws);
-    assert!(ok, "materialize should succeed:\n{materialized}");
-    assert!(
-        !materialized.contains("gita/repos.csv") && !materialized.contains("gita/groups.csv"),
-        "neither file may be named under this remedy either:\n{materialized}"
-    );
-    assert_eq!(
-        read(&project_dir.join("gita/repos.csv")),
-        mine_repos,
-        "the operator's repos.csv must survive byte-identical"
-    );
-    assert_eq!(
-        read(&project_dir.join("gita/groups.csv")),
-        mine_groups,
-        "the operator's groups.csv must survive byte-identical"
-    );
-    assert!(
-        repos_link.symlink_metadata().is_err() && groups_link.symlink_metadata().is_err(),
-        "both stranded links must be gone even though disabled_integration_artifacts \
-         never listed gita among what it found"
     );
 }
 

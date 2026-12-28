@@ -704,15 +704,11 @@ fn land_retire_clean_path_deletes_workweave() {
 
     // Gitignore activation-generated artifacts in the project repo before
     // creating the workweave. Without this, the workweave's project worktree
-    // ends up with untracked files (`{project}.code-workspace`, `gita/`) that
-    // the dirty check counts as uncommitted state, which --retire
+    // ends up with an untracked `{project}.code-workspace` that the dirty check
+    // counts as uncommitted state, which --retire
     // honors. A real project would gitignore these (or commit them);
     // the test fixture is just minimal-by-default.
-    std::fs::write(
-        main.project_dir.join(".gitignore"),
-        "*.code-workspace\ngita/\n",
-    )
-    .unwrap();
+    std::fs::write(main.project_dir.join(".gitignore"), "*.code-workspace\n").unwrap();
     common::git_in(&main.project_dir, &["add", ".gitignore"]);
     common::git_in(
         &main.project_dir,

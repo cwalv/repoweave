@@ -147,7 +147,7 @@ impl Weave {
         std::fs::write(project.join(".tool/a.md"), "a\n").unwrap();
         std::fs::write(
             project.join(".gitignore"),
-            "*.code-workspace\ngita/\n*.log\ncache/\n",
+            "*.code-workspace\n*.log\ncache/\n",
         )
         .unwrap();
         std::fs::write(project.join("rwv.toml"), manifest).unwrap();

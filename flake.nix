@@ -33,9 +33,6 @@
 
             # Git (tests need it)
             git
-
-            # gita (multi-repo dashboard)
-            gita
           ];
 
           shellHook = ''
@@ -46,7 +43,6 @@
             echo "  npm   $(npm --version 2>/dev/null)"
             echo "  pnpm  $(pnpm --version 2>/dev/null)"
             echo "  uv    $(uv --version 2>/dev/null | cut -d' ' -f2)"
-            echo "  gita  $(gita --version 2>/dev/null || echo 'available')"
           '';
         };
       }

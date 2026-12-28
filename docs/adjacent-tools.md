@@ -42,7 +42,6 @@ Place `.mise.toml` in the project directory and use the `static-files` integrati
 ```bash
 # .envrc
 use mise                                      # activate toolchain versions
-export GITA_PROJECT_HOME="$PWD"               # gita reads $GITA_PROJECT_HOME/gita/
 ```
 
 Place `.envrc` in the project directory and use the `static-files` integration to symlink it to the weave root on activation. See [static-files — environment activation](reference/integrations/static-files.md#environment-activation-envrc).

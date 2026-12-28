@@ -160,7 +160,7 @@ machinery with the others through the modules below.
 | `vcs` (`src/vcs.rs`) | The `Vcs` trait, its witness and destroy-proof types, and `VcsError`. §6.1. |
 | `git` (`src/git.rs`) | The one implementor, `GitVcs`, plus `git_command()`. |
 | `integration` (`src/integration.rs`) | The `Integration` trait, `IntegrationContextBase` and `IntegrationContext`; the finding vocabulary `Issue` / `IssueKind` / `MemberIncompatibility` the trait returns. §6.2. |
-| `integrations/` | Eight built-in implementors plus `merge.rs`, the managed-file merge engine they share. |
+| `integrations/` | Seven built-in implementors plus `merge.rs`, the managed-file merge engine they share. |
 | `integration_runner` (`src/integration_runner.rs`) | The lifecycle driver: enablement, error containment, and the six entry points that call the trait. |
 | `plugins` (`src/plugins.rs`) | External-subcommand discovery and dispatch. §6.4. |
 | `tool_program` (`src/tool_program.rs`) | `ToolProgram`: one `PATH` lookup, absolutized, that the install hooks, go-work and plugin dispatch spawn from. `rwv each` has its own, because that binary never names the library. |
@@ -667,9 +667,9 @@ machine rather than about `rwv.toml` — `cargo-workspace`'s `rustc-wrapper`
 key — to this host's answer at every materialization that runs the hooks,
 ahead of surfacing.
 
-Eight built-in implementors, all unit structs, returned in fixed order by
+Seven built-in implementors, all unit structs, returned in fixed order by
 `builtin_integrations()` (`src/integrations/mod.rs`): `npm-workspaces`,
-`pnpm-workspaces`, `go-work`, `uv-workspace`, `cargo-workspace`, `gita`,
+`pnpm-workspaces`, `go-work`, `uv-workspace`, `cargo-workspace`,
 `vscode-workspace`, `static-files`.
 
 **There is no registry.** No map, no dynamic loading. The set is the fixed
@@ -714,9 +714,8 @@ published at
 The other ownership axis is not here. Attesting a **fully-owned** generated
 file — one rwv cannot recompute, so drift can only be detected against a
 recorded digest — is `owned_state` (§2). The two axes are independent:
-`cargo-workspace` is on both, `vscode-workspace` merges a hybrid file with no
-generated one to attest, and `gita` writes its CSVs whole without attesting
-them, because rwv derives their content and can simply rewrite it. That is why
+`cargo-workspace` is on both, and `vscode-workspace` merges a hybrid file with no
+generated one to attest. That is why
 `owned_state` is a core service `activate`, `check` and `workweave` consume
 directly rather than a second helper under `integrations/`.
 

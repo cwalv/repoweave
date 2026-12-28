@@ -16,7 +16,7 @@ rwv integration set <name> <key> <value|--unset> [--project <name>] [--no-materi
 ```
 
 - `<name>` is an integration as `[integrations.<name>]` names it: `npm-workspaces`,
-  `pnpm-workspaces`, `go-work`, `uv-workspace`, `cargo-workspace`, `gita`,
+  `pnpm-workspaces`, `go-work`, `uv-workspace`, `cargo-workspace`,
   `vscode-workspace` or `static-files`. A name no built-in integration has is
   refused (`unknown-integration-setting`), listing the accepted ones.
 - `set-enabled` writes `enabled`. Turning an integration on authors the managed
@@ -57,10 +57,10 @@ the key this verb changed, and the files that change newly surfaces (a
 
 ## Examples
 
-Turn the gita integration on and author its files:
+Turn the vscode-workspace integration on and author its file:
 
 ```
-rwv integration set-enabled gita true
+rwv integration set-enabled vscode-workspace true
 ```
 
 Name the files static-files surfaces at the weave root:

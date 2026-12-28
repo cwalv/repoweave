@@ -880,7 +880,7 @@ fn audit_hooked_activation(node: &str, node_integrations: &str) {
         ws.join("projects/app/rwv.toml"),
         format!(
             "[repositories.\"github/acme/everything\"]\ntype = \"git\"\nurl = \"https://github.com/acme/everything.git\"\nbranch = \"main\"\nrole = \"owned\"\n\n\
-         [integrations.gita]\nenabled = true\n{node_integrations}"
+         {node_integrations}"
         ),
     )
     .unwrap();
@@ -899,7 +899,6 @@ fn audit_hooked_activation(node: &str, node_integrations: &str) {
     write_shim(&bin, "npm", &log, "");
     write_shim(&bin, "pnpm", &log, "[ \"$1\" = --version ] && echo 99.0.0");
     write_shim(&bin, "uv", &log, "");
-    write_shim(&bin, "gita", &log, "");
     write_shim(&bin, "go", &log, "");
 
     let path = format!(
@@ -954,7 +953,6 @@ fn audit_hooked_activation(node: &str, node_integrations: &str) {
             || call == "pnpm install"
             || call == "pnpm --version"
             || call == "uv sync"
-            || call == "gita"
     };
     let unexpected: Vec<&String> = invocations.iter().filter(|c| !allowed(c)).collect();
     assert!(
@@ -967,39 +965,6 @@ fn audit_hooked_activation(node: &str, node_integrations: &str) {
         assert!(
             invocations.iter().any(|c| c.starts_with(tool)),
             "{tool} should have been reached by this activation:\n{invocations:#?}\n{report}"
-        );
-    }
-}
-
-/// gita's activation writes its own CSV inventory and runs no ecosystem tool,
-/// so there is no pin for it to move.
-#[test]
-fn gita_activation_produces_no_lockfile() {
-    let tmp = common::tempdir().unwrap();
-    let root = tmp.path().to_path_buf();
-    write_file(&root, "github/acme/server/Cargo.toml", "");
-
-    let manifest = make_manifest(&[("github/acme/server", Role::Owned)]);
-    let project = ProjectName::new("test-project").unwrap();
-    let config = IntegrationConfig::from_toml("enabled = true");
-    let cache = HashMap::new();
-    std::fs::create_dir_all(root.join("projects/test-project")).unwrap();
-    let session = WorkspaceSession::new(&root);
-    let base = IntegrationContextBase::new(&session, &project, &cache, None);
-    let ctx = base.build_context(&config, &manifest);
-
-    let integration = repoweave::integrations::Gita;
-    integration
-        .activate(&ctx)
-        .expect("gita activation should succeed");
-    integration
-        .activate_hook(&ctx)
-        .expect("gita hook should succeed");
-
-    for lock in ["Cargo.lock", "package-lock.json", "uv.lock", "go.work.sum"] {
-        assert!(
-            !root.join(lock).exists() && !ctx.output_dir().join(lock).exists(),
-            "gita activation produced {lock}, which it has no business writing"
         );
     }
 }

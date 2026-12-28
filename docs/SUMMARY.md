@@ -88,7 +88,6 @@
   - [go-work](./reference/integrations/go-work.md)
   - [uv-workspace](./reference/integrations/uv-workspace.md)
   - [cargo-workspace](./reference/integrations/cargo-workspace.md)
-  - [gita](./reference/integrations/gita.md)
   - [vscode-workspace](./reference/integrations/vscode-workspace.md)
   - [static-files](./reference/integrations/static-files.md)
 

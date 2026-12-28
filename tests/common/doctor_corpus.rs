@@ -635,6 +635,13 @@ pub fn corpus() -> Vec<CheckViolation> {
         },
         CheckViolation::Unmigrated {
             site: Unmigrated {
+                sub_kind: Earlier::Arm(Arm::GitaIntegration),
+                place: WirePath::of(&path("/ws/projects/proj/rwv.toml")),
+                standing: Standing::ToDo,
+            },
+        },
+        CheckViolation::Unmigrated {
+            site: Unmigrated {
                 sub_kind: Earlier::Arm(Arm::LockDriver),
                 place: WirePath::of(&path("/ws/projects/proj/rwv.toml")),
                 standing: Standing::ToDo,

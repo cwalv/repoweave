@@ -810,32 +810,6 @@ fn uv_workspace_generated_files() {
 }
 
 #[test]
-fn gita_generated_files() {
-    use repoweave::integrations::Gita;
-
-    let repos: Vec<(
-        repoweave::manifest::RepoPath,
-        repoweave::manifest::RepoEntry,
-    )> = vec![];
-    let project = ProjectName::new("test-project").unwrap();
-    let config = IntegrationConfig::default();
-    let cache = HashMap::new();
-    let manifest = manifest_of(repos);
-    let session = WorkspaceSession::new(Path::new("/workspace"));
-    let base = IntegrationContextBase::new(&session, &project, &cache, None);
-    let ctx = base.build_context(&config, &manifest);
-
-    let files = Gita.generated_files(&ctx);
-    assert_eq!(
-        files,
-        vec![
-            SurfacedFile::written_at_source("gita/repos.csv"),
-            SurfacedFile::written_at_source("gita/groups.csv")
-        ]
-    );
-}
-
-#[test]
 fn vscode_workspace_generated_files_includes_project_name() {
     use repoweave::integrations::VscodeWorkspace;
 

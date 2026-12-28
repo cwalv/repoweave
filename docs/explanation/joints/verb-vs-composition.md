@@ -420,14 +420,11 @@ collect output.
 Three nos. This is exactly the failure mode the principle is built
 to prevent. The composition shape (`rwv status --json | jq -r
 '.repos[].absolute_path' | xargs -I{} bash -c '...'`) is well-developed
-elsewhere; `gita super owned <cmd>` (backed by the generated `gita/repos.csv`
-and `gita/groups.csv` files) is the showcase integration for
-users who want the summary sugar. None of it needs to live in rwv
-core.
+elsewhere, and `gita super <cmd>` has the summary sugar. None of it needs to
+live in rwv core.
 
 **Verdict:** firmly fails the gate. Document in the
-"run-a-command-across-repos" how-to and call out `gita` as the
-opt-in summary sugar.
+"run-a-command-across-repos" how-to.
 
 **The third answer.** Besides core verb and shell composition, the gate has a
 third outcome for this class of operation: a plugin. `rwv-each`, a plugin that

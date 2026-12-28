@@ -600,7 +600,7 @@ impl<'a> ProjectFiles<'a> {
     }
 
     /// The integration that writes the whole of this file, and since when.
-    fn writer_of(&self, path: &str) -> Option<(usize, Integration)> {
+    fn writer_of(&self, path: &str) -> Option<Integration> {
         (0..self.integrations.len()).find_map(|n| {
             let state = self.integration_state(n)?;
             let manifest = match state {
@@ -610,7 +610,7 @@ impl<'a> ProjectFiles<'a> {
             let generated = self.in_context(n, manifest, None, |ctx| {
                 names(self.integrations[n].generated_files(ctx))
             });
-            generated.contains(path).then_some((n, state))
+            generated.contains(path).then_some(state)
         })
     }
 
@@ -628,16 +628,12 @@ impl<'a> ProjectFiles<'a> {
                 return Ok(WouldWrite::RwvsOwn { now: None })
             }
             Written::File(_) => {
-                let Some((n, integration)) = self.writer_of(path) else {
-                    return Ok(WouldWrite::Nothing);
-                };
-                let now = match integration {
-                    Integration::GoesOffInThisRun => None,
-                    _ => self.rehearsed(n, path, None)?,
-                };
-                return Ok(WouldWrite::Generated {
-                    integration,
-                    now: now.map(|text| Digest::of(&text)),
+                return Ok(match self.writer_of(path) {
+                    Some(integration) => WouldWrite::Generated {
+                        integration,
+                        now: None,
+                    },
+                    None => WouldWrite::Nothing,
                 });
             }
             Written::Region(at) => &at.region,
@@ -1113,8 +1109,7 @@ mod tests {
 
     fn everything_on() -> Manifest {
         manifest(
-            "[integrations.gita]\nenabled = true\n\
-             [integrations.npm-workspaces]\nenabled = true\n\
+            "[integrations.npm-workspaces]\nenabled = true\n\
              [integrations.pnpm-workspaces]\nenabled = true\n",
         )
     }
@@ -1277,7 +1272,7 @@ mod tests {
             assert_eq!(project.would_write(&region).unwrap(), expected, "{path}");
             assert!(versions.file.is_some(), "{path}");
         }
-        assert_eq!(project.differing().len(), SHARED.len() + 2);
+        assert_eq!(project.differing().len(), SHARED.len());
     }
 
     #[test]
@@ -1365,9 +1360,6 @@ mod tests {
             project.last_wrote(&region).unwrap();
             project.would_write(&project.file(path)).unwrap();
         }
-        project
-            .would_write(&project.file("gita/repos.csv"))
-            .unwrap();
         assert_eq!(everything_below(project.root.path()), before);
     }
 
@@ -1662,16 +1654,9 @@ mod tests {
     }
 
     #[test]
-    fn a_whole_file_is_known_by_its_record_and_by_what_would_be_written() {
+    fn a_whole_file_is_known_by_its_record() {
         let project = Project::new();
         project.authored();
-        let groups = std::fs::read(project.dir().join("gita/groups.csv")).unwrap();
-        let expected = WouldWrite::Generated {
-            integration: Integration::WasOn,
-            now: Some(Digest::of(&groups)),
-        };
-        let groups = project.file("gita/groups.csv");
-        assert_eq!(project.would_write(&groups).unwrap(), expected);
         let of_a_tool = WouldWrite::Generated {
             integration: Integration::WasOn,
             now: None,
@@ -1761,9 +1746,6 @@ mod tests {
             assert_ne!(last, as_it_stands(&project), "{path}");
             project.change(path, to, from);
         }
-        let groups = std::fs::read_to_string(project.dir().join("gita/groups.csv")).unwrap();
-        let last = project.last_wrote(&project.file("gita/groups.csv"));
-        assert_eq!(last.unwrap(), written(&groups));
         let of_a_tool = project.last_wrote(&project.file("Cargo.lock")).unwrap();
         assert_eq!(of_a_tool, LastWrote::NoRecord);
 

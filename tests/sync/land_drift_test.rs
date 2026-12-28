@@ -3714,7 +3714,7 @@ const SWEPT: &[(&str, &[&[&str]])] = &[
     ),
     (
         "integration set-enabled",
-        &[&["integration", "set-enabled", "gita", "true"]],
+        &[&["integration", "set-enabled", "static-files", "true"]],
     ),
     (
         "integration swap",

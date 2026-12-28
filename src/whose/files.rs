@@ -1264,12 +1264,18 @@ mod tests {
             ("hidden", hidden),
             ("Cargo.lock", whole("old", "old", "updated")),
             (".env", ignored()),
-            ("gita/repos.csv", ignored()),
+            ("package-lock.json", ignored()),
         ]);
-        for path in ["Cargo.lock", "gita/repos.csv"] {
+        for path in ["Cargo.lock", "package-lock.json"] {
             generates(&mut facts, file(path), Integration::WasOn, None);
         }
-        let paths = ["edited", "hidden", "Cargo.lock", ".env", "gita/repos.csv"];
+        let paths = [
+            "edited",
+            "hidden",
+            "Cargo.lock",
+            ".env",
+            "package-lock.json",
+        ];
         for path in paths {
             facts.standing.read(at(path), Standing::File);
         }
@@ -1289,7 +1295,7 @@ mod tests {
                 keep([persons_edit("hidden")]),
                 keep([persons_edit("Cargo.lock")]),
                 keep([Kept::Persons(Persons::Ignored(at(".env")))]),
-                named([Noted::IgnoredGoes(at("gita/repos.csv"))]),
+                named([Noted::IgnoredGoes(at("package-lock.json"))]),
             ]
         );
     }
@@ -1411,17 +1417,21 @@ mod tests {
     #[test]
     fn a_generated_file_that_git_ignores_goes_named_only_where_its_integration_was_on() {
         let on = |integration| {
-            let mut facts = holding([("gita/repos.csv", ignored())]);
-            generates(&mut facts, file("gita/repos.csv"), integration, None);
-            facts.standing.read(at("gita/repos.csv"), Standing::File);
+            let mut facts = holding([("package-lock.json", ignored())]);
+            generates(&mut facts, file("package-lock.json"), integration, None);
+            facts.standing.read(at("package-lock.json"), Standing::File);
             facts
         };
         let deeds = [PathDeed::ToolWrites, PathDeed::Goes, PathDeed::Repaired];
         for integration in [Integration::WasOn, Integration::GoesOffInThisRun] {
             for deed in deeds.clone() {
                 assert_eq!(
-                    one(&on(integration), path("gita/repos.csv", deed), &no_word()),
-                    named([Noted::IgnoredGoes(at("gita/repos.csv"))])
+                    one(
+                        &on(integration),
+                        path("package-lock.json", deed),
+                        &no_word()
+                    ),
+                    named([Noted::IgnoredGoes(at("package-lock.json"))])
                 );
             }
         }
@@ -1429,10 +1439,10 @@ mod tests {
         assert_eq!(
             one(
                 &switched_on,
-                path("gita/repos.csv", PathDeed::ToolWrites),
+                path("package-lock.json", PathDeed::ToolWrites),
                 &no_word()
             ),
-            keep([Kept::Persons(Persons::Ignored(at("gita/repos.csv")))])
+            keep([Kept::Persons(Persons::Ignored(at("package-lock.json")))])
         );
     }
 
@@ -1461,21 +1471,17 @@ mod tests {
 
     #[test]
     fn what_stood_at_the_paths_of_an_integration_switched_on_is_kept_as_the_persons() {
-        let mut facts = holding([("gita/groups.csv", whole("", "", "mine"))]);
+        let mut facts = holding([("Cargo.lock", whole("", "", "mine"))]);
         generates(
             &mut facts,
-            file("gita/groups.csv"),
+            file("Cargo.lock"),
             Integration::GoesOnInThisRun,
             None,
         );
-        facts.standing.read(at("gita/groups.csv"), Standing::File);
+        facts.standing.read(at("Cargo.lock"), Standing::File);
         assert_eq!(
-            one(
-                &facts,
-                path("gita/groups.csv", PathDeed::ToolWrites),
-                &no_word()
-            ),
-            keep([persons_edit("gita/groups.csv")])
+            one(&facts, path("Cargo.lock", PathDeed::ToolWrites), &no_word()),
+            keep([persons_edit("Cargo.lock")])
         );
     }
 

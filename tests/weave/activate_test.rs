@@ -627,9 +627,8 @@ fn deactivate_descends_into_nondir_registry_subtrees() {
     // a user's `docs/package.json` symlink). That predicate is replaced; the
     // new behavior preserves user-owned paths. We assert the new contract.
     //
-    // We use the `gita` integration (enabled in this project's rwv.toml
-    // via `integrations:`) to get a *real* nested owned path
-    // (`gita/repos.csv`), so the descent-into-subdirectory leg is exercised
+    // `static-files` surfaces a nested file, `docs/shared.md`, so the
+    // descent-into-subdirectory leg is exercised
     // with an actually-owned name.
     use repoweave::symlink::{create as symlink_to, LinkTarget};
 
@@ -637,11 +636,11 @@ fn deactivate_descends_into_nondir_registry_subtrees() {
     let ws = make_workspace(tmp.path());
     let project_dir = ws.join("projects/web-app");
     std::fs::create_dir_all(&project_dir).unwrap();
-    // Manifest enables gita so its `gita/repos.csv` + `gita/groups.csv` are
-    // in the owned set; we don't care about their actual content here.
+    std::fs::create_dir(project_dir.join("docs")).unwrap();
+    std::fs::write(project_dir.join("docs/shared.md"), "shared\n").unwrap();
     std::fs::write(
         project_dir.join("rwv.toml"),
-        "[repositories.\"github/acme/server\"]\ntype = \"git\"\nurl = \"https://github.com/test/server.git\"\nbranch = \"main\"\nrole = \"owned\"\n\n[integrations.gita]\nenabled = true\n",
+        "[repositories.\"github/acme/server\"]\ntype = \"git\"\nurl = \"https://github.com/test/server.git\"\nbranch = \"main\"\nrole = \"owned\"\n\n[integrations.static-files]\nenabled = true\nfiles = [\"docs/shared.md\"]\n",
     )
     .unwrap();
     std::fs::create_dir_all(ws.join("github/acme/server")).unwrap();
@@ -654,50 +653,50 @@ fn deactivate_descends_into_nondir_registry_subtrees() {
         &ctx,
     );
 
-    // Activate to refresh top-level + nested gita symlinks (context mode).
+    // Activate to refresh top-level + nested symlinks (context mode).
     rwv()
         .args(["activate", "web-app", "--no-materialize"])
         .current_dir(&ws)
         .assert()
         .success();
 
-    // The framework should have produced gita/repos.csv as a symlink under
+    // The framework should have produced docs/shared.md as a symlink under
     // a subdirectory — proving the create path descends.
-    let gita_csv = ws.join("gita/repos.csv");
+    let shared = ws.join("docs/shared.md");
     assert!(
-        gita_csv.symlink_metadata().is_ok(),
-        "gita/repos.csv symlink should have been created (descent on create path)"
+        shared.symlink_metadata().is_ok(),
+        "docs/shared.md symlink should have been created (descent on create path)"
     );
 
-    // Plant a user-owned symlink at `gita/extras.txt` pointing into the
+    // Plant a user-owned symlink at `docs/extras.txt` pointing into the
     // project — `extras.txt` is NOT in any integration's owned set.
     // Under the owner-scoped predicate this MUST be preserved: don't reap
     // what we don't own.
-    let user_relative_target = std::path::PathBuf::from("../projects/web-app/gita/extras.txt");
-    let user_nested_link = ws.join("gita/extras.txt");
+    let user_relative_target = std::path::PathBuf::from("../projects/web-app/docs/extras.txt");
+    let user_nested_link = ws.join("docs/extras.txt");
     symlink_to(&user_relative_target, &user_nested_link, LinkTarget::File).unwrap();
 
     // And plant a symlink inside `github/` — it must NOT be removed
     // because the sweep refuses to descend into registry dirs.
-    let registry_target = std::path::PathBuf::from("../projects/web-app/gita/repos.csv");
+    let registry_target = std::path::PathBuf::from("../projects/web-app/docs/shared.md");
     let registry_link = ws.join("github/squat.csv");
     symlink_to(&registry_target, &registry_link, LinkTarget::File).unwrap();
 
     // Re-activate: this runs `remove_activation_symlinks` before re-creating
-    // links, exercising the sweep on the gita subdirectory.
+    // links, exercising the sweep on the docs subdirectory.
     rwv()
         .args(["activate", "web-app", "--no-materialize"])
         .current_dir(&ws)
         .assert()
         .success();
 
-    // After re-activate, the OWNED gita/repos.csv symlink should have been
+    // After re-activate, the OWNED docs/shared.md symlink should have been
     // removed and recreated (we don't observe the in-between state — just
     // that it currently exists). The descent-and-sweep is proven by the
     // user-symlink-preservation + registry-skip assertions below.
     assert!(
-        gita_csv.symlink_metadata().is_ok(),
-        "gita/repos.csv symlink should exist after re-activate (removed-and-recreated)"
+        shared.symlink_metadata().is_ok(),
+        "docs/shared.md symlink should exist after re-activate (removed-and-recreated)"
     );
     assert!(
         user_nested_link.symlink_metadata().is_ok(),
@@ -829,25 +828,25 @@ fn activate_different_project_from_workweave_is_rejected() {
 /// two production callers (`add_remove` and `update`) that only ever reach it
 /// through their `Checkout::Primary` arm.
 ///
-/// Both weaves carry a project dir with a gita-enabled manifest, so each is a
+/// Both weaves carry a project dir with a manifest, so each is a
 /// viable authoring target and the assertion pair distinguishes them: authoring
 /// at the wrong root fails the second assertion, not merely the first.
 #[test]
 fn activate_intent_from_a_workweave_checkout_authors_at_primary() {
     let tmp = common::tempdir().unwrap();
     let ws = make_workspace(tmp.path());
-    let gita_manifest = "[repositories.\"github/acme/server\"]\ntype = \"git\"\nurl = \"https://github.com/test/server.git\"\nbranch = \"main\"\nrole = \"owned\"\n\n[integrations.gita]\nenabled = true\n";
+    let manifest = "[repositories.\"github/acme/server\"]\ntype = \"git\"\nurl = \"https://github.com/test/server.git\"\nbranch = \"main\"\nrole = \"owned\"\n";
 
     let primary_project_dir = ws.join("projects/web-app");
     std::fs::create_dir_all(&primary_project_dir).unwrap();
-    std::fs::write(primary_project_dir.join("rwv.toml"), gita_manifest).unwrap();
+    std::fs::write(primary_project_dir.join("rwv.toml"), manifest).unwrap();
     std::fs::create_dir_all(ws.join("github/acme/server")).unwrap();
     std::fs::write(ws.join(".rwv-active"), "web-app\n").unwrap();
 
     let workweave_dir = tmp.path().join("ws--intent");
     let workweave_project_dir = workweave_dir.join("projects/web-app");
     std::fs::create_dir_all(&workweave_project_dir).unwrap();
-    std::fs::write(workweave_project_dir.join("rwv.toml"), gita_manifest).unwrap();
+    std::fs::write(workweave_project_dir.join("rwv.toml"), manifest).unwrap();
     std::fs::create_dir_all(workweave_dir.join("github/acme/server")).unwrap();
     let primary_canon = repoweave::path_spelling::resolve(&ws).unwrap();
     WorkweaveMarker::new(
@@ -876,11 +875,13 @@ fn activate_intent_from_a_workweave_checkout_authors_at_primary() {
     .expect("intent activation from a workweave checkout should succeed");
 
     assert!(
-        primary_project_dir.join("gita/repos.csv").exists(),
+        primary_project_dir.join("web-app.code-workspace").exists(),
         "intent-mode authoring should land in primary's project dir"
     );
     assert!(
-        !workweave_project_dir.join("gita/repos.csv").exists(),
+        !workweave_project_dir
+            .join("web-app.code-workspace")
+            .exists(),
         "intent-mode authoring must not land in the workweave the checkout resolved to"
     );
 }

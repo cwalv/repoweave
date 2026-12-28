@@ -9682,7 +9682,7 @@ mod tests {
         );
     }
 
-    /// Lines the operator pages once shipped, verbatim, each citing a finding
+    /// Lines as the operator pages once shipped them, each citing a finding
     /// name, refusal token, sub-kind or subcommand that never existed. Every
     /// invention is reported at its own line, and the sub-kind once — as a
     /// sub-kind of the kind it was written under.
@@ -9692,7 +9692,7 @@ mod tests {
             "# page\n\
             \n\
             - **`USER-HELD`** (`user-held-featured`, warning, not auto-fixable): `folders` is present without the `\"rwv.generated\"` marker.\n\
-            - When disabled (`enabled = false`), leftover `gita/repos.csv` or `gita/groups.csv` files in `projects/<project>/gita/` are reported as `orphaned-owned-region` (`DRIFT` if their bytes match `rwv`'s output, or `USER-HELD` if modified by hand).\n\
+            - When disabled (`enabled = false`), leftover `Cargo.lock` or `package-lock.json` files in `projects/<project>/` are reported as `orphaned-owned-region` (`DRIFT` if their bytes match `rwv`'s output, or `USER-HELD` if modified by hand).\n\
             - A lock that is present and parseable in `projects/<project>/Cargo.lock` whose bytes differ from the **last `rwv`-accepted generation** is reported as a warning (`fully-owned-digest-mismatch`, not auto-fixed).\n\
             - **Dependency version skew and patch shadowing**: `rwv doctor` also scans workspace members (and nested workspaces) for inconsistent dependency version requirements (`dep-version-skew`) and member `.cargo/config.toml` files that shadow weave-level patches (`patch-shadowed`).\n\
             \n\
@@ -9702,7 +9702,7 @@ mod tests {
             1. `rwv doctor` reports [`alignment`](../../reference/doctor-findings.md#alignment) (`canonical-wrong-branch`).\n\
             \n",
             // rwv-advice: not-an-invocation
-            "`rwv doctor` and context verbs (`rwv activate`, `rwv fetch`, `rwv workweave add`) verify `gita/repos.csv` and `gita/groups.csv`:\n",
+            "`rwv doctor` and context verbs (`rwv activate`, `rwv fetch`, `rwv workweave add`) verify `Cargo.lock` and `package-lock.json`:\n",
         );
         let (findings, _) = scan_page(page);
         assert_reported(

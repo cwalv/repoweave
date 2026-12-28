@@ -16,7 +16,8 @@ use std::path::{Path, PathBuf};
 mod branch_records;
 mod content;
 mod digests_format;
-mod discard_unrecognized;
+mod dropped_key;
+mod gita;
 mod history_unset;
 mod hold;
 mod index_path;
@@ -56,6 +57,7 @@ pub enum Arm {
     IndexPath,
     MemberKeys,
     DiscardUnrecognized,
+    GitaIntegration,
     LockDriver,
     DigestsFormat,
     OpRecordSchema,
@@ -73,11 +75,12 @@ struct ArmEntry {
 }
 
 impl Arm {
-    const ALL: [Arm; 10] = [
+    const ALL: [Arm; 11] = [
         Arm::MarkerName,
         Arm::IndexPath,
         Arm::MemberKeys,
         Arm::DiscardUnrecognized,
+        Arm::GitaIntegration,
         Arm::LockDriver,
         Arm::DigestsFormat,
         Arm::OpRecordSchema,
@@ -96,6 +99,7 @@ impl Arm {
             Arm::IndexPath => (Release(0, 13, 0), Release(0, 25, 0)),
             Arm::MemberKeys => (Release(0, 17, 0), Release(0, 25, 0)),
             Arm::DiscardUnrecognized => (Release(0, 27, 1), Release(0, 27, 1)),
+            Arm::GitaIntegration => (Release(0, 1, 0), Release(0, 28, 4)),
             Arm::LockDriver => (Release(0, 13, 0), Release(0, 28, 2)),
             Arm::DigestsFormat => (Release(0, 14, 0), Release(0, 28, 4)),
             Arm::OpRecordSchema => (Release(0, 6, 0), Release(0, 28, 1)),
@@ -115,12 +119,20 @@ impl Arm {
             Arm::HistoryUnset => &[
                 Arm::MemberKeys,
                 Arm::DiscardUnrecognized,
+                Arm::GitaIntegration,
                 Arm::LockDriver,
                 Arm::DigestsFormat,
                 Arm::BranchRecords,
             ],
-            Arm::DigestsFormat => &[Arm::MarkerName, Arm::MemberKeys, Arm::DiscardUnrecognized],
-            Arm::MemberKeys | Arm::DiscardUnrecognized | Arm::LockDriver => &[],
+            Arm::DigestsFormat => &[
+                Arm::MarkerName,
+                Arm::MemberKeys,
+                Arm::DiscardUnrecognized,
+                Arm::GitaIntegration,
+            ],
+            Arm::MemberKeys | Arm::DiscardUnrecognized | Arm::GitaIntegration | Arm::LockDriver => {
+                &[]
+            }
         }
     }
 
@@ -132,6 +144,7 @@ impl Arm {
             Arm::HistoryUnset => &[
                 Arm::MemberKeys,
                 Arm::DiscardUnrecognized,
+                Arm::GitaIntegration,
                 Arm::LockDriver,
                 Arm::DigestsFormat,
                 Arm::BranchRecords,
@@ -140,6 +153,7 @@ impl Arm {
             | Arm::IndexPath
             | Arm::MemberKeys
             | Arm::DiscardUnrecognized
+            | Arm::GitaIntegration
             | Arm::LockDriver
             | Arm::DigestsFormat
             | Arm::StartingStateRefs
@@ -208,6 +222,20 @@ impl Arm {
                 effect: "Removes the key and the `ignore-if-unknown` entries that name it, in \
                          the working file and in HEAD's, committing only that, together with \
                          what `member-keys` rewrites in the same file.",
+                refused_by: "every verb that reads the project's `rwv.toml`",
+            },
+            Arm::GitaIntegration => &ArmEntry {
+                state: "A table `[integrations.gita]` in `rwv.toml`, on or off, for an \
+                        integration rwv no longer has.",
+                // rwv-advice: not-an-invocation
+                why: "`rwv each` runs a command in every repo and `rwv status` shows where each \
+                      stands. gita keeps its own list of repos, which `gita add` writes.",
+                effect: "Removes the table, in the working file and in HEAD's, committing only \
+                         that, together with what `member-keys` rewrites in the same file. \
+                         Then removes the weave-root links `gita/repos.csv` and \
+                         `gita/groups.csv`, and the project's `gita/repos.csv` where git does \
+                         not track it and it lists the members as rwv would. \
+                         `gita/groups.csv` stays and is the project's own.",
                 refused_by: "every verb that reads the project's `rwv.toml`",
             },
             Arm::LockDriver => &ArmEntry {
@@ -613,10 +641,9 @@ fn recognize_in(ledger: &'static [Row], subject: Subject) -> Option<Earlier> {
                 .or_else(|| {
                     if member_keys::recognizes(text) {
                         Some(Earlier::Arm(Arm::MemberKeys))
-                    } else if discard_unrecognized::recognizes(text) {
-                        Some(Earlier::Arm(Arm::DiscardUnrecognized))
                     } else {
-                        None
+                        let dropped = dropped_key::recognized(text);
+                        dropped.first().copied().map(Earlier::Arm)
                     }
                 })
         }
@@ -688,7 +715,7 @@ pub fn historical(manifest_text: &str) -> std::borrow::Cow<'_, str> {
     if let Ok(Some(next)) = member_keys::transform(&text) {
         text = std::borrow::Cow::Owned(next);
     }
-    if let Some(next) = discard_unrecognized::transform(&text) {
+    if let Some(next) = dropped_key::transform(&text) {
         text = std::borrow::Cow::Owned(next);
     }
     text
@@ -1160,7 +1187,9 @@ fn arm_sites(
     match arm {
         Arm::MarkerName => marker_name::sites(views, primary, reach),
         Arm::IndexPath => index_path::sites(primary, reach),
-        Arm::MemberKeys | Arm::DiscardUnrecognized => content::sites(views, primary, arm, reach),
+        Arm::MemberKeys | Arm::DiscardUnrecognized | Arm::GitaIntegration => {
+            content::sites(views, primary, arm, reach)
+        }
         Arm::LockDriver => lock_driver::sites(views, primary, reach),
         Arm::DigestsFormat => digests_format::sites(views, primary, reach),
         Arm::OpRecordSchema => op_record::sites(views, primary, reach),
@@ -1239,7 +1268,9 @@ fn run_in(ledger: &'static [Row], primary: &Path) -> anyhow::Result<crate::check
             None => match arm {
                 Arm::MarkerName => marker_name::migrate(&views, primary)?,
                 Arm::IndexPath => index_path::migrate(&views, primary)?,
-                Arm::MemberKeys | Arm::DiscardUnrecognized => content::migrate(&views, primary)?,
+                Arm::MemberKeys | Arm::DiscardUnrecognized | Arm::GitaIntegration => {
+                    content::migrate(&views, primary)?
+                }
                 Arm::LockDriver => lock_driver::migrate(&views, primary)?,
                 Arm::DigestsFormat => had |= digests_format::migrate(&views, primary)?,
                 Arm::OpRecordSchema => op_record::migrate(&views, primary)?,

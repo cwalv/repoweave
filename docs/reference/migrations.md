@@ -77,6 +77,18 @@ left anywhere in the weave.
 
 **Refused by** every verb that reads the project's `rwv.toml`.
 
+### `gita-integration`
+
+**Written by** rwv 0.1.0 to 0.28.4. **Waits on** nothing.
+
+**State.** A table `[integrations.gita]` in `rwv.toml`, on or off, for an integration rwv no longer has.
+
+**Why it changed.** `rwv each` runs a command in every repo and `rwv status` shows where each stands. gita keeps its own list of repos, which `gita add` writes.
+
+**What `--migrate` does.** Removes the table, in the working file and in HEAD's, committing only that, together with what `member-keys` rewrites in the same file. Then removes the weave-root links `gita/repos.csv` and `gita/groups.csv`, and the project's `gita/repos.csv` where git does not track it and it lists the members as rwv would. `gita/groups.csv` stays and is the project's own.
+
+**Refused by** every verb that reads the project's `rwv.toml`.
+
 ### `lock-driver`
 
 **Written by** rwv 0.13.0 to 0.28.2. **Waits on** nothing.
@@ -91,7 +103,7 @@ left anywhere in the weave.
 
 ### `digests-format`
 
-**Written by** rwv 0.14.0 to 0.28.4. **Waits on** `marker-name`, `member-keys`, `discard-unrecognized`.
+**Written by** rwv 0.14.0 to 0.28.4. **Waits on** `marker-name`, `member-keys`, `discard-unrecognized`, `gita-integration`.
 
 **State.** A project's `.rwv-owned-digests`, in a workspace's project directory, that records which generated files rwv accepted and not what rwv last wrote: it has no `last-wrote` field.
 
@@ -139,7 +151,7 @@ left anywhere in the weave.
 
 ### `history-unset`
 
-**Written by** rwv 0.17.0 to 0.26.1. **Waits on** `member-keys`, `discard-unrecognized`, `lock-driver`, `digests-format`, `branch-records`.
+**Written by** rwv 0.17.0 to 0.26.1. **Waits on** `member-keys`, `discard-unrecognized`, `gita-integration`, `lock-driver`, `digests-format`, `branch-records`.
 
 **State.** A branch that other branches land into, checked out in a workspace whose `rwv.toml` gives no top-level `history`.
 

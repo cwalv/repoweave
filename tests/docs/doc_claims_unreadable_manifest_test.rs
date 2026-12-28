@@ -9,7 +9,7 @@ use std::process::Output;
 
 use crate::common;
 
-const KEY: &str = "`enabled` in `[integrations.gita]`";
+const KEY: &str = "`enabled` in `[integrations.vscode-workspace]`";
 const MEMBER: &str = "local/origin/alpha";
 
 fn run(args: &[&str], dir: &Path) -> Output {
@@ -67,7 +67,7 @@ impl Weave {
         for root in [&ws, &workweave] {
             let manifest = root.join("projects/app/rwv.toml");
             let mut body = std::fs::read_to_string(&manifest).unwrap();
-            body.push_str("\n[integrations.gita]\nenabled = \"false\"\n");
+            body.push_str("\n[integrations.vscode-workspace]\nenabled = \"false\"\n");
             std::fs::write(&manifest, body).unwrap();
         }
         Weave { tmp, ws, workweave }
@@ -156,7 +156,10 @@ fn prime_reads_the_manifest_of_the_checkout_it_runs_in() {
     let body = std::fs::read_to_string(&manifest).unwrap();
     std::fs::write(
         &manifest,
-        body.replace("\n[integrations.gita]\nenabled = \"false\"\n", ""),
+        body.replace(
+            "\n[integrations.vscode-workspace]\nenabled = \"false\"\n",
+            "",
+        ),
     )
     .unwrap();
 

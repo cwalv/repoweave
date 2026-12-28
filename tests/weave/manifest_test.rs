@@ -1,5 +1,5 @@
 use repoweave::integration::is_enabled;
-use repoweave::integrations::{CargoWorkspace, Gita};
+use repoweave::integrations::{CargoWorkspace, StaticFiles};
 use repoweave::manifest::{
     CargoWorkspaceConfig, LockFile, Manifest, PatchMode, Project, ProjectName, RepoPath, Role,
     VcsType,
@@ -204,14 +204,14 @@ fn an_empty_integration_block_leaves_enablement_to_the_integration() {
 
 [integrations.cargo-workspace]
 
-[integrations.gita]
+[integrations.static-files]
 "#;
     let m: Manifest = Manifest::from_toml_str(manifest_toml).unwrap();
     assert!(is_enabled(
         &CargoWorkspace,
         &m.integrations["cargo-workspace"]
     ));
-    assert!(!is_enabled(&Gita, &m.integrations["gita"]));
+    assert!(!is_enabled(&StaticFiles, &m.integrations["static-files"]));
 }
 
 // ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 # Regenerate ecosystem workspace files
 
-Bring ecosystem workspace files (`Cargo.toml`, `package.json`, `pnpm-workspace.yaml`, `go.work`, `pyproject.toml`, `gita/`), weave-root symlinks, and tool install state (`node_modules/`, `.venv/`, `target/`) in line with `rwv.toml`:
+Bring ecosystem workspace files (`Cargo.toml`, `package.json`, `pnpm-workspace.yaml`, `go.work`, `pyproject.toml`), weave-root symlinks, and tool install state (`node_modules/`, `.venv/`, `target/`) in line with `rwv.toml`:
 
 ```bash
 rwv doctor --fix      # author or repair managed workspace files and symlinks
@@ -26,7 +26,7 @@ The authoring verbs (`rwv member add`, `rwv member remove`, `rwv update --remote
 rwv doctor --fix
 ```
 
-`rwv doctor --fix` regenerates when `rwv doctor` reports something it can fix — a newly enabled integration's files missing, or managed content that differs from what `rwv.toml` implies. It updates the `rwv`-managed sections of hybrid files (`Cargo.toml`, `package.json`, `pnpm-workspace.yaml`, `go.work`, `pyproject.toml`, `<project>.code-workspace`) while preserving user-authored keys, rewrites the fully-owned `gita/` CSVs, runs the install hooks, and repairs any missing surfacing symlinks in the current workspace. A clean `rwv doctor` means `--fix` has nothing to do.
+`rwv doctor --fix` regenerates when `rwv doctor` reports something it can fix — a newly enabled integration's files missing, or managed content that differs from what `rwv.toml` implies. It updates the `rwv`-managed sections of hybrid files (`Cargo.toml`, `package.json`, `pnpm-workspace.yaml`, `go.work`, `pyproject.toml`, `<project>.code-workspace`) while preserving user-authored keys, runs the install hooks, and repairs any missing surfacing symlinks in the current workspace. A clean `rwv doctor` means `--fix` has nothing to do.
 
 Three settings are not compared by `rwv doctor`, so `rwv doctor --fix` alone does not pick up a change to them: `cargo-workspace`'s `patch` mode with the default `patch-surface = "manifest"`, `workspace-package`, and a `patch-surface` switch back to `manifest`. Any authoring verb (`rwv member add`, `rwv member remove`, `rwv update --remote`, `rwv member set-role`) always re-applies them, because it re-authors unconditionally; otherwise the change lands only at the next `rwv doctor --fix` that regenerates for another reason.
 

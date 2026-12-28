@@ -13,7 +13,6 @@ For the conceptual frame, see the [workspace lens](../../explanation/lenses/work
 | [`go-work`](./go-work.md) | yes | member repos with `go.mod` | `go.work` (hybrid); surfaces `go.work.sum` | — |
 | [`uv-workspace`](./uv-workspace.md) | yes | member repos with `pyproject.toml` | `pyproject.toml` (hybrid), `uv.lock` | `uv sync` |
 | [`cargo-workspace`](./cargo-workspace.md) | yes | member repos with `Cargo.toml` | `Cargo.toml` (hybrid), `Cargo.lock` | `cargo fetch` (seeded from the members' locks when no lock exists yet) |
-| [`gita`](./gita.md) | no (opt-in) | all active member repos | `gita/repos.csv`, `gita/groups.csv` | — |
 | [`vscode-workspace`](./vscode-workspace.md) | yes | — (every project) | `{project}.code-workspace` (hybrid) | — |
 | [`static-files`](./static-files.md) | no | n/a (configured explicitly) | surfaces declared files at the weave root | — |
 
@@ -49,9 +48,8 @@ For the normative ownership contract (Axis 1 surfacing, Axis 2 content ownership
 
 Ecosystem files live in the project directory (symlinked to the weave or workweave root); no integration authors anything in a member checkout. Committability depends on content ownership:
 
-- **Fully rwv-owned** files (gita CSVs, ecosystem lockfiles) are rewritten in full: the gita
-  CSVs by each authoring pass, the lockfiles by the ecosystem tool an install hook runs. They are
-  safe to gitignore or whole-delete.
+- **Fully rwv-owned** files (ecosystem lockfiles) are rewritten in full by the ecosystem tool an
+  install hook runs. They are safe to gitignore or whole-delete.
 - **Hybrid** files (`Cargo.toml`, `pyproject.toml`, `pnpm-workspace.yaml`, `go.work`,
   `package.json`, `*.code-workspace`) are user-authored source that rwv manages a declared region
   within. They **must be committed** — user content (profiles, lints, overrides, replace
@@ -91,7 +89,6 @@ Each table accepts `enabled` plus the keys its integration reads. An integration
 | `npm-workspaces`, `pnpm-workspaces`, `uv-workspace` | `install`, `locked` |
 | `cargo-workspace` | `install`, `locked`, `exclude`, `members`, `patch`, `patch-surface`, `workspace-package`, `rustc-wrapper` |
 | `go-work` | `go-version` |
-| `gita` | — |
 | `vscode-workspace` | `hide-dotfiles` |
 | `static-files` | `files` |
 

@@ -1404,6 +1404,7 @@
         "index-path",
         "member-keys",
         "discard-unrecognized",
+        "gita-integration",
         "lock-driver",
         "digests-format",
         "op-record-schema",

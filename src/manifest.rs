@@ -3359,10 +3359,10 @@ mod tests {
 
     #[test]
     fn enablement_resolves_against_the_integrations_default() {
-        use crate::integrations::{CargoWorkspace, Gita};
+        use crate::integrations::{CargoWorkspace, StaticFiles};
 
         let on_by_default = CargoWorkspace;
-        let off_by_default = Gita;
+        let off_by_default = StaticFiles;
         assert!(on_by_default.default_enabled() && !off_by_default.default_enabled());
 
         assert!(Enablement::Default.resolve(&on_by_default));
@@ -4865,23 +4865,10 @@ link = ["target/"]
     /// The refusal names the table the value sits in, not one integration's.
     #[test]
     fn the_enabled_refusal_names_the_integration_it_was_written_under() {
-        let text = "[repositories]\n\n[integrations.gita]\nenabled = \"true\"\n";
+        let text = "[repositories]\n\n[integrations.static-files]\nenabled = \"true\"\n";
         let msg = format!("{:#}", Manifest::from_toml_str(text).unwrap_err());
         assert!(
-            msg.contains("`enabled` in `[integrations.gita]`"),
-            "got: {msg}"
-        );
-    }
-
-    /// An integration that reads no settings accepts only the framework keys.
-    #[test]
-    fn an_integration_without_settings_or_an_install_hook_refuses_any_key_but_enabled() {
-        let text = "[repositories]\n\n[integrations.gita]\nenabled = true\ngroups = \"role\"\n";
-        let err = Manifest::from_toml_str(text).unwrap_err();
-        let msg = format!("{err:#}");
-        assert!(
-            msg.contains("`groups` in `[integrations.gita]` at line 5")
-                && msg.contains("a typo, or written by a newer rwv"),
+            msg.contains("`enabled` in `[integrations.static-files]`"),
             "got: {msg}"
         );
     }
@@ -4937,9 +4924,6 @@ rustc-wrapper = "sccache"
 include = ["daemon"]
 exclude = ["fuzz"]
 
-[integrations.gita]
-enabled = true
-
 [integrations.vscode-workspace]
 enabled = true
 hide-dotfiles = false
@@ -4949,7 +4933,7 @@ enabled = true
 files = ["turbo.json", { path = ".beads", from = "primary" }]
 "#;
         let m = Manifest::from_toml_str(text).unwrap_or_else(|e| panic!("{e:#}"));
-        assert_eq!(m.integrations.len(), 8);
+        assert_eq!(m.integrations.len(), 7);
         let cargo: CargoWorkspaceConfig = m.integrations["cargo-workspace"].settings().unwrap();
         assert_eq!(cargo.members["github/acme/multi"].include, vec!["daemon"]);
     }
@@ -5003,9 +4987,6 @@ exclude = ["github/acme/nested"]
 
 [integrations.cargo-workspace.members."github/acme/multi"]
 include = ["daemon"]
-
-[integrations.gita]
-enabled = true
 
 [integrations.vscode-workspace]
 hide-dotfiles = false
@@ -5140,13 +5121,16 @@ files = ["turbo.json", { path = ".beads", from = "primary" }]
 
     #[test]
     fn install_is_refused_for_an_integration_with_no_install_hook() {
-        let text = "[repositories]\n\n[integrations.gita]\ninstall = false\n";
+        let text = "[repositories]\n\n[integrations.go-work]\ninstall = false\n";
         let err = Manifest::from_toml_str(text).unwrap_err();
         let unknown = err
             .downcast_ref::<UnknownManifestKeys>()
             .unwrap_or_else(|| panic!("{err:#}"));
         assert_eq!(unknown.keys[0].key, "install");
-        assert_eq!(unknown.keys[0].place, KeyPlace::Integration("gita".into()));
+        assert_eq!(
+            unknown.keys[0].place,
+            KeyPlace::Integration("go-work".into())
+        );
     }
 
     #[test]

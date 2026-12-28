@@ -2,9 +2,7 @@
 //! it.
 //!
 //! `--fix` regenerates only on a fixable finding, so an enabled integration
-//! with nothing on disk has to report one. gita authors two whole files and
-//! is the case driven here: before it reported anything, `doctor` was clean
-//! over a gita that had never been written and `--fix` wrote nothing.
+//! with nothing on disk has to report one.
 
 use std::path::{Path, PathBuf};
 
@@ -17,6 +15,8 @@ fn git_init_with_commit(dir: &Path) {
     common::git_in(dir, &["add", "-A"]);
     common::git_in(dir, &["commit", "-m", "init"]);
 }
+
+const FILE: &str = "app.code-workspace";
 
 fn doctor_fix(ws: &Path) -> String {
     let output = common::rwv()
@@ -46,19 +46,20 @@ fn doctor_json(ws: &Path) -> serde_json::Value {
     })
 }
 
-fn gita_issues(report: &serde_json::Value) -> Vec<serde_json::Value> {
+fn vscode_issues(report: &serde_json::Value) -> Vec<serde_json::Value> {
     report["issues"]
         .as_array()
         .expect("`issues` must be an array")
         .iter()
-        .filter(|issue| issue["integration"] == "gita" && issue["kind"] != "tool-missing")
+        .filter(|issue| issue["integration"] == "vscode-workspace")
         .cloned()
         .collect()
 }
 
-/// An activated weave whose one member has no ecosystem manifest, with gita
-/// enabled in `rwv.toml` after the activation — so nothing has authored it.
-fn weave_with_gita_newly_enabled(root: &Path) -> PathBuf {
+/// An activated weave whose one member has no ecosystem manifest, with
+/// vscode-workspace turned on in `rwv.toml` after the activation, so nothing
+/// has authored it.
+fn weave_with_vscode_newly_enabled(root: &Path) -> PathBuf {
     let ws = root.join("ws");
     let project_dir = ws.join("projects/app");
     std::fs::create_dir_all(&project_dir).unwrap();
@@ -73,7 +74,9 @@ fn weave_with_gita_newly_enabled(root: &Path) -> PathBuf {
                     url = \"https://github.com/acme/lib.git\"\n\
                     branch = \"main\"\n\
                     role = \"owned\"\n";
-    std::fs::write(project_dir.join("rwv.toml"), manifest).unwrap();
+    let vscode =
+        |on: bool| format!("{manifest}\n[integrations.vscode-workspace]\nenabled = {on}\n");
+    std::fs::write(project_dir.join("rwv.toml"), vscode(false)).unwrap();
     git_init_with_commit(&project_dir);
     std::fs::write(ws.join(".rwv-active"), "app\n").unwrap();
 
@@ -88,93 +91,40 @@ fn weave_with_gita_newly_enabled(root: &Path) -> PathBuf {
     )
     .expect("intent activation should author the managed files");
 
-    std::fs::write(
-        project_dir.join("rwv.toml"),
-        format!("{manifest}\n[integrations.gita]\nenabled = true\n"),
-    )
-    .unwrap();
+    std::fs::write(project_dir.join("rwv.toml"), vscode(true)).unwrap();
     assert!(
-        !project_dir.join("gita").exists(),
-        "fixture: gita must not have been authored yet"
+        !project_dir.join(FILE).exists(),
+        "fixture: nothing must have authored it yet"
     );
     ws
 }
 
 #[test]
-fn doctor_reports_a_newly_enabled_gita_missing_and_fix_authors_it() {
+fn doctor_reports_a_newly_enabled_integration_missing_and_fix_authors_it() {
     let tmp = common::tempdir().unwrap();
-    let ws = weave_with_gita_newly_enabled(tmp.path());
-    let project_dir = ws.join("projects/app");
+    let ws = weave_with_vscode_newly_enabled(tmp.path());
 
-    let report = doctor_json(&ws);
-    let issues = gita_issues(&report);
-    let missing: Vec<&str> = issues
-        .iter()
-        .filter(|i| i["kind"] == "managed-file-missing" && i["safe_to_fix"] == true)
-        .filter_map(|i| i["message"].as_str())
-        .collect();
-    assert_eq!(
-        missing.len(),
-        2,
-        "each unauthored CSV must be a fixable managed-file-missing finding:\n{issues:#?}"
-    );
+    let issues = vscode_issues(&doctor_json(&ws));
     assert!(
-        missing.iter().any(|m| m.contains("repos.csv"))
-            && missing.iter().any(|m| m.contains("groups.csv")),
-        "each finding names its file:\n{missing:#?}"
+        issues.iter().any(|i| i["kind"] == "managed-file-missing"
+            && i["safe_to_fix"] == true
+            && i["message"].as_str().is_some_and(|m| m.contains(FILE))),
+        "the unauthored file must be a fixable managed-file-missing finding:\n{issues:#?}"
     );
 
     let fixed = doctor_fix(&ws);
-    for csv in ["gita/repos.csv", "gita/groups.csv"] {
-        assert!(
-            project_dir.join(csv).is_file(),
-            "`doctor --fix` must author {csv}:\n{fixed}"
-        );
-        assert!(
-            ws.join(csv).symlink_metadata().is_ok(),
-            "`doctor --fix` must surface {csv} at the weave root"
-        );
-    }
     assert!(
-        std::fs::read_to_string(project_dir.join("gita/groups.csv"))
-            .unwrap()
-            .starts_with("owned:lib:"),
-        "the authored groups.csv is in gita's `name:repos:path` format"
+        ws.join("projects/app").join(FILE).is_file(),
+        "`doctor --fix` must author it:\n{fixed}"
+    );
+    assert!(
+        ws.join(FILE).symlink_metadata().is_ok(),
+        "`doctor --fix` must surface it at the weave root"
     );
 
-    let after = gita_issues(&doctor_json(&ws));
+    let after = vscode_issues(&doctor_json(&ws));
     assert!(
         after.is_empty(),
-        "the authored CSVs clear the findings that named them:\n{after:#?}"
-    );
-}
-
-/// A CSV in a format gita does not read — what an earlier rwv wrote — is
-/// reported, and `--fix` rewrites it.
-#[test]
-fn doctor_reports_a_csv_in_another_format_as_drift_and_fix_rewrites_it() {
-    let tmp = common::tempdir().unwrap();
-    let ws = weave_with_gita_newly_enabled(tmp.path());
-    let project_dir = ws.join("projects/app");
-    doctor_fix(&ws);
-
-    let stale = "group,repos\nowned,lib\n";
-    std::fs::write(project_dir.join("gita/groups.csv"), stale).unwrap();
-
-    let issues = gita_issues(&doctor_json(&ws));
-    assert!(
-        issues.iter().any(|i| i["kind"] == "managed-file-drift"
-            && i["safe_to_fix"] == true
-            && i["message"]
-                .as_str()
-                .is_some_and(|m| m.contains("groups.csv"))),
-        "a CSV rwv would not author is fixable drift:\n{issues:#?}"
-    );
-
-    let fixed = doctor_fix(&ws);
-    assert_eq!(
-        std::fs::read_to_string(project_dir.join("gita/groups.csv")).unwrap(),
-        "owned:lib:\n",
-        "`doctor --fix` must rewrite the CSV in gita's format:\n{fixed}"
+        "the authored file clears the finding that named it:\n{after:#?}"
     );
 }

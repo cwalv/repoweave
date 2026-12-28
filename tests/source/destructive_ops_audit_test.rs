@@ -1218,13 +1218,12 @@ const ALLOWLIST: &[Allowed] = &[
             rwv's ownership marker in package.json.",
     },
     Allowed {
-        file: "integrations/gita.rs",
+        file: "migrate/gita.rs",
         pattern: "remove_file",
         count: 1,
         callers: &[],
-        justification: "gita/repos.csv + groups.csv are fully rwv-owned \
-            generated files; the directory itself survives if the user \
-            added anything to it.",
+        justification: "the project's gita/repos.csv, untracked and with just \
+            the rows rwv writes there, once rwv.toml no longer names gita.",
     },
     Allowed {
         file: "integrations/cargo_workspace.rs",

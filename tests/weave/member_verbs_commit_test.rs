@@ -89,16 +89,34 @@ fn set_role_commits_the_role_and_leaves_another_hand_edit_of_the_file_uncommitte
 #[test]
 fn a_member_verb_commits_the_generated_files_an_integration_writes_into_a_new_directory() {
     let w = two_members();
+    for (member, needs) in [(APP, "[dependencies]\nlib = \"0.1\"\n"), (LIB, "")] {
+        let member = w.workspace.join(member);
+        let name = member.file_name().unwrap().to_str().unwrap();
+        std::fs::create_dir(member.join("src")).unwrap();
+        std::fs::write(member.join("src/lib.rs"), "").unwrap();
+        let package = format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n{needs}");
+        std::fs::write(member.join("Cargo.toml"), package).unwrap();
+        git_in(&member, &["add", "-A"]);
+        git_in(&member, &["commit", "-qm", "a package"]);
+    }
     let manifest_path = project(&w).join("rwv.toml");
     let mut text = manifest(&w);
-    text.push_str("\n[integrations.gita]\nenabled = true\n");
+    text.push_str(
+        "\n[integrations.cargo-workspace]\npatch = \"derived\"\npatch-surface = \"cargo-config\"\n",
+    );
     std::fs::write(&manifest_path, text).unwrap();
     git_in(project(&w), &["add", "rwv.toml"]);
-    git_in(project(&w), &["commit", "-qm", "enable gita"]);
+    git_in(
+        project(&w),
+        &["commit", "-qm", "patches in a config of their own"],
+    );
 
-    succeeded(&run(&w, &["member", "set-role", LIB, "fork"]));
+    succeeded(&run(
+        &w,
+        &["member", "set-role", LIB, "fork", "--no-materialize"],
+    ));
 
-    assert!(project(&w).join("gita/repos.csv").is_file());
+    assert!(project(&w).join(".cargo/config.toml").is_file());
     let status = git_in(
         project(&w),
         &["status", "--porcelain", "--untracked-files=all"],
@@ -108,8 +126,7 @@ fn a_member_verb_commits_the_generated_files_an_integration_writes_into_a_new_di
         "the commit left a generated file behind:\n{status}"
     );
     let tracked = git_in(project(&w), &["ls-tree", "-r", "--name-only", "HEAD"]);
-    assert!(tracked.contains("gita/groups.csv"), "{tracked}");
-    assert!(!tracked.contains("gita/repos.csv"), "{tracked}");
+    assert!(tracked.contains(".cargo/config.toml"), "{tracked}");
 }
 
 #[test]

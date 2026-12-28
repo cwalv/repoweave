@@ -1,5 +1,4 @@
 pub mod cargo_workspace;
-pub mod gita;
 pub mod go_work;
 pub mod merge;
 pub mod npm_workspaces;
@@ -12,7 +11,6 @@ use crate::integration::Integration;
 use crate::tool_program::ToolProgram;
 
 pub use cargo_workspace::CargoWorkspace;
-pub use gita::Gita;
 pub use go_work::GoWork;
 pub use npm_workspaces::NpmWorkspaces;
 pub use pnpm_workspaces::PnpmWorkspaces;
@@ -28,7 +26,6 @@ pub fn builtin_integrations() -> Vec<Box<dyn Integration>> {
         Box::new(GoWork),
         Box::new(UvWorkspace),
         Box::new(CargoWorkspace),
-        Box::new(Gita),
         Box::new(VscodeWorkspace),
         Box::new(StaticFiles),
     ]

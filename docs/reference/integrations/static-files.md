@@ -188,7 +188,6 @@ files = [".envrc"]
 ```bash
 # projects/web-app/.envrc
 use mise                                      # activate toolchain versions from .mise.toml
-export GITA_PROJECT_HOME="$PWD"               # gita reads $GITA_PROJECT_HOME/gita/
 export DATABASE_URL="postgres://localhost/web_app_dev"
 export NODE_ENV="development"
 ```

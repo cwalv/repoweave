@@ -1,14 +1,18 @@
-use super::{discard_unrecognized, hold, locate, member_keys, Arm, Earlier, Standing, Unmigrated};
+use super::{dropped_key, gita, hold, locate, member_keys, Arm, Earlier, Standing, Unmigrated};
 use crate::manifest::Manifest;
 use std::cell::RefCell;
 use std::path::Path;
 
-const ARMS: [Arm; 2] = [Arm::MemberKeys, Arm::DiscardUnrecognized];
+const ARMS: [Arm; 3] = [
+    Arm::MemberKeys,
+    Arm::DiscardUnrecognized,
+    Arm::GitaIntegration,
+];
 
 fn recognizes(arm: Arm, text: &str) -> bool {
     match arm {
         Arm::MemberKeys => member_keys::recognizes(text),
-        _ => discard_unrecognized::recognizes(text),
+        _ => dropped_key::recognized(text).contains(&arm),
     }
 }
 
@@ -88,7 +92,7 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
                     }
                 }
             }
-            if let Some(next) = discard_unrecognized::transform(&current) {
+            if let Some(next) = dropped_key::transform(&current) {
                 current = next;
                 changed = true;
             }
@@ -116,6 +120,9 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
                 } else {
                     "wrote the working file; HEAD's holds nothing to migrate"
                 };
+                if arms.contains(&Arm::GitaIntegration) {
+                    gita::clear(vcs.as_ref(), views, &checkout)?;
+                }
                 for arm in arms {
                     if arm == Arm::MemberKeys && !refused.is_empty() {
                         continue;

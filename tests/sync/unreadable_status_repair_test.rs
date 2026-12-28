@@ -41,7 +41,7 @@ fn weave_with_extra() -> (tempfile::TempDir, PathBuf) {
     common::git_in(&project, &["init", "-b", "main"]);
     common::record_trunk(&project);
     common::set_up_lock_driver(&project);
-    std::fs::write(project.join(".gitignore"), "*.code-workspace\ngita/\n").unwrap();
+    std::fs::write(project.join(".gitignore"), "*.code-workspace\n").unwrap();
     std::fs::write(
         project.join("rwv.toml"),
         format!(

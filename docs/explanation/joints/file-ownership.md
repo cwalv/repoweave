@@ -71,7 +71,7 @@ positions:
 
 | Content ownership | Meaning | Integrations |
 |---|---|---|
-| **Fully rwv-owned** | rwv owns the entire artifact; whole-write and whole-delete are safe; file is gitignore-eligible | gita CSVs; ecosystem lockfiles |
+| **Fully rwv-owned** | rwv owns the entire artifact; whole-write and whole-delete are safe; file is gitignore-eligible | ecosystem lockfiles |
 | **Hybrid** | a sentinel marker proves ownership; rwv writes only *managed keys*; format-aware parse preserves all foreign content byte-for-semantics; deactivate strips managed keys and deletes the file only if nothing user-authored remains | cargo, uv, pnpm, go-work, npm, vscode |
 | **Fully user-owned** | rwv authors no content bytes; it only surfaces the user's file via Axis 1 | static-files |
 
@@ -181,7 +181,7 @@ is *when* it authors them. In brief:
 | `activate`, `materialize`, `clone`, `update`, workweave-create, `lock` without `--commit` | Surface (symlink, always) + verify-and-warn; never rewrite integration workspace files to pick up `rwv.toml` changes (`materialize` also runs install hooks, and strips what a disabled integration authored and commits the strip) |
 | `rwv doctor` / `rwv doctor --fix` | Report Axis-2 content drift **and** Axis-1 surfacing gaps; `--fix` regenerates content, commits what it rewrote (one commit per project repo naming the findings; a file also holding the operator's edits is left uncommitted and named), and re-surfaces symlinks |
 
-rwv writes the regenerated files into the project directory, and an authoring verb commits them with the manifest change it made, leaving every other uncommitted edit where it is. An ecosystem lockfile goes into that commit where the verb ran the tool in the same run, the file stood before as committed or as `rwv` last wrote it, and the region the tool read is the committed one; otherwise it stays uncommitted and is named. `rwv integration set` and `set-enabled` and the member setters (`set-role`, `set-recurse-submodules`) do the same. `rwv integration set-enabled <name> false` strips what the integration authored in the commit that sets the key, and `rwv materialize` commits the strip it makes after a hand edit of `rwv.toml`, leaving a file that also held other uncommitted edits for the operator's commit. `rwv doctor --fix` commits what its regeneration rewrote, one commit per project repo naming the findings it repaired; a rewritten file that also held edits of the operator's keeps the rewrite uncommitted, and `doctor --fix` says so. [The CLI reference](../../reference/cli.md#verbs-that-commit-the-project-repo) lists every verb that commits the project repo. A file whose content depends on the host or on where the weave sits — gita's `repos.csv`, cargo-workspace's wrapper config — is generated per weave and never committed. An authoring verb
+rwv writes the regenerated files into the project directory, and an authoring verb commits them with the manifest change it made, leaving every other uncommitted edit where it is. An ecosystem lockfile goes into that commit where the verb ran the tool in the same run, the file stood before as committed or as `rwv` last wrote it, and the region the tool read is the committed one; otherwise it stays uncommitted and is named. `rwv integration set` and `set-enabled` and the member setters (`set-role`, `set-recurse-submodules`) do the same. `rwv integration set-enabled <name> false` strips what the integration authored in the commit that sets the key, and `rwv materialize` commits the strip it makes after a hand edit of `rwv.toml`, leaving a file that also held other uncommitted edits for the operator's commit. `rwv doctor --fix` commits what its regeneration rewrote, one commit per project repo naming the findings it repaired; a rewritten file that also held edits of the operator's keeps the rewrite uncommitted, and `doctor --fix` says so. [The CLI reference](../../reference/cli.md#verbs-that-commit-the-project-repo) lists every verb that commits the project repo. A file whose content depends on the host or on where the weave sits — cargo-workspace's wrapper config — is generated per weave and never committed. An authoring verb
 and `rwv doctor --fix` also **withhold** regeneration when a repo the manifest declares active has no directory on disk —
 authoring from a partial member set would drop the absent repos from every managed file. The
 manifest change still lands, and the verb exits 3; `rwv update` then `rwv doctor --fix` regenerates once the member set is
@@ -210,8 +210,7 @@ the versions it already records. Where no lock exists, `rwv` seeds one from the 
 `Cargo.lock` files and fetches onto it, so the first resolve keeps the versions the members pin;
 `cargo generate-lockfile`, which picks the latest compatible version of every package, runs only
 where no member has a lock either.) The clone-time no-clobber guarantee is
-exactly the authoring-path guarantee: managed regions, rwv-computed generated artifacts (a
-`.code-workspace`, gita CSVs — written only by an authoring verb), and static-files entries
+exactly the authoring-path guarantee: managed regions (written only by an authoring verb) and static-files entries
 (surfaced, never written) all survive a clone byte-for-byte.
 
 The license is keyed on **ownership**, not on `generated_files()` membership: static-files entries

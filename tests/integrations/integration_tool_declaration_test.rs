@@ -21,7 +21,6 @@ const DRIVES: &[(&str, Option<&str>)] = &[
     ("go-work", None),
     ("uv-workspace", Some("uv")),
     ("cargo-workspace", Some("cargo")),
-    ("gita", Some("gita")),
     ("vscode-workspace", None),
     ("static-files", None),
 ];

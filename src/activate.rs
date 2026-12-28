@@ -3053,7 +3053,7 @@ impl SurfacingJournal {
 /// location (`<root>/<file>`) to the source (`projects/<project>/<file>`).
 ///
 /// For top-level files this is `projects/<project>/<file>`. For nested files
-/// like `gita/repos.csv` we prepend `../` once per directory level so the link
+/// like `.cargo/config.toml` we prepend `../` once per directory level so the link
 /// remains relative. Reached only through [`SurfacingSites::link`], which is
 /// what creation and the check both ask.
 /// Where the link surfacing `file`, a `/`-spelled declared name, stands under
@@ -3296,8 +3296,8 @@ fn quoted_link_target(target: &Path) -> String {
 ///
 /// The walk recurses exactly as the removal path does, and skips the same
 /// entries, so a nested declaration that left the union (`.cargo/config.toml`
-/// when the patch surface changes, `gita/repos.csv` on disablement) is not
-/// invisible merely because it sits one directory down.
+/// when the patch surface changes) is not invisible
+/// merely because it sits one directory down.
 fn undeclared_project_links(
     root: &Path,
     presented: &ProjectName,
@@ -3841,7 +3841,7 @@ mod tests {
     use crate::vcs::project_vcs;
 
     /// Windows reads `/` as a separator but `Path::join` keeps one it is
-    /// handed, so a declared name pushed whole spells `C:\w\gita/repos.csv`.
+    /// handed, so a declared name pushed whole spells `C:\w\.cargo/config.toml`.
     #[cfg(windows)]
     #[test]
     fn a_surfaced_file_joined_onto_a_native_root_holds_no_slash() {
@@ -3852,19 +3852,19 @@ mod tests {
             workweave_links: BTreeSet::new(),
         };
         let planned = sites
-            .link(root, &project, "gita/repos.csv", SurfacedCopy::Weave)
+            .link(root, &project, ".cargo/config.toml", SurfacedCopy::Weave)
             .unwrap();
         assert_eq!(
             planned.source.as_os_str(),
-            r"C:\w\projects\web\gita\repos.csv"
+            r"C:\w\projects\web\.cargo\config.toml"
         );
         assert_eq!(
             planned.target.as_os_str(),
-            r"..\projects\web\gita\repos.csv"
+            r"..\projects\web\.cargo\config.toml"
         );
         assert_eq!(
-            surfaced_link(root, "gita/repos.csv").as_os_str(),
-            r"C:\w\gita\repos.csv"
+            surfaced_link(root, ".cargo/config.toml").as_os_str(),
+            r"C:\w\.cargo\config.toml"
         );
     }
 
@@ -4028,12 +4028,12 @@ mod tests {
 
     #[test]
     fn relative_target_nested_prepends_parent_dirs() {
-        // gita/repos.csv lives one dir deep, so the link must climb out once.
+        // .cargo/config.toml lives one dir deep, so the link must climb out once.
         let t = relative_symlink_target(
             &crate::manifest::ProjectName::new("p").unwrap(),
-            "gita/repos.csv",
+            ".cargo/config.toml",
         );
-        assert_eq!(t, Path::new("../projects/p/gita/repos.csv"));
+        assert_eq!(t, Path::new("../projects/p/.cargo/config.toml"));
     }
 
     // -----------------------------------------------------------------------
@@ -4217,23 +4217,23 @@ mod tests {
 
     #[test]
     fn a_file_where_a_directory_of_links_belongs_is_named_and_stays() {
-        let (tmp, project) = make_surfacing_workspace(&["gita/repos.csv"]);
+        let (tmp, project) = make_surfacing_workspace(&[".cargo/config.toml"]);
         let root = tmp.path();
-        std::fs::write(root.join("gita"), "a file\n").unwrap();
+        std::fs::write(root.join(".cargo"), "a file\n").unwrap();
 
         let said = surfaced(root, &project).join("\n");
 
-        let at = format!("{} (a file)", root.join("gita").display());
+        let at = format!("{} (a file)", root.join(".cargo").display());
         assert!(said.contains(&at), "{said}");
-        assert!(root.join("gita").is_file());
+        assert!(root.join(".cargo").is_file());
     }
 
     #[test]
     fn a_file_ancestor_is_the_occupant_whichever_error_the_platform_reports() {
         let tmp = crate::tempdir().unwrap();
         let root = tmp.path();
-        std::fs::write(root.join("gita"), "a file\n").unwrap();
-        let link = root.join("gita/repos.csv");
+        std::fs::write(root.join(".cargo"), "a file\n").unwrap();
+        let link = root.join(".cargo/config.toml");
 
         for kind in [
             std::io::ErrorKind::NotFound,
@@ -4242,7 +4242,7 @@ mod tests {
             assert!(
                 matches!(
                     unreadable_slot(root, &link, kind),
-                    LinkSlot::Occupied(ref at) if *at == root.join("gita")
+                    LinkSlot::Occupied(ref at) if *at == root.join(".cargo")
                 ),
                 "{kind:?} under a file did not name the file"
             );
@@ -4396,19 +4396,19 @@ mod tests {
 
     #[test]
     fn a_sweep_prunes_only_directories_it_emptied() {
-        let (tmp, project) = make_surfacing_workspace(&["gita/repos.csv"]);
+        let (tmp, project) = make_surfacing_workspace(&[".cargo/config.toml"]);
         let root = tmp.path();
-        link_as_surfaced(root, project.as_str(), &["gita/repos.csv"]);
+        link_as_surfaced(root, project.as_str(), &[".cargo/config.toml"]);
         std::fs::create_dir(root.join("scratch")).unwrap();
 
-        unsurface_names(root, &["gita/repos.csv".to_string()]).unwrap();
+        unsurface_names(root, &[".cargo/config.toml".to_string()]).unwrap();
 
         assert!(
             root.join("scratch").is_dir(),
             "an empty directory the sweep removed nothing from is the operator's"
         );
         assert!(
-            root.join("gita").symlink_metadata().is_err(),
+            root.join(".cargo").symlink_metadata().is_err(),
             "the directory the removal emptied goes with it"
         );
     }
@@ -5355,7 +5355,7 @@ mod tests {
         // Shared names: another project produces the same string.
         assert!(!is_project_named("Cargo.toml", &web));
         assert!(!is_project_named(".claude", &web));
-        assert!(!is_project_named("gita/repos.csv", &web));
+        assert!(!is_project_named(".cargo/config.toml", &web));
         // A prefix match is not enough — `web-app-notes` is a different name,
         // not `web-app` with an extension.
         assert!(!is_project_named("web-app-notes", &web));

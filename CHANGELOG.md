@@ -16,6 +16,8 @@ What a script or a colleague notices, one line each. The entries below say more.
 
 **Once after the upgrade:** type `rwv member pin <member> HEAD --commit` for each member you ever pinned with `rwv member pin` whose pin should follow its checkout again. Earlier releases recorded every such pin alike, so all of them count as set by name now.
 
+**The gita integration is gone.** A project whose `rwv.toml` has a table `[integrations.gita]`, on or off, is refused by every command until `rwv doctor --migrate` has run, which takes the table out in a commit of its own. A script that runs `gita` in the weave uses `rwv each` and `rwv status`, or fills gita's list itself with `gita add`.
+
 **The exit status is another:**
 
 - `rwv lock` and `rwv update --remote`: 3 where a pin you set by name stays and its checkout is at another commit; it was 0, and the pin moved.
@@ -69,6 +71,19 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv pull --reset-to-upstream`, and `rwv update --remote --reset-to-upstream` with `--dirty`: over an edit in a file the move doesn't write. The edit stays.
 
 **In `--json`:** `rwv update --remote` has `left_pins`, and `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart. In `rwv sync` and `rwv land`, `prune-refused` has `holds`, `listed_by` and `remove` in place of `refusal`, `refused` and `message`. The finding `stale-checkout-registration` can have the `sub_kind` `record-held`, with `held_by`, and `workweave-drift` can have `link-in-place`, where it said `missing` or `missing-unfetched`.
+
+### Removed: the gita integration
+
+`rwv` no longer writes `gita/repos.csv` and `gita/groups.csv`. `rwv each` runs a command
+in every repo of the project and `rwv status` shows where each one stands. gita itself
+goes on working by hand: `gita add` puts repos on its list.
+
+A project with a table `[integrations.gita]` in its `rwv.toml`, on or off, is refused, and
+the refusal names `rwv doctor --migrate`. That takes the table out, and commits only
+that. It also takes away the links `gita/repos.csv` and `gita/groups.csv` at the root of
+the weave and of each workweave, and the project's `gita/repos.csv` where it is as `rwv`
+wrote it. One you changed stays, and so does `gita/groups.csv`, which is committed and
+from now on yours.
 
 ### Changed: `rwv workweave create` under its old name brings a deleted workweave back
 

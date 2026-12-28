@@ -3,7 +3,7 @@
 // ===========================================================================
 //
 // Each ecosystem integration should have an `activate_hook` that runs the
-// install command. Non-ecosystem integrations (gita, vscode) should have
+// install command. Non-ecosystem integrations (go-work, vscode) should have
 // no-op hooks.
 
 use super::*;
@@ -620,29 +620,6 @@ fn go_work_activate_hook_is_noop() {
         !root.join("go.sum").exists(),
         "go-work activate hook should not create go.sum"
     );
-}
-
-// -----------------------------------------------------------------------
-// gita: no-op activate hook
-// -----------------------------------------------------------------------
-
-#[test]
-fn gita_activate_hook_is_noop() {
-    let tmp = common::tempdir().unwrap();
-    let root = tmp.path();
-
-    let manifest = make_manifest(vec![("github/acme/server", Role::Owned)]);
-    let project = ProjectName::new("test-project").unwrap();
-    let config = IntegrationConfig::default();
-    let cache = HashMap::new();
-    project_on_disk(root, "test-project");
-    let session = WorkspaceSession::new(root);
-    let base = IntegrationContextBase::new(&session, &project, &cache, None);
-    let ctx = base.build_context(&config, &manifest);
-
-    let integration = Gita;
-    let result = integration.activate_hook(&ctx);
-    assert!(result.is_ok(), "gita activate hook should be a no-op");
 }
 
 // -----------------------------------------------------------------------

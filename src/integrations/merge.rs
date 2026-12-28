@@ -358,18 +358,7 @@ pub fn merge_activate<D: ManagedDoc>(
 /// hooks, the next regeneration. Refusing here keeps the last good file in
 /// place for all of them.
 pub fn write_parseable<D: ManagedDoc>(path: &Path, text: &str) -> Result<()> {
-    write_checked(path, text, |text| D::parse(text).map(drop))
-}
-
-/// [`write_parseable`] for a file whose format no [`ManagedDoc`] models:
-/// `parses` is that format's own reader. Every managed file an integration
-/// writes goes through here.
-pub fn write_checked(
-    path: &Path,
-    text: &str,
-    parses: impl FnOnce(&str) -> Result<()>,
-) -> Result<()> {
-    if let Err(e) = parses(text) {
+    if let Err(e) = D::parse(text) {
         return Err(crate::untokened!(
             IntegrationChannel,
             "refusing to write {}: the content generated for it does not parse ({e:#}); \
@@ -1994,7 +1983,7 @@ pub fn orphaned_region_issues<D: ManagedDoc>(
 /// author.
 ///
 /// Fully-owned files (ecosystem lockfiles: `Cargo.lock`, `uv.lock`,
-/// `package-lock.json`, ...; gita's CSVs) have a simpler verify surface than
+/// `package-lock.json`, ...) have a simpler verify surface than
 /// hybrid managed files: USER-HELD does not apply (that state is a
 /// hybrid-marker concept), so the observable non-CLEAN states reduce to MISSING
 /// (use [`missing_issue`]) and DRIFT.
@@ -2825,17 +2814,6 @@ overrides:
                 !text.contains(YAML_MARKER_LINE),
                 "marker must not appear: {text}"
             );
-        }
-
-        #[test]
-        fn content_its_reader_rejects_is_refused_and_the_file_kept() {
-            let dir = crate::tempdir().unwrap();
-            let path = write_file(&dir, "groups.csv", "kept\n");
-            let refused = write_checked(&path, "new\n", |_| anyhow::bail!("does not read"));
-            assert!(refused.is_err());
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept\n");
-            write_checked(&path, "new\n", |_| Ok(())).unwrap();
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), "new\n");
         }
 
         fn packages_and_lockfile_dir() -> Vec<(KeyPath, Ownership, OwnedValue)> {
