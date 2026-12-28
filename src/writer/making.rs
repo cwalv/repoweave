@@ -148,9 +148,7 @@ pub(super) mod tests {
     use crate::vcs::{RawRefName, Tracked, TreeId, WriteBit};
     use crate::whose::change::{BranchAt, PathAt, RegionAt};
     use crate::whose::facts::Unread;
-    use crate::writer::effects::Watch;
     use crate::writer::Ended;
-    use std::cell::Cell;
     use std::path::{Path, PathBuf};
 
     const LOCK: &str = "rwv.lock";
@@ -324,30 +322,33 @@ pub(super) mod tests {
         writer.write(&undo, &weave.typed("undo")).this.unwrap();
     }
 
-    /// Holds the file for as long as no hook runs.
-    struct Holds {
-        file: PathBuf,
-        asked: Cell<usize>,
-    }
-
-    impl Watch for Holds {
-        fn before(&self, _: usize, _: &str, _: &[u32]) {}
-
-        fn after(&self, _: usize) {}
-
-        fn before_hooks(&self) {
-            std::fs::remove_file(&self.file).unwrap();
-        }
-
-        fn after_hooks(&self) {
-            std::fs::write(&self.file, "").unwrap();
-            self.asked.set(self.asked.get() + 1);
-        }
-    }
-
     #[cfg(unix)]
     #[test]
     fn what_a_hook_waits_for_is_let_go_of_while_it_runs_and_held_again() {
+        use crate::writer::effects::Watch;
+        use std::cell::Cell;
+
+        /// Holds the file for as long as no hook runs.
+        struct Holds {
+            file: PathBuf,
+            asked: Cell<usize>,
+        }
+
+        impl Watch for Holds {
+            fn before(&self, _: usize, _: &str, _: &[u32]) {}
+
+            fn after(&self, _: usize) {}
+
+            fn before_hooks(&self) {
+                std::fs::remove_file(&self.file).unwrap();
+            }
+
+            fn after_hooks(&self) {
+                std::fs::write(&self.file, "").unwrap();
+                self.asked.set(self.asked.get() + 1);
+            }
+        }
+
         for (then, goes) in [("exit 0", true), ("exit 1", false)] {
             let (_dir, weave) = made();
             let project = Project::made(&weave);
