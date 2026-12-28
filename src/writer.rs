@@ -799,7 +799,7 @@ impl Run<'_, '_> {
             }
             match other.taken() {
                 Ok(taken) if taken.is_empty() => {
-                    for laid in [other.new_texts(), other.texts_before(), other.gone()] {
+                    for laid in [other.new_texts(), other.texts_before(), other.old_texts()] {
                         let _ = self.effects.make("sweep what nobody waits for", |by| {
                             disk::sweep_aside(by, &laid)
                         });
@@ -872,6 +872,7 @@ impl Run<'_, '_> {
         let root = &self.entries.root;
         let (mut asides, mut stay) = (BTreeSet::new(), Vec::new());
         let by_word = matches!(&entry.ended, Some(how) if how.way == Way::Neither);
+        let to_delete = self.to_delete(entry);
         for (piece, became) in entry.pieces().iter().zip(became) {
             let keeps_old = by_word || !keeps && matches!(became, Became::Left(_));
             let id = entry.id();
@@ -888,16 +889,14 @@ impl Run<'_, '_> {
                 Piece::Index(it) if !entry.head.is_elsewhere(&it.store().0, root) => {
                     stay.extend(self.let_go_of_index(it, id, by_word));
                 }
-                Piece::Clone(it) => {
-                    let aside = aside_of(it, id);
-                    let here = |aside: &Aside| !entry.head.is_elsewhere(&aside.dir, root);
-                    if let Some(aside) = aside.filter(here) {
-                        stay.extend(aside.clones());
-                        if matches!(disk::exists(&aside.gone()), Ok(false)) {
-                            asides.insert(aside);
-                        }
+                Piece::Clone(it) => match self.lies_aside(it, entry) {
+                    Some(lies) if to_delete.iter().any(|(_, at)| *at == lies) => {}
+                    Some(lies) => stay.push(lies),
+                    None => {
+                        let here = |aside: &Aside| !entry.head.is_elsewhere(&aside.dir, root);
+                        asides.extend(aside_of(it, id).filter(here));
                     }
-                }
+                },
                 _ => {}
             }
         }
@@ -1777,7 +1776,7 @@ impl Run<'_, '_> {
         mut became: Vec<Became>,
     ) -> Outcome<Ended> {
         if way == Way::On {
-            self.give_up_clones(&doing.entry, &mut became);
+            self.put_changed_clones_back(&doing.entry, &mut became);
         }
         let others_on_it = match way {
             Way::On | Way::Neither => Vec::new(),
@@ -1794,7 +1793,8 @@ impl Run<'_, '_> {
             ..doing.entry.clone()
         };
         let kept = self.keep(&entry).map(|()| StoreAt(entry.kept_in.clone()));
-        match way == Way::On && (!entry.afterwards.is_empty() || self.has_gone(&entry)) {
+        match way == Way::On && (!entry.afterwards.is_empty() || !self.to_delete(&entry).is_empty())
+        {
             true => self.stays(entry, kept, &doing.afterwards),
             false => self.remove_entry(entry, kept),
         }

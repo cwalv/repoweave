@@ -169,8 +169,8 @@ impl Run<'_, '_> {
     ) -> Outcome<Ended> {
         let mut still_aside = self.asides_left_by(&entry, kept.is_ok());
         let file = self.entries.file_of(entry.id());
-        let has_gone = self.has_gone(&entry);
-        let does_nothing = to_do.is_empty() && !has_gone;
+        let deletes = !self.to_delete(&entry).is_empty();
+        let does_nothing = to_do.is_empty() && !deletes;
         let running = match does_nothing {
             true => Ok(None),
             false => self
@@ -190,9 +190,9 @@ impl Run<'_, '_> {
         if kept.is_err() && noted.is_err() {
             drop(running);
             let _ = self.remove_beside(entry.id());
-            if self.delete_clones(&entry).is_err() {
-                still_aside.extend(self.gone_of(&entry).map(|(_, aside)| aside.gone()));
-            }
+            // After a kill nothing would say that what is left of one isn't a person's.
+            let whole = self.to_delete(&entry).into_iter().map(|(_, lies)| lies);
+            still_aside.extend(whole);
             let ended = self.remove_entry(entry, kept)?;
             return Ok(Ended {
                 afterwards,
@@ -203,7 +203,7 @@ impl Run<'_, '_> {
         let ended = Ended {
             afterwards,
             still_aside,
-            file_stays: why.clone().filter(|_| has_gone),
+            file_stays: why.clone().filter(|_| deletes),
             ..super::ended(&entry, kept)
         };
         if let (Ok(running), None, false) = (running, why, does_nothing) {
@@ -234,22 +234,23 @@ impl Run<'_, '_> {
                 let _ = self.write_over(&owed);
             }
         }
-        ended.file_stays = self.delete_gone(&owed, running);
+        self.delete_for(&owed, running, ended);
     }
 
-    /// Delete what `entry` took away. Why its file still stands, where that's not
-    /// for what it owes.
-    fn delete_gone(&self, entry: &Entry, running: Option<Running>) -> Option<String> {
-        let deleted = self.delete_clones(entry);
+    /// Delete what `entry` took away, and have `ended` say what stays of it, and
+    /// why the entry's file does, where that's not for what it owes.
+    fn delete_for(&self, entry: &Entry, running: Option<Running>, ended: &mut Ended) {
+        let deleted = self.delete_clones(entry, &mut ended.still_aside);
         drop(running);
-        match (deleted, entry.owes()) {
+        let file_stays = match (deleted, entry.owes()) {
             (Ok(()), false) => self.forget(entry.id()).err(),
             (Ok(()), true) => self.remove_beside(entry.id()).err(),
             (Err(why), _) => {
                 let _ = self.remove_beside(entry.id());
                 Some(why)
             }
-        }
+        };
+        ended.file_stays = file_stays.or(ended.file_stays.take());
     }
 
     /// Go on deleting what other runs left, told in `before`.
@@ -258,9 +259,7 @@ impl Run<'_, '_> {
             let Some(to_do) = self.to_do_of(&ended.id) else {
                 continue;
             };
-            if let Some(stays) = self.delete_gone(&to_do.entry, to_do.running) {
-                ended.file_stays = Some(stays);
-            }
+            self.delete_for(&to_do.entry, to_do.running, ended);
         }
     }
 
@@ -377,9 +376,9 @@ impl Run<'_, '_> {
         }
         let still_aside = self.asides_left_by(entry, kept.is_ok());
         let by_word = matches!(&entry.ended, Some(how) if how.way == Way::Neither);
-        let has_gone = self.has_gone(entry);
+        let deletes = !self.to_delete(entry).is_empty();
         let mut not_deleted = None;
-        if has_gone {
+        if deletes {
             let file = self.entries.file_of(entry.id());
             let running = self
                 .effects
@@ -399,7 +398,7 @@ impl Run<'_, '_> {
             }
         }
         let (afterwards, file_stays) = match at_work {
-            _ if has_gone && !entry.owes() => (Vec::new(), not_deleted),
+            _ if deletes && !entry.owes() => (Vec::new(), not_deleted),
             _ if by_word => (entry.never_ran(), self.forget(entry.id()).err()),
             _ if !entry.owes() => (Vec::new(), self.forget(entry.id()).err()),
             AtWork::No if never_began => (entry.owed(CUT_SHORT, Did::Not), None),

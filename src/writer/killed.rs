@@ -14,6 +14,7 @@
 mod tests {
     mod afterwards;
     mod by_word;
+    mod clones;
     mod filters;
     mod line_endings;
     mod manifest;

@@ -109,10 +109,11 @@ const ALLOWLIST: &[Allowed] = &[
         callers: &[],
         justification: "sweep_aside: `new/` in a folder .rwv-<entry>, which \
             holds what a run that died before it wrote its entry was going to \
-            put somewhere, and `gone/`, which holds only what delete_clone \
-            (below, at workweave.rs) was given. Its one caller holds that folder's claim, so its \
-            maker is dead, has found no entry of that name while it holds it, \
-            and has found `old/`, where a person's text would lie, empty.",
+            put somewhere, and `old/`, where a person's text or clone would \
+            lie. Its one caller holds that folder's claim, so its maker is \
+            dead, has found no entry of that name while it holds it, and has \
+            found in `old/` no file and no folder with one, but for those \
+            whose store delete_clone (below, at workweave.rs) had renamed.",
     },
     Allowed {
         file: "writer/disk.rs",
@@ -322,12 +323,12 @@ const ALLOWLIST: &[Allowed] = &[
             the same verb each additionally hold their own DestroyProof (R3); \
             this entry covers the directory removal only. \
             (3) delete_tree, whose one caller is the writer's delete_clone: \
-            `gone/` in a folder .rwv-<entry>, where give_up_clones alone puts \
-            a clone. The plan names it to be taken away, which its verb asks \
-            judge about first; the digest of every path, size and time in it \
-            was the same when it was planned, under the claims, once it lay \
-            aside, and right before it got that name; and the entry has \
-            ended, so nothing leads back to it.",
+            a clone in `old/` of a folder .rwv-<entry>. The plan names it to \
+            be taken away, which its verb asks judge about first; the digest \
+            of every path, size and time in it was the same when it was \
+            planned, under the claims, once it lay aside, and right before \
+            its store lost its name here; and its store or the entry's file \
+            says that the run has ended, so nothing leads back to it.",
     },
     Allowed {
         file: "whose/parts.rs",

@@ -176,7 +176,8 @@ pub(super) fn remove_aside(_: &Numbered, dir: &Path, folders: [&Path; 3]) {
 
 fn remove_empty_below(folder: &Path) {
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+        // Git takes no folder for a store that lacks one it left empty.
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) && !is_clone(&entry.path()) {
             remove_empty_below(&entry.path());
             let _ = std::fs::remove_dir(entry.path());
         }
@@ -476,16 +477,24 @@ pub(super) fn remove_if_empty(_: &Numbered, folder: &Path) {
 }
 
 /// What a clone's store is called while it's deleted, by which none opens it.
-const NO_STORE: &str = ".rwv-was-a-store";
+pub(super) const NO_STORE: &str = ".rwv-was-a-store";
 
-pub(super) fn delete_clone(_: &Numbered, gone: &Path) -> anyhow::Result<()> {
-    let store = crate::git::store_path_in(gone);
-    if exists(&store)? {
-        std::fs::rename(&store, gone.join(NO_STORE))?;
+pub(super) fn is_clone(at: &Path) -> bool {
+    !matches!(exists(&crate::git::store_path_in(at)), Ok(false))
+}
+
+pub(super) fn was_a_clone(at: &Path) -> bool {
+    matches!(exists(&at.join(NO_STORE)), Ok(true))
+}
+
+pub(super) fn delete_clone(_: &Numbered, at: &Path) -> anyhow::Result<()> {
+    if is_clone(at) {
+        let store = crate::git::store_path_in(at);
+        std::fs::rename(&store, at.join(NO_STORE))?;
         sync_folder_of(&store)?;
     }
-    crate::workweave::delete_tree(gone)?;
-    sync_folder_of(gone)?;
+    crate::workweave::delete_tree(at)?;
+    sync_folder_of(at)?;
     Ok(())
 }
 

@@ -66,11 +66,6 @@ impl Run<'_, '_> {
 
     pub(super) fn clone_stands(&self, it: &OfClone, id: &str) -> Result<Stands, String> {
         let [from, to] = ends(it, id);
-        if let Some(aside) = aside_of(it, id) {
-            if disk::exists(&aside.gone()).map_err(failed)? {
-                return Ok(Stands::To { ours: true });
-            }
-        }
         for (at, other, stands) in [
             (&from, &to, Stands::From),
             (&to, &from, Stands::To { ours: true }),
@@ -128,7 +123,11 @@ impl Run<'_, '_> {
         let [from, to] = ends;
         if !self.stands_there(it, to)? {
             self.let_go_in(&crate::git::store_path_in(from));
-            self.move_folder("move the clone", from, to)?;
+            let moved = self.move_folder("move the clone", from, to);
+            moved.map_err(|why| match way {
+                Way::Back => format!("it lies at {}: {why}", from.display()),
+                Way::On | Way::Neither => why,
+            })?;
             let is_ours =
                 || self.stands_there(it, to) == Ok(true) && self.is_as_read(it, to) == Ok(true);
             if way == Way::On && !is_ours() {
@@ -158,65 +157,63 @@ impl Run<'_, '_> {
         }
     }
 
-    /// Give each clone that `entry`, which went on, took away the name under
-    /// which it's deleted. One that somebody worked in since goes back to its
-    /// place, and what `became` of it is told so.
-    pub(super) fn give_up_clones(&self, entry: &Entry, became: &mut [Became]) {
+    /// Put each clone that `entry`, which went on, took away back to its place
+    /// where somebody worked in it since, and have what `became` of it say so.
+    pub(super) fn put_changed_clones_back(&self, entry: &Entry, became: &mut [Became]) {
         for (piece, became) in entry.pieces().iter().zip(became) {
             let Piece::Clone(it) = piece else { continue };
-            let Some(aside) = aside_of(it, entry.id()) else {
-                continue;
-            };
             let [from, lies] = ends(it, entry.id());
-            if self.stands_there(it, &lies) != Ok(true) {
-                continue;
-            }
-            if self.is_as_read(it, &lies) != Ok(true) {
+            let is_aside = it.is_taken_away() && self.stands_there(it, &lies) == Ok(true);
+            if is_aside && self.is_as_read(it, &lies) != Ok(true) {
                 *became = Became::Left(self.put_clone_back(&lies, &from));
-                continue;
-            }
-            if let Err(why) = self.move_folder("give the clone up", &lies, &aside.gone()) {
-                *became = Became::Left(format!("it lies at {}: {why}", lies.display()));
             }
         }
     }
 
-    /// Whether a clone that `entry` took away has still to be deleted.
-    pub(super) fn has_gone(&self, entry: &Entry) -> bool {
-        self.gone_of(entry)
-            .any(|(_, aside)| !matches!(disk::exists(&aside.gone()), Ok(false)))
+    /// Where in this weave the clone lies that `entry` took aside, or what is
+    /// left of it.
+    pub(super) fn lies_aside(&self, it: &OfClone, entry: &Entry) -> Option<PathBuf> {
+        let [_, lies] = ends(it, entry.id());
+        let is_here = !entry.head.is_elsewhere(&lies, &self.entries.root);
+        let lies_there = || !matches!(disk::exists(&lies), Ok(false));
+        (it.is_taken_away() && is_here && lies_there()).then_some(lies)
     }
 
-    /// Each that it took away in this weave, with the folder aside it went to.
-    pub(super) fn gone_of<'e>(
-        &'e self,
-        entry: &'e Entry,
-    ) -> impl Iterator<Item = (PathBuf, Aside)> + 'e {
-        let root = &self.entries.root;
-        let taken = entry.changes.iter().filter_map(|change| {
-            let it = clone_of(change)?;
-            let [from, _] = ends(it, entry.id());
-            Some((from, aside_of(it, entry.id())?))
-        });
-        taken.filter(|(at, _)| !entry.head.is_elsewhere(at, root))
+    /// Each clone that is gone for good now that `entry` has ended, and where
+    /// what is left of it lies.
+    pub(super) fn to_delete(&self, entry: &Entry) -> Vec<(OfClone, PathBuf)> {
+        let went_on = entry.ended.as_ref().filter(|how| how.way == Way::On);
+        let became = went_on.map_or(&[][..], |how| &how.became);
+        let of_piece = |(piece, became): (Piece, &Became)| match (piece, became) {
+            (_, Became::Left(_)) => None,
+            (Piece::Clone(it), _) => self.lies_aside(&it, entry).map(|lies| (it, lies)),
+            _ => None,
+        };
+        let pieces = entry.pieces().into_iter().zip(became);
+        pieces.filter_map(of_piece).collect()
     }
 
-    /// Delete what was [given up](Self::give_up_clones), its store's name first,
-    /// so that nothing takes for a clone what a kill leaves of one.
-    pub(super) fn delete_clones(&self, entry: &Entry) -> Result<(), String> {
-        for (at, aside) in self.gone_of(entry) {
-            let gone = aside.gone();
-            if !disk::exists(&gone).map_err(failed)? {
+    /// Delete them, each store's name first, so that nothing takes for a clone
+    /// what a kill leaves of one. One that somebody worked in since is
+    /// `still_aside`.
+    pub(super) fn delete_clones(
+        &self,
+        entry: &Entry,
+        still_aside: &mut Vec<PathBuf>,
+    ) -> Result<(), String> {
+        for (it, lies) in self.to_delete(entry) {
+            if disk::is_clone(&lies) && self.is_as_read(&it, &lies) != Ok(true) {
+                still_aside.push(lies);
                 continue;
             }
             self.effects
-                .make("delete the clone", |by| disk::delete_clone(by, &gone))
+                .make("delete the clone", |by| disk::delete_clone(by, &lies))
                 .map_err(|e| {
-                    let (at, gone) = (at.display(), gone.display());
-                    format!("what is left of the clone {at} lies at {gone}: {e:#}")
+                    let (thing, lies) = (it.thing(), lies.display());
+                    format!("what is left of {thing} lies at {lies}: {e:#}")
                 })?;
-            if self.has_claimed(&aside) {
-                self.remove_aside(&aside);
+            if let Some(aside) = aside_of(&it, entry.id()) {
+                self.remove_if_ours(&aside);
             }
         }
         Ok(())
@@ -480,22 +477,22 @@ mod tests {
         let closed = std::cell::RefCell::new(None);
         let watch = Before(|what: &str| {
             if what == "delete the clone" {
-                let aside = weave.asides().remove(0);
-                mode(&aside, 0o500);
-                closed.replace(Some(aside));
+                let old = weave.asides().remove(0).join("old");
+                mode(&old, 0o500);
+                closed.replace(Some(old));
             }
         });
         let ended = write(&weave, &weave.watched(&watch), &takes(&weave));
-        let aside = closed.take().unwrap();
-        mode(&aside, 0o700);
-        let gone = aside.join("gone");
-        if !gone.exists() {
+        let old = closed.take().unwrap();
+        mode(&old, 0o700);
+        let lies = old.join("goes");
+        if !lies.exists() {
             return crate::report_skip("this user deletes in a folder closed to writing");
         }
         assert!(!weave.dir.join("goes").exists());
         let why = ended.file_stays.unwrap();
-        assert!(why.contains(gone.to_str().unwrap()), "{why}");
-        assert!(!gone.join(".git").exists());
+        assert!(why.contains(lies.to_str().unwrap()), "{why}");
+        assert!(!lies.join(".git").exists());
 
         weave.next(&weave.writer()).this.unwrap();
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
@@ -511,12 +508,80 @@ mod tests {
                 let went = weave.next(&weave.writer());
                 went.this.unwrap();
                 assert!(went.before.is_empty(), "{:?}", went.before);
-                assert!(weave.asides()[0].join("gone/.git").exists());
+                assert!(weave.asides()[0].join("old/goes/.git").exists());
             }
         });
         let ended = write(&weave, &weave.watched(&watch), &takes(&weave));
         assert_eq!((deletes.get(), ended.file_stays), (1, None));
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    /// Git takes no folder for a store once the empty ones in it are gone.
+    #[test]
+    fn of_two_clones_taken_from_one_folder_the_one_somebody_worked_in_stays_whole() {
+        for worked_in in [None, Some("goes")] {
+            let (_dir, weave) = made();
+            git(&weave.dir.join("goes"), &["pack-refs", "--all"]);
+            let lies = || weave.asides()[0].join("old/goes");
+            let watch = Before(|what: &str| {
+                if let ("say that it goes on", Some(_)) = (what, worked_in) {
+                    std::fs::write(lies().join("ignored"), "a person's").unwrap();
+                }
+            });
+            let plan = weave.plan(|draft| {
+                draft.takes_clone_away(at(&weave, "c"));
+                draft.takes_clone_away(at(&weave, "goes"));
+            });
+            let ended = write(&weave, &weave.watched(&watch), &plan);
+            assert!(ended.told.iter().all(|it| it.became == Became::Written));
+            assert_eq!(weave.entry_files(), Vec::<PathBuf>::new());
+            if worked_in.is_none() {
+                assert_eq!(ended.still_aside, Vec::<PathBuf>::new());
+                assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+                continue;
+            }
+            assert_eq!(ended.still_aside, [lies()]);
+            assert_eq!(git(&lies(), &["log", "--format=%s"]), "goes");
+            assert_eq!(
+                std::fs::read(lies().join("ignored")).unwrap(),
+                b"a person's"
+            );
+            assert!(!lies().with_file_name("c").exists());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn where_nothing_can_note_the_end_the_clone_stays_and_is_named() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, weave) = made();
+        let entries = weave.dir.join(crate::writer::entry::DIR);
+        let mode = |mode| {
+            std::fs::set_permissions(&entries, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let (a, away) = (weave.dir.join("a"), weave.dir.join("away"));
+        let opens = Cell::new(false);
+        let watch = Before(|what: &str| match what {
+            "make what holds the commits" if weave.asides().len() == 1 => {
+                std::fs::rename(&a, &away).unwrap();
+            }
+            "write the entry again" => {
+                mode(0o500);
+                opens.set(std::fs::write(entries.join("probe"), "").is_ok());
+            }
+            "say that it's through" | "remove the entry" => mode(0o700),
+            _ => {}
+        });
+        let ended = write(&weave, &weave.watched(&watch), &takes(&weave));
+        if opens.get() {
+            return crate::report_skip("this user writes in a folder closed to writing");
+        }
+        assert!(ended.kept.is_err(), "{ended:?}");
+        let lies = weave.asides()[0].join("old/goes");
+        assert_eq!(ended.still_aside, [lies.clone()]);
+        assert_eq!((ended.file_stays, weave.entry_files()), (None, Vec::new()));
+        assert_eq!(git(&lies, &["log", "--format=%s"]), "goes");
+        assert_eq!(std::fs::read(lies.join("ignored")).unwrap(), b"goes");
     }
 
     #[test]

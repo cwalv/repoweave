@@ -8,7 +8,8 @@
 //! can be under that, and whoever reads such a file holds no claim and takes
 //! one that is missing for an answer.
 //!
-//! What lies in `old/` while no entry names the folder is somebody's.
+//! What lies in `old/` while no entry names the folder is somebody's, but for
+//! what is left of a clone that was being deleted.
 
 use super::disk;
 use super::effects::Effects;
@@ -62,40 +63,29 @@ impl Aside {
         self.dir.join("was")
     }
 
-    /// A clone on its way out: whatever has this name is rwv's to delete.
-    pub(super) fn gone(&self) -> PathBuf {
-        self.dir.join("gone")
-    }
-
     /// Whether every new text was laid: `old/` is made after the last of them.
     pub(super) fn is_whole(&self) -> bool {
         self.old_texts().is_dir()
     }
 
-    /// Every file and every clone that was taken, which is none where the folder isn't whole.
+    /// Every file and every clone that was taken, which is none where the folder
+    /// isn't whole. What is left of a clone that was being deleted is neither.
     pub(super) fn taken(&self) -> std::io::Result<Vec<PathBuf>> {
         let mut taken = Vec::new();
         let mut folders = Vec::from_iter(self.is_whole().then(|| self.old_texts()));
         while let Some(folder) = folders.pop() {
             for entry in std::fs::read_dir(folder)? {
                 let entry = entry?;
-                let is_clone = crate::git::store_path_in(&entry.path()).exists();
-                match entry.file_type()?.is_dir() && !is_clone {
-                    true => folders.push(entry.path()),
-                    false => taken.push(entry.path()),
+                let at = entry.path();
+                match entry.file_type()?.is_dir() && !disk::is_clone(&at) {
+                    true if disk::was_a_clone(&at) => {}
+                    true => folders.push(at),
+                    false => taken.push(at),
                 }
             }
         }
         taken.sort();
         Ok(taken)
-    }
-
-    /// The clones that were taken and lie there still.
-    pub(super) fn clones(&self) -> Vec<PathBuf> {
-        let taken = self.taken().unwrap_or_default().into_iter();
-        taken
-            .filter(|at| crate::git::store_path_in(at).exists())
-            .collect()
     }
 
     /// Those in `folder`, each with the entry it's of.
