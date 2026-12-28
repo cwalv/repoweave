@@ -10,7 +10,9 @@ pub mod snapshot;
 
 use crate::path_spelling::native_relative;
 use crate::state_file::OwnFile;
-use crate::vcs::{CommitId, Files, Paths, Place, Places, Stages, Stands, Tracked, TreeId};
+use crate::vcs::{
+    CommitId, Files, FilesOnDisk, OnDisk, Place, Places, Stages, Stands, Tracked, TreeId,
+};
 use crate::whose::change::{
     BranchAt, CheckoutAt, ConfigAt, EntryAt, LineAt, PathAt, RecordAt, RefAt, RegionAt,
     RemoteBranchAt, StoreAt, Thing,
@@ -243,11 +245,11 @@ impl<C> OfCheckout<C> {
     }
 
     /// The files that are written or go, as they are to be.
-    pub(crate) fn files(&self) -> Paths {
-        let changes = |(_, [from, to]): &(&String, &[Place; 2])| from.file() != to.file();
+    pub(crate) fn files(&self) -> FilesOnDisk {
+        let changes = |(_, [from, to]): &(&String, &[Place; 2])| from.on_disk() != to.on_disk();
         let changed = self.paths.iter().filter(changes);
         changed
-            .map(|(path, [_, to])| (path.clone(), to.file().cloned()))
+            .map(|(path, [_, to])| (path.clone(), to.on_disk()))
             .collect()
     }
 
@@ -351,8 +353,9 @@ impl Otherwise {
     /// Every text it names.
     fn texts(&self) -> impl Iterator<Item = &Tracked> {
         let named = self.taken_up.values().chain(self.comes_to.values());
-        let named = named.flat_map(|is| [&is.index, &is.file]);
-        named.chain(self.conflicts.values().flatten()).flatten()
+        let named = named.flat_map(|is| [is.index.as_ref(), is.file.as_ref().map(OnDisk::text)]);
+        let stages = self.conflicts.values().flatten().map(Option::as_ref);
+        named.chain(stages).flatten()
     }
 
     /// Every path it names, or why no checkout can stand so.
@@ -1579,14 +1582,18 @@ impl<C: LeadsTo> Change<C> {
                     let otherwise = places.iter().filter_map(|(path, placed)| match placed {
                         Place::Committed(_) => None,
                         Place::Named(is) => {
-                            let is = match (&is.index, &is.file) {
+                            let to_the_byte = match &is.file {
+                                Some(OnDisk::Bytes(_)) => " to the byte",
+                                _ => "",
+                            };
+                            let is = match (&is.index, placed.file()) {
                                 (Some(index), Some(file)) if index == file => "ready to commit",
                                 (Some(_), Some(_)) => "edited",
                                 (Some(_), None) => "removed",
                                 (None, Some(_)) => "not tracked",
                                 (None, None) => "goes with the next commit",
                             };
-                            Some(format!(", {path} {is}"))
+                            Some(format!(", {path} {is}{to_the_byte}"))
                         }
                         Place::InConflict { .. } => Some(format!(", {path} in conflict")),
                         Place::Submodule(is) => {

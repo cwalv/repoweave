@@ -345,7 +345,7 @@ mod tests {
     use crate::plan::{
         planned_after, Bytes, Change, Draft, FileAt, OfCheckout, Otherwise, Plan, Planned,
     };
-    use crate::vcs::{CommitId, RawRefName, Stands, Tracked};
+    use crate::vcs::{CommitId, OnDisk, RawRefName, Stands, Tracked};
     use crate::whose::change::{BranchAt, CheckoutAt, PathAt, RefAt, Region, RegionAt, Thing};
     use crate::writer::effects::Watch;
     use crate::writer::on_disk::sample::{below, git, made, text, Kind, Side, Weave};
@@ -896,7 +896,10 @@ mod tests {
         let of = |text| Some(text_of_none(weave, text));
         let [base, ours, theirs] = ["base", "ours", "theirs"].map(of);
         let alike = |text| Stands::alike(of(text));
-        let apart = |index, file| Stands { index, file };
+        let apart = |index, file: Option<_>| Stands {
+            index,
+            file: file.map(OnDisk::Recorded),
+        };
         let otherwise = Otherwise {
             conflicts: named(&[
                 ("conflict", [base.clone(), ours.clone(), theirs.clone()]),
@@ -1124,7 +1127,9 @@ mod tests {
             }),
             ("generated: its text 2222", &|_, named| {
                 let generated = named.taken_up.get_mut("generated").unwrap();
-                generated.file.as_mut().unwrap().id = "2".repeat(40);
+                let id = "2".repeat(40);
+                let mode = "100644".to_owned();
+                generated.file = Some(OnDisk::Recorded(Tracked { mode, id }));
             }),
             ("answered: it was changed", &|b, _| {
                 write(b, &[("answered", b"another\n")]);

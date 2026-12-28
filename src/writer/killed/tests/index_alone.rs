@@ -5,7 +5,7 @@
 pub(super) mod tests {
     use super::super::beside::tests::{list, make_swept, tracked, with};
     use super::super::*;
-    use crate::vcs::Stands;
+    use crate::vcs::{OnDisk, Stands};
 
     const COMMITTED: &str = "ours = 1\n\n\n\nstaged = 0\n\n\n\nedited = 0";
     const TYPED: (&str, &str) = ("ours = 1", "ours = 0");
@@ -59,7 +59,10 @@ pub(super) mod tests {
             }
             let stands = |of: &dyn Fn(String) -> String| {
                 let [index, file] = texts.map(|text| tracked(&b, &of(text_of(text))));
-                Stands { index, file }
+                Stands {
+                    index,
+                    file: file.map(OnDisk::Recorded),
+                }
             };
             otherwise
                 .taken_up

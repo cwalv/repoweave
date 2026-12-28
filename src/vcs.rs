@@ -52,8 +52,8 @@ pub use capability::{
     ProjectStore, RegistrationRepair, Removed, Repaired,
 };
 pub use checkouts::{
-    Files, MakesCommits, Paths, Place, Places, ReadsCheckouts, Stages, Stand, Stands, ToMake,
-    Tracked, WritesCheckouts,
+    Files, FilesOnDisk, MakesCommits, OnDisk, Paths, Place, Places, ReadsCheckouts, Stages, Stand,
+    Stands, ToMake, Tracked, WritesCheckouts,
 };
 pub use clone_at::{AtPlace, CloneSeen, LinkText, Linked, LinkedAt, Look, StoreSeen, WholeClones};
 pub use config_file::ConfigFile;

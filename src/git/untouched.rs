@@ -890,11 +890,19 @@ pub(super) fn changed_between(
         from,
         to,
     ];
-    let printed = answered(&args, dir)?;
+    raw_changes(&args, dir, &answered(&args, dir)?)
+}
+
+/// What `args` had git print as `--raw -z` has it.
+pub(super) fn raw_changes(
+    args: &[&str],
+    dir: &Path,
+    printed: &[u8],
+) -> Result<BTreeMap<String, [Option<Entry>; 2]>, VcsError> {
     let mut fields = printed.split(|b| *b == 0).filter(|field| !field.is_empty());
     let mut changed = BTreeMap::new();
     while let Some(told) = fields.next() {
-        let unread = || failed(&args, dir, &String::from_utf8_lossy(told));
+        let unread = || failed(args, dir, &String::from_utf8_lossy(told));
         let path = fields.next().ok_or_else(unread)?;
         let told: Vec<&[u8]> = told.split(|b| *b == b' ').collect();
         let [mode, next_mode, id, next_id, _] = told[..] else {
@@ -1434,7 +1442,7 @@ fn contents_of<'a>(
 
 /// What `read` makes of the id and the content of each object, `None` for one
 /// the store lacks.
-fn objects<T>(
+pub(super) fn objects<T>(
     dir: &Path,
     names: &[&str],
     mut read: impl FnMut(&str, &mut dyn Read) -> std::io::Result<T>,

@@ -5,7 +5,7 @@
 pub(super) mod tests {
     use super::super::*;
     use crate::plan::{Commit, NewCommit, PlannedTree};
-    use crate::vcs::{Stands, Tracked, TreeId};
+    use crate::vcs::{OnDisk, Stands, Tracked, TreeId};
     use crate::whose::change::CheckoutAt;
 
     /// The first is what a commit has. Of each file, what the person staged of
@@ -105,7 +105,7 @@ pub(super) mod tests {
             let edited = std::fs::read_to_string(b.join(path)).unwrap();
             let stands = |of: &dyn Fn(&str) -> String| Stands {
                 index: tracked(b, &of(&staged)),
-                file: tracked(b, &of(&edited)),
+                file: tracked(b, &of(&edited)).map(OnDisk::Recorded),
             };
             let now = stands(&str::to_owned);
             otherwise.taken_up.insert(path.to_owned(), now);

@@ -25,6 +25,28 @@ impl Tracked {
 /// Paths of a checkout, `None` where there is to be no file.
 pub type Paths = BTreeMap<String, Option<Tracked>>;
 
+/// A text as the file of a checkout has it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub enum OnDisk {
+    /// As the VCS writes it there, with its line ends and filters. Any file it
+    /// would record so is this one.
+    Recorded(Tracked),
+    /// The very bytes that are stored. A link has no others.
+    Bytes(Tracked),
+}
+
+impl OnDisk {
+    pub fn text(&self) -> &Tracked {
+        match self {
+            Self::Recorded(text) | Self::Bytes(text) => text,
+        }
+    }
+}
+
+/// Files of a checkout, `None` where there is to be none.
+pub type FilesOnDisk = BTreeMap<String, Option<OnDisk>>;
+
 /// What is recorded of a path in conflict: base, ours and theirs, each `None`
 /// where that side has no file.
 pub type Stages = [Option<Tracked>; 3];
@@ -34,13 +56,14 @@ pub type Stages = [Option<Tracked>; 3];
 #[serde(deny_unknown_fields)]
 pub struct Stands {
     pub index: Option<Tracked>,
-    pub file: Option<Tracked>,
+    pub file: Option<OnDisk>,
 }
 
 impl Stands {
     pub fn alike(is: Option<Tracked>) -> Self {
         let index = is.clone();
-        Self { index, file: is }
+        let file = is.map(OnDisk::Recorded);
+        Self { index, file }
     }
 }
 
@@ -62,12 +85,20 @@ pub enum Place {
 pub type Places = BTreeMap<String, Place>;
 
 impl Place {
+    /// The text of its file, however that is written.
     pub fn file(&self) -> Option<&Tracked> {
         match self {
             Self::Committed(is) => is.as_ref(),
-            Self::Named(is) => is.file.as_ref(),
+            Self::Named(is) => is.file.as_ref().map(OnDisk::text),
             Self::InConflict { file, .. } => Some(file),
             Self::Submodule(_) => None,
+        }
+    }
+
+    pub fn on_disk(&self) -> Option<OnDisk> {
+        match self {
+            Self::Named(is) => is.file.clone(),
+            _ => self.file().cloned().map(OnDisk::Recorded),
         }
     }
 
@@ -96,11 +127,24 @@ impl Place {
 
     /// Have the commit it's of bring `is` there instead of what was `planned`.
     pub(crate) fn has_become(&mut self, planned: &Self, is: Self) -> Result<(), String> {
+        let has_its_texts = self.file() == planned.file() && self.index() == planned.index();
         match self {
-            Self::Named(_) if !self.is_as(planned) => {
+            Self::Named(_) if !has_its_texts => {
                 let why = "it was changed as the commit was made, and a text of its own is to \
                            stand there that knows nothing of that";
                 return Err(why.to_owned());
+            }
+            Self::Named(Stands {
+                file: Some(OnDisk::Bytes(_)),
+                ..
+            }) => {
+                *self = match is {
+                    Self::Committed(Some(text)) => Self::Named(Stands {
+                        index: Some(text.clone()),
+                        file: Some(OnDisk::Bytes(text)),
+                    }),
+                    is => is,
+                }
             }
             Self::Named(_) | Self::Committed(_) | Self::Submodule(_) => *self = is,
             Self::InConflict { file, .. } => {
@@ -113,13 +157,7 @@ impl Place {
 
     /// Whether nothing on the disk tells the two apart.
     pub fn is_as(&self, other: &Self) -> bool {
-        let all = |of: &Self| {
-            (
-                of.file().cloned(),
-                of.index().cloned(),
-                of.stages().cloned(),
-            )
-        };
+        let all = |of: &Self| (of.on_disk(), of.index().cloned(), of.stages().cloned());
         all(self) == all(other)
     }
 }
@@ -157,8 +195,9 @@ pub trait ReadsCheckouts {
     fn lacks(&self, store: &StoreAt, texts: &BTreeSet<&str>) -> Result<Vec<String>, VcsError>;
 
     /// Whether `paths` stand so in the checkout at `at`. Whether a file is the
-    /// one that is recorded is the VCS's to say: line ends and filters are no
-    /// edit.
+    /// one that is [`Recorded`](OnDisk::Recorded) is the VCS's to say: line ends
+    /// and filters are no edit there, and are one in a file that stands by its
+    /// [`Bytes`](OnDisk::Bytes).
     fn stand(&self, at: &CheckoutAt, paths: &Places) -> Result<Stand, VcsError>;
 
     /// What of a person's a file at `path` would be written into or over that
@@ -195,8 +234,8 @@ pub trait WritesCheckouts: ReadsCheckouts + MakesCommits {
     /// Where the index of the checkout at `at` stands.
     fn index_of(&self, at: &CheckoutAt) -> Result<PathBuf, VcsError>;
 
-    /// Lay the files of `paths` in `folder`, which is inside the checkout,
-    /// each as `to` has it and as the VCS would write it at its own place. It
+    /// Lay `files` in `folder`, which is inside the checkout: one that is
+    /// recorded as the VCS would write it at its own place with `to` there. It
     /// answers what the VCS has to say to the person of files it wrote, such as
     /// that a filter failed which needn't work.
     fn lay(
@@ -204,7 +243,7 @@ pub trait WritesCheckouts: ReadsCheckouts + MakesCommits {
         by: &Numbered,
         at: &CheckoutAt,
         to: &CommitId,
-        paths: &Paths,
+        files: &FilesOnDisk,
         folder: &Path,
     ) -> Result<String, VcsError>;
 

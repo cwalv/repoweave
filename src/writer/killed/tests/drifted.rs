@@ -5,7 +5,7 @@
 pub(super) mod tests {
     use super::super::beside::tests::{list, make_swept, tracked, with};
     use super::super::*;
-    use crate::vcs::Stands;
+    use crate::vcs::{OnDisk, Stands};
 
     /// What each commit has of a file, `None` where it has none.
     type Texts = [(&'static str, Option<&'static str>); 4];
@@ -61,7 +61,10 @@ pub(super) mod tests {
                     false => is(text),
                 };
                 let (index, file) = (text.and_then(is), text.and_then(edited));
-                Stands { index, file }
+                Stands {
+                    index,
+                    file: file.map(OnDisk::Recorded),
+                }
             };
             otherwise.taken_up.insert(path.to_owned(), stands(old));
             if edits && path == "changed" {

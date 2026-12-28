@@ -772,7 +772,7 @@ next = 0
             let (index, own) = (None, "own".to_owned());
             let stands = crate::vcs::Stands {
                 index,
-                file: text("refs/x/own"),
+                file: text("refs/x/own").map(crate::vcs::OnDisk::Recorded),
             };
             let otherwise = crate::plan::Otherwise {
                 conflicts: [("f".to_owned(), stages)].into(),
