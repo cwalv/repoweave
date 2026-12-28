@@ -99,6 +99,7 @@ pub(crate) mod sample {
                 std::fs::create_dir(&at).unwrap();
                 let args = ["init", "-q", "--initial-branch=main", "--template="];
                 git(&at, &[&args[..], storage].concat());
+                crate::git::LineEndings::Verbatim.pin(&at);
                 for text in ["one", "two", "three"] {
                     std::fs::write(at.join("f"), text).unwrap();
                     git(&at, &["add", "f"]);

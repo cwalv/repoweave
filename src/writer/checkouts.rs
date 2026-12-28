@@ -1099,22 +1099,27 @@ mod tests {
                 write(b, &[(".gitattributes", attributes.as_bytes())]);
             });
             sets(&at.0);
-            git(&at.0, &["checkout", "-q", "."]);
+            let laid_by_git = || {
+                git(&at.0, &["rm", "-r", "-q", "--cached", "."]);
+                git(&at.0, &["reset", "-q", "--hard"]);
+            };
+            laid_by_git();
+            let texts = || {
+                let mut texts = everything(&at.0);
+                texts.retain(|file, _| file.strip_prefix(at.0.join(".git")).is_err());
+                texts
+            };
+            let before = texts();
             brought(&weave, &at, &to);
             assert_eq!(status(&at.0), "", "{named}");
-            let of_ours = everything(&at.0);
-            git(&at.0, &["rm", "-r", "-q", "--cached", "."]);
-            git(&at.0, &["reset", "-q", "--hard"]);
-            for (file, bytes) in of_ours {
-                if file.strip_prefix(at.0.join(".git")).is_err() {
-                    assert_eq!(
-                        std::fs::read(&file).unwrap(),
-                        bytes,
-                        "{named}: {}",
-                        file.display()
-                    );
-                }
-            }
+            undo(&weave);
+            assert_eq!(status(&at.0), "", "{named}");
+            assert_eq!(texts(), before, "{named}");
+            brought(&weave, &at, &to);
+            assert_eq!(status(&at.0), "", "{named}");
+            let of_ours = texts();
+            laid_by_git();
+            assert_eq!(texts(), of_ours, "{named}");
             let text = std::fs::read(at.0.join("in/a.txt")).unwrap();
             assert_ne!(text, b"two\nmore\n", "{named}");
         }
