@@ -1076,7 +1076,14 @@ next = 0
         /// The next command of a person's, which needs all that a sample does.
         pub(crate) fn next(&self, writer: &Writer<'_>) -> Went {
             let planner = |now: &Snapshot<'_>, mut draft: Draft<CommitId>| {
-                for clone in ["moves", "new/owner/moves", "brought/new", "made", "goes"] {
+                for clone in [
+                    "moves",
+                    "new/owner/moves",
+                    "brought/new",
+                    "made",
+                    "goes",
+                    "c",
+                ] {
                     if self.store(clone).0.exists() {
                         now.tip(&self.branch(clone, "next"))?;
                     }
