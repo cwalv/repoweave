@@ -1,7 +1,7 @@
 //! What is asked before the files of an integration that is off are taken away.
 
 use super::change::{Change, PathAt, PathDeed, Region, RegionAt, RegionDeed, RootAt, Words};
-use super::facts::{AtPath, Facts, Folder, PathTexts, Standing, WouldWrite, Written};
+use super::facts::{Digest, Facts, Folder, Standing, WouldWrite, Written};
 use super::parts::ProjectFiles;
 use super::pins::doubts;
 use super::readers::texts;
@@ -80,32 +80,18 @@ pub(crate) fn leaving(
         true => texts(vcs, at, None, &BTreeSet::new(), Some(files)),
         false => Ok(of_no_repository(files.standing()?)),
     };
-    let is_ignored = |path: &str| {
-        let texts = read.as_ref().map(|texts| texts.at(path));
-        matches!(texts, Ok(AtPath::Differs(PathTexts::Ignored { .. })))
-    };
-    let mut changed_since = BTreeSet::new();
-    for artifacts in found {
-        for path in artifacts.paths.iter().map(OwnedPath::name) {
-            let of = Written::File(PathAt::new(at, path));
-            if off_before.contains(artifacts.integration.as_str())
-                && is_ignored(path)
-                && !files.is_as_last_written(&of)?
-            {
-                changed_since.insert(path);
-            }
-        }
-    }
     facts.texts.take(at.clone(), read);
     let mut changes = Vec::new();
     for artifacts in found {
+        let was_off = off_before.contains(artifacts.integration.as_str());
         for path in &artifacts.paths {
             let file = PathAt::new(at, path.name());
             let (of, change) = match path {
                 OwnedPath::WholeFile(_) => {
-                    facts
-                        .standing
-                        .take(file.clone(), anyhow::Ok(Standing::File));
+                    let text = files.on_disk(path.name());
+                    let as_text = |text: Vec<u8>| Standing::Text(Digest::of(&text));
+                    let stands = text.map(|text| text.map_or(Standing::File, as_text));
+                    facts.standing.take(file.clone(), stands);
                     let of = Written::File(file.clone());
                     (of, Change::Path(file, PathDeed::Goes))
                 }
@@ -116,10 +102,12 @@ pub(crate) fn leaving(
                     (of, Change::Region(part, RegionDeed::Goes))
                 }
             };
-            let would_write = match changed_since.contains(path.name()) {
-                true => Ok(WouldWrite::Nothing),
-                false => files.would_write(&of),
-            };
+            let mut would_write = files.would_write(&of);
+            if let (true, Ok(WouldWrite::Generated { integration, .. })) =
+                (was_off, &mut would_write)
+            {
+                *integration = super::facts::Integration::WasOff;
+            }
             facts.would_write.take(of.clone(), would_write);
             facts.last_wrote.take(of.clone(), files.last_wrote(&of));
             changes.push(change);
@@ -139,7 +127,7 @@ pub(crate) fn leaving(
                 "it was changed, and there is no repository to keep that in".to_owned()
             }
             Verdict::Held { by, .. } if by.iter().all(is_the_persons) => {
-                match changed_since.contains(path.name()) {
+                match by.iter().any(|hold| matches!(hold, Hold::Ignored(_))) {
                     true => "it is not as rwv last wrote it, and git ignores it",
                     false => "rwv has no note that it wrote it",
                 }

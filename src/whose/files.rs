@@ -122,7 +122,9 @@ impl List<'_> {
                 Ok(())
             }
             Standing::Nothing => self.file_in_the_way(found, at, brings, manner, false),
-            Standing::File => self.file_in_the_way(found, at, brings, manner, true),
+            Standing::File | Standing::Text(_) => {
+                self.file_in_the_way(found, at, brings, manner, true)
+            }
         }
     }
 
@@ -244,7 +246,7 @@ impl List<'_> {
             }
             Some(PathTexts::Ignored { tool_output }) => {
                 let goes_unasked = manner.ignored_go && !manner.let_go;
-                if goes_unasked || *tool_output || self.is_generated_and_was_on(at)? {
+                if goes_unasked || *tool_output || self.is_generated_and_goes(at)? {
                     found.named.push(Noted::IgnoredGoes(at.clone()));
                 } else {
                     found.persons(
@@ -263,9 +265,17 @@ impl List<'_> {
         }
     }
 
-    fn is_generated_and_was_on(&self, at: &PathAt) -> Result<bool, Doubt> {
-        let would = self.facts.would_write.of(&Written::File(at.clone()))?;
-        Ok(would.is_generated_and_was_on())
+    /// What git ignores of an integration that is on, or goes off in this run,
+    /// and of one that was off before only what rwv last wrote.
+    fn is_generated_and_goes(&self, at: &PathAt) -> Result<bool, Doubt> {
+        let of = Written::File(at.clone());
+        let would = self.facts.would_write.of(&of)?;
+        if !would.is_of_one_that_was_off() {
+            return Ok(would.is_generated_and_was_on());
+        }
+        let last = self.facts.last_wrote.of(&of)?;
+        let stands = self.facts.standing.of(at)?;
+        Ok(matches!((stands, last), (Standing::Text(now), LastWrote::Content(last)) if now == last))
     }
 
     /// What becomes of each part of a file that `goes` says is written over
@@ -434,7 +444,7 @@ impl List<'_> {
             (LastWrote::ByWord, _) | (_, None | Some(Integration::GoesOnInThisRun)) => {
                 Owner::Persons
             }
-            (_, Some(Integration::WasOn | Integration::GoesOffInThisRun)) => Owner::RwvsChanged,
+            (_, Some(_)) => Owner::RwvsChanged,
         })
     }
 
@@ -510,6 +520,10 @@ impl List<'_> {
                 return Ok(())
             }
             Some(PathTexts::Ignored { .. }) if would.is_generated_and_was_on() => return Ok(()),
+            Some(PathTexts::Ignored { .. }) if would.is_of_one_that_was_off() => {
+                found.held.push(Hold::Ignored(at.file.clone()));
+                return Ok(());
+            }
             Some(PathTexts::Ignored { .. }) => None,
             Some(PathTexts::Compared { versions, .. }) => versions.region(&at.region),
         };
@@ -657,6 +671,16 @@ fn is_an_input(at: &PathAt) -> bool {
 }
 
 impl WouldWrite {
+    fn is_of_one_that_was_off(&self) -> bool {
+        matches!(
+            self,
+            Self::Generated {
+                integration: Integration::WasOff,
+                ..
+            }
+        )
+    }
+
     fn is_generated_and_was_on(&self) -> bool {
         matches!(
             self,
@@ -1410,6 +1434,29 @@ mod tests {
             ),
             keep([Kept::Persons(Persons::Ignored(at("gita/repos.csv")))])
         );
+    }
+
+    #[test]
+    fn an_ignored_file_changed_since_rwv_wrote_it_goes_only_if_its_integration_goes_off_in_this_run(
+    ) {
+        let goes = || named([Noted::IgnoredGoes(at("Cargo.lock"))]);
+        let stays = || held([Hold::Ignored(at("Cargo.lock"))]);
+        for (integration, last, verdict) in [
+            (Integration::GoesOffInThisRun, Some("old"), goes()),
+            (Integration::WasOff, Some("old"), stays()),
+            (Integration::WasOff, None, stays()),
+            (Integration::WasOff, Some("updated"), goes()),
+        ] {
+            let mut facts = holding([("Cargo.lock", ignored())]);
+            generates(&mut facts, file("Cargo.lock"), integration, last);
+            let stands = Standing::Text(super::super::facts::Digest::of(b"updated"));
+            facts.standing.read(at("Cargo.lock"), stands);
+            assert_eq!(
+                one(&facts, path("Cargo.lock", PathDeed::Goes), &no_word()),
+                verdict,
+                "{integration:?}, {last:?}"
+            );
+        }
     }
 
     #[test]

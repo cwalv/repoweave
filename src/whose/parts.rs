@@ -152,7 +152,7 @@ impl<'a> ProjectFiles<'a> {
         Ok(Parts::Split { rwvs, rest })
     }
 
-    fn on_disk(&self, path: &str) -> anyhow::Result<Option<Vec<u8>>> {
+    pub(super) fn on_disk(&self, path: &str) -> anyhow::Result<Option<Vec<u8>>> {
         read_in(&self.at.0, path)
     }
 
@@ -604,7 +604,7 @@ impl<'a> ProjectFiles<'a> {
         (0..self.integrations.len()).find_map(|n| {
             let state = self.integration_state(n)?;
             let manifest = match state {
-                Integration::GoesOffInThisRun => self.was,
+                Integration::GoesOffInThisRun | Integration::WasOff => self.was,
                 Integration::WasOn | Integration::GoesOnInThisRun => self.will_be,
             };
             let generated = self.in_context(n, manifest, None, |ctx| {

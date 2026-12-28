@@ -366,6 +366,8 @@ pub enum Standing {
     /// The very bytes the move brings.
     SameBytes,
     File,
+    /// A file with this in it, where its being ignored doesn't answer for it.
+    Text(Digest),
     Folder {
         files: Vec<String>,
         repositories: Vec<CheckoutAt>,
@@ -426,6 +428,8 @@ pub enum Integration {
     WasOn,
     GoesOnInThisRun,
     GoesOffInThisRun,
+    /// Off before this run, and what it left is still there.
+    WasOff,
 }
 
 impl Fact for WouldWrite {
