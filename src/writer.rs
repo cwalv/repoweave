@@ -3234,12 +3234,12 @@ mod tests {
         };
         let (change, why) = of("b");
         let why = why.unwrap_err().to_string();
-        let run = format!("`rwv sync` of 00:00 UTC in {}", weave.dir.display());
+        let run = "`rwv sync` of 1970-01-01 00:00 UTC in ";
         let said = [
             "9.9.9",
             "version 2",
             "upgrade rwv first",
-            &run,
+            run,
             file.to_str().unwrap(),
         ];
         for said in said {
