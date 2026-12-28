@@ -14,6 +14,7 @@
 mod tests {
     mod afterwards;
     mod by_word;
+    mod quick;
 
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{
@@ -571,22 +572,26 @@ mod tests {
         test(&Weave::make(&dir.path().join("template"), &[]));
     }
 
+    /// Whether `plan` was killed at effect `n`; where it got through, all of it
+    /// is done.
+    fn killed_once(template: &Weave, plan: &str, dies: Dies, n: usize) -> bool {
+        let dir = crate::tempdir().unwrap();
+        let case = Case::of(template, dir.path(), plan, dies);
+        let at = format!("{plan}, {dies:?} dies, effect {n}");
+        if !case.killed(Deed::Write, n) {
+            case.all_are(&Side::To, &at);
+            return false;
+        }
+        case.all_stand_at_a_side(&at);
+        let to_end_at = case.is_to_end_at(Side::To);
+        case.the_next_command_ends_it(&at);
+        case.ended_at(to_end_at, &at);
+        true
+    }
+
     /// Answers how many effects `plan` has.
     fn killed_everywhere(template: &Weave, plan: &str, dies: Dies) -> usize {
-        until_through(|n| {
-            let dir = crate::tempdir().unwrap();
-            let case = Case::of(template, dir.path(), plan, dies);
-            let at = format!("{plan}, {dies:?} dies, effect {n}");
-            if !case.killed(Deed::Write, n) {
-                case.all_are(&Side::To, &at);
-                return false;
-            }
-            case.all_stand_at_a_side(&at);
-            let to_end_at = case.is_to_end_at(Side::To);
-            case.the_next_command_ends_it(&at);
-            case.ended_at(to_end_at, &at);
-            true
-        })
+        until_through(|n| killed_once(template, plan, dies, n))
     }
 
     fn forward(dies: Dies) {
@@ -609,32 +614,42 @@ mod tests {
         });
     }
 
+    /// How the project of a run that makes commits stands before it, with a hook
+    /// that adds a file.
+    fn stands_before_making(template: &Weave) -> [String; 6] {
+        let project = Project::made(template);
+        project.hook("pre-commit", "echo added > by-hook; git add by-hook");
+        project.stands(template)
+    }
+
+    /// Whether the run that makes commits was killed at effect `n`; one killed
+    /// before its entry has changed nothing, and one after goes on.
+    fn killed_making(template: &Weave, before: &[String; 6], n: usize) -> bool {
+        let dir = crate::tempdir().unwrap();
+        let case = Case::of(template, dir.path(), "", Dies::Rwv);
+        case.killed(Deed::Makes, n);
+        if !case.weave.entry_files().is_empty() {
+            return false;
+        }
+        let project = Project::of(&case.weave);
+        assert_eq!(&project.stands(&case.weave), before, "{n}");
+        let went = project.write_with(
+            &case.the_next_commands(&n.to_string()),
+            &case.weave,
+            &Otherwise::default(),
+        );
+        assert!(went.this.is_ok(), "{n}: {went:?}");
+        assert!(project.is_at_the_new_ones(&case.weave), "{n}");
+        assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new(), "{n}");
+        true
+    }
+
     /// From the entry on it's a run like any other.
     #[test]
     fn a_run_killed_while_it_makes_commits_has_changed_nothing() {
         in_files(|template| {
-            let project = Project::made(template);
-            project.hook("pre-commit", "echo added > by-hook; git add by-hook");
-            let before = project.stands(template);
-            let made = until_through(|n| {
-                let dir = crate::tempdir().unwrap();
-                let case = Case::of(template, dir.path(), "", Dies::Rwv);
-                case.killed(Deed::Makes, n);
-                if !case.weave.entry_files().is_empty() {
-                    return false;
-                }
-                let project = Project::of(&case.weave);
-                assert_eq!(project.stands(&case.weave), before, "{n}");
-                let went = project.write_with(
-                    &case.the_next_commands(&n.to_string()),
-                    &case.weave,
-                    &Otherwise::default(),
-                );
-                assert!(went.this.is_ok(), "{n}: {went:?}");
-                assert!(project.is_at_the_new_ones(&case.weave), "{n}");
-                assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new(), "{n}");
-                true
-            });
+            let before = stands_before_making(template);
+            let made = until_through(|n| killed_making(template, &before, n));
             assert!(made > 15, "{made} effects");
         });
     }

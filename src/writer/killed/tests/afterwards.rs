@@ -2,7 +2,7 @@
 //! it, and beside others that write meanwhile.
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::*;
     use crate::plan::afterwards::{Act, Does, Sent, Tool};
     use crate::writer::afterwards::{After, Did};
@@ -20,12 +20,6 @@ mod tests {
 
     fn done(weave: &Weave, acts: &[Act]) -> Vec<bool> {
         acts.iter().map(|act| weave.is_done(act)).collect()
-    }
-
-    fn with_remotes(storage: &[&str]) -> (tempfile::TempDir, Weave) {
-        let dir = crate::tempdir().unwrap();
-        let weave = Weave::make(&dir.path().join("template"), storage).with_remotes();
-        (dir, weave)
     }
 
     /// Every kind by itself, with nothing else in the plan, and all of them in one
@@ -86,6 +80,35 @@ mod tests {
         assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
     }
 
+    /// Whether `plan` killed at effect `n` left some of its acts done and some
+    /// not; nothing where it got through.
+    pub(in super::super) fn named_after_a_kill_at(
+        template: &Weave,
+        plan: &str,
+        n: usize,
+    ) -> Option<bool> {
+        let dir = crate::tempdir().unwrap();
+        let case = Case::of(template, dir.path(), plan, Dies::Rwv);
+        let acts = acts(&case);
+        let at = format!("{plan}, effect {n}");
+        if !case.killed(Deed::Write, n) {
+            assert!(done(&case.weave, &acts).iter().all(|done| *done), "{at}");
+            assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
+            return None;
+        }
+        case.wait_for_git();
+        let were = done(&case.weave, &acts);
+        let some = were.contains(&true) && were.contains(&false);
+        names_what_is_not_done(&case, &acts, &at);
+        Some(some)
+    }
+
+    pub(in super::super) fn with_remotes(storage: &[&str]) -> (tempfile::TempDir, Weave) {
+        let dir = crate::tempdir().unwrap();
+        let weave = Weave::make(&dir.path().join("template"), storage).with_remotes();
+        (dir, weave)
+    }
+
     #[test]
     fn what_a_kill_leaves_undone_is_named_whatever_it_is_and_whenever() {
         for storage in crate::git::ref_storages() {
@@ -93,21 +116,9 @@ mod tests {
             for plan in plans_with_acts() {
                 let mid_way = AtomicUsize::new(0);
                 until_through(|n| {
-                    let dir = crate::tempdir().unwrap();
-                    let case = Case::of(&template, dir.path(), &plan, Dies::Rwv);
-                    let acts = acts(&case);
-                    let at = format!("{plan}, effect {n}");
-                    if !case.killed(Deed::Write, n) {
-                        assert!(done(&case.weave, &acts).iter().all(|done| *done), "{at}");
-                        assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
-                        return false;
-                    }
-                    case.wait_for_git();
-                    let were = done(&case.weave, &acts);
-                    let some = were.contains(&true) && were.contains(&false);
-                    mid_way.fetch_add(usize::from(some), Ordering::SeqCst);
-                    names_what_is_not_done(&case, &acts, &at);
-                    true
+                    let named = named_after_a_kill_at(&template, &plan, n);
+                    mid_way.fetch_add(usize::from(named == Some(true)), Ordering::SeqCst);
+                    named.is_some()
                 });
                 assert!(mid_way.into_inner() > 1, "{plan}: no kill among its acts");
             }

@@ -22,7 +22,10 @@
 # aborted, which take about a quarter of an hour. Run it before a release and when a change touches an
 # operation's steps, pause points or abort. The test stages do not run those
 # cells: the binary's test of them returns at once, naming this stage, unless
-# RWV_KILL_MATRIX=run, which this stage sets.
+# RWV_KILL_MATRIX=run, which this stage sets. The stage also runs the writer's
+# kill tests that kill at every effect (the kind-writer-kills profile), which
+# the default profile and every other kind leave out; they run with the fsync
+# switch off, as the writer's tests do in every other stage.
 # scenario-collisions runs only when named, or by --tier=release: it runs the
 # scenario binary with RWV_SCENARIO_COLLISIONS set, so each scenario runs a
 # second time with an untracked file put at every path a step of rwv's adds to
@@ -1316,7 +1319,11 @@ fi
 
 if run_stage kill-matrix; then
     header "cargo nextest run ${NEXTEST_CONFIG[*]} ${SUITE_ARGS[*]} --test kill_matrix (every cell)"
-    with_symlinked_tmpdir env RWV_KILL_MATRIX=run RWV_TEST_FSYNC=1 NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" --test kill_matrix
+    kill_status=0
+    with_symlinked_tmpdir env RWV_KILL_MATRIX=run RWV_TEST_FSYNC=1 NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" "${SUITE_ARGS[@]}" --test kill_matrix || kill_status=$?
+    header "cargo nextest run ${NEXTEST_CONFIG[*]} --profile kind-writer-kills ${SUITE_ARGS[*]} (the writer killed at every effect)"
+    with_symlinked_tmpdir env NEXTEST_TEST_THREADS="$RUST_TEST_THREADS" cargo nextest run "${NEXTEST_CONFIG[@]}" --profile kind-writer-kills "${SUITE_ARGS[@]}" || kill_status=$?
+    [ "$kill_status" -eq 0 ] || exit "$kill_status"
 fi
 
 if run_stage scenario-collisions; then

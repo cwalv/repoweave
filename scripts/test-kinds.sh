@@ -81,10 +81,11 @@ fi
 [ "$mode" = --check ] || usage
 
 list=(cargo nextest list --config-file "$config" --run-ignored all --message-format oneline)
+whole=("${list[@]}" --ignore-default-filter)
 work="$(mktemp -d "${TMPDIR:-/tmp}/rwv-test-kinds.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-"${list[@]}" "$@" | sort -u > "$work/all"
+"${whole[@]}" "$@" | sort -u > "$work/all"
 total="$(wc -l < "$work/all" | tr -d ' ')"
 if [ "$total" -eq 0 ]; then
     printf 'test-kinds: `cargo nextest list` named no test, so no kind can be checked\n' >&2
@@ -126,7 +127,7 @@ if [ -s "$work/overlap" ]; then
     cat "$work/overlap" >&2
     status=1
 fi
-"${list[@]}" "${union_args[@]}" "$@" | sort -u > "$work/union"
+"${whole[@]}" "${union_args[@]}" "$@" | sort -u > "$work/union"
 if ! cmp -s "$work/union" "$work/classified"; then
     printf 'test-kinds: the default-filters as this script reads them from %s select other tests than nextest'"'"'s own reading of the kind profiles; write each as one single-quoted line\n' "$config" >&2
     status=1

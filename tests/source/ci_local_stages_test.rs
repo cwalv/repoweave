@@ -2096,7 +2096,7 @@ fn every_suite_run_in_every_stage_runs_to_the_end_past_a_failing_test() {
         .filter_map(|line| line.strip_prefix("STUB_CARGO: "))
         .filter(|argv| argv.starts_with("nextest run ") || argv.starts_with("test "))
         .collect();
-    assert_eq!(runs.len(), 10, "nine suite runs and the doctests: {runs:?}");
+    assert_eq!(runs.len(), 11, "ten suite runs and the doctests: {runs:?}");
     for run in runs {
         assert!(run.contains(" --no-fail-fast"), "{run}");
     }
@@ -2386,6 +2386,52 @@ fn the_kill_matrix_stage_alone_turns_the_cells_on() {
         ),
         "{stage}"
     );
+}
+
+/// The writer's kill tests that kill at every effect belong to the kill-matrix
+/// stage alone, without the cells' fsync switch.
+#[test]
+fn the_kill_matrix_stage_alone_runs_the_writer_killed_at_every_effect() {
+    let script = std::fs::read_to_string(ci_local_sh()).unwrap();
+    let stage = script
+        .split("if run_stage kill-matrix; then")
+        .nth(1)
+        .and_then(|rest| rest.split("\nfi\n").next())
+        .expect("a kill-matrix stage");
+    let run = stage
+        .lines()
+        .find(|line| {
+            line.contains("--profile kind-writer-kills") && line.contains("with_symlinked")
+        })
+        .expect("the stage runs the writer-kills kind");
+    assert!(!run.contains("RWV_TEST_FSYNC"), "{run}");
+    let config = std::fs::read_to_string(repo_root().join(".config/nextest.toml")).unwrap();
+    let kills =
+        "kind(lib) & ((test(/^writer::killed::/) & not test(/^writer::killed::tests::quick::/)) | test(=writer::tests::what_a_person_does_while_it_runs_stands_afterwards) | test(=writer::tests::a_stop_leads_back_until_the_first_ref_moves_and_not_after))";
+    assert!(
+        config.contains(&format!(
+            "\n[profile.kind-writer-kills]\ndefault-filter = '{kills}'\n"
+        )),
+        "the kind selects the tests that kill everywhere"
+    );
+    assert!(
+        config.contains(&format!(
+            "\n[profile.default]\nfail-fast = false\ndefault-filter = 'not ({kills})'\n"
+        )),
+        "the default profile leaves them out"
+    );
+    for kind in ["unit", "contract", "e2e"] {
+        let filter = config
+            .split(&format!("\n[profile.kind-{kind}]\n"))
+            .nth(1)
+            .and_then(|rest| rest.lines().find(|line| line.starts_with("default-filter")))
+            .unwrap();
+        assert_eq!(
+            filter.contains(kills),
+            kind == "unit",
+            "kind-{kind}: only unit names them, to leave them out: {filter}"
+        );
+    }
 }
 
 /// Every stage runs with rwv's publish fsyncs off but the one that kills
