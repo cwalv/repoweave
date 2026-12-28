@@ -293,7 +293,7 @@ impl Bit {
 
     /// Whether it's left as it is on the way to `side`.
     pub(crate) fn stays(&self, side: WriteBit) -> bool {
-        false && self.edited && side == WriteBit::ReadOnly
+        self.edited && side == WriteBit::ReadOnly
     }
 
     pub(crate) fn is_still(&self, at: &Path) -> bool {
