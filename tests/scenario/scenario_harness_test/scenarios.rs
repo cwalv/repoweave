@@ -33423,8 +33423,16 @@ impl CrashVerb {
             ],
             CrashVerb::BranchDelete => vec![
                 status(Claim::OutputLacks("alignment")),
-                Step::rwv(&a(), &args).expect(Exit::refuses(Repo::Proj, State::NameNoSuchBranch)),
-                Step::rwv(&a(), &["doctor", "--all"]).expect(Exit::Succeeds),
+                Step::rwv(&a(), &args)
+                    .expect(Exit::Succeeds)
+                    .claim(Claim::RecordIs {
+                        machine: Machine::A,
+                        branch: "feat",
+                        record: None,
+                    }),
+                Step::rwv(&a(), &["doctor", "--all"])
+                    .expect(Exit::Succeeds)
+                    .claim(Claim::OutputLacks("stale-branch-record")),
             ],
             CrashVerb::SetMode => vec![
                 status(Claim::OutputContains(
