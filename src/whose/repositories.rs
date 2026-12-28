@@ -11,7 +11,7 @@ use super::facts::{
 };
 use super::files::Manner;
 use super::{Doubt, Found, Hold, Kept, List, Noted, Persons};
-use crate::vcs::{CommitId, HeldAlone, HeldKind};
+use crate::vcs::{CommitId, HeldAlone, HeldKind, StoppedKind};
 
 impl List<'_> {
     /// A place only the person's link leads to may be written, and nothing in
@@ -417,7 +417,7 @@ impl List<'_> {
     ) -> Result<(), Doubt> {
         let word = RecordAt::Checkout(at.clone());
         if is_meant || self.words.records.contains(&word) {
-            return self.gone_checkouts_record_goes(found, at);
+            return self.gone_checkouts_record_goes(found, at, true);
         }
         found.held.push(Hold::FolderMissing(at.clone()));
         Ok(())
@@ -465,18 +465,29 @@ impl List<'_> {
         }
     }
 
+    /// An operation of rwv's that stopped there ends with its workweave.
     pub(super) fn gone_checkouts_record_goes(
         &self,
         found: &mut Found,
         at: &CheckoutAt,
+        with_its_workweave: bool,
     ) -> Result<(), Doubt> {
-        if let Some(reason) = &self.facts.state.of(at)?.locked {
+        let state = self.facts.state.of(at)?;
+        if let Some(reason) = &state.locked {
             let reason = reason.clone();
             found.held.push(Hold::Locked { reason });
         }
+        let ends = with_its_workweave
+            && state.stopped.as_ref().is_some_and(|stopped| {
+                stopped.started_by == StartedBy::Rwv
+                    && matches!(
+                        stopped.operation,
+                        StoppedKind::Replay | StoppedKind::Merge | StoppedKind::Copy
+                    )
+            });
         let record = self.gone_record(at)?;
         if let Some(stopped) = record.stopped {
-            if !self.words.forgotten.contains(at) {
+            if !(ends || self.words.forgotten.contains(at)) {
                 found.held.push(Hold::Stopped(stopped));
             }
         }
@@ -851,7 +862,7 @@ mod tests {
     use super::super::{Doubt, Kept, Seen, Verdict};
     use super::*;
     use crate::naming::ProjectName;
-    use crate::vcs::{RemoteHandle, StoppedKind};
+    use crate::vcs::RemoteHandle;
     use std::collections::BTreeSet;
     use std::path::PathBuf;
 
@@ -1343,6 +1354,28 @@ mod tests {
             one(&facts, goes(Leaving::WithItsWorkweave), &word),
             held([Hold::Stopped(StoppedKind::Search)])
         );
+    }
+
+    #[test]
+    fn what_rwv_stopped_in_a_gone_checkout_ends_with_the_workweave_and_no_other_way() {
+        let deleted = || goes(Leaving::WithItsWorkweave);
+        let record_goes = || Change::Record(RecordAt::Checkout(app()), RecordDeed::Goes);
+        let its_root_too = true;
+        for (started_by, ends) in [(StartedBy::Rwv, true), (StartedBy::ThePerson, false)] {
+            let record = GoneRecord {
+                stopped: Some(StoppedKind::Replay),
+                ..something_staged()
+            };
+            let mut facts = missing(its_root_too, record);
+            let gone = CheckoutState {
+                stands: Stands::Missing { its_root_too },
+                ..stopped(started_by)
+            };
+            facts.state.read(app(), gone);
+            let stays = one(&facts, deleted(), &every_word());
+            assert_eq!(!stays.holds(), ends, "{started_by:?}");
+            assert!(one(&facts, record_goes(), &no_word()).holds());
+        }
     }
 
     #[test]

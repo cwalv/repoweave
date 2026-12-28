@@ -271,7 +271,7 @@ impl List<'_> {
             (RecordAt::Checkout(checkout), RecordDeed::Goes) => {
                 match self.facts.state.of(checkout)?.stands {
                     Stands::Missing { .. } | Stands::Link { .. } => {
-                        self.gone_checkouts_record_goes(found, checkout)?;
+                        self.gone_checkouts_record_goes(found, checkout, false)?;
                     }
                     Stands::CloneInstead { .. } => {
                         found.held.push(Hold::Clone(checkout.clone()));

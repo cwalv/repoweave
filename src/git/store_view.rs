@@ -403,6 +403,10 @@ impl GitVcs {
                     Some(private) => rebasing_in(private),
                     None => Self::rebasing(&dir)?,
                 };
+            } else if holds.is_none() {
+                let store = &super::topology::of(run_in)?.common_dir;
+                let record = super::untouched::record_of(&dir, store).ok().flatten();
+                holds = record.and_then(|private| rebasing_in(&private));
             }
             checkouts.push(Registered {
                 dir,
@@ -1279,6 +1283,9 @@ mod tests {
         assert!(view.holders(&name("g")).is_empty());
         assert_eq!(view.gone_holders(&name("g")).len(), 1);
         assert!(CanonicalPath::of(view.home().unwrap()).same_directory(&main));
+        std::fs::remove_dir_all(&rebasing).unwrap();
+        let view = GitVcs::store_view(&linked).unwrap();
+        assert_eq!(view.gone_holders(&name("r")).len(), 1);
     }
 
     #[test]

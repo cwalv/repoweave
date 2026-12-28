@@ -535,7 +535,7 @@ fn from_its_record(at: &Path, store: Option<&Path>, stands: Stands) -> Result<To
 /// The record `store` keeps of the checkout at `at`. A record that doesn't
 /// say whose it is may be this one's; one of a place that a link takes, which
 /// leads here, is not.
-fn record_of(at: &Path, store: &Path) -> Result<Option<PathBuf>, VcsError> {
+pub(super) fn record_of(at: &Path, store: &Path) -> Result<Option<PathBuf>, VcsError> {
     let is_its = |dir: &Path| {
         dir == at || same_location(dir, at) && crate::vcs::link_on_the_way(dir).is_none()
     };

@@ -1102,6 +1102,106 @@ fn a_branch_others_land_into_stays_and_two_folders_of_one_name_are_refused() {
     assert!(told.said.contains("2 directories claim"), "{}", told.said);
 }
 
+/// A sync stopped on a conflict in `repo`, one file marked for the next commit.
+fn stopped_sync<'a>(weave: &'a Weave, name: &'static str, repo: &str) -> Seat<'a> {
+    let seat = weave.seat(name);
+    weave.commit_in(&seat.at(repo), name, "here\n");
+    weave.commit_in(&weave.clone_of(repo), name, "there\n");
+    weave.rwv(&weave.root, &["lock", "--commit"]);
+    let sync = weave.sb.rwv(&seat.dir, &["sync"]);
+    assert!(!sync.status.success(), "{}", said(&sync));
+    write(&seat.at(repo), "typed", "typed\n");
+    weave.git(&seat.at(repo), &["add", "typed"]);
+    seat
+}
+
+#[test]
+fn an_operation_whose_project_checkout_is_gone_ends_with_the_workweave_and_keeps_what_is_staged() {
+    let weave = Weave::new();
+    let seat = stopped_sync(&weave, "stopped", PROJECT);
+    std::fs::remove_dir_all(seat.at(PROJECT)).unwrap();
+    let abort = weave.told(weave.command(&seat.dir, &["abort"]));
+    abort.is(1, &["workweave delete stopped --project proj"]);
+    let told = seat.delete(&[]);
+    told.is(3, &["ends the operation", "unlanded"]);
+    assert_eq!(weave.kept_text(&told, "typed"), "typed\n");
+    assert!(!seat.dir.exists());
+    assert!(
+        weave.has_branch(PROJECT, &seat),
+        "its commit has not landed"
+    );
+
+    let seat = stopped_sync(&weave, "whole", PROJECT);
+    std::fs::remove_dir_all(&seat.dir).unwrap();
+    let told = seat.delete(&[]);
+    assert_eq!(
+        weave.kept_text(told.is(3, &["unlanded"]), "typed"),
+        "typed\n"
+    );
+    assert!(
+        weave.has_branch(PROJECT, &seat),
+        "its commit has not landed"
+    );
+
+    let seat = stopped_sync(&weave, "beside", APP);
+    std::fs::remove_dir_all(seat.at(PROJECT)).unwrap();
+    seat.delete(&[]).is(1, &["edits mid-operation"]);
+    weave.git(&seat.at(APP), &["rebase", "--abort"]);
+    seat.delete(&[]).is(3, &["ends the operation", "unlanded"]);
+}
+
+#[test]
+fn a_rebase_of_a_persons_own_in_a_gone_checkout_is_refused_with_two_ways_on() {
+    let weave = Weave::new();
+    let stopped = |name| {
+        let seat = weave.seat(name);
+        weave.commit_in(&seat.at(APP), name, "here\n");
+        weave.commit_in(&weave.clone_of(APP), name, "there\n");
+        let rebase = weave.sb.git(&seat.at(APP), &["rebase", "main"]);
+        assert!(!rebase.status.success());
+        write(&seat.at(APP), "typed", "typed\n");
+        weave.git(&seat.at(APP), &["add", "typed"]);
+        std::fs::remove_dir_all(seat.at(APP)).unwrap();
+        seat
+    };
+    let meant = &["--discard-uncommitted"];
+    let printed = |told: &Told, start: &str| -> Vec<String> {
+        let quoted = told.said.split('`').skip(1).step_by(2);
+        let lines = quoted.filter(|line| line.starts_with(start));
+        lines.map(str::to_owned).collect()
+    };
+
+    let seat = stopped("back");
+    let told = seat.delete(meant);
+    told.is(1, &["a rebase stopped in it", "make the folder"]);
+    std::fs::create_dir(seat.at(APP)).unwrap();
+    for line in printed(&told, "git ") {
+        if !line.ends_with("--continue") {
+            let words: Vec<&str> = line.split_whitespace().skip(1).collect();
+            weave.git(&weave.root, &words);
+        }
+    }
+    seat.delete(meant).is(3, &["unlanded"]);
+
+    for (name, whole) in [("dropped", false), ("whole", true)] {
+        let seat = stopped(name);
+        if whole {
+            std::fs::remove_dir_all(&seat.dir).unwrap();
+        }
+        let told = seat.delete(meant);
+        told.is(1, &["a rebase stopped in it", "make the folder"]);
+        let forget = printed(&told, "rwv ");
+        let forget = forget
+            .iter()
+            .find(|line| line.contains("--forget"))
+            .unwrap();
+        let words: Vec<&str> = forget.split_whitespace().skip(1).collect();
+        let forgot = weave.told(weave.command(&weave.root, &words));
+        assert_eq!(weave.kept_text(&forgot, "typed"), "typed\n");
+        seat.delete(meant).is(3, &["unlanded"]);
+    }
+}
+
 #[test]
 fn an_operation_open_in_the_workweave_is_refused() {
     let weave = Weave::new();

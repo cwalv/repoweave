@@ -85,14 +85,16 @@ pub fn checkout_state(
             stands => stands,
         };
     }
+    let mut its_record_went = false;
     if let Stands::Missing { its_root_too } = &mut state.stands {
         let stands = root.0.try_exists();
         *its_root_too = !stands.map_err(|e| VcsError::unreadable(&root.0, format!("{e:#}")))?;
+        its_record_went = *its_root_too;
     }
     if let (Some(stopped), Some(op)) = (&mut state.stopped, started_by) {
         let standing = crate::op_state::resolve_to_owner(&root.0)
             .map_err(|e| VcsError::unreadable(&root.0, format!("{e:#}")))?;
-        if standing.is_some_and(|standing| standing.record.id == op) {
+        if its_record_went || standing.is_some_and(|standing| standing.record.id == op) {
             stopped.started_by = StartedBy::Rwv;
         }
     }
@@ -1250,6 +1252,16 @@ mod tests {
     #[test]
     fn a_stop_is_rwvs_where_its_own_record_still_names_it() {
         let started_by = |weave: &Weave| weave.linked().unwrap().stopped.unwrap().started_by;
+        let with_it_all_gone = |weave: &Weave| {
+            let (feat, away) = (weave.feat(), weave.root.path().join("away"));
+            std::fs::rename(&feat, &away).unwrap();
+            let belongs = Belongs::LinkedTo(weave.store());
+            let root = RootAt(weave.root.path().join("deleted"));
+            let at = CheckoutAt(feat.clone());
+            let state = checkout_state(git_vcs().as_ref(), &at, &root, &belongs);
+            std::fs::rename(&away, &feat).unwrap();
+            state.unwrap().stopped.unwrap().started_by
+        };
         for (how, kind) in [
             (Operation::Replay, StoppedKind::Replay),
             (Operation::Merge, StoppedKind::Merge),
@@ -1269,6 +1281,7 @@ mod tests {
             };
             write_owner(&root, &record(&op)).unwrap();
             assert_eq!(started_by(&weave), StartedBy::Rwv);
+            assert_eq!(with_it_all_gone(&weave), StartedBy::Rwv);
             OwnerRecord::path_in(&root).publish(b"{").unwrap();
             weave.linked().unwrap_err();
             let mut later = OpId::new_now();
@@ -1290,6 +1303,7 @@ mod tests {
             assert!(!begun.status.success());
             assert_eq!(weave.linked().unwrap().stopped.unwrap().operation, kind);
             assert_eq!(started_by(&weave), StartedBy::ThePerson, "begun after it");
+            assert_eq!(with_it_all_gone(&weave), StartedBy::ThePerson);
         }
     }
 

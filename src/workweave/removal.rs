@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::diagnosis::{Report, State};
-use crate::gone_record::{keep_commit, Goes};
+use crate::gone_record::{keep_commit, Goes, Records};
 use crate::records::BranchName;
 use crate::vcs::{CommitId, NestedHolds, RestorePointMark};
 use crate::whose::change::{CheckoutAt, RecordAt, RootAt, Thing};
@@ -402,10 +402,14 @@ impl Removing<'_> {
             );
         }
         let holds = said::holds(dir, by).join("\n  ");
+        let vcs = project_vcs();
+        let records = Records::of(vcs.as_ref(), self.views, self.primary, self.project);
         refused.say(
             RefusalKind::DroppedRepoHasUniqueCommits,
             format!(
-                "{label}: its folder is gone, and only its clone's record of it holds:\n  {holds}"
+                "{label}: its folder is gone, and only its clone's record of it holds:\n  {holds}\n\
+                 {}. Then `{again}`",
+                records.goes_on(clone, dir, by)
             ),
         );
         self.say_repositories_word(refused, by);

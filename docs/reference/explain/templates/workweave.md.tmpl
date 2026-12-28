@@ -241,7 +241,9 @@ nothing is changed. The delete refuses if:
   still has something for it (`workweave-drift`). The refusal prints a line that
   brings the folder back, and one that says it is meant to be gone, which keeps
   what the clone's record holds as a restore point. Where the whole workweave's
-  folder is gone, this delete says so by itself.
+  folder is gone, this delete says so by itself. An operation of your own
+  stopped in that record refuses either way, with the lines that go on with it
+  and the one that drops it; one that rwv stopped goes with the workweave.
 - A repository nested in a checkout (a submodule's, or one somebody cloned or
   made inside it, in an ignored directory too), or in an entry at the
   workweave's root, one declared disposable too, **holds what no remote is

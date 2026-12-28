@@ -492,7 +492,8 @@ pub struct StoppedIn {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartedBy {
-    /// Its own record names it, or it's a write of its own that was cut short.
+    /// The stop is marked with an operation whose own record names it, or went
+    /// with the whole workweave; or it's a write of its own that was cut short.
     Rwv,
     ThePerson,
 }

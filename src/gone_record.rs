@@ -261,7 +261,7 @@ impl<'a> Records<'a> {
 
     /// How the person goes on with what stopped there, or with the commits of a
     /// submodule, and the word that lets the first go.
-    fn goes_on(&self, clone: &Path, at: &Path, by: &[Hold]) -> String {
+    pub(crate) fn goes_on(&self, clone: &Path, at: &Path, by: &[Hold]) -> String {
         let [home, dir] = [clone, at].map(quoted);
         let mut steps = format!(
             "To go on with it, make the folder {} again, then run `git -C {home} worktree repair` \

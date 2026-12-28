@@ -544,6 +544,9 @@ of its own branch alone. `rwv doctor` lists such records, and `rwv doctor --fix`
 Where a single member's folder is missing, a second line is printed that says it is meant
 to be gone.
 
+Where the project's folder was deleted while a rebase of `rwv sync` or `rwv land` stood
+stopped in it, the branches that have not landed are named now, and the exit status is 3.
+
 ### Changed: `rwv member remove --delete` always takes the member off the list, and leaves a clone that holds something
 
 It refused over an edit, a commit no remote has or a workweave that uses the clone, and
