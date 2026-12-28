@@ -340,7 +340,10 @@ impl<'w> Snapshot<'w> {
             not_asked(unread)?;
             let mut kept = self.read.borrow_mut();
             let at = of.path();
-            let read = content_at(&at).map(|found| Found(found.map(|it| (it, mode_at(&at)))));
+            let way = of.in_its_root();
+            let way = way.and_then(|of| self.sources.files.in_the_way(&of.checkout, &of.path));
+            let read = way.map_or_else(|| content_at(&at), Err);
+            let read = read.map(|found| Found(found.map(|it| (it, mode_at(&at)))));
             kept.files.take(of.clone(), read);
             kept.files.of(&of).cloned()
         });

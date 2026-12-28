@@ -1169,7 +1169,7 @@ mod tests {
     }
 
     #[test]
-    fn a_checkout_that_stays_on_its_commit_is_not_only_staged_in() {
+    fn a_file_does_not_come_to_be_in_conflict_where_the_checkout_stays_on_its_commit() {
         let (_dir, weave) = made();
         let Sorts { at, otherwise, .. } = sorts(&weave);
         let tip = CommitId::parse(&git(&at.0, &["rev-parse", "main"])).unwrap();

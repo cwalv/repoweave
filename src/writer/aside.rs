@@ -33,7 +33,7 @@ impl Aside {
         }
     }
 
-    /// That of all the files of the checkout at `root`.
+    /// That of all the files of the checkout or the root at `root`.
     pub(super) fn within(root: &Path, id: &str) -> Self {
         Self::beside(&root.join(PREFIX), id)
     }
@@ -61,6 +61,21 @@ impl Aside {
     /// Where a file only changes in parts: the text the new one was made from.
     pub(super) fn texts_before(&self) -> PathBuf {
         self.dir.join("was")
+    }
+
+    /// The folders that a file comes in and that aren't there, as empty ones.
+    pub(super) fn folders(&self) -> PathBuf {
+        self.dir.join("folders")
+    }
+
+    /// All that it has. A kill as they go leaves what shows it whole for last.
+    pub(super) fn all(&self) -> [PathBuf; 4] {
+        [
+            self.new_texts(),
+            self.texts_before(),
+            self.folders(),
+            self.old_texts(),
+        ]
     }
 
     /// Whether every new text was laid: `old/` is made after the last of them.

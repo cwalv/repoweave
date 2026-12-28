@@ -17,6 +17,7 @@ mod counted;
 mod disk;
 pub mod effects;
 pub mod entry;
+mod folders;
 mod gits_file;
 #[cfg(test)]
 mod killed;
@@ -32,24 +33,24 @@ use crate::plan::clones::OfClone;
 use crate::plan::part::OfPart;
 use crate::plan::snapshot::{isnt_there, isnt_there_alone, Relied, Snapshot};
 use crate::plan::{
-    self, Between, Change, Content, FileAt, LeadsTo, Left, Looked, OfCheckout, OfFile, Plan,
-    Planned, Planner,
+    self, Between, Change, LeadsTo, Left, Looked, OfCheckout, OfFile, Plan, Planned, Planner,
 };
 use crate::vcs::{
     CommitId, ConfigFile, Logged, PreparedRefs, RefMove, RefWrites, RemoteWrites, Untouched,
     VcsError, WritesCheckouts,
 };
-use crate::whose::change::{CheckoutAt, RefAt, StoreAt, Thing};
+use crate::whose::change::{CheckoutAt, PathAt, RefAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
 use crate::workspace::WeaveRoot;
 use afterwards::{After, AtWork, ToDo};
-use aside::{Aside, Swap, Writes};
+use aside::{Aside, Swap};
 pub use by_word::{ByWord, Kept, Stays, Was};
 use checkouts::{OfIndex, OfPath};
 use clones::{aside_of, clone_of};
 use disk::FileSeen;
 use effects::{Effects, Numbered, Watch};
 use entry::{Entries, Entry, Head, HeldByGit, How, Needs, Open, Unreadable, Who, Why};
+use folders::{aside_of_file, swap};
 use making::Made;
 use part::Whole;
 use serde::{Deserialize, Serialize};
@@ -675,18 +676,6 @@ fn numbered<T>(all: &[T]) -> Vec<(usize, &T)> {
     all.iter().enumerate().collect()
 }
 
-/// How `it` stands, and what brings it on or back, for the run of entry `id`.
-fn swap<'s>(it: &'s OfFile, id: &str) -> Swap<'s, Content> {
-    let at = it.sides.at.path();
-    let writes = match it.sides.at {
-        FileAt::Own(_) => Writes::OnlyRwv,
-        FileAt::AtRoot(_) | FileAt::InCheckout(_) => Writes::APerson,
-    };
-    let name = Path::new(at.file_name().unwrap_or_default());
-    let sides = [it.sides.from.as_ref(), it.sides.to.as_ref()];
-    Swap::of(&Aside::beside(&at, id), name, writes, at.clone(), sides)
-}
-
 impl Run<'_, '_> {
     /// Lay every new text of `plan` beside its place, which may take long and
     /// keeps nobody from anything. What was laid for the plan before stays
@@ -715,8 +704,8 @@ impl Run<'_, '_> {
     }
 
     fn lay_first(&self, laid: &Laid) -> Result<(), String> {
-        let beside = |it: &OfFile| Aside::beside(&it.sides.at.path(), &laid.id);
-        let mut asides: BTreeSet<Aside> = laid.files.iter().map(beside).collect();
+        let of_file = |it: &OfFile| aside_of_file(it, &laid.id);
+        let mut asides: BTreeSet<Aside> = laid.files.iter().map(of_file).collect();
         for it in &laid.checkouts {
             asides.extend(self.asides_of(it, &laid.id)?);
         }
@@ -800,7 +789,7 @@ impl Run<'_, '_> {
             }
             match other.taken() {
                 Ok(taken) if taken.is_empty() => {
-                    for laid in [other.new_texts(), other.texts_before(), other.old_texts()] {
+                    for laid in other.all() {
                         let _ = self.effects.make("sweep what nobody waits for", |by| {
                             disk::sweep_aside(by, &laid)
                         });
@@ -837,9 +826,8 @@ impl Run<'_, '_> {
 
     fn remove_aside(&self, aside: &Aside) {
         self.release_aside(aside);
-        let [new, old, was] = [aside.new_texts(), aside.old_texts(), aside.texts_before()];
         self.effects.make("remove a folder aside", |by| {
-            disk::remove_aside(by, &aside.dir, [&new, &old, &was]);
+            disk::remove_aside(by, &aside.dir, &aside.all());
         });
     }
 
@@ -879,9 +867,9 @@ impl Run<'_, '_> {
             let id = entry.id();
             match piece {
                 Piece::File(it) if !entry.head.is_elsewhere(&it.sides.at.path(), root) => {
-                    let swap = swap(it, id);
-                    self.empty(&swap, keeps_old, &mut stay);
-                    asides.insert(Aside::beside(&swap.at, id));
+                    self.clear_folders(it, id);
+                    self.empty(&swap(it, id), keeps_old, &mut stay);
+                    asides.insert(aside_of_file(it, id));
                 }
                 Piece::Path(it) if !entry.head.is_elsewhere(&it.at.checkout.0, root) => {
                     self.empty(&it.swap(id), keeps_old, &mut stay);
@@ -1134,10 +1122,11 @@ impl Run<'_, '_> {
             return Ok(None);
         }
         let entry = self.writer.entry_of(plan, needs, typed, &laid.id);
-        let entry = Entry {
+        let mut entry = Entry {
             on_disk,
             ..entry.map_err(refused)?
         };
+        self.lay_folders_of(&mut entry).map_err(refused)?;
         self.make_indexes(laid, &entry.on_disk).map_err(refused)?;
         entry.text(&self.entries.root).map_err(refused)?;
         self.hold(&entry).map_err(refused)?;
@@ -1613,14 +1602,25 @@ impl Run<'_, '_> {
         Err("it was stopped".to_owned())
     }
 
+    fn nothing_is_in_the_way(&self, at: &PathAt) -> Result<(), String> {
+        let why = self.writer.files.in_the_way(&at.checkout, &at.path);
+        why.map_or(Ok(()), Err)
+    }
+
     fn change(&self, piece: &Piece, id: &str, on: bool) -> Result<(), String> {
         match piece {
-            Piece::File(it) if on => swap(it, id).on(&self.effects),
-            Piece::File(it) => swap(it, id).back(&self.effects),
-            Piece::Path(it) => {
-                if let Some(why) = self.writer.files.in_the_way(&it.at.checkout, &it.at.path) {
-                    return Err(why);
+            Piece::File(it) => {
+                if let Some(at) = it.sides.at.in_its_root() {
+                    self.nothing_is_in_the_way(&at)?;
                 }
+                if !on {
+                    return swap(it, id).back(&self.effects);
+                }
+                self.bring_folders(it, id)?;
+                swap(it, id).on(&self.effects)
+            }
+            Piece::Path(it) => {
+                self.nothing_is_in_the_way(&it.at)?;
                 match on {
                     true => it.swap(id).on(&self.effects),
                     false => it.swap(id).back(&self.effects),
@@ -1704,6 +1704,12 @@ impl Run<'_, '_> {
     /// every text.
     fn lay_what_is_gone(&self, entry: &Entry, pieces: &[(usize, Piece)]) -> Result<(), String> {
         let id = entry.id();
+        let files = pieces.iter().filter_map(|(_, piece)| match piece {
+            Piece::File(it) => Some((aside_of_file(it, id), it)),
+            _ => None,
+        });
+        let files: Vec<(Aside, &OfFile)> = files.filter(|(aside, _)| !aside.is_whole()).collect();
+        let mut asides: BTreeSet<Aside> = files.iter().map(|(aside, _)| aside.clone()).collect();
         let to_lay = |it: &&OfCheckout| {
             let of_it =
                 |piece: &Piece| matches!(piece, Piece::Path(path) if path.at.checkout == it.at);
@@ -1723,23 +1729,17 @@ impl Run<'_, '_> {
                 .map_err(|e| format!("{}: {e:#}", aside.dir.display()))?;
             self.fill(&aside)?;
             self.lay_checkout(it, id)?;
-            self.finish(&aside)?;
+            asides.insert(aside);
         }
-        let files = pieces.iter().filter_map(|(n, piece)| match piece {
-            Piece::File(it) => Some((*n, it.clone())),
-            _ => None,
-        });
-        let files: Vec<(usize, OfFile)> = files.collect();
-        let beside = |it: &OfFile| Aside::beside(&it.sides.at.path(), id);
-        let asides: BTreeSet<Aside> = files.iter().map(|(_, it)| beside(it)).collect();
-        for aside in asides.iter().filter(|aside| !aside.is_whole()) {
+        for aside in &asides {
             self.fill(aside)
                 .map_err(|why| format!("{}: {why}", aside.dir.display()))?;
-            for (_, it) in files.iter().filter(|(_, it)| beside(it) == *aside) {
+            for (_, it) in files.iter().filter(|(of, _)| of == aside) {
                 // One that a kill cut off is laid anew.
                 self.clear_if_there(&swap(it, id).new)
                     .map_err(|e| format!("{}: {e:#}", it.sides.at.path().display()))?;
                 self.lay(it, id)?;
+                self.lay_folders(it, id)?;
             }
             self.finish(aside)?;
         }
@@ -1795,6 +1795,7 @@ impl Run<'_, '_> {
             Way::Back => self.others_on(&doing.entry.pieces(), &became),
         };
         let entry = Entry {
+            changes: self.with_folders_that_came(&doing.entry),
             git: Vec::new(),
             ended: Some(How {
                 way,

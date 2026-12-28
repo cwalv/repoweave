@@ -190,6 +190,7 @@ enum Spelled {
         from: Option<Content>,
         to: Option<Content>,
         mode: Option<u32>,
+        folders: Option<usize>,
     },
     Checkout {
         checkout: PathBuf,
@@ -273,12 +274,17 @@ impl From<SpelledAt> for FileAt {
 impl From<Change> for Spelled {
     fn from(change: Change) -> Self {
         let it = match change {
-            Change::File(OfFile { sides, mode }) => {
+            Change::File(OfFile {
+                sides,
+                mode,
+                folders,
+            }) => {
                 return Self::File {
                     at: sides.at.into(),
                     from: sides.from,
                     to: sides.to,
                     mode,
+                    folders,
                 }
             }
             Change::Checkout(OfCheckout { at, head, paths }) => {
@@ -384,10 +390,20 @@ impl From<Change> for Spelled {
 impl From<Spelled> for Change {
     fn from(spelled: Spelled) -> Self {
         let (at, from, to) = match spelled {
-            Spelled::File { at, from, to, mode } => {
+            Spelled::File {
+                at,
+                from,
+                to,
+                mode,
+                folders,
+            } => {
                 let at = at.into();
                 let sides = Between { at, from, to };
-                return Self::File(OfFile { sides, mode });
+                return Self::File(OfFile {
+                    sides,
+                    mode,
+                    folders,
+                });
             }
             Spelled::Checkout {
                 checkout,
@@ -1025,7 +1041,11 @@ mod tests {
             (in_checkout, None, text(b"made"), None),
         ] {
             let sides = Between { at, from, to };
-            changes.push(Change::File(OfFile { sides, mode }));
+            changes.push(Change::File(OfFile {
+                sides,
+                mode,
+                folders: mode.is_none().then_some(1),
+            }));
         }
         let store = || StoreAt(PathBuf::from("/weave/a/.git"));
         for at in [

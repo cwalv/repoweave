@@ -145,7 +145,7 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    fn move_folder(&self, what: &str, from: &Path, to: &Path) -> Result<(), String> {
+    pub(super) fn move_folder(&self, what: &str, from: &Path, to: &Path) -> Result<(), String> {
         self.effects
             .make(what, |by| disk::move_folder(by, from, to))
     }

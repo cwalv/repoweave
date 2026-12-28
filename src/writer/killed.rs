@@ -18,6 +18,8 @@ mod tests {
     mod clones;
     mod drifted;
     mod filters;
+    mod folders;
+    mod index_alone;
     mod line_endings;
     mod locks;
     mod lone;
@@ -52,6 +54,9 @@ mod tests {
     const SUBMODULES: &str = "submodules";
     const BESIDE: &str = "beside";
     const UNTRACKED: &str = "untracked";
+    const FOLDERS: &str = "folders";
+    const INDEX_ALONE: &str = "index alone";
+    const FILE_ALONE: &str = "file alone";
     const LONE: &str = "lone";
     const DRIFTED: &str = "drifted to ";
     const LOCKED: &str = "locked";
@@ -287,6 +292,12 @@ mod tests {
         if name == UNTRACKED {
             return weave.plan(|draft| beside::tests::untracks(weave, draft));
         }
+        if name == FOLDERS {
+            return weave.plan(|draft| folders::tests::writes(weave, draft));
+        }
+        if [INDEX_ALONE, FILE_ALONE].contains(&name) {
+            return weave.plan(|draft| index_alone::tests::says_ours(weave, draft, name));
+        }
         if let Some(to) = name.strip_prefix(DRIFTED) {
             return weave.plan(|draft| drifted::tests::brings(weave, draft, to));
         }
@@ -410,12 +421,11 @@ mod tests {
                 };
                 let lies = |of: &str| {
                     let at = file.as_ref().unwrap();
-                    let mut asides = self.weave.asides();
-                    asides.retain(|aside| aside.parent() == at.parent());
-                    let name = at.file_name().unwrap();
-                    asides
-                        .iter()
-                        .any(|aside| aside.join(of).join(name).symlink_metadata().is_ok())
+                    let lies_in = |aside: &PathBuf| {
+                        let name = at.strip_prefix(aside.parent().unwrap());
+                        name.is_ok_and(|name| aside.join(of).join(name).symlink_metadata().is_ok())
+                    };
+                    self.weave.asides().iter().any(lies_in)
                 };
                 let is_between = side == Side::Neither(None)
                     && (matches!(change, Change::Clone(_))
@@ -505,14 +515,23 @@ mod tests {
             let writer = self.the_next_commands(at);
             let next = || {
                 let mut went = self.weave.next(&writer);
-                let elsewhere = [STORES, TURNED, SUBMODULES, BESIDE, UNTRACKED, LONE]
-                    .contains(&self.plan.as_str())
+                let elsewhere = [
+                    STORES,
+                    TURNED,
+                    SUBMODULES,
+                    BESIDE,
+                    UNTRACKED,
+                    INDEX_ALONE,
+                    FILE_ALONE,
+                    LONE,
+                ]
+                .contains(&self.plan.as_str())
                     || self.plan.starts_with(DRIFTED);
                 let is_left = || elsewhere && !self.weave.left_by_rwv().is_empty();
                 if went.this.is_ok() && is_left() {
                     let goes = |ends| beside::tests::goes_and_comes(&self.weave, ends);
                     let swept = match self.plan.as_str() {
-                        BESIDE => goes(["committed", "ours"]),
+                        BESIDE | INDEX_ALONE | FILE_ALONE => goes(["committed", "ours"]),
                         UNTRACKED => goes(["committed", "untracked"]),
                         plan if plan.starts_with(DRIFTED) => goes(["moved", "new"]),
                         _ => self.weave.goes_and_comes_in_the_clones(),
@@ -583,6 +602,9 @@ mod tests {
             assert!(sides.iter().all(|now| now == side), "{at}: {sides:?}");
             if self.plan == SUBMODULES {
                 submodules::tests::are_untouched(&self.weave, at);
+            }
+            if self.plan == FOLDERS {
+                folders::tests::are_at(&self.weave, side, at);
             }
         }
     }

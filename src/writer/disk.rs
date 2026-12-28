@@ -163,12 +163,13 @@ pub(super) fn finish_aside(_: &Numbered, old: &Path) -> std::io::Result<()> {
 }
 
 /// What is still in it stays, and the folder with that.
-pub(super) fn remove_aside(_: &Numbered, dir: &Path, folders: [&Path; 3]) {
-    let emptied = folders.map(|folder| {
+pub(super) fn remove_aside(_: &Numbered, dir: &Path, folders: &[PathBuf]) {
+    let mut emptied = true;
+    for folder in folders {
         remove_empty_below(folder);
-        std::fs::remove_dir(folder).is_ok() || !folder.is_dir()
-    });
-    if emptied == [true; 3] {
+        emptied &= std::fs::remove_dir(folder).is_ok() || !folder.is_dir();
+    }
+    if emptied {
         let _ = std::fs::remove_file(dir.join(IGNORES));
         let _ = std::fs::remove_dir(dir);
     }
@@ -200,6 +201,7 @@ pub(super) fn lay(
     content: &Content,
     mode: Option<u32>,
 ) -> Result<(), String> {
+    make_folder_of(new).map_err(|e| format!("{e:#}"))?;
     let text = match content {
         Content::Text(text) => text,
         Content::Link(to) => {
@@ -239,6 +241,7 @@ pub(super) fn take(_: &Numbered, at: &Path, aside: &Path) -> std::io::Result<()>
     if exists(aside)? {
         durable_file::remove_named(aside)?;
     }
+    make_folder_of(aside)?;
     std::fs::rename(at, aside)?;
     sync_folder_of(aside)?;
     sync_folder_of(at)
@@ -255,18 +258,23 @@ pub(super) fn take_from(_: &Numbered, at: &Path, aside: &Path, root: &Path) -> s
         std::fs::create_dir_all(folder)?;
     }
     std::fs::rename(at, aside)?;
-    remove_empty(at.ancestors().skip(1), root);
+    remove_empty(at.ancestors().skip(1).take_while(|at| *at != root));
     Ok(())
 }
 
 /// Remove the submodule's folder at `at` where nothing is in it, and those
 /// above it that this leaves empty.
 pub(super) fn clear_folder(_: &Numbered, at: &Path, root: &Path) {
-    remove_empty(at.ancestors(), root);
+    remove_empty(at.ancestors().take_while(|at| *at != root));
 }
 
-fn remove_empty<'p>(folders: impl Iterator<Item = &'p Path>, root: &Path) {
-    for folder in folders.take_while(|folder| *folder != root) {
+/// Remove the `count` folders above `at` as far as nothing is in them.
+pub(super) fn clear_above(_: &Numbered, at: &Path, count: usize) {
+    remove_empty(at.ancestors().skip(1).take(count));
+}
+
+fn remove_empty<'p>(folders: impl Iterator<Item = &'p Path>) {
+    for folder in folders {
         if std::fs::remove_dir(folder).is_err() {
             break;
         }
@@ -435,10 +443,19 @@ fn copy_own(at: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 fn make_folder_of(file: &Path) -> std::io::Result<()> {
-    match std::fs::create_dir(file.parent().unwrap_or(Path::new(""))) {
-        Err(e) if e.kind() != ErrorKind::AlreadyExists => Err(e),
-        _ => Ok(()),
+    let above = file.ancestors().skip(1);
+    let missing: Vec<&Path> = above.take_while(|at| !at.exists()).collect();
+    for folder in missing.into_iter().rev() {
+        match std::fs::create_dir(folder) {
+            Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e),
+            _ => sync_folder_of(folder)?,
+        }
     }
+    Ok(())
+}
+
+pub(super) fn make_folders(_: &Numbered, nearest: &Path) -> std::io::Result<()> {
+    make_folder_of(&nearest.join("in"))
 }
 
 pub(super) fn put_over(_: &Numbered, aside: &Path, at: &Path) -> std::io::Result<()> {
@@ -466,6 +483,7 @@ pub(super) fn put(
     went: Option<&Path>,
 ) -> Result<(), String> {
     went.map_or(Ok(()), |went| give_mode_of(went, aside))
+        .and_then(|()| make_folder_of(at))
         .map_err(|e| format!("{e:#}"))?;
     durable_file::move_where_nothing_stands(aside, at).map_err(|e| said(&e))?;
     sync_folder_of(at)

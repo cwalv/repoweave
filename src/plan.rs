@@ -261,17 +261,17 @@ impl<C> OfCheckout<C> {
         beside.flat_map(Place::texts)
     }
 
-    /// Why it can't be written where only the index or files change, and not to
-    /// what the commit has.
-    fn only_staged(&self) -> Option<String>
+    /// Why it can't be written where it stays on its commit: nobody merged
+    /// anything there that could be in conflict.
+    fn conflicts_alone(&self) -> Option<String>
     where
         C: PartialEq,
     {
-        let is_committed = |[_, to]: &[Place; 2]| matches!(to, Place::Committed(_));
-        let stays = self.head.from == self.head.to && !self.paths.values().all(is_committed);
-        stays.then(|| {
+        let is_in_conflict = |[_, to]: &[Place; 2]| matches!(to, Place::InConflict { .. });
+        let conflicts = self.head.from == self.head.to && self.paths.values().any(is_in_conflict);
+        conflicts.then(|| {
             format!(
-                "{} stays on its commit, and rwv can't change only what is ready to commit there yet",
+                "{} stays on its commit, and rwv can't have a file there come to be in conflict",
                 self.at
             )
         })
@@ -442,6 +442,18 @@ impl FileAt {
         }
     }
 
+    /// As a file of the checkout or the root that a person has it in.
+    pub(crate) fn in_its_root(&self) -> Option<PathAt> {
+        match self.clone() {
+            Self::Own(_) => None,
+            Self::AtRoot(EntryAt { root, name }) => Some(PathAt {
+                checkout: CheckoutAt(root.0),
+                path: name,
+            }),
+            Self::InCheckout(at) => Some(at),
+        }
+    }
+
     pub(crate) fn thing(&self) -> Thing {
         match self.clone() {
             Self::Own(at) => Thing::Record(RecordAt::Note(at.path())),
@@ -464,6 +476,9 @@ pub struct OfFile {
     /// The mode of the one that stands, for a side put where none does. One
     /// that is replaced gives its own, as it is by then, to what comes.
     pub(crate) mode: Option<u32>,
+    /// How many of the folders above it, from the nearest on, came with it, or
+    /// `None` where that isn't known. Only the writer can tell.
+    pub(crate) folders: Option<usize>,
 }
 
 impl OfFile {
@@ -505,9 +520,9 @@ impl<C: LeadsTo> Change<C> {
         }
         match (self, next) {
             (Self::Ref(one), Self::Ref(next)) => joined(one, next.to).map(Self::Ref),
-            (Self::File(OfFile { sides, mode }), Self::File(next)) => {
-                let sides = joined(sides, next.sides.to);
-                sides.map(|sides| Self::File(OfFile { sides, mode }))
+            (Self::File(one), Self::File(next)) => {
+                let sides = joined(one.sides, next.sides.to);
+                sides.map(|sides| Self::File(OfFile { sides, ..one }))
             }
             (Self::Checkout(one), Self::Checkout(next)) => {
                 let mut paths = one.paths;
@@ -843,7 +858,12 @@ fn following<C: LeadsTo>(
                 let stays = from == to;
                 let mode = asking.mode_of(&at);
                 let sides = Between { at, from, to };
-                (Change::File(OfFile { sides, mode }), stays)
+                let it = OfFile {
+                    sides,
+                    mode,
+                    folders: None,
+                };
+                (Change::File(it), stays)
             }
             Leads::Checkout(at, head, to, otherwise) => {
                 let it = match brought(asking, &at, &head, &to, &otherwise)? {
@@ -1011,7 +1031,7 @@ fn brought<C: LeadsTo>(
     let to = to.clone();
     let head = Between { at: head, from, to };
     let it = OfCheckout { at, head, paths };
-    Ok(match it.only_staged() {
+    Ok(match it.conflicts_alone() {
         Some(why) => Err(why),
         None => Ok(it),
     })
@@ -1201,7 +1221,7 @@ fn clash<C: LeadsTo>(
             Change::Checkout(it) => {
                 let turns = changes_places_with_a_submodule(&it.paths);
                 let turns = turns.map(|why| format!("{}: {why}", it.at));
-                if let Some(why) = it.only_staged().or(turns) {
+                if let Some(why) = it.conflicts_alone().or(turns) {
                     return Ok(Some(why));
                 }
             }
@@ -1740,7 +1760,7 @@ mod tests {
         });
         let relies_on = made(goes_on);
         let said = relies_on.to_string();
-        assert!(said.contains("can't be read: what stands there"), "{said}");
+        assert!(said.contains("folder is a folder"), "{said}");
     }
 
     #[test]
@@ -1973,6 +1993,7 @@ mod tests {
                 to: text("b"),
             },
             mode: None,
+            folders: None,
         });
         assert_eq!(both.changes(), [expected]);
         assert_eq!(both.relies_on().len(), 2, "{both}");
