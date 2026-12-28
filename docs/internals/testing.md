@@ -594,7 +594,18 @@ that finds the kept worktree held by another push, or cannot check it out,
 gates in a throwaway worktree under `${TMPDIR:-/tmp}` instead, built from
 nothing; the hold is a kernel lock on `<key>.lock`, so a killed push never
 leaves it held, and a killed push's `index.lock` or half-added worktree is
-cleared by the next. A version tag is refused unless GitHub's CI concluded
+cleared by the next. A kind that has already passed on the pushed commit's
+tree is not run again, and the hook says which and where. The notes are
+`gate-passed/<tree>/<kind>` in the clone's common git dir, written by
+`scripts/gate-notes.sh record`: from `scripts/ci-local.sh --kinds` at its end,
+and from the VM helper for a run it brings back. A note holds the script's
+version, the system, the run, the time and the Rust it ran on. It counts only
+at that version, on the toolchain the tree pins, and for `unit` only from the
+asking system, or from the VM when a Mac pushes (GitHub runs every unit test
+on a Mac, and the VM has no reflink filesystem, so a Linux push runs `unit`
+itself). A run that was ended, a checkout with changes to tracked files, a
+shard, a `--deselect` and a tier leave no note, and a note that cannot be read
+is no pass. A version tag is refused unless GitHub's CI concluded
 `success` on the tagged commit, whatever the hook ran.
 
 Every run is bounded by `RWV_GATE_TIMEOUT_SECS`, default 10800 seconds. On
