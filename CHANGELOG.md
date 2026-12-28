@@ -87,6 +87,10 @@ the weave and of each workweave, and the project's `gita/repos.csv` where it is 
 wrote it. One you changed stays, and so does `gita/groups.csv`, which is committed and
 from now on yours.
 
+### Fixed: on Windows, `rwv workweave delete` no longer refuses a workweave over what rwv linked itself
+
+In a project named with a slash, such as `team/app`, `rwv workweave delete` refused on Windows and said the workweave held `.cargo` and `.tool`, which nothing declares disposable. They held only links rwv had made. It now takes the workweave away, as it does elsewhere.
+
 ### Changed: `rwv workweave create` under its old name brings a deleted workweave back
 
 After you deleted a workweave's folder by hand, `rwv workweave create` under the same
