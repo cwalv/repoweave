@@ -218,7 +218,7 @@ impl Run<'_, '_> {
 mod tests {
     use crate::plan::{planned, planned_after, Bytes, Draft, FileAt, Otherwise, Plan, Planned};
     use crate::state_file::StateFile;
-    use crate::vcs::{CommitId, Stands, WriteBit};
+    use crate::vcs::{CommitId, OnDisk, Stands, WriteBit};
     use crate::whose::change::{CheckoutAt, PathAt, Region, RegionAt};
     use crate::writer::effects::Watch;
     use crate::writer::on_disk::sample::{git, made, text, Weave};
@@ -468,12 +468,12 @@ mod tests {
         let (theirs, index) = (text("plain"), Some(text_at(&c, ":plain")));
         let stands = Stands {
             index,
-            file: theirs.clone(),
+            file: theirs.map(OnDisk::Recorded),
         };
         std::fs::write(c.join("untracked"), "theirs and next\n").unwrap();
         let both = Stands {
             index: Some(text_at(&c, &format!("{next}:plain"))),
-            file: text("untracked"),
+            file: text("untracked").map(OnDisk::Recorded),
         };
         let otherwise = Otherwise {
             taken_up: [("plain".to_owned(), stands)].into(),
@@ -504,7 +504,7 @@ mod tests {
         std::fs::write(c.join("plain"), "plain\n").unwrap();
         let stands = Stands {
             index: Some(text_at(&c, ":plain")),
-            file: committed,
+            file: committed.map(OnDisk::Recorded),
         };
         let otherwise = Otherwise {
             taken_up: [("plain".to_owned(), stands)].into(),

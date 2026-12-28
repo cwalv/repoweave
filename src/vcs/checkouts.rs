@@ -337,6 +337,16 @@ pub trait WritesCheckouts: ReadsCheckouts + MakesCommits {
         folder: &Path,
     ) -> Result<String, VcsError>;
 
+    /// The id of what the VCS would record of the file `laid` if it stood at `path`
+    /// in the checkout at `at` with `to` there.
+    fn recorded_of(
+        &self,
+        at: &CheckoutAt,
+        to: &CommitId,
+        path: &str,
+        laid: &Path,
+    ) -> Result<String, VcsError>;
+
     /// Bring `paths` into `index`, a copy of that of the checkout at `at`. All
     /// else in it stays, and so does what the person had marked.
     fn note_in(

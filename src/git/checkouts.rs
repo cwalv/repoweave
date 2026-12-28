@@ -266,6 +266,20 @@ impl WritesCheckouts for GitVcs {
         Ok(said)
     }
 
+    fn recorded_of(
+        &self,
+        at: &CheckoutAt,
+        to: &CommitId,
+        path: &str,
+        laid: &Path,
+    ) -> Result<String, VcsError> {
+        let attributes = format!("--attr-source={to}");
+        let path = format!("--path={path}");
+        let laid = GitArg::from_path(laid, "file")?;
+        let args = [&attributes, "hash-object", &path, "--", laid.as_str()];
+        Ok(GitVcs::run(args, &at.0)?.trim_end().to_owned())
+    }
+
     fn note_in(
         &self,
         _: &Numbered,

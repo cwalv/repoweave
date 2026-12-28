@@ -12,10 +12,10 @@ use super::gits_file::GitsFile;
 use super::{disk, Laid, Run, Stands};
 use crate::path_spelling::native_relative;
 use crate::plan::OfCheckout;
-use crate::vcs::{Place, WriteBit};
+use crate::vcs::{Files, Place, VcsError, WriteBit};
 use crate::whose::change::{CheckoutAt, PathAt, StoreAt};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// The very bytes under a name, and whether they're a link's or a program's:
@@ -153,7 +153,9 @@ impl Run<'_, '_> {
         if !said.trim().is_empty() {
             eprintln!("{}: {}", it.at, said.trim());
         }
-        let read_only = it.read_only();
+        let read_only = self
+            .laid_read_only(it, &new)
+            .map_err(|e| format!("{}: {e:#}", it.at))?;
         if !read_only.is_empty() {
             self.effects
                 .make("have them read-only", |by| {
@@ -167,6 +169,32 @@ impl Run<'_, '_> {
         }
         self.effects.make("have them on the disk", disk::flush);
         Ok(())
+    }
+
+    fn laid_read_only<'o>(
+        &self,
+        it: &'o OfCheckout,
+        new: &Path,
+    ) -> Result<BTreeSet<&'o str>, VcsError> {
+        let mut read_only = it.read_only();
+        let named = it.named();
+        if it.bit == WriteBit::Writable || named.is_empty() {
+            return Ok(read_only);
+        }
+        let (files, to) = (self.writer.files, &it.head.to);
+        let paths = named.keys().copied().collect();
+        let committed = files.has(it.head.at.store(), &Files::Of(to.clone()), &paths)?;
+        for (path, index) in named {
+            let laid = new.join(native_relative(path));
+            let is_committed = committed[path].as_ref() == Some(index);
+            if is_committed
+                && !laid.is_symlink()
+                && files.recorded_of(&it.at, to, path, &laid)? == index.id
+            {
+                read_only.insert(path);
+            }
+        }
+        Ok(read_only)
     }
 
     /// Hold the index of each checkout of `laid`, and say what stands there and

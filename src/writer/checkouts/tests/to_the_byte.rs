@@ -248,6 +248,35 @@ mod tests {
     }
 
     #[test]
+    fn in_a_read_only_checkout_a_file_to_the_byte_is_so_unless_git_finds_it_edited() {
+        let read_only = |of: &Theirs| {
+            ["brought", "in/keeps", "run"].map(|path| {
+                let file = of.at.0.join(path).metadata().unwrap();
+                file.permissions().readonly()
+            })
+        };
+        for (way, with_the_rest) in ways().iter().flat_map(|way| [(way, false), (way, true)]) {
+            let of = Theirs::made(way);
+            let plan = of.weave.plan(|draft| {
+                let (main, to) = (main_of_b(&of.weave), of.to.clone());
+                let side = WriteBit::ReadOnly;
+                draft.brings_otherwise(of.at.clone(), main, to, side, of.otherwise.clone());
+                if with_the_rest {
+                    draft.has_files(of.at.clone(), of.weave.store("b"), side);
+                }
+            });
+            of.write(&plan).unwrap();
+            of.stands_with(way, TEXTS[1]);
+            let expected = [true, way.is_clean, way.is_clean];
+            assert_eq!(read_only(&of), expected, "{}", way.named);
+            of.take_back().unwrap();
+            of.stands_with(way, TEXTS[0]);
+            let expected = expected.map(|it| it && !with_the_rest);
+            assert_eq!(read_only(&of), expected, "{}", way.named);
+        }
+    }
+
+    #[test]
     fn a_file_that_a_commit_brings_beside_one_to_the_byte_is_laid_by_git() {
         let of = Theirs::made(&LF_WHERE_GIT_WRITES_CRLF);
         of.write(&of.planned()).unwrap();
@@ -358,7 +387,7 @@ mod tests {
                     },
                 });
                 let (at, main) = (of.at.clone(), main_of_b(&of.weave));
-                draft.brings_otherwise(at, main, new, of.otherwise.clone());
+                draft.brings_otherwise(at, main, new, WriteBit::Writable, of.otherwise.clone());
                 Ok(Planned::Plan(draft))
             };
             let writer = of.weave.writer();

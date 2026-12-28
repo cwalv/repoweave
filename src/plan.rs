@@ -260,16 +260,32 @@ impl<C> OfCheckout<C> {
             .collect()
     }
 
-    /// The files that are brought read-only. One with a person's part in it, or
-    /// in conflict, is theirs to write in.
+    /// The files that are brought read-only, but for one that is
+    /// [`named`](Self::named): that has to be laid for the VCS to say whether a
+    /// person's part is in it, which is theirs to write in, as one in conflict is.
     pub(crate) fn read_only(&self) -> BTreeSet<&str> {
         let is_brought = |(_, [from, to]): &(&String, &[Place; 2])| {
             let is_committed = matches!(to, Place::Committed(Some(_)));
-            is_committed && from.file() != to.file()
+            is_committed && from.on_disk() != to.on_disk()
         };
         let paths = self.paths.iter().filter(is_brought);
         let paths = paths.filter(|_| self.bit == WriteBit::ReadOnly);
         paths.map(|(path, _)| path.as_str()).collect()
+    }
+
+    /// The files that are brought to a text of their own, each with what the index
+    /// is to have there.
+    pub(crate) fn named(&self) -> BTreeMap<&str, &Tracked> {
+        let named = self.paths.iter().filter_map(|(path, [from, to])| match to {
+            Place::Named(Stands {
+                index: Some(index),
+                file: Some(file),
+            }) if from.on_disk() != to.on_disk() && file.text().mode == index.mode => {
+                Some((path.as_str(), index))
+            }
+            _ => None,
+        });
+        named.collect()
     }
 
     /// The texts that neither of its commits need have.
