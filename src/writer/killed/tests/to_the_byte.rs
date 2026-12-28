@@ -62,10 +62,8 @@ pub(super) mod tests {
         }
         std::fs::create_dir_all(b.join(".git/info")).unwrap();
         std::fs::write(b.join(".git/info/attributes"), "filtered filter=up\n").unwrap();
-        for (path, written) in THEIRS
-            .into_iter()
-            .chain([(GIVEN_BACK, with_crlf as Written)])
-        {
+        let by_git = ["brought", GIVEN_BACK].map(|path| (path, with_crlf as Written));
+        for (path, written) in THEIRS.into_iter().chain(by_git) {
             std::fs::write(b.join(path), written(ENDS[0].1)).unwrap();
         }
         git(&b, &["add", "."]);
