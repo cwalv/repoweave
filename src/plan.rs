@@ -1035,7 +1035,8 @@ fn clash<C: LeadsTo>(
     Ok(None)
 }
 
-/// Each would write the file from what stood before the other did.
+/// Each would write the file from what stood before the other did, and of a file
+/// and one below its name only one can stand.
 fn beside_what_is_brought<C>(changes: &[Change<C>]) -> Option<String> {
     let brought = changes.iter().flat_map(|change| match change {
         Change::Checkout(it) => it.paths.keys().map(|path| (path, &it.at)).collect(),
@@ -1050,7 +1051,12 @@ fn beside_what_is_brought<C>(changes: &[Change<C>]) -> Option<String> {
             Change::Part(it) => it.sides.at.file(),
             Change::Ref(_) | Change::Checkout(_) => return None,
         };
-        let (path, at) = brought.get(&file)?;
+        let above = file.ancestors().find_map(|above| brought.get(above));
+        let below = || {
+            let (at, brings) = brought.range(file.clone()..).next()?;
+            at.strip_prefix(&file).is_ok().then_some(brings)
+        };
+        let (path, at) = above.or_else(below)?;
         let thing = change.thing();
         Some(format!(
             "{thing} can't be changed in one go with {at}, which brings {path} itself"

@@ -600,6 +600,30 @@ mod tests {
     }
 
     #[test]
+    fn a_file_is_not_written_in_one_go_with_one_above_or_below_its_name() {
+        let (_dir, weave) = made();
+        let (at, to) = between(&weave, &[("turns/it", b"in a folder")], |b| {
+            std::fs::remove_dir_all(b.join("turns")).unwrap();
+            write(b, &[("turns", b"a file"), ("made/deep/it", b"new")]);
+        });
+        for (path, brought) in [("turns/theirs", "turns"), ("made", "made/deep/it")] {
+            let file = PathAt {
+                checkout: at.clone(),
+                path: path.to_owned(),
+            };
+            let planned = crate::plan::planned(&weave.writer().snapshot(), &|_, mut draft| {
+                draft.brings(at.clone(), main_of_b(&weave), to.clone());
+                draft.writes(FileAt::InCheckout(file.clone()), text("mine"));
+                Ok(Planned::Plan(draft))
+            });
+            let Planned::Refused(why) = planned.unwrap() else {
+                panic!("{path} was planned");
+            };
+            assert!(why.contains(&format!("brings {brought} itself")), "{why}");
+        }
+    }
+
+    #[test]
     fn a_folder_with_more_in_it_than_goes_is_named_and_stays() {
         let ways: [(&str, Does<'_>); 6] = [
             ("turns", &|at| write(at, &[("turns/theirs", b"untracked")])),
