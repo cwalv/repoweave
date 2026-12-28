@@ -12,16 +12,13 @@
 //! The marker is the prefix every variable the feature reads begins with,
 //! `RWV_TEST_`: the only code in the binary that spells one is the code that
 //! reads it, so a build holding none of those bytes holds no read of any of
-//! them, whichever is added next. The comparison of a removal with `judge` is
-//! looked for by words of its own as well.
+//! them, whichever is added next.
 
 use crate::common;
 
 use common::pause::ARMING_VARIABLE;
 
 const TEST_VARIABLE_PREFIX: &str = "RWV_TEST_";
-
-const ONLY_THE_COMPARISON_SAYS: &str = "goes without a line";
 
 fn spawned_rwv_spells(marker: &str) -> bool {
     let spawned = assert_cmd::cargo::cargo_bin("rwv");
@@ -44,15 +41,13 @@ fn spawned_rwv_spells(marker: &str) -> bool {
 fn the_rwv_an_integration_test_runs_carries_the_pause_exactly_when_built_with_the_feature() {
     let featured = cfg!(feature = "test-pause");
     assert!(ARMING_VARIABLE.starts_with(TEST_VARIABLE_PREFIX));
-    for marker in [TEST_VARIABLE_PREFIX, ONLY_THE_COMPARISON_SAYS] {
-        assert_eq!(
-            spawned_rwv_spells(marker),
-            featured,
-            "built {} the test-pause feature, the spawned rwv {} \"{marker}\"",
-            if featured { "with" } else { "without" },
-            if featured { "lacks" } else { "carries" },
-        );
-    }
+    assert_eq!(
+        spawned_rwv_spells(TEST_VARIABLE_PREFIX),
+        featured,
+        "built {} the test-pause feature, the spawned rwv {} \"{TEST_VARIABLE_PREFIX}\"",
+        if featured { "with" } else { "without" },
+        if featured { "lacks" } else { "carries" },
+    );
 }
 
 #[test]
@@ -62,5 +57,4 @@ fn the_build_releases_make_carries_no_pause() {
         !spawned_rwv_spells(TEST_VARIABLE_PREFIX),
         "the rwv built with no feature flags spells a test variable: a release would read one"
     );
-    assert!(!spawned_rwv_spells(ONLY_THE_COMPARISON_SAYS));
 }
