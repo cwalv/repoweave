@@ -525,6 +525,34 @@ fn an_update_from_the_remote_leaves_a_diverged_member_with_an_edit_in_its_way() 
     }
 }
 
+/// Without a flag for it a diverged member refuses the run, its edit or
+/// another member's in the way or not.
+#[test]
+fn an_update_from_the_remote_refuses_whole_over_a_diverged_member_no_flag_names() {
+    for diverged in [HELD, HELD + 1] {
+        let mut three = OneOfThreeHeld::new();
+        let (dir, stood, _) = &mut three.members[diverged];
+        git_in(&*dir, &["commit", "-q", "--allow-empty", "-m", "mine"]);
+        *stood = git_in(&*dir, &["rev-parse", "HEAD"]);
+        let lock = three.lock();
+
+        let out = three.weave.run(&["update", "--remote"]);
+
+        let said = describe(&out);
+        assert_eq!(out.status.code(), Some(1), "{said}");
+        assert!(said.contains("diverged"), "{said}");
+        assert_eq!(three.lock(), lock, "{said}");
+        for (dir, stood, _) in &three.members {
+            assert_eq!(&git_in(dir, &["rev-parse", "main"]), stood, "{said}");
+        }
+        assert_eq!(
+            read(&three.members[HELD].0, "README"),
+            "an edit\n",
+            "{said}"
+        );
+    }
+}
+
 /// The member that is asked last holds a file both moved and edited; the one
 /// before it has a new commit to take in.
 #[test]
