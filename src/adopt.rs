@@ -273,12 +273,10 @@ fn source_of(arg: &Path) -> anyhow::Result<Source> {
         ) {
             return refuse("is a workweave's checkout of a project, not the project");
         }
-        let Some(name) = name.to_str() else {
+        if name.to_str().is_none() {
             return refuse("names a project whose name is not UTF-8");
-        };
-        let project = ProjectName::new(
-            crate::workspace::project_name_from_dir(root, &dir).unwrap_or_default(),
-        )?;
+        }
+        let project = ProjectName::new(crate::workspace::slash_separated(name.components()))?;
         return Ok(Source {
             root: root.to_path_buf(),
             project,

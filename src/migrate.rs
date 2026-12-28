@@ -1623,7 +1623,11 @@ mod tests {
 
     #[test]
     fn every_bridge_line_is_printed_with_the_checkout_and_project_of_its_state() {
-        let checkout = Path::new("/weave/projects/app");
+        let tmp = crate::tempdir().unwrap();
+        let checkout = tmp.path().join("weave/projects/app");
+        std::fs::create_dir_all(&checkout).unwrap();
+        std::fs::write(checkout.join("rwv.toml"), "").unwrap();
+        let checkout = checkout.as_path();
         for row in LEDGER {
             let Route::Bridge { line, .. } = row.route else {
                 continue;
