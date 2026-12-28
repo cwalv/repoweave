@@ -320,7 +320,11 @@ fn locks_of(store: &Path, git_dirs: &[PathBuf], names: &[String], removes: bool)
         locks.dedup();
         return locks;
     }
-    let of_a_ref = |name: &String| store.join(format!("{name}.lock"));
+    let of_a_ref = |name: &String| {
+        store.join(crate::path_spelling::native_relative(&format!(
+            "{name}.lock"
+        )))
+    };
     let mut locks: Vec<PathBuf> = names.iter().map(of_a_ref).collect();
     for git_dir in git_dirs {
         let head = std::fs::read_to_string(git_dir.join("HEAD")).ok();
@@ -463,6 +467,18 @@ impl PreparedRefs for Transaction {
 mod tests {
     use super::*;
     use crate::writer::on_disk::sample::{git, Weave};
+
+    #[test]
+    fn a_lock_of_a_ref_is_spelled_with_the_separator_of_the_host_throughout() {
+        let store = Path::new("store");
+        let names = ["refs/rwv/entries/log".to_owned()];
+        let locks = locks_of(store, &[], &names, false);
+        let native: PathBuf = ["store", "refs", "rwv", "entries", "log.lock"]
+            .iter()
+            .collect();
+        assert_eq!(locks, [native.clone()]);
+        assert_eq!(locks[0].to_str(), native.to_str());
+    }
 
     /// Of an annotated one git's log shows nothing, whoever moved it.
     #[test]

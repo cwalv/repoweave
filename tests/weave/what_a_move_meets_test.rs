@@ -205,7 +205,7 @@ fn an_update_leaves_a_submodule_git_is_told_to_ignore_where_a_file_comes_in_its_
     assert_eq!(git_in(&lib, &["rev-parse", "HEAD"]), stood, "{said}");
     assert_eq!(read(&sub, "README"), "mine\n", "{said}");
     assert_eq!(read(&sub, "new.txt"), "mine\n", "{said}");
-    let sub = Path::new(LIB).join("sub");
+    let sub = repoweave::path_spelling::native_relative(LIB).join("sub");
     assert!(said.contains(sub.to_str().unwrap()), "{said}");
 }
 

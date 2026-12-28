@@ -676,7 +676,7 @@ impl Removing<'_> {
         };
         let (moved_aside, others): (Vec<_>, Vec<_>) = undeclared
             .iter()
-            .map(|name| self.dir.join(name))
+            .map(|name| self.dir.join(crate::path_spelling::native_relative(name)))
             .partition(|at| is_replaced(at));
         let moved_aside: String = moved_aside
             .iter()
