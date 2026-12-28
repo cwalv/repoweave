@@ -115,6 +115,9 @@ pub(crate) mod sample {
         ],
     ];
 
+    /// Stands in a weave whose workweave's checkout has CRLF on the disk.
+    pub(crate) const CRLF: &str = "crlf";
+
     const MANIFEST: &str = "\
 [workspace]
 # rwv's
@@ -264,7 +267,12 @@ next = 0
 
         fn members_file_is(&self, path: &str, n: usize) -> bool {
             let is = |(at, _): &&(&str, &str)| *at == path;
-            let expected = FILES[n].iter().find(is).map(|(_, text)| (*text).to_owned());
+            let ends = match self.dir.join(CRLF).exists() {
+                true => "\r\n",
+                false => "\n",
+            };
+            let text = FILES[n].iter().find(is).map(|(_, text)| *text);
+            let expected = text.map(|text| text.replace('\n', ends));
             std::fs::read_to_string(self.member().0.join(path)).ok() == expected
         }
 

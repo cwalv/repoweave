@@ -15,6 +15,7 @@ mod tests {
     mod afterwards;
     mod by_word;
     mod filters;
+    mod line_endings;
     mod manifest;
     mod quick;
     mod turned;
@@ -715,40 +716,42 @@ mod tests {
         forward(Dies::GitToo);
     }
 
-    /// The first effect after the stop is the one that has the entry say so.
     #[test]
     fn what_a_person_stopped_goes_back_though_it_is_killed_on_the_way() {
-        in_files(|template| {
-            let mut most = 0;
-            for asked in 1.. {
-                let through = AtomicUsize::new(0);
-                let stopped = until_through(|n| {
-                    let dir = crate::tempdir().unwrap();
-                    let mut case = Case::new(template, dir.path(), Kind::ALL, Dies::Rwv);
-                    case.asked = asked;
-                    let at = format!("stopped at question {asked}, effect {n} since");
-                    if !case.killed(Deed::Stopped, n) {
-                        let went_on = std::fs::read_to_string(dir.path().join(SO)).unwrap();
-                        through.fetch_add(usize::from(went_on == "true"), Ordering::SeqCst);
-                        return false;
-                    }
-                    case.the_next_command_ends_it(&at);
-                    match n {
-                        1 => case.all_are(&case.sides()[0], &at),
-                        _ => case.all_are(&Side::From, &at),
-                    }
-                    true
-                });
-                if through.into_inner() > 0 {
-                    assert!(asked > 4, "{asked}");
-                    break;
+        in_files(|template| stopped_everywhere(template, Kind::ALL));
+    }
+
+    /// The first effect after the stop is the one that has the entry say so.
+    fn stopped_everywhere(template: &Weave, kinds: &[Kind]) {
+        let mut most = 0;
+        for asked in 1.. {
+            let through = AtomicUsize::new(0);
+            let stopped = until_through(|n| {
+                let dir = crate::tempdir().unwrap();
+                let mut case = Case::new(template, dir.path(), kinds, Dies::Rwv);
+                case.asked = asked;
+                let at = format!("stopped at question {asked}, effect {n} since");
+                if !case.killed(Deed::Stopped, n) {
+                    let went_on = std::fs::read_to_string(dir.path().join(SO)).unwrap();
+                    through.fetch_add(usize::from(went_on == "true"), Ordering::SeqCst);
+                    return false;
                 }
-                // Before there's an entry only what was laid has to go.
-                assert!(stopped > 1, "{stopped}");
-                most = most.max(stopped);
+                case.the_next_command_ends_it(&at);
+                match n {
+                    1 => case.all_are(&case.sides()[0], &at),
+                    _ => case.all_are(&Side::From, &at),
+                }
+                true
+            });
+            if through.into_inner() > 0 {
+                assert!(asked > 4, "{asked}");
+                break;
             }
-            assert!(most > 3, "{most}");
-        });
+            // Before there's an entry only what was laid has to go.
+            assert!(stopped > 1, "{stopped}");
+            most = most.max(stopped);
+        }
+        assert!(most > 3, "{most}");
     }
 
     /// This test's process, which runs all the while, stands for whatever got the
@@ -1104,26 +1107,27 @@ mod tests {
 
     #[test]
     fn an_undo_killed_before_any_effect_is_all_or_nothing_after_the_next_command() {
-        let undone = |template: &Weave, dies: Dies| {
-            until_through(|n| {
-                let dir = crate::tempdir().unwrap();
-                let case = Case::new(template, dir.path(), Kind::ALL, dies);
-                let at = format!("undo, {dies:?} dies, effect {n}");
-                assert!(!case.killed(Deed::Write, usize::MAX));
-                case.all_are(&Side::To, &at);
-                if !case.killed(Deed::Undo, n) {
-                    case.all_are(&Side::From, &at);
-                    return false;
-                }
-                case.all_stand_at_a_side(&at);
-                let to_end_at = case.is_to_end_at(Side::From);
-                case.the_next_command_ends_it(&at);
-                case.ended_at(to_end_at, &at);
-                true
-            });
-        };
-        storages(|template| undone(template, Dies::Rwv));
-        in_files(|template| undone(template, Dies::GitToo));
+        storages(|template| undone_everywhere(template, Kind::ALL, Dies::Rwv));
+        in_files(|template| undone_everywhere(template, Kind::ALL, Dies::GitToo));
+    }
+
+    fn undone_everywhere(template: &Weave, kinds: &[Kind], dies: Dies) {
+        until_through(|n| {
+            let dir = crate::tempdir().unwrap();
+            let case = Case::new(template, dir.path(), kinds, dies);
+            let at = format!("undo, {dies:?} dies, effect {n}");
+            assert!(!case.killed(Deed::Write, usize::MAX));
+            case.all_are(&Side::To, &at);
+            if !case.killed(Deed::Undo, n) {
+                case.all_are(&Side::From, &at);
+                return false;
+            }
+            case.all_stand_at_a_side(&at);
+            let to_end_at = case.is_to_end_at(Side::From);
+            case.the_next_command_ends_it(&at);
+            case.ended_at(to_end_at, &at);
+            true
+        });
     }
 
     /// Git keeps its locks for as long as anybody holds the end of the pipe it

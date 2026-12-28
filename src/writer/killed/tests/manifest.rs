@@ -15,13 +15,15 @@ pub(super) mod tests {
         "history = \"merge\"\n\n[repositories]\n",
         "history = \"linear\"\n\n[repositories]\n",
     ];
-    const PLACES: [&str; 2] = [".", "seat"];
+    /// The workspaces, and how lines end in each.
+    const PLACES: [(&str, &str); 2] = [(".", "\n"), ("seat", "\r\n")];
     const WAYS: [&str; 3] = ["checkout", "file", "region"];
 
     /// The project of a weave and its checkout in the workspace at `place`.
     struct Project {
         at: CheckoutAt,
         store: StoreAt,
+        ends: &'static str,
     }
 
     impl Project {
@@ -31,10 +33,17 @@ pub(super) mod tests {
             if !first.exists() {
                 make(weave, &first);
             }
+            let (_, ends) = PLACES.into_iter().find(|(at, _)| *at == place).unwrap();
             Self {
+                ends,
                 at: CheckoutAt(weave.dir.join(place).join("projects/p")),
                 store: StoreAt(first.join(".git")),
             }
+        }
+
+        /// The text of a side as it lies in this checkout.
+        fn shown(&self, side: usize) -> String {
+            SIDES[side].replace('\n', self.ends)
         }
 
         fn stands(&self) -> [String; 3] {
@@ -86,6 +95,10 @@ pub(super) mod tests {
             seat.to_str().unwrap(),
         ];
         git(first, &add);
+        git(first, &["config", "extensions.worktreeConfig", "true"]);
+        git(&seat, &["config", "--worktree", "core.autocrlf", "true"]);
+        git(&seat, &["rm", "-q", "--cached", Manifest::FILE_NAME]);
+        git(&seat, &["reset", "-q", "--hard"]);
     }
 
     pub(in super::super) const NAMED: &str = "rwv.toml ";
@@ -109,7 +122,7 @@ pub(super) mod tests {
                 draft.brings(project.at.clone(), branch, to);
             }
             "file" => {
-                let to = Content::Text(bytes(SIDES[1]));
+                let to = Content::Text(bytes(&project.shown(1)));
                 draft.writes(FileAt::InCheckout(file.clone()), Some(to));
             }
             "region" => {
@@ -117,8 +130,9 @@ pub(super) mod tests {
                     file: file.clone(),
                     region: Region::Managed("history".to_owned()),
                 };
+                let [from, to] = [0, 1].map(|side| project.shown(side));
                 let line = |side: &str| bytes(side.split_inclusive('\n').next().unwrap());
-                draft.region(region, vec![(line(SIDES[0]), line(SIDES[1]))]);
+                draft.region(region, vec![(line(&from), line(&to))]);
             }
             other => panic!("{other}"),
         })
@@ -146,7 +160,10 @@ pub(super) mod tests {
     #[test]
     fn a_run_that_left_no_rwv_toml_is_ended_before_anybody_reads_it() {
         in_files(|template| {
-            for (way, place) in WAYS.iter().flat_map(|way| PLACES.map(|place| (way, place))) {
+            for (way, place) in WAYS
+                .iter()
+                .flat_map(|way| PLACES.map(|(place, _)| (way, place)))
+            {
                 let plan = format!("{NAMED}{way} {place}");
                 let missing = AtomicUsize::new(0);
                 until_through(|n| {
@@ -156,12 +173,17 @@ pub(super) mod tests {
                     let file = project.at.0.join(Manifest::FILE_NAME);
                     let at = format!("{plan}, effect {n}");
                     if !case.killed(Deed::Write, n) {
-                        assert_eq!(project.stands()[0], SIDES[1], "{at}");
+                        assert_eq!(project.stands()[0], project.shown(1), "{at}");
                         return false;
                     }
                     let open = case.weave.entry_files().len();
                     match std::fs::read_to_string(&file) {
-                        Ok(text) => assert!(SIDES.contains(&text.as_str()), "{at}: {text}"),
+                        Ok(text) => {
+                            assert!(
+                                [0, 1].map(|side| project.shown(side)).contains(&text),
+                                "{at}: {text}"
+                            )
+                        }
                         Err(_) => {
                             assert_eq!(open, 1, "{at}");
                             missing.fetch_add(1, Ordering::SeqCst);
@@ -169,7 +191,7 @@ pub(super) mod tests {
                     }
                     let stood = (open == 0).then(|| project.stands());
                     // The next command may be typed in either.
-                    let from = case.weave.dir.join(PLACES[n % 2]);
+                    let from = case.weave.dir.join(PLACES[n % 2].0);
                     let ended = ended_from(&case.weave, &from);
                     assert_eq!(ended.len(), open, "{at}");
                     Manifest::from_path(&file).unwrap();
@@ -181,7 +203,11 @@ pub(super) mod tests {
                         assert_eq!(project.stands(), stood, "{at}");
                         return true;
                     }
-                    assert_eq!(project.stands(), [SIDES[1], subject, status], "{at}");
+                    assert_eq!(
+                        project.stands(),
+                        [&project.shown(1), subject, status],
+                        "{at}"
+                    );
                     assert_eq!(project.asides(), Vec::<PathBuf>::new(), "{at}");
                     assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
                     true
