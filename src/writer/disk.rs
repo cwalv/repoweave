@@ -311,18 +311,6 @@ pub(super) fn set_write_bit(_: &Numbered, at: &Path, side: WriteBit) -> std::io:
     give_write_bit(at, side)
 }
 
-/// [`take_from`], where the folder stays.
-pub(super) fn take_file(_: &Numbered, at: &Path, aside: &Path) -> std::io::Result<()> {
-    if let Some(folder) = aside.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
-    std::fs::rename(at, aside)
-}
-
-pub(super) fn are_alike(one: &Path, other: &Path) -> std::io::Result<bool> {
-    Ok(std::fs::read(one)? == std::fs::read(other)?)
-}
-
 pub(super) fn has_another_name(at: &Path) -> bool {
     at.symlink_metadata()
         .is_ok_and(|meta| crate::settle::shares_inode(&meta))

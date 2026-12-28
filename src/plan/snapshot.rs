@@ -773,6 +773,13 @@ impl Relied {
     }
 
     /// The store it was asked of, `None` for what lies in none.
+    pub(crate) fn bits(&self) -> Option<(&CheckoutAt, &Bits)> {
+        match self {
+            Self::Bits(at, _, Answer(Ok(bits))) => Some((at, bits)),
+            _ => None,
+        }
+    }
+
     pub(crate) fn store(&self) -> Option<&StoreAt> {
         match self {
             Self::Tip(at, _) | Self::InUse(at, _) => Some(at.store()),

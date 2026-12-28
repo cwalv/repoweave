@@ -5,7 +5,7 @@
 pub(super) mod tests {
     use super::super::*;
     use crate::plan::{Commit, NewCommit, PlannedTree};
-    use crate::vcs::{OnDisk, Stands, Tracked, TreeId};
+    use crate::vcs::{OnDisk, Stands, Tracked, TreeId, WriteBit};
     use crate::whose::change::CheckoutAt;
 
     /// The first is what a commit has. Of each file, what the person staged of
@@ -338,7 +338,7 @@ pub(super) mod tests {
             });
             let at = CheckoutAt(b.to_owned());
             let head = weave.head_of(&at, "b");
-            draft.brings_otherwise(at, head, new, otherwise.clone());
+            draft.brings_otherwise(at, head, new, WriteBit::Writable, otherwise.clone());
             Ok(Planned::Plan(draft))
         };
         let writer = weave.writer();

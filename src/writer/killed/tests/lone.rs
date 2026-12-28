@@ -4,7 +4,7 @@
 mod tests {
     use super::super::*;
     use crate::plan::{Commit, HeadAt, NewCommit, PlannedTree};
-    use crate::vcs::TreeId;
+    use crate::vcs::{TreeId, WriteBit};
     use crate::whose::change::{CheckoutAt, RefAt};
 
     fn made(storage: &[&str]) -> (tempfile::TempDir, Weave) {
@@ -83,7 +83,7 @@ mod tests {
                 },
             });
             let head = HeadAt::Lone(weave.store("b"));
-            draft.brings(CheckoutAt(b.clone()), head, new);
+            draft.brings(CheckoutAt(b.clone()), head, new, WriteBit::Writable);
             Ok(Planned::Plan(draft))
         };
         let writer = weave.writer();

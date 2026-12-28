@@ -89,7 +89,12 @@ pub(super) mod tests {
                         pins: Vec::new(),
                     },
                 });
-                draft.brings(self.at.clone(), self.branch.clone(), new);
+                draft.brings(
+                    self.at.clone(),
+                    self.branch.clone(),
+                    new,
+                    WriteBit::Writable,
+                );
                 Ok(Planned::Plan(draft))
             };
             match weave

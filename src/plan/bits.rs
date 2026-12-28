@@ -2,8 +2,8 @@
 //! with two sides, however many files there are.
 
 use super::snapshot::Snapshot;
-use super::{Between, Left};
-use crate::vcs::{Bits, WriteBit};
+use super::{Between, Change, Left};
+use crate::vcs::{Bit, WriteBit};
 use crate::whose::change::{CheckoutAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
 
@@ -15,19 +15,12 @@ const NAMED: usize = 3;
 pub struct OfBits {
     pub(crate) sides: Between<CheckoutAt, WriteBit>,
     pub(crate) store: StoreAt,
-    /// How many stood at `to` already, and the first few of them.
-    pub(crate) stood_there: usize,
-    pub(crate) named: Vec<String>,
 }
 
 impl OfBits {
     pub(super) fn reversed(self) -> Self {
-        Self {
-            sides: self.sides.reversed(),
-            stood_there: 0,
-            named: Vec::new(),
-            ..self
-        }
+        let sides = self.sides.reversed();
+        Self { sides, ..self }
     }
 
     pub(crate) fn thing(&self) -> Thing {
@@ -36,66 +29,62 @@ impl OfBits {
 
     pub(crate) fn said(&self) -> (String, String) {
         let files = |side: WriteBit| format!("its tracked files {side}");
-        let named = match self.stood_there {
-            0 => String::new(),
-            n => format!(
-                ", but for {n} that a way back changes too ({})",
-                listed(&self.named, n)
-            ),
-        };
-        (files(self.sides.from) + &named, files(self.sides.to))
+        (files(self.sides.from), files(self.sides.to))
     }
 }
 
-fn listed(named: &[String], of: usize) -> String {
-    let more = if of > named.len() { ", ..." } else { "" };
-    named.join(", ") + more
-}
-
-/// The change with the edited files it leaves alone. `Ok(None)` where every
+/// The change with what is to be said of single files. `Ok(None)` where every
 /// file stands so already.
 pub(super) type Made = Result<(Option<OfBits>, Vec<Left>), String>;
 
-pub(super) fn made(
+/// `beside` is what else changes in the same plan.
+pub(super) fn made<C>(
     weave: &Snapshot<'_>,
     at: &CheckoutAt,
     store: &StoreAt,
     to: WriteBit,
+    beside: &[Change<C>],
 ) -> Result<Made, Unread> {
-    let at = super::snapshot::checkout_named(at);
     let store = StoreAt(super::snapshot::folder_named(&store.0));
-    let bits = weave.bits(&at, &store)?;
+    let bits = weave.bits(at, &store)?;
     if let Some(why) = &bits.closed {
         return Ok(Err(format!("{at}: {why}")));
     }
-    let left = left_alone(&at, &bits, to);
-    if bits.to_bring(to).next().is_none() {
-        return Ok(Ok((None, left)));
-    }
-    let there = bits.files.iter().filter(|(_, bit)| bit.holds(to));
-    let there: Vec<&String> = there.map(|(path, _)| path).collect();
-    let change = OfBits {
-        stood_there: there.len(),
-        named: there.into_iter().take(NAMED).cloned().collect(),
-        sides: Between {
-            at,
-            from: to.other(),
-            to,
-        },
-        store,
+    let brought = beside.iter().find_map(|change| match change {
+        Change::Checkout(it) if it.at == *at => Some(it.read_only()),
+        _ => None,
+    });
+    let brought = brought.unwrap_or_default();
+    let those = |is: &dyn Fn(&Bit) -> bool| {
+        let those = bits.files.iter().filter(|(_, bit)| is(bit));
+        let those = those.map(|(path, _)| path.as_str());
+        those.collect::<Vec<_>>()
     };
-    Ok(Ok((Some(change), left)))
-}
-
-/// An edited file stays writable.
-fn left_alone(at: &CheckoutAt, bits: &Bits, to: WriteBit) -> Vec<Left> {
-    let edited = bits.files.iter().filter(|(_, bit)| bit.stays(to));
-    let edited: Vec<String> = edited.map(|(path, _)| path.clone()).collect();
-    if edited.is_empty() {
-        return Vec::new();
+    let mut named = Vec::new();
+    let mut names = |why: String| {
+        let thing = Thing::Checkout(at.clone());
+        named.push(Left { thing, why });
+    };
+    let mut edited = those(&|bit| bit.stays(to));
+    edited.retain(|path| !brought.contains(path));
+    if !edited.is_empty() {
+        let edited = edited.join(", ");
+        names(format!("edited, and so not made read-only: {edited}"));
     }
-    vec![Left {
-        thing: Thing::Checkout(at.clone()),
-        why: format!("edited, and so not made read-only: {}", edited.join(", ")),
-    }]
+    if bits.to_bring(to).next().is_none() {
+        return Ok(Ok((None, named)));
+    }
+    let from = to.other();
+    let there = those(&|bit| bit.holds(to));
+    if !there.is_empty() {
+        let more = if there.len() > NAMED { ", ..." } else { "" };
+        names(format!(
+            "{} of its files stood {to} before, and a way back has them {from} too: {}{more}",
+            there.len(),
+            there[..there.len().min(NAMED)].join(", ")
+        ));
+    }
+    let at = at.clone();
+    let sides = Between { at, from, to };
+    Ok(Ok((Some(OfBits { sides, store }), named)))
 }

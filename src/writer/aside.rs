@@ -86,8 +86,18 @@ impl Aside {
     /// Every file and every clone that was taken, which is none where the folder
     /// isn't whole. What is left of a clone that was being deleted is neither.
     pub(super) fn taken(&self) -> std::io::Result<Vec<PathBuf>> {
+        Self::below(self.is_whole().then(|| self.old_texts()))
+    }
+
+    /// Every text that is still to go to its place.
+    pub(super) fn waiting(&self) -> std::io::Result<Vec<PathBuf>> {
+        let new = self.new_texts();
+        Self::below(new.is_dir().then_some(new))
+    }
+
+    fn below(folder: Option<PathBuf>) -> std::io::Result<Vec<PathBuf>> {
         let mut taken = Vec::new();
-        let mut folders = Vec::from_iter(self.is_whole().then(|| self.old_texts()));
+        let mut folders = Vec::from_iter(folder);
         while let Some(folder) = folders.pop() {
             for entry in std::fs::read_dir(folder)? {
                 let entry = entry?;

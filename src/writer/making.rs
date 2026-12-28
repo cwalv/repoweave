@@ -145,7 +145,7 @@ pub(super) mod tests {
     use super::super::{NotWritten, Went, Writer};
     use super::*;
     use crate::plan::{Commit, Draft, FileAt, Otherwise, Planned, PlannedTree};
-    use crate::vcs::{RawRefName, Tracked, TreeId};
+    use crate::vcs::{RawRefName, Tracked, TreeId, WriteBit};
     use crate::whose::change::{BranchAt, PathAt, RegionAt};
     use crate::whose::facts::Unread;
     use crate::writer::effects::Watch;
@@ -228,7 +228,12 @@ pub(super) mod tests {
                     pins: Vec::new(),
                 },
             });
-            draft.brings(member, weave.members_branch(), of_member.clone());
+            draft.brings(
+                member,
+                weave.members_branch(),
+                of_member.clone(),
+                WriteBit::Writable,
+            );
             let file = PathAt {
                 checkout: self.at.clone(),
                 path: LOCK.to_owned(),
@@ -248,7 +253,13 @@ pub(super) mod tests {
                 store: weave.store("b"),
                 branch: RawRefName::new("main"),
             };
-            draft.brings_otherwise(self.at.clone(), branch, of_project, otherwise);
+            draft.brings_otherwise(
+                self.at.clone(),
+                branch,
+                of_project,
+                WriteBit::Writable,
+                otherwise,
+            );
             Ok(Planned::Plan(draft))
         }
 
@@ -589,7 +600,7 @@ pub(super) mod tests {
                     store: store.clone(),
                     branch: RawRefName::new(branch),
                 };
-                draft.brings(at.clone(), branch, new);
+                draft.brings(at.clone(), branch, new, WriteBit::Writable);
                 Ok(Planned::Plan(draft))
             };
             let mut typed = weave.typed("write");

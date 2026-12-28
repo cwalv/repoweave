@@ -698,7 +698,7 @@ next = 0
                     Kind::Checkout => {
                         let after = self.commit("a", "after");
                         let head = self.head_of(&self.member(), "a");
-                        draft.brings(self.member(), head, after);
+                        draft.brings(self.member(), head, after, WriteBit::Writable);
                     }
                     Kind::Config => {
                         let value = |text: &str| Bytes(text.as_bytes().to_vec());
@@ -746,7 +746,13 @@ next = 0
         ) {
             let at = CheckoutAt(self.dir.join(clone));
             let head = self.head_of(&at, clone);
-            draft.brings_otherwise(at, head, self.commit(clone, to), otherwise);
+            draft.brings_otherwise(
+                at,
+                head,
+                self.commit(clone, to),
+                WriteBit::Writable,
+                otherwise,
+            );
         }
 
         /// Commands that write where [`next`](Self::next) doesn't, and by that
@@ -761,7 +767,12 @@ next = 0
             for n in 0..2 {
                 let plan = self.plan(|draft| {
                     for (clone, at, ends) in &stood {
-                        draft.brings(at.clone(), self.head_of(at, clone), ends[n].clone());
+                        draft.brings(
+                            at.clone(),
+                            self.head_of(at, clone),
+                            ends[n].clone(),
+                            WriteBit::Writable,
+                        );
                     }
                 });
                 self.writer().write(&plan, &self.typed("other")).this?;
@@ -947,7 +958,12 @@ next = 0
                 let (now, from, to) = match change {
                     Change::Clone(it) => return self.side_of_clone(it),
                     Change::Bits(it) => {
-                        let file = it.sides.at.0.join("f");
+                        let name = if it.sides.at == self.member() {
+                            "stays"
+                        } else {
+                            "f"
+                        };
+                        let file = it.sides.at.0.join(name);
                         let text = std::fs::read_to_string(&file).ok();
                         if text.as_ref().is_none_or(|text| text == "a person's") {
                             return Side::Neither(text);
@@ -1127,7 +1143,7 @@ next = 0
                         _ => continue,
                     };
                     let head = self.head_of(&self.member(), "a");
-                    draft.brings(self.member(), head, to);
+                    draft.brings(self.member(), head, to, WriteBit::Writable);
                 }
                 Ok(Planned::Plan(draft))
             };

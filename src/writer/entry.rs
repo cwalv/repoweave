@@ -212,6 +212,7 @@ enum Spelled {
         from: CommitId,
         to: CommitId,
         paths: BTreeMap<String, [Place; 2]>,
+        bit: WriteBit,
     },
     Config {
         store: PathBuf,
@@ -249,8 +250,6 @@ enum Spelled {
         store: PathBuf,
         from: WriteBit,
         to: WriteBit,
-        stood_there: usize,
-        named: Vec<String>,
     },
 }
 
@@ -307,7 +306,12 @@ impl From<Change> for Spelled {
                     folders,
                 }
             }
-            Change::Checkout(OfCheckout { at, head, paths }) => {
+            Change::Checkout(OfCheckout {
+                at,
+                head,
+                paths,
+                bit,
+            }) => {
                 let (store, branch) = match head.at {
                     HeadAt::Branch(BranchAt { store, branch }) => (store, Some(branch)),
                     HeadAt::Lone(store) => (store, None),
@@ -319,6 +323,7 @@ impl From<Change> for Spelled {
                     from: head.from,
                     to: head.to,
                     paths,
+                    bit,
                 };
             }
             Change::Part(OfPart { sides, file }) => {
@@ -372,8 +377,6 @@ impl From<Change> for Spelled {
                     store: it.store.0,
                     from: it.sides.from,
                     to: it.sides.to,
-                    stood_there: it.stood_there,
-                    named: it.named,
                 };
             }
             Change::Ref(it) => it,
@@ -442,6 +445,7 @@ impl From<Spelled> for Change {
                 from,
                 to,
                 paths,
+                bit,
             } => {
                 let store = StoreAt(store);
                 let at = match branch {
@@ -452,6 +456,7 @@ impl From<Spelled> for Change {
                     at: CheckoutAt(checkout),
                     head: Between { at, from, to },
                     paths,
+                    bit,
                 });
             }
             Spelled::Config {
@@ -498,15 +503,11 @@ impl From<Spelled> for Change {
                 store,
                 from,
                 to,
-                stood_there,
-                named,
             } => {
                 let at = CheckoutAt(checkout);
                 return Self::Bits(OfBits {
                     sides: Between { at, from, to },
                     store: StoreAt(store),
-                    stood_there,
-                    named,
                 });
             }
             Spelled::Clone {
@@ -1159,8 +1160,6 @@ mod tests {
                 to: WriteBit::ReadOnly,
             },
             store: StoreAt(PathBuf::from("/weave/a/.git")),
-            stood_there: 1,
-            named: vec!["f".to_owned()],
         }));
         for (from, to, waits) in [
             (at("a"), at("b"), None),

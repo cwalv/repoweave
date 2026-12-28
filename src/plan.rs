@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use snapshot::{After, Moved, Relied, Snapshot};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// One thing with its two sides, which differ.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,6 +224,9 @@ pub struct OfCheckout<C = CommitId> {
     pub(crate) head: Between<HeadAt, C>,
     /// Every path that changes, in its file or in the index.
     pub(crate) paths: BTreeMap<String, [Place; 2]>,
+    /// How the files are that it brings. One that comes back from aside in the
+    /// same run is as it was.
+    pub(crate) bit: WriteBit,
 }
 
 impl<C> OfCheckout<C> {
@@ -233,6 +236,7 @@ impl<C> OfCheckout<C> {
             at: self.at,
             head: self.head.reversed(),
             paths: self.paths.into_iter().map(turned).collect(),
+            bit: self.bit,
         }
     }
 
@@ -254,6 +258,18 @@ impl<C> OfCheckout<C> {
         changed
             .map(|(path, [_, to])| (path.clone(), to.on_disk()))
             .collect()
+    }
+
+    /// The files that are brought read-only. One with a person's part in it, or
+    /// in conflict, is theirs to write in.
+    pub(crate) fn read_only(&self) -> BTreeSet<&str> {
+        let is_brought = |(_, [from, to]): &(&String, &[Place; 2])| {
+            let is_committed = matches!(to, Place::Committed(Some(_)));
+            is_committed && from.file() != to.file()
+        };
+        let paths = self.paths.iter().filter(is_brought);
+        let paths = paths.filter(|_| self.bit == WriteBit::ReadOnly);
+        paths.map(|(path, _)| path.as_str()).collect()
     }
 
     /// The texts that neither of its commits need have.
@@ -543,8 +559,11 @@ impl<C: LeadsTo> Change<C> {
                     ..one.head
                 };
                 let stays = head.from == head.to && paths.is_empty();
-                let at = one.at;
-                (!stays).then_some(Self::Checkout(OfCheckout { at, head, paths }))
+                (!stays).then_some(Self::Checkout(OfCheckout {
+                    head,
+                    paths,
+                    ..next
+                }))
             }
             (Self::Part(OfPart { sides, file }), Self::Part(next)) => {
                 let sides = joined(sides, next.sides.to);
@@ -658,7 +677,7 @@ pub struct Draft<C: LeadsTo> {
 enum Leads<C> {
     Ref(RefAt, Option<C>),
     File(FileAt, Option<Content>),
-    Checkout(CheckoutAt, HeadAt, C, Otherwise),
+    Checkout(CheckoutAt, HeadAt, C, WriteBit, Otherwise),
     Part(PartAt, Vec<Bytes>),
     Clone(Goes),
     Bits(CheckoutAt, StoreAt, WriteBit),
@@ -701,9 +720,9 @@ impl<C: LeadsTo> Draft<C> {
     }
 
     /// Bring the checkout at `at` to `to` with its branch, or by itself where it's
-    /// on none.
-    pub fn brings(&mut self, at: CheckoutAt, head: impl Into<HeadAt>, to: C) {
-        self.brings_otherwise(at, head, to, Otherwise::default());
+    /// on none. Its role says whether the files it brings are read-only.
+    pub fn brings(&mut self, at: CheckoutAt, head: impl Into<HeadAt>, to: C, bit: WriteBit) {
+        self.brings_otherwise(at, head, to, bit, Otherwise::default());
     }
 
     /// As [`brings`](Self::brings), but for the paths that `otherwise` names.
@@ -713,10 +732,12 @@ impl<C: LeadsTo> Draft<C> {
         at: CheckoutAt,
         head: impl Into<HeadAt>,
         to: C,
+        bit: WriteBit,
         otherwise: Otherwise,
     ) {
         let head = head.into();
-        self.leads.push(Leads::Checkout(at, head, to, otherwise));
+        let leads = Leads::Checkout(at, head, to, bit, otherwise);
+        self.leads.push(leads);
     }
 
     /// Have the key say `to` in the store's own config, one value after the
@@ -858,7 +879,7 @@ fn following<C: LeadsTo>(
     };
     let (mut changes, mut left) = (Vec::new(), draft.left);
     let (mut refs, mut files) = (BTreeSet::new(), BTreeSet::new());
-    let (mut led, mut with_bits) = (BTreeSet::new(), BTreeSet::new());
+    let (mut led, mut bits) = (BTreeSet::new(), BTreeMap::new());
     let (mut parts, mut with_parts) = (BTreeSet::new(), BTreeSet::new());
     for leads in draft.leads {
         let (change, stays) = match leads {
@@ -885,9 +906,9 @@ fn following<C: LeadsTo>(
                 };
                 (Change::File(it), stays)
             }
-            Leads::Checkout(at, head, to, otherwise) => {
+            Leads::Checkout(at, head, to, bit, otherwise) => {
                 let it = match brought(asking, &at, &head, &to, &otherwise)? {
-                    Ok(it) => it,
+                    Ok(it) => OfCheckout { bit, ..it },
                     Err(why) => return Ok(Planned::Refused(why)),
                 };
                 let stays = it.head.from == it.head.to && it.paths.is_empty();
@@ -901,14 +922,13 @@ fn following<C: LeadsTo>(
                 let sides = Between { at, from, to };
                 (Change::Part(OfPart { sides, file }), stays)
             }
-            Leads::Bits(at, store, to) => match bits::made(asking, &at, &store, to)? {
-                Ok((it, edited)) => {
-                    left.extend(edited);
-                    let Some(it) = it else { continue };
-                    (Change::Bits(it), false)
+            Leads::Bits(at, store, to) => {
+                let at = snapshot::checkout_named(&at);
+                if bits.insert(at.clone(), (store, to)).is_some() {
+                    return Ok(Planned::Refused(format!("{at} was given two ends")));
                 }
-                Err(why) => return Ok(Planned::Refused(why)),
-            },
+                continue;
+            }
             Leads::Clone(goes) => match clones::made(asking, &goes)? {
                 Ok((it, missing)) => {
                     left.extend(missing.into_iter().map(not_led_there));
@@ -925,7 +945,7 @@ fn following<C: LeadsTo>(
                 with_parts.insert(snapshot::place_of(&it.sides.at.file()));
                 parts.insert(it.sides.at.thing())
             }
-            Change::Bits(it) => with_bits.insert(it.sides.at.clone()),
+            Change::Bits(_) => unreachable!("it's made once all else is known"),
             Change::Clone(it) => {
                 let mut places = it.places().map(snapshot::place_of);
                 places.all(|place| files.insert(place))
@@ -941,6 +961,16 @@ fn following<C: LeadsTo>(
         }
         led.insert(thing);
         changes.extend((!stays).then_some(change));
+    }
+    for (at, (store, to)) in bits {
+        match bits::made(asking, &at, &store, to, &changes)? {
+            Ok((it, named)) => {
+                left.extend(named);
+                led.extend(it.as_ref().map(OfBits::thing));
+                changes.extend(it.map(Change::Bits));
+            }
+            Err(why) => return Ok(Planned::Refused(why)),
+        }
     }
     if let Some(why) = clash(asking, &changes)? {
         return Ok(Planned::Refused(why));
@@ -1059,7 +1089,12 @@ fn brought<C: LeadsTo>(
     };
     let to = to.clone();
     let head = Between { at: head, from, to };
-    let it = OfCheckout { at, head, paths };
+    let it = OfCheckout {
+        at,
+        head,
+        paths,
+        bit: WriteBit::Writable,
+    };
     Ok(match it.conflicts_alone() {
         Some(why) => Err(why),
         None => Ok(it),
@@ -1102,7 +1137,7 @@ impl OfCheckout<Commit> {
         asking: &Snapshot<'_>,
         made: &[CommitId],
     ) -> Result<Result<OfCheckout, String>, Unread> {
-        let (at, mut paths) = (self.at, self.paths);
+        let (at, mut paths, bit) = (self.at, self.paths, self.bit);
         let store = self.head.at.store();
         let mut news = BTreeMap::new();
         for (n, side) in [&self.head.from, &self.head.to].into_iter().enumerate() {
@@ -1146,7 +1181,12 @@ impl OfCheckout<Commit> {
             from: from.once_made(made),
             to: to.once_made(made),
         };
-        Ok(Ok(OfCheckout { at, head, paths }))
+        Ok(Ok(OfCheckout {
+            at,
+            head,
+            paths,
+            bit,
+        }))
     }
 }
 
@@ -1311,8 +1351,9 @@ fn beside_what_is_brought<C>(changes: &[Change<C>]) -> Option<String> {
     })
 }
 
-/// What else changes in the files of a checkout whose write bits change. What
-/// lies in its store does not.
+/// What else changes in the files of a checkout whose write bits change, but for
+/// what it brings itself with the bit they come to. What lies in its store does
+/// not.
 fn beside_bits<C>(changes: &[Change<C>]) -> Option<String> {
     let bits = changes.iter().filter_map(|change| match change {
         Change::Bits(it) => Some(it),
@@ -1320,10 +1361,12 @@ fn beside_bits<C>(changes: &[Change<C>]) -> Option<String> {
     });
     bits.into_iter().find_map(|it| {
         let at = &it.sides.at.0;
+        let in_store = |file: &Path| file.strip_prefix(&it.store.0).is_ok();
+        let is_in = |file: PathBuf| file.strip_prefix(at).is_ok() && !in_store(&file);
         let meets = |change: &&Change<C>| match change {
-            Change::File(it) => it.sides.at.path().starts_with(at),
-            Change::Part(it) => it.sides.at.store().is_none() && it.sides.at.file().starts_with(at),
-            Change::Checkout(it) => it.at.0 == *at,
+            Change::File(it) => is_in(it.sides.at.path()),
+            Change::Part(it) => is_in(it.sides.at.file()),
+            Change::Checkout(other) => other.at.0 == *at && other.bit != it.sides.to,
             Change::Ref(_) | Change::Clone(_) | Change::Bits(_) => false,
         };
         let other = changes.iter().find(meets)?.thing();
@@ -1344,23 +1387,14 @@ pub fn taking_back(
     let asking = weave.asked_anew();
     let as_it_led = changes.iter().flat_map(Relied::where_it_leads);
     let as_it_led: Vec<Relied> = as_it_led.collect();
-    let mut back = Vec::new();
+    let (mut back, mut bits) = (Vec::new(), Vec::new());
     for change in changes.into_iter().rev() {
         match &change {
             Change::Ref(it) => drop(asking.in_use(&it.at)?),
             Change::Checkout(it) => drop(asking.in_use(&it.moves())?),
             Change::File(_) | Change::Part(_) => {}
             Change::Bits(it) => {
-                match bits::made(&asking, &it.sides.at, &it.store, it.sides.from)? {
-                    Ok((it, edited)) => {
-                        left.extend(edited);
-                        back.extend(it.map(Change::Bits));
-                    }
-                    Err(why) => left.push(Left {
-                        thing: change.thing(),
-                        why,
-                    }),
-                }
+                bits.push(it.clone());
                 continue;
             }
             Change::Clone(it) => {
@@ -1378,6 +1412,25 @@ pub fn taking_back(
             }
         }
         back.push(change.reversed());
+    }
+    for it in bits {
+        let (at, to) = (&it.sides.at, it.sides.from);
+        for change in &mut back {
+            match change {
+                Change::Checkout(brings) if brings.at == *at => brings.bit = to,
+                _ => {}
+            }
+        }
+        match bits::made(&asking, at, &it.store, to, &back)? {
+            Ok((it, named)) => {
+                left.extend(named);
+                back.extend(it.map(Change::Bits));
+            }
+            Err(why) => {
+                let thing = it.thing();
+                left.push(Left { thing, why });
+            }
+        }
     }
     left.extend(submodules_left(&asking, &back));
     Ok(Plan {

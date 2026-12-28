@@ -28,6 +28,7 @@ mod tests {
     mod submodules;
     mod to_the_byte;
     mod turned;
+    mod with_bits;
 
     use crate::plan::part::{OfPart, PartAt};
     use crate::plan::snapshot::Snapshot;
@@ -60,6 +61,7 @@ mod tests {
     const FILE_ALONE: &str = "file alone";
     const LONE: &str = "lone";
     const TO_THE_BYTE: &str = "to the byte";
+    const WITH_BITS: &str = "with bits";
     const DRIFTED: &str = "drifted to ";
     const LOCKED: &str = "locked";
     const TOLD: &str = "told";
@@ -293,6 +295,9 @@ mod tests {
         }
         if name == TO_THE_BYTE {
             return weave.plan(|draft| to_the_byte::tests::brings(weave, draft));
+        }
+        if name == WITH_BITS {
+            return weave.plan(|draft| with_bits::tests::brings(weave, draft));
         }
         if name == UNTRACKED {
             return weave.plan(|draft| beside::tests::untracks(weave, draft));
@@ -972,10 +977,11 @@ mod tests {
             in_files(|template| {
                 let plan = template.plan_of_all(Kind::ALL);
                 let changes = plan.changes();
-                let is_of = |n: &usize| Kind::of(&changes[*n]) == kind;
                 let each = (0..changes.len()).filter(|n| has_a_third_side(&changes[*n]));
-                let each: Vec<usize> = each.filter(is_of).collect();
-                let undone = one_of_each_kind(changes).into_iter().filter(is_of);
+                let each: Vec<usize> = each.filter(|n| Kind::of(&changes[*n]) == kind).collect();
+                let back = that_go_back(changes);
+                let undone = one_of_each_kind(&back).into_iter();
+                let undone = undone.filter(|n| Kind::of(&back[*n]) == kind);
                 assert!(!each.is_empty());
                 for (deed, of) in [(Deed::Write, each), (Deed::Undo, undone.collect())] {
                     for theirs in of {

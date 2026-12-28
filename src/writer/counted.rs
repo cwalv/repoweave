@@ -6,7 +6,7 @@
 mod tests {
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{Draft, Otherwise, Planned};
-    use crate::vcs::{CommitId, RawRefName};
+    use crate::vcs::{CommitId, RawRefName, WriteBit};
     use crate::whose::change::{BranchAt, RefAt, StoreAt};
     use crate::writer::effects::Watch;
     use crate::writer::entry::Needs;
@@ -114,7 +114,7 @@ mod tests {
                             None
                         );
                     }
-                    draft.brings(at.clone(), on.clone(), to.clone());
+                    draft.brings(at.clone(), on.clone(), to.clone(), WriteBit::Writable);
                     Ok(Planned::Plan(draft))
                 });
                 assert!(matches!(planned, Ok(Planned::Plan(_))), "{planned:?}");

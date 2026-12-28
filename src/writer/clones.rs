@@ -243,7 +243,7 @@ mod tests {
     use super::*;
     use crate::path_spelling::resolve;
     use crate::plan::{planned, planned_after, Bytes, Draft, Plan, Planned};
-    use crate::vcs::CommitId;
+    use crate::vcs::{CommitId, WriteBit};
     use crate::whose::change::CheckoutAt;
     use crate::writer::effects::Watch;
     use crate::writer::on_disk::sample::{git, text, Kind, Weave};
@@ -696,7 +696,12 @@ mod tests {
         let with_a_checkout: Leads = |weave, draft| {
             draft.moves_clone(at(weave, "a"), at(weave, "to"));
             let after = weave.commit("a", "after");
-            draft.brings(weave.member(), weave.members_branch(), after);
+            draft.brings(
+                weave.member(),
+                weave.members_branch(),
+                after,
+                WriteBit::Writable,
+            );
         };
         let with_a_value: Leads = |weave, draft| {
             draft.sets(weave.key("c", "made"), vec![Bytes(b"new".to_vec())]);

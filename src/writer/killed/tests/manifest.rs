@@ -7,7 +7,7 @@ pub(super) mod tests {
     use crate::manifest::Manifest;
     use crate::plan::{Bytes, Content};
     use crate::state_file::StateFile;
-    use crate::vcs::RawRefName;
+    use crate::vcs::{RawRefName, WriteBit};
     use crate::whose::change::{BranchAt, CheckoutAt, PathAt, Region, RegionAt, StoreAt};
     use crate::workspace::{project_dir, WorkspaceContext};
     use crate::writer::entry::Needs;
@@ -121,7 +121,7 @@ pub(super) mod tests {
                     branch: RawRefName::new(if place == "." { "main" } else { "seat" }),
                 };
                 let to = CommitId::parse(&git(&project.at.0, &["rev-parse", "after"])).unwrap();
-                draft.brings(project.at.clone(), branch, to);
+                draft.brings(project.at.clone(), branch, to, WriteBit::Writable);
             }
             "file" => {
                 let to = Content::Text(bytes(&project.shown(1)));

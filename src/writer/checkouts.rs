@@ -12,7 +12,7 @@ use super::gits_file::GitsFile;
 use super::{disk, Laid, Run, Stands};
 use crate::path_spelling::native_relative;
 use crate::plan::OfCheckout;
-use crate::vcs::Place;
+use crate::vcs::{Place, WriteBit};
 use crate::whose::change::{CheckoutAt, PathAt, StoreAt};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -152,6 +152,18 @@ impl Run<'_, '_> {
             .map_err(|e| format!("{}: {e:#}", it.at))?;
         if !said.trim().is_empty() {
             eprintln!("{}: {}", it.at, said.trim());
+        }
+        let read_only = it.read_only();
+        if !read_only.is_empty() {
+            self.effects
+                .make("have them read-only", |by| {
+                    let mut laid = read_only.iter().map(|path| new.join(native_relative(path)));
+                    laid.try_for_each(|laid| match laid.is_symlink() {
+                        true => Ok(()),
+                        false => disk::set_write_bit(by, &laid, WriteBit::ReadOnly),
+                    })
+                })
+                .map_err(|e| format!("{}: {e:#}", it.at))?;
         }
         self.effects.make("have them on the disk", disk::flush);
         Ok(())
@@ -346,7 +358,7 @@ mod tests {
     use crate::plan::{
         planned_after, Bytes, Change, Draft, FileAt, OfCheckout, Otherwise, Plan, Planned,
     };
-    use crate::vcs::{CommitId, OnDisk, RawRefName, Stands, Tracked};
+    use crate::vcs::{CommitId, OnDisk, RawRefName, Stands, Tracked, WriteBit};
     use crate::whose::change::{BranchAt, CheckoutAt, PathAt, RefAt, Region, RegionAt, Thing};
     use crate::writer::effects::Watch;
     use crate::writer::on_disk::sample::{below, git, made, text, Kind, Side, Weave};
@@ -412,7 +424,13 @@ mod tests {
     ) -> Planned<Plan> {
         let planned = crate::plan::planned(&weave.writer().snapshot(), &|_, mut draft| {
             let (at, branch) = (at.clone(), main_of_b(weave));
-            draft.brings_otherwise(at, branch, to.clone(), otherwise.clone());
+            draft.brings_otherwise(
+                at,
+                branch,
+                to.clone(),
+                WriteBit::Writable,
+                otherwise.clone(),
+            );
             Ok(Planned::Plan(draft))
         });
         planned.unwrap()
@@ -428,7 +446,7 @@ mod tests {
         };
         let grounds = [Thing::Checkout(at.clone()), Thing::Ref(main)].map(Ground::Written);
         let plan = weave.plan(|draft| {
-            draft.brings(at.clone(), branch.clone(), to.clone());
+            draft.brings(at.clone(), branch.clone(), to.clone(), WriteBit::Writable);
             draft.runs(weave.tool("after"), "type it", grounds.to_vec());
         });
         let went = weave.writer().write(&plan, &weave.typed("write")).this;
@@ -461,7 +479,12 @@ mod tests {
             };
             for beside in [&region as &dyn Fn(&mut Draft<CommitId>), &whole] {
                 let planned = crate::plan::planned(&weave.writer().snapshot(), &|_, mut draft| {
-                    draft.brings(at.clone(), main_of_b(&weave), to.clone());
+                    draft.brings(
+                        at.clone(),
+                        main_of_b(&weave),
+                        to.clone(),
+                        WriteBit::Writable,
+                    );
                     beside(&mut draft);
                     Ok(Planned::Plan(draft))
                 });
@@ -653,7 +676,12 @@ mod tests {
                 path: path.to_owned(),
             };
             let planned = crate::plan::planned(&weave.writer().snapshot(), &|_, mut draft| {
-                draft.brings(at.clone(), main_of_b(&weave), to.clone());
+                draft.brings(
+                    at.clone(),
+                    main_of_b(&weave),
+                    to.clone(),
+                    WriteBit::Writable,
+                );
                 draft.writes(FileAt::InCheckout(file.clone()), text("mine"));
                 Ok(Planned::Plan(draft))
             });
@@ -1074,7 +1102,12 @@ mod tests {
             panic!("no plan");
         };
         let next = planned_after(&now.after(&first), &|_, mut draft| {
-            draft.brings(at.clone(), main_of_b(&weave), then.clone());
+            draft.brings(
+                at.clone(),
+                main_of_b(&weave),
+                then.clone(),
+                WriteBit::Writable,
+            );
             Ok(Planned::Plan(draft))
         });
         let Ok(Planned::Plan(next)) = next else {

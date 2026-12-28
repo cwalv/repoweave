@@ -265,7 +265,12 @@ mod tests {
                 panic!("no plan");
             };
             let next = planned_after(&now.after(&first), &|_, mut draft| {
-                draft.brings(at.clone(), main_of_b(&weave), last.clone());
+                draft.brings(
+                    at.clone(),
+                    main_of_b(&weave),
+                    last.clone(),
+                    WriteBit::Writable,
+                );
                 Ok(Planned::Plan(draft))
             });
             let Ok(Planned::Plan(next)) = next else {
