@@ -389,19 +389,140 @@ fn an_update_from_the_remote_goes_past_an_edit_off_its_way_and_writes_the_lock()
     }
 }
 
+fn pin_in(lock: &str, member: &str) -> String {
+    let lock: serde_json::Value = serde_json::from_str(lock).unwrap();
+    let pin = &lock["repositories"][member]["version"];
+    pin.as_str().unwrap().to_owned()
+}
+
+/// Three members, each one commit behind its upstream, with an edit of the
+/// second in a file its new tip changes.
+struct OneOfThreeHeld {
+    weave: Weave,
+    /// Each member's checkout, where it stood, and its upstream's tip.
+    members: Vec<(PathBuf, String, String)>,
+    /// The pin of the member that is held.
+    pinned: String,
+}
+
+const HELD: usize = 1;
+const MEMBERS: [&str; 3] = ["github/o/a", "github/o/b", "github/o/c"];
+
+impl OneOfThreeHeld {
+    fn new() -> Self {
+        let members = MEMBERS.map(|member| (member, "owned"));
+        let weave = Weave(common::build_workspace(PROJECT, &members));
+        weave.done(&["lock", "--commit"]);
+        let behind = |member: &str| {
+            let dir = weave.root().join(member);
+            let stood = git_in(&dir, &["rev-parse", "HEAD"]);
+            commit_the_new_file(&dir);
+            git_in(&dir, &["push", "-q", "origin", "main"]);
+            let upstream = git_in(&dir, &["rev-parse", "HEAD"]);
+            git_in(&dir, &["reset", "-q", "--hard", "HEAD~1"]);
+            (dir, stood, upstream)
+        };
+        let members: Vec<_> = MEMBERS.map(behind).into();
+        write(&members[HELD].0, "README", "an edit\n");
+        let pinned = members[HELD].1.clone();
+        Self {
+            weave,
+            members,
+            pinned,
+        }
+    }
+
+    /// The members that aren't held went to their upstream's tip and `lock`
+    /// pins them there; the held one stands where it stood with its edit, and
+    /// its pin is the old one.
+    #[track_caller]
+    fn all_but_one_moved(&self, lock: &str, said: &str) {
+        for (idx, (dir, stood, upstream)) in self.members.iter().enumerate() {
+            let (at, pin) = match idx == HELD {
+                true => (stood, &self.pinned),
+                false => (upstream, upstream),
+            };
+            assert_eq!(&git_in(dir, &["rev-parse", "main"]), at, "{said}");
+            assert_eq!(&pin_in(lock, MEMBERS[idx]), pin, "{lock}{said}");
+        }
+        assert_eq!(read(&self.members[HELD].0, "README"), "an edit\n", "{said}");
+    }
+
+    fn lock(&self) -> String {
+        read(&self.weave.project(), "rwv.lock")
+    }
+}
+
 #[test]
-fn an_update_from_the_remote_leaves_a_member_with_an_edit_in_its_way_and_the_lock() {
-    let (weave, _) = behind_its_upstream();
-    let lib = weave.lib();
-    let stood = git_in(&lib, &["rev-parse", "HEAD"]);
-    let lock = read(&weave.project(), "rwv.lock");
-    write(&lib, "README", "an edit\n");
+fn an_update_from_the_remote_leaves_the_member_with_an_edit_in_its_way_and_moves_the_others() {
+    for commit in [false, true] {
+        let three = OneOfThreeHeld::new();
+        let update = ["update", "--remote", "--commit"];
+        let update = if commit { &update[..] } else { &update[..2] };
 
-    let said = weave.refused(&["update", "--remote"]);
+        let out = three.weave.run(update);
 
-    assert_eq!(git_in(&lib, &["rev-parse", "main"]), stood, "{said}");
-    assert_eq!(read(&lib, "README"), "an edit\n", "{said}");
-    assert_eq!(read(&weave.project(), "rwv.lock"), lock, "{said}");
+        let said = describe(&out);
+        assert_eq!(out.status.code(), Some(3), "{said}");
+        three.all_but_one_moved(&three.lock(), &said);
+        let named = said
+            .lines()
+            .any(|line| line.contains(MEMBERS[HELD]) && line.contains("left where it stands"));
+        assert!(named && said.contains("README"), "{said}");
+        assert!(!three.weave.root().join(".rwv-op").exists(), "{said}");
+        if commit {
+            let project = three.weave.project();
+            let committed = git_in(&project, &["show", "HEAD:rwv.lock"]);
+            three.all_but_one_moved(&committed, &said);
+        }
+
+        let (held, _, upstream) = &three.members[HELD];
+        git_in(held, &["checkout", "-q", "--", "README"]);
+        let said = three.weave.done(update);
+
+        assert_eq!(&git_in(held, &["rev-parse", "main"]), upstream, "{said}");
+        for (idx, (_, _, upstream)) in three.members.iter().enumerate() {
+            assert_eq!(&pin_in(&three.lock(), MEMBERS[idx]), upstream, "{said}");
+        }
+    }
+}
+
+#[test]
+fn the_json_of_an_update_from_the_remote_tells_the_member_it_left_and_why() {
+    let three = OneOfThreeHeld::new();
+
+    let out = three.weave.run(&["update", "--remote", "--json"]);
+
+    let said = describe(&out);
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    three.all_but_one_moved(&three.lock(), &said);
+    let envelope: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    for (idx, repo) in envelope["repos"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(repo["path"], MEMBERS[idx], "{said}");
+        let kind = if idx == HELD { "failed" } else { "updated" };
+        assert_eq!(repo["kind"], kind, "{said}");
+        let error = repo["error"].as_str().unwrap_or_default();
+        assert_eq!(error.contains("README"), idx == HELD, "{said}");
+    }
+}
+
+/// The second member has a commit of its own beside its upstream's.
+#[test]
+fn an_update_from_the_remote_leaves_a_diverged_member_with_an_edit_in_its_way() {
+    let reset: &[&str] = &["--reset-to-upstream", MEMBERS[HELD]];
+    for how in [reset, &["--merge-upstream"]] {
+        let mut three = OneOfThreeHeld::new();
+        let (held, stood, _) = &mut three.members[HELD];
+        git_in(&*held, &["commit", "-q", "--allow-empty", "-m", "mine"]);
+        *stood = git_in(&*held, &["rev-parse", "HEAD"]);
+
+        let out = three.weave.run(&[&["update", "--remote"], how].concat());
+
+        let said = describe(&out);
+        assert_eq!(out.status.code(), Some(3), "{how:?}: {said}");
+        three.all_but_one_moved(&three.lock(), &said);
+        assert!(!three.weave.root().join(".rwv-op").exists(), "{said}");
+    }
 }
 
 /// The member that is asked last holds a file both moved and edited; the one

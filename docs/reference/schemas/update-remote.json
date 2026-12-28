@@ -430,7 +430,7 @@
           ]
         },
         {
-          "description": "Advance failed; see `error` for the message.",
+          "description": "Not advanced; see `error` for the message. Where every one of these was left over an edit in its way, the lock is written and the run exits 3.",
           "type": "string",
           "enum": [
             "failed"

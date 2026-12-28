@@ -181,10 +181,13 @@ that holds edits, new files or commits of its own, is left where it stands, with
 warning; its member advances all the same, and the lock records the member's new tip.
 
 An uncommitted change in a member stays as it is and out of the lock, which records the
-commit the member is at. A member with one in a file the move would write stays where it
-is, and the lock is not written. Files that a move of the branch from another checkout
-left behind are brought along first; where one of them was edited too, the run refuses
-before any member moves.
+commit the member is at. Every member is asked before one moves: one with a change, a
+new file or an ignored file where the move would write is left where it stands with its
+pin as it was, and named with what is in its way. Where `--merge-upstream` would merge,
+any uncommitted change is in the way. The other members move, the lock is written, and
+the run exits 3; once nothing is in the way, the same command takes the member along.
+Files that a move of the branch from another checkout left behind are brought along
+first; where one of them was edited too, the run refuses before any member moves.
 
 ### What the lock records
 
@@ -233,16 +236,15 @@ changed, naming the two ways through: `--merge-upstream` merges it with its
 upstream (first parent the upstream; a branch no checkout has attached merges as
 refs, and a conflict there is refused), and
 `--reset-to-upstream <repo>` moves it to its upstream after keeping the tip it
-leaves in a restore point, refusing where the upstream is gone, a record lands into the
-branch, or the checkout has edits the move would overwrite. Where that branch is checked out nowhere and
-holds its upstream's tip, by the merge, the reset or already, the lock records
-the branch's tip, and a checkout detached at a commit that tip holds, or at the
-tip the reset left, moves to it, still detached. A checkout attached to another
-branch refuses before anything moves, as `alignment` `on branch`, naming
-`rwv update`, which returns it to the expected branch. For a feature's `owned` or `fork` member,
-`--merge-upstream` first applies the lineage rule: an upstream that lacks the
-base the member's work is built on refuses as `pin` `off lineage` before
-anything moves. Both run under an operation record: a conflict
+leaves in a restore point, refusing where the upstream is gone or a record lands into
+the branch. Where that branch is checked out nowhere and holds its upstream's tip, by
+the merge, the reset or already, the lock records the branch's tip, and a checkout
+detached at a commit that tip holds, or at the tip the reset left, moves to it, still
+detached. A checkout attached to another branch refuses before anything moves, as
+`alignment` `on branch`, naming `rwv update`, which returns it to the expected branch.
+For a feature's `owned` or `fork` member, `--merge-upstream` first applies the lineage
+rule: an upstream that lacks the base the member's work is built on refuses as `pin`
+`off lineage` before anything moves. Both run under an operation record: a conflict
 stops with the conflict hint up to marking it resolved, `rwv update --remote --continue`
 resumes, and `rwv abort` puts every repo and ref the operation moved back.
 
@@ -444,10 +446,11 @@ record carries:
 - `absolute_path` — fully resolved on-disk path.
 - `branch` — branch name from the manifest `branch` field.
 - `kind` — `updated` (old_sha ≠ new_sha), `up-to-date` (already at HEAD), or
-  `failed`.
+  `failed` (not advanced). Where the run exits 3, each `failed` repo was left for what
+  is in its way, and the lock holds the pins of the others.
 - `old_sha` — SHA before the advance (omitted if unreadable).
 - `new_sha` — SHA after the advance (omitted when `kind = failed`).
-- `error` — human-readable failure message (only when `kind = failed`).
+- `error` — why it was not advanced, for a person to read (only when `kind = failed`).
 
 File counts are never on a record. Each checkout whose files the advance
 rewrote gets a placement record: `path`, `absolute_path`, and `files`
@@ -469,8 +472,8 @@ https://raw.githubusercontent.com/cwalv/repoweave/v0.28.4/docs/reference/schemas
   another clone stands in its place, or its clone's record of a deleted one is locked,
   holds a stopped operation or does not read; the output says what ends that, and
   the other members are aligned. With `--remote`: the lock
-  is written, and a pin a person set was left at
-  another commit than its checkout's.
+  is written, and a member was left where it stands for what is in its way, or a pin
+  a person set was left at another commit than its checkout's.
 - non-zero — workspace could not be resolved, manifest parse failure, or one or
   more repos failed (with `--remote` the lock is then not written). Under
   `--json` the envelope is emitted before exit even on failure.

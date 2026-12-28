@@ -43,7 +43,8 @@ pub enum UpdateKind {
     Updated,
     /// Repo was already at the branch HEAD (old_sha == new_sha).
     UpToDate,
-    /// Advance failed; see `error` for the message.
+    /// Not advanced; see `error` for the message. Where every one of these was
+    /// left over an edit in its way, the lock is written and the run exits 3.
     Failed,
 }
 
@@ -369,6 +370,17 @@ struct WorkItem {
     planned: Option<crate::url_remote::Planned>,
 }
 
+impl WorkItem {
+    fn member(&self) -> crate::alignment::Member<'_> {
+        crate::alignment::Member {
+            path: &self.repo_path,
+            entry: &self.entry,
+            dir: self.checkout.path(),
+            vcs: self.vcs.as_ref(),
+        }
+    }
+}
+
 /// Brings along the files a member's branch left behind where it was moved
 /// from outside, and refuses over those that were edited too. Every member is
 /// asked before one moves.
@@ -381,15 +393,9 @@ fn settle_member_drift(
     for item in items {
         let dir = item.checkout.path();
         let vcs = item.vcs.as_ref();
-        let member = crate::alignment::Member {
-            path: &item.repo_path,
-            entry: &item.entry,
-            dir,
-            vcs,
-        };
         if item.old.is_none()
             || views.files_stand_at_head(vcs, dir)
-            || aligner.stand_in(views, &member).is_some()
+            || aligner.stand_in(views, &item.member()).is_some()
         {
             continue;
         }
@@ -397,6 +403,99 @@ fn settle_member_drift(
         report.extend(held.map(|held| held.member().judge(vcs)));
     }
     report.into_result()
+}
+
+enum Taking {
+    To(ResolvedRevisionId),
+    Merge,
+}
+
+/// How the checkout of `item` will take in `tip`; `None` where its files stay
+/// or the run refuses it for another reason.
+fn taking(
+    views: &crate::views::Views,
+    item: &WorkItem,
+    tip: &ResolvedRevisionId,
+    flags: &Flags,
+) -> Result<Option<Taking>, VcsError> {
+    let (dir, vcs) = (item.checkout.path(), item.vcs.as_ref());
+    let head = views.head(vcs, dir)?;
+    let store = views.store_handle(vcs, dir)?;
+    let history = store.history();
+    let reset = flags.resets(&crate::manifest::RepoOperand::Member(
+        item.repo_path.clone(),
+    ));
+    let detached = matches!(views.on(vcs, dir)?, On::Detached { .. });
+    let to = match site_of(views, item) {
+        Some((Site::Checkout(_), local)) => match history.relation(local.id(), tip.id())? {
+            Relation::Same => return Ok(None),
+            _ if reset => tip.clone(),
+            Relation::Behind(_) => tip.clone(),
+            relation if relation.is_diverged() && flags.merge_upstream => {
+                return Ok(Some(Taking::Merge));
+            }
+            _ => return Ok(None),
+        },
+        _ if !detached || reset => return Ok(None),
+        Some((Site::Refs(_), local)) => match history.relation(local.id(), tip.id())? {
+            Relation::Ahead(_) if history.is_ancestor(head.id(), local.id())? => local,
+            Relation::Same | Relation::Behind(_) => tip.clone(),
+            _ => return Ok(None),
+        },
+        None => tip.clone(),
+    };
+    Ok((to != head).then_some(Taking::To(to)))
+}
+
+/// The members left where they stand, for something a person made is in the way
+/// of what they would take in, each with what is said of it. Every member is
+/// asked before one moves; one with an operation stopped in it is not judged
+/// here.
+fn held_members(
+    views: &crate::views::Views,
+    aligner: &crate::alignment::Aligner,
+    items: &[WorkItem],
+    fetched: &[Fetched],
+    selection: &Selection,
+    state: &State,
+) -> anyhow::Result<BTreeMap<usize, String>> {
+    let mut left = BTreeMap::new();
+    for (idx, (item, tip)) in items.iter().zip(fetched).enumerate() {
+        let Ok(Some(tip)) = tip else { continue };
+        let (dir, vcs) = (item.checkout.path(), item.vcs.as_ref());
+        if item.old.is_none()
+            || selection.branch_only(&item.repo_path, item.entry.role)
+            || aligner.stand_in(views, &item.member()).is_some()
+        {
+            continue;
+        }
+        let at = JudgedCheckout::here(&item.repo_path, dir);
+        let of_this_member = || item.repo_path.to_string();
+        let taking = taking(views, item, tip, &state.flags).with_context(of_this_member)?;
+        let held = match taking {
+            None => continue,
+            Some(_) if views.checkout(vcs, dir)?.mid_operation().is_some() => continue,
+            Some(Taking::To(to)) => {
+                let on_the_way = at.held_on_the_way(vcs, views, to.id(), None, &[]);
+                on_the_way.with_context(of_this_member)?.0
+            }
+            Some(Taking::Merge) => at.held_by_edits(vcs, views, Counting::Tracked)?,
+        };
+        let Some(held) = held else { continue };
+        let mut report = crate::diagnosis::Report::default();
+        report.add(held.member().judge(vcs));
+        let why = report.render_completed("update --remote");
+        let what = "left where it stands, its pin as it was, for what is in its way";
+        left.insert(
+            idx,
+            format!(
+                "rwv update --remote: {}: {what}\n{}",
+                item.repo_path,
+                why.trim_end()
+            ),
+        );
+    }
+    Ok(left)
 }
 
 /// Internal: do the update for a specific project under `ctx.active_path()`.
@@ -540,12 +639,14 @@ fn update_for_project(
     if state.resumed.is_none() {
         settle_member_drift(views, &aligner, &work_items)?;
     }
+    let held = held_members(views, &aligner, &work_items, &fetched, selection, state)?;
     let settled = settle_diverged(
         views,
         ctx,
         project_name,
         &work_items,
         &fetched,
+        &held,
         selection,
         state,
     )?;
@@ -562,8 +663,9 @@ fn update_for_project(
 
     if commit.is_some() && state.resumed.is_none() {
         let moves = !moved_as_refs.is_empty()
-            || work_items.iter().zip(&fetched).any(|(item, fetched)| {
-                !selection.branch_only(&item.repo_path, item.entry.role)
+            || work_items.iter().zip(&fetched).enumerate().any(|(idx, (item, fetched))| {
+                !held.contains_key(&idx)
+                    && !selection.branch_only(&item.repo_path, item.entry.role)
                     && matches!(fetched, Ok(Some(resolved)) if Some(resolved) != item.old.as_ref())
             });
         if moves {
@@ -575,7 +677,7 @@ fn update_for_project(
         }
     }
 
-    let outcomes: Vec<RepoOutcome> = run_in_parallel(&work_items, jobs, |idx, item| {
+    let advance_item = |idx: usize, item: &WorkItem| -> RepoOutcome {
         if let Some((before, tip)) = moved_as_refs.get(&item.repo_path) {
             return follow_detached(views, item, before.as_ref(), tip);
         }
@@ -607,6 +709,9 @@ fn update_for_project(
             .map(|settled| (new_sha, settled.files))
             .map_err(|e| format!("{}: {e:#}", item.repo_path))
         })
+    };
+    let outcomes: Vec<Option<RepoOutcome>> = run_in_parallel(&work_items, jobs, |idx, item| {
+        (!held.contains_key(&idx)).then(|| advance_item(idx, item))
     });
 
     // Aggregate errors in input order — matches the existing serial shape.
@@ -618,14 +723,23 @@ fn update_for_project(
     let mut json_records: Vec<RepoUpdateRecord> = Vec::new();
     let mut placements: Vec<PlacementOutput> = Vec::new();
 
-    for (item, outcome) in work_items.iter().zip(outcomes) {
+    for (idx, (item, outcome)) in work_items.iter().zip(outcomes).enumerate() {
         let branch = item.entry.branch.to_string();
         let abs_str = crate::path_spelling::WirePath::of(item.checkout.path());
 
         let old_sha = item.old.as_ref().map(|r| r.id().as_str().to_owned());
         let mut placed = None;
         let record = match outcome {
-            Ok((new_sha, files)) => {
+            None => RepoUpdateRecord {
+                path: item.repo_path.to_string(),
+                absolute_path: abs_str,
+                branch,
+                kind: UpdateKind::Failed,
+                old_sha,
+                new_sha: None,
+                error: held.get(&idx).cloned(),
+            },
+            Some(Ok((new_sha, files))) => {
                 placed = files;
                 // "advanced N repo(s)" counts SHA deltas, not non-`Err`
                 // outcomes: a repo that was already at the target was
@@ -646,7 +760,7 @@ fn update_for_project(
                     error: None,
                 }
             }
-            Err(msg) => {
+            Some(Err(msg)) => {
                 errors.push(msg.clone());
                 RepoUpdateRecord {
                     path: item.repo_path.to_string(),
@@ -670,6 +784,10 @@ fn update_for_project(
             json_records.push(record);
             placements.extend(placement);
         }
+    }
+
+    if output == OutputMode::Text {
+        held.values().for_each(|left| outln!("{left}"));
     }
 
     if !errors.is_empty() && output == OutputMode::Text {
@@ -729,6 +847,10 @@ fn update_for_project(
     if let Some(op) = &settled.op {
         crate::op_state::set_phase(&op.workspace, crate::op_state::OpPhase::Relock)?;
     }
+    let stay: BTreeSet<RepoPath> = held
+        .keys()
+        .map(|&idx| work_items[idx].repo_path.clone())
+        .collect();
     let relocked = lock::relock(
         views,
         ctx,
@@ -738,7 +860,10 @@ fn update_for_project(
             dirty: true,
             first_pins: lock::FirstPins::Taken,
             unaligned: lock::Unaligned::Placed,
-            whole: lock::WholeFile::default(),
+            whole: lock::WholeFile {
+                skipping: Some(&stay),
+                ..Default::default()
+            },
             by_name: Some(&settled.named),
             moved_as_refs: Some(
                 &moved_as_refs
@@ -823,7 +948,10 @@ fn update_for_project(
         outln!("{out}");
     }
 
-    lock::remainder(&relocked.left)
+    match held.is_empty() {
+        true => lock::remainder(&relocked.left),
+        false => Err(crate::exit_status::CompletedWithRemainder.into()),
+    }
 }
 
 /// Find each member's url remote before anything is fetched or added: a name
@@ -1725,12 +1853,14 @@ fn moved_before_the_kill(
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn settle_diverged(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project: &ProjectName,
     items: &[WorkItem],
     fetched: &[Fetched],
+    held: &BTreeMap<usize, String>,
     selection: &Selection,
     state: &State,
 ) -> anyhow::Result<Settled> {
@@ -1740,7 +1870,9 @@ fn settle_diverged(
         as_refs: BTreeMap::new(),
         named: items
             .iter()
-            .map(|item| &item.repo_path)
+            .enumerate()
+            .filter(|(idx, _)| !held.contains_key(idx))
+            .map(|(_, item)| &item.repo_path)
             .filter(|path| {
                 state
                     .flags
@@ -1757,7 +1889,7 @@ fn settle_diverged(
     let mut found = divergences(views, items, fetched);
     found.retain(|d| {
         let item = &items[d.idx];
-        !selection.branch_only(&item.repo_path, item.entry.role)
+        !held.contains_key(&d.idx) && !selection.branch_only(&item.repo_path, item.entry.role)
     });
     let project_vcs = crate::vcs::project_vcs();
     let project_dir = crate::workspace::project_dir(ctx.active_path(), project);
@@ -1841,13 +1973,7 @@ fn settle_diverged(
                 Site::Refs(branch) => branch.clone(),
             };
             let member = JudgedCheckout::here(&item.repo_path, dir);
-            let held = match d.site {
-                Site::Checkout(_) => {
-                    let (held, _) = member.held_on_the_way(vcs, views, tip.id(), None, &[])?;
-                    held
-                }
-                Site::Refs(_) => member.held_by_operation(vcs, views)?,
-            };
+            let held = member.held_by_operation(vcs, views)?;
             crate::merge_upstream::judge_dependents(
                 project_vcs.as_ref(),
                 views,

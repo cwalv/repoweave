@@ -1011,7 +1011,10 @@ impl State {
                         "for a repo it would rebase or fast-forward (tracked changes only)",
                     ),
                     When("cherry-pick", "for a repo the port moves"),
-                    When(UPDATE_REMOTE, "for a member it would move in its checkout"),
+                    Meets(
+                        &[UPDATE_REMOTE],
+                        "reports it for a member it left where it stands, with its edit in the way",
+                    ),
                     When("switch", "for a member it would move"),
                     When("lock", "for a member, without `--dirty` (tracked changes only)"),
                     When("pull", "for project-repo files its fast-forward would overwrite"),

@@ -706,7 +706,8 @@ pub(crate) struct Relocking<'a> {
 /// What a relock that commits the whole of `rwv.toml` adds to the plain one.
 #[derive(Default)]
 pub(crate) struct WholeFile<'a> {
-    /// Members a setter's step moves first: judged and recorded by it.
+    /// Members the relock leaves alone, each with its pin as it was: a setter's
+    /// step records them, or the verb left them where they stand.
     pub(crate) skipping: Option<&'a BTreeSet<RepoPath>>,
     /// Whose a pin is, where the verb asked before a write of its own.
     pub(crate) whose: Option<&'a BTreeMap<RepoPath, Whose>>,

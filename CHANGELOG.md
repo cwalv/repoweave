@@ -23,6 +23,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv lock` and `rwv update --remote`: 3 where a pin you set by name stays and its checkout is at another commit; it was 0, and the pin moved.
 - `rwv member`, `rwv integration`, `rwv branch set-history`, `rwv workweave set-link`, `set-copy` and `set-disposable`, `rwv update --remote`, `rwv lock --commit` and `rwv materialize`: 3 where a generated file, or `rwv`'s part of a file, stays as it is because you changed it or nobody can say; the output names it with why. It was 0. So it is where a member's folder is missing.
 - The same verbs: 3 where a file, folder or link of yours stands at the weave's root in a link's place; it stays and is named, and the rest is done. They were refused with `surfacing-path-occupied`, which is gone, exit 1, and `rwv activate` with them, which now exits 0.
+- `rwv update --remote`: 3 where a member stays for an edit, a new file or an ignored file in the way of its move; the others moved and the lock is written. It was 1, with no lock written.
 - `rwv materialize`: 0 over a `Cargo.lock` that you or cargo changed; it was 1, and asked for a flag.
 - `rwv land --retire`: 3 where the landing is done and the workweave stays; it was 1, and the operation waited for `rwv land --continue`.
 - `rwv workweave delete`: 3 where a branch stays because others land into it or another checkout is on it, and the rest is gone; it was 1, and nothing was.
@@ -173,12 +174,18 @@ was, though the move changes only the commit the member records for it. Now the 
 moves and the submodule stays where it is. The output names it, and warns that until it
 is moved `git commit --all` in the member records the commit the submodule stands on.
 
-### Changed: `rwv update --remote` no longer stops half-way over an edit the move doesn't touch
+### Changed: `rwv update --remote` no longer stops half-way over an edit
 
 With an uncommitted edit anywhere in a member, `rwv update --remote` moved the member and then
 refused to write the lock, unless you gave `--dirty`. Now the edit stays as it is, the member
-moves, and the lock records the commit it is at; `--dirty` is gone. An edit in a file
-the move would write still keeps the member where it is, and the lock isn't written.
+moves, and the lock records the commit it is at; `--dirty` is gone.
+
+Where an edit is in a file the move would write, that member stays where it is, as before.
+But the others had moved by then, and the lock wasn't written, exit 1. Now every member is
+asked before one moves: the output names the one that stays and what is in its way, the lock
+gets the new pins of the others and keeps its old one, and the exit status is 3. Once the
+edit is out of the way, the same command takes that member along. It is the same for a
+member that `--merge-upstream` or `--reset-to-upstream` would move; they refused the whole run.
 
 A member whose branch was moved from another checkout, with an edit in a file that move
 changed, is refused before any member moves; it was after.
@@ -186,8 +193,9 @@ changed, is refused before any member moves; it was after.
 ### Changed: a reset to the upstream leaves edits that aren't in its way
 
 `rwv pull --reset-to-upstream` and `rwv update --remote --reset-to-upstream` refused over
-any edit in the checkout. They refuse now only where the edit is in a file the move
-writes, and the others stay as they are.
+any edit in the checkout. Now only an edit in a file the move writes is in the way, and the others
+stay as they are. `rwv pull` refuses over one; `rwv update --remote` leaves that member and
+goes on.
 
 ### Fixed: `rwv cherry-pick` leaves a pin you set by name yours
 
