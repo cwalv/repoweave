@@ -219,8 +219,8 @@ impl ReadsCheckouts for GitVcs {
         }
         let unread = |e| VcsError::unreadable(&at.0, format!("{path} is recorded at {e:#}"));
         let recorded = RecordedSubmodule {
-            name: path.to_string(),
-            path: path.to_string(),
+            name: path.to_lossy(),
+            path: path.to_lossy(),
             commit: CommitId::parse(&to.id).map_err(unread)?,
             checkout: SubmoduleCheckout::Wanted,
         };

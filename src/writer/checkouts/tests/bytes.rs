@@ -115,14 +115,15 @@ mod tests {
             comes_to: [(path.clone(), comes)].into(),
             ..Otherwise::default()
         };
-        let two = named(&at, "two");
-        match plan_otherwise(&weave, &at, &two, &otherwise) {
-            Planned::Plan(_) => assert!(HAS_ANY_NAME),
-            Planned::Refused(why) => {
-                assert!(!HAS_ANY_NAME && why.contains(r#""n\377": "#), "{why}");
+        let planned = plan_otherwise(&weave, &at, &named(&at, "two"), &otherwise);
+        let why = match planned {
+            Planned::Refused(why) => why,
+            other => {
+                assert_eq!(matches!(other, Planned::Plan(_)), HAS_ANY_NAME);
+                return;
             }
-            other => panic!("{other:?}"),
-        }
+        };
+        assert!(why.contains(r#""n\377": no file here"#), "{why}");
     }
 
     /// Git stops where it can't make the folder, and goes on where it needs none.
