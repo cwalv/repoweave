@@ -747,6 +747,13 @@ note of its own in `.git`, also where a link led to it. In a checkout of another
 checked out empty submodules too. It leaves both as they are, and `rwv doctor` no longer
 reports their permissions or submodules, only what stands there.
 
+### Fixed: a `commit.gpgSign` that git can't read no longer makes `rwv` commit unsigned
+
+Where `commit.gpgSign` had a value that is neither yes nor no, such as a mistyped `ture`,
+`git commit` refuses, but `rwv` took it for no: `rwv lock --commit` and the other commands
+that commit for you made their commit unsigned, without a word. They refuse now, in git's
+own words, which name the value.
+
 ## 0.28.4
 
 ### Fixed: the commands rwv prints run in Command Prompt too
