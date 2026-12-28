@@ -631,6 +631,9 @@ mod tests {
         fn all_are(&self, side: &Side, at: &str) {
             let sides = self.sides();
             assert!(sides.iter().all(|now| now == side), "{at}: {sides:?}");
+            if self.changes.iter().any(|it| Kind::of(it) == Kind::Bits) {
+                assert_eq!(self.weave.with_another_bit_than_f(), [], "{at}");
+            }
             if self.plan == SUBMODULES {
                 submodules::tests::are_untouched(&self.weave, at);
             }

@@ -833,6 +833,18 @@ next = 0
             Ok(())
         }
 
+        /// The files of clone "c" that aren't as writable as its `f`.
+        #[cfg(unix)]
+        pub(crate) fn with_another_bit_than_f(&self) -> Vec<TreePath> {
+            let c = self.dir.join("c");
+            let is_read_only = |file: PathBuf| file.metadata().unwrap().permissions().readonly();
+            let of_f = is_read_only(c.join("f"));
+            let listed = git(&c, &["ls-files", "-s"]);
+            let mut paths: Vec<_> = listed.lines().map(listed_path).collect();
+            paths.retain(|path| is_read_only(c.join(path.on_disk().unwrap())) != of_f);
+            paths
+        }
+
         /// What [`sample_of_stores`](Self::sample_of_stores) finds beside commits.
         #[cfg(unix)]
         pub(crate) fn make_ready_for_stores(&self) {

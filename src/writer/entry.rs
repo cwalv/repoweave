@@ -1326,9 +1326,10 @@ mod tests {
         let named = r#""path": "note""#;
         assert!(text.contains(named), "{text}");
         let other = text.replace(named, r#""path": "\"note\\377\"""#);
-        match parse(other.as_bytes(), root) {
-            Ok(_) => assert!(cfg!(not(target_vendor = "apple"))),
-            Err(why) => assert!(why.detail.starts_with(r#""note\377": no file"#), "{why}"),
+        let read = parse(other.as_bytes(), root);
+        assert_eq!(read.is_ok(), cfg!(not(target_vendor = "apple")));
+        if let Err(why) = read {
+            assert!(why.detail.starts_with(r#""note\377": no file"#), "{why}");
         }
     }
 
