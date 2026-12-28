@@ -400,11 +400,10 @@ fn a_merge_that_joined_the_old_pin_does_not_stop_the_push() {
         weave.main_moves();
         if followed_by == LOCK {
             weave.done(SYNC);
-            weave.reword();
-        } else {
-            git_in(weave.app(), &["rebase", "-q", "main"]);
         }
-        weave.done(followed_by);
+        git_in(weave.app(), &["rebase", "-q", "main"]);
+        let text = weave.done(followed_by);
+        assert!(text.contains(FOLLOWS), "{followed_by:?}:\n{text}");
         weave.done(LAND);
         assert_eq!(pin_at(weave.primary()), weave.head());
         weave.in_primary(&["push"]);
