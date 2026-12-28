@@ -667,20 +667,22 @@ and prints the stage that runs it. Run it before a release and when a change
 touches an operation's steps, pause points or abort.
 
 The same stage runs the `writer-kills` kind after the cells, `--profile
-kind-writer-kills`, with the fsync switch off as in every other stage: a
-kill the process sends itself loses no page cache, so fsyncs would only slow
-it, and the cells' `RWV_TEST_FSYNC=1` is not set for it. Run it when a change
-touches `src/plan*`, `src/writer*` or the version-control seam they use
-(`src/vcs*`, `src/git*`); `--stages=kill-matrix` is the run, and it names the
-kind's own results after the cells'. Its tests take minutes each on a slow
-host, and the whole kind about as long as the cells. They run under nextest,
-one process per test: in one process their children, many for each case, meet
-the limit of open files. The kind has an hour for a test, as the
-`kill_matrix` binary has. What stays in `unit` is one test of a few kills for
-each kind of change, in `writer::killed::tests::quick`: a ref, a file, a
-checkout, a config, an excluded line, a region, a clone, submodules, the commits
-a run makes, and what a kill leaves undone, each killed at three effects of
-its run, and so each run by the pre-push hook and by CI's unit job.
+kind-writer-kills`, with the fsync switch off as in every other stage: a kill
+the process sends itself loses no page cache, so fsyncs would only slow it, and
+the cells' `RWV_TEST_FSYNC=1` is not set for it. Run it when a change touches
+`src/plan*`, `src/writer*` or the version-control seam they use (`src/vcs*`,
+`src/git*`); `--stages=kill-matrix` is the run, and it names the kind's own
+results after the cells'. To run one of them by name, pass `--profile
+kind-writer-kills` to `cargo nextest run`: without it the default profile
+leaves the test out and the run says only that it skipped it. Its tests take
+minutes each on a slow host, and the whole kind about as long as the cells.
+They run under nextest, one process per test: in one process their children,
+many for each case, meet the limit of open files. The kind has an hour for a
+test, as the `kill_matrix` binary has. What stays in `unit` is one test of a
+few kills for each kind of change, in `writer::killed::tests::quick`: a ref, a
+file, a checkout, a config, an excluded line, a region, a clone, submodules,
+the commits a run makes, and what a kill leaves undone, each killed at three
+effects of its run, and so each run by the pre-push hook and by CI's unit job.
 
 Nor is the content check. `scripts/ci-local.sh --stages=e2e-content` runs
 the e2e kind with `RWV_SCENARIO_CONTENT` set: every scenario step rwv runs is
