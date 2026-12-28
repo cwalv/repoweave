@@ -2561,6 +2561,7 @@ every_scenario!(
     a_stopped_sync_with_an_unresolved_lock_prints_the_way_on,
     a_landing_stopped_on_a_member_conflict_prints_the_way_on,
     land_retire_from_the_primary_deletes_what_landed,
+    a_retire_from_the_primary_killed_before_the_record_went_is_continued,
     a_branchs_dependent_is_no_rebind_candidate,
     the_printed_removal_of_a_clone_a_seat_stands_on_names_the_removal_there,
     a_landings_unpinned_target_member_offers_only_what_runs,
