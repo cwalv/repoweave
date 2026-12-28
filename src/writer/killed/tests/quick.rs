@@ -5,13 +5,48 @@
 mod tests {
     use super::super::*;
 
-    /// Early, in the middle and late in a run of one kind of change; a run with
-    /// fewer effects gets through, and is held to its end instead.
-    const EFFECTS: [usize; 3] = [2, 6, 12];
+    /// The effects of one run, by name.
+    #[derive(Default)]
+    struct Names(std::cell::RefCell<Vec<String>>);
+
+    impl Watch for Names {
+        fn before(&self, _: usize, what: &str, _: &[u32]) {
+            self.0.borrow_mut().push(what.to_owned());
+        }
+
+        fn after(&self, _: usize) {}
+    }
+
+    /// The number of the effect that writes the entry, in a run that gets
+    /// through.
+    fn entry_at(effects: &Names) -> usize {
+        let names = effects.0.borrow();
+        let entry = names.iter().position(|what| what == "write the entry");
+        let entry = entry.unwrap() + 1;
+        assert!(entry > 2 && entry + 1 < names.len(), "{names:?}");
+        entry
+    }
+
+    /// The effect before the one that writes the entry, the one after it and
+    /// the last but one.
+    fn around_the_entry(effects: &Names) -> [usize; 3] {
+        let entry = entry_at(effects);
+        [entry - 1, entry + 1, effects.0.borrow().len() - 1]
+    }
+
+    fn run_to_its_end(template: &Weave, plan: &str) -> [usize; 3] {
+        let dir = crate::tempdir().unwrap();
+        let case = Case::of(template, dir.path(), plan, Dies::Rwv);
+        let effects = Names::default();
+        let writer = case.weave.watched(&effects);
+        let went = writer.write(&plan_named(&case.weave, plan), &case.weave.typed("write"));
+        assert!(went.this.is_ok(), "{plan}: {went:?}");
+        around_the_entry(&effects)
+    }
 
     fn killed_at_a_few(template: &Weave, plan: &str) {
-        for n in EFFECTS {
-            killed_once(template, plan, Dies::Rwv, n);
+        for n in run_to_its_end(template, plan) {
+            assert!(killed_once(template, plan, Dies::Rwv, n), "{plan}: {n}");
         }
     }
 
@@ -56,12 +91,7 @@ mod tests {
 
     #[test]
     fn write_bits_killed_at_a_few_effects_end_on_one_side() {
-        // The 18th is between the file that was taken and its copy.
-        in_files(|template| {
-            for n in [2, 18, 24] {
-                assert!(killed_once(template, &name_of(&[Kind::Bits]), Dies::Rwv, n));
-            }
-        });
+        of_the_kind(Kind::Bits);
     }
 
     #[test]
@@ -76,8 +106,16 @@ mod tests {
     fn a_run_killed_while_it_makes_commits_at_a_few_effects_has_changed_nothing() {
         in_files(|template| {
             let before = stands_before_making(template);
-            for n in EFFECTS {
-                killed_making(template, &before, n);
+            let dir = crate::tempdir().unwrap();
+            let case = Case::of(template, dir.path(), "", Dies::Rwv);
+            let effects = Names::default();
+            let writer = case.weave.watched(&effects);
+            let project = Project::of(&case.weave);
+            let went = project.write_with(&writer, &case.weave, &Otherwise::default());
+            assert!(went.this.is_ok(), "{went:?}");
+            let entry = entry_at(&effects);
+            for n in [1, entry / 2, entry - 1] {
+                assert!(killed_making(template, &before, n), "{n}");
             }
         });
     }
@@ -86,7 +124,7 @@ mod tests {
     fn what_a_kill_at_a_few_effects_leaves_undone_is_named() {
         let (_dir, template) = afterwards::tests::with_remotes(&[]);
         let plan = name_of(&[ActKind::Tool]);
-        for n in EFFECTS {
+        for n in run_to_its_end(&template, &plan) {
             afterwards::tests::named_after_a_kill_at(&template, &plan, n);
         }
     }
