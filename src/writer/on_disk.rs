@@ -277,6 +277,11 @@ next = 0
             std::fs::create_dir(weave.store("b").0.join("info")).unwrap();
             std::fs::write(weave.excluded("b"), "goes/\nstays/").unwrap();
             std::fs::write(weave.manifest(), MANIFEST).unwrap();
+            std::fs::write(weave.note("made"), "in git and not on the disk").unwrap();
+            let args = ["init", "-q", "--initial-branch=main", "--template="];
+            git(&weave.dir.join("notes"), &[&args[..], storage].concat());
+            weave.has_git_track_the_notes();
+            std::fs::remove_file(weave.note("made")).unwrap();
             weave.mark();
             weave
         }
@@ -628,6 +633,13 @@ next = 0
             copied.mark();
             copied.link_member();
             copied
+        }
+
+        /// A text that git has may stand in an entry, and is brought back from there.
+        pub(crate) fn has_git_track_the_notes(&self) {
+            let notes = self.dir.join("notes");
+            git(&notes, &["add", "-A"]);
+            git(&notes, &["commit", "-q", "-m", "notes"]);
         }
 
         pub(crate) fn note(&self, name: &str) -> PathBuf {
@@ -1399,7 +1411,6 @@ next = 0
                         (now.map(str::to_owned), id(&it.from), id(&it.to))
                     }
                     Change::File(it) => {
-                        let said = |of: &Option<Content>| of.as_ref().map(|it| format!("{it:?}"));
                         let at = it.sides.at.path();
                         let now = match std::fs::read_link(&at) {
                             Ok(to) => Some(Content::Link(to)),
@@ -1407,7 +1418,11 @@ next = 0
                                 .ok()
                                 .map(|text| Content::Text(Bytes(text))),
                         };
-                        (said(&now), said(&it.sides.from), said(&it.sides.to))
+                        return match (now == it.sides.from, now == it.sides.to) {
+                            (true, _) => Side::From,
+                            (_, true) => Side::To,
+                            _ => Side::Neither(now.map(|now| format!("{now:?}"))),
+                        };
                     }
                     Change::Checkout(it) => return self.checkout_stands(it),
                     Change::Part(it) => {
@@ -1748,10 +1763,14 @@ next = 0
         Kind::ALL.iter().filter_map(first).collect()
     }
 
-    /// All but the clones that were taken away, which have no way back.
+    /// All but the clones that were taken away and the files whose text is kept
+    /// nowhere, which have no way back.
     pub(crate) fn that_go_back(changes: &[Change]) -> Vec<Change> {
-        let is_for_good =
-            |change: &Change| matches!(change, Change::Clone(it) if it.is_taken_away());
+        let is_for_good = |change: &Change| match change {
+            Change::Clone(it) => it.is_taken_away(),
+            Change::File(it) => it.sides.from.as_ref().is_some_and(Content::is_by_digest),
+            _ => false,
+        };
         let back = changes.iter().filter(|change| !is_for_good(change));
         back.cloned().collect()
     }

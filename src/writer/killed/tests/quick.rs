@@ -124,6 +124,17 @@ mod tests {
     }
 
     #[test]
+    fn a_secret_of_a_run_killed_at_a_few_effects_on_and_back_is_nowhere_else() {
+        in_files(|template| {
+            kept_out::tests::make(template);
+            killed_at_a_few(template, KEPT_OUT);
+            for n in [5, 15, 25] {
+                assert!(undone_once(template, KEPT_OUT, Dies::Rwv, n), "{n}");
+            }
+        });
+    }
+
+    #[test]
     fn write_bits_killed_at_a_few_effects_end_on_one_side() {
         of_the_kind(Kind::Bits);
     }

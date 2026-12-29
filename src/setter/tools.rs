@@ -243,7 +243,7 @@ impl ProjectAt<'_> {
                 None => match asking.content_of(&self.file_at(&path)) {
                     Ok(Some(Content::Text(Bytes(text)))) => Some(text),
                     Ok(None) => None,
-                    Ok(Some(Content::Link(_))) | Err(_) => {
+                    Ok(Some(Content::Link(_) | Content::Digest(_))) | Err(_) => {
                         std::fs::read(self.at.0.join(native_relative(&path))).ok()
                     }
                 },

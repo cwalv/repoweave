@@ -60,6 +60,7 @@ impl ReadsFiles for Snapshot<'_> {
                 Ok(None) => return Ok(None),
                 Ok(Some(Content::Text(bytes))) => return Ok(Some(bytes.0)),
                 Ok(Some(Content::Link(leads))) => at = folder.join(leads),
+                Ok(Some(Content::Digest(_))) => unreachable!("what is read has its text"),
                 Err(why) => return Err(io::Error::other(said(&why))),
             }
         }

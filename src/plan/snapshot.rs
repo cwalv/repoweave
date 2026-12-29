@@ -339,6 +339,7 @@ impl Asked {
         match self.place(at) {
             Seen::Is(None) => Seen::Is(None),
             Seen::Is(Some(Content::Text(Bytes(text)))) => Seen::Is(Some(text)),
+            Seen::Is(Some(Content::Digest(_))) => unreachable!("what is read has its text"),
             Seen::Is(Some(Content::Link(_))) => Seen::Cannot(format!("{at} is a link")),
             Seen::Cannot(why) => Seen::Cannot(why),
             Seen::NotYet => Seen::NotYet,
@@ -543,6 +544,16 @@ impl<'w> Snapshot<'w> {
         stand.differ.extend(by_plan.differ);
         stand.conflicts.extend(by_plan.conflicts);
         Ok(stand)
+    }
+
+    /// Those of `paths` that the VCS has in the checkout at `at`, as far as that can be
+    /// told. It isn't noted as asked.
+    pub(super) fn tracked(
+        &self,
+        at: &CheckoutAt,
+        paths: &BTreeSet<TreePath>,
+    ) -> BTreeSet<TreePath> {
+        self.sources.files.tracked(at, paths).unwrap_or_default()
     }
 
     /// Those of `texts` that `store` hasn't.
@@ -827,7 +838,8 @@ impl<'w> Snapshot<'w> {
                     read.tips.read(it.at.clone(), Tip(tip));
                 }
                 Change::File(it) => {
-                    let found = it.sides.to.clone().map(|content| (content, it.mode));
+                    let to = it.sides.to.clone().map(Content::once_it_stands);
+                    let found = to.map(|content| (content, it.mode));
                     read.files.read(it.sides.at.clone(), Found(found));
                 }
                 Change::Checkout(it) if it.switches() => {

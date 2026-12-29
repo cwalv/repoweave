@@ -2,6 +2,7 @@
 //! to git by its input and one after the other, never as patterns.
 
 use super::argv::{Argv, GitArg};
+use super::carry_edits::succeeded;
 use super::nested::is_repository_folder;
 use super::submodules;
 use super::untouched::{changed_between, objects, raw_changes, whole_status, Entry};
@@ -72,6 +73,14 @@ impl ReadsCheckouts for GitVcs {
         }
         let lacks = texts.iter().zip(kinds).filter(|(_, kind)| *kind != "blob");
         Ok(lacks.map(|(id, _)| (*id).to_owned()).collect())
+    }
+
+    fn tracked(
+        &self,
+        at: &CheckoutAt,
+        paths: &BTreeSet<TreePath>,
+    ) -> Result<BTreeSet<TreePath>, VcsError> {
+        listed_among(at, &["--with-tree=HEAD"], paths)
     }
 
     fn stand(&self, at: &CheckoutAt, paths: &Places) -> Result<Stand, VcsError> {
@@ -233,6 +242,24 @@ impl ReadsCheckouts for GitVcs {
         submodules::behind(&folder, was, commit)
             .map(|it| it.map_or(SubmoduleAt::Nothing, SubmoduleAt::Behind))
     }
+}
+
+/// Those of `paths` that git lists of the checkout at `at` when it's asked `how`.
+fn listed_among(
+    at: &CheckoutAt,
+    how: &[&str],
+    paths: &BTreeSet<TreePath>,
+) -> Result<BTreeSet<TreePath>, VcsError> {
+    let args = [&["--literal-pathspecs", "ls-files", "-z"], how, &["--"]].concat();
+    let mut args = Argv::from(args);
+    for path in paths {
+        let io = |e| VcsError::io(format!("failed to ask git for {path}"), e);
+        let with_it = args.recorded("", path.as_bytes());
+        args = with_it.ok_or_else(|| io(NoSuchName.into()))?;
+    }
+    let listed = succeeded(args, &at.0)?;
+    let listed = listed.split(|b| *b == 0).map(TreePath::of_bytes);
+    Ok(listed.filter(|path| paths.contains(path)).collect())
 }
 
 /// What a file or a folder at `at`, which its checkout calls `path`, would be
@@ -683,5 +710,55 @@ impl OfItsOwn {
 
     fn git(&self, args: &[&str], dir: &Path, input: &[u8]) -> Result<Vec<u8>, VcsError> {
         in_index(args, dir, input, &self.at)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::writer::on_disk::sample::{git, made};
+
+    #[test]
+    fn a_path_is_tracked_by_the_index_or_by_the_commit() {
+        let (_dir, weave) = made();
+        let c = weave.dir.join("c");
+        std::fs::write(c.join(".gitignore"), "ignored*\n").unwrap();
+        let files = [
+            "taken-out",
+            "[f]",
+            "ignored-and-forced",
+            "ignored",
+            "staged",
+            "unknown",
+            "in/it",
+        ];
+        std::fs::create_dir(c.join("in")).unwrap();
+        for file in files {
+            std::fs::write(c.join(file), file).unwrap();
+        }
+        let named = [
+            "add",
+            "-f",
+            "taken-out",
+            ":(literal)[f]",
+            "ignored-and-forced",
+            "in",
+        ];
+        git(&c, &named);
+        git(&c, &["commit", "-q", "-m", "has them"]);
+        git(&c, &["rm", "-q", "--cached", "taken-out"]);
+        git(&c, &["add", "staged"]);
+        let at = CheckoutAt(c.clone());
+        let asked = files.into_iter().chain(["f", "in", "nowhere"]);
+        let asked: BTreeSet<TreePath> = asked.map(TreePath::from).collect();
+        let said = |of: BTreeSet<TreePath>| {
+            let said = of.iter().map(ToString::to_string).collect::<Vec<_>>();
+            said.join(" ")
+        };
+        let tracked = said(checkouts().tracked(&at, &asked).unwrap());
+        assert_eq!(tracked, "[f] f ignored-and-forced in/it staged taken-out");
+        let unborn = CheckoutAt(weave.dir.join("in"));
+        git(&unborn.0, &["init", "-q"]);
+        assert!(checkouts().tracked(&unborn, &asked).is_err());
     }
 }

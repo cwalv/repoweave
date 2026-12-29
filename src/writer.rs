@@ -39,8 +39,8 @@ use crate::plan::linked::OfLinked;
 use crate::plan::part::OfPart;
 use crate::plan::snapshot::{isnt_there, isnt_there_alone, Relied, Snapshot};
 use crate::plan::{
-    self, Between, Change, LeadsTo, Left, Looked, OfCheckout, OfFile, Plan, Planned, Planner,
-    ToBring,
+    self, Between, Change, Content, LeadsTo, Left, Looked, OfCheckout, OfFile, Plan, Planned,
+    Planner, ToBring,
 };
 use crate::share::FilePlacement;
 use crate::vcs::{
@@ -51,7 +51,7 @@ use crate::whose::change::{CheckoutAt, PathAt, RefAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
 use crate::workspace::WeaveRoot;
 use afterwards::{After, AtWork, GoesOn, ToDo};
-use aside::{Aside, Swap};
+use aside::{Aside, Side, Swap};
 use bits::OfRest;
 pub use by_word::{Blocked, ByWord, InTheWay, Kept, Stays, Was};
 use checkouts::{OfIndex, OfPath};
@@ -860,6 +860,26 @@ fn part_of(change: &Change) -> Option<&OfPart> {
     }
 }
 
+/// An error where it isn't: that of a file which git doesn't have lies in no entry, and
+/// so nowhere once the folder aside was cleaned away.
+fn its_text_is_there(piece: &Piece, id: &str) -> Result<(), String> {
+    let Piece::File(it) = piece else {
+        return Ok(());
+    };
+    let Some(to) = it.sides.to.as_ref().filter(|to| !to.is_at_hand()) else {
+        return Ok(());
+    };
+    let new = swap(it, id).new;
+    match to.stands_at(&new) {
+        Ok(true) => Ok(()),
+        _ => Err(format!(
+            "what was to stand there lay at {}, somebody removed it, and rwv keeps no other \
+             copy of a file that git doesn't have",
+            new.display()
+        )),
+    }
+}
+
 fn numbered<T>(all: &[T]) -> Vec<(usize, &T)> {
     all.iter().enumerate().collect()
 }
@@ -932,9 +952,14 @@ impl Run<'_, '_> {
         asides.extend(linked.map(|it| Self::aside_of_linked(it, &laid.id)));
         let clones = laid.clones.iter();
         asides.extend(clones.filter_map(|it| aside_of_folders(it, &laid.id)));
-        let root_comes = laid.files.iter().any(|it| !it.makes.is_empty())
+        // A text that its person keeps out of the VCS is not to lie there for good.
+        let is_told = |it: &OfFile| {
+            let by_digest = it.sides.to.as_ref().is_some_and(Content::is_by_digest);
+            by_digest || !it.makes.is_empty()
+        };
+        let any_is_told = laid.files.iter().any(is_told)
             || laid.clones.iter().any(|it| !it.makes.is_empty());
-        if root_comes || !laid.linked.is_empty() {
+        if any_is_told || !laid.linked.is_empty() {
             let stores = laid.linked.iter().map(|it| self.store_now(it, &laid.id));
             self.say_it_lays(&laid.id, &asides, stores.collect())?;
         }
@@ -2022,13 +2047,21 @@ impl Run<'_, '_> {
         moved: bool,
         told: &mut [Became],
     ) -> Result<(), String> {
+        let id = doing.entry.id().to_owned();
+        if !moved {
+            for (_, piece) in files {
+                let is_there = its_text_is_there(piece, &id);
+                is_there.map_err(|why| format!("{}: {why}", piece.thing()))?;
+            }
+        }
         let laid = self.lay_what_is_gone(&doing.entry, files);
         let mut put = Vec::new();
         for (n, piece) in files {
             self.unless_stopped(doing, moved)?;
             let named = |why| format!("{}: {why}", piece.thing());
-            let on = |()| self.change(piece, doing.entry.id(), true).map_err(named);
-            match laid.clone().and_then(on) {
+            let on = |()| self.change(piece, &id, true).map_err(named);
+            let is_there = |()| its_text_is_there(piece, &id);
+            match laid.clone().and_then(is_there).and_then(on) {
                 Ok(()) => put.push(*n),
                 Err(why) if moved => told[*n] = Became::Left(why),
                 Err(why) => return Err(why),
@@ -2080,7 +2113,7 @@ impl Run<'_, '_> {
     }
 
     /// Somebody may have cleaned away what a killed run had laid. The entry has
-    /// every text.
+    /// every text but those it has by their digests, which stay gone.
     fn lay_what_is_gone(&self, entry: &Entry, pieces: &[(usize, Piece)]) -> Result<(), String> {
         let id = entry.id();
         let files = pieces.iter().filter_map(|(_, piece)| match piece {
@@ -2114,10 +2147,12 @@ impl Run<'_, '_> {
             self.fill(aside)
                 .map_err(|why| format!("{}: {why}", aside.dir.display()))?;
             for (_, it) in files.iter().filter(|(of, _)| of == aside) {
-                // One that a kill cut off is laid anew.
-                self.clear_if_there(&swap(it, id).new)
-                    .map_err(|e| format!("{}: {e:#}", it.sides.at.path().display()))?;
-                self.lay(it, id)?;
+                if it.sides.to.as_ref().is_none_or(Content::is_at_hand) {
+                    // One that a kill cut off is laid anew.
+                    self.clear_if_there(&swap(it, id).new)
+                        .map_err(|e| format!("{}: {e:#}", it.sides.at.path().display()))?;
+                    self.lay(it, id)?;
+                }
                 self.lay_folders_of_file(it, id)?;
             }
             self.finish(aside)?;

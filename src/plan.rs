@@ -28,6 +28,7 @@ use linked::{Going, Linking, NewCheckout, OfLinked, On};
 use part::{OfPart, PartAt};
 use region::EitherOf;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use snapshot::{After, Moved, Relied, Snapshot};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -766,12 +767,108 @@ impl OfFile {
 }
 
 /// What stands under a name. How it may be read and written isn't part of it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Content {
     Text(Bytes),
     /// A link, by where it says it leads.
     Link(PathBuf),
+    /// The text of a file that its person keeps out of the VCS. Only a change says it
+    /// so, never what is read.
+    Digest(ByDigest),
+}
+
+/// A text by its SHA-256, and itself for as long as the process that read it lives:
+/// it's in nothing that is written down.
+#[derive(Clone, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub struct ByDigest {
+    sum: String,
+    text: Option<Bytes>,
+}
+
+impl ByDigest {
+    fn of(text: Bytes) -> Self {
+        Self {
+            sum: sum_of(&text),
+            text: Some(text),
+        }
+    }
+
+    pub(crate) fn text(&self) -> Option<&Bytes> {
+        self.text.as_ref()
+    }
+}
+
+fn sum_of(Bytes(text): &Bytes) -> String {
+    format!("{:x}", Sha256::digest(text))
+}
+
+impl From<String> for ByDigest {
+    fn from(sum: String) -> Self {
+        Self { sum, text: None }
+    }
+}
+
+impl From<ByDigest> for String {
+    fn from(it: ByDigest) -> Self {
+        it.sum
+    }
+}
+
+impl PartialEq for ByDigest {
+    fn eq(&self, other: &Self) -> bool {
+        self.sum == other.sum
+    }
+}
+
+impl fmt::Debug for ByDigest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ByDigest({})", self.sum)
+    }
+}
+
+/// A text and its digest are the same content.
+impl PartialEq for Content {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Text(one), Self::Text(other)) => one == other,
+            (Self::Link(one), Self::Link(other)) => one == other,
+            (Self::Digest(one), Self::Digest(other)) => one == other,
+            (Self::Text(text), Self::Digest(it)) | (Self::Digest(it), Self::Text(text)) => {
+                it.sum == sum_of(text)
+            }
+            (Self::Link(_), _) | (_, Self::Link(_)) => false,
+        }
+    }
+}
+
+impl Content {
+    fn by_digest(self) -> Self {
+        match self {
+            Self::Text(text) => Self::Digest(ByDigest::of(text)),
+            Self::Digest(_) | Self::Link(_) => self,
+        }
+    }
+
+    pub(crate) fn is_by_digest(&self) -> bool {
+        matches!(self, Self::Digest(_))
+    }
+
+    /// As a look at it finds it then.
+    fn once_it_stands(self) -> Self {
+        match self {
+            Self::Digest(ByDigest {
+                text: Some(text), ..
+            }) => Self::Text(text),
+            other => other,
+        }
+    }
+
+    /// Whether it can be laid, which a text that was only told by its digest can't.
+    pub(crate) fn is_at_hand(&self) -> bool {
+        !matches!(self, Self::Digest(ByDigest { text: None, .. }))
+    }
 }
 
 impl<C> Change<C> {
@@ -1368,6 +1465,7 @@ fn following<C: LeadsTo>(
         led.insert(thing);
         changes.extend((!stays).then_some(change));
     }
+    keep_out_what_the_person_does(asking, &mut changes);
     with_submodules(asking, &mut changes)?;
     let mut afterwards = Afterwards::hooks_after(&changes, said);
     for (at, (store, to)) in bits {
@@ -1427,6 +1525,45 @@ fn copied(
         return Ok(Err(why));
     }
     Ok(Ok((content, asking.mode_of(&of))))
+}
+
+/// Have the change of a file that its person keeps out of the VCS say its texts by
+/// their digests. One of which that can't be told is taken for such a file.
+fn keep_out_what_the_person_does<C>(asking: &Snapshot<'_>, changes: &mut [Change<C>]) {
+    let mut asked: BTreeMap<CheckoutAt, BTreeSet<TreePath>> = BTreeMap::new();
+    for change in &*changes {
+        let Change::File(OfFile { sides, .. }) = change else {
+            continue;
+        };
+        let ends = [&sides.from, &sides.to];
+        let has_a_text = ends.iter().any(|end| matches!(end, Some(Content::Text(_))));
+        if let (FileAt::InCheckout(PathAt { checkout, path }), true) = (&sides.at, has_a_text) {
+            asked
+                .entry(checkout.clone())
+                .or_default()
+                .insert(path.clone());
+        }
+    }
+    for (at, paths) in &mut asked {
+        *paths = asking.tracked(at, paths);
+    }
+    for change in changes {
+        let Change::File(OfFile { sides, .. }) = change else {
+            continue;
+        };
+        let is_kept_out = match &sides.at {
+            FileAt::Own(_) => false,
+            FileAt::AtRoot(_) => true,
+            FileAt::InCheckout(PathAt { checkout, path }) => {
+                let tracked = asked.get(checkout);
+                !tracked.is_some_and(|tracked| tracked.contains(path))
+            }
+        };
+        if is_kept_out {
+            sides.from = sides.from.take().map(Content::by_digest);
+            sides.to = sides.to.take().map(Content::by_digest);
+        }
+    }
 }
 
 /// The branches that checkouts come with, new or gone forward. One in a clone that
@@ -2020,6 +2157,24 @@ fn submodules_in(changes: &[Change]) -> BTreeSet<CheckoutAt> {
     alone.filter(|at| recorded.contains(at)).collect()
 }
 
+/// Why the file of `it` stays as it is where a change is taken back. Only one that is
+/// known by its digest alone does so by itself.
+fn keeps_from_going_back(asking: &Snapshot<'_>, it: &OfFile) -> Option<String> {
+    let [from, to] = [&it.sides.from, &it.sides.to];
+    if from.as_ref().is_some_and(Content::is_by_digest) {
+        let why = "git doesn't have the file, so rwv kept no text of it, and what stood there \
+                   can't be brought back";
+        return Some(why.to_owned());
+    }
+    let made = to.as_ref().filter(|to| to.is_by_digest())?;
+    match asking.content_of(&it.sides.at) {
+        Ok(Some(stands)) if stands == *made => None,
+        Ok(Some(_)) => Some("it was changed since".to_owned()),
+        Ok(None) => Some("it's gone already".to_owned()),
+        Err(unread) => Some(snapshot::said(&unread)),
+    }
+}
+
 /// The plan that takes `changes` back and does without `left`. What they relied
 /// on was so before they were made, so it asks anew.
 pub fn taking_back(
@@ -2059,7 +2214,14 @@ pub fn taking_back(
             // A person may be at work in it since, and then the rest goes back.
             Change::Checkout(it) if came_along.contains(&it.at) => continue,
             Change::Checkout(it) => drop(asking.in_use(&it.moves())?),
-            Change::File(_) | Change::Part(_) => {}
+            Change::File(it) => {
+                if let Some(why) = keeps_from_going_back(&asking, it) {
+                    let thing = change.thing();
+                    left.push(Left { thing, why });
+                    continue;
+                }
+            }
+            Change::Part(_) => {}
             Change::Bits(it) => {
                 bits.push(it.clone());
                 continue;
@@ -2396,7 +2558,12 @@ impl fmt::Display for Bytes {
 impl fmt::Display for Content {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Text(text) => text.fmt(f),
+            Self::Text(Bytes(text))
+            | Self::Digest(ByDigest {
+                text: Some(Bytes(text)),
+                ..
+            }) => write!(f, "{} bytes", text.len()),
+            Self::Digest(it) => write!(f, "a text with the digest {:.12}", it.sum),
             Self::Link(to) => write!(f, "a link to {}", to.display()),
         }
     }
@@ -2424,7 +2591,13 @@ impl<C: LeadsTo> Change<C> {
             }
             Self::File(it) => {
                 let (from, to) = (it.sides.from.as_ref(), it.sides.to.as_ref());
-                (side(from), side(to))
+                let is_lost = from.is_some_and(Content::is_by_digest);
+                let lost = if is_lost {
+                    ", which no undo brings back,"
+                } else {
+                    ""
+                };
+                (side(from) + lost, side(to))
             }
             Self::Checkout(it) => {
                 let side = |of: &C, places: Places| {

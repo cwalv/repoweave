@@ -16,6 +16,7 @@ pub(super) mod tests {
             std::fs::write(weave.note(file), "was here").unwrap();
         }
         std::os::unix::fs::symlink("../../changes", weave.note("left/alone/link")).unwrap();
+        weave.has_git_track_the_notes();
     }
 
     fn made() -> (tempfile::TempDir, Weave) {
@@ -96,6 +97,11 @@ pub(super) mod tests {
                 checkout: member.clone(),
                 path: "made/beside".into(),
             };
+            // Else no entry would have its text to lay it again from.
+            std::fs::create_dir(member.0.join("made")).unwrap();
+            std::fs::write(member.0.join("made/beside"), "").unwrap();
+            git(&member.0, &["add", "made/beside"]);
+            std::fs::remove_dir_all(member.0.join("made")).unwrap();
             let plan = weave.plan(|draft| {
                 weave.sample(&[Kind::Checkout], draft);
                 draft.writes(FileAt::InCheckout(beside.clone()), text("beside"));

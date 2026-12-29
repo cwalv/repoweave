@@ -247,6 +247,7 @@ impl<'a> ProjectAt<'a> {
         let file = match asking.content_of(&self.file_at(path)) {
             Ok(Some(Content::Text(Bytes(text)))) => Some(text),
             Ok(None) => None,
+            Ok(Some(Content::Digest(_))) => unreachable!("what is read has its text"),
             Ok(Some(Content::Link(_))) => {
                 return Err(crate::untokened!(Owed, "{path} is a link in {}", self.at))
             }

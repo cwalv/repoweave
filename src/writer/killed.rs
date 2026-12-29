@@ -24,6 +24,7 @@ mod tests {
     mod goes_on;
     mod hooks;
     mod index_alone;
+    mod kept_out;
     mod laid;
     mod line_endings;
     mod locks;
@@ -66,6 +67,7 @@ mod tests {
     const BESIDE: &str = "beside";
     const UNTRACKED: &str = "untracked";
     const FOLDERS: &str = "folders";
+    const KEPT_OUT: &str = "kept out";
     const INDEX_ALONE: &str = "index alone";
     const FILE_ALONE: &str = "file alone";
     const LONE: &str = "lone";
@@ -339,6 +341,9 @@ mod tests {
         }
         if name == FOLDERS {
             return weave.plan(|draft| folders::tests::writes(weave, draft));
+        }
+        if name == KEPT_OUT {
+            return weave.plan(|draft| kept_out::tests::writes(weave, draft));
         }
         if [INDEX_ALONE, FILE_ALONE].contains(&name) {
             return weave.plan(|draft| index_alone::tests::says_ours(weave, draft, name));
@@ -704,6 +709,9 @@ mod tests {
             }
             if self.plan == FOLDERS {
                 folders::tests::are_at(&self.weave, side, at);
+            }
+            if self.plan == KEPT_OUT {
+                kept_out::tests::is_nowhere_else(&self.weave, at);
             }
             if self.plan == BESIDE_THE_WEAVE {
                 laid::tests::is_at(&self.weave, side, at);

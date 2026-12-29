@@ -213,6 +213,14 @@ pub trait ReadsCheckouts {
     /// Those of `texts` that `store` hasn't.
     fn lacks(&self, store: &StoreAt, texts: &BTreeSet<&str>) -> Result<Vec<String>, VcsError>;
 
+    /// Those of `paths` that the index of the checkout at `at` has, or the commit it's
+    /// on.
+    fn tracked(
+        &self,
+        at: &CheckoutAt,
+        paths: &BTreeSet<TreePath>,
+    ) -> Result<BTreeSet<TreePath>, VcsError>;
+
     /// Whether `paths` stand so in the checkout at `at`. Whether a file is the
     /// one that is [`Recorded`](OnDisk::Recorded) is the VCS's to say: line ends
     /// and filters are no edit there, and are one in a file that stands by its

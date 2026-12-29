@@ -20,7 +20,7 @@ fn git(args: impl Into<Argv>, repo: &Path) -> Result<Output, VcsError> {
         .map_err(|e| VcsError::io(format!("failed to run git {args:?}"), e))
 }
 
-fn succeeded(args: impl Into<Argv>, repo: &Path) -> Result<Vec<u8>, VcsError> {
+pub(super) fn succeeded(args: impl Into<Argv>, repo: &Path) -> Result<Vec<u8>, VcsError> {
     let args = args.into();
     let output = git(args.clone(), repo)?;
     if !output.status.success() {

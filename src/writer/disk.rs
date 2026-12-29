@@ -222,6 +222,9 @@ pub(super) fn lay(
     make_folder_of(new).map_err(|e| format!("{e:#}"))?;
     let text = match content {
         Content::Text(text) => text,
+        Content::Digest(it) => it
+            .text()
+            .ok_or_else(|| "its text is nowhere any more".to_owned())?,
         Content::Link(to) => {
             let leads = at.parent().unwrap_or(Path::new("")).join(to);
             let kind = LinkTarget::on_disk(&leads);
