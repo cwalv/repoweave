@@ -1762,22 +1762,29 @@ mod tests {
     }
 
     /// A claim that stands is looked at, not tried for: waiting beside it
-    /// writes no temp and asks for no fsync.
+    /// writes no temp and asks for no fsync, so a waiter flushes only for the
+    /// claim it finally takes.
     #[test]
-    fn a_waiter_asks_for_no_fsync_and_leaves_no_temp_while_a_claim_stands() {
+    fn a_waiter_asks_for_no_fsync_while_a_claim_stands() {
         let tmp = crate::tempdir().unwrap();
+        let one_claim = syncs_during(|| {
+            claim(&tmp.path().join("alone")).unwrap().release().unwrap();
+        });
         let path = tmp.path().join("claim");
         let held = claim(&path).unwrap();
-        let before = SYNCS.with(|n| n.get());
-        let refused = claim_within(&path, std::time::Duration::from_millis(100));
-        assert!(matches!(refused, Err(ClaimError::Held(_))), "{refused:?}");
-        assert_eq!(
-            SYNCS.with(|n| n.get()) - before,
-            0,
-            "a waiter must not flush while a claim stands"
-        );
+        let (taken, waiter_syncs) = std::thread::scope(|s| {
+            let waiter = s.spawn(|| {
+                let mut taken = None;
+                let syncs = syncs_during(|| taken = Some(claim(&path).unwrap()));
+                (taken.unwrap(), syncs)
+            });
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            held.release().unwrap();
+            waiter.join().unwrap()
+        });
+        assert_eq!(waiter_syncs, one_claim, "a waiter flushed while a claim stood");
         assert_eq!(leftover_temps(tmp.path()), Vec::<String>::new());
-        held.release().unwrap();
+        taken.release().unwrap();
     }
 
     /// A holder that stalls past the wait while it holds its claim's lock is
