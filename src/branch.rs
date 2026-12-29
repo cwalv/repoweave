@@ -460,50 +460,6 @@ pub fn record_trunk(
     Ok(())
 }
 
-/// The branch a new workweave made from the workspace whose project repo is
-/// `source_dir` lands into: the branch that repo has checked out, whose record
-/// must read as one value. `None` where `source_dir` is not a repo, which has
-/// no records.
-///
-/// Refuses before anything is created, so a create reports it with the
-/// others.
-pub fn workweave_parent(
-    views: &crate::views::Views,
-    source_dir: &Path,
-    project: &ProjectName,
-) -> anyhow::Result<Option<BranchName>> {
-    let vcs = project_vcs();
-    if !views.handle(vcs.as_ref(), source_dir).is_ok() {
-        return Ok(None);
-    }
-    let Some(text) = checked_out(vcs.as_ref(), views, source_dir)? else {
-        return Err(refuse_off_branch(
-            vcs.as_ref(),
-            views,
-            source_dir,
-            project,
-            "workweave create",
-            "the new workweave's branch has no branch to land into; switch it to a branch first",
-        ));
-    };
-    let parent = named(vcs.as_ref(), project, source_dir, &text)?;
-    let store = Store::open(vcs.as_ref(), views, source_dir)?;
-    let view = view_of(&store)?;
-    match view.lookup(&parent) {
-        Lookup::Value(_) => Ok(Some(parent)),
-        lookup => Err(judge_lookup(
-            vcs.as_ref(),
-            views,
-            &store,
-            project,
-            source_dir,
-            &parent,
-            lookup,
-        )?
-        .refused()),
-    }
-}
-
 /// The record of `branch` as a feature onto `target`, which must have a
 /// record that reads and must not lead back to `branch`; `target`'s mode as it
 /// stands is stored as `as`.
