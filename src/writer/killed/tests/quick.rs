@@ -125,8 +125,8 @@ mod tests {
         });
     }
 
-    /// Between the two steps, once the second's entry is out, and once that has
-    /// ended.
+    /// Before the first's entry, between the two steps, once the second's entry is
+    /// out, and once that has ended.
     #[test]
     fn two_steps_killed_at_a_few_effects_are_named_or_through() {
         use goes_on::tests::{both_steps, first_step, Across, Came, TwoSteps};
@@ -141,7 +141,9 @@ mod tests {
             both_steps(&weave, &Across::of(&effects)).this.unwrap();
             let names = effects.0.into_inner();
             let last = |what: &str| names.iter().rposition(|one| one == what).unwrap() + 1;
+            let entry = names.iter().position(|one| one == "write the entry");
             for (n, came) in [
+                (entry.unwrap() + 1, Came::ToNothing),
                 (between, Came::ToItsFirst),
                 (last("write the entry") + 1, Came::Through),
                 (last("say that it's through"), Came::Through),

@@ -158,6 +158,9 @@ pub(super) mod tests {
             let again = weave.next(&writer);
             again.this.unwrap();
             assert!(again.before.is_empty(), "{at}: {:?}", again.before);
+            if came == Came::ToNothing && !weave.left_by_rwv().is_empty() {
+                weave.has_a_checkout_for_a_while().unwrap();
+            }
             assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
             came
         }
@@ -254,6 +257,8 @@ pub(super) mod tests {
                 assert_eq!(went.before[0].afterwards, []);
                 let named = went.before[1].owed().map(ToString::to_string);
                 assert!(two.names_the_rest(&named.collect::<Vec<_>>()), "effect {n}");
+                let stay = two.case.weave.entry_files().len();
+                assert_eq!(stay, 1, "effect {n}: gone before the person was told");
                 went_back += 1;
             }
             assert!(went_back > 0);
