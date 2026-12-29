@@ -44,7 +44,9 @@ mod tests {
     use crate::writer::effects::Watch;
     use crate::writer::entry::Entry;
     use crate::writer::making::tests::Project;
-    use crate::writer::on_disk::sample::{below, git, that_go_back, ActKind, Kind, Side, Weave};
+    use crate::writer::on_disk::sample::{
+        below, git, has_a_third_side, one_of_each_kind, that_go_back, ActKind, Kind, Side, Weave,
+    };
     use crate::writer::{Became, Ended, NotWritten, Told, Typed, Way, Went, Writer};
     use std::cell::{Cell, RefCell};
     use std::path::{Path, PathBuf};
@@ -530,7 +532,7 @@ mod tests {
         /// The next command ends whatever stands open. Where git died before an
         /// entry could note its locks they are nobody's, so a person removes those
         /// it names.
-        fn the_next_command_ends_it(&self, at: &str) {
+        fn the_next_command_ends_it(&self, at: &str) -> Vec<Told> {
             if self.weave.entry_files().is_empty() {
                 self.wait_for_git();
             }
@@ -583,14 +585,17 @@ mod tests {
                 went
             };
             let mut tries = 0;
-            let mut aside = Vec::new();
+            let (mut aside, mut told) = (Vec::new(), Vec::new());
             loop {
                 let went = next();
                 let ended = went
                     .before
                     .into_iter()
                     .chain(went.this.as_ref().ok().cloned().flatten());
-                aside.extend(ended.flat_map(|ended| ended.still_aside));
+                for ended in ended {
+                    aside.extend(ended.still_aside);
+                    told.extend(ended.told);
+                }
                 let Err(why) = went.this else { break };
                 let why = why.to_string();
                 tries += 1;
@@ -614,6 +619,7 @@ mod tests {
             let elsewhere = self.weave.dir.join("elsewhere");
             left.retain(|left| left.strip_prefix(&elsewhere).is_err());
             assert_eq!(left, Vec::<PathBuf>::new(), "{at}");
+            told
         }
 
         /// It may start in the weave or in the workweave, and is through with
@@ -649,14 +655,6 @@ mod tests {
             if self.plan == FOLDERS {
                 folders::tests::are_at(&self.weave, side, at);
             }
-        }
-    }
-
-    /// A person can bring it to where neither the run nor nobody does.
-    fn has_a_third_side(change: &Change) -> bool {
-        match change {
-            Change::File(it) => !matches!(it.sides.at, FileAt::Own(_)),
-            _ => Kind::of(change) != Kind::Excluded,
         }
     }
 
@@ -924,19 +922,10 @@ mod tests {
         });
     }
 
-    /// The place in the sample of one change of each kind.
-    fn one_of_each_kind(changes: &[Change]) -> Vec<usize> {
-        let is_of =
-            |kind| move |change: &Change| Kind::of(change) == kind && has_a_third_side(change);
-        let first = |kind: &Kind| changes.iter().position(is_of(*kind));
-        Kind::ALL.iter().filter_map(first).collect()
-    }
-
     /// What a person put at the change `theirs` stands, and all the rest is on one
     /// side: the one it came from, but for a file changed once a ref had moved.
     fn theirs_stands(case: &Case, theirs: usize, on: bool, at: &str) {
-        let mut sides = case.sides();
-        let stands = sides.remove(theirs);
+        let (stands, sides) = case.weave.sides_beside(&case.changes, theirs);
         assert!(matches!(stands, Side::Neither(_)), "{at}: {stands:?}");
         let expected = if on { Side::To } else { Side::From };
         assert!(
@@ -1027,9 +1016,22 @@ mod tests {
                             }
                             if !case.weave.entry_files().is_empty() {
                                 let at = format!("{deed:?}, effect {n}, {}", case.changes[theirs]);
+                                let was_through = kept_and_not_removed(&case, Way::On);
                                 let on = disturb(&case, theirs, &at);
-                                case.the_next_command_ends_it(&at);
+                                let told = case.the_next_command_ends_it(&at);
                                 theirs_stands(&case, theirs, on, &at);
+                                if on && kind == Kind::Ref {
+                                    // No warning, by choice: they moved it themselves
+                                    // once it was made, and git status shows it.
+                                    let became = match was_through {
+                                        true => Became::Written,
+                                        false => Became::AlreadySo,
+                                    };
+                                    let thing = case.changes[theirs].thing();
+                                    let of_it = told.into_iter().filter(|it| it.thing == thing);
+                                    let of_it: Vec<_> = of_it.map(|it| it.became).collect();
+                                    assert_eq!(of_it, [became], "{at}");
+                                }
                             }
                             true
                         });

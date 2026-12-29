@@ -2215,7 +2215,9 @@ impl std::error::Error for NotWritten {}
 mod tests {
     use super::effects::Watch;
     use super::entry::{Entries, Needs};
-    use super::on_disk::sample::{below, git, text, that_go_back, ActKind, Kind, Side, Weave};
+    use super::on_disk::sample::{
+        below, git, one_of_each_kind, text, that_go_back, ActKind, Kind, Side, Weave,
+    };
     use super::{NotWritten, Way, Writer};
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{Change, Draft, FileAt, Planned};
@@ -2440,7 +2442,21 @@ mod tests {
     fn what_a_person_does_while_it_runs_stands_afterwards() {
         let dir = crate::tempdir().unwrap();
         let template = Weave::make(&dir.path().join("template"), &[]);
-        let changes = template.plan_of_all(Kind::ALL).changes().len();
+        let plan = template.plan_of_all(Kind::ALL);
+        // Tried is one of each kind, and whatever takes another way through the writer
+        // than the first of its kind.
+        let goes_another_way = |change: &Change| match change {
+            Change::Clone(it) => it.is_taken_away(),
+            Change::Linked(it) => it.is_taken_away(),
+            Change::Ref(it) => it.at == template.branch("b", "linked"),
+            _ => false,
+        };
+        let changes = plan.changes();
+        let others = (0..changes.len()).filter(|n| goes_another_way(&changes[*n]));
+        let each: BTreeSet<usize> = one_of_each_kind(changes)
+            .into_iter()
+            .chain(others)
+            .collect();
         let disturbed = &|theirs: usize| {
             let mut at = 0;
             loop {
@@ -2463,8 +2479,7 @@ mod tests {
                 if !reached.get() {
                     break;
                 }
-                let mut sides = weave.sides_of(plan.changes());
-                let stands = sides.remove(theirs);
+                let (stands, sides) = weave.sides_beside(plan.changes(), theirs);
                 let when = format!("{change}, before effect {at}: {went:?}");
                 assert_eq!(matches!(stands, Side::Neither(_)), did.get(), "{when}");
                 assert!(sides.iter().all(|s| *s == sides[0]), "{when}: {sides:?}");
@@ -2480,7 +2495,7 @@ mod tests {
             assert!(at > 10);
         };
         std::thread::scope(|scope| {
-            for theirs in 0..changes {
+            for theirs in each {
                 scope.spawn(move || disturbed(theirs));
             }
         });

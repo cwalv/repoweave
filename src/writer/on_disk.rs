@@ -1069,8 +1069,9 @@ next = 0
             }
         }
 
-        /// By what git says of the checkout and of its store.
-        fn side_of_linked(&self, it: &OfLinked) -> Side {
+        /// By what git says of the checkout and of its store. Where somebody moved its
+        /// branch to `moved` beneath it, its files stay as they were written.
+        fn side_of_linked(&self, it: &OfLinked, moved: Option<&str>) -> Side {
             let at = &it.sides.at.0;
             if let Ok(theirs) = std::fs::read_to_string(at.join("theirs")) {
                 return Side::Neither(Some(theirs));
@@ -1095,8 +1096,15 @@ next = 0
             let branch = on.branch.as_ref().map(|branch| branch.as_str());
             let name = says(at, &["rev-parse", "--abbrev-ref", "HEAD"]);
             let is_on = name.as_deref() == Some(branch.unwrap_or("HEAD"));
-            let is_at = says(at, &["rev-parse", "HEAD"]).as_deref() == Some(on.commit.as_str());
-            let is_clean = says(at, &["status", "--porcelain", "--ignored"]).as_deref() == Some("");
+            let written = on.commit.as_str();
+            let head = says(at, &["rev-parse", "HEAD"]);
+            let is_at = head.as_deref() == Some(moved.unwrap_or(written));
+            let staged = says(at, &["diff-index", "--cached", "--name-only", written]);
+            let beside = says(at, &["status", "--porcelain=v2", "--ignored"]);
+            let is_only_staged =
+                |line: &str| matches!(line.as_bytes(), [b'1' | b'2', b' ', _, b'.', ..]);
+            let is_clean = staged.as_deref() == Some("")
+                && beside.is_some_and(|all| all.lines().all(is_only_staged));
             let records = below(&it.store.0.join("worktrees"));
             let of_it = records.iter().filter(|file| {
                 let of = std::fs::read_to_string(file).unwrap_or_default();
@@ -1151,6 +1159,22 @@ next = 0
             }
         }
 
+        /// Where the one at `theirs` stands, which somebody changed, and where each
+        /// other does. A checkout is beside the branch that they moved beneath it.
+        pub(crate) fn sides_beside(&self, changes: &[Change], theirs: usize) -> (Side, Vec<Side>) {
+            let mut sides = self.sides_of(changes);
+            if let (Change::Ref(of), Side::Neither(moved)) = (&changes[theirs], &sides[theirs]) {
+                let moved = moved.clone();
+                for (change, side) in changes.iter().zip(&mut sides) {
+                    let Change::Linked(it) = change else { continue };
+                    if it.branch().map(RefAt::Branch).as_ref() == Some(&of.at) {
+                        *side = self.side_of_linked(it, moved.as_deref());
+                    }
+                }
+            }
+            (sides.remove(theirs), sides)
+        }
+
         /// What git and the files themselves say of `changes`.
         pub(crate) fn sides_of(&self, changes: &[Change]) -> Vec<Side> {
             let mut stand = std::collections::BTreeMap::new();
@@ -1166,7 +1190,7 @@ next = 0
             let side = |change: &Change| {
                 let (now, from, to) = match change {
                     Change::Clone(it) => return self.side_of_clone(it),
-                    Change::Linked(it) => return self.side_of_linked(it),
+                    Change::Linked(it) => return self.side_of_linked(it, None),
                     Change::Bits(it) => {
                         let name = if it.sides.at == self.member() {
                             "stays"
@@ -1511,6 +1535,22 @@ next = 0
             Planned::Plan(plan) => plan,
             other => panic!("{other:?}"),
         }
+    }
+
+    /// A person can bring it to where neither the run nor nobody does.
+    pub(crate) fn has_a_third_side(change: &Change) -> bool {
+        match change {
+            Change::File(it) => !matches!(it.sides.at, FileAt::Own(_)),
+            _ => Kind::of(change) != Kind::Excluded,
+        }
+    }
+
+    /// The place in the sample of one change of each kind.
+    pub(crate) fn one_of_each_kind(changes: &[Change]) -> Vec<usize> {
+        let is_of =
+            |kind| move |change: &Change| Kind::of(change) == kind && has_a_third_side(change);
+        let first = |kind: &Kind| changes.iter().position(is_of(*kind));
+        Kind::ALL.iter().filter_map(first).collect()
     }
 
     /// All but the clones that were taken away, which have no way back.
