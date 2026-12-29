@@ -502,7 +502,7 @@ fn changes_places_with_a_submodule(paths: &BTreeMap<TreePath, [Place; 2]>) -> Op
 enum OfSubmodule<C> {
     Nothing,
     Comes(OfCheckout<C>),
-    Stays(Option<String>, Option<ToBring>),
+    Stays(Option<String>, Lacking),
 }
 
 /// What becomes of the submodule at `path` of what `it` changes. One that a person
@@ -522,7 +522,9 @@ fn submodule<C: LeadsTo>(
         (Some(store), Some(to)) => (store.clone(), recorded(&to.id)),
         _ => match asking.submodule_at(&it.at, path, sides) {
             SubmoduleAt::Nothing => return Ok(OfSubmodule::Nothing),
-            SubmoduleAt::Apart(why) => return Ok(OfSubmodule::Stays(Some(why), None)),
+            SubmoduleAt::Apart(why) => {
+                return Ok(OfSubmodule::Stays(Some(why), Lacking::default()));
+            }
             SubmoduleAt::Behind(it_is) => {
                 let stays = it_is.stays.map(|why| match it.bit {
                     WriteBit::Writable => format!(
@@ -531,15 +533,22 @@ fn submodule<C: LeadsTo>(
                     ),
                     WriteBit::ReadOnly => why,
                 });
-                let to_bring = it_is.lies_in.map(|from| ToBring {
-                    at: at.clone(),
-                    store: it_is.store.clone(),
-                    commit: it_is.commit.clone(),
-                    from,
-                    follows: stays.is_none(),
-                });
-                if stays.is_some() || to_bring.is_some() {
-                    return Ok(OfSubmodule::Stays(stays, to_bring));
+                let mut lacking = Lacking::default();
+                if let Some(lacks) = it_is.lacks {
+                    let of = match lacks.is_there {
+                        true => &mut lacking.to_bring,
+                        false => &mut lacking.to_fetch,
+                    };
+                    of.push(ToBring {
+                        at: at.clone(),
+                        store: it_is.store.clone(),
+                        commit: it_is.commit.clone(),
+                        from: lacks.from,
+                        follows: !lacks.is_kept,
+                    });
+                }
+                if stays.is_some() || lacking != Lacking::default() {
+                    return Ok(OfSubmodule::Stays(stays, lacking));
                 }
                 (it_is.store, Some(it_is.commit))
             }
@@ -548,7 +557,12 @@ fn submodule<C: LeadsTo>(
     let Some(to) = commit.and_then(|commit| C::of(Commit::There(commit))) else {
         return Ok(OfSubmodule::Nothing);
     };
-    let stays = |why| OfSubmodule::Stays(Some(format!("the submodule stays: {why}")), None);
+    let stays = |why| {
+        OfSubmodule::Stays(
+            Some(format!("the submodule stays: {why}")),
+            Lacking::default(),
+        )
+    };
     let head = snapshot::head_named(&HeadAt::Lone(store));
     let from = match alone_on::<C>(asking, &at, &head)? {
         Ok(from) if from == to => return Ok(OfSubmodule::Nothing),
@@ -634,9 +648,9 @@ fn with_submodules<C: LeadsTo>(
 fn left_beside<C: LeadsTo>(
     weave: &Snapshot<'_>,
     changes: &[Change<C>],
-) -> Result<(Vec<Left>, Vec<ToBring>), Unread> {
+) -> Result<(Vec<Left>, Lacking), Unread> {
     let given = checkouts_in(changes);
-    let (mut left, mut to_bring) = (Vec::new(), Vec::new());
+    let (mut left, mut lacking) = (Vec::new(), Lacking::default());
     for change in changes {
         let Change::Checkout(it) = change else {
             continue;
@@ -654,7 +668,8 @@ fn left_beside<C: LeadsTo>(
                     match submodule(weave, it, path, [from, to.as_ref()])? {
                         OfSubmodule::Nothing | OfSubmodule::Comes(_) => None,
                         OfSubmodule::Stays(why, lacks) => {
-                            to_bring.extend(lacks);
+                            lacking.to_bring.extend(lacks.to_bring);
+                            lacking.to_fetch.extend(lacks.to_fetch);
                             why
                         }
                     }
@@ -669,7 +684,7 @@ fn left_beside<C: LeadsTo>(
             left.extend(why.map(|why| Left { thing, why }));
         }
     }
-    Ok((left, to_bring))
+    Ok((left, lacking))
 }
 
 /// Where a file or a link stands that no commit has, by who writes it.
@@ -866,8 +881,9 @@ pub struct Left {
     pub why: String,
 }
 
-/// A submodule whose store hasn't the commit it's to be recorded at, which its
-/// clone's copy on this disk has.
+/// A submodule whose store hasn't the commit it's to be recorded at, and its
+/// clone's copy on this disk, which that comes `from`. It's the store itself where
+/// there is no copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToBring {
     pub at: CheckoutAt,
@@ -877,6 +893,12 @@ pub struct ToBring {
     /// Whether a plan made once it's brought has the submodule come along. One that
     /// wouldn't is among what is [`left`](Plan::left), with why.
     pub follows: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct Lacking {
+    to_bring: Vec<ToBring>,
+    to_fetch: Vec<ToBring>,
 }
 
 /// What only the person can say, with what they can type or do to say it.
@@ -1111,7 +1133,7 @@ pub struct Plan<C: LeadsTo = CommitId> {
     changes: Vec<Change<C>>,
     relies_on: Vec<Relied>,
     left: Vec<Left>,
-    to_bring: Vec<ToBring>,
+    lacking: Lacking,
     afterwards: Vec<Afterwards<C>>,
 }
 
@@ -1337,14 +1359,14 @@ fn following<C: LeadsTo>(
         return Ok(Planned::Refused(why));
     }
     let (relies_on, by_the_one_before) = asking.relied_on();
-    let (beside, to_bring) = left_beside(asking, &changes)?;
+    let (beside, lacking) = left_beside(asking, &changes)?;
     left.extend(beside);
     let plan = Plan {
         to_make: draft.to_make,
         changes,
         relies_on,
         left,
-        to_bring,
+        lacking,
         afterwards,
     };
     Ok(Planned::Plan(Following {
@@ -2042,7 +2064,7 @@ pub fn taking_back(
     }
     with_submodules(&asking, &mut back)?;
     let relies_on = as_it_led.into_iter().chain(asking.relied_on().0).collect();
-    let (beside, to_bring) = left_beside(&asking, &back)?;
+    let (beside, lacking) = left_beside(&asking, &back)?;
     left.extend(beside);
     let said = went_by_themselves(&back)
         .into_iter()
@@ -2053,7 +2075,7 @@ pub fn taking_back(
         relies_on,
         changes: back,
         left,
-        to_bring,
+        lacking,
         afterwards: hooks,
     })
 }
@@ -2102,13 +2124,20 @@ impl<C: LeadsTo> Plan<C> {
         &self.left
     }
 
+    /// What the copy has, for [`bring_over`](crate::writer::Writer::bring_over).
     pub fn to_bring(&self) -> &[ToBring] {
-        &self.to_bring
+        &self.lacking.to_bring
+    }
+
+    /// What is nowhere on this disk, and is among what is [`left`](Self::left).
+    /// Once it's fetched into the copy, it can be brought over like the rest.
+    pub fn to_fetch(&self) -> &[ToBring] {
+        &self.lacking.to_fetch
     }
 
     /// What is left where the plan is written as it is, with nothing brought.
     pub(crate) fn left_as_it_is(&self) -> Vec<Left> {
-        let follow = self.to_bring.iter().filter(|it| it.follows);
+        let follow = self.lacking.to_bring.iter().filter(|it| it.follows);
         let follow = follow.map(|it| Left {
             thing: Thing::Checkout(it.at.clone()),
             why: format!(
@@ -2167,9 +2196,9 @@ impl<C: LeadsTo> Plan<C> {
         self.to_make = next.to_make;
         self.left.extend(next.left);
         self.left.retain(|left| !on_the_way.contains(left));
-        let (beside, to_bring) = left_beside(weave, &self.changes)?;
+        let (beside, lacking) = left_beside(weave, &self.changes)?;
         self.left.extend(beside);
-        self.to_bring = to_bring;
+        self.lacking = lacking;
         self.afterwards.extend(next.afterwards);
         afterwards::only_owed(&mut self.afterwards, &self.changes);
         if let Err(why) = afterwards::in_order(&mut self.afterwards) {
@@ -2240,7 +2269,7 @@ impl Plan<Commit> {
             changes,
             relies_on: relies_on.chain(asking.relied_on().0).collect(),
             left: self.left,
-            to_bring: self.to_bring,
+            lacking: self.lacking,
             afterwards: afterwards
                 .map(|it| it.map(&|commit: Commit| commit.once_made(made)))
                 .collect(),
@@ -2416,7 +2445,7 @@ impl<C: LeadsTo> fmt::Display for Plan<C> {
         for left in &self.left {
             writeln!(f, "left: {left}")?;
         }
-        for it in self.to_bring.iter().filter(|it| it.follows) {
+        for it in self.lacking.to_bring.iter().filter(|it| it.follows) {
             writeln!(f, "{} follows once it has {}", it.at, it.commit.short())?;
         }
         for afterwards in &self.afterwards {

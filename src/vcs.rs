@@ -55,8 +55,8 @@ pub use capability::{
     ProjectStore, RegistrationRepair, Removed, Repaired,
 };
 pub use checkouts::{
-    Bit, Bits, Files, FilesOnDisk, MakesCommits, OnDisk, Paths, Place, Places, ReadsCheckouts,
-    Stages, Stand, Stands, SubmoduleAt, SubmoduleBehind, ToMake, Tracked, WriteBit,
+    Bit, Bits, Files, FilesOnDisk, LacksCommit, MakesCommits, OnDisk, Paths, Place, Places,
+    ReadsCheckouts, Stages, Stand, Stands, SubmoduleAt, SubmoduleBehind, ToMake, Tracked, WriteBit,
     WritesCheckouts,
 };
 pub use clone_at::{AtPlace, CloneSeen, LinkText, Linked, LinkedAt, Look, StoreSeen, WholeClones};

@@ -262,8 +262,17 @@ pub struct SubmoduleBehind {
     pub commit: CommitId,
     /// Why it stays where it is, with what a person can run.
     pub stays: Option<String>,
-    /// Its clone's copy on this disk, which has the commit where its store hasn't.
-    pub lies_in: Option<StoreAt>,
+    /// Where its store hasn't the commit.
+    pub lacks: Option<LacksCommit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LacksCommit {
+    /// Its clone's copy on this disk, or its own store where there is none.
+    pub from: StoreAt,
+    pub is_there: bool,
+    /// Whether somebody's work keeps the submodule, whatever it lacks.
+    pub is_kept: bool,
 }
 
 /// Whether the files of a checkout can be written in, as its role has it.

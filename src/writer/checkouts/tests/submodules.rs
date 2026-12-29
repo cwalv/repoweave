@@ -5,9 +5,10 @@
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    use crate::plan::snapshot;
+    use crate::plan::{snapshot, HeadAt, ToBring};
     use crate::whose::change::StoreAt;
     use crate::writer::on_disk::sample::copy;
+    use std::slice;
 
     /// Where the submodule is, and what the person did in its folder.
     type Folder<'t> = (&'t str, Does<'t>);
@@ -811,12 +812,21 @@ mod tests {
         (member, to, CommitId::parse(&new).unwrap())
     }
 
+    fn store_of(at: &Path) -> StoreAt {
+        let dir = git(at, &["rev-parse", "--path-format=absolute", "--git-dir"]);
+        StoreAt(PathBuf::from(dir))
+    }
+
+    fn on_with_sub(weave: &Weave) -> BranchAt {
+        BranchAt {
+            store: weave.store("a"),
+            branch: RawRefName::new("with-sub"),
+        }
+    }
+
     fn to_that(weave: &Weave, at: &CheckoutAt, to: &CommitId) -> Plan {
         weave.plan(|draft| {
-            let on = BranchAt {
-                store: weave.store("a"),
-                branch: RawRefName::new("with-sub"),
-            };
+            let on = on_with_sub(weave);
             draft.brings(at.clone(), on, to.clone(), WriteBit::Writable, &[]);
         })
     }
@@ -832,31 +842,33 @@ mod tests {
         let told =
             format!("for the recorded one, {short}, is held nowhere here. To fetch it: git -C ");
         assert!(left.len() == 1 && left[0].contains(&told), "{left:?}");
+        let (a, sub) = (weave.dir.join("a").join(FOLDER), at.0.join(FOLDER));
+        let expected = ToBring {
+            at: snapshot::checkout_named(&CheckoutAt(sub.clone())),
+            store: store_of(&sub),
+            commit: new.clone(),
+            from: store_of(&a),
+            follows: true,
+        };
+        assert_eq!(plan.to_fetch(), slice::from_ref(&expected));
+        git(&sub, &["switch", "-q", "-c", "theirs"]);
+        assert!(!to_that(&weave, &at, &to).to_fetch()[0].follows);
+        git(&sub, &["checkout", "-q", "--detach"]);
 
-        let a = weave.dir.join("a").join(FOLDER);
         let fetch = ["fetch", "-q", "origin"];
         git(&a, &fetch);
         let plan = to_that(&weave, &at, &to);
         assert_eq!(left_of(&plan), Vec::<String>::new());
-        let sub = at.0.join(FOLDER);
-        let of = |at: &Path| {
-            let dir = git(at, &["rev-parse", "--path-format=absolute", "--git-dir"]);
-            StoreAt(PathBuf::from(dir))
-        };
-        let expected = crate::plan::ToBring {
-            at: snapshot::checkout_named(&CheckoutAt(sub.clone())),
-            store: of(&sub),
-            commit: new.clone(),
-            from: of(&a),
-            follows: true,
-        };
-        assert_eq!(plan.to_bring(), [expected]);
+        assert_eq!(
+            (plan.to_bring(), plan.to_fetch()),
+            (&[expected][..], &[][..])
+        );
         assert!(
             plan.to_string()
                 .contains(&format!("follows once it has {short}")),
             "{plan}"
         );
-        git(&sub, &["switch", "-q", "-c", "theirs"]);
+        git(&sub, &["switch", "-q", "theirs"]);
         let on_a_branch = to_that(&weave, &at, &to);
         assert!(!on_a_branch.to_bring()[0].follows);
         let left = left_of(&on_a_branch);
@@ -872,6 +884,42 @@ mod tests {
             said.contains(&format!("the recorded commit {short}, which")),
             "{said}"
         );
+    }
+
+    /// A clone's own checkout has no other copy.
+    #[test]
+    fn what_is_nowhere_here_follows_once_it_is_fetched_where_the_plan_says_and_brought_over() {
+        for is_its_clones_own in [false, true] {
+            let (_dir, weave) = made();
+            let (member, to, _) = in_a_workweave(&weave);
+            let source = member.0.with_file_name("source");
+            let (at, on) = match is_its_clones_own {
+                true => (
+                    CheckoutAt(weave.dir.join("a")),
+                    HeadAt::Lone(weave.store("a")),
+                ),
+                false => (member, on_with_sub(&weave).into()),
+            };
+            let plan = |weave: &Weave| {
+                weave.plan(|draft| {
+                    draft.brings(at.clone(), on.clone(), to.clone(), WriteBit::Writable, &[]);
+                })
+            };
+            let lacks = plan(&weave).to_fetch().to_vec();
+            assert_eq!(lacks.len(), 1);
+            assert_eq!(lacks[0].from == lacks[0].store, is_its_clones_own);
+            let fetch = ["fetch", "-q", source.to_str().unwrap()];
+            git(
+                &lacks[0].from.0,
+                &[&fetch[..], &[lacks[0].commit.as_str()]].concat(),
+            );
+            assert_eq!(weave.writer().bring_over(&lacks), []);
+            let plan = plan(&weave);
+            assert_eq!((plan.to_fetch(), plan.left()), (&[][..], &[][..]));
+            let went = weave.writer().write(&plan, &weave.typed("write")).this;
+            went.unwrap();
+            assert_eq!(head(&at.0.join(FOLDER)), lacks[0].commit.as_str());
+        }
     }
 
     #[test]

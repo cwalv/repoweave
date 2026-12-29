@@ -10,7 +10,9 @@ use super::{commit_id_printed, LOCAL_BRANCH_NAMESPACE};
 use super::{git_dir_link, GitDirLink};
 use crate::path_spelling::CanonicalPath;
 use crate::tree_path::TreePath;
-use crate::vcs::{CommitId, MidOperation, NestedStanding, StoppedKind, SubmoduleBehind, VcsError};
+use crate::vcs::{
+    CommitId, LacksCommit, MidOperation, NestedStanding, StoppedKind, SubmoduleBehind, VcsError,
+};
 use crate::whose::change::StoreAt;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -161,14 +163,17 @@ pub(super) fn behind(
     standing.is_named |= was == Some(standing.at.as_str());
     let store = open_store(dest)?.shared_dir().to_path_buf();
     let copy = canonical_copy_of(&topology::of(dest)?.git_dir);
-    let lies_in =
-        copy.filter(|copy| standing.apart.is_none() && copy.is_dir() && has(copy, &commit));
+    let from = copy.filter(|copy| copy.is_dir());
+    let from = from.unwrap_or_else(|| store.clone());
+    let lacks = standing.apart.is_none();
+    let is_there = lacks && has(&from, &commit);
     let in_it = format!("git -C {}", crate::workspace::quoted(dest));
     let to_move = format!(
         "To move it: {in_it} checkout --detach --no-recurse-submodules --no-overwrite-ignore {commit}"
     );
     let (stands, at) = (standing.distance(), &standing.at);
     let keeps = keeps(dest, &standing)?;
+    let is_kept = keeps.is_some();
     let stays = match keeps {
         Some(Keeps::Stopped(stopped)) => Some(format!(
             "the submodule stays {stands}, for a {} is stopped in it. How it ends: {in_it} status",
@@ -179,7 +184,7 @@ pub(super) fn behind(
              it: {in_it} branch <branch> {at}",
             at.short()
         )),
-        _ if standing.apart.is_none() && lies_in.is_none() => Some(format!(
+        _ if lacks && !is_there => Some(format!(
             "the submodule stays at {}, for the recorded one, {}, is held nowhere here{}",
             at.short(),
             commit.short(),
@@ -204,6 +209,10 @@ pub(super) fn behind(
         store: StoreAt(store),
         commit,
         stays,
-        lies_in: lies_in.map(|copy| StoreAt(CanonicalPath::of(&copy).into_path_buf())),
+        lacks: lacks.then(|| LacksCommit {
+            from: StoreAt(CanonicalPath::of(&from).into_path_buf()),
+            is_there,
+            is_kept,
+        }),
     }))
 }
