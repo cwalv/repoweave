@@ -747,7 +747,8 @@ fn written<T>(
         takes_back: None,
         goes_on_from: None,
     };
-    crate::setter::written(&writer, &typed, look)
+    let written = crate::setter::written(&writer, &typed, look)?;
+    Ok((written.came, written.ended))
 }
 
 /// Have the record go of a branch that no repo has any more, and the settings that
