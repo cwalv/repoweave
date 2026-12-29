@@ -231,7 +231,7 @@ impl HeadAt {
 
 /// A checkout that stays where it is, whose head moves with its files and index:
 /// the branch it's on, its own HEAD where it's on none, or, where it
-/// [`switches`](Self::switches), its HEAD from the one to the other.
+/// switches, its HEAD from the one to the other.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OfCheckout<C = CommitId> {
     pub(crate) at: CheckoutAt,
