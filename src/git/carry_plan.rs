@@ -16,6 +16,7 @@ use super::scratch::Scratch;
 use super::{git_command, GitVcs, DERIVED_CONTENT_DRIVER_CONFIG_KEY, DERIVED_CONTENT_DRIVER_NAME};
 use crate::path_spelling::{printed_path, resolve};
 use crate::vcs::{CommitId, VcsError};
+use crate::whose::moves::first_non_folder;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -1385,24 +1386,8 @@ pub(super) fn standing_in_the_way(
         .iter()
         .filter(|(path, entry)| !from.contains_key(*path) && !entry.is_gitlink())
         .filter(|(path, _)| in_the_way(checkout, path, &index, &removed, ignorecase))
-        .filter_map(|(path, _)| first_standing(checkout, path))
+        .map(|(path, _)| first_non_folder(checkout, path).unwrap_or_else(|| path.clone()))
         .collect())
-}
-
-/// The first place along `path`, from the top, that is not a folder of the
-/// checkout itself: a file or a link stands there, and what lies behind a link
-/// is not at `path`. Where every folder stands, the deepest.
-fn first_standing(checkout: &Path, path: &str) -> Option<String> {
-    let mut deepest = None;
-    for (end, _) in path.match_indices('/').chain([(path.len(), "")]) {
-        let place = &path[..end];
-        match checkout.join(place).symlink_metadata() {
-            Ok(meta) if meta.is_dir() => deepest = Some(place),
-            Ok(_) => return Some(place.to_owned()),
-            Err(_) => break,
-        }
-    }
-    deepest.map(str::to_owned)
 }
 
 /// Whether something the write would replace stands at `path` or where its

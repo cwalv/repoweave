@@ -11,6 +11,19 @@ use crate::vcs::{CommitId, Held, HeldWhy, OnTheWay, Vcs, VcsError};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+/// The first place along `path`, from the top, where a file or a link stands
+/// in the checkout at `dir`: what lies behind a link is not at `path`.
+pub(crate) fn first_non_folder(dir: &Path, path: &str) -> Option<String> {
+    let above = path.match_indices('/').map(|(end, _)| &path[..end]);
+    let mut places = above.chain([path]);
+    places
+        .find(|place| {
+            let stands = dir.join(place).symlink_metadata();
+            stands.is_ok_and(|meta| !meta.is_dir())
+        })
+        .map(str::to_owned)
+}
+
 /// Judge what a move of the checkout at `dir`, whose files stand at `from`,
 /// writes over or takes away. `has_edits` is whether it was seen to have any;
 /// `files` tells which of them rwv generates, where they are a project's.
@@ -136,6 +149,11 @@ pub(crate) fn judged(
             path: at.path.clone(),
             why,
         }));
+    }
+    for in_the_way in held.iter_mut().filter(|h| h.why == HeldWhy::InTheWay) {
+        if let Some(place) = first_non_folder(dir, &in_the_way.path) {
+            in_the_way.path = place;
+        }
     }
     held.sort_by(|a, b| a.path.cmp(&b.path));
     held.dedup_by(|a, b| a.path == b.path);
