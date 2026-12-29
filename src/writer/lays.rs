@@ -89,15 +89,16 @@ impl Run<'_, '_> {
             .map_err(|e| said(disk::said(&e)))
     }
 
-    /// Forget what this run said, which had `claimed` those folders. What it
-    /// `entered` its entry has taken over.
+    /// Let go of what this run said, which had `claimed` those folders. What it
+    /// `entered` its entry has taken over, and [`forget_what_was_laid`] is of its end.
+    ///
+    /// [`forget_what_was_laid`]: Self::forget_what_was_laid
     pub(super) fn lays_no_more(&self, entered: bool, claimed: &[Aside]) {
         let Some(Laying { id, claim }) = self.laying.take() else {
             return;
         };
-        match entered {
-            true => drop(self.forget_what_was_laid(&id)),
-            false => drop(self.clear_what_was_laid(&id, Some(claimed))),
+        if !entered {
+            let _ = self.clear_what_was_laid(&id, Some(claimed));
         }
         let _ = self.effects.make("release", |by| disk::release(by, claim));
     }
@@ -145,15 +146,20 @@ impl Run<'_, '_> {
         }
         let is_gone = note.root != self.entries.root || self.clear_all_of(id, &note, claimed);
         if is_gone {
-            let _ = self.forget_what_was_laid(id);
+            self.forget_what_was_laid(id);
         }
         Ok(())
     }
 
-    fn forget_what_was_laid(&self, id: &str) -> std::io::Result<()> {
+    /// An entry that ends does so while it still stands: alone, the note would wait for
+    /// folders that the entry knows never to come.
+    pub(super) fn forget_what_was_laid(&self, id: &str) {
         let file = self.entries.note_of(id);
-        self.effects
-            .make("forget what was laid", |by| disk::clear(by, &file))
+        if !matches!(disk::exists(&file), Ok(false)) {
+            let _ = self
+                .effects
+                .make("forget what was laid", |by| disk::clear(by, &file));
+        }
     }
 
     /// Whether nothing is left. A folder on a disk that isn't there may come back,
@@ -682,15 +688,32 @@ mod tests {
             let (_dir, weave) = made();
             let plan = makes(&weave, "../beside", &["b", "keeps"]);
             cut_short(&weave, &plan, what, 1);
-            let stands = weave.entry_files().len();
-            assert_eq!(stands, usize::from(what != "forget what was laid"));
+            assert_eq!(weave.entry_files().len(), 1);
             assert!(!notes(&weave).is_empty());
             let (_, left, before) = write(&weave, &only_a_file(&weave));
-            assert_eq!((left, before.len()), (Vec::new(), stands), "{what}");
+            assert_eq!((left, before.len()), (Vec::new(), 1), "{what}");
             let sides = weave.sides_of(plan.changes());
             assert_eq!(sides, [Side::To, Side::To], "{what}");
             assert_eq!(waiting(&weave), 0, "{what}");
             assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{what}");
+        }
+    }
+
+    #[test]
+    fn the_note_of_a_run_goes_with_its_entry_where_a_folder_it_was_to_lay_in_never_comes() {
+        for by_word in [false, true] {
+            let (_dir, weave) = made();
+            let plan = makes(&weave, "far/off", &["b"]);
+            cut_short(&weave, &plan, "bring the checkout to its place", 1);
+            std::fs::remove_dir_all(weave.dir.join("b")).unwrap();
+            if by_word {
+                let id = weave.entry_files().remove(0);
+                let id = id.file_stem().unwrap().to_str().unwrap().to_owned();
+                weave.writer().end_by_word(&id).unwrap();
+                std::fs::remove_dir_all(weave.dir.join("far")).unwrap();
+            }
+            write(&weave, &only_a_file(&weave));
+            assert_eq!(notes(&weave), Vec::<PathBuf>::new(), "by word: {by_word}");
         }
     }
 
