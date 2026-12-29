@@ -311,6 +311,7 @@ mod tests {
     }
 
     /// Git's own repair finds it again, with what only its record leads to.
+    #[cfg(unix)]
     #[test]
     fn one_that_somebody_takes_along_after_a_kill_is_left_and_nothing_holds_its_record() {
         for goes_back in [false, true] {
