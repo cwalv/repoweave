@@ -1071,10 +1071,12 @@ mod an_entry_that_stops_every_writing_command {
     }
 }
 
+#[cfg(unix)]
 fn wrapper_file(w: &PushWorkspace) -> Option<String> {
     std::fs::read_to_string(project(w).join(".cargo/config.toml")).ok()
 }
 
+#[cfg(unix)]
 fn sets_wrapper(w: &PushWorkspace, value: &str) {
     let toml = format!("\"{value}\"");
     succeeded(&run(
