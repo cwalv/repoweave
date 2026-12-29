@@ -109,6 +109,8 @@ command that writes there, and a link of yours at the weave root, a change of yo
 `rwv`'s part of a file or a file each weave generates for itself with settings of yours in
 it is named and stays, exit 3. The output says what it said. A file that `rwv` writes beside `rwv.toml` and that no commit has yet, such as `<project>.code-workspace`, goes into the same commit.
 
+`rwv doctor` no longer names the log of what the writer did, `refs/rwv/entries/log`, as an unrecognized starting state, and `--drop-unrecognized-refs` no longer takes it.
+
 They no longer ask which branch the project repo is on or whether its branch has a record:
 in a project repo on no branch, or on a branch no record names, the change is committed
 there, and the output says that no branch leads to that commit; they were refused. A value
