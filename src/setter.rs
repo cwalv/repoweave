@@ -13,6 +13,7 @@ use crate::activate::ActivateOptions;
 use crate::integration_runner::{left_without, missing_active_members};
 use crate::manifest::{Manifest, ProjectName, RepoPath};
 use crate::manifest_commit;
+use crate::member_files::InOneLook;
 use crate::open_entries::{not_written, tell_all_ended, tell_left};
 use crate::path_spelling::shell_word;
 use crate::plan::afterwards::Does;
@@ -571,8 +572,9 @@ impl ProjectAt<'_> {
         step: &Step<'_>,
     ) -> anyhow::Result<Beside> {
         let session = &WorkspaceSession::new(self.root);
+        let members = &InOneLook::new(asking);
         let to =
-            |then| ProjectFiles::new(self.vcs, session, self.project, was, then).reading(asking);
+            |then| ProjectFiles::new(self.vcs, session, self.project, was, then).reading(members);
         let (in_commit, on_disk) = (to(committed), to(file));
         let missing = missing_active_members(self.root, file.iter_entries());
         let lacks_a_member = !missing.is_empty();
@@ -1296,6 +1298,21 @@ mod tests {
 
         for stands in weave.stands("package.json") {
             assert!(stands.contains("github/acme/lib/packages/*"), "{stands}");
+        }
+    }
+
+    #[test]
+    fn a_members_manifest_that_is_made_during_the_look_is_planned_from() {
+        let weave = Weave::made();
+        let lib = weave.root.join(LIB);
+        std::fs::create_dir_all(&lib).unwrap();
+        let theirs = "{\"name\": \"lib\"}\n";
+        let save = || std::fs::write(lib.join("package.json"), theirs).unwrap();
+
+        weave.set_while(&SavesAs::it_asks("keep_tree", &save));
+
+        for stands in weave.stands("package.json") {
+            assert!(stands.contains(LIB), "{stands}");
         }
     }
 

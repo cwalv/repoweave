@@ -7,6 +7,8 @@ use crate::plan::snapshot::{said, Snapshot};
 use crate::plan::{Content, FileAt};
 use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, PathAt};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -62,6 +64,32 @@ impl ReadsFiles for Snapshot<'_> {
             }
         }
         Err(io::Error::other(format!("{} leads nowhere", at.display())))
+    }
+}
+
+/// Each place looked at once. Made for one look, for it never sees what comes or
+/// goes afterwards.
+pub(crate) struct InOneLook<'a> {
+    reads: &'a dyn ReadsFiles,
+    stands: RefCell<HashMap<PathBuf, bool>>,
+}
+
+impl<'a> InOneLook<'a> {
+    pub(crate) fn new(reads: &'a dyn ReadsFiles) -> Self {
+        let stands = RefCell::default();
+        Self { reads, stands }
+    }
+}
+
+impl ReadsFiles for InOneLook<'_> {
+    fn bytes(&self, at: &Path) -> io::Result<Option<Vec<u8>>> {
+        self.reads.bytes(at)
+    }
+
+    fn stands(&self, at: &Path) -> bool {
+        let mut stands = self.stands.borrow_mut();
+        let stands = stands.entry(at.to_path_buf());
+        *stands.or_insert_with(|| self.reads.stands(at))
     }
 }
 
@@ -126,5 +154,34 @@ impl<'a> MemberFiles<'a> {
     /// Where `path` lies, to tell one place from another.
     pub fn place(&self, path: &str) -> CanonicalPath {
         CanonicalPath::of(&self.at(path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Asked(RefCell<Vec<PathBuf>>);
+
+    impl ReadsFiles for Asked {
+        fn bytes(&self, at: &Path) -> io::Result<Option<Vec<u8>>> {
+            self.0.borrow_mut().push(at.to_path_buf());
+            Ok((at == Path::new("there")).then(Vec::new))
+        }
+    }
+
+    #[test]
+    fn one_look_asks_once_for_each_place_and_the_next_asks_again() {
+        let asked = Asked::default();
+        for _ in 0..2 {
+            let look = InOneLook::new(&asked);
+            for _ in 0..3 {
+                assert!(look.stands(Path::new("there")));
+                assert!(!look.stands(Path::new("gone")));
+            }
+        }
+        let asked = asked.0.into_inner();
+        assert_eq!(asked, ["there", "gone", "there", "gone"].map(PathBuf::from));
     }
 }
