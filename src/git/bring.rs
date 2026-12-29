@@ -56,7 +56,7 @@ fn refused(dir: &Path, why: Why, now: Option<CheckoutView>) -> VcsError {
     }
 }
 
-fn is_ancestor(dir: &Path, a: &CommitId, b: &CommitId) -> Result<bool, VcsError> {
+pub(super) fn is_ancestor(dir: &Path, a: &CommitId, b: &CommitId) -> Result<bool, VcsError> {
     let out = super::git_command()
         .args(["merge-base", "--is-ancestor", a.as_str(), b.as_str()])
         .current_dir(dir)

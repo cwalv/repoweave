@@ -7,7 +7,7 @@ mod tests {
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{Draft, Otherwise, Planned};
     use crate::vcs::{CommitId, RawRefName, WriteBit};
-    use crate::whose::change::{BranchAt, RefAt, StoreAt};
+    use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt};
     use crate::writer::effects::Watch;
     use crate::writer::entry::Needs;
     use crate::writer::making::tests::Project;
@@ -101,20 +101,31 @@ mod tests {
                 assert!(went.this.is_ok(), "{went:?}");
             }
             "asks" | "brings" => {
-                let (at, on, to) = (
-                    weave.member(),
-                    weave.members_branch(),
-                    weave.commit("a", "after"),
-                );
-                let otherwise = Otherwise::default();
+                let b = weave.dir.join("b");
+                let main = (weave.store("b"), RawRefName::new("main"));
+                let (at, on, to) = match b.join(SUBMODULE).exists() {
+                    true => (
+                        CheckoutAt(b.clone()),
+                        BranchAt {
+                            store: main.0,
+                            branch: main.1,
+                        },
+                        CommitId::parse(&git(&b, &["rev-parse", "refs/x/moves-it"])).unwrap(),
+                    ),
+                    false => (
+                        weave.member(),
+                        weave.members_branch(),
+                        weave.commit("a", "after"),
+                    ),
+                };
                 let planned = crate::plan::planned(&writer.snapshot(), &|now, mut draft| {
+                    let brings = |draft: &mut Draft<CommitId>| {
+                        draft.brings(at.clone(), on.clone(), to.clone(), WriteBit::Writable, &[]);
+                    };
                     if deed == "asks" {
-                        assert_eq!(
-                            now.why_not_brought(&at, &on.clone().into(), &to, &otherwise),
-                            None
-                        );
+                        assert_eq!(now.why_not(&at, &brings), None);
                     }
-                    draft.brings(at.clone(), on.clone(), to.clone(), WriteBit::Writable, &[]);
+                    brings(&mut draft);
                     Ok(Planned::Plan(draft))
                 });
                 assert!(matches!(planned, Ok(Planned::Plan(_))), "{planned:?}");
@@ -146,6 +157,8 @@ mod tests {
         weave: Weave,
         size: Size,
     }
+
+    const SUBMODULE: &str = "in-it";
 
     impl Counted {
         fn new(size: Size, storage: &[&str]) -> Self {
@@ -223,6 +236,23 @@ mod tests {
         [write, undo, killed.gits("end")]
     }
 
+    /// "b" has one whose recorded commit `refs/x/moves-it` moves.
+    fn with_a_submodule(weave: &Path) {
+        let (b, from) = (weave.join("b"), weave.join("m0"));
+        let add = ["-c", "protocol.file.allow=always", "submodule", "-q", "add"];
+        let from = from.to_str().unwrap();
+        git(&b, &[&add[..], &[from, SUBMODULE]].concat());
+        git(&b, &["commit", "-q", "-m", "has it"]);
+        let sub = b.join(SUBMODULE);
+        git(&sub, &["checkout", "-q", "--detach"]);
+        let was = git(&sub, &["rev-parse", "HEAD"]);
+        git(&sub, &["commit", "-q", "--allow-empty", "-m", "goes on"]);
+        git(&b, &["commit", "-q", "-a", "-m", "moves it"]);
+        git(&b, &["update-ref", "refs/x/moves-it", "HEAD"]);
+        git(&b, &["reset", "-q", "--hard", "HEAD^"]);
+        git(&sub, &["checkout", "-q", &was]);
+    }
+
     #[test]
     fn to_ask_whether_a_checkout_can_be_brought_starts_no_git_twice() {
         let size = Size { stores: 1, refs: 1 };
@@ -230,6 +260,11 @@ mod tests {
         let brings = by_step(&counted.gits("brings"));
         assert!(brings.len() > 5, "{brings:?}");
         assert_eq!(by_step(&counted.gits("asks")), brings);
+        with_a_submodule(&counted.weave.dir);
+        let with_it = by_step(&counted.gits("brings"));
+        let reads_it = |(row, _): &(String, usize)| row.contains(".gitmodules");
+        assert!(with_it.iter().any(reads_it), "{with_it:?}");
+        assert_eq!(by_step(&counted.gits("asks")), with_it);
     }
 
     #[test]

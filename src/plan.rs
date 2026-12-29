@@ -1004,7 +1004,7 @@ impl<C: LeadsTo> Draft<C> {
     /// Have the checkout at `at`, which `leaves` that and lets it stand, be `on`
     /// this from then on, with its files. A branch it comes with needs no
     /// [`moves`](Self::moves) beside it. That it may leave a commit no branch has is
-    /// for the planner to see, by [`why_not_switched`](Snapshot::why_not_switched).
+    /// for the planner to see, by [`why_not`](Snapshot::why_not).
     pub fn switches(&mut self, at: CheckoutAt, leaves: impl Into<HeadAt>, on: On, bit: WriteBit) {
         self.leads.push(Leads::Switch(at, leaves.into(), on, bit));
     }
@@ -1651,20 +1651,22 @@ impl OfCheckout<Commit> {
     }
 }
 
-/// Why a checkout is better left on what it's on.
+/// Why a checkout is better left as it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NotSwitched {
-    /// [`Draft::switches`] would be refused.
-    For(String),
+pub enum WhyNot {
+    /// The plan would be refused, and says this, but for the checkout's name where
+    /// that comes first.
+    Refused(String),
     /// It would be done, and leave a commit that no branch, tag or remote's branch
-    /// has. Whether that is a person's or a pin, the planner knows.
+    /// has, and that the one it comes to isn't built on. Whether that is a person's
+    /// or a pin, the planner knows.
     Leaves(CommitId),
 }
 
-impl fmt::Display for NotSwitched {
+impl fmt::Display for WhyNot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::For(why) => f.write_str(why),
+            Self::Refused(why) => f.write_str(why),
             Self::Leaves(commit) => write!(
                 f,
                 "it's on no branch, and no branch, tag or remote's branch holds {}, which it's at",
@@ -1675,43 +1677,47 @@ impl fmt::Display for NotSwitched {
 }
 
 impl Snapshot<'_> {
-    /// Why the checkout at `at` is to stay on what it `leaves` rather than come to
-    /// be `on` that, `None` where nothing speaks for it. It names no checkout, to
-    /// be said of this one.
-    pub fn why_not_switched(
+    /// What a plan of these `calls` alone, all of them for the checkout at `at`,
+    /// would come to grief on, `None` where nothing speaks against them. What they
+    /// come to beside others only the whole plan can tell. What this asks isn't
+    /// asked again for that.
+    pub fn why_not<C: LeadsTo>(
         &self,
         at: &CheckoutAt,
-        leaves: &HeadAt,
-        on: &On,
-    ) -> Option<NotSwitched> {
-        let of = match switched::<CommitId>(self, at, leaves, on) {
-            Ok(Ok(it)) => it.head.from,
-            Ok(Err(why)) => return Some(NotSwitched::For(why)),
-            Err(unread) => return Some(NotSwitched::For(snapshot::said(&unread))),
+        calls: &dyn Fn(&mut Draft<C>),
+    ) -> Option<WhyNot> {
+        let at = snapshot::checkout_named(at);
+        let alone = following(self, &|_, mut draft| {
+            calls(&mut draft);
+            Ok(Planned::Plan(draft))
+        });
+        let why = match alone.map(|it| it.map(|it| it.plan.changes)) {
+            Ok(Planned::Plan(changes)) => return self.leaves(&at, changes),
+            Ok(Planned::Refused(why)) => why,
+            Ok(Planned::Questions(_) | Planned::Lacks(_)) => unreachable!("calls ask nobody"),
+            Err(unread) => snapshot::said(&unread),
         };
-        let holds_it = matches!(on, On::New(_, commit) if *commit == of.commit);
-        if of.branch.is_some() || holds_it {
-            return None;
-        }
-        match self.is_named(leaves.store(), &of.commit) {
-            Ok(true) => None,
-            Ok(false) => Some(NotSwitched::Leaves(of.commit)),
-            Err(why) => Some(NotSwitched::For(why)),
-        }
+        let unnamed = why.strip_prefix(&format!("{at}: ")).map(str::to_owned);
+        Some(WhyNot::Refused(unnamed.unwrap_or(why)))
     }
 
-    /// Why [`Draft::brings_otherwise`] would be refused with the same, `None`
-    /// where it wouldn't be by itself. What this asks isn't asked again for it.
-    pub fn why_not_brought<C: LeadsTo>(
-        &self,
-        at: &CheckoutAt,
-        head: &HeadAt,
-        to: &C,
-        otherwise: &Otherwise,
-    ) -> Option<String> {
-        match brought(self, at, head, to, otherwise) {
-            Ok(it) => it.err(),
-            Err(unread) => Some(snapshot::said(&unread)),
+    fn leaves<C: LeadsTo>(&self, at: &CheckoutAt, changes: Vec<Change<C>>) -> Option<WhyNot> {
+        let head = changes.into_iter().find_map(|change| match change {
+            Change::Checkout(it) if it.at == *at => Some(it.head),
+            _ => None,
+        })?;
+        let (from, to) = (head.from.commit.into(), head.to.commit.into());
+        let (None, Commit::There(from)) = (head.from.branch, from) else {
+            return None;
+        };
+        let is_built_on_it = match to {
+            Commit::There(to) => self.is_built_on(&head.at, &to, &from),
+            Commit::New(_) => Ok(false),
+        };
+        match is_built_on_it.and_then(|is| Ok(is || self.is_named(&head.at, &from)?)) {
+            Ok(true) => None,
+            Ok(false) => Some(WhyNot::Leaves(from)),
+            Err(why) => Some(WhyNot::Refused(why)),
         }
     }
 
@@ -2426,7 +2432,7 @@ mod tests {
     use crate::manifest::RepoPath;
     use crate::whose::change::RootAt;
     use crate::whose::change::{CheckoutAt, PathAt, Region};
-    use crate::writer::on_disk::sample::{plan_of, text, Kind, Weave};
+    use crate::writer::on_disk::sample::{git, plan_of, text, Kind, Weave};
     use snapshot::{Answer, Seen};
     use std::cell::Cell;
 
@@ -2452,6 +2458,121 @@ mod tests {
             assert_ne!(back, changes);
             assert_eq!(back[0].thing(), changes.last().unwrap().thing());
             assert_eq!(reversed(back), changes);
+        }
+    }
+
+    type Deed<'c> = dyn Fn(&Path) + 'c;
+    type Calls<'c> = dyn Fn(&Snapshot<'_>, &Weave, &mut Draft<CommitId>) + 'c;
+
+    #[test]
+    fn what_speaks_against_calls_is_what_a_plan_of_them_is_refused_with() {
+        let new = |weave: &Weave, on| NewCheckout {
+            at: CheckoutAt(weave.dir.join("new")),
+            on,
+            bit: WriteBit::Writable,
+            submodules: false,
+        };
+        let of_b = |weave: &Weave, name: &str| BranchAt {
+            store: weave.store("b"),
+            branch: crate::vcs::RawRefName::new(name),
+        };
+        let cases: [(&str, &str, &Deed<'_>, &Calls<'_>); 6] = [
+            (
+                "seat/member",
+                "changes: it was changed",
+                &|at| std::fs::write(at.join("changes"), "theirs").unwrap(),
+                &|_, weave, draft| {
+                    let (on, to) = (weave.members_branch(), weave.commit("a", "after"));
+                    draft.brings(weave.member(), on, to, WriteBit::Writable, &[]);
+                },
+            ),
+            (
+                "c",
+                "it's sparse",
+                &|at| drop(git(at, &["config", "core.sparseCheckout", "true"])),
+                &|_, weave, draft| {
+                    let at = CheckoutAt(weave.dir.join("c"));
+                    draft.has_files(at, weave.store("c"), WriteBit::ReadOnly);
+                },
+            ),
+            (
+                "b",
+                "a bisect is stopped in it",
+                &|at| drop(git(at, &["bisect", "start"])),
+                &|_, weave, draft| {
+                    let (at, store) = (CheckoutAt(weave.dir.join("b")), weave.store("b"));
+                    let on = On::None(store.clone(), weave.commit("b", "one"));
+                    let main = of_b(weave, "main");
+                    draft.switches(at.clone(), main, on, WriteBit::ReadOnly);
+                    draft.has_files(at, store, WriteBit::ReadOnly);
+                },
+            ),
+            (
+                "new",
+                "a file stands there",
+                &|at| std::fs::write(at, "theirs").unwrap(),
+                &|_, weave, draft| {
+                    let on = On::None(weave.store("b"), weave.commit("b", "one"));
+                    draft.makes_checkout(new(weave, on));
+                },
+            ),
+            (
+                "new",
+                "is in use in",
+                &|at| {
+                    let place = at.with_file_name("elsewhere");
+                    let place = place.to_str().unwrap();
+                    let b = at.with_file_name("b");
+                    git(&b, &["worktree", "add", "-q", place, "joins"]);
+                },
+                &|_, weave, draft| {
+                    draft.makes_checkout(new(weave, On::Standing(of_b(weave, "joins"))));
+                },
+            ),
+            (
+                "leaves",
+                "it's locked",
+                &|at| drop(git(at, &["worktree", "lock", at.to_str().unwrap()])),
+                &|now, weave, draft| {
+                    let at = CheckoutAt(weave.dir.join("leaves"));
+                    let goes = now.checkout_that_goes(&at, &weave.store("b"));
+                    draft.takes_checkout_away(goes.unwrap());
+                },
+            ),
+        ];
+        for (at, why, deed, calls) in cases {
+            let (_dir, weave) = weave();
+            let at = CheckoutAt(weave.dir.join(at));
+            let against = |now: &Snapshot<'_>| {
+                now.why_not(&at, &|draft: &mut Draft<CommitId>| {
+                    calls(now, &weave, draft)
+                })
+            };
+            assert_eq!(against(&weave.writer().snapshot()), None, "{why}");
+            deed(&at.0);
+            let alone = planned::<CommitId>(&weave.writer().snapshot(), &|now, mut draft| {
+                calls(now, &weave, &mut draft);
+                Ok(Planned::Plan(draft))
+            });
+            let Planned::Refused(refused) = alone.unwrap() else {
+                panic!("{why}: it was planned");
+            };
+            let beside = made(planned::<CommitId>(
+                &weave.writer().snapshot(),
+                &|now, mut draft| {
+                    let Some(WhyNot::Refused(said)) = against(now) else {
+                        panic!("{why}: nothing speaks against it");
+                    };
+                    assert!(said.contains(why), "{why}: {said}");
+                    assert!(
+                        [format!("{at}: {said}"), said].contains(&refused),
+                        "{refused}"
+                    );
+                    draft.moves(weave.branch("a", "goes"), None);
+                    Ok(Planned::Plan(draft))
+                },
+            ));
+            assert_eq!(beside.changes().len(), 1);
         }
     }
 

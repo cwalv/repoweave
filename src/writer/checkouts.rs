@@ -396,7 +396,7 @@ mod tests {
     use crate::plan::afterwards::Ground;
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{
-        planned_after, Bytes, Change, Draft, FileAt, OfCheckout, Otherwise, Plan, Planned,
+        planned_after, Bytes, Change, Draft, FileAt, OfCheckout, Otherwise, Plan, Planned, WhyNot,
     };
     use crate::tree_path::TreePath;
     use crate::vcs::{CommitId, OnDisk, RawRefName, Stands, Tracked, WriteBit};
@@ -1246,7 +1246,11 @@ mod tests {
             let writer = weave.writer();
             let now = writer.snapshot();
             let asks = |now: &Snapshot<'_>, otherwise: &Otherwise| {
-                now.why_not_brought(&at, &main_of_b(&weave).into(), &to, otherwise)
+                now.why_not(&at, &|draft: &mut Draft<CommitId>| {
+                    let (to, otherwise) = (to.clone(), otherwise.clone());
+                    let on = main_of_b(&weave);
+                    draft.brings_otherwise(at.clone(), on, to, WriteBit::Writable, &[], otherwise);
+                })
             };
             assert_eq!(asks(&now, &otherwise), None);
             changes(&at.0, &mut otherwise);
@@ -1255,7 +1259,10 @@ mod tests {
                 panic!("{said}: it was planned");
             };
             assert!(why.contains(said), "{said}: {why}");
-            assert_eq!(asks(&writer.snapshot(), &otherwise), Some(why));
+            let named = format!("{at}: ");
+            let why = why.strip_prefix(&named).map_or(why.clone(), str::to_owned);
+            let asked = asks(&writer.snapshot(), &otherwise);
+            assert_eq!(asked, Some(WhyNot::Refused(why)));
             assert_eq!(everything(&at.0), before, "{said}");
         }
     }

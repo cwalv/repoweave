@@ -206,7 +206,8 @@ impl Run<'_, '_> {
 pub(super) mod tests {
     use super::*;
     use crate::plan::linked::On;
-    use crate::plan::{Change, Draft, HeadAt, NotSwitched, Plan, Planned};
+    use crate::plan::snapshot::Snapshot;
+    use crate::plan::{Change, Draft, HeadAt, Plan, Planned, WhyNot};
     use crate::vcs::{CommitId, RawRefName, WriteBit};
     use crate::whose::change::StoreAt;
     use crate::writer::effects::Watch;
@@ -625,7 +626,7 @@ pub(super) mod tests {
                 };
                 let on = stage.on(way);
                 let now = weave.writer().snapshot();
-                let said = now.why_not_switched(&stage.at, &leaves, &on);
+                let said = why_not_switched(&now, &stage, &leaves, &on);
                 let said = said.map(|said| said.to_string()).unwrap_or_default();
                 assert!(said.starts_with(why), "{way:?}: {said}");
                 let Planned::Refused(refused) = planned(&weave, &stage, &leaves, &on) else {
@@ -635,6 +636,17 @@ pub(super) mod tests {
                 assert_eq!(stage.state(), before, "{why}");
             }
         }
+    }
+
+    fn why_not_switched(
+        now: &Snapshot<'_>,
+        stage: &Stage,
+        leaves: &HeadAt,
+        on: &On,
+    ) -> Option<WhyNot> {
+        now.why_not(&stage.at, &|draft: &mut Draft<CommitId>| {
+            draft.switches(stage.at.clone(), leaves.clone(), on.clone(), Writable);
+        })
     }
 
     #[test]
@@ -653,13 +665,13 @@ pub(super) mod tests {
             does(&stage.at.0);
             let now = weave.writer().snapshot();
             let (own, other) = (stage.leaves(Way::ToAnother), stage.on(Way::ToAnother));
-            let switched = now.why_not_switched(&stage.at, &own, &other);
+            let switched = why_not_switched(&now, &stage, &own, &other);
             let to = stage.commit(OTHER);
-            let brought = now.why_not_brought(&stage.at, &own, &to, &Default::default());
-            let brought = brought.unwrap();
-            let named = format!("{}: ", stage.at);
-            let said = brought.strip_prefix(&named).unwrap();
-            assert_eq!(switched.unwrap().to_string(), said);
+            let brought = now.why_not(&stage.at, &|draft| {
+                draft.brings(stage.at.clone(), own.clone(), to.clone(), Writable, &[]);
+            });
+            assert_eq!(switched, brought);
+            let said = brought.unwrap().to_string();
             let told = "changes: it has something staged that isn't committed yet. To look at it: ";
             let run = said.strip_prefix(told).unwrap();
             let shown = crate::test_env::command("sh").args(["-c", run]).output();
@@ -732,7 +744,7 @@ pub(super) mod tests {
         let why = |on: &On| {
             let leaves = HeadAt::Lone(stage.store.clone());
             let now = weave.writer().snapshot();
-            now.why_not_switched(&stage.at, &leaves, on)
+            why_not_switched(&now, &stage, &leaves, on)
         };
         let other = On::Standing(stage.branch(OTHER));
         assert_eq!(why(&other), None);
@@ -741,7 +753,23 @@ pub(super) mod tests {
             &["commit", "-q", "--allow-empty", "-m", "alone"],
         );
         let alone = stage.commit("HEAD");
-        assert_eq!(why(&other), Some(NotSwitched::Leaves(alone.clone())));
+        let is_left = Some(WhyNot::Leaves(alone.clone()));
+        assert_eq!(why(&other), is_left);
+        let brought = |to: &CommitId| {
+            let now = weave.writer().snapshot();
+            now.why_not(&stage.at, &|draft| {
+                let head = HeadAt::Lone(stage.store.clone());
+                draft.brings(stage.at.clone(), head, to.clone(), Writable, &[]);
+            })
+        };
+        assert_eq!(brought(&stage.commit(OTHER)), is_left);
+        let elsewhere = weave.dir.join("elsewhere");
+        let elsewhere = ["worktree", "add", "-q", elsewhere.to_str().unwrap(), "HEAD"];
+        git(&stage.at.0, &[&elsewhere[..], &["--detach"]].concat());
+        assert_eq!(brought(&stage.commit(OTHER)), is_left);
+        let on_top = ["commit-tree", "-p", "HEAD", "-m", "on top", "other^{tree}"];
+        let on_top = CommitId::parse(&git(&stage.at.0, &on_top)).unwrap();
+        assert_eq!(brought(&on_top), None);
         assert_eq!(why(&On::New(stage.branch("new"), alone.clone())), None);
         git(
             &stage.at.0,

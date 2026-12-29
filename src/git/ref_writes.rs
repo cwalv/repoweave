@@ -2,6 +2,7 @@
 //! holds its locks between its `prepare` and its `commit`.
 
 use super::bracket::process_birth;
+use super::bring;
 use super::records::FALLBACK_IDENTITY;
 use super::untouched::refs;
 use super::{
@@ -135,6 +136,15 @@ impl StandingRefs for GitVcs {
             }
         }
         Ok(false)
+    }
+
+    fn is_built_on(
+        &self,
+        store: &StoreAt,
+        commit: &CommitId,
+        on: &CommitId,
+    ) -> Result<bool, VcsError> {
+        bring::is_ancestor(&store.0, on, commit)
     }
 
     fn held_texts(&self, store: &StoreAt) -> Result<Vec<String>, VcsError> {

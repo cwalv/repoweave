@@ -178,6 +178,9 @@ pub(super) type Moved = Result<BTreeMap<TreePath, [Place; 2]>, String>;
 /// The places a checkout was asked about, and what was answered.
 type StoodAs = (Places, Result<Stand, String>);
 
+/// What a submodule was recorded at, and is to be.
+type SubmoduleSides = [Option<Tracked>; 2];
+
 type OnBranches = Result<Vec<(CheckoutAt, Result<Vec<RawRefName>, String>)>, String>;
 
 #[derive(Clone, Default)]
@@ -194,6 +197,7 @@ struct Read {
     bits: BTreeMap<CheckoutAt, Result<Bits, String>>,
     linked: BTreeMap<(CheckoutAt, StoreAt), Result<AtCheckout, String>>,
     kept: BTreeMap<CheckoutAt, Result<Option<String>, String>>,
+    submodules: BTreeMap<(CheckoutAt, TreePath), (SubmoduleSides, SubmoduleAt)>,
     /// What the plans before bring paths to.
     brought: BTreeMap<CheckoutAt, Places>,
 }
@@ -664,6 +668,17 @@ impl<'w> Snapshot<'w> {
         is_named.map_err(|e| format!("{e:#}"))
     }
 
+    /// Two commits never change their answer, so it isn't noted as asked.
+    pub(super) fn is_built_on(
+        &self,
+        store: &StoreAt,
+        commit: &CommitId,
+        on: &CommitId,
+    ) -> Result<bool, String> {
+        let is_built_on = self.sources.refs.is_built_on(store, commit, on);
+        is_built_on.map_err(|e| format!("{e:#}"))
+    }
+
     /// What has to be so for a checkout that was switched to be led back: that
     /// it's alone on what it came to, that what it left is where it was, and that
     /// nothing keeps it.
@@ -712,10 +727,18 @@ impl<'w> Snapshot<'w> {
         path: &TreePath,
         sides: [Option<&Tracked>; 2],
     ) -> SubmoduleAt {
+        let of = (at.clone(), path.clone());
+        let is = sides.map(Option::<&Tracked>::cloned);
+        let mut read = self.read.borrow_mut();
+        if let Some((_, known)) = read.submodules.get(&of).filter(|known| known.0 == is) {
+            return known.clone();
+        }
         let stands = self.sources.files.submodule_at(at, path, sides);
-        stands.unwrap_or_else(|e| {
+        let stands = stands.unwrap_or_else(|e| {
             SubmoduleAt::Apart(format!("where the submodule stands can't be read: {e:#}"))
-        })
+        });
+        read.submodules.insert(of, (is, stands.clone()));
+        stands
     }
 
     /// The store of the checkout at `at`, which is on no branch and which a plan
