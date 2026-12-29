@@ -477,6 +477,16 @@ pub enum CheckViolation {
         error: String,
     },
 
+    /// A file in `.rwv-entries` that this rwv cannot read as the record of a
+    /// run that was cut short. Every command that writes in the stores it
+    /// names refuses until `rwv doctor --end-where-it-stands` ends it.
+    EntryUnreadable {
+        file: PathBuf,
+        id: String,
+        /// Why it cannot be read.
+        error: String,
+    },
+
     /// A `.rwv-op-lease` file whose recorded owner workspace has no matching
     /// `.rwv-op` with the same op id — the **structural dead-lease** case.
     ///
@@ -875,6 +885,7 @@ impl CheckViolation {
             | CheckViolation::HistoryDisagreement { .. }
             | CheckViolation::OpStopped { .. }
             | CheckViolation::UnreadableOpRecord { .. }
+            | CheckViolation::EntryUnreadable { .. }
             | CheckViolation::CargoVersionSkew { .. }
             | CheckViolation::CargoPatchShadowing { .. }
             | CheckViolation::MissingCanonicalClone { .. }
@@ -1040,6 +1051,7 @@ impl CheckViolation {
             | CheckViolation::StaleCheckoutRegistration { .. }
             | CheckViolation::OpStopped { .. }
             | CheckViolation::UnreadableOpRecord { .. }
+            | CheckViolation::EntryUnreadable { .. }
             | CheckViolation::DeadOpLease { .. }
             | CheckViolation::ClaimOwnerUnreachable { .. }
             | CheckViolation::ClaimUnreadable { .. }
@@ -1133,6 +1145,7 @@ impl CheckViolation {
             }
             CheckViolation::OpStopped { .. } => ViolationKind::OpStopped,
             CheckViolation::UnreadableOpRecord { .. } => ViolationKind::UnreadableOpRecord,
+            CheckViolation::EntryUnreadable { .. } => ViolationKind::EntryUnreadable,
             CheckViolation::DeadOpLease { .. } => ViolationKind::DeadOpLease,
             CheckViolation::ClaimOwnerUnreachable { .. } => ViolationKind::ClaimOwnerUnreachable,
             CheckViolation::ClaimUnreadable { .. } => ViolationKind::ClaimUnreadable,
@@ -1204,6 +1217,7 @@ pub enum ViolationKind {
     StaleCheckoutRegistration,
     OpStopped,
     UnreadableOpRecord,
+    EntryUnreadable,
     DeadOpLease,
     ClaimOwnerUnreachable,
     ClaimUnreadable,
@@ -1228,7 +1242,7 @@ pub enum ViolationKind {
 }
 
 impl ViolationKind {
-    pub const ALL: [Self; 56] = [
+    pub const ALL: [Self; 57] = [
         Self::OrphanedClone,
         Self::UnknownSegmentClone,
         Self::DanglingReference,
@@ -1264,6 +1278,7 @@ impl ViolationKind {
         Self::StaleCheckoutRegistration,
         Self::OpStopped,
         Self::UnreadableOpRecord,
+        Self::EntryUnreadable,
         Self::DeadOpLease,
         Self::ClaimOwnerUnreachable,
         Self::ClaimUnreadable,
@@ -3073,6 +3088,14 @@ pub enum ViolationOutput {
         /// Why it cannot be read, naming the verb that ends the operation.
         error: String,
     },
+    EntryUnreadable {
+        /// Absolute path to the file in `.rwv-entries`.
+        file: WirePath,
+        /// The entry's id: its file's name without `.json`.
+        id: String,
+        /// Why it cannot be read.
+        error: String,
+    },
     DeadOpLease {
         /// Absolute path to the workspace dir holding the dangling lease.
         workspace_dir: WirePath,
@@ -3682,6 +3705,11 @@ impl ViolationOutput {
                 error,
             } => Self::UnreadableOpRecord {
                 workspace_dir: WirePath::of(&ws_dir),
+                error,
+            },
+            CheckViolation::EntryUnreadable { file, id, error } => Self::EntryUnreadable {
+                file: WirePath::of(&file),
+                id,
                 error,
             },
             CheckViolation::DeadOpLease {
@@ -7574,6 +7602,17 @@ fn scan_state_hygiene(
                 });
             }
         }
+        let entries = crate::writer::entry::Entries {
+            root: target.workspace_dir.clone(),
+        };
+        let unreadable = entries.open().map(|open| open.unreadable);
+        for entry in unreadable.unwrap_or_default() {
+            violations.push(CheckViolation::EntryUnreadable {
+                id: entry.id().to_owned(),
+                error: entry.why.to_string(),
+                file: entry.file,
+            });
+        }
         // Dead-lease check: a workspace holding an `.rwv-op-lease` whose
         // recorded owner has no matching `.rwv-op` (or has one with a
         // different op id) is structurally broken. Classified by pointer
@@ -9039,6 +9078,7 @@ impl CheckViolation {
             | Self::UnreadableOpRecord {
                 workspace_dir: at, ..
             }
+            | Self::EntryUnreadable { file: at, .. }
             | Self::DeadOpLease {
                 workspace_dir: at, ..
             }
@@ -10123,6 +10163,13 @@ impl CheckViolation {
                     abort = crate::op_state::abort_rolls_back_at(&workspace_dir),
                 )
             }
+            CheckViolation::EntryUnreadable { file, id, error } => format!(
+                "{}: entry-unreadable — {error}. Until it has ended, rwv writes nothing in the \
+                 stores it names. `{}` ends it with everything where it stands, which gives up \
+                 what the run was to write; an rwv that can read it ends it properly.",
+                file.display(),
+                rwv.line(&format!("doctor --end-where-it-stands {id}")),
+            ),
             CheckViolation::UnreadableOpRecord {
                 workspace_dir,
                 error,

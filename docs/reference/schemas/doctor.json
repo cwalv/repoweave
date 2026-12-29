@@ -2598,6 +2598,39 @@
         {
           "type": "object",
           "required": [
+            "error",
+            "file",
+            "id",
+            "kind"
+          ],
+          "properties": {
+            "error": {
+              "description": "Why it cannot be read.",
+              "type": "string"
+            },
+            "file": {
+              "description": "Absolute path to the file in `.rwv-entries`.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/WirePath"
+                }
+              ]
+            },
+            "id": {
+              "description": "The entry's id: its file's name without `.json`.",
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "entry-unreadable"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
             "kind",
             "op_id",
             "recorded_owner",

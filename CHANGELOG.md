@@ -75,6 +75,17 @@ What a script or a colleague notices, one line each. The entries below say more.
 
 **In `--json`:** `rwv update --remote` has `left_pins`, and a member it left where it stands has the `kind` `failed`, with exit 3 and the others' lock written. `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart. In `rwv sync` and `rwv land`, `prune-refused` has `holds`, `listed_by`, `remove` and, where removing it failed, `failed` in place of `refusal`, `refused` and `message`, and `pruned` has `went`, what went with the checkout and is kept nowhere. The finding `stale-checkout-registration` can have the `sub_kind` `record-held`, with `held_by`, and `workweave-drift` can have `link-in-place`, where it said `missing` or `missing-unfetched`.
 
+### Added: `rwv doctor --end-where-it-stands <id>` ends a cut-short run that goes neither on nor back
+
+A command that was killed in the middle is finished or taken back by the next command that
+writes. Where it could do neither, because something the run was to change stands at a third
+value, or because the record of the run can't be read, every command that writes refused and
+nothing led out. Now the refusal prints the line `rwv doctor --end-where-it-stands <id>`, and
+that line ends the run with everything where it stands. It names each thing it left, what git
+still has locked, what was moved aside, what never ran and where the run's text is kept, with
+exit 3. Where not even the start of the record can be read, it says that nobody can tell what
+the run was at; every command that writes in the weave stops until the line is run.
+
 ### Changed: `rwv member set-recurse-submodules` writes all of its change or none
 
 The setting, `rwv`'s part of `Cargo.toml` and the like, and the end of tracking for what

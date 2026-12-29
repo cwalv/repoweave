@@ -55,6 +55,7 @@ rwv doctor [--all] [--project <name>] [--locked] [--json] [--fix] [--abandon-los
            [--release-unreachable-claims <path>]...
            [--forget-gone-workspace <dir>] [--kind <kind>]...
 rwv doctor --migrate
+rwv doctor --end-where-it-stands <id>
 ```
 
 - `--migrate` migrates state an earlier release wrote, weave-wide, from the
@@ -126,6 +127,14 @@ rwv doctor --migrate
   a claim file that is none of them refuses. `--forget-gone-workspace` puts what
   only the record of a deleted checkout holds in a restore point first, and
   refuses over a record that is locked or does not read.
+- `--end-where-it-stands <id>` ends the one cut-short run that has this entry
+  id, and no other, where it can go neither on nor back or its record cannot be
+  read: every command that writes refuses while one stands, and prints this
+  line. Nothing is written or removed but the end of that run, and the output
+  names each thing it left, what git still has locked, what was moved aside,
+  what never ran and where the run's text is kept, with exit status 3. A run
+  that goes on or back after all is ended that way. It takes no other flag and
+  no `-w`.
 - `--abandon-interrupted` (refused without `--fix`) ends each write of rwv's
   own that a kill or a failed step cut short in a checkout of this workspace
   and that can no longer be finished, because the checkout or its branch
@@ -330,7 +339,7 @@ run with no finding to show says so on stderr: `doctor: no findings`. Under `--j
 ```
 
 The `$schema` URL points to the committed schema artifact. Variants are
-discriminated by the `kind` tag — `abandoned-trash`, `alignment`, `cargo-patch-shadowing`, `cargo-version-skew`, `checkout-busy`, `checkout-interrupted`, `checkout-unrecorded-clean`, `claim-holder-unreachable`, `claim-owner-unreachable`, `claim-unopenable`, `claim-unreadable`, `clone-topology`, `confusable-siblings`, `dangling-active-project`, `dangling-reference`, `dead-op-lease`, `ended-outside-record`, `head-unreadable`, `history-disagreement`, `ignored-manifest-key`, `interrupted-checkout-write`, `listed-known-key`, `lock-merge-driver-unreadable`, `marked-bare`, `member-permissions`, `missing-canonical-clone`, `missing-lock-merge-driver`, `op-stopped`, `orphaned-clone`, `orphaned-record`, `orphaned-starting-state`, `phantom-merge-driver`, `pin`, `projectless-dir`, `projects-dir-unreadable`, `provenance`, `record-drift`, `role-disagreement`, `stale-branch-record`, `stale-checkout-registration`, `unanchored-restore-point`, `uninitialized-submodule`, `unknown-segment-clone`, `unmigrated`, `unnameable-project`, `unparseable-project`, `unreadable-active-project`, `unreadable-holder`, `unreadable-op-record`, `unreadable-owned-state`, `unreadable-workweave-index`, `unrecognized-starting-state-ref`, `weave-root-identity-conflict`, `working-tree-drift`, `workweave-drift`, `workweave-tree-integrity`.
+discriminated by the `kind` tag — `abandoned-trash`, `alignment`, `cargo-patch-shadowing`, `cargo-version-skew`, `checkout-busy`, `checkout-interrupted`, `checkout-unrecorded-clean`, `claim-holder-unreachable`, `claim-owner-unreachable`, `claim-unopenable`, `claim-unreadable`, `clone-topology`, `confusable-siblings`, `dangling-active-project`, `dangling-reference`, `dead-op-lease`, `ended-outside-record`, `entry-unreadable`, `head-unreadable`, `history-disagreement`, `ignored-manifest-key`, `interrupted-checkout-write`, `listed-known-key`, `lock-merge-driver-unreadable`, `marked-bare`, `member-permissions`, `missing-canonical-clone`, `missing-lock-merge-driver`, `op-stopped`, `orphaned-clone`, `orphaned-record`, `orphaned-starting-state`, `phantom-merge-driver`, `pin`, `projectless-dir`, `projects-dir-unreadable`, `provenance`, `record-drift`, `role-disagreement`, `stale-branch-record`, `stale-checkout-registration`, `unanchored-restore-point`, `uninitialized-submodule`, `unknown-segment-clone`, `unmigrated`, `unnameable-project`, `unparseable-project`, `unreadable-active-project`, `unreadable-holder`, `unreadable-op-record`, `unreadable-owned-state`, `unreadable-workweave-index`, `unrecognized-starting-state-ref`, `weave-root-identity-conflict`, `working-tree-drift`, `workweave-drift`, `workweave-tree-integrity`.
 Every per-repo variant carries `path` (manifest-relative) and
 `absolute_path` (fully resolved). Variants with subkinds
 (`alignment`, `checkout-busy`, `checkout-interrupted`, `clone-topology`, `dead-op-lease`, `interrupted-checkout-write`, `member-permissions`, `missing-lock-merge-driver`, `orphaned-starting-state`, `pin`, `provenance`, `record-drift`, `stale-checkout-registration`, `uninitialized-submodule`, `unmigrated`, `unparseable-project`, `unreadable-workweave-index`, `weave-root-identity-conflict`, `working-tree-drift`, `workweave-drift`, `workweave-tree-integrity`) carry an additional `sub_kind` field.

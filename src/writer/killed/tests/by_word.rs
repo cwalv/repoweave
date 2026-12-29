@@ -120,10 +120,6 @@ mod tests {
                     assert!(said.contains(&piece.thing().to_string()), "{said}");
                     assert!(said.contains(&was_to), "{said}");
                 }
-                assert!(
-                    !said.contains("to end it"),
-                    "no command does that yet: {said}"
-                );
             }
 
             assert!(matches!(

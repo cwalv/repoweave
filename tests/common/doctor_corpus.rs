@@ -285,6 +285,7 @@ pub fn case_token(v: &CheckViolation) -> String {
         },
         CheckViolation::OpStopped { .. } => "op-stopped".into(),
         CheckViolation::UnreadableOpRecord { .. } => "unreadable-op-record".into(),
+        CheckViolation::EntryUnreadable { .. } => "entry-unreadable".into(),
         CheckViolation::DeadOpLease { sub_kind, .. } => match sub_kind {
             DeadOpLeaseKind::OwnerRecordAbsent => "dead-op-lease/owner-record-absent".into(),
             DeadOpLeaseKind::OwnerOpIdMismatch { .. } => {
@@ -1025,6 +1026,11 @@ pub fn corpus() -> Vec<CheckViolation> {
         CheckViolation::UnreadableOpRecord {
             workspace_dir: path("/ws"),
             error: "the operation record at /ws/.rwv-op cannot be read".into(),
+        },
+        CheckViolation::EntryUnreadable {
+            file: path("/ws/.rwv-entries/1735400000000-0badcafe.json"),
+            id: "1735400000000-0badcafe".into(),
+            error: "EOF while parsing an object at line 1 column 1".into(),
         },
         CheckViolation::DeadOpLease {
             workspace_dir: path("/ws"),

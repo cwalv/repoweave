@@ -12,13 +12,10 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-/// What a person types before an entry's id to end it where it stands. No
-/// command takes one yet, and until one does no message names a line.
-const TYPED_BEFORE_ITS_ID: Option<&str> = None;
+const TYPED_BEFORE_ITS_ID: &str = "rwv doctor --end-where-it-stands";
 
 pub(super) fn line_that_ends(id: &str) -> String {
-    let line = |typed| format!("; to end it with everything where it stands: `{typed} {id}`");
-    TYPED_BEFORE_ITS_ID.map(line).unwrap_or_default()
+    format!("; to end it with everything where it stands: `{TYPED_BEFORE_ITS_ID} {id}`")
 }
 
 /// How the text begins that a store keeps of an entry this release can't read

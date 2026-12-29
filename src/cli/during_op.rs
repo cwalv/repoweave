@@ -16,10 +16,11 @@ pub enum DuringAnOperation {
 
 /// The flags whose presence changes whether a verb runs during an
 /// operation, by clap id, each with its spelling.
-const DECIDING_FLAGS: [(&str, &str); 4] = [
+const DECIDING_FLAGS: [(&str, &str); 5] = [
     ("do_continue", "--continue"),
     ("fix", "--fix"),
     ("migrate", "--migrate"),
+    ("end_where_it_stands", "--end-where-it-stands"),
     ("merge_driver", "--merge-driver"),
 ];
 
@@ -39,6 +40,7 @@ const RUN: &[&str] = &[
     "doctor",
     "doctor --fix",
     "doctor --migrate",
+    "doctor --end-where-it-stands",
     "explain",
     "land --continue",
     "lock --merge-driver",

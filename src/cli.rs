@@ -869,6 +869,25 @@ pub enum Commands {
             ]
         )]
         migrate: bool,
+        /// End the open entry of an earlier run that this release can neither carry out nor
+        /// take back, or can't read, with everything where it stands: nothing is written or
+        /// removed but the entry, whose text a store keeps. Prints what it left, what never
+        /// ran and where the entry's text is. An entry that can go on or back is ended that
+        /// way. Every command that writes refuses while such an entry stands, and prints
+        /// this line with its id. Takes no other flag. See `rwv explain doctor`.
+        #[arg(
+            long,
+            value_name = "ID",
+            conflicts_with_all = [
+                "locked", "fix", "json", "all", "abandon_lost_pins",
+                "release_unreadable_claims", "release_unreadable_claims_on",
+                "release_unreachable_claims", "forget_gone_workspace",
+                "merge_edited_drift", "set_aside_edited_drift", "take_files_as_edits",
+                "abandon_interrupted", "drop_unknown_keys", "drop_unrecognized_refs",
+                "kind", "project", "migrate",
+            ]
+        )]
+        end_where_it_stands: Option<String>,
     },
 
     /// Add, remove, pin or configure a member repo

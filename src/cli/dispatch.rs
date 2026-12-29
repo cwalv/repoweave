@@ -1165,6 +1165,29 @@ pub fn run() -> anyhow::Result<()> {
         return Ok(());
     }
 
+    if let Some(Commands::Doctor {
+        end_where_it_stands: Some(id),
+        ..
+    }) = &cli.command
+    {
+        if cli.workweave_flag.is_some() {
+            crate::refuse!(
+                RefusalKind::InapplicableFlag,
+                "`rwv doctor --end-where-it-stands` ends an entry of the workspace it runs \
+                 in and takes no `-w`: run it inside that workspace, or place it with `-C`."
+            );
+        }
+        let Some(root) = crate::workspace::enclosing_root(workspace_origin.as_path()) else {
+            crate::refuse!(
+                RefusalKind::InapplicableFlag,
+                "`rwv doctor --end-where-it-stands` ends an entry kept at the root of a \
+                 weave, and {} is in none.",
+                workspace_origin.as_path().display()
+            );
+        };
+        return crate::open_entries::end_where_it_stands(&root, id);
+    }
+
     // Step 2: workweave selection — registry lookup when -w is given.
     // `workweave_flag_project` carries the project parsed from `-w <proj>--<name>`.
     // When absent, dispatch uses `workspace_origin` directly.
@@ -1854,6 +1877,7 @@ pub fn run() -> anyhow::Result<()> {
             kind,
             project,
             migrate: _,
+            end_where_it_stands: _,
         }) => {
             let project_override = project.map(crate::manifest::ProjectName::new).transpose()?;
             let ctx = with_target_surfaced(

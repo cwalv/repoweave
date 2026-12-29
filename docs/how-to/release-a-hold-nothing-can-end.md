@@ -56,6 +56,22 @@ rwv doctor --fix --release-unreachable-claims <path>
 
 Whether a holder on another host still runs is a judgment about that holder, so the flag takes the path the finding prints, once for each hold to release: the claim file of a `claim-holder-unreachable`, or the checkout of a `checkout-busy` `other-host`. It has no form that names none, and a path that is none of the run's findings refuses. For a write cut short on that host it names this run the holder, so the checkout reads as [`checkout-interrupted`](../reference/doctor-findings.md#checkout-interrupted) and the verb it names finishes the write. A claim that records something else by the time the release reaches it is left for the next report.
 
+## A run that was cut short and can go neither on nor back
+
+A command that writes can be killed in the middle, and the next command that writes finishes it or takes it back, and says so. Where it can do neither, because a ref, a file or a link it was to change now stands at something else, or because the record of the run cannot be read, every command that writes in the weave refuses and prints the line that ends that run, with its id:
+
+```text
+<file>: ...; until entry 1735400000000-0badcafe has ended rwv writes nothing in <store>; to end it with everything where it stands: `rwv doctor --end-where-it-stands 1735400000000-0badcafe`
+```
+
+```bash
+rwv doctor --end-where-it-stands <id>
+```
+
+It writes nothing but the end of that one run: whatever it was to change stays where it stands, and the output names each thing, that it is neither where the run began nor where it was to end, what git still has locked, what was moved aside, what never ran and where the text of the run is kept. Where the run can be read and goes on or back after all, the line does that instead and says so. Where not even its head can be read, the id is the file's name in `.rwv-entries`, and the output says that nobody can tell what the run was at. Exit status 3 says that something stays.
+
+Run it inside the workspace whose command was cut short, and only once nothing of rwv's still runs there. A run of another release that this one cannot read is better ended by that release, which can finish it; the line gives that up. What the run was to write is then yours to finish by hand, or to leave.
+
 ## Related
 
 - [Resume or abort a mid-op sync](./resume-or-abort-mid-op-sync.md) — ending a stopped operation where it runs

@@ -128,6 +128,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`unanchored-restore-point`](#unanchored-restore-point) | Warning | Auto-fixable |
 | [`op-stopped`](#op-stopped) | Warning | Report-only |
 | [`unreadable-op-record`](#unreadable-op-record) | Warning | Report-only |
+| [`entry-unreadable`](#entry-unreadable) | Warning | Report-only |
 | [`dead-op-lease`](#dead-op-lease) (`owner-record-absent`, `owner-op-id-mismatch`) | Warning | Auto-fixable |
 | [`claim-owner-unreachable`](#claim-owner-unreachable) | Warning | Auto-fixable |
 | [`claim-unreadable`](#claim-unreadable) | Warning | Report-only by default (`--release-unreadable-claims`) |
@@ -2057,6 +2058,25 @@ operation's own. It lists each repo it leaves stopped in a VCS operation and
 each starting state it leaves; once no record claims a starting state, `rwv doctor`
 reports it as `orphaned-starting-state`, and `rwv doctor --fix` keeps each tip it
 holds that no branch reaches as a restore point before dropping it.
+
+### `entry-unreadable`
+
+**Warning. Report-only.** A file in `.rwv-entries`, the record of a command that
+writes and was cut short, that this rwv does not read whole: a field it does
+not know, a kind of change another release wrote, or bytes that are not
+a record. While it stands, every command that writes in the stores it names
+refuses, since nobody can tell what the run held; where not even its head can be read, every
+command that writes in the weave does. Commands that only read name it.
+
+`--json` carries `file`, the entry's `id` (its file's name without `.json`)
+and `error`.
+
+**What to do:** if another release wrote it, upgrade: that release can end the
+run properly. Otherwise, or where it cannot, the line the finding prints,
+`rwv doctor --end-where-it-stands <id>`, ends it with everything where it
+stands. Nothing is written or removed but the entry; the output says what it
+could and could not tell of the run, and where its text is kept. See
+[Release a hold nothing can end](../how-to/release-a-hold-nothing-can-end.md).
 
 ### `dead-op-lease`
 

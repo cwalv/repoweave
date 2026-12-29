@@ -6,7 +6,7 @@ use crate::workspace::{every_manifest, project_dir, scan_projects, WeaveRoot};
 use crate::writer::afterwards::{After, Did};
 use crate::writer::effects::{Unwatched, Watch};
 use crate::writer::entry::Needs;
-use crate::writer::{Became, Ended, NotWritten, Way, Writer};
+use crate::writer::{Became, ByWord, Ended, NotWritten, Way, Writer};
 use anyhow::Context;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -90,6 +90,24 @@ pub(crate) fn meet(workspace: &Path, writes: bool) -> anyhow::Result<()> {
     let ended = writer.end_open_in(&needs).map_err(not_written)?;
     tell_all_ended(&writer, &ended);
     Ok(())
+}
+
+/// End the open entry `id` of the weave at `root` where it stands, and say what
+/// was left. It does not meet the other entries first: the entry it ends may be
+/// the one that stops them.
+pub(crate) fn end_where_it_stands(root: &Path, id: &str) -> anyhow::Result<()> {
+    let vcs = crate::vcs::project_vcs();
+    let writer = writer(WeaveRoot::of(root), vcs.as_ref(), &Unwatched);
+    match writer.end_by_word(id).map_err(not_written)? {
+        ByWord::Whole(ended) => {
+            tell_ended(&ended);
+            Ok(())
+        }
+        ByWord::Stays(stays) => {
+            eprintln!("rwv: {stays}");
+            Err(crate::exit_status::CompletedWithRemainder.into())
+        }
+    }
 }
 
 pub(crate) fn not_written(why: NotWritten) -> anyhow::Error {

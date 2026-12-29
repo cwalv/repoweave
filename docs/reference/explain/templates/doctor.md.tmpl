@@ -55,6 +55,7 @@ rwv doctor [--all] [--project <name>] [--locked] [--json] [--fix] [--abandon-los
            [--release-unreachable-claims <path>]...
            [--forget-gone-workspace <dir>] [--kind <kind>]...
 rwv doctor --migrate
+rwv doctor --end-where-it-stands <id>
 ```
 
 - `--migrate` migrates state an earlier release wrote, weave-wide, from the
@@ -126,6 +127,14 @@ rwv doctor --migrate
   a claim file that is none of them refuses. `--forget-gone-workspace` puts what
   only the record of a deleted checkout holds in a restore point first, and
   refuses over a record that is locked or does not read.
+- `--end-where-it-stands <id>` ends the one cut-short run that has this entry
+  id, and no other, where it can go neither on nor back or its record cannot be
+  read: every command that writes refuses while one stands, and prints this
+  line. Nothing is written or removed but the end of that run, and the output
+  names each thing it left, what git still has locked, what was moved aside,
+  what never ran and where the run's text is kept, with exit status 3. A run
+  that goes on or back after all is ended that way. It takes no other flag and
+  no `-w`.
 - `--abandon-interrupted` (refused without `--fix`) ends each write of rwv's
   own that a kill or a failed step cut short in a checkout of this workspace
   and that can no longer be finished, because the checkout or its branch

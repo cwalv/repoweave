@@ -1350,6 +1350,11 @@ mod doctor_json {
             workspace_dir: String,
             error: String,
         },
+        EntryUnreadable {
+            file: String,
+            id: String,
+            error: String,
+        },
         DeadOpLease {
             workspace_dir: String,
             op_id: String,
