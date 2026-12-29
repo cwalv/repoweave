@@ -1441,61 +1441,6 @@ pub fn check_owned_digest(
     })
 }
 
-/// Reproduce `source_dir`'s attested owned generated files in `dest_dir`:
-/// every file the source's state file names, plus the state file itself.
-/// Returns the names carried.
-///
-/// The ledger is the manifest of what to carry. A file rwv has accepted a
-/// generation for cannot be reproduced by re-running the generator — the
-/// ecosystem tool resolves against a registry that moves — so a copy is the
-/// only way a second checkout can hold the same content.
-///
-/// A destination file already holding the same content, as a checkout that
-/// converts line endings holds a tracked one, is left as it stands. So is one the
-/// checkout `tracks` with other content: that is its commit's, and what the
-/// destination records of it stays.
-///
-/// Recorded digests are carried verbatim rather than recomputed: a source
-/// sitting on drift it never accepted then reports that same drift on the
-/// copy, instead of the copy presenting it as an accepted generation.
-pub fn carry_attested_owned_files(
-    source_dir: &Path,
-    dest_dir: &Path,
-    tracks: &dyn Fn(&Path) -> bool,
-) -> anyhow::Result<Vec<String>> {
-    let mut carried = BTreeMap::new();
-    for (name, entry) in read_owned_digests(source_dir)? {
-        let Ok(bytes) =
-            std::fs::read(source_dir.join(crate::path_spelling::native_relative(&name)))
-        else {
-            continue;
-        };
-        let dest = dest_dir.join(crate::path_spelling::native_relative(&name));
-        let held = std::fs::read(&dest).is_ok_and(|on_disk| {
-            std::str::from_utf8(&bytes).is_ok_and(|text| {
-                crate::integrations::merge::holds_text(&on_disk, &text.replace("\r\n", "\n"))
-            }) || on_disk == bytes
-        });
-        if !held && tracks(&dest) {
-            continue;
-        }
-        if !held {
-            std::fs::write(&dest, &bytes)
-                .with_context(|| format!("copying attested owned file to {}", dest.display()))?;
-        }
-        carried.insert(name, entry);
-    }
-    if carried.is_empty() {
-        return Ok(vec![]);
-    }
-    let names: Vec<String> = carried.keys().cloned().collect();
-    edit_owned_digests(dest_dir, move |entries| {
-        entries.extend(carried);
-        Ok(LedgerEdit::Changed)
-    })?;
-    Ok(names)
-}
-
 /// Generated state whose attested inputs no longer describe the checkout.
 ///
 /// One read produces both renderings — the operator's sentence and the typed
@@ -1835,7 +1780,7 @@ mod tests {
     /// else, because the kernel resolves symlinked *directory* components
     /// on the way to `<dir>/.rwv-owned-digests` regardless. Anchoring to
     /// the target would put the ledger where none of this module's readers
-    /// look, starting with [`carry_attested_owned_files`].
+    /// look.
     #[test]
     fn ledger_anchors_to_the_named_directory() {
         let tmp = crate::tempdir().unwrap();
@@ -1874,42 +1819,6 @@ mod tests {
             check_owned_digest(&elsewhere, "Cargo.lock", b"version = 3\n").unwrap(),
             OwnedDigestCheck::NotRecorded,
             "the check must read the same directory the stamp wrote"
-        );
-    }
-
-    /// [`carry_attested_owned_files`] takes the directory straight and has
-    /// no file path to resolve, so a stamp that resolved one would put the
-    /// ledger somewhere the fork cannot read: the source would hand over
-    /// nothing and the copy would arrive unattested, silently.
-    #[test]
-    fn carry_reads_the_ledger_the_stamp_wrote_for_a_symlinked_file() {
-        let tmp = crate::tempdir().unwrap();
-        let source = tmp.path().join("source");
-        let elsewhere = tmp.path().join("elsewhere");
-        let dest = tmp.path().join("dest");
-        for dir in [&source, &elsewhere, &dest] {
-            std::fs::create_dir_all(dir).unwrap();
-        }
-        std::fs::write(elsewhere.join("Cargo.lock"), b"version = 3\n").unwrap();
-        crate::symlink::create(
-            &elsewhere.join("Cargo.lock"),
-            &source.join("Cargo.lock"),
-            crate::symlink::LinkTarget::File,
-        )
-        .unwrap();
-        stamp_owned_digest(&source, "Cargo.lock", b"version = 3\n").unwrap();
-
-        assert_eq!(
-            carry_attested_owned_files(&source, &dest, &|_| false).unwrap(),
-            vec!["Cargo.lock"]
-        );
-        assert_eq!(
-            std::fs::read(dest.join("Cargo.lock")).unwrap(),
-            b"version = 3\n"
-        );
-        assert_eq!(
-            check_owned_digest(&dest, "Cargo.lock", b"version = 3\n").unwrap(),
-            OwnedDigestCheck::Matches
         );
     }
 
@@ -2081,95 +1990,6 @@ mod tests {
             OwnedDigestCheck::Matches,
             "the in-memory mutation the closure made before refusing must never \
              reach disk"
-        );
-    }
-
-    /// A source whose on-disk bytes have drifted from its record is the
-    /// case that separates carrying the recorded digest from recomputing
-    /// one: the copy must report the same drift the source does.
-    #[test]
-    fn carry_reproduces_content_and_the_source_verdict() {
-        let tmp = crate::tempdir().unwrap();
-        let source = tmp.path().join("source");
-        let dest = tmp.path().join("dest");
-        std::fs::create_dir_all(&source).unwrap();
-        std::fs::create_dir_all(&dest).unwrap();
-
-        std::fs::write(source.join("accepted.lock"), b"accepted bytes").unwrap();
-        stamp_owned_digest(&source, "accepted.lock", b"accepted bytes").unwrap();
-
-        let drifted = source.join("drifted.lock");
-        std::fs::write(&drifted, b"stamped bytes").unwrap();
-        stamp_owned_digest(&source, "drifted.lock", b"stamped bytes").unwrap();
-        std::fs::write(&drifted, b"bytes written behind rwv's back").unwrap();
-
-        let carried = carry_attested_owned_files(&source, &dest, &|_| false).unwrap();
-        assert_eq!(carried, vec!["accepted.lock", "drifted.lock"]);
-
-        assert_eq!(
-            std::fs::read(dest.join("accepted.lock")).unwrap(),
-            b"accepted bytes"
-        );
-        assert_eq!(
-            check_owned_digest(&dest, "accepted.lock", b"accepted bytes").unwrap(),
-            OwnedDigestCheck::Matches
-        );
-        assert_eq!(
-            std::fs::read(dest.join("drifted.lock")).unwrap(),
-            b"bytes written behind rwv's back"
-        );
-        assert_eq!(
-            check_owned_digest(&dest, "drifted.lock", b"bytes written behind rwv's back").unwrap(),
-            OwnedDigestCheck::Differs,
-            "the copy must inherit the source's record, not a fresh stamp of \
-             content rwv never accepted"
-        );
-    }
-
-    #[test]
-    fn carry_attests_only_what_it_copied() {
-        let tmp = crate::tempdir().unwrap();
-        let source = tmp.path().join("source");
-        let dest = tmp.path().join("dest");
-        std::fs::create_dir_all(&source).unwrap();
-        std::fs::create_dir_all(&dest).unwrap();
-
-        std::fs::write(source.join("Cargo.lock"), b"version = 4\n").unwrap();
-        stamp_owned_digest(&source, "Cargo.lock", b"version = 4\n").unwrap();
-        stamp_owned_digest(&source, "deleted.lock", b"gone").unwrap();
-
-        let carried = carry_attested_owned_files(&source, &dest, &|_| false).unwrap();
-        assert_eq!(carried, vec!["Cargo.lock"]);
-        assert!(
-            !dest.join("deleted.lock").exists(),
-            "an entry whose file is gone has nothing to reproduce"
-        );
-        assert_eq!(
-            check_owned_digest(&dest, "deleted.lock", b"gone").unwrap(),
-            OwnedDigestCheck::NotRecorded,
-            "and the copy must not attest a file it does not hold"
-        );
-    }
-
-    #[test]
-    fn carry_from_a_source_with_no_record_writes_nothing() {
-        let tmp = crate::tempdir().unwrap();
-        let source = tmp.path().join("source");
-        let dest = tmp.path().join("dest");
-        std::fs::create_dir_all(&source).unwrap();
-        std::fs::create_dir_all(&dest).unwrap();
-        std::fs::write(source.join("Cargo.lock"), b"unstamped").unwrap();
-
-        assert!(carry_attested_owned_files(&source, &dest, &|_| false)
-            .unwrap()
-            .is_empty());
-        assert!(
-            !dest.join(OWNED_DIGESTS_FILE).exists(),
-            "no record at the source means no record to carry"
-        );
-        assert!(
-            !dest.join("Cargo.lock").exists(),
-            "an unstamped file is not attested owned state"
         );
     }
 }

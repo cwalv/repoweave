@@ -91,6 +91,9 @@ pub(crate) const CLAIM_WAIT: std::time::Duration = std::time::Duration::from_sec
 /// How often a wait re-attempts the claim, the removal, or the replacement.
 pub(crate) const CLAIM_POLL: std::time::Duration = std::time::Duration::from_millis(5);
 
+/// How long a wait goes on before the person hears of it.
+const TOLD_AFTER: std::time::Duration = std::time::Duration::from_millis(1500);
+
 /// Why a [`claim`] was not won.
 #[derive(Debug)]
 pub(crate) enum ClaimError {
@@ -125,16 +128,9 @@ pub(crate) struct ClaimFile {
     released: bool,
     holder: String,
     lock: Option<crate::liveness::LockedFile>,
-    waited: bool,
 }
 
 impl ClaimFile {
-    /// Whether taking the claim had to wait: a peer held it, or left one that
-    /// was taken over.
-    pub(crate) fn waited(&self) -> bool {
-        self.waited
-    }
-
     pub(crate) fn path(&self) -> &Path {
         &self.path
     }
@@ -153,21 +149,29 @@ impl ClaimFile {
 /// Nothing of it is forced to disk: a claim counts while its process runs, and none
 /// outlives a power loss.
 pub(crate) fn claim(path: &Path) -> Result<ClaimFile, ClaimError> {
-    claim_within(path, CLAIM_WAIT)
+    claim_within(path, CLAIM_WAIT, None)
+}
+
+/// [`claim`], which calls `tells` with what the file records about its holder,
+/// once, where the wait has lasted for [`TOLD_AFTER`].
+pub(crate) fn claim_telling(path: &Path, tells: &dyn Fn(&str)) -> Result<ClaimFile, ClaimError> {
+    claim_within(path, CLAIM_WAIT, Some((TOLD_AFTER, tells)))
 }
 
 /// [`claim`], refused at once where a peer holds it.
 pub(crate) fn claim_unless_held(path: &Path) -> Result<ClaimFile, ClaimError> {
-    claim_within(path, std::time::Duration::ZERO)
+    claim_within(path, std::time::Duration::ZERO, None)
 }
 
-fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, ClaimError> {
+fn claim_within(
+    path: &Path,
+    wait: std::time::Duration,
+    mut telling: Option<(std::time::Duration, &dyn Fn(&str))>,
+) -> Result<ClaimFile, ClaimError> {
     let holder = crate::liveness::holder_body();
-    let mut deadline = std::time::Instant::now() + wait;
-    let mut attempts = 0;
+    let began = std::time::Instant::now();
+    let mut deadline = began + wait;
     loop {
-        attempts += 1;
-        let waited = attempts > 1;
         let created = if std::fs::symlink_metadata(path).is_ok() {
             false
         } else {
@@ -194,7 +198,6 @@ fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, Cla
                             released: false,
                             holder,
                             lock: Some(file),
-                            waited,
                         });
                     }
                     crate::liveness::Hold::Unavailable if created => {
@@ -203,7 +206,6 @@ fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, Cla
                             released: false,
                             holder,
                             lock: None,
-                            waited,
                         });
                     }
                     crate::liveness::Hold::Unavailable => {
@@ -237,11 +239,15 @@ fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, Cla
             }
             Err(e) => return Err(ClaimError::Io(e)),
         }
+        let held_by = || {
+            let holder = std::fs::read_to_string(path).map(|s| s.trim().to_string());
+            holder.unwrap_or_else(|_| "an unreadable holder".to_string())
+        };
         if std::time::Instant::now() >= deadline {
-            let held_by = std::fs::read_to_string(path)
-                .map(|s| s.trim().to_string())
-                .unwrap_or_else(|_| "an unreadable holder".to_string());
-            return Err(ClaimError::Held(held_by));
+            return Err(ClaimError::Held(held_by()));
+        }
+        if let Some((_, tells)) = telling.take_if(|(after, _)| began.elapsed() >= *after) {
+            tells(&held_by());
         }
         crate::test_pause::point("claim-held");
         waiting::note(path);
@@ -1839,7 +1845,7 @@ mod tests {
 
     /// A holder that stalls past the wait while it holds its claim's lock is
     /// waited on until it lets go: whether it runs is read from the lock, not
-    /// from how long it has held the claim.
+    /// from how long it has held the claim. One who waits hears of it once.
     #[test]
     fn a_holder_stalled_past_the_wait_is_waited_on_while_it_holds_its_lock() {
         let tmp = crate::tempdir().unwrap();
@@ -1851,8 +1857,11 @@ mod tests {
             std::thread::sleep(wait * 3);
             held.release().unwrap();
         });
-        let taken = claim_within(&path, wait);
+        let told = std::cell::RefCell::new(Vec::new());
+        let tells = |held_by: &str| told.borrow_mut().push(held_by.to_owned());
+        let taken = claim_within(&path, wait, Some((wait, &tells)));
         holder.join().unwrap();
+        assert_eq!(told.into_inner(), [crate::liveness::holder_body().trim()]);
         assert!(taken.is_ok(), "{:?}", taken.err());
         assert!(
             started.elapsed() >= wait * 3,

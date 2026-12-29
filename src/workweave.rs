@@ -32,18 +32,17 @@ use crate::cli::consent::{
     DiscardUncommittedConsent, DiscardUnlandedConsent, DiscardUnpublishedConsent,
     DiscardUnrecognizedConsent,
 };
-use crate::gone_record::{Answer, Records};
+use crate::gone_record::Records;
 use crate::manifest::{
     LockFile, Manifest, ProjectName, RepoPath, Role, SubmoduleRecursion, WorkweaveId, WorkweaveName,
 };
-use crate::path_spelling::{resolve, CanonicalPath};
+use crate::path_spelling::CanonicalPath;
 use crate::placement::PlacementOutput;
 use crate::refusal::RefusalKind;
 use crate::share::{FilePlacement, FilePrimitives, Filesystem};
-use crate::symlink::LinkTarget;
 use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{
-    project_vcs, vcs_for, DestroyProof, EphemeralRefName, FoundBranch, RawRefName, RefOrigin,
+    project_vcs, vcs_for, DestroyProof, EphemeralRefName, FoundBranch, RawRefName,
     ResolvedRevisionId, Vcs, VcsError,
 };
 use crate::whose::facts::RootEntry;
@@ -583,88 +582,6 @@ fn is_this_workweaves_namespace(observed: &RawRefName, flat: &EphemeralRefName) 
             .starts_with(&format!("{}/", flat.as_str()))
 }
 
-/// What the checkouts just made in a new workweave track, each read once. That
-/// is as the commit has it, whatever the workspace the workweave is made from
-/// holds.
-struct TrackedHere<'a> {
-    views: &'a crate::views::Views,
-    checkouts: Vec<(PathBuf, Box<dyn Vcs>)>,
-    read: std::cell::RefCell<BTreeMap<PathBuf, Option<crate::views::Tracked>>>,
-}
-
-impl<'a> TrackedHere<'a> {
-    fn of(views: &'a crate::views::Views, checkouts: Vec<(PathBuf, Box<dyn Vcs>)>) -> Self {
-        Self {
-            views,
-            checkouts,
-            read: Default::default(),
-        }
-    }
-
-    /// Whether the checkout that `file` is in tracks it, or doesn't say.
-    fn holds(&self, file: &Path) -> bool {
-        let mut inside = self.checkouts.iter().filter_map(|(checkout, vcs)| {
-            let path = file.strip_prefix(checkout).ok()?;
-            Some((checkout, vcs, crate::path_spelling::weave_relative(path)))
-        });
-        inside.any(|(checkout, vcs, path)| {
-            let mut read = self.read.borrow_mut();
-            let read = read.entry(checkout.clone());
-            let read = read.or_insert_with(|| self.views.tracked(vcs.as_ref(), checkout).ok());
-            read.as_ref().is_none_or(|tracked| tracked.holds(&path))
-        })
-    }
-}
-
-/// Copy `src` over `dst`, a file or a directory, below `root`. A file that a
-/// checkout tracks is left as its commit has it. Nothing is
-/// written at a link or through one: it stays, and one line names it. A link
-/// the source holds too, leading to the same words, is what a copy would make.
-fn copy_over(
-    root: &Path,
-    entry: &str,
-    src: &Path,
-    dst: &Path,
-    tracked: &TrackedHere,
-) -> anyhow::Result<()> {
-    if let Some(link) = crate::workspace::link_below(root, dst) {
-        let same = link == dst && std::fs::read_link(src).ok() == std::fs::read_link(dst).ok();
-        if !same {
-            eprintln!(
-                "rwv workweave create: {entry}: {}; the primary's was not copied",
-                crate::vcs::a_link_stands(&link)
-            );
-        }
-        return Ok(());
-    }
-    let standing = std::fs::metadata(src);
-    if standing.is_ok_and(|standing| !standing.is_dir() && !standing.is_file()) {
-        eprintln!(
-            "rwv workweave create: {entry}: {} is no file, folder or link, and was not copied",
-            src.display()
-        );
-        return Ok(());
-    }
-    if src.is_dir() {
-        std::fs::create_dir_all(dst)?;
-        for child in std::fs::read_dir(src)?.flatten() {
-            copy_over(
-                root,
-                entry,
-                &child.path(),
-                &dst.join(child.file_name()),
-                tracked,
-            )?;
-        }
-    } else if !tracked.holds(dst) {
-        if let Some(parent) = dst.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::copy(src, dst)?;
-    }
-    Ok(())
-}
-
 /// `remove_dir_all` that outlasts a just-exited child's file handles.
 ///
 /// On Windows a process that exited can hold its handles open for a beat
@@ -886,546 +803,8 @@ pub(crate) fn open_for_removal(
     );
 }
 
-/// What one create attempt did to the branch it was placed on.
-///
-/// Rollback must not destroy a branch this create merely **adopted**:
-/// deleting one takes a unique commit with it. The distinction is
-/// [`crate::vcs::create_on`]'s answer, and this enum is where the call site
-/// parks it.
-enum RefBirth {
-    /// `create_on` answered [`RefOrigin::Authored`]: this call wrote
-    /// the ref.
-    Authored,
-    /// The birth call returned `Err`. `git worktree add -b` writes the branch
-    /// *before* it runs post-checkout hooks, so a hook-rejected add leaves the
-    /// ref behind; whatever stands at the name now is at the start point or
-    /// absent.
-    AuthoredOrAbsent,
-    /// A branch of that name was already there. **Never** this create's to
-    /// destroy.
-    Adopted,
-}
-
-impl From<RefOrigin> for RefBirth {
-    fn from(authorship: RefOrigin) -> Self {
-        match authorship {
-            RefOrigin::Authored => Self::Authored,
-            RefOrigin::Adopted => Self::Adopted,
-        }
-    }
-}
-
-/// One repo's branch state for rollback: the branch the create placed the
-/// checkout on, and what the birth call did with it.
-struct RefAttempt {
-    found: FoundBranch,
-    birth: RefBirth,
-}
-
-/// Takes back a workweave create that did not finish: by [`Self::roll_back`],
-/// whose lines the caller adds to its error, else on drop, which prints them.
-///
-/// It takes back what the create made and nothing else. A person takes no lock
-/// and may be at work anywhere in the workweave, so each thing is looked at as
-/// it stands right before it goes, a checkout goes only by the engine's own
-/// removal, and what cannot be looked at stays.
-struct CreateRollbackGuard<'v> {
-    /// The handle the create ran through, used again to undo it. One create
-    /// spans every repo in the manifest, so this is the backend of the
-    /// workweave rather than of any one repo: a manifest whose entries
-    /// declared different backends would need one handle per recorded
-    /// worktree, not one per guard.
-    vcs: Box<dyn Vcs>,
-    views: &'v crate::views::Views,
-    primary: &'v Path,
-    workweave_dir: PathBuf,
-    project: &'v ProjectName,
-    manifest: &'v Manifest,
-    /// `(store, checkout)` of each checkout whose making was begun.
-    checkouts: Vec<(PathBuf, PathBuf)>,
-    /// Every branch this attempt placed a checkout on, with what the birth
-    /// call then did.
-    ref_attempts: Vec<RefAttempt>,
-    /// `(path under the root, source)` of each `[workweave]` copy or link
-    /// whose writing was begun.
-    copied: Vec<(PathBuf, PathBuf)>,
-    linked: Vec<(PathBuf, PathBuf)>,
-    /// Whether the integrations' hooks may have run.
-    activating: bool,
-    defused: bool,
-}
-
-impl<'v> CreateRollbackGuard<'v> {
-    fn new(
-        vcs: Box<dyn Vcs>,
-        views: &'v crate::views::Views,
-        primary: &'v Path,
-        workweave_dir: PathBuf,
-        project: &'v ProjectName,
-        manifest: &'v Manifest,
-    ) -> Self {
-        Self {
-            vcs,
-            views,
-            primary,
-            workweave_dir,
-            project,
-            manifest,
-            checkouts: Vec::new(),
-            ref_attempts: Vec::new(),
-            copied: Vec::new(),
-            linked: Vec::new(),
-            activating: false,
-            defused: false,
-        }
-    }
-
-    /// Record a checkout about to be made. Before the birth call: one that
-    /// fails can leave a checkout behind.
-    fn record_checkout(&mut self, store: PathBuf, dest: PathBuf) {
-        self.checkouts.push((store, dest));
-    }
-
-    /// Record what the birth call did with the branch.
-    ///
-    /// Call this AFTER `create_on` returns, with whatever it
-    /// returned — including on the `Err` path, where
-    /// [`RefBirth::AuthoredOrAbsent`] is the honest verdict.
-    fn record_ref_attempt(&mut self, found: FoundBranch, birth: RefBirth) {
-        self.ref_attempts.push(RefAttempt { found, birth });
-    }
-
-    /// Commit the create — disable rollback. Call this only after
-    /// `create_workweave` has fully succeeded.
-    fn defuse(&mut self) {
-        self.defused = true;
-    }
-
-    /// Take the create back, and return a line for each thing that stays, with
-    /// why and the way on, and for each restore point made.
-    fn roll_back(&mut self) -> Vec<String> {
-        self.defused = true;
-        let root = self.workweave_dir.clone();
-        let generated = match self.activating {
-            true => generated_names(&root, self.manifest),
-            false => Vec::new(),
-        };
-        let link_at_root = crate::vcs::link_on_the_way(&root);
-        let mut said: Vec<String> = Vec::new();
-        if let Some(link) = &link_at_root {
-            said.push(stays(&root, crate::vcs::a_link_stands(link)));
-            said.push(take_link_away(link));
-        } else if let Err(e) =
-            crate::activate::unsurface_project(&root, self.project, self.manifest)
-        {
-            eprintln!("rwv workweave rollback: warning: {e:#}");
-        }
-        let mut standing: Vec<&(PathBuf, PathBuf)> = Vec::new();
-        let mut half_deleted: Vec<&Path> = Vec::new();
-        for checkout in &self.checkouts {
-            let (store, dest) = checkout;
-            let Err(e) = self.take_out(store, dest, &mut said) else {
-                continue;
-            };
-            if is_absent(dest) {
-                eprintln!(
-                    "rwv workweave rollback: warning: {}: {e:#}",
-                    store.display()
-                );
-                half_deleted.push(dest);
-                continue;
-            }
-            said.push(self.checkout_stays(store, dest, &e));
-            standing.push(checkout);
-        }
-        let before = said.len();
-        self.take_back(Path::new(""), &generated, &standing, &mut said);
-        for dest in half_deleted {
-            if let Some(trash) = crate::trash::beside(dest).filter(|trash| !is_absent(trash)) {
-                said.push(format!(
-                    "what is left of {} is in {}, and is not whole",
-                    dest.display(),
-                    trash.display()
-                ));
-            }
-        }
-        let mut made_again = false;
-        for (store, dest) in &self.checkouts {
-            let begun = self
-                .views
-                .store(self.vcs.as_ref(), store)
-                .is_ok_and(|view| {
-                    let mut writes = view.linked_writes.iter();
-                    writes.any(|write| write.dir == *dest)
-                });
-            if let (true, Some(link)) = (begun, crate::vcs::link_on_the_way(dest)) {
-                let line = take_link_away(&link);
-                if !said.contains(&line) {
-                    said.push(line);
-                }
-                said.push(format!(
-                    "`rwv doctor --fix` then ends what rwv had begun at {}, which may make the \
-                     checkout there again",
-                    dest.display()
-                ));
-                made_again = true;
-            }
-        }
-        if link_at_root.is_some() {
-            let first = match made_again {
-                true => format!("where it does, delete {}; ", root.display()),
-                false => String::new(),
-            };
-            said.push(format!("{first}this workweave can be created again"));
-        }
-        let went = std::fs::remove_dir(&root);
-        if let (Err(e), false, None) = (went, is_absent(&root), &link_at_root) {
-            if said.len() == before && standing.is_empty() {
-                said.push(stays(&root, e));
-            }
-            let first = match standing.is_empty() {
-                true => "",
-                false => "once no checkout stands there, ",
-            };
-            said.push(format!(
-                "{first}move what you want to keep out of {}, then delete what is left of it, \
-                 and this workweave can be created again",
-                root.display(),
-            ));
-        }
-        self.views.waited();
-        said.extend(self.undo_ref_births());
-        said
-    }
-
-    /// Remove the checkout of `store` at `dest` as it stands now, where there
-    /// is one, naming in `said` each restore point that keeps what it held,
-    /// also where the removal then failed.
-    fn take_out(&self, store: &Path, dest: &Path, said: &mut Vec<String>) -> Result<(), VcsError> {
-        let (vcs, views) = (self.vcs.as_ref(), self.views);
-        let before = views.store(vcs, store)?.kept.backups.clone();
-        let mut kept = Vec::new();
-        let taken = self.take_out_keeping(store, dest, &mut kept);
-        views.waited();
-        if let (Err(_), Ok(now)) = (&taken, views.store(vcs, store)) {
-            let since = now.kept.backups.iter();
-            kept.extend(since.filter(|backup| !before.contains(backup)).cloned());
-        }
-        for (n, backup) in kept.iter().enumerate() {
-            if kept[..n].iter().all(|named| named.name != backup.name) {
-                said.push(format!(
-                    "what {} held that no branch does is kept as restore point {} \
-                     (`rwv restore-point list`)",
-                    dest.display(),
-                    backup.name
-                ));
-            }
-        }
-        taken
-    }
-
-    /// [`Self::take_out`], its restore points put in `kept` as they are made.
-    fn take_out_keeping(
-        &self,
-        store: &Path,
-        dest: &Path,
-        kept: &mut Vec<crate::vcs::Backup>,
-    ) -> Result<(), VcsError> {
-        let (vcs, views) = (self.vcs.as_ref(), self.views);
-        if crate::vcs::link_on_the_way(dest).is_none() {
-            let how = crate::vcs::RecoverHow::Resolve;
-            if let crate::vcs::LinkedRecovered::Finished { kept: backup, .. } =
-                views.recover_linked(vcs, store, dest, how)?
-            {
-                kept.extend(backup);
-            }
-            views.waited();
-            let view = views.store(vcs, store)?;
-            let mut standing = view.checkouts.iter().filter(|reg| !reg.gone);
-            if standing.any(|reg| CanonicalPath::of(&reg.dir).same_directory(dest)) {
-                kept.extend(remove_linked(vcs, views, store, dest, None)?.kept);
-            }
-        }
-        let records = Records::of(vcs, views, self.primary, self.project);
-        for reg in &views.store(vcs, store)?.checkouts {
-            if !reg.dir.ancestors().any(|dir| dir == dest) || !is_absent(&reg.dir) {
-                continue;
-            }
-            if let Answer::Goes(goes) = records.ask(store, &reg.dir)? {
-                kept.extend(
-                    records
-                        .keep_and_drop(&goes)?
-                        .into_iter()
-                        .map(|kept| kept.backup),
-                );
-            }
-        }
-        Ok(())
-    }
-
-    /// The line for the checkout at `dest`, whose removal answered `why`.
-    fn checkout_stays(&self, store: &Path, dest: &Path, why: &VcsError) -> String {
-        if let Some(link) = crate::vcs::link_on_the_way(dest) {
-            return format!("{}; {}", stays(dest, why), take_link_away(&link));
-        }
-        let vcs = self.vcs.as_ref();
-        let spelled = |action, checkout: &Path| {
-            crate::vcs::spelled(vcs, action)
-                .replace("<checkout>", &crate::workspace::quoted(checkout))
-                .replace("<worktree>", &crate::workspace::quoted(dest))
-        };
-        let at = CanonicalPath::of(dest);
-        let view = self.views.store(vcs, store).ok();
-        let registered = view.as_ref().and_then(|view| {
-            let mut checkouts = view.checkouts.iter();
-            checkouts.find(|reg| CanonicalPath::of(&reg.dir) == at)
-        });
-        let on_no_branch = registered.is_none_or(|reg| reg.holds.is_none());
-        let begun = view.as_ref().and_then(|view| {
-            let mut writes = view.linked_writes.iter();
-            writes.find(|write| CanonicalPath::of(&write.dir) == at)
-        });
-        let half_removed = begun
-            .and_then(|write| write.interrupted.as_ref())
-            .is_some_and(|write| write.operation == crate::vcs::Operation::RemoveCheckout);
-        let mut steps = vec![match half_removed {
-            true => "its removal had begun, so what is left there is not whole".to_owned(),
-            false => "take out of it what you want to keep".to_owned(),
-        }];
-        if on_no_branch {
-            let keep = crate::vcs::Action::CreateBranch {
-                name: "<branch>",
-                at: "HEAD",
-            };
-            steps.push(format!("`{}` keeps its commits", spelled(keep, dest)));
-        }
-        if registered.is_some_and(is_locked) {
-            let unlock = crate::vcs::Action::UnlockCheckout("<worktree>");
-            steps.push(format!("`{}` unlocks it", spelled(unlock, store)));
-        }
-        if !half_removed {
-            let remove = crate::vcs::Action::RemoveCheckout("<worktree>");
-            steps.push(format!("`{}` removes it", spelled(remove, store)));
-        }
-        if begun.is_some() {
-            steps.push("`rwv doctor --fix` ends what rwv had begun there".to_owned());
-        }
-        format!("{}; {}", stays(dest, why), steps.join("; "))
-    }
-
-    /// Whether what stands at `rel` under the root is as this create wrote it.
-    fn made(&self, rel: &Path, generated: &[String]) -> bool {
-        let name = rel.file_name().unwrap_or_default().to_string_lossy();
-        if crate::state_file::is_rwvs_own(&name)
-            || generated.iter().any(|made| Path::new(made) == rel)
-        {
-            return true;
-        }
-        let at = self.workweave_dir.join(rel);
-        let of = |written: &[(PathBuf, PathBuf)], is_as: &dyn Fn(&Path) -> bool| {
-            let mut sources = written.iter().filter(|(entry, _)| entry == rel);
-            sources.any(|(_, source)| is_as(source))
-        };
-        match at.is_symlink() {
-            true => of(&self.linked, &|source| {
-                resolve(&at).is_ok_and(|to| resolve(source).is_ok_and(|from| to == from))
-            }),
-            false => of(&self.copied, &|source| {
-                same_tree(&at, source, Copied::SoFar)
-            }),
-        }
-    }
-
-    /// Whether this create makes the directory `rel` to hold what it writes.
-    fn holds_made(&self, rel: &Path) -> bool {
-        let checkouts = self.checkouts.iter().map(|(_, dest)| dest.as_path());
-        let written = self.copied.iter().chain(&self.linked);
-        let written = written.filter_map(|(entry, _)| entry.parent());
-        checkouts
-            .filter_map(|dest| dest.strip_prefix(&self.workweave_dir).ok())
-            .chain(written)
-            .any(|path| path.ancestors().any(|dir| dir == rel))
-    }
-
-    /// Remove what this create made under `rel` and the directories that
-    /// leaves empty, passing by the checkouts in `standing`; `said` takes a
-    /// line for what else stays.
-    fn take_back(
-        &self,
-        rel: &Path,
-        generated: &[String],
-        standing: &[&(PathBuf, PathBuf)],
-        said: &mut Vec<String>,
-    ) {
-        let dir = self.workweave_dir.join(rel);
-        if crate::vcs::link_on_the_way(&dir).is_some() {
-            return;
-        }
-        let entries: std::io::Result<Vec<std::fs::DirEntry>> =
-            std::fs::read_dir(&dir).and_then(|entries| entries.collect());
-        let entries = match entries {
-            Ok(entries) => entries,
-            Err(_) if is_absent(&dir) => return,
-            Err(e) => return said.push(stays(&dir, e)),
-        };
-        for entry in entries {
-            let (rel, at) = (rel.join(entry.file_name()), entry.path());
-            if standing.iter().any(|(_, checkout)| *checkout == at) {
-                continue;
-            }
-            let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
-            if self.made(&rel, generated) {
-                let removed = match is_dir {
-                    true => remove_tree_outlasting_child_handles(&at),
-                    false if at.is_symlink() => crate::symlink::remove(&at),
-                    false => std::fs::remove_file(&at),
-                };
-                if let Err(e) = removed {
-                    said.push(stays(&at, e));
-                }
-            } else if is_dir && self.holds_made(&rel) {
-                self.take_back(&rel, generated, standing, said);
-                let _ = std::fs::remove_dir(&at);
-            } else {
-                let mut written = self.copied.iter().chain(&self.linked);
-                said.push(match written.find(|(entry, _)| *entry == rel) {
-                    None => stays(&at, "this create did not make it"),
-                    Some((_, source)) => {
-                        stays(&at, format!("it differs from {} now", source.display()))
-                    }
-                });
-            }
-        }
-    }
-
-    /// Destroy the refs **this create authored**.
-    ///
-    /// Every destroy here holds a landed proof against the revision the
-    /// create started the branch at, which [`DestroyProof::landed`] checks by
-    /// ancestry. So the three ways this attempt's ref can look at rollback
-    /// time are separated rather than collapsed:
-    ///
-    /// - present and reached by the start point → destroy it;
-    /// - absent (the birth never reached the ref write) → nothing to destroy;
-    /// - present and carrying a commit the start point does not reach →
-    ///   something has committed on it since. Leave it and tell the operator.
-    ///
-    /// An [`RefBirth::Adopted`] ref is never destroyed at all, whatever its
-    /// tip: this create did not write it. Nor is one a checkout still stands on.
-    fn undo_ref_births(&self) -> Vec<String> {
-        let vcs = self.vcs.as_ref();
-        let mut failures: Vec<String> = Vec::new();
-
-        for attempt in &self.ref_attempts {
-            if matches!(attempt.birth, RefBirth::Adopted) {
-                continue;
-            }
-            let found = &attempt.found;
-            let store = found.store().to_path_buf();
-            let held = self.views.store(vcs, &store).is_ok_and(|view| {
-                let mut checkouts = view.checkouts.iter();
-                checkouts.any(|reg| !reg.gone && reg.holds.as_ref() == Some(found.name()))
-            });
-            let rename = format!(
-                "`git -C {word} branch -m {found} <branch>` keeps it under a name of yours, so \
-                 this workweave can be created again",
-                word = crate::workspace::quoted(&store),
-            );
-            if held {
-                failures.push(format!(
-                    "branch {found} in {} stays with the checkout that stands on it; {rename}",
-                    store.display()
-                ));
-                continue;
-            }
-            match DestroyProof::landed(
-                vcs,
-                &store,
-                found.name(),
-                std::slice::from_ref(found.start()),
-            ) {
-                Ok(Some(proof)) => {
-                    if let Err(e) = self.views.store_write(vcs, &store, |_, _| {
-                        Ok(((), crate::vcs::destroy(vcs, proof)?))
-                    }) {
-                        eprintln!(
-                            "rwv workweave rollback: warning: could not delete ephemeral \
-                             branch {found} in {}: {e:#}",
-                            store.display()
-                        );
-                        failures.push(format!(
-                            "branch {found} in {repo} — delete manually with: \
-                             git -C {word} branch -D {found}",
-                            repo = store.display(),
-                            word = crate::workspace::quoted(&store),
-                        ));
-                    }
-                }
-                Ok(None) => match self
-                    .views
-                    .store(vcs, &store)
-                    .map(|view| view.resolved_tip(found.name()))
-                {
-                    Ok(None) => {}
-                    _ => failures.push(format!(
-                        "branch {found} in {repo} holds commits past the revision rwv created \
-                         it at ({at}); left in place — inspect it with \
-                         `git -C {word} log {found}`; {rename}",
-                        repo = store.display(),
-                        word = crate::workspace::quoted(&store),
-                        at = found.start().display_str(),
-                    )),
-                },
-                Err(e) => failures.push(format!(
-                    "branch {found} in {repo} could not be checked: {e:#}",
-                    repo = store.display(),
-                )),
-            }
-        }
-
-        failures
-    }
-}
-
-impl Drop for CreateRollbackGuard<'_> {
-    fn drop(&mut self) {
-        if self.defused {
-            return;
-        }
-        for line in self.roll_back() {
-            eprintln!("rwv workweave rollback: {line}");
-        }
-    }
-}
-
-fn take_link_away(link: &Path) -> String {
-    format!("take the link at {} away", link.display())
-}
-
-fn stays(at: &Path, why: impl std::fmt::Display) -> String {
-    format!("{} stays: {why:#}", at.display())
-}
-
-/// Whether a person locked `checkout` so that nothing removes it.
-fn is_locked(checkout: &crate::vcs::Registered) -> bool {
-    let private = checkout.private_dir.as_ref();
-    private.is_some_and(|private| private.join("locked").exists())
-}
-
 fn is_absent(path: &Path) -> bool {
     matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-}
-
-/// What [`CreateRollbackGuard::roll_back`] says, as the end of an error.
-fn rolled_back_note(said: &[String]) -> String {
-    match said.is_empty() {
-        true => String::new(),
-        false => format!(
-            "\n\nThe rollback took back what this create made. What it kept or left, and the way \
-             on:\n  {}",
-            said.join("\n  ")
-        ),
-    }
 }
 
 /// Pre-flight check: verify that every git repo involved in a workweave create
@@ -1612,34 +991,13 @@ pub fn scan_uninitialized_submodules(worktree_path: &Path) -> Vec<String> {
     empty_paths
 }
 
-/// One repo's ephemeral-ref birth: what the rollback guard must be told, and
-/// whether the birth call itself failed.
-///
-/// The two are separate because they fail at different moments. Anything that
-/// goes wrong *before* the branch is placed is a plain `Err` from
-/// [`birth_ephemeral_worktree`] — nothing was claimed, so there is nothing to
-/// roll back. Once the birth is attempted the attempt is always reportable,
-/// and a failed birth rides back inside `failure` rather than losing the
-/// branch with it.
+/// How a birth went once its branch was found. What goes wrong before that is
+/// a plain `Err` from [`birth_ephemeral_worktree`].
 pub(crate) struct BirthOutcome {
-    found: FoundBranch,
-    birth: RefBirth,
     pub(crate) failure: Option<anyhow::Error>,
     /// How the born worktree's files were placed, when they were shared and
     /// the backend could say.
     pub(crate) placement: Option<FilePlacement>,
-}
-
-/// What a birth does with a branch of its name that already exists.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BranchPolicy {
-    /// A workweave being created: a leftover branch standing at the start
-    /// point is the create's own partial result and is taken; one anywhere
-    /// else is refused.
-    Fresh,
-    /// A workweave's own member being restored: the branch is checked out
-    /// where it stands, never moved or deleted.
-    Restore,
 }
 
 /// Where a born worktree's tracked files come from.
@@ -1847,7 +1205,6 @@ pub(crate) fn materialize_member(
             &branch,
             at.clone(),
             WorktreeFiles::Shared(&Filesystem, role),
-            BranchPolicy::Restore,
             key,
         )
         .with_context(|| format!("cannot materialize {repo_path}"))?;
@@ -1991,43 +1348,27 @@ fn is_replaced(at: &Path) -> bool {
     leaf.is_some_and(|leaf| leaf.starts_with('.') && leaf.ends_with(REPLACED))
 }
 
-/// Whether a hook refused the operation this error reports.
+/// Refuse the branches that a store holds below the name of `branch`.
 ///
-/// The birth path converts its [`VcsError`] to `anyhow::Error` before a caller
-/// sees it, so the variant is reached by downcast. anyhow sees through
-/// `context` layers; an intermediate that reformats the error into a fresh
-/// message does not, and would silently answer `false` here.
-fn is_hook_rejection(e: &anyhow::Error) -> bool {
-    matches!(
-        e.downcast_ref::<VcsError>(),
-        Some(e) if e.hook_said().is_some()
-    )
+/// git cannot hold both `refs/heads/p--ww` and `refs/heads/p--ww/x`, so a
+/// branch of the shape an earlier release gave a workweave blocks the flat
+/// one; it is refused before git answers `fatal: cannot lock ref`.
+fn refuse_names_below(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    store: &Path,
+    branch: &EphemeralRefName,
+) -> anyhow::Result<()> {
+    let raw = branch.to_raw();
+    let mut below = views.store(vcs, store)?.names_starting(raw.as_str());
+    below.retain(|b| is_this_workweaves_namespace(b, branch) && b != &raw);
+    let below: Vec<&str> = below.iter().map(RawRefName::as_str).collect();
+    crate::migrate::pre_flat_refusal(store, raw.as_str(), &below).map_or(Ok(()), Err)
 }
 
 /// Materialize a worktree at `dest` on this workweave's ephemeral ref in the
-/// store behind `source_repo`.
-///
-/// The name is minted flat ([`EphemeralRefName::mint`]) and nothing observed
-/// feeds into it, so there is no third component for two call sites to
-/// derive differently.
-///
-/// The ref begins at `start`. It is the caller's because callers differ on
-/// it — a create forks the source checkout's HEAD, while a member a workweave
-/// lacks starts at the revision the verb giving it one aims it at.
-///
-/// # The states of the ref, and why none of them deletes it
-///
-/// The shipped retry ran `git branch -D` on "already exists" and tried again,
-/// which destroyed a branch on nothing but a name match. A birth destroys
-/// nothing: it classifies first.
-///
-/// - **absent** — the ordinary create.
-/// - **present at `start`** — the create's own partial result, left by an
-///   interrupted run of the same verb; taken, so re-running completes it.
-/// - **present anywhere else** — a branch holding commits this create did not
-///   put there. Refused under [`BranchPolicy::Fresh`], naming its tip; under
-///   [`BranchPolicy::Restore`] it is the branch the workweave's member was
-///   on, and the worktree is put on it where it stands.
+/// store behind `source_repo`: on the branch where it stands, which is never
+/// moved or deleted, or on a new one at `start`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn birth_ephemeral_worktree(
     vcs: &dyn Vcs,
@@ -2037,42 +1378,10 @@ pub(crate) fn birth_ephemeral_worktree(
     ephemeral: &EphemeralRefName,
     start: ResolvedRevisionId,
     files: WorktreeFiles<'_>,
-    policy: BranchPolicy,
     key: Option<&crate::vcs::RecordKey>,
 ) -> anyhow::Result<BirthOutcome> {
     let store = store_behind(vcs, views, source_repo);
-    let raw = ephemeral.to_raw();
-
-    // git cannot hold both `refs/heads/p--ww` and `refs/heads/p--ww/x`, so a
-    // branch of the shape an earlier release gave a workweave blocks the flat
-    // one; it is refused before git answers `fatal: cannot lock ref`.
-    let view = views.store(vcs, &store)?;
-    let occupied: Vec<RawRefName> = view
-        .names_starting(raw.as_str())
-        .into_iter()
-        .filter(|b| is_this_workweaves_namespace(b, ephemeral) && b != &raw)
-        .collect();
-    let occupying: Vec<&str> = occupied.iter().map(RawRefName::as_str).collect();
-    if let Some(refusal) = crate::migrate::pre_flat_refusal(&store, raw.as_str(), &occupying) {
-        return Err(refusal);
-    }
-    if policy == BranchPolicy::Fresh {
-        if let Some(tip) = view.resolved_tip(&raw) {
-            if tip != start {
-                return Err(crate::diagnosis::State::NameExists
-                    .of(store.display())
-                    .subject(ephemeral)
-                    .listing([format!(
-                        "at {}; this create would have started it at {}",
-                        tip.display_str(),
-                        start.display_str()
-                    )])
-                    .judge(vcs)
-                    .refused());
-            }
-        }
-    }
-
+    refuse_names_below(vcs, views, &store, ephemeral)?;
     let found = FoundBranch::minted(store, ephemeral, start);
     let populated = match files {
         WorktreeFiles::Written => crate::share::Populated {
@@ -2094,16 +1403,11 @@ pub(crate) fn birth_ephemeral_worktree(
         Ok(placement) => (placement, None),
         Err(e) => (None, Some(e)),
     };
-    let (birth, failure) = match populated.created {
-        Ok(authorship) => (RefBirth::from(authorship), filling_failed),
-        Err(e) => (RefBirth::AuthoredOrAbsent, Some(e.into())),
+    let failure = match populated.created {
+        Ok(_) => filling_failed,
+        Err(e) => Some(e.into()),
     };
-    Ok(BirthOutcome {
-        found,
-        birth,
-        failure,
-        placement,
-    })
+    Ok(BirthOutcome { failure, placement })
 }
 
 /// Where a detached member of a new workweave starts: the commit the source's
@@ -2123,91 +1427,6 @@ fn pinned_start(
         }
     }
     Ok(views.head(vcs, repo)?)
-}
-
-/// Copy, byte for byte, an enabled integration's managed or generated file
-/// that the project worktree checkout above cannot carry: the checkout is a
-/// git worktree, so it holds only what `source_project_dir`'s git tracks, and
-/// a file like cargo-workspace's gitignored `.cargo/config.toml` is deliberately
-/// never tracked.
-///
-/// Three conditions per declared path, all required:
-/// - `dest_project_dir` lacks the file — a context verb authors nothing, so a
-///   file already there (carried by an earlier step, or genuinely tracked and
-///   checked out) is left exactly as it is.
-/// - the source has it as a regular file. Never a symlink: a symlink at this
-///   path is a weave-root surfacing link or operator content, neither of
-///   which this is the carry for.
-/// - the seat's project VCS does not track the path — a tracked file is the
-///   worktree's own checkout of it, authoritative there on its own terms.
-///
-/// A source that also lacks the file carries nothing, so the seat lacks it
-/// too and the verify pass that follows reports it there exactly as it does
-/// at the source. This moves bytes a VCS fork drops; it is not authoring —
-/// nothing here is `Integration::activate()`, and nothing here runs for a
-/// path the source itself never materialized.
-fn carry_untracked_managed_files(
-    dest_tracked: &TrackedHere,
-    source_root: &Path,
-    project: &ProjectName,
-    manifest: &Manifest,
-    source_project_dir: &Path,
-    dest_project_dir: &Path,
-) -> anyhow::Result<Vec<String>> {
-    let mut carried = Vec::new();
-    for name in crate::activate::own_copy_owned_paths(source_root, project, manifest) {
-        let dest_file = dest_project_dir.join(crate::path_spelling::native_relative(&name));
-        refuse_symlinked_component(dest_project_dir, Path::new(&name))?;
-        if dest_file.exists() {
-            continue;
-        }
-        let source_file = source_project_dir.join(crate::path_spelling::native_relative(&name));
-        let Ok(source_meta) = std::fs::symlink_metadata(&source_file) else {
-            continue;
-        };
-        if !source_meta.file_type().is_file() {
-            continue;
-        }
-        if dest_tracked.holds(&dest_file) {
-            continue;
-        }
-        if let Some(parent) = dest_file.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::copy(&source_file, &dest_file).with_context(|| {
-            format!(
-                "carrying {} into {}",
-                source_file.display(),
-                dest_file.display()
-            )
-        })?;
-        carried.push(name);
-    }
-    Ok(carried)
-}
-
-/// Fails if any component of `rel` under `root` is a symlink, dangling or not.
-/// A copy through one would land outside `root`; `symlink_metadata` needs no
-/// privilege and answers the same on every platform.
-fn refuse_symlinked_component(root: &Path, rel: &Path) -> anyhow::Result<()> {
-    let mut walked = root.to_path_buf();
-    for component in rel.components() {
-        walked.push(component);
-        match std::fs::symlink_metadata(&walked) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                return Err(crate::untokened!(
-                    Owed,
-                    "refusing to carry {}: {} is a symlink",
-                    rel.display(),
-                    walked.display()
-                ));
-            }
-            Ok(_) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Ok(())
 }
 
 /// Which branch the new workweave's project repo is on, and how it came to
@@ -2280,8 +1499,12 @@ struct Intent {
 }
 
 impl Intent {
-    fn feature(&self) -> bool {
-        matches!(self.creating, Some(crate::records::Record::Feature { .. }))
+    fn its(&self) -> create::Its<'_> {
+        match (&self.opening, &self.branch) {
+            (Some(opening), _) => create::Its::Opened(opening),
+            (None, Some(branch)) => create::Its::New(branch, self.creating.as_ref()),
+            (None, None) => create::Its::None,
+        }
     }
 }
 
@@ -2423,12 +1646,9 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         source_root,
         project,
         name,
-        branch,
-        spelling,
-        at,
-        entries,
         placement,
         activation,
+        ..
     } = request;
     let views = &crate::views::Views::new();
     let project_vcs = project_vcs();
@@ -2445,10 +1665,10 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         Placement::DefaultBasedir => workweave_basedir(primary_root, project)?.join(&flat),
     };
     let gone = gone_workweave(project_vcs.as_ref(), views, primary_root, project, name)?;
-    let is_plain = matches!(branch, BranchChoice::Minted)
-        && spelling.is_none()
-        && at.is_none()
-        && entries.is_empty();
+    let is_plain = matches!(request.branch, BranchChoice::Minted)
+        && request.spelling.is_none()
+        && request.at.is_none()
+        && request.entries.is_empty();
     let back = gone.as_ref().filter(|gone| {
         let at = CanonicalPath::of(&gone.dir);
         let is_there = matches!(placement, Placement::DefaultBasedir)
@@ -2491,7 +1711,15 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
     let source_project = project_dir(source_root, project);
     let ctx = crate::workspace::WorkspaceContext::resolve_for_project(source_root, project)?;
 
-    if workweave_dir.exists() {
+    let args = create::typed_args(&request);
+    let CreateWorkweave {
+        branch,
+        spelling,
+        at,
+        entries,
+        ..
+    } = request;
+    if !create::is_free(&workweave_dir) {
         // Whatever is there may not be this workweave. On a filesystem that
         // folds case the lookup above answers for a directory spelled another
         // way, and the reuse below would adopt someone else's seat.
@@ -2508,6 +1736,10 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
             .judge(project_vcs.as_ref())
             .refused());
         }
+        let created = |path: PathBuf| CreatedWorkweave {
+            path,
+            placements: Vec::new(),
+        };
         if let Some(marker) = adopt_in_place(
             views,
             primary_root,
@@ -2517,43 +1749,49 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
             &workweave_dir,
             placement,
         )? {
-            workweave_index::record_workweave(
-                primary_root,
-                project,
-                name,
-                CanonicalPath::of(&workweave_dir),
-                marker.parent().clone(),
-            )?;
+            let root = CanonicalPath::of(&workweave_dir);
+            create::takes_up(primary_root, source_root, root.as_path(), &marker, args)?;
             eprintln!(
                 "rwv workweave create: recorded {} as workweave `{name}` of project `{project}`, \
                  and returned it as it is",
                 workweave_dir.display()
             );
-            return Ok(CreatedWorkweave {
-                path: workweave_dir,
-                placements: Vec::new(),
-            });
+            return Ok(created(workweave_dir));
         }
-        return reuse_existing_workweave(
-            views,
-            &ReuseRequest {
-                primary_root,
-                source_root,
-                project,
-                name,
-                flat: &flat,
-                branch: &branch,
-                spelling: spelling.as_ref(),
-                at: at.as_deref(),
-                entries: &entries,
-                way_out: Exit::from_directory(placement),
-            },
-            &workweave_dir,
-        )
-        .map(|path| CreatedWorkweave {
-            path,
-            placements: Vec::new(),
-        });
+        let request = ReuseRequest {
+            primary_root,
+            source_root,
+            project,
+            name,
+            flat: &flat,
+            branch: &branch,
+            spelling: spelling.as_ref(),
+            at: at.as_deref(),
+            entries: &entries,
+            way_out: Exit::from_directory(placement),
+        };
+        if reuse_existing_workweave(views, &request, &workweave_dir)? {
+            eprintln!(
+                "rwv workweave create: {name} already exists at {} and holds what this create \
+                 would make; returned as it is",
+                workweave_dir.display()
+            );
+            return Ok(created(workweave_dir));
+        }
+        let not_started = finish(&ctx, views, &request, &workweave_dir, args, activation)?;
+        eprintln!(
+            "rwv workweave create: {name} stood at {} without what belongs in its checkouts, \
+             which it has now",
+            workweave_dir.display()
+        );
+        return match not_started {
+            Some(cause) => Err(HooksIncomplete {
+                dir: workweave_dir,
+                cause,
+            }
+            .into()),
+            None => Ok(created(workweave_dir)),
+        };
     }
 
     let mut report = crate::diagnosis::Report::default();
@@ -2612,10 +1850,6 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         Some(_) => records.with_what_stopped().refuse_held(&recorded)?,
         None => records.refuse_held(&recorded)?,
     }
-    if let Some(opening) = &intent.opening {
-        crate::switch::localize_opened(project_vcs.as_ref(), views, &source_project, opening)?;
-    }
-
     // Pre-flight: verify every repo we are about to worktree has at least one
     // commit. `git worktree add` requires a resolvable HEAD; without this check
     // the user gets a raw "fatal: ambiguous argument 'HEAD'" from git, which
@@ -2632,533 +1866,172 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         &manifest,
     );
 
-    let creating = intent.branch.as_ref().zip(intent.creating.as_ref());
-    let is_planned = back.is_none() && intent.opening.is_none() && intent.steps.is_empty();
-    if is_planned && creating.is_some() == intent.branch.is_some() {
-        let making = create::Making {
-            primary_root,
-            source_root,
-            project,
-            name,
-            root: CanonicalPath::of(&workweave_dir).into_path_buf(),
-            manifest: &manifest,
-            lock: &workspace_lock,
-            start: &intent.start,
-            starts_at_head: intent.start == intent.head,
-            branch: creating,
-            activation,
-        };
-        let not_started = making.makes(views)?;
-        let path = making.root.clone();
-        report_parent_leftovers(&leftovers, source_root, &path);
-        return match not_started {
-            Some(cause) => Err(HooksIncomplete { dir: path, cause }.into()),
-            None => Ok(CreatedWorkweave {
-                path,
-                placements: Vec::new(),
-            }),
-        };
-    }
-
-    for (clone, gone) in recorded.iter().filter(|_| back.is_none()) {
-        for line in records.let_go(clone, gone)? {
-            eprintln!("rwv workweave create: {line}");
-        }
-    }
-
-    if let crate::workspace::MintedDir::Occupied(occupant) =
-        crate::workspace::create_identity_dir(&workweave_dir)?
-    {
-        crate::refuse!(
-            RefusalKind::TargetDirOccupied,
-            "cannot create workweave `{}` for project `{}`: {}.",
-            name.as_str(),
-            project.as_str(),
-            occupant.describe()
-        );
-    }
-    let workweave_dir = CanonicalPath::of(&workweave_dir).into_path_buf();
-
-    let mut rollback = CreateRollbackGuard::new(
-        crate::vcs::project_vcs(),
-        views,
+    let making = create::Making {
         primary_root,
-        workweave_dir.clone(),
-        project,
-        &manifest,
-    );
-
-    let ephemeral = intent
-        .branch
-        .as_ref()
-        .map(|branch| EphemeralRefName::chosen(branch.as_str()));
-
-    let mut errors: Vec<String> = Vec::new();
-    let mut error_kinds: Vec<Option<RefusalKind>> = Vec::new();
-    let mut submodule_warnings: Vec<String> = Vec::new();
-    let mut placements: Vec<PlacementOutput> = Vec::new();
-    let mut member_files: Vec<FilePlacement> = Vec::new();
-
-    // Materialize each repo in the manifest. Forks come from source_root so
-    // peer workweaves rooted in another workweave's HEADs diverge cleanly from
-    // that parent rather than from primary.
-    for (repo_path, entry) in manifest.iter_entries() {
-        let vcs = vcs_for(entry.vcs_type);
-        let repo_abs = source_root.join(repo_path.as_path());
-        let worktree_dest = workweave_dir.join(repo_path.as_path());
-
-        let mut result = match worktree_dest.parent() {
-            Some(parent) => std::fs::create_dir_all(parent).map_err(anyhow::Error::from),
-            None => Ok(()),
-        };
-        let mut placement: Option<FilePlacement> = None;
-
-        if result.is_ok() {
-            rollback.record_checkout(repo_abs.clone(), worktree_dest.clone());
-
-            // `birth_ephemeral_worktree` hands back the branch it placed the
-            // checkout on even when the birth call failed, which is the
-            // hook-failure case: the rollback needs it to clear what the
-            // failed add left.
-            let on_branch = intent.feature()
-                && matches!(entry.role, Role::Owned | Role::Fork)
-                && ephemeral.is_some();
-            let started = pinned_start(&workspace_lock, vcs.as_ref(), views, &repo_abs, repo_path);
-            match (&ephemeral, on_branch) {
-                _ if back.is_some() => match started.and_then(|start| {
-                    materialize_member(
-                        vcs.as_ref(),
-                        views,
-                        primary_root,
-                        &workweave_dir,
-                        project,
-                        name,
-                        repo_path,
-                        entry.role,
-                        entry.recurse_submodules,
-                        start.id().as_str(),
-                        None,
-                    )
-                }) {
-                    Ok(made) => {
-                        eprintln!("rwv workweave create: {repo_path}: {}", made.summary());
-                        placement = made.files;
-                    }
-                    Err(e) => result = Err(e),
-                },
-                (Some(ephemeral), true) => match started.and_then(|start| {
-                    birth_ephemeral_worktree(
-                        vcs.as_ref(),
-                        views,
-                        &repo_abs,
-                        &worktree_dest,
-                        ephemeral,
-                        start,
-                        WorktreeFiles::Shared(&Filesystem, entry.role),
-                        BranchPolicy::Fresh,
-                        None,
-                    )
-                }) {
-                    Ok(outcome) => {
-                        placement = outcome.placement;
-                        rollback.record_ref_attempt(outcome.found, outcome.birth);
-                        if let Some(e) = outcome.failure {
-                            result = Err(e);
-                        }
-                    }
-                    // Failed before a branch was found: nothing was placed, so
-                    // there is nothing for the guard to undo in this repo.
-                    Err(e) => result = Err(e),
-                },
-                _ => match started.and_then(|at| {
-                    crate::share::create_detached_populated(
-                        vcs.as_ref(),
-                        views,
-                        &repo_abs,
-                        &worktree_dest,
-                        &at,
-                        entry.role,
-                        &Filesystem,
-                        None,
-                    )
-                }) {
-                    Ok(files) => placement = files,
-                    Err(e) => result = Err(e),
-                },
-            }
-        }
-
-        if result.is_ok() {
-            result = crate::settle::settle(vcs.as_ref(), &worktree_dest, entry.role).map(|_| ());
-        }
-        match result {
-            Ok(()) => {
-                if let Some(placement) = placement {
-                    member_files.push(placement);
-                    placements.push(PlacementOutput::new(repo_path, &worktree_dest, placement));
-                }
-                let submodules = populate_member_submodules(
-                    vcs.as_ref(),
-                    views,
-                    &worktree_dest,
-                    repo_path,
-                    entry.role,
-                    entry.recurse_submodules,
-                    "rwv workweave create: ",
-                );
-                for (sub, files) in submodules.populated {
-                    placements.push(PlacementOutput {
-                        path: format!("{repo_path}/{sub}"),
-                        absolute_path: crate::path_spelling::WirePath::of(
-                            &worktree_dest.join(&sub),
-                        ),
-                        files,
-                    });
-                }
-                if !submodules.left.is_empty() {
-                    submodule_warnings.push(repo_path.as_str().to_string());
-                }
-            }
-            Err(e) => {
-                let hook_hint = if is_hook_rejection(&e) {
-                    "\n  note: a hook in this repo refused the checkout's creation; \
-                     check the repo's .git/hooks/ directory or core.hooksPath config"
-                } else {
-                    ""
-                };
-                let msg = format!("{}: {e:#}{hook_hint}", repo_path.as_str());
-                eprintln!("rwv workweave create: error: {msg}");
-                error_kinds.push(crate::refusal::kind_of(&e));
-                errors.push(msg);
-            }
-        }
-    }
-
-    if !errors.is_empty() {
-        let total = manifest.len();
-        let failed = errors.len();
-        let cleanup_note = rolled_back_note(&rollback.roll_back());
-        let tally =
-            format!("workweave create completed with {failed} failure(s) out of {total} repo(s){cleanup_note}");
-        return Err(match crate::refusal::shared_kind(&error_kinds) {
-            Some(kind) => crate::refusal::refusal(kind, tally),
-            None => crate::untokened!(Tally, "{tally}"),
-        });
-    }
-
-    if let Some(line) = placed_files_line(&member_files) {
-        eprintln!("rwv workweave create: {line}");
-    }
-
-    if !submodule_warnings.is_empty() {
-        let advised: Vec<String> = submodule_warnings
-            .iter()
-            .map(|repo| format!("`rwv update --repo {repo}`"))
-            .collect();
-        eprintln!(
-            "rwv workweave create: warning: submodules not initialized in {} repo(s): {}; \
-             run {} in {} to fetch what they record and check them out",
-            submodule_warnings.len(),
-            submodule_warnings.join(", "),
-            advised.join(" and "),
-            workweave_dir.display(),
-        );
-    }
-
-    let project_wt_dest = project_dir(&workweave_dir, project);
-    let project_dir = project_dir(source_root, project);
-    {
-        std::fs::create_dir_all(project_wt_dest.parent().unwrap())?;
-        rollback.record_checkout(project_dir.clone(), project_wt_dest.clone());
-        let birth = match &ephemeral {
-            _ if back.is_some() => {
-                remake_checkout_of_project(views, primary_root, project, name, &project_wt_dest)
-                    .and_then(|made| {
-                        let lost = "its record and its branch are gone";
-                        made.then_some(()).with_context(|| lost.to_owned())
-                    })
-            }
-            Some(ephemeral) => birth_ephemeral_worktree(
-                project_vcs.as_ref(),
-                views,
-                &project_dir,
-                &project_wt_dest,
-                ephemeral,
-                intent.start.clone(),
-                WorktreeFiles::Written,
-                BranchPolicy::Fresh,
-                None,
-            )
-            .and_then(|outcome| {
-                let failure = outcome.failure;
-                let birth = if intent.opening.is_some() {
-                    RefBirth::Adopted
-                } else {
-                    outcome.birth
-                };
-                rollback.record_ref_attempt(outcome.found, birth);
-                match failure {
-                    Some(e) => Err(e),
-                    None => Ok(()),
-                }
-            }),
-            None => crate::share::create_detached_populated(
-                project_vcs.as_ref(),
-                views,
-                &project_dir,
-                &project_wt_dest,
-                &intent.start,
-                Role::Owned,
-                &Filesystem,
-                None,
-            )
-            .map(|_| ()),
-        };
-        match birth {
-            Ok(()) => {}
-            Err(e) => {
-                let hook_hint = if is_hook_rejection(&e) {
-                    "; a hook in the project repo refused the checkout's creation — \
-                     check .git/hooks/ or core.hooksPath config"
-                } else {
-                    ""
-                };
-                let cleanup_note = rolled_back_note(&rollback.roll_back());
-                return Err(crate::untokened!(
-                    EnvironmentPassthrough,
-                    "could not create the project's checkout projects/{}: {e:#}{hook_hint}{cleanup_note}",
-                    project.as_str()
-                ));
-            }
-        }
-    }
-
-    // Managed/generated files the project's enabled integrations declare but
-    // git does not track (cargo-workspace's `.cargo/config.toml` under
-    // `rustc-wrapper`, chief among them) arrive at neither the worktree
-    // checkout above nor the attested-ledger carry below, which only knows
-    // about files the ledger has an entry for. Carry those bytes here, before
-    // the activation pass that follows verifies against them.
-    let members = manifest.iter_entries().map(|(path, entry)| {
-        let checkout = workweave_dir.join(path.as_path());
-        (checkout, vcs_for(entry.vcs_type))
-    });
-    let own = (project_wt_dest.clone(), crate::vcs::project_vcs());
-    let tracked = TrackedHere::of(views, members.chain([own]).collect());
-    let mut carried = Vec::new();
-    if project_dir.exists() && project_wt_dest.exists() {
-        match carry_untracked_managed_files(
-            &tracked,
-            source_root,
-            project,
-            &manifest,
-            &project_dir,
-            &project_wt_dest,
-        ) {
-            Ok(names) => carried.extend(names),
-            Err(e) => eprintln!(
-                "rwv workweave create: warning: could not carry untracked managed files \
-                 into projects/{}: {e:#}",
-                project.as_str()
-            ),
-        }
-    }
-
-    // rwv-owned generated files are gitignore-eligible, so the worktree
-    // checkout above arrives without the source's. Regenerating them here
-    // would run an ecosystem resolver against a registry that has moved since
-    // the source resolved, giving the fork a different dependency set than the
-    // workspace it forked from; copying is what makes the two agree.
-    if project_dir.exists() && project_wt_dest.exists() && intent.start == intent.head {
-        match crate::owned_state::carry_attested_owned_files(
-            &project_dir,
-            &project_wt_dest,
-            &|file| tracked.holds(file),
-        ) {
-            Ok(names) => carried.extend(names),
-            Err(e) => eprintln!(
-                "rwv workweave create: warning: could not carry rwv-owned generated files \
-                 into projects/{}: {e:#}",
-                project.as_str()
-            ),
-        }
-    }
-    if !carried.is_empty() {
-        let session = crate::workspace::WorkspaceSession::new(&workweave_dir);
-        let files = crate::whose::parts::ProjectFiles::new(
-            project_vcs.as_ref(),
-            &session,
-            project,
-            &manifest,
-            &manifest,
-        );
-        crate::whose::notes::carried(&files, &carried)?;
-    }
-
-    if let Some(link) = crate::vcs::link_on_the_way(&workweave_dir) {
-        return Err(std::io::Error::other(crate::vcs::a_link_stands(&link)))
-            .with_context(|| format!("cannot write in {}", workweave_dir.display()));
-    }
-
-    // Process WorkweaveConfig artifacts. Sources resolve against source_root
-    // so artifacts follow the workspace being forked from.
-    if let Some(ref ww_config) = manifest.workweave {
-        // Copy entries.
-        let mut copied = BTreeMap::new();
-        for entry in &ww_config.copy {
-            let source = source_root.join(entry);
-            let dest = workweave_dir.join(entry);
-            if source.exists() {
-                rollback.copied.push((entry.into(), source.clone()));
-                copy_over(&workweave_dir, entry, &source, &dest, &tracked)?;
-                let is_copied = dest.symlink_metadata().is_ok();
-                if is_copied && crate::workspace::link_below(&workweave_dir, &dest).is_none() {
-                    copied.insert(entry.clone(), digest_of_copy(&dest)?.0);
-                }
-            }
-        }
-
-        if !copied.is_empty() && project_wt_dest.exists() {
-            crate::owned_state::edit_own_texts(&project_wt_dest, |own| own.copies.extend(copied))?;
-        }
-
-        // Link entries — absolute symlinks to the source's canonical paths.
-        for entry in &ww_config.link {
-            let source =
-                resolve(&source_root.join(entry)).unwrap_or_else(|_| source_root.join(entry));
-            let dest = workweave_dir.join(entry);
-            if source.exists() {
-                rollback.linked.push((entry.into(), source.clone()));
-                if let Some(parent) = dest.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-                crate::symlink::create(&source, &dest, LinkTarget::on_disk(&source))?;
-            }
-        }
-    }
-
-    // Write .rwv-workweave marker file. The marker records the primary so
-    // workweaves always know how to find their parent weave regardless of
-    // where they were forked from. `parent` records the workspace this
-    // workweave was forked from (= source_root) so a bare `rwv land` knows
-    // where to land. For workweaves forked directly from primary, parent
-    // == primary; for workweaves forked from another workweave, parent is
-    // that workweave's directory.
-    let parent = back.map_or(source_root, |gone| gone.parent.as_path());
-    let marker = WorkweaveMarker::new(primary_root, project.clone(), name.clone(), parent);
-    // The marker is the ONLY identity file a workweave root gets: it and
-    // `.rwv-active` name the same fact and are mutually exclusive, occupying
-    // one tier of the resolution chain rather than two. A pointer beside it
-    // would be a second copy of this workweave's identity that nothing reads
-    // and nothing keeps in agreement with the marker.
-    marker.write(&workweave_dir)?;
-
-    // Run activate in the workweave context. The project SELECTION step is
-    // skipped for a workweave root (see `activate_at`). A failure before the
-    // hooks leaves a seat nothing can use, so the guard rolls it back; one at
-    // the hooks leaves a usable seat whose install state is incomplete, which
-    // is kept, as `add` keeps a manifest change whose hooks failed.
-    rollback.activating = true;
-    let hooks_failed =
-        match crate::activate::activate_workweave(project, &workweave_dir, activation) {
-            Ok(_) => None,
-            Err(crate::activate::ActivationFailure::BeforeHooks(e)) => return Err(e),
-            Err(crate::activate::ActivationFailure::AtHooks(e)) => Some(e),
-        };
-
-    // Record the workweave in the primary-side registry so `list`, `delete`,
-    // and doctor find it without re-scanning. Absolute path so per-workweave
-    // `--dir` overrides are as first-class as default-container placements.
-    // Failure to record is surfaced (not swallowed): a workweave without a
-    // registry entry becomes an on-disk orphan that consumers cannot address
-    // by name, and silent auto-adoption in read paths is deliberately not
-    // provided (see module docs).
-    let waited_for_a_peer = workweave_index::record_workweave_waiting(
-        primary_root,
+        source_root,
         project,
         name,
-        CanonicalPath::of(&workweave_dir),
-        CanonicalPath::of(parent),
-    )
-    .context("failed to record workweave in the primary-side registry")?;
-    if waited_for_a_peer {
-        views.waited();
-    }
-
-    let vcs = project_vcs.as_ref();
-    if let (Some(branch), Some(record)) = (&intent.branch, &intent.creating) {
-        if let Some(line) =
-            crate::switch::write_created_record(vcs, views, project, &project_dir, branch, record)?
-        {
-            eprintln!("rwv workweave create: {line}");
-        }
-        if let crate::records::Record::Feature { target, as_mode } = record {
-            for line in crate::branch::target_recorded_lines(
-                vcs,
-                views,
-                &project_dir,
-                branch,
-                target,
-                *as_mode,
-            )? {
-                eprintln!("rwv workweave create: {line}");
-            }
-        }
-    }
-    let seat = crate::workspace::WorkspaceContext::resolve_for_project(&workweave_dir, project)?;
-    crate::member_branch::apply_entries(views, &seat, CREATE, &intent.steps, activation)?;
-    if back.is_none() {
-        align_new_workweave(views, &seat, project, primary_root, intent.branch.is_none())?;
-    }
-    if let (Some(branch), None) = (&intent.branch, &intent.creating) {
-        let kept = crate::alignment::took_in(
-            vcs,
-            views,
-            &crate::workspace::project_dir(primary_root, project),
-            &branch.to_string(),
-        )?;
-        crate::alignment::record_took_in(
-            vcs,
-            views,
-            &crate::workspace::project_dir(&workweave_dir, project),
-            &branch.to_string(),
-            &kept,
-        )?;
-    }
-    if let (Some(branch), Some(_)) = (&intent.branch, &intent.creating) {
-        record_forked_at(
-            views,
-            &workweave_dir,
-            project,
-            &crate::workspace::project_dir(&workweave_dir, project),
-            &branch.to_string(),
-        )?;
-    }
-
-    rollback.defuse();
-
+        root: CanonicalPath::of(&workweave_dir).into_path_buf(),
+        manifest: &manifest,
+        lock: &workspace_lock,
+        start: &intent.start,
+        starts_at_head: intent.start == intent.head,
+        branch: intent.its(),
+        steps: &intent.steps,
+        args,
+        activation,
+    };
+    let not_started = match back {
+        Some(gone) => making.comes_back(views, gone.parent.as_path())?,
+        None => making.makes(views)?,
+    };
+    let path = making.root;
     match back {
-        Some(gone) => eprintln!(
+        Some(_) => eprintln!(
             "rwv workweave create: {name} is back at {}, whose folder was gone: its branches, \
              commits and what was marked for the next commit are as the clones had them \
              recorded. What was not marked went with the folder",
-            gone.dir.display()
+            path.display()
         ),
-        None => report_parent_leftovers(&leftovers, source_root, &workweave_dir),
+        None => report_parent_leftovers(&leftovers, source_root, &path),
     }
+    match not_started {
+        Some(cause) => Err(HooksIncomplete { dir: path, cause }.into()),
+        None => Ok(CreatedWorkweave {
+            path,
+            placements: Vec::new(),
+        }),
+    }
+}
 
-    if let Some(cause) = hooks_failed {
-        return Err(HooksIncomplete {
-            dir: workweave_dir,
-            cause,
+/// Give the workweave at `dir`, which an earlier run of the same line was
+/// stopped at, what belongs in its checkouts.
+fn finish(
+    ctx: &crate::workspace::WorkspaceContext,
+    views: &crate::views::Views,
+    request: &ReuseRequest<'_>,
+    dir: &Path,
+    args: Vec<String>,
+    activation: crate::activate::ActivateOptions,
+) -> anyhow::Result<Option<anyhow::Error>> {
+    let vcs = project_vcs();
+    let vcs = vcs.as_ref();
+    let project = request.project;
+    let source_project = project_dir(request.source_root, project);
+    let seat_project = project_dir(dir, project);
+    let head = views.head(vcs, &source_project)?;
+    let stands_at = views.head(vcs, &seat_project)?;
+    let text = match request.branch {
+        BranchChoice::Minted => Some(EphemeralRefName::mint(request.flat).to_string()),
+        BranchChoice::New(text) => Some(text.clone()),
+        BranchChoice::Open(_) | BranchChoice::Detach(_) => None,
+    };
+    let mut intent = Intent {
+        start: stands_at.clone(),
+        head,
+        branch: None,
+        creating: None,
+        opening: None,
+        steps: Vec::new(),
+    };
+    let mut report = crate::diagnosis::Report::default();
+    if let BranchChoice::Open(text) = request.branch {
+        intent.opening = Some(crate::switch::judge_opening(
+            ctx,
+            vcs,
+            views,
+            project,
+            &source_project,
+            text,
+            CREATE,
+            crate::switch::Checkouts::Except(&seat_project),
+            &mut report,
+        )?);
+    }
+    if let Some(text) = text {
+        let branch = crate::switch::named(vcs, project, &source_project, &text, CREATE)?;
+        let store = crate::records::Store::open(vcs, views, &source_project)?;
+        if let crate::records::Lookup::Value(record) = store.view()?.lookup(&branch) {
+            let (manifest, lock) =
+                crate::switch::committed_files(vcs, views, &source_project, &stands_at)?;
+            intent.steps = crate::member_branch::judge_entries(
+                views,
+                ctx,
+                CREATE,
+                (manifest?, lock),
+                (&branch, &record),
+                request.entries,
+                false,
+                &mut report,
+            )?;
+            intent.start = began_at(vcs, views, request, &source_project, &record, &intent)?;
+            intent.creating = Some(record);
         }
-        .into());
+        intent.branch = Some(branch);
     }
+    report.into_result()?;
+    let (manifest, lock) =
+        crate::switch::committed_files(vcs, views, &source_project, &intent.start)?;
+    let manifest = manifest?;
+    let lacks: Vec<&str> = lacking(&manifest, dir).collect();
+    if !lacks.is_empty() {
+        return Err(crate::untokened!(
+            Owed,
+            "{} lacks {}; once this has brought them, the same `rwv {CREATE}` does the rest:\n  {}",
+            dir.display(),
+            lacks.join(", "),
+            crate::workspace::rwv_line(dir, "update")
+        ));
+    }
+    create::Making {
+        primary_root: request.primary_root,
+        source_root: request.source_root,
+        project,
+        name: request.name,
+        root: CanonicalPath::of(dir).into_path_buf(),
+        manifest: &manifest,
+        lock: &lock,
+        start: &intent.start,
+        starts_at_head: intent.start == intent.head,
+        branch: intent.its(),
+        steps: &intent.steps,
+        args,
+        activation,
+    }
+    .finishes(views)
+}
 
-    Ok(CreatedWorkweave {
-        path: workweave_dir,
-        placements,
-    })
+/// Where the branch that a stopped run made began, whatever was committed on it
+/// since.
+fn began_at(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    request: &ReuseRequest<'_>,
+    source_project: &Path,
+    record: &crate::records::Record,
+    intent: &Intent,
+) -> anyhow::Result<ResolvedRevisionId> {
+    let from = match (request.at, record) {
+        (Some(at), _) => views
+            .handle(vcs, source_project)?
+            .resolve_spelled(&crate::vcs::Spelled::by_operator(at))?,
+        (None, crate::records::Record::Feature { target, .. }) => {
+            let target = RawRefName::new(target.as_str());
+            views.store(vcs, source_project)?.resolved_tip(&target)
+        }
+        (None, crate::records::Record::Declared) => None,
+    };
+    let from = from.unwrap_or_else(|| intent.head.clone());
+    let store = views.store_handle(vcs, source_project)?;
+    let shared = store.history().merge_bases(intent.start.id(), from.id())?;
+    let shared = shared.into_iter().next().map(ResolvedRevisionId::from);
+    Ok(shared.unwrap_or_else(|| intent.start.clone()))
+}
+
+fn lacking<'m>(manifest: &'m Manifest, root: &'m Path) -> impl Iterator<Item = &'m str> {
+    let members = manifest.iter_repo_paths();
+    let lacking = members.filter(|path| !root.join(path.as_path()).exists());
+    lacking.map(RepoPath::as_str)
 }
 
 /// A recorded workweave whose folder is gone, and of whose project checkout the
@@ -3191,114 +2064,6 @@ fn gone_workweave(
         parent: entry.parent.clone(),
         stood_at,
     }))
-}
-
-/// One line totaling how the members' files were placed, or none where no
-/// backend could say.
-fn placed_files_line(members: &[FilePlacement]) -> Option<String> {
-    if members.is_empty() {
-        return None;
-    }
-    let total = members
-        .iter()
-        .fold(FilePlacement::default(), |sum, files| FilePlacement {
-            reflinked: sum.reflinked + files.reflinked,
-            hardlinked: sum.hardlinked + files.hardlinked,
-            written: sum.written + files.written,
-        });
-    Some(format!("files of {} member(s): {total}", members.len()))
-}
-
-/// Put the members of a new workweave where `rwv update` would, and record
-/// the workspace as aligned for what its project repo has checked out.
-fn align_new_workweave(
-    views: &crate::views::Views,
-    seat: &crate::workspace::WorkspaceContext,
-    project: &ProjectName,
-    primary_root: &Path,
-    detached: bool,
-) -> anyhow::Result<()> {
-    let root = seat.active_path();
-    let project_dir = project_dir(root, project);
-    let vcs = project_vcs();
-    if detached {
-        let aligner = crate::alignment::Aligner::open(
-            views,
-            root,
-            project,
-            crate::alignment::Accounting::default(),
-        )?;
-        let mut state = aligner.state.clone();
-        state.aligned = Some(crate::alignment::Aligned::Detached);
-        crate::alignment::store_state(vcs.as_ref(), views, &project_dir, &state)?;
-        return Ok(());
-    }
-    let manifest = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
-    let lock_path = LockFile::path_in(&project_dir);
-    let lock = lock_path
-        .exists()
-        .then(|| LockFile::from_state(&lock_path).ok())
-        .flatten();
-    let aligner = crate::alignment::Aligner::open(
-        views,
-        root,
-        project,
-        crate::alignment::Accounting::scan_sharing(views, primary_root, root, project)?,
-    )?;
-    for (path, entry) in manifest.iter_entries() {
-        let dir = root.join(path.as_path());
-        let member_vcs = vcs_for(entry.vcs_type);
-        if is_dangling_link(&dir) || !views.handle(member_vcs.as_ref(), &dir).is_ok() {
-            continue;
-        }
-        let member = crate::alignment::Member {
-            path,
-            entry,
-            dir: &dir,
-            vcs: member_vcs.as_ref(),
-        };
-        let plan = aligner.plan(views, &member, lock.as_ref())?;
-        match aligner.apply(views, &member, &plan, path)? {
-            crate::alignment::Applied::Aligned { .. } => {}
-            crate::alignment::Applied::Left { judged } => {
-                let mut report = crate::diagnosis::Report::default();
-                for line in judged {
-                    report.add(line);
-                }
-                eprint!("{}", report.render(CREATE));
-            }
-        }
-    }
-    crate::alignment::record(views, root, project)?;
-    Ok(())
-}
-
-/// Record each repo's commit as the workweave of a branch it creates starts as
-/// what that branch took in: the base its own work begins after. An existing
-/// branch opened here records nothing: its own work may already lie below
-/// its tip.
-fn record_forked_at(
-    views: &crate::views::Views,
-    root: &Path,
-    project: &ProjectName,
-    project_dir: &Path,
-    branch: &str,
-) -> anyhow::Result<()> {
-    let manifest = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
-    let mut tips = std::collections::BTreeMap::new();
-    let project_head = views.head(project_vcs().as_ref(), project_dir)?;
-    tips.insert(
-        crate::alignment::took_in_key(&crate::manifest::RepoKey::Project, project),
-        project_head.id().clone(),
-    );
-    for (path, entry) in manifest.iter_entries() {
-        let dir = root.join(path.as_path());
-        let member_vcs = vcs_for(entry.vcs_type);
-        if let Ok(head) = views.head(member_vcs.as_ref(), &dir) {
-            tips.insert(path.as_str().to_owned(), head.id().clone());
-        }
-    }
-    crate::alignment::record_took_in(project_vcs().as_ref(), views, project_dir, branch, &tips)
 }
 
 /// What the parent holds uncommitted, which the new workweave does not carry:
@@ -3403,11 +2168,11 @@ pub fn hand_over_seat(created: anyhow::Result<PathBuf>) -> anyhow::Result<PathBu
     }
 }
 
-/// Write a current marker naming `name` into `dir`, which already exists, and
-/// return it; `None` where `dir` is no workweave of `project` this create may
-/// record, so the caller judges it as an existing workweave.
+/// The marker that gives `dir`, which already exists, the name `name`; `None`
+/// where `dir` is no workweave of `project` this create may record, so the
+/// caller judges it as an existing workweave.
 ///
-/// `dir` is recorded when `--dir` named it, its project checkout is a linked
+/// `dir` gets one when `--dir` named it, its project checkout is a linked
 /// checkout of `project`'s clone in `primary_root` and its marker is not usable
 /// (absent, damaged, an earlier shape), or when its marker is usable and names a workweave another
 /// directory's marker claims too, with the index recording `dir` under none.
@@ -3441,6 +2206,22 @@ fn adopt_in_place(
         .judge(project_vcs().as_ref())
         .refused()
     };
+    let stands_whole = || -> anyhow::Result<()> {
+        let manifest = project_dir(dir, project).join(Manifest::FILE_NAME);
+        let manifest = Manifest::from_path(&manifest)?;
+        let lacks: Vec<&str> = lacking(&manifest, dir).collect();
+        if lacks.is_empty() {
+            return Ok(());
+        }
+        crate::refuse!(
+            RefusalKind::TargetDirOccupied,
+            "cannot create workweave `{name}` for project `{project}`: {} is a workweave of \
+             `{project}` without a marker of its own, and it lacks {}. rwv gives such a folder \
+             its marker only where every member stands. Name another directory with `--dir`.",
+            dir.display(),
+            lacks.join(", ")
+        );
+    };
     match crate::workspace::marker_held(dir) {
         crate::workspace::MarkerHeld::Newer => {
             WorkweaveMarker::read(dir)?;
@@ -3453,9 +2234,9 @@ fn adopt_in_place(
             if let Some(held) = recorded.as_ref().filter(|held| *held != name) {
                 return Err(taken_by(held));
             }
+            stands_whole()?;
             let marker =
                 WorkweaveMarker::new(primary_root, project.clone(), name.clone(), source_root);
-            marker.write(dir)?;
             Ok(Some(marker))
         }
         crate::workspace::MarkerHeld::Usable(marker) => {
@@ -3473,13 +2254,13 @@ fn adopt_in_place(
             if !duplicate {
                 return Err(taken_by(marker.name()));
             }
+            stands_whole()?;
             let renamed = WorkweaveMarker::new(
                 primary_root,
                 project.clone(),
                 name.clone(),
                 marker.parent().as_path(),
             );
-            renamed.write(dir)?;
             Ok(Some(renamed))
         }
     }
@@ -3499,16 +2280,16 @@ struct ReuseRequest<'a> {
     way_out: Exit,
 }
 
-/// Return the workweave at `workweave_dir` when it is clean, its marker names
-/// this primary, project and parent, and it holds what the same spelling
-/// would make; anything else is refused as `name` taken, listing what
-/// differs. Nothing changes either way, so non-git state an agent wrote
-/// between invocations survives.
+/// Whether the workweave at `workweave_dir` has all that belongs in it, where it
+/// is clean, its marker names this primary, project and parent, and it holds
+/// what the same spelling would make; anything else is refused as `name` taken,
+/// listing what differs. Nothing changes either way, so non-git state an agent
+/// wrote between invocations survives.
 fn reuse_existing_workweave(
     views: &crate::views::Views,
     request: &ReuseRequest<'_>,
     workweave_dir: &Path,
-) -> anyhow::Result<PathBuf> {
+) -> anyhow::Result<bool> {
     let ReuseRequest {
         primary_root,
         source_root,
@@ -3587,7 +2368,10 @@ fn reuse_existing_workweave(
     }
     let project_vcs = project_vcs();
     let seat_project = project_dir(workweave_dir, project);
-    if views.handle(project_vcs.as_ref(), &seat_project).is_ok()
+    let is_checkout = views.handle(project_vcs.as_ref(), &seat_project).is_ok();
+    let is_whole =
+        !is_checkout || crate::alignment::has_state(project_vcs.as_ref(), views, &seat_project)?;
+    if is_checkout
         && views
             .checkout(project_vcs.as_ref(), &seat_project)
             .map(|view| view.reports_edits())?
@@ -3603,103 +2387,23 @@ fn reuse_existing_workweave(
         project_vcs.as_ref(),
         views,
         &seat_project,
-        &manifest,
+        is_whole.then_some(&manifest),
     )?);
     if !differing.is_empty() {
         return Err(taken_holding(differing, edits));
     }
-    record_what_a_stopped_create_left(request, project_vcs.as_ref(), views)?;
-    eprintln!(
-        "rwv workweave create: {name} already exists at {} and holds what this create would \
-         make; returned as it is",
-        workweave_dir.display()
-    );
-    Ok(workweave_dir.to_path_buf())
-}
-
-/// A create that stopped before it recorded its branch left the workweave
-/// without a record: the same spelling, run again, writes the one it would
-/// have written.
-fn record_what_a_stopped_create_left(
-    request: &ReuseRequest<'_>,
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-) -> anyhow::Result<()> {
-    let text = match request.branch {
-        BranchChoice::Minted => EphemeralRefName::mint(request.flat).to_string(),
-        BranchChoice::New(text) => text.clone(),
-        BranchChoice::Open(_) | BranchChoice::Detach(_) => return Ok(()),
-    };
-    let project = request.project;
-    let source_project = project_dir(request.source_root, project);
-    let branch = crate::switch::named(vcs, project, &source_project, &text, CREATE)?;
-    let store = crate::records::Store::open(vcs, views, &source_project)?;
-    let view = store.view()?;
-    if !matches!(view.lookup(&branch), crate::records::Lookup::Unrecorded) {
-        return Ok(());
-    }
-    let record = match request.spelling {
-        Some(crate::switch::Spelling::Declared) => crate::records::Record::Declared,
-        Some(crate::switch::Spelling::Target(target)) => {
-            let target = crate::switch::named(vcs, project, &source_project, target, CREATE)?;
-            crate::branch::feature_record(&view, &branch, &target).map_err(|e| {
-                crate::branch::write_refusal(
-                    vcs,
-                    views,
-                    &store,
-                    project,
-                    &source_project,
-                    &branch,
-                    e,
-                )
-            })?
-        }
-        None => {
-            let Some(parent) = crate::branch::workweave_parent(views, &source_project, project)?
-            else {
-                return Ok(());
-            };
-            crate::branch::feature_record(&view, &branch, &parent).map_err(|e| {
-                crate::branch::write_refusal(
-                    vcs,
-                    views,
-                    &store,
-                    project,
-                    &source_project,
-                    &branch,
-                    e,
-                )
-            })?
-        }
-    };
-    if let Some(line) =
-        crate::switch::write_created_record(vcs, views, project, &source_project, &branch, &record)?
-    {
-        eprintln!("rwv workweave create: {line}");
-    }
-    if let crate::records::Record::Feature { target, as_mode } = &record {
-        for line in crate::branch::target_recorded_lines(
-            vcs,
-            views,
-            &source_project,
-            &branch,
-            target,
-            *as_mode,
-        )? {
-            eprintln!("rwv workweave create: {line}");
-        }
-    }
-    Ok(())
+    Ok(is_whole)
 }
 
 /// What the workweave's project repo holds that the create's spelling would
-/// not have made.
+/// not have made. Without `seat_manifest`, the member entries are still to be
+/// set.
 fn spelling_differences(
     request: &ReuseRequest<'_>,
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     seat_project: &Path,
-    seat_manifest: &Manifest,
+    seat_manifest: Option<&Manifest>,
 ) -> anyhow::Result<Vec<String>> {
     let source_project = project_dir(request.source_root, request.project);
     let on = crate::branch::checked_out(vcs, views, seat_project)?;
@@ -3774,7 +2478,8 @@ fn spelling_differences(
             differing.push(format!("it does not start at {at}"));
         }
     }
-    for entry in request.entries {
+    let set = seat_manifest.into_iter();
+    for (seat_manifest, entry) in set.flat_map(|it| request.entries.iter().map(move |e| (it, e))) {
         let declared = seat_manifest
             .get_entry(&entry.member)
             .map(|held| held.branch.local_counterpart().as_str().to_owned());
@@ -4497,7 +3202,6 @@ fn remake_checkout_of_project(
         &branch,
         tip,
         WorktreeFiles::Written,
-        BranchPolicy::Restore,
         None,
     )?
     .into_result()?;
@@ -5236,7 +3940,7 @@ fn by_declaration(
             };
         }
         (Some((_, Declared::CopyOf { source, digest })), _)
-            if is_as_copied(&at, digest.as_deref()) || same_tree(&at, source, Copied::Whole) =>
+            if is_as_copied(&at, digest.as_deref()) || same_tree(&at, source) =>
         {
             return one(RootEntry::CopyAsMade);
         }
@@ -5274,22 +3978,9 @@ fn is_surfaced(root: &Path, rel: &str) -> bool {
     !crate::activate::surfaced_names(root, &[rel.to_owned()]).is_empty()
 }
 
-/// How much of its source a copy must hold.
-#[derive(Clone, Copy)]
-enum Copied {
-    Whole,
-    /// What a copy cut short holds: nothing its source does not.
-    SoFar,
-}
-
-/// Whether `a` holds the bytes of `b` at every path, link targets included. A
-/// copy cut short may have been taken through a link, which copying follows.
-fn same_tree(a: &Path, b: &Path, copied: Copied) -> bool {
-    let of_source = match copied {
-        Copied::SoFar if !a.is_symlink() => std::fs::metadata(b),
-        _ => std::fs::symlink_metadata(b),
-    };
-    let (Ok(ma), Ok(mb)) = (std::fs::symlink_metadata(a), of_source) else {
+/// Whether `a` holds the bytes of `b` at every path, link targets included.
+fn same_tree(a: &Path, b: &Path) -> bool {
+    let (Ok(ma), Ok(mb)) = (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b)) else {
         return false;
     };
     if ma.is_dir() && mb.is_dir() {
@@ -5305,10 +3996,10 @@ fn same_tree(a: &Path, b: &Path, copied: Copied) -> bool {
         };
         return match (names(a), names(b)) {
             (Some(left), Some(right)) => {
-                (left == right || matches!(copied, Copied::SoFar) && left.is_subset(&right))
+                left == right
                     && left
                         .iter()
-                        .all(|name| same_tree(&a.join(name), &b.join(name), copied))
+                        .all(|name| same_tree(&a.join(name), &b.join(name)))
             }
             _ => false,
         };
@@ -5324,7 +4015,7 @@ fn same_tree(a: &Path, b: &Path, copied: Copied) -> bool {
     let (Ok(held), Ok(source)) = (std::fs::read(a), std::fs::read(b)) else {
         return false;
     };
-    held == source || matches!(copied, Copied::SoFar) && source.starts_with(&held)
+    held == source
 }
 
 /// All there is of a copy: the name, the kind and the bytes of everything in
@@ -5886,6 +4577,7 @@ pub fn handle_claude_hook() -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use crate::git::git_vcs;
+    use crate::path_spelling::resolve;
 
     #[test]
     fn a_copy_is_told_by_every_name_kind_and_byte_in_it() {
@@ -6028,59 +4720,6 @@ mod tests {
         (tmp, primary, project, store)
     }
 
-    fn no_members() -> Manifest {
-        Manifest::from_toml_str("[repositories]\n").unwrap()
-    }
-
-    /// A guard with nothing but the ref attempt under test recorded.
-    fn guard_for<'v>(
-        primary: &'v Path,
-        views: &'v crate::views::Views,
-        project: &'v ProjectName,
-        manifest: &'v Manifest,
-    ) -> CreateRollbackGuard<'v> {
-        let dir = primary.join("never-created");
-        let mut g = CreateRollbackGuard::new(git_vcs(), views, primary, dir, project, manifest);
-        g.defuse(); // Drop must not re-run what the test drives explicitly.
-        g
-    }
-
-    #[test]
-    fn a_copy_edited_since_is_named_as_differing_from_its_source() {
-        let (_tmp, primary, project, _store) = weave();
-        let (views, manifest) = (&crate::views::Views::new(), no_members());
-        let mut g = guard_for(&primary, views, &project, &manifest);
-        std::fs::create_dir(&g.workweave_dir).unwrap();
-        let (source, copy) = (primary.join("env"), g.workweave_dir.join("env"));
-        std::fs::write(&source, "copied").unwrap();
-        g.copied.push(("env".into(), source.clone()));
-        std::fs::write(&copy, "copied, then edited").unwrap();
-
-        let said = g.roll_back().join("\n");
-
-        assert!(copy.exists(), "{said}");
-        assert!(
-            said.contains(&format!("{} stays", copy.display())),
-            "{said}"
-        );
-        assert!(said.contains("differs from"), "{said}");
-        assert!(!said.contains("did not make"), "{said}");
-    }
-
-    #[test]
-    fn the_checkout_a_store_lives_in_is_not_removed() {
-        let (_tmp, _primary, _project, store) = weave();
-        std::fs::write(store.join("unsaved"), "typed").unwrap();
-
-        let views = crate::views::Views::new();
-        let removed = remove_linked(git_vcs().as_ref(), &views, &store, &store, None);
-
-        let said = removed.expect_err("removed the store's home").to_string();
-        assert!(store.join("unsaved").exists(), "{said}");
-        assert!(store.join("f").exists(), "{said}");
-        assert!(said.contains("not the checkout registered there"), "{said}");
-    }
-
     fn minted(project: &ProjectName) -> EphemeralRefName {
         EphemeralRefName::mint(
             &crate::manifest::WorkweaveId {
@@ -6117,224 +4756,6 @@ mod tests {
         assert!(
             !message.contains("rwv sync"),
             "sync takes a source and is not the repair: {message}"
-        );
-    }
-
-    #[test]
-    fn rollback_destroys_a_ref_this_create_authored() {
-        let (_tmp, primary, project, store) = weave();
-        let name = minted(&project);
-        let at = crate::views::Views::new()
-            .head(&*git_vcs(), &store)
-            .unwrap();
-        let found = FoundBranch::minted(store.clone(), &name, at);
-
-        let dest = primary.join("wt");
-        let origin = crate::vcs::create_on(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &found,
-            &dest,
-            crate::vcs::CheckoutFiles::Written,
-            None,
-        )
-        .unwrap();
-        assert_eq!(
-            origin,
-            RefOrigin::Authored,
-            "a fresh name must be AUTHORED, not adopted"
-        );
-        remove_linked(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &store,
-            &dest,
-            None,
-        )
-        .unwrap();
-
-        let views = &crate::views::Views::new();
-        let manifest = no_members();
-        let mut g = guard_for(&primary, views, &project, &manifest);
-        g.record_ref_attempt(found, RefBirth::from(origin));
-        assert!(g.undo_ref_births().is_empty(), "the destroy should succeed");
-
-        assert!(
-            crate::views::Views::new()
-                .store(&*git_vcs(), &store)
-                .map(|view| view.resolved_tip(&name.to_raw()))
-                .unwrap()
-                .is_none(),
-            "an authored ref must be destroyed on rollback"
-        );
-    }
-
-    #[test]
-    fn rollback_leaves_an_adopted_ref_alone() {
-        let (_tmp, primary, project, store) = weave();
-        let name = minted(&project);
-
-        // A branch that was already there, carrying a commit of its own.
-        git(&store, &["checkout", "-b", &name.to_string()]);
-        std::fs::write(store.join("theirs"), "operator work").unwrap();
-        git(&store, &["add", "."]);
-        git(&store, &["commit", "-m", "theirs"]);
-        let their_tip = git(&store, &["rev-parse", &name.to_string()]);
-        git(&store, &["checkout", "main"]);
-
-        let found = FoundBranch::minted(
-            store.clone(),
-            &name,
-            crate::views::Views::new()
-                .head(&*git_vcs(), &store)
-                .unwrap(),
-        );
-        let dest = primary.join("wt");
-        let origin = crate::vcs::create_on(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &found,
-            &dest,
-            crate::vcs::CheckoutFiles::Written,
-            None,
-        )
-        .unwrap();
-        assert_eq!(
-            origin,
-            RefOrigin::Adopted,
-            "fixture: a name already in the store must be ADOPTED, not authored"
-        );
-        remove_linked(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &store,
-            &dest,
-            None,
-        )
-        .unwrap();
-
-        let views = &crate::views::Views::new();
-        let manifest = no_members();
-        let mut g = guard_for(&primary, views, &project, &manifest);
-        g.record_ref_attempt(found, RefBirth::from(origin));
-        assert!(g.undo_ref_births().is_empty());
-
-        assert_eq!(
-            git(&store, &["rev-parse", &name.to_string()]),
-            their_tip,
-            "a create that ADOPTED a branch must not destroy it on rollback"
-        );
-    }
-
-    #[test]
-    fn rollback_reports_a_ref_that_moved_instead_of_destroying_it() {
-        let (_tmp, primary, project, store) = weave();
-        let name = minted(&project);
-        let at = crate::views::Views::new()
-            .head(&*git_vcs(), &store)
-            .unwrap();
-        let found = FoundBranch::minted(store.clone(), &name, at);
-
-        let dest = primary.join("wt");
-        let origin = crate::vcs::create_on(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &found,
-            &dest,
-            crate::vcs::CheckoutFiles::Written,
-            None,
-        )
-        .unwrap();
-        assert_eq!(origin, RefOrigin::Authored);
-
-        // A commit lands on the ephemeral branch after its birth, so no
-        // landed proof against the start point can be made for it.
-        std::fs::write(dest.join("later"), "committed after the birth").unwrap();
-        git(&dest, &["add", "."]);
-        git(&dest, &["commit", "-m", "later"]);
-        let moved_tip = git(&store, &["rev-parse", &name.to_string()]);
-        remove_linked(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &store,
-            &dest,
-            None,
-        )
-        .unwrap();
-
-        let views = &crate::views::Views::new();
-        let manifest = no_members();
-        let mut g = guard_for(&primary, views, &project, &manifest);
-        g.record_ref_attempt(found, RefBirth::from(origin));
-        let failures = g.undo_ref_births();
-
-        assert_eq!(
-            failures.len(),
-            1,
-            "the moved ref must be reported: {failures:?}"
-        );
-        assert!(
-            failures[0].contains(&name.to_string()) && failures[0].contains("holds commits past"),
-            "the report must name the branch and why it was kept: {failures:?}"
-        );
-        assert_eq!(
-            git(&store, &["rev-parse", &name.to_string()]),
-            moved_tip,
-            "a ref that moved since its birth must survive rollback"
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_rollback_line_for_a_moved_ref_runs_as_printed_for_a_store_path_with_a_space() {
-        let (_tmp, primary, project, store) = weave_named("ws with space");
-        let name = minted(&project);
-        let at = crate::views::Views::new()
-            .head(&*git_vcs(), &store)
-            .unwrap();
-        let found = FoundBranch::minted(store.clone(), &name, at);
-
-        let dest = primary.join("wt");
-        let origin = crate::vcs::create_on(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &found,
-            &dest,
-            crate::vcs::CheckoutFiles::Written,
-            None,
-        )
-        .unwrap();
-        std::fs::write(dest.join("later"), "committed after the birth").unwrap();
-        git(&dest, &["add", "."]);
-        git(&dest, &["commit", "-m", "later"]);
-        remove_linked(
-            git_vcs().as_ref(),
-            &crate::views::Views::new(),
-            &store,
-            &dest,
-            None,
-        )
-        .unwrap();
-
-        let views = &crate::views::Views::new();
-        let manifest = no_members();
-        let mut g = guard_for(&primary, views, &project, &manifest);
-        g.record_ref_attempt(found, RefBirth::from(origin));
-        let failures = g.undo_ref_births();
-
-        let line = failures[0]
-            .split('`')
-            .nth(1)
-            .unwrap_or_else(|| panic!("no command is printed in {failures:?}"));
-        assert!(line.starts_with("git -C "), "{line}");
-        let ran = crate::test_env::command("sh")
-            .args(["-c", line])
-            .output()
-            .unwrap();
-        assert!(
-            ran.status.success() && !ran.stdout.is_empty(),
-            "`{line}` did not run as printed: {}",
-            String::from_utf8_lossy(&ran.stderr)
         );
     }
 
@@ -6388,56 +4809,6 @@ mod tests {
     #[test]
     fn derive_name_replaces_slashes() {
         assert_eq!(derive_workweave_name(Some("a/b/c"), None), "a-b-c");
-    }
-
-    // -----------------------------------------------------------------------
-    // is_hook_rejection — classification by variant, never by text
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn a_hook_rejection_is_recognized_through_the_anyhow_conversion() {
-        let e = anyhow::Error::from(VcsError::refused(
-            PathBuf::from("/store"),
-            crate::vcs::Why::HookRefused {
-                said: "denied by policy".to_owned(),
-            },
-        ));
-        assert!(is_hook_rejection(&e));
-    }
-
-    #[test]
-    fn a_hook_rejection_survives_added_context() {
-        let e = anyhow::Error::from(VcsError::refused(
-            PathBuf::from("/store"),
-            crate::vcs::Why::HookRefused {
-                said: "denied by policy".to_owned(),
-            },
-        ))
-        .context("could not create workweave");
-        assert!(
-            is_hook_rejection(&e),
-            "a caller that adds context must not lose the classification"
-        );
-    }
-
-    /// Everything a text matcher keys on is present here and no hook was
-    /// involved: the word appears in the repo path, in the args, and in
-    /// git's stderr.
-    #[test]
-    fn a_command_failure_that_merely_says_hook_is_not_a_hook_rejection() {
-        let e = anyhow::Error::from(VcsError::command_failed(
-            vec!["worktree".to_owned(), "add".to_owned()],
-            PathBuf::from("/srv/webhook-service"),
-            "fatal: '/srv/webhook-service/hooks/wt' already exists".to_owned(),
-        ));
-        assert!(
-            e.to_string().contains("hook"),
-            "fixture must say the word, or it does not test what it claims: {e}"
-        );
-        assert!(
-            !is_hook_rejection(&e),
-            "classification must read the variant, not the message"
-        );
     }
 
     // -----------------------------------------------------------------------
@@ -6533,108 +4904,6 @@ mod tests {
     }
 
     #[test]
-    fn a_ref_born_inside_the_window_is_adopted() {
-        let (_tmp, primary, project, store) = fake_weave();
-        let ephemeral = minted(&project);
-        let raw = ephemeral.to_raw();
-
-        let fake = FakeVcs::new();
-        fake.before_next(VcsCall::CreateCheckout, {
-            let (store, raw) = (store.clone(), raw.clone());
-            move |vcs| vcs.put_branch(&store, &raw, fake_rev('c'))
-        });
-
-        let outcome = birth_ephemeral_worktree(
-            &fake,
-            &crate::views::Views::new(),
-            &store,
-            &primary.join("wt"),
-            &ephemeral,
-            fake_rev('a'),
-            WorktreeFiles::Written,
-            BranchPolicy::Fresh,
-            None,
-        )
-        .unwrap();
-
-        assert_eq!(
-            fake.calls(),
-            vec![VcsCall::ReadStore, VcsCall::CreateCheckout],
-            "no destroy and no refusal: classification ran first and found the name free"
-        );
-        assert!(
-            matches!(outcome.birth, RefBirth::Adopted),
-            "a ref that appeared inside the window is not this create's to destroy"
-        );
-        assert!(outcome.failure.is_none());
-    }
-
-    #[test]
-    fn the_same_ref_standing_before_classification_refuses_instead() {
-        let (_tmp, primary, project, store) = fake_weave();
-        let ephemeral = minted(&project);
-
-        let fake = FakeVcs::new();
-        fake.put_branch(&store, &ephemeral.to_raw(), fake_rev('c'));
-
-        let err = match birth_ephemeral_worktree(
-            &fake,
-            &crate::views::Views::new(),
-            &store,
-            &primary.join("wt"),
-            &ephemeral,
-            fake_rev('a'),
-            WorktreeFiles::Written,
-            BranchPolicy::Fresh,
-            None,
-        ) {
-            Err(e) => e,
-            Ok(_) => panic!("a branch holding commits the create did not make must refuse"),
-        };
-
-        let report = crate::diagnosis::refused_output(&err);
-        assert_eq!(report.len(), 1, "{err:#}");
-        assert_eq!(
-            fake.calls(),
-            vec![VcsCall::ReadStore],
-            "the refusal must land before anything is written"
-        );
-        assert_eq!(
-            fake.branch_tip(&store, &ephemeral.to_raw()),
-            Some(fake_rev('c')),
-            "the branch is untouched"
-        );
-    }
-
-    #[test]
-    fn a_create_over_its_own_partial_result_takes_it() {
-        let (_tmp, primary, project, store) = fake_weave();
-        let ephemeral = minted(&project);
-        let fake = FakeVcs::new();
-        fake.put_branch(&store, &ephemeral.to_raw(), fake_rev('a'));
-
-        let outcome = birth_ephemeral_worktree(
-            &fake,
-            &crate::views::Views::new(),
-            &store,
-            &primary.join("wt"),
-            &ephemeral,
-            fake_rev('a'),
-            WorktreeFiles::Written,
-            BranchPolicy::Fresh,
-            None,
-        )
-        .unwrap();
-
-        assert!(matches!(outcome.birth, RefBirth::Adopted));
-        assert!(outcome.failure.is_none());
-        assert!(
-            !fake.calls().contains(&VcsCall::DeleteBranch),
-            "taking the partial result deletes nothing"
-        );
-    }
-
-    #[test]
     fn restoring_a_member_attaches_its_branch_where_it_stands() {
         let (_tmp, primary, project, store) = fake_weave();
         let ephemeral = minted(&project);
@@ -6650,7 +4919,6 @@ mod tests {
             &ephemeral,
             fake_rev('c'),
             WorktreeFiles::Written,
-            BranchPolicy::Restore,
             None,
         )
         .unwrap();
@@ -6666,39 +4934,6 @@ mod tests {
                 .map(|view| view.resolved_tip(&raw))
                 .unwrap(),
             Some(fake_rev('c'))
-        );
-    }
-
-    #[test]
-    fn a_birth_that_failed_reports_its_failure_and_leaves_the_branch_to_rollback() {
-        let (_tmp, primary, project, store) = fake_weave();
-        let ephemeral = minted(&project);
-
-        let fake = FakeVcs::new();
-        fake.fail_next(
-            VcsCall::CreateCheckout,
-            VcsError::not_a_checkout(store.clone()),
-        );
-
-        let outcome = birth_ephemeral_worktree(
-            &fake,
-            &crate::views::Views::new(),
-            &store,
-            &primary.join("wt"),
-            &ephemeral,
-            fake_rev('a'),
-            WorktreeFiles::Written,
-            BranchPolicy::Fresh,
-            None,
-        )
-        .unwrap();
-        assert!(outcome.failure.is_some());
-        assert!(matches!(outcome.birth, RefBirth::AuthoredOrAbsent));
-
-        let err = outcome.into_result().unwrap_err();
-        assert!(
-            err.to_string().contains("is not a vcs repository"),
-            "the birth's own failure must be what surfaces: {err}"
         );
     }
 

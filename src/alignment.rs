@@ -334,6 +334,16 @@ pub fn store_state(
     Ok(true)
 }
 
+/// Whether the workspace of `project_dir` has a state of its own yet.
+pub(crate) fn has_state(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+) -> anyhow::Result<bool> {
+    let path = state_path(vcs, views, project_dir)?;
+    Ok(path.is_some_and(|path| path.exists()))
+}
+
 /// The file that holds `next` as the state of the workspace of `project_dir`, and
 /// its text.
 pub(crate) fn state_to_be(
@@ -958,7 +968,7 @@ fn advance(
     Ok(())
 }
 
-fn reaches(
+pub(crate) fn reaches(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     dir: &Path,

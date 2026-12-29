@@ -61,6 +61,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv lock` and `rwv update --remote`, where the pin would move: over a full clone, a link or another clone's checkout in a member's place, and over a checkout with a stopped operation.
 - `rwv lock --commit`: during a `git bisect` in the project repo.
 - `rwv workweave delete`, and `rwv land --retire` before or after it lands: over an edit hidden from git, a checkout locked with `git worktree lock`, a member's folder without its `.git`, something that can't be read, and a clone or submodule whose commits may be the last copy.
+- `rwv workweave create --dir`: over a workweave that lost its marker and lacks a member too.
 - `rwv workweave create` on another branch than before: where the clone's record of a deleted checkout in its place holds a stopped operation or does not read.
 - `rwv doctor --fix --forget-gone-workspace`: over a record locked with `git worktree lock`, one that does not read, and one with commits only a submodule of it has.
 - `rwv abort`, `rwv restore-point restore` and `rwv doctor --fix --set-aside-edited-drift`: over a repository of yours that stands where a file has to go.
@@ -70,6 +71,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 
 - `rwv update`, with `--remote` too: a member moves along though a submodule in it has an edit, a new file or a commit of its own. The submodule stays where it is, and the output names it.
 - `rwv switch`, `rwv update` and `rwv pull`: over a new file with the very bytes the move brings.
+- `rwv workweave create`: into an empty directory.
 - `rwv update --remote`: over an edit in a file the move doesn't write, and over a submodule that stays where it stands. The lock is written, exit 0; it was 1, with the member moved and no lock.
 - `rwv pull --reset-to-upstream` and `rwv update --remote --reset-to-upstream`: over an edit in a file the move doesn't write. The edit stays.
 
@@ -294,6 +296,28 @@ A `pre-push` hook's words, and the lines a remote sends back (`remote: ...`), we
 ### Fixed: `rwv lock` and `rwv status` work from inside a project named with a slash
 
 In a project named `team/app`, run from its folder or from one below it, `rwv lock` refused: it took the project to be `team`, which does not exist, and told you to pass `--project team`. `rwv status` warned the same. The project is now the folder at or above where you stand that holds an `rwv.toml`, so `team/app` and `team/lib` side by side are told apart. A folder under `projects/` with no `rwv.toml` is no project, and gives no hint.
+
+### Changed: `rwv workweave create` makes a whole workweave or none
+
+A create that one member refused took itself back by hand, and could leave a directory,
+branches or restore points behind. Now the checkouts, their branches, the record, the
+marker and the index entry are made together or not at all. All members whose branch name is
+taken are looked at before anything is written.
+
+- Killed in the middle, a create left a directory that you had to clear yourself. Now the
+  next `rwv` command that writes ends it and names the `rwv workweave create` line that does
+  the rest, such as copies and generated files. A file you put where a copy goes meanwhile
+  stays, and is named.
+- A new workweave no longer begins with a commit of `rwv`'s own that untracks a file each
+  workspace makes for itself, `.cargo/config.toml` say. The file stays as it is committed,
+  and one line names it with the `git rm --cached` that takes it out.
+- A member that isn't on the feature's branch is always on none, at its pin. It was put on
+  its declared branch where the workspace you made the workweave from had another one
+  checked out.
+- An empty directory is taken. `--dir` over a workweave that lost its marker gives it a new
+  one only where every member stands.
+- A command that waits for another one that is changing the project's workweaves says so
+  after a moment, and who holds it up.
 
 ### Changed: `rwv workweave create` under its old name brings a deleted workweave back
 

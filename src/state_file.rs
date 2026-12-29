@@ -294,6 +294,12 @@ impl StatePath {
         crate::durable_file::claim(&self.located())
     }
 
+    /// [`claim`](Self::claim), which calls `tells` once with the holder where the
+    /// wait lasts.
+    pub(crate) fn claim_telling(&self, tells: &dyn Fn(&str)) -> Result<ClaimFile, ClaimError> {
+        crate::durable_file::claim_telling(&self.located(), tells)
+    }
+
     pub fn read(&self) -> std::io::Result<Vec<u8>> {
         std::fs::read(self.located())
     }

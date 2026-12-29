@@ -335,12 +335,7 @@ const ALLOWLIST: &[Allowed] = &[
         count: 1,
         callers: &[],
         justification: "remove_tree_outlasting_child_handles, whose callers \
-            are: (1) CreateRollbackGuard::take_back, for a directory of a \
-            failed create that is a [workweave] copy it began and holds \
-            nothing its source does not, a name an integration's tool \
-            generates once the hooks may have run, or rwv's own; anything \
-            else stays and is named, and no checkout goes through it. \
-            (2) delete_workweave: behind the \
+            are: (1) delete_workweave: behind the \
             dirty refusal unless --discard-uncommitted, and behind the \
             detached-commits refusal unless the caller holds a \
             DiscardUnlandedConsent — the token minted only from \
@@ -348,7 +343,7 @@ const ALLOWLIST: &[Allowed] = &[
             Both list what is lost first. The branch deletions inside \
             the same verb each additionally hold their own DestroyProof (R3); \
             this entry covers the directory removal only. \
-            (3) delete_tree, whose one caller is the writer's delete_clone: \
+            (2) delete_tree, whose one caller is the writer's delete_clone: \
             a clone in `old/` of a folder .rwv-<entry>. The plan names it to \
             be taken away, which its verb asks judge about first; the digest \
             of every path, size and time in it was the same when it was \
@@ -366,25 +361,6 @@ const ALLOWLIST: &[Allowed] = &[
             nothing besides rwv's own part, and that part was judged not to \
             hold a change of the operator's: a file with one is left out \
             before.",
-    },
-    Allowed {
-        file: "workweave.rs",
-        pattern: "remove_file",
-        count: 1,
-        callers: &[],
-        justification: "CreateRollbackGuard::take_back: removes a file of a \
-            failed create that is a [workweave] copy it began and holds \
-            nothing its source does not, or rwv's own. Any other file stays \
-            and is named.",
-    },
-    Allowed {
-        file: "workweave.rs",
-        pattern: "symlink::remove(",
-        count: 1,
-        callers: &[],
-        justification: "CreateRollbackGuard::take_back: unlinks a [workweave] \
-            link a failed create began, where it still resolves to that \
-            link's source.",
     },
     Allowed {
         file: "workweave/removal.rs",
@@ -563,15 +539,11 @@ const ALLOWLIST: &[Allowed] = &[
             and from member_removal::Judged::take, where whose::judge found that \
             nothing holds the checkout; \
             (2) delete_workweave's project repo, behind the same refusals; \
-            (3) create rollback, CreateRollbackGuard::take_out, over the \
-            checkouts this create began to make, each viewed again right \
-            before, one a write left interrupted recovered first by the \
-            per-path rule (keeping what was written since); where either \
-            refuses, the checkout stays and is named; (4) rwv \
+            (3) rwv \
             abort's removal of a checkout the landing made \
             (sync::run_step, AbortStep::RemoveMade), only one the record \
             journals as made by this landing, holding no operation in \
-            progress, ignored file or uncommitted change; (6) \
+            progress, ignored file or uncommitted change; (4) \
             member_removal::release, for a linked checkout that stands at a \
             member's place in the primary, judged as in (1). \
             The fourth site is RegistrationRepair::DropGone, WITHOUT \
@@ -580,9 +552,8 @@ const ALLOWLIST: &[Allowed] = &[
             alone. Its one caller is gone_record::Goes::keep_and_drop, once \
             judge says the record may go, and after it kept as restore points \
             what is staged there and each commit none but that record holds \
-            (materialize_member and create_workweave, for the slot they are \
-            about to fill, remake_project_checkout, the rollback of a failed \
-            create, for the records at or inside a checkout it made, doctor's \
+            (materialize_member, for the slot it is about to fill, \
+            remake_project_checkout, doctor's \
             repair of a stale-checkout-registration, \
             `--forget-gone-workspace`, and the delete of a workweave, for a \
             checkout whose folder is gone).",

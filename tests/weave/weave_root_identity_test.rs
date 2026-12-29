@@ -10,10 +10,8 @@
 //!
 //!   1. **Production.** No rwv verb writes a pointer into a workweave root,
 //!      and `rwv activate` — the verb whose whole job is writing one —
-//!      refuses to run there at all. Both write paths are covered: the
-//!      explicit one `create_workweave` used to have, and the one inside
-//!      `activate_at`'s Context mode that `activate_workweave` reaches. The
-//!      second is the reason the first is not enough on its own.
+//!      refuses to run there at all. A create and the surfacing pass of a
+//!      later verb are covered each on its own.
 //!   2. **Consumption.** Removing the pointer from a workweave root must not
 //!      silently disable surfacing. `activate_at`'s intent-mode gate asks
 //!      "is the target already the project this root presents?", and until
@@ -219,14 +217,11 @@ fn workweave_create_writes_the_marker_and_no_pointer() {
     );
 }
 
-/// The pointer write inside `activate_at`'s Context mode is the second write
-/// path, reached from `create_workweave` via `activate_workweave`. Deleting
-/// the explicit `set_active_project` call from `create_workweave` does not
-/// close it, so a test that only ran `create` and stopped would pass with
-/// that path still live in a build that reintroduced it.
+/// A create does not go through `activate_at`, so a test that only ran one
+/// would pass with a pointer written there.
 ///
 /// Re-running the surfacing pass over an existing workweave root drives that
-/// path on its own. `rwv member add` inside the workweave is a verb that reaches
+/// path. `rwv member add` inside the workweave is a verb that reaches
 /// activation with the workweave dir as its root.
 #[test]
 fn activation_inside_a_workweave_does_not_write_a_pointer() {

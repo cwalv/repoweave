@@ -145,6 +145,39 @@ fn the_adopt_records_a_directory_whose_marker_is_gone() {
 }
 
 #[test]
+fn the_adopt_refuses_a_directory_that_lacks_a_member_and_writes_nothing() {
+    let tmp = common::tempdir().unwrap();
+    let (ws, seat) = weave_with_seat(tmp.path());
+    let member = common::under(&seat, "github/org/repo");
+    std::fs::rename(&member, tmp.path().join("aside")).unwrap();
+    std::fs::remove_file(seat.join(".rwv-workweave")).unwrap();
+    forget_in_the_index(&ws, "ww");
+
+    let out = adopt(&ws, "ww", &seat);
+
+    let said = common::cli::describe(&out);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains("it lacks github/org/repo"), "{said}");
+    assert!(!seat.join(".rwv-workweave").exists(), "{said}");
+    assert_eq!(index_names(&ws), Vec::<String>::new(), "{said}");
+}
+
+#[test]
+fn an_empty_directory_is_taken() {
+    let tmp = common::tempdir().unwrap();
+    let (ws, _) = weave_with_seat(tmp.path());
+    let empty = tmp.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+
+    let out = adopt(&ws, "second", &empty);
+
+    let said = common::cli::describe(&out);
+    assert!(out.status.success(), "{said}");
+    assert!(marker(&empty).contains("second"), "{said}");
+    assert!(common::under(&empty, "github/org/repo/README").exists());
+}
+
+#[test]
 fn the_adopt_refuses_over_a_newer_marker_and_writes_nothing() {
     let tmp = common::tempdir().unwrap();
     let (ws, seat) = weave_with_seat(tmp.path());

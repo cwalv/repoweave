@@ -294,8 +294,7 @@ fn an_inactive_project_is_not_verified_against_the_active_project_s_file() {
 /// `Cargo.lock` is absent in both the primary and the seat: it is written
 /// only by the activate hook, and `activate_intent_with_options(...,
 /// no_materialize: true)` skips hooks. The primary therefore has no lock for
-/// `create_workweave`'s carry of untracked managed files (see
-/// `carry_untracked_managed_files` in `src/workweave.rs`) to copy.
+/// a create to bring along.
 #[test]
 fn doctor_in_a_workweave_names_the_canonical_path_for_an_absent_file() {
     let tmp = common::tempdir().unwrap();

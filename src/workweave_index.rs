@@ -529,10 +529,6 @@ pub struct IndexClaim {
 }
 
 impl IndexClaim {
-    fn waited(&self) -> bool {
-        self.file.waited()
-    }
-
     /// Run `edit` holding `(primary_root, project)`'s index claim, waiting the
     /// shared claim budget (`durable_file::CLAIM_WAIT`) for a peer holding it,
     /// then refusing with the path to remove.
@@ -609,7 +605,13 @@ impl IndexClaim {
             return Err(no_store(primary_root, project, "claim the workweave index"));
         };
         let path = claim_path(&store);
-        match path.claim() {
+        let tells = |held_by: &str| {
+            eprintln!(
+                "rwv: waiting for another rwv that is changing the workweaves of project \
+                 {project} ({held_by})"
+            );
+        };
+        match path.claim_telling(&tells) {
             Ok(file) => Ok(Self {
                 primary_root: primary_root.to_path_buf(),
                 project: project.clone(),
@@ -767,23 +769,10 @@ pub fn record_workweave(
     path: CanonicalPath,
     parent: CanonicalPath,
 ) -> anyhow::Result<()> {
-    record_workweave_waiting(primary_root, project, name, path, parent).map(|_| ())
-}
-
-/// [`record_workweave`], saying whether taking the index's claim waited for a
-/// peer, whose work the caller's reads then predate.
-pub fn record_workweave_waiting(
-    primary_root: &Path,
-    project: &ProjectName,
-    name: &WorkweaveName,
-    path: CanonicalPath,
-    parent: CanonicalPath,
-) -> anyhow::Result<bool> {
     IndexClaim::hold(primary_root, project, |claim| {
         let mut index = read_for_edit(claim)?.unwrap_or_default();
         index.records(name, path, parent);
-        write(claim, &index)?;
-        Ok(claim.waited())
+        write(claim, &index)
     })
 }
 
@@ -1509,7 +1498,7 @@ mod tests {
         let writer = std::thread::spawn({
             let (primary, project) = (primary.clone(), project.clone());
             move || {
-                record_workweave_waiting(
+                record_workweave(
                     &primary,
                     &project,
                     &name("hotfix"),
@@ -1525,10 +1514,7 @@ mod tests {
         );
         let_go.send(()).unwrap();
         holder.join().unwrap();
-        assert!(
-            writer.join().unwrap().unwrap(),
-            "the write waited for a peer and says so, so the caller reads again"
-        );
+        writer.join().unwrap().unwrap();
         assert_eq!(
             read(&primary, &project).unwrap().unwrap().workweaves.len(),
             1
@@ -1607,22 +1593,6 @@ mod tests {
         let index = read(&primary, &project).unwrap().unwrap();
         assert_eq!(index.basedir, Some(at("/b")));
         assert!(!claim.exists());
-    }
-
-    #[test]
-    fn a_write_beside_no_claim_does_not_say_it_waited() {
-        let tmp = crate::tempdir().unwrap();
-        let primary = tmp.path().join("ws");
-        let project = make_project(&primary, "web-app");
-        let waited = record_workweave_waiting(
-            &primary,
-            &project,
-            &name("hotfix"),
-            at("/c/web-app--hotfix"),
-            CanonicalPath::of(&primary),
-        )
-        .unwrap();
-        assert!(!waited, "nothing held the claim, so nothing was missed");
     }
 
     #[test]

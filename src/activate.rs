@@ -18,8 +18,7 @@
 //! 4. Writing `.rwv-active` — **at a primary root only**. A workweave root's
 //!    project is structural, fixed by its `.rwv-workweave` marker at
 //!    creation; the two files are mutually exclusive. Steps 1–3 are
-//!    weave-agnostic and are the whole of what `activate_workweave` does;
-//!    step 4 sits outside them, in `activate_with_options`, where a
+//!    weave-agnostic; step 4 sits outside them, in `activate_with_options`, where a
 //!    `PrimaryIdentity` witness is what makes it expressible at all.
 //!
 //! **Regeneration** — intent mode — is a different operation on a different
@@ -2063,35 +2062,6 @@ fn remove_activation_symlinks_in(
     }
 
     Ok(())
-}
-
-/// Run activation in a workweave directory without calling resolve.
-///
-/// This is used by `create_workweave` after the workweave is fully set up.
-/// Unlike `activate`, it does not call `WorkspaceContext::resolve_invocation` (which would
-/// return the primary root via the `.rwv-workweave` marker). Instead it works
-/// directly against the workweave directory.
-///
-/// Install hooks (`npm install`, `cargo fetch`, …) run unless `opts` suppresses
-/// them: a workweave shares clones with primary, but `node_modules/`, `.venv/`
-/// and `target/` are per-checkout, and a new seat has none of them.
-///
-/// Context mode here buys the surfacing-and-verify half only. The project
-/// SELECTION half — writing `.rwv-active` — is not skipped so much as
-/// absent: it lives in [`activate_with_options`] behind a `PrimaryIdentity`,
-/// and `workweave_dir` is a workweave root, whose project the
-/// `.rwv-workweave` marker already names.
-pub(crate) fn activate_workweave(
-    project: &ProjectName,
-    workweave_dir: &Path,
-    opts: ActivateOptions,
-) -> Result<Activated, ActivationFailure> {
-    activate_in_phases(
-        workweave_dir,
-        project,
-        opts.skip_reason(),
-        ActivationMode::Context,
-    )
 }
 
 /// Run **intent-mode** activation inside a workweave: content is authored

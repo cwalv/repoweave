@@ -34,10 +34,11 @@ Windows; and every verb that walks members had to branch on which shape it was
 looking at. The disk it saved is what §4's placement modes save instead, on
 filesystems that support them.
 
-A member worktree on a branch is born in one place,
-`birth_ephemeral_worktree` in `src/workweave.rs`, reached from
-`workweave create`'s member loop and from `materialize_member` (which
-`update`, `add`, `sync`, `land` and `doctor --fix` use to give a workweave a
+`rwv workweave create` has its checkouts, the project's among them, made by the
+writer, all of them or none: `src/workweave/create.rs` plans them, and
+`src/writer/linked.rs` lays each beside its place and moves it there. One checkout
+by itself is born on a branch in `birth_ephemeral_worktree` in `src/workweave.rs`,
+reached from `materialize_member` (which `update`, `add`, `sync`, `land` and `doctor --fix` use to give a workweave a
 member it lacks). Its `WorktreeFiles` argument says where the tracked files
 come from: `Shared` for members, placed as §4 describes; `Written` for the
 project repo, which the VCS checks out itself. A detached member goes through
@@ -395,7 +396,7 @@ it. An empty slot of a member the workweave's
   reattached (`RegistrationRepair::Reattach`, git's `worktree repair`), and
   where the slot is empty its files are written from the registration's index;
   else the workweave's branch is checked out where it stands
-  (`BranchPolicy::Restore` in `birth_ephemeral_worktree`, or
+  (`birth_ephemeral_worktree`, or
   `RegistrationRepair::RegisterInPlace` for a slot that keeps its files); else the
   branch is created at the start revision. A
   `dependency` or `reference` member is relinked detached at the start revision
@@ -410,7 +411,7 @@ it. An empty slot of a member the workweave's
   (`RegistrationRepair::DropGone`). A lock, a stopped operation, commits only a
   submodule of it has and a record that does not read hold it.
   `rwv workweave create` asks for every member and the project
-  (`Records::refuse_held`) before its first write, then lets each go.
+  (`Records::refuse_held`) before its first write; the writer lets each go.
   `materialize_member`, `remake_project_checkout`, the repair of a
   `stale-checkout-registration` and `--forget-gone-workspace` ask and let go in one
   call. `rwv update` and `rwv member add` tell the refusal by its kind
@@ -429,9 +430,8 @@ The operator-facing entries for both tokens are in
 
 A member checkout records its submodules as nested repositories, which a
 worktree does not carry: `git worktree add` leaves each submodule directory
-empty. Every path that creates a member checkout — `workweave create`'s member
-loop and `materialize_member` — then calls `populate_submodules` in
-`src/share.rs`, unless the member's manifest entry says
+empty. Every path that creates a member checkout, the writer's and
+`materialize_member`, then calls `populate_submodules` in `src/share.rs`, unless the member's manifest entry says
 `recurse-submodules = false` (`SubmoduleRecursion` in `src/manifest.rs`). `doctor --fix` calls
 it too, for a member whose submodule directories are empty and whose recorded
 commits are held locally (`uninitialized-submodule` / `fetched`).
