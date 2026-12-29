@@ -462,6 +462,35 @@ mod tests {
         fn after(&self, _: usize) {}
     }
 
+    /// Looks at the submodule before each effect.
+    struct Looks<'t>(&'t Path);
+
+    impl crate::writer::effects::Watch for Looks<'_> {
+        fn before(&self, n: usize, what: &str, _: &[u32]) {
+            let shown = status(self.0);
+            assert!(!shown.contains(".rwv-"), "{n}, {what}: {shown}");
+        }
+
+        fn after(&self, _: usize) {}
+    }
+
+    /// A kill may leave it so, and then it would keep the submodule for good.
+    #[test]
+    fn a_folder_of_rwvs_own_is_an_edit_in_a_submodule_at_no_pause() {
+        let (_dir, weave) = made();
+        let commits = source(&weave);
+        let (at, to) = moves(&weave, Some(&commits[0]), Some(&commits[1]));
+        check_out(&at.0);
+        let Planned::Plan(plan) = plan_to(&weave, &at, &to) else {
+            panic!("no plan");
+        };
+        let sub = at.0.join(FOLDER);
+        let looks = Looks(&sub);
+        let writer = weave.watched(&looks);
+        writer.write(&plan, &weave.typed("write")).this.unwrap();
+        assert_eq!(head(&sub), commits[1]);
+    }
+
     #[test]
     fn an_undo_leaves_a_submodule_that_a_person_is_at_work_in_since_and_takes_back_the_rest() {
         let ways: [(Does<'_>, &str); 3] = [

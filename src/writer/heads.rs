@@ -287,15 +287,15 @@ pub(super) mod tests {
         pub(in crate::writer) fn set(&self, way: Way) {
             let at = &self.at.0;
             git(at, &["switch", "-q", "--orphan", OWN]);
-            std::fs::write(at.join("changes"), "own\n").unwrap();
-            std::fs::write(at.join("goes"), "goes\n").unwrap();
-            std::fs::write(at.join("stays"), "stays\n").unwrap();
+            std::fs::write(at.join("changes"), "own").unwrap();
+            std::fs::write(at.join("goes"), "goes").unwrap();
+            std::fs::write(at.join("stays"), "stays").unwrap();
             git(at, &["add", "."]);
             git(at, &["commit", "-q", "-m", OWN]);
             git(at, &["switch", "-q", "-c", OTHER]);
-            std::fs::write(at.join("changes"), "other\n").unwrap();
+            std::fs::write(at.join("changes"), "other").unwrap();
             std::fs::create_dir(at.join("in")).unwrap();
-            std::fs::write(at.join("in/comes"), "comes\n").unwrap();
+            std::fs::write(at.join("in/comes"), "comes").unwrap();
             git(at, &["rm", "-q", "goes"]);
             git(at, &["add", "."]);
             git(at, &["commit", "-q", "-m", OTHER]);
@@ -335,6 +335,26 @@ pub(super) mod tests {
 
         pub(in crate::writer) fn switches(&self, way: Way, draft: &mut Draft<CommitId>) {
             draft.switches(self.at.clone(), self.leaves(way), self.on(way), Writable);
+        }
+
+        /// Commands that write in it and leave it as it was, which sweeps what a
+        /// killed run laid there.
+        #[cfg(unix)]
+        pub(in crate::writer) fn goes_and_comes(&self, weave: &Weave) -> Result<(), NotWritten> {
+            let stands = self.commit("HEAD");
+            let ends = [OWN, OTHER].map(|name| self.commit(name));
+            let other = ends.into_iter().find(|end| *end != stands).unwrap();
+            for to in [other, stands] {
+                let head = match self.name().as_str() {
+                    "HEAD" => HeadAt::Lone(self.store.clone()),
+                    branch => self.branch(branch).into(),
+                };
+                let plan = weave.plan(|draft| {
+                    draft.brings(self.at.clone(), head.clone(), to.clone(), Writable);
+                });
+                weave.writer().write(&plan, &weave.typed("other")).this?;
+            }
+            Ok(())
         }
 
         fn branches(&self) -> String {
@@ -412,10 +432,10 @@ pub(super) mod tests {
         for way in Way::ALL {
             staged(way, |weave, stage, of| {
                 let at = &stage.at.0;
-                std::fs::write(at.join("stays"), "edited\n").unwrap();
-                std::fs::write(at.join("staged"), "staged\n").unwrap();
+                std::fs::write(at.join("stays"), "edited").unwrap();
+                std::fs::write(at.join("staged"), "staged").unwrap();
                 git(at, &["add", "staged"]);
-                std::fs::write(at.join("theirs"), "untracked\n").unwrap();
+                std::fs::write(at.join("theirs"), "untracked").unwrap();
                 let (before, branches) = (stage.state(), stage.branches());
                 let was = stage.commit("HEAD");
                 let plan = weave.plan(|draft| stage.switches(way, draft));
@@ -431,7 +451,7 @@ pub(super) mod tests {
                 assert_eq!(status, "A  staged\n M stays\n?? theirs", "{of}");
                 let read = |path: &str| std::fs::read_to_string(at.join(path)).unwrap();
                 let texts = ["changes", "in/comes", "stays", "theirs"].map(read);
-                let expected = ["other\n", "comes\n", "edited\n", "untracked\n"];
+                let expected = ["other", "comes", "edited", "untracked"];
                 assert_eq!(texts, expected, "{of}");
                 assert!(!at.join("goes").exists(), "{of}");
                 assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{of}");
@@ -538,28 +558,26 @@ pub(super) mod tests {
             assert!(!out.status.success(), "{args:?}");
         };
         let diverges = |at: &Path| {
-            puts(at, "changes", "mine\n");
+            puts(at, "changes", "mine");
             git(at, &["commit", "-q", "-a", "-m", "mine"]);
         };
         let cases: [(&str, Does<'_>); 10] = [
-            ("changes: it was changed", &|at| {
-                puts(at, "changes", "mine\n")
-            }),
+            ("changes: it was changed", &|at| puts(at, "changes", "mine")),
             ("changes: it has something staged", &|at| {
-                puts(at, "changes", "mine\n");
+                puts(at, "changes", "mine");
                 git(at, &["add", "changes"]);
             }),
-            ("goes: it was changed", &|at| puts(at, "goes", "mine\n")),
+            ("goes: it was changed", &|at| puts(at, "goes", "mine")),
             ("in/comes: a file that git doesn't track", &|at| {
                 std::fs::create_dir(at.join("in")).unwrap();
-                puts(at, "in/comes", "mine\n");
+                puts(at, "in/comes", "mine");
             }),
             ("in/comes: a file that git doesn't track", &|at| {
                 let exclude = git(at, &["rev-parse", "--git-path", "info/exclude"]);
                 std::fs::create_dir_all(at.join(&exclude).parent().unwrap()).unwrap();
-                puts(at, &exclude, "comes\n");
+                puts(at, &exclude, "comes");
                 std::fs::create_dir(at.join("in")).unwrap();
-                puts(at, "in/comes", "mine\n");
+                puts(at, "in/comes", "mine");
             }),
             ("a merge is stopped in it", &|at| {
                 diverges(at);
@@ -577,9 +595,9 @@ pub(super) mod tests {
                 git(at, &["bisect", "start"]);
             }),
             ("stays is in conflict in it", &|at| {
-                puts(at, "stays", "stashed\n");
+                puts(at, "stays", "stashed");
                 git(at, &["stash", "-q"]);
-                puts(at, "stays", "mine\n");
+                puts(at, "stays", "mine");
                 git(at, &["commit", "-q", "-a", "-m", "mine"]);
                 fails(at, &["stash", "pop"]);
             }),
@@ -619,11 +637,9 @@ pub(super) mod tests {
             std::fs::write(at.join("changes"), text).unwrap();
             git(at, &["add", "changes"]);
         };
-        let ways: [Does<'_>; 3] = [
-            &|at| stages(at, "other\n"),
-            &|at| stages(at, "mine\n"),
-            &|at| drop(git(at, &["rm", "-q", "--cached", "changes"])),
-        ];
+        let ways: [Does<'_>; 3] = [&|at| stages(at, "other"), &|at| stages(at, "mine"), &|at| {
+            drop(git(at, &["rm", "-q", "--cached", "changes"]))
+        }];
         for does in ways {
             let (_dir, weave) = made();
             let stage = Stage::of(&weave, true);
@@ -642,7 +658,7 @@ pub(super) mod tests {
             let run = said.strip_prefix(told).unwrap();
             let shown = crate::test_env::command("sh").args(["-c", run]).output();
             let shown = String::from_utf8(shown.unwrap().stdout).unwrap();
-            assert!(shown.contains("-own\n"), "{run}: {shown}");
+            assert!(shown.contains("-own"), "{run}: {shown}");
         }
     }
 
@@ -682,13 +698,24 @@ pub(super) mod tests {
             };
             assert!(said.contains(why), "{said}");
         }
-        let both = crate::plan::planned(&weave.writer().snapshot(), &|_, mut draft| {
-            stage.switches(Way::ToAnother, &mut draft);
-            draft.moves(RefAt::Branch(stage.branch(OWN)), Some(stage.commit(OTHER)));
-            Ok(Planned::Plan(draft))
-        });
-        let both = both.unwrap();
-        assert!(matches!(both, Planned::Refused(why) if why.contains("two ends")));
+        for is_first in [false, true] {
+            let both = crate::plan::planned(&weave.writer().snapshot(), &|_, mut draft| {
+                let moves = |draft: &mut Draft<CommitId>| {
+                    let own = RefAt::Branch(stage.branch(OWN));
+                    draft.moves(own, Some(stage.commit(OTHER)));
+                };
+                if is_first {
+                    moves(&mut draft);
+                }
+                stage.switches(Way::ToAnother, &mut draft);
+                if !is_first {
+                    moves(&mut draft);
+                }
+                Ok(Planned::Plan(draft))
+            });
+            let both = both.unwrap();
+            assert!(matches!(both, Planned::Refused(why) if why.contains("two ends")));
+        }
     }
 
     #[test]
@@ -823,20 +850,22 @@ pub(super) mod tests {
 
     #[test]
     fn what_a_person_saves_at_any_moment_is_still_theirs() {
-        let paths = ["changes", "in/comes", "goes"];
-        let saves = |stage: &Stage| {
-            paths.iter().all(|path| {
-                let at = stage.at.0.join(path);
-                std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-                std::fs::write(at, "a person's\n").is_ok()
-            })
-        };
-        at_every_pause(Way::ToAnother, &saves, &|_| true, &|stage, _, of| {
-            for path in paths {
-                let text = std::fs::read_to_string(stage.at.0.join(path)).unwrap_or_default();
-                assert_eq!(text, "a person's\n", "{path}, {of}");
-            }
-        });
+        // One in the way of what comes turns the run back, whatever the others are.
+        for paths in [&["changes", "goes"][..], &["in/comes"]] {
+            let saves = |stage: &Stage| {
+                paths.iter().all(|path| {
+                    let at = stage.at.0.join(path);
+                    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+                    std::fs::write(at, "a person's").is_ok()
+                })
+            };
+            at_every_pause(Way::ToAnother, &saves, &|_| true, &|stage, _, of| {
+                for path in paths {
+                    let text = std::fs::read_to_string(stage.at.0.join(path)).unwrap_or_default();
+                    assert_eq!(text, "a person's", "{path}, {of}");
+                }
+            });
+        }
     }
 
     /// Between the last look and git's own write nobody asks, as git doesn't.
@@ -874,7 +903,7 @@ pub(super) mod tests {
                 if !of.contains("(None)") {
                     assert_eq!(stage.name(), "moves", "{of}");
                     let text = std::fs::read_to_string(stage.at.0.join("changes")).unwrap();
-                    assert_eq!(text, if went { "other\n" } else { "own\n" }, "{of}");
+                    assert_eq!(text, if went { "other" } else { "own" }, "{of}");
                 }
             });
         }

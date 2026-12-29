@@ -18,6 +18,11 @@ pub(super) mod tests {
         weave.plan(|draft| Stage::of(weave, is_linked).switches(way, draft))
     }
 
+    pub(in super::super) fn goes_and_comes(weave: &Weave, named: &str) -> Result<(), NotWritten> {
+        let (_, is_linked, _) = all().find(|(.., name)| name == named).unwrap();
+        Stage::of(weave, is_linked).goes_and_comes(weave)
+    }
+
     fn each(test: impl Fn(&Weave, &str)) {
         for (way, is_linked, name) in all() {
             storages(|template| {

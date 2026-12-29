@@ -132,11 +132,11 @@ pub(super) mod tests {
             let of_outer = commits(&outer, name);
             if n == 0 {
                 adds(&b, &outer, "outer");
-                adds(&b, &inner, "stays");
+                adds(&b, &inner, "edited");
             }
             git(&b.join("outer"), &["fetch", "-q", "origin"]);
             git(&b.join("outer"), &["checkout", "-q", &of_outer]);
-            git(&b.join("stays"), &["checkout", "-q", &of_inner[n]]);
+            git(&b.join("edited"), &["checkout", "-q", &of_inner[n]]);
             commits(&b, name);
             git(&b, &["update-ref", &format!("refs/x/{name}"), "HEAD"]);
         }
@@ -147,7 +147,7 @@ pub(super) mod tests {
         git(&b, &["reset", "-q", "--hard", "refs/x/straight"]);
         let all = ["submodule", "-q", "update", "--init", "--recursive"];
         git(&b, &[&allow[..], &all].concat());
-        std::fs::write(b.join("stays/f"), "a person's").unwrap();
+        std::fs::write(b.join("edited/f"), "a person's").unwrap();
         let listed = [
             "for-each-ref",
             "--format=%(refname) %(objectname)",
@@ -163,8 +163,8 @@ pub(super) mod tests {
             assert_eq!(status, "## HEAD (no branch)", "{at}: {sub}");
         }
         let status = git(&b, &["status", "--porcelain", "--ignore-submodules=none"]);
-        assert_eq!(status, "M stays", "{at}");
-        let texts = ["outer/f", "outer/inner/f", "stays/f"];
+        assert_eq!(status, "M edited", "{at}");
+        let texts = ["outer/f", "outer/inner/f", "edited/f"];
         let texts = texts.map(|path| std::fs::read_to_string(b.join(path)).unwrap());
         let of_both = match side {
             Side::From => ["straight", "one"],

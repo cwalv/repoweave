@@ -590,6 +590,9 @@ mod tests {
                         }
                         UNTRACKED => goes(["committed", "untracked"]),
                         FOLLOWS => goes(["straight", FOLLOWS]),
+                        plan if plan.starts_with(SWITCHED) => {
+                            switched::tests::goes_and_comes(&self.weave, plan)
+                        }
                         plan if plan.starts_with(DRIFTED) => goes(["moved", "new"]),
                         _ if has_bits => self.weave.turns_write_bits(),
                         _ => self.weave.goes_and_comes_in_the_clones(),
@@ -1329,23 +1332,26 @@ mod tests {
     }
 
     fn undone_everywhere(template: &Weave, plan: &str, dies: Dies) {
-        until_through(|n| {
-            let dir = crate::tempdir().unwrap();
-            let mut case = Case::of(template, dir.path(), plan, dies);
-            let at = format!("undo, {dies:?} dies, effect {n}");
-            assert!(!case.killed(Deed::Write, usize::MAX));
-            case.all_are(&Side::To, &at);
-            case.changes = that_go_back(&case.changes);
-            if !case.killed(Deed::Undo, n) {
-                case.all_are(&Side::From, &at);
-                return false;
-            }
-            case.all_stand_at_a_side(&at);
-            let to_end_at = case.is_to_end_at(Side::From);
-            case.the_next_command_ends_it(&at);
-            case.ended_at(to_end_at, &at);
-            true
-        });
+        until_through(|n| undone_once(template, plan, dies, n));
+    }
+
+    /// As [`killed_once`], on the way back.
+    fn undone_once(template: &Weave, plan: &str, dies: Dies, n: usize) -> bool {
+        let dir = crate::tempdir().unwrap();
+        let mut case = Case::of(template, dir.path(), plan, dies);
+        let at = format!("undo of {plan}, {dies:?} dies, effect {n}");
+        assert!(!case.killed(Deed::Write, usize::MAX));
+        case.all_are(&Side::To, &at);
+        case.changes = that_go_back(&case.changes);
+        if !case.killed(Deed::Undo, n) {
+            case.all_are(&Side::From, &at);
+            return false;
+        }
+        case.all_stand_at_a_side(&at);
+        let to_end_at = case.is_to_end_at(Side::From);
+        case.the_next_command_ends_it(&at);
+        case.ended_at(to_end_at, &at);
+        true
     }
 
     /// Git keeps its locks for as long as anybody holds the end of the pipe it

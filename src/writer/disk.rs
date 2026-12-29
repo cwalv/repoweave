@@ -137,16 +137,22 @@ pub(super) fn make_aside(_: &Numbered, dir: &Path) -> Result<ClaimFile, ClaimErr
             Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(ClaimError::Io(e)),
             _ => {}
         }
-        match durable_file::claim(&dir.join(CLAIM)) {
+        let hidden = hide(dir).map_err(ClaimError::Io);
+        match hidden.and_then(|()| durable_file::claim(&dir.join(CLAIM))) {
             Err(ClaimError::Io(e)) if e.kind() == ErrorKind::NotFound => {}
             claim => return claim,
         }
     }
 }
 
-/// No tool of a person's that heeds `.gitignore` goes into it from above, while
-/// one that a hook starts further in sees what lies there. The folder it's in
-/// isn't made again where somebody took that away.
+/// No tool of a person's that heeds `.gitignore` goes into `dir` from above, while
+/// one that a hook starts further in sees what lies there. A folder that a kill
+/// leaves, even with its claim alone, is taken for no edit of theirs.
+fn hide(dir: &Path) -> std::io::Result<()> {
+    std::fs::write(dir.join(IGNORES), "/*\n")
+}
+
+/// The folder it's in isn't made again where somebody took that away.
 pub(super) fn fill_aside(_: &Numbered, dir: &Path, new: &Path) -> std::io::Result<()> {
     for folder in [dir, new] {
         match std::fs::create_dir(folder) {
@@ -154,7 +160,7 @@ pub(super) fn fill_aside(_: &Numbered, dir: &Path, new: &Path) -> std::io::Resul
             _ => {}
         }
     }
-    std::fs::write(dir.join(IGNORES), "/*\n")?;
+    hide(dir)?;
     sync_folder_of(dir)
 }
 
