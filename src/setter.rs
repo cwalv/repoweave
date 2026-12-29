@@ -537,6 +537,7 @@ impl ProjectAt<'_> {
         let untracked = untracked.map(|path| format!("\n  - {path}: untracked, each weave's own"));
         let message = edit.message.clone() + &untracked.collect::<String>();
         let comes = self.turns(draft, turns, &beside.authored.below, message)?;
+        let settles_files = edit.settles.is_some() && after_tools.is_none();
         Ok(Look {
             edit: asked.filter(|_| !beside.to_run.is_empty()),
             says,
@@ -546,7 +547,7 @@ impl ProjectAt<'_> {
             file: on_disk_then,
             beside,
             is_overtaken: false,
-            settles_files: edit.settles.is_some() && after_tools.is_none(),
+            settles_files,
         })
     }
 
