@@ -379,18 +379,21 @@ fn a_setting_changed_while_the_tool_runs_stays_and_nothing_is_committed() {
 fn another_rwv_writes_the_project_while_the_tool_runs_and_both_changes_are_committed() {
     let weave = Weave::new();
     let another = weave.bin.join("another");
+    let as_the_tool_ends = weave.bin.join("as-the-tool-ends");
     weave.npm(&format!(
-        "'{}' {} false > '{another}' 2>&1\necho \"exit $?\" >> '{another}'\n\
-         echo made > package-lock.json",
+        "('{}' {} false > '{another}' 2>&1; echo \"exit $?\" >> '{another}') &\n\
+         n=0\nuntil grep -qs '^exit' '{another}' || [ $n = 600 ]; do sleep 0.1; n=$((n + 1)); done\n\
+         cp '{another}' '{}'\necho made > package-lock.json",
         common::rwv_binary().display(),
         SETS_APP.join(" "),
+        as_the_tool_ends.display(),
         another = another.display()
     ));
     let before = weave.commits();
 
     let said = weave.done(ON);
 
-    let another = std::fs::read_to_string(another).unwrap();
+    let another = std::fs::read_to_string(as_the_tool_ends).unwrap();
     assert!(another.ends_with("exit 0\n"), "{another}");
     assert!(!another.contains("cut short"), "{another}");
     assert_eq!(weave.commits(), before + 2, "{said}\n{another}");
