@@ -89,14 +89,15 @@ impl Run<'_, '_> {
             .map_err(|e| said(disk::said(&e)))
     }
 
-    /// Forget what this run said. What it `entered` its entry has taken over.
-    pub(super) fn lays_no_more(&self, entered: bool) {
+    /// Forget what this run said, which had `claimed` those folders. What it
+    /// `entered` its entry has taken over.
+    pub(super) fn lays_no_more(&self, entered: bool, claimed: &[Aside]) {
         let Some(Laying { id, claim }) = self.laying.take() else {
             return;
         };
         match entered {
             true => drop(self.forget_what_was_laid(&id)),
-            false => drop(self.clear_what_was_laid(&id)),
+            false => drop(self.clear_what_was_laid(&id, Some(claimed))),
         }
         let _ = self.effects.make("release", |by| disk::release(by, claim));
     }
@@ -115,7 +116,7 @@ impl Run<'_, '_> {
             let Ok(claim) = claim else { continue };
             // It may have come while its run still held the claim.
             if !self.is_of(&id) {
-                if let Err(why) = self.clear_what_was_laid(&id) {
+                if let Err(why) = self.clear_what_was_laid(&id, None) {
                     self.unread_notes.borrow_mut().push(Left {
                         thing: Thing::Record(RecordAt::Note(self.entries.note_of(&id))),
                         why: format!(
@@ -130,8 +131,9 @@ impl Run<'_, '_> {
         }
     }
 
-    /// The note goes once nothing is left of what it tells.
-    fn clear_what_was_laid(&self, id: &str) -> Result<(), String> {
+    /// The note goes once nothing is left of what it tells. A run that lives knows
+    /// what it had `claimed`.
+    fn clear_what_was_laid(&self, id: &str, claimed: Option<&[Aside]>) -> Result<(), String> {
         let text = match std::fs::read(self.entries.note_of(id)) {
             Ok(text) => text,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
@@ -141,7 +143,7 @@ impl Run<'_, '_> {
         if note.version != VERSION {
             return Err(format!("it's of version {}", note.version));
         }
-        let is_gone = note.root != self.entries.root || self.clear_all_of(id, &note);
+        let is_gone = note.root != self.entries.root || self.clear_all_of(id, &note, claimed);
         if is_gone {
             let _ = self.forget_what_was_laid(id);
         }
@@ -154,13 +156,14 @@ impl Run<'_, '_> {
             .make("forget what was laid", |by| disk::clear(by, &file))
     }
 
-    /// Whether nothing is left. A folder on a disk that isn't there may come back.
-    fn clear_all_of(&self, id: &str, note: &Note) -> bool {
+    /// Whether nothing is left. A folder on a disk that isn't there may come back,
+    /// where it isn't known that it was never `claimed`.
+    fn clear_all_of(&self, id: &str, note: &Note, claimed: Option<&[Aside]>) -> bool {
         let asides = note.beside.iter().map(|at| Aside::within(at, id));
         let (free, others): (Vec<_>, Vec<_>) =
             asides.partition(|aside| match disk::is_gone(&aside.dir) {
                 Ok(is_gone) => is_gone || self.has_claimed(aside),
-                Err(_) => false,
+                Err(_) => claimed.is_some_and(|claimed| !claimed.contains(aside)),
             });
         let places = free
             .iter()
@@ -200,10 +203,10 @@ mod tests {
     use crate::plan::linked::{NewCheckout, On};
     use crate::plan::{Change, Content, FileAt, Plan};
     use crate::vcs::WriteBit;
-    use crate::whose::change::{CheckoutAt, EntryAt, RootAt};
+    use crate::whose::change::{CheckoutAt, EntryAt, PathAt, RootAt};
     use crate::writer::effects::Watch;
     use crate::writer::on_disk::sample::{git, made, text, Side, Weave};
-    use crate::writer::{Ended, Way, Went};
+    use crate::writer::{Ended, NotWritten, Way, Went};
     use std::cell::Cell;
 
     /// Does `deed` before each effect, by its name.
@@ -688,6 +691,45 @@ mod tests {
             assert_eq!(sides, [Side::To, Side::To], "{what}");
             assert_eq!(waiting(&weave), 0, "{what}");
             assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{what}");
+        }
+    }
+
+    /// A killed run may have had it on a disk that is away.
+    #[test]
+    fn a_folder_that_cannot_be_reached_keeps_the_note_of_a_killed_run_and_not_of_one_that_lives() {
+        for is_killed in [false, true] {
+            let (_dir, weave) = made();
+            let away = weave.dir.join("not-there");
+            let head = git(&weave.dir.join("b"), &["rev-parse", "HEAD"]);
+            let plan = weave.plan(|draft| {
+                draft.makes_checkout(NewCheckout {
+                    at: CheckoutAt(weave.dir.join("beside")),
+                    on: On::None(
+                        weave.store("b"),
+                        crate::vcs::CommitId::parse(&head).unwrap(),
+                    ),
+                    bit: WriteBit::ReadOnly,
+                    submodules: false,
+                });
+                let at = PathAt {
+                    checkout: CheckoutAt(away.clone()),
+                    path: "note".into(),
+                };
+                draft.writes(FileAt::InCheckout(at), text("x"));
+            });
+            if is_killed {
+                cut_short(&weave, &plan, "make a folder aside", 1);
+                write(&weave, &only_a_file(&weave));
+                let left = weave.left_by_rwv();
+                assert!(left.len() == 1 && laid_by(&left[0]).is_some(), "{left:?}");
+                std::fs::create_dir(&away).unwrap();
+                write(&weave, &only_a_file(&weave));
+            } else {
+                let went = weave.writer().write(&plan, &weave.typed("write"));
+                assert!(matches!(went.this, Err(NotWritten::Refused(_))));
+            }
+            let left = weave.left_by_rwv();
+            assert_eq!(left, Vec::<PathBuf>::new(), "killed: {is_killed}");
         }
     }
 

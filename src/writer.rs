@@ -1096,13 +1096,13 @@ impl Run<'_, '_> {
             }
         }
         let made: Vec<Aside> = self.asides.borrow().keys().cloned().collect();
-        for aside in made {
+        for aside in &made {
             match laid.entered.get() {
-                true => self.release_aside(&aside),
-                false => self.remove_aside(&aside),
+                true => self.release_aside(aside),
+                false => self.remove_aside(aside),
             }
         }
-        self.lays_no_more(laid.entered.get());
+        self.lays_no_more(laid.entered.get(), &made);
     }
 
     /// Remove what lies aside for `entry`, and answer what stays in `old/`: the
