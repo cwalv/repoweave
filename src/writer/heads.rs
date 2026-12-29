@@ -350,7 +350,7 @@ pub(super) mod tests {
                     branch => self.branch(branch).into(),
                 };
                 let plan = weave.plan(|draft| {
-                    draft.brings(self.at.clone(), head.clone(), to.clone(), Writable);
+                    draft.brings(self.at.clone(), head.clone(), to.clone(), Writable, &[]);
                 });
                 weave.writer().write(&plan, &weave.typed("other")).this?;
             }
