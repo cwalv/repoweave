@@ -37,9 +37,12 @@ fn write_files(lies: &Path, placer: &mut dyn Placer) -> Result<Option<Placed>, V
     let mut kept: Vec<String> = wanted.iter().map(|file| file.path.clone()).collect();
     kept.retain(|path| placer.place(lies, path, Placing::IntoEmpty));
     GitVcs::run(["update-index", "-q", "--refresh"], lies)?;
-    let missing = GitVcs::run(["diff-files", "--name-only", "-z"], lies)?;
-    let missing: BTreeSet<&str> = missing.split_terminator('\0').collect();
-    kept.retain(|path| !missing.contains(path.as_str()));
+    // None is where a name isn't text, which `run` doesn't read.
+    if !kept.is_empty() {
+        let missing = GitVcs::run(["diff-files", "--name-only", "-z"], lies)?;
+        let missing: BTreeSet<&str> = missing.split_terminator('\0').collect();
+        kept.retain(|path| !missing.contains(path.as_str()));
+    }
     GitVcs::run(["checkout-index", "-a", "-f", "-u", "-q"], lies)?;
     let written = files.len() - kept.len();
     Ok(entries.is_some().then_some(Placed {
