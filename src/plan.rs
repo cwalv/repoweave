@@ -1106,8 +1106,8 @@ fn branches_made_for<C: LeadsTo>(leads: &[Leads<C>], clones: &[Goes]) -> Vec<Lea
 fn in_order<C>(changes: &mut [Change<C>]) {
     changes.sort_by_key(|change| match change {
         Change::Clone(it) if it.is_taken_away() => 2,
-        Change::Clone(_) => 0,
-        _ => 1,
+        Change::Linked(_) => 1,
+        _ => 0,
     });
 }
 

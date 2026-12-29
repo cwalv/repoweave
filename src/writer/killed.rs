@@ -2672,10 +2672,11 @@ mod tests {
                 let plan = weave.plan_of_all(&[*kind]);
                 let has_one = matches!(kind, Kind::Checkout | Kind::Bits);
                 assert!(plan.changes().len() > usize::from(!has_one));
-                assert!(plan
-                    .changes()
-                    .iter()
-                    .all(|change| Kind::of(change) == *kind));
+                let its_branch = Thing::Ref(weave.branch("b", "linked"));
+                assert!(plan.changes().iter().all(|change| {
+                    Kind::of(change) == *kind
+                        || *kind == Kind::Linked && change.thing() == its_branch
+                }));
             }
             let ended = weave
                 .writer()

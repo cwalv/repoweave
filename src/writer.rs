@@ -840,7 +840,7 @@ impl Run<'_, '_> {
             laid.which.borrow_mut().push(which);
         }
         if !laid.linked.is_empty() {
-            self.effects.make("have the files on the disk", disk::flush);
+            self.effects.make("have them on the disk", disk::flush);
         }
         asides.iter().try_for_each(|aside| self.finish(aside))
     }
@@ -889,10 +889,8 @@ impl Run<'_, '_> {
         let folder = aside.dir.parent().unwrap_or(Path::new(""));
         for (other, id) in Aside::all_in(folder) {
             let is_open = || self.is_of(&id);
-            if is_open() {
-                continue;
-            }
-            if !self.has_claimed(&other) {
+            let is_ours = self.asides.borrow().contains_key(&other);
+            if is_ours || is_open() || !self.has_claimed(&other) {
                 continue;
             }
             // It may have come while its run still held the claim.
@@ -3079,7 +3077,7 @@ mod tests {
     }
 
     /// What may take minutes, while every other command goes on.
-    const LAYS: [&str; 8] = [
+    const LAYS: [&str; 10] = [
         "make a folder aside",
         "fill it",
         "lay a text aside",
@@ -3088,6 +3086,16 @@ mod tests {
         "have them on the disk",
         "have it whole",
         "make the folder it is in",
+        // In a folder aside that is claimed, with a locked record in its store.
+        "have the store keep a new checkout",
+        "write its files",
+    ];
+
+    /// Once its entry has ended, for which no other command waits.
+    const DELETES: [&str; 3] = [
+        "delete the checkout",
+        "remove the record of a checkout that was gone",
+        "delete the clone",
     ];
 
     /// Once to see that it can be done, and again from what stands under the
@@ -3108,7 +3116,7 @@ mod tests {
         let claims = || places.iter().map(|place| place.join(super::CLAIM).exists());
         let (effects, deletes) = (Cell::new(0), Cell::new(false));
         let watch = Before(|_, what: &str| {
-            deletes.set(deletes.get() || what == "delete the clone");
+            deletes.set(deletes.get() || DELETES.contains(&what));
             if COPIES.contains(&what) {
             } else if LAYS.contains(&what) || deletes.get() {
                 assert!(!claims().any(|claimed| claimed), "before {what}");
@@ -3321,7 +3329,13 @@ mod tests {
         let plan = weave.plan_of_all(Kind::ALL);
         let writer = weave.writer();
         writer.write(&plan, &weave.typed("write")).this.unwrap();
-        let is_apart = |change: &&Change| matches!(change, Change::Clone(_) | Change::Bits(_));
+        let of_linked = weave.branch("b", "linked");
+        // Of these an undo leaves what somebody changed, and names it.
+        let is_apart = |change: &&Change| match change {
+            Change::Clone(_) | Change::Linked(_) | Change::Bits(_) => true,
+            Change::Ref(it) => it.at == of_linked,
+            _ => false,
+        };
         let (apart, others): (Vec<_>, Vec<_>) = plan.changes().iter().partition(is_apart);
         for change in [others[0], others[others.len() - 1]] {
             let kept = writer.finished(&weave.store("a")).unwrap();

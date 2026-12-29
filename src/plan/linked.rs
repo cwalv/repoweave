@@ -306,11 +306,12 @@ pub(super) fn back(
 }
 
 /// What somebody has in the checkout whose folder is `at`, which was made on
-/// `was`.
+/// `was`. Its files were written from `files_at`, where that's another commit.
 pub(crate) fn own_in(
     untouched: &dyn Untouched,
     at: &CheckoutAt,
     was: &OnCommit,
+    files_at: Option<&CommitId>,
 ) -> Result<Option<String>, VcsError> {
     let (on, head) = untouched.head_in(&at.0)?;
     if on != was.branch || head.as_ref() != Some(&was.commit) {
@@ -324,7 +325,7 @@ pub(crate) fn own_in(
     if state.stopped.is_some() {
         return Ok(Some("an operation of git's is stopped in it".to_owned()));
     }
-    if let Some(path) = untouched.every_difference(at, None)?.keys().next() {
+    if let Some(path) = untouched.every_difference(at, files_at)?.keys().next() {
         return Ok(Some(format!(
             "somebody has {path} in it as no commit has it"
         )));
@@ -355,6 +356,6 @@ impl Snapshot<'_> {
     }
 
     fn own_in(&self, at: &CheckoutAt, was: &OnCommit) -> Result<Option<String>, String> {
-        own_in(self.untouched(), at, was).map_err(|e| format!("{e:#}"))
+        own_in(self.untouched(), at, was, None).map_err(|e| format!("{e:#}"))
     }
 }

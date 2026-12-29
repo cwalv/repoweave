@@ -468,7 +468,18 @@ impl Run<'_, '_> {
         let is_alone = self.put_on_its_commit(it, id)?;
         let mut was = it.on().clone();
         was.branch = was.branch.filter(|_| !is_alone);
-        own_in(self.writer.untouched, &it.sides.at, &was).map_err(failed)
+        self.own_in_written(&it.sides.at, was)
+    }
+
+    /// What somebody has in the checkout in the folder `at`, whose files this run
+    /// wrote. A branch that was moved since keeps what they have on it, so only the
+    /// files tell then whether they worked here.
+    fn own_in_written(&self, at: &CheckoutAt, mut was: OnCommit) -> Result<Option<String>, String> {
+        let untouched = self.writer.untouched;
+        let (on, head) = untouched.head_in(&at.0).map_err(failed)?;
+        let moved = head.filter(|head| on.is_some() && on == was.branch && *head != was.commit);
+        let files_at = moved.map(|head| std::mem::replace(&mut was.commit, head));
+        own_in(untouched, at, &was, files_at.as_ref()).map_err(failed)
     }
 
     fn put_checkout_back(&self, it: &OfLinked, id: &str) -> String {
@@ -625,11 +636,11 @@ impl Run<'_, '_> {
         }
         let at = CheckoutAt(lies.clone());
         let head = self.writer.untouched.head_in(&lies);
-        let was = head.map(|(branch, _)| OnCommit {
+        let was = head.map_err(failed).map(|(branch, _)| OnCommit {
             branch,
             commit: it.on().commit.clone(),
         });
-        let own = was.and_then(|was| own_in(self.writer.untouched, &at, &was));
+        let own = was.and_then(|was| self.own_in_written(&at, was));
         let store = self.store_now(it, entry.id());
         if matches!(own, Ok(None)) && self.delete_checkout(&store, &lies).is_ok() {
             return None;
@@ -1164,10 +1175,22 @@ mod tests {
         assert!(!there.exists() && !weave.dir.join("comes").exists());
     }
 
-    #[test]
-    fn an_undo_leaves_a_checkout_somebody_works_in_and_the_branch_and_the_clone_it_needs() {
+    /// Do `then` for each thing somebody may do in a checkout that a run made, with
+    /// its clone and without: the checkout, and what does it.
+    fn for_each_deed(then: impl Fn(&Weave, &str, &dyn Fn())) {
         type Deed = fn(&Path);
-        let deeds: [Deed; 3] = [
+        let deeds: [Deed; 5] = [
+            |at| {
+                let tracked = git(at, &["ls-files"]);
+                std::fs::write(at.join(tracked.lines().next().unwrap()), "theirs").unwrap();
+            },
+            |at| {
+                let excluded = git(at, &["rev-parse", "--git-path", "info/exclude"]);
+                std::fs::create_dir_all(Path::new(&excluded).parent().unwrap()).unwrap();
+                std::fs::write(excluded, "own\n").unwrap();
+                std::fs::write(at.join("own"), "theirs").unwrap();
+                assert_eq!(git(at, &["status", "--porcelain"]), "");
+            },
             |at| std::fs::write(at.join("own"), "theirs").unwrap(),
             |at| drop(git(at, &["commit", "-q", "--allow-empty", "-m", "theirs"])),
             |at| drop(git(at, &["checkout", "-q", "--detach"])),
@@ -1183,15 +1206,130 @@ mod tests {
                     }
                 };
                 written(&weave, &plan);
-                let there = weave.dir.join(name);
-                deed(&there);
-                let status = git(&there, &["status", "-sb"]);
-                let left = undone(&weave);
-                assert!(left[0].contains(name), "{left:?}");
-                assert_eq!(left.len(), 2, "{left:?}");
-                assert_eq!(git(&there, &["status", "-sb"]), status);
+                then(&weave, name, &|| deed(&weave.dir.join(name)));
             }
         }
+    }
+
+    /// All a person would miss.
+    fn all_in(there: &Path) -> (Vec<(Vec<u8>, PathBuf)>, [String; 2]) {
+        let files = crate::writer::on_disk::sample::below(there).into_iter();
+        let files = files.map(|at| (std::fs::read(&at).unwrap(), at)).collect();
+        let git = |args: &[&str]| git(there, args);
+        let says = [
+            git(&["status", "-sb", "--ignored"]),
+            git(&["log", "--format=%H"]),
+        ];
+        (files, says)
+    }
+
+    #[test]
+    fn an_undo_leaves_a_checkout_somebody_works_in_and_the_branch_and_the_clone_it_needs() {
+        for_each_deed(|weave, name, deed| {
+            let there = weave.dir.join(name);
+            deed();
+            let before = all_in(&there);
+            let left = undone(weave);
+            assert!(left[0].contains(name), "{left:?}");
+            assert_eq!(left.len(), 2, "{left:?}");
+            assert_eq!(all_in(&there), before);
+        });
+    }
+
+    #[test]
+    fn an_undo_is_refused_where_somebody_began_to_work_in_a_checkout_since_it_was_planned() {
+        for_each_deed(|weave, name, deed| {
+            let there = weave.dir.join(name);
+            let undo = undo(weave);
+            assert_eq!(undo.left(), []);
+            deed();
+            let before = all_in(&there);
+            let Err(NotWritten::Moved(what)) = write(weave, &undo) else {
+                panic!("it was written");
+            };
+            assert!(what.iter().any(|what| what.contains(name)), "{what:?}");
+            assert_eq!(all_in(&there), before);
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn where_somebody_made_its_branch_since_a_kill_the_checkout_goes_unless_they_worked_in_it() {
+        for is_worked_in in [false, true] {
+            let (_dir, weave) = made();
+            let on = On::New(branch(&weave, "b", "fresh"), weave.commit("b", "two"));
+            let plan = makes(&weave, &new(at(&weave, "fresh"), on));
+            weave.cut_short_before(&plan, "move the refs", 1);
+            let there = weave.dir.join("fresh");
+            assert!(there.join("f").exists());
+            let theirs = weave.commit("b", "three").to_string();
+            let b = weave.dir.join("b");
+            git(&b, &["update-ref", "refs/heads/fresh", &theirs]);
+            if is_worked_in {
+                std::fs::write(there.join("own"), "theirs").unwrap();
+            }
+            let went = weave.next(&weave.writer());
+            let ended = &went.before[0];
+            assert_eq!(ended.way, Way::Back);
+            assert_eq!(weave.stands("b", "refs/heads/fresh"), Some(theirs));
+            assert_eq!(there.exists(), is_worked_in);
+            let of_it =
+                |told: &&crate::writer::Told| told.thing == Thing::Checkout(at(&weave, "fresh"));
+            let told = ended.told.iter().find(of_it).unwrap();
+            if is_worked_in {
+                assert_eq!(std::fs::read(there.join("own")).unwrap(), b"theirs");
+                let is_named = |why: &String| why.contains("somebody has own in it");
+                assert!(
+                    matches!(&told.became, Became::Left(why) if is_named(why)),
+                    "{told:?}"
+                );
+            }
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        }
+    }
+
+    /// A checkout is laid in its store before anything there is claimed.
+    #[test]
+    fn a_checkout_on_its_way_outlives_a_prune_at_any_moment_and_a_run_that_lays_beside_it() {
+        let (_dir, weave) = made();
+        let b = weave.dir.join("b");
+        let prune = || drop(git(&b, &["worktree", "prune", "--expire=now"]));
+        prune();
+        let none = || On::None(weave.store("b"), weave.commit("b", "one"));
+        let plan = weave.plan(|draft| {
+            draft.makes_checkout(new(at(&weave, "one"), none()));
+            draft.makes_checkout(new(at(&weave, "two"), none()));
+            takes_in(&weave, draft, "leaves", "b");
+        });
+        let others = RefCell::new(0);
+        let meanwhile = Before(|what: &str| {
+            prune();
+            let lays = ["have the store keep a new checkout", "write its files"];
+            if lays.contains(&what) {
+                let n = others.replace_with(|n| *n + 1);
+                let other = new(at(&weave, &format!("other-{n}")), none());
+                write(&weave, &makes(&weave, &other)).unwrap();
+            }
+        });
+        let went = weave
+            .watched(&meanwhile)
+            .write(&plan, &weave.typed("write"));
+        went.this.unwrap();
+        prune();
+        assert_eq!(*others.borrow(), 4);
+        let mut stand = vec![at(&weave, "one").0, at(&weave, "two").0];
+        stand.extend((0..4).map(|n| at(&weave, &format!("other-{n}")).0));
+        for there in &stand {
+            assert_eq!(git(there, &["status", "--porcelain", "--ignored"]), "");
+        }
+        let now = records(&weave, "b");
+        assert_eq!(now.matches("worktree ").count(), 1 + stand.len(), "{now}");
+        assert!(
+            !now.contains("locked") && !now.contains("prunable"),
+            "{now}"
+        );
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
     }
 
     /// Clone "b" at a commit that has the submodule `in/sub`, of which it holds the

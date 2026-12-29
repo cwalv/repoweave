@@ -218,7 +218,7 @@ mod tests {
             [on("bare.git", &[]), on("linked", &["moves"])]
         );
 
-        let store = weave.store("b").0;
+        let store = weave.store("c").0;
         std::fs::create_dir(weave.dir.join("files")).unwrap();
         git(&store, &["config", "core.worktree", "../../files"]);
         assert_eq!(held_in(&store), [on("files", &["main"])]);
