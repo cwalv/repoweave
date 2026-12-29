@@ -2031,9 +2031,6 @@ impl Run<'_, '_> {
             ..doing.entry.clone()
         };
         let kept = self.keep(&entry).map(|()| StoreAt(entry.kept_in.clone()));
-        if kept.is_err() && way == Way::On && entry.goes_on_from.is_some() {
-            let _ = self.write_over(&entry);
-        }
         let first_stays = self.forget_the_first_of(&entry).err();
         let comes_more = !entry.afterwards.is_empty() || self.has_a_rest(&entry);
         let ended = match way == Way::On && comes_more {

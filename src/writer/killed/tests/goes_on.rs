@@ -272,6 +272,25 @@ pub(super) mod tests {
         });
     }
 
+    /// The second step writes in two stores and in no file of the weave's own, as the
+    /// first did.
+    #[test]
+    fn a_command_that_needs_only_what_the_first_step_did_comes_upon_the_second_too() {
+        in_files(|template| {
+            let last = with_both_entries(template).pop().unwrap();
+            let two = TwoSteps::of(template);
+            assert!(two.killed(Deed::TwoSteps, last));
+            let needs = crate::writer::entry::Needs {
+                weave: true,
+                stores: std::collections::BTreeSet::new(),
+            };
+            let ended = two.case.weave.writer().end_open_in(&needs).unwrap();
+            let owed: Vec<_> = ended.iter().flat_map(Ended::owed).collect();
+            assert!(owed.is_empty(), "{owed:?}");
+            assert_eq!(two.case.weave.left_by_rwv(), Vec::<PathBuf>::new());
+        });
+    }
+
     /// Where no file can be locked, a file says who is at work, and a command
     /// knows itself in it.
     #[cfg(feature = "test-pause")]
