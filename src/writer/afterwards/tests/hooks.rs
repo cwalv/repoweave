@@ -666,6 +666,23 @@ mod tests {
     }
 
     #[test]
+    fn a_checkout_that_moves_runs_no_hook_there_or_back() {
+        let (_dir, weave) = hooked(&[], "");
+        let [from, to] = ["walks", "new/walks"].map(|name| CheckoutAt(weave.dir.join(name)));
+        let plan = weave.plan(|draft| {
+            draft.moves_checkout(from.clone(), weave.store("keeps"), to.clone());
+        });
+        let ended = write(&weave.writer(), &weave, &plan);
+        assert!(to.0.exists());
+        assert_eq!(weave.hooks_ran(), Vec::<String>::new());
+        taken_back(&weave, &ended);
+        assert!(from.0.exists());
+        assert_eq!(weave.hooks_ran(), Vec::<String>::new());
+        git(&from.0, &["switch", "-q", "--detach"]);
+        assert_eq!(weave.hooks_ran().len(), 1, "its store has them");
+    }
+
+    #[test]
     fn an_undo_of_what_a_checkout_was_brought_runs_no_hook() {
         let (_dir, weave) = hooked(&[], "");
         let (member, after) = (weave.member(), weave.commit("a", "after"));
