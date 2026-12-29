@@ -981,18 +981,6 @@ there.
 | C7: publish it | `rwv push` | here | adds only |
 | C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
 
-### `pin/held by no branch`
-
-**Means.** a project commit of the range being pushed pins the commit named, which no branch or remote-tracking branch reaches, listed with the project commits pinning it, the restore points holding it, and the pushed tip's pin where that records a copy of it. A pin no restore point holds is not listed where a commit of the range re-pinned the member by name off it or off a commit containing it. Only the pushed tip's pins must be reached, so the push publishes the range
-
-**Refused by.** nothing refuses; `rwv push` reports it
-
-**Choices.**
-
-| Choice | Spelled | Where | Keeps work because |
-|---|---|---|---|
-| C27: publish this commit under a branch name you choose | VCS action (git: `git -C <checkout> push <r> <sha>:refs/heads/<name>`) | any workspace | creates or fast-forwards |
-
 ### `protected/declared`
 
 **Means.** a member's branch that some live weave branch declares, listed with the weave branches declaring it; rwv never rewrites, renames or deletes it
