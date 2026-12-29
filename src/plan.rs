@@ -738,12 +738,25 @@ pub struct OfFile {
     /// The mode of the one that stands, for a side put where none does. One
     /// that is replaced gives its own, as it is by then, to what comes.
     pub(crate) mode: Option<u32>,
+    /// Where its root isn't there, that and the folders above it that aren't, the
+    /// outermost first.
+    pub(crate) makes: Vec<PathBuf>,
     /// How many of the folders above it, from the nearest on, came with it, or
     /// `None` where that isn't known. Only the writer can tell.
     pub(crate) folders: Option<usize>,
 }
 
 impl OfFile {
+    /// The folders that are to come for one at `at`. A checkout comes by a change of
+    /// its own.
+    fn makes(at: &FileAt) -> Vec<PathBuf> {
+        match at {
+            FileAt::Own(at) => clones::missing_above(&at.path()),
+            FileAt::AtRoot(at) => clones::missing_above(&at.root.0.join("in")),
+            FileAt::InCheckout(_) => Vec::new(),
+        }
+    }
+
     fn reversed(self) -> Self {
         Self {
             sides: self.sides.reversed(),
@@ -1241,10 +1254,14 @@ fn following<C: LeadsTo>(
                 let from = asking.content_of(&at)?;
                 let stays = from == to;
                 let mode = asking.mode_of(&at);
+                let makes = from
+                    .as_ref()
+                    .map_or_else(|| OfFile::makes(&at), |_| Vec::new());
                 let sides = Between { at, from, to };
                 let it = OfFile {
                     sides,
                     mode,
+                    makes,
                     folders: None,
                 };
                 (Change::File(it), stays)
@@ -3002,6 +3019,7 @@ mod tests {
                 to: text("b"),
             },
             mode: None,
+            makes: Vec::new(),
             folders: None,
         });
         assert_eq!(both.changes(), [expected]);

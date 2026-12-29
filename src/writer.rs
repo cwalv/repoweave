@@ -920,7 +920,8 @@ impl Run<'_, '_> {
         }
         let linked = laid.linked.iter();
         asides.extend(linked.map(|it| Self::aside_of_linked(it, &laid.id)));
-        if !laid.linked.is_empty() {
+        let root_comes = laid.files.iter().any(|it| !it.makes.is_empty());
+        if root_comes || !laid.linked.is_empty() {
             let stores = laid.linked.iter().map(|it| self.store_now(it, &laid.id));
             self.say_it_lays(&laid.id, &asides, stores.collect())?;
         }

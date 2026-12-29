@@ -10,8 +10,14 @@ use super::{disk, Entry, Run};
 use crate::plan::{Change, Content, FileAt, OfFile};
 use std::path::{Path, PathBuf};
 
-/// The folder aside of `it`, and what that calls it.
+/// The folder aside of `it`, and what that calls it. Where its root comes too all
+/// waits beside that.
 fn aside_and_name(it: &OfFile, id: &str) -> (Aside, PathBuf) {
+    if let Some(outermost) = it.makes.first() {
+        let at = it.sides.at.path();
+        let name = at.strip_prefix(outermost.parent().unwrap_or(Path::new("")));
+        return (Aside::beside(outermost, id), name.unwrap_or(&at).into());
+    }
     match it.sides.at.in_its_root() {
         Some(at) => (Aside::within(&at.checkout.0, id), at.name()),
         None => {

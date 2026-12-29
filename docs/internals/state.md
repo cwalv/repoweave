@@ -85,7 +85,8 @@ does one whose end neither could note. A file that only rwv writes (`OwnFile` in
 `src/state_file.rs`) is replaced by one move over it, so it never goes for a
 moment; any other changes by two moves, and between them its name is empty.
 
-A run that makes a checkout says so before its first folder aside: `<id>.lays`
+A run that makes a checkout, or a root that isn't there yet, says so before its first
+folder aside: `<id>.lays`
 among the entries names the weave's root, the folders its folders aside lie in and
 the stores that get a record of what is laid there, and the run holds a lock on
 `<id>.rwv-writing` beside it for as long as it lives (`src/writer/lays.rs`). A

@@ -691,7 +691,7 @@ mod tests {
                 folders::tests::are_at(&self.weave, side, at);
             }
             if self.plan == BESIDE_THE_WEAVE {
-                laid::tests::nothing_waits(&self.weave, at);
+                laid::tests::is_at(&self.weave, side, at);
             }
         }
     }

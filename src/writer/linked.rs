@@ -1566,4 +1566,19 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn a_file_at_a_root_that_isnt_there_comes_with_the_first_checkout_below_it() {
+        let (_dir, weave) = made();
+        let on = On::None(weave.store("b"), weave.commit("b", "one"));
+        let marker = crate::state_file::StateFile::WorkweaveMarker.in_dir(&weave.dir.join("fresh"));
+        let marker = crate::plan::FileAt::Own(marker.only_rwv_writes().unwrap());
+        let text = Content::Text(Bytes(b"{}".to_vec()));
+        let plan = weave.plan(|draft| {
+            draft.makes_checkout(new(at(&weave, "fresh/in"), on.clone()));
+            draft.writes(marker.clone(), Some(text.clone()));
+        });
+        written(&weave, &plan);
+        assert!(weave.dir.join("fresh/in/f").is_file());
+    }
 }

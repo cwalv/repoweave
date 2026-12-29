@@ -1,5 +1,5 @@
-//! What a run says of itself before it lays a checkout, for whoever comes after
-//! a kill: a note among the entries with where its folders aside lie and which
+//! What a run says of itself before it lays a checkout or a root, for whoever comes
+//! after a kill: a note among the entries with where its folders aside lie and which
 //! stores get a record of what is in them, claimed for as long as the run lives.
 //! It's believed only for where to look. An entry of that run rules over it.
 
@@ -198,9 +198,9 @@ mod tests {
     use super::*;
     use crate::path_spelling::native_relative;
     use crate::plan::linked::{NewCheckout, On};
-    use crate::plan::Plan;
+    use crate::plan::{Change, Content, FileAt, Plan};
     use crate::vcs::WriteBit;
-    use crate::whose::change::CheckoutAt;
+    use crate::whose::change::{CheckoutAt, EntryAt, RootAt};
     use crate::writer::effects::Watch;
     use crate::writer::on_disk::sample::{git, made, text, Side, Weave};
     use crate::writer::{Ended, Way, Went};
@@ -430,6 +430,151 @@ mod tests {
                 assert_eq!(!lies.exists(), goes, "{says:?} in {}", folder.display());
                 assert_eq!(lies.join("new/x/waits").exists(), !goes);
             }
+        }
+    }
+
+    /// A marker, two links and no checkout but those of `clones`.
+    fn a_root(weave: &Weave, root: &str, clones: &[&str]) -> Plan {
+        let checkouts = makes(weave, root, clones);
+        let root = weave.dir.join(root);
+        let marker = crate::workspace::WorkweaveMarker::path_in(&root);
+        let marker = FileAt::Own(marker.only_rwv_writes().unwrap());
+        weave.plan(|draft| {
+            draft.writes(marker.clone(), text("{}"));
+            for name in ["link", "in/link"] {
+                let at = FileAt::AtRoot(EntryAt {
+                    root: RootAt(root.clone()),
+                    name: name.to_owned(),
+                });
+                draft.writes(at, Some(Content::Link("b/f".into())));
+            }
+            for change in checkouts.changes() {
+                let Change::Linked(it) = change else { continue };
+                draft.makes_checkout(NewCheckout {
+                    at: it.sides.at.clone(),
+                    on: On::None(it.store.clone(), it.on().commit.clone()),
+                    bit: it.bit,
+                    submodules: false,
+                });
+            }
+        })
+    }
+
+    /// Whatever a person puts there while it's on its way stays as it is, and so does
+    /// a root they made, though all the rest goes again.
+    #[test]
+    fn nothing_is_written_over_in_a_root_that_came_to_stand_and_it_stays() {
+        let moments = [
+            "say that it lays",
+            "write the entry",
+            "put it in its place",
+            "bring the checkout to its place",
+        ];
+        for moment in moments {
+            for theirs in [None, Some("theirs"), Some("link")] {
+                let (_dir, weave) = made();
+                let root = weave.dir.with_file_name("beside");
+                let plan = a_root(&weave, "../beside", &["b", "keeps"]);
+                let (to_come, is_theirs) = (Cell::new(true), Cell::new(false));
+                let person = Before(|what: &str| {
+                    if what == moment && to_come.replace(false) {
+                        is_theirs.set(std::fs::create_dir(&root).is_ok());
+                        if let Some(name) = theirs {
+                            let _ = std::fs::remove_file(root.join(name));
+                            std::fs::write(root.join(name), "theirs").unwrap();
+                        }
+                    }
+                });
+                let went = weave
+                    .watched(&person)
+                    .write(&plan, &weave.typed("write"))
+                    .this;
+                let at = format!("before {moment}, {theirs:?}");
+                // Once it stands it's a link of rwv's that they put theirs over.
+                let in_the_way = theirs == Some("link") && moment != moments[3];
+                assert_eq!(went.is_err(), in_the_way, "{at}: {went:?}");
+                if went.is_ok() {
+                    let kept = weave.writer().finished(&weave.store("a")).unwrap();
+                    let undo = weave.writer().taking_back(kept[0].as_ref().unwrap());
+                    let undo = weave.writer().write(&undo.unwrap(), &weave.typed("undo"));
+                    if theirs == Some("link") {
+                        assert!(undo.this.is_err(), "{at}");
+                        let text = std::fs::read_to_string(root.join("link")).unwrap();
+                        assert_eq!(text, "theirs", "{at}");
+                        continue;
+                    }
+                    undo.this.unwrap();
+                }
+                let stays = is_theirs.get() || theirs.is_some();
+                assert_eq!(root.exists(), stays, "{at}");
+                let all = root.read_dir().into_iter().flatten().flatten();
+                let all: Vec<_> = all.map(|one| one.file_name()).collect();
+                assert_eq!(all, Vec::from_iter(theirs), "{at}");
+                for name in theirs {
+                    let text = std::fs::read_to_string(root.join(name)).unwrap();
+                    assert_eq!(text, "theirs", "{at}");
+                }
+                assert_eq!(waiting(&weave), 0, "{at}");
+                let beside = asides_in(root.parent().unwrap());
+                assert_eq!(beside, Vec::<PathBuf>::new(), "{at}");
+                assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
+            }
+        }
+    }
+
+    /// Git takes an empty folder for a checkout too.
+    #[test]
+    fn an_empty_root_that_is_there_is_taken_and_outlives_an_undo() {
+        let (_dir, weave) = made();
+        let root = weave.dir.with_file_name("beside");
+        std::fs::create_dir(&root).unwrap();
+        write(&weave, &a_root(&weave, "../beside", &["b", "keeps"]));
+        assert!(root.join("keeps/f").is_file() || root.join("keeps/.git").is_file());
+        assert_eq!(
+            std::fs::read_link(root.join("in/link")).unwrap(),
+            Path::new("b/f")
+        );
+        let kept = weave.writer().finished(&weave.store("a")).unwrap();
+        let undo = weave.writer().taking_back(kept[0].as_ref().unwrap());
+        write(&weave, &undo.unwrap());
+        assert_eq!(root.read_dir().unwrap().count(), 0);
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    /// Whoever types rwv in it from then on is in the weave that has the entry.
+    #[test]
+    fn a_root_has_its_marker_before_the_first_checkout_comes() {
+        let (_dir, weave) = made();
+        let marker = weave.dir.with_file_name("beside").join(".rwv-workweave");
+        let seen = Cell::new(0);
+        let looks = Before(|what: &str| {
+            if what == "bring the checkout to its place" {
+                assert!(marker.is_file());
+                seen.set(seen.get() + 1);
+            }
+        });
+        let plan = a_root(&weave, "../beside", &["b", "keeps"]);
+        let went = weave.watched(&looks).write(&plan, &weave.typed("write"));
+        went.this.unwrap();
+        assert_eq!(seen.get(), 2);
+    }
+
+    /// Without a checkout no store has a record that leads there.
+    #[test]
+    fn a_root_without_a_checkout_that_a_kill_cut_off_goes_with_its_own_weaves_next_command() {
+        for what in ["lay a text aside", "have it whole", "put it in its place"] {
+            let dir = crate::tempdir().unwrap();
+            let [first, other] =
+                ["first", "other"].map(|name| Weave::make(&dir.path().join(name), &[]));
+            cut_short(&first, &a_root(&first, "../of-first", &[]), what, 1);
+            write(&other, &a_root(&other, "../of-other", &[]));
+            assert_eq!(asides_in(dir.path()).len(), 1, "{what}");
+            write(&first, &only_a_file(&first));
+            assert_eq!(asides_in(dir.path()), Vec::<PathBuf>::new(), "{what}");
+            let came = dir.path().join("of-first/in/link").is_symlink();
+            assert_eq!(came, what == "put it in its place");
+            assert_eq!(dir.path().join("of-first").exists(), came);
+            assert_eq!(first.left_by_rwv(), Vec::<PathBuf>::new(), "{what}");
         }
     }
 

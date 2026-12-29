@@ -211,6 +211,7 @@ enum Spelled {
         from: Option<Content>,
         to: Option<Content>,
         mode: Option<u32>,
+        makes: Vec<PathBuf>,
         folders: Option<usize>,
     },
     Checkout {
@@ -318,6 +319,7 @@ impl From<Change> for Spelled {
             Change::File(OfFile {
                 sides,
                 mode,
+                makes,
                 folders,
             }) => {
                 return Self::File {
@@ -325,6 +327,7 @@ impl From<Change> for Spelled {
                     from: sides.from,
                     to: sides.to,
                     mode,
+                    makes,
                     folders,
                 }
             }
@@ -475,6 +478,7 @@ impl From<Spelled> for Change {
                 from,
                 to,
                 mode,
+                makes,
                 folders,
             } => {
                 let at = at.into();
@@ -482,6 +486,7 @@ impl From<Spelled> for Change {
                 return Self::File(OfFile {
                     sides,
                     mode,
+                    makes,
                     folders,
                 });
             }
@@ -863,6 +868,7 @@ impl Entry {
                         at.checkout.0 = spelled(std::mem::take(&mut at.checkout.0));
                     }
                 }
+                it.makes = it.makes.into_iter().map(spelled).collect();
                 Change::File(it)
             }
             Change::Checkout(mut it) => {
@@ -1303,6 +1309,7 @@ mod tests {
             changes.push(Change::File(OfFile {
                 sides,
                 mode,
+                makes: vec![PathBuf::from("/weave/above")],
                 folders: mode.is_none().then_some(1),
             }));
         }
@@ -1570,7 +1577,11 @@ mod tests {
         );
         assert!(read.changes.iter().all(|change| match change {
             Change::Ref(it) => it.at.store().0 == there,
-            Change::File(it) => it.sides.at.path().parent() == Some(moved),
+            Change::File(it) => {
+                let mut makes = it.makes.iter().map(PathBuf::as_path);
+                it.sides.at.path().parent() == Some(moved)
+                    && makes.all(|at| at.parent() == Some(moved))
+            }
             Change::Checkout(it) => it.store().0 == there,
             Change::Bits(it) => it.store.0 == there && it.sides.at.0.parent() == Some(moved),
             Change::Part(it) => it.sides.at.file().strip_prefix(moved).is_ok(),

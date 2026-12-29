@@ -4,15 +4,32 @@
 pub(super) mod tests {
     use super::super::*;
     use crate::plan::linked::{NewCheckout, On};
+    use crate::plan::Content;
     use crate::vcs::{RawRefName, WriteBit};
-    use crate::whose::change::{BranchAt, CheckoutAt};
+    use crate::whose::change::{BranchAt, CheckoutAt, EntryAt, RootAt};
+    use crate::workspace::WorkweaveMarker;
 
     fn root(weave: &Weave) -> PathBuf {
         weave.dir.with_file_name("beside")
     }
 
     pub(in super::super) fn makes(weave: &Weave, draft: &mut Draft<CommitId>) {
-        for (clone, bit) in [("b", WriteBit::Writable), ("keeps", WriteBit::ReadOnly)] {
+        let marker = WorkweaveMarker::path_in(&root(weave));
+        let text = serde_json::to_vec(&weave.marker(&weave.dir)).unwrap();
+        let marker = FileAt::Own(marker.only_rwv_writes().unwrap());
+        draft.writes(marker, Some(Content::Text(crate::plan::Bytes(text))));
+        for (name, to) in [("notes", "../weave/notes"), ("in/f", "../deep/b/f")] {
+            let at = FileAt::AtRoot(EntryAt {
+                root: RootAt(root(weave)),
+                name: name.to_owned(),
+            });
+            draft.writes(at, Some(Content::Link(to.into())));
+        }
+        for (clone, bit) in [
+            ("a", WriteBit::Writable),
+            ("b", WriteBit::Writable),
+            ("keeps", WriteBit::ReadOnly),
+        ] {
             let head = git(&weave.dir.join(clone), &["rev-parse", "HEAD"]);
             let head = CommitId::parse(&head).unwrap();
             let on = match bit {
@@ -34,8 +51,9 @@ pub(super) mod tests {
         }
     }
 
-    pub(in super::super) fn nothing_waits(weave: &Weave, at: &str) {
-        for clone in ["b", "keeps"] {
+    pub(in super::super) fn is_at(weave: &Weave, side: &Side, at: &str) {
+        assert_eq!(root(weave).exists(), *side == Side::To, "{at}");
+        for clone in ["a", "b", "keeps"] {
             let list = ["worktree", "list", "--porcelain"];
             let all = git(&weave.dir.join(clone), &list);
             assert!(!all.contains("/.rwv-"), "{at}: {all}");
