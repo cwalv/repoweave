@@ -575,6 +575,16 @@ mod tests {
         /// entry could note its locks they are nobody's, so a person removes those
         /// it names.
         fn the_next_command_ends_it(&self, at: &str) -> Vec<Told> {
+            self.is_ended(at, true)
+        }
+
+        /// Without what a command writes for itself. What a killed one laid for that
+        /// is left then, and the claims of its that no entry needs.
+        fn its_end_alone_ends_it(&self, at: &str) {
+            self.is_ended(at, false);
+        }
+
+        fn is_ended(&self, at: &str, by_a_whole_command: bool) -> Vec<Told> {
             if self.weave.entry_files().is_empty() {
                 self.wait_for_git();
             }
@@ -633,10 +643,33 @@ mod tests {
                 }
                 went
             };
+            let ends = || {
+                let ended = self.weave.end_open();
+                let (before, this) = match ended {
+                    Ok(ended) => (ended, Ok(None)),
+                    Err(why) => (Vec::new(), Err(why)),
+                };
+                Went {
+                    before,
+                    left: Vec::new(),
+                    this,
+                    goes_on: None,
+                }
+            };
+            let of_the_entry = format!(".rwv-{}", self.entry_of_it());
+            let laid_since = |left: &PathBuf| {
+                left.ends_with(crate::writer::CLAIM)
+                    || self.weave.asides().contains(left) && !left.ends_with(&of_the_entry)
+            };
+            let mut laid = self.weave.left_by_rwv();
+            laid.retain(|left| !by_a_whole_command && laid_since(left));
             let mut tries = 0;
             let (mut aside, mut told) = (Vec::new(), Vec::new());
             loop {
-                let went = next();
+                let went = match by_a_whole_command {
+                    true => next(),
+                    false => ends(),
+                };
                 let ended = went
                     .before
                     .into_iter()
@@ -667,6 +700,7 @@ mod tests {
             // A claim goes along with a store that somebody moves.
             let elsewhere = self.weave.dir.join("elsewhere");
             left.retain(|left| left.strip_prefix(&elsewhere).is_err());
+            left.retain(|left| !laid.contains(left));
             assert_eq!(left, Vec::<PathBuf>::new(), "{at}");
             told
         }
@@ -1385,7 +1419,10 @@ mod tests {
                     let mut to_end_at = (dies == Dies::Rwv).then_some(Side::To);
                     if killed {
                         to_end_at = to_end_at.or_else(|| case.is_to_end_at(Side::To));
-                        case.the_next_command_ends_it(&at);
+                        match whole[0] == first {
+                            true => drop(case.the_next_command_ends_it(&at)),
+                            false => case.its_end_alone_ends_it(&at),
+                        }
                     }
                     match theirs {
                         Some(theirs) => theirs_stands(&case, theirs, on == Some(true), &at),
