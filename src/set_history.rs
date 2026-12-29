@@ -137,7 +137,6 @@ pub fn run(
             change_line(VERB, &key, committed_was, now)
         };
         Ok(crate::setter::Edit {
-            settles: None,
             says: says + &replaced,
             message: format!(
                 "branch set-history {key} {}\n\n  - {key}: history {} -> {}",
@@ -146,6 +145,7 @@ pub fn run(
                 spelled(now)
             ),
             makes: Box::new(move |manifest| key.write(manifest, now)),
+            ..Default::default()
         })
     })?;
     let (key, was) = looked

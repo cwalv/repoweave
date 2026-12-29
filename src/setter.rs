@@ -5,13 +5,14 @@ mod authored;
 mod checkout;
 mod ledger;
 mod links;
+mod lock;
 mod member;
 mod off;
 mod tools;
 
 use crate::activate::ActivateOptions;
 use crate::integration_runner::{left_without, missing_active_members};
-use crate::manifest::{Manifest, ProjectName, RepoPath};
+use crate::manifest::{LockFile, Manifest, ProjectName};
 use crate::manifest_commit;
 use crate::member_files::InOneLook;
 use crate::open_entries::{not_written, tell_all_ended, tell_hooks, tell_left};
@@ -36,6 +37,7 @@ use anyhow::Context;
 use authored::Authored;
 use checkout::{Comes, InEach, ProjectAt, Turn};
 use ledger::LedgerHeld;
+pub(crate) use member::settles_files;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use tools::{Failed, Ran, Step, ToRun, Tools};
@@ -52,9 +54,27 @@ pub(crate) struct Edit<'v> {
     pub(crate) message: String,
     /// The setting as it is then. That nothing had to change is said after it.
     pub(crate) says: String,
-    /// A member whose tracked files are made writable or read-only as the role
-    /// that the manifest gives it asks, in the first plan.
-    pub(crate) settles: Option<RepoPath>,
+    /// The same change to `rwv.lock`, in each place where it stands.
+    pub(crate) locks: Option<Relocks<'v>>,
+    pub(crate) carries: Option<Carries<'v>>,
+}
+
+pub(crate) type Relocks<'v> = Box<dyn Fn(&mut LockFile) + 'v>;
+
+/// What else goes into the plan that writes the files, for the manifest as the
+/// file has it then.
+pub(crate) type Carries<'v> = Box<dyn Fn(&mut Draft<Commit>, &Manifest) -> anyhow::Result<()> + 'v>;
+
+impl Default for Edit<'_> {
+    fn default() -> Self {
+        Self {
+            makes: Box::new(|_| {}),
+            message: String::new(),
+            says: String::new(),
+            locks: None,
+            carries: None,
+        }
+    }
 }
 
 pub(crate) type Setter<'v> = dyn Fn(&Declared) -> anyhow::Result<Edit<'v>> + 'v;
@@ -72,8 +92,8 @@ struct Look<'v> {
     beside: Beside,
     /// Somebody set what this sets to something else while the tools ran.
     is_overtaken: bool,
-    /// Its member's files are settled, which is a change though no text is.
-    settles_files: bool,
+    /// More than texts is in the plan, so something changes though no text does.
+    carries_more: bool,
 }
 
 /// What comes with a change to `rwv.toml`.
@@ -109,13 +129,14 @@ pub(crate) fn set(
 /// [`set`] for a setting that what the integrations' tools make may depend on:
 /// where one is to run, the files come first and are committed once it has run,
 /// in a plan that is made anew from what stands then. What a tool does is never
-/// taken back, and whatever becomes of it, the change is committed.
+/// taken back, and whatever becomes of it, the change is committed. Whether it
+/// stands is given back: not where somebody set it to something else meanwhile.
 pub(crate) fn set_with_tools(
     ctx: &WorkspaceContext,
     typed: (&str, &[&str]),
     opts: ActivateOptions,
     setter: &Setter<'_>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let project = Project::of(ctx, crate::git::kept_texts())?;
     let not_run = match &ctx.checkout {
         Checkout::Workweave { .. } => Some(SkipReason::InsideWorkweave),
@@ -142,7 +163,7 @@ pub(crate) fn set_with_tools(
     let ran = ran(std::mem::take(&mut first.beside.to_run), ended.as_ref());
     if ran.is_empty() {
         first.tell(&project);
-        return Ok(());
+        return Ok(true);
     }
     let failed = ran.iter().filter_map(Ran::failure);
     first.beside.authored.failed.extend(failed);
@@ -179,12 +200,12 @@ pub(crate) fn set_with_tools(
             );
             crate::exit_status::something_stays();
             project.is_through(goes_on);
-            Ok(())
+            Ok(false)
         }
         Ok(second) => {
             second.after(first).tell(&project);
             project.is_through(goes_on);
-            Ok(())
+            Ok(true)
         }
         Err(why) => {
             let noted = project.writes(typed, &Step::NotCommitted(&ran, &edit), from, setter);
@@ -334,7 +355,7 @@ impl Look<'_> {
         };
         Self {
             says: first.says,
-            settles_files: first.settles_files,
+            carries_more: first.carries_more,
             behind: first.behind,
             comes,
             ..self
@@ -344,9 +365,9 @@ impl Look<'_> {
     /// It has no error to give: by now all is written.
     fn tell(self, project: &Project<'_>) {
         let (says, comes) = (self.says.clone(), self.comes.is_nothing());
-        let settles = self.settles_files;
+        let carries_more = self.carries_more;
         self.tell_beside(project);
-        let nothing = match (comes, settles) {
+        let nothing = match (comes, carries_more) {
             (true, false) => "; nothing to change",
             _ => "",
         };
@@ -538,23 +559,23 @@ impl ProjectAt<'_> {
                 file: declared.file,
                 beside: Beside::default(),
                 is_overtaken: true,
-                settles_files: false,
+                carries_more: false,
             });
         }
         if after_tools.is_none() {
-            if let Some(member) = &edit.settles {
-                self.settles_files(draft, member, &on_disk_then)?;
+            if let Some(carries) = &edit.carries {
+                carries(draft, &on_disk_then)?;
             }
         }
         if !matches!(step, Step::Alone) {
             crate::activate::refuse_what_no_tool_reads(self.root, self.project, &on_disk_then)?;
         }
-        let mut marked_unread = None;
+        let mut marked_unread = Vec::new();
         let staged = match &from.staged {
             staged if *staged == from.committed => Some(new.clone()),
             Some(staged) => Some(edited(staged).map_or_else(
                 |_| {
-                    marked_unread = Some(self.marked_unread());
+                    marked_unread.push(self.marked_unread(Manifest::FILE_NAME));
                     staged.clone()
                 },
                 |(text, _)| text,
@@ -568,10 +589,22 @@ impl ProjectAt<'_> {
         };
         let was = declared.committed.as_ref().unwrap_or(&declared.file);
         let then = [&committed_then, &on_disk_then];
-        let mut beside = self.beside(asking, draft, was, then, step)?;
+        let lock = edit.locks.as_ref();
+        let lock = lock.map(|edit| self.relocked(asking, edit)).transpose()?;
+        let (lock, written) = match lock {
+            Some(it) => {
+                let unread = it.is_marked_unread;
+                let unread = unread.then(|| self.marked_unread(LockFile::FILE_NAME));
+                marked_unread.extend(unread);
+                (Some(it.turn), it.written)
+            }
+            None => (None, None),
+        };
+        let mut beside = self.beside(asking, draft, was, then, step, written)?;
         beside.authored.left.extend(marked_unread);
         let turns = &mut beside.authored.turns;
         turns.insert(0, Turn::new(Manifest::FILE_NAME.to_owned(), from, to));
+        turns.extend(lock.filter(|lock| lock.from != lock.to));
         if !beside.to_run.is_empty() || matches!(step, Step::NotCommitted(..)) {
             let all = std::mem::take(&mut beside.authored.turns).into_iter();
             beside.authored.turns = all.map(Turn::of_the_file).collect();
@@ -582,7 +615,7 @@ impl ProjectAt<'_> {
         let untracked = untracked.map(|path| format!("\n  - {path}: untracked, each weave's own"));
         let message = edit.message.clone() + &untracked.collect::<String>();
         let comes = self.turns(draft, turns, &beside.authored.below, message)?;
-        let settles_files = edit.settles.is_some() && after_tools.is_none();
+        let carries_more = edit.carries.is_some() && after_tools.is_none();
         Ok(Look {
             edit: asked.filter(|_| !beside.to_run.is_empty()),
             says,
@@ -592,12 +625,12 @@ impl ProjectAt<'_> {
             file: on_disk_then,
             beside,
             is_overtaken: false,
-            settles_files,
+            carries_more,
         })
     }
 
-    fn marked_unread(&self) -> String {
-        let (label, name) = (self.label(), Manifest::FILE_NAME);
+    fn marked_unread(&self, name: &str) -> String {
+        let label = self.label();
         format!(
             "core: {label}: what is marked for commit of {name} does not parse, so it stays \
              without this change: mend it, or mark {name} as it is in the file"
@@ -614,6 +647,7 @@ impl ProjectAt<'_> {
         was: &Manifest,
         [committed, file]: [&Manifest; 2],
         step: &Step<'_>,
+        lock: Option<lock::Written>,
     ) -> anyhow::Result<Beside> {
         let session = &WorkspaceSession::new(self.root);
         let members = &InOneLook::new(asking);
@@ -625,6 +659,7 @@ impl ProjectAt<'_> {
         let files = [&in_commit, &on_disk];
         let mut authored =
             self.authored(asking, draft, session, files, [was, file], lacks_a_member)?;
+        authored.lock = lock;
         if let Some((ran, _)) = step.after_tools() {
             self.takes_locks(asking, files, ran, &mut authored)?;
         }
@@ -643,6 +678,8 @@ impl ProjectAt<'_> {
                 .push(format!("core: each managed file is {stays}"));
             if !authored.off.goes.is_empty() {
                 self.notes(asking, draft, &on_disk, &authored, None)?;
+            } else if let Some(lock) = &authored.lock {
+                self.notes_lock_alone(asking, draft, lock)?;
             }
             return Ok(Beside {
                 authored,
@@ -816,14 +853,13 @@ mod tests {
                 meanwhile();
                 let lib = lib.clone();
                 Ok(Edit {
-                    settles: None,
                     makes: Box::new(move |manifest| {
                         let mut entry = manifest.get_entry(&lib).cloned().unwrap();
                         entry.recurse_submodules = SubmoduleRecursion::from(recurse);
                         manifest.insert_repo(lib.clone(), entry);
                     }),
                     message: format!("recurse {recurse}"),
-                    says: String::new(),
+                    ..Edit::default()
                 })
             })
             .map(|_| ())
@@ -1581,12 +1617,11 @@ mod tests {
             looks.set(looks.get() + 1);
             let ends = AsTheLookEnds(&did, &deed);
             Ok(Edit {
-                settles: None,
                 makes: Box::new(move |_| {
                     let _ = &ends;
                 }),
                 message: "a change".to_owned(),
-                says: String::new(),
+                ..Edit::default()
             })
         })
         .unwrap();
@@ -1835,10 +1870,173 @@ mod tests {
                         }
                     }),
                     message: format!("role {role}"),
-                    says: String::new(),
-                    settles: Some(lib),
+                    carries: Some(Box::new(move |draft, manifest| {
+                        let project = ProjectName::new("demo")?;
+                        settles_files(draft, (&self.root, &project), &lib, manifest)
+                    })),
+                    ..Edit::default()
                 })
             })
+        }
+    }
+
+    const OTHER: &str = "github/acme/other";
+
+    fn pinned(pins: &[(&str, char)]) -> String {
+        let mut lock = LockFile {
+            repositories: BTreeMap::new(),
+        };
+        for (member, digit) in pins {
+            let entry = crate::manifest::LockEntry {
+                vcs_type: crate::manifest::VcsType::Git,
+                url: LIB_URL.parse().unwrap(),
+                version: CommitId::parse(&digit.to_string().repeat(40)).unwrap(),
+            };
+            lock.insert_entry(RepoPath::new(*member).unwrap(), entry);
+        }
+        crate::lock::render(&lock).unwrap()
+    }
+
+    impl Weave {
+        fn with_a_lock(text: &str) -> Self {
+            let weave = Self::made();
+            weave.write(LockFile::FILE_NAME, text);
+            weave.commit("a lock");
+            weave
+        }
+
+        fn remove_lib(&self) -> anyhow::Result<bool> {
+            let ctx = WorkspaceContext::resolve_invocation(&self.root, None).unwrap();
+            let lib = RepoPath::new(LIB).unwrap();
+            set(&ctx, ("a setter", &[]), &|_| {
+                Ok(Edit {
+                    makes: Box::new(|manifest| drop(manifest.remove_repo(&lib))),
+                    locks: Some(Box::new(|lock| {
+                        lock.repositories.remove(&lib);
+                    })),
+                    message: "without lib".to_owned(),
+                    ..Edit::default()
+                })
+            })
+        }
+
+        fn all_stands(&self) -> [[String; 3]; 2] {
+            [Manifest::FILE_NAME, LockFile::FILE_NAME].map(|file| self.stands(file))
+        }
+    }
+
+    #[test]
+    fn a_pin_goes_out_of_each_text_of_the_lock_and_every_other_pin_stays_where_it_was() {
+        for (staged, file) in [('1', '1'), ('1', '2'), ('2', '2'), ('2', '1'), ('2', '3')] {
+            let weave = Weave::with_a_lock(&pinned(&[(LIB, '7'), (OTHER, '1')]));
+            weave.write(LockFile::FILE_NAME, &pinned(&[(LIB, '8'), (OTHER, staged)]));
+            weave.git(&["add", LockFile::FILE_NAME]);
+            weave.write(LockFile::FILE_NAME, &pinned(&[(LIB, '9'), (OTHER, file)]));
+
+            assert!(weave.remove_lib().unwrap());
+
+            let without = |other| pinned(&[(OTHER, other)]);
+            assert_eq!(
+                weave.stands(LockFile::FILE_NAME),
+                [without('1'), without(staged), without(file)],
+                "staged {staged:?}, in the file {file:?}"
+            );
+            assert_eq!(weave.commits(), 3);
+            assert!(!weave.stands(Manifest::FILE_NAME)[0].contains(LIB));
+        }
+    }
+
+    #[test]
+    fn a_lock_without_the_pin_keeps_its_bytes_and_none_comes_of_nothing() {
+        let by_hand = pinned(&[(OTHER, '1')]).replace("  ", "    ");
+        let weave = Weave::with_a_lock(&by_hand);
+
+        weave.remove_lib().unwrap();
+
+        assert_eq!(
+            weave.stands(LockFile::FILE_NAME),
+            [by_hand.clone(), by_hand.clone(), by_hand]
+        );
+
+        let weave = Weave::made();
+        weave.remove_lib().unwrap();
+        assert_eq!(weave.git(&["ls-files", LockFile::FILE_NAME]), "");
+        assert!(!weave.project.join(LockFile::FILE_NAME).exists());
+    }
+
+    #[test]
+    fn a_lock_whose_line_ends_the_vcs_turns_keeps_them() {
+        let weave = Weave::made();
+        weave.git(&["config", "core.autocrlf", "true"]);
+        let crlf = |text: String| text.replace('\n', "\r\n");
+        weave.write(LockFile::FILE_NAME, &crlf(pinned(&[(LIB, '7')])));
+        weave.commit("a lock");
+
+        weave.remove_lib().unwrap();
+
+        let is = pinned(&[]);
+        assert_eq!(
+            weave.stands(LockFile::FILE_NAME),
+            [is.clone(), is.clone(), crlf(is)]
+        );
+        assert_eq!(weave.git(&["status", "--porcelain"]), "");
+    }
+
+    #[test]
+    fn a_lock_that_does_not_read_refuses_but_where_it_is_only_marked() {
+        let reads = pinned(&[(LIB, '7'), (OTHER, '1')]);
+        for (committed, file) in [("{\n", reads.as_str()), (reads.as_str(), "{\n")] {
+            let weave = Weave::with_a_lock(committed);
+            weave.write(LockFile::FILE_NAME, file);
+            let before = weave.all_stands();
+
+            let refused = format!("{:#}", weave.remove_lib().unwrap_err());
+
+            assert!(refused.contains("does not parse"), "{refused}");
+            assert_eq!(weave.all_stands(), before);
+            assert_eq!(weave.commits(), 2);
+        }
+
+        let weave = Weave::with_a_lock(&reads);
+        weave.write(LockFile::FILE_NAME, "{\n");
+        weave.git(&["add", LockFile::FILE_NAME]);
+        weave.write(LockFile::FILE_NAME, &reads);
+
+        weave.remove_lib().unwrap();
+
+        let is = pinned(&[(OTHER, '1')]);
+        assert_eq!(
+            weave.stands(LockFile::FILE_NAME),
+            [is.clone(), "{\n".to_owned(), is]
+        );
+    }
+
+    #[test]
+    fn the_new_lock_is_noted_as_rwvs_where_a_members_folder_is_missing_too() {
+        for is_missing in [false, true] {
+            let weave = Weave::with_a_lock(&pinned(&[(LIB, '7'), (OTHER, '1')]));
+            let other = manifest("both", "").replace(LIB, OTHER);
+            let other = &other[other.find("[repositories").unwrap()..];
+            weave.write(Manifest::FILE_NAME, &(manifest("both", "") + other));
+            weave.commit("another member");
+            if !is_missing {
+                std::fs::create_dir_all(weave.root.join(OTHER)).unwrap();
+            }
+            let noted = crate::owned_state::PinWritten {
+                pin: CommitId::parse(&"7".repeat(40)).unwrap(),
+                over: None,
+                set_by: crate::owned_state::PinSetBy::Rwv,
+            };
+            let lib = RepoPath::new(LIB).unwrap();
+            crate::owned_state::note_pin(&weave.project, &lib, noted).unwrap();
+
+            weave.remove_lib().unwrap();
+
+            let own = crate::owned_state::own_texts(&weave.project).unwrap();
+            let file = std::fs::read(weave.project.join(LockFile::FILE_NAME)).unwrap();
+            let digest = crate::owned_state::owned_digest(&file);
+            assert_eq!(own.files.get(LockFile::FILE_NAME), Some(&digest));
+            assert!(own.pins.is_empty(), "{is_missing}: {:?}", own.pins);
         }
     }
 

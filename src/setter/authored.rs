@@ -2,6 +2,7 @@
 //! or the whole of one, for the text of `rwv.toml` that stands where it does.
 
 use super::checkout::{InEach, ProjectAt, Texts, Turn};
+use super::lock;
 use super::off::Off;
 use super::tools::Failed;
 use crate::manifest::Manifest;
@@ -29,6 +30,8 @@ const LINK: &str = "120000";
 pub(super) struct Authored {
     pub(super) turns: Vec<Turn>,
     pub(super) old_locks: OldLocks,
+    /// `rwv.lock`, where this changes the file.
+    pub(super) lock: Option<lock::Written>,
     /// What the commit no longer has, since each weave makes its own.
     pub(super) untracked: Vec<String>,
     /// Each file of a folder among them, as it stands.

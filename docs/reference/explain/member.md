@@ -451,6 +451,12 @@ updated to no longer include the removed member.
 Removing from the manifest does **not** delete the checkout from disk by
 default. Use `--delete` to also remove it.
 
+The entry in `rwv.toml`, the pin in `rwv.lock` and the integrations' files go in one
+commit, which leaves your other uncommitted edits of these files where they are. The
+files are written together or not at all. Where an install hook runs, the commit comes
+after it; a run cut short before that is named by the next `rwv` command, with the same
+line to run again.
+
 #### Finishing a hand edit
 
 An entry already removed from `rwv.toml` by hand is finished by the same

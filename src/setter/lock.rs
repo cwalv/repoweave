@@ -1,0 +1,108 @@
+//! `rwv.lock` beside `rwv.toml`: the same change in each place where it stands.
+
+use super::as_text;
+use super::checkout::{InEach, ProjectAt, Turn};
+use crate::lock::{lock_held, render, LockSite};
+use crate::manifest::LockFile;
+use crate::owned_state::OwnTexts;
+use crate::plan::snapshot::Snapshot;
+
+/// What the change makes of the lock.
+pub(super) struct Relocked {
+    pub(super) turn: Turn,
+    /// Where the file comes to another text.
+    pub(super) written: Option<Written>,
+    /// What is marked for commit does not read, and stays.
+    pub(super) is_marked_unread: bool,
+}
+
+/// The lock in the file as rwv writes it, and what stood there.
+pub(super) struct Written {
+    text: Vec<u8>,
+    pub(super) then: LockFile,
+    was: Option<LockFile>,
+    committed: Option<LockFile>,
+}
+
+impl Written {
+    pub(super) fn note(&self, own: &mut OwnTexts) {
+        let (was, committed) = (self.was.as_ref(), self.committed.as_ref());
+        own.notes_lock(&self.text, &self.then, was, committed);
+    }
+}
+
+type Edited = (Option<Vec<u8>>, LockFile);
+
+/// `text`, which `was` reads as, once `edit` has changed it. One that it leaves
+/// as it was keeps its bytes, and none comes of nothing.
+fn edited(
+    text: Option<&Vec<u8>>,
+    was: Option<LockFile>,
+    edit: &dyn Fn(&mut LockFile),
+) -> anyhow::Result<Edited> {
+    let was = was.unwrap_or(LockFile {
+        repositories: Default::default(),
+    });
+    let mut then = was.clone();
+    edit(&mut then);
+    let new = render(&then)?;
+    if new == render(&was)? {
+        return Ok((text.cloned(), then));
+    }
+    let has_crlf = text.is_some_and(|text| text.windows(2).any(|two| two == b"\r\n"));
+    let new = match has_crlf {
+        true => new.replace('\n', "\r\n"),
+        false => new,
+    };
+    Ok((Some(new.into_bytes()), then))
+}
+
+impl ProjectAt<'_> {
+    /// `rwv.lock` with `edit` in each text that it has. One in the file or in the
+    /// commit that does not read is refused.
+    pub(super) fn relocked(
+        &self,
+        asking: &Snapshot<'_>,
+        edit: &dyn Fn(&mut LockFile),
+    ) -> anyhow::Result<Relocked> {
+        let from = self.texts(asking, LockFile::FILE_NAME)?;
+        let read = |text: &Option<Vec<u8>>, site| {
+            let text = text.as_deref().map(as_text).transpose()?;
+            lock_held(text, &self.at.0, site)
+        };
+        let was = read(&from.file, LockSite::Checkout)?;
+        let committed = read(&from.committed, LockSite::Head)?;
+        let (file, then) = edited(from.file.as_ref(), was.clone(), edit)?;
+        let (new, _) = edited(from.committed.as_ref(), committed.clone(), edit)?;
+        let mut is_marked_unread = false;
+        let staged = match &from.staged {
+            staged if *staged == from.committed => new.clone(),
+            None => None,
+            Some(staged) => {
+                let marked = as_text(staged).and_then(LockFile::from_json_str);
+                is_marked_unread = marked.is_err();
+                match marked {
+                    Ok(marked) => edited(Some(staged), Some(marked), edit)?.0,
+                    Err(_) => Some(staged.clone()),
+                }
+            }
+        };
+        let written = file.clone().filter(|_| file != from.file);
+        let written = written.map(|text| Written {
+            text,
+            then,
+            was,
+            committed,
+        });
+        let to = InEach {
+            committed: new,
+            staged,
+            file,
+        };
+        Ok(Relocked {
+            turn: Turn::new(LockFile::FILE_NAME.to_owned(), from, to),
+            written,
+            is_marked_unread,
+        })
+    }
+}

@@ -773,8 +773,7 @@ fn edit_own_texts_where_it_reads(
     }
 }
 
-/// Record that rwv wrote `text`, which is `lock`, over `before` as `dir`'s lock:
-/// the pins that differ are its own, unless a verb says more of one.
+/// Record that rwv wrote `text`, which is `lock`, over `before` as `dir`'s lock.
 pub(crate) fn wrote_lock(
     dir: &Path,
     text: &str,
@@ -782,14 +781,28 @@ pub(crate) fn wrote_lock(
     before: Option<&LockFile>,
     committed: Option<&LockFile>,
 ) -> anyhow::Result<()> {
-    let pin_in = |lock: Option<&LockFile>, member: &RepoPath| {
-        lock.and_then(|lock| lock.get_entry(member))
-            .map(|entry| entry.version.clone())
-    };
     edit_own_texts_where_it_reads(dir, |own| {
-        let digest = owned_digest(text.as_bytes());
-        own.files.insert(LockFile::FILE_NAME.to_owned(), digest);
-        own.pins
+        own.notes_lock(text.as_bytes(), lock, before, committed);
+    })
+}
+
+impl OwnTexts {
+    /// Note `text`, which is `lock`, as written by rwv over `before`: the pins that
+    /// differ are its own, unless a verb says more of one.
+    pub(crate) fn notes_lock(
+        &mut self,
+        text: &[u8],
+        lock: &LockFile,
+        before: Option<&LockFile>,
+        committed: Option<&LockFile>,
+    ) {
+        let pin_in = |lock: Option<&LockFile>, member: &RepoPath| {
+            lock.and_then(|lock| lock.get_entry(member))
+                .map(|entry| entry.version.clone())
+        };
+        let digest = owned_digest(text);
+        self.files.insert(LockFile::FILE_NAME.to_owned(), digest);
+        self.pins
             .retain(|member, noted| pin_in(Some(lock), member).as_ref() == Some(&noted.pin));
         for (member, entry) in lock.iter_entries() {
             let (pin, over) = (entry.version.clone(), pin_in(committed, member));
@@ -798,9 +811,9 @@ pub(crate) fn wrote_lock(
             }
             let set_by = PinSetBy::Rwv;
             let noted = PinWritten { pin, over, set_by };
-            own.pins.insert(member.clone(), noted);
+            self.pins.insert(member.clone(), noted);
         }
-    })
+    }
 }
 
 /// Record how the pin of `member` in `dir`'s lock was set.
@@ -1028,31 +1041,32 @@ fn generation_inputs(
                 .given_for(generated)
         });
     let cargo_toml = std::fs::read_to_string(workspace_root.join("Cargo.toml")).ok();
-    inputs_of(project, project_dir, workspace_root, given, cargo_toml)
+    let lock = LockFile::from_state(&LockFile::path_in(project_dir)).ok();
+    inputs_of(project, workspace_root, given, cargo_toml, lock)
 }
 
 /// What the generation of `generated` will read for the manifest `files` come
-/// to, where the root's `Cargo.toml` is `cargo_toml`.
+/// to, where the root's `Cargo.toml` is `cargo_toml` and the pins are `lock`'s.
 pub(crate) fn generation_inputs_to_be(
     files: &ProjectFiles<'_>,
     workspace_root: &Path,
     generated: &str,
     cargo_toml: Option<String>,
+    lock: Option<LockFile>,
 ) -> BTreeMap<String, String> {
-    let (given, dir) = (files.given_for(generated), &files.at().0);
-    inputs_of(files.project(), dir, workspace_root, given, cargo_toml)
+    let given = files.given_for(generated);
+    inputs_of(files.project(), workspace_root, given, cargo_toml, lock)
 }
 
 fn inputs_of(
     project: &ProjectName,
-    project_dir: &Path,
     workspace_root: &Path,
     given: Option<String>,
     cargo_toml: Option<String>,
+    lock: Option<LockFile>,
 ) -> BTreeMap<String, String> {
     let project_rel = crate::workspace::project_rel_path(project);
-    let pins = LockFile::from_state(&LockFile::path_in(project_dir)).ok();
-    let pins = pins.map(|lock| {
+    let pins = lock.map(|lock| {
         let pins = lock.iter_entries();
         let pins = pins.map(|(member, entry)| format!("{member} {}\n", entry.version.as_str()));
         pins.collect::<String>()

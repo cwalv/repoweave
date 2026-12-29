@@ -6,6 +6,7 @@ use super::checkout::{ProjectAt, Turn};
 use super::Edit;
 use crate::activate::LinksToBe;
 use crate::integration::{Install, InstallRun, Integration, MissingTool};
+use crate::manifest::LockFile;
 use crate::owned_state::{generation_inputs_to_be, moved_inputs, owned_digest, Generation};
 use crate::path_spelling::{native_relative, shell_word};
 use crate::plan::afterwards::Tool;
@@ -266,7 +267,11 @@ impl ProjectAt<'_> {
             None => std::fs::read(self.root.join(CARGO)).ok(),
         };
         let text = text.and_then(|text| String::from_utf8(text).ok());
-        generation_inputs_to_be(on_disk, self.root, lock, text)
+        let pins = match &authored.lock {
+            Some(lock) => Some(lock.then.clone()),
+            None => LockFile::from_state(&LockFile::path_in(&self.at.0)).ok(),
+        };
+        generation_inputs_to_be(on_disk, self.root, lock, text, pins)
     }
 
     /// Take in what the tools that `ran` wrote: each lock that nobody had changed

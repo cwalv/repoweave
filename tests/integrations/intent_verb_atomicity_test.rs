@@ -200,7 +200,7 @@ fn a_remove_refused_by_activation_leaves_the_project_and_the_clone() {
     let stderr = String::from_utf8_lossy(&out.stderr);
 
     assert!(!out.status.success(), "the remove must refuse: {stderr}");
-    assert!(stderr.contains("rwv.toml is unchanged"), "{stderr}");
+    assert!(stderr.contains("demo.code-workspace"), "{stderr}");
     assert_eq!(tree(&project), project_before);
     assert!(clone.is_dir(), "a refused remove must not delete the clone");
 }

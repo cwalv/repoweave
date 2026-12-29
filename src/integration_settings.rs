@@ -116,7 +116,6 @@ pub fn run_set_enabled(
         let [file, committed] = in_both(declared, of);
         let to = format!("enabled = {enabled}");
         Ok(Edit {
-            settles: None,
             makes: Box::new(move |manifest| manifest.set_integration_enabled(name, enabled)),
             message: format!(
                 "integration set-enabled {name} {enabled}\n\n  - {name}: enabled {enabled}"
@@ -127,8 +126,10 @@ pub fn run_set_enabled(
                 &to,
                 [&file, &committed],
             ),
+            ..Edit::default()
         })
     })
+    .map(drop)
 }
 
 /// Execute `rwv integration swap <from> <to>`: turn the enabled `from` off and
@@ -175,7 +176,6 @@ pub fn run_swap(
             );
         }
         Ok(Edit {
-            settles: None,
             makes: Box::new(move |manifest| {
                 manifest.set_integration_enabled(from, false);
                 manifest.set_integration_enabled(to, true);
@@ -187,8 +187,10 @@ pub fn run_swap(
                 true => format!("Swapped the integration {from} for {to}"),
                 false => format!("`{from}` is already off and `{to}` on"),
             },
+            ..Edit::default()
         })
     })
+    .map(drop)
 }
 
 /// Refuse to enable `name` while `manifest` enables one of its rivals.
@@ -269,7 +271,6 @@ pub fn run_set(
         };
         let makes = value.clone();
         Ok(Edit {
-            settles: None,
             makes: Box::new(move |manifest| {
                 manifest.set_integration_setting(name, key, makes.clone())
             }),
@@ -281,6 +282,8 @@ pub fn run_set(
                 }
             ),
             says: says(already, sets, &to, [&file, &committed]),
+            ..Edit::default()
         })
     })
+    .map(drop)
 }

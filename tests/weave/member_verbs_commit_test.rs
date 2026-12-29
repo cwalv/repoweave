@@ -610,6 +610,27 @@ fn remove_commits_the_removal_and_the_dropped_pin() {
     assert_eq!(git_in(project(&w), &["status", "--porcelain"]), "");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_removal_whose_commit_a_hook_refuses_writes_nothing() {
+    let w = two_members();
+    let hooks = git_in(project(&w), &["rev-parse", "--git-path", "hooks"]);
+    let hook = project(&w).join(hooks.trim()).join("pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    common::write_executable(&hook, "#!/bin/sh\nexit 1\n");
+    let texts = || {
+        ["rwv.toml", "rwv.lock", "proj.code-workspace"]
+            .map(|file| std::fs::read_to_string(project(&w).join(file)).ok())
+    };
+    let before = (commits(&w), texts());
+
+    refused(&run(&w, &["member", "remove", LIB, "--delete"]));
+
+    assert_eq!((commits(&w), texts()), before);
+    assert_eq!(git_in(project(&w), &["status", "--porcelain"]), "");
+    assert!(w.workspace.join(LIB).exists());
+}
+
 #[test]
 fn a_member_verb_leaves_unrelated_project_edits_out_of_its_commit() {
     let w = two_members();

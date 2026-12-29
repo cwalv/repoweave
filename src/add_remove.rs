@@ -15,6 +15,7 @@ use crate::registry::{
 };
 
 use crate::member_removal::Taken;
+use crate::setter::{Declared, Edit};
 use crate::vcs::{vcs_for, On, RemoteHandle, TrackingRef, UrlRemote, Vcs};
 use crate::whose::change::Leaving;
 use crate::workspace::{project_dir, Checkout, WorkspaceContext};
@@ -1567,70 +1568,65 @@ pub fn run_remove(
     if delete {
         crate::workweave::refuse_in_a_linked_workweave(ctx)?;
     }
-    let views = &crate::views::Views::new();
+    let repo_path = &RepoPath::new(path)?;
     let (project, project_dir) = find_project(ctx)?;
-    crate::uncommitted::settle_project_drift(views, &project, &project_dir)?;
-    crate::lock::refuse_unreadable_lock(&project_dir)?;
-    let seen = views.finish_own_in(
-        crate::vcs::project_vcs().as_ref(),
-        &project_dir,
-        crate::vcs::Operation::Commit,
-    )?;
-    crate::vcs::refuse_interrupted(&project_dir, (*seen).clone())?;
-    let manifest_path = project_dir.join(Manifest::FILE_NAME);
-
-    let repo_path = RepoPath::new(path)?;
-
-    let mut manifest = Manifest::from_path(&manifest_path)
-        .with_context(|| format!("failed to load manifest at {}", manifest_path.display()))?;
-
-    let removed = manifest.remove_repo(&repo_path);
-    let vcs_type = match &removed {
-        Some(entry) => entry.vcs_type,
-        None => leftover_checkout_vcs(views, ctx, &project, &project_dir, &repo_path)?,
+    let vcs_of = |declared: &Declared| {
+        let committed = declared.committed.as_ref();
+        let listed = [Some(&declared.file), committed].into_iter().flatten();
+        match listed.flat_map(|it| it.get_entry(repo_path)).next() {
+            Some(entry) => Ok(entry.vcs_type),
+            None => leftover_checkout_vcs(ctx, &project, &project_dir, repo_path),
+        }
     };
-    let vcs = vcs_for(vcs_type);
-
     let judged = match delete {
-        true => crate::member_removal::judged(
-            vcs.as_ref(),
-            views,
-            ctx,
-            &project,
-            &repo_path,
-            Leaving::MemberDeleted,
-        )?,
+        true => {
+            let views = &crate::views::Views::new();
+            let project_vcs = crate::vcs::project_vcs();
+            let manifest_path = project_dir.join(Manifest::FILE_NAME);
+            let vcs = vcs_for(vcs_of(&Declared {
+                file: Manifest::from_path(&manifest_path).with_context(|| {
+                    format!("failed to load manifest at {}", manifest_path.display())
+                })?,
+                committed: crate::manifest_commit::committed_manifest(
+                    project_vcs.as_ref(),
+                    views,
+                    &project_dir,
+                )?,
+            })?);
+            let judged = crate::member_removal::judged(
+                vcs.as_ref(),
+                views,
+                ctx,
+                &project,
+                repo_path,
+                Leaving::MemberDeleted,
+            )?;
+            judged.map(|judged| (vcs, judged))
+        }
         false => None,
     };
 
-    crate::manifest_commit::judge(views, &project_dir)?;
-    let unpinned = crate::lock::read_old_lock(&project_dir)?
-        .filter(|lock| lock.contains_repo(&repo_path))
-        .map(|mut lock| {
-            lock.repositories.remove(&repo_path);
-            lock
-        });
-    let settled = settle_manifest_and_lock(
-        ctx,
-        &project,
-        removed.is_some().then_some(&manifest),
-        unpinned.as_ref().map(|lock| (views, lock)),
-        opts,
-    );
-    let on_disk = Manifest::from_path(&manifest_path).ok();
-    if on_disk.is_some_and(|m| !m.contains_repo(&repo_path)) {
-        let made = settled.as_ref().ok();
-        commit_removal(views, ctx, &project, &project_dir, &repo_path, made)?;
-    }
-    settled?;
-
-    if removed.is_some() {
-        eprintln!("Removed '{}' from manifest", repo_path.as_str());
-    } else {
-        eprintln!(
-            "'{}' was already out of the manifest; regenerated without it",
-            repo_path.as_str()
-        );
+    let typed = [path, "--delete"];
+    let typed = if delete { &typed[..] } else { &typed[..1] };
+    let stands = crate::setter::set_with_tools(ctx, ("member remove", typed), opts, &|declared| {
+        vcs_of(declared)?;
+        Ok(Edit {
+            makes: Box::new(|manifest| drop(manifest.remove_repo(repo_path))),
+            locks: Some(Box::new(|lock| {
+                lock.repositories.remove(repo_path);
+            })),
+            message: format!("member remove {repo_path}\n\n  - {repo_path}: removed"),
+            says: match declared.file.contains_repo(repo_path) {
+                true => format!("Removed '{repo_path}' from manifest"),
+                false => {
+                    format!("'{repo_path}' was already out of the manifest; regenerated without it")
+                }
+            },
+            ..Edit::default()
+        })
+    })?;
+    if !stands {
+        return Ok(());
     }
 
     if !delete {
@@ -1648,16 +1644,19 @@ pub fn run_remove(
     if !delete {
         return Ok(());
     }
+    let views = &crate::views::Views::new();
     let at = ctx.active_path().join(repo_path.as_path());
     if let Some(trash) = crate::trash::beside(&at) {
         crate::trash::empty(&trash)
             .with_context(|| format!("failed to empty {}", trash.display()))?;
     }
-    let Some(judged) = judged else { return Ok(()) };
-    let unlocks = judged.unlocks(vcs.as_ref(), ctx, &repo_path);
+    let Some((vcs, judged)) = judged else {
+        return Ok(());
+    };
+    let unlocks = judged.unlocks(vcs.as_ref(), ctx, repo_path);
     let is_there = at.symlink_metadata().is_ok();
     let taken = match judged.holds.is_empty() {
-        true => judged.take(vcs.as_ref(), views, ctx, &repo_path, None)?,
+        true => judged.take(vcs.as_ref(), views, ctx, repo_path, None)?,
         false => Taken::Stays(judged.holds.join("\n  ")),
     };
     let went = match taken {
@@ -1677,53 +1676,12 @@ pub fn run_remove(
     Ok(())
 }
 
-/// Commit the removal of `repo_path`: its entry, its pin, and what the
-/// regeneration without it rewrote.
-fn commit_removal(
-    views: &crate::views::Views,
-    ctx: &WorkspaceContext,
-    project: &ProjectName,
-    project_dir: &Path,
-    repo_path: &RepoPath,
-    made: Option<&BTreeSet<String>>,
-) -> anyhow::Result<()> {
-    if let Some(mut lock) = crate::lock::read_old_lock(project_dir)? {
-        if lock.repositories.remove(repo_path).is_some() {
-            crate::lock::write_lock_in(views, &lock, project_dir)?;
-        }
-    }
-    let member = repo_path.clone();
-    let edit_manifest = move |manifest: &mut Manifest| {
-        manifest.remove_repo(&member);
-    };
-    let member = repo_path.clone();
-    let edit_lock = move |lock: &mut LockFile| {
-        lock.repositories.remove(&member);
-    };
-    crate::manifest_commit::commit(
-        views,
-        &crate::manifest_commit::MemberCommit {
-            project,
-            root: ctx.active_path(),
-            project_dir,
-            edit_manifest: Some(&edit_manifest),
-            edit_lock: Some(&edit_lock),
-            made,
-            message: &format!("member remove {repo_path}\n\n  - {repo_path}: removed"),
-            naming: crate::repin::Naming::Unnamed,
-        },
-    )?;
-    Ok(())
-}
-
-/// The backend of the checkout `repo_path` names in this workspace when the
-/// manifest no longer lists it, refusing unless that checkout is this
-/// project's to finish removing: HEAD's manifest still lists it (a removal
-/// cut short before its commit, its checkout gone or not), or the checkout, or
-/// the trash holding what a cut-short removal moved out of it, is there and
-/// this project's lock still names it or no other project lists it.
+/// The backend of the checkout `repo_path` names in this workspace when neither
+/// the manifest nor HEAD's lists it, refusing unless that checkout is this
+/// project's to finish removing: the checkout, or the trash holding what a
+/// cut-short removal moved out of it, is there and this project's lock still
+/// names it or no other project lists it.
 fn leftover_checkout_vcs(
-    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     project: &ProjectName,
     project_dir: &Path,
@@ -1735,14 +1693,6 @@ fn leftover_checkout_vcs(
             format!("path '{}' not found in manifest", repo_path.as_str()),
         )
     };
-    let committed = crate::manifest_commit::committed_manifest(
-        crate::vcs::project_vcs().as_ref(),
-        views,
-        project_dir,
-    )?;
-    if let Some(entry) = committed.as_ref().and_then(|m| m.get_entry(repo_path)) {
-        return Ok(entry.vcs_type);
-    }
     let lock_path = LockFile::path_in(project_dir);
     let locked = if lock_path.exists() {
         LockFile::from_state(&lock_path)
@@ -1763,6 +1713,7 @@ fn leftover_checkout_vcs(
     };
     let checkout = ctx.active_path().join(repo_path.as_path());
     let vcs = vcs_for(vcs_type);
+    let views = crate::views::Views::new();
     if !views.handle(vcs.as_ref(), &checkout).is_ok() && !crate::trash::holds_from(&checkout) {
         return Err(not_in_manifest());
     }

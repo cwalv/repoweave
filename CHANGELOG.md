@@ -147,6 +147,26 @@ says so; it was silent before.
 in the middle leaves the old index or the new one. A `rwv workweave create` recording at the
 same moment still waits for it, and its entry is not lost.
 
+### Changed: `rwv member remove` writes all of its change or none
+
+The entry in `rwv.toml`, the pin in `rwv.lock`, `rwv`'s part of `Cargo.toml` and the like and
+the commit were written one after another. A kill in between, or a commit hook that refused,
+left the files changed with nothing committed. Now the files go together and the commit
+follows, or no file is touched. If it's killed in the middle, the next `rwv` command that
+writes there finishes it and says so; one that only reads tells you. If it's killed later,
+while an install hook runs or before the commit, the next `rwv` command names the line that
+makes the commit, which is the same command again. With `--delete` in that line it deletes the
+clone then too. If a commit hook refuses after an install hook has run, the files stay changed
+and the output names that same line.
+
+- Where nobody had committed an `rwv.lock`, a removal no longer commits an empty one.
+- An `rwv.lock` that you marked for commit and that does not parse stays marked and is named,
+  exit 3. It went into a restore point, and the new lock was marked in its place.
+- If somebody puts the member back into `rwv.toml` while an install hook runs, it stays on the
+  list, nothing is committed, and `--delete` leaves the clone, exit 3.
+- A project repo without a first commit is refused. In one on no branch the change is
+  committed there, and the output says that no branch leads to that commit.
+
 ### Changed: `rwv integration` makes one commit, after its tools have run
 
 `rwv integration set-enabled`, `swap` and `set` wrote `rwv.toml` and the generated files,

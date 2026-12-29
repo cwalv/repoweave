@@ -1,5 +1,5 @@
-//! `rwv integration set-enabled`, `swap` and `set` where an integration's tool
-//! has work: the files first, then the tool, then the one commit. A stand-in on
+//! `rwv integration set-enabled`, `swap` and `set`, and `rwv member remove`, where
+//! an integration's tool has work: the files first, then the tool, then the one commit. A stand-in on
 //! `PATH` is the tool.
 #![cfg(unix)]
 
@@ -10,6 +10,8 @@ use crate::common;
 use common::{git_in, PushWorkspace};
 
 const APP: &str = "github/acme/app";
+const LIB: &str = "github/acme/lib";
+const REMOVE: &[&str] = &["member", "remove", LIB, "--delete"];
 const NPM: &str = "npm-workspaces";
 const ON: &[&str] = &["integration", "set-enabled", NPM, "true"];
 const OFF: &[&str] = &["integration", "set-enabled", NPM, "false"];
@@ -31,7 +33,10 @@ struct Weave {
 impl Weave {
     /// `npm-workspaces` is off in the commit, and the app has a `package.json`.
     fn new() -> Self {
-        let w = common::build_workspace("proj", &[(APP, "owned")]);
+        Self::of(common::build_workspace("proj", &[(APP, "owned")]))
+    }
+
+    fn of(w: PushWorkspace) -> Self {
         let app = w.workspace.join(APP).join("package.json");
         std::fs::write(app, "{\"name\": \"app\", \"version\": \"1.0.0\"}\n").unwrap();
         let bin = w.workspace.parent().unwrap().join("stand-ins");
@@ -42,6 +47,28 @@ impl Weave {
         weave.commit_all("off");
         assert_eq!(weave.ran(), Vec::<String>::new());
         weave
+    }
+
+    /// Where it's on for the app and for a library that its remote has.
+    fn with_a_library() -> Self {
+        let members = [(APP, "owned"), (LIB, "owned")];
+        let weave = Self::of(common::build_workspace("proj", &members));
+        let lib = weave.library();
+        std::fs::write(
+            lib.join("package.json"),
+            "{\"name\": \"lib\", \"version\": \"1.0.0\"}\n",
+        )
+        .unwrap();
+        git_in(&lib, &["add", "-A"]);
+        git_in(&lib, &["commit", "-q", "-m", "a package"]);
+        git_in(&lib, &["push", "-q", "origin", "HEAD:main"]);
+        weave.done(ON);
+        assert!(weave.committed("package.json").contains(LIB));
+        weave
+    }
+
+    fn library(&self) -> PathBuf {
+        self.w.workspace.join(LIB)
     }
 
     /// Where it's on, with a lock that its tool made.
@@ -584,4 +611,64 @@ fn a_file_the_change_newly_shows_goes_in_as_it_stands_and_a_tracked_one_keeps_it
     assert_eq!(weave.committed("new"), "new\n");
     assert_eq!(weave.committed("tracked"), "committed\n");
     assert_eq!(weave.status(), "M tracked", "{said}");
+}
+
+#[test]
+fn the_one_commit_of_a_removal_has_the_lock_without_the_pin_and_what_the_tool_made() {
+    let weave = Weave::with_a_library();
+    weave.npm("echo without > package-lock.json");
+    let before = weave.commits();
+
+    let said = weave.done(&REMOVE[..3]);
+
+    assert_eq!(weave.commits(), before + 1, "{said}");
+    for file in ["rwv.toml", "rwv.lock", "package.json"] {
+        assert!(!weave.committed(file).contains(LIB), "{file}\n{said}");
+    }
+    assert_eq!(weave.committed(LOCK), "without\n", "{said}");
+    assert_eq!(weave.status(), "", "{said}");
+    assert!(weave.library().exists());
+}
+
+#[test]
+fn a_removal_killed_in_its_tool_keeps_the_clone_and_the_line_it_names_ends_both() {
+    let weave = Weave::with_a_library();
+    weave.npm(KILLS_RWV);
+    let before = weave.commits();
+
+    assert_eq!(weave.run(REMOVE).status.code(), None);
+
+    assert_eq!(weave.commits(), before);
+    assert!(!weave.file("rwv.toml").contains(LIB));
+    assert!(!weave.file("rwv.lock").contains(LIB));
+    assert!(weave.library().exists());
+    let told = weave.done(&["status"]);
+    let line = format!("rwv {}", REMOVE.join(" "));
+    assert!(told.contains(&line), "{told}");
+
+    weave.npm("echo without > package-lock.json");
+    let said = weave.done(REMOVE);
+
+    assert_eq!(weave.commits(), before + 1, "{said}");
+    assert!(!weave.committed("rwv.lock").contains(LIB));
+    assert!(!weave.library().exists(), "{said}");
+    assert_eq!(weave.status(), "", "{said}");
+}
+
+#[test]
+fn a_member_put_back_on_the_list_while_the_tool_runs_keeps_its_clone() {
+    let weave = Weave::with_a_library();
+    std::fs::write(weave.bin.join("as-it-was"), weave.file("rwv.toml")).unwrap();
+    weave.npm(&format!(
+        "cp '{}' projects/proj/rwv.toml",
+        weave.bin.join("as-it-was").display()
+    ));
+    let before = weave.commits();
+
+    let out = weave.run(REMOVE);
+
+    assert_eq!(out.status.code(), Some(3), "{}", said(&out));
+    assert_eq!(weave.commits(), before);
+    assert!(weave.file("rwv.toml").contains(LIB));
+    assert!(weave.library().exists(), "{}", said(&out));
 }

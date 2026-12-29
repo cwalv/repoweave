@@ -2,6 +2,7 @@
 
 use super::authored::Authored;
 use super::checkout::ProjectAt;
+use super::lock::Written;
 use crate::integration::OwnedPath;
 use crate::owned_state::{ledger_at, ledger_to_be, LedgerClaim, OwnTexts, LEDGER_FILES};
 use crate::plan::snapshot::Snapshot;
@@ -91,6 +92,9 @@ impl ProjectAt<'_> {
                     let goes = goes.iter().map(OwnedPath::name);
                     turned_off::forgets(own, integration, goes);
                 }
+                if let Some(lock) = &authored.lock {
+                    lock.note(own);
+                }
                 let files = authored.by_tools.iter();
                 own.files
                     .extend(files.map(|(path, digest)| (path.clone(), digest.clone())));
@@ -102,6 +106,26 @@ impl ProjectAt<'_> {
             generated.extend(authored.off.files().map(|file| (file.to_owned(), None)));
             ledger_to_be(asked, &self.at.0, edit, generated, surfaced.cloned())
         })?;
+        self.writes_ledger(draft, text);
+        Ok(())
+    }
+
+    /// Note the lock where no integration writes anything.
+    pub(super) fn notes_lock_alone(
+        &self,
+        asking: &Snapshot<'_>,
+        draft: &mut Draft<Commit>,
+        lock: &Written,
+    ) -> anyhow::Result<()> {
+        let text = asking.judged(&|asked| {
+            let edit = |own: &mut OwnTexts| lock.note(own);
+            ledger_to_be(asked, &self.at.0, edit, BTreeMap::new(), None)
+        })?;
+        self.writes_ledger(draft, text);
+        Ok(())
+    }
+
+    fn writes_ledger(&self, draft: &mut Draft<Commit>, text: Option<Vec<u8>>) {
         for line in LEDGER_FILES {
             let (store, line) = (self.store.clone(), line.to_owned());
             draft.excludes(LineAt { store, line }, true);
@@ -109,6 +133,5 @@ impl ProjectAt<'_> {
         if let Some(text) = text {
             draft.writes(ledger_at(&self.at.0), Some(Content::Text(Bytes(text))));
         }
-        Ok(())
     }
 }

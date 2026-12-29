@@ -25,6 +25,7 @@ pub fn run_set_role(
     opts: ActivateOptions,
 ) -> anyhow::Result<()> {
     let repo_path = &RepoPath::new(repo)?;
+    let (project, _) = crate::add_remove::find_project(ctx)?;
     let typed = [repo, &role.to_string()];
     crate::setter::set_with_tools(ctx, ("member set-role", &typed), opts, &|declared| {
         let of = |manifest: &Manifest| manifest.get_entry(repo_path).map(|entry| entry.role);
@@ -59,9 +60,14 @@ pub fn run_set_role(
             } else {
                 format!("Changed the role of '{repo_path}' from {was} to {role}")
             },
-            settles: Some(repo_path.clone()),
+            carries: Some(Box::new(|draft, manifest| {
+                let root = ctx.active_path();
+                crate::setter::settles_files(draft, (root, &project), repo_path, manifest)
+            })),
+            ..Default::default()
         })
     })
+    .map(drop)
 }
 
 /// Execute `rwv member set-recurse-submodules <repo> <true|false>`.
@@ -106,7 +112,6 @@ pub fn run_set_recurse_submodules(
                 from => format!("{from} -> "),
             };
             Ok(crate::setter::Edit {
-                settles: None,
                 makes: Box::new(move |manifest| {
                     if let Some(mut entry) = manifest.get_entry(repo_path).cloned() {
                         entry.recurse_submodules = recursion;
@@ -128,6 +133,7 @@ pub fn run_set_recurse_submodules(
                 } else {
                     format!("Changed {setting} of '{repo_path}' from {was} to {recurse}")
                 },
+                ..Default::default()
             })
         },
     )?;

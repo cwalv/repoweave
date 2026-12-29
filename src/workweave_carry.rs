@@ -90,7 +90,6 @@ pub fn run(ctx: &WorkspaceContext, carried: Carried, paths: Vec<String>) -> anyh
         };
         let written = paths.clone();
         Ok(crate::setter::Edit {
-            settles: None,
             says: says + &replaced,
             message: format!(
                 "{verb} {}\n\n  - workweave: {key} {} -> {}",
@@ -99,6 +98,7 @@ pub fn run(ctx: &WorkspaceContext, carried: Carried, paths: Vec<String>) -> anyh
                 spelled(&paths)
             ),
             makes: Box::new(move |manifest| carried.write(manifest, &written)),
+            ..Default::default()
         })
     })?;
     Ok(())
