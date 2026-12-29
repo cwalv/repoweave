@@ -1003,4 +1003,61 @@ mod tests {
         let went = weave.writer().write(&takes(&weave), &typed).this;
         assert!(matches!(went, Err(NotWritten::Refused(_))), "{went:?}");
     }
+
+    /// Whoever makes a folder where one is to come keeps it, with what is in it,
+    /// and all others go again, there and back.
+    #[test]
+    fn a_folder_above_a_clone_goes_only_where_this_run_made_it_and_nobody_uses_it() {
+        let moments = [
+            "lay the folders it comes in aside",
+            "put the folders it comes in in their place",
+            "move the clone",
+        ];
+        let cases = moments.into_iter().flat_map(|of| [(of, false), (of, true)]);
+        for (moment, theirs) in cases.chain([("", false), ("", true)]) {
+            for stops in [false, true] {
+                let (_dir, weave) = made();
+                let root = weave.dir.with_file_name("beside");
+                let plan = weave.plan(|draft| {
+                    draft.moves_clone(at(&weave, "moves"), CheckoutAt(root.join("deep/moves")))
+                });
+                let is_theirs = Cell::new(false);
+                let came = Cell::new(moment.is_empty());
+                if moment.is_empty() {
+                    is_theirs.set(std::fs::create_dir(&root).is_ok());
+                    if theirs {
+                        std::fs::write(root.join("theirs"), "theirs").unwrap();
+                    }
+                }
+                let watch = Before(|what: &str| {
+                    if what == moment && !came.replace(true) {
+                        is_theirs.set(std::fs::create_dir(&root).is_ok());
+                        if theirs {
+                            std::fs::write(root.join("theirs"), "theirs").unwrap();
+                        }
+                    }
+                });
+                let stopped = || stops && came.get() && !moment.is_empty();
+                let writer = Writer {
+                    stopped: &stopped,
+                    ..weave.watched(&watch)
+                };
+                let went = writer.write(&plan, &weave.typed("write")).this;
+                let at = format!("before {moment}, stops: {stops}, a file: {theirs}");
+                let is_late = moment == "put the folders it comes in in their place";
+                let is_stopped = stops && !moment.is_empty();
+                assert_eq!(went.is_err(), is_stopped || is_late, "{at}: {went:?}");
+                if went.is_ok() {
+                    assert!(root.join("deep/moves/in/side").is_dir(), "{at}");
+                    write(&weave, &weave.writer(), &undo(&weave));
+                    assert!(weave.dir.join("moves").is_dir(), "{at}");
+                }
+                assert_eq!(root.exists(), is_theirs.get() || theirs, "{at}");
+                assert!(!root.join("deep").exists(), "{at}");
+                let text = std::fs::read_to_string(root.join("theirs")).ok();
+                assert_eq!(text.as_deref(), theirs.then_some("theirs"), "{at}");
+                assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
+            }
+        }
+    }
 }
