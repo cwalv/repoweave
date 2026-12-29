@@ -1843,16 +1843,37 @@ pub(crate) fn locks_of_unpushed_range(
     tip: &ResolvedRevisionId,
     project_url_remote: Option<&RemoteHandle>,
 ) -> anyhow::Result<Vec<(crate::vcs::CommitInfo, LockFile)>> {
-    Ok(
-        unpushed_project_range(pvcs, views, project_dir, raw, tip, project_url_remote)?
-            .into_iter()
-            .filter_map(|commit| {
-                let at = ResolvedRevisionId::from(commit.id.clone());
-                let text = crate::vcs::text_at(pvcs, project_dir, at.id(), LockFile::FILE_NAME)?;
-                Some((commit, LockFile::from_json_str(&text).ok()?))
-            })
-            .collect(),
-    )
+    let range = unpushed_project_range(pvcs, views, project_dir, raw, tip, project_url_remote)?;
+    let texts = texts_of_range(views, pvcs, project_dir, &range, LockFile::FILE_NAME)?;
+    Ok(range
+        .into_iter()
+        .zip(texts)
+        .filter_map(|(commit, text)| Some((commit, LockFile::from_json_str(&text?).ok()?)))
+        .collect())
+}
+
+/// `path` as each commit of `range` holds it, read together; `None` where it
+/// is absent or does not read.
+fn texts_of_range(
+    views: &crate::views::Views,
+    vcs: &dyn Vcs,
+    dir: &Path,
+    range: &[crate::vcs::CommitInfo],
+    path: &str,
+) -> anyhow::Result<Vec<Option<String>>> {
+    let store = views.store_handle(vcs, dir)?;
+    let at: Vec<crate::vcs::ContentAt<'_>> = range
+        .iter()
+        .map(|commit| crate::vcs::ContentAt::Commit(&commit.id))
+        .collect();
+    Ok(store
+        .history()
+        .texts_in_each(&at, path)
+        .unwrap_or_else(|_| {
+            at.iter()
+                .map(|at| store.history().text(*at, path).ok().flatten())
+                .collect()
+        }))
 }
 
 /// Every branch a commit of the project branch `raw` its push branch lacks
@@ -1866,11 +1887,10 @@ pub(crate) fn declared_by_unpushed_range(
     project_url_remote: Option<&RemoteHandle>,
 ) -> anyhow::Result<BTreeMap<RepoPath, std::collections::BTreeSet<String>>> {
     let mut declared: BTreeMap<RepoPath, std::collections::BTreeSet<String>> = BTreeMap::new();
-    for commit in unpushed_project_range(pvcs, views, project_dir, raw, tip, project_url_remote)? {
-        let at = ResolvedRevisionId::from(commit.id);
-        let Some(manifest) = crate::vcs::text_at(pvcs, project_dir, at.id(), Manifest::FILE_NAME)
-            .and_then(|text| Manifest::from_toml_str(&text).ok())
-        else {
+    let range = unpushed_project_range(pvcs, views, project_dir, raw, tip, project_url_remote)?;
+    let texts = texts_of_range(views, pvcs, project_dir, &range, Manifest::FILE_NAME)?;
+    for text in texts {
+        let Some(manifest) = text.and_then(|text| Manifest::from_toml_str(&text).ok()) else {
             continue;
         };
         for (path, entry) in manifest.iter_entries() {

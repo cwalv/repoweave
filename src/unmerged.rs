@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::lock_merge::Held;
 use crate::manifest::{LockFile, Manifest, RepoPath};
-use crate::vcs::{CommitId, CommitInfo, Vcs};
+use crate::vcs::{CommitId, CommitInfo, ContentAt, Store, Vcs};
 
 /// A member checkout the analysis asks about ancestry in.
 pub(crate) struct Member<'a> {
@@ -50,7 +50,7 @@ pub(crate) struct Finding {
 }
 
 struct Reader<'a> {
-    vcs: &'a dyn Vcs,
+    store: Store,
     dir: &'a Path,
     cache: HashMap<CommitId, Held>,
 }
@@ -58,7 +58,7 @@ struct Reader<'a> {
 impl Reader<'_> {
     fn held(&mut self, commit: &CommitId) -> &Held {
         if !self.cache.contains_key(commit) {
-            let held = held_from(self.vcs, self.dir, commit, |lock| lock.ok().flatten());
+            let held = held_from(&self.store, self.dir, commit, |lock| lock.ok().flatten());
             self.cache.insert(commit.clone(), held);
         }
         &self.cache[commit]
@@ -71,7 +71,10 @@ impl Reader<'_> {
 /// write builds from it must not lose the pins it could not read.
 pub(crate) fn held_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> anyhow::Result<Held> {
     let mut failure = None;
-    let held = held_from(vcs, dir, commit, |lock| {
+    let Ok(store) = vcs.open_store(dir) else {
+        return Ok(Held::default());
+    };
+    let held = held_from(&store, dir, commit, |lock| {
         lock.unwrap_or_else(|e| {
             failure = Some(e);
             None
@@ -84,13 +87,12 @@ pub(crate) fn held_at(vcs: &dyn Vcs, dir: &Path, commit: &CommitId) -> anyhow::R
 }
 
 fn held_from(
-    vcs: &dyn Vcs,
+    store: &Store,
     dir: &Path,
     commit: &CommitId,
     settle: impl FnOnce(anyhow::Result<Option<LockFile>>) -> Option<LockFile>,
 ) -> Held {
-    let store = vcs.open_store(dir).ok();
-    let text = |path: &str| store.as_ref()?.history().text(commit, path).ok()?;
+    let text = |path: &str| store.history().text(commit, path).ok()?;
     let mut held = text(Manifest::FILE_NAME)
         .and_then(|text| Manifest::reads_at_commit(&text))
         .map_or_else(Held::default, |manifest| Held::declaring(&manifest));
@@ -129,8 +131,13 @@ pub(crate) fn analyze(
     range: &[CommitInfo],
     tip: &CommitId,
 ) -> anyhow::Result<Vec<Finding>> {
+    let store = project_vcs.open_store(project_dir)?;
+    let ids: Vec<ContentAt<'_>> = range.iter().map(|c| ContentAt::Commit(&c.id)).collect();
+    for path in [Manifest::FILE_NAME, LockFile::FILE_NAME] {
+        let _ = store.history().texts_in_each(&ids, path);
+    }
     let mut reader = Reader {
-        vcs: project_vcs,
+        store: store.clone(),
         dir: project_dir,
         cache: HashMap::new(),
     };
@@ -141,8 +148,7 @@ pub(crate) fn analyze(
             continue;
         };
         for other in others {
-            let base = project_vcs
-                .open_store(project_dir)?
+            let base = store
                 .history()
                 .merge_bases(first, other)?
                 .into_iter()
