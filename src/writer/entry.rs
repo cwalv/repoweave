@@ -653,12 +653,9 @@ impl From<Spelled> for Change {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "kebab-case")]
 enum SpelledAct {
-    PostCheckout {
+    Hook {
         checkout: PathBuf,
-        made_at: CommitId,
-    },
-    PostCommit {
-        checkout: PathBuf,
+        call: HookCall,
     },
     Tool {
         program: String,
@@ -683,12 +680,9 @@ enum SpelledAct {
 impl From<Act> for SpelledAct {
     fn from(Act { does, by_hand }: Act) -> Self {
         match does {
-            Does::Hook(Hook { at, call }) => match call {
-                HookCall::PostCheckout { to } => Self::PostCheckout {
-                    checkout: at.0,
-                    made_at: to,
-                },
-                HookCall::PostCommit => Self::PostCommit { checkout: at.0 },
+            Does::Hook(Hook { at, call }) => Self::Hook {
+                checkout: at.0,
+                call,
             },
             Does::Tool(Tool { program, args, dir }) => Self::Tool {
                 program,
@@ -712,17 +706,11 @@ impl From<Act> for SpelledAct {
 
 impl From<SpelledAct> for Act {
     fn from(spelled: SpelledAct) -> Self {
-        let hook = |checkout, call| {
-            Self::hook(Hook {
+        match spelled {
+            SpelledAct::Hook { checkout, call } => Self::hook(Hook {
                 at: CheckoutAt(checkout),
                 call,
-            })
-        };
-        match spelled {
-            SpelledAct::PostCheckout { checkout, made_at } => {
-                hook(checkout, HookCall::PostCheckout { to: made_at })
-            }
-            SpelledAct::PostCommit { checkout } => hook(checkout, HookCall::PostCommit),
+            }),
             SpelledAct::Tool {
                 program,
                 args,
@@ -1473,7 +1461,24 @@ mod tests {
             dir: PathBuf::from("/weave/web"),
         });
         let by_hand = || "rwv push".to_owned();
-        let calls = [HookCall::PostCheckout { to: a() }, HookCall::PostCommit];
+        let calls = [
+            HookCall::PostCheckout {
+                from: None,
+                to: a(),
+                by_rebase: false,
+            },
+            HookCall::PostCheckout {
+                from: Some(a()),
+                to: b(),
+                by_rebase: true,
+            },
+            HookCall::PostCommit,
+            HookCall::PostMerge,
+            HookCall::PostRewrite {
+                became: vec![(a(), Some(b()))],
+                lie_in: Some(PathBuf::from("/weave/web/.git/became")),
+            },
+        ];
         let hooks = calls.map(|call| {
             Act::hook(Hook {
                 at: CheckoutAt(PathBuf::from("/weave/web")),
@@ -1571,8 +1576,13 @@ mod tests {
         }));
         assert!(read.afterwards.iter().all(|act| match &act.does {
             Does::Hook(hook) => {
-                let there = format!("git -C {} hook run ", moved.join("web").display());
-                hook.at.0 == moved.join("web") && act.by_hand.starts_with(&there)
+                let web = moved.join("web");
+                let there = format!("git -C {} hook run ", web.display());
+                let lie = web.join(".git/became").display().to_string();
+                let reads = matches!(hook.call, HookCall::PostRewrite { .. });
+                hook.at.0 == web
+                    && act.by_hand.starts_with(&there)
+                    && act.by_hand.contains(&lie) == reads
             }
             Does::Tool(tool) => tool.dir == moved.join("web"),
             Does::Remote(it) => it.at.store.0 == there,

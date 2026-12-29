@@ -7,10 +7,10 @@
 
 use super::entry::{Entry, Needs};
 use super::linked::Rest;
-use super::{disk, Became, Ended, Outcome, Run, Told, Way, Writer};
+use super::{checkout_of, disk, Became, Ended, Outcome, Run, Told, Way, Writer};
 use crate::liveness::{Running, Runs};
-use crate::plan::afterwards::{Act, Afterwards, AtRemote, Does, Ground, Hook};
-use crate::vcs::{Answered, CommitId};
+use crate::plan::afterwards::{Act, Afterwards, AtRemote, Does, Ground, Hook, HookCall};
+use crate::vcs::{Answered, CommitId, VcsError};
 use crate::whose::change::{CheckoutAt, StoreAt, Thing};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -88,8 +88,11 @@ impl Act {
 
     pub(super) fn with_paths(self, spelled: &dyn Fn(PathBuf) -> PathBuf) -> Self {
         let does = match self.does {
-            Does::Hook(Hook { at, call }) => {
+            Does::Hook(Hook { at, mut call }) => {
                 let at = CheckoutAt(spelled(at.0));
+                if let HookCall::PostRewrite { lie_in, .. } = &mut call {
+                    *lie_in = lie_in.take().map(spelled);
+                }
                 return Self::hook(Hook { at, call });
             }
             Does::Tool(mut tool) => {
@@ -105,6 +108,9 @@ impl Act {
         Self { does, ..self }
     }
 }
+
+/// What a checkout's file of rewritten commits is called before the id of its run.
+const REWRITTEN: &str = "rwv-rewritten-";
 
 impl Entry {
     fn went_on(&self) -> bool {
@@ -193,6 +199,74 @@ impl Writer<'_> {
 }
 
 impl Run<'_, '_> {
+    /// `afterwards` as the run `id` does it: a hook that reads what was rewritten has
+    /// a file for that.
+    pub(super) fn placed(
+        &self,
+        afterwards: &[Afterwards],
+        id: &str,
+    ) -> Result<Vec<Afterwards>, VcsError> {
+        let placed = afterwards.iter().cloned().map(|mut it| {
+            if let Does::Hook(Hook { at, call }) = it.act.does {
+                let mut call = call.told()?;
+                if let HookCall::PostRewrite { lie_in, .. } = &mut call {
+                    let folder = match self.writer.files.folder_of(&at) {
+                        Ok(folder) => folder,
+                        Err(e) => return Some(Err(e)),
+                    };
+                    *lie_in = Some(folder.join(format!("{REWRITTEN}{id}")));
+                }
+                it.act = Act::hook(Hook { at, call });
+            }
+            Some(Ok(it))
+        });
+        placed.flatten().collect()
+    }
+
+    /// Have ORIG_HEAD name the tip that is to be left, where git has it do so. It's
+    /// true before that too, so a kill in between leaves nothing to put right.
+    pub(super) fn keep_old_tips(&self, entry: &Entry) -> Result<(), String> {
+        for act in &entry.afterwards {
+            let Does::Hook(hook) = &act.does else {
+                continue;
+            };
+            let mut changes = entry.changes.iter().filter_map(checkout_of);
+            let of_it = changes.find(|it| it.at == hook.at);
+            let Some(it) = of_it.filter(|_| hook.call.keeps_the_tip()) else {
+                continue;
+            };
+            let (refs, was) = (self.writer.refs, &it.head.from.commit);
+            self.effects
+                .make("keep the old tip", |by| refs.keep_tip(by, &it.at, was))
+                .map_err(|e| format!("{e:#}"))?;
+        }
+        Ok(())
+    }
+
+    /// Have what was rewritten lie where the hook, or a person's line, reads it. That
+    /// of a run whose entry is gone goes: it was done, or a person was told of it.
+    fn lay_what_was_rewritten(&self, call: &HookCall) {
+        let HookCall::PostRewrite {
+            became,
+            lie_in: Some(file),
+        } = call
+        else {
+            return;
+        };
+        let is_over = |of: &str| !self.entries.file_of(of).exists();
+        for other in disk::beside(file, REWRITTEN, &is_over) {
+            let _ = self.clear_if_there(&other);
+        }
+        let told = became
+            .iter()
+            .filter_map(|(was, is)| Some((was, is.as_ref()?)));
+        let told: String = told.map(|(was, is)| format!("{was} {is}\n")).collect();
+        // Where it can't be laid the hook doesn't run, and that is told.
+        let _ = self.effects.make("lay what was rewritten", |by| {
+            disk::publish_again(by, file, told.as_bytes())
+        });
+    }
+
     /// Those of `acts` that are owed now that all is written: which hooks there are
     /// may have changed by it. One that can't be asked about is left to its turn.
     pub(super) fn owed_of(&self, acts: &[Act]) -> Vec<Act> {
@@ -200,7 +274,13 @@ impl Run<'_, '_> {
             Does::Hook(hook) => self.writer.files.has_hook(hook).unwrap_or(true),
             Does::Tool(_) | Does::Remote(_) | Does::GoesOn => true,
         };
-        acts.iter().filter(is_owed).cloned().collect()
+        let owed: Vec<Act> = acts.iter().filter(is_owed).cloned().collect();
+        for act in &owed {
+            if let Does::Hook(hook) = &act.does {
+                self.lay_what_was_rewritten(&hook.call);
+            }
+        }
+        owed
     }
 
     /// The entry, which has ended, stays for what comes after it. This run does
@@ -296,6 +376,13 @@ impl Run<'_, '_> {
             if ended.afterwards[n].did == Did::Done {
                 owed.afterwards = ended.owed().map(|after| after.act.clone()).collect();
                 let _ = self.write_over(&owed);
+                let read = match &it.act.does {
+                    Does::Hook(hook) => hook.call.reads(),
+                    _ => None,
+                };
+                if let Some(file) = read {
+                    let _ = self.clear_if_there(file);
+                }
             }
         }
         self.delete_for(&owed, running, ended);

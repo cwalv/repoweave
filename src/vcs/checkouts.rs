@@ -462,6 +462,9 @@ pub trait MakesCommits {
         folder: &Path,
     ) -> Result<Result<ToMake, String>, VcsError>;
 
+    /// The folder of the VCS's own that is this checkout's alone.
+    fn folder_of(&self, at: &CheckoutAt) -> Result<PathBuf, VcsError>;
+
     /// Whether the person has set this one, which has no say in anything.
     fn has_hook(&self, hook: &Hook) -> Result<bool, VcsError>;
 

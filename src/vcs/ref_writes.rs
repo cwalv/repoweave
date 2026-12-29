@@ -101,6 +101,10 @@ pub trait RefWrites: StandingRefs {
         why: &str,
     ) -> Result<Box<dyn PreparedRefs>, VcsError>;
 
+    /// Have the VCS call `tip` the one that the checkout at `at` was on before, by
+    /// the name it has for that in each.
+    fn keep_tip(&self, by: &Numbered, at: &CheckoutAt, tip: &CommitId) -> Result<(), VcsError>;
+
     /// Whether `process`, which ran on this machine, runs no more.
     fn ended(&self, process: &Process) -> bool;
 

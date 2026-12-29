@@ -409,7 +409,13 @@ impl<'a> ProjectAt<'a> {
 
     /// The project's own checkout is one a person writes in, whatever the roles of
     /// its members.
-    fn brings(&self, draft: &mut Draft<Commit>, to: Commit, by: &[By], otherwise: Otherwise) {
+    fn brings(
+        &self,
+        draft: &mut Draft<Commit>,
+        to: Commit,
+        by: &[By<Commit>],
+        otherwise: Otherwise,
+    ) {
         let (at, head) = (self.at.clone(), self.head.clone());
         draft.brings_otherwise(at, head, to, WriteBit::Writable, by, otherwise);
     }

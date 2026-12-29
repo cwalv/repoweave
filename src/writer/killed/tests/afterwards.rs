@@ -4,13 +4,13 @@
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::*;
-    use crate::plan::afterwards::{Act, Does, Sent, Tool};
+    use crate::plan::afterwards::{Act, Does, HookCall, Sent, Tool};
     use crate::writer::afterwards::{After, Did};
     use crate::writer::ByWord;
     use std::time::{Duration, Instant};
 
     fn acts(case: &Case) -> Vec<Act> {
-        if case.weave.has_hooks() {
+        if case.weave.has_hook("post-commit") {
             let plan = plan_named(&case.weave, &case.plan);
             return plan.afterwards().iter().map(|it| it.act.clone()).collect();
         }
@@ -21,7 +21,31 @@ pub(super) mod tests {
     }
 
     fn owed(before: &[Ended]) -> Vec<After> {
-        before.iter().flat_map(Ended::owed).cloned().collect()
+        let mut owed: Vec<After> = before.iter().flat_map(Ended::owed).cloned().collect();
+        for after in &mut owed {
+            let Does::Hook(mut hook) = after.act.does.clone() else {
+                continue;
+            };
+            if let HookCall::PostRewrite { lie_in, .. } = &mut hook.call {
+                let file = lie_in.take().unwrap();
+                assert!(file.exists(), "what {after} reads is gone");
+                assert!(after.act.by_hand.contains(file.to_str().unwrap()));
+                after.act = Act::hook(hook);
+            }
+        }
+        owed
+    }
+
+    /// Before the entry stands it's the tip the checkout still has.
+    fn the_tip_that_was_is_known(case: &Case, is_moved: bool, at: &str) {
+        if ["post-rewrite", "post-merge"]
+            .iter()
+            .any(|hook| case.weave.has_hook(hook))
+        {
+            let known = git(&case.weave.member().0, &["rev-parse", "ORIG_HEAD"]);
+            let is = |name: &str| known == case.weave.commit("a", name).as_str();
+            assert!(is("before") || (!is_moved && is("after")), "{at}: {known}");
+        }
     }
 
     fn done(weave: &Weave, acts: &[Act]) -> Vec<bool> {
@@ -100,11 +124,13 @@ pub(super) mod tests {
         if !case.killed(Deed::Write, n) {
             assert!(done(&case.weave, &acts).iter().all(|done| *done), "{at}");
             assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
+            the_tip_that_was_is_known(&case, true, &at);
             return None;
         }
         case.wait_for_git();
         let were = done(&case.weave, &acts);
         let some = were.contains(&true) && were.contains(&false);
+        the_tip_that_was_is_known(&case, !case.weave.entry_files().is_empty(), &at);
         names_what_is_not_done(&case, &acts, &at);
         Some(some)
     }
@@ -131,20 +157,33 @@ pub(super) mod tests {
         }
     }
 
-    /// Of a checkout that is made, of a commit, and of both with all else.
+    /// Of a checkout that is made, of a commit, of both with all else, and of a merge
+    /// and a rebase.
     #[test]
     fn a_hook_a_kill_leaves_undone_is_named_and_none_runs_twice() {
         for storage in crate::git::ref_storages() {
-            let (_dir, template) = with_remotes(storage);
-            let template = template.with_hooks("");
-            for plan in ["Linked", "Checkout", "Checkout,Linked,Tool"] {
+            let all = ["Linked", "Checkout", "Checkout,Linked,Tool"];
+            let moves = ["post-checkout", "post-commit"];
+            let rebases = [&moves[..], &["post-rewrite"]].concat();
+            let merges = ["post-merge", "post-commit"];
+            let made = [
+                (&moves[..], &all[..]),
+                (&rebases, &all[1..2]),
+                (&merges, &all[1..2]),
+            ];
+            for (hooks, plan) in made
+                .iter()
+                .flat_map(|(hooks, all)| all.iter().map(|it| (*hooks, *it)))
+            {
+                let (_dir, template) = with_remotes(storage);
+                let template = template.with_hooks(hooks, "");
                 let mid_way = AtomicUsize::new(0);
                 until_through(|n| {
                     let named = named_after_a_kill_at(&template, plan, n);
                     mid_way.fetch_add(usize::from(named == Some(true)), Ordering::SeqCst);
                     named.is_some()
                 });
-                let several = plan != "Checkout";
+                let several = plan != "Checkout" || hooks.len() > 2;
                 assert_eq!(mid_way.into_inner() > 1, several, "{plan}");
             }
         }
@@ -199,7 +238,7 @@ pub(super) mod tests {
     #[test]
     fn a_run_that_is_taken_back_owes_nothing() {
         let (_dir, template) = with_remotes(&[]);
-        let template = template.with_hooks("");
+        let template = template.with_hooks(&["post-checkout", "post-commit"], "");
         let plan = all_and_acts();
         let (_dir, case) = killed_where(&template, &plan, Dies::Rwv, entered_and_nothing_moved);
         let acts = acts(&case);

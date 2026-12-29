@@ -614,6 +614,19 @@ fn sync_folder_of(_: &Path) -> std::io::Result<()> {
 }
 
 /// Remove a file or a link of the writer's own.
+/// The files beside `file` that are called `named` and then what `is_it` says yes to.
+pub(super) fn beside(file: &Path, named: &str, is_it: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
+    let all = file.parent().and_then(|folder| folder.read_dir().ok());
+    let all = all.into_iter().flatten().flatten();
+    let wanted = all.filter(|one| {
+        let name = one.file_name();
+        name.to_str()
+            .and_then(|name| name.strip_prefix(named))
+            .is_some_and(is_it)
+    });
+    wanted.map(|one| one.path()).collect()
+}
+
 pub(super) fn clear(_: &Numbered, file: &Path) -> std::io::Result<()> {
     match file.is_symlink() {
         true => symlink::remove(file),

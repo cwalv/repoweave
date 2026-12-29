@@ -264,6 +264,13 @@ impl RefWrites for GitVcs {
         prepared(store, &checkouts, &names, updates, why, &[])
     }
 
+    /// Not with the refs that move: in tables git takes another checkout's there,
+    /// answers yes and writes nothing.
+    fn keep_tip(&self, _: &Numbered, at: &CheckoutAt, tip: &CommitId) -> Result<(), VcsError> {
+        let args = ["update-ref", "--no-deref", "ORIG_HEAD", tip.as_str()];
+        GitVcs::run(args, &at.0).map(drop)
+    }
+
     fn ended(&self, process: &Process) -> bool {
         let numbered = liveness::body_of(process.pid, &liveness::host());
         let another = |born: &String| process_birth(process.pid).as_ref() != Some(born);

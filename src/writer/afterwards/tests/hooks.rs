@@ -3,16 +3,18 @@
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    use crate::plan::afterwards::By;
+    use crate::plan::afterwards::{By, Rewritten};
     use crate::plan::linked::{NewCheckout, On};
     use crate::plan::NewCommit;
     use crate::plan::{Commit, PlannedTree};
     use crate::vcs::{RawRefName, TreeId, WriteBit};
     use crate::whose::change::BranchAt;
 
+    const ALL: [&str; 4] = ["post-checkout", "post-commit", "post-merge", "post-rewrite"];
+
     fn hooked(storage: &[&str], then: &str) -> (tempfile::TempDir, Weave) {
         let (dir, weave) = made(storage);
-        (dir, weave.with_hooks(then))
+        (dir, weave.with_hooks(&ALL, then))
     }
 
     fn new(weave: &Weave, name: &str, on: On) -> NewCheckout {
@@ -45,7 +47,7 @@ mod tests {
 
     /// Write a new commit onto the checkout at `at` of clone "a", which has the
     /// files of the one before.
-    fn commits(weave: &Weave, at: &CheckoutAt, by: &[By]) -> Ended {
+    fn commits(weave: &Weave, at: &CheckoutAt, by: &[By<Commit>]) -> Ended {
         let tree = git(&at.0, &["rev-parse", "HEAD^{tree}"]);
         let stands = CommitId::parse(&git(&at.0, &["rev-parse", "HEAD"])).unwrap();
         let typed = weave.typed("write");
@@ -297,5 +299,326 @@ mod tests {
         assert_eq!(told.trim_end(), "nobody,");
         let subject = ["log", "-1", "--format=%s"];
         assert_eq!(git(&weave.dir.join("one"), &subject), "by-hook");
+    }
+    /// Bring `at` to `to` as git does it by `by`.
+    fn goes(weave: &Weave, at: &CheckoutAt, to: &CommitId, by: By) -> Ended {
+        let plan = weave.plan(|draft| {
+            let head = weave.head_of(at, "a");
+            draft.brings(
+                at.clone(),
+                head,
+                to.clone(),
+                WriteBit::Writable,
+                std::slice::from_ref(&by),
+            );
+        });
+        write(&weave.writer(), weave, &plan)
+    }
+
+    /// What git has of its own in the checkout at `at` and in its store besides the
+    /// objects, but for what says when something was written.
+    fn left_in(at: &CheckoutAt) -> Vec<String> {
+        let folder = |arg| PathBuf::from(git(&at.0, &["rev-parse", "--path-format=absolute", arg]));
+        let mut left = Vec::new();
+        for folder in [folder("--git-dir"), folder("--git-common-dir")] {
+            for one in folder.read_dir().unwrap() {
+                let name = one.unwrap().file_name().into_string().unwrap();
+                left.extend((name != "COMMIT_EDITMSG").then_some(name));
+            }
+        }
+        left.sort();
+        left
+    }
+
+    fn lines_of_the_log(at: &CheckoutAt, of: &str) -> usize {
+        git(&at.0, &["reflog", "show", of]).lines().count()
+    }
+
+    #[test]
+    fn a_merge_and_a_switch_leave_what_git_leaves_and_run_what_it_runs() {
+        for storage in crate::git::ref_storages() {
+            let (dir, weave) = hooked(storage, "");
+            std::fs::write(weave.store("a").0.join("FETCH_HEAD"), "as it was\n").unwrap();
+            let gits = weave.copied(&dir.path().join("gits"));
+            let (member, after) = (weave.member(), weave.commit("a", "after"));
+            let ours = |weave: &Weave, at: &CheckoutAt| {
+                let on = git(&at.0, &["rev-parse", "--abbrev-ref", "HEAD"]);
+                let kept = git(&at.0, &["rev-parse", "ORIG_HEAD"]);
+                let fetched = std::fs::read_to_string(weave.store("a").0.join("FETCH_HEAD"));
+                let lines = [lines_of_the_log(at, "HEAD"), lines_of_the_log(at, &on)];
+                (
+                    left_in(at),
+                    kept,
+                    fetched.unwrap(),
+                    lines,
+                    weave.hooks_ran(),
+                )
+            };
+
+            assert_eq!(goes(&weave, &member, &after, By::Merge).owed().count(), 0);
+            git(
+                &gits.member().0,
+                &["merge", "-q", "--ff-only", after.as_str()],
+            );
+            assert_eq!(gits.hooks_ran(), ["post-merge 0 in seat/member"]);
+            assert_eq!(ours(&weave, &member), ours(&gits, &gits.member()));
+            let stood = weave.commit("a", "before");
+            assert_eq!(ours(&weave, &member).1, stood.as_str());
+
+            let own = CheckoutAt(weave.dir.join("a"));
+            let gits_own = CheckoutAt(gits.dir.join("a"));
+            let main = git(&own.0, &["rev-parse", "HEAD"]);
+            for at in [&own, &gits_own] {
+                git(&at.0, &["branch", "side", "refs/x/two"]);
+                let tree = git(&at.0, &["rev-parse", "side^{tree}"]);
+                let side = git(&at.0, &["commit-tree", &tree, "-p", "side", "-m", "side"]);
+                git(&at.0, &["branch", "-f", "side", &side]);
+            }
+            let merged = git(&gits_own.0, &["merge-tree", "--write-tree", "HEAD", "side"]);
+            git(&own.0, &["merge-tree", "--write-tree", "HEAD", "side"]);
+            let args = ["-p", "HEAD", "-p", "side", "-m", "merge"];
+            let merge = git(
+                &own.0,
+                &[&["commit-tree", merged.as_str()][..], &args].concat(),
+            );
+            let merge = CommitId::parse(&merge).unwrap();
+            assert_eq!(goes(&weave, &own, &merge, By::Merge).owed().count(), 0);
+            git(&gits_own.0, &["merge", "-q", "-m", "merge", "side"]);
+            assert_eq!(gits.hooks_ran().last().unwrap(), "post-merge 0 in a");
+            assert_eq!(ours(&weave, &own), ours(&gits, &gits_own));
+            assert_eq!(ours(&weave, &own).1, main);
+
+            for (at, weave) in [(&member, &weave), (&gits.member(), &gits)] {
+                git(
+                    &at.0,
+                    &["-c", "core.hooksPath=/dev/null", "switch", "-q", "--detach"],
+                );
+                assert_eq!(
+                    git(&at.0, &["rev-parse", "HEAD"]),
+                    weave.commit("a", "after").as_str()
+                );
+            }
+            let kept = |at: &CheckoutAt| git(&at.0, &["rev-parse", "ORIG_HEAD"]);
+            assert_eq!(
+                goes(&weave, &member, &stood, By::Checkout).owed().count(),
+                0
+            );
+            git(&gits.member().0, &["checkout", "-q", stood.as_str()]);
+            let ran = format!("post-checkout {after} {stood} 1 in seat/member");
+            assert_eq!(gits.hooks_ran().last(), Some(&ran));
+            assert_eq!(weave.hooks_ran(), gits.hooks_ran());
+            assert_eq!(kept(&member), kept(&gits.member()));
+            assert_eq!(weave.left_by_git(), Vec::<PathBuf>::new());
+        }
+    }
+
+    /// Unlike git, which runs a post-checkout at its start and a post-commit for each,
+    /// on commits that rwv has nobody see.
+    #[test]
+    fn a_rebase_runs_one_post_checkout_and_then_tells_what_was_rewritten() {
+        for storage in crate::git::ref_storages() {
+            let keep = "git rev-parse ORIG_HEAD >> \"$store/kept\"";
+            let (_dir, weave) = hooked(storage, keep);
+            std::fs::write(weave.store("a").0.join("FETCH_HEAD"), "as it was\n").unwrap();
+            std::fs::write(weave.store("a").0.join("kept"), "").unwrap();
+            let member = weave.member();
+            let named = [
+                "one",
+                "two",
+                "three",
+                "apart",
+                "before",
+                "after",
+                "next-after",
+            ];
+            let [one, two, three, apart, before, after, next] =
+                named.map(|it| weave.commit("a", it));
+            let lines = || ["member", "HEAD"].map(|of| lines_of_the_log(&member, of));
+            let lines_before = lines();
+            let told = |pairs: &[Rewritten], of: &str| {
+                let stood = CommitId::parse(&git(&member.0, &["rev-parse", "HEAD"])).unwrap();
+                let to = match stood == before {
+                    true => after.clone(),
+                    false => before.clone(),
+                };
+                let (ran, left) = (weave.hooks_ran().len(), left_in(&member));
+                let ended = goes(&weave, &member, &to, By::Rebase(pairs.to_vec()));
+                assert_eq!(ended.owed().count(), 0);
+                let mut expected = vec![format!("post-checkout {stood} {to} 1 in seat/member")];
+                if !of.is_empty() {
+                    expected.push(format!("post-rewrite rebase in seat/member of {of}"));
+                }
+                assert_eq!(weave.hooks_ran()[ran..], expected);
+                assert_eq!(left_in(&member), left);
+                let kept = std::fs::read_to_string(weave.store("a").0.join("kept")).unwrap();
+                assert_eq!(kept.lines().last(), Some(stood.as_str()));
+            };
+            let several = [
+                (one.clone(), Some(three.clone())),
+                (two.clone(), None),
+                (apart.clone(), Some(apart.clone())),
+                (next.clone(), Some(three.clone())),
+            ];
+            told(&several, &format!("{one} {three};{next} {three};"));
+            told(&[(one.clone(), None), (two.clone(), None)], "");
+            told(&[], "");
+            let fetched = std::fs::read_to_string(weave.store("a").0.join("FETCH_HEAD"));
+            assert_eq!(fetched.unwrap(), "as it was\n");
+            assert_eq!(lines(), lines_before.map(|n| n + 3));
+
+            let ran = weave.hooks_ran().len();
+            let stands = CommitId::parse(&git(&member.0, &["rev-parse", "HEAD"])).unwrap();
+            let all = [By::Rebase(several.to_vec()), By::Merge, By::Commit];
+            let plan = weave.plan(|draft| {
+                let head = weave.head_of(&member, "a");
+                draft.brings(
+                    member.clone(),
+                    head,
+                    stands.clone(),
+                    WriteBit::Writable,
+                    &all,
+                );
+            });
+            assert!(plan.does_nothing(), "{plan}");
+            let plan = weave.plan(|draft| {
+                let head = weave.head_of(&member, "a");
+                draft.brings(
+                    member.clone(),
+                    head,
+                    before.clone(),
+                    WriteBit::Writable,
+                    &all,
+                );
+            });
+            write(&weave.writer(), &weave, &plan);
+            let ran = weave.hooks_ran().split_off(ran);
+            let names: Vec<_> = ran
+                .iter()
+                .filter_map(|line| line.split(' ').next())
+                .collect();
+            assert_eq!(names, ["post-checkout", "post-rewrite", "post-commit"]);
+        }
+    }
+
+    #[test]
+    fn what_was_rewritten_lies_there_for_the_line_until_the_next_rebase_there() {
+        let (_dir, weave) = hooked(&[], "[ -e \"$store/yes\" ] || exit 7");
+        let (member, one) = (weave.member(), weave.commit("a", "one"));
+        let [before, after] = ["before", "after"].map(|it| weave.commit("a", it));
+        let lie = || {
+            let folder = weave.store("a").0.join("worktrees/member");
+            let all = folder.read_dir().unwrap().map(|one| one.unwrap().path());
+            let is_it = |at: &PathBuf| at.to_str().unwrap().contains("rwv-rewritten-");
+            all.filter(is_it).collect::<Vec<_>>()
+        };
+        let by = || By::Rebase(vec![(one.clone(), Some(after.clone()))]);
+        let ended = goes(&weave, &member, &after, by());
+        let noes = ["post-checkout", "post-rewrite"];
+        let noes = noes.map(|it| format!("its {it} hook ended with exit status: 7"));
+        assert_eq!(why(&ended), noes);
+        let counts = ended.owed().filter(|after| match &after.act.does {
+            Does::Hook(hook) => hook.call.counts(),
+            other => panic!("{other:?}"),
+        });
+        assert_eq!(counts.count(), 0);
+        weave.writer().told(&ended).unwrap();
+        let [first] = &lie()[..] else {
+            panic!("{:?}", lie());
+        };
+        std::fs::write(weave.store("a").0.join("yes"), "").unwrap();
+        let ran = weave.hooks_ran();
+        for after in ended.owed() {
+            let mut typed = crate::test_env::command("sh");
+            assert!(typed
+                .args(["-c", &after.act.by_hand])
+                .status()
+                .unwrap()
+                .success());
+        }
+        assert_eq!(weave.hooks_ran(), [&ran[..], &ran[..]].concat());
+
+        let ended = goes(&weave, &member, &before, by());
+        assert_eq!(ended.owed().count(), 0);
+        assert!(!first.exists());
+        assert_eq!(lie(), Vec::<PathBuf>::new());
+    }
+
+    /// One whose rwv is still to run its hook has them all the while.
+    #[test]
+    fn what_another_run_has_yet_to_tell_of_stays_where_it_lies() {
+        let then = "[ -e \"$store/once\" ] || { touch \"$store/once\"; touch \"$store/waits\"; \
+                    while [ ! -e \"$store/go\" ]; do sleep 0.05; done; }";
+        let (_dir, weave) = hooked(&[], then);
+        let (member, one) = (weave.member(), weave.commit("a", "one"));
+        let [before, after] = ["before", "after"].map(|it| weave.commit("a", it));
+        let store = weave.store("a").0;
+        std::thread::scope(|scope| {
+            let by = |to: &CommitId| By::Rebase(vec![(one.clone(), Some(to.clone()))]);
+            let by_first = by(&after);
+            let first = scope.spawn(|| goes(&weave, &member, &after, by_first).owed().count());
+            while !store.join("waits").exists() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let second = goes(&weave, &member, &before, by(&before));
+            assert_eq!(second.owed().count(), 0);
+            std::fs::write(store.join("go"), "").unwrap();
+            assert_eq!(first.join().unwrap(), 0);
+        });
+        let told = |to: &CommitId| format!("post-rewrite rebase in seat/member of {one} {to};");
+        let ran = weave.hooks_ran();
+        for to in [&after, &before] {
+            assert_eq!(
+                ran.iter().filter(|line| **line == told(to)).count(),
+                1,
+                "{ran:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_merge_that_is_refused_leaves_the_tip_that_was_at_the_one_that_is() {
+        for storage in crate::git::ref_storages() {
+            let (_dir, weave) = hooked(storage, "");
+            let says_no = "#!/bin/sh\n[ \"$1\" != prepared ] || ! grep -q refs/heads/ || exit 1\n";
+            let hook = weave.store("a").0.join("hooks/reference-transaction");
+            crate::write_executable(&hook, says_no);
+            let (member, after) = (weave.member(), weave.commit("a", "after"));
+            let plan = weave.plan(|draft| {
+                let head = weave.head_of(&member, "a");
+                draft.brings(
+                    member.clone(),
+                    head,
+                    after.clone(),
+                    WriteBit::Writable,
+                    &[By::Merge],
+                );
+            });
+            let went = weave.writer().write(&plan, &weave.typed("write")).this;
+            assert!(matches!(went, Err(NotWritten::Refused(_))), "{went:?}");
+            let stands = git(&member.0, &["rev-parse", "HEAD"]);
+            assert_eq!(git(&member.0, &["rev-parse", "ORIG_HEAD"]), stands);
+            assert_eq!(weave.hooks_ran(), Vec::<String>::new());
+            assert_eq!(weave.left_by_git(), Vec::<PathBuf>::new());
+        }
+    }
+
+    #[test]
+    fn what_a_hook_starts_in_the_background_holds_up_nobody() {
+        let then =
+            "(while [ ! -e \"$store/go\" ]; do sleep 0.05; done; touch \"$store/through\") &";
+        let (_dir, weave) = hooked(&[], then);
+        let store = weave.store("a").0;
+        assert_eq!(
+            commits(&weave, &weave.member(), &[By::Commit])
+                .owed()
+                .count(),
+            0
+        );
+        assert!(!store.join("through").exists());
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        std::fs::write(store.join("go"), "").unwrap();
+        while !store.join("through").exists() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 }

@@ -10,7 +10,7 @@ pub(crate) mod sample {
     use crate::path_spelling::native_relative;
     #[cfg(unix)]
     use crate::path_spelling::CanonicalPath;
-    use crate::plan::afterwards::{Act, By, Does, Ground, Hook, Sent, Tool};
+    use crate::plan::afterwards::{Act, By, Does, Ground, Hook, HookCall, Sent, Tool};
     use crate::plan::clones::OfClone;
     use crate::plan::linked::{NewCheckout, OfLinked, On};
     use crate::plan::part::{OfPart, PartAt};
@@ -697,15 +697,19 @@ next = 0
 
         /// The hooks that git runs once it's done, in both clones, each of which notes
         /// what it's given and where it runs, and ends as `then` has it.
-        pub(crate) fn with_hooks(self, then: &str) -> Weave {
+        pub(crate) fn with_hooks(self, named: &[&str], then: &str) -> Weave {
             for clone in ["a", "b"] {
                 let hooks = self.store(clone).0.join("hooks");
                 std::fs::create_dir_all(&hooks).unwrap();
-                for hook in ["post-checkout", "post-commit"] {
+                for hook in named {
+                    let told = match *hook {
+                        "post-rewrite" => " of $(tr '\\n' ';')",
+                        _ => "",
+                    };
                     let script = format!(
                         "#!/bin/sh\nstore=$(git rev-parse --path-format=absolute --git-common-dir)\n\
                          at=$(git rev-parse --show-toplevel)\n\
-                         echo \"{hook} $* in $at\" >> \"$store/../../notes/hooks\"\n{then}\n"
+                         echo \"{hook} $* in $at{told}\" >> \"$store/../../notes/hooks\"\n{then}\n"
                     );
                     crate::write_executable(&hooks.join(hook), script);
                 }
@@ -713,8 +717,8 @@ next = 0
             self
         }
 
-        pub(crate) fn has_hooks(&self) -> bool {
-            self.store("a").0.join("hooks/post-commit").exists()
+        pub(crate) fn has_hook(&self, name: &str) -> bool {
+            self.store("a").0.join("hooks").join(name).exists()
         }
 
         /// Every call of one of [those](Self::with_hooks), in their order.
@@ -731,7 +735,14 @@ next = 0
             let at = resolved(&hook.at.0);
             let at = at.strip_prefix(resolved(&self.dir)).unwrap_or(&at);
             let args = hook.call.args().join(" ");
-            format!("{} {args} in {}", hook.call.name(), at.display())
+            let mut said = format!("{} {args} in {}", hook.call.name(), at.display());
+            if let HookCall::PostRewrite { became, .. } = &hook.call {
+                said.push_str(" of ");
+                for (was, is) in became {
+                    said.push_str(&format!("{was} {};", is.as_ref().unwrap()));
+                }
+            }
+            said
         }
 
         /// What comes last is told first, for the plan to put right.
@@ -828,7 +839,15 @@ next = 0
                     Kind::Checkout => {
                         let after = self.commit("a", "after");
                         let head = self.head_of(&self.member(), "a");
-                        let by = [By::Commit];
+                        let by = match (self.has_hook("post-rewrite"), self.has_hook("post-merge"))
+                        {
+                            (true, _) => {
+                                let stood = self.commit("a", "before");
+                                vec![By::Rebase(vec![(stood, Some(after.clone()))]), By::Commit]
+                            }
+                            (_, true) => vec![By::Merge, By::Commit],
+                            _ => vec![By::Commit],
+                        };
                         draft.brings(self.member(), head, after, WriteBit::Writable, &by);
                     }
                     Kind::Config => {

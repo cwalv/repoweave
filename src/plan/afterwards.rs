@@ -6,8 +6,9 @@ use super::{side, Change, Commit, LeadsTo};
 use crate::path_spelling::shell_word;
 use crate::vcs::{CommitId, RemoteHandle};
 use crate::whose::change::{CheckoutAt, RemoteBranchAt, StoreAt, Thing};
+use serde::{Deserialize, Serialize};
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// An act with all it depends on, which is asked right before it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,20 +41,37 @@ pub struct Hook<C = CommitId> {
     pub(crate) call: HookCall<C>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub enum HookCall<C = CommitId> {
-    /// Of a checkout that was made.
     PostCheckout {
+        /// `None` where the checkout was made.
+        from: Option<C>,
         to: C,
+        by_rebase: bool,
     },
     PostCommit,
+    PostMerge,
+    PostRewrite {
+        became: Vec<Rewritten<C>>,
+        /// The file the hook reads them from, once a run has a place for it.
+        lie_in: Option<PathBuf>,
+    },
 }
 
-/// What git would do to move a branch as a plan does, from which follows what it
+/// A commit that was written anew, and what it is now: `None` where it went away.
+pub type Rewritten<C = CommitId> = (C, Option<C>);
+
+/// What git would do to move a checkout as a plan does, from which follows what it
 /// runs once it has.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum By {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum By<C = CommitId> {
+    Checkout,
     Commit,
+    /// Also one that only goes forward.
+    Merge,
+    /// Of every commit that was written anew, from the first to the last.
+    Rebase(Vec<Rewritten<C>>),
 }
 
 /// A program of the person's, looked up on `PATH`.
@@ -127,38 +145,135 @@ impl<C> HookCall<C> {
         match self {
             Self::PostCheckout { .. } => "post-checkout",
             Self::PostCommit => "post-commit",
+            Self::PostMerge => "post-merge",
+            Self::PostRewrite { .. } => "post-rewrite",
+        }
+    }
+
+    fn is_of_a_rebase(&self) -> Option<bool> {
+        match self {
+            Self::PostCheckout { by_rebase, .. } => Some(*by_rebase),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn reads(&self) -> Option<&Path> {
+        match self {
+            Self::PostRewrite { lie_in, .. } => lie_in.as_deref(),
+            _ => None,
         }
     }
 
     /// Whether git's own exit status is another where this one fails.
     pub(crate) fn counts(&self) -> bool {
-        matches!(self, Self::PostCheckout { .. })
+        self.is_of_a_rebase() == Some(false)
+    }
+
+    /// Whether git, as it does what this comes after, has `ORIG_HEAD` name the tip
+    /// that was.
+    pub(crate) fn keeps_the_tip(&self) -> bool {
+        matches!(self, Self::PostMerge) || self.is_of_a_rebase() == Some(true)
+    }
+
+    fn map<D>(self, commit: &impl Fn(C) -> D) -> HookCall<D> {
+        match self {
+            Self::PostCheckout {
+                from,
+                to,
+                by_rebase,
+            } => HookCall::PostCheckout {
+                from: from.map(commit),
+                to: commit(to),
+                by_rebase,
+            },
+            Self::PostCommit => HookCall::PostCommit,
+            Self::PostMerge => HookCall::PostMerge,
+            Self::PostRewrite { became, lie_in } => {
+                let became = became.into_iter();
+                let became = became.map(|(was, is)| (commit(was), is.map(commit)));
+                HookCall::PostRewrite {
+                    became: became.collect(),
+                    lie_in,
+                }
+            }
+        }
+    }
+}
+
+impl<C: Clone + PartialEq> HookCall<C> {
+    /// Without what git doesn't tell of: a commit that went away, or stayed as it
+    /// was. `None` where that leaves nothing to tell.
+    pub(crate) fn told(self) -> Option<Self> {
+        let Self::PostRewrite { mut became, lie_in } = self else {
+            return Some(self);
+        };
+        became.retain(|(was, is)| is.as_ref().is_some_and(|is| is != was));
+        (!became.is_empty()).then_some(Self::PostRewrite { became, lie_in })
+    }
+
+    /// This and the same hook of what was planned on top, as one.
+    fn and(&mut self, next: Self) {
+        match (self, next) {
+            (
+                Self::PostCheckout { by_rebase, .. },
+                Self::PostCheckout {
+                    by_rebase: also, ..
+                },
+            ) => *by_rebase &= also,
+            (Self::PostRewrite { became, .. }, Self::PostRewrite { became: then, .. }) => {
+                let made: Vec<C> = became.iter().filter_map(|(_, is)| is.clone()).collect();
+                for (_, is) in became.iter_mut() {
+                    let next = then.iter().find(|(was, _)| Some(was) == is.as_ref());
+                    if let Some((_, next)) = next {
+                        is.clone_from(next);
+                    }
+                }
+                became.extend(then.into_iter().filter(|(was, _)| !made.contains(was)));
+            }
+            _ => {}
+        }
     }
 }
 
 impl<C: fmt::Display> HookCall<C> {
     pub(crate) fn args(&self) -> Vec<String> {
         match self {
-            Self::PostCheckout { to } => {
+            Self::PostCheckout { from, to, .. } => {
                 let to = to.to_string();
-                vec!["0".repeat(to.len()), to, "1".to_owned()]
+                let from = from.as_ref();
+                let from = from.map_or_else(|| "0".repeat(to.len()), ToString::to_string);
+                vec![from, to, "1".to_owned()]
             }
             Self::PostCommit => Vec::new(),
+            Self::PostMerge => vec!["0".to_owned()],
+            Self::PostRewrite { .. } => vec!["rebase".to_owned()],
         }
     }
 }
 
-impl<C> Hook<C> {
-    /// Whether it's owed once `change` is written.
-    fn follows<D: PartialEq>(&self, change: &Change<D>) -> bool {
+impl<C: LeadsTo> Hook<C> {
+    /// How git calls it once `change` is written, `None` where it doesn't.
+    fn after(&self, change: &Change<C>) -> Option<HookCall<C>> {
         match (&self.call, change) {
-            (HookCall::PostCheckout { .. }, Change::Linked(it)) => {
-                it.sides.at == self.at && !it.is_taken_away()
+            (HookCall::PostCheckout { .. }, Change::Linked(it)) if it.sides.at == self.at => {
+                let on = it.sides.to.as_ref()?;
+                Some(HookCall::PostCheckout {
+                    from: None,
+                    to: C::of(Commit::There(on.commit.clone()))?,
+                    by_rebase: false,
+                })
             }
-            (HookCall::PostCommit, Change::Checkout(it)) => {
-                it.at == self.at && it.head.from != it.head.to
+            (call, Change::Checkout(it)) if it.at == self.at && it.head.from != it.head.to => {
+                Some(match call {
+                    HookCall::PostCheckout { by_rebase, .. } => HookCall::PostCheckout {
+                        from: Some(it.head.from.commit.clone()),
+                        to: it.head.to.commit.clone(),
+                        by_rebase: *by_rebase,
+                    },
+                    call => call.clone(),
+                })
             }
-            _ => false,
+            _ => None,
         }
     }
 }
@@ -166,7 +281,12 @@ impl<C> Hook<C> {
 impl<C: fmt::Display> Act<C> {
     pub(crate) fn hook(hook: Hook<C>) -> Self {
         let at = hook.at.0.to_string_lossy();
-        let mut by_hand = format!("git -C {} hook run {}", shell_word(&at), hook.call.name());
+        let mut by_hand = format!("git -C {} hook run ", shell_word(&at));
+        if let Some(file) = hook.call.reads() {
+            let file = file.to_string_lossy();
+            by_hand.push_str(&format!("--to-stdin={} ", shell_word(&file)));
+        }
+        by_hand.push_str(hook.call.name());
         for (n, arg) in hook.call.args().iter().enumerate() {
             by_hand.push_str(if n == 0 { " -- " } else { " " });
             by_hand.push_str(arg);
@@ -188,25 +308,42 @@ impl<C: LeadsTo> Afterwards<C> {
     }
 
     /// Those that git runs after `change`, which a planner says is `by`.
-    pub(super) fn hooks_after(change: &Change<C>, by: &[By]) -> Vec<Self> {
-        match change {
+    pub(super) fn hooks_after(change: &Change<C>, by: Vec<By<C>>) -> Vec<Self> {
+        let (at, after) = match change {
+            Change::Linked(it) => (&it.sides.at, change.thing()),
+            Change::Checkout(it) => (&it.at, Thing::Ref(it.moves())),
+            _ => return Vec::new(),
+        };
+        let of = |to: &C, by_rebase| HookCall::PostCheckout {
+            from: None,
+            to: to.clone(),
+            by_rebase,
+        };
+        let calls = match change {
             Change::Linked(it) => {
                 let made = it.sides.to.as_ref();
                 let made = made.and_then(|on| C::of(Commit::There(on.commit.clone())));
-                let hook = |to| {
-                    let call = HookCall::PostCheckout { to };
-                    Self::hook(&it.sides.at, call, change.thing())
-                };
-                made.map(hook).into_iter().collect()
+                made.iter().map(|to| of(to, false)).collect()
             }
             Change::Checkout(it) => {
-                let hook = |by: &By| match by {
-                    By::Commit => Self::hook(&it.at, HookCall::PostCommit, Thing::Ref(it.moves())),
-                };
-                by.iter().map(hook).collect()
+                let calls = by.into_iter().flat_map(|by| match by {
+                    By::Checkout => vec![of(&it.head.to.commit, false)],
+                    By::Commit => vec![HookCall::PostCommit],
+                    By::Merge => vec![HookCall::PostMerge],
+                    By::Rebase(became) => {
+                        let rewritten = HookCall::PostRewrite {
+                            became,
+                            lie_in: None,
+                        };
+                        vec![of(&it.head.to.commit, true), rewritten]
+                    }
+                });
+                calls.collect()
             }
             _ => Vec::new(),
-        }
+        };
+        let hook = |call| Self::hook(at, call, after.clone());
+        calls.into_iter().map(hook).collect()
     }
 
     pub(super) fn map<D: LeadsTo>(self, commit: &impl Fn(C) -> D) -> Afterwards<D> {
@@ -225,10 +362,7 @@ impl<C: LeadsTo> Afterwards<C> {
         let only_if = self.only_if.into_iter().map(ground).collect();
         let does = match self.act.does {
             Does::Hook(Hook { at, call }) => {
-                let call = match call {
-                    HookCall::PostCheckout { to } => HookCall::PostCheckout { to: commit(to) },
-                    HookCall::PostCommit => HookCall::PostCommit,
-                };
+                let call = call.map(commit);
                 let act = Act::hook(Hook { at, call });
                 return Afterwards { act, only_if };
             }
@@ -250,12 +384,37 @@ impl<C: LeadsTo> Afterwards<C> {
     }
 }
 
-/// Without the hooks of what `changes` don't change after all.
+/// Each hook as git runs it for `changes` as they are in the end, once in a checkout,
+/// and none for what they don't change after all.
 pub(super) fn only_owed<C: LeadsTo>(afterwards: &mut Vec<Afterwards<C>>, changes: &[Change<C>]) {
-    afterwards.retain(|it| match &it.act.does {
-        Does::Hook(hook) => changes.iter().any(|change| hook.follows(change)),
-        Does::Tool(_) | Does::Remote(_) | Does::GoesOn => true,
+    let mut hooks: Vec<(Hook<C>, Vec<Ground<C>>)> = Vec::new();
+    let mut others = Vec::new();
+    for it in std::mem::take(afterwards) {
+        let Does::Hook(hook) = it.act.does else {
+            others.push(it);
+            continue;
+        };
+        let Some(call) = changes.iter().find_map(|change| hook.after(change)) else {
+            continue;
+        };
+        let is_it = |one: &Hook<C>| one.at == hook.at && one.call.name() == call.name();
+        match hooks.iter_mut().find(|(one, _)| is_it(one)) {
+            Some((one, _)) => one.call.and(call),
+            None => hooks.push((Hook { at: hook.at, call }, it.only_if)),
+        }
+    }
+    let goes_by_checkout = |(one, _): &&(Hook<C>, _)| one.call.name() == "post-checkout";
+    let gone_by: Vec<_> = hooks.iter().filter(goes_by_checkout).collect();
+    let gone_by: Vec<CheckoutAt> = gone_by.iter().map(|(one, _)| one.at.clone()).collect();
+    let owed = hooks.into_iter().filter(|(one, _)| {
+        let is_told = one.call.clone().told().is_some();
+        is_told && (one.call != HookCall::PostMerge || !gone_by.contains(&one.at))
     });
+    let owed = owed.map(|(hook, only_if)| Afterwards {
+        act: Act::hook(hook),
+        only_if,
+    });
+    afterwards.extend(owed.chain(others));
 }
 
 /// Hooks first, as git runs them with what they come after, then tools: what one
@@ -468,6 +627,65 @@ mod tests {
             panic!("it's no plan");
         };
         assert!(both.does_nothing(), "{both}");
+    }
+
+    #[test]
+    fn two_rebases_in_one_plan_tell_of_what_was_and_what_is_in_the_end() {
+        let (_dir, weave) = weave();
+        let writer = weave.writer();
+        let now = writer.snapshot();
+        let member = weave.member();
+        let of = [
+            "one",
+            "two",
+            "three",
+            "apart",
+            "before",
+            "after",
+            "next-after",
+        ];
+        let [one, two, three, apart, before, after, next] = of.map(|it| weave.commit("a", it));
+        let brings = |draft: &mut Draft<CommitId>, to: &CommitId, became: Vec<Rewritten>| {
+            let head = weave.head_of(&member, "a");
+            let by = [By::Rebase(became)];
+            draft.brings(member.clone(), head, to.clone(), WriteBit::Writable, &by);
+        };
+        let first = vec![
+            (one.clone(), Some(two.clone())),
+            (apart.clone(), Some(before.clone())),
+        ];
+        let there = weave.plan(|draft| brings(draft, &after, first.clone()));
+        let then = vec![
+            (two.clone(), Some(three.clone())),
+            (before.clone(), None),
+            (after.clone(), Some(next.clone())),
+        ];
+        let further = crate::plan::planned_after(&now.after(&there), &|_, mut draft| {
+            brings(&mut draft, &next, then.clone());
+            Ok(Planned::Plan(draft))
+        });
+        let Ok(Planned::Plan(further)) = further else {
+            panic!("{further:?}");
+        };
+        let Ok(Planned::Plan(both)) = there.and(&now, further) else {
+            panic!("it's no plan");
+        };
+        let calls = both.afterwards().iter().map(|it| match &it.act.does {
+            Does::Hook(hook) => hook.call.clone().told().unwrap(),
+            other => panic!("{other:?}"),
+        });
+        let expected = [
+            HookCall::PostCheckout {
+                from: Some(before),
+                to: next.clone(),
+                by_rebase: true,
+            },
+            HookCall::PostRewrite {
+                became: vec![(one, Some(three)), (after, Some(next))],
+                lie_in: None,
+            },
+        ];
+        assert_eq!(calls.collect::<Vec<_>>(), expected);
     }
 
     #[test]

@@ -769,7 +769,7 @@ impl<'a> Writer<'a> {
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
-            afterwards: plan.afterwards().iter().map(|it| it.act.clone()).collect(),
+            afterwards: Vec::new(),
             goes_on_from: typed.goes_on_from.clone(),
             git: Vec::new(),
             called_off: false,
@@ -1378,6 +1378,10 @@ impl Run<'_, '_> {
                 it.which = it.which.take().or_else(|| which.next());
             }
         }
+        let afterwards = self
+            .placed(plan.afterwards(), entry.id())
+            .map_err(refused)?;
+        entry.afterwards = afterwards.iter().map(|it| it.act.clone()).collect();
         self.ready_the_waiting(&mut entry).map_err(refused)?;
         self.keep_what_is_gone(&entry).map_err(refused)?;
         self.make_indexes(laid, &entry.on_disk).map_err(refused)?;
@@ -1386,7 +1390,7 @@ impl Run<'_, '_> {
         let mut doing = Doing {
             entry,
             published: false,
-            afterwards: plan.afterwards().to_vec(),
+            afterwards,
         };
         let standing = doing.entry.pieces().iter().map(|_| Stands::From).collect();
         let went = self.go(&mut doing, Way::On, standing);
@@ -1784,6 +1788,9 @@ impl Run<'_, '_> {
             }
         };
         let (moving, linked) = (steps.moving(), steps.linked.clone());
+        if way == Way::On && !doing.published {
+            self.keep_old_tips(&doing.entry)?;
+        }
         let (before, after) = heads::beside_the_refs(steps.turns, &doing.entry, way);
         let turns_before = !before.is_empty();
         if turns_before {

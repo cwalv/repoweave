@@ -90,6 +90,10 @@ impl MakesCommits for GitVcs {
         Ok(Err(why.collect::<Vec<_>>().join("; ")))
     }
 
+    fn folder_of(&self, at: &CheckoutAt) -> Result<PathBuf, VcsError> {
+        Ok(topology::of(&at.0)?.git_dir.clone())
+    }
+
     fn has_hook(&self, hook: &Hook) -> Result<bool, VcsError> {
         let [hooks] = hooks_named(&hook.at.0, [hook.call.name()])?;
         Ok(hooks.are_any())
@@ -99,7 +103,16 @@ impl MakesCommits for GitVcs {
         let name = hook.call.name();
         let args = hook.call.args();
         let mut git = git_command();
-        git.args(["hook", "run", "--ignore-missing", name, "--"])
+        git.args(["hook", "run", "--ignore-missing"]);
+        if let HookCall::PostRewrite { lie_in, .. } = &hook.call {
+            let file = lie_in.as_ref().filter(|file| file.exists());
+            let Some(file) = file.and_then(|file| file.to_str()) else {
+                let what = "the commits that were rewritten, which it reads";
+                return Err(format!("{what}, lie in no file that git can be given"));
+            };
+            git.args([format!("--to-stdin={file}")]);
+        }
+        git.args([name, "--"])
             .args(args)
             .current_dir(&hook.at.0)
             .stdin(Stdio::null())

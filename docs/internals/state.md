@@ -99,10 +99,12 @@ works, because the filesystem has no advisory locks and the process the file
 names isn't known to be gone, every command names the list with that, and
 nothing removes the entry.
 
-Which hooks are owed follows from what the plan makes and from what the planner says git
-would do for a branch to move so (`By` in `src/plan/afterwards.rs`). Whether the person has
-set one is asked once all is written, for a commit may bring the folder of hooks along, and
-an entry that has ended lists none that isn't set.
+Which hooks are owed follows from what the plan makes and from what the planner
+says git would do for a branch to move so (`By` in `src/plan/afterwards.rs`).
+For a merge or a rebase the run has git's `ORIG_HEAD` name the old tip before
+anything moves, and nothing puts that back. Whether the person has set one is
+asked once all is written, for a commit may bring the folder of hooks along,
+and an entry that has ended lists none that isn't set.
 
 A command whose tools make what belongs into its commit is two runs. The first
 lists the command's own next step last (`Does::GoesOn` in
@@ -168,6 +170,7 @@ compare-and-swap and published like any branch.
 | `rwv-marker` | `src/git/bracket.rs` | one call | the marker: the operation, its key, where it started, its intent, how far it got and the VCS process it runs. With no live holder and no running process it reads as interrupted, and only `recover` removes it |
 | `rwv-record` | `src/git/checkout_record.rs` | the checkout | the checkout's own record of a keyless write: a stop that waits, or an outcome not yet printed |
 | `rwv-settled` | `src/settle.rs` | the checkout | the commit and role (`read-only` or `writable`) the checkout's files were last settled for. A settle after an operation that wrote nothing in the member skips it while the record names the member's role and commit; a missing, stale or unreadable record is a settle, so a kill between the permission changes and the record, or a hand edit of the record, costs one more settle. A hand change to a file's permission bits leaves the record matching, so only an operation that may have written in the member settles it again (`rwv doctor` reports it as `member-permissions`, and `--fix` settles it) |
+| `rwv-rewritten-<entry>` | `src/writer/afterwards.rs` | from right before the entry says it has ended until its `post-rewrite` hook has run | the commits a rebase wrote anew, for the hook to read. Where the hook failed or was cut off, the file stays for the line that runs it again, until the next rebase in that checkout sweeps what no entry names any more |
 | `rwv-scratch-<pid>` and `rwv-scratch-<pid>-<name>` | `Scratch`, `src/git/scratch.rs`: the drift refresh's two indexes, the commit, records, backup and replay indexes, the merge checkout, the git directories that hooks are shown, whose folders link into the store's | one call | the files; the next call to start sweeps what no live process holds |
 
 ## What rwv keeps in the VCS's own structures

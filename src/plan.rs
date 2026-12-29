@@ -900,7 +900,7 @@ pub struct Draft<C: LeadsTo> {
 enum Leads<C> {
     Ref(RefAt, Option<C>),
     File(FileAt, Option<Content>),
-    Checkout(CheckoutAt, HeadAt, C, WriteBit, Otherwise, Vec<By>),
+    Checkout(CheckoutAt, HeadAt, C, WriteBit, Otherwise, Vec<By<C>>),
     Switch(CheckoutAt, HeadAt, On, WriteBit),
     Part(PartAt, Vec<Bytes>),
     Clone(Goes),
@@ -963,7 +963,7 @@ impl<C: LeadsTo> Draft<C> {
         head: impl Into<HeadAt>,
         to: C,
         bit: WriteBit,
-        by: &[By],
+        by: &[By<C>],
     ) {
         self.brings_otherwise(at, head, to, bit, by, Otherwise::default());
     }
@@ -976,7 +976,7 @@ impl<C: LeadsTo> Draft<C> {
         head: impl Into<HeadAt>,
         to: C,
         bit: WriteBit,
-        by: &[By],
+        by: &[By<C>],
         otherwise: Otherwise,
     ) {
         let head = head.into();
@@ -1279,7 +1279,7 @@ fn following<C: LeadsTo>(
             led.insert(Thing::Ref(it.moves()));
         }
         led.insert(thing);
-        afterwards.extend(Afterwards::hooks_after(&change, &by));
+        afterwards.extend(Afterwards::hooks_after(&change, by));
         changes.extend((!stays).then_some(change));
     }
     with_submodules(asking, &mut changes)?;
@@ -2007,7 +2007,7 @@ pub fn taking_back(
     let (beside, to_bring) = left_beside(&asking, &back)?;
     left.extend(beside);
     let hooks = back.iter();
-    let hooks = hooks.flat_map(|change| Afterwards::hooks_after(change, &[]));
+    let hooks = hooks.flat_map(|change| Afterwards::hooks_after(change, Vec::new()));
     let hooks = hooks.collect();
     Ok(Plan {
         to_make: (),
