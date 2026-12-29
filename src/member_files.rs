@@ -3,10 +3,10 @@
 //! them it went by.
 
 use crate::path_spelling::{native_relative, CanonicalPath};
-use crate::plan::snapshot::Snapshot;
-use crate::plan::FileAt;
+use crate::plan::snapshot::{said, Snapshot};
+use crate::plan::{Content, FileAt};
 use crate::tree_path::TreePath;
-use crate::whose::change::{CheckoutAt, Content, PathAt};
+use crate::whose::change::{CheckoutAt, PathAt};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -58,7 +58,7 @@ impl ReadsFiles for Snapshot<'_> {
                 Ok(None) => return Ok(None),
                 Ok(Some(Content::Text(bytes))) => return Ok(Some(bytes.0)),
                 Ok(Some(Content::Link(leads))) => at = folder.join(leads),
-                Err(why) => return Err(io::Error::other(why.to_string())),
+                Err(why) => return Err(io::Error::other(said(&why))),
             }
         }
         Err(io::Error::other(format!("{} leads nowhere", at.display())))

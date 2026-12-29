@@ -809,7 +809,7 @@ fn why_unread(unread: &Unread) -> String {
     }
 }
 
-pub(super) fn said(unread: &Unread) -> String {
+pub(crate) fn said(unread: &Unread) -> String {
     format!("{} can't be read: {}", unread.of, why_unread(unread))
 }
 

@@ -5,6 +5,7 @@
 //! and check (read-only inspection).
 
 use crate::manifest::{IntegrationConfig, Manifest, ProjectName, RepoPath, Role, WorkweaveConfig};
+use crate::member_files::{MemberFiles, OnDisk, ReadsFiles};
 use crate::workspace::{project_dir, ContainerKind, WorkspaceSession};
 use std::collections::HashMap;
 use std::fmt;
@@ -26,6 +27,7 @@ pub struct IntegrationContextBase<'a> {
     detection_cache: &'a HashMap<String, Vec<String>>,
     workweave: Option<&'a WorkweaveConfig>,
     is_rehearsal: bool,
+    reads: &'a dyn ReadsFiles,
 }
 
 impl<'a> IntegrationContextBase<'a> {
@@ -62,6 +64,7 @@ impl<'a> IntegrationContextBase<'a> {
             detection_cache,
             workweave,
             is_rehearsal: false,
+            reads: &OnDisk,
         }
     }
 
@@ -74,6 +77,11 @@ impl<'a> IntegrationContextBase<'a> {
             is_rehearsal: true,
             ..self
         }
+    }
+
+    /// The same, with the members' files as `reads` has them.
+    pub(crate) fn reading(self, reads: &'a dyn ReadsFiles) -> Self {
+        Self { reads, ..self }
     }
 
     /// The directory the project's integration files live in:
@@ -153,6 +161,11 @@ impl<'a> IntegrationContext<'a> {
     /// inside one.
     pub fn workspace_root(&self) -> &'a Path {
         self.base.workspace_root()
+    }
+
+    /// The members' files: the one way to them for an integration.
+    pub fn member_files(&self) -> MemberFiles<'a> {
+        MemberFiles::new(self.workspace_root(), self.base.reads)
     }
 
     /// `rwv <args>` as the line to run against this workspace, wherever the
@@ -251,7 +264,7 @@ impl<'a> IntegrationContext<'a> {
         if let Some(cached) = self.base.detection_cache.get(filename) {
             return cached.clone();
         }
-        detect_repos_with_manifest_impl(self.workspace_root(), &self.repos, filename)
+        detect_repos_with_manifest_impl(self.member_files(), &self.repos, filename)
     }
 }
 
@@ -260,14 +273,14 @@ impl<'a> IntegrationContext<'a> {
 /// Shared by [`IntegrationContext::detect_repos_with_manifest`] (as a fallback)
 /// and the cache pre-computation in the integration runner.
 pub fn detect_repos_with_manifest_impl(
-    workspace_root: &Path,
+    files: MemberFiles<'_>,
     repos: &[(RepoPath, Role)],
     filename: &str,
 ) -> Vec<String> {
     let mut paths: Vec<String> = repos
         .iter()
         .filter(|(_, role)| role.is_active())
-        .filter(|(rp, _)| workspace_root.join(rp.as_path()).join(filename).exists())
+        .filter(|(rp, _)| files.has(&format!("{rp}/{filename}")))
         .map(|(rp, _)| rp.as_str().to_string())
         .collect();
     paths.sort();

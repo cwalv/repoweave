@@ -542,7 +542,8 @@ impl ProjectAt<'_> {
         step: &Step<'_>,
     ) -> anyhow::Result<Beside> {
         let session = &WorkspaceSession::new(self.root);
-        let to = |then| ProjectFiles::new(self.vcs, session, self.project, was, then);
+        let to =
+            |then| ProjectFiles::new(self.vcs, session, self.project, was, then).reading(asking);
         let (in_commit, on_disk) = (to(committed), to(file));
         let missing = missing_active_members(self.root, file.iter_entries());
         let lacks_a_member = !missing.is_empty();
@@ -1248,6 +1249,23 @@ mod tests {
             assert!(!excluded.contains(CONFIG), "{excluded}");
             let tracked = weave.git(&["ls-files", CONFIG]);
             assert!(!is_tracked || tracked == CONFIG);
+        }
+    }
+
+    #[test]
+    fn a_members_manifest_saved_during_the_look_is_planned_from_as_it_was_saved() {
+        let weave = Weave::made();
+        let lib = weave.root.join(LIB);
+        std::fs::create_dir_all(&lib).unwrap();
+        let manifest = lib.join("package.json");
+        std::fs::write(&manifest, "{\"name\": \"lib\"}\n").unwrap();
+        let theirs = "{\"name\": \"lib\", \"workspaces\": [\"packages/*\"]}\n";
+        let save = || std::fs::write(&manifest, theirs).unwrap();
+
+        weave.set_while(&SavesAs::it_asks("keep_tree", &save));
+
+        for stands in weave.stands("package.json") {
+            assert!(stands.contains("github/acme/lib/packages/*"), "{stands}");
         }
     }
 

@@ -11,6 +11,7 @@ use crate::integration::{
 };
 use crate::integration_runner::missing_active_members;
 use crate::manifest::{IntegrationConfig, LockFile, Manifest, ProjectName, RepoPath};
+use crate::member_files::{OnDisk, ReadsFiles};
 use crate::owned_state::{own_texts, PinSetBy};
 use crate::path_spelling::native_relative;
 use crate::repin::{self, Repin};
@@ -36,6 +37,7 @@ pub struct ProjectFiles<'a> {
     was: &'a Manifest,
     will_be: &'a Manifest,
     integrations: Vec<Box<dyn integration::Integration>>,
+    members: &'a dyn ReadsFiles,
     shared: OnceCell<BTreeMap<String, usize>>,
     seeds: RefCell<HashMap<(usize, String), Option<Content>>>,
     lock_in_history: OnceCell<Result<(Recorded, SetBy), String>>,
@@ -72,10 +74,16 @@ impl<'a> ProjectFiles<'a> {
             was,
             will_be,
             integrations: crate::integrations::builtin_integrations(),
+            members: &OnDisk,
             shared: OnceCell::new(),
             seeds: RefCell::default(),
             lock_in_history: OnceCell::new(),
         }
+    }
+
+    /// The same, with the members' files as `members` has them.
+    pub(crate) fn reading(self, members: &'a dyn ReadsFiles) -> Self {
+        Self { members, ..self }
     }
 
     /// The versions of a file with rwv's parts told from the person's, where it
@@ -209,6 +217,7 @@ impl<'a> ProjectFiles<'a> {
             manifest.workweave.as_ref(),
         );
         let base = base.rehearsed_in(instead.unwrap_or(&self.at.0));
+        let base = base.reading(self.members);
         let config = config_of(manifest, self.integrations[integration].as_ref());
         f(&base.build_context(&config, manifest))
     }

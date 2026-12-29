@@ -14,6 +14,7 @@ use crate::integrations::merge::{
     Ownership, Remedy,
 };
 use crate::manifest::GoWorkConfig;
+use crate::member_files::MemberFiles;
 use anyhow::Context;
 use std::path::Path;
 
@@ -70,7 +71,7 @@ impl Integration for GoWork {
         let go_version_override: Option<String> = cfg
             .go_version
             .clone()
-            .or_else(|| max_go_version(&paths, ctx.workspace_root()));
+            .or_else(|| max_go_version(&paths, ctx.member_files()));
 
         author_uses(&go_work_path, &paths, go_version_override.as_deref())?;
         Ok(Vec::new())
@@ -208,7 +209,7 @@ impl Integration for GoWork {
             return Ok(None);
         };
         let Some((required, required_raw, required_member)) =
-            max_member_go_requirement(&repo_paths, ctx.workspace_root())
+            max_member_go_requirement(&repo_paths, ctx.member_files())
         else {
             return Ok(None);
         };
@@ -398,12 +399,11 @@ fn read_go_directive_from_file(path: &Path) -> Option<String> {
 /// is sorted, so the result is deterministic).
 fn max_member_go_requirement(
     paths: &[impl AsRef<str>],
-    workspace_root: &Path,
+    files: MemberFiles<'_>,
 ) -> Option<(GoVersion, String, String)> {
     let mut max: Option<(GoVersion, String, String)> = None;
     for p in paths {
-        let go_mod = workspace_root.join(p.as_ref()).join("go.mod");
-        let Ok(content) = std::fs::read_to_string(go_mod) else {
+        let Ok(content) = files.text(&format!("{}/go.mod", p.as_ref())) else {
             continue;
         };
         let Some(raw) = go_directive_in(&content) else {
@@ -419,9 +419,8 @@ fn max_member_go_requirement(
     max
 }
 
-fn max_go_version(paths: &[impl AsRef<str>], workspace_root: &Path) -> Option<String> {
-    max_member_go_requirement(paths, workspace_root)
-        .map(|((maj, min, _), _, _)| format!("{maj}.{min}"))
+fn max_go_version(paths: &[impl AsRef<str>], files: MemberFiles<'_>) -> Option<String> {
+    max_member_go_requirement(paths, files).map(|((maj, min, _), _, _)| format!("{maj}.{min}"))
 }
 
 // ---------------------------------------------------------------------------

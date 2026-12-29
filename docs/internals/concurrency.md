@@ -397,7 +397,14 @@ change that comes earlier shows in the look, a later one under the claims.
 the judge runs again. So a judge of a person's text takes `&Asked`, asks it for
 every file it may have a word on, and has no effect of its own.
 
-What `src/setter/` reads without it, and why that may stay so:
+What an integration reads of a member goes through
+`IntegrationContext::member_files` (`src/member_files.rs`). For a plan the
+`Snapshot` reads there, and has each of those files asked again like any other;
+for a verb that writes as it goes it is the disk. An integration joins the
+weave's root to no member's path itself, which
+`tests/source/member_files_have_one_reader_test.rs` holds.
+
+What `src/setter/` reads without either, and why that may stay so:
 
 | Read | If it changes in between |
 |---|---|
@@ -407,7 +414,7 @@ What `src/setter/` reads without it, and why that may stay so:
 | whether a path is a link, or lies behind one: `links_among` | a file is asked for by its place, which a link changes; what lies above a path is part of the plan's question |
 | a stopped operation: `refuse_commit_mid_operation` | the plan's question asks it again wherever the checkout changes |
 | the text behind a link | rwv writes nothing there: only the warning is old |
-| the members' folders and manifests, `.gitignore` | rwv's part of a file is a little old; the text around it is the one asked for |
+| whether a member's folder is there, which folders a pattern in its manifest finds, `.gitignore` | rwv's part of a file is a little old; the text around it is the one asked for |
 | which project the root shows, which links stay, whether a link's file is there | a link of rwv's too many or too few, until the next `rwv materialize` |
 | what is only told: old lock files, what stays uncommitted | a sentence is old |
 

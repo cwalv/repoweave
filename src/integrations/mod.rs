@@ -161,13 +161,13 @@ pub(crate) fn require_listed_members_present(
             continue;
         };
         let member = member.as_str();
-        let dir = ctx.workspace_root().join(member);
-        let (missing, way_on) = if !dir.is_dir() {
+        let files = ctx.member_files();
+        let (missing, way_on) = if !files.has_folder(member) {
             (
                 "its checkout".to_string(),
                 "`rwv update` clones a member whose checkout is missing".to_string(),
             )
-        } else if entry == member && !dir.join(manifest).exists() {
+        } else if entry == member && !files.has(&format!("{member}/{manifest}")) {
             (
                 manifest.to_string(),
                 format!(

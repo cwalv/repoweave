@@ -16,6 +16,7 @@ use crate::integration::{
     IssueSource, Severity,
 };
 use crate::manifest::{IntegrationConfig, Manifest, RepoEntry, RepoPath, Role};
+use crate::member_files::MemberFiles;
 use crate::skipped::SkippedEffect;
 
 /// The manifest filenames `integrations` detect repos by, deduplicated across
@@ -57,7 +58,7 @@ pub fn build_detection_cache<'a>(
         .into_iter()
         .map(|manifest_file| {
             let paths = crate::integration::detect_repos_with_manifest_impl(
-                workspace_root,
+                MemberFiles::on_disk(workspace_root),
                 &repos,
                 &manifest_file,
             );

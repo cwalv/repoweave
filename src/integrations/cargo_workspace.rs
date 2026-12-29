@@ -156,6 +156,7 @@ use crate::integrations::merge::{
     KeyPath, ManagedDoc, MergeResult, OwnedValue, Ownership, Pen, Remedy, TomlDoc,
 };
 use crate::manifest::{CargoWorkspaceConfig, MemberSpec, PatchMode, PatchSurface};
+use crate::member_files::MemberFiles;
 use crate::owned_state::{stamp_owned_generation, ObservedInputs};
 use crate::path_spelling::CanonicalPath;
 use crate::tool_program::ToolProgram;
@@ -344,7 +345,7 @@ impl CargoWorkspace {
     ///   matches nothing is not an error, so a glob cannot be "missing".
     /// - **A parse failure yields nothing.** A malformed manifest is cargo's
     ///   error to report, not something to reinterpret as absent members.
-    fn unfetched_members(manifest_text: &str, workspace_root: &Path) -> Vec<String> {
+    fn unfetched_members(manifest_text: &str, files: MemberFiles<'_>) -> Vec<String> {
         let Ok(doc) = manifest_text.parse::<toml_edit::DocumentMut>() else {
             return Vec::new();
         };
@@ -357,7 +358,7 @@ impl CargoWorkspace {
             // The precondition cargo actually has is the member's manifest,
             // not its directory: a member directory present but empty fails
             // the same way ("failed to read <member>/Cargo.toml").
-            .filter(|m| !workspace_root.join(m).join("Cargo.toml").exists())
+            .filter(|m| !files.has(&format!("{m}/Cargo.toml")))
             .collect()
     }
 
@@ -368,24 +369,19 @@ impl CargoWorkspace {
     ///
     /// Each dependency is spelled `name version (source)`, which stays
     /// unambiguous when two members pin different versions of one crate.
-    fn seed_from_member_locks(manifest_text: &str, workspace_root: &Path) -> Option<String> {
+    fn seed_from_member_locks(manifest_text: &str, files: MemberFiles<'_>) -> Option<String> {
         let doc = manifest_text.parse::<toml_edit::DocumentMut>().ok()?;
         let members = toml_array_strings(&doc, &["workspace", "members"])?;
         let mut locks = BTreeSet::new();
         for member in members.iter().filter(|m| !m.contains(['*', '?', '['])) {
-            let member = crate::path_spelling::native_relative(member);
-            if let Some(lock) = Path::new(&member)
-                .ancestors()
-                .filter(|dir| !dir.as_os_str().is_empty())
-                .map(|dir| workspace_root.join(dir).join("Cargo.lock"))
-                .find(|lock| lock.is_file())
-            {
+            let mut locks_above = folder_and_above(member).map(|dir| format!("{dir}/Cargo.lock"));
+            if let Some(lock) = locks_above.find(|lock| files.has(lock)) {
                 locks.insert(lock);
             }
         }
         let texts: Vec<String> = locks
             .iter()
-            .filter_map(|lock| std::fs::read_to_string(lock).ok())
+            .filter_map(|lock| files.text(lock).ok())
             .collect();
         merged_lock(&texts)
     }
@@ -434,6 +430,7 @@ impl CargoWorkspace {
         ctx: &IntegrationContext,
         cfg: &CargoWorkspaceConfig,
     ) -> anyhow::Result<(Vec<String>, Vec<String>, Vec<String>)> {
+        let files = ctx.member_files();
         let rust_repos = ctx.detect_repos_with_manifest("Cargo.toml");
         let rust_repo_set: BTreeSet<&str> = rust_repos.iter().map(String::as_str).collect();
         let opt_out: BTreeSet<&str> = cfg.exclude.iter().map(String::as_str).collect();
@@ -468,9 +465,10 @@ impl CargoWorkspace {
             // nested-workspace check is moot when there is no root manifest
             // to declare `[workspace]`.
             let root_has_workspace = if rust_repo_set.contains(repo.as_str()) {
-                let cargo_toml = ctx.workspace_root().join(repo).join("Cargo.toml");
-                let content = std::fs::read_to_string(&cargo_toml)
-                    .with_context(|| format!("failed to read {}", cargo_toml.display()))?;
+                let cargo_toml = format!("{repo}/Cargo.toml");
+                let content = files
+                    .text(&cargo_toml)
+                    .with_context(|| format!("failed to read {}", files.named(&cargo_toml)))?;
                 declares_workspace(&content)
             } else {
                 false
@@ -527,6 +525,7 @@ impl CargoWorkspace {
         ctx: &IntegrationContext,
         cfg: &CargoWorkspaceConfig,
     ) -> anyhow::Result<Vec<String>> {
+        let files = ctx.member_files();
         let rust_repos = ctx.detect_repos_with_manifest("Cargo.toml");
         let rust_repo_set: BTreeSet<&str> = rust_repos.iter().map(String::as_str).collect();
         let opt_out: BTreeSet<&str> = cfg.exclude.iter().map(String::as_str).collect();
@@ -568,18 +567,14 @@ impl CargoWorkspace {
             // Lazy: only when the root Cargo.toml actually declares
             // [workspace]. Repos without a [workspace] section emit their
             // root as before, unchanged.
-            let root_toml = ctx
-                .workspace_root()
-                .join(crate::path_spelling::native_relative(repo))
-                .join("Cargo.toml");
-            let has_workspace = std::fs::read_to_string(&root_toml)
+            let has_workspace = files
+                .text(&format!("{repo}/Cargo.toml"))
                 .map(|t| declares_workspace(&t))
                 .unwrap_or(false);
 
             if has_workspace {
                 // Auto-enumerate nested workspace sub-crates.
-                let sub_crates =
-                    expand_nested_workspace_members(ctx.workspace_root(), repo.as_str());
+                let sub_crates = expand_nested_workspace_members(files, repo);
                 if sub_crates.is_empty() {
                     // Fallback: root has [workspace] but no members globs
                     // resolved to Cargo.tomls (e.g. empty workspace). Emit
@@ -912,7 +907,7 @@ impl Integration for CargoWorkspace {
         // next `rwv activate`.
         let managed_text = std::fs::read_to_string(&managed)
             .with_context(|| format!("reading {}", managed.display()))?;
-        let unfetched = Self::unfetched_members(&managed_text, ctx.workspace_root());
+        let unfetched = Self::unfetched_members(&managed_text, ctx.member_files());
         if !unfetched.is_empty() {
             return Ok(Install::Waits(format!(
                 "[warning] cargo-workspace: skipping the cargo lockfile step — {} \
@@ -952,7 +947,7 @@ impl Integration for CargoWorkspace {
         }
         let seed = match has_a_resolve {
             true => None,
-            false => Self::seed_from_member_locks(&managed_text, ctx.workspace_root()),
+            false => Self::seed_from_member_locks(&managed_text, ctx.member_files()),
         };
         let args: &'static [&'static str] = match (is_locked, has_a_resolve || seed.is_some()) {
             (true, _) => &["fetch", "--locked"],
@@ -1796,21 +1791,15 @@ impl CargoWorkspace {
         ctx: &IntegrationContext,
         paths: &[String],
     ) -> anyhow::Result<BTreeMap<String, PackageIndexEntry>> {
+        let files = ctx.member_files();
         let mut out: BTreeMap<String, PackageIndexEntry> = BTreeMap::new();
         // Work through the input path list, potentially expanding each into
         // sub-paths when the root declares [workspace] but no [package].
         let mut to_index: Vec<String> = Vec::new();
         for p in paths {
-            let member_dir = ctx.workspace_root().join(p);
-            let cargo_toml = member_dir.join("Cargo.toml");
-            if !cargo_toml.exists() {
+            let Some((text, doc)) = read_member_manifest(files, p)? else {
                 continue;
-            }
-            let text = std::fs::read_to_string(&cargo_toml)
-                .with_context(|| format!("reading {}", cargo_toml.display()))?;
-            let doc: toml_edit::DocumentMut = text
-                .parse()
-                .with_context(|| format!("parsing {}", cargo_toml.display()))?;
+            };
 
             if doc.get("package").and_then(|i| i.as_table()).is_some() {
                 // Has [package] — index it directly.
@@ -1821,7 +1810,7 @@ impl CargoWorkspace {
                 // enumeration scan_members uses. This lets reference-role
                 // repos that host only sub-package crates contribute to the
                 // derived-patch index without operator config.
-                let sub_crates = expand_nested_workspace_members(ctx.workspace_root(), p);
+                let sub_crates = expand_nested_workspace_members(files, p);
                 to_index.extend(sub_crates);
             }
             // Otherwise (no [package], no [workspace]): silently skip —
@@ -1829,16 +1818,9 @@ impl CargoWorkspace {
         }
 
         for p in &to_index {
-            let member_dir = ctx.workspace_root().join(p);
-            let cargo_toml = member_dir.join("Cargo.toml");
-            if !cargo_toml.exists() {
+            let Some((_, doc)) = read_member_manifest(files, p)? else {
                 continue;
-            }
-            let text = std::fs::read_to_string(&cargo_toml)
-                .with_context(|| format!("reading {}", cargo_toml.display()))?;
-            let doc: toml_edit::DocumentMut = text
-                .parse()
-                .with_context(|| format!("parsing {}", cargo_toml.display()))?;
+            };
             let Some(pkg) = doc.get("package").and_then(|i| i.as_table()) else {
                 continue;
             };
@@ -1854,7 +1836,7 @@ impl CargoWorkspace {
                 PackageIndexEntry {
                     crate_name: name.to_string(),
                     version,
-                    absolute_dir: CanonicalPath::of(&member_dir),
+                    absolute_dir: files.place(p),
                 },
             );
         }
@@ -1888,6 +1870,7 @@ impl CargoWorkspace {
         ctx: &IntegrationContext,
         members: &[String],
     ) -> anyhow::Result<Vec<(String, String)>> {
+        let files = ctx.member_files();
         let index = Self::build_package_index(ctx, members)?;
         // Inverse: canonical dir → (weave-relative path, crate name).
         // This is what we look up a `path = "..."` target against.
@@ -1901,16 +1884,9 @@ impl CargoWorkspace {
 
         let mut patches: BTreeMap<String, String> = BTreeMap::new();
         for member in members {
-            let member_dir = ctx.workspace_root().join(member);
-            let cargo_toml = member_dir.join("Cargo.toml");
-            if !cargo_toml.exists() {
+            let Some((_, doc)) = read_member_manifest(files, member)? else {
                 continue;
-            }
-            let text = std::fs::read_to_string(&cargo_toml)
-                .with_context(|| format!("reading {}", cargo_toml.display()))?;
-            let doc: toml_edit::DocumentMut = text
-                .parse()
-                .with_context(|| format!("parsing {}", cargo_toml.display()))?;
+            };
 
             for deps_key in ["dependencies", "dev-dependencies"] {
                 let Some(deps) = doc.get(deps_key).and_then(|i| i.as_table()) else {
@@ -1929,7 +1905,7 @@ impl CargoWorkspace {
                     };
                     let Some(rel) = path_str else { continue };
 
-                    let target_abs = CanonicalPath::of(&member_dir.join(rel));
+                    let target_abs = CanonicalPath::of(&files.place(member).as_path().join(rel));
 
                     let Some((target_member, target_crate)) = by_abs.get(&target_abs) else {
                         continue;
@@ -1984,6 +1960,7 @@ impl CargoWorkspace {
         ctx: &IntegrationContext,
         members: &[String],
     ) -> anyhow::Result<Vec<DerivedPatch>> {
+        let files = ctx.member_files();
         // Reference-role repos are excluded from `partition()` /
         // `scan_members` (they're not part of the build graph), but they
         // still belong in the patch *index*. Enumerate them here and merge
@@ -1993,7 +1970,7 @@ impl CargoWorkspace {
             .iter()
             .filter(|(_, role)| !role.is_active())
             .map(|(rp, _)| rp.as_str().to_string())
-            .filter(|p| ctx.workspace_root().join(p).join("Cargo.toml").exists())
+            .filter(|p| files.has(&format!("{p}/Cargo.toml")))
             .collect();
 
         // Some reference-role repos may host sub-package crates rather
@@ -2029,16 +2006,9 @@ impl CargoWorkspace {
         let mut out: BTreeMap<String, BTreeMap<String, DerivedPatch>> = BTreeMap::new();
 
         for member in members {
-            let member_dir = ctx.workspace_root().join(member);
-            let cargo_toml = member_dir.join("Cargo.toml");
-            if !cargo_toml.exists() {
+            let Some((_, doc)) = read_member_manifest(files, member)? else {
                 continue;
-            }
-            let text = std::fs::read_to_string(&cargo_toml)
-                .with_context(|| format!("reading {}", cargo_toml.display()))?;
-            let doc: toml_edit::DocumentMut = text
-                .parse()
-                .with_context(|| format!("parsing {}", cargo_toml.display()))?;
+            };
 
             // Workspace-deps anchor for resolving `dep.workspace = true`
             // — same discovery the skew scanner uses.
@@ -2046,7 +2016,7 @@ impl CargoWorkspace {
                 if extract_workspace_deps_table(&doc).is_some() {
                     Some(doc.clone())
                 } else {
-                    find_ancestor_workspace_deps(ctx.workspace_root(), member)
+                    find_ancestor_workspace_deps(files, member)
                 };
 
             for deps_key in ["dependencies", "dev-dependencies", "build-dependencies"] {
@@ -2164,8 +2134,7 @@ impl CargoWorkspace {
                 .insert(p.crate_name.clone(), weave_source.clone());
         }
 
-        for rec in Self::scan_patch_shadowing_against_keys(ctx.workspace_root(), members, intended)
-        {
+        for rec in Self::scan_patch_shadowing_against_keys(ctx.member_files(), members, intended) {
             ctx.warn(format_args!(
                 "cargo-workspace: derived patch for `{}` in `[patch.{}]` will be \
                  shadowed by `{}` — cargo's closest-config-wins per-key means the weave-level \
@@ -2719,12 +2688,11 @@ impl CargoWorkspace {
 ///
 /// Returns an empty Vec (not an error) on any I/O / parse failure: the scan
 /// path is best-effort and the caller treats absence as "nothing to enumerate".
-fn expand_nested_workspace_members(workspace_root: &Path, repo_path: &str) -> Vec<String> {
-    let repo_dir = workspace_root.join(repo_path);
-    let cargo_toml_path = repo_dir.join("Cargo.toml");
+fn expand_nested_workspace_members(files: MemberFiles<'_>, repo_path: &str) -> Vec<String> {
+    let is_crate = |sub: &str| files.has(&format!("{repo_path}/{sub}/Cargo.toml"));
 
     // Read and parse the repo root Cargo.toml.
-    let text = match std::fs::read_to_string(&cargo_toml_path) {
+    let text = match files.text(&format!("{repo_path}/Cargo.toml")) {
         Ok(t) => t,
         Err(_) => return Vec::new(),
     };
@@ -2775,8 +2743,7 @@ fn expand_nested_workspace_members(workspace_root: &Path, repo_path: &str) -> Ve
         // filesystem scanning when the operator listed explicit paths.
         if !pattern.contains('*') && !pattern.contains('?') && !pattern.contains('[') {
             // Exact path: just check existence.
-            let sub_dir = repo_dir.join(pattern);
-            if sub_dir.join("Cargo.toml").is_file() && !excludes.contains(pattern) {
+            if is_crate(pattern) && !excludes.contains(pattern) {
                 found.insert(pattern.clone());
             }
             continue;
@@ -2795,28 +2762,9 @@ fn expand_nested_workspace_members(workspace_root: &Path, repo_path: &str) -> Ve
         // scan one directory level. Detect depth by counting `/` in pattern.
         let depth = pattern.matches('/').count() + 1;
         if depth == 1 {
-            // Single-level: scan repo_dir entries.
-            let rd = match std::fs::read_dir(&repo_dir) {
-                Ok(r) => r,
-                Err(_) => continue,
-            };
-            for entry in rd.flatten() {
-                let Ok(ft) = entry.file_type() else {
-                    continue;
-                };
-                if !ft.is_dir() {
-                    continue;
-                }
-                let name = entry.file_name();
-                let name_str = name.to_string_lossy();
-                if !matcher.is_match(name_str.as_ref()) {
-                    continue;
-                }
-                let sub_path = name_str.to_string();
-                if excludes.contains(&sub_path) {
-                    continue;
-                }
-                if entry.path().join("Cargo.toml").is_file() {
+            for sub_path in files.folders_in(repo_path) {
+                let is_wanted = matcher.is_match(&sub_path) && !excludes.contains(&sub_path);
+                if is_wanted && is_crate(&sub_path) {
                     found.insert(sub_path);
                 }
             }
@@ -2829,17 +2777,10 @@ fn expand_nested_workspace_members(workspace_root: &Path, repo_path: &str) -> Ve
             let sub_pattern = parts.get(1).copied().unwrap_or("*");
 
             // Collect prefix-level directories (literal or glob).
-            let prefix_dirs: Vec<std::path::PathBuf> =
+            let prefix_dirs: Vec<String> =
                 if !prefix.contains('*') && !prefix.contains('?') && !prefix.contains('[') {
-                    // Exact prefix: just check if the directory exists.
-                    let p = repo_dir.join(prefix);
-                    if p.is_dir() {
-                        vec![p]
-                    } else {
-                        vec![]
-                    }
+                    vec![prefix.to_owned()]
                 } else {
-                    // Wildcard prefix: enumerate one level.
                     let Ok(prefix_glob) = globset::GlobBuilder::new(prefix)
                         .literal_separator(true)
                         .build()
@@ -2847,17 +2788,8 @@ fn expand_nested_workspace_members(workspace_root: &Path, repo_path: &str) -> Ve
                         continue;
                     };
                     let prefix_matcher = prefix_glob.compile_matcher();
-                    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
-                    if let Ok(rd) = std::fs::read_dir(&repo_dir) {
-                        for entry in rd.flatten() {
-                            if entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false) {
-                                let n = entry.file_name();
-                                if prefix_matcher.is_match(n.to_string_lossy().as_ref()) {
-                                    dirs.push(entry.path());
-                                }
-                            }
-                        }
-                    }
+                    let mut dirs = files.folders_in(repo_path);
+                    dirs.retain(|dir| prefix_matcher.is_match(dir));
                     dirs
                 };
 
@@ -2870,32 +2802,10 @@ fn expand_nested_workspace_members(workspace_root: &Path, repo_path: &str) -> Ve
             let sub_matcher = sub_glob.compile_matcher();
 
             for prefix_dir in &prefix_dirs {
-                let prefix_rel = prefix_dir
-                    .strip_prefix(&repo_dir)
-                    .unwrap_or(prefix_dir)
-                    .to_string_lossy()
-                    .to_string();
-                let rd = match std::fs::read_dir(prefix_dir) {
-                    Ok(r) => r,
-                    Err(_) => continue,
-                };
-                for entry in rd.flatten() {
-                    let Ok(ft) = entry.file_type() else {
-                        continue;
-                    };
-                    if !ft.is_dir() {
-                        continue;
-                    }
-                    let name = entry.file_name();
-                    let name_str = name.to_string_lossy();
-                    if !sub_matcher.is_match(name_str.as_ref()) {
-                        continue;
-                    }
-                    let sub_path = format!("{prefix_rel}/{name_str}");
-                    if excludes.contains(&sub_path) {
-                        continue;
-                    }
-                    if entry.path().join("Cargo.toml").is_file() {
+                for name in files.folders_in(&format!("{repo_path}/{prefix_dir}")) {
+                    let sub_path = format!("{prefix_dir}/{name}");
+                    let is_wanted = sub_matcher.is_match(&name) && !excludes.contains(&sub_path);
+                    if is_wanted && is_crate(&sub_path) {
                         found.insert(sub_path);
                     }
                 }
@@ -3077,7 +2987,7 @@ impl CargoWorkspace {
     ///
     /// Returns records sorted by crate name for stable output.
     pub fn scan_version_skew(
-        workspace_root: &Path,
+        files: MemberFiles<'_>,
         members: &[String],
     ) -> Vec<(String, Vec<CargoSkewOccurrence>)> {
         // Per member, load its Cargo.toml and any workspace-dep table
@@ -3087,9 +2997,7 @@ impl CargoWorkspace {
         let mut per_crate: BTreeMap<String, Vec<CargoSkewOccurrence>> = BTreeMap::new();
 
         for member in members {
-            let member_dir = workspace_root.join(member);
-            let cargo_toml = member_dir.join("Cargo.toml");
-            let Ok(text) = std::fs::read_to_string(&cargo_toml) else {
+            let Ok(text) = files.text(&format!("{member}/Cargo.toml")) else {
                 continue;
             };
             let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else {
@@ -3111,7 +3019,7 @@ impl CargoWorkspace {
                 if extract_workspace_deps_table(&doc).is_some() {
                     Some(doc.clone())
                 } else {
-                    find_ancestor_workspace_deps(workspace_root, member)
+                    find_ancestor_workspace_deps(files, member)
                 };
 
             for deps_key in ["dependencies", "dev-dependencies", "build-dependencies"] {
@@ -3185,7 +3093,7 @@ impl CargoWorkspace {
     /// is not optional polish).
     pub fn scan_patch_shadowing(
         weave_dir: &Path,
-        workspace_root: &Path,
+        files: MemberFiles<'_>,
         members: &[String],
     ) -> Vec<PatchShadowingRecord> {
         // ---- weave-level patch keys ----
@@ -3193,13 +3101,14 @@ impl CargoWorkspace {
         // exact file the weave key came from.
         let mut weave_keys: BTreeMap<String, BTreeMap<String, std::path::PathBuf>> =
             BTreeMap::new();
-        collect_patch_keys(&weave_dir.join("Cargo.toml"), &mut weave_keys);
-        collect_patch_keys(
-            &weave_dir.join(".cargo").join("config.toml"),
-            &mut weave_keys,
-        );
+        let own_config = weave_dir.join(".cargo").join("config.toml");
+        for own in [weave_dir.join("Cargo.toml"), own_config] {
+            if let Ok(text) = std::fs::read_to_string(&own) {
+                collect_patch_keys(&own, &text, &mut weave_keys);
+            }
+        }
 
-        Self::scan_patch_shadowing_against_keys(workspace_root, members, weave_keys)
+        Self::scan_patch_shadowing_against_keys(files, members, weave_keys)
     }
 
     /// Same as [`Self::scan_patch_shadowing`], but the weave-level patch
@@ -3215,7 +3124,7 @@ impl CargoWorkspace {
     /// An empty `weave_keys` yields an empty result — the shadowing scan
     /// has nothing to shadow.
     pub fn scan_patch_shadowing_against_keys(
-        workspace_root: &Path,
+        files: MemberFiles<'_>,
         members: &[String],
         weave_keys: BTreeMap<String, BTreeMap<String, std::path::PathBuf>>,
     ) -> Vec<PatchShadowingRecord> {
@@ -3230,14 +3139,11 @@ impl CargoWorkspace {
         let mut records: Vec<PatchShadowingRecord> = Vec::new();
         let mut seen: BTreeSet<(std::path::PathBuf, String, String)> = BTreeSet::new();
 
-        let ceiling = CanonicalPath::of(workspace_root);
-
         for member in members {
-            let member_dir = workspace_root.join(member);
-            for config_path in walk_cargo_configs(&member_dir, &ceiling) {
+            for (config_path, text) in walk_cargo_configs(files, member) {
                 let mut member_keys: BTreeMap<String, BTreeMap<String, std::path::PathBuf>> =
                     BTreeMap::new();
-                collect_patch_keys(&config_path, &mut member_keys);
+                collect_patch_keys(&config_path, &text, &mut member_keys);
                 for (registry, crates) in &member_keys {
                     let Some(weave_crates) = weave_keys.get(registry) else {
                         continue;
@@ -3272,17 +3178,16 @@ impl CargoWorkspace {
     }
 }
 
-/// Read `[patch.<registry>].<crate>` keys from `path` into `into`.
+/// Read `[patch.<registry>].<crate>` keys from `text`, the file at `path`, into
+/// `into`.
 ///
-/// Silent no-op if the file doesn't exist or doesn't parse. Both are
-/// acceptable in scan context — we surface findings, not parse errors.
+/// Silent no-op if it doesn't parse, which is acceptable in scan context — we
+/// surface findings, not parse errors.
 fn collect_patch_keys(
     path: &Path,
+    text: &str,
     into: &mut BTreeMap<String, BTreeMap<String, std::path::PathBuf>>,
 ) {
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return;
-    };
     let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else {
         return;
     };
@@ -3299,26 +3204,20 @@ fn collect_patch_keys(
     }
 }
 
-/// Walk from `start` upward toward (but not including) `ceiling`, yielding
-/// every `.cargo/config.toml` found on the way. Order is closest-first
-/// (member's own config first, then its parent's, etc.).
-///
-/// If `start` is not under `ceiling` (e.g. a symlinked or foreign path), the
-/// walk still terminates at filesystem root.
-fn walk_cargo_configs(start: &Path, ceiling: &CanonicalPath) -> Vec<std::path::PathBuf> {
-    let mut out = Vec::new();
-    let mut cur = Some(CanonicalPath::of(start));
-    while let Some(dir) = cur {
-        if dir == *ceiling {
-            break;
-        }
-        let cfg = dir.as_path().join(".cargo").join("config.toml");
-        if cfg.is_file() {
-            out.push(cfg);
-        }
-        cur = dir.parent();
-    }
-    out
+/// Every `.cargo/config.toml` on the way up from `member` to the weave's root,
+/// which is not on it, closest first and with its text. Of a member that is a
+/// link elsewhere the way ends at the filesystem's root.
+fn walk_cargo_configs(files: MemberFiles<'_>, member: &str) -> Vec<(std::path::PathBuf, String)> {
+    let ceiling = files.place("");
+    let above = std::iter::successors(Some(files.place(member)), CanonicalPath::parent);
+    above
+        .take_while(|dir| *dir != ceiling)
+        .filter_map(|dir| {
+            let config = dir.as_path().join(".cargo").join("config.toml");
+            let text = files.text_at(&config).ok()?;
+            Some((config, text))
+        })
+        .collect()
 }
 
 /// If `doc` has a `[workspace.dependencies]` table, return an anchor
@@ -3331,38 +3230,43 @@ fn extract_workspace_deps_table(doc: &toml_edit::DocumentMut) -> Option<&toml_ed
         .and_then(|i| i.as_table())
 }
 
-/// Walk ancestor directories of `<workspace_root>/<member>` looking for a
-/// `Cargo.toml` that declares `[workspace.dependencies]`, and return the
-/// parsed document. Stops at (and does not include) `workspace_root`. This
-/// covers the `<repo>/<sub>` case where a repo's sub-package inherits
-/// workspace deps from the repo's own root `Cargo.toml`.
+/// The parsed `Cargo.toml` that declares `[workspace.dependencies]` for
+/// `member`, looked for in the folders above it, up to the weave's root, which
+/// is none of them: a repo's sub-package takes its workspace deps from the repo's
+/// own root. The `[workspace.dependencies]` of rwv's root there are the
+/// operator's, and no member inherits from them.
 fn find_ancestor_workspace_deps(
-    workspace_root: &Path,
+    files: MemberFiles<'_>,
     member: &str,
 ) -> Option<toml_edit::DocumentMut> {
-    let member_dir = workspace_root.join(member);
-    let mut cur = member_dir.parent();
-    while let Some(dir) = cur {
-        // Terminate at workspace_root (exclusive) — the weave-root
-        // `Cargo.toml` is rwv's aggregating root, its
-        // `[workspace.dependencies]` is user-supplied and orthogonal to a
-        // member's inheritance choice.
-        if dir == workspace_root {
-            break;
-        }
-        let candidate = dir.join("Cargo.toml");
-        if candidate.is_file() {
-            if let Ok(text) = std::fs::read_to_string(&candidate) {
-                if let Ok(doc) = text.parse::<toml_edit::DocumentMut>() {
-                    if extract_workspace_deps_table(&doc).is_some() {
-                        return Some(doc);
-                    }
-                }
-            }
-        }
-        cur = dir.parent();
+    folder_and_above(member).skip(1).find_map(|dir| {
+        let text = files.text(&format!("{dir}/Cargo.toml")).ok()?;
+        let doc = text.parse::<toml_edit::DocumentMut>().ok()?;
+        extract_workspace_deps_table(&doc).is_some().then_some(doc)
+    })
+}
+
+/// `path`, which is spelled with slashes, and each folder above it below the
+/// weave's root.
+fn folder_and_above<'p>(path: &'p str) -> impl Iterator<Item = &'p str> {
+    let above = |path: &&'p str| path.rsplit_once('/').map(|(above, _)| above);
+    std::iter::successors(Some(path), above).filter(|path| !path.is_empty())
+}
+
+/// The `Cargo.toml` of `member`, as text and parsed; `None` where it has none.
+fn read_member_manifest(
+    files: MemberFiles<'_>,
+    member: &str,
+) -> anyhow::Result<Option<(String, toml_edit::DocumentMut)>> {
+    let path = format!("{member}/Cargo.toml");
+    if !files.has(&path) {
+        return Ok(None);
     }
-    None
+    let text = files.text(&path);
+    let text = text.with_context(|| format!("reading {}", files.named(&path)))?;
+    let doc = text.parse();
+    let doc = doc.with_context(|| format!("parsing {}", files.named(&path)))?;
+    Ok(Some((text, doc)))
 }
 
 /// Compute the effective version-requirement string for one dep entry,
@@ -3802,7 +3706,7 @@ mod tests {
         write_member(tmp.path(), "org/lib/crates/core");
         let manifest = "[workspace]\nmembers = [\"org/lib/crates/core\", \"org/lib/crates/cli\"]\n";
         assert_eq!(
-            CargoWorkspace::unfetched_members(manifest, tmp.path()),
+            CargoWorkspace::unfetched_members(manifest, MemberFiles::on_disk(tmp.path())),
             vec!["org/lib/crates/cli".to_string()]
         );
     }
@@ -3815,7 +3719,7 @@ mod tests {
         std::fs::create_dir_all(tmp.path().join("org/lib/crates/core")).unwrap();
         let manifest = "[workspace]\nmembers = [\"org/lib/crates/core\"]\n";
         assert_eq!(
-            CargoWorkspace::unfetched_members(manifest, tmp.path()),
+            CargoWorkspace::unfetched_members(manifest, MemberFiles::on_disk(tmp.path())),
             vec!["org/lib/crates/core".to_string()]
         );
     }
@@ -3827,7 +3731,10 @@ mod tests {
         // lockfile for a workspace cargo would have resolved fine.
         let tmp = crate::tempdir().unwrap();
         let manifest = "[workspace]\nmembers = [\"crates/*\"]\n";
-        assert!(CargoWorkspace::unfetched_members(manifest, tmp.path()).is_empty());
+        assert!(
+            CargoWorkspace::unfetched_members(manifest, MemberFiles::on_disk(tmp.path()))
+                .is_empty()
+        );
     }
 
     #[test]
@@ -3835,14 +3742,20 @@ mod tests {
         // A parse failure is cargo's error to report, not something to
         // reinterpret as absent members.
         let tmp = crate::tempdir().unwrap();
-        assert!(CargoWorkspace::unfetched_members("[workspace", tmp.path()).is_empty());
+        assert!(
+            CargoWorkspace::unfetched_members("[workspace", MemberFiles::on_disk(tmp.path()))
+                .is_empty()
+        );
     }
 
     #[test]
     fn unfetched_members_is_empty_without_a_members_key() {
         let tmp = crate::tempdir().unwrap();
         let manifest = "[package]\nname = \"foo\"\n";
-        assert!(CargoWorkspace::unfetched_members(manifest, tmp.path()).is_empty());
+        assert!(
+            CargoWorkspace::unfetched_members(manifest, MemberFiles::on_disk(tmp.path()))
+                .is_empty()
+        );
     }
 
     #[test]

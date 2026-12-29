@@ -19,6 +19,7 @@ use repoweave::integrations::cargo_workspace::{
     CargoSkewOccurrence, CargoWorkspace, PatchShadowingRecord,
 };
 use repoweave::manifest::{IntegrationConfig, Manifest, ProjectName, Role};
+use repoweave::member_files::MemberFiles;
 use repoweave::workspace::WorkspaceSession;
 use std::collections::HashMap;
 use std::path::Path;
@@ -72,7 +73,7 @@ fn version_skew_detects_bare_string_requirement_difference() {
     );
 
     let members = vec!["github/acme/foo".to_string(), "github/acme/bar".to_string()];
-    let out = CargoWorkspace::scan_version_skew(root, &members);
+    let out = CargoWorkspace::scan_version_skew(MemberFiles::on_disk(root), &members);
     assert_eq!(
         out.len(),
         1,
@@ -104,7 +105,7 @@ fn version_skew_silent_when_all_agree() {
     );
 
     let members = vec!["github/acme/foo".to_string(), "github/acme/bar".to_string()];
-    let out = CargoWorkspace::scan_version_skew(root, &members);
+    let out = CargoWorkspace::scan_version_skew(MemberFiles::on_disk(root), &members);
     assert!(out.is_empty(), "no skew expected; got {out:?}");
 }
 
@@ -127,7 +128,7 @@ fn version_skew_inline_table_uses_version_field() {
     );
 
     let members = vec!["github/acme/foo".to_string(), "github/acme/bar".to_string()];
-    let out = CargoWorkspace::scan_version_skew(root, &members);
+    let out = CargoWorkspace::scan_version_skew(MemberFiles::on_disk(root), &members);
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].0, "serde");
 }
@@ -155,7 +156,7 @@ fn version_skew_ignores_path_and_git_deps() {
     );
 
     let members = vec!["github/acme/foo".to_string(), "github/acme/bar".to_string()];
-    let out = CargoWorkspace::scan_version_skew(root, &members);
+    let out = CargoWorkspace::scan_version_skew(MemberFiles::on_disk(root), &members);
     // Neither `sibling` nor `upstream` should surface: foo's declaration is
     // not a registry requirement.
     assert!(
@@ -183,7 +184,7 @@ fn version_skew_includes_dev_and_build_dependencies() {
     );
 
     let members = vec!["github/acme/foo".to_string(), "github/acme/bar".to_string()];
-    let out = CargoWorkspace::scan_version_skew(root, &members);
+    let out = CargoWorkspace::scan_version_skew(MemberFiles::on_disk(root), &members);
     assert_eq!(out.len(), 1, "expected dev/build-dep skew; got {out:?}");
     assert_eq!(out[0].0, "test_crate");
 }
@@ -230,7 +231,7 @@ fn version_skew_resolves_workspace_true_via_repo_workspace_deps() {
         "github/acme/big-repo/crate-a".to_string(),
         "github/acme/bar".to_string(),
     ];
-    let out = CargoWorkspace::scan_version_skew(root, &members);
+    let out = CargoWorkspace::scan_version_skew(MemberFiles::on_disk(root), &members);
     assert_eq!(out.len(), 1, "expected serde skew; got {out:?}");
     let (name, occs) = &out[0];
     assert_eq!(name, "serde");
@@ -262,7 +263,7 @@ fn version_skew_workspace_true_on_workspace_root_member() {
     );
 
     let members = vec!["github/acme/big-repo".to_string()];
-    let out = CargoWorkspace::scan_version_skew(root, &members);
+    let out = CargoWorkspace::scan_version_skew(MemberFiles::on_disk(root), &members);
     // Only one member observing "serde" at "1.0" → not skew, silent.
     assert!(out.is_empty());
 }
@@ -298,7 +299,7 @@ fn version_skew_record_is_sorted_and_stable() {
         "github/acme/a".to_string(),
         "github/acme/b".to_string(),
     ];
-    let out = CargoWorkspace::scan_version_skew(root, &members);
+    let out = CargoWorkspace::scan_version_skew(MemberFiles::on_disk(root), &members);
     assert_eq!(out.len(), 1);
     let occs = &out[0].1;
     let members_in_order: Vec<&str> = occs.iter().map(|o| o.member.as_str()).collect();
@@ -341,7 +342,8 @@ fn patch_shadowing_detects_member_config_overriding_weave() {
     );
 
     let members = vec!["github/acme/foo".to_string()];
-    let records = CargoWorkspace::scan_patch_shadowing(&project_dir, root, &members);
+    let records =
+        CargoWorkspace::scan_patch_shadowing(&project_dir, MemberFiles::on_disk(root), &members);
     assert_eq!(
         records.len(),
         1,
@@ -391,7 +393,8 @@ fn patch_shadowing_silent_when_keys_do_not_collide() {
     );
 
     let members = vec!["github/acme/foo".to_string()];
-    let records = CargoWorkspace::scan_patch_shadowing(&project_dir, root, &members);
+    let records =
+        CargoWorkspace::scan_patch_shadowing(&project_dir, MemberFiles::on_disk(root), &members);
     assert!(
         records.is_empty(),
         "disjoint patch keys must not fire; got {records:?}"
@@ -418,7 +421,8 @@ fn patch_shadowing_silent_when_member_has_no_cargo_config() {
     // No member .cargo/config.toml → no shadowing possible.
 
     let members = vec!["github/acme/foo".to_string()];
-    let records = CargoWorkspace::scan_patch_shadowing(&project_dir, root, &members);
+    let records =
+        CargoWorkspace::scan_patch_shadowing(&project_dir, MemberFiles::on_disk(root), &members);
     assert!(records.is_empty());
 }
 
@@ -447,7 +451,8 @@ fn patch_shadowing_silent_when_weave_has_no_patches() {
     );
 
     let members = vec!["github/acme/foo".to_string()];
-    let records = CargoWorkspace::scan_patch_shadowing(&project_dir, root, &members);
+    let records =
+        CargoWorkspace::scan_patch_shadowing(&project_dir, MemberFiles::on_disk(root), &members);
     assert!(records.is_empty());
 }
 
@@ -477,7 +482,8 @@ fn patch_shadowing_reads_weave_level_cargo_config_too() {
     );
 
     let members = vec!["github/acme/foo".to_string()];
-    let records = CargoWorkspace::scan_patch_shadowing(&project_dir, root, &members);
+    let records =
+        CargoWorkspace::scan_patch_shadowing(&project_dir, MemberFiles::on_disk(root), &members);
     assert_eq!(records.len(), 1);
     let r = &records[0];
     // weave_config should point at the .cargo/config.toml, not the missing
@@ -512,7 +518,8 @@ fn patch_shadowing_names_ancestor_config_between_member_and_weave() {
     );
 
     let members = vec!["github/acme/foo".to_string()];
-    let records = CargoWorkspace::scan_patch_shadowing(&project_dir, root, &members);
+    let records =
+        CargoWorkspace::scan_patch_shadowing(&project_dir, MemberFiles::on_disk(root), &members);
     assert_eq!(records.len(), 1);
     assert!(
         records[0]
@@ -797,7 +804,7 @@ fn scan_members_auto_enumerates_nested_workspace_sub_crates_grok_build_shape() {
     // Version skew IS now detected: crate-1's serde requirement resolves
     // through github/xai/grok-build/Cargo.toml [workspace.dependencies]
     // to "1.0"; other's direct requirement is "2.0".
-    let out = CargoWorkspace::scan_version_skew(root, &members);
+    let out = CargoWorkspace::scan_version_skew(MemberFiles::on_disk(root), &members);
     assert_eq!(
         out.len(),
         1,
@@ -820,7 +827,8 @@ fn scan_members_auto_enumerates_nested_workspace_sub_crates_grok_build_shape() {
         "github/xai/grok-build/crate-1".to_string(),
         "github/acme/other".to_string(),
     ];
-    let out_explicit = CargoWorkspace::scan_version_skew(root, &members_explicit);
+    let out_explicit =
+        CargoWorkspace::scan_version_skew(MemberFiles::on_disk(root), &members_explicit);
     assert_eq!(out_explicit.len(), 1);
     assert_eq!(out_explicit[0].0, "serde");
     let versions_explicit: Vec<&str> = out_explicit[0]
@@ -870,7 +878,7 @@ fn patch_shadowing_dedupes_repeated_findings_across_members() {
 
     let members = vec!["github/acme/foo".to_string(), "github/acme/bar".to_string()];
     let records: Vec<PatchShadowingRecord> =
-        CargoWorkspace::scan_patch_shadowing(&project_dir, root, &members);
+        CargoWorkspace::scan_patch_shadowing(&project_dir, MemberFiles::on_disk(root), &members);
     assert_eq!(
         records.len(),
         1,
@@ -950,7 +958,7 @@ fn scan_members_glob_expansion_exact_path() {
     );
 
     // Skew between tokio 1.0 (workspace-inherited) and 2.0 must be detected.
-    let out = CargoWorkspace::scan_version_skew(root, &members);
+    let out = CargoWorkspace::scan_version_skew(MemberFiles::on_disk(root), &members);
     assert_eq!(out.len(), 1, "expected tokio skew; got {out:?}");
     assert_eq!(out[0].0, "tokio");
 }
@@ -1023,7 +1031,7 @@ fn scan_members_glob_expansion_wildcard() {
     );
 
     // Skew serde 1.0 (workspace-inherited by both sub-crates) vs 2.0 (other).
-    let out = CargoWorkspace::scan_version_skew(root, &members);
+    let out = CargoWorkspace::scan_version_skew(MemberFiles::on_disk(root), &members);
     assert_eq!(out.len(), 1, "expected serde skew; got {out:?}");
     assert_eq!(out[0].0, "serde");
 }

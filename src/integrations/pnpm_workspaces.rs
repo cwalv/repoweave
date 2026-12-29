@@ -6,6 +6,7 @@ use crate::integrations::merge::{
     drift_issues, holds_owned_region, merge_activate, missing_issue, orphaned_region_issues,
     strip_deactivate, KeyPath, ManagedDoc, OwnedValue, Ownership, Pen, Remedy, YamlDoc,
 };
+use crate::member_files::MemberFiles;
 use anyhow::Context;
 use saphyr::{LoadableYamlNode, YamlOwned};
 use std::path::Path;
@@ -101,11 +102,11 @@ fn read_pnpm_scalar(path: &Path, key: &str) -> Option<String> {
 /// Repos without a `pnpm-workspace.yaml`, or whose `pnpm-workspace.yaml` has
 /// no `packages:` list, keep the single `<repo-path>` entry (existing
 /// behavior).
-fn expand_workspace_entries(workspace_root: &Path, repo_paths: Vec<String>) -> Vec<String> {
+fn expand_workspace_entries(files: MemberFiles<'_>, repo_paths: Vec<String>) -> Vec<String> {
     let mut entries = Vec::new();
     for repo in repo_paths {
-        let yaml_path = workspace_root.join(&repo).join("pnpm-workspace.yaml");
-        let globs = read_pnpm_packages_globs(&yaml_path);
+        let own = files.text(&format!("{repo}/pnpm-workspace.yaml"));
+        let globs = own.ok().and_then(|text| pnpm_packages_globs(&text));
         match globs {
             Some(globs) if !globs.is_empty() => {
                 entries.extend(
@@ -125,8 +126,11 @@ fn expand_workspace_entries(workspace_root: &Path, repo_paths: Vec<String>) -> V
 /// Returns `None` if the file is absent, unreadable, not valid YAML, or
 /// has no `packages:` key. Non-string entries in the sequence are skipped.
 fn read_pnpm_packages_globs(path: &Path) -> Option<Vec<String>> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let docs = YamlOwned::load_from_str(&text).ok()?;
+    pnpm_packages_globs(&std::fs::read_to_string(path).ok()?)
+}
+
+fn pnpm_packages_globs(text: &str) -> Option<Vec<String>> {
+    let docs = YamlOwned::load_from_str(text).ok()?;
     let packages = docs.first()?.as_mapping_get("packages")?.as_sequence()?;
     Some(
         packages
@@ -227,7 +231,7 @@ impl Integration for PnpmWorkspaces {
         let path = ctx.output_dir().join("pnpm-workspace.yaml");
 
         // Expand multi-package member repos into prefixed globs before sorting.
-        let paths = expand_workspace_entries(ctx.workspace_root(), paths);
+        let paths = expand_workspace_entries(ctx.member_files(), paths);
 
         // Sorted list of member paths — deterministic output.
         let mut members: Vec<String> = paths.into_iter().map(|p| p.to_string()).collect();
@@ -330,7 +334,7 @@ impl Integration for PnpmWorkspaces {
         // Compute expected vs on-disk; the shared helper normalizes both
         // (sort + dedup) so overlapping/repeated globs never cause a false
         // DRIFT, then dispatches USER-HELD → DRIFT → CLEAN.
-        let expected: Vec<String> = expand_workspace_entries(ctx.workspace_root(), repo_paths);
+        let expected: Vec<String> = expand_workspace_entries(ctx.member_files(), repo_paths);
         // Pre-lift pnpm collapsed absent → empty (`unwrap_or_default`) before
         // comparing; preserve that by passing `Some` of the (possibly empty) vec.
         let on_disk = read_pnpm_packages_globs(&path).unwrap_or_default();

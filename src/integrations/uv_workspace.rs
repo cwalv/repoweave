@@ -83,6 +83,7 @@ use crate::integrations::merge::{
     orphaned_region_issues, strip_deactivate, toml_array_strings, write_parseable, KeyPath,
     ManagedDoc, MergeResult, OwnedValue, Ownership, Remedy, StripOutcome, TomlDoc,
 };
+use crate::member_files::MemberFiles;
 use anyhow::Context;
 use std::path::Path;
 
@@ -178,7 +179,7 @@ impl UvWorkspace {
     /// Returns the members left out, whose name could not be read.
     fn set_workspace_sources(
         path: &Path,
-        workspace_root: &Path,
+        files: MemberFiles<'_>,
         members: &[String],
     ) -> anyhow::Result<Vec<String>> {
         let mut unnamed = Vec::new();
@@ -192,7 +193,7 @@ impl UvWorkspace {
             .with_context(|| format!("parsing {} for sources set", path.display()))?;
 
         for member in members {
-            let Some(dep_name) = member_package_name(workspace_root, member) else {
+            let Some(dep_name) = member_package_name(files, member) else {
                 unnamed.push(member.clone());
                 continue;
             };
@@ -381,9 +382,8 @@ fn is_workspace_true_source(item: &toml_edit::Item) -> bool {
 /// no `name` key, or a non-string value. Callers must treat `None` as skip
 /// and warn, never as license to fall back to the directory basename: that
 /// basename is not a package identity uv resolves.
-fn member_package_name(workspace_root: &Path, member: &str) -> Option<String> {
-    let manifest = workspace_root.join(member).join("pyproject.toml");
-    let text = std::fs::read_to_string(manifest).ok()?;
+fn member_package_name(files: MemberFiles<'_>, member: &str) -> Option<String> {
+    let text = files.text(&format!("{member}/pyproject.toml")).ok()?;
     let doc: toml_edit::DocumentMut = text.parse().ok()?;
     doc.get("project")?
         .as_table()?
@@ -496,7 +496,7 @@ impl Integration for UvWorkspace {
         // Step 2: write `[tool.uv.sources].<dep> = { workspace = true }` for
         // each member via a direct toml_edit pass. Source entries do NOT carry
         // the marker (only `members` does) — see module doc.
-        let unnamed = Self::set_workspace_sources(&path, ctx.workspace_root(), &members)
+        let unnamed = Self::set_workspace_sources(&path, ctx.member_files(), &members)
             .with_context(|| format!("set-workspace-sources {}", path.display()))?;
         for member in unnamed {
             ctx.warn(format_args!(
@@ -828,8 +828,12 @@ mod tests {
             "[tool.uv.workspace]\n# managed by rwv\nmembers = [\"services/py-server\"]\n",
         );
 
-        UvWorkspace::set_workspace_sources(&path, root, &["services/py-server".to_string()])
-            .unwrap();
+        UvWorkspace::set_workspace_sources(
+            &path,
+            MemberFiles::on_disk(root),
+            &["services/py-server".to_string()],
+        )
+        .unwrap();
 
         let content = std::fs::read_to_string(&path).unwrap();
         assert!(
@@ -869,7 +873,7 @@ mod tests {
 
         UvWorkspace::set_workspace_sources(
             &path,
-            root,
+            MemberFiles::on_disk(root),
             &[
                 "services/py-server".to_string(),
                 "services/ghost".to_string(),
@@ -927,8 +931,12 @@ py-server = { workspace = true }
             "old wrong-keyed entry must be gone after strip; got:\n{after_strip}"
         );
 
-        UvWorkspace::set_workspace_sources(&path, root, &["services/py-server".to_string()])
-            .unwrap();
+        UvWorkspace::set_workspace_sources(
+            &path,
+            MemberFiles::on_disk(root),
+            &["services/py-server".to_string()],
+        )
+        .unwrap();
         let after_regen = std::fs::read_to_string(&path).unwrap();
         assert!(
             after_regen.contains("acme-server = { workspace = true }"),
@@ -967,8 +975,12 @@ py-server = { workspace = true }
 "#,
         );
 
-        UvWorkspace::set_workspace_sources(&path, root, &["services/py-server".to_string()])
-            .unwrap();
+        UvWorkspace::set_workspace_sources(
+            &path,
+            MemberFiles::on_disk(root),
+            &["services/py-server".to_string()],
+        )
+        .unwrap();
 
         let content = std::fs::read_to_string(&path).unwrap();
         assert!(

@@ -5660,16 +5660,14 @@ pub fn scan_cargo_ecosystem(
     }
 
     let mut violations = Vec::new();
-    for (crate_name, occurrences) in
-        CargoWorkspace::scan_version_skew(ctx.workspace_root(), &members)
+    for (crate_name, occurrences) in CargoWorkspace::scan_version_skew(ctx.member_files(), &members)
     {
         violations.push(CheckViolation::CargoVersionSkew {
             crate_name,
             occurrences,
         });
     }
-    for rec in
-        CargoWorkspace::scan_patch_shadowing(ctx.output_dir(), ctx.workspace_root(), &members)
+    for rec in CargoWorkspace::scan_patch_shadowing(ctx.output_dir(), ctx.member_files(), &members)
     {
         violations.push(CheckViolation::CargoPatchShadowing {
             weave_config: rec.weave_config,

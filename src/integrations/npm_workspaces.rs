@@ -7,6 +7,7 @@ use crate::integrations::merge::{
     orphaned_region_issues, strip_deactivate, JsonDoc, ManagedDoc, OwnedValue, Ownership, Remedy,
     StripOutcome, XRepoweaveMarker,
 };
+use crate::member_files::MemberFiles;
 use anyhow::Context;
 use std::path::Path;
 
@@ -91,11 +92,11 @@ fn build_owned(
 /// from the weave-root install/link graph. Instead, emit `<repo-path>/<glob>`
 /// for each member glob. Repos without a `workspaces` key keep the single
 /// `<repo-path>` entry (existing behavior).
-fn expand_workspace_entries(workspace_root: &Path, repo_paths: Vec<String>) -> Vec<String> {
+fn expand_workspace_entries(files: MemberFiles<'_>, repo_paths: Vec<String>) -> Vec<String> {
     let mut entries = Vec::new();
     for repo in repo_paths {
-        let pkg_path = workspace_root.join(&repo).join("package.json");
-        let globs = std::fs::read_to_string(&pkg_path)
+        let globs = files
+            .text(&format!("{repo}/package.json"))
             .ok()
             .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
             .and_then(|pkg| member_globs(pkg.get("workspaces")));
@@ -176,7 +177,7 @@ impl Integration for NpmWorkspaces {
             Self::strip_managed_region(ctx.output_dir())?;
             return Ok(Vec::new());
         }
-        let paths = expand_workspace_entries(ctx.workspace_root(), paths);
+        let paths = expand_workspace_entries(ctx.member_files(), paths);
 
         let path = ctx.output_dir().join("package.json");
 
@@ -282,7 +283,7 @@ impl Integration for NpmWorkspaces {
 
         // Compute expected vs on-disk, then defer the dispatch
         // (USER-HELD → DRIFT → CLEAN) to the shared helper.
-        let expected = expand_workspace_entries(ctx.workspace_root(), repo_paths);
+        let expected = expand_workspace_entries(ctx.member_files(), repo_paths);
         // `None` (no `workspaces` key) is distinct from present-but-empty:
         // an absent key is always DRIFT — preserves the pre-lift Option compare.
         let on_disk = member_globs(pkg.get("workspaces"));

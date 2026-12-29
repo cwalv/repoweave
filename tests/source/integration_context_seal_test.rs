@@ -74,6 +74,7 @@ fn a_context_base_cannot_be_written_as_a_literal() {
                 detection_cache,
                 workweave: None,
                 is_rehearsal: false,
+                reads: &repoweave::member_files::OnDisk,
             }
         }
         "#,
