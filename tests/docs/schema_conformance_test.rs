@@ -2215,6 +2215,7 @@ fn survivors_of_every_reason() -> Vec<Survivor> {
     .map(|reason| Survivor {
         path: REPO.to_owned(),
         branch: "proj--feat-a".to_owned(),
+        site: "local".to_owned(),
         reason,
         detail: vec!["what the reason rests on".to_owned()],
         choices: Vec::new(),
@@ -2378,6 +2379,7 @@ fn branch_delete_corpus() -> Vec<(&'static str, Value)> {
                     survivors: survivors_of_every_reason(),
                     published: published_of_every_standing(),
                     records_dropped: vec!["proj--feat-a".to_owned()],
+                    stays_though_asked: false,
                 },
             }),
         ),
@@ -2591,6 +2593,7 @@ fn workweave_corpus() -> Vec<(&'static str, Value)> {
                     survivors: survivors_of_every_reason(),
                     published: published_of_every_standing(),
                     records_dropped: vec!["proj--feat-a".to_owned()],
+                    stays_though_asked: false,
                 },
             }),
         ),

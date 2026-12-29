@@ -1005,7 +1005,7 @@ impl Plan {
             );
             let member = members.iter().find(|m| m.path == item.repo_path);
             let member = member.expect("a planned member is a member");
-            let p = crate::vcs::Publish::Tip {
+            let p = crate::vcs::Publish {
                 remote: item.target.clone(),
                 r: item.publish_ref.clone(),
                 replace: item.replace.clone(),
@@ -1034,7 +1034,7 @@ impl Plan {
                     pushed.branch,
                     project.target,
                 );
-                let p = crate::vcs::Publish::Tip {
+                let p = crate::vcs::Publish {
                     remote: project.target.clone(),
                     r: PublishRef::judged(
                         &LocalRefName::of_branch(&pushed.raw),
@@ -2954,7 +2954,7 @@ fn publish_ref(
     }
     let crate::vcs::Pushed { tags, said } = views
         .store_write(vcs, repo, |store, _| {
-            store.push(crate::vcs::Publish::Tip {
+            store.push(crate::vcs::Publish {
                 remote: target.clone(),
                 r: r.clone(),
                 replace: replace.clone(),

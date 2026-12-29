@@ -1928,17 +1928,14 @@ fn ends_clean(shape: &Shape, seat_gone: bool) -> Vec<Step> {
 /// holds only its marker and the delete's journal, doctor names it, and
 /// `rwv workweave delete` ends the deletion from the journal, emptying the
 /// trash too.
-fn seat_delete_finished(point: &str) -> Vec<Step> {
-    let mut doctor = Step::rwv(&a(), &["doctor", "--all"])
-        .claim(Claim::OutputContains("unfinished-delete"))
-        .claim(Claim::OutputContains(
-            "rwv workweave delete w1 --project proj",
-        ));
-    if point == "tree-trashed" {
-        doctor = doctor.claim(Claim::OutputContains("abandoned-trash"));
-    }
+fn seat_delete_finished() -> Vec<Step> {
     vec![
-        doctor,
+        Step::rwv(&a(), &["doctor", "--all"])
+            .claim(Claim::OutputContains("unfinished-delete"))
+            .claim(Claim::OutputContains("abandoned-trash"))
+            .claim(Claim::OutputContains(
+                "rwv workweave delete w1 --project proj",
+            )),
         Step::rwv(&a(), &["workweave", "delete", "w1", "--project", "proj"]).expect(Exit::Succeeds),
     ]
 }
@@ -2491,12 +2488,12 @@ fn unkilled_with(shape: &Shape, with_bystander: bool) -> Vec<Step> {
 /// otherwise: by decision, the single-repo parity of a kill in a verb's last
 /// instant.
 fn already_ended(shape: &Shape, point: &str) -> bool {
-    retires_its_seat(shape) && matches!(point, "ending" | "records-write" | "tree-trashed")
+    retires_its_seat(shape) && matches!(point, "ending" | "tree-trashed")
 }
 
 /// How the end state of a cell killed at `point` differs from an unkilled
-/// run's, as [`line_diff`] prints it. A retiring landing killed as it writes
-/// the records, at its end, or with its seat moved into the trash, has its
+/// run's, as [`line_diff`] prints it. A retiring landing killed at its end, or
+/// with its seat moved into the trash, has its
 /// seat's two pre-rebase tips kept as restore points by the next
 /// `rwv doctor --fix`.
 fn left_by_the_kill(shape: &Shape, point: &str) -> &'static str {
@@ -2583,8 +2580,8 @@ fn steps_of(shape: &Shape, phase: Phase, point: &'static str, ending: Ending) ->
         _ => steps.extend(until_stopped(shape, phase, point)),
     }
     if already_ended(shape, point) {
-        if matches!(point, "tree-trashed" | "records-write") {
-            steps.extend(seat_delete_finished(point));
+        if point == "tree-trashed" {
+            steps.extend(seat_delete_finished());
         }
         steps.extend(savepoints_outlive(shape));
         return steps;
@@ -3159,6 +3156,13 @@ pub(super) const POINTS: &[Row] = &[
         same_as: &["land_taken_own", "land_for_one_run", "land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "as advance-marked.",
+    },
+    Row {
+        point: "branch-delete-remotes-answered",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "reached only by a deletion told to delete at a remote, which records no operation: the same line ends it, as the tests of the deletion rule show.",
     },
     Row {
         point: "bringup-marked",
@@ -3820,10 +3824,10 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "records-write",
-        cells: &[("workweave_delete", Start), ("land_linear_retiring", Start), ("doctor_migrate", Start)],
+        cells: &[("doctor_migrate", Start)],
         same_as: &[],
         timing_dependent: false,
-        elsewhere: "only a landing that retires its workweave deletes the workweave's record.",
+        elsewhere: "a deletion's record goes in one plan with its branches, and no other shape writes a record.",
     },
     Row {
         point: "ref-moved",
@@ -4434,11 +4438,12 @@ fn a_stale_record_stays_when_another_workweave_goes_until_a_doctor_fix() {
     steps.push(Step::rwv_paused(
         &ww("w1"),
         LAND_RETIRE,
-        "records-write",
+        "workweave-delete-checkouts-gone",
         "held",
     ));
     steps.push(Step::kill("held"));
     steps.extend([
+        Step::git(&a(), Repo::Proj, &["branch", "-D", "proj--w1"]).expect(Exit::Succeeds),
         Step::git(&a(), Repo::Proj, &["log", "--format=%s", "rwv-records"])
             .claim(Claim::OutputLine("records: set proj--w1 feature"))
             .claim(Claim::OutputLacks("drop proj--w1")),

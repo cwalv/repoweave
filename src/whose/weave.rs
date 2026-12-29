@@ -170,12 +170,13 @@ pub fn live_locks(primary: &RootAt, of: &ProjectName) -> anyhow::Result<Vec<Live
 
 /// What stands on the ref `at` of the store `of` was read from, once everything
 /// in `beside` is gone too. `records` are those of the project whose repository
-/// it is, `None` for a member's.
-pub fn on_ref(
+/// it is, `None` for a member's. `locks` are asked for only where a commit goes
+/// that one could pin.
+pub fn on_ref<'l>(
     of: &Holders,
     at: &RefAt,
     beside: &BTreeSet<Thing>,
-    locks: &[LiveLock],
+    locks: &dyn Fn() -> anyhow::Result<&'l [LiveLock]>,
     records: Option<&View>,
 ) -> anyhow::Result<OnRef> {
     let this = Thing::Ref(at.clone());
@@ -184,6 +185,10 @@ pub fn on_ref(
         refs.any(|thing| takes_the_ref(thing, lock))
     };
     let only_here = of.commits_only_here(&this, beside)?;
+    let locks = match only_here.is_empty() {
+        true => &[],
+        false => locks()?,
+    };
     let pinned = locks
         .iter()
         .filter(|lock| !going(&lock.at))
@@ -561,11 +566,12 @@ pub(super) mod tests {
         let views = crate::views::Views::new();
         let project = two.primary().join("projects/app");
         let records = crate::records::Store::open(vcs.as_ref(), &views, &project)?.view()?;
+        let locks = live_locks(&two.at_primary(), &app())?;
         on_ref(
             &two.holders(clone),
             at,
             &beside.iter().cloned().collect(),
-            &live_locks(&two.at_primary(), &app())?,
+            &|| Ok(&locks),
             (clone == project).then_some(&records),
         )
     }

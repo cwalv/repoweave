@@ -2178,6 +2178,42 @@ impl GitVcs {
         Ok(refs)
     }
 
+    pub(super) fn branches_at(
+        repo: &Path,
+        remote: &RemoteHandle,
+        names: Option<&[RawRefName]>,
+    ) -> Result<Result<BTreeMap<RawRefName, crate::vcs::BranchAtRemote>, String>, VcsError> {
+        let repo = &Self::work_dir_for_store(repo);
+        let mut ask = Argv::from(["ls-remote", "--heads"]).text(remote.name());
+        for name in names.into_iter().flatten() {
+            ask = ask.text(local_branch(name.as_str()));
+        }
+        let listing = match Self::run(ask, repo) {
+            Ok(listing) => listing,
+            Err(VcsError::Failed {
+                detail, ran: true, ..
+            }) => return Ok(Err(Self::rejection_lines(&detail))),
+            Err(e) => return Err(e),
+        };
+        let settings = fetch_tags::Settings::read(repo)?;
+        let mut branches = BTreeMap::new();
+        for (id, name) in listing.lines().filter_map(|line| line.split_once('\t')) {
+            let Some(branch) = name.strip_prefix(LOCAL_BRANCH_NAMESPACE) else {
+                continue;
+            };
+            let name = RawRefName::new(branch);
+            // A pattern of git's also fits a branch that only ends so.
+            if names.is_some_and(|names| !names.contains(&name)) {
+                continue;
+            }
+            let tip = CommitId::parse(id)
+                .map_err(|_| VcsError::unreadable(repo, format!("not a commit id: {id}")))?;
+            let is_fetched = settings.fetches(remote.name(), branch);
+            branches.insert(name, crate::vcs::BranchAtRemote { tip, is_fetched });
+        }
+        Ok(Ok(branches))
+    }
+
     pub(super) fn bring_commits(
         repo: &Path,
         remote: &RemoteHandle,
@@ -2211,7 +2247,6 @@ impl GitVcs {
         repo: &Path,
         only: Option<&[RemoteHandle]>,
         tags: crate::vcs::Tags,
-        pruned: Option<&RawRefName>,
     ) -> Result<(PruningFetch, crate::vcs::Effect), VcsError> {
         let repo = Self::work_dir_for_store(repo);
         let repo = repo.as_path();
@@ -2225,14 +2260,11 @@ impl GitVcs {
             .map(str::trim)
             .filter(|r| !r.is_empty() && wanted(r))
         {
-            let answer = match (tags, pruned) {
-                (_, Some(branch)) => fetch_tags::before_deleting(repo, remote, &settings, branch)?,
-                (crate::vcs::Tags::Taken, None) => {
+            let answer = match tags {
+                crate::vcs::Tags::Taken => {
                     fetch_tags::with_tags(repo, remote, &settings, &mut done)?
                 }
-                (crate::vcs::Tags::Left, None) => {
-                    fetch_tags::branches_alone(repo, remote, &settings)?
-                }
+                crate::vcs::Tags::Left => fetch_tags::branches_alone(repo, remote, &settings)?,
             };
             match answer {
                 Ok(report) => {
@@ -5169,12 +5201,11 @@ mod branch_model_tests {
     //! `tests/vcs/branch_model_test.rs`.
 
     use super::*;
-    use crate::cli::consent::{DiscardUnlandedConsent, OverwriteConsent};
+    use crate::cli::consent::OverwriteConsent;
     use crate::manifest::{RepoOperand, RepoPath};
     use crate::op_state::OpId;
-    use crate::vcs::RemoteTracking;
     use crate::vcs::{
-        DestroyProof, FoundBranch, PublishRef, RawRefName, Replace, Site, TrackingRef, VcsErrorKind,
+        DestroyProof, FoundBranch, PublishRef, RawRefName, Replace, TrackingRef, VcsErrorKind,
     };
 
     /// A local branch name, obtained the only way one can be: through the
@@ -5606,14 +5637,7 @@ mod branch_model_tests {
         branch: &RawRefName,
         onto: &ResolvedRevisionId,
     ) -> Option<DestroyProof> {
-        DestroyProof::landed(
-            &GitVcs,
-            store,
-            Site::Local,
-            branch,
-            std::slice::from_ref(onto),
-        )
-        .unwrap()
+        DestroyProof::landed(&GitVcs, store, branch, std::slice::from_ref(onto)).unwrap()
     }
 
     #[test]
@@ -5663,7 +5687,6 @@ mod branch_model_tests {
         let proof = DestroyProof::landed(
             &GitVcs,
             store.path(),
-            Site::Local,
             &ww(),
             &[base, elsewhere, work.clone()],
         )
@@ -5775,147 +5798,6 @@ mod branch_model_tests {
             .local_branch_tip(store.path(), &main_name())
             .unwrap()
             .is_some());
-    }
-
-    #[test]
-    fn an_unlanded_branch_is_destroyed_only_on_the_operator_s_say_so_and_kept_as_a_backup() {
-        let store = repo();
-        let base = GitVcs.head_revision(store.path()).unwrap();
-        git(store.path(), &["branch", "p--ww"]);
-        git(store.path(), &["checkout", "p--ww"]);
-        let work = commit(store.path(), "unlanded-work");
-        git(store.path(), &["checkout", "main"]);
-
-        assert!(landed_on(store.path(), &ww(), &base).is_none());
-
-        let proof = DestroyProof::backed_up(
-            &GitVcs,
-            store.path(),
-            Site::Local,
-            &ww(),
-            DiscardUnlandedConsent::granted(),
-        )
-        .unwrap();
-        let kept = proof
-            .backup()
-            .expect("rests on a restore point")
-            .backup()
-            .clone();
-        crate::vcs::destroy(&GitVcs, proof).unwrap();
-        assert!(GitVcs
-            .local_branch_tip(store.path(), &ww())
-            .unwrap()
-            .is_none());
-
-        assert_eq!(kept.tip, work);
-        let listed = crate::views::Views::new()
-            .listed_backups(&GitVcs, store.path(), RemoteTracking::Counted)
-            .unwrap();
-        assert_eq!(
-            listed.iter().map(|l| &l.backup).collect::<Vec<_>>(),
-            vec![&kept],
-            "the discarded tip stays reachable through the restore point the proof rests on"
-        );
-        assert_eq!(
-            listed[0]
-                .held
-                .iter()
-                .map(|c| c.id.clone())
-                .collect::<Vec<_>>(),
-            vec![work.id().clone()]
-        );
-    }
-
-    #[test]
-    fn a_proof_says_what_licensed_the_destroy() {
-        let store = repo();
-        let base = GitVcs.head_revision(store.path()).unwrap();
-        git(store.path(), &["branch", "p--ww"]);
-
-        let backed_up = DestroyProof::backed_up(
-            &GitVcs,
-            store.path(),
-            Site::Local,
-            &ww(),
-            DiscardUnlandedConsent::granted(),
-        )
-        .unwrap();
-        assert_eq!(
-            backed_up.describe(),
-            format!(
-                "kept as restore point {}",
-                backed_up.backup().unwrap().backup().name
-            )
-        );
-        assert!(landed_on(store.path(), &ww(), &base)
-            .unwrap()
-            .backup()
-            .is_none());
-    }
-
-    fn published_and_landed() -> (tempfile::TempDir, PathBuf, PathBuf, DestroyProof) {
-        let (tmp, clone, bare) = clone_of_bare_origin();
-        git(&clone, &["checkout", "-b", "p--ww"]);
-        commit(&clone, "published");
-        git(&clone, &["push", "origin", "p--ww"]);
-        git(&clone, &["checkout", "main"]);
-        git(&clone, &["merge", "--ff-only", "p--ww"]);
-        let main_tip = GitVcs.head_revision(&clone).unwrap();
-        let proof =
-            DestroyProof::landed(&GitVcs, &clone, Site::Remote(origin()), &ww(), &[main_tip])
-                .unwrap()
-                .expect("the remote copy is reached by main");
-        (tmp, clone, bare, proof)
-    }
-
-    fn remote_has(bare: &Path, branch: &str) -> bool {
-        git_command()
-            .args([
-                "rev-parse",
-                "--verify",
-                "--quiet",
-                &format!("refs/heads/{branch}"),
-            ])
-            .current_dir(bare)
-            .output()
-            .unwrap()
-            .status
-            .success()
-    }
-
-    #[test]
-    fn a_landed_remote_branch_is_deleted_and_its_tracking_ref_goes() {
-        let (_tmp, clone, bare, proof) = published_and_landed();
-        crate::vcs::destroy(&GitVcs, proof).unwrap();
-        assert!(!remote_has(&bare, "p--ww"));
-        assert!(GitVcs::store_view(&clone)
-            .unwrap()
-            .copies_of(&ww())
-            .is_empty());
-    }
-
-    #[test]
-    fn a_remote_branch_that_moved_since_its_proof_is_not_deleted() {
-        let (_tmp, clone, bare, proof) = published_and_landed();
-        let other = crate::tempdir().unwrap();
-        git(other.path(), &["clone", bare.to_str().unwrap(), "pusher"]);
-        let pusher = other.path().join("pusher");
-        git(&pusher, &["config", "user.email", "t@t"]);
-        git(&pusher, &["config", "user.name", "T"]);
-        git(&pusher, &["checkout", "p--ww"]);
-        commit(&pusher, "pushed meanwhile");
-        git(&pusher, &["push", "origin", "p--ww"]);
-
-        crate::vcs::destroy(&GitVcs, proof).expect_err("the remote moved since the proof was made");
-        assert!(remote_has(&bare, "p--ww"));
-
-        git(&clone, &["fetch", "origin"]);
-        let main_tip = GitVcs.head_revision(&clone).unwrap();
-        assert!(
-            DestroyProof::landed(&GitVcs, &clone, Site::Remote(origin()), &ww(), &[main_tip])
-                .unwrap()
-                .is_none()
-        );
     }
 
     #[test]
@@ -6385,7 +6267,7 @@ mod branch_model_tests {
 
         let err = handle::open_store(&clone)
             .and_then(|store| {
-                store.push(crate::vcs::Publish::Tip {
+                store.push(crate::vcs::Publish {
                     remote: origin().clone(),
                     r: publish_ref_of(&clone).clone(),
                     replace: Replace::FastForwardOnly.clone(),
@@ -6396,7 +6278,7 @@ mod branch_model_tests {
 
         let err = handle::open_store(&clone)
             .and_then(|store| {
-                store.push(crate::vcs::Publish::Tip {
+                store.push(crate::vcs::Publish {
                     remote: origin().clone(),
                     r: publish_ref_of(&clone).clone(),
                     replace: Replace::Leased(leased_to(&seeded)).clone(),
@@ -6412,7 +6294,7 @@ mod branch_model_tests {
 
         handle::open_store(&clone)
             .and_then(|store| {
-                store.push(crate::vcs::Publish::Tip {
+                store.push(crate::vcs::Publish {
                     remote: origin().clone(),
                     r: publish_ref_of(&clone).clone(),
                     replace: Replace::Leased(leased_to(foreign.id().as_str())).clone(),
@@ -6433,7 +6315,7 @@ mod branch_model_tests {
 
         handle::open_store(&clone)
             .and_then(|store| {
-                store.push(crate::vcs::Publish::Tip {
+                store.push(crate::vcs::Publish {
                     remote: origin().clone(),
                     r: publish_ref_of(&clone).clone(),
                     replace: Replace::FastForwardOnly.clone(),
@@ -6464,7 +6346,7 @@ mod branch_model_tests {
 
         handle::open_store(&clone)
             .and_then(|store| {
-                store.push(crate::vcs::Publish::Tip {
+                store.push(crate::vcs::Publish {
                     remote: origin().clone(),
                     r: publish.clone(),
                     replace: Replace::FastForwardOnly.clone(),
@@ -7495,7 +7377,7 @@ mod peer_registration_tests {
 
     use super::*;
     use crate::path_spelling::resolve;
-    use crate::vcs::{DestroyProof, Site};
+    use crate::vcs::DestroyProof;
     use std::time::Duration;
 
     fn git(dir: &Path, args: &[&str]) -> String {
@@ -7636,15 +7518,9 @@ mod peer_registration_tests {
         let finishing = fx.leave_peer_unwritten(LATER);
 
         let head = GitVcs.head_revision(&fx.store).unwrap();
-        let proof = DestroyProof::landed(
-            &GitVcs,
-            &fx.store,
-            Site::Local,
-            &RawRefName::new("spare"),
-            &[head],
-        )
-        .unwrap()
-        .expect("spare sits where the repo's head does");
+        let proof = DestroyProof::landed(&GitVcs, &fx.store, &RawRefName::new("spare"), &[head])
+            .unwrap()
+            .expect("spare sits where the repo's head does");
         let destroyed = crate::vcs::destroy(&GitVcs, proof);
         finishing.join().unwrap();
 

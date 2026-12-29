@@ -7772,31 +7772,33 @@ pub fn land_retire_from_the_primary_deletes_what_landed() -> Scenario {
     scenario("land --retire from the primary deletes what landed", steps)
 }
 
-/// `land --retire` from the primary killed once the feature's branches went and
-/// before their record did: `--continue` drops it.
-pub fn a_retire_from_the_primary_killed_before_the_record_went_is_continued() -> Scenario {
+/// `land --retire` from the primary killed once the feature's branches went:
+/// their record went with them, and `--continue` ends the landing.
+pub fn a_retire_from_the_primary_killed_once_the_feature_went_is_continued() -> Scenario {
     let mut steps = two_member_feature_in_primary();
     steps.extend([
-        Step::rwv_paused(&a(), &["land", "--retire"], "records-write", "retiring"),
+        Step::rwv_paused(&a(), &["land", "--retire"], "ending", "retiring"),
         Step::git(
             &a(),
             Repo::Proj,
             &["rev-parse", "--verify", "-q", "refs/heads/feat-x"],
         )
-        .expect(Exit::Code(1)),
+        .expect(Exit::Code(1))
+        .claim(Claim::RecordIs {
+            machine: Machine::A,
+            branch: "feat-x",
+            record: None,
+        }),
         Step::kill("retiring"),
         Step::rwv(&a(), &["land", "--continue"])
             .expect(Exit::Succeeds)
-            .may_rewrite(&[Repo::App, Repo::Lib])
-            .claim(Claim::OutputContains("dropped the record of feat-x"))
-            .claim(Claim::RecordIs {
-                machine: Machine::A,
-                branch: "feat-x",
-                record: None,
-            }),
+            .may_rewrite(&[Repo::App, Repo::Lib]),
+        Step::rwv(&a(), &["status"])
+            .expect(Exit::Succeeds)
+            .claim(Claim::OutputLacks("--continue")),
     ]);
     scenario(
-        "a retire from the primary killed before the record went",
+        "a retire from the primary killed once the feature went",
         steps,
     )
 }
@@ -9009,9 +9011,8 @@ fn seat_recorded(seat: &str, recorded: bool) -> Claim {
 /// `records-local-writers`: eight seats created at once on one machine, all
 /// but the last held before their records compare-and-swap, each losing it
 /// and retrying, every record kept; then retires whose drops race a create,
-/// the drop retried against the winner's write and dropping only what is
-/// gone. Four seats then land `--retire` at once, three held in their
-/// retires' record writes while the fourth lands and retires: each landing
+/// each dropping only its own. Four seats then land `--retire` at once, three
+/// held once their checkouts went while the fourth lands and retires: each landing
 /// waits only on the claim on `main`, which a landing gives up once `main`'s
 /// workspace took its last fast-forward, so none refuses on another's lease,
 /// and every landing and every drop is kept.
@@ -9058,7 +9059,7 @@ pub fn records_local_writers() -> Scenario {
         steps.push(Step::rwv_paused(
             &ww(seat),
             &["land", "--history", "linear", "--retire"],
-            "records-write",
+            "workweave-delete-checkouts-gone",
             Box::leak(format!("retire-{seat}").into_boxed_str()),
         ));
         if seat == "s1" {
@@ -9205,22 +9206,16 @@ pub fn a_landing_waits_on_another_landings_claim() -> Scenario {
     )
 }
 
-/// `records-local-writers`, a drop racing a create: `branch create` makes
-/// its branch before it writes the record, so a drop that judges between
-/// the two finds the branch; and a create that re-records a name whose stale
-/// entry already holds the same value still commits, so a drop judged
-/// before that branch existed loses its compare-and-swap and keeps the
-/// entry.
-pub fn records_drop_races_create() -> Scenario {
-    let recorded = |branch: &'static str| Claim::RecordIs {
-        machine: Machine::A,
-        branch,
-        record: Some(feature_onto("main", Mode::Declared)),
-    };
+/// `records-local-writers`, a create racing a drop: a landing retires its
+/// seat, record and all, while `branch create` has made its branch and is about
+/// to write the record. Both stand.
+pub fn records_create_races_drop() -> Scenario {
     scenario(
-        "records drop races create",
+        "records create races drop",
         vec![
+            create("s1"),
             create("s2"),
+            Step::commit(&ww("s1"), Repo::App, "s1-app"),
             Step::rwv_paused(
                 &ww("s2"),
                 &["branch", "create", "fresh", "--target", "main"],
@@ -9232,38 +9227,18 @@ pub fn records_drop_races_create() -> Scenario {
                 Repo::Proj,
                 &["rev-parse", "--verify", "-q", "refs/heads/fresh"],
             ),
-            Step::release("create-fresh")
-                .expect(Exit::Succeeds)
-                .claim(recorded("fresh")),
-            Step::rwv(
-                &a(),
-                &[
-                    "workweave",
-                    "create",
-                    "--project",
-                    "proj",
-                    "s1",
-                    "--new-branch",
-                    "feat-1",
-                ],
-            )
-            .expect(Exit::Succeeds),
-            Step::commit(&ww("s1"), Repo::App, "s1-app"),
-            Step::rwv_paused(
-                &ww("s1"),
-                &["land", "--retire"],
-                "records-write",
-                "retire-s1",
-            ),
-            Step::rwv(
-                &ww("s2"),
-                &["branch", "create", "feat-1", "--target", "main"],
-            )
-            .expect(Exit::Succeeds),
-            Step::release("retire-s1")
+            Step::rwv(&ww("s1"), &["land", "--history", "linear", "--retire"])
                 .expect(Exit::Succeeds)
                 .claim(Claim::WorkweaveGone(ww("s1")))
-                .claim(recorded("feat-1")),
+                .claim(seat_recorded("s1", false)),
+            Step::release("create-fresh")
+                .expect(Exit::Succeeds)
+                .claim(Claim::RecordIs {
+                    machine: Machine::A,
+                    branch: "fresh",
+                    record: Some(feature_onto("main", Mode::Declared)),
+                })
+                .claim(seat_recorded("s1", false)),
         ],
     )
 }
@@ -33327,16 +33302,14 @@ pub fn schema_history() -> Scenario {
 pub enum CrashVerb {
     BranchCreate,
     BranchRename,
-    BranchDelete,
     SetMode,
     MemberSetBranch,
 }
 
 impl CrashVerb {
-    pub const ALL: [CrashVerb; 5] = [
+    pub const ALL: [CrashVerb; 4] = [
         CrashVerb::BranchCreate,
         CrashVerb::BranchRename,
-        CrashVerb::BranchDelete,
         CrashVerb::SetMode,
         CrashVerb::MemberSetBranch,
     ];
@@ -33354,10 +33327,6 @@ impl CrashVerb {
             CrashVerb::BranchRename | CrashVerb::SetMode => {
                 vec![Step::rwv(&a(), &["branch", "create", "feat"]).expect(Exit::Succeeds)]
             }
-            CrashVerb::BranchDelete => vec![
-                Step::rwv(&a(), &["branch", "create", "feat"]).expect(Exit::Succeeds),
-                Step::rwv(&a(), &["switch", "main"]).expect(Exit::Succeeds),
-            ],
         }
     }
 
@@ -33365,7 +33334,6 @@ impl CrashVerb {
         match self {
             CrashVerb::BranchCreate => vec!["branch", "create", "feat"],
             CrashVerb::BranchRename => vec!["branch", "rename", "feat2"],
-            CrashVerb::BranchDelete => vec!["branch", "delete", "feat", "--discard-unlanded"],
             CrashVerb::SetMode => vec!["branch", "set-mode", "feat", "declared"],
             CrashVerb::MemberSetBranch => vec!["member", "set-branch", LIB, "dev"],
         }
@@ -33402,19 +33370,6 @@ impl CrashVerb {
                         branch: "feat2",
                         record: feat_x_record(),
                     }),
-            ],
-            CrashVerb::BranchDelete => vec![
-                status(Claim::OutputLacks("alignment")),
-                Step::rwv(&a(), &args)
-                    .expect(Exit::Succeeds)
-                    .claim(Claim::RecordIs {
-                        machine: Machine::A,
-                        branch: "feat",
-                        record: None,
-                    }),
-                Step::rwv(&a(), &["doctor", "--all"])
-                    .expect(Exit::Succeeds)
-                    .claim(Claim::OutputLacks("stale-branch-record")),
             ],
             CrashVerb::SetMode => vec![
                 status(Claim::OutputContains(

@@ -8,7 +8,7 @@ use crate::vcs::{
     BackupSource, BranchFacts, BranchMove, CommitId, DestroyProof, Effect, Expect, Kept,
     MoveWarrant, Named, On, OtherKind, OtherRef, Publish, Pushed, RawRefName, Registered,
     RemoteFacts, RemoteHandle, RemoteRoles, RemoteTracking, Replace, SavepointDrop, SavepointEntry,
-    SavepointFiling, Site, StoreId, StoreView, Unclaimed, Upstream, VcsError,
+    SavepointFiling, StoreId, StoreView, Unclaimed, Upstream, VcsError,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -42,7 +42,7 @@ pub(super) enum Dropped {
 
 impl GitVcs {
     pub(super) fn store_view(run_in: &Path) -> Result<StoreView, VcsError> {
-        let settings = Self::settings(run_in)?;
+        let mut settings = Self::settings(run_in)?;
         let remote_names: Vec<String> = settings.remotes.keys().cloned().collect();
         let mut remotes: Vec<RemoteFacts> = settings
             .remotes
@@ -97,22 +97,18 @@ impl GitVcs {
                 return Err(unreadable(run_in, line));
             };
             if let Some(name) = refname.strip_prefix(LOCAL_BRANCH_NAMESPACE) {
-                let own = settings.branches.get(name);
+                let own = settings.branches.remove(name);
+                let own = own.as_ref();
                 branches.insert(
                     RawRefName::new(name),
                     BranchFacts {
                         tip,
                         takes_in_from: own.and_then(BranchSettings::upstream),
                         takes_in_from_local: own.and_then(BranchSettings::local_upstream),
-                        publishes_to: own
-                            .and_then(|b| b.push_remote.clone())
-                            .or_else(|| settings.push_default.clone())
-                            .or_else(|| {
-                                own.filter(|b| b.merge.is_none())
-                                    .and_then(|b| b.remote.clone())
-                            })
-                            .filter(|name| name != ".")
-                            .map(RemoteHandle::new),
+                        publishes_to: BranchSettings::publishes_to(
+                            own,
+                            settings.push_default.as_ref(),
+                        ),
                     },
                 );
             } else if let Some(tracked) = refname.strip_prefix(REMOTE_TRACKING_ROOT) {
@@ -181,7 +177,13 @@ impl GitVcs {
         let roles = RemoteRoles {
             new_branches_from: configured(&settings.default_remote),
             url_remote: configured(&settings.url_remote),
+            published_to: settings.push_default.clone().map(RemoteHandle::new),
         };
+        let gone = settings.branches.iter().filter_map(|(name, own)| {
+            let told = BranchSettings::publishes_to(Some(own), settings.push_default.as_ref());
+            let told = told.or_else(|| own.upstream().map(|upstream| upstream.remote));
+            Some((RawRefName::new(name.clone()), told?))
+        });
         Ok(StoreView {
             branches,
             remotes,
@@ -190,6 +192,7 @@ impl GitVcs {
             others: Self::others(run_in, unclassified)?,
             roles,
             linked_writes: Vec::new(),
+            gone_published_to: gone.collect(),
         })
     }
 
@@ -837,9 +840,9 @@ impl GitVcs {
                 stderr,
             )
         };
-        if subject.site != &Site::Local || handle::open_store(proof.store())?.id() != store {
+        if handle::open_store(proof.store())?.id() != store {
             return Err(refused(format!(
-                "the proof is about {}, not this store's local branch",
+                "the proof is about {}, not this store's branch",
                 proof.describe()
             )));
         }
@@ -866,12 +869,8 @@ impl GitVcs {
         }
     }
 
-    pub(super) fn push(
-        store: &StoreId,
-        run_in: &Path,
-        p: Publish,
-    ) -> Result<(Pushed, Effect), VcsError> {
-        let (remote, branch, words) = Self::push_words(store, run_in, &p)?;
+    pub(super) fn push(run_in: &Path, p: Publish) -> Result<(Pushed, Effect), VcsError> {
+        let (remote, branch, words) = Self::push_words(&p);
         let sent = Self::run_push(&words, run_in)?;
         let copy = Self::ref_tip(run_in, &super::remote_tracking(&remote, branch.as_str()))?;
         let effect = Effect::Copies {
@@ -881,17 +880,13 @@ impl GitVcs {
         Ok((sent, effect))
     }
 
-    pub(super) fn tags_with(
-        store: &StoreId,
-        run_in: &Path,
-        p: &Publish,
-    ) -> Result<Vec<String>, VcsError> {
+    pub(super) fn tags_with(run_in: &Path, p: &Publish) -> Result<Vec<String>, VcsError> {
         let follows = ["config", "--type=bool", "--get", "push.followTags"];
         let follows = Self::run_or_absent(follows, run_in, super::Absent::ConfigKey)?;
         if follows.is_none_or(|follows| follows.trim() != "true") {
             return Ok(Vec::new());
         }
-        let (_, _, words) = Self::push_words(store, run_in, p)?;
+        let (_, _, words) = Self::push_words(p);
         let asks = ["--dry-run", "--no-verify"].map(str::to_owned);
         Ok(Self::run_push(&[&asks[..], &words].concat(), run_in)?.tags)
     }
@@ -942,53 +937,20 @@ impl GitVcs {
     /// The remote and the branch there that `p` writes, and `git push`'s words for
     /// it.
     fn push_words(
-        store: &StoreId,
-        run_in: &Path,
-        p: &Publish,
-    ) -> Result<(RemoteHandle, RawRefName, Vec<String>), VcsError> {
-        let (remote, branch, lease, refspec) = match p {
-            Publish::Tip { remote, r, replace } => {
-                let branch = local_branch(r.name().as_str());
-                let lease = match replace {
-                    Replace::FastForwardOnly => None,
-                    Replace::Leased(lease) => Some(format!(
-                        "--force-with-lease={branch}:{}",
-                        lease.expected().id()
-                    )),
-                };
-                let refspec = format!("{}:{branch}", r.commit().id().as_str());
-                (remote, r.name(), lease, refspec)
-            }
-            Publish::Gone(proof) => {
-                let Some(subject) = proof.branch_subject() else {
-                    return Err(VcsError::command_failed(
-                        vec!["push".to_owned()],
-                        run_in,
-                        format!("the proof is about {}, not a branch", proof.describe()),
-                    ));
-                };
-                let Site::Remote(remote) = subject.site else {
-                    return Err(VcsError::command_failed(
-                        vec!["push".to_owned()],
-                        run_in,
-                        format!("the proof is about {}, not a remote's", proof.describe()),
-                    ));
-                };
-                if handle::open_store(proof.store())?.id() != store {
-                    return Err(VcsError::command_failed(
-                        vec!["push".to_owned()],
-                        run_in,
-                        format!("the proof is about {}, in another store", proof.describe()),
-                    ));
-                }
-                let branch = local_branch(subject.branch.as_str());
-                let lease = format!("--force-with-lease={branch}:{}", subject.tip.id());
-                (remote, subject.branch, Some(lease), format!(":{branch}"))
-            }
+        Publish { remote, r, replace }: &Publish,
+    ) -> (RemoteHandle, RawRefName, Vec<String>) {
+        let branch = local_branch(r.name().as_str());
+        let lease = match replace {
+            Replace::FastForwardOnly => None,
+            Replace::Leased(lease) => Some(format!(
+                "--force-with-lease={branch}:{}",
+                lease.expected().id()
+            )),
         };
         let mut words: Vec<String> = lease.into_iter().collect();
+        let refspec = format!("{}:{branch}", r.commit().id().as_str());
         words.extend([remote.name().to_owned(), refspec]);
-        Ok((remote.clone(), branch.clone(), words))
+        (remote.clone(), r.name().clone(), words)
     }
 }
 
@@ -999,6 +961,17 @@ fn spelled(upstream: Option<&Upstream>) -> String {
 }
 
 impl BranchSettings {
+    /// Where the branch was told to publish, apart from the remote it takes in
+    /// from.
+    fn publishes_to(own: Option<&Self>, by_default: Option<&String>) -> Option<RemoteHandle> {
+        let without_a_branch = || own.filter(|own| own.merge.is_none())?.remote.as_ref();
+        own.and_then(|own| own.push_remote.as_ref())
+            .or(by_default)
+            .or_else(without_a_branch)
+            .filter(|name| *name != ".")
+            .map(|name| RemoteHandle::new(name.clone()))
+    }
+
     fn upstream(&self) -> Option<Upstream> {
         match (&self.remote, &self.merge) {
             (Some(remote), Some(merge)) if remote != "." => merge
@@ -1591,15 +1564,9 @@ mod tests {
         let (_tmp, main, a, _b) = store_with(&["side"]);
         let (_other_tmp, other, other_a, _) = store_with(&["side"]);
         let landed = |dir: &Path, onto: &CommitId| {
-            crate::vcs::DestroyProof::landed(
-                &GitVcs,
-                dir,
-                crate::vcs::Site::Local,
-                &name("side"),
-                &[onto.clone().into()],
-            )
-            .unwrap()
-            .unwrap()
+            crate::vcs::DestroyProof::landed(&GitVcs, dir, &name("side"), &[onto.clone().into()])
+                .unwrap()
+                .unwrap()
         };
         let foreign = landed(&other, &other_a);
         assert!(store(&main).move_branch(BranchMove::Gone(foreign)).is_err());
@@ -1655,15 +1622,10 @@ mod tests {
     fn a_deletion_whose_config_cleanup_fails_still_says_the_branch_is_gone() {
         let (_tmp, main, a, _b) = store_with(&["side"]);
         git(&main, &["config", "branch.side.merge", "refs/heads/main"]);
-        let proof = crate::vcs::DestroyProof::landed(
-            &GitVcs,
-            &main,
-            crate::vcs::Site::Local,
-            &name("side"),
-            &[a.clone().into()],
-        )
-        .unwrap()
-        .unwrap();
+        let proof =
+            crate::vcs::DestroyProof::landed(&GitVcs, &main, &name("side"), &[a.clone().into()])
+                .unwrap()
+                .unwrap();
         let lock = main.join(".git/config.lock");
         std::fs::write(&lock, "").unwrap();
         let failed = store(&main).move_branch(BranchMove::Gone(proof));
@@ -1709,7 +1671,7 @@ mod tests {
             &GitVcs,
             &crate::views::Views::new(),
             &clone,
-            |claim| Ok(store(&clone).fetch(claim, None, crate::vcs::Tags::Taken, None)?),
+            |claim| Ok(store(&clone).fetch(claim, None, crate::vcs::Tags::Taken)?),
         )
         .unwrap();
         view.apply(&fetched);
@@ -1756,7 +1718,7 @@ mod tests {
             &GitVcs,
             &crate::views::Views::new(),
             &clone,
-            |claim| Ok(store(&clone).fetch(claim, None, crate::vcs::Tags::Taken, None)?),
+            |claim| Ok(store(&clone).fetch(claim, None, crate::vcs::Tags::Taken)?),
         )
         .unwrap();
         let Effect::Many(effects) = &fetched else {
@@ -1818,7 +1780,7 @@ mod tests {
             &GitVcs,
             &crate::views::Views::new(),
             &clone,
-            |claim| Ok(store(&clone).fetch(claim, None, crate::vcs::Tags::Taken, None)?),
+            |claim| Ok(store(&clone).fetch(claim, None, crate::vcs::Tags::Taken)?),
         );
         std::fs::remove_file(&blocker).unwrap();
         let refusal = match failed.unwrap_err().downcast::<VcsError>() {
@@ -1894,7 +1856,7 @@ mod tests {
             b.clone().into(),
         );
         let (_, pushed) = store(&clone)
-            .push(crate::vcs::Publish::Tip {
+            .push(crate::vcs::Publish {
                 remote: origin.clone(),
                 r: out,
                 replace: Replace::FastForwardOnly,
@@ -1904,22 +1866,6 @@ mod tests {
         assert_eq!(view, GitVcs::store_view(&clone).unwrap());
         assert_eq!(view.copy(&origin, &name("out")), Some(&b));
 
-        let proof = crate::vcs::DestroyProof::landed(
-            &GitVcs,
-            &clone,
-            Site::Remote(origin.clone()),
-            &name("side"),
-            &[a.clone().into()],
-        )
-        .unwrap()
-        .unwrap();
-        let (_, gone) = store(&clone)
-            .push(crate::vcs::Publish::Gone(proof))
-            .unwrap();
-        view.apply(&gone);
-        assert_eq!(view, GitVcs::store_view(&clone).unwrap());
-        assert_eq!(view.copy(&origin, &name("side")), None);
-
         git(&clone, &["config", "--unset-all", "remote.origin.fetch"]);
         git(&clone, &["branch", "-q", "unseen", a.as_str()]);
         let mut view = GitVcs::store_view(&clone).unwrap();
@@ -1928,7 +1874,7 @@ mod tests {
             a.clone().into(),
         );
         let (_, pushed) = store(&clone)
-            .push(crate::vcs::Publish::Tip {
+            .push(crate::vcs::Publish {
                 remote: origin.clone(),
                 r: unseen,
                 replace: Replace::FastForwardOnly,

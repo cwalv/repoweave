@@ -339,6 +339,15 @@ impl crate::vcs::StoreOps for FakeStore {
         unsupported("keep")
     }
 
+    fn name_kept_as(
+        &self,
+        _source: &BackupSource,
+        _tip: &crate::vcs::CommitId,
+        _mark: Option<RestorePointMark>,
+    ) -> Result<crate::vcs::BackupName, VcsError> {
+        unsupported("name_kept_as")
+    }
+
     fn drop_backup(
         &self,
         _w: crate::vcs::BackupWitness,
@@ -393,6 +402,14 @@ impl crate::vcs::StoreOps for FakeStore {
         unsupported("ask_remote")
     }
 
+    fn branches_at(
+        &self,
+        _remote: &RemoteHandle,
+        _names: Option<&[RawRefName]>,
+    ) -> Result<Result<BTreeMap<RawRefName, crate::vcs::BranchAtRemote>, String>, VcsError> {
+        unsupported("branches_at")
+    }
+
     fn bring_commits(
         &self,
         _remote: &RemoteHandle,
@@ -407,7 +424,6 @@ impl crate::vcs::StoreOps for FakeStore {
         _claim: &crate::fetch_claim::FetchClaim,
         _only: Option<&[RemoteHandle]>,
         _tags: crate::vcs::Tags,
-        _pruned: Option<&RawRefName>,
     ) -> Result<(crate::vcs::PruningFetch, crate::vcs::Effect), VcsError> {
         unsupported("fetch")
     }

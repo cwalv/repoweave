@@ -26,16 +26,18 @@ use crate::state_file::{StateFile, StatePath};
 use crate::sync::CLONES_ANSWER_WITHIN;
 use crate::vcs::{
     BackupSource, CommitId, FetchedFrom, HeldAlone, HeldKind, MadeFrom, RawRefName, RemoteHandle,
-    RestorePointMark, RunRemoves, Vcs, VcsError,
+    RestorePointMark, RunRemoves, StoreView, Vcs, VcsError,
 };
 use crate::views::Views;
 use crate::workspace::{project_dir, project_rel_dir, WorkspaceSession};
 use anyhow::Context;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// Everything that goes, each thing with what is to become of it.
+#[derive(Clone)]
 pub(crate) struct Judged {
     pub(crate) plan: Removal,
     pub(crate) facts: Facts,
@@ -122,6 +124,9 @@ pub struct Removal {
     /// The members in which live branches of the weave declare the feature's
     /// branch, so that it is theirs, each with who does.
     pub(crate) declared: BTreeMap<RepoPath, Vec<String>>,
+    /// The copies of the feature's branch whose remote has said that it has no such
+    /// branch: they go with it.
+    pub(crate) gone_at_remotes: BTreeSet<RemoteBranchAt>,
     pub branches: Vec<BranchGoes>,
     pub at_remotes: Vec<RemoteGoes>,
     /// The restore points of rebases that go with those branches.
@@ -149,6 +154,8 @@ pub(crate) struct Home {
     pub(crate) store: StoreAt,
     pub(crate) url_remote: Option<RemoteHandle>,
     pub(crate) lands_into: Vec<RawRefName>,
+    /// Where each ref stood that the feature's branch is judged by.
+    pub(crate) stood: BTreeMap<RefAt, Option<CommitId>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -433,12 +440,18 @@ impl Removal {
                 continue;
             };
             let view = views.store(vcs, &dir)?;
+            let mut judged_by: Vec<RawRefName> = lands_into.clone();
+            judged_by.push(name.clone());
+            if matches!(repo, RepoOperand::Project(_)) {
+                judged_by.push(RawRefName::new(vcs.project(&dir)?.records_branch()));
+            }
             self.homes.push(Home {
                 repo: repo.clone(),
                 dir: dir.clone(),
                 store: store.clone(),
                 url_remote: url_remote.clone(),
                 lands_into: lands_into.clone(),
+                stood: stood(&view, &store, &judged_by),
             });
             let at = BranchAt {
                 store: store.clone(),
@@ -446,6 +459,14 @@ impl Removal {
             };
             let deletes = asked.remote_deletes;
             let mut copies = view.copies_of(&name);
+            copies.retain(|copy| {
+                let copy = RemoteBranchAt {
+                    store: store.clone(),
+                    remote: copy.remote.clone(),
+                    branch: name.clone(),
+                };
+                !self.gone_at_remotes.contains(&copy)
+            });
             let is_named = deletes.unlanded.contains(&repo);
             if deletes.landed || is_named {
                 let target = view.push_target(&name, url_remote.as_ref());
@@ -490,6 +511,35 @@ impl Removal {
         }
         Ok(())
     }
+}
+
+/// Where `view` has each of `names`, and each copy of one, or that there is none.
+fn stood(
+    view: &StoreView,
+    store: &StoreAt,
+    names: &[RawRefName],
+) -> BTreeMap<RefAt, Option<CommitId>> {
+    let mut stood = BTreeMap::new();
+    for name in names {
+        let branch = BranchAt {
+            store: store.clone(),
+            branch: name.clone(),
+        };
+        stood.insert(RefAt::Branch(branch), view.tip(name).cloned());
+        let its_own = view.takes_in_from(name).map(|upstream| &upstream.branch);
+        for remote in &view.remotes {
+            for branch in std::iter::once(name).chain(its_own) {
+                let copy = RemoteBranchAt {
+                    store: store.clone(),
+                    remote: remote.handle.clone(),
+                    branch: branch.clone(),
+                };
+                let tip = remote.copies.get(branch).cloned();
+                stood.insert(RefAt::RemoteCopy(copy), tip);
+            }
+        }
+    }
+    stood
 }
 
 /// The note that a removal of what stands at `root` is on its way, by which one
@@ -1006,8 +1056,13 @@ impl<'a> Reader<'a> {
         if refs.is_empty() {
             return;
         }
-        let locks = weave::live_locks(self.asked.primary, self.asked.project);
-        let locks = locks.map_err(|e| format!("{e:#}"));
+        let read = OnceCell::new();
+        let (primary, of) = (self.asked.primary, self.asked.project);
+        let locks = || {
+            let all = weave::live_locks(primary, of).map_err(|e| format!("{e:#}"));
+            let all = read.get_or_init(|| all).as_deref();
+            all.map_err(|why| crate::untokened!(EnvironmentPassthrough, "{why}"))
+        };
         let records = records.map_err(|e| format!("{e:#}"));
         let project = project_dir(&self.asked.primary.0, self.asked.project);
         let project = store_at(self.asked.vcs, &project).ok().flatten();
@@ -1027,14 +1082,13 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn on_ref(
+    fn on_ref<'l>(
         &mut self,
         at: &RefAt,
-        locks: &Result<Vec<LiveLock>, String>,
+        locks: &dyn Fn() -> anyhow::Result<&'l [LiveLock]>,
         records: &Result<View, String>,
         project: Option<&StoreAt>,
     ) -> Result<super::facts::OnRef, String> {
-        let locks = locks.as_ref().map_err(String::clone)?;
         let records = match Some(at.store()) == project {
             true => Some(records.as_ref().map_err(String::clone)?),
             false => None,
@@ -1133,6 +1187,7 @@ mod tests {
             clones: Vec::new(),
             homes: Vec::new(),
             declared: BTreeMap::new(),
+            gone_at_remotes: BTreeSet::new(),
             branches: vec![BranchGoes {
                 at: BranchAt {
                     store: store.clone(),

@@ -207,7 +207,7 @@ fn fetch_adding(
         if let Some(absent) = add {
             views.store_write(vcs, dir, |store, _| store.add_remote(absent))?;
         }
-        fetch_under(claim, vcs, views, dir, None, tags, None)
+        fetch_under(claim, vcs, views, dir, None, tags)
     })
 }
 
@@ -288,11 +288,10 @@ fn fetch_under(
     dir: &Path,
     only: Option<&[crate::vcs::RemoteHandle]>,
     tags: Tags,
-    pruned: Option<&crate::vcs::RawRefName>,
 ) -> anyhow::Result<Fetched> {
     let before = views.store(vcs, dir)?;
     let (mut fetch, effect) = views.store_write(vcs, dir, |store, _| {
-        let (fetch, effect) = store.fetch(claim, only, tags, pruned)?;
+        let (fetch, effect) = store.fetch(claim, only, tags)?;
         Ok(((fetch, effect.clone()), effect))
     })?;
     for gone in &fetch.branches_gone {
@@ -422,22 +421,7 @@ pub(crate) fn pruning_fetch_of(
 ) -> anyhow::Result<Fetched> {
     FetchClaim::hold(vcs, views, dir, |claim| {
         views.waited_over(&[dir.to_path_buf()]);
-        fetch_under(claim, vcs, views, dir, Some(remotes), Tags::Left, None)
-    })
-}
-
-/// A fetch from `remotes` that prunes the copies of `branch` alone.
-pub(crate) fn fetch_before_deleting(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dir: &Path,
-    remotes: &[crate::vcs::RemoteHandle],
-    branch: &crate::vcs::RawRefName,
-) -> anyhow::Result<Fetched> {
-    FetchClaim::hold(vcs, views, dir, |claim| {
-        views.waited_over(&[dir.to_path_buf()]);
-        let remotes = Some(remotes);
-        fetch_under(claim, vcs, views, dir, remotes, Tags::Left, Some(branch))
+        fetch_under(claim, vcs, views, dir, Some(remotes), Tags::Left)
     })
 }
 

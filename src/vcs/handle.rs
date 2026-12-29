@@ -133,6 +133,14 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
         mark: Option<RestorePointMark>,
     ) -> Result<(BackupWitness, Effect), VcsError>;
 
+    /// The name [`StoreOps::keep`] would give the restore point, writing nothing.
+    fn name_kept_as(
+        &self,
+        source: &BackupSource,
+        tip: &CommitId,
+        mark: Option<RestorePointMark>,
+    ) -> Result<BackupName, VcsError>;
+
     /// Drop the restore point `w` names, only while it still holds the tip it was
     /// read at and `proof` is about it. Refuses `HeldBy` while a checkout's
     /// marker or record names it, whatever the proof. The pin rule is the
@@ -173,6 +181,14 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
         by: Option<std::time::Instant>,
     ) -> Result<super::RemoteRefs, VcsError>;
 
+    /// Where `remote` has its branches now, or `names` of them, and what it said
+    /// where it gave no answer. Writes nothing.
+    fn branches_at(
+        &self,
+        remote: &RemoteHandle,
+        names: Option<&[RawRefName]>,
+    ) -> Result<Result<BTreeMap<RawRefName, super::BranchAtRemote>, String>, VcsError>;
+
     /// Bring the store the commits `ids`, which `remote` answered that it has,
     /// moving no ref and recording nothing; `by` as in [`StoreOps::ask_remote`].
     fn bring_commits(
@@ -187,14 +203,12 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     /// as `tags` says: no local branch and no checkout moves. A copy whose new tip does not
     /// descend from its old one keeps the old tip as a restore point marked
     /// superseded. `claim` is the proof that no other rwv fetches into this
-    /// store meanwhile. With `pruned`, every tag is left, and no copy is pruned
-    /// but that of this branch.
+    /// store meanwhile.
     fn fetch(
         &self,
         claim: &crate::fetch_claim::FetchClaim,
         only: Option<&[RemoteHandle]>,
         tags: crate::vcs::Tags,
-        pruned: Option<&RawRefName>,
     ) -> Result<(PruningFetch, Effect), VcsError>;
 
     /// Move each of `tags` to the commit its remote has, which a fetch left

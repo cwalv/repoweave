@@ -11,7 +11,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use anyhow::Context;
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -24,13 +23,24 @@ use crate::push_branch::{newer_of_branch_and_upstream, upstream_copy, NewerOfBra
 use crate::records::{BranchName, Lookup, Mode, Store};
 use crate::vcs::CommitId;
 use crate::vcs::{
-    project_vcs, vcs_for, DestroyProof, Range, RawRefName, RemoteHandle, RemoteTip,
-    ResolvedRevisionId, Site, Vcs, VcsError,
+    project_vcs, vcs_for, Range, RawRefName, RemoteHandle, RemoteTip, ResolvedRevisionId, Vcs,
+    VcsError,
 };
-use crate::whose::change::{BranchAt, RefAt, RootAt, StoreAt, Thing, Words};
+use crate::whose::change::{BranchAt, RemoteBranchAt, RootAt, StoreAt, Words};
 use crate::whose::removal::{Asked, Home, Judged, Removal, Said};
 use crate::whose::{said, Hold, Verdict};
 use crate::workspace::project_dir;
+
+mod planned;
+mod remotes;
+
+pub(crate) use planned::drop_record_alone;
+
+const LOCAL: &str = "local";
+
+fn at_remote(remote: &RemoteHandle) -> String {
+    format!("remote {remote}")
+}
 
 /// Why a branch that belongs survived the rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
@@ -51,8 +61,7 @@ pub enum Reason {
     CheckedOut,
     /// What it holds or what stands on it could not be read.
     Unread,
-    /// A remote it has a copy on could not be fetched, or did not take the
-    /// delete.
+    /// Its remote did not take the delete, or nothing says whether it did.
     Unconfirmed,
 }
 
@@ -92,6 +101,8 @@ pub struct Deleted {
 pub struct Survivor {
     pub path: String,
     pub branch: String,
+    /// Where it was left: `local`, or `remote <name>`.
+    pub site: String,
     pub reason: Reason,
     /// What the reason rests on: the commits, the locks, the remote's cause.
     pub detail: Vec<String>,
@@ -133,11 +144,15 @@ pub struct Outcome {
     pub published: Vec<Published>,
     /// Branches whose records the drop rule removed.
     pub records_dropped: Vec<String>,
+    /// A branch stays that was asked to go and is told of elsewhere than under
+    /// `survivors`.
+    #[serde(skip)]
+    pub stays_though_asked: bool,
 }
 
 impl Outcome {
     pub fn left_something(&self) -> bool {
-        !self.survivors.is_empty()
+        self.stays_though_asked || !self.survivors.is_empty()
     }
 
     /// Each branch deleted after a restore point, once: a local branch and its push
@@ -251,8 +266,12 @@ impl Outcome {
             );
         }
         for survivor in &self.survivors {
+            let site = match survivor.site.as_str() {
+                LOCAL => String::new(),
+                site => format!(" ({site})"),
+            };
             eprintln!(
-                "left: {} {}: {}",
+                "left: {} {}{site}: {}",
                 survivor.path,
                 survivor.branch,
                 survivor.reason.token()
@@ -293,6 +312,7 @@ impl RemoteDeletes {
     }
 }
 
+#[derive(Clone)]
 pub struct Request<'a> {
     pub primary: &'a Path,
     pub project: &'a ProjectName,
@@ -306,6 +326,7 @@ pub struct Request<'a> {
 struct Repo {
     operand: RepoOperand,
     dir: PathBuf,
+    store: StoreAt,
     vcs: Box<dyn Vcs>,
     url_remote: Option<RemoteHandle>,
     member: Option<RepoPath>,
@@ -314,15 +335,12 @@ struct Repo {
 
 const A_MEMBERS_STAYS: &str = "a member branch that belongs to it survives";
 
-fn is_a_pin(hold: &Hold) -> bool {
-    matches!(hold, Hold::PinnedBy { .. })
-}
-
 impl Repo {
     fn at(home: &Home) -> Self {
         Self {
             operand: home.repo.clone(),
             dir: home.dir.clone(),
+            store: home.store.clone(),
             vcs: project_vcs(),
             url_remote: home.url_remote.clone(),
             member: match &home.repo {
@@ -344,10 +362,11 @@ pub struct Rule<'a> {
     branch_name: RawRefName,
     repos: Vec<Repo>,
     w_record_mode: Option<Mode>,
+    gone_at_remotes: BTreeSet<RemoteBranchAt>,
     unconfirmed: Unconfirmed,
 }
 
-/// The remotes that could not be fetched, each with the cause, by the clone they
+/// The remotes that gave no answer, each with the cause, by the clone they
 /// are of.
 type Unconfirmed = BTreeMap<PathBuf, BTreeMap<String, String>>;
 
@@ -593,6 +612,16 @@ pub(crate) fn delete_branch(
     views: &crate::views::Views,
     request: Request,
 ) -> anyhow::Result<Outcome> {
+    delete_branch_with(views, request, &|| ())
+}
+
+/// [`delete_branch`], where `meanwhile` happens once it is judged and before
+/// anything of it is planned.
+fn delete_branch_with(
+    views: &crate::views::Views,
+    request: Request,
+    meanwhile: &dyn Fn(),
+) -> anyhow::Result<Outcome> {
     let vcs = project_vcs();
     let primary = RootAt(request.primary.into());
     let asked = Asked {
@@ -614,7 +643,8 @@ pub(crate) fn delete_branch(
     let judged = Judged::of(plan, facts, words);
     let mut rule = Rule::over(views, request, &judged.plan)?;
     let (judged, _) = rule.settled(views, &asked, &said, judged)?;
-    rule.take(views, &judged.plan, &judged.verdicts)
+    meanwhile();
+    rule.carried_out(views, &asked, &said, judged)
 }
 
 impl<'a> Rule<'a> {
@@ -634,6 +664,7 @@ impl<'a> Rule<'a> {
             repos: plan.homes.iter().map(Repo::at).collect(),
             request,
             w_record_mode,
+            gone_at_remotes: BTreeSet::new(),
             unconfirmed: Unconfirmed::new(),
         };
         rule.judge_flags()?;
@@ -653,13 +684,29 @@ impl<'a> Rule<'a> {
         if !judged.waits_for_remotes() && !self.request.remote_deletes.any() {
             return Ok((judged, false));
         }
-        self.unconfirmed = self.fetch(views)?;
+        let told = self.ask_remotes(views)?;
+        self.takes_in(&told)?;
+        self.unconfirmed = told.unconfirmed;
+        let mut judged = judged;
+        judged.plan.gone_at_remotes = told.gone;
+        Ok((self.judged_anew(views, asked, said, &judged)?, true))
+    }
+
+    /// `judged` with its branches as they stand now.
+    fn judged_anew(
+        &self,
+        views: &crate::views::Views,
+        asked: &Asked,
+        said: &Said,
+        judged: &Judged,
+    ) -> anyhow::Result<Judged> {
+        views.waited();
         let Judged {
             mut plan,
             mut facts,
             words,
             ..
-        } = judged;
+        } = judged.clone();
         plan.branches_again(views, asked, &mut facts)?;
         refuse_declared(&self.request, &plan.declared)?;
         let branches = plan.words(said, &facts);
@@ -668,104 +715,7 @@ impl<'a> Rule<'a> {
             remote_tips: branches.remote_tips,
             ..words
         };
-        Ok((Judged::of(plan, facts, words), true))
-    }
-
-    /// Take away the branches of `plan` that `judged` lets go, and leave the
-    /// others, each with what holds it.
-    pub(crate) fn take(
-        mut self,
-        views: &crate::views::Views,
-        plan: &Removal,
-        judged: &BTreeMap<Thing, Verdict>,
-    ) -> anyhow::Result<Outcome> {
-        self.repos = plan.homes.iter().map(Repo::at).collect();
-        let mut outcome = Outcome::default();
-        let mut stays = false;
-        for index in (1..self.repos.len()).chain([0]) {
-            let (repo, store) = (&self.repos[index], &plan.homes[index].store);
-            stays |= self.take_remote(views, repo, store, plan, judged, &mut outcome)?;
-            let local = views
-                .store(repo.vcs.as_ref(), &repo.dir)
-                .map(|view| view.resolved_tip(&self.branch_name))?;
-            let at = Thing::Ref(RefAt::Branch(BranchAt {
-                store: store.clone(),
-                branch: self.branch_name.clone(),
-            }));
-            let (Some(local), Some(verdict)) = (local, judged.get(&at)) else {
-                continue;
-            };
-            stays |= if let Some((reason, detail)) = self.held(views, repo, &local, verdict)? {
-                let is_a_line = self.w_record_mode == Some(Mode::Declared);
-                let is_given_up = is_a_line && reason == Reason::Unlanded;
-                if !(is_given_up && self.is_an_open_head(views, repo, &mut outcome)?) {
-                    self.survives(repo, reason, detail, &mut outcome);
-                }
-                true
-            } else if repo.member.is_some() {
-                self.delete_local(views, repo, &local, &mut outcome)?
-            } else if stays {
-                self.survives(
-                    repo,
-                    Reason::Members,
-                    vec![A_MEMBERS_STAYS.to_owned()],
-                    &mut outcome,
-                );
-                true
-            } else {
-                self.delete_projects(views, repo, &local, &mut outcome)?
-            };
-        }
-        let mut records = plan.records.iter().map(|at| Thing::Record(at.clone()));
-        let is_held = |at: Thing| judged.get(&at).is_some_and(Verdict::holds);
-        if !stays && !records.any(is_held) {
-            outcome.records_dropped = crate::branch::drop_records(
-                views,
-                self.request.project,
-                self.request.primary,
-                &[self.request.branch.to_string()],
-            )?;
-        }
-        Ok(outcome)
-    }
-
-    /// Whether the branch stays at its remote though it was to go there.
-    fn take_remote(
-        &self,
-        views: &crate::views::Views,
-        repo: &Repo,
-        store: &StoreAt,
-        plan: &Removal,
-        judged: &BTreeMap<Thing, Verdict>,
-        outcome: &mut Outcome,
-    ) -> anyhow::Result<bool> {
-        let Some(pushed) = self.push_branch_of(views, repo)? else {
-            return Ok(false);
-        };
-        let onto = self.target_upstream_refs(views, repo)?;
-        let site = Site::Remote(pushed.remote.clone());
-        let (vcs, name) = (repo.vcs.as_ref(), &self.branch_name);
-        let landed = DestroyProof::landed_on(vcs, &repo.dir, site.clone(), name, &onto)?;
-        let is_named = self.request.remote_deletes.unlanded.contains(&repo.operand);
-        let is_let_go = is_named && self.request.discard_unlanded.is_some();
-        let mut goes = plan.at_remotes.iter().map(|goes| &goes.at.branch);
-        let at = goes.find(|at| at.store == *store);
-        match at.and_then(|at| judged.get(&Thing::RemoteBranch(at.clone()))) {
-            // What landed here may not have landed there yet.
-            Some(verdict) if !verdict.holds() && (landed.is_some() || is_let_go) => {
-                self.destroy_at_its_remote(views, repo, landed, site, outcome)
-            }
-            Some(Verdict::Held { by, .. }) if by.iter().any(is_a_pin) => {
-                let detail = by.iter().filter_map(|hold| self.pinned_by(hold)).collect();
-                self.survives(repo, Reason::Pinned, detail, outcome);
-                Ok(true)
-            }
-            _ => {
-                let has_landed = landed.is_some();
-                self.is_left_at_its_remote(views, repo, &pushed, &onto, has_landed, outcome);
-                Ok(false)
-            }
-        }
+        Ok(Judged::of(plan, facts, words))
     }
 
     fn pinned_by(&self, hold: &Hold) -> Option<String> {
@@ -936,59 +886,6 @@ impl<'a> Rule<'a> {
         Ok(())
     }
 
-    fn remote_of(
-        &self,
-        views: &crate::views::Views,
-        repo: &Repo,
-    ) -> anyhow::Result<BTreeSet<String>> {
-        let mut remotes: BTreeSet<String> = BTreeSet::new();
-        if let Some(upstream) = views
-            .store(repo.vcs.as_ref(), &repo.dir)
-            .map(|view| view.takes_in_from(&self.branch_name).cloned())?
-        {
-            remotes.insert(upstream.remote.name().to_owned());
-        }
-        for copy in views
-            .store(repo.vcs.as_ref(), &repo.dir)
-            .map(|view| view.copies_of(&self.branch_name))?
-        {
-            remotes.insert(copy.remote.name().to_owned());
-        }
-        Ok(remotes)
-    }
-
-    /// Fetch the remotes the branches have an upstream or a push branch on,
-    /// and return, per repo, the remotes that could not be fetched with the
-    /// cause.
-    fn fetch(&self, views: &crate::views::Views) -> anyhow::Result<Unconfirmed> {
-        let mut unconfirmed = Unconfirmed::new();
-        for repo in &self.repos {
-            let remotes: Vec<RemoteHandle> = self
-                .remote_of(views, repo)?
-                .into_iter()
-                .map(RemoteHandle::new)
-                .collect();
-            if remotes.is_empty() {
-                continue;
-            }
-            let fetched = crate::fetch::fetch_before_deleting(
-                repo.vcs.as_ref(),
-                views,
-                &repo.dir,
-                &remotes,
-                &self.branch_name,
-            )
-            .with_context(|| format!("{}: the fetch failed", repo.label()))?;
-            for remote in fetched.fetch.unconfirmed {
-                unconfirmed
-                    .entry(repo.dir.clone())
-                    .or_default()
-                    .insert(remote.remote, remote.cause);
-            }
-        }
-        Ok(unconfirmed)
-    }
-
     fn cut_off(
         &self,
         views: &crate::views::Views,
@@ -998,26 +895,10 @@ impl<'a> Rule<'a> {
         let Some(blocked) = unconfirmed.get(&repo.dir) else {
             return Ok(Vec::new());
         };
-        Ok(self
-            .remote_of(views, repo)?
-            .iter()
-            .filter_map(|r| blocked.get(r).map(|cause| format!("{r}: {cause}")))
-            .collect())
-    }
-
-    /// [`Rule::delete_local`] of the project's branch, unless its published
-    /// copy is an open head.
-    fn delete_projects(
-        &self,
-        views: &crate::views::Views,
-        repo: &Repo,
-        local: &ResolvedRevisionId,
-        outcome: &mut Outcome,
-    ) -> anyhow::Result<bool> {
-        if self.is_an_open_head(views, repo, outcome)? {
-            return Ok(true);
-        }
-        self.delete_local(views, repo, local, outcome)
+        let seen = views.store(repo.vcs.as_ref(), &repo.dir)?;
+        let remotes = self.remotes_of(&seen).into_iter();
+        let silent = remotes.filter_map(|r| Some(format!("{r}: {}", blocked.get(r.name())?)));
+        Ok(silent.collect())
     }
 
     /// Whether the project's branch stays because its published copy is an open
@@ -1043,72 +924,19 @@ impl<'a> Rule<'a> {
         Ok(true)
     }
 
-    /// Delete the local branch when it has landed, or when
-    /// `--discard-unlanded` backs it up first. Whether it survived.
-    fn delete_local(
-        &self,
-        views: &crate::views::Views,
-        repo: &Repo,
-        local: &ResolvedRevisionId,
-        outcome: &mut Outcome,
-    ) -> anyhow::Result<bool> {
-        let refs = landing_refs(
-            repo.vcs.as_ref(),
-            views,
-            &repo.dir,
-            &repo.names_in_target,
-            repo.url_remote.as_ref(),
-        )?;
-        let onto = tips(&refs);
-        let proof = match DestroyProof::landed_on(
-            repo.vcs.as_ref(),
-            &repo.dir,
-            Site::Local,
-            &self.branch_name,
-            &refs,
-        )? {
-            Some(proof) => proof,
-            None => match self.request.discard_unlanded {
-                Some(consent) => DestroyProof::backed_up(
-                    repo.vcs.as_ref(),
-                    &repo.dir,
-                    Site::Local,
-                    &self.branch_name,
-                    consent,
-                )?,
-                None => {
-                    let detail = self.unlanded_commits(views, repo, local, &onto);
-                    self.survives(repo, Reason::Unlanded, detail, outcome);
-                    return Ok(true);
-                }
-            },
-        };
-        let deleted = self.destroy(views, repo, proof, Site::Local, outcome)?;
-        if deleted {
-            let pins = crate::pins::live_pins_sharing(
-                views,
-                self.request.primary,
-                self.request.primary,
-                self.request.project,
-            )?;
-            let held = repo
-                .member
-                .as_ref()
-                .and_then(|m| pins.get(m))
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            crate::backup::drop_rebased_of_branch(
-                repo.vcs.as_ref(),
-                views,
-                &repo.dir,
-                &self.branch_name,
-                held,
-            );
-        }
-        Ok(!deleted)
+    fn survives(&self, repo: &Repo, reason: Reason, detail: Vec<String>, outcome: &mut Outcome) {
+        self.survives_at(repo, None, reason, detail, outcome);
     }
 
-    fn survives(&self, repo: &Repo, reason: Reason, detail: Vec<String>, outcome: &mut Outcome) {
+    /// As [`Rule::survives`], at `remote` where one is given.
+    fn survives_at(
+        &self,
+        repo: &Repo,
+        remote: Option<&RemoteHandle>,
+        reason: Reason,
+        detail: Vec<String>,
+        outcome: &mut Outcome,
+    ) {
         let choices = match reason {
             Reason::Unlanded if outcome.survivors.iter().all(|s| s.choices.is_empty()) => {
                 self.choices_of(repo, crate::diagnosis::Form::GiveUpUnlanded)
@@ -1118,6 +946,7 @@ impl<'a> Rule<'a> {
         outcome.survivors.push(Survivor {
             path: repo.label(),
             branch: self.branch_name.to_string(),
+            site: remote.map_or(LOCAL.to_owned(), at_remote),
             reason,
             detail,
             choices,
@@ -1142,69 +971,44 @@ impl<'a> Rule<'a> {
         crate::diagnosis::choices(repo.vcs.as_ref(), &[form], &bindings)
     }
 
-    /// Delete what `proof` names. A remote that does not take the delete
-    /// keeps its branch, reported unconfirmed with its answer. Whether it was
-    /// deleted.
-    fn destroy(
-        &self,
-        views: &crate::views::Views,
-        repo: &Repo,
-        proof: DestroyProof,
-        site: Site,
-        outcome: &mut Outcome,
-    ) -> anyhow::Result<bool> {
-        let because = proof.describe();
-        let backup = proof.backup().map(|b| b.backup().name.to_string());
-        match (
-            views.store_write(repo.vcs.as_ref(), &repo.dir, |_, _| {
-                Ok(((), crate::vcs::destroy(repo.vcs.as_ref(), proof)?))
-            }),
-            &site,
-        ) {
-            (Ok(()), _) => {}
-            (Err(e), Site::Remote(remote)) => {
-                let mut detail = vec![format!("{remote} did not take the delete: {e:#}")];
-                detail.extend(backup.map(|b| format!("kept as restore point {b}")));
-                self.survives(repo, Reason::Unconfirmed, detail, outcome);
-                return Ok(false);
-            }
-            (Err(e), Site::Local) => {
-                return Err(anyhow::Error::new(e).context(format!(
-                    "{}: could not delete {}",
-                    repo.label(),
-                    self.branch_name
-                )))
-            }
-        }
-        outcome.deleted.push(Deleted {
-            path: repo.label(),
-            branch: self.branch_name.to_string(),
-            site: match site {
-                Site::Local => "local".to_owned(),
-                Site::Remote(remote) => format!("remote {remote}"),
-            },
-            because,
-            backup,
-        });
-        Ok(true)
-    }
-
     fn push_branch_of(
         &self,
         views: &crate::views::Views,
         repo: &Repo,
     ) -> anyhow::Result<Option<RemoteTip>> {
-        let Some(target) = views
-            .store(repo.vcs.as_ref(), &repo.dir)
-            .map(|view| view.push_target(&self.branch_name, repo.url_remote.as_ref()))?
-        else {
-            return Ok(None);
-        };
-        Ok(views
-            .store(repo.vcs.as_ref(), &repo.dir)
-            .map(|view| view.copies_of(&self.branch_name))?
-            .into_iter()
-            .find(|copy| copy.remote == target))
+        let seen = views.store(repo.vcs.as_ref(), &repo.dir)?;
+        let target = seen.push_target(&self.branch_name, repo.url_remote.as_ref());
+        let mut copies = seen.copies_of(&self.branch_name).into_iter();
+        Ok(copies.find(|copy| {
+            Some(&copy.remote) == target.as_ref()
+                && !self
+                    .gone_at_remotes
+                    .contains(&self.copy_in(repo, &copy.remote))
+        }))
+    }
+
+    fn landing_refs(
+        &self,
+        views: &crate::views::Views,
+        repo: &Repo,
+    ) -> anyhow::Result<Vec<NamedTip>> {
+        let (vcs, home) = (repo.vcs.as_ref(), repo.url_remote.as_ref());
+        landing_refs(vcs, views, &repo.dir, &repo.names_in_target, home)
+    }
+
+    fn copy_in(&self, repo: &Repo, remote: &RemoteHandle) -> RemoteBranchAt {
+        RemoteBranchAt {
+            store: repo.store.clone(),
+            remote: remote.clone(),
+            branch: self.branch_name.clone(),
+        }
+    }
+
+    fn branch_in(&self, repo: &Repo) -> BranchAt {
+        BranchAt {
+            store: repo.store.clone(),
+            branch: self.branch_name.clone(),
+        }
     }
 
     fn target_upstream_refs(
@@ -1225,39 +1029,15 @@ impl<'a> Rule<'a> {
         Ok(refs)
     }
 
-    /// Whether it stays there.
-    fn destroy_at_its_remote(
-        &self,
-        views: &crate::views::Views,
-        repo: &Repo,
-        landed: Option<DestroyProof>,
-        site: Site,
-        outcome: &mut Outcome,
-    ) -> anyhow::Result<bool> {
-        let proof = match (landed, self.request.discard_unlanded) {
-            (Some(proof), _) => proof,
-            (None, Some(consent)) => DestroyProof::backed_up(
-                repo.vcs.as_ref(),
-                &repo.dir,
-                site.clone(),
-                &self.branch_name,
-                consent,
-            )?,
-            (None, None) => return Ok(false),
-        };
-        Ok(!self.destroy(views, repo, proof, site, outcome)?)
-    }
-
     fn is_left_at_its_remote(
         &self,
         views: &crate::views::Views,
         repo: &Repo,
-        pushed: &RemoteTip,
+        (pushed, landed): (&RemoteTip, bool),
         onto: &[NamedTip],
-        has_landed: bool,
         outcome: &mut Outcome,
     ) {
-        let standing = match has_landed {
+        let standing = match landed {
             true => PublishedStanding::Landed,
             false if self.carries_every_change(views, repo, pushed, onto) => {
                 PublishedStanding::Equivalent

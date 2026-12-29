@@ -1725,8 +1725,8 @@ fn drop_record_alone(
     branch: &BranchName,
     output: OutputMode,
 ) -> anyhow::Result<()> {
-    let names = [branch.to_string()];
-    let records_dropped = drop_records(views, project, ctx.primary_path(), &names)?;
+    let records_dropped =
+        crate::deletion::drop_record_alone(views, ctx.primary_path(), project, branch)?;
     if records_dropped.is_empty() {
         return Err(State::NameNoSuchBranch
             .of(label(project))
@@ -1813,35 +1813,9 @@ impl ExistingBranches {
         if existing.len() == asked.len() {
             return Ok(Self(existing));
         }
-        let mut workspaces: Vec<std::path::PathBuf> = vec![dir.clone()];
-        for (_, root) in
-            crate::sync::recorded_workweaves_of(primary, std::slice::from_ref(project))?
-        {
-            workspaces.push(crate::workspace::project_dir(root.as_path(), project));
-        }
-        let store = views.store(vcs, &dir)?;
-        for workspace in workspaces {
-            let reading = match store.registration(&workspace) {
-                Some(crate::vcs::Registered {
-                    private_dir: Some(private_dir),
-                    gone: false,
-                    ..
-                }) => crate::alignment::read_state_in(private_dir)?,
-                _ => crate::alignment::read_state(vcs, views, &workspace)?,
-            };
-            if let crate::alignment::StateReading {
-                state:
-                    crate::alignment::WorkspaceState {
-                        aligned: Some(crate::alignment::Aligned::Branch(aligned)),
-                        ..
-                    },
-                ..
-            } = reading
-            {
-                if asked.contains(&aligned) {
-                    existing.insert(aligned);
-                }
-            }
+        for state in states_of_workspaces(vcs, views, project, primary)? {
+            let aligned = crate::alignment::read_state_at(&state)?.aligned_for();
+            existing.extend(aligned.filter(|aligned| asked.contains(aligned)));
         }
         Ok(Self(existing))
     }
@@ -1880,6 +1854,34 @@ impl ExistingBranches {
     pub(crate) fn holds(&self, branch: &str) -> bool {
         self.0.contains(branch)
     }
+}
+
+/// The file in which each workspace of `project` keeps what it was last aligned
+/// for, of those that stand.
+pub(crate) fn states_of_workspaces(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project: &ProjectName,
+    primary: &Path,
+) -> anyhow::Result<Vec<crate::state_file::StatePath>> {
+    let dir = crate::workspace::project_dir(primary, project);
+    let mut workspaces: Vec<std::path::PathBuf> = vec![dir.clone()];
+    for (_, root) in crate::sync::recorded_workweaves_of(primary, std::slice::from_ref(project))? {
+        workspaces.push(crate::workspace::project_dir(root.as_path(), project));
+    }
+    let store = views.store(vcs, &dir)?;
+    let mut states = Vec::new();
+    for workspace in workspaces {
+        states.extend(match store.registration(&workspace) {
+            Some(crate::vcs::Registered {
+                private_dir: Some(private_dir),
+                gone: false,
+                ..
+            }) => Some(crate::state_file::StateFile::WorkspaceState.in_dir(private_dir)),
+            _ => crate::alignment::state_path(vcs, views, &workspace)?,
+        });
+    }
+    Ok(states)
 }
 
 /// The branches whose records land into `branch` and that exist somewhere.

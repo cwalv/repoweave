@@ -44,7 +44,7 @@ use crate::symlink::LinkTarget;
 use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::{
     project_vcs, vcs_for, DestroyProof, EphemeralRefName, FoundBranch, RawRefName, RefOrigin,
-    ResolvedRevisionId, Site, Vcs, VcsError,
+    ResolvedRevisionId, Vcs, VcsError,
 };
 use crate::whose::facts::RootEntry;
 use crate::workspace::{project_dir, project_rel_dir, project_rel_path, WorkweaveMarker};
@@ -1340,7 +1340,6 @@ impl<'v> CreateRollbackGuard<'v> {
             match DestroyProof::landed(
                 vcs,
                 &store,
-                Site::Local,
                 found.name(),
                 std::slice::from_ref(found.start()),
             ) {
@@ -4057,7 +4056,7 @@ fn retire_lineage_branch(
 ) {
     let say = releaser.prefix();
     let raw = ephemeral.to_raw();
-    match DestroyProof::landed(vcs, store, Site::Local, &raw, baseline_tips) {
+    match DestroyProof::landed(vcs, store, &raw, baseline_tips) {
         Ok(Some(proof)) => {
             let why = proof.describe();
             if let Err(e) = views.store_write(vcs, store, |_, _| {

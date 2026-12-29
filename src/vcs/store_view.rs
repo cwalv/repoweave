@@ -5,7 +5,7 @@ use super::Store;
 use super::{
     Backup, BackupName, BackupWitness, BranchTip, CommitId, DestroyProof, NamedBranch, PublishRef,
     RawRefName, RecordedUrl, RefSavepoint, RemoteHandle, RemoteTip, Replace, ResolvedRevisionId,
-    SavepointListing, Site, Upstream, Vcs, VcsError,
+    SavepointListing, Upstream, Vcs, VcsError,
 };
 use crate::branch_ref::BranchRef;
 use crate::op_state::SavepointKey;
@@ -27,6 +27,9 @@ pub struct StoreView {
     pub roles: RemoteRoles,
     /// Creates and removes of linked checkouts whose marker stands.
     pub linked_writes: Vec<LinkedWrite>,
+    /// Where each branch was published that doesn't stand here and of which
+    /// the store still has settings that say so.
+    pub gone_published_to: BTreeMap<RawRefName, RemoteHandle>,
 }
 
 /// A create or remove of the linked checkout at `dir` that a live call holds
@@ -47,6 +50,9 @@ pub struct RemoteRoles {
     /// The project repo's url remote, as the verb that made it recorded it
     /// (git: `rwv.url-remote`).
     pub url_remote: Option<RemoteHandle>,
+    /// Where a branch is published that says nothing of it itself (git:
+    /// `remote.pushDefault`).
+    pub published_to: Option<RemoteHandle>,
 }
 
 /// A ref that is no branch, no remote's copy of one, and nothing rwv keeps.
@@ -95,6 +101,14 @@ pub struct RemoteRefs {
     pub ids: std::collections::HashSet<String>,
     /// Each of its tags, with the id of what it names itself.
     pub tags: std::collections::BTreeSet<(String, CommitId)>,
+}
+
+/// A branch of a remote, as the remote answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchAtRemote {
+    pub tip: CommitId,
+    /// Whether a fetch gives the store a copy of it.
+    pub is_fetched: bool,
 }
 
 impl Named {
@@ -244,18 +258,12 @@ pub struct Pushed {
     pub said: String,
 }
 
-/// A compare-and-swap of one branch on a remote.
+/// Point the remote's branch named as `r` is at `r`'s commit, as `replace` allows.
 #[derive(Debug)]
-pub enum Publish {
-    /// Point the remote's branch named as `r` is at `r`'s commit, as `replace`
-    /// allows.
-    Tip {
-        remote: RemoteHandle,
-        r: PublishRef,
-        replace: Replace,
-    },
-    /// Delete the remote's branch the proof names, only from the tip it names.
-    Gone(DestroyProof),
+pub struct Publish {
+    pub remote: RemoteHandle,
+    pub r: PublishRef,
+    pub replace: Replace,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -341,16 +349,13 @@ impl Effect {
     }
 }
 
-/// Delete the branch or restore point `proof` names, at the site it names.
+/// Delete the branch or restore point `proof` names.
 pub fn destroy(vcs: &dyn Vcs, proof: DestroyProof) -> Result<Effect, VcsError> {
     let store = vcs.open_store(proof.store())?;
     if let Some(backup) = proof.backup_subject() {
         return store.drop_backup(backup.clone(), &proof);
     }
-    match proof.branch_subject().map(|b| b.site) {
-        Some(Site::Remote(_)) => store.push(Publish::Gone(proof)).map(|(_, gone)| gone),
-        Some(Site::Local) | None => store.move_branch(BranchMove::Gone(proof)),
-    }
+    store.move_branch(BranchMove::Gone(proof))
 }
 
 /// Create `branch` at `at`, taking in from `upstream` when one is given.
@@ -537,17 +542,25 @@ impl StoreView {
     }
 
     /// Where `branch` publishes: where it was told to, else the remote it
-    /// takes in from, else `fallback`.
+    /// takes in from, else `fallback`. One that doesn't stand here any more
+    /// published where the settings it left say.
     pub fn push_target(
         &self,
         branch: &RawRefName,
         fallback: Option<&RemoteHandle>,
     ) -> Option<RemoteHandle> {
-        let facts = self.branches.get(branch);
-        facts
-            .and_then(|facts| facts.publishes_to.clone())
-            .or_else(|| Some(facts?.takes_in_from.as_ref()?.remote.clone()))
-            .or_else(|| fallback.cloned())
+        let told = match self.branches.get(branch) {
+            Some(facts) => {
+                let takes_in = facts.takes_in_from.as_ref();
+                let takes_in = takes_in.map(|upstream| &upstream.remote);
+                facts.publishes_to.as_ref().or(takes_in)
+            }
+            None => {
+                let left = self.gone_published_to.get(branch);
+                left.or(self.roles.published_to.as_ref())
+            }
+        };
+        told.or(fallback).cloned()
     }
 
     /// Where a new branch is taken from: the remote the operator configured

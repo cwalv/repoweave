@@ -1028,44 +1028,6 @@ fn doctor_names_a_stale_entry_and_its_fix_drops_it_where_a_deletion_leaves_it() 
 }
 
 #[test]
-fn a_deletion_killed_between_a_branch_and_its_record_is_ended_by_the_same_line() {
-    if !cfg!(feature = "test-pause") {
-        common::report_skip(
-            "this test holds rwv at a pause point, which needs --features test-pause",
-        );
-        return;
-    }
-    let weave = Weave::new();
-    weave.branch("feat");
-    weave.branch("stale");
-    succeed(&["branch", "set-mode", "feat", "declared"], &weave.ws);
-    succeed(&["branch", "set-mode", "stale", "declared"], &weave.ws);
-    succeed(&["workweave", "create", "w"], &weave.ws);
-    common::git_in(weave.project(), &["branch", "-D", "stale"]);
-    let deletions = [
-        (
-            "feat",
-            &["branch", "delete", "feat", "--target", "main"][..],
-        ),
-        ("demo--w", &["workweave", "delete", "w"]),
-    ];
-    for (branch, line) in deletions {
-        let mut command = common::rwv_std();
-        command.args(line).current_dir(&weave.ws);
-        let pause = weave.tmp.path().join(format!("pause-{branch}"));
-        let held = common::pause::Paused::spawn(command, "records-write", &pause);
-        held.unwrap_or_else(|e| panic!("{e}")).kill();
-        let named = ["branch", "--list", branch];
-        assert_eq!(common::git_in(weave.project(), &named), "");
-        assert!(weave.has_entry(branch), "{branch}");
-
-        succeed(line, &weave.ws);
-        assert!(!weave.has_entry(branch), "{branch}");
-        assert!(weave.has_entry("stale"), "{branch} takes no other's record");
-    }
-}
-
-#[test]
 fn an_entry_a_workweave_is_aligned_for_stays_through_the_sweep_though_its_branch_is_gone() {
     let weave = Weave::new();
     weave.branch("gone");

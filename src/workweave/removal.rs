@@ -847,8 +847,11 @@ impl<'a> Removing<'a> {
         if stands {
             self.empty_the_root(&judged, &mut done)?;
         }
+        let vcs = project_vcs();
+        let roots = self.roots();
+        let asked = self.asked(vcs.as_ref(), &roots, feature);
         let rule = rule
-            .map(|rule| rule.take(views, &judged.plan, &judged.verdicts))
+            .map(|rule| rule.carried_out(views, &asked, &self.discards.said(), judged))
             .transpose()?;
         if stands {
             remove_tree_outlasting_child_handles(dir)?;

@@ -230,7 +230,7 @@ pub struct StateReading {
     pub corrupt: Option<String>,
 }
 
-fn state_path(
+pub(crate) fn state_path(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     project_dir: &Path,
@@ -265,23 +265,37 @@ pub fn read_state(
     }
 }
 
-/// [`read_state`] of the checkout whose own state the VCS keeps in
-/// `private_dir`.
-pub fn read_state_in(private_dir: &Path) -> anyhow::Result<StateReading> {
-    read_state_at(&StateFile::WorkspaceState.in_dir(private_dir))
+impl StateReading {
+    /// The branch the workspace was last aligned for.
+    pub(crate) fn aligned_for(self) -> Option<String> {
+        match self.state.aligned {
+            Some(Aligned::Branch(aligned)) => Some(aligned),
+            _ => None,
+        }
+    }
 }
 
-fn read_state_at(path: &crate::state_file::StatePath) -> anyhow::Result<StateReading> {
-    let absent = |corrupt| StateReading {
+pub(crate) fn read_state_at(path: &crate::state_file::StatePath) -> anyhow::Result<StateReading> {
+    match path.read() {
+        Ok(bytes) => state_in(&bytes, path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(absent(None)),
+        Err(e) => Ok(absent(Some(format!("it could not be read: {e:#}")))),
+    }
+}
+
+fn absent(corrupt: Option<String>) -> StateReading {
+    StateReading {
         state: WorkspaceState::default(),
         corrupt,
-    };
-    let bytes = match path.read() {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(absent(None)),
-        Err(e) => return Ok(absent(Some(format!("it could not be read: {e:#}")))),
-    };
-    let Ok(text) = std::str::from_utf8(&bytes) else {
+    }
+}
+
+/// What `bytes`, those of the state file at `path`, say.
+pub(crate) fn state_in(
+    bytes: &[u8],
+    path: &crate::state_file::StatePath,
+) -> anyhow::Result<StateReading> {
+    let Ok(text) = std::str::from_utf8(bytes) else {
         return Ok(absent(Some("it is not UTF-8".to_owned())));
     };
     match crate::known_schema::from_json(text) {

@@ -6,6 +6,7 @@ use super::GitVcs;
 use crate::plan::Bytes;
 use crate::vcs::{ConfigFile, VcsError};
 use crate::writer::effects::Numbered;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 pub fn config_file() -> &'static dyn ConfigFile {
@@ -31,6 +32,23 @@ impl ConfigFile for GitVcs {
             }
         }
         Ok(values)
+    }
+
+    fn keys(&self, file: &Path, section: &str) -> Result<BTreeSet<String>, VcsError> {
+        if !file.exists() {
+            return Ok(BTreeSet::new());
+        }
+        let (folder, name) = beside(file)?;
+        let args = ["config", "--file", &name, "-z", "--name-only", "--list"];
+        let is_its = |key: &&str| {
+            let variable = key
+                .strip_prefix(section)
+                .and_then(|it| it.strip_prefix('.'));
+            variable.is_some_and(|variable| !variable.contains('.'))
+        };
+        let listed = Self::run(args, folder)?;
+        let its = listed.split_terminator('\0').filter(is_its);
+        Ok(its.map(str::to_owned).collect())
     }
 
     fn set_values(

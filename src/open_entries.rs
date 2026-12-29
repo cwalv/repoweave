@@ -110,7 +110,13 @@ pub(crate) fn end_where_it_stands(root: &Path, id: &str) -> anyhow::Result<()> {
 }
 
 pub(crate) fn not_written(why: NotWritten) -> anyhow::Error {
-    crate::untokened!(Owed, "{why}")
+    match &why {
+        NotWritten::Moved(_) => crate::untokened!(
+            Owed,
+            "{why}; another command was faster, and the same line does it now"
+        ),
+        _ => crate::untokened!(Owed, "{why}"),
+    }
 }
 
 /// The stores that the workspace has a checkout of, `None` where that can't be

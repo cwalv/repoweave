@@ -119,11 +119,11 @@ impl StoreOps for GitStore {
     }
 
     fn push(&self, p: Publish) -> Result<(Pushed, Effect), VcsError> {
-        GitVcs::push(&self.id, &self.run_in(), p)
+        GitVcs::push(&self.run_in(), p)
     }
 
     fn tags_with(&self, p: &Publish) -> Result<Vec<String>, VcsError> {
-        GitVcs::tags_with(&self.id, &self.run_in(), p)
+        GitVcs::tags_with(&self.run_in(), p)
     }
 
     fn set_takes_in_from(
@@ -156,6 +156,15 @@ impl StoreOps for GitStore {
             kept: true,
         };
         Ok((BackupWitness::written(self.id.clone(), entry), effect))
+    }
+
+    fn name_kept_as(
+        &self,
+        source: &BackupSource,
+        tip: &CommitId,
+        mark: Option<RestorePointMark>,
+    ) -> Result<crate::vcs::BackupName, VcsError> {
+        GitVcs::name_for(&self.run_in(), source, &tip.clone().into(), mark).map(|(name, _)| name)
     }
 
     fn drop_backup(
@@ -198,9 +207,8 @@ impl StoreOps for GitStore {
         _claim: &crate::fetch_claim::FetchClaim,
         only: Option<&[crate::vcs::RemoteHandle]>,
         tags: crate::vcs::Tags,
-        pruned: Option<&RawRefName>,
     ) -> Result<(crate::vcs::PruningFetch, Effect), VcsError> {
-        GitVcs::fetch_pruning(&self.run_in(), only, tags, pruned)
+        GitVcs::fetch_pruning(&self.run_in(), only, tags)
     }
 
     fn fetched_from(
@@ -216,6 +224,14 @@ impl StoreOps for GitStore {
         by: Option<std::time::Instant>,
     ) -> Result<crate::vcs::RemoteRefs, VcsError> {
         GitVcs::refs_of_remote(&self.asks_in(), remote, by)
+    }
+
+    fn branches_at(
+        &self,
+        remote: &crate::vcs::RemoteHandle,
+        names: Option<&[RawRefName]>,
+    ) -> Result<Result<BTreeMap<RawRefName, crate::vcs::BranchAtRemote>, String>, VcsError> {
+        GitVcs::branches_at(&self.asks_in(), remote, names)
     }
 
     fn bring_commits(

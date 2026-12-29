@@ -3,7 +3,7 @@
 //! repoweave operates on repos and worktrees. The VCS layer abstracts over
 //! the specific tool (git, jj, sl, hg) so core logic doesn't hardcode git.
 
-use crate::cli::consent::{DiscardUnlandedConsent, DroppingKeptVersionsConsent, Lease};
+use crate::cli::consent::{DroppingKeptVersionsConsent, Lease};
 use crate::naming::FlatAddress;
 use crate::op_state::SavepointKey;
 use crate::registry::CloneUrl;
@@ -87,10 +87,10 @@ pub use restore::{
     RestorePlan, RestoreTarget, RestoreWhat, Restored,
 };
 pub use store_view::{
-    create_branch, destroy, BranchFacts, BranchMove, Effect, Expect, Kept, LinkedWrite,
-    MoveWarrant, Named, OtherKind, OtherRef, Publish, Pushed, RecordRelease, Registered,
-    RemoteFacts, RemoteRefs, RemoteRoles, SavepointDrop, SavepointEntry, SavepointFiling,
-    StoreView, Unclaimed,
+    create_branch, destroy, BranchAtRemote, BranchFacts, BranchMove, Effect, Expect, Kept,
+    LinkedWrite, MoveWarrant, Named, OtherKind, OtherRef, Publish, Pushed, RecordRelease,
+    Registered, RemoteFacts, RemoteRefs, RemoteRoles, SavepointDrop, SavepointEntry,
+    SavepointFiling, StoreView, Unclaimed,
 };
 pub use untouched::{
     BranchesHeld, CheckoutHolds, RecordHolds, Recorded, SetBy, StoreHolds, Untouched,
@@ -1918,8 +1918,7 @@ pub struct NamedBranch {
 ///
 /// Minted only by a store's [`StoreOps::keep`] once the restore point is written — so
 /// a value of this type is proof the restore point exists, not a claim that one will
-/// be written. [`DestroyProof::backed_up`] takes the proof by running the
-/// restore point itself, which is what makes a discard without one unrepresentable.
+/// be written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupWitness {
     store: StoreId,
@@ -2706,8 +2705,7 @@ pub struct PathStanding {
 // See that module's doc comment.
 //
 // The proof types below stay in this module: they are minted from checks
-// this module runs (`DestroyProof::landed`), or from a backup this module
-// writes (`DestroyProof::backed_up`).
+// this module runs (`DestroyProof::landed`).
 //
 // House rule: escape hatches are named for the precondition they waive,
 // never a bare `--force`.
@@ -2731,22 +2729,14 @@ pub struct SavepointListing {
     pub unrecognized: Vec<String>,
 }
 
-/// Where a branch is destroyed: in the repo's own refs, or on a remote.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Site {
-    Local,
-    Remote(RemoteHandle),
-}
-
 /// Why a branch or a restore point may be destroyed now. A branch: every commit on
-/// it is reached by a ref that outlives it (**landed**), or a restore point of it
-/// was made first. A restore point: no checkout's marker or record names it, and it
+/// it is reached by a ref that outlives it (**landed**). A restore point: no checkout's marker or record names it, and it
 /// is redundant, or named by the operator (with their consent where it is
 /// the only home of a version rwv kept for them), or one of rwv's own
 /// rebased restore points whose use is over.
 ///
 /// The proof names what it is about, the store it lives in and the tip it
-/// was proved about, and a deletion ([`BranchMove::Gone`], [`Publish::Gone`],
+/// was proved about, and a deletion ([`BranchMove::Gone`],
 /// [`StoreOps::drop_backup`]) takes nothing else, so there is no way to spell
 /// "delete this branch I recognized". What has moved since the proof was
 /// made is not deleted.
@@ -2764,21 +2754,14 @@ pub struct DestroyProof {
 #[derive(Debug)]
 enum Subject {
     Branch {
-        site: Site,
         branch: RawRefName,
         tip: ResolvedRevisionId,
-        ground: Ground,
+        onto: ResolvedRevisionId,
     },
     Backup {
         backup: BackupWitness,
         ground: BackupGround,
     },
-}
-
-#[derive(Debug)]
-enum Ground {
-    Landed { onto: ResolvedRevisionId },
-    BackedUp { backup: BackupWitness },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2790,7 +2773,6 @@ enum BackupGround {
 
 /// The branch a branch proof is about.
 pub(crate) struct BranchSubject<'a> {
-    pub(crate) site: &'a Site,
     pub(crate) branch: &'a RawRefName,
     pub(crate) tip: &'a ResolvedRevisionId,
 }
@@ -2811,114 +2793,31 @@ pub enum BackupKept {
 }
 
 impl DestroyProof {
-    fn tip_at(
-        vcs: &dyn Vcs,
-        store: &Path,
-        site: &Site,
-        branch: &RawRefName,
-    ) -> Result<Option<ResolvedRevisionId>, VcsError> {
-        match site {
-            Site::Local => vcs
-                .open_store(store)?
-                .view()
-                .map(|view| view.resolved_tip(branch)),
-            Site::Remote(remote) => Ok(vcs
-                .open_store(store)?
-                .view()
-                .map(|view| view.copies_of(branch))?
-                .into_iter()
-                .find(|copy| copy.remote == *remote)
-                .map(|copy| copy.tip)),
-        }
-    }
-
-    fn of_branch(
-        store: &Path,
-        site: Site,
-        branch: &RawRefName,
-        tip: ResolvedRevisionId,
-        ground: Ground,
-    ) -> Self {
-        Self {
-            store: store.to_path_buf(),
-            subject: Subject::Branch {
-                site,
-                branch: branch.clone(),
-                tip,
-                ground,
-            },
-        }
-    }
-
-    /// `Some` iff the branch exists at `site` and its tip is an ancestor of
+    /// `Some` iff the branch exists and its tip is an ancestor of
     /// one of `onto`: every commit on it is reached by a name that outlives it.
     pub fn landed(
         vcs: &dyn Vcs,
         store: &Path,
-        site: Site,
         branch: &RawRefName,
         onto: &[ResolvedRevisionId],
     ) -> Result<Option<Self>, VcsError> {
-        let Some(tip) = Self::tip_at(vcs, store, &site, branch)? else {
+        let opened = vcs.open_store(store)?;
+        let Some(tip) = opened.view()?.resolved_tip(branch) else {
             return Ok(None);
         };
-        let history = vcs.open_store(store)?;
         for target in onto {
-            if history.history().is_ancestor(tip.id(), target.id())? {
-                return Ok(Some(Self::of_branch(
-                    store,
-                    site,
-                    branch,
-                    tip,
-                    Ground::Landed {
+            if opened.history().is_ancestor(tip.id(), target.id())? {
+                return Ok(Some(Self {
+                    store: store.to_path_buf(),
+                    subject: Subject::Branch {
+                        branch: branch.clone(),
+                        tip,
                         onto: target.clone(),
                     },
-                )));
+                }));
             }
         }
         Ok(None)
-    }
-
-    /// [`Self::landed`] onto named branches. A branch of the destroyed
-    /// branch's own name, at any site, is never what it landed on.
-    pub fn landed_on(
-        vcs: &dyn Vcs,
-        store: &Path,
-        site: Site,
-        branch: &RawRefName,
-        onto: &[(crate::branch_ref::BranchRef, ResolvedRevisionId)],
-    ) -> Result<Option<Self>, VcsError> {
-        let others: Vec<ResolvedRevisionId> = onto
-            .iter()
-            .filter(|(named, _)| named.name() != branch)
-            .map(|(_, tip)| tip.clone())
-            .collect();
-        Self::landed(vcs, store, site, branch, &others)
-    }
-
-    /// The branch's tip is kept as a restore point, and the proof rests on that
-    /// restore point. `consent` is not otherwise inspected: its field is private to
-    /// `cli::consent`, so holding one is the operator's say-so.
-    pub fn backed_up(
-        vcs: &dyn Vcs,
-        store: &Path,
-        site: Site,
-        branch: &RawRefName,
-        consent: DiscardUnlandedConsent,
-    ) -> Result<Self, VcsError> {
-        let _ = consent;
-        let tip = Self::tip_at(vcs, store, &site, branch)?
-            .ok_or_else(|| VcsError::refused(store, Why::Moved))?;
-        let (backup, _) =
-            vcs.open_store(store)?
-                .keep(&BackupSource::Branch(branch.clone()), tip.id(), None)?;
-        Ok(Self::of_branch(
-            store,
-            site,
-            branch,
-            tip,
-            Ground::BackedUp { backup },
-        ))
     }
 
     fn backup_guarded(
@@ -3036,9 +2935,7 @@ impl DestroyProof {
     /// The branch the proof is about, `None` for a restore point's proof.
     pub(crate) fn branch_subject(&self) -> Option<BranchSubject<'_>> {
         match &self.subject {
-            Subject::Branch {
-                site, branch, tip, ..
-            } => Some(BranchSubject { site, branch, tip }),
+            Subject::Branch { branch, tip, .. } => Some(BranchSubject { branch, tip }),
             Subject::Backup { .. } => None,
         }
     }
@@ -3051,25 +2948,9 @@ impl DestroyProof {
         }
     }
 
-    /// The restore point a branch's proof rests on, when it rests on one.
-    pub fn backup(&self) -> Option<&BackupWitness> {
-        match &self.subject {
-            Subject::Branch {
-                ground: Ground::BackedUp { backup },
-                ..
-            } => Some(backup),
-            Subject::Branch { .. } | Subject::Backup { .. } => None,
-        }
-    }
-
     pub fn describe(&self) -> String {
         match &self.subject {
-            Subject::Branch { ground, .. } => match ground {
-                Ground::Landed { onto } => format!("landed on {}", onto.display_str()),
-                Ground::BackedUp { backup } => {
-                    format!("kept as restore point {}", backup.backup().name)
-                }
-            },
+            Subject::Branch { onto, .. } => format!("landed on {}", onto.display_str()),
             Subject::Backup { backup, ground } => format!(
                 "restore point {}, {}",
                 backup.backup().name,

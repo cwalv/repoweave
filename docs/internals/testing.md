@@ -951,10 +951,10 @@ status` and `rwv doctor --all` reporting no operation in progress and no
 error. Adding a shape of either kind is a `Shape` literal and the cells it
 names in `POINTS` rows.
 One end is by decision, the single-repo parity of a kill in a verb's last
-instant: a landing with `--retire` killed at `ending` or `records-write` leaves
+instant: a landing with `--retire` killed at `ending` or `tree-trashed` leaves
 savepoints that `rwv doctor` reports as `orphaned-starting-state` and `rwv doctor
 --fix` clears, keeping the seat's pre-rebase tips as backups. Killed at
-`records-write` it is over, and `rwv workweave delete` ends the deletion, the
+`tree-trashed` it is over, and `rwv workweave delete` ends the deletion, the
 record of the branch with it. Every cell passes on the tree.
 
 ### Scenarios

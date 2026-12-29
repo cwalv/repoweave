@@ -51,13 +51,6 @@ use crate::vcs::{CommitId, ResolvedRevisionId};
 pub struct DiscardUnlandedConsent(());
 
 impl DiscardUnlandedConsent {
-    /// Mint unconditionally. `#[cfg(test)]`: see
-    /// [`DiscardUnlandedConsent::granted`]'s doc comment.
-    #[cfg(test)]
-    pub(crate) fn granted() -> Self {
-        Self(())
-    }
-
     /// Mint from the parsed `--discard-unlanded` value: `Some`
     /// iff the operator passed it. `pub(in crate::cli)`: see
     /// [`DiscardUnlandedConsent::from_flag`]'s doc comment.

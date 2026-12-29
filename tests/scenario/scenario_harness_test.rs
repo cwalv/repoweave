@@ -1392,7 +1392,6 @@ every_scenario!(
     j22_an_in_place_feature_is_landed_from_the_primary,
     dc07_crash_convergence(scenarios::CrashVerb::BranchCreate),
     dc07_crash_convergence(scenarios::CrashVerb::BranchRename),
-    dc07_crash_convergence(scenarios::CrashVerb::BranchDelete),
     dc07_crash_convergence(scenarios::CrashVerb::SetMode),
     dc07_crash_convergence(scenarios::CrashVerb::MemberSetBranch),
     schema_history,
@@ -2178,7 +2177,7 @@ every_scenario!(
     a_landing_waits_on_another_landings_claim,
     an_interrupted_step_is_ended_as_doctor_names("land --continue"),
     an_interrupted_step_is_ended_as_doctor_names("abort"),
-    records_drop_races_create,
+    records_create_races_drop,
     landed_history_pin_no_ref_keeps,
     landed_history_waived_pin_on_a_second_machine,
     a_re_pin_follows_its_lock_through_a_replay(scenarios::Replays::Landing),
@@ -2561,7 +2560,7 @@ every_scenario!(
     a_stopped_sync_with_an_unresolved_lock_prints_the_way_on,
     a_landing_stopped_on_a_member_conflict_prints_the_way_on,
     land_retire_from_the_primary_deletes_what_landed,
-    a_retire_from_the_primary_killed_before_the_record_went_is_continued,
+    a_retire_from_the_primary_killed_once_the_feature_went_is_continued,
     a_branchs_dependent_is_no_rebind_candidate,
     the_printed_removal_of_a_clone_a_seat_stands_on_names_the_removal_there,
     a_landings_unpinned_target_member_offers_only_what_runs,
@@ -6832,8 +6831,8 @@ fn land_retire_from_the_primary_deletes_what_landed() {
 }
 
 #[test]
-fn a_retire_from_the_primary_killed_before_the_record_went_is_continued() {
-    runner::run(scenarios::a_retire_from_the_primary_killed_before_the_record_went_is_continued())
+fn a_retire_from_the_primary_killed_once_the_feature_went_is_continued() {
+    runner::run(scenarios::a_retire_from_the_primary_killed_once_the_feature_went_is_continued())
         .assert_fully_decided_green();
 }
 
@@ -7119,7 +7118,7 @@ holding_rwv! {
     /// before its record is written, and a re-record of the same value still
     /// moves the records branch under the drop's compare-and-swap.
     fn a_drop_racing_a_create_keeps_the_created_branchs_record() {
-        runner::run(scenarios::records_drop_races_create()).assert_fully_decided_green();
+        runner::run(scenarios::records_create_races_drop()).assert_fully_decided_green();
     }
 }
 

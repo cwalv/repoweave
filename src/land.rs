@@ -18,7 +18,7 @@ use crate::refusal::RefusalKind;
 use crate::set_history::Integration;
 use crate::vcs::{
     project_vcs, vcs_for, CommitId, CommitSummary, DestroyProof, Range, RawRefName,
-    ResolvedRevisionId, Site, Vcs, VcsError,
+    ResolvedRevisionId, Vcs, VcsError,
 };
 use crate::workspace::{project_dir, project_rel_path, Checkout, WorkspaceContext};
 use std::collections::{BTreeMap, BTreeSet};
@@ -3267,7 +3267,7 @@ fn undo_one(
         .filter(|other| other.label != branch.as_str())
         .map(|other| other.tip)
         .collect();
-    let proof = DestroyProof::landed(vcs, dir, Site::Local, branch, &others)
+    let proof = DestroyProof::landed(vcs, dir, branch, &others)
         .map_err(|e: VcsError| format!("{e:#}"))?
         .ok_or_else(|| "no other branch reaches it".to_owned())?;
     crate::vcs::destroy(vcs, proof)

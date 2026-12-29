@@ -754,10 +754,13 @@ fn a_push_branch_that_landed_only_here_stays_and_is_told_unless_its_repo_is_name
 
     let flags = ["--discard-unlanded", "--delete-remote"];
     let args = [&["branch", "delete", "feat"][..], &flags].concat();
-    let said = describe(&succeed(&args, &w.workspace));
+    let out = run(&args, &w.workspace);
+    let said = describe(&out);
 
+    assert_eq!(out.status.code(), Some(3), "{said}");
     assert!(!has_branch(&lib, "feat"));
     assert!(bare_has(bare_of(&w, LIB), "feat"), "{said}");
+    assert!(recorded(&w.workspace, "feat"), "{said}");
     let told = format!("published: {LIB}: origin's copy of feat holds commits main does not reach");
     assert!(said.contains(&told), "{said}");
 }
@@ -790,7 +793,6 @@ fn branch_delete_prunes_no_other_branch_though_its_name_begins_alike() {
     for theirs in ["origin/theirs", "origin/x.10", "origin/x.1-b/c"] {
         assert!(copies.contains(&theirs), "{theirs} went: {copies:?}");
     }
-    assert!(!copies.contains(&"origin/x.1"), "{copies:?}");
 }
 
 #[test]
@@ -1174,34 +1176,215 @@ fn delete_remote_unlanded_keeps_a_push_branch_a_published_lock_needs() {
     assert_eq!(survivor(&json(&out), LIB)["reason"], "pinned");
 }
 
-/// A remote that refuses a delete keeps its branch, reported, and the rule
-/// goes on: what it already deleted is still listed.
-#[test]
-fn a_remote_that_refuses_the_delete_keeps_the_branch_and_the_rest_is_reported() {
+/// Whether the remote `remote` of the clone at `repo` has `branch`.
+fn is_at(repo: &Path, remote: &str, branch: &str) -> bool {
+    let name = format!("refs/heads/{branch}");
+    !common::git_in(repo, &["ls-remote", remote, &name]).is_empty()
+}
+
+/// A commit after `branch` of the bare repository `at`, which no branch has yet.
+fn theirs_after(at: &Path, branch: &str) -> String {
+    let who = ["-c", "user.name=T", "-c", "user.email=t@t"];
+    let tree = format!("{branch}^{{tree}}");
+    let args = ["commit-tree", "-p", branch, "-m", "theirs", &tree];
+    common::git_in(at, &[&who[..], &args].concat())
+}
+
+/// `feat` in each repo and at each remote, where that of LIB refuses to delete it.
+fn refused_at_one_remote() -> (common::PushWorkspace, String) {
     let w = weave(&[LIB, APP]);
     feature_branch(&w, "feat", &[LIB, APP]);
-    common::git_in(w.workspace.join(LIB), &["push", "-q", "origin", "feat"]);
-    common::git_in(w.workspace.join(APP), &["push", "-q", "origin", "feat"]);
+    let project = project_dir(&w.workspace);
+    for repo in [&w.workspace.join(LIB), &w.workspace.join(APP), &project] {
+        common::git_in(repo, &["push", "-q", "origin", "feat"]);
+    }
     common::refuse_pushes_to(bare_of(&w, LIB), "refs/heads/feat");
 
-    let out = run(
-        &["branch", "delete", "feat", "--delete-remote", "--json"],
-        &w.workspace,
+    let args = ["branch", "delete", "feat", "--delete-remote", "--json"];
+    let out = run(&args, &w.workspace);
+
+    let said = describe(&out);
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    let doc = json(&out);
+    let its = survivor(&doc, LIB);
+    assert_eq!(its["reason"], "unconfirmed", "{said}");
+    let projects = survivor(&doc, &format!("projects/{PROJECT}"));
+    assert_eq!(projects["reason"], "members", "{said}");
+    for left in [its, projects] {
+        assert_eq!(left["site"], "remote origin", "{said}");
+    }
+    for repo in [&w.workspace.join(LIB), &w.workspace.join(APP), &project] {
+        assert!(!has_branch(repo, "feat"), "{said}");
+    }
+    assert!(!bare_has(bare_of(&w, APP), "feat"), "{said}");
+    assert!(bare_has(bare_of(&w, LIB), "feat") && is_at(&project, "origin", "feat"));
+    assert!(recorded(&w.workspace, "feat"), "{said}");
+    let line = its["choices"][0]["run"][0].as_str().unwrap().to_owned();
+    std::fs::remove_file(bare_of(&w, LIB).join("hooks/update")).unwrap();
+    (w, line)
+}
+
+#[test]
+fn what_a_remote_refused_to_delete_goes_by_the_printed_line_once_the_remote_takes_it() {
+    let (w, line) = refused_at_one_remote();
+
+    let out = run_line(&line, &w.workspace);
+
+    assert!(out.status.success(), "{line}: {}", describe(&out));
+    assert!(!bare_has(bare_of(&w, LIB), "feat"));
+    assert!(!is_at(&project_dir(&w.workspace), "origin", "feat"));
+    assert!(!recorded(&w.workspace, "feat"));
+}
+
+#[test]
+fn what_a_colleague_pushed_since_a_remote_refused_is_not_covered_by_the_first_word() {
+    let (w, line) = refused_at_one_remote();
+    let at = bare_of(&w, LIB);
+    let theirs = theirs_after(at, "feat");
+    common::git_in(at, &["update-ref", "refs/heads/feat", &theirs]);
+
+    let out = run_line(&line, &w.workspace);
+
+    assert_eq!(out.status.code(), Some(3), "{line}: {}", describe(&out));
+    assert_eq!(common::git_in(at, &["rev-parse", "feat"]), theirs);
+    assert!(recorded(&w.workspace, "feat"));
+}
+
+/// The colleague pushes as the branch goes here, which is after the remote was
+/// asked and before it is told to delete anything.
+#[test]
+#[cfg(unix)]
+fn a_branch_somebody_pushes_to_after_its_remote_was_asked_stays_there() {
+    let w = weave(&[LIB]);
+    feature_branch(&w, "feat", &[LIB]);
+    let (lib, at) = (w.workspace.join(LIB), bare_of(&w, LIB));
+    common::git_in(&lib, &["push", "-q", "origin", "feat"]);
+    let theirs = theirs_after(at, "feat");
+    common::write_executable(
+        &lib.join(".git/hooks/reference-transaction"),
+        format!(
+            "#!/bin/sh\n[ \"$1\" = committed ] || exit 0\nwhile read -r was is ref; do\n    \
+             if [ \"$ref\" = refs/heads/feat ] && [ -z \"$(echo $is | tr -d 0)\" ]; then\n        \
+             git --git-dir='{}' update-ref refs/heads/feat {theirs}\n    fi\ndone\n",
+            at.display()
+        ),
     );
 
+    let args = ["branch", "delete", "feat", "--delete-remote", "--json"];
+    let out = run(&args, &w.workspace);
+
+    let said = describe(&out);
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    assert_eq!(common::git_in(at, &["rev-parse", "feat"]), theirs, "{said}");
+    let doc = json(&out);
+    let told = survivor(&doc, LIB)["detail"][0].as_str().unwrap();
+    assert!(told.contains("somebody pushed to it"), "{said}");
+    assert!(recorded(&w.workspace, "feat"), "{said}");
+}
+
+#[test]
+fn a_branch_published_to_a_fork_is_found_there_again_by_the_printed_line() {
+    let w = weave(&[LIB]);
+    feature_branch(&w, "feat", &[LIB]);
+    let lib = w.workspace.join(LIB);
+    let fork = w._tmp.path().join("fork.git");
+    common::git_in(w._tmp.path(), &["init", "-q", "--bare", "fork.git"]);
+    common::git_in(&lib, &["remote", "add", "fork", fork.to_str().unwrap()]);
+    common::git_in(&lib, &["config", "branch.feat.pushRemote", "fork"]);
+    common::git_in(&lib, &["push", "-q", "fork", "feat"]);
+    common::refuse_pushes_to(&fork, "refs/heads/feat");
+    let args = ["branch", "delete", "feat", "--delete-remote", "--json"];
+    let out = run(&args, &w.workspace);
     assert_eq!(out.status.code(), Some(3), "{}", describe(&out));
     let doc = json(&out);
-    assert_eq!(survivor(&doc, LIB)["reason"], "unconfirmed");
-    assert!(
-        doc["deleted"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|d| d["path"] == APP && d["site"] == "remote origin"),
-        "{doc}"
-    );
-    assert!(!bare_has(bare_of(&w, APP), "feat"));
-    assert!(bare_has(bare_of(&w, LIB), "feat"));
+    assert_eq!(survivor(&doc, LIB)["site"], "remote fork");
+    let line = survivor(&doc, LIB)["choices"][0]["run"][0].as_str();
+    std::fs::remove_file(fork.join("hooks/update")).unwrap();
+
+    let out = run_line(line.unwrap(), &w.workspace);
+
+    let said = describe(&out);
+    assert!(out.status.success() && !bare_has(&fork, "feat"), "{said}");
+    assert!(!recorded(&w.workspace, "feat"), "{said}");
+    let config = std::fs::read_to_string(lib.join(".git/config")).unwrap();
+    assert!(!config.contains("feat"), "{config}");
+}
+
+/// The remote's own page merged the branch and deleted it.
+#[test]
+fn a_branch_its_remote_merged_and_deleted_goes_with_its_copy_and_no_other_does() {
+    let w = weave(&[LIB]);
+    feature_branch(&w, "feat", &[LIB]);
+    let (lib, at) = (w.workspace.join(LIB), bare_of(&w, LIB));
+    let work = work_on(&w, LIB, "feat", "work.txt");
+    let more = ["push", "-q", "origin", "feat", "feat:theirs"];
+    common::git_in(&lib, &more);
+    common::git_in(at, &["update-ref", "refs/heads/main", &work]);
+    common::git_in(at, &["branch", "-D", "feat", "theirs"]);
+    let trace = w._tmp.path().join("trace");
+
+    let out = common::rwv()
+        .args(["branch", "delete", "feat"])
+        .env("RWV_TEST_GIT_TRACE", &trace)
+        .current_dir(&w.workspace)
+        .output()
+        .unwrap();
+
+    let said = describe(&out);
+    assert!(out.status.success(), "{said}");
+    assert!(!has_branch(&lib, "feat") && !recorded(&w.workspace, "feat"));
+    let copies = common::git_in(&lib, &["branch", "-r", "--format=%(refname:short)"]);
+    assert!(!copies.contains("origin/feat"), "{copies}");
+    assert!(copies.contains("origin/theirs"), "{copies}");
+    if cfg!(feature = "test-pause") {
+        let trace = std::fs::read_to_string(trace).unwrap();
+        let asks = |line: &&str| line.contains("\tls-remote ") || line.contains("\tfetch ");
+        let asked: Vec<_> = trace.lines().filter(asks).collect();
+        assert_eq!(asked.len(), 1, "{asked:?}");
+    }
+}
+
+#[test]
+fn a_copy_that_goes_as_its_remote_lacks_the_branch_leaves_a_restore_point_of_what_it_alone_holds() {
+    let w = weave(&[LIB]);
+    feature_branch(&w, "feat", &[LIB]);
+    let (lib, at) = (w.workspace.join(LIB), bare_of(&w, LIB));
+    common::git_in(&lib, &["push", "-q", "origin", "feat"]);
+    let theirs = theirs_after(at, "feat");
+    common::git_in(at, &["update-ref", "refs/heads/feat", &theirs]);
+    common::git_in(&lib, &["fetch", "-q", "origin"]);
+    common::git_in(at, &["branch", "-D", "feat"]);
+
+    let args = ["branch", "delete", "feat", "--delete-remote"];
+    let said = describe(&succeed(&args, &w.workspace));
+
+    let copies = common::git_in(&lib, &["branch", "-r", "--format=%(refname:short)"]);
+    assert!(!copies.contains("origin/feat"), "{copies}\n{said}");
+    assert_eq!(backups_of(&w.workspace, LIB), [theirs], "{said}");
+}
+
+#[test]
+#[cfg(feature = "test-pause")]
+fn a_deletion_killed_once_the_remotes_answered_is_ended_by_the_same_line() {
+    let w = weave(&[LIB]);
+    feature_branch(&w, "feat", &[LIB]);
+    let lib = w.workspace.join(LIB);
+    common::git_in(&lib, &["push", "-q", "origin", "feat"]);
+    let line = ["branch", "delete", "feat", "--delete-remote"];
+    let mut delete = common::rwv_std();
+    delete.args(line).current_dir(&w.workspace);
+    let pause = w._tmp.path().join("pause");
+    common::pause::Paused::spawn(delete, "branch-delete-remotes-answered", &pause)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .kill();
+    assert!(!has_branch(&lib, "feat") && !bare_has(bare_of(&w, LIB), "feat"));
+    assert!(recorded(&w.workspace, "feat"));
+
+    let said = describe(&succeed(&line, &w.workspace));
+
+    assert!(!recorded(&w.workspace, "feat"), "{said}");
+    let doctor = describe(&succeed(&["doctor", "--all"], &w.workspace));
+    assert!(!doctor.contains("feat"), "{doctor}");
 }
 
 /// "Landed on `T`'s remote-tracking branch" reads `T`'s upstream: a
