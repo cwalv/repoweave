@@ -13,14 +13,11 @@ pub(crate) mod sample {
     use crate::plan::afterwards::{Act, Does, Ground, Sent, Tool};
     use crate::plan::clones::OfClone;
     use crate::plan::linked::{NewCheckout, OfLinked, On};
-    #[cfg(unix)]
-    use crate::plan::part::OfPart;
-    use crate::plan::part::PartAt;
+    use crate::plan::part::{OfPart, PartAt};
     use crate::plan::snapshot::Snapshot;
-    #[cfg(unix)]
-    use crate::plan::Between;
     use crate::plan::{
-        planned, Bytes, Change, Content, Draft, FileAt, HeadAt, LeadsTo, OfCheckout, Plan, Planned,
+        planned, Between, Bytes, Change, Content, Draft, FileAt, HeadAt, LeadsTo, OfCheckout, Plan,
+        Planned,
     };
     use crate::state_file::StateFile;
     use crate::tree_path::TreePath;
@@ -48,7 +45,7 @@ pub(crate) mod sample {
             impl $kinds {
                 pub(crate) const ALL: &'static [$kinds] = &[$($kinds::$kind),*];
 
-                #[cfg(unix)]
+                #[cfg_attr(not(unix), allow(dead_code))]
                 pub(crate) fn of<C>(it: &$thing<C>) -> $kinds {
                     match it { $($change => $kinds::$kind),* }
                 }
