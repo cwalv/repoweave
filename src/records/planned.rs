@@ -165,7 +165,7 @@ mod tests {
 
         /// Make the branch `new` with its record, and drop that of `gone`, where
         /// `meanwhile` happens once this look, whose number it gets, has the
-        /// records.
+        /// records and found where the branch is.
         fn makes_new(&self, meanwhile: &dyn Fn(usize)) -> Outcome<usize> {
             let to = RecordsTo {
                 writes: vec![declared("new")],
@@ -173,10 +173,12 @@ mod tests {
                 unchanged: Unchanged::Commit,
             };
             let looks = Cell::new(0);
-            let went = self.writes(&to, &|draft| {
+            let went = self.writes(&to, &|asking, draft| {
+                let new = self.weave.branch("a", "new");
+                asking.tip(&new).unwrap();
                 meanwhile(looks.replace(looks.get() + 1));
                 let at = Commit::There(self.weave.commit("a", "one"));
-                draft.moves(self.weave.branch("a", "new"), Some(at));
+                draft.moves(new, Some(at));
             });
             went.map(|_| looks.get())
         }
@@ -185,7 +187,7 @@ mod tests {
         fn writes(
             &self,
             to: &RecordsTo,
-            beside: &dyn Fn(&mut Draft<Commit>),
+            beside: &dyn Fn(&Snapshot<'_>, &mut Draft<Commit>),
         ) -> Outcome<Option<Written>> {
             let vcs = crate::git::git_vcs();
             let views = Views::new();
@@ -196,7 +198,7 @@ mod tests {
                     let at = self.weave.store("a");
                     let found =
                         RecordsAt::asked(asking, vcs.as_ref(), &views, &self.project, &at).unwrap();
-                    beside(&mut draft);
+                    beside(asking, &mut draft);
                     let before = self.weave.stands("a", HERE);
                     last.set(Some(found.leads(&mut draft, to).unwrap()));
                     assert_eq!(self.weave.stands("a", HERE), before);
@@ -266,7 +268,7 @@ mod tests {
                 drops: Vec::new(),
                 unchanged,
             };
-            let written = records.writes(&to, &|_| {}).unwrap();
+            let written = records.writes(&to, &|_, _| {}).unwrap();
             written.map(|written| written.began.map(|began| began.to_string()))
         };
         let started = "records branch started".to_owned();
