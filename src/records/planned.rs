@@ -220,7 +220,8 @@ mod tests {
             it.git(&["branch", "lost", "refs/x/one"]);
         };
         let nothing = |_: &Records| {};
-        let cases: [(&dyn Fn(&Records), usize, &[&str]); 4] = [
+        type Case<'a> = (&'a dyn Fn(&Records), usize, &'a [&'a str]);
+        let cases: [Case<'_>; 4] = [
             (&nothing, 1, &["main", "new"]),
             (&another_command, 2, &["main", "new", "their"]),
             (&a_fetch, 2, &["main", "new", "their"]),
@@ -242,20 +243,18 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_that_is_refused_leaves_the_records_as_others_have_them() {
+    fn a_plan_refused_for_its_branch_leaves_the_records_too() {
         let records = Records::made();
         records.stand(HERE, HERE, &["gone", "main"]);
-        let theirs = ["their", "theirs-too"];
-        let each_time = |look: usize| {
-            let names = [&["gone", "main"], &theirs[..=look]].concat();
-            records.stand(HERE, HERE, &names);
+        let somebody_moves_it = |look: usize| {
+            let to = ["refs/x/two", "refs/x/three"][look];
+            records.git(&["update-ref", "refs/heads/new", to]);
         };
 
-        let why = records.makes_new(&each_time);
+        let why = records.makes_new(&somebody_moves_it);
 
         assert!(matches!(why, Err(NotWritten::Moved(_))), "{why:?}");
-        assert_eq!(records.held(HERE), ["gone", "main", "their", "theirs-too"]);
-        assert_eq!(records.weave.stands("a", "refs/heads/new"), None);
+        assert_eq!(records.held(HERE), ["gone", "main"]);
     }
 
     #[test]
