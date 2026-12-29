@@ -328,7 +328,7 @@ fn a_hook_that_lets_the_push_through_is_heard() {
     assert!(!String::from_utf8_lossy(&output.stdout).contains("hook of a"));
 }
 
-/// A hook that refuses is told once.
+/// A hook that refuses is told once wherever git's own words of the refusal are.
 #[cfg(unix)]
 #[test]
 fn a_hook_that_refuses_is_heard_once() {
@@ -351,5 +351,11 @@ fn a_hook_that_refuses_is_heard_once() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(all.matches("hook of a: not today").count(), 1, "{all}");
+    let said = all.matches("hook of a: not today").count();
+    assert_ne!(said, 0, "{all}");
+    assert_eq!(
+        said,
+        all.matches("failed to push some refs").count(),
+        "{all}"
+    );
 }

@@ -915,16 +915,26 @@ impl GitVcs {
                 Some((to, fields.next()?))
             })
         };
+        let porcelain = |line: &&str| {
+            line.starts_with("To ")
+                || *line == "Done"
+                || line.get(1..2) == Some("\t") && " +-*=!".contains(&line[..1])
+        };
+        let mut heard: String = listed
+            .lines()
+            .filter(|l| !porcelain(l))
+            .fold(String::new(), |said, line| said + line + "\n");
+        heard.push_str(&String::from_utf8_lossy(&output.stderr));
         if output.status.success() {
             let tags = of("*\t").filter_map(|(to, _)| to.strip_prefix("refs/tags/"));
             return Ok(Pushed {
                 tags: tags.map(str::to_owned).collect(),
-                said: String::from_utf8_lossy(&output.stderr).into_owned(),
+                said: heard,
             });
         }
         let went = of("*\t").chain(of("!\t"));
         let mut said: String = went.map(|(to, why)| format!("{why} {to}\n")).collect();
-        said.push_str(&String::from_utf8_lossy(&output.stderr));
+        said.push_str(&heard);
         Err(VcsError::command_failed(args.into_words(), run_in, said))
     }
 
