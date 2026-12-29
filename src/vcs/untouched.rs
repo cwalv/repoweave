@@ -38,14 +38,24 @@ pub trait Untouched: super::WholeClones + super::WholeCheckouts {
         files_at: Option<&CommitId>,
     ) -> Result<BTreeMap<TreePath, PathTexts>, VcsError>;
 
-    /// The texts recorded of one file of the checkout at `at`, as they are,
-    /// with that of `files_at` for its commit's where one is given.
+    /// The texts recorded of each of `paths` in the checkout at `at`, as they
+    /// are, with that of `files_at` for its commit's where one is given.
+    fn recorded_of_each(
+        &self,
+        at: &CheckoutAt,
+        paths: &[&str],
+        files_at: Option<&CommitId>,
+    ) -> Result<Vec<Recorded>, VcsError>;
+
     fn recorded(
         &self,
         at: &CheckoutAt,
         path: &str,
         files_at: Option<&CommitId>,
-    ) -> Result<Recorded, VcsError>;
+    ) -> Result<Recorded, VcsError> {
+        let of_each = self.recorded_of_each(at, &[path], files_at)?;
+        Ok(of_each.into_iter().next().expect("one for each path"))
+    }
 
     /// What a move of the checkout at `at` from one commit to another writes,
     /// by the two commits alone.

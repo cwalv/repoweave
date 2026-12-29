@@ -11,7 +11,7 @@ use crate::tree_path::TreePath;
 use crate::uncommitted::{DriftReading, JudgedCheckout, PathDrift};
 use crate::vcs::{
     BackupName, CheckoutView, CommitId, Files, KeepsTexts, On, OnDisk, Paths, ReadsCheckouts,
-    Stands, Tracked, Vcs, WriteBit,
+    Recorded, Stands, Tracked, Vcs, WriteBit,
 };
 use crate::views::Views;
 use crate::whose::change::{BranchAt, CheckoutAt, PathAt, RefAt, StoreAt};
@@ -214,13 +214,33 @@ impl<'a> ProjectAt<'a> {
         crate::activate::KeptBefore::new(name.to_string(), label, what).line()
     }
 
-    /// `path` in its three places. What only a move of the branch left behind
-    /// reads as if it had come along.
+    /// What the commit and the index have of each of `paths`.
+    pub(super) fn recorded<'p>(
+        &self,
+        paths: impl IntoIterator<Item = &'p String>,
+    ) -> anyhow::Result<BTreeMap<String, Recorded>> {
+        let paths: Vec<&str> = paths.into_iter().map(String::as_str).collect();
+        let untouched = self.vcs.untouched();
+        let recorded = untouched.recorded_of_each(&self.at, &paths, Some(&self.tip))?;
+        let paths = paths.into_iter().map(str::to_owned);
+        Ok(paths.zip(recorded).collect())
+    }
+
     pub(super) fn texts(&self, asking: &Snapshot<'_>, path: &str) -> anyhow::Result<Texts> {
-        let was = self
-            .vcs
-            .untouched()
-            .recorded(&self.at, path, Some(&self.tip))?;
+        let untouched = self.vcs.untouched();
+        let was = untouched.recorded(&self.at, path, Some(&self.tip))?;
+        self.texts_with(asking, path, &was)
+    }
+
+    /// `path` in its three places, where the commit and the index have it as it
+    /// `was` recorded. What only a move of the branch left behind reads as if it
+    /// had come along.
+    pub(super) fn texts_with(
+        &self,
+        asking: &Snapshot<'_>,
+        path: &str,
+        was: &Recorded,
+    ) -> anyhow::Result<Texts> {
         let file = match asking.content_of(&self.file_at(path)) {
             Ok(Some(Content::Text(Bytes(text)))) => Some(text),
             Ok(None) => None,
@@ -230,10 +250,10 @@ impl<'a> ProjectAt<'a> {
             Err(why) => return Err(unread(why)),
         };
         let behind = self.behind.left_behind(path);
-        let committed = was.committed;
+        let committed = was.committed.clone();
         Ok(InEach {
             staged: match behind {
-                None if !self.is_intended_only(path) => was.next,
+                None if !self.is_intended_only(path) => was.next.clone(),
                 _ => committed.clone(),
             },
             file: match behind {

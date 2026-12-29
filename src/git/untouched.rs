@@ -47,13 +47,13 @@ impl Untouched for GitVcs {
         every_difference(&at.0, files_at, None).map(by_lossy)
     }
 
-    fn recorded(
+    fn recorded_of_each(
         &self,
         at: &CheckoutAt,
-        path: &str,
+        paths: &[&str],
         files_at: Option<&CommitId>,
-    ) -> Result<Recorded, VcsError> {
-        recorded(&at.0, path, files_at)
+    ) -> Result<Vec<Recorded>, VcsError> {
+        recorded_of_each(&at.0, paths, files_at)
     }
 
     fn move_writes(
@@ -1490,25 +1490,35 @@ pub(super) fn objects<T>(
     }
 }
 
-fn recorded(dir: &Path, path: &str, files_at: Option<&CommitId>) -> Result<Recorded, VcsError> {
+fn recorded_of_each(
+    dir: &Path,
+    paths: &[&str],
+    files_at: Option<&CommitId>,
+) -> Result<Vec<Recorded>, VcsError> {
     let committed_in = files_at.map_or("HEAD", CommitId::as_str);
-    let names = [
-        "HEAD^{commit}",
-        &format!("{committed_in}:{path}"),
-        &format!(":0:{path}"),
-    ];
+    let mut names = vec!["HEAD^{commit}".to_owned()];
+    names.extend(
+        paths
+            .iter()
+            .flat_map(|path| [format!("{committed_in}:{path}"), format!(":0:{path}")]),
+    );
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let read = objects(dir, &names, |id, content| {
         let mut text = Vec::new();
         content.read_to_end(&mut text)?;
         Ok((id.to_owned(), text))
     })?;
-    let [commit, committed, next] = <[_; 3]>::try_from(read).expect("one answer for each asked");
+    let mut read = read.into_iter();
+    let commit = read.next().flatten();
     let commit = commit.map(|(id, _)| CommitId::parse(&id)).transpose();
-    Ok(Recorded {
-        commit: commit.map_err(|e| VcsError::unreadable(dir, format!("{e:#}")))?,
-        committed: committed.map(|(_, text)| text),
-        next: next.map(|(_, text)| text),
-    })
+    let commit = commit.map_err(|e| VcsError::unreadable(dir, format!("{e:#}")))?;
+    let mut text = || read.next().flatten().map(|(_, text)| text);
+    let of_each = paths.iter().map(|_| Recorded {
+        commit: commit.clone(),
+        committed: text(),
+        next: text(),
+    });
+    Ok(of_each.collect())
 }
 
 /// The next object `cat-file --batch` prints.

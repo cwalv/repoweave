@@ -8,10 +8,11 @@ use crate::manifest::Manifest;
 use crate::owned_state::OwnTexts;
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Commit, Draft};
+use crate::vcs::Recorded;
 use crate::whose::parts::ProjectFiles;
 use crate::whose::turned_off;
 use crate::workspace::WorkspaceSession;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What of the integrations that go off goes, and what stays.
 #[derive(Default)]
@@ -101,25 +102,24 @@ impl ProjectAt<'_> {
         Ok(off)
     }
 
-    /// Have the files that a tool made go, from the commit too where that has the
-    /// integration off.
+    /// Have the files that a tool made go, each of an integration that goes off,
+    /// from the commit too where that has the integration off.
     pub(super) fn tools_files_go(
         &self,
         asking: &Snapshot<'_>,
-        [in_commit, on_disk]: [&ProjectFiles<'_>; 2],
+        in_commit: &ProjectFiles<'_>,
+        (by_tools, recorded): (&BTreeMap<String, &str>, &BTreeMap<String, Recorded>),
         off: &Off,
         authored: &mut Authored,
     ) -> anyhow::Result<()> {
         let goes: BTreeSet<&str> = off.files().collect();
-        let mut by_tools = in_commit.by_tools();
-        by_tools.extend(on_disk.by_tools());
         let paths = by_tools.keys().cloned().collect();
         let links = self.links_among(&paths)?;
         for (path, integration) in by_tools {
-            if links.contains(&path) || !on_disk.goes_off(integration) {
+            if links.contains(path) {
                 continue;
             }
-            let from = self.texts(asking, &path)?;
+            let from = self.texts_with(asking, path, &recorded[path])?;
             let mut to = from.clone();
             if goes.contains(path.as_str()) {
                 to.file = None;
@@ -132,7 +132,7 @@ impl ProjectAt<'_> {
             }
             authored.then.insert(path.clone(), to.file.clone());
             if to != from {
-                authored.turns.push(Turn::new(path, from, to));
+                authored.turns.push(Turn::new(path.clone(), from, to));
             }
         }
         Ok(())

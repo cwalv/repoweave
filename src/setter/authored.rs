@@ -92,15 +92,16 @@ impl ProjectAt<'_> {
         paths.extend(in_commit.by_rwv());
         paths.extend(on_disk.by_rwv());
         let links = self.links_among(&paths)?;
+        let mut by_tools = in_commit.by_tools();
+        by_tools.extend(on_disk.by_tools());
+        by_tools.retain(|_, integration| on_disk.goes_off(integration));
+        let recorded = self.recorded(paths.iter().chain(by_tools.keys()))?;
         let mut from = BTreeMap::new();
         let mut below = self.below(&per_weave)?;
         for path in &per_weave {
             let (store, line) = (self.store.clone(), format!("/{path}"));
             draft.excludes(LineAt { store, line }, true);
-            let was = self
-                .vcs
-                .untouched()
-                .recorded(&self.at, path, Some(&self.tip))?;
+            let was = &recorded[path];
             let is_tracked = was.committed.is_some() || was.next.is_some();
             let of_folder = below.remove(path).filter(|_| !links.contains(path));
             if let Some(of_folder) = of_folder {
@@ -118,7 +119,7 @@ impl ProjectAt<'_> {
                     self.label()
                 ));
             } else if is_tracked {
-                let texts = self.texts(asking, path)?;
+                let texts = self.texts_with(asking, path, was)?;
                 let mut is_rwvs = true;
                 for text in [&texts.committed, &texts.staged].into_iter().flatten() {
                     is_rwvs &= on_disk.is_per_weave_with(path, text)?;
@@ -134,7 +135,7 @@ impl ProjectAt<'_> {
                     self.label()
                 ));
             } else if !links.contains(path) && !self.at.0.join(native_relative(path)).is_dir() {
-                from.insert(path.clone(), self.texts(asking, path)?);
+                from.insert(path.clone(), self.texts_with(asking, path, was)?);
             }
         }
         for path in paths.difference(&per_weave) {
@@ -143,7 +144,7 @@ impl ProjectAt<'_> {
                     file: std::fs::read(self.at.0.join(native_relative(path))).ok(),
                     ..InEach::default()
                 },
-                false => self.texts(asking, path)?,
+                false => self.texts_with(asking, path, &recorded[path])?,
             };
             from.insert(path.clone(), texts);
         }
@@ -230,7 +231,8 @@ impl ProjectAt<'_> {
                 authored.turns.push(Turn::new(path, from, to));
             }
         }
-        self.tools_files_go(asking, [in_commit, on_disk], &off, &mut authored)?;
+        let of_tools = (&by_tools, &recorded);
+        self.tools_files_go(asking, in_commit, of_tools, &off, &mut authored)?;
         Self::tells_of(&off, &mut authored);
         (authored.parts, authored.off, authored.changed) = (parts, off, left);
         Ok(authored)
