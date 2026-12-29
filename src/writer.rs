@@ -958,7 +958,9 @@ impl Run<'_, '_> {
         self.sweep_beside(aside);
         let claim = self
             .effects
-            .make("make a folder aside", |by| disk::make_aside(by, &aside.dir))
+            .make("make a folder aside", |by| {
+                disk::make_aside(by, &aside.dir, &self.entries.root)
+            })
             .map_err(|e| said(claim_failed(e)))?;
         self.asides.borrow_mut().insert(aside.clone(), claim);
         self.fill(aside).map_err(said)
@@ -968,11 +970,7 @@ impl Run<'_, '_> {
         let new = aside.new_texts();
         self.effects
             .make("fill it", |by| {
-                disk::fill_aside(by, &aside.dir, &new)?;
-                match self.laying.borrow().is_some() {
-                    true => disk::say_it_is_noted(by, &aside.noted()),
-                    false => Ok(()),
-                }
+                disk::fill_aside(by, &aside.dir, &new, &self.entries.root)
             })
             .map_err(|e| format!("{e:#}"))
     }
@@ -997,15 +995,17 @@ impl Run<'_, '_> {
     }
 
     /// Remove what killed runs laid beside where this one lays, for entries that
-    /// never came. What a note tells of may be of another weave, whose entry waits
-    /// for it.
+    /// never came. Outside the weave's root others may lay too, for entries that
+    /// stand elsewhere, so there only what says that it's of this weave goes.
     fn sweep_beside(&self, aside: &Aside) {
-        let folder = aside.dir.parent().unwrap_or(Path::new(""));
+        let (root, folder) = (&self.entries.root, aside.dir.parent());
+        let folder = folder.unwrap_or(Path::new(""));
+        let is_below = folder.strip_prefix(root).is_ok();
         for (other, id) in Aside::all_in(folder) {
             let is_open = || self.is_of(&id);
             let is_ours = self.asides.borrow().contains_key(&other);
-            let is_noted = !matches!(disk::exists(&other.noted()), Ok(false));
-            if is_ours || is_noted || is_open() || !self.has_claimed(&other) {
+            let is_of_weave = is_below || disk::is_of_weave(&other.dir, root);
+            if is_ours || !is_of_weave || is_open() || !self.has_claimed(&other) {
                 continue;
             }
             // It may have come while its run still held the claim.
@@ -1064,7 +1064,7 @@ impl Run<'_, '_> {
     fn remove_aside(&self, aside: &Aside) {
         self.release_aside(aside);
         self.effects.make("remove a folder aside", |by| {
-            disk::remove_aside(by, &aside.dir, &aside.all(), &aside.noted());
+            disk::remove_aside(by, &aside.dir, &aside.all());
         });
     }
 

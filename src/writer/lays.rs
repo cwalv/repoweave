@@ -373,6 +373,66 @@ mod tests {
         }
     }
 
+    /// Whose first command comes while it goes, and who calls it nobody's.
+    #[test]
+    fn what_goes_aside_in_another_weave_is_left_alone_and_not_named() {
+        for what in [
+            "make a folder for what goes",
+            "move the checkout aside",
+            "lead a checkout and its record to each other",
+        ] {
+            let dir = crate::tempdir().unwrap();
+            let [first, other] =
+                ["first", "other"].map(|name| Weave::make(&dir.path().join(name), &[]));
+            write(&first, &makes(&first, "../of-first", &["b", "keeps"]));
+            let kept = first.writer().finished(&first.store("a")).unwrap();
+            let undo = first.writer().taking_back(kept[0].as_ref().unwrap());
+            let undo = undo.unwrap();
+            let to_come = Cell::new(true);
+            let others = Before(|of: &str| {
+                if of == what && to_come.replace(false) {
+                    let (ended, ..) = write(&other, &makes(&other, "../of-other", &["b"]));
+                    assert_eq!(ended.unwrap().still_aside, Vec::<PathBuf>::new(), "{what}");
+                }
+            });
+            let went = first.watched(&others).write(&undo, &first.typed("undo"));
+            assert_eq!(went.this.unwrap().unwrap().way, Way::On, "{what}");
+            assert!(!to_come.get());
+            assert!(!dir.path().join("of-first").exists(), "{what}");
+            assert!(dir.path().join("of-other/b/f").is_file(), "{what}");
+            assert_eq!(asides_in(dir.path()), Vec::<PathBuf>::new(), "{what}");
+        }
+    }
+
+    /// What a kill leaves has either what it's of or nothing in it at all.
+    #[test]
+    fn beside_the_weave_only_what_says_that_it_is_of_this_one_goes_and_below_it_all() {
+        let (dir, weave) = made();
+        let ours = std::fs::canonicalize(&weave.dir).unwrap();
+        let of = |root: &Path| format!("# {}\n/*\n", serde_json::to_string(root).unwrap());
+        let says = [
+            Some(of(weave.writer().root.as_path())),
+            Some(of(&ours.with_file_name("another"))),
+            Some(of(&ours)[..5].to_owned()),
+            Some(String::new()),
+            None,
+        ];
+        for (n, says) in says.iter().enumerate() {
+            for (folder, root) in [(dir.path(), "../beside"), (&weave.dir, "fresh")] {
+                let lies = folder.join(format!(".rwv-000000000000{n}-0badcafe"));
+                std::fs::create_dir_all(lies.join("new/x")).unwrap();
+                std::fs::write(lies.join("new/x/waits"), "waits").unwrap();
+                if let Some(says) = says {
+                    std::fs::write(lies.join(".gitignore"), says).unwrap();
+                }
+                write(&weave, &makes(&weave, &format!("{root}{n}"), &["b"]));
+                let goes = folder == weave.dir || n == 0;
+                assert_eq!(!lies.exists(), goes, "{says:?} in {}", folder.display());
+                assert_eq!(lies.join("new/x/waits").exists(), !goes);
+            }
+        }
+    }
+
     /// Every file below, with its text.
     fn all_below(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
         let files = crate::writer::on_disk::sample::below(dir).into_iter();

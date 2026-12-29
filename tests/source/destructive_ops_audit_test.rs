@@ -108,12 +108,12 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "writer/disk.rs",
         pattern: "remove_file",
-        count: 2,
+        count: 1,
         callers: &[],
-        justification: "remove_aside: the .gitignore and the empty file \
-            `noted` that rwv itself put in the folder .rwv-<entry> beside a \
-            file it changes, once both `new/` and `old/` in it are gone, \
-            which remove_dir does only to an empty folder.",
+        justification: "remove_aside: the .gitignore rwv itself put in the \
+            folder .rwv-<entry> beside a file it changes, once both `new/` \
+            and `old/` in it are gone, which remove_dir does only to an \
+            empty folder.",
     },
     Allowed {
         file: "writer/disk.rs",

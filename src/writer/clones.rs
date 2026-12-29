@@ -132,7 +132,7 @@ impl Run<'_, '_> {
                 let (new, old) = (aside.new_texts(), aside.old_texts());
                 self.effects
                     .make("make a folder for what goes", |by| {
-                        disk::fill_aside(by, &aside.dir, &new)?;
+                        disk::fill_aside(by, &aside.dir, &new, &self.entries.root)?;
                         disk::finish_aside(by, &old)
                     })
                     .map_err(|e| format!("{}: {e:#}", aside.dir.display()))?;

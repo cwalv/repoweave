@@ -129,15 +129,15 @@ pub(super) fn is_one_file(one: &Path, other: &Path) -> bool {
     }
 }
 
-/// Make the folder `dir` and claim it. Whoever sweeps may take one that has no
-/// claim yet for a killed run's.
-pub(super) fn make_aside(_: &Numbered, dir: &Path) -> Result<ClaimFile, ClaimError> {
+/// Make the folder `dir` of a run in the weave at `root`, and claim it. Whoever
+/// sweeps may take one that has no claim yet for a killed run's.
+pub(super) fn make_aside(_: &Numbered, dir: &Path, root: &Path) -> Result<ClaimFile, ClaimError> {
     loop {
         match std::fs::create_dir(dir) {
             Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(ClaimError::Io(e)),
             _ => {}
         }
-        let hidden = hide(dir).map_err(ClaimError::Io);
+        let hidden = hide(dir, root).map_err(ClaimError::Io);
         match hidden.and_then(|()| durable_file::claim(&dir.join(CLAIM))) {
             Err(ClaimError::Io(e)) if e.kind() == ErrorKind::NotFound => {}
             claim => return claim,
@@ -147,25 +147,32 @@ pub(super) fn make_aside(_: &Numbered, dir: &Path) -> Result<ClaimFile, ClaimErr
 
 /// No tool of a person's that heeds `.gitignore` goes into `dir` from above, while
 /// one that a hook starts further in sees what lies there. A folder that a kill
-/// leaves, even with its claim alone, is taken for no edit of theirs.
-fn hide(dir: &Path) -> std::io::Result<()> {
-    std::fs::write(dir.join(IGNORES), "/*\n")
+/// leaves, even with its claim alone, is taken for no edit of theirs. A comment
+/// says which weave it's of.
+fn hide(dir: &Path, root: &Path) -> std::io::Result<()> {
+    std::fs::write(dir.join(IGNORES), hides(root)?)
+}
+
+fn hides(root: &Path) -> std::io::Result<String> {
+    Ok(format!("# {}\n/*\n", serde_json::to_string(root)?))
+}
+
+/// Whether the folder aside `dir` says that it's of the weave at `root`.
+pub(super) fn is_of_weave(dir: &Path, root: &Path) -> bool {
+    let says = std::fs::read_to_string(dir.join(IGNORES));
+    says.is_ok_and(|says| hides(root).is_ok_and(|ours| says == ours))
 }
 
 /// The folder it's in isn't made again where somebody took that away.
-pub(super) fn fill_aside(_: &Numbered, dir: &Path, new: &Path) -> std::io::Result<()> {
+pub(super) fn fill_aside(_: &Numbered, dir: &Path, new: &Path, root: &Path) -> std::io::Result<()> {
     for folder in [dir, new] {
         match std::fs::create_dir(folder) {
             Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e),
             _ => {}
         }
     }
-    hide(dir)?;
+    hide(dir, root)?;
     sync_folder_of(dir)
-}
-
-pub(super) fn say_it_is_noted(_: &Numbered, noted: &Path) -> std::io::Result<()> {
-    std::fs::write(noted, "")
 }
 
 pub(super) fn finish_aside(_: &Numbered, old: &Path) -> std::io::Result<()> {
@@ -174,14 +181,13 @@ pub(super) fn finish_aside(_: &Numbered, old: &Path) -> std::io::Result<()> {
 }
 
 /// What is still in it stays, and the folder with that.
-pub(super) fn remove_aside(_: &Numbered, dir: &Path, folders: &[PathBuf], noted: &Path) {
+pub(super) fn remove_aside(_: &Numbered, dir: &Path, folders: &[PathBuf]) {
     let mut emptied = true;
     for folder in folders {
         remove_empty_below(folder);
         emptied &= std::fs::remove_dir(folder).is_ok() || !folder.is_dir();
     }
     if emptied {
-        let _ = std::fs::remove_file(noted);
         let _ = std::fs::remove_file(dir.join(IGNORES));
         let _ = std::fs::remove_dir(dir);
     }

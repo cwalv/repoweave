@@ -69,7 +69,11 @@ there, `old/` what stood. `<entry>` is an entry's name, thirteen digits or more,
 a hyphen and eight hex digits, which no other name of rwv's has. A run makes it
 before it takes any claim, holds `rwv-writing` in it, and removes it before its
 entry. The next run that writes in the same folder sweeps one whose maker is
-dead and that no entry names, as long as `old/` is empty and no note tells of it. What lies in `old/`
+dead and that no entry names, as long as `old/` is empty. Two weaves may keep their
+workweaves in one folder, so outside its own root a weave does so only where the
+folder's `.gitignore` names that root, which it does from the first moment on. A kill
+just before that leaves an empty folder, which the run's own note has the next
+command remove; without one it stays. What lies in `old/`
 without an entry is somebody's: it is named and never removed. A clone that is
 taken away lies in `old/` too, in a folder that is made once the entry stands.
 Once its store or the entry's file says that the run has gone through, and
@@ -92,8 +96,7 @@ checkout that lies in a folder aside of that run which nobody has claimed, with 
 store's record of it, then the folders, and the note last. While an entry `<id>`
 stands, that alone says what becomes of it all. A note that can't be read is named
 and left, and one of another root, as a copy of a weave has it, is removed and
-nothing with it. A folder aside that a note tells of has an empty file `noted`, by
-which a run of another weave that lays beside it leaves it alone.
+nothing with it.
 
 A `<id>.ended` in that folder is an entry that a person ended with everything
 where it stood and whose text no store could keep: its store is gone, or not
