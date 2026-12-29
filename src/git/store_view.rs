@@ -1123,6 +1123,21 @@ mod tests {
     }
 
     #[test]
+    fn the_log_of_the_writer_s_entries_is_rwv_s_own_ref() {
+        let tmp = crate::tempdir().unwrap();
+        git(tmp.path(), &["init", "-q", "--initial-branch=main"]);
+        git(tmp.path(), &["commit", "-q", "--allow-empty", "-m", "a"]);
+        for spelled in ["refs/rwv/entries/log", "refs/rwv/elsewhere/log"] {
+            git(tmp.path(), &["update-ref", spelled, "HEAD"]);
+        }
+
+        let kept = GitVcs::store_view(tmp.path()).unwrap().kept;
+
+        let unclaimed: Vec<&str> = kept.unclaimed.iter().map(|u| u.spelled.as_str()).collect();
+        assert_eq!(unclaimed, ["refs/rwv/elsewhere/log"]);
+    }
+
+    #[test]
     fn a_view_names_what_every_other_ref_names_and_a_detached_checkout_s_commit() {
         let tmp = crate::tempdir().unwrap();
         let main = tmp.path().join("main");
