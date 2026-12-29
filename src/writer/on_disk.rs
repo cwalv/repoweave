@@ -715,7 +715,9 @@ next = 0
                     _ => "",
                 };
                 let script = format!(
-                    "#!/bin/sh\nweave=$(git rev-parse --path-format=absolute --git-common-dir)\n\
+                    "#!/bin/sh\nset -u\n\
+                     store=$(git rev-parse --path-format=absolute --git-common-dir)\n\
+                     weave=${{store:?}}\n\
                      while [ ! -d \"$weave/notes\" ] && [ \"$weave\" != / ]; do\n\
                      weave=$(dirname \"$weave\")\ndone\n\
                      at=$(git rev-parse --show-toplevel)\n\

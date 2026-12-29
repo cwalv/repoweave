@@ -113,7 +113,7 @@ Hooks, signing, filters, merge drivers, line endings and names stay yours.
 `rwv branch set-history`, `rwv integration`, `rwv member set-recurse-submodules` and
 `rwv workweave set-link`, `set-copy` and `set-disposable` run a `post-commit` hook of the
 project repo once everything the command writes is written. One that fails is named, with the
-line that runs it again; the change stands and the exit status stays 0, as with `git commit`.
+line that runs it again; the change stands and the exit status stays 0, as after any commit in git.
 
 ## Verbs
 
