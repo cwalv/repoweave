@@ -133,6 +133,8 @@ impl ProjectAt<'_> {
                      elsewhere, and `git rm --cached {path}` in {} takes it out",
                     self.label()
                 ));
+            } else if !links.contains(path) && !self.at.0.join(native_relative(path)).is_dir() {
+                from.insert(path.clone(), self.texts(asking, path)?);
             }
         }
         for path in paths.difference(&per_weave) {

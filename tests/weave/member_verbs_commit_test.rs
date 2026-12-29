@@ -1070,3 +1070,72 @@ mod an_entry_that_stops_every_writing_command {
         );
     }
 }
+
+fn wrapper_file(w: &PushWorkspace) -> Option<String> {
+    std::fs::read_to_string(project(w).join(".cargo/config.toml")).ok()
+}
+
+fn sets_wrapper(w: &PushWorkspace, value: &str) {
+    let toml = format!("\"{value}\"");
+    succeeded(&run(
+        w,
+        &[
+            "integration",
+            "set",
+            "cargo-workspace",
+            "rustc-wrapper",
+            &toml,
+        ],
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_wrapper_that_a_setting_asks_for_is_made_changed_and_taken_away_beside_the_commit() {
+    let w = two_packages();
+
+    sets_wrapper(&w, "env");
+
+    let made = wrapper_file(&w).expect("the file is made");
+    assert!(made.contains("rustc-wrapper = \"env\""), "{made}");
+    assert_eq!(git_in(project(&w), &["ls-files", ".cargo"]), "");
+    assert_eq!(git_in(project(&w), &["status", "--porcelain"]), "");
+
+    sets_wrapper(&w, "nice");
+    let changed = wrapper_file(&w).expect("the file stands");
+    assert!(changed.contains("rustc-wrapper = \"nice\""), "{changed}");
+    assert_eq!(git_in(project(&w), &["status", "--porcelain"]), "");
+
+    let unset = [
+        "integration",
+        "set",
+        "cargo-workspace",
+        "rustc-wrapper",
+        "--unset",
+    ];
+    succeeded(&run(&w, &unset));
+    assert_eq!(wrapper_file(&w), None);
+
+    sets_wrapper(&w, "env");
+    succeeded(&run(
+        &w,
+        &["integration", "set-enabled", "cargo-workspace", "false"],
+    ));
+    assert_eq!(wrapper_file(&w), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_wrapper_that_is_committed_by_hand_is_made_by_a_member_verb() {
+    let w = two_packages();
+    let text = manifest(&w) + "\n[integrations.cargo-workspace]\nrustc-wrapper = \"env\"\n";
+    std::fs::write(project(&w).join("rwv.toml"), text).unwrap();
+    git_in(project(&w), &["commit", "-qam", "a wrapper"]);
+    assert_eq!(wrapper_file(&w), None);
+
+    succeeded(&run(&w, &["member", "set-role", LIB, "reference"]));
+
+    let made = wrapper_file(&w).expect("the file is made");
+    assert!(made.contains("rustc-wrapper = \"env\""), "{made}");
+    assert_eq!(git_in(project(&w), &["ls-files", ".cargo"]), "");
+}
