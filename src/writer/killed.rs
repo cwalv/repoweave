@@ -74,7 +74,7 @@ mod tests {
     const SWITCHED: &str = "switched ";
     const DRIFTED: &str = "drifted to ";
     const LOCKED: &str = "locked";
-    const MOVES: &str = "a clone moves";
+    const MOVES: &str = "a clone and a checkout move";
     const TOLD: &str = "told";
     const STOP: &str = "RWV_TEST_WRITER_STOP";
     const DIES: &str = "RWV_TEST_WRITER_DIES";

@@ -9,7 +9,11 @@ pub(super) mod tests {
 
     pub(in super::super) fn moves(weave: &Weave) -> Plan {
         let [from, to] = places(weave).map(CheckoutAt);
-        weave.plan(|draft| draft.moves_clone(from.clone(), to.clone()))
+        let [stands, goes] = ["walks", "new/walks"].map(|name| CheckoutAt(weave.dir.join(name)));
+        weave.plan(|draft| {
+            draft.moves_clone(from.clone(), to.clone());
+            draft.moves_checkout(stands.clone(), weave.store("keeps"), goes.clone());
+        })
     }
 
     fn places(weave: &Weave) -> [PathBuf; 2] {
@@ -18,7 +22,7 @@ pub(super) mod tests {
 
     /// Only its record leads to what is ready to commit in a checkout.
     #[test]
-    fn a_prune_after_a_kill_takes_nothing_of_a_checkout_of_a_clone_that_moves() {
+    fn a_prune_after_a_kill_takes_nothing_of_a_checkout_that_moves_or_whose_clone_does() {
         in_files(|template| {
             let ready_in = |weave: &Weave, checkouts: [&str; 3]| {
                 checkouts.map(|name| git(&weave.dir.join(name), &["status", "--porcelain"]))
@@ -41,7 +45,9 @@ pub(super) mod tests {
                     let places = places(weave);
                     let clone = places.iter().find(|at| at.join(".git").exists());
                     let clone = clone.unwrap().clone();
-                    git(&clone, &["worktree", "prune", "--expire=now"]);
+                    for of in [&clone, &weave.dir.join("keeps")] {
+                        git(of, &["worktree", "prune", "--expire=now"]);
+                    }
                     clone
                 };
                 case.wait_for_git();
