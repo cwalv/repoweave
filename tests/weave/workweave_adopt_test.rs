@@ -218,6 +218,7 @@ fn the_adopt_refuses_a_directory_that_is_no_checkout_of_the_clone() {
     let (ws, _seat) = weave_with_seat(tmp.path());
     let stranger = tmp.path().join("stranger");
     std::fs::create_dir_all(&stranger).unwrap();
+    std::fs::write(stranger.join("theirs"), "").unwrap();
 
     let out = adopt(&ws, "ww2", &stranger);
     assert!(!out.status.success(), "{}", common::cli::describe(&out));

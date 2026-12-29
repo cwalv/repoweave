@@ -80,7 +80,11 @@ fn fingerprint(canonical: &Path) -> CanonicalFingerprint {
         head: common::git_in(canonical, &["rev-parse", "HEAD"]),
         refs: common::git_in(
             canonical,
-            &["for-each-ref", "--format=%(refname) %(objectname)"],
+            &[
+                "for-each-ref",
+                "--exclude=refs/rwv/entries/*",
+                "--format=%(refname) %(objectname)",
+            ],
         ),
         worktree_file: std::fs::read_to_string(canonical.join("REF")).unwrap_or_default(),
         status: common::git_in(canonical, &["status", "--porcelain"]),

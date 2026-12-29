@@ -638,7 +638,8 @@ fn a_recorded_commit_the_canonical_copy_lacks_stays_uninitialized_and_reported()
 
     assert!(is_empty(&seat.join(MEMBER).join(SUB)));
     assert!(
-        stderr.contains(&format!("{MEMBER}/{SUB}: submodule left uninitialized")),
+        stderr.contains("the submodule isn't filled")
+            && stderr.contains(&format!("rwv update --repo {MEMBER}")),
         "{stderr}"
     );
     let findings = weave.findings();
@@ -703,7 +704,8 @@ fn a_partial_copy_is_never_asked_for_contents_it_lacks() {
         "the repository made for it is removed with it"
     );
     assert!(
-        stderr.contains(&format!("{MEMBER}/{SUB}: submodule left uninitialized")),
+        stderr.contains("the submodule isn't filled")
+            && stderr.contains(&format!("rwv update --repo {MEMBER}")),
         "{stderr}"
     );
     weave.trap.assert_untouched();

@@ -2191,14 +2191,22 @@ fn compute_owned_set(
     project: &ProjectName,
     manifest: &Manifest,
 ) -> std::collections::BTreeMap<String, SurfacedEntry> {
-    compute_owned_set_in(&WorkspaceSession::new(root), root, project, manifest)
+    compute_owned_set_in(
+        &WorkspaceSession::new(root),
+        root,
+        project,
+        manifest,
+        &|_| false,
+    )
 }
 
+/// `is_written` says whether a file that isn't there yet comes with this.
 fn compute_owned_set_in(
     session: &WorkspaceSession,
     root: &Path,
     project: &ProjectName,
     manifest: &Manifest,
+    is_written: &dyn Fn(&str) -> bool,
 ) -> std::collections::BTreeMap<String, SurfacedEntry> {
     let builtin = builtin_integrations();
     let integrations: Vec<&dyn Integration> = builtin.iter().map(|b| b.as_ref()).collect();
@@ -2215,10 +2223,17 @@ fn compute_owned_set_in(
         std::collections::BTreeMap::new();
     for (integration, config) in enabled_integrations(&integrations, manifest, &default_config) {
         let int_ctx = ctx_base.build_context(config, manifest);
+        let mut written = integration.per_weave_files(&int_ctx);
+        written.retain(|file| is_written(file));
         for f in integration
             .generated_files(&int_ctx)
             .into_iter()
             .chain(integration.managed_files(&int_ctx))
+            .chain(
+                written
+                    .into_iter()
+                    .map(crate::integration::SurfacedFile::written_at_source),
+            )
         {
             let copy = f.copy();
             let author = f.author();
@@ -2934,16 +2949,16 @@ impl LinksToBe {
     }
 }
 
-/// `is_there` says whether a file of the project will stand, and `takes_in`
-/// whether a file that a tool wrote in a link's place is taken in with this: any
-/// other stays. So does what would be made or removed through a person's own link,
-/// or in a repository of theirs.
+/// `is_there` says whether a file of the project will stand, `is_written` whether it
+/// comes with this, and `takes_in` whether a file that a tool wrote in a link's
+/// place is taken in with this: any other stays. So does what would be made or
+/// removed through a person's own link, or in a repository of theirs.
 pub(crate) fn links_to_be(
     asked: &Asked,
     session: &WorkspaceSession,
     project: &ProjectName,
     manifest: &Manifest,
-    [is_there, takes_in]: [&dyn Fn(&str) -> bool; 2],
+    [is_there, is_written, takes_in]: [&dyn Fn(&str) -> bool; 3],
 ) -> anyhow::Result<Option<LinksToBe>> {
     let root = session.root();
     let observed = observe_root(root);
@@ -2955,7 +2970,7 @@ pub(crate) fn links_to_be(
     }
     let mut recorded = surfaced_links_asked(asked, &project_dir(root, project))?;
     let links = RootLinks::of(root, Some(project));
-    let owned = compute_owned_set_in(session, root, project, manifest);
+    let owned = compute_owned_set_in(session, root, project, manifest, is_written);
     let mut then = LinksToBe::default();
     let is_there = |file: &str, planned: &PlannedLink| match planned.own_copy {
         true => is_there(file),
@@ -3793,7 +3808,7 @@ pub fn verify_surfacing(
         .as_ref()
         .and_then(RootObservation::presented_project)
         == Some(project);
-    let owned = compute_owned_set_in(&session, root, project, manifest);
+    let owned = compute_owned_set_in(&session, root, project, manifest, &|_| false);
     let mut issues = Vec::new();
 
     if presents_project {

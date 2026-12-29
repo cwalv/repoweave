@@ -33,7 +33,7 @@ use crate::vcs::{
     Vcs, WriteBit,
 };
 use crate::views::Views;
-use crate::whose::change::{BranchAt, CheckoutAt, ConfigAt, LineAt, PathAt, RefAt, StoreAt};
+use crate::whose::change::{BranchAt, CheckoutAt, ConfigAt, LineAt, PathAt, RefAt, StoreAt, Thing};
 use crate::whose::parts::ProjectFiles;
 use crate::workspace::{
     project_dir, project_rel_dir, WeaveRoot, WorkspaceContext, WorkspaceSession, WorkweaveMarker,
@@ -97,9 +97,9 @@ impl<'a> Its<'a> {
 /// How a checkout comes to be on its branch, or on none.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Placed {
-    OnNone,
-    OnANewOne,
-    OnAStandingOne,
+    Detached,
+    OnNew,
+    OnStanding,
 }
 
 /// A checkout that comes with it.
@@ -260,6 +260,15 @@ impl<'a> Making<'a> {
                 crate::workspace::rwv_line(&self.root, "update")
             ));
         }
+        if Views::new().at_rest(vcs, &dir)?.is_none() {
+            eprintln!(
+                "rwv {CREATE}: an operation is stopped in {}; once it is over, this brings what \
+                 belongs in the checkouts and no commit has:\n  {}",
+                dir.display(),
+                crate::workspace::rwv_line(&self.root, "materialize")
+            );
+            return Ok(None);
+        }
         let store = views.store_handle(vcs, &dir)?;
         let standing = Standing {
             store: StoreAt(store.shared_dir().to_path_buf()),
@@ -408,7 +417,7 @@ impl<'a> Making<'a> {
                 place: path.as_path().to_path_buf(),
                 store: store_of(vcs, &clone)?,
                 commit: start.id().clone(),
-                placed: Placed::OnNone,
+                placed: Placed::Detached,
                 upstream: None,
                 role: entry.role,
                 submodules: entry.recurse_submodules.into(),
@@ -420,15 +429,15 @@ impl<'a> Making<'a> {
             });
         }
         let (placed, upstream) = match self.branch {
-            Its::None => (Placed::OnNone, None),
-            Its::New(..) => (Placed::OnANewOne, None),
-            Its::Opened(opening) if opening.local.is_some() => (Placed::OnAStandingOne, None),
+            Its::None => (Placed::Detached, None),
+            Its::New(..) => (Placed::OnNew, None),
+            Its::Opened(opening) if opening.local.is_some() => (Placed::OnStanding, None),
             Its::Opened(opening) => {
                 let upstream = opening.copy.as_ref().map(|copy| Upstream {
                     remote: copy.remote.clone(),
                     branch: opening.raw.clone(),
                 });
-                (Placed::OnANewOne, upstream)
+                (Placed::OnNew, upstream)
             }
         };
         comes.push(Comes {
@@ -444,7 +453,7 @@ impl<'a> Making<'a> {
         });
         if let Some(branch) = self.branch.name() {
             let branch = EphemeralRefName::chosen(branch.as_str());
-            for it in comes.iter().filter(|it| it.placed == Placed::OnANewOne) {
+            for it in comes.iter().filter(|it| it.placed == Placed::OnNew) {
                 let store = store_behind(vcs, views, &self.source_root.join(&it.place));
                 refuse_names_below(vcs, views, &store, &branch)?;
             }
@@ -476,7 +485,7 @@ impl<'a> Making<'a> {
         if let Its::New(..) = self.branch {
             let found = crate::alignment::find_e(vcs, views, clone, entry, &raw_of(name))?;
             return Ok(Comes {
-                placed: Placed::OnANewOne,
+                placed: Placed::OnNew,
                 upstream: upstream_of(found),
                 ..it
             });
@@ -508,15 +517,15 @@ impl<'a> Making<'a> {
                 })
             }
             (Found::Local { tip } | Found::LocalGivenUpstream { tip, .. }, _) => {
-                (Placed::OnAStandingOne, tip.id().clone())
+                (Placed::OnStanding, tip.id().clone())
             }
             (Found::OnRemote { tip, .. }, Pin::At(pin))
                 if crate::alignment::reaches(vcs, views, clone, pin, tip)? =>
             {
-                (Placed::OnANewOne, pin.id().clone())
+                (Placed::OnNew, pin.id().clone())
             }
-            (Found::OnRemote { tip, .. }, _) => (Placed::OnANewOne, tip.id().clone()),
-            (Found::Nowhere, Pin::At(pin)) => (Placed::OnANewOne, pin.id().clone()),
+            (Found::OnRemote { tip, .. }, _) => (Placed::OnNew, tip.id().clone()),
+            (Found::Nowhere, Pin::At(pin)) => (Placed::OnNew, pin.id().clone()),
             (Found::Nowhere, _) => return Ok(it),
         };
         Ok(Comes {
@@ -532,7 +541,7 @@ impl<'a> Making<'a> {
     /// nothing of its own is taken as it stands.
     fn on(&self, vcs: &dyn Vcs, asking: &Snapshot<'_>, comes: &Comes<'_>) -> anyhow::Result<On> {
         let (store, commit) = (comes.store.clone(), comes.commit.clone());
-        let is_on_one = comes.placed != Placed::OnNone;
+        let is_on_one = comes.placed != Placed::Detached;
         let Some(branch) = self.branch.name().filter(|_| is_on_one) else {
             return Ok(On::None(store, commit));
         };
@@ -540,7 +549,7 @@ impl<'a> Making<'a> {
             store,
             branch: raw_of(branch),
         };
-        if comes.placed == Placed::OnAStandingOne {
+        if comes.placed == Placed::OnStanding {
             return Ok(On::Standing(at));
         }
         match asking.tip(&RefAt::Branch(at.clone())).map_err(unread)? {
@@ -591,8 +600,36 @@ impl<'a> Making<'a> {
             Ok(())
         };
         let typed = self.typed(&store_of(comes), None);
-        let (_, goes_on) = in_the_index(self.primary_root, self.project, &typed, &look)?;
+        let (ended, goes_on) = in_the_index(self.primary_root, self.project, &typed, &look)?;
+        if let Some(ended) = &ended {
+            self.tells_left(comes, ended);
+        }
         goes_on.context("the workweave stands, and what belongs in its checkouts is missing")
+    }
+
+    fn tells_left(&self, comes: &[Comes<'_>], ended: &Ended) {
+        let mut lack = BTreeSet::new();
+        for left in &ended.left {
+            eprintln!("rwv {CREATE}: {left}");
+            let Thing::Path(at) = &left.thing else {
+                continue;
+            };
+            let its = |it: &&Comes<'_>| self.root.join(&it.place) == at.checkout.0;
+            lack.extend(comes.iter().find(its).and_then(|it| it.member));
+        }
+        if lack.is_empty() {
+            return;
+        }
+        let members: Vec<&str> = lack.iter().map(|member| member.as_str()).collect();
+        let advised = members.iter().map(|it| format!("`rwv update --repo {it}`"));
+        eprintln!(
+            "rwv {CREATE}: warning: submodules not initialized in {} repo(s): {}; run {} in {} \
+             to fetch what they record and check them out",
+            members.len(),
+            members.join(", "),
+            advised.collect::<Vec<_>>().join(" and "),
+            self.root.display(),
+        );
     }
 
     /// The links that `rwv.toml` names, those below a checkout or the others.
@@ -653,6 +690,10 @@ impl<'a> Making<'a> {
             (checkout, vcs_for(entry.vcs_type))
         });
         let own = (self.dir(), project_vcs());
+        if let Some(link) = crate::vcs::link_on_the_way(&self.root) {
+            return Err(std::io::Error::other(crate::vcs::a_link_stands(&link)))
+                .with_context(|| format!("cannot write in {}", self.root.display()));
+        }
         let tracked = TrackedHere::of(views, members.chain([own]).collect());
         let mut copied = BTreeMap::new();
         for entry in self.config().map_or(&[][..], |config| &config.copy) {
@@ -669,28 +710,22 @@ impl<'a> Making<'a> {
         Ok(copied)
     }
 
-    fn from_source(
-        &self,
-        vcs: &dyn Vcs,
-        views: &Views,
-        is_fresh: bool,
-    ) -> anyhow::Result<FromSource> {
+    fn sources(&self, vcs: &dyn Vcs, views: &Views, is_fresh: bool) -> anyhow::Result<FromSource> {
         let dir = project_dir(self.source_root, self.project);
         let mut names = own_copy_owned_paths(self.source_root, self.project, self.manifest);
         let mut made = BTreeMap::new();
         if self.starts_at_head {
             for (name, entry) in crate::owned_state::generated_in(&dir)? {
-                if let LedgerEntry::Generated { digest, inputs } = entry {
-                    let (notes_inputs, name_there) = (true, name.clone());
-                    made.insert(
-                        name_there,
-                        Generation {
-                            digest,
-                            inputs,
-                            notes_inputs,
-                        },
-                    );
-                }
+                let (digest, inputs, notes_inputs) = match entry {
+                    LedgerEntry::Generated { digest, inputs } => (digest, inputs, true),
+                    LedgerEntry::Adopted(digest) => (digest, BTreeMap::new(), false),
+                };
+                let made_so = Generation {
+                    digest,
+                    inputs,
+                    notes_inputs,
+                };
+                made.insert(name.clone(), made_so);
                 names.insert(name);
             }
         }
@@ -747,7 +782,7 @@ impl<'a> Making<'a> {
         goes_on: Option<GoesOn>,
     ) -> anyhow::Result<Option<anyhow::Error>> {
         let (views, dir) = (&Views::new(), self.dir());
-        let source = self.from_source(vcs, views, goes_on.is_some())?;
+        let source = self.sources(vcs, views, goes_on.is_some())?;
         let mut own: Vec<Own> = Vec::from_iter(self.state(vcs, views, &standing.state)?);
         for (place, commit, role) in &standing.members {
             let checkout = self.root.join(place);
@@ -939,7 +974,12 @@ impl<'a> Making<'a> {
             let recorded = at.vcs.untouched().recorded(&at.at, path, Some(&at.tip))?;
             match recorded.committed.is_some() {
                 true => committed.push(path.as_str()),
-                false => drop(own.insert(path.clone(), texts.remove(path).flatten())),
+                false => {
+                    let text = texts.remove(path).flatten();
+                    if text.is_some() || !self.activation.no_materialize {
+                        own.insert(path.clone(), text);
+                    }
+                }
             }
         }
         if !committed.is_empty() {

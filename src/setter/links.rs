@@ -33,7 +33,8 @@ impl ProjectAt<'_> {
             (None, _) => self.at.0.join(native_relative(path)).exists(),
         };
         let takes_in = |file: &str| authored.from_root.contains(file);
-        let asks: [&dyn Fn(&str) -> bool; 2] = [&is_there, &takes_in];
+        let is_written = |file: &str| authored.then.get(file).is_some_and(Option::is_some);
+        let asks: [&dyn Fn(&str) -> bool; 3] = [&is_there, &is_written, &takes_in];
         let links =
             asking.judged(&|asked| links_to_be(asked, session, self.project, manifest, asks))?;
         for (name, leads) in links.iter().flat_map(|links| &links.turns) {

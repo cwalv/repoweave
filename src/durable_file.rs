@@ -163,10 +163,13 @@ pub(crate) fn claim_unless_held(path: &Path) -> Result<ClaimFile, ClaimError> {
     claim_within(path, std::time::Duration::ZERO, None)
 }
 
+/// What is called with a claim's holder once the wait for it has lasted so long.
+type Telling<'t> = (std::time::Duration, &'t dyn Fn(&str));
+
 fn claim_within(
     path: &Path,
     wait: std::time::Duration,
-    mut telling: Option<(std::time::Duration, &dyn Fn(&str))>,
+    mut telling: Option<Telling<'_>>,
 ) -> Result<ClaimFile, ClaimError> {
     let holder = crate::liveness::holder_body();
     let began = std::time::Instant::now();

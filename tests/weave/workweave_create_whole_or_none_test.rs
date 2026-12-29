@@ -96,7 +96,7 @@ fn a_create_that_one_member_refuses_leaves_nothing_anywhere() {
 
     let said = describe(&out);
     assert_eq!(out.status.code(), Some(1), "{said}");
-    assert!(said.contains("name-exists"), "{said}");
+    assert!(said.contains("name exists"), "{said}");
     assert!(weave.seat("seat").symlink_metadata().is_err(), "{said}");
     assert_eq!(weave.known(), before, "{said}");
 }
@@ -121,7 +121,7 @@ fn a_create_killed_between_two_members_is_ended_and_the_same_line_does_the_rest(
     assert_eq!(killed.status.signal(), Some(9), "{}", describe(&killed));
 
     let ended = describe(&succeed(&["lock"], &weave.of.workspace));
-    assert!(ended.contains("was cut short and"), "{ended}");
+    assert!(ended.contains("was cut short"), "{ended}");
     assert!(ended.contains("rwv workweave create seat"), "{ended}");
     assert!(!weave.seat("seat").join(".env").exists(), "{ended}");
     let again = describe(&succeed(&CREATE, &weave.of.workspace));
@@ -233,13 +233,14 @@ fn records_a_target(project: &Path, branch: &str) -> bool {
 fn a_committed_file_that_each_weave_makes_for_itself_is_named_once_and_stays() {
     let weave = Weave::new();
     let (lib, project) = (weave.store(LIB), weave.store(PROJECT));
+    weave.adds_to_manifest("\n[integrations.cargo-workspace]\nrustc-wrapper = \"env\"\n");
     std::fs::create_dir(lib.join("src")).unwrap();
     std::fs::write(lib.join("src/lib.rs"), "").unwrap();
     let package = "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n";
     std::fs::write(lib.join("Cargo.toml"), package).unwrap();
     common::git_in(&lib, &["add", "-A"]);
     common::git_in(&lib, &["commit", "-qm", "a package"]);
-    weave.adds_to_manifest("\n[integrations.cargo-workspace]\nrustc-wrapper = \"env\"\n");
+    succeed(&["lock", "--commit"], &weave.of.workspace);
     std::fs::create_dir_all(project.join(".cargo")).unwrap();
     std::fs::write(project.join(".cargo/config.toml"), "# committed\n").unwrap();
     common::git_in(&project, &["add", "-f", ".cargo/config.toml"]);
@@ -255,7 +256,7 @@ fn a_committed_file_that_each_weave_makes_for_itself_is_named_once_and_stays() {
         "{said}"
     );
     let head = |at: &Path| common::git_in(at, &["rev-parse", "HEAD"]);
-    let seat = common::under(&weave.seat("seat"), PROJECT);
+    let seat = common::under(weave.seat("seat"), PROJECT);
     assert_eq!(head(&seat), head(&project), "{said}");
     let stands = std::fs::read_to_string(seat.join(".cargo/config.toml")).unwrap();
     assert_eq!(stands.trim_end(), "# committed");

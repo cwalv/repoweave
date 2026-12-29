@@ -511,7 +511,7 @@ const ALLOWLIST: &[Allowed] = &[
         pattern: "\"worktree\", \"remove\"",
         count: 4,
         callers: &[
-            ("remove_linked", 3),
+            ("remove_linked", 2),
             ("remove_linked_letting_go", 2),
             ("keep_and_drop", 4),
         ],
