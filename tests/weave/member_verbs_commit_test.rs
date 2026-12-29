@@ -186,12 +186,7 @@ fn what_each_weave_makes_for_itself_is_untracked_in_the_same_commit_and_its_file
     let text = manifest(&w) + "\n[integrations.cargo-workspace]\nrustc-wrapper = \"env\"\n";
     std::fs::write(project(&w).join("rwv.toml"), text).unwrap();
     git_in(project(&w), &["commit", "-qam", "a wrapper"]);
-    let dbg = succeeded(&run(&w, &["member", "set-role", LIB, "owned"]));
-    eprintln!(
-        "DBG {dbg}\n{}\n{}",
-        git_in(project(&w), &["status", "--porcelain", "-uall"]),
-        git_in(project(&w), &["ls-files", "-o", "-i", "--exclude-standard"])
-    );
+    succeeded(&run(&w, &["member", "set-role", LIB, "owned"]));
     let config = ".cargo/config.toml";
     let made = in_file(&w, config);
     git_in(project(&w), &["add", "-f", config]);
