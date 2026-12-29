@@ -205,6 +205,9 @@ impl ProjectAt<'_> {
                 name,
             });
         }
+        if !to_run.is_empty() {
+            draft.goes_on(tools.again);
+        }
         if to_run.iter().any(|it| it.was_changed) {
             let runs = to_run.iter().filter(|it| it.was_changed);
             let runs: BTreeSet<_> = runs.map(|it| TreePath::of_text(it.run.lock)).collect();

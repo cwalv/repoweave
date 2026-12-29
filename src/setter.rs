@@ -28,7 +28,8 @@ use crate::whose::change::StoreAt;
 use crate::whose::parts::ProjectFiles;
 use crate::workspace::Checkout;
 use crate::workspace::{WorkspaceContext, WorkspaceSession};
-use crate::writer::afterwards::Did;
+use crate::writer::afterwards::{Did, GoesOn};
+use crate::writer::effects::Unwatched;
 use crate::writer::{Ended, NotWritten, Typed, Writer};
 use anyhow::Context;
 use authored::Authored;
@@ -84,6 +85,14 @@ struct Beside {
     to_run: Vec<ToRun>,
 }
 
+/// What came of a plan that was written.
+pub(crate) struct Written<T> {
+    /// What the look at it came to.
+    pub(crate) came: T,
+    pub(crate) ended: Option<Ended>,
+    pub(crate) goes_on: Option<GoesOn>,
+}
+
 /// Make the change that `setter` answers in the project of `ctx`, whole or not
 /// at all, for the verb that was `typed` with its arguments. It is asked anew
 /// where something moved meanwhile, and so it says and writes nothing itself.
@@ -115,7 +124,11 @@ pub(crate) fn set_with_tools(
     let again = words.fold(format!("rwv {}", typed.0), |line, word| line + " " + &word);
     let again = crate::workspace::spelled_here(again);
     let tools = Tools::new(not_run.clone(), &again);
-    let (mut first, ended) = project.writes(typed, &Step::BeforeTools(&tools), setter)?;
+    let Written {
+        came: mut first,
+        ended,
+        goes_on,
+    } = project.writes(typed, &Step::BeforeTools(&tools), None, setter)?;
     if let Some(reason) = not_run.filter(|_| first.beside.presents_whole()) {
         let has_work = crate::activate::hooks_have_work(ctx.active_path(), &project.name);
         let skipped = has_work.then(|| SkippedEffect::install_hooks(reason));
@@ -125,7 +138,7 @@ pub(crate) fn set_with_tools(
         let [_, tools] = SkippedEffect::not_presented(&project.name);
         first.beside.authored.skipped.push(tools);
     }
-    let ran = ran(std::mem::take(&mut first.beside.to_run), ended);
+    let ran = ran(std::mem::take(&mut first.beside.to_run), ended.as_ref());
     if ran.is_empty() {
         first.tell(&project);
         return Ok(());
@@ -136,14 +149,25 @@ pub(crate) fn set_with_tools(
         .edit
         .take()
         .expect("a look with tools to run keeps it");
-    let second = project.writes(typed, &Step::AfterTools(&ran, &edit), setter);
-    let second = second.map(|(second, _)| second).map_err(|why| {
+    let is_not_committed = |why: anyhow::Error| {
         why.context(format!(
             "the change stands in the files and is not committed; once this is out of the way, \
              `{again}` commits it"
         ))
-    });
-    match second {
+    };
+    let Some(goes_on) = goes_on else {
+        first.tell_beside(&project);
+        let owed = ended.iter().flat_map(Ended::owed);
+        let owed: Vec<String> = owed.map(ToString::to_string).collect();
+        return Err(is_not_committed(crate::untokened!(
+            Owed,
+            "{}",
+            owed.join("\n")
+        )));
+    };
+    let from = Some(&goes_on);
+    let second = project.writes(typed, &Step::AfterTools(&ran, &edit), from, setter);
+    match second.map(|second| second.came) {
         Ok(second) if second.is_overtaken => {
             first.tell_beside(&project);
             eprintln!(
@@ -153,26 +177,30 @@ pub(crate) fn set_with_tools(
                 Manifest::FILE_NAME
             );
             crate::exit_status::something_stays();
+            project.is_through(goes_on);
             Ok(())
         }
         Ok(second) => {
             second.after(first).tell(&project);
+            project.is_through(goes_on);
             Ok(())
         }
         Err(why) => {
-            // Where this can't be written either, the verb run again names it.
-            let _ = project.writes(typed, &Step::NotCommitted(&ran, &edit), setter);
+            let noted = project.writes(typed, &Step::NotCommitted(&ran, &edit), from, setter);
             first.tell_beside(&project);
-            Err(why)
+            // Where that can't be written either, the next command names it too.
+            if noted.is_ok() {
+                project.is_through(goes_on);
+            }
+            Err(is_not_committed(why))
         }
     }
 }
 
 /// How each tool ended that was `to_run`.
-fn ran(to_run: Vec<ToRun>, ended: Option<Ended>) -> Vec<Ran> {
-    let afterwards = ended.map(|ended| ended.afterwards).unwrap_or_default();
+fn ran(to_run: Vec<ToRun>, ended: Option<&Ended>) -> Vec<Ran> {
     let how = |it: &ToRun| {
-        let mut all = afterwards.iter();
+        let mut all = ended.iter().flat_map(|ended| &ended.afterwards);
         let after = all.find(|after| after.act.does == Does::Tool(it.tool.clone()));
         match after.map(|after| &after.did) {
             Some(Did::Done) => None,
@@ -194,7 +222,7 @@ fn set_keeping(
     setter: &Setter<'_>,
 ) -> anyhow::Result<bool> {
     let project = Project::of(ctx, keeps)?;
-    let (look, _) = project.writes(typed, &Step::Alone, setter)?;
+    let look = project.writes(typed, &Step::Alone, None, setter)?.came;
     let committed = matches!(look.comes, Comes::ACommit(_));
     look.tell(&project);
     Ok(committed)
@@ -230,13 +258,15 @@ impl<'a> Project<'a> {
         })
     }
 
-    /// Write one plan. The ledger is claimed for it alone.
+    /// Write one plan, which may be the rest of the run that goes on in `from`.
+    /// The ledger is claimed for it alone, and no longer once tools run.
     fn writes<'v>(
         &self,
         (verb, args): (&str, &[&str]),
         step: &Step<'_>,
+        from: Option<&GoesOn>,
         setter: &Setter<'v>,
-    ) -> anyhow::Result<(Look<'v>, Option<Ended>)> {
+    ) -> anyhow::Result<Written<Look<'v>>> {
         let vcs = self.vcs.as_ref();
         let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
             let project = ProjectAt::open(
@@ -260,9 +290,17 @@ impl<'a> Project<'a> {
             workspace: self.ctx.active_path().to_path_buf(),
             kept_in: self.store.clone(),
             takes_back: None,
-            goes_on_from: None,
+            goes_on_from: from.map(|first| first.id().to_owned()),
         };
         written(&writer, &typed, &look).map_err(|why| ledger.why_stopped(why))
+    }
+
+    /// All is told, and nothing more is written of the run that `goes_on`.
+    fn is_through(&self, goes_on: GoesOn) {
+        let vcs = self.vcs.as_ref();
+        let writer = crate::open_entries::writer(self.ctx.weave_root(), vcs, &Unwatched);
+        // Where its file can't go, the next command names it once more.
+        let _ = writer.through(goes_on);
     }
 }
 
@@ -401,7 +439,7 @@ pub(crate) fn written<T>(
     writer: &Writer<'_>,
     typed: &Typed,
     look: &dyn Fn(&Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T>,
-) -> anyhow::Result<(T, Option<Ended>)> {
+) -> anyhow::Result<Written<T>> {
     let last = RefCell::new(None);
     let went = writer.write_planned(
         &|asking, mut draft| {
@@ -427,7 +465,11 @@ pub(crate) fn written<T>(
                 // What a tool didn't do is the caller's to tell.
                 let _ = writer.told(ended);
             }
-            Ok((came, ended))
+            Ok(Written {
+                came,
+                ended,
+                goes_on: went.goes_on,
+            })
         }
         (Ok(_), _) => Err(crate::untokened!(
             InternalInvariant,

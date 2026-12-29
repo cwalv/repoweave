@@ -4,7 +4,7 @@
 #![cfg(unix)]
 
 use std::path::PathBuf;
-use std::process::Output;
+use std::process::{Command, Output};
 
 use crate::common;
 use common::{git_in, PushWorkspace};
@@ -19,6 +19,9 @@ const PNPM: &str = "#!/bin/sh\n[ \"$1\" = --version ] && echo 12.0.0 && exit 0\n
 /// What a stand-in does to the rwv that runs it.
 const KILLS_RWV: &str = "kill -9 $PPID; sleep 1";
 const BY_HAND: &str = "# by hand\n";
+const GOES_ON: &str = "go on with the rest of the command";
+/// As `member set-recurse-submodules` and its two arguments.
+const SETS_APP: [&str; 3] = ["member", "set-recurse-submodules", APP];
 
 struct Weave {
     w: PushWorkspace,
@@ -60,14 +63,34 @@ impl Weave {
         ran.lines().map(str::to_owned).collect()
     }
 
-    fn run(&self, args: &[&str]) -> Output {
+    fn rwv(&self, args: &[&str]) -> Command {
         let path = std::env::var("PATH").unwrap_or_default();
         let path = format!("{}:{path}", self.bin.display());
-        let mut rwv = common::rwv();
+        let mut rwv = common::rwv_std();
         rwv.args(args)
             .current_dir(&self.w.workspace)
             .env("PATH", path);
-        rwv.output().expect("rwv runs")
+        rwv
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        self.rwv(args).output().expect("rwv runs")
+    }
+
+    fn sets_app(&self, recurse: &str) -> String {
+        self.done(&[&SETS_APP[..], &[recurse]].concat())
+    }
+
+    fn names_nothing_cut_short(&self) {
+        let told = self.done(&["status"]);
+        assert!(!told.contains("cut short"), "{told}");
+    }
+
+    /// What a command says that comes upon a run cut short before its commit.
+    fn names_the_rest_of_it(told: &str) {
+        assert!(told.contains("cut short"), "{told}");
+        assert!(told.contains(GOES_ON), "{told}");
+        assert!(told.contains(&format!("rwv {}", ON.join(" "))), "{told}");
     }
 
     fn done(&self, args: &[&str]) -> String {
@@ -161,6 +184,7 @@ fn the_one_commit_has_the_setting_the_files_and_what_the_tool_made() {
 
     assert_eq!(weave.ran(), ["install", "install"]);
     assert_eq!(weave.commits(), before + 1);
+    weave.names_nothing_cut_short();
     let nothing = format!("[integrations.{NPM}] already has enabled = true; nothing to change");
     assert!(said.contains(&nothing), "{said}");
     assert_eq!(weave.status(), "");
@@ -284,10 +308,12 @@ fn what_a_killed_run_left_is_committed_by_the_same_line_without_a_persons_edit()
 }
 
 #[test]
-fn a_run_killed_as_it_commits_is_done_again_by_the_same_line() {
+fn a_run_killed_after_its_tool_is_named_and_the_same_line_makes_the_one_commit() {
     let weave = Weave::new();
     weave.edits_the_manifest();
-    let hook = weave.pre_commit("kill -9 $(ps -o ppid= -p $PPID)\nsleep 1");
+    let gits_parent = "\"$(ps -o ppid= -p $PPID | tr -d ' ')\"";
+    let kills = common::ends_its_own::ends_its_own(gits_parent, "rwv");
+    let hook = weave.pre_commit(&format!("{kills}\nsleep 1"));
     let before = weave.commits();
 
     assert_eq!(weave.run(ON).status.code(), None);
@@ -295,6 +321,11 @@ fn a_run_killed_as_it_commits_is_done_again_by_the_same_line() {
     assert_eq!(weave.commits(), before);
     assert_eq!(weave.file(LOCK), "made\n");
     std::fs::remove_file(hook).unwrap();
+    Weave::names_the_rest_of_it(&weave.done(&["status"]));
+    Weave::names_the_rest_of_it(&weave.sets_app("true"));
+    assert_eq!(weave.commits(), before);
+    weave.names_nothing_cut_short();
+
     let said = weave.done(ON);
     weave.has_npm_and_the_edit_stays();
     assert_eq!(weave.commits(), before + 1, "{said}");
@@ -314,6 +345,7 @@ fn a_commit_that_a_hook_refuses_leaves_the_change_in_the_files_with_the_line_tha
     assert!(said(&out).contains(&line), "{}", said(&out));
     assert_eq!(weave.commits(), before);
     assert!(weave.file("rwv.toml").contains("enabled = true"));
+    weave.names_nothing_cut_short();
 
     std::fs::remove_file(hook).unwrap();
     weave.done(ON);
@@ -334,12 +366,65 @@ fn a_setting_changed_while_the_tool_runs_stays_and_nothing_is_committed() {
     assert!(weave.file("rwv.toml").contains("enabled = false"));
     let line = format!("rwv integration set-enabled {NPM} true");
     assert!(said(&out).contains(&line), "{}", said(&out));
+    weave.names_nothing_cut_short();
 
     let weave = Weave::new();
     weave.npm("sed -i.was 's/enabled = true/enabled = false/' projects/proj/rwv.toml; exit 7");
     let out = weave.run(ON);
     assert_eq!(out.status.code(), Some(3), "{}", said(&out));
     assert!(said(&out).contains("npm install failed"), "{}", said(&out));
+}
+
+#[test]
+fn another_rwv_writes_the_project_while_the_tool_runs_and_both_changes_are_committed() {
+    let weave = Weave::new();
+    let another = weave.bin.join("another");
+    weave.npm(&format!(
+        "'{}' {} false > '{another}' 2>&1\necho \"exit $?\" >> '{another}'\n\
+         echo made > package-lock.json",
+        common::rwv_binary().display(),
+        SETS_APP.join(" "),
+        another = another.display()
+    ));
+    let before = weave.commits();
+
+    let said = weave.done(ON);
+
+    let another = std::fs::read_to_string(another).unwrap();
+    assert!(another.ends_with("exit 0\n"), "{another}");
+    assert!(!another.contains("cut short"), "{another}");
+    assert_eq!(weave.commits(), before + 2, "{said}\n{another}");
+    let npm_is_on = format!("[integrations.{NPM}]\nenabled = true");
+    let theirs = weave.git(&["show", "HEAD~1:rwv.toml"]);
+    assert!(theirs.contains("recurse-submodules = false"), "{theirs}");
+    assert!(!theirs.contains(&npm_is_on), "{theirs}");
+    let both = weave.committed("rwv.toml");
+    assert!(both.contains("recurse-submodules = false"), "{both}");
+    assert!(both.contains(&npm_is_on), "{both}");
+    assert_eq!(weave.committed(LOCK), "made\n");
+    assert_eq!(weave.status(), "", "{said}");
+}
+
+#[test]
+fn ctrl_c_while_the_tool_runs_leaves_no_commit_and_the_line_that_makes_it() {
+    use std::os::unix::process::ExitStatusExt;
+    let weave = Weave::new();
+    weave.npm("trap '' INT; kill -INT 0; echo made > package-lock.json");
+    let before = weave.commits();
+
+    let out = common::job::as_foreground_job(&mut weave.rwv(ON))
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.signal(), Some(2), "{}", said(&out));
+    assert_eq!(weave.commits(), before);
+    assert!(weave.file("rwv.toml").contains("enabled = true"));
+    Weave::names_the_rest_of_it(&weave.done(&["status"]));
+
+    weave.npm("echo made > package-lock.json");
+    weave.done(ON);
+    assert_eq!(weave.commits(), before + 1);
+    weave.names_nothing_cut_short();
 }
 
 #[test]

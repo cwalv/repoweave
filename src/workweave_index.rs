@@ -701,7 +701,7 @@ pub fn set_basedir(
             }
             Ok(())
         };
-        crate::setter::written(&writer, &typed, &plan).map(|((), _)| ())
+        crate::setter::written(&writer, &typed, &plan).map(|_| ())
     })?;
     Ok(basedir)
 }

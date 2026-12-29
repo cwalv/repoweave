@@ -16,8 +16,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// The ledger's claim, held as the writer works but not while it waits for
-/// hooks: one may run a verb that takes the claim. The writer has none of its own
-/// claims then, and compares the ledger with what was planned from it afterwards.
+/// hooks, one of which may run a verb that takes the claim, nor from the first of
+/// the tools on. The writer has none of its own claims either then, and compares
+/// the ledger with what was planned from it after the hooks.
 pub(super) struct LedgerHeld<'a> {
     dir: &'a Path,
     claim: RefCell<Option<LedgerClaim>>,
@@ -62,6 +63,10 @@ impl Watch for LedgerHeld<'_> {
             Ok(claim) => drop(self.claim.replace(Some(claim))),
             Err(why) => drop(self.lost.replace(Some(why))),
         }
+    }
+
+    fn let_go(&self) {
+        self.claim.take();
     }
 }
 
