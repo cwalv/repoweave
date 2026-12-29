@@ -710,9 +710,9 @@ mod tests {
                 let id = weave.entry_files().remove(0);
                 let id = id.file_stem().unwrap().to_str().unwrap().to_owned();
                 weave.writer().end_by_word(&id).unwrap();
-                std::fs::remove_dir_all(weave.dir.join("far")).unwrap();
+            } else {
+                write(&weave, &only_a_file(&weave));
             }
-            write(&weave, &only_a_file(&weave));
             assert_eq!(notes(&weave), Vec::<PathBuf>::new(), "by word: {by_word}");
         }
     }

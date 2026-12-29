@@ -114,6 +114,8 @@ impl Writer<'_> {
         run.held.replace(run.claim(&Needs::default(), &needs)?);
         let done = run.end_by_word(id);
         run.release(run.held.take());
+        run.began.replace([id.to_owned()].into());
+        run.clear_after_the_killed();
         done
     }
 }
