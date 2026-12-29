@@ -18,8 +18,8 @@ use crate::whose::change::{BranchAt, CheckoutAt, PathAt, RefAt, StoreAt};
 use crate::whose::facts::Unread;
 use crate::whose::Kept;
 use anyhow::Context;
-use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::{OnceCell, RefCell};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -81,11 +81,14 @@ pub(super) struct ProjectAt<'a> {
     pub(super) store: StoreAt,
     pub(super) head: HeadAt,
     pub(super) tip: CommitId,
+    pub(super) in_tip: Paths,
     pub(super) seen: Arc<CheckoutView>,
     /// What a move of the branch from elsewhere left behind here.
     pub(super) behind: DriftReading,
     /// The restore point of all that stands here, once the draft makes one.
     kept: OnceCell<Option<BackupName>>,
+    /// The id of each text put into the store.
+    ids: RefCell<BTreeMap<Vec<u8>, String>>,
 }
 
 /// What the plan comes to in the project.
@@ -142,12 +145,14 @@ impl<'a> ProjectAt<'a> {
         let behind = behind.map_err(|held| held.project_repo().judge(vcs).refused())?;
         crate::commit_guard::refuse_commit_mid_operation(vcs, views, at.0.display(), &at.0, None)?;
         let tip = asking.tip(&of).map_err(unread)?;
+        let files = crate::git::checkouts();
         match (tip, seen.on.commit()) {
             (Some(Commit::There(tip)), Some(stands)) if tip == *stands => Ok(Self {
                 root,
                 project,
                 vcs,
-                files: crate::git::checkouts(),
+                files,
+                in_tip: files.all(store, &Files::Of(tip.clone()))?,
                 keeps,
                 at: at.clone(),
                 store: store.clone(),
@@ -156,6 +161,7 @@ impl<'a> ProjectAt<'a> {
                 seen: Arc::clone(&seen),
                 behind,
                 kept: OnceCell::new(),
+                ids: RefCell::default(),
             }),
             _ => Err(crate::untokened!(
                 EnvironmentPassthrough,
@@ -250,12 +256,13 @@ impl<'a> ProjectAt<'a> {
 
     /// The one place where a planner puts a text into the store.
     fn kept(&self, mode: &str, text: Option<&[u8]>) -> anyhow::Result<Option<Tracked>> {
-        let kept = text.map(|text| self.keeps.keep(&self.at, text));
-        let id = kept.transpose()?;
-        Ok(id.map(|id| Tracked {
-            mode: mode.to_owned(),
-            id,
-        }))
+        let Some(text) = text else { return Ok(None) };
+        let mut ids = self.ids.borrow_mut();
+        if !ids.contains_key(text) {
+            ids.insert(text.to_vec(), self.keeps.keep(&self.at, text)?);
+        }
+        let (mode, id) = (mode.to_owned(), ids[text].clone());
+        Ok(Some(Tracked { mode, id }))
     }
 
     /// Have every file of `turns` come to its new texts, in a commit where that
@@ -269,16 +276,12 @@ impl<'a> ProjectAt<'a> {
     ) -> anyhow::Result<Comes> {
         let of_turns = turns.iter().map(|turn| TreePath::of_text(&turn.path));
         let of_turns: Vec<TreePath> = of_turns.collect();
-        let paths: BTreeSet<&TreePath> = of_turns.iter().chain(untracked.keys()).collect();
-        let committed = self
-            .files
-            .has(&self.store, &Files::Of(self.tip.clone()), &paths)?;
         let mut otherwise = self.left_behind()?;
         let mut goes_in = Paths::new();
         let mut alone = Vec::new();
         for (turn, named) in turns.iter().zip(&of_turns) {
             let Turn { path, from, to, .. } = turn;
-            let is = committed.get(named).cloned().flatten();
+            let is = self.in_tip.get(named).cloned().flatten();
             let new_mode = if turn.is_program { "100755" } else { "100644" };
             let mode = is.as_ref().map_or(new_mode, |is| is.mode.as_str());
             let kept = |text: &Option<Vec<u8>>| {
@@ -327,7 +330,7 @@ impl<'a> ProjectAt<'a> {
             }
         }
         for (path, now) in untracked {
-            let is = committed.get(path).cloned().flatten();
+            let is = self.in_tip.get(path).cloned().flatten();
             if is.is_some() {
                 goes_in.insert(path.clone(), None);
             }

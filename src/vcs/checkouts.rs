@@ -189,6 +189,9 @@ pub trait ReadsCheckouts {
         to: &Files,
     ) -> Result<BTreeMap<TreePath, [Option<Tracked>; 2]>, VcsError>;
 
+    /// Every file that `of` has.
+    fn all(&self, store: &StoreAt, of: &Files) -> Result<Paths, VcsError>;
+
     /// `paths` as `of` has them, each `None` where it has no file.
     fn has(
         &self,

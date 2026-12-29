@@ -13,7 +13,7 @@ use crate::plan::{Commit, Draft};
 use crate::skipped::SkippedEffect;
 use crate::tree_path::TreePath;
 use crate::uncommitted::PathDrift;
-use crate::vcs::{Files, Stands};
+use crate::vcs::Stands;
 use crate::whose::change::{LineAt, Region, RegionAt};
 use crate::whose::parts::ProjectFiles;
 use crate::whose::regions::{self, PartLeft};
@@ -332,11 +332,8 @@ impl ProjectAt<'_> {
     /// Those of `paths` that are links or lie behind one, in the checkout or in
     /// its commit.
     pub(super) fn links_among(&self, paths: &BTreeSet<String>) -> anyhow::Result<BTreeSet<String>> {
-        let named: Vec<_> = paths.iter().map(|path| TreePath::of_text(path)).collect();
-        let tip = Files::Of(self.tip.clone());
-        let committed = self.files.has(&self.store, &tip, &named.iter().collect())?;
         let is_link = |path: &&String| {
-            let is = committed.get(&TreePath::of_text(path));
+            let is = self.in_tip.get(&TreePath::of_text(path));
             let is_committed_so = matches!(is, Some(Some(is)) if is.mode == LINK);
             let file = native_relative(path);
             let mut above = file.ancestors().filter(|at| *at != Path::new(""));

@@ -113,6 +113,30 @@ fn git_started_per_command() {
     eprintln!("{}", table(&sb, &reported_commands()));
 }
 
+#[test]
+fn a_setter_lists_the_projects_commit_once_and_stores_each_text_once() {
+    if needs_trace() {
+        return;
+    }
+    let sb = project_with_two_workweaves();
+    let member = Repo::Lib.rel_path();
+    let args = ["member", "set-recurse-submodules", &member, "true"];
+    let started = started_by(&sb, &a(), &args, &sb.root.join("setter"));
+    let count = |git: &str| {
+        let lines = started.lines();
+        lines.iter().filter(|line| line.starts_with(git)).count()
+    };
+    let (lists, stores) = ("ls-tree -r -z --full-tree", "hash-object -w --stdin --no");
+    assert_eq!(count(lists), 1, "{}", started.tally_text());
+    let old_and_new_manifest = 2;
+    assert_eq!(
+        count(stores),
+        old_and_new_manifest,
+        "{}",
+        started.tally_text()
+    );
+}
+
 const GIT_PER_MEMBER_IN_THE_PARENT: usize = 15;
 const GIT_PER_MEMBER_IN_THE_NEW_SEAT: usize = 29;
 

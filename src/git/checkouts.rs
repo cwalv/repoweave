@@ -51,18 +51,12 @@ impl ReadsCheckouts for GitVcs {
             .iter()
             .map(|path| (TreePath::clone(path), None))
             .collect();
-        let args = ["ls-tree", "-r", "-z", "--full-tree", of.as_str()];
-        for line in listed_fields(&args, &store.0)? {
-            let (told, path) = told_of(&line).ok_or_else(|| unlisted(&store.0, &line))?;
-            if let Some(is) = has.get_mut(&path) {
-                let [mode, _, id] = told[..] else {
-                    return Err(unlisted(&store.0, &line));
-                };
-                let (mode, id) = (mode.to_owned(), id.to_owned());
-                *is = Some(Tracked { mode, id });
-            }
-        }
+        has.extend(files_of(store, of, |path| paths.contains(path))?);
         Ok(has)
+    }
+
+    fn all(&self, store: &StoreAt, of: &Files) -> Result<Paths, VcsError> {
+        files_of(store, of, |_| true)
     }
 
     fn lacks(&self, store: &StoreAt, texts: &BTreeSet<&str>) -> Result<Vec<String>, VcsError> {
@@ -431,6 +425,26 @@ pub(super) fn entries_in(
 }
 
 /// The words git tells of a path and, after a tab, the path itself.
+fn files_of(
+    store: &StoreAt,
+    of: &Files,
+    wanted: impl Fn(&TreePath) -> bool,
+) -> Result<Paths, VcsError> {
+    let mut files = Paths::new();
+    let args = ["ls-tree", "-r", "-z", "--full-tree", of.as_str()];
+    for line in listed_fields(&args, &store.0)? {
+        let (told, path) = told_of(&line).ok_or_else(|| unlisted(&store.0, &line))?;
+        if wanted(&path) {
+            let [mode, _, id] = told[..] else {
+                return Err(unlisted(&store.0, &line));
+            };
+            let (mode, id) = (mode.to_owned(), id.to_owned());
+            files.insert(path, Some(Tracked { mode, id }));
+        }
+    }
+    Ok(files)
+}
+
 fn told_of(line: &[u8]) -> Option<(Vec<&str>, TreePath)> {
     let tab = line.iter().position(|b| *b == b'\t')?;
     let told = std::str::from_utf8(&line[..tab]).ok()?;
