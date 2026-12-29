@@ -37,7 +37,7 @@ pub(super) fn linked_of(change: &Change) -> Option<&OfLinked> {
     }
 }
 
-fn aside_of(it: &OfLinked, id: &str) -> Aside {
+pub(super) fn aside_of(it: &OfLinked, id: &str) -> Aside {
     Aside::beside(it.makes.first().unwrap_or(&it.sides.at.0), id)
 }
 
@@ -345,13 +345,7 @@ impl Run<'_, '_> {
     fn bring_checkout(&self, it: &OfLinked, id: &str) -> Result<(), String> {
         let (which, at) = (self.which(it)?, &it.sides.at.0);
         if !is(which, at)? {
-            if let (Some(above), false) = (at.parent(), it.makes.is_empty()) {
-                self.effects
-                    .make("make the folder above it", |by| {
-                        disk::make_folder(by, above)
-                    })
-                    .map_err(failed)?;
-            }
+            self.bring_folders(at, &aside_of(it, id), it.folders)?;
             let lies = lies(it, id);
             self.move_folder("bring the checkout to its place", &lies, at)
                 .map_err(|why| format!("it lies at {}: {why}", lies.display()))?;
@@ -457,16 +451,8 @@ impl Run<'_, '_> {
         }
         self.move_folder("move the checkout aside", at, &lies)?;
         self.lead(&store, which, &lies)?;
-        if it.is_taken_away() {
-            if self.is_as_seen(it, &lies, id) != Ok(true) {
-                return Err(self.put_checkout_back(it, id));
-            }
-            return Ok(());
-        }
-        for folder in it.makes.iter().rev() {
-            self.effects.make("remove a folder made for it", |by| {
-                disk::remove_if_empty(by, folder);
-            });
+        if it.is_taken_away() && self.is_as_seen(it, &lies, id) != Ok(true) {
+            return Err(self.put_checkout_back(it, id));
         }
         Ok(())
     }
@@ -695,7 +681,7 @@ mod tests {
     use crate::writer::effects::Watch;
     use crate::writer::on_disk::sample::{git, made, Kind, Side, Weave};
     use crate::writer::{NotWritten, Outcome};
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     fn at(weave: &Weave, name: &str) -> CheckoutAt {
         CheckoutAt(weave.dir.join(native_relative(name)))
@@ -1531,5 +1517,53 @@ mod tests {
         went.this.unwrap();
         assert!(*seen.borrow() > 5);
         assert!(reasons.borrow().contains("removes this lock itself"));
+    }
+
+    /// Whoever makes a folder where one is to come keeps it, with what is in it,
+    /// and all others go again.
+    #[test]
+    fn a_folder_above_it_goes_only_where_this_run_made_it_and_nobody_uses_it() {
+        let moments = [
+            "have the store keep a new checkout",
+            "lay the folders it comes in aside",
+            "put the folders it comes in in their place",
+            "bring the checkout to its place",
+        ];
+        for (moment, theirs) in moments.into_iter().flat_map(|of| [(of, false), (of, true)]) {
+            for stops in [false, true] {
+                let (_dir, weave) = made();
+                let root = weave.dir.with_file_name("beside");
+                let on = On::None(weave.store("b"), weave.commit("b", "one"));
+                let plan = makes(&weave, &new(at(&weave, "../beside/deep/in"), on));
+                let (is_theirs, came) = (Cell::new(false), Cell::new(false));
+                let watch = Before(|what: &str| {
+                    if what == moment && !came.replace(true) {
+                        is_theirs.set(std::fs::create_dir(&root).is_ok());
+                        if theirs {
+                            std::fs::write(root.join("theirs"), "theirs").unwrap();
+                        }
+                    }
+                });
+                let stopped = || stops && came.get();
+                let writer = crate::writer::Writer {
+                    stopped: &stopped,
+                    ..weave.watched(&watch)
+                };
+                let went = writer.write(&plan, &weave.typed("write")).this;
+                let at = format!("before {moment}, stops: {stops}, a file: {theirs}");
+                // It had looked already whether something stands there.
+                let is_late = moment == "put the folders it comes in in their place";
+                assert_eq!(went.is_err(), stops || is_late, "{at}: {went:?}");
+                if went.is_ok() {
+                    assert!(root.join("deep/in/f").is_file(), "{at}");
+                    assert_eq!(undone(&weave), Vec::<String>::new(), "{at}");
+                }
+                assert_eq!(root.exists(), is_theirs.get() || theirs, "{at}");
+                assert!(!root.join("deep").exists(), "{at}");
+                let text = std::fs::read_to_string(root.join("theirs")).ok();
+                assert_eq!(text.as_deref(), theirs.then_some("theirs"), "{at}");
+                assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
+            }
+        }
     }
 }

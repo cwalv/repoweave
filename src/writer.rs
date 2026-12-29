@@ -1109,7 +1109,7 @@ impl Run<'_, '_> {
             let id = entry.id();
             match piece {
                 Piece::File(it) if !entry.head.is_elsewhere(&it.sides.at.path(), root) => {
-                    self.clear_folders(it, id);
+                    self.clear_folders_of_file(it, id);
                     self.empty(&swap(it, id), keeps_old, &mut stay);
                     asides.insert(aside_of_file(it, id));
                 }
@@ -1127,6 +1127,7 @@ impl Run<'_, '_> {
                 }
                 Piece::Linked(it) if !entry.head.is_elsewhere(&it.sides.at.0, root) => {
                     stay.extend(self.empty_checkout_aside(it, entry));
+                    self.clear_folders(&it.sides.at.0, it.folders.unwrap_or(0));
                     asides.insert(Self::aside_of_linked(it, id));
                 }
                 Piece::Clone(it) => {
@@ -1963,7 +1964,7 @@ impl Run<'_, '_> {
                 if !on {
                     return swap(it, id).back(&self.effects);
                 }
-                self.bring_folders(it, id)?;
+                self.bring_folders(&it.sides.at.path(), &aside_of_file(it, id), it.folders)?;
                 swap(it, id).on(&self.effects)
             }
             Piece::Path(it) => {
@@ -2092,7 +2093,7 @@ impl Run<'_, '_> {
                 self.clear_if_there(&swap(it, id).new)
                     .map_err(|e| format!("{}: {e:#}", it.sides.at.path().display()))?;
                 self.lay(it, id)?;
-                self.lay_folders(it, id)?;
+                self.lay_folders_of_file(it, id)?;
             }
             self.finish(aside)?;
         }

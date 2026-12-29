@@ -1,9 +1,11 @@
-//! The folders above a file outside commits, where they come or go with it.
+//! The folders above a file outside commits, or above a checkout, where they come
+//! or go with it.
 //! Those that aren't there wait aside, empty, and go to their place in one move
 //! where nothing stands. So one that waits still, though a folder stands in its
 //! place, tells that this is somebody's.
 
 use super::aside::{Aside, Swap, Writes};
+use super::linked::aside_of as aside_of_linked;
 use super::{disk, Entry, Run};
 use crate::plan::{Change, Content, FileAt, OfFile};
 use std::path::{Path, PathBuf};
@@ -35,42 +37,68 @@ pub(super) fn swap<'s>(it: &'s OfFile, id: &str) -> Swap<'s, Content> {
     Swap::of(&aside, &name, writes, it.sides.at.path(), sides)
 }
 
-/// Every folder between `it` and its root, the nearest first, each with where it
-/// waits.
-fn above(it: &OfFile, id: &str) -> Vec<(PathBuf, PathBuf)> {
-    let (aside, name) = aside_and_name(it, id);
-    let at = it.sides.at.path();
-    let named = name.ancestors().skip(1);
-    let named = named.take_while(|name| *name != Path::new(""));
-    let waits = named.map(|name| aside.folders().join(name));
-    let above = at.ancestors().skip(1).map(Path::to_path_buf);
-    above.zip(waits).collect()
+/// Every folder between `at` and the one that `aside` lies in, the nearest first,
+/// each with where it waits.
+struct Above(Vec<(PathBuf, PathBuf)>);
+
+impl Above {
+    fn of(at: &Path, aside: &Aside) -> Self {
+        let root = aside.dir.parent().unwrap_or(Path::new(""));
+        let above = at.ancestors().skip(1).take_while(|at| *at != root);
+        let name = |at: &Path| at.strip_prefix(root).unwrap_or(at).to_path_buf();
+        let waits = |at: &Path| aside.folders().join(name(at));
+        Self(above.map(|at| (at.to_path_buf(), waits(at))).collect())
+    }
+
+    fn missing(&self) -> usize {
+        self.0.iter().take_while(|(at, _)| !stands(at)).count()
+    }
+
+    /// Of the nearest `count`, those that this run brought.
+    fn came(&self, count: usize) -> usize {
+        let of = self.0.iter().take(count);
+        of.take_while(|(_, waits)| !stands(waits)).count()
+    }
 }
 
 fn stands(at: &Path) -> bool {
     !matches!(disk::exists(at), Ok(false))
 }
 
+/// What comes with folders above it, if `change` is of such a kind: its place, its
+/// folder aside, and how many of them.
+fn comes<'c>(change: &'c mut Change, id: &str) -> Option<(PathBuf, Aside, &'c mut Option<usize>)> {
+    match change {
+        Change::File(it) if it.sides.from.is_none() => {
+            Some((it.sides.at.path(), aside_of_file(it, id), &mut it.folders))
+        }
+        Change::Linked(it) if !it.is_taken_away() => Some((
+            it.sides.at.0.clone(),
+            aside_of_linked(it, id),
+            &mut it.folders,
+        )),
+        _ => None,
+    }
+}
+
 impl Run<'_, '_> {
-    /// Note in `entry` which folders its files come in that aren't there, and lay
-    /// them aside.
+    /// Note in `entry` which folders come with what it brings and aren't there, and
+    /// lay them aside.
     pub(super) fn lay_folders_of(&self, entry: &mut Entry) -> Result<(), String> {
         let id = entry.id().to_owned();
         for change in &mut entry.changes {
-            let Change::File(it) = change else { continue };
-            if it.sides.from.is_none() {
-                let above = above(it, &id);
-                let missing = above.iter().take_while(|(at, _)| !stands(at));
-                it.folders = Some(missing.count());
-                self.lay_folders(it, &id)?;
+            if let Some((at, aside, folders)) = comes(change, &id) {
+                let count = Above::of(&at, &aside).missing();
+                *folders = Some(count);
+                self.lay_folders(&at, &aside, count)?;
             }
         }
         Ok(())
     }
 
-    pub(super) fn lay_folders(&self, it: &OfFile, id: &str) -> Result<(), String> {
-        let comes = it.sides.from.is_none() && it.folders > Some(0);
-        let Some((at, waits)) = above(it, id).into_iter().next().filter(|_| comes) else {
+    fn lay_folders(&self, at: &Path, aside: &Aside, count: usize) -> Result<(), String> {
+        let above = Above::of(at, aside).0.into_iter().next();
+        let Some((at, waits)) = above.filter(|_| count > 0) else {
             return Ok(());
         };
         self.effects
@@ -80,10 +108,23 @@ impl Run<'_, '_> {
             .map_err(|e| format!("{}: {e:#}", at.display()))
     }
 
-    /// Once one is in its place so are all that wait in it.
-    pub(super) fn bring_folders(&self, it: &OfFile, id: &str) -> Result<(), String> {
+    pub(super) fn lay_folders_of_file(&self, it: &OfFile, id: &str) -> Result<(), String> {
         let count = it.sides.from.is_none().then_some(it.folders).flatten();
-        let above = above(it, id).into_iter().take(count.unwrap_or(0));
+        self.lay_folders(
+            &it.sides.at.path(),
+            &aside_of_file(it, id),
+            count.unwrap_or(0),
+        )
+    }
+
+    /// Once one is in its place so are all that wait in it.
+    pub(super) fn bring_folders(
+        &self,
+        at: &Path,
+        aside: &Aside,
+        count: Option<usize>,
+    ) -> Result<(), String> {
+        let above = Above::of(at, aside).0.into_iter().take(count.unwrap_or(0));
         let mut to_come = above.filter(|(at, waits)| stands(waits) && !stands(at));
         match to_come.next_back() {
             Some((at, waits)) => {
@@ -93,17 +134,21 @@ impl Run<'_, '_> {
         }
     }
 
-    /// `entry`'s changes, with only the folders that this run made for a file
-    /// that came: whoever takes it back leaves every other.
+    /// `entry`'s changes, with only the folders that this run made for what came:
+    /// whoever takes it back leaves every other.
     pub(super) fn with_folders_that_came(&self, entry: &Entry) -> Vec<Change> {
         let mut changes = entry.changes.clone();
         for change in &mut changes {
-            let Change::File(it) = change else { continue };
-            if let (None, Some(count)) = (&it.sides.from, it.folders) {
-                let above = above(it, entry.id()).into_iter().take(count);
-                let came = above.take_while(|(_, waits)| !stands(waits)).count();
-                let is_whole = aside_of_file(it, entry.id()).is_whole();
-                it.folders = Some(if is_whole { came } else { 0 });
+            let Some((at, aside, folders)) = comes(change, entry.id()) else {
+                continue;
+            };
+            if let Some(count) = folders {
+                let is_whole = aside.is_whole();
+                *count = if is_whole {
+                    Above::of(&at, &aside).came(*count)
+                } else {
+                    0
+                };
             }
         }
         changes
@@ -111,18 +156,24 @@ impl Run<'_, '_> {
 
     /// Remove the folders that `it` leaves empty: those that came with it, or as
     /// git does each one, where it isn't known which did.
-    pub(super) fn clear_folders(&self, it: &OfFile, id: &str) {
+    pub(super) fn clear_folders_of_file(&self, it: &OfFile, id: &str) {
         let went = it.sides.to.is_none() && stands(&swap(it, id).old);
+        let at = it.sides.at.path();
         let count = match (&it.sides.from, it.folders) {
             (None, count) => count.unwrap_or(0),
-            (Some(_), count) if went => count.unwrap_or_else(|| above(it, id).len()),
+            (Some(_), count) if went => {
+                count.unwrap_or_else(|| Above::of(&at, &aside_of_file(it, id)).0.len())
+            }
             _ => 0,
         };
+        self.clear_folders(&at, count);
+    }
+
+    pub(super) fn clear_folders(&self, at: &Path, count: usize) {
         if count > 0 {
-            let at = it.sides.at.path();
             self.effects
                 .make("clear the folders it leaves empty", |by| {
-                    disk::clear_above(by, &at, count);
+                    disk::clear_above(by, at, count);
                 });
         }
     }

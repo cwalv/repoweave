@@ -143,6 +143,9 @@ pub struct OfLinked {
     pub(crate) submodules: bool,
     /// The folders above it that aren't there, the outermost first.
     pub(crate) makes: Vec<PathBuf>,
+    /// How many of the folders above it, from the nearest on, came with it. Only the
+    /// writer can tell.
+    pub(crate) folders: Option<usize>,
     /// Which one it is, `None` until one that is made is laid.
     pub(crate) which: Option<Which>,
     /// All that is in one that goes.
@@ -277,6 +280,7 @@ pub(super) fn made(
         bit: new.bit,
         submodules: new.submodules,
         makes,
+        folders: None,
         which: None,
         holds: None,
         gone: gone.map(|gone| gone.id),
@@ -296,6 +300,7 @@ fn taken(at: &CheckoutAt, store: &StoreAt, seen: CheckoutSeen) -> OfLinked {
         bit: seen.bit,
         submodules: seen.submodules,
         makes: Vec::new(),
+        folders: None,
         which: Some(seen.which),
         holds: Some(seen.holds),
         gone: None,
@@ -340,7 +345,14 @@ pub(super) fn back(
         return Ok(Err("another checkout stands there".to_owned()));
     }
     Ok(match weave.own_in(at, was.on()) {
-        Ok(None) => Ok((taken(at, &was.store, seen), Vec::new())),
+        Ok(None) => {
+            let goes = OfLinked {
+                makes: was.makes.clone(),
+                folders: was.folders,
+                ..taken(at, &was.store, seen)
+            };
+            Ok((goes, Vec::new()))
+        }
         Ok(Some(why)) => Err(why),
         Err(why) => Err(format!("what is in it can't be read: {why}")),
     })
