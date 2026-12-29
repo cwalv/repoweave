@@ -135,10 +135,13 @@ pub(super) fn made(
         .as_ref()
         .map(|store| StoreAt(folder_named(&store.0)));
     let at = LookedAt::new(stands.clone(), store.clone(), look, beside);
-    let what = store.as_ref().map_or("clone", |_| "checkout");
+    let none = match store {
+        Some(_) => "no checkout stands at",
+        None => "no clone stands at",
+    };
     let seen = match weave.clone_at(&at)? {
         AtPlace::Clone(seen) => seen,
-        AtPlace::Nothing => return Ok(Err(format!("no {what} stands at {}", stands.display()))),
+        AtPlace::Nothing => return Ok(Err(format!("{none} {}", stands.display()))),
         AtPlace::Stays(why) => return Ok(Err(format!("{}: {why}", stands.display()))),
     };
     let mut makes = Vec::new();

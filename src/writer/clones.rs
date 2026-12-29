@@ -155,8 +155,11 @@ impl Run<'_, '_> {
         if !self.stands_there(it, to)? {
             self.lock_records(it, from)?;
             self.let_go_in(&crate::git::store_path_in(from));
-            let what = it.store.as_ref().map_or("clone", |_| "checkout");
-            if let Err(why) = self.move_folder(&format!("move the {what}"), from, to) {
+            let what = match it.store {
+                Some(_) => "move the checkout",
+                None => "move the clone",
+            };
+            if let Err(why) = self.move_folder(what, from, to) {
                 let Way::Back = way else { return Err(why) };
                 let stays = format!("it lies at {}: {why}", from.display());
                 let led = self.lead_to(it, to, from);
