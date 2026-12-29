@@ -439,14 +439,11 @@ fn settings_of_another_integration_that_do_not_read_refuse_before_anything_is_wr
 
 #[test]
 fn a_file_the_change_newly_shows_goes_in_as_it_stands_and_a_tracked_one_keeps_its_edit() {
-    use std::os::unix::fs::PermissionsExt;
     let weave = Weave::new();
     weave.write("tracked", "committed\n");
     weave.commit_all("a file");
     weave.write("tracked", "edited\n");
-    weave.write("new", "new\n");
-    let program = std::fs::Permissions::from_mode(0o755);
-    std::fs::set_permissions(weave.project().join("new"), program).unwrap();
+    common::write_executable(&weave.project().join("new"), "new\n");
     let files = "[\"new\", \"tracked\"]";
 
     weave.done(&["integration", "set", "static-files", "files", files]);

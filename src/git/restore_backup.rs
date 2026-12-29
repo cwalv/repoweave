@@ -221,19 +221,24 @@ pub(super) fn keep_edits(
     keep_snapshot(at, seen, &now, None)
 }
 
-/// The commit of [`keep_edits`] with the name it would have, which nothing
-/// leads to yet.
-pub(super) fn whole_state_aside(
+/// The commit of [`keep_edits`], or of [`keep_generated`] for the paths that are
+/// given, with the name it would have, which nothing leads to yet.
+pub(super) fn state_aside(
     dir: &Path,
     seen: &CheckoutView,
+    generated_only: Option<&[String]>,
 ) -> Result<Option<(BackupName, CommitId)>, VcsError> {
-    let now = whole_state::snapshot(dir, &[])?;
     let files_at = files_at(seen);
+    let now = match generated_only {
+        Some(paths) => whole_state::snapshot_of(dir, files_at.as_ref(), paths)?,
+        None => whole_state::snapshot(dir, &[])?,
+    };
+    let mark = generated_only.map(|_| RestorePointMark::Generated);
     if now.is_clean(dir, files_at.as_ref())? {
         return Ok(None);
     }
     let kept = whole_state::commit(dir, files_at.as_ref(), &now, whole_state::Beside::Nothing)?;
-    let (name, _) = GitVcs::name_for(dir, &source_of(seen), &kept.commit.clone().into(), None)?;
+    let (name, _) = GitVcs::name_for(dir, &source_of(seen), &kept.commit.clone().into(), mark)?;
     Ok(Some((name, kept.commit)))
 }
 

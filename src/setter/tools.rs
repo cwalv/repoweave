@@ -194,7 +194,7 @@ impl ProjectAt<'_> {
                 _ => false,
             });
             let what = crate::whose::said::kept(&self.at.0, &kept);
-            let name = self.restore_point(draft)?;
+            let name = self.restore_point(draft, &kept)?;
             authored
                 .told
                 .extend(name.map(|name| self.kept_as(&name, what)));

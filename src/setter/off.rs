@@ -5,6 +5,7 @@ use super::authored::Authored;
 use super::checkout::{ProjectAt, Turn};
 use crate::integration::OwnedPath;
 use crate::manifest::Manifest;
+use crate::owned_state::OwnTexts;
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Commit, Draft};
 use crate::whose::parts::ProjectFiles;
@@ -17,10 +18,30 @@ use std::collections::BTreeSet;
 pub(super) struct Off {
     /// Of each integration.
     pub(super) goes: Vec<(String, Vec<OwnedPath>)>,
-    pub(super) stays: BTreeSet<String>,
+    /// Each path with the integration that it stays of.
+    stays: BTreeSet<(String, String)>,
 }
 
 impl Off {
+    pub(super) fn paths_that_stay(&self) -> impl Iterator<Item = &str> {
+        self.stays.iter().map(|(path, _)| path.as_str())
+    }
+
+    /// Have `own` note of what stays all that `was` noted of it, for whose it is
+    /// has to be asked again.
+    pub(super) fn notes_what_stays(&self, was: &OwnTexts, own: &mut OwnTexts) {
+        for (path, integration) in &self.stays {
+            let parts = was.regions.get(path);
+            if let Some(noted) = parts.and_then(|parts| parts.get(integration)) {
+                let parts = own.regions.entry(path.clone()).or_default();
+                parts.insert(integration.clone(), noted.clone());
+            }
+            if let Some(noted) = was.files.get(path) {
+                own.files.insert(path.clone(), noted.clone());
+            }
+        }
+    }
+
     /// The files that go whole.
     pub(super) fn files(&self) -> impl Iterator<Item = &str> {
         let goes = self.goes.iter().flat_map(|(_, paths)| paths);
@@ -64,7 +85,7 @@ impl ProjectAt<'_> {
                         path.name()
                     ));
                 }
-                off.stays.insert(path.name().to_owned());
+                off.stays.insert((path.name().to_owned(), name.clone()));
             }
             if !goes.is_empty() {
                 off.goes.push((name, goes));
@@ -72,7 +93,7 @@ impl ProjectAt<'_> {
         }
         if !leaving.kept.is_empty() {
             let what = crate::whose::said::kept(&self.at.0, &leaving.kept);
-            let kept = self.restore_point(draft)?;
+            let kept = self.restore_point(draft, &leaving.kept)?;
             authored
                 .told
                 .extend(kept.map(|name| self.kept_as(&name, what)));

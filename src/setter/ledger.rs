@@ -79,7 +79,9 @@ impl ProjectAt<'_> {
         let text = asking.judged(&|asked| {
             let note = notes::as_authored(on_disk, &authored.changed, &authored.then)?;
             let edit = |own: &mut OwnTexts| {
+                let was = own.clone();
                 note(own);
+                authored.off.notes_what_stays(&was, own);
                 for (integration, goes) in &authored.off.goes {
                     let goes = goes.iter().map(OwnedPath::name);
                     turned_off::forgets(own, integration, goes);

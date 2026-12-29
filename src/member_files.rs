@@ -1,0 +1,130 @@
+//! What the integrations read of the members: a member's own manifest decides
+//! what rwv writes into a file of the project, so a plan has to know which of
+//! them it went by.
+
+use crate::path_spelling::{native_relative, CanonicalPath};
+use crate::plan::snapshot::Snapshot;
+use crate::plan::FileAt;
+use crate::tree_path::TreePath;
+use crate::whose::change::{CheckoutAt, Content, PathAt};
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// Who reads a member's file for an integration.
+pub trait ReadsFiles {
+    /// The bytes of the file at `at`, `None` where nothing stands there.
+    fn bytes(&self, at: &Path) -> io::Result<Option<Vec<u8>>>;
+
+    fn stands(&self, at: &Path) -> bool {
+        !matches!(self.bytes(at), Ok(None))
+    }
+}
+
+/// The disk as it stands, for a verb that writes as it goes.
+pub struct OnDisk;
+
+impl ReadsFiles for OnDisk {
+    fn bytes(&self, at: &Path) -> io::Result<Option<Vec<u8>>> {
+        use io::ErrorKind::{NotADirectory, NotFound};
+        match std::fs::read(at) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn stands(&self, at: &Path) -> bool {
+        at.exists()
+    }
+}
+
+const LINKS_THAT_LEAD_ANYWHERE: usize = 40;
+
+/// A plan is made anew where a file it read here is another one by the time it
+/// is written.
+impl ReadsFiles for Snapshot<'_> {
+    fn bytes(&self, at: &Path) -> io::Result<Option<Vec<u8>>> {
+        let mut at = at.to_path_buf();
+        for _ in 0..LINKS_THAT_LEAD_ANYWHERE {
+            let (Some(folder), Some(name)) = (at.parent(), at.file_name()) else {
+                break;
+            };
+            let folder = CanonicalPath::of(folder).as_path().to_path_buf();
+            let file = FileAt::InCheckout(PathAt {
+                checkout: CheckoutAt(folder.clone()),
+                path: TreePath::of_text(&name.to_string_lossy()),
+            });
+            match self.content_of(&file) {
+                Ok(None) => return Ok(None),
+                Ok(Some(Content::Text(bytes))) => return Ok(Some(bytes.0)),
+                Ok(Some(Content::Link(leads))) => at = folder.join(leads),
+                Err(why) => return Err(io::Error::other(why.to_string())),
+            }
+        }
+        Err(io::Error::other(format!("{} leads nowhere", at.display())))
+    }
+}
+
+/// The files below the weave's root that are the members', each by its path from
+/// there.
+#[derive(Clone, Copy)]
+pub struct MemberFiles<'a> {
+    root: &'a Path,
+    reads: &'a dyn ReadsFiles,
+}
+
+impl<'a> MemberFiles<'a> {
+    pub fn new(root: &'a Path, reads: &'a dyn ReadsFiles) -> Self {
+        Self { root, reads }
+    }
+
+    pub fn on_disk(root: &'a Path) -> Self {
+        Self::new(root, &OnDisk)
+    }
+
+    fn at(&self, path: &str) -> PathBuf {
+        self.root.join(native_relative(path))
+    }
+
+    pub fn text(&self, path: &str) -> io::Result<String> {
+        self.text_at(&self.at(path))
+    }
+
+    /// [`text`](Self::text) of a file that a walk up from a member came to.
+    pub fn text_at(&self, at: &Path) -> io::Result<String> {
+        let bytes = self.reads.bytes(at)?;
+        let bytes = bytes.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    }
+
+    pub fn has(&self, path: &str) -> bool {
+        self.reads.stands(&self.at(path))
+    }
+
+    /// Whether a folder stands at `path`. No plan knows that it went by this.
+    pub fn has_folder(&self, path: &str) -> bool {
+        self.at(path).is_dir()
+    }
+
+    /// The names of the folders in `path`, as [`has_folder`](Self::has_folder)
+    /// has them.
+    pub fn folders_in(&self, path: &str) -> Vec<String> {
+        let entries = std::fs::read_dir(self.at(path)).into_iter().flatten();
+        let folders = entries
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
+        folders
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// `path` as a message names it.
+    pub fn named(&self, path: &str) -> String {
+        self.at(path).display().to_string()
+    }
+
+    /// Where `path` lies, to tell one place from another.
+    pub fn place(&self, path: &str) -> CanonicalPath {
+        CanonicalPath::of(&self.at(path))
+    }
+}

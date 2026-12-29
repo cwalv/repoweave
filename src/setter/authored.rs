@@ -17,6 +17,7 @@ use crate::vcs::{Files, Stands};
 use crate::whose::change::{LineAt, Region, RegionAt};
 use crate::whose::parts::ProjectFiles;
 use crate::whose::regions::{self, PartLeft};
+use crate::whose::Kept;
 use crate::workspace::WorkspaceSession;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -157,7 +158,7 @@ impl ProjectAt<'_> {
         let goes = |of: &Region| matches!(of, Region::Managed(of) if on_disk.goes_off(of));
         handed_over.retain(|part| !is_stale(&part.file.path) && !goes(&part.region));
         let off = self.off(asking, draft, session, on_disk, manifests, &mut authored)?;
-        let off_stays = off.stays.iter().map(|path| TreePath::of_text(path));
+        let off_stays = off.paths_that_stay().map(TreePath::of_text);
         let mut stays: BTreeSet<TreePath> = off_stays.filter(|path| !is_stale(path)).collect();
         stays.extend(left.iter().map(|left| left.path().clone()));
         if !lacks_a_member {
@@ -263,7 +264,8 @@ impl ProjectAt<'_> {
         if handed_over.is_empty() {
             return Ok(None);
         }
-        let kept = self.restore_point(draft)?;
+        let what: Vec<Kept> = handed_over.iter().cloned().map(Kept::Region).collect();
+        let kept = self.restore_point(draft, &what)?;
         Ok(kept.map(|name| crate::activate::written_over(self.project, handed_over, &name)))
     }
 

@@ -99,8 +99,9 @@ impl KeepsTexts for GitVcs {
         &self,
         at: &CheckoutAt,
         seen: &CheckoutView,
+        generated_only: Option<&[String]>,
     ) -> Result<Option<(BackupName, CommitId)>, VcsError> {
-        super::restore_backup::whole_state_aside(&at.0, seen)
+        super::restore_backup::state_aside(&at.0, seen, generated_only)
     }
 
     fn passes_over(&self, at: &CheckoutAt, path: &str) -> Result<bool, VcsError> {

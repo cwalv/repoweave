@@ -1197,8 +1197,10 @@ mod tests {
             &self,
             at: &CheckoutAt,
             seen: &CheckoutView,
+            generated_only: Option<&[String]>,
         ) -> Result<Option<(BackupName, CommitId)>, VcsError> {
-            self.asked("keep_state").keep_state(at, seen)
+            let texts = self.asked("keep_state");
+            texts.keep_state(at, seen, generated_only)
         }
 
         fn passes_over(&self, at: &CheckoutAt, path: &str) -> Result<bool, VcsError> {

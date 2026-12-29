@@ -29,11 +29,13 @@ pub trait KeepsTexts {
 
     /// The commit a restore point of all that stands in the checkout leads to,
     /// and the name it is to have; `None` where nothing differs from the commit
-    /// `seen` has the files at.
+    /// `seen` has the files at. Where only generated files are of any worth to
+    /// it, it holds those alone, and is marked as one that may be pruned.
     fn keep_state(
         &self,
         at: &CheckoutAt,
         seen: &CheckoutView,
+        generated_only: Option<&[String]>,
     ) -> Result<Option<(BackupName, CommitId)>, VcsError>;
 
     /// Whether the VCS is told to pass over a file at `path` that it doesn't

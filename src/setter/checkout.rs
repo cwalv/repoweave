@@ -16,6 +16,7 @@ use crate::vcs::{
 use crate::views::Views;
 use crate::whose::change::{BranchAt, CheckoutAt, PathAt, RefAt, StoreAt};
 use crate::whose::facts::Unread;
+use crate::whose::Kept;
 use anyhow::Context;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -167,24 +168,38 @@ impl<'a> ProjectAt<'a> {
         crate::workspace::project_rel_path(self.project)
     }
 
-    /// Have the draft make a restore point of all that stands here, once: `None`
-    /// where nothing differs from the commit.
+    /// Have the draft make a restore point that holds `what`: of all that stands
+    /// here, once, or of the generated files alone where it is nothing else.
+    /// `None` where nothing differs from the commit.
     pub(super) fn restore_point(
         &self,
         draft: &mut Draft<Commit>,
+        what: &[Kept],
     ) -> anyhow::Result<Option<BackupName>> {
         if let Some(kept) = self.kept.get() {
             return Ok(kept.clone());
         }
-        let kept = self.keeps.keep_state(&self.at, &self.seen)?;
-        let kept = kept.map(|(name, commit)| {
+        let generated: Option<Vec<String>> = what
+            .iter()
+            .map(|kept| match kept {
+                Kept::GeneratedFile(at) => Some(at.path.to_lossy()),
+                Kept::Region(_) | Kept::Persons(_) => None,
+            })
+            .collect();
+        let state = self
+            .keeps
+            .keep_state(&self.at, &self.seen, generated.as_deref())?;
+        let kept = state.map(|(name, commit)| {
             let (store, mark) = (self.store.clone(), None);
             let name_there = name.clone();
             let restore_point = RefAt::RestorePoint { store, name, mark };
             draft.moves(restore_point, Some(Commit::There(commit)));
             name_there
         });
-        Ok(self.kept.get_or_init(|| kept).clone())
+        Ok(match generated {
+            Some(_) => kept,
+            None => self.kept.get_or_init(|| kept).clone(),
+        })
     }
 
     /// What is said of `what`, kept as the restore point `name`.
