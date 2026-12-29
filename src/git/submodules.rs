@@ -124,7 +124,7 @@ pub(super) fn bring_over(store: &Path, from: &Path, commit: &CommitId) -> Result
         let args = ["fetch", from.as_str(), commit.as_str()];
         VcsError::command_failed(args.map(str::to_owned).to_vec(), store, why)
     };
-    let out = git.output().map_err(|e| failed(e.to_string()))?;
+    let out = git.output().map_err(|e| failed(format!("{e:#}")))?;
     match out.status.success() {
         true => Ok(()),
         false => Err(failed(

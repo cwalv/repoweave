@@ -567,7 +567,7 @@ mod tests {
                     continue;
                 };
                 let run = format!("git -C {run}").replace("<branch>", "kept");
-                let ran = std::process::Command::new("sh").args(["-c", &run]).output();
+                let ran = crate::test_env::command("sh").args(["-c", &run]).output();
                 assert!(ran.unwrap().status.success(), "{run}");
                 if run.contains("checkout --detach") {
                     assert_eq!(head(&sub), commits[1], "{told}");
@@ -896,14 +896,27 @@ mod tests {
     }
 
     #[test]
-    fn what_cannot_be_brought_over_is_named_with_why() {
+    fn what_a_partial_copy_lacks_itself_is_named_and_its_remote_is_not_asked() {
         let (_dir, weave) = made();
         let (at, to, new) = in_a_workweave(&weave);
         let copy = weave.dir.join("a").join(FOLDER);
         git(&copy, &["fetch", "-q", "origin"]);
         let plan = to_that(&weave, &at, &to);
-        std::fs::remove_dir_all(weave.dir.join("a/.git/modules/sub/objects")).unwrap();
+        let text = git(&copy, &["rev-parse", &format!("{new}:f")]);
+        let (folder, file) = text.split_at(2);
+        let objects = weave.dir.join("a/.git/modules/sub/objects");
+        std::fs::remove_file(objects.join(folder).join(file)).unwrap();
+        let told = weave.dir.join("asked");
+        let asked = format!("touch '{}'; false", told.display());
+        for (key, value) in [
+            ("remote.origin.url", "ssh://nobody.invalid/sub"),
+            ("remote.origin.promisor", "true"),
+            ("core.sshCommand", &asked),
+        ] {
+            git(&copy, &["config", key, value]);
+        }
         let left = weave.writer().bring_over(plan.to_bring());
+        assert!(!told.exists());
         let said = left[0].to_string();
         let short = new.short();
         assert!(
