@@ -1381,14 +1381,28 @@ pub(super) fn standing_in_the_way(
     let ignorecase = config_bool(checkout, "core.ignorecase")?.unwrap_or(false);
     let gone = from.keys().filter(|path| !to.contains_key(*path));
     let removed: BTreeSet<&str> = gone.map(String::as_str).collect();
-    let stands = |at: &&Path| checkout.join(at).symlink_metadata().is_ok();
     Ok(to
         .iter()
         .filter(|(path, entry)| !from.contains_key(*path) && !entry.is_gitlink())
         .filter(|(path, _)| in_the_way(checkout, path, &index, &removed, ignorecase))
-        .filter_map(|(path, _)| Path::new(path).ancestors().find(stands))
-        .map(|at| at.to_string_lossy().into_owned())
+        .filter_map(|(path, _)| first_standing(checkout, path))
         .collect())
+}
+
+/// The first place along `path`, from the top, that is not a folder of the
+/// checkout itself: a file or a link stands there, and what lies behind a link
+/// is not at `path`. Where every folder stands, the deepest.
+fn first_standing(checkout: &Path, path: &str) -> Option<String> {
+    let mut deepest = None;
+    for (end, _) in path.match_indices('/').chain([(path.len(), "")]) {
+        let place = &path[..end];
+        match checkout.join(place).symlink_metadata() {
+            Ok(meta) if meta.is_dir() => deepest = Some(place),
+            Ok(_) => return Some(place.to_owned()),
+            Err(_) => break,
+        }
+    }
+    deepest.map(str::to_owned)
 }
 
 /// Whether something the write would replace stands at `path` or where its
