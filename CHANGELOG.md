@@ -31,7 +31,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv member remove --delete`: 3 where the member is off the list and its clone stays; it was 1, and the list was untouched.
 - `rwv sync`, `rwv land` and `rwv pull`: 3 where a dropped member's checkout stays; it was 1.
 - `rwv doctor --all`: 0 over a clone that no project lists; it was 1.
-- `rwv branch delete`: 3 where the branch stays because others land into it or a checkout is on it; it was 1. 0 where its work is in its target here and the remote doesn't answer; it was 3, and the branch stayed. 0 over a name that has only a record left, which goes; it was 1.
+- `rwv branch delete`: 3 where the branch stays because others land into it or a checkout is on it; it was 1. 0 where its work is in its target here and the remote doesn't answer; it was 3, and the branch stayed. 0 over a name that has only a record left, which goes; it was 1. 3 where `--delete-remote` leaves a branch at a remote because its work hasn't landed there; it was 0. `rwv workweave delete` does the same.
 - `rwv restore-point restore -- <path>`: 1 over a name that neither the restore point nor the repo has; it was 0, and nothing came back.
 - `rwv update` and `rwv member add` in a workweave: 3 where a member stays without its checkout because the clone's record of a deleted one is locked, holds a stopped operation or does not read; it was 1 over a lock, and 0 with the record gone otherwise.
 - `rwv doctor --fix`: 1 while a clone stands in a checkout's place; it was 0 after renaming one that held nothing of its own.
@@ -73,7 +73,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv update --remote`: over an edit in a file the move doesn't write, and over a submodule that stays where it stands. The lock is written, exit 0; it was 1, with the member moved and no lock.
 - `rwv pull --reset-to-upstream` and `rwv update --remote --reset-to-upstream`: over an edit in a file the move doesn't write. The edit stays.
 
-**In `--json`:** `rwv update --remote` has `left_pins`, and a member it left where it stands has the `kind` `failed`, with exit 3 and the others' lock written. `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart. In `rwv sync` and `rwv land`, `prune-refused` has `holds`, `listed_by`, `remove` and, where removing it failed, `failed` in place of `refusal`, `refused` and `message`, and `pruned` has `went`, what went with the checkout and is kept nowhere. The finding `stale-checkout-registration` can have the `sub_kind` `record-held`, with `held_by`, and `workweave-drift` can have `link-in-place`, where it said `missing` or `missing-unfetched`.
+**In `--json`:** `rwv update --remote` has `left_pins`, and a member it left where it stands has the `kind` `failed`, with exit 3 and the others' lock written. `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`, and each has `site`, `local` or `remote <name>`, as those in `deleted` have. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart. In `rwv sync` and `rwv land`, `prune-refused` has `holds`, `listed_by`, `remove` and, where removing it failed, `failed` in place of `refusal`, `refused` and `message`, and `pruned` has `went`, what went with the checkout and is kept nowhere. The finding `stale-checkout-registration` can have the `sub_kind` `record-held`, with `held_by`, and `workweave-drift` can have `link-in-place`, where it said `missing` or `missing-unfetched`.
 
 ### Added: `rwv doctor --end-where-it-stands <id>` ends a cut-short run that goes neither on nor back
 
@@ -480,6 +480,23 @@ It names them and leaves them; `rwv doctor --fix` brings them along.
   the branch you delete. The same holds for `rwv workweave delete`.
 - It cleared away the records of every other branch that exists nowhere. `rwv doctor` lists
   those now (`stale-branch-record`), and `rwv doctor --fix` drops them.
+
+### Changed: `rwv branch delete` takes a branch from all repos in one step, and from the remotes after that
+
+It went from repo to repo, so a kill or a failure in between left the branch gone in some
+and standing in others. Now it goes everywhere here in one step, with its settings and its
+record, or nowhere. If it's killed in the middle, the next `rwv` command that writes there finishes it and says so.
+
+With `--delete-remote`, the branch goes here first and then at the remotes, the project's last.
+Where a remote doesn't take the delete, the branch is gone here and stays there; it stayed here
+too before. It's named with that remote, exit 3, its record stays, and the line printed deletes
+it once the remote takes it. If somebody pushed to it meanwhile, their work stays: the delete
+only ever takes what it looked at, and the later run asks again. If its work hasn't landed at
+the remote, it stays there, and so does its record, which went before.
+
+The copy of a branch that its remote no longer has goes together with the branch, and stays
+where the branch stays. A delete of one branch no longer brings the others' copies up to date
+unless it needs them. All of this holds for `rwv workweave delete` and `rwv land --retire`.
 
 ### Fixed: `rwv workweave delete` leaves a branch that a bisect goes back to
 

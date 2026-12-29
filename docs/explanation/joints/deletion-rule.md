@@ -43,16 +43,30 @@ record, reported with its reason:
 | `dependents` | another branch's record lands into it |
 | `checked-out` | another checkout is on it, or goes back to it |
 | `unread` | whether it has landed, or who pins it, could not be read |
-| `unconfirmed` | its remote could not be fetched, so nothing on it is deleted |
+| `unconfirmed` | its remote did not take the delete, or did not say whether it did |
 
 A delete that leaves a survivor exits with status `3`; the survivors are listed, and
 under `--json` named with their reasons. A branch whose work the target holds here is
-deleted offline too; the rule fetches only where a branch has not landed as last
-fetched, and only the remotes the branches have an upstream
+deleted offline too; the rule asks a remote only where a branch has not landed as last
+fetched or a push branch is to go, and only the remotes the branches have an upstream
 or a push branch on. The record goes with its branch, unless a copy of the branch stays at
 a remote or a workspace is aligned for it. A name that has nothing but a record is
 deleted by dropping that. Records of other branches stay: `rwv doctor` lists those whose
 branch exists nowhere (`stale-branch-record`), and `--fix` drops them.
+
+## One step here, then the remotes
+
+Everything that goes on this machine goes in one step: the branches of all repos, what
+their configuration said of them, and the record. Where one of them cannot go, none has.
+A commit made on one while the delete looks at it is judged with the rest.
+
+A push branch goes after that, each only from the tip it was judged at, so what a
+colleague pushes in between stays. The members' go first and the project's last, and it
+stays while a member's does, since it says which members the branch has. A
+remote that does not take the delete leaves the branch gone here and standing there: it is
+listed as `unconfirmed` at that remote, the record stays, and the exit status is `3`. The line
+printed ends it once the remote takes it. It judges anew what the remote has by then: a
+commit that came since is a question of its own, which the first word does not answer.
 
 ## Named consents
 
@@ -63,7 +77,7 @@ Each flag lifts one clause and names what it gives up:
 | `--discard-unlanded` | clause 1, the landed condition | the tip of each branch it deletes, as a restore point; a detached HEAD's commits |
 | `--discard-uncommitted` | the dirt refusal | each checkout's uncommitted edits as a commit on its HEAD, then the restore point |
 | `--delete-remote` | nothing: it also deletes each push branch of what belongs that has landed on the target's remote-tracking branch | its tip, locally |
-| `--delete-remote-unlanded <repo>` | the landed condition on that repo's push branch, an open pull request head included; needs `--discard-unlanded`; never the push branch of a declared-mode project branch (record it as a feature first) | its tip, as a restore point; leased to the fetched tip |
+| `--delete-remote-unlanded <repo>` | the landed condition on that repo's push branch, an open pull request head included; needs `--discard-unlanded`; never the push branch of a declared-mode project branch (record it as a feature first) | its tip, as a restore point; deleted only from the tip it was judged at |
 | `--discard-unpublished` | the stores' refusal below, over the edits in a nested repository too | nothing: it goes with the store, for good, and lists what went |
 
 No flag lifts clause 2, 4 or 5. A pinned branch survives `--discard-unlanded`, and so does a

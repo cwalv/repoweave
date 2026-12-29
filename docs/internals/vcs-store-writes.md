@@ -37,11 +37,10 @@ the caller read, and says what happened.
   write's effect is derived from the view read after it, not from the plan. A hook
   that moves other refs during a write is not in the effect; the next write
   depending on those refs refuses by its comparison.
-- **`push`** (`Publish::Tip` with a `Replace` of fast-forward-only or leased, or
-  `Publish::Gone` with a `DestroyProof`) writes a remote's branch only from where
-  the call says it is, and its effect is what the store's copy of the remote's
-  branch became. A leased replacement or a deletion is compared at the lease's or
-  the proof's tip. It gives back the tags the store's settings sent along, and
+- **`push`** (a `Publish` with a `Replace` of fast-forward-only or leased) writes
+  a remote's branch only from where the call says it is, and its effect is what the
+  store's copy of the remote's branch became. A leased replacement is compared at
+  the lease's tip. It gives back the tags the store's settings sent along, and
   `tags_with` says beforehand which those would be.
 - **`fetch`** takes a `FetchClaim`, the proof that no other rwv fetches into the
   store meanwhile. It updates remote-tracking branches and prunes those a remote

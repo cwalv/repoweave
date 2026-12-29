@@ -232,7 +232,7 @@
           ]
         },
         {
-          "description": "A remote it has a copy on could not be fetched, or did not take the delete.",
+          "description": "Its remote did not take the delete, or nothing says whether it did.",
           "type": "string",
           "enum": [
             "unconfirmed"
@@ -248,7 +248,8 @@
         "choices",
         "detail",
         "path",
-        "reason"
+        "reason",
+        "site"
       ],
       "properties": {
         "branch": {
@@ -273,6 +274,10 @@
         },
         "reason": {
           "$ref": "#/definitions/Reason"
+        },
+        "site": {
+          "description": "Where it was left: `local`, or `remote <name>`.",
+          "type": "string"
         }
       }
     },

@@ -246,19 +246,27 @@ that is only recorded, loses its record, whatever that says.
   The repo is its workspace-relative path, or `projects/<name>` for the project
   repo. It never deletes the push branch of a declared-mode project branch,
   and keeps one (`pinned`) while a published lock pins a commit no other
-  remote-tracking branch reaches. Remote deletes are leased to the tip the last
-  fetch saw; a remote that does not take one keeps the branch (`unconfirmed`,
-  its answer listed) and the rule goes on. A branch is never landed on a
-  branch of its own name.
+  remote-tracking branch reaches. A branch is never landed on a branch of its
+  own name.
 
 What has landed here as last fetched is deleted offline too. Where something
-has not, or a push branch is to go, the rule first fetches from the remotes
-these branches have an upstream or a push branch on. That fetch prunes the copy
-of `<W>` where the remote has it no more, and no other branch's. A remote that
-does not answer is named beside what stays.
+has not, or a push branch is to go, the remotes these branches have an upstream
+or a push branch on are first asked where they have it, and what it lands into.
+The copy here of a branch a remote has moved is brought up to it; the copy of
+`<W>` goes with `<W>` where the remote has it no more, and no other branch's
+does. A remote that does not answer is named beside what stays.
 
-The record goes with the branch, unless a remote still has a copy of it or a
-workspace of this machine is aligned for it. Records of other branches stay;
+What goes here goes in one step in all repos, with its settings and its record,
+or nothing goes. Then the push branches go at their remotes, the members' first
+and the project's only once theirs have gone, each only from the tip it was judged
+at. Where a remote does not take one (`unconfirmed`, its answer listed), or somebody
+pushed meanwhile, the branch stays at that remote though it is gone here, and
+the record stays with it. The line printed deletes it once the remote takes it,
+judged by what the remote has by then: a commit that came since keeps it.
+
+The record goes with the branch, unless something of it stays, a remote still has a
+copy of it or a workspace of this machine is aligned for it. A push branch
+`--delete-remote` was to delete and that has not landed keeps it too. Records of other branches stay;
 `rwv doctor` lists those whose branch exists nowhere, and `--fix` drops them.
 An entry is a file at the branch's name, so a stale `a` blocks recording `a/b`.
 
@@ -296,8 +304,8 @@ each record that lands into it and `adopted <repo>: <new> takes in from
 <remote>/<new>` for each branch `--adopt` linked; each old remote branch is
 `left: <repo> <old>: <remote> still has it` on stderr. `delete` prints `deleted <repo> <branch> (<site>): <because>` for each branch it
 deleted and `dropped the record of <branch>` for each record it dropped; each
-survivor is `left: <repo> <branch>: <reason>` on stderr, with what the reason
-rests on beneath it.
+survivor is `left: <repo> <branch>: <reason>` on stderr, `(<site>)` after the branch
+where that is a remote's, with what the reason rests on beneath it.
 
 Every branch verb takes `--json` and emits one envelope on standard output,
 its text lines going to standard error instead; a refusal is the `refused`
@@ -309,7 +317,7 @@ https://raw.githubusercontent.com/cwalv/repoweave/v0.28.4/docs/reference/schemas
 
 The delete's carries `branch`, `landed_on` (absent where only a record went), `deleted` (`path`, `branch`, `site`,
 `because` and the `restore_point` kept first, when there was one), `survivors` (`path`,
-`branch`, `reason`, `detail`), `published` (the push branches left on their
+`branch`, `site`, `reason`, `detail`), `published` (the push branches left on their
 remotes, for the operator to delete) and `records_dropped`. On stderr each
 published branch is a `published: <path>: <remote>'s copy of <branch> ...` line
 with its standing (`landed`, `equivalent`, `unlanded`), followed by the
@@ -343,8 +351,8 @@ https://raw.githubusercontent.com/cwalv/repoweave/v0.28.4/docs/reference/schemas
 
 - `0` — the branch was created, the record was written (or already held), the listing printed, the
   rename done, or `delete` deleted everything that belongs to the branch.
-- `3` — `delete` finished and the rule kept at least one branch; the output
-  lists each and why. Or, in a workweave, `create` made the branch and a member has
+- `3` — `delete` finished and the rule kept at least one branch, or a remote did;
+  the output lists each and why. Or, in a workweave, `create` made the branch and a member has
   something else in the place of its checkout, as `rwv explain update` lists.
 - non-zero — a refusal (`target`, `name`, `checkout`) or a branch the verb could
   not read.

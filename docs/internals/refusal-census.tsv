@@ -128,6 +128,7 @@ src/commit_identity.rs	(untokened:owed)	-	1
 src/deletion.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	2
 src/deletion.rs	protected declared	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/deletion.rs	protected declared mode	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/deletion/planned.rs	(untokened:environment-passthrough)	-	3
 src/diagnosis.rs	edits mid-operation	tests/doctor/unreadable_op_record_test.rs	2
 src/diagnosis.rs	unparseable-project unknown key	-	1
 src/durable_file.rs	claim-left-standing	-	1
@@ -261,7 +262,7 @@ src/op_state.rs	op-in-progress	tests/docs/refusal_arrival_test.rs	2
 src/op_state.rs	resume-contradicts-record	tests/kill_matrix/kill_matrix_test.rs	1
 src/op_state.rs	unreadable-op-lease	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/op_state.rs	unreadable-op-record	tests/doctor/unreadable_op_record_test.rs	1
-src/open_entries.rs	(untokened:owed)	-	1
+src/open_entries.rs	(untokened:owed)	-	2
 src/owned_state.rs	derivation-inputs-moved	tests/integrations/derivation_inputs_moved_repair_test.rs	1
 src/owned_state.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/owned_state.rs	unreadable-owned-state	-	2
@@ -404,6 +405,7 @@ src/views.rs	(untokened:internal-invariant)	-	1
 src/whose/parts.rs	(untokened:environment-passthrough)	-	2
 src/whose/parts.rs	(untokened:integration-channel)	-	2
 src/whose/pins.rs	(untokened:owed)	-	1
+src/whose/removal.rs	(untokened:environment-passthrough)	-	1
 src/whose/weave.rs	(untokened:environment-passthrough)	-	4
 src/workspace.rs	cwd-in-inactive-project	tests/weave/project_and_source_spelling_test.rs	1
 src/workspace.rs	dangling-active-project	-	1

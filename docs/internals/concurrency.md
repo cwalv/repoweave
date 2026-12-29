@@ -421,6 +421,15 @@ What `src/setter/` reads without either, and why that may stay so:
 
 A read that fits no row goes through `Asked`.
 
+What a deletion of branches (`src/deletion/planned.rs`) reads the same way:
+
+| Read | If it changes in between |
+|---|---|
+| which live branch declares the branch for a member | the branch goes though it was declared a moment ago; its commits have landed, or a restore point holds them |
+| a landing's claim on the branch | a landing that moves the branch moves a tip the plan asked for, so the plan is made anew |
+| which locks pin a commit only the branch holds | asked only where it holds one, so only over a branch given up by word, whose tip a restore point keeps |
+| what a remote said | the remote compares the tip itself as it deletes |
+
 ## Advisory refusals
 
 Where an in-flight-operation marker exists, a verb that would interleave with

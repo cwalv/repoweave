@@ -12,6 +12,12 @@ pub fn remote_writes() -> &'static dyn RemoteWrites {
     &GitVcs
 }
 
+/// Whether `words`, what was said to a send that was to move a branch only from
+/// one commit, say that the remote has it at another, or has none.
+pub fn has_it_elsewhere(words: &str) -> bool {
+    words.contains("(stale info)")
+}
+
 impl RemoteWrites for GitVcs {
     fn has(
         &self,

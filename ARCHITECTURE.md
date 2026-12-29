@@ -552,11 +552,12 @@ requires.** The proof is a value that cannot be forged:
   checkout's hold where the checkout no longer stands where that view read it.
   An advance takes a `MoveWarrant`: a fast-forward, or a move off a tip a
   `BackupWitness` holds.
-- **Destroy proofs.** `DestroyProof` is an opaque struct over a private enum:
-  a branch deletion is representable only with a proof that every commit on the
-  branch is reached by a ref that outlives it (`DestroyProof::landed`, which
-  runs the ancestry check) or that a backup of it was made first
-  (`DestroyProof::backed_up`, which makes the backup and holds the witness).
+- **Destroy proofs.** The deletion rule's branches go in a plan the writer
+  writes only where each still stands at the tip judged, with the backup of one
+  that has not landed in the same plan. Outside it a branch deletion is
+  representable only with a `DestroyProof`, an opaque struct over a private enum:
+  that every commit on the branch is reached by a ref that outlives it
+  (`DestroyProof::landed`, which runs the ancestry check).
   The proof names the store, the branch and the tip it was proved about, and
   `vcs::destroy` deletes only at that tip, so a branch that moved since is
   left.

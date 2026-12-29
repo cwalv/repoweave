@@ -201,10 +201,10 @@ impl<'a> Rule<'a> {
             };
             let copies = judged.plan.gone_at_remotes.iter();
             let copies: Vec<_> = copies.filter(|it| goes && it.store == repo.store).collect();
-            // Where it was published is known by them until it has gone there.
-            let still_say = |it: &Sending| Some(&it.at.remote) != repo.url_remote.as_ref();
-            let went = was_here == Some(true) || sent.is_some() || !copies.is_empty();
-            if went && !sent.as_ref().is_some_and(still_say) {
+            // Where it is published is known by them until it has gone there.
+            let say_where = |it: &AtItsRemote| Some(&it.copy.remote) != repo.url_remote.as_ref();
+            let went = was_here == Some(true) || !copies.is_empty();
+            if went && !there.as_ref().is_some_and(say_where) {
                 settings_go(draft, &repo.store, &self.branch_name)?;
             }
             for copy in copies {
@@ -567,7 +567,7 @@ impl<'a> Rule<'a> {
                     gone.push(sent.of);
                     continue;
                 }
-                Did::Not(why) if why.contains("(stale info)") => format!(
+                Did::Not(why) if crate::git::has_it_elsewhere(why) => format!(
                     "{remote} has {branch} elsewhere than when it was judged, or no more, so \
                      somebody pushed to it or deleted it; nothing was deleted there"
                 ),

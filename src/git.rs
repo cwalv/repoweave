@@ -57,7 +57,7 @@ pub use checkouts::checkouts;
 pub use config_file::config_file;
 pub use ref_writes::ref_writes;
 mod remote_writes;
-pub use remote_writes::remote_writes;
+pub use remote_writes::{has_it_elsewhere, remote_writes};
 mod replay;
 mod restore;
 mod restore_backup;

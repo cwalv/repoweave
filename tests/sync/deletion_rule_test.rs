@@ -1310,6 +1310,27 @@ fn a_branch_published_to_a_fork_is_found_there_again_by_the_printed_line() {
     assert!(!config.contains("feat"), "{config}");
 }
 
+#[test]
+fn a_branch_that_stays_at_a_fork_is_found_there_by_a_later_delete() {
+    let w = weave(&[LIB]);
+    feature_branch(&w, "feat", &[LIB]);
+    let lib = w.workspace.join(LIB);
+    let fork = w._tmp.path().join("fork.git");
+    common::git_in(w._tmp.path(), &["init", "-q", "--bare", "fork.git"]);
+    common::git_in(&lib, &["remote", "add", "fork", fork.to_str().unwrap()]);
+    common::git_in(&lib, &["config", "branch.feat.pushRemote", "fork"]);
+    common::git_in(&lib, &["push", "-q", "fork", "feat"]);
+    let told = describe(&succeed(&["branch", "delete", "feat"], &w.workspace));
+    assert!(told.contains("fork's copy of feat"), "{told}");
+    assert!(!has_branch(&lib, "feat") && bare_has(&fork, "feat"));
+
+    let args = "branch delete feat --target main --delete-remote";
+    let line = told.lines().find(|line| line.contains(args)).unwrap();
+    let said = describe(&run_line(line.trim(), &w.workspace));
+
+    assert!(!bare_has(&fork, "feat"), "{told}\n{said}");
+}
+
 /// The remote's own page merged the branch and deleted it.
 #[test]
 fn a_branch_its_remote_merged_and_deleted_goes_with_its_copy_and_no_other_does() {

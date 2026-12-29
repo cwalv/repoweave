@@ -144,8 +144,9 @@ already held whose branch the caller's `Droppable` names; a plan's drops
 (`RecordsTo::drops`) are held to the same entries. `drop_records` in
 `src/branch.rs` is the one `Droppable`: of the branches it is asked about, one is
 gone when it exists as no local branch, no remote-tracking branch, and as no
-workspace's aligned branch on this machine (`ExistingBranches`). A deletion asks
-about its own branch; `doctor --fix` about each that `stale_records` found. Two
+workspace's aligned branch on this machine (`ExistingBranches`). `doctor --fix`
+asks it about each that `stale_records` found. A deletion asks the same of its own
+branch through its plan's `Snapshot` (`record_goes` in `src/deletion/planned.rs`). Two
 guards keep a record from being lost in a gap:
 
 - an entry a merge brought in is not among the candidates of the merge that

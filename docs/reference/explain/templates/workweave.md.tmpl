@@ -298,7 +298,7 @@ are judged first. A local branch that belongs is deleted when:
 Otherwise it survives, with its record. Each survivor is reported with its
 reason: `unlanded`, `pinned`, `dependents` (a branch whose record lands into
 it), `checked-out` (in another workspace), `open-head`, `members`, `unread` or
-`unconfirmed`. Remotes are fetched only where a branch has not landed as last
+`unconfirmed`. Remotes are asked only where a branch has not landed as last
 fetched, and only those these branches have an upstream or a push branch on. A
 declared branch never belongs, so `main` and a release line's member branches
 are never touched. When anything survives the exit status is **3**, and
@@ -328,9 +328,10 @@ deletes that repo's push branch whether or not it landed, an open pull request's
 head included, after keeping its tip as a restore point, and keeps one (`pinned`)
 while a published lock pins a commit no other remote-tracking branch reaches.
 A push branch of any other
-repo that has not landed is kept. Both are leased to the tip the last fetch
-saw: a push branch someone pushed to since, or a remote that does not take the
-delete, is left (`unconfirmed`, the answer listed). A declared-mode project
+repo that has not landed is kept. Push branches go after everything here, each only
+from the tip it was judged at: one someone pushed to since, or whose remote
+does not take the delete, is left there (`unconfirmed`, the answer listed), and the
+record with it, until the `rwv branch delete` line printed for it has run. A declared-mode project
 branch's push branch is deleted by `--delete-remote` once landed and never by
 `--delete-remote-unlanded`.
 

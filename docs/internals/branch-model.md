@@ -61,28 +61,28 @@ what proof it needs. The `Vcs` methods are grouped by kind in `src/vcs.rs`.
 |---|---|---|
 | **MOVE** | a branch or a detached HEAD moves along its own history or to a named place | the checkout's view, which a bring (`BringTo::Advance`, `Detach`, `Switch`) checks the checkout still stands on under its hold; an advance takes a `MoveWarrant`: a fast-forward, or a move off a tip a `BackupWitness` holds |
 | **ATTACH** | HEAD is pointed at a branch, or a worktree is born on one | a `FoundBranch` for a birth (`LinkedCheckouts::create_checkout`), a `Departure` for a checkout leaving its attachment (`src/alignment.rs`), a consent token otherwise |
-| **DESTROY** | a branch is deleted | a `DestroyProof` (`BranchMove::Gone`, `Publish::Gone`) |
+| **DESTROY** | a branch is deleted | the deletion rule's plan (`src/deletion/planned.rs`), which the writer writes only where each tip is still the one judged; outside it a `DestroyProof` (`BranchMove::Gone`) |
 | **DESTROY-STORE** | an object store goes with a checkout | no method: it is not a ref operation, and the judgment that stands in front of it is [`store-removal.md`](./store-removal.md) |
 
 ### The no-loss warrant
 
 rwv destroys a ref only under a warrant proving nothing becomes unpreserved:
-the deletion rule's landed clause after a pruning fetch, a backup holding what
-the ref held, or a named consent. `DestroyProof` carries it. It is an opaque
+the deletion rule's landed clause, a backup holding what
+the ref held, or a named consent. The rule's plan carries the backup and the
+deletion together, so the one is never written without the other. A verb that
+deletes a branch of its own making outside a plan, and a drop of a backup, pass
+a `DestroyProof`. It is an opaque
 struct over a private enum, so no code writes the landed variant without
 running the ancestry check it certifies, and it names the store, the branch and
 the tip it was proved about; a deletion (`vcs::destroy`, which is
-`StoreOps::move_branch(BranchMove::Gone)` locally and
-`StoreOps::push(Publish::Gone)` on a remote) takes the proof and no name,
+`StoreOps::move_branch(BranchMove::Gone)`) takes the proof and no name,
 and a branch that moved since is left.
 
-- `DestroyProof::landed` and `landed_on` run the check: `Some` only when the
-  branch's tip is an ancestor of a ref that outlives it, a branch of the
-  destroyed branch's own name never counting.
-- `DestroyProof::backed_up` makes a backup of the tip first and holds the
-  `BackupWitness`. It takes a `DiscardUnlandedConsent`, minted only from
-  `--discard-unlanded` (`src/cli/consent.rs`), so an unlanded branch cannot be
-  destroyed without the operator's word and a backup.
+- `DestroyProof::landed` runs the check: `Some` only when the branch's tip is
+  an ancestor of one of the tips given, which outlive it.
+- `DiscardUnlandedConsent`, minted only from `--discard-unlanded`
+  (`src/cli/consent.rs`), is what the rule asks for before it plans the
+  deletion of a branch that has not landed, with its backup.
 - `BackupWitness` is minted only by `StoreOps::keep`, so a value of the type
   proves the ref exists on disk.
 
@@ -111,12 +111,31 @@ They are judged by `judge` with everything else that goes
 ([`store-removal.md`](./store-removal.md)), the branch alone by
 `deletion::delete_branch`: `Rule::over` refuses a claim, a target no record names
 and a flag that makes no sense, `Rule::settled` asks the remotes where a branch
-stays that may have landed since, and `Rule::take` carries the verdicts out. That
-fetch prunes the copies of the branch in hand and no other's.
+stays that may have landed since, and `Rule::carried_out` has the writer write the
+verdicts.
+
+- **Asking** (`src/deletion/remotes.rs`). Each remote is asked for the names in
+  hand alone, side by side (`StoreOps::branches_at`), and only the commits the
+  store lacks are brought. Copies here that a remote has elsewhere are led there
+  in a plan of their own, before the judging, since a deletion at a remote goes
+  from where the copy stands. The copy of `W` at a remote that has no `W` goes in
+  the deletion's plan.
+- **The plan** (`src/deletion/planned.rs`). `Rule::takes` plans everything that
+  goes here in every store, the record included where nothing stays and no
+  remote is told. Each ref the judging read (`Home::stood`) is asked of the
+  plan's `Snapshot`; where one stands elsewhere the branches are judged anew
+  first, and a second such move refuses with nothing written.
+- **The remotes** are what the plan has done afterwards, for the members first.
+  The project's branch at its remote has a plan of its own after every
+  member's has gone, since it says which members `W` has.
+- **The record**, and the settings that name a remote other than the url's, go in
+  a last plan once each remote has answered. Until then they are how a later run
+  finds what is left.
+
 A branch that belongs is **deleted** when:
 
 1. every commit on it is reached by the branch it lands into or that branch's
-   upstream (`landing_refs`, `DestroyProof::landed_on`);
+   upstream (`landing_refs`, `Rule::landed_on`);
 2. no live lock in any project pins a commit only it reaches
    (`weave::on_ref`), nothing lands into it and no other checkout is on it;
 3. for the project branch, no published copy is an **open head**, a push branch
@@ -126,7 +145,7 @@ A branch that belongs is **deleted** when:
 
 Otherwise it **survives** with a `Reason`: `Unlanded`, `Pinned`, `OpenHead`,
 `Members`, `Dependents`, `CheckedOut`, `Unread` or `Unconfirmed` (a remote it has
-a copy on could not be fetched, or did not take the delete). A push branch is deleted only with `--delete-remote`
+a copy on did not answer, or did not take the delete). A push branch is deleted only with `--delete-remote`
 (landed ones) or `--delete-remote-unlanded <repo>` (named, leased, with a
 backup). A declared branch is never destroyed by rwv: `protected` lists the
 live branches declaring it. The record of a deleted branch goes by the drop rule
@@ -168,8 +187,7 @@ here.
 - `tests/source/branch_model_compile_fail_test.rs`: attached, tracking and found
   refs cannot be compared or spelled as strings, a witness or `DestroyProof`
   cannot be written by hand, a landed proof is reached only through the ancestry
-  check, a backup proof needs the operator's consent token and takes no `bool`,
-  a delete without a proof or by name does not compile.
+  check, a delete without a proof or by name does not compile.
 - `tests/source/destructive_ops_audit_test.rs` audits the primitives that move,
   attach or destroy a ref.
 - `vcs::destroy` has two production callers: `Rule::apply`, and
