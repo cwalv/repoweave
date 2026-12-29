@@ -2,9 +2,9 @@
 //! `history`, the top-level one or a member's, and commit only that change.
 
 use crate::manifest::{History, Manifest, ProjectName, RepoOperand, RepoPath};
-use crate::member_branch::Loaded;
 use crate::refusal::RefusalKind;
 use crate::workspace::WorkspaceContext;
+use std::cell::RefCell;
 
 pub const VERB: &str = "branch set-history";
 
@@ -114,77 +114,48 @@ pub fn run(
     output: crate::parallel::OutputMode,
 ) -> anyhow::Result<()> {
     let diverted = output.is_json().then(crate::stdout::Diverted::begin);
-    let views = &crate::views::Views::new();
-    let loaded = Loaded::open(views, ctx)?;
-    let key = key_of(&loaded.project, &loaded.manifest, request.repo.as_ref())?;
-    crate::manifest_commit::judge(views, &loaded.project_dir)?;
-
-    let was = key.read(&loaded.manifest);
-    let now = request.history;
-    let committed_was = crate::manifest_commit::committed_manifest(
-        crate::vcs::project_vcs().as_ref(),
-        views,
-        &loaded.project_dir,
-    )?
-    .and_then(|head| key.read(&head));
-    if was == now && committed_was == now {
-        eprintln!(
-            "rwv {VERB}: {key}: history is already {}; nothing to change",
-            spelled(now)
-        );
-        if diverted.is_some() {
-            drop(diverted);
-            crate::branch::print_envelope(&crate::branch::BranchSetHistoryJsonOutput {
-                schema_url: crate::branch::BRANCH_SET_HISTORY_SCHEMA_URL.to_owned(),
-                key: key.to_string(),
-                was: committed_was,
-                history: now,
-                committed: false,
-            })?;
-        }
-        return Ok(());
+    let (project, _) = crate::add_remove::find_project(ctx)?;
+    let SetHistory { history: now, repo } = request;
+    let mut typed = vec![now.map_or_else(|| "--unset".to_owned(), |history| history.to_string())];
+    if let Some(repo) = &repo {
+        typed.extend(["--repo".to_owned(), repo.to_string()]);
     }
-    let mut manifest = loaded.manifest.clone();
-    key.write(&mut manifest, now);
-    crate::add_remove::settle_manifest(
-        ctx,
-        &loaded.project,
-        (was != now).then_some(&manifest),
-        crate::activate::ActivateOptions {
-            hooks_never_run: true,
-            ..Default::default()
-        },
-    )?;
-    let edit = {
-        let key = key.clone();
-        move |manifest: &mut Manifest| key.write(manifest, now)
-    };
-    let committed = crate::manifest_commit::commit(
-        views,
-        &crate::manifest_commit::MemberCommit {
-            project: &loaded.project,
-            root: ctx.active_path(),
-            project_dir: &loaded.project_dir,
-            edit_manifest: Some(&edit),
-            edit_lock: None,
-            surfaced: &[],
-            made: None,
-            message: &format!(
+    let typed: Vec<&str> = typed.iter().map(String::as_str).collect();
+    let looked = RefCell::new(None);
+    let committed = crate::setter::set(ctx, (VERB, &typed), &|declared| {
+        let key = key_of(&project, &declared.file, repo.as_ref())?;
+        let was = key.read(&declared.file);
+        let committed_was = declared.committed.as_ref().and_then(|head| key.read(head));
+        looked.replace(Some((key.to_string(), committed_was)));
+        let replaced = match was {
+            was if was == now || was == committed_was => String::new(),
+            was => format!("; your uncommitted {} is replaced", spelled(was)),
+        };
+        let says = if committed_was == now {
+            format!("rwv {VERB}: {key}: history is already {}", spelled(now))
+        } else {
+            change_line(VERB, &key, committed_was, now)
+        };
+        Ok(crate::setter::Edit {
+            says: says + &replaced,
+            message: format!(
                 "branch set-history {key} {}\n\n  - {key}: history {} -> {}",
                 spelled(now),
                 spelled(committed_was),
                 spelled(now)
             ),
-            naming: crate::repin::Naming::Unnamed,
-        },
-    )?;
-    eprintln!("{}", change_line(VERB, &key, committed_was, now));
+            makes: Box::new(move |manifest| key.write(manifest, now)),
+        })
+    })?;
+    let (key, was) = looked
+        .into_inner()
+        .expect("a setter is asked for its edit before anything is written");
     if diverted.is_some() {
         drop(diverted);
         crate::branch::print_envelope(&crate::branch::BranchSetHistoryJsonOutput {
             schema_url: crate::branch::BRANCH_SET_HISTORY_SCHEMA_URL.to_owned(),
-            key: key.to_string(),
-            was: committed_was,
+            key,
+            was,
             history: now,
             committed,
         })?;

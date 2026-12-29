@@ -60,6 +60,7 @@ mod role_verb_test;
 mod root_identity_resolution_test;
 mod runtime_name_resolution_test;
 mod safecrlf_setting_test;
+mod second_setters_test;
 mod selector_test;
 mod setup_test;
 mod submodule_recurse_setting_test;

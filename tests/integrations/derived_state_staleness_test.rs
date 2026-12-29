@@ -973,6 +973,25 @@ fn what_no_integration_reads_of_rwv_toml_or_the_lock_leaves_a_generation_current
 }
 
 #[test]
+fn the_setters_of_a_key_no_integration_reads_leave_a_generation_current() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave_with_a_producer(tmp.path());
+    common::set_up_lock_driver_committed(ws.join("projects/app"));
+    let setters: [&[&str]; 4] = [
+        &["branch", "set-history", "merge"],
+        &["workweave", "set-link", ".env"],
+        &["workweave", "set-copy", ".cache"],
+        &["workweave", "set-disposable", "tmp"],
+    ];
+    for args in setters {
+        attest(&ws);
+        let (ok, said) = rwv(args, &ws);
+        assert!(ok, "{args:?}:\n{said}");
+        assert_eq!(advisories(&ws), Vec::<serde_json::Value>::new(), "{args:?}");
+    }
+}
+
+#[test]
 fn what_the_integration_reads_of_rwv_toml_makes_its_generation_stale() {
     let another = "\n[repositories.\"github/acme/more\"]\ntype = \"git\"\n\
                    url = \"https://github.com/acme/more.git\"\nbranch = \"main\"\n\

@@ -41,6 +41,8 @@
 
 use crate::manifest::{ProjectName, WorkweaveName};
 use crate::path_spelling::CanonicalPath;
+use crate::plan::snapshot::{Seen, Snapshot};
+use crate::plan::{Bytes, Commit, Content, Draft, FileAt};
 use crate::refusal::RefusalKind;
 use crate::state_file::{StateFile, StatePath};
 use crate::vcs::project_vcs;
@@ -367,8 +369,18 @@ pub(crate) fn read_current(
     let content = path
         .read_to_string()
         .with_context(|| format!("failed to read {path}"))?;
-    match crate::known_schema::from_json::<WorkweaveIndex>(&content) {
-        Ok(index) => Ok(Some(index)),
+    parsed(primary_root, project, &path, &content).map(Some)
+}
+
+/// The index `path` of `project` holds as `content`, or why it does not read.
+fn parsed(
+    primary_root: &Path,
+    project: &ProjectName,
+    path: &StatePath,
+    content: &str,
+) -> anyhow::Result<WorkweaveIndex> {
+    match crate::known_schema::from_json::<WorkweaveIndex>(content) {
+        Ok(index) => Ok(index),
         Err(crate::known_schema::Unread::Newer(cause)) => Err(crate::refusal::refusing(
             RefusalKind::UnreadableWorkweaveIndex,
             anyhow::Error::new(crate::known_schema::WrittenByNewer {
@@ -626,18 +638,69 @@ pub fn read_for_edit(claim: &IndexClaim) -> anyhow::Result<Option<WorkweaveIndex
 }
 
 /// Set the basedir in the index for `(primary_root, project)`, creating the
-/// index file if it did not exist.
+/// index file if it did not exist, as a plan the writer writes.
 ///
 /// The recorded entries are preserved, and the recorded basedir is returned.
+/// The index's claim is held while it is written, since the other writers of
+/// the index take it and know nothing of the writer.
 pub fn set_basedir(
     primary_root: &Path,
     project: &ProjectName,
     basedir: CanonicalPath,
 ) -> anyhow::Result<CanonicalPath> {
     IndexClaim::hold(primary_root, project, |claim| {
-        let mut index = read_for_edit(claim)?.unwrap_or_default();
-        index.basedir = Some(basedir.clone());
-        write(claim, &index)
+        let vcs = project_vcs();
+        let vcs = vcs.as_ref();
+        let store = crate::whose::removal::store_at(vcs, &project_dir(primary_root, project))?;
+        let kept_in = store.ok_or_else(|| {
+            no_store(
+                primary_root,
+                project,
+                "record the default workweave directory",
+            )
+        })?;
+        let path = StateFile::WorkweaveIndex.in_dir(&claim.store);
+        let own = path.clone().only_rwv_writes();
+        let at = FileAt::Own(own.expect("nobody but rwv writes the workweave index"));
+        let writer = crate::open_entries::writer(
+            crate::workspace::WeaveRoot::of(primary_root),
+            vcs,
+            &crate::writer::effects::Unwatched,
+        );
+        let typed = crate::writer::Typed {
+            verb: "workweave set-default-create-basedir".to_owned(),
+            args: vec![basedir.as_path().display().to_string()],
+            workspace: primary_root.to_path_buf(),
+            kept_in,
+            takes_back: None,
+        };
+        let plan = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
+            let text = asking.judged(&|asked| match asked.text(&at) {
+                Seen::Is(text) => Ok(text.map(<[u8]>::to_vec)),
+                Seen::Cannot(why) => {
+                    let unread = anyhow::Error::new(std::io::Error::other(why));
+                    Err(unread.context(format!("failed to read {path}")))
+                }
+                Seen::NotYet => Ok(None),
+            })?;
+            let mut index = match &text {
+                Some(text) => {
+                    let text = std::str::from_utf8(text)
+                        .with_context(|| format!("failed to read {path}"))?;
+                    parsed(primary_root, project, &path, text)?
+                }
+                None => WorkweaveIndex::default(),
+            };
+            index.basedir = Some(basedir.clone());
+            let new = serde_json::to_string_pretty(&index)
+                .context("failed to serialize workweave index")?
+                .into_bytes();
+            if text.as_deref() != Some(new.as_slice()) {
+                draft.writes(at.clone(), Some(Content::Text(Bytes(new))));
+            }
+            Ok(())
+        };
+        crate::setter::written(&writer, &typed, &plan)
     })?;
     Ok(basedir)
 }
@@ -1425,6 +1488,79 @@ mod tests {
             read(&primary, &project).unwrap().unwrap().workweaves.len(),
             1
         );
+        assert!(!claim.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_basedir_that_stands_is_not_written_again() {
+        use std::os::unix::fs::MetadataExt;
+        let tmp = crate::tempdir().unwrap();
+        let primary = tmp.path().join("ws");
+        let project = make_project(&primary, "web-app");
+        record(&primary, &project, "a");
+        set_basedir(&primary, &project, at("/b")).unwrap();
+        let file = new_index_file(&primary, &project);
+        let stood = (
+            file.read().unwrap(),
+            std::fs::metadata(file.reported()).unwrap().ino(),
+        );
+
+        set_basedir(&primary, &project, at("/b")).unwrap();
+
+        let now = (
+            file.read().unwrap(),
+            std::fs::metadata(file.reported()).unwrap().ino(),
+        );
+        assert_eq!(now, stood, "the index was written over what it held");
+    }
+
+    #[test]
+    fn an_index_that_does_not_read_refuses_the_basedir_and_stays_as_it_is() {
+        let tmp = crate::tempdir().unwrap();
+        let primary = tmp.path().join("ws");
+        let project = make_project(&primary, "web-app");
+        let file = new_index_file(&primary, &project);
+        file.publish(b"not an index").unwrap();
+
+        let err = set_basedir(&primary, &project, at("/b")).expect_err("it must not read");
+
+        assert_eq!(
+            crate::refusal::kind_of(&err),
+            Some(RefusalKind::UnreadableWorkweaveIndex),
+            "{err:#}"
+        );
+        assert_eq!(file.read().unwrap(), b"not an index");
+        assert!(!claim_file(&primary, &project).exists());
+    }
+
+    #[test]
+    fn a_basedir_beside_a_held_claim_waits_for_it_and_keeps_what_was_recorded_meanwhile() {
+        let tmp = crate::tempdir().unwrap();
+        let primary = tmp.path().join("ws");
+        let project = make_project(&primary, "web-app");
+        let claim = claim_file(&primary, &project);
+        let held = crate::durable_file::claim(&claim.reported()).unwrap();
+        let (let_go, released) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            released.recv().unwrap();
+            held.release().unwrap();
+        });
+        let writer = std::thread::spawn({
+            let (primary, project) = (primary.clone(), project.clone());
+            move || set_basedir(&primary, &project, at("/b"))
+        });
+        crate::durable_file::waiting::until_waiting_on(&claim.reported());
+        assert!(
+            read(&primary, &project).unwrap().is_none(),
+            "the write did not wait for the claim's holder"
+        );
+        let_go.send(()).unwrap();
+        holder.join().unwrap();
+        writer.join().unwrap().unwrap();
+
+        let index = read(&primary, &project).unwrap().unwrap();
+        assert_eq!(index.basedir, Some(at("/b")));
         assert!(!claim.exists());
     }
 

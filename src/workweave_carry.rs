@@ -2,7 +2,6 @@
 //! `[workweave]` lists, and commit only that change.
 
 use crate::manifest::{Manifest, WorkweaveConfig};
-use crate::member_branch::Loaded;
 use crate::workspace::WorkspaceContext;
 
 /// Which `[workweave]` list a write names.
@@ -67,65 +66,39 @@ fn spelled(paths: &[String]) -> String {
 /// one commit carries HEAD's file with only this change, so a list a hand edit
 /// already wrote is committed by re-running this.
 pub fn run(ctx: &WorkspaceContext, carried: Carried, paths: Vec<String>) -> anyhow::Result<()> {
-    let verb = carried.verb();
-    let views = &crate::views::Views::new();
-    let loaded = Loaded::open(views, ctx)?;
-    crate::manifest_commit::judge(views, &loaded.project_dir)?;
-
-    let was = carried.read(&loaded.manifest);
-    let mut manifest = loaded.manifest.clone();
-    carried.write(&mut manifest, &paths);
-    crate::add_remove::settle_manifest(
-        ctx,
-        &loaded.project,
-        (was != paths).then_some(&manifest),
-        crate::activate::ActivateOptions {
-            hooks_never_run: true,
-            ..Default::default()
-        },
-    )?;
-    let committed_was = crate::manifest_commit::committed_manifest(
-        crate::vcs::project_vcs().as_ref(),
-        views,
-        &loaded.project_dir,
-    )?
-    .map(|head| carried.read(&head))
-    .unwrap_or_default();
-    let edit = {
-        let paths = paths.clone();
-        move |manifest: &mut Manifest| carried.write(manifest, &paths)
-    };
-    let key = carried.key();
-    let committed = crate::manifest_commit::commit(
-        views,
-        &crate::manifest_commit::MemberCommit {
-            project: &loaded.project,
-            root: ctx.active_path(),
-            project_dir: &loaded.project_dir,
-            edit_manifest: Some(&edit),
-            edit_lock: None,
-            surfaced: &[],
-            made: None,
-            message: &format!(
+    let (verb, key) = (carried.verb(), carried.key());
+    let typed: Vec<&str> = paths.iter().map(String::as_str).collect();
+    crate::setter::set(ctx, (verb, &typed), &|declared| {
+        let was = carried.read(&declared.file);
+        let committed_was = declared.committed.as_ref().map(|head| carried.read(head));
+        let committed_was = committed_was.unwrap_or_default();
+        let replaced = match was {
+            was if was == paths || was == committed_was => String::new(),
+            was => format!("; your uncommitted {} is replaced", spelled(&was)),
+        };
+        let says = if committed_was == paths {
+            format!(
+                "rwv {verb}: [workweave] {key} is already {}",
+                spelled(&paths)
+            )
+        } else {
+            format!(
+                "rwv {verb}: [workweave] {key} {} -> {}",
+                spelled(&committed_was),
+                spelled(&paths)
+            )
+        };
+        let written = paths.clone();
+        Ok(crate::setter::Edit {
+            says: says + &replaced,
+            message: format!(
                 "{verb} {}\n\n  - workweave: {key} {} -> {}",
                 paths.join(" "),
                 spelled(&committed_was),
                 spelled(&paths)
             ),
-            naming: crate::repin::Naming::Unnamed,
-        },
-    )?;
-    if was == paths && !committed {
-        eprintln!(
-            "rwv {verb}: [workweave] {key} is already {}; nothing to change",
-            spelled(&paths)
-        );
-    } else {
-        eprintln!(
-            "rwv {verb}: [workweave] {key} {} -> {}",
-            spelled(&committed_was),
-            spelled(&paths)
-        );
-    }
+            makes: Box::new(move |manifest| carried.write(manifest, &written)),
+        })
+    })?;
     Ok(())
 }

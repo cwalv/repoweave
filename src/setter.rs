@@ -65,11 +65,12 @@ struct Beside {
 /// Make the change that `setter` answers in the project of `ctx`, whole or not
 /// at all, for the verb that was `typed` with its arguments. It is asked anew
 /// where something moved meanwhile, and so it says and writes nothing itself.
+/// Whether a commit was made is given back.
 pub(crate) fn set(
     ctx: &WorkspaceContext,
     typed: (&str, &[&str]),
     setter: &Setter<'_>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     set_keeping(ctx, typed, crate::git::kept_texts(), setter)
 }
 
@@ -78,7 +79,7 @@ fn set_keeping(
     (verb, args): (&str, &[&str]),
     keeps: &dyn KeepsTexts,
     setter: &Setter<'_>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let vcs = crate::vcs::project_vcs();
     let vcs = vcs.as_ref();
     let (project, dir) = crate::add_remove::find_project(ctx)?;
@@ -113,8 +114,9 @@ fn set_keeping(
     };
     let look = written(&writer, &typed, &look).map_err(|why| ledger.why_stopped(why))?;
     drop(ledger);
+    let committed = matches!(look.comes, Comes::ACommit(_));
     look.tell(vcs, ctx.active_path(), &project, &at.0);
-    Ok(())
+    Ok(committed)
 }
 
 impl Look {
@@ -179,7 +181,7 @@ impl Look {
 }
 
 /// Write what `look` plans, and answer what the look came to that was written.
-fn written<T>(
+pub(crate) fn written<T>(
     writer: &Writer<'_>,
     typed: &Typed,
     look: &dyn Fn(&Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T>,
@@ -492,6 +494,7 @@ mod tests {
                     says: String::new(),
                 })
             })
+            .map(|_| ())
         }
     }
 

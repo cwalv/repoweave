@@ -9,7 +9,6 @@ use crate::common;
 
 use common::cli::{refused, run, succeed};
 use common::{git_in, PushWorkspace};
-use repoweave::diagnosis::State;
 use repoweave::manifest::{History, Manifest, RepoPath};
 
 const APP: &str = "github/acme/app";
@@ -321,25 +320,6 @@ fn a_member_the_manifest_does_not_list_or_another_projects_repo_is_refused() {
     assert!(stderr(&out).contains("projects/proj"), "{}", stderr(&out));
 
     assert_eq!((commits(&project(&w)), working(&w)), before);
-}
-
-#[test]
-fn set_history_refuses_a_detached_project_repo_and_an_unrecorded_branch_before_writing() {
-    let w = two_members();
-    let before = working(&w);
-    git_in(project(&w), &["switch", "-q", "--detach"]);
-    let head = git_in(project(&w), &["rev-parse", "HEAD"]);
-
-    let out = run(&["branch", "set-history", "merge"], &w.workspace);
-    refused(&out, State::AlignmentProjectDetached);
-    assert_eq!(working(&w), before);
-    assert_eq!(git_in(project(&w), &["rev-parse", "HEAD"]), head);
-
-    git_in(project(&w), &["switch", "-q", "-c", "unrecorded"]);
-    let out = run(&["branch", "set-history", "merge"], &w.workspace);
-    refused(&out, repoweave::refusal::RefusalKind::Unmigrated);
-    assert_eq!(working(&w), before);
-    assert_eq!(git_in(project(&w), &["rev-parse", "HEAD"]), head);
 }
 
 #[test]
