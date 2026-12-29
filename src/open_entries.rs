@@ -98,7 +98,7 @@ pub(crate) fn end_where_it_stands(root: &Path, id: &str) -> anyhow::Result<()> {
     let writer = writer(WeaveRoot::of(root), vcs.as_ref(), &Unwatched);
     match writer.end_by_word(id).map_err(not_written)? {
         ByWord::Whole(ended) => {
-            tell_ended(&ended);
+            tell_all_ended(&writer, &[ended]);
             Ok(())
         }
         ByWord::Stays(stays) => {
