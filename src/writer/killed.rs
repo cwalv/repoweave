@@ -196,15 +196,7 @@ mod tests {
                     goes_on: None,
                 }
             }
-            "undo" => {
-                let entries = writer.finished(&weave.store("a")).unwrap();
-                let last = entries[0].as_ref().unwrap();
-                assert_eq!(last.verb(), "write");
-                let plan = writer.taking_back(last).unwrap();
-                let mut typed = weave.typed("undo");
-                typed.takes_back = Some(last.id().to_owned());
-                writer.write(&plan, &typed)
-            }
+            "undo" => undo(&weave, &writer),
             "next" => weave.next(&writer),
             "byword" => {
                 let file = weave.entry_files().remove(0);
@@ -286,6 +278,16 @@ mod tests {
         let went = went.this;
         let went = went.map_or_else(|e| format!("{e:#}"), |_| "written".to_owned());
         std::fs::write(dir.join(OUTCOME), went).unwrap();
+    }
+
+    fn undo(weave: &Weave, writer: &Writer<'_>) -> Went {
+        let entries = writer.finished(&weave.store("a")).unwrap();
+        let last = entries[0].as_ref().unwrap();
+        assert_eq!(last.verb(), "write");
+        let plan = writer.taking_back(last).unwrap();
+        let mut typed = weave.typed("undo");
+        typed.takes_back = Some(last.id().to_owned());
+        writer.write(&plan, &typed)
     }
 
     /// The plan of a case, by the name its child is given.
@@ -790,7 +792,11 @@ mod tests {
     /// Run `case` for 1, 2, 3 and so on until one answers that nothing was
     /// stopped, some at a time, and answer how many were.
     fn until_through(case: impl Fn(usize) -> bool + Sync) -> usize {
-        let (next, through) = (AtomicUsize::new(1), AtomicUsize::new(usize::MAX));
+        until_through_from(1, case)
+    }
+
+    fn until_through_from(first: usize, case: impl Fn(usize) -> bool + Sync) -> usize {
+        let (next, through) = (AtomicUsize::new(first), AtomicUsize::new(usize::MAX));
         let workers = std::thread::available_parallelism().map_or(2, |n| n.get().min(8));
         std::thread::scope(|scope| {
             for _ in 0..workers {
@@ -1081,6 +1087,22 @@ mod tests {
     mod a_person_at {
         use super::*;
 
+        /// Before that a person's deed is none in between.
+        fn first_with_an_entry(template: &Weave, deed: Deed) -> usize {
+            let entered = |case: &Case| !case.weave.entry_files().is_empty();
+            if deed == Deed::Write {
+                return first_written_where(template, &all(), entered).unwrap();
+            }
+            let dir = crate::tempdir().unwrap();
+            let case = Case::of(template, dir.path(), &all(), Dies::Rwv);
+            assert!(!case.killed(Deed::Write, usize::MAX));
+            let undo = |watch: &dyn Watch| {
+                let went = undo(&case.weave, &case.weave.watched(watch));
+                assert!(went.this.is_ok(), "{went:?}");
+            };
+            first_where(|| entered(&case), undo).unwrap()
+        }
+
         fn killed_and_then_disturbed(kind: Kind) {
             in_files(|template| {
                 let plan = template.plan_of_all(Kind::ALL);
@@ -1092,8 +1114,9 @@ mod tests {
                 let undone = undone.filter(|n| Kind::of(&back[*n]) == kind);
                 assert!(!each.is_empty());
                 for (deed, of) in [(Deed::Write, each), (Deed::Undo, undone.collect())] {
+                    let first = first_with_an_entry(template, deed);
                     for theirs in of {
-                        until_through(|n| {
+                        until_through_from(first, |n| {
                             let dir = crate::tempdir().unwrap();
                             let mut case = Case::new(template, dir.path(), Kind::ALL, Dies::Rwv);
                             if deed == Deed::Undo {
