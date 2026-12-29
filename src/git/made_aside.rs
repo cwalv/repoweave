@@ -237,8 +237,7 @@ impl Merging {
     ) -> Result<Self, VcsError> {
         let held = Scratch::take(&at.0)?;
         let laid = shown.shown_by(Path::new(&held.path("merging")));
-        let branch = GitVcs::run_trimmed(["symbolic-ref", "HEAD"], &at.0)?;
-        laid.be_a_checkout_of(store, &branch)?;
+        laid.be_a_checkout_of(store, &Head::by(shown)?)?;
         let io = |e| VcsError::io(format!("failed to make {}", laid.git_dir.display()), e);
         let theirs: Vec<_> = theirs.iter().map(|id| format!("{id}\n")).collect();
         for (name, text) in [
@@ -250,6 +249,34 @@ impl Merging {
         let [own, shown] = [&shown.git_dir, &laid.git_dir].map(|dir| dir.join("config.worktree"));
         copy_if_any(&own, &shown).map_err(io)?;
         Ok(Self { laid, _held: held })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Head {
+    /// A branch by its full name.
+    On(String),
+    /// A commit, and no branch.
+    At(String),
+}
+
+impl std::fmt::Display for Head {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::On(at) | Self::At(at)) = self;
+        f.write_str(at)
+    }
+}
+
+impl Head {
+    fn by(laid: &Laid) -> Result<Self, VcsError> {
+        let says = |args: &[&str]| -> Result<String, VcsError> {
+            let said = laid.git(args, &[])?;
+            Ok(String::from_utf8_lossy(&said).trim_end().to_owned())
+        };
+        match says(&["symbolic-ref", "-q", "HEAD"]) {
+            Err(VcsError::Failed { ran: true, .. }) => says(&["rev-parse", "HEAD"]).map(Self::At),
+            branch => branch.map(Self::On),
+        }
     }
 }
 
@@ -344,9 +371,9 @@ impl Laid {
         }
     }
 
-    /// Have git take its git directory for that of a checkout of `store` on
-    /// `branch`.
-    fn be_a_checkout_of(&self, store: &Path, branch: &str) -> Result<(), VcsError> {
+    /// Have git take its git directory for that of a checkout of `store` that
+    /// stands at `head`.
+    fn be_a_checkout_of(&self, store: &Path, head: &Head) -> Result<(), VcsError> {
         let io = |e| VcsError::io(format!("failed to make {}", self.git_dir.display()), e);
         let store = GitArg::from_path(store, "store")?;
         // Where git keeps a checkout's own refs, in a store that has them in tables.
@@ -357,8 +384,15 @@ impl Laid {
         ] {
             std::fs::write(self.git_dir.join(name), text).map_err(io)?;
         }
-        self.git_unasked(&["symbolic-ref", "HEAD", branch], &[])?;
-        Ok(())
+        self.stand_at(head)
+    }
+
+    fn stand_at(&self, head: &Head) -> Result<(), VcsError> {
+        let stands = match head {
+            Head::On(branch) => ["symbolic-ref", "HEAD", branch].to_vec(),
+            Head::At(commit) => ["update-ref", "--no-deref", "HEAD", commit].to_vec(),
+        };
+        self.git_unasked(&stands, &[]).map(drop)
     }
 
     /// The setting by which git finds no hook in a file.

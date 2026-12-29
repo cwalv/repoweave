@@ -6,7 +6,7 @@ use crate::writer::on_disk::sample::below;
 
 type Of = fn(&Weave) -> Merge;
 
-const WAYS: [(&str, Of); 4] = [
+const WAYS: [(&str, Of); 6] = [
     ("pre-merge-commit", |weave| {
         Merge::in_a_clone(weave).brought()
     }),
@@ -18,6 +18,12 @@ const WAYS: [(&str, Of); 4] = [
     }),
     ("pre-commit", |weave| {
         Merge::in_a_workweave(weave).in_line().brought()
+    }),
+    ("pre-merge-commit", |weave| {
+        Merge::in_a_clone(weave).lone().brought()
+    }),
+    ("pre-commit", |weave| {
+        Merge::in_a_workweave(weave).in_line().lone().brought()
     }),
 ];
 
@@ -152,21 +158,20 @@ fn a_ref_that_somebody_moved_while_a_hook_did_is_named_and_stays() {
 #[test]
 fn what_a_hook_does_to_the_branch_a_stash_or_the_config_is_named_and_changes_nothing() {
     let stashes = "echo x >> f; git add f; git stash push -q";
-    let does = [
-        (
-            "git commit -q --no-verify --allow-empty -m its-own",
-            "its hooks moved refs/heads/",
-        ),
-        ("git checkout -q --detach", "or HEAD off it"),
-        ("git config a.b c", "changed git's configuration"),
-        (stashes, "left a stash, which is commit"),
-        (
-            &format!("{stashes}; exit 1"),
-            "left a stash, which is commit",
-        ),
-    ];
-    for (n, (script, expected)) in does.into_iter().enumerate() {
-        by(&[WAYS[n % WAYS.len()]], |weave, hook, merge| {
+    let commits = "git commit -q --no-verify --allow-empty -m its-own";
+    let refuses = format!("{stashes}; exit 1");
+    let stashed = "left a stash, which is commit";
+    for (way, script, expected) in [
+        (0, commits, "its hooks moved refs/heads/main to"),
+        (3, commits, "its hooks moved refs/heads/member to"),
+        (4, commits, "its hooks moved HEAD to"),
+        (5, commits, "its hooks moved HEAD to"),
+        (1, "git checkout -q --detach", "its hooks moved HEAD to"),
+        (2, "git config a.b c", "changed git's configuration"),
+        (1, stashes, stashed),
+        (2, &refuses, stashed),
+    ] {
+        by(&[WAYS[way]], |weave, hook, merge| {
             merge.hook(hook, script);
             let before = all_but_objects(weave);
             let why = merge.write(weave).unwrap_err();

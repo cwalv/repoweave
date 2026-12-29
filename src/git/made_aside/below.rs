@@ -2,7 +2,7 @@
 //! branch stands at: the branch where the commit will find it. Only a git
 //! directory with refs of its own can say so without a word in the store's.
 
-use super::Laid;
+use super::{Head, Laid};
 use crate::git::{scratch, topology, Absent, GitArg, GitVcs, Scratch};
 use crate::vcs::{CommitId, VcsError};
 use crate::whose::change::CheckoutAt;
@@ -21,7 +21,7 @@ const STASH: &[u8] = b"refs/stash";
 /// isn't shown here, and a file monitor starts to watch files that soon go.
 const SETTINGS: &str = "\n[extensions]\n\tpreciousObjects = true\n[core]\n\tfsmonitor = false\n";
 
-/// A branch whose checkout stands below what its next commit goes on.
+/// A checkout that stands below what its next commit goes on.
 pub(super) struct Below {
     pub(super) laid: Laid,
     /// Where the store's git directory is shown.
@@ -29,7 +29,7 @@ pub(super) struct Below {
     led: Vec<Led>,
     config: Vec<u8>,
     refs: Refs,
-    branch: String,
+    head: Head,
     _held: Scratch,
 }
 
@@ -39,12 +39,6 @@ type Refs = BTreeMap<Vec<u8>, Ref>;
 enum Ref {
     At(Vec<u8>),
     LeadsTo(Vec<u8>),
-}
-
-/// The refs that all checkouts of a store share, and the branch HEAD is on.
-struct Shown {
-    refs: Refs,
-    branch: Option<Vec<u8>>,
 }
 
 impl Below {
@@ -59,7 +53,10 @@ impl Below {
         if stands.as_deref() == parent.map(CommitId::as_str) {
             return Ok(None);
         }
-        let branch = GitVcs::run_trimmed(["symbolic-ref", "HEAD"], &at.0)?;
+        let head = match (Head::by(laid)?, parent) {
+            (Head::At(_), Some(parent)) => Head::At(parent.to_string()),
+            (head, _) => head,
+        };
         let of = topology::of(&at.0)?.common_dir.clone();
         let held = Scratch::take(&at.0)?;
         let store = PathBuf::from(held.path("store"));
@@ -70,19 +67,23 @@ impl Below {
         std::fs::copy(of.join("HEAD"), store.join("HEAD")).map_err(io)?;
         if of.join(TABLES).join(TABLES_LIST).is_file() {
             copy_tables(&of.join(TABLES), &store.join(TABLES)).map_err(io)?;
-            let to = match parent {
-                Some(parent) => format!("update {branch} {parent}\n"),
-                None => format!("delete {branch}\n"),
-            };
-            let moves = ["update-ref", "--no-deref", "--stdin"];
-            laid.shown_by(&store).git_unasked(&moves, to.as_bytes())?;
+            if let Head::On(branch) = &head {
+                let to = match parent {
+                    Some(parent) => format!("update {branch} {parent}\n"),
+                    None => format!("delete {branch}\n"),
+                };
+                let moves = ["update-ref", "--no-deref", "--stdin"];
+                laid.shown_by(&store).git_unasked(&moves, to.as_bytes())?;
+            }
         } else {
-            let mut refs = Shown::by(laid)?.refs;
-            let name = branch.as_bytes().to_vec();
-            match parent {
-                Some(parent) => refs.insert(name, Ref::At(parent.as_str().into())),
-                None => refs.remove(&name),
-            };
+            let mut refs = refs_by(laid)?;
+            if let Head::On(branch) = &head {
+                let name = branch.as_bytes().to_vec();
+                match parent {
+                    Some(parent) => refs.insert(name, Ref::At(parent.as_str().into())),
+                    None => refs.remove(&name),
+                };
+            }
             write_refs(&refs, &store).map_err(io)?;
             std::fs::create_dir_all(store.join("logs/refs")).map_err(io)?;
             let [log, shown] = [&of, &store].map(|dir| dir.join("logs/refs/stash"));
@@ -96,17 +97,18 @@ impl Below {
             own
         };
         let laid = laid.shown_by(&git_dir);
-        if git_dir != store {
-            laid.be_a_checkout_of(&store, &branch)?;
+        match git_dir == store {
+            true => laid.stand_at(&head)?,
+            false => laid.be_a_checkout_of(&store, &head)?,
         }
-        let refs = Shown::by(&laid)?.refs;
+        let refs = refs_by(&laid)?;
         Ok(Some(Self {
             laid,
             store,
             led,
             config,
             refs,
-            branch,
+            head,
             _held: held,
         }))
     }
@@ -124,18 +126,24 @@ impl Below {
         if std::fs::read(&config).map_err(io)? != self.config {
             left.push("its hooks changed git's configuration, which stays as it was".to_owned());
         }
-        let mut now = Shown::by(&self.laid)?;
-        let branch = self.branch.as_bytes();
-        let stood = self.refs.get(branch);
-        let stands = now.refs.remove(branch);
-        if stands.as_ref() != stood || now.branch.as_deref() != stood.map(|_| branch) {
+        let mut now = refs_by(&self.laid)?;
+        let branch = match &self.head {
+            Head::On(branch) => branch.as_str(),
+            Head::At(_) => "",
+        };
+        let stands = now.remove(branch.as_bytes());
+        let head = Head::by(&self.laid)?;
+        let moved = if stands.as_ref() != self.refs.get(branch.as_bytes()) {
             let to = stands.map_or("nothing".to_owned(), |to| to.to_string());
-            left.push(format!(
-                "its hooks moved {} to {to}, or HEAD off it; both stay as they were",
-                self.branch
-            ));
-        }
-        let stash = now.refs.remove(STASH);
+            Some((branch, to))
+        } else {
+            (head != self.head).then(|| ("HEAD", head.to_string()))
+        };
+        left.extend(
+            moved
+                .map(|(name, to)| format!("its hooks moved {name} to {to}, which stays as it was")),
+        );
+        let stash = now.remove(STASH);
         if stash.as_ref() != self.refs.get(STASH) {
             left.push(match stash {
                 Some(stash) => {
@@ -144,10 +152,11 @@ impl Below {
                 None => "its hooks dropped the last stash, which stands as it was".to_owned(),
             });
         }
-        let names = self.refs.keys().chain(now.refs.keys());
-        let own = |name: &&Vec<u8>| name.as_slice() != branch && name.as_slice() != STASH;
+        let names = self.refs.keys().chain(now.keys());
+        let own =
+            |name: &&Vec<u8>| name.as_slice() != branch.as_bytes() && name.as_slice() != STASH;
         let names: BTreeSet<_> = names.filter(own).collect();
-        let sides = |name| (name, self.refs.get(name), now.refs.get(name));
+        let sides = |name| (name, self.refs.get(name), now.get(name));
         let moved = names
             .into_iter()
             .map(sides)
@@ -229,36 +238,26 @@ impl fmt::Display for Ref {
     }
 }
 
-impl Shown {
-    fn by(laid: &Laid) -> Result<Self, VcsError> {
-        let format = "--format=%(HEAD)%(objectname) %(refname) %(symref)";
-        let listed = laid.git(&["for-each-ref", format], &[])?;
-        let mut shown = Self {
-            refs: Refs::new(),
-            branch: None,
+/// Those that all checkouts of the store share.
+fn refs_by(laid: &Laid) -> Result<Refs, VcsError> {
+    let format = "--format=%(objectname) %(refname) %(symref)";
+    let listed = laid.git(&["for-each-ref", format], &[])?;
+    let mut refs = Refs::new();
+    for line in listed.split(|byte| *byte == b'\n') {
+        let parts: Vec<_> = line.splitn(3, |byte| *byte == b' ').collect();
+        let &[id, name, to] = parts.as_slice() else {
+            continue;
         };
-        for line in listed.split(|byte| *byte == b'\n') {
-            let Some((head, line)) = line.split_first() else {
-                continue;
-            };
-            let parts: Vec<_> = line.splitn(3, |byte| *byte == b' ').collect();
-            let &[id, name, to] = parts.as_slice() else {
-                continue;
-            };
-            if ONE_CHECKOUTS.iter().any(|of| name.starts_with(of)) {
-                continue;
-            }
-            if *head == b'*' {
-                shown.branch = Some(name.to_vec());
-            }
-            let to = match to {
-                [] => Ref::At(id.to_vec()),
-                to => Ref::LeadsTo(to.to_vec()),
-            };
-            shown.refs.insert(name.to_vec(), to);
+        if ONE_CHECKOUTS.iter().any(|of| name.starts_with(of)) {
+            continue;
         }
-        Ok(shown)
+        let to = match to {
+            [] => Ref::At(id.to_vec()),
+            to => Ref::LeadsTo(to.to_vec()),
+        };
+        refs.insert(name.to_vec(), to);
     }
+    Ok(refs)
 }
 
 /// A git directory whose folders lead to those of another. Each file beside

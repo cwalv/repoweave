@@ -4,12 +4,13 @@
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::*;
+    use crate::plan::HeadAt;
     use crate::writer::on_disk::sample::below;
 
     /// A line of a checkout's branch and one beside it, which merge by themselves.
     pub(in super::super) struct Merge {
         pub(in super::super) at: CheckoutAt,
-        branch: BranchAt,
+        head: HeadAt,
         parents: Vec<CommitId>,
         tree: TreeId,
     }
@@ -31,7 +32,7 @@ pub(super) mod tests {
             Self {
                 parents: ["HEAD", "theirs"].map(commit).into(),
                 tree: TreeId::from_object_name(&merged),
-                branch,
+                head: branch.into(),
                 at,
             }
         }
@@ -51,6 +52,13 @@ pub(super) mod tests {
         /// What it comes to as a commit with one parent.
         pub(in super::super) fn in_line(mut self) -> Self {
             self.parents.truncate(1);
+            self
+        }
+
+        /// The same in a checkout that is on no branch.
+        pub(in super::super) fn lone(mut self) -> Self {
+            git(&self.at.0, &["checkout", "-q", "--detach"]);
+            self.head = HeadAt::Lone(self.head.store().clone());
             self
         }
 
@@ -77,7 +85,7 @@ pub(super) mod tests {
             git(dir, &["reset", "-q", "--hard"]);
             Self {
                 at: self.at.clone(),
-                branch: self.branch.clone(),
+                head: self.head.clone(),
                 parents,
                 tree,
             }
@@ -113,13 +121,13 @@ pub(super) mod tests {
         }
 
         pub(in super::super) fn hook(&self, name: &str, script: &str) {
-            hook_in(&self.branch.store.0.join("hooks"), name, script);
+            hook_in(&self.head.store().0.join("hooks"), name, script);
         }
 
         pub(in super::super) fn write(&self, weave: &Weave) -> Result<(), String> {
             let planner = |_: &Snapshot<'_>, mut draft: Draft<Commit>| {
                 let new = draft.commit(NewCommit {
-                    store: self.branch.store.clone(),
+                    store: self.head.store().clone(),
                     parents: self.parents.iter().cloned().map(Commit::There).collect(),
                     message: "of both".to_owned(),
                     tree: PlannedTree {
@@ -127,12 +135,7 @@ pub(super) mod tests {
                         pins: Vec::new(),
                     },
                 });
-                draft.brings(
-                    self.at.clone(),
-                    self.branch.clone(),
-                    new,
-                    WriteBit::Writable,
-                );
+                draft.brings(self.at.clone(), self.head.clone(), new, WriteBit::Writable);
                 Ok(Planned::Plan(draft))
             };
             match weave
@@ -221,7 +224,7 @@ pub(super) mod tests {
     #[test]
     fn hooks_see_of_a_commit_what_git_shows_them() {
         let runs_set = crate::git::runs_hooks_of_its_config();
-        let ways: [Of; 8] = [
+        let ways: [Of; 11] = [
             Merge::in_a_clone,
             Merge::in_a_workweave,
             |weave| Merge::in_a_clone(weave).in_line(),
@@ -230,6 +233,9 @@ pub(super) mod tests {
             |weave| Merge::in_a_workweave(weave).brought(),
             |weave| Merge::in_a_clone(weave).in_line().brought(),
             |weave| Merge::in_a_workweave(weave).in_line().brought(),
+            |weave| Merge::in_a_workweave(weave).lone(),
+            |weave| Merge::in_a_clone(weave).lone().brought(),
+            |weave| Merge::in_a_workweave(weave).in_line().lone().brought(),
         ];
         for storage in crate::git::ref_storages() {
             for of in ways {
