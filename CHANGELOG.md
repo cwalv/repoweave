@@ -160,12 +160,14 @@ clone then too. If a commit hook refuses after an install hook has run, the file
 and the output names that same line.
 
 - Where nobody had committed an `rwv.lock`, a removal no longer commits an empty one.
-- An `rwv.lock` that you marked for commit and that does not parse stays marked and is named,
-  exit 3. It went into a restore point, and the new lock was marked in its place.
+- An `rwv.toml` or `rwv.lock` that you marked for commit and that does not parse stays marked
+  and is named, exit 3. It went into a restore point, and the new text was marked in its place.
 - If somebody puts the member back into `rwv.toml` while an install hook runs, it stays on the
   list, nothing is committed, and `--delete` leaves the clone, exit 3.
 - A project repo without a first commit is refused. In one on no branch the change is
   committed there, and the output says that no branch leads to that commit.
+- Where the project's folder is a link to a repository elsewhere, the command is refused and
+  nothing changes. Run it in the weave that has the repository.
 
 ### Changed: `rwv integration` makes one commit, after its tools have run
 

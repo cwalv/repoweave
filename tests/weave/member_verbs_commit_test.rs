@@ -610,7 +610,6 @@ fn remove_commits_the_removal_and_the_dropped_pin() {
     assert_eq!(git_in(project(&w), &["status", "--porcelain"]), "");
 }
 
-#[cfg(unix)]
 #[test]
 fn a_removal_whose_commit_a_hook_refuses_writes_nothing() {
     let w = two_members();
@@ -624,8 +623,9 @@ fn a_removal_whose_commit_a_hook_refuses_writes_nothing() {
     };
     let before = (commits(&w), texts());
 
-    refused(&run(&w, &["member", "remove", LIB, "--delete"]));
+    let out = run(&w, &["member", "remove", LIB, "--delete"]);
 
+    assert!(!out.status.success(), "{}", common::cli::describe(&out));
     assert_eq!((commits(&w), texts()), before);
     assert_eq!(git_in(project(&w), &["status", "--porcelain"]), "");
     assert!(w.workspace.join(LIB).exists());

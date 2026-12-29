@@ -144,7 +144,7 @@ fn a_link_at_the_members_own_path_goes_and_the_clone_stays() {
 /// Each way one weave can share a project of another whose folder of clones it
 /// links too, where the other's clone is not the first one's alone.
 #[test]
-fn a_clone_of_a_weave_that_shares_a_project_stays() {
+fn a_removal_in_a_weave_whose_project_is_a_link_is_refused_and_the_clone_stays() {
     for shared in [
         "linked to the other's",
         "linked to the other's only one",
@@ -171,8 +171,16 @@ fn a_clone_of_a_weave_that_shares_a_project_stays() {
         symlink(other.join("local"), root.join("local")).unwrap();
         cli::succeed(&["activate", "p"], &root);
 
-        let link = format!("a link stands at {}", root.join("local").display());
-        stays(&root, LIB, &other.join(LIB), &link);
+        let manifest = || std::fs::read_to_string(root.join("projects/p/rwv.toml")).unwrap();
+        let before = manifest();
+
+        let out = cli::run(&DELETE, &root);
+
+        let said = cli::describe(&out);
+        assert_eq!(out.status.code(), Some(1), "{shared}: {said}");
+        assert!(said.contains("is no checkout of its own"), "{said}");
+        assert_eq!(manifest(), before);
+        assert!(other.join(LIB).join(".git").exists(), "{said}");
     }
 }
 

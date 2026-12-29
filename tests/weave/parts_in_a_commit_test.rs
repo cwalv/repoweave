@@ -376,7 +376,7 @@ fn a_staged_manifest_that_does_not_parse_is_kept_before_the_change_takes_its_pla
     weave.edit("rwv.toml", "", "<<<<<<< staged\n");
     weave.stage("rwv.toml");
     std::fs::write(weave.project().join("rwv.toml"), manifest).unwrap();
-    let said = weave.done(REMOVE);
+    let said = weave.done(&["member", "set-branch", LIB, "dev", "--new"]);
     assert!(weave.keeps(&said, "rwv.toml", "<<<<<<< staged"), "{said}");
     assert_eq!(weave.staged("rwv.toml"), weave.committed("rwv.toml"));
 }

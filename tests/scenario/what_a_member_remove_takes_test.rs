@@ -4,7 +4,6 @@
 
 use super::what_a_removal_takes_test::{append, link, write, Seat, Told, Weave, APP, LIB, PROJECT};
 use crate::common;
-use common::pause::Paused;
 use common::scenario_sandbox::Repo;
 use repoweave::symlink::LinkTarget;
 use std::path::{Path, PathBuf};
@@ -489,10 +488,11 @@ fn any_other_repository_inside_holds_the_clone_untouched_or_not() {
 fn what_came_into_the_clone_since_it_was_judged_keeps_it() {
     let weave = Weave::new();
     let clone = weave.clone_of(APP);
-    let run = weave.command(&weave.root, &REMOVE);
-    let held = Paused::spawn(run, "commit-made", &weave.sb.root.join("pause")).unwrap();
-    write(&clone, "since", "mine\n");
-    let told = Told::of(&held.release());
+    let hook = common::under(&weave.root, PROJECT).join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let since = clone.join("since").display().to_string().replace('\\', "/");
+    common::write_executable(&hook, format!("#!/bin/sh\necho mine > '{since}'\n"));
+    let told = remove(&weave, &weave.root);
     told.is(3, &["It stays at", "changed after it was judged"]);
     is_off_the_list(&weave, &weave.root);
     assert_eq!(

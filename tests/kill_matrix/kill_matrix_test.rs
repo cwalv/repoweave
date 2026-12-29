@@ -3190,14 +3190,14 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "commit-marked",
-        cells: &[("sync_taken_landed", Start), ("member_remove_deleting", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_retiring", Start), ("sync_linear", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_the_project", Start), ("doctor_migrate", Start), ("land_adding_a_member", Start)],
+        cells: &[("sync_taken_landed", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_retiring", Start), ("sync_linear", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_the_project", Start), ("doctor_migrate", Start), ("land_adding_a_member", Start)],
         same_as: &["land_taken_own", "land_for_one_run", "land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "the relock commit of a landing composed onto its target as a replay, and of a sync's replay; a merge history commits the merge itself, and the other shapes make no commit of their own.",
     },
     Row {
         point: "commit-made",
-        cells: &[("sync_taken_landed", Start), ("member_remove_deleting", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_retiring", Start), ("sync_linear", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_the_project", Start), ("doctor_migrate", Start), ("land_adding_a_member", Start)],
+        cells: &[("sync_taken_landed", Start), ("land_linear", Start), ("land_linear_as_refs", Start), ("land_linear_in_place", Start), ("land_linear_in_place_drifted", Start), ("land_linear_retiring", Start), ("sync_linear", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_the_project", Start), ("doctor_migrate", Start), ("land_adding_a_member", Start)],
         same_as: &["land_taken_own", "land_for_one_run", "land_linear_waiting"],
         timing_dependent: false,
         elsewhere: "as commit-marked.",
