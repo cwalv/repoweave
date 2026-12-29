@@ -116,7 +116,9 @@ impl Run<'_, '_> {
             // Its clone may have come or gone since it was led there.
             let now = self.store_now(it, id);
             let stores = [Some(&now), Some(&it.store), it.waits_in.as_ref()];
-            if !stores.into_iter().flatten().any(of) {
+            // Nothing stands there any more where the weave was moved.
+            let stands = || disk::exists(&leads).map_err(failed);
+            if !stores.into_iter().flatten().any(of) && stands()? {
                 return Ok(Some(format!(
                     "{} is linked to another store, by {}",
                     folder.display(),
@@ -229,7 +231,7 @@ impl Run<'_, '_> {
         if is(which, at)? {
             let is_whole = leads(at)?
                 && !self.is_locked_by_us(it, &store, which)?
-                && self.still_to_put_on(it)?.is_none();
+                && self.has_its_commit(it)?;
             return Ok(if is_whole { at_place } else { Stands::Between });
         }
         if is(which, &lies)? {
@@ -242,6 +244,14 @@ impl Run<'_, '_> {
         let (at, lies) = (at.display(), lies.display());
         let why = format!("it stands neither at {at} nor at {lies}");
         Ok(Stands::OutOfReach(why))
+    }
+
+    /// Whether it's on what it's to be on, and that is there: a new branch is made
+    /// after its checkout has come.
+    fn has_its_commit(&self, it: &OfLinked) -> Result<bool, String> {
+        let head = self.writer.untouched.head_in(&it.sides.at.0);
+        let (_, head) = head.map_err(failed)?;
+        Ok(head.is_some() && self.still_to_put_on(it)?.is_none())
     }
 
     fn is_locked_by_us(
@@ -343,6 +353,11 @@ impl Run<'_, '_> {
     fn have_it_stand(&self, it: &OfLinked, id: &str) -> Result<(), String> {
         let (which, store) = (self.which(it)?, self.store_now(it, id));
         self.lead(&store, which, &it.sides.at.0)?;
+        self.unlock(it, id)
+    }
+
+    fn unlock(&self, it: &OfLinked, id: &str) -> Result<(), String> {
+        let (which, store) = (self.which(it)?, self.store_now(it, id));
         if self.is_locked_by_us(it, &store, which)? {
             let lock = self.writer.untouched.lock_of(&store, &which.id);
             self.effects
@@ -528,6 +543,7 @@ impl Run<'_, '_> {
                 Rest::Delete(it, lies) => {
                     let is_whole = disk::is_clone(&lies);
                     if is_whole && self.is_as_seen(&it, &lies, entry.id()) != Ok(true) {
+                        let _ = self.unlock(&it, entry.id());
                         ended.still_aside.push(lies);
                         continue;
                     }
@@ -576,13 +592,21 @@ impl Run<'_, '_> {
     }
 
     /// Clear away what lies aside of `it` for `entry`, and answer what stays there:
-    /// one with something of somebody's in it.
+    /// one with something of somebody's in it. Whatever stays, there or in its
+    /// place, is nobody's to lock any more.
     pub(super) fn empty_checkout_aside(&self, it: &OfLinked, entry: &Entry) -> Option<PathBuf> {
-        let lies = self.checkout_aside(it, entry)?;
-        let deletes = |rest: &Rest| matches!(rest, Rest::Delete(_, at) if *at == lies);
+        let lies = self.checkout_aside(it, entry);
+        let deletes =
+            |rest: &Rest| matches!(rest, Rest::Delete(_, at) if Some(at) == lies.as_ref());
         if self.rest_of(entry).iter().any(deletes) {
             return None;
         }
+        let stays = lies.and_then(|lies| self.clear_or_keep(it, entry, lies));
+        let _ = self.unlock(it, entry.id());
+        stays
+    }
+
+    fn clear_or_keep(&self, it: &OfLinked, entry: &Entry, lies: PathBuf) -> Option<PathBuf> {
         if it.is_taken_away() {
             return Some(lies);
         }
