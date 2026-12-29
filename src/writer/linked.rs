@@ -573,20 +573,6 @@ impl Run<'_, '_> {
         }
     }
 
-    /// Delete each checkout that waits in `aside`, which no entry will come for.
-    pub(super) fn sweep_checkouts(&self, aside: &Aside) {
-        for lies in aside.waiting().unwrap_or_default() {
-            let record = self.writer.untouched.record_of(&lies);
-            let store = record.ok().flatten();
-            let store = store
-                .as_deref()
-                .and_then(|record| record.parent()?.parent());
-            if let Some(store) = store {
-                let _ = self.delete_checkout(&StoreAt(store.to_path_buf()), &lies);
-            }
-        }
-    }
-
     /// Remove the records that a killed run left of checkouts it had begun to make,
     /// with what is there of them, in the stores this one has claimed.
     pub(super) fn sweep_records(&self) {

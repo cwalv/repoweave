@@ -898,7 +898,6 @@ impl Run<'_, '_> {
             }
             match other.taken() {
                 Ok(taken) if taken.is_empty() => {
-                    self.sweep_checkouts(&other);
                     for laid in other.all() {
                         let _ = self.effects.make("sweep what nobody waits for", |by| {
                             disk::sweep_aside(by, &laid)
