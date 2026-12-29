@@ -67,29 +67,29 @@ impl ReadsFiles for Snapshot<'_> {
     }
 }
 
-/// Each place looked at once. Made for one look, for it never sees what comes or
-/// goes afterwards.
+/// Each file read once. Made for one look, for it never sees what is saved
+/// afterwards.
 pub(crate) struct InOneLook<'a> {
     reads: &'a dyn ReadsFiles,
-    stands: RefCell<HashMap<PathBuf, bool>>,
+    had: RefCell<HashMap<PathBuf, Option<Vec<u8>>>>,
 }
 
 impl<'a> InOneLook<'a> {
     pub(crate) fn new(reads: &'a dyn ReadsFiles) -> Self {
-        let stands = RefCell::default();
-        Self { reads, stands }
+        let had = RefCell::default();
+        Self { reads, had }
     }
 }
 
 impl ReadsFiles for InOneLook<'_> {
     fn bytes(&self, at: &Path) -> io::Result<Option<Vec<u8>>> {
-        self.reads.bytes(at)
-    }
-
-    fn stands(&self, at: &Path) -> bool {
-        let mut stands = self.stands.borrow_mut();
-        let stands = stands.entry(at.to_path_buf());
-        *stands.or_insert_with(|| self.reads.stands(at))
+        if let Some(had) = self.had.borrow().get(at) {
+            return Ok(had.clone());
+        }
+        let bytes = self.reads.bytes(at)?;
+        let mut had = self.had.borrow_mut();
+        had.insert(at.to_path_buf(), bytes.clone());
+        Ok(bytes)
     }
 }
 
@@ -172,12 +172,13 @@ mod tests {
     }
 
     #[test]
-    fn one_look_asks_once_for_each_place_and_the_next_asks_again() {
+    fn one_look_reads_each_file_once_and_the_next_reads_it_again() {
         let asked = Asked::default();
         for _ in 0..2 {
             let look = InOneLook::new(&asked);
             for _ in 0..3 {
                 assert!(look.stands(Path::new("there")));
+                assert_eq!(look.bytes(Path::new("there")).unwrap(), Some(Vec::new()));
                 assert!(!look.stands(Path::new("gone")));
             }
         }
