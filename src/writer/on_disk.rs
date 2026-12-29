@@ -7,6 +7,7 @@ pub(crate) mod sample {
         checkouts, config_file, git_command_in_test, git_vcs, ref_writes, remote_writes,
     };
     use crate::naming::{ProjectName, WorkweaveName};
+    use crate::path_spelling::native_relative;
     #[cfg(unix)]
     use crate::path_spelling::CanonicalPath;
     use crate::plan::afterwards::{Act, Does, Ground, Sent, Tool};
@@ -818,7 +819,7 @@ next = 0
                                 _ => WriteBit::Writable,
                             };
                             draft.makes_checkout(NewCheckout {
-                                at: CheckoutAt(self.dir.join(name)),
+                                at: CheckoutAt(self.dir.join(native_relative(name))),
                                 on,
                                 bit,
                                 submodules: false,
@@ -888,7 +889,8 @@ next = 0
         /// beside the checkouts of the sample.
         #[cfg(unix)]
         pub(crate) fn has_a_checkout_for_a_while(&self) -> Outcome<()> {
-            let at = ["while", "seat/while"].map(|name| CheckoutAt(self.dir.join(name)));
+            let at = ["while", "seat/while"]
+                .map(|name| CheckoutAt(self.dir.join(native_relative(name))));
             let store = self.store("b");
             let make = self.plan(|draft| {
                 for at in &at {

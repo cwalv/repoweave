@@ -710,6 +710,7 @@ impl Run<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::path_spelling::native_relative;
     use crate::plan::linked::{NewCheckout, On};
     use crate::plan::{planned, Bytes, Content, Draft, Plan, Planned};
     use crate::vcs::{CommitId, RawRefName, WriteBit};
@@ -720,7 +721,7 @@ mod tests {
     use std::cell::RefCell;
 
     fn at(weave: &Weave, name: &str) -> CheckoutAt {
-        CheckoutAt(weave.dir.join(name))
+        CheckoutAt(weave.dir.join(native_relative(name)))
     }
 
     fn branch(weave: &Weave, clone: &str, name: &str) -> BranchAt {
@@ -1177,7 +1178,7 @@ mod tests {
 
     /// Do `then` for each thing somebody may do in a checkout that a run made, with
     /// its clone and without: the checkout, and what does it.
-    fn for_each_deed(then: impl Fn(&Weave, &str, &dyn Fn())) {
+    fn for_each_deed(then: impl Fn(&Weave, &Path, &dyn Fn())) {
         type Deed = fn(&Path);
         let deeds: [Deed; 5] = [
             |at| {
@@ -1206,7 +1207,8 @@ mod tests {
                     }
                 };
                 written(&weave, &plan);
-                then(&weave, name, &|| deed(&weave.dir.join(name)));
+                let name = native_relative(name);
+                then(&weave, &name, &|| deed(&weave.dir.join(&name)));
             }
         }
     }
@@ -1230,7 +1232,7 @@ mod tests {
             deed();
             let before = all_in(&there);
             let left = undone(weave);
-            assert!(left[0].contains(name), "{left:?}");
+            assert!(left[0].contains(name.to_str().unwrap()), "{left:?}");
             assert_eq!(left.len(), 2, "{left:?}");
             assert_eq!(all_in(&there), before);
         });
@@ -1247,7 +1249,11 @@ mod tests {
             let Err(NotWritten::Moved(what)) = write(weave, &undo) else {
                 panic!("it was written");
             };
-            assert!(what.iter().any(|what| what.contains(name)), "{what:?}");
+            assert!(
+                what.iter()
+                    .any(|what| what.contains(name.to_str().unwrap())),
+                "{what:?}"
+            );
             assert_eq!(all_in(&there), before);
             assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
         });
@@ -1454,7 +1460,10 @@ mod tests {
             let vcs = crate::git::git_vcs();
             let views = crate::views::Views::new();
             let view = views.store(&*vcs, &weave.dir.join("b")).unwrap();
-            let is_ours = |at: &Path| at.to_string_lossy().contains("/.rwv-");
+            let is_ours = |at: &Path| {
+                let mut names = at.iter().map(|name| name.to_string_lossy());
+                names.any(|name| name.starts_with(".rwv-"))
+            };
             let mut all = view.missing_checkouts();
             all.extend(view.checkout_dirs());
             let holds = vcs.untouched().store_holds(&weave.store("b")).unwrap();
