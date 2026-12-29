@@ -120,7 +120,7 @@ fn a_setter_lists_the_projects_commit_once_and_stores_each_text_once() {
     }
     let sb = project_with_two_workweaves();
     let member = Repo::Lib.rel_path();
-    let args = ["member", "set-recurse-submodules", &member, "true"];
+    let args = ["member", "set-recurse-submodules", &member, "false"];
     let started = started_by(&sb, &a(), &args, &sb.root.join("setter"));
     let count = |git: &str| {
         let lines = started.lines();
