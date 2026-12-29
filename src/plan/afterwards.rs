@@ -7,6 +7,7 @@ use crate::path_spelling::shell_word;
 use crate::vcs::{CommitId, RemoteHandle};
 use crate::whose::change::{CheckoutAt, RemoteBranchAt, StoreAt, Thing};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -307,43 +308,46 @@ impl<C: LeadsTo> Afterwards<C> {
         }
     }
 
-    /// Those that git runs after `change`, which a planner says is `by`.
-    pub(super) fn hooks_after(change: &Change<C>, by: Vec<By<C>>) -> Vec<Self> {
-        let (at, after) = match change {
-            Change::Linked(it) => (&it.sides.at, change.thing()),
-            Change::Checkout(it) => (&it.at, Thing::Ref(it.moves())),
-            _ => return Vec::new(),
-        };
+    /// Those that git runs after `changes`, where a planner `said` by what each checkout
+    /// moves. One of which nothing is said goes elsewhere as a whole.
+    pub(super) fn hooks_after(
+        changes: &[Change<C>],
+        mut said: BTreeMap<CheckoutAt, Vec<By<C>>>,
+    ) -> Vec<Self> {
         let of = |to: &C, by_rebase| HookCall::PostCheckout {
             from: None,
             to: to.clone(),
             by_rebase,
         };
-        let calls = match change {
-            Change::Linked(it) => {
-                let made = it.sides.to.as_ref();
-                let made = made.and_then(|on| C::of(Commit::There(on.commit.clone())));
-                made.iter().map(|to| of(to, false)).collect()
+        let mut hooks = Vec::new();
+        for change in changes {
+            match change {
+                Change::Linked(it) => {
+                    let made = it.sides.to.as_ref();
+                    let made = made.and_then(|on| C::of(Commit::There(on.commit.clone())));
+                    let hook = |to| Self::hook(&it.sides.at, of(&to, false), change.thing());
+                    hooks.extend(made.map(hook));
+                }
+                Change::Checkout(it) => {
+                    let to = &it.head.to.commit;
+                    let by = said.remove(&it.at).unwrap_or(vec![By::Checkout]);
+                    let calls = by.into_iter().flat_map(|by| match by {
+                        By::Checkout => vec![of(to, false)],
+                        By::Commit => vec![HookCall::PostCommit],
+                        By::Merge => vec![HookCall::PostMerge],
+                        By::Rebase(became) => {
+                            let lie_in = None;
+                            vec![of(to, true), HookCall::PostRewrite { became, lie_in }]
+                        }
+                    });
+                    let hook = |call| Self::hook(&it.at, call, Thing::Ref(it.moves()));
+                    hooks.extend(calls.map(hook));
+                }
+                _ => {}
             }
-            Change::Checkout(it) => {
-                let calls = by.into_iter().flat_map(|by| match by {
-                    By::Checkout => vec![of(&it.head.to.commit, false)],
-                    By::Commit => vec![HookCall::PostCommit],
-                    By::Merge => vec![HookCall::PostMerge],
-                    By::Rebase(became) => {
-                        let rewritten = HookCall::PostRewrite {
-                            became,
-                            lie_in: None,
-                        };
-                        vec![of(&it.head.to.commit, true), rewritten]
-                    }
-                });
-                calls.collect()
-            }
-            _ => Vec::new(),
-        };
-        let hook = |call| Self::hook(at, call, after.clone());
-        calls.into_iter().map(hook).collect()
+        }
+        only_owed(&mut hooks, changes);
+        hooks
     }
 
     pub(super) fn map<D: LeadsTo>(self, commit: &impl Fn(C) -> D) -> Afterwards<D> {

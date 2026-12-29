@@ -399,6 +399,63 @@ mod tests {
         }
     }
 
+    /// Of a merge, which leaves it where it is, and then of `git submodule update`.
+    #[cfg(unix)]
+    #[test]
+    fn a_submodule_that_comes_along_runs_its_post_checkout_after_its_members_hook_and_back() {
+        use crate::plan::afterwards::By;
+        let (_dir, weave) = made();
+        let commits = source(&weave);
+        let (at, to) = moves(&weave, Some(&commits[0]), Some(&commits[1]));
+        check_out(&at.0);
+        let sub = at.0.join(FOLDER);
+        let said = weave.dir.join("said");
+        for (of, hook) in [
+            (&at.0, "post-merge"),
+            (&at.0, "post-checkout"),
+            (&sub, "post-checkout"),
+        ] {
+            let hooks = git(
+                of,
+                &["rev-parse", "--path-format=absolute", "--git-path", "hooks"],
+            );
+            std::fs::create_dir_all(&hooks).unwrap();
+            let named = of.file_name().unwrap().to_str().unwrap();
+            let script = format!(
+                "#!/bin/sh\necho \"{hook} $* in {named} at $(git -C '{}' rev-parse HEAD)\" >> '{}'\n",
+                sub.display(),
+                said.display()
+            );
+            crate::write_executable(&Path::new(&hooks).join(hook), script);
+        }
+        let plan = weave.plan(|draft| {
+            draft.brings(
+                at.clone(),
+                main_of_b(&weave),
+                to.clone(),
+                WriteBit::Writable,
+                &[By::Merge],
+            );
+        });
+        weave
+            .writer()
+            .write(&plan, &weave.typed("write"))
+            .this
+            .unwrap();
+        let [one, two] = [&commits[0], &commits[1]];
+        let ran = || std::fs::read_to_string(&said).unwrap();
+        let named = sub.file_name().unwrap().to_str().unwrap();
+        let there = format!(
+            "post-merge 0 in b at {two}\npost-checkout {one} {two} 1 in {named} at {two}\n"
+        );
+        assert_eq!(ran(), there);
+        assert_eq!(undone(&weave), Vec::<String>::new());
+        assert_eq!(
+            ran(),
+            format!("{there}post-checkout {two} {one} 1 in {named} at {one}\n")
+        );
+    }
+
     fn undone(weave: &Weave) -> Vec<String> {
         let writer = weave.writer();
         let kept = writer.finished(&weave.store("a")).unwrap();

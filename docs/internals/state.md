@@ -100,11 +100,13 @@ names isn't known to be gone, every command names the list with that, and
 nothing removes the entry.
 
 Which hooks are owed follows from what the plan makes and from what the planner
-says git would do for a branch to move so (`By` in `src/plan/afterwards.rs`).
-For a merge or a rebase the run has git's `ORIG_HEAD` name the old tip before
-anything moves, and nothing puts that back. Whether the person has set one is
-asked once all is written, for a commit may bring the folder of hooks along,
-and an entry that has ended lists none that isn't set.
+says git would do for a branch to move so (`By` in `src/plan/afterwards.rs`). A
+checkout that goes to another branch, and a submodule that comes along with its
+member, need no such word. For a merge or a rebase the run has git's
+`ORIG_HEAD` name the old tip before anything moves, and nothing puts that back.
+Whether the person has set one is asked once all is written, for a commit may
+bring the folder of hooks along, and an entry that has ended lists none that
+isn't set.
 
 A command whose tools make what belongs into its commit is two runs. The first
 lists the command's own next step last (`Does::GoesOn` in

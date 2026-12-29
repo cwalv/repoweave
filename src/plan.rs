@@ -582,6 +582,23 @@ fn checkouts_in<C>(changes: &[Change<C>]) -> BTreeSet<CheckoutAt> {
     checkouts.collect()
 }
 
+/// The checkouts in `changes` that neither go to another branch nor come along with
+/// what they are a submodule of.
+fn went_by_themselves(changes: &[Change]) -> BTreeSet<CheckoutAt> {
+    let mut all = BTreeSet::new();
+    let mut come = BTreeSet::new();
+    for change in changes {
+        let Change::Checkout(it) = change else {
+            continue;
+        };
+        all.extend((!it.switches()).then(|| it.at.clone()));
+        let paths = it.paths.iter();
+        let paths = paths.filter(|(_, sides)| matches!(sides, [Place::Submodule(_), _]));
+        come.extend(paths.filter_map(|(path, _)| folder_of(it, path)));
+    }
+    all.difference(&come).cloned().collect()
+}
+
 /// Have the submodules of the checkouts in `changes` come along, and those in them.
 fn with_submodules<C: LeadsTo>(
     asking: &Snapshot<'_>,
@@ -1170,9 +1187,8 @@ fn following<C: LeadsTo>(
         .position(|leads| matches!(leads, Leads::Linked(_) | Leads::Switch(..)));
     let first = first.unwrap_or(leads.len());
     leads.splice(first..first, branches);
-    let mut afterwards = Vec::new();
+    let mut said = BTreeMap::new();
     for leads in leads {
-        let mut by = Vec::new();
         let (change, stays) = match leads {
             Leads::Ref(at @ RefAt::Head { .. }, _) => {
                 let why = format!("{at} moves only with the files there");
@@ -1197,13 +1213,13 @@ fn following<C: LeadsTo>(
                 };
                 (Change::File(it), stays)
             }
-            Leads::Checkout(at, head, to, bit, otherwise, said) => {
-                by = said;
+            Leads::Checkout(at, head, to, bit, otherwise, by) => {
                 let it = match brought(asking, &at, &head, &to, &otherwise)? {
                     Ok(it) => OfCheckout { bit, ..it },
                     Err(why) => return Ok(Planned::Refused(why)),
                 };
                 let stays = it.head.from == it.head.to && it.paths.is_empty();
+                said.insert(it.at.clone(), by);
                 (Change::Checkout(it), stays)
             }
             Leads::Switch(at, leaves, on, bit) => match switched(asking, &at, &leaves, &on)? {
@@ -1279,10 +1295,10 @@ fn following<C: LeadsTo>(
             led.insert(Thing::Ref(it.moves()));
         }
         led.insert(thing);
-        afterwards.extend(Afterwards::hooks_after(&change, by));
         changes.extend((!stays).then_some(change));
     }
     with_submodules(asking, &mut changes)?;
+    let mut afterwards = Afterwards::hooks_after(&changes, said);
     for (at, (store, to)) in bits {
         match bits::made(asking, &at, &store, to, &changes)? {
             Ok((it, named)) => {
@@ -1297,7 +1313,6 @@ fn following<C: LeadsTo>(
         return Ok(Planned::Refused(why));
     }
     in_order(&mut changes);
-    afterwards::only_owed(&mut afterwards, &changes);
     for (asked, by_hand, only_if) in draft.acts {
         match act(asking, asked, by_hand, only_if, &led)? {
             Ok(it) => afterwards.push(it),
@@ -2006,9 +2021,10 @@ pub fn taking_back(
     let relies_on = as_it_led.into_iter().chain(asking.relied_on().0).collect();
     let (beside, to_bring) = left_beside(&asking, &back)?;
     left.extend(beside);
-    let hooks = back.iter();
-    let hooks = hooks.flat_map(|change| Afterwards::hooks_after(change, Vec::new()));
-    let hooks = hooks.collect();
+    let said = went_by_themselves(&back)
+        .into_iter()
+        .map(|at| (at, Vec::new()));
+    let hooks = Afterwards::hooks_after(&back, said.collect());
     Ok(Plan {
         to_make: (),
         relies_on,

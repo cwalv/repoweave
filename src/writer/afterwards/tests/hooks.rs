@@ -547,7 +547,7 @@ mod tests {
     #[test]
     fn what_another_run_has_yet_to_tell_of_stays_where_it_lies() {
         let then = "[ -e \"$store/once\" ] || { touch \"$store/once\"; touch \"$store/waits\"; \
-                    while [ ! -e \"$store/go\" ]; do sleep 0.05; done; }";
+                    n=0; while [ ! -e \"$store/go\" ] && [ $n -lt 400 ]; do sleep 0.05; n=$((n+1)); done; }";
         let (_dir, weave) = hooked(&[], then);
         let (member, one) = (weave.member(), weave.commit("a", "one"));
         let [before, after] = ["before", "after"].map(|it| weave.commit("a", it));
@@ -605,7 +605,7 @@ mod tests {
     #[test]
     fn what_a_hook_starts_in_the_background_holds_up_nobody() {
         let then =
-            "(while [ ! -e \"$store/go\" ]; do sleep 0.05; done; touch \"$store/through\") &";
+            "(n=0; while [ ! -e \"$store/go\" ] && [ $n -lt 400 ]; do sleep 0.05; n=$((n+1)); done; touch \"$store/through\") &";
         let (_dir, weave) = hooked(&[], then);
         let store = weave.store("a").0;
         assert_eq!(
@@ -619,6 +619,64 @@ mod tests {
         std::fs::write(store.join("go"), "").unwrap();
         while !store.join("through").exists() {
             std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// Bring back what `ended` did.
+    fn taken_back(weave: &Weave, ended: &Ended) {
+        let writer = weave.writer();
+        let all = [weave.store("a"), weave.store("b")].map(|store| writer.finished(&store));
+        let mut all = all.into_iter().flat_map(Result::unwrap).flatten();
+        let entry = all.find(|entry| entry.id() == ended.id).unwrap();
+        let plan = writer.taking_back(&entry).unwrap();
+        write(&writer, weave, &plan);
+    }
+
+    #[test]
+    fn a_checkout_that_switches_runs_what_git_switch_runs_there_and_back() {
+        use crate::writer::heads::tests::{Stage, Way as Goes};
+        for storage in crate::git::ref_storages() {
+            for (way, there, back) in [
+                (Goes::OntoNone, &["--detach", "other"][..], &["own"][..]),
+                (Goes::OntoNew, &["-c", "new", "other"], &["--detach", "own"]),
+                (Goes::OntoStanding, &["other"], &["--detach", "own"]),
+                (Goes::ToAnother, &["other"], &["own"]),
+                (Goes::ToANewOne, &["-c", "new", "other"], &["own"]),
+            ] {
+                for (is_linked, at) in [(true, "seat/member"), (false, "b")] {
+                    let (dir, weave) = made(storage);
+                    Stage::of(&weave, is_linked).set(way);
+                    let weave = weave.with_hooks(&ALL, "");
+                    let gits = weave.copied(&dir.path().join("gits"));
+                    let plan =
+                        weave.plan(|draft| Stage::of(&weave, is_linked).switches(way, draft));
+                    let ended = write(&weave.writer(), &weave, &plan);
+                    taken_back(&weave, &ended);
+                    for args in [there, back] {
+                        git(&gits.dir.join(at), &[&["switch", "-q"], args].concat());
+                    }
+                    assert_eq!(gits.hooks_ran().len(), 2);
+                    assert_eq!(weave.hooks_ran(), gits.hooks_ran(), "{way:?} {at}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_undo_of_what_a_checkout_was_brought_runs_no_hook() {
+        let (_dir, weave) = hooked(&[], "");
+        let (member, after) = (weave.member(), weave.commit("a", "after"));
+        for detached in [false, true] {
+            if detached {
+                git(
+                    &member.0,
+                    &["-c", "core.hooksPath=/dev/null", "switch", "-q", "--detach"],
+                );
+            }
+            let ended = goes(&weave, &member, &after, By::Merge);
+            let ran = weave.hooks_ran();
+            taken_back(&weave, &ended);
+            assert_eq!(weave.hooks_ran(), ran);
         }
     }
 }

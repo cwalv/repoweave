@@ -189,6 +189,18 @@ pub(super) mod tests {
         }
     }
 
+    #[test]
+    fn the_hook_of_a_checkout_that_switched_is_named_where_a_kill_leaves_it_undone() {
+        use crate::writer::heads::tests::{Stage, Way as Goes};
+        for storage in crate::git::ref_storages() {
+            let (_dir, template) = with_remotes(storage);
+            Stage::of(&template, true).set(Goes::ToANewOne);
+            let template = template.with_hooks(&["post-checkout", "post-commit"], "");
+            let plan = format!("{SWITCHED}{:?} true", Goes::ToANewOne);
+            until_through(|n| named_after_a_kill_at(&template, &plan, n).is_some());
+        }
+    }
+
     fn some_are_done(case: &Case) -> bool {
         let kept = kept_and_not_removed(case, Way::On);
         let ran = case.weave.ran();
