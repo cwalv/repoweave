@@ -205,7 +205,8 @@ fixture reaches one the way a verb does.
 | Accessor | Description |
 |---|---|
 | `output_dir()` | Where managed and generated files live: `<workspace_root>/projects/<project>`, in every weave and for every verb. Derived, never passed |
-| `workspace_root()` | The weave root the verb is acting on — the primary root at the primary, the workweave directory inside one. Repo detection scans under it |
+| `workspace_root()` | The weave root the verb is acting on — the primary root at the primary, the workweave directory inside one. For messages and for running a tool; no member's file is read by a path joined to it |
+| `member_files()` | The members' own files, by their path from the weave root (`src/member_files.rs`). The one way to them: a plan has each file it reads there asked again before it writes |
 | `container_kind()` | `ContainerKind::Primary` or `ContainerKind::Workweave`, as the session observed the root. Read it here rather than probing `workspace_root` for a marker file |
 | `project()` | The active project name |
 | `repos()` | The members in the project's `rwv.toml`, as an ordered `(path, role)` list |

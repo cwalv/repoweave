@@ -153,6 +153,8 @@ pub(crate) fn set_with_tools(
             Ok(())
         }
         Err(why) => {
+            // Where this can't be written either, the verb run again names it.
+            let _ = project.writes(typed, &Step::NotCommitted(&ran, &edit), setter);
             first.tell_beside(&project);
             Err(why)
         }
@@ -453,13 +455,14 @@ impl ProjectAt<'_> {
             committed: committed.transpose()?,
             file: read,
         };
-        let asked = match step {
-            Step::AfterTools(..) => None,
-            Step::Alone | Step::BeforeTools(_) => Some(setter(&declared)?),
+        let after_tools = step.after_tools();
+        let asked = match after_tools {
+            Some(_) => None,
+            None => Some(setter(&declared)?),
         };
-        let edit = match (step, &asked) {
-            (Step::AfterTools(_, edit), _) => *edit,
-            (_, asked) => asked.as_ref().expect("it was asked"),
+        let edit = match (after_tools, &asked) {
+            (Some((_, edit)), _) => edit,
+            (None, asked) => asked.as_ref().expect("it was asked"),
         };
         let says = edit.says.clone();
         let edited = |text: &Vec<u8>| -> anyhow::Result<(Vec<u8>, Manifest)> {
@@ -468,7 +471,7 @@ impl ProjectAt<'_> {
         };
         let (new, committed_then) = edited(from.committed.as_ref().unwrap_or(text))?;
         let (file_then, on_disk_then) = edited(text)?;
-        if matches!(step, Step::AfterTools(..)) && !on_disk_then.declares_same(&declared.file) {
+        if after_tools.is_some() && !on_disk_then.declares_same(&declared.file) {
             return Ok(Look {
                 edit: None,
                 says,
@@ -506,7 +509,7 @@ impl ProjectAt<'_> {
         beside.authored.left.extend(marked_unread);
         let turns = &mut beside.authored.turns;
         turns.insert(0, Turn::new(Manifest::FILE_NAME.to_owned(), from, to));
-        if !beside.to_run.is_empty() {
+        if !beside.to_run.is_empty() || matches!(step, Step::NotCommitted(..)) {
             let all = std::mem::take(&mut beside.authored.turns).into_iter();
             beside.authored.turns = all.map(Turn::of_the_file).collect();
             beside.authored.below = BTreeMap::new();
@@ -556,7 +559,7 @@ impl ProjectAt<'_> {
         let files = [&in_commit, &on_disk];
         let mut authored =
             self.authored(asking, draft, session, files, [was, file], lacks_a_member)?;
-        if let Step::AfterTools(ran, _) = step {
+        if let Some((ran, _)) = step.after_tools() {
             self.takes_locks(asking, files, ran, &mut authored)?;
         }
         if !matches!(step, Step::Alone) {

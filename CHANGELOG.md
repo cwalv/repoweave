@@ -119,6 +119,34 @@ says so; it was silent before.
 in the middle leaves the old index or the new one. A `rwv workweave create` recording at the
 same moment still waits for it, and its entry is not lost.
 
+### Changed: `rwv integration` makes one commit, after its tools have run
+
+`rwv integration set-enabled`, `swap` and `set` wrote `rwv.toml` and the generated files,
+ran `cargo`, `npm`, `pnpm` or `uv`, and committed in up to two commits. A kill on the way
+left the files changed and nothing said so. Now there is one commit, with the lock file
+the tool made in it. If the command is killed before that, the next `rwv` command there
+says so and names the line to run, which is the same command again. Your own uncommitted
+edits stay out of the commit either way.
+
+- A tool that fails is named with what the commit has: "the commit has the old
+  Cargo.lock", or no such file. The exit status stays 0. Where it said `(exit status: 101)`
+  it says `: cargo ended with exit status: 101`.
+- A `pnpm-lock.yaml` that `pnpm` changed goes into the commit, as the other tools' lock
+  files did. It was left uncommitted unless it was new.
+- A lock file you had changed stays out of the commit as before, and the output now has
+  the two lines that commit it.
+- The very key set to something else while a tool runs stays as it was set, nothing is
+  committed, and the exit status is 3. It was committed over, exit 0.
+- A manifest that changes while a tool reads it keeps the lock file out of the commit and
+  is named, exit 3, with the setting committed. The command was refused, exit 1.
+- A file that `static-files` newly lists and that is committed already keeps your
+  uncommitted edit of it out of the commit. The edit went in.
+- Two rivals turned on by hand, or a table of any integration that doesn't read, refuse
+  before anything is written.
+- A value of the key that you typed and didn't commit gives way to the one you name, and
+  the output says so. In a project repo on no branch the change is committed there, and
+  the output says that no branch leads to that commit.
+
 ### Removed: the gita integration
 
 `rwv` no longer writes `gita/repos.csv` and `gita/groups.csv`. `rwv each` runs a command

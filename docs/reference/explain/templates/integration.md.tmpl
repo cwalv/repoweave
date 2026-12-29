@@ -52,8 +52,41 @@ rwv integration set <name> <key> <value|--unset> [--project <name>] [--no-materi
   `rwv materialize` runs them later.
 
 Every other uncommitted edit to `rwv.toml` stays uncommitted: the commit holds
-the key this verb changed, and the files that change newly surfaces (a
-`static-files` entry's source file, for one).
+the key this verb changed, the files `rwv` wrote for it, and each file that the
+change newly shows at the weave root and that no commit has yet (a `static-files`
+entry's source file, for one). A value of the same key that you typed and did not
+commit gives way to the one you name, and the output says so.
+
+## Install hooks
+
+At the primary the integrations' install hooks run once the files stand. The
+commit comes after them and takes in the lock file each made. In a workweave, with
+`--no-materialize`, or where no hook has work, there is only the commit.
+
+- A tool that fails is named with its error and with what the commit has of its
+  lock file: the old one, or none. The setting is committed all the same.
+- A lock file with an uncommitted change of yours is kept as a restore point, the
+  tool goes on from it, and it stays out of the commit; the output has the two
+  lines that commit it.
+- A file the tool read that changed while it ran keeps its lock file out of the
+  commit, named, with status 3.
+
+## Exit codes
+
+- `0` — the setting is committed, or `rwv.toml` had it already. A tool that failed
+  or is not on `PATH` is named and does not change this.
+- `3` — something stays as it is, named with why: a part of `rwv`'s that you
+  changed, a file or link of yours where a link of `rwv`'s belongs, a file that
+  nobody can say is `rwv`'s, or every generated file while a member's folder is
+  missing. Also where the same key was set to something else while a tool ran:
+  that stays, and nothing is committed.
+- `1` — refused. Nothing was written, except where a hook of the project's refuses
+  the commit after a tool ran: the change then stands in the files, and the output
+  has the line that commits it.
+
+A command killed before its commit leaves the setting in `rwv.toml` and the hooks
+unfinished. The next `rwv` command there says so and names the line that does it:
+the same command again. What you had not committed never gets into that commit.
 
 ## Examples
 

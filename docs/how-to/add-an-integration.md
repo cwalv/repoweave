@@ -17,7 +17,7 @@ Disable `npm-workspaces` and enable `pnpm-workspaces`. The two are rivals — bo
 rwv integration swap npm-workspaces pnpm-workspaces
 ```
 
-The swap strips the `rwv`-managed `workspaces` block from `package.json` and removes `package-lock.json`, and authors `pnpm-workspace.yaml`, all in the one commit. Then run `pnpm install`:
+The swap strips the `rwv`-managed `workspaces` block from `package.json` and removes `package-lock.json`, and authors `pnpm-workspace.yaml`, all in the one commit. It runs `pnpm install` too, and the commit has the `pnpm-lock.yaml` it makes; after a swap with `--no-materialize`, or with `pnpm` missing, run it yourself:
 
 ```bash
 rm -rf node_modules

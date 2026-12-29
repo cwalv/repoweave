@@ -116,6 +116,14 @@ impl Weave {
         self.git(&["status", "--porcelain", "--untracked-files=all"])
     }
 
+    fn pre_commit(&self, does: &str) -> PathBuf {
+        let hooks = self.git(&["rev-parse", "--git-path", "hooks"]);
+        let hook = self.project().join(hooks.trim()).join("pre-commit");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        common::write_executable(&hook, format!("#!/bin/sh\n{does}\n"));
+        hook
+    }
+
     fn edits_the_manifest(&self) {
         self.write("rwv.toml", &(self.file("rwv.toml") + BY_HAND));
     }
@@ -279,11 +287,7 @@ fn what_a_killed_run_left_is_committed_by_the_same_line_without_a_persons_edit()
 fn a_run_killed_as_it_commits_is_done_again_by_the_same_line() {
     let weave = Weave::new();
     weave.edits_the_manifest();
-    let hook = PathBuf::from(weave.git(&["rev-parse", "--git-path", "hooks"]).trim());
-    let hook = weave.project().join(hook).join("pre-commit");
-    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    let kills = "#!/bin/sh\nkill -9 $(ps -o ppid= -p $PPID)\nsleep 1\n";
-    common::write_executable(&hook, kills);
+    let hook = weave.pre_commit("kill -9 $(ps -o ppid= -p $PPID)\nsleep 1");
     let before = weave.commits();
 
     assert_eq!(weave.run(ON).status.code(), None);
@@ -294,6 +298,27 @@ fn a_run_killed_as_it_commits_is_done_again_by_the_same_line() {
     let said = weave.done(ON);
     weave.has_npm_and_the_edit_stays();
     assert_eq!(weave.commits(), before + 1, "{said}");
+}
+
+#[test]
+fn a_commit_that_a_hook_refuses_leaves_the_change_in_the_files_with_the_line_that_commits_it() {
+    let weave = Weave::new();
+    weave.edits_the_manifest();
+    let hook = weave.pre_commit("exit 1");
+    let before = weave.commits();
+
+    let out = weave.run(ON);
+
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    let line = format!("`rwv integration set-enabled {NPM} true` commits it");
+    assert!(said(&out).contains(&line), "{}", said(&out));
+    assert_eq!(weave.commits(), before);
+    assert!(weave.file("rwv.toml").contains("enabled = true"));
+
+    std::fs::remove_file(hook).unwrap();
+    weave.done(ON);
+    weave.has_npm_and_the_edit_stays();
+    assert_eq!(weave.committed(LOCK), "made\n");
 }
 
 #[test]

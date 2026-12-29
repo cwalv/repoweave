@@ -28,6 +28,18 @@ pub(super) enum Step<'a> {
     BeforeTools(&'a Tools<'a>),
     /// The commit, once the tools have run, of the same change.
     AfterTools(&'a [Ran], &'a Edit<'a>),
+    /// What a tool wrote noted as such, where there was to be no commit, so that
+    /// nobody takes it for a person's.
+    NotCommitted(&'a [Ran], &'a Edit<'a>),
+}
+
+impl<'a> Step<'a> {
+    pub(super) fn after_tools(&self) -> Option<(&'a [Ran], &'a Edit<'a>)> {
+        match *self {
+            Self::Alone | Self::BeforeTools(_) => None,
+            Self::AfterTools(ran, edit) | Self::NotCommitted(ran, edit) => Some((ran, edit)),
+        }
+    }
 }
 
 /// How a verb has the integrations' tools run.
