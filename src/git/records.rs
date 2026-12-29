@@ -9,7 +9,7 @@ use crate::vcs::{
 
 use std::io::Write;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 
 pub(super) const RECORDS_BRANCH: &str = "rwv-records";
 
@@ -230,6 +230,22 @@ impl GitVcs {
         input: &[u8],
         env: &[(&str, &str)],
     ) -> Result<(Vec<u8>, String), VcsError> {
+        let output = Self::run_fed(args, repo, input, env)?;
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        match output.status.success() {
+            true => Ok((output.stdout, said)),
+            false => Err(failed(args, repo, said)),
+        }
+    }
+
+    /// However git ended. That it left some of its input unread is an error only where
+    /// it says all went well.
+    pub(super) fn run_fed(
+        args: &[&str],
+        repo: &Path,
+        input: &[u8],
+        env: &[(&str, &str)],
+    ) -> Result<Output, VcsError> {
         let mut command = git_command();
         command
             .args(Argv::from(args.iter().copied()))
@@ -250,12 +266,10 @@ impl GitVcs {
             (writer.join().expect("stdin writer panicked"), output)
         });
         let output = output.map_err(|e| VcsError::io(format!("failed to read git {args:?}"), e))?;
-        let said = String::from_utf8_lossy(&output.stderr).into_owned();
-        if !output.status.success() {
-            return Err(failed(args, repo, said));
+        if output.status.success() {
+            written.map_err(|e| VcsError::io(format!("failed to feed git {args:?}"), e))?;
         }
-        written.map_err(|e| VcsError::io(format!("failed to feed git {args:?}"), e))?;
-        Ok((output.stdout, said))
+        Ok(output)
     }
 
     pub(super) fn write_tree_commit(

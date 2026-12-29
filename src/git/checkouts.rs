@@ -2,7 +2,6 @@
 //! to git by its input and one after the other, never as patterns.
 
 use super::argv::{Argv, GitArg};
-use super::carry_edits::succeeded;
 use super::nested::is_repository_folder;
 use super::submodules;
 use super::untouched::{changed_between, objects, raw_changes, whole_status, Entry};
@@ -80,7 +79,9 @@ impl ReadsCheckouts for GitVcs {
         at: &CheckoutAt,
         paths: &BTreeSet<TreePath>,
     ) -> Result<BTreeSet<TreePath>, VcsError> {
-        listed_among(at, &["--with-tree=HEAD"], paths)
+        let args = ["ls-files", "-z", "--with-tree=HEAD"];
+        let listed = GitVcs::run_bytes_in(&args, &at.0, &[], &[])?;
+        Ok(listed_among(paths, &listed))
     }
 
     fn passed_over(
@@ -88,8 +89,17 @@ impl ReadsCheckouts for GitVcs {
         at: &CheckoutAt,
         paths: &BTreeSet<TreePath>,
     ) -> Result<BTreeSet<TreePath>, VcsError> {
-        let how = ["--others", "--ignored", "--exclude-standard"];
-        listed_among(at, &how, paths)
+        const NONE_OF_THEM: i32 = 1;
+        let args = ["check-ignore", "-z", "--stdin"];
+        let told = GitVcs::run_fed(&args, &at.0, &listed(paths.iter()), &[])?;
+        match told.status.success() || told.status.code() == Some(NONE_OF_THEM) {
+            true => Ok(listed_among(paths, &told.stdout)),
+            false => {
+                let said = String::from_utf8_lossy(&told.stderr).into_owned();
+                let args = args.map(str::to_owned).to_vec();
+                Err(VcsError::command_failed(args, &at.0, said))
+            }
+        }
     }
 
     fn stand(&self, at: &CheckoutAt, paths: &Places) -> Result<Stand, VcsError> {
@@ -253,22 +263,10 @@ impl ReadsCheckouts for GitVcs {
     }
 }
 
-/// Those of `paths` that git lists of the checkout at `at` when it's asked `how`.
-fn listed_among(
-    at: &CheckoutAt,
-    how: &[&str],
-    paths: &BTreeSet<TreePath>,
-) -> Result<BTreeSet<TreePath>, VcsError> {
-    let args = [&["--literal-pathspecs", "ls-files", "-z"], how, &["--"]].concat();
-    let mut args = Argv::from(args);
-    for path in paths {
-        let io = |e| VcsError::io(format!("failed to ask git for {path}"), e);
-        let with_it = args.recorded("", path.as_bytes());
-        args = with_it.ok_or_else(|| io(NoSuchName.into()))?;
-    }
-    let listed = succeeded(args, &at.0)?;
+/// Those of `paths` that git `listed`.
+fn listed_among(paths: &BTreeSet<TreePath>, listed: &[u8]) -> BTreeSet<TreePath> {
     let listed = listed.split(|b| *b == 0).map(TreePath::of_bytes);
-    Ok(listed.filter(|path| paths.contains(path)).collect())
+    listed.filter(|path| paths.contains(path)).collect()
 }
 
 /// What a file or a folder at `at`, which its checkout calls `path`, would be
@@ -770,6 +768,20 @@ mod tests {
             said(checkouts().passed_over(&at, &asked).unwrap()),
             "ignored"
         );
+
+        // Longer together than a command line can be.
+        let named = |of: &str| {
+            let long = "long/".repeat(40);
+            let all = (0..6000).map(|n| TreePath::of_text(&format!("{long}{of}{n}")));
+            all.collect::<Vec<_>>()
+        };
+        let [ignored, others] = ["ignored", "other"].map(named);
+        let f = TreePath::from("f");
+        let many = [&ignored[..], &others, &[f.clone()]].concat();
+        let many: BTreeSet<TreePath> = many.into_iter().collect();
+        assert_eq!(checkouts().tracked(&at, &many).unwrap(), [f].into());
+        let passed_over = checkouts().passed_over(&at, &many).unwrap();
+        assert_eq!(passed_over, ignored.into_iter().collect());
 
         let unborn = CheckoutAt(weave.dir.join("in"));
         git(&unborn.0, &["init", "-q"]);
