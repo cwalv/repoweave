@@ -696,6 +696,35 @@ mod tests {
         }
     }
 
+    /// The first effect of `run` before which `is_it` answers yes.
+    fn first_where(is_it: impl Fn() -> bool, run: impl FnOnce(&dyn Watch)) -> Option<usize> {
+        let (made, found) = (Cell::new(0), Cell::new(None));
+        run(&Before(|_: &str| {
+            made.set(made.get() + 1);
+            if found.get().is_none() && is_it() {
+                found.set(Some(made.get()));
+            }
+        }));
+        found.get()
+    }
+
+    /// The same of a run of `plan` that nobody kills.
+    fn first_written_where(
+        template: &Weave,
+        plan: &str,
+        is_it: impl Fn(&Case) -> bool,
+    ) -> Option<usize> {
+        let dir = crate::tempdir().unwrap();
+        let case = Case::of(template, dir.path(), plan, Dies::Rwv);
+        let write = |watch: &dyn Watch| {
+            let plan = plan_named(&case.weave, plan);
+            let writer = case.weave.watched(watch);
+            let went = writer.write(&plan, &case.weave.typed("write"));
+            assert!(went.this.is_ok(), "{went:?}");
+        };
+        first_where(|| is_it(&case), write)
+    }
+
     /// The first case of `plan` that a kill leaves as `is_it` wants it, with no
     /// git of it running any more.
     fn killed_where(
@@ -704,8 +733,20 @@ mod tests {
         dies: Dies,
         is_it: impl Fn(&Case) -> bool,
     ) -> (tempfile::TempDir, Case) {
-        let mut each = (1..).map(|stop| killed_at(template, plan, dies, stop));
-        each.find(|(_, case)| is_it(case)).unwrap()
+        first_killed_where(template, plan, dies, is_it).1
+    }
+
+    /// With the effect it was killed at. A run that is looked on at tells from
+    /// where to try, and what a kill leaves is asked again.
+    fn first_killed_where(
+        template: &Weave,
+        plan: &str,
+        dies: Dies,
+        is_it: impl Fn(&Case) -> bool,
+    ) -> (usize, (tempfile::TempDir, Case)) {
+        let from = first_written_where(template, plan, &is_it).unwrap_or(1);
+        let mut each = (from..).map(|stop| (stop, killed_at(template, plan, dies, stop)));
+        each.find(|(_, (_, case))| is_it(case)).unwrap()
     }
 
     fn killed_at(
@@ -1718,26 +1759,34 @@ mod tests {
     #[test]
     fn a_run_that_was_taken_back_is_not_made_so_after_all() {
         in_files(|template| {
-            let at = |stop| killed_at(template, &name_of(Kind::ALL), Dies::Rwv, stop);
-            let first = (1..).find(|stop| halfway(&at(*stop).1)).unwrap();
-            for second in 1.. {
-                let (_dir, case) = at(first);
-                let back = |to: &str| {
-                    let b = case.weave.dir.join("b");
-                    git(
-                        &b,
-                        &["update-ref", "refs/heads/back", &format!("refs/x/{to}")],
-                    );
-                };
-                back("apart");
+            let back = |case: &Case, to: &str| {
+                let b = case.weave.dir.join("b");
+                git(
+                    &b,
+                    &["update-ref", "refs/heads/back", &format!("refs/x/{to}")],
+                );
+            };
+            let is_back = |case: &Case| kept_and_not_removed(case, Way::Back);
+            let (first, (_dir, case)) = first_killed_where(template, &all(), Dies::Rwv, halfway);
+            back(&case, "apart");
+            let from = first_where(
+                || is_back(&case),
+                |watch| {
+                    let went = case.weave.next(&case.weave.watched(watch));
+                    went.this.unwrap();
+                },
+            );
+            for second in from.unwrap_or(1).. {
+                let (_dir, case) = killed_at(template, &all(), Dies::Rwv, first);
+                back(&case, "apart");
                 assert!(
                     case.killed(Deed::Next, second),
                     "no kill was before its file went"
                 );
-                if !kept_and_not_removed(&case, Way::Back) {
+                if !is_back(&case) {
                     continue;
                 }
-                back("three");
+                back(&case, "three");
                 assert_eq!(case.weave.end_open().unwrap()[0].way, Way::Back);
                 case.all_are(&Side::From, "taken back");
                 assert_eq!(case.weave.finished_verbs(), Vec::<String>::new());

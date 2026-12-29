@@ -222,16 +222,16 @@ pub(super) mod tests {
 
     /// The kills that leave the entries of both steps.
     fn with_both_entries(template: &Weave) -> Vec<usize> {
-        let mut found = Vec::new();
-        for n in 1.. {
-            let two = TwoSteps::of(template);
-            if !two.killed(Deed::TwoSteps, n) {
-                break;
-            }
+        let two = TwoSteps::of(template);
+        let (made, found) = (Cell::new(0), RefCell::new(Vec::new()));
+        let watch = Before(|_: &str| {
+            made.set(made.get() + 1);
             if two.both_entries_stand() {
-                found.push(n);
+                found.borrow_mut().push(made.get());
             }
-        }
+        });
+        both_steps(&two.case.weave, &watch).this.unwrap();
+        let found = found.into_inner();
         assert!(found.len() > 5, "{found:?}");
         found
     }
@@ -242,7 +242,7 @@ pub(super) mod tests {
             let mut went_back = 0;
             for n in with_both_entries(template) {
                 let two = TwoSteps::of(template);
-                assert!(two.killed(Deed::TwoSteps, n));
+                assert!(two.killed(Deed::TwoSteps, n) && two.both_entries_stand());
                 let sides = two.case.weave.sides_of(&two.rest);
                 if sides.iter().any(|side| *side != Side::From) {
                     break;
@@ -273,7 +273,7 @@ pub(super) mod tests {
                 let kills = until_through(|second| {
                     let two = TwoSteps::of(template);
                     let at = format!("effects {first} and {second}");
-                    assert!(two.killed(Deed::TwoSteps, first));
+                    assert!(two.killed(Deed::TwoSteps, first) && two.both_entries_stand());
                     let killed = two.killed(Deed::Next, second);
                     let came = two.ends(&at);
                     assert_eq!(came, Came::Through, "{at}");
@@ -291,7 +291,7 @@ pub(super) mod tests {
         in_files(|template| {
             let last = with_both_entries(template).pop().unwrap();
             let two = TwoSteps::of(template);
-            assert!(two.killed(Deed::TwoSteps, last));
+            assert!(two.killed(Deed::TwoSteps, last) && two.both_entries_stand());
             let needs = crate::writer::entry::Needs {
                 weave: true,
                 stores: std::collections::BTreeSet::new(),

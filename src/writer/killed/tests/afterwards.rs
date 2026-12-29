@@ -268,14 +268,7 @@ pub(super) mod tests {
             some_are_done,
         ];
         for (which, state) in states.into_iter().enumerate() {
-            let first = (1..).find(|first| {
-                let dir = crate::tempdir().unwrap();
-                let case = Case::of(&template, dir.path(), &plan, Dies::Rwv);
-                assert!(case.killed(Deed::Write, *first), "no kill left it so");
-                case.wait_for_git();
-                state(&case)
-            });
-            let first = first.unwrap();
+            let (first, _) = first_killed_where(&template, &plan, Dies::Rwv, state);
             let second = until_through(|second| {
                 let dir = crate::tempdir().unwrap();
                 let case = Case::of(&template, dir.path(), &plan, Dies::Rwv);
