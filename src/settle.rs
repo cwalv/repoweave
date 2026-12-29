@@ -148,7 +148,11 @@ fn settle_held(checkout: &Checkout, member: &Path, role: Role) -> anyhow::Result
     Ok(changed)
 }
 
-fn settled_record(checkout: &Checkout, member: &Path, role: Role) -> Option<(StatePath, String)> {
+pub(crate) fn settled_record(
+    checkout: &Checkout,
+    member: &Path,
+    role: Role,
+) -> Option<(StatePath, String)> {
     let head = checkout.at_rest().ok()??.head(member).ok()?;
     let held = if role == Role::Reference {
         "read-only"

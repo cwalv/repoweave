@@ -90,6 +90,7 @@ pub fn run(ctx: &WorkspaceContext, carried: Carried, paths: Vec<String>) -> anyh
         };
         let written = paths.clone();
         Ok(crate::setter::Edit {
+            settles: None,
             says: says + &replaced,
             message: format!(
                 "{verb} {}\n\n  - workweave: {key} {} -> {}",

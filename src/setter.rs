@@ -5,12 +5,13 @@ mod authored;
 mod checkout;
 mod ledger;
 mod links;
+mod member;
 mod off;
 mod tools;
 
 use crate::activate::ActivateOptions;
 use crate::integration_runner::{left_without, missing_active_members};
-use crate::manifest::{Manifest, ProjectName};
+use crate::manifest::{Manifest, ProjectName, RepoPath};
 use crate::manifest_commit;
 use crate::open_entries::{not_written, tell_all_ended, tell_left};
 use crate::path_spelling::shell_word;
@@ -48,6 +49,9 @@ pub(crate) struct Edit<'v> {
     pub(crate) message: String,
     /// The setting as it is then. That nothing had to change is said after it.
     pub(crate) says: String,
+    /// A member whose tracked files are made writable or read-only as the role
+    /// that the manifest gives it asks, in the first plan.
+    pub(crate) settles: Option<RepoPath>,
 }
 
 pub(crate) type Setter<'v> = dyn Fn(&Declared) -> anyhow::Result<Edit<'v>> + 'v;
@@ -65,6 +69,8 @@ struct Look<'v> {
     beside: Beside,
     /// Somebody set what this sets to something else while the tools ran.
     is_overtaken: bool,
+    /// Its member's files are settled, which is a change though no text is.
+    settles_files: bool,
 }
 
 /// What comes with a change to `rwv.toml`.
@@ -288,6 +294,7 @@ impl Look<'_> {
         };
         Self {
             says: first.says,
+            settles_files: first.settles_files,
             behind: first.behind,
             comes,
             ..self
@@ -297,8 +304,12 @@ impl Look<'_> {
     /// It has no error to give: by now all is written.
     fn tell(self, project: &Project<'_>) {
         let (says, comes) = (self.says.clone(), self.comes.is_nothing());
+        let settles = self.settles_files;
         self.tell_beside(project);
-        let nothing = if comes { "; nothing to change" } else { "" };
+        let nothing = match (comes, settles) {
+            (true, false) => "; nothing to change",
+            _ => "",
+        };
         eprintln!("{says}{nothing}");
     }
 
@@ -482,7 +493,13 @@ impl ProjectAt<'_> {
                 file: declared.file,
                 beside: Beside::default(),
                 is_overtaken: true,
+                settles_files: false,
             });
+        }
+        if after_tools.is_none() {
+            if let Some(member) = &edit.settles {
+                self.settles_files(draft, member, &on_disk_then)?;
+            }
         }
         if !matches!(step, Step::Alone) {
             crate::activate::refuse_what_no_tool_reads(self.root, self.project, &on_disk_then)?;
@@ -529,6 +546,7 @@ impl ProjectAt<'_> {
             file: on_disk_then,
             beside,
             is_overtaken: false,
+            settles_files: edit.settles.is_some() && after_tools.is_none(),
         })
     }
 
@@ -750,6 +768,7 @@ mod tests {
                 meanwhile();
                 let lib = lib.clone();
                 Ok(Edit {
+                    settles: None,
                     makes: Box::new(move |manifest| {
                         let mut entry = manifest.get_entry(&lib).cloned().unwrap();
                         entry.recurse_submodules = SubmoduleRecursion::from(recurse);
@@ -1460,6 +1479,7 @@ mod tests {
             looks.set(looks.get() + 1);
             let ends = AsTheLookEnds(&did, &deed);
             Ok(Edit {
+                settles: None,
                 makes: Box::new(move |_| {
                     let _ = &ends;
                 }),

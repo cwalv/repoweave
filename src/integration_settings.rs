@@ -116,6 +116,7 @@ pub fn run_set_enabled(
         let [file, committed] = in_both(declared, of);
         let to = format!("enabled = {enabled}");
         Ok(Edit {
+            settles: None,
             makes: Box::new(move |manifest| manifest.set_integration_enabled(name, enabled)),
             message: format!(
                 "integration set-enabled {name} {enabled}\n\n  - {name}: enabled {enabled}"
@@ -174,6 +175,7 @@ pub fn run_swap(
             );
         }
         Ok(Edit {
+            settles: None,
             makes: Box::new(move |manifest| {
                 manifest.set_integration_enabled(from, false);
                 manifest.set_integration_enabled(to, true);
@@ -267,6 +269,7 @@ pub fn run_set(
         };
         let makes = value.clone();
         Ok(Edit {
+            settles: None,
             makes: Box::new(move |manifest| {
                 manifest.set_integration_setting(name, key, makes.clone())
             }),
