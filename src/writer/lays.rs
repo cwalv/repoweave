@@ -690,4 +690,30 @@ mod tests {
             assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{what}");
         }
     }
+
+    /// Its claims are free as well.
+    #[test]
+    fn what_waits_for_an_entry_that_cannot_end_yet_stays_while_others_write() {
+        let (_dir, weave) = made();
+        let plan = makes(&weave, "../beside", &["b", "keeps"]);
+        cut_short(&weave, &plan, "bring the checkout to its place", 1);
+        let (store, away) = (weave.store("b").0, weave.dir.join("away"));
+        std::fs::rename(&store, &away).unwrap();
+        std::fs::write(&store, "leads nowhere").unwrap();
+        let elsewhere = weave.plan(|draft| {
+            draft.moves(weave.branch("c", "moves"), Some(weave.commit("c", "two")));
+        });
+        let mut typed = weave.typed("elsewhere");
+        typed.kept_in = weave.store("c");
+        let went = weave.writer().write(&elsewhere, &typed);
+        std::fs::remove_file(&store).unwrap();
+        std::fs::rename(&away, &store).unwrap();
+        assert_eq!(went.this.unwrap().unwrap().way, Way::On);
+        assert_eq!((went.before.len(), went.left), (0, Vec::new()));
+        assert_eq!(waiting(&weave), 2);
+        let (_, _, before) = write(&weave, &only_a_file(&weave));
+        assert_eq!(before.len(), 1);
+        assert_eq!(weave.sides_of(plan.changes()), [Side::To, Side::To]);
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
 }
