@@ -720,7 +720,7 @@ if [ -n "$test_shard" ] && [ -z "$selector" ] && [ "$test_shard" != 1/1 ]; then
 fi
 
 if [ -n "$kinds_given" ]; then
-    notes_tree="$("$(dirname "$0")/gate-notes.sh" tree)"
+    notes_tree="$("$(dirname "$0")/gate-notes.sh" tree 2>/dev/null || true)"
     kinds_unreached="never reached: the run stopped first"
     trap 'kinds_stopped 143' TERM
     trap 'kinds_stopped 130' INT
