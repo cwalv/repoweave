@@ -203,6 +203,7 @@ fn fixture_repo() -> tempfile::TempDir {
     )
     .unwrap();
 
+    std::fs::write(root.join(".gitignore"), "/target\n").unwrap();
     std::fs::write(
         root.join("rust-toolchain.toml"),
         "[toolchain]\nchannel = \"1.0.0\"\n",
