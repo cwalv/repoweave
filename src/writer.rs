@@ -1109,14 +1109,17 @@ impl Run<'_, '_> {
                     stay.extend(self.empty_checkout_aside(it, entry));
                     asides.insert(Self::aside_of_linked(it, id));
                 }
-                Piece::Clone(it) => match self.lies_aside(it, entry) {
-                    Some(lies) if to_delete.iter().any(|(_, at)| *at == lies) => {}
-                    Some(lies) => stay.push(lies),
-                    None => {
-                        let here = |aside: &Aside| !entry.head.is_elsewhere(&aside.dir, root);
-                        asides.extend(aside_of(it, id).filter(here));
+                Piece::Clone(it) => {
+                    self.let_go_of_records(it, entry);
+                    match self.lies_aside(it, entry) {
+                        Some(lies) if to_delete.iter().any(|(_, at)| *at == lies) => {}
+                        Some(lies) => stay.push(lies),
+                        None => {
+                            let here = |aside: &Aside| !entry.head.is_elsewhere(&aside.dir, root);
+                            asides.extend(aside_of(it, id).filter(here));
+                        }
                     }
-                },
+                }
                 _ => {}
             }
         }

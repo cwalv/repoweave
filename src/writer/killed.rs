@@ -2273,7 +2273,10 @@ mod tests {
     }
 
     /// Those a plan made, the new branch of one, and the one that moved.
-    const LED_TO_THE_FIRST: usize = 5;
+    const LED_TO_THE_FIRST: usize = 4 + MOVED;
+
+    /// A checkout whose store lies in the weave whatever `b` does.
+    const MOVED: usize = 1;
 
     /// How many of the samples' changes are in the store `b`.
     const IN_B: usize = 10;
@@ -2570,7 +2573,10 @@ mod tests {
             let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
             let clone = |left: &&crate::plan::Left| matches!(left.thing, Thing::Store(_));
             let left = undo.left().len() - undo.left().iter().filter(clone).count();
-            let expected = if outside { IN_B } else { LED_TO_THE_FIRST };
+            let expected = match outside {
+                true => IN_B + MOVED,
+                false => LED_TO_THE_FIRST,
+            };
             assert_eq!(left, expected, "{:?}", undo.left());
             // Git in the copy's checkout is that of the first until it's mended.
             let why = writer.write(&undo, &copy.typed("undo")).this.unwrap_err();

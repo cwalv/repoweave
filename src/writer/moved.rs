@@ -310,6 +310,29 @@ mod tests {
         assert_eq!(reason("walks"), None);
     }
 
+    /// Git's own repair finds it again, with what only its record leads to.
+    #[test]
+    fn one_that_somebody_takes_along_after_a_kill_is_left_and_nothing_holds_its_record() {
+        for goes_back in [false, true] {
+            let (_dir, weave) = made();
+            let mut plan = moves(&weave);
+            if goes_back {
+                written(&weave, &plan);
+                plan = undo(&weave);
+            }
+            weave.cut_short_before(&plan, "lead a checkout and its clone to each other", 1);
+            assert!(weave.disturb(&plan.changes()[0]));
+            let ended = weave.end_open().unwrap();
+            let became = &ended[0].told[0].became;
+            assert!(matches!(became, Became::Left(_)), "{ended:?}");
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{goes_back}");
+            let taken = weave.dir.join("elsewhere");
+            let repair = ["worktree", "repair", taken.to_str().unwrap()];
+            git(&weave.dir.join("keeps"), &repair);
+            assert_eq!(git(&taken, &["status", "--porcelain"]), "A  ready");
+        }
+    }
+
     #[test]
     fn a_checkout_in_it_whose_folder_is_gone_is_named_and_the_rest_moves() {
         let (_dir, weave) = made();

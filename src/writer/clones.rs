@@ -191,6 +191,25 @@ impl Run<'_, '_> {
         records_of(it).try_for_each(|id| self.unlock_record(&store, id))
     }
 
+    /// Whatever became of the move `it` is, it's on its way no more: nobody but this
+    /// takes our locks off a store that stayed while somebody took the rest along.
+    pub(super) fn let_go_of_records(&self, it: &OfClone, entry: &Entry) {
+        let is_ours = || matches!(self.writer.clone_out_of_reach(entry, it), Ok(None));
+        if records_of(it).next().is_none() || !is_ours() {
+            return;
+        }
+        let [from, to] = ends(it, entry.id());
+        for (stood, stands) in [(&to, &from), (&from, &to)] {
+            if self.stands_there(it, stands) == Ok(true) {
+                let _ = self.lead_to(it, stood, stands);
+                return;
+            }
+        }
+        for id in records_of(it) {
+            let _ = self.unlock_record(&store_of(it, &to), id);
+        }
+    }
+
     fn links_to_write(
         &self,
         it: &OfClone,
