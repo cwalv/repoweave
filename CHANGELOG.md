@@ -93,7 +93,9 @@ the commit were written one after another, and a kill or a failure in between le
 them done and the rest not; "its files could not be settled" could stand beside a commit. Now
 the role, the generated files and the write bits go together and the commit follows, or no
 file is touched. If it's killed in the middle, the next `rwv` command that writes there
-finishes it and says so; one that only reads tells you.
+finishes it and says so; one that only reads tells you. If it's killed later, while an
+install hook runs or before the commit, the next `rwv` command names the line that makes the
+commit, which is the same command again.
 
 A role you typed into `rwv.toml` and didn't commit gives way to the one you name, and the
 output says so. A role that stands already still settles the member's files and makes the
