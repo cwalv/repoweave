@@ -233,5 +233,6 @@ pub fn run_set_recurse_submodules(
                 },
             })
         },
-    )
+    )?;
+    Ok(())
 }
