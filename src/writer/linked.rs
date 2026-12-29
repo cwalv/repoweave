@@ -901,6 +901,36 @@ mod tests {
     }
 
     #[test]
+    fn what_only_an_own_ref_of_a_gone_record_leads_to_is_kept_and_named() {
+        for prefix in ["refs/bisect", "refs/worktree", "refs/rewritten"] {
+            let (_dir, weave) = made();
+            let b = weave.dir.join("b");
+            let gone = weave.dir.join("lost");
+            git(
+                &b,
+                &["worktree", "add", "-q", "--detach", "../lost", "refs/x/two"],
+            );
+            std::fs::write(gone.join("f"), "only here").unwrap();
+            git(&gone, &["add", "f"]);
+            git(&gone, &["commit", "-q", "-m", "only here"]);
+            let commit = CommitId::parse(&git(&gone, &["rev-parse", "HEAD"])).unwrap();
+            git(&gone, &["update-ref", &format!("{prefix}/it"), "HEAD"]);
+            git(&gone, &["checkout", "-q", "--detach", "refs/x/two"]);
+            std::fs::remove_dir_all(&gone).unwrap();
+            let on = On::None(weave.store("b"), weave.commit("b", "one"));
+            let plan = makes(&weave, &new(at(&weave, "lost"), on));
+            let left = plan.left()[0].to_string();
+            assert!(left.contains(&commit.short()), "{prefix}: {left}");
+            assert!(left.contains("rwv restore-point list"), "{prefix}: {left}");
+            written(&weave, &plan);
+            let backups = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup"];
+            let backups = git(&b, &backups);
+            let leads = |of: &str| git(&b, &["rev-list", of]).contains(&commit.to_string());
+            assert!(backups.lines().any(leads), "{prefix}: {backups}");
+        }
+    }
+
+    #[test]
     fn a_locked_record_is_refused_with_the_line_that_unlocks_it() {
         let (_dir, weave) = made();
         let b = weave.dir.join("b");
