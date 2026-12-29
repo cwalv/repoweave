@@ -114,10 +114,7 @@ fn a_landing_that_replaces_a_tracked_link_by_a_folder_leaves_what_lies_behind_th
         std::fs::read_to_string(target.join("d/real/f")).unwrap(),
         "behind\n"
     );
-    assert_eq!(
-        std::fs::read_to_string(target.join("d/link/f")).unwrap(),
-        "landed\n"
-    );
+    assert_eq!(common::read_normalized(target.join("d/link/f")), "landed\n");
     assert!(!target.join("d/link").is_symlink());
     assert_eq!(common::git_in(&target, &["status", "--porcelain"]), "");
 }
@@ -135,29 +132,22 @@ fn a_landing_that_replaces_a_tracked_link_by_a_folder_leaves_an_untracked_file_b
         std::fs::read_to_string(target.join("d/real/f")).unwrap(),
         "mine\n"
     );
-    assert_eq!(
-        std::fs::read_to_string(target.join("d/link/f")).unwrap(),
-        "landed\n"
-    );
+    assert_eq!(common::read_normalized(target.join("d/link/f")), "landed\n");
 }
 
 #[test]
 fn a_sync_that_replaces_a_tracked_link_by_a_folder_leaves_what_lies_behind_the_link() {
     let f = fixture(a_link_to_a_folder_that_holds_the_file);
+    let behind = f.seat_member().join("d/real/f");
+    let as_git_laid_it = std::fs::read(&behind).unwrap();
     the_link_becomes_a_folder(&f.target());
     succeed(&["lock", "--commit"], &f.root);
 
     succeed(&["sync"], &f.seat);
 
     let seat = f.seat_member();
-    assert_eq!(
-        std::fs::read_to_string(seat.join("d/real/f")).unwrap(),
-        "behind\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(seat.join("d/link/f")).unwrap(),
-        "landed\n"
-    );
+    assert_eq!(std::fs::read(&behind).unwrap(), as_git_laid_it);
+    assert_eq!(common::read_normalized(seat.join("d/link/f")), "landed\n");
     assert_eq!(common::git_in(&seat, &["status", "--porcelain"]), "");
 }
 
@@ -175,10 +165,7 @@ fn a_sync_that_replaces_a_tracked_link_by_a_folder_leaves_an_untracked_file_behi
         std::fs::read_to_string(seat.join("d/real/f")).unwrap(),
         "mine\n"
     );
-    assert_eq!(
-        std::fs::read_to_string(seat.join("d/link/f")).unwrap(),
-        "landed\n"
-    );
+    assert_eq!(common::read_normalized(seat.join("d/link/f")), "landed\n");
 }
 
 #[test]
