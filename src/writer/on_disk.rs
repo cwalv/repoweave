@@ -1372,18 +1372,24 @@ next = 0
         /// and leave there what a killed process leaves.
         #[cfg(unix)]
         pub(crate) fn cut_short(&self, plan: &Plan, store: usize) {
-            struct Until(std::cell::Cell<usize>);
+            self.cut_short_before(plan, "move the refs", store);
+        }
+
+        /// The same up to where it would do `what` for the `nth` time.
+        #[cfg(unix)]
+        pub(crate) fn cut_short_before(&self, plan: &Plan, what: &'static str, nth: usize) {
+            struct Until(std::cell::Cell<usize>, &'static str);
             impl Watch for Until {
                 fn before(&self, _: usize, what: &str, _: &[u32]) {
-                    let moves = usize::from(what == "move the refs");
-                    self.0.set(self.0.get() - moves);
+                    let does = usize::from(what == self.1);
+                    self.0.set(self.0.get() - does);
                     if self.0.get() == 0 {
                         std::panic::resume_unwind(Box::new("cut short"));
                     }
                 }
                 fn after(&self, _: usize) {}
             }
-            let until = Until(std::cell::Cell::new(store));
+            let until = Until(std::cell::Cell::new(nth), what);
             let writer = self.watched(&until);
             let write = std::panic::AssertUnwindSafe(|| writer.write(plan, &self.typed("write")));
             assert!(std::panic::catch_unwind(write).is_err(), "it got through");

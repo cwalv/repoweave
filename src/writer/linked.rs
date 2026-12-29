@@ -129,6 +129,15 @@ impl Run<'_, '_> {
         Ok(None)
     }
 
+    /// Whether it's of this weave with its store, so that both may be written in. A
+    /// copy of a weave may share a store with the first.
+    fn is_of_this_weave(&self, it: &OfLinked, entry: &Entry) -> bool {
+        let root = &self.entries.root;
+        let mut places = [&it.store.0, &it.sides.at.0].into_iter();
+        places.all(|at| !entry.head.is_elsewhere(at, root))
+            && matches!(self.leads_elsewhere(it, entry.id()), Ok(None))
+    }
+
     pub(super) fn recorded_elsewhere(&self, it: &OfLinked) -> Option<CheckoutAt> {
         let which = it.which.as_ref()?;
         let at = self.writer.untouched.recorded_at(&it.store, &which.id);
@@ -479,6 +488,7 @@ impl Run<'_, '_> {
             let lies = lies(it, entry.id());
             // Where its store is gone nobody can tell, and it stays aside.
             let is_aside = self.has_a_store(it, entry.id())
+                && self.is_of_this_weave(it, entry)
                 && it.is_taken_away()
                 && self.which(it).and_then(|which| is(which, &lies)) == Ok(true);
             if is_aside && self.is_as_seen(it, &lies, entry.id()) != Ok(true) {
@@ -506,7 +516,7 @@ impl Run<'_, '_> {
                 continue;
             };
             let at = &it.sides.at.0;
-            if entry.head.is_elsewhere(at, &self.entries.root) {
+            if !self.is_of_this_weave(&it, entry) {
                 continue;
             }
             if it.is_taken_away() {
@@ -596,6 +606,9 @@ impl Run<'_, '_> {
     /// place, is nobody's to lock any more.
     pub(super) fn empty_checkout_aside(&self, it: &OfLinked, entry: &Entry) -> Option<PathBuf> {
         let lies = self.checkout_aside(it, entry);
+        if !self.is_of_this_weave(it, entry) {
+            return lies;
+        }
         let deletes =
             |rest: &Rest| matches!(rest, Rest::Delete(_, at) if Some(at) == lies.as_ref());
         if self.rest_of(entry).iter().any(deletes) {

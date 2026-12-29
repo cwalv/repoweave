@@ -2430,21 +2430,39 @@ mod tests {
 
     #[test]
     fn a_copy_of_a_weave_with_an_open_entry_ends_its_own_and_nothing_of_the_first() {
-        for outside in [false, true] {
+        let moments = [("move the refs", 2), ("bring the checkout to its place", 1)];
+        for (outside, (what, nth)) in [false, true]
+            .into_iter()
+            .flat_map(|outside| moments.map(|moment| (outside, moment)))
+        {
             let dir = crate::tempdir().unwrap();
             let weave = match outside {
                 true => with_a_clone_outside(dir.path()),
                 false => Weave::make(&dir.path().join("weave"), &[]),
             };
             let plan = weave.plan_of_all(Kind::ALL);
-            weave.cut_short(&plan, 2);
+            weave.cut_short_before(&plan, what, nth);
             let before = weave.sides_of(plan.changes());
+            let records = || {
+                let files = below(&weave.store("b").0.join("worktrees")).into_iter();
+                let files = files.map(|at| (std::fs::read_to_string(&at).ok(), at));
+                files.collect::<Vec<_>>()
+            };
+            let recorded = records();
+            let is_locked = |(_, at): &(_, PathBuf)| at.ends_with("locked");
+            assert!(recorded.iter().any(is_locked));
             let copy = Weave {
                 dir: dir.path().join("copy"),
             };
             copy_whole(&weave.dir, &copy.dir);
+            copy.link_member();
             let ended = &copy.end_open().unwrap()[0];
             assert_eq!(ended.way, Way::On);
+            let now = records();
+            let changed = recorded.iter().filter(|it| !now.contains(it));
+            let changed: Vec<_> = changed.map(|(_, at)| at).collect();
+            assert_eq!(changed, Vec::<&PathBuf>::new(), "{outside}, {what}");
+            assert_eq!(now.len(), recorded.len(), "{outside}, {what}");
             assert_eq!(weave.sides_of(plan.changes()), before);
             assert_eq!(weave.entry_files().len(), 1);
             let left = left(ended);
