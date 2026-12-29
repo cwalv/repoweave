@@ -924,6 +924,17 @@ fn the_definition_is_current_only_when_it_names_rwvs_command() {
 }
 
 #[test]
+fn an_earlier_definition_counts_in_the_clones_own_settings_alone() {
+    let dir = init_repo();
+    let p = dir.path();
+    install_driver(p);
+    common::git_in(p, &["config", "extensions.worktreeConfig", "true"]);
+    let earlier = ["config", "--worktree", "merge.rwv-ours.driver", "true"];
+    common::git_in(p, &earlier);
+    assert_eq!(setup(p).definition, LockDriverPart::Current);
+}
+
+#[test]
 fn a_linked_worktree_shares_its_clones_definition() {
     let dir = init_repo();
     let p = dir.path();

@@ -609,33 +609,32 @@ fn nul_terminated_fields(stream: &str) -> Vec<String> {
         .collect()
 }
 
-/// The value of `key` in `repo`'s config at `scope` (`None` reads every scope
-/// git reads), `None` when unset.
-///
-/// Checked ahead of the read: a repo lacking the key and a directory that
-/// isn't a repo at all both exit 1.
-fn config_value(repo: &Path, scope: Option<&str>, key: &str) -> Result<Option<String>, VcsError> {
-    handle::open(repo)?;
-    let mut args = vec!["config"];
-    args.extend(scope);
-    args.extend(["--get", key]);
-    Ok(GitVcs::run_or_absent(args, repo, Absent::ConfigKey)?
-        .map(|value| value.trim_end().to_owned()))
-}
-
 fn lock_driver_config_part(repo: &Path) -> Result<LockDriverPart, VcsError> {
-    for key in SUPERSEDED_DRIVER_KEYS {
-        if config_value(repo, Some("--local"), key)?.is_some() {
+    handle::open(repo)?;
+    let args = [
+        "config",
+        "-z",
+        "--show-scope",
+        "--get-regexp",
+        r"^merge\.rwv-",
+    ];
+    let set = GitVcs::run_or_absent(args, repo, Absent::ConfigKey)?.unwrap_or_default();
+    let mut fields = set.split('\0');
+    let mut definition = None;
+    while let (Some(scope), Some(setting)) = (fields.next(), fields.next()) {
+        let (key, value) = setting.split_once('\n').unwrap_or((setting, ""));
+        if scope == "local" && SUPERSEDED_DRIVER_KEYS.contains(&key) {
             return Ok(LockDriverPart::Superseded);
         }
+        if key == RWV_MERGE_DRIVER_CONFIG_KEY {
+            definition = Some(value.trim_end());
+        }
     }
-    Ok(
-        match config_value(repo, None, RWV_MERGE_DRIVER_CONFIG_KEY)?.as_deref() {
-            None => LockDriverPart::Absent,
-            Some(RWV_MERGE_DRIVER_COMMAND) => LockDriverPart::Current,
-            Some(_) => LockDriverPart::Superseded,
-        },
-    )
+    Ok(match definition {
+        None => LockDriverPart::Absent,
+        Some(RWV_MERGE_DRIVER_COMMAND) => LockDriverPart::Current,
+        Some(_) => LockDriverPart::Superseded,
+    })
 }
 
 /// The commits a merge in progress in `repo` joins, read from what git hands

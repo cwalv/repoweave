@@ -114,7 +114,7 @@ fn git_started_per_command() {
 }
 
 #[test]
-fn a_setter_lists_the_projects_commit_once_and_stores_each_text_once() {
+fn a_setter_asks_each_thing_of_the_project_once() {
     if needs_trace() {
         return;
     }
@@ -126,6 +126,12 @@ fn a_setter_lists_the_projects_commit_once_and_stores_each_text_once() {
         let lines = started.lines();
         lines.iter().filter(|line| line.starts_with(git)).count()
     };
+    let drivers = "config -z --show-scope --get-regexp ^merge";
+    assert_eq!(count(drivers), 1, "{}", started.tally_text());
+    let others = count("config --get merge") + count("config --local --get merge");
+    assert_eq!(others, 0, "{}", started.tally_text());
+    let has_a_commit = "rev-parse --verify -q HEAD^{commit}";
+    assert_eq!(count(has_a_commit), 0, "{}", started.tally_text());
     let (lists, stores) = ("ls-tree -r -z --full-tree", "hash-object -w --stdin --no");
     assert_eq!(count(lists), 1, "{}", started.tally_text());
     let old_and_new_manifest = 2;

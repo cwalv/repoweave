@@ -2,11 +2,11 @@
 //! lock's merge driver.
 
 use super::{
-    config_value, declare_lock_driver_in, lock_attribute_line, lock_driver_config_part,
-    merging_heads, nul_terminated_fields, records, Absent, Argv, GitVcs, ATTRIBUTES_FILE,
-    PROJECT_URL_REMOTE_KEY, RWV_MERGE_DRIVER_COMMAND, RWV_MERGE_DRIVER_CONFIG_KEY,
-    RWV_MERGE_DRIVER_NAME, RWV_MERGE_DRIVER_NAME_DESC, RWV_MERGE_DRIVER_NAME_KEY,
-    SUPERSEDED_DRIVER_KEYS, SUPERSEDED_LOCK_DRIVERS,
+    declare_lock_driver_in, lock_attribute_line, lock_driver_config_part, merging_heads,
+    nul_terminated_fields, records, Absent, GitVcs, ATTRIBUTES_FILE, PROJECT_URL_REMOTE_KEY,
+    RWV_MERGE_DRIVER_COMMAND, RWV_MERGE_DRIVER_CONFIG_KEY, RWV_MERGE_DRIVER_NAME,
+    RWV_MERGE_DRIVER_NAME_DESC, RWV_MERGE_DRIVER_NAME_KEY, SUPERSEDED_DRIVER_KEYS,
+    SUPERSEDED_LOCK_DRIVERS,
 };
 use crate::vcs::{
     Checkout, CommitId, Declaration, DeclareIn, Effect, FileChange, LockDriverPart,
@@ -85,22 +85,16 @@ impl ProjectStore for GitVcs {
 impl MergeDriver for GitVcs {
     fn state(&self, c: &Checkout) -> Result<LockDriverSetup, VcsError> {
         let repo = c.dir();
-        let born = Self::run_or_absent(
-            ["rev-parse", "--verify", "-q", "HEAD^{commit}"],
-            repo,
-            Absent::Revision,
-        )?
-        .is_some();
-        let mut args = Argv::from(["check-attr", "-z"]);
-        if born {
-            args = args.text("--source").text("HEAD");
-        }
-        let fields = nul_terminated_fields(&Self::run(
-            args.text("merge")
-                .text("--")
-                .text(crate::manifest::LockFile::FILE_NAME),
-            repo,
-        )?);
+        let lock = crate::manifest::LockFile::FILE_NAME;
+        let of_the_commit = ["check-attr", "-z", "--source", "HEAD", "merge", "--", lock];
+        let told = Self::run(of_the_commit, repo).or_else(|why| {
+            let head = ["rev-parse", "--verify", "-q", "HEAD^{commit}"];
+            match Self::run_or_absent(head, repo, Absent::Revision)? {
+                Some(_) => Err(why),
+                None => Self::run(["check-attr", "-z", "merge", "--", lock], repo),
+            }
+        });
+        let fields = nul_terminated_fields(&told?);
         Ok(LockDriverSetup {
             declaration: match fields.get(2).map(String::as_str) {
                 Some(RWV_MERGE_DRIVER_NAME) => LockDriverPart::Current,
@@ -130,7 +124,8 @@ impl MergeDriver for GitVcs {
             repo,
         )?;
         for key in SUPERSEDED_DRIVER_KEYS {
-            if config_value(repo, Some("--local"), key)?.is_some() {
+            let args = ["config", "--local", "--get", key];
+            if Self::run_or_absent(args, repo, Absent::ConfigKey)?.is_some() {
                 Self::run(["config", "--local", "--unset-all", key], repo)?;
             }
         }
