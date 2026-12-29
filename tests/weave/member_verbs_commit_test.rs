@@ -997,7 +997,6 @@ mod an_entry_that_stops_every_writing_command {
     /// command prints.
     fn ended_by_the_line_it_prints(
         w: &PushWorkspace,
-        reported_by_doctor: bool,
         spoil: impl FnOnce(&PushWorkspace),
     ) -> String {
         killed_as_the_branch_moves(w);
@@ -1008,11 +1007,7 @@ mod an_entry_that_stops_every_writing_command {
 
         let doctor = run(w, &["doctor", "--json"]);
         let found = String::from_utf8_lossy(&doctor.stdout).into_owned();
-        assert_eq!(
-            found.contains("\"entry-unreadable\""),
-            reported_by_doctor,
-            "{found}"
-        );
+        assert!(found.contains("\"entry-unreadable\""), "{found}");
 
         let stopped = refused(&run(w, &["lock"]));
 
@@ -1039,21 +1034,35 @@ mod an_entry_that_stops_every_writing_command {
     fn that_cannot_be_read_but_has_a_head_ends_by_the_line_it_prints() {
         let w = two_packages();
 
-        let said =
-            ended_by_the_line_it_prints(&w, true, |w| head_readable_body_not(&entry_file(w)));
+        let said = ended_by_the_line_it_prints(&w, |w| head_readable_body_not(&entry_file(w)));
 
         assert!(
-            said.contains("was ended with everything where it stands"),
+            said.contains("was ended with everything where it stands."),
             "{said}"
         );
         assert!(said.contains("keeps its text"), "{said}");
     }
 
     #[test]
+    fn a_run_that_can_be_read_is_named_as_open_by_doctor() {
+        let w = two_packages();
+        killed_as_the_branch_moves(&w);
+
+        let doctor = run(&w, &["doctor"]);
+
+        let said = String::from_utf8_lossy(&doctor.stderr).into_owned();
+        assert!(
+            said.contains("is still writing here or was cut short"),
+            "{said}"
+        );
+        assert!(said.contains("rwv member set-recurse-submodules"), "{said}");
+    }
+
+    #[test]
     fn whose_head_cannot_be_read_either_ends_by_the_line_it_prints() {
         let w = two_packages();
 
-        let said = ended_by_the_line_it_prints(&w, true, |w| nothing_readable(&entry_file(w)));
+        let said = ended_by_the_line_it_prints(&w, |w| nothing_readable(&entry_file(w)));
 
         assert!(
             said.contains("nobody can tell what the run was at"),

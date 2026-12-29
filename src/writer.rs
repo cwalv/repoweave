@@ -46,7 +46,7 @@ use crate::workspace::WeaveRoot;
 use afterwards::{After, AtWork, ToDo};
 use aside::{Aside, Swap};
 use bits::OfRest;
-pub use by_word::{ByWord, Kept, Stays, Was};
+pub use by_word::{Blocked, ByWord, InTheWay, Kept, Stays, Was};
 use checkouts::{OfIndex, OfPath};
 use clones::{aside_of, clone_of};
 use disk::FileSeen;
@@ -104,6 +104,8 @@ pub enum Way {
 pub struct Told {
     pub thing: Thing,
     pub became: Became,
+    /// Where it was left, and why, for a person to decide by.
+    pub blocked: Option<by_word::Blocked>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2010,7 +2012,13 @@ fn ended(entry: &Entry, kept: Result<StoreAt, String>) -> Ended {
             Way::On => Vec::new(),
             Way::Back | Way::Neither => how.why,
         },
-        told: told.map(|(thing, became)| Told { thing, became }).collect(),
+        told: told
+            .map(|(thing, became)| Told {
+                thing,
+                became,
+                blocked: None,
+            })
+            .collect(),
         others_on_it: how.others_on_it,
         kept,
         file_stays: None,
@@ -2081,13 +2089,21 @@ impl fmt::Display for NotWritten {
                     None => Ok(()),
                 }
             }
-            Self::Stuck { id, run, why, told } => write!(
-                f,
-                "{run} was cut short (entry {id}) and can go neither on nor back: {}; {}{}",
-                why.join("; "),
-                by_word::done_and_not(told),
-                by_word::line_that_ends(id)
-            ),
+            Self::Stuck { id, run, why, told } => {
+                writeln!(
+                    f,
+                    "{run} was cut short and can go neither on nor back: {}.",
+                    why.join("; ")
+                )?;
+                by_word::write_not_done(f, told)?;
+                by_word::write_way_on(f, told)?;
+                write!(
+                    f,
+                    "Or end it with everything where it stands, giving up what it was still to \
+                     write: `{}`",
+                    by_word::command_that_ends(id)
+                )
+            }
             Self::Unreadable(unreadable) => unreadable.fmt(f),
         }
     }
@@ -3128,9 +3144,16 @@ mod tests {
         assert!(matches!(went, Err(NotWritten::Stuck { .. })), "{went:?}");
         let said = went.unwrap_err().to_string();
         let verb = weave.typed("write").verb;
-        let was = format!(" UTC in {} was cut short (entry ", weave.dir.display());
+        let was = format!(
+            " UTC in {} was cut short and can go neither",
+            weave.dir.display()
+        );
         let begins = format!("`rwv {verb}` of ");
         assert!(said.starts_with(&begins) && said.contains(&was), "{said}");
+        assert!(
+            said.contains("`rwv doctor --end-where-it-stands "),
+            "{said}"
+        );
         all_are(&weave, plan.changes(), &Side::From);
         assert_eq!(weave.end_open().unwrap()[0].way, Way::On);
         all_are(&weave, plan.changes(), &Side::To);
@@ -3318,7 +3341,7 @@ mod tests {
         let said = [
             "9.9.9",
             "version 2",
-            "upgrade rwv first",
+            "Upgrade rwv: rwv 9.9.9",
             run,
             file.to_str().unwrap(),
         ];

@@ -1354,6 +1354,7 @@ mod doctor_json {
             file: String,
             id: String,
             error: String,
+            to_end: String,
         },
         DeadOpLease {
             workspace_dir: String,

@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod tests {
     use super::super::*;
+    use crate::whose::change::RefAt;
     use crate::writer::entry::{DIR as ENTRIES, VERSION};
     use crate::writer::{ByWord, Kept, Piece, Stays};
 
@@ -116,7 +117,7 @@ mod tests {
                 assert!(said.contains(&id), "{said}");
                 for piece in pieces.iter().filter(is_left) {
                     let (from, to) = piece.sides();
-                    let was_to = format!("it was to go from {from} to {to}");
+                    let was_to = format!("{}: from {from} to {to}", piece.thing());
                     assert!(said.contains(&piece.thing().to_string()), "{said}");
                     assert!(said.contains(&was_to), "{said}");
                 }
@@ -146,6 +147,30 @@ mod tests {
 
             let went = weave.next(&weave.writer());
             assert!(went.this.is_ok() && went.before.is_empty(), "{went:?}");
+        });
+    }
+
+    /// What the refusal says of a ref somebody else moved is true: put back, the
+    /// next command that writes ends the run by itself.
+    #[test]
+    fn a_ref_put_back_where_the_refusal_says_lets_the_next_command_end_the_run() {
+        storages(|template| {
+            let (_dir, case) = stuck(template);
+            let weave = &case.weave;
+            let said = weave.next(&weave.writer()).this.unwrap_err().to_string();
+            let then = "Then the next rwv command that writes here ends the run by itself.";
+            assert!(said.contains(then), "{said}");
+            for change in &case.changes {
+                let Change::Ref(it) = change else { continue };
+                if let (RefAt::Branch(branch), Some(from)) = (&it.at, &it.from) {
+                    let name = format!("refs/heads/{}", branch.branch.as_str());
+                    git(&branch.store.0, &["update-ref", &name, &from.to_string()]);
+                }
+            }
+
+            let went = weave.next(&weave.writer());
+
+            assert!(went.this.is_ok(), "{went:?}");
         });
     }
 

@@ -1031,6 +1031,7 @@ pub fn corpus() -> Vec<CheckViolation> {
             file: path("/ws/.rwv-entries/1735400000000-0badcafe.json"),
             id: "1735400000000-0badcafe".into(),
             error: "EOF while parsing an object at line 1 column 1".into(),
+            to_end: "To end it with everything where it stands".into(),
         },
         CheckViolation::DeadOpLease {
             workspace_dir: path("/ws"),

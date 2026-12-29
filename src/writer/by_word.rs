@@ -14,8 +14,28 @@ use std::path::{Path, PathBuf};
 
 const TYPED_BEFORE_ITS_ID: &str = "rwv doctor --end-where-it-stands";
 
-pub(super) fn line_that_ends(id: &str) -> String {
-    format!("; to end it with everything where it stands: `{TYPED_BEFORE_ITS_ID} {id}`")
+pub(super) fn command_that_ends(id: &str) -> String {
+    format!("{TYPED_BEFORE_ITS_ID} {id}")
+}
+
+/// What stands in the way of a thing that was left, as a person decides by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InTheWay {
+    /// Nothing can be done there, on or back, until something else is put right.
+    OutOfReach,
+    /// Something stands there that isn't this run's.
+    Theirs,
+    /// It stands as the run left it.
+    Nothing,
+}
+
+/// A thing that was left, with the two sides it was to go between.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Blocked {
+    pub from: String,
+    pub to: String,
+    pub why: String,
+    pub by: InTheWay,
 }
 
 /// How the text begins that a store keeps of an entry this release can't read
@@ -200,7 +220,7 @@ impl Run<'_, '_> {
         Ok(Stays {
             id: unreadable.id().to_owned(),
             was: None,
-            why: vec![unreadable.why.to_string()],
+            why: vec![unreadable.unread()],
             locked: git.as_deref().map(still_locked),
             kept,
             still_aside: Vec::new(),
@@ -280,25 +300,42 @@ impl Run<'_, '_> {
     pub(super) fn told_where_it_stands(&self, entry: &Entry) -> Vec<Told> {
         let pieces = entry.pieces();
         let standing = pieces.iter().zip(self.standing(entry));
-        let told = standing.map(|(piece, stands)| Told {
-            thing: piece.thing(),
-            became: match stands {
-                Ok(Stands::To { .. } | Stands::Beyond) => Became::AlreadySo,
-                Ok(Stands::From) => Became::Left(was_to_go(piece, "it wasn't moved")),
+        let told = standing.map(|(piece, stands)| {
+            let (why, by) = match stands {
+                Ok(Stands::To { .. } | Stands::Beyond) => {
+                    return told_as(piece, Became::AlreadySo, None)
+                }
+                Ok(Stands::From) => ("it wasn't moved".to_owned(), InTheWay::Nothing),
                 Ok(Stands::Between) => {
                     let why = match piece {
                         Piece::Bits(_) => "some of them stand on either side",
                         Piece::Clone(_) => "not every checkout linked to it leads there",
                         _ => "it was taken away and nothing was put there",
                     };
-                    Became::Left(was_to_go(piece, why))
+                    (why.to_owned(), InTheWay::Nothing)
                 }
-                Ok(Stands::Theirs(why) | Stands::OutOfReach(why)) | Err(why) => {
-                    Became::Left(was_to_go(piece, &why))
-                }
-            },
+                Ok(Stands::Theirs(why)) => (why, InTheWay::Theirs),
+                Ok(Stands::OutOfReach(why)) => (why, InTheWay::OutOfReach),
+                Err(why) => (why, InTheWay::Nothing),
+            };
+            let (from, to) = piece.sides();
+            let blocked = Blocked {
+                from: from.to_string(),
+                to: to.to_string(),
+                why: why.clone(),
+                by,
+            };
+            told_as(piece, Became::Left(was_to_go(piece, &why)), Some(blocked))
         });
         told.collect()
+    }
+}
+
+fn told_as(piece: &Piece, became: Became, blocked: Option<Blocked>) -> Told {
+    Told {
+        thing: piece.thing(),
+        became,
+        blocked,
     }
 }
 
@@ -313,65 +350,100 @@ fn still_locked(git: &[HeldByGit]) -> Vec<PathBuf> {
     still.map(|file| file.path.clone()).collect()
 }
 
-/// What was done and what wasn't, in one sentence.
-pub(super) fn done_and_not(told: &[Told]) -> String {
-    let left = told.iter().filter_map(|told| match &told.became {
-        Became::Left(why) => Some(format!("{}: {why}", told.thing)),
-        Became::Written | Became::AlreadySo => None,
-    });
-    let left: Vec<String> = left.collect();
-    let done = told.len() - left.len();
-    let mut said = format!("{done} of {} done", told.len());
-    if !left.is_empty() {
-        said.push_str(&format!("; not done: {}", left.join("; ")));
+/// How many are done, and each that isn't, a line each.
+pub(super) fn write_not_done(f: &mut fmt::Formatter<'_>, told: &[Told]) -> fmt::Result {
+    let left: Vec<&Told> = told
+        .iter()
+        .filter(|told| matches!(told.became, Became::Left(_)))
+        .collect();
+    write!(f, "{} of {} done.", told.len() - left.len(), told.len())?;
+    if left.is_empty() {
+        return writeln!(f);
     }
-    said
+    writeln!(f, " Not done:")?;
+    for told in left {
+        match (&told.blocked, &told.became) {
+            (Some(b), _) => writeln!(
+                f,
+                "  {}: from {} to {} ({})",
+                told.thing, b.from, b.to, b.why
+            )?,
+            (None, Became::Left(why)) => writeln!(f, "  {}: {why}", told.thing)?,
+            (None, _) => {}
+        }
+    }
+    Ok(())
+}
+
+/// What a person can do about what stands in the way, and what then happens by
+/// itself.
+pub(super) fn write_way_on(f: &mut fmt::Formatter<'_>, told: &[Told]) -> fmt::Result {
+    let blocked = told
+        .iter()
+        .filter_map(|told| Some((&told.thing, told.blocked.as_ref()?)));
+    let blocked: Vec<_> = blocked.collect();
+    if blocked.iter().any(|(_, b)| b.by == InTheWay::OutOfReach) {
+        writeln!(
+            f,
+            "Once that is out of the way, the next rwv command that writes here carries it on."
+        )?;
+    }
+    let theirs: Vec<_> = blocked
+        .iter()
+        .filter(|(_, b)| b.by == InTheWay::Theirs)
+        .collect();
+    for (thing, b) in &theirs {
+        writeln!(f, "Put {thing} back to {}, or on to {}.", b.from, b.to)?;
+    }
+    if !theirs.is_empty() {
+        writeln!(
+            f,
+            "Then the next rwv command that writes here ends the run by itself."
+        )?;
+    }
+    Ok(())
 }
 
 impl fmt::Display for Stays {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (id, why) = (&self.id, self.why.join("; "));
-        write!(f, "entry {id} was ended with everything where it stands: ")?;
+        writeln!(f, "Entry {id} was ended with everything where it stands.")?;
         match &self.was {
             Some(was) => {
-                write!(
-                    f,
-                    "`rwv {}` could go neither on nor back: {why}; {}",
-                    was.verb,
-                    done_and_not(&was.told)
-                )?;
+                writeln!(f, "`rwv {}` could go neither on nor back: {why}.", was.verb)?;
+                write_not_done(f, &was.told)?;
                 for after in &was.never_ran {
-                    write!(f, "; {after}")?;
+                    writeln!(f, "Never ran: {after}")?;
                 }
             }
-            None => write!(f, "{why}; what it did and didn't do isn't known")?,
+            None => writeln!(f, "{why}.\nWhat it did and didn't do isn't known.")?,
         }
         match self.locked.as_deref() {
             Some([]) => {}
-            Some(files) => write!(
+            Some(files) => writeln!(
                 f,
-                "; git had locked {} for it, which can be removed once no git runs there",
+                "git had locked {} for it, which can be removed once no git runs there.",
                 listed_paths(files)
             )?,
-            None => f.write_str("; whether git left a lock for it isn't known")?,
+            None => writeln!(f, "Whether git left a lock for it isn't known.")?,
         }
         match &self.kept {
             Kept::InStore { store, file_stays } => {
-                write!(f, "; {store} keeps its text")?;
+                write!(f, "{store} keeps its text.")?;
                 if let Some(why) = file_stays {
-                    write!(f, "; its file stays and is in nobody's way: {why}")?;
+                    write!(f, "\nIts file stays and is in nobody's way: {why}")?;
                 }
             }
             Kept::AsFile { file, why } => write!(
                 f,
-                "; no store keeps its text ({why}), so it lies in {}",
+                "No store keeps its text ({why}), so it lies in {}.",
                 file.display()
             )?,
         }
         for text in &self.still_aside {
             let was = Aside::stood_at(text).unwrap_or_else(|| text.clone());
             let (text, was) = (text.display(), was.display());
-            write!(f, "; {text} is what stood at {was}")?;
+            write!(f, "\n{text} is what stood at {was}")?;
         }
         Ok(())
     }

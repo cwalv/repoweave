@@ -483,8 +483,10 @@ pub enum CheckViolation {
     EntryUnreadable {
         file: PathBuf,
         id: String,
-        /// Why it cannot be read.
+        /// Why it cannot be read, what it keeps and who can end it properly.
         error: String,
+        /// How the line that ends it where it stands begins.
+        to_end: String,
     },
 
     /// A `.rwv-op-lease` file whose recorded owner workspace has no matching
@@ -3093,8 +3095,10 @@ pub enum ViolationOutput {
         file: WirePath,
         /// The entry's id: its file's name without `.json`.
         id: String,
-        /// Why it cannot be read.
+        /// Why it cannot be read, what it keeps and who can end it properly.
         error: String,
+        /// How the line that ends it where it stands begins.
+        to_end: String,
     },
     DeadOpLease {
         /// Absolute path to the workspace dir holding the dangling lease.
@@ -3707,10 +3711,16 @@ impl ViolationOutput {
                 workspace_dir: WirePath::of(&ws_dir),
                 error,
             },
-            CheckViolation::EntryUnreadable { file, id, error } => Self::EntryUnreadable {
+            CheckViolation::EntryUnreadable {
+                file,
+                id,
+                error,
+                to_end,
+            } => Self::EntryUnreadable {
                 file: WirePath::of(&file),
                 id,
                 error,
+                to_end,
             },
             CheckViolation::DeadOpLease {
                 workspace_dir: ws_dir,
@@ -7609,7 +7619,8 @@ fn scan_state_hygiene(
         for entry in unreadable.unwrap_or_default() {
             violations.push(CheckViolation::EntryUnreadable {
                 id: entry.id().to_owned(),
-                error: entry.why.to_string(),
+                error: entry.reasons(),
+                to_end: entry.how_to_end().to_owned(),
                 file: entry.file,
             });
         }
@@ -10163,11 +10174,10 @@ impl CheckViolation {
                     abort = crate::op_state::abort_rolls_back_at(&workspace_dir),
                 )
             }
-            CheckViolation::EntryUnreadable { file, id, error } => format!(
-                "{}: entry-unreadable — {error}. Until it has ended, rwv writes nothing in the \
-                 stores it names. `{}` ends it with everything where it stands, which gives up \
-                 what the run was to write; an rwv that can read it ends it properly.",
-                file.display(),
+            CheckViolation::EntryUnreadable {
+                id, error, to_end, ..
+            } => format!(
+                "entry-unreadable — {error}\n{to_end}: `{}`",
                 rwv.line(&format!("doctor --end-where-it-stands {id}")),
             ),
             CheckViolation::UnreadableOpRecord {

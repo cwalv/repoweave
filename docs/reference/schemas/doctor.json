@@ -2601,11 +2601,12 @@
             "error",
             "file",
             "id",
-            "kind"
+            "kind",
+            "to_end"
           ],
           "properties": {
             "error": {
-              "description": "Why it cannot be read.",
+              "description": "Why it cannot be read, what it keeps and who can end it properly.",
               "type": "string"
             },
             "file": {
@@ -2625,6 +2626,10 @@
               "enum": [
                 "entry-unreadable"
               ]
+            },
+            "to_end": {
+              "description": "How the line that ends it where it stands begins.",
+              "type": "string"
             }
           }
         },

@@ -897,51 +897,93 @@ fn when(at_ms: u64, now_ms: u64) -> String {
     format!("{date}{h:02}:{mi:02} UTC")
 }
 
-impl std::fmt::Display for Why {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let by = match &self.release {
-            Some(release) => format!("rwv {release}"),
-            None => "an rwv release that records no version in it".to_owned(),
+impl Unreadable {
+    fn kept_from(&self) -> String {
+        match &self.why.head {
+            Some(head) => {
+                let stores: Vec<_> = head.needs.stores.iter().map(PathBuf::from).collect();
+                super::listed_paths(&stores)
+            }
+            None => "this weave".to_owned(),
+        }
+    }
+
+    /// What stands and why this release can't read it, without a full stop.
+    pub(crate) fn unread(&self) -> String {
+        let (file, detail) = (self.file.display(), &self.why.detail);
+        let Some(head) = &self.why.head else {
+            let by = match &self.why.release {
+                Some(release) => format!(". It was written by rwv {release}"),
+                None => String::new(),
+            };
+            return format!(
+                "The record of an rwv run isn't whole ({file}: {detail}), so nobody can tell \
+                 what the run was at{by}"
+            );
         };
-        match &self.head {
-            Some(head) if head.version > VERSION => write!(
-                f,
-                "{} was written by {by} in version {}: upgrade rwv first, since that \
-                 release can end it properly",
-                head.run(),
+        let reading = match head.version > VERSION {
+            true => format!(
+                "it is of version {}, which this rwv does not read",
                 head.version
             ),
-            Some(head) => write!(
-                f,
-                "{} was written by {by}, and it holds what this one can't read: {}",
-                head.run(),
-                self.detail
-            ),
-            None => write!(
-                f,
-                "{by} wrote it, and it isn't whole: {}; nobody can tell what the run was at",
-                self.detail
-            ),
+            false => detail.clone(),
+        };
+        format!(
+            "{} didn't end, and this rwv can't read its record ({file}: {reading})",
+            head.run()
+        )
+    }
+
+    /// What stands, why this release can't read it, what it keeps, and who can
+    /// end it properly: every line but the one that ends it where it stands.
+    pub(crate) fn reasons(&self) -> String {
+        let mut lines = vec![format!(
+            "{}. Until it has ended, rwv writes nothing in {}.",
+            self.unread(),
+            self.kept_from()
+        )];
+        if let Some(head) = &self.why.head {
+            let release = &head.release;
+            if head.version > VERSION {
+                lines.push(format!(
+                    "Upgrade rwv: rwv {release} can end it properly, by the next command that \
+                     writes here."
+                ));
+            } else if release != env!("CARGO_PKG_VERSION") {
+                lines.push(format!(
+                    "rwv {release} wrote it and can end it properly: the next command that \
+                     writes here, run with that version."
+                ));
+            }
+        }
+        lines.join("\n")
+    }
+
+    /// How a line that ends it where it stands begins, before its colon.
+    pub(crate) fn how_to_end(&self) -> &'static str {
+        let proper = self.why.head.as_ref().is_some_and(|head| {
+            head.version > VERSION || head.release != env!("CARGO_PKG_VERSION")
+        });
+        match (&self.why.head, proper) {
+            (None, _) => "To end it with everything where it stands",
+            (Some(_), true) => {
+                "Or end it with everything where it stands, giving up what it was still to write"
+            }
+            (Some(_), false) => {
+                "To end it with everything where it stands, giving up what it was still to write"
+            }
         }
     }
 }
 
 impl std::fmt::Display for Unreadable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let kept_from = match &self.why.head {
-            Some(head) => {
-                let stores: Vec<_> = head.needs.stores.iter().map(PathBuf::from).collect();
-                super::listed_paths(&stores)
-            }
-            None => "this weave".to_owned(),
-        };
         write!(
             f,
-            "{}: {}; until entry {} has ended rwv writes nothing in {kept_from}{}",
-            self.file.display(),
-            self.why,
-            self.id(),
-            super::by_word::line_that_ends(self.id())
+            "{}\n{}: `{}`",
+            self.reasons(),
+            self.how_to_end(),
+            super::by_word::command_that_ends(self.id())
         )
     }
 }
@@ -1329,7 +1371,11 @@ mod tests {
         let read = parse(other.as_bytes(), root);
         assert_eq!(read.is_ok(), cfg!(not(target_vendor = "apple")));
         if let Err(why) = read {
-            assert!(why.detail.starts_with(r#""note\377": no file"#), "{why}");
+            assert!(
+                why.detail.starts_with(r#""note\377": no file"#),
+                "{}",
+                why.detail
+            );
         }
     }
 
@@ -1422,41 +1468,52 @@ mod tests {
             entry["changes"] = "spelled otherwise".into();
         });
         assert_eq!(newer.head.as_ref().unwrap().needs, entry().head.needs);
-        assert_eq!(
-            newer.to_string(),
-            "`rwv land` of 1970-01-01 00:00 UTC in /weave was written by rwv 0.1.0 in version 2: \
-             upgrade rwv first, since that release can end it properly"
+        let said = unread(&newer);
+        assert!(
+            said.contains("is of version 2, which this rwv does not read"),
+            "{said}"
+        );
+        assert!(
+            said.starts_with("`rwv land` of 1970-01-01 00:00 UTC in /weave didn't end"),
+            "{said}"
         );
 
         let kind = with(|entry| entry["changes"][0]["kind"] = "hologram".into());
         assert!(kind.head.is_some());
-        assert!(kind
-            .to_string()
-            .starts_with("`rwv land` of 1970-01-01 00:00 UTC in /weave"));
+        let said = unread(&kind);
         assert!(
-            kind.to_string().contains("holds what this one can't read"),
-            "{kind}"
+            said.starts_with("`rwv land` of 1970-01-01 00:00 UTC in /weave"),
+            "{said}"
         );
-        assert!(kind.to_string().contains("hologram"), "{kind}");
+        assert!(said.contains("hologram"), "{said}");
 
         let field = with(|entry| entry["more"] = 1.into());
         assert!(field.head.is_some());
-        assert!(field.to_string().contains("more"), "{field}");
+        assert!(unread(&field).contains("more"), "{field:?}");
     }
 
     #[test]
     fn a_head_that_cannot_be_read_says_nobody_can_tell_what_ran() {
         let no_verb = with(|entry| drop(entry["head"].as_object_mut().unwrap().remove("verb")));
         assert!(no_verb.head.is_none());
-        let said = no_verb.to_string();
+        let said = unread(&no_verb);
         assert!(
-            said.starts_with("rwv 0.1.0 wrote it, and it isn't whole: "),
+            said.starts_with("The record of an rwv run isn't whole ("),
             "{said}"
         );
         assert!(
-            said.ends_with("nobody can tell what the run was at"),
+            said.contains("so nobody can tell what the run was at"),
             "{said}"
         );
+        assert!(said.ends_with("It was written by rwv 0.1.0"), "{said}");
+    }
+
+    fn unread(why: &Why) -> String {
+        Unreadable {
+            file: PathBuf::from("/weave/.rwv-entries/x.json"),
+            why: why.clone(),
+        }
+        .unread()
     }
 
     #[test]

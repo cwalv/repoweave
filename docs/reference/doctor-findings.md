@@ -2071,10 +2071,11 @@ command that writes in the weave does. Commands that only read name it.
 `--json` carries `file`, the entry's `id` (its file's name without `.json`)
 and `error`.
 
-**What to do:** if another release wrote it, upgrade: that release can end the
-run properly. Otherwise, or where it cannot, the line the finding prints,
-`rwv doctor --end-where-it-stands <id>`, ends it with everything where it
-stands. Nothing is written or removed but the entry; the output says what it
+**What to do:** the finding names, first, the release that can end the run
+properly where there is one (upgrade, where the record is of a later
+version). Then it prints the line that gives that up,
+`rwv doctor --end-where-it-stands <id>`, which ends it with everything where it
+stands; where nobody can tell what the run was, that is the only line. Nothing is written or removed but the entry; the output says what it
 could and could not tell of the run, and where its text is kept. See
 [Release a hold nothing can end](../how-to/release-a-hold-nothing-can-end.md).
 

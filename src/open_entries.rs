@@ -69,10 +69,8 @@ pub(crate) fn meet(workspace: &Path, writes: bool) -> anyhow::Result<()> {
         }
         for entry in unreadable {
             eprintln!(
-                "rwv: what an earlier run left open here can't be read, so what is read now may be \
-                 half of it: {}: {}",
-                entry.file.display(),
-                entry.why
+                "rwv: what an earlier run left open here can't be read, so what is read now may \
+                 be half of it:\n{entry}"
             );
         }
         return Ok(());

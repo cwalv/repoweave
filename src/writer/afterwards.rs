@@ -753,7 +753,11 @@ mod tests {
         let of = Thing::Ref(weave.branch("a", "moves"));
         let told = |became| {
             let thing = of.clone();
-            [Told { thing, became }]
+            [Told {
+                thing,
+                became,
+                blocked: None,
+            }]
         };
         let asks = |of: &Thing, told: &[Told]| run.stands_on(&Ground::Written(of.clone()), told);
         assert_eq!(asks(&of, &told(Became::Written)), Ok(()));
