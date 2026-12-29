@@ -214,6 +214,7 @@ pub(super) mod tests {
         }
 
         /// The same whose next commit goes on one the branch isn't at yet.
+        #[cfg(unix)]
         pub(in super::super) fn brought(weave: &Weave) -> Self {
             let b = Self::made(weave).at.0;
             brought_on(&b);
