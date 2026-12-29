@@ -296,3 +296,37 @@ fn a_folder_first_on_path_holding_a_link_to_a_git_is_the_git_rwv_uses() {
         started.programs()
     );
 }
+
+fn git_started_by_a_dry_run_push_over(unpublished: usize) -> usize {
+    let ws = common::build_workspace("p", &[("github/o/lib", "owned")]);
+    let project = ws.workspace.join("projects").join("p");
+    for n in 0..unpublished {
+        common::git_in(
+            &project,
+            &["commit", "-q", "--allow-empty", "-m", &format!("work {n}")],
+        );
+    }
+    let trace = ws._tmp.path().join("trace");
+    let out = common::rwv()
+        .env("RWV_TEST_GIT_TRACE", &trace)
+        .args(["push", "--dry-run"])
+        .current_dir(&ws.workspace)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::read_to_string(&trace).unwrap().lines().count()
+}
+
+#[test]
+fn a_dry_run_push_starts_the_same_git_over_twenty_unpublished_project_commits_as_over_sixty() {
+    if needs_trace() {
+        return;
+    }
+    let twenty = git_started_by_a_dry_run_push_over(20);
+    let sixty = git_started_by_a_dry_run_push_over(60);
+    assert_eq!(twenty, sixty);
+}
