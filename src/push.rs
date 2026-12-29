@@ -3227,14 +3227,13 @@ fn pins_at<'a>(
         .filter_map(|version| Some((*version, crate::vcs::CommitId::parse(version).ok()?)))
         .collect();
     let held = views.store_handle(vcs, dir).ok().and_then(|store| {
-        let asked: Vec<_> = ids.iter().map(|(_, id)| id.clone()).collect();
+        let asked: Vec<_> = ids.values().cloned().collect();
         store.history().held(&asked).ok()
     });
     let mut resolved = BTreeMap::new();
     for version in versions {
-        let whole = ids.iter().find(|(spelled, _)| spelled == version);
-        let pin = match (whole, &held) {
-            (Some((_, id)), Some(held)) => held
+        let pin = match (ids.get(version), &held) {
+            (Some(id), Some(held)) => held
                 .contains(id)
                 .then(|| ResolvedRevisionId::from(id.clone())),
             _ => pin_at(vcs, views, dir, version),
