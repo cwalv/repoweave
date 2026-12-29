@@ -1347,12 +1347,15 @@ impl JudgedCheckout {
     ) -> Result<Result<DriftReading, Judging>, VcsError> {
         let now = self.read(vcs, views, Counting::Tracked)?;
         let conflicted = now.view.unresolved_paths();
+        let is_edited_too = |drift: &DriftReading| !drift.moved_and_edited().is_empty();
         let held = match self.operation(vcs, views, &now.view)? {
             Some(held) if held.judged_state() != State::EditsMidOperation => Some(held),
             _ if !conflicted.is_empty() => Some(self.placed(unresolved(&self.repo, conflicted))),
             Some(_) => None,
-            None if now.refreshable().is_some() => None,
-            None => now.held_by_its_edits(vcs, views)?,
+            None if now.drift.as_ref().map_or(true, is_edited_too) => {
+                now.held_by_its_edits(vcs, views)?
+            }
+            None => None,
         };
         let held = held.filter(Self::is_no_edit);
         Ok(match held {

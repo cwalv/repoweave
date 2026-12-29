@@ -151,6 +151,25 @@ fn a_setter_asks_each_thing_of_the_project_once() {
     assert_eq!(count(stores), new_manifest, "{}", started.tally_text());
 }
 
+#[test]
+fn an_uncommitted_edit_has_a_setter_ask_nothing_more() {
+    if needs_trace() {
+        return;
+    }
+    let sb = project_with_two_workweaves();
+    let member = Repo::Lib.rel_path();
+    let started = |recurse: &str| {
+        let args = ["member", "set-recurse-submodules", &member, recurse];
+        started_by(&sb, &a(), &args, &sb.root.join(recurse))
+    };
+    let clean = started("false");
+    let attributes = sb.checkout(&a(), Repo::Proj).join(".gitattributes");
+    let by_hand = std::fs::read_to_string(&attributes).unwrap() + "# by hand\n";
+    std::fs::write(attributes, by_hand).unwrap();
+    let edited = started("true");
+    assert_eq!(edited.total(), clean.total(), "{}", edited.tally_text());
+}
+
 const GIT_PER_MEMBER_IN_THE_PARENT: usize = 15;
 const GIT_PER_MEMBER_IN_THE_NEW_SEAT: usize = 29;
 
