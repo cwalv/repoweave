@@ -1190,13 +1190,16 @@ fn theirs_after(at: &Path, branch: &str) -> String {
     common::git_in(at, &[&who[..], &args].concat())
 }
 
-/// `feat` in each repo and at each remote, where that of LIB refuses to delete it.
-fn refused_at_one_remote() -> (common::PushWorkspace, String) {
+/// `feat` in each repo and at each remote, the project's only where `projects_too`,
+/// and the remote of LIB refused to delete it.
+fn refused_at_one_remote(projects_too: bool) -> (common::PushWorkspace, String) {
     let w = weave(&[LIB, APP]);
     feature_branch(&w, "feat", &[LIB, APP]);
     let project = project_dir(&w.workspace);
     common::git_in(&project, &["push", "-q", "origin", "main"]);
-    for repo in [&w.workspace.join(LIB), &w.workspace.join(APP), &project] {
+    let mut published = vec![w.workspace.join(LIB), w.workspace.join(APP)];
+    published.extend(projects_too.then(|| project.clone()));
+    for repo in &published {
         common::git_in(repo, &["push", "-q", "origin", "feat"]);
     }
     common::refuse_pushes_to(bare_of(&w, LIB), "refs/heads/feat");
@@ -1209,16 +1212,18 @@ fn refused_at_one_remote() -> (common::PushWorkspace, String) {
     let doc = json(&out);
     let its = survivor(&doc, LIB);
     assert_eq!(its["reason"], "unconfirmed", "{said}");
-    let projects = survivor(&doc, &format!("projects/{PROJECT}"));
-    assert_eq!(projects["reason"], "members", "{said}");
-    for left in [its, projects] {
-        assert_eq!(left["site"], "remote origin", "{said}");
+    assert_eq!(its["site"], "remote origin", "{said}");
+    if projects_too {
+        let projects = survivor(&doc, &format!("projects/{PROJECT}"));
+        assert_eq!(projects["reason"], "members", "{said}");
+        assert_eq!(projects["site"], "remote origin", "{said}");
     }
     for repo in [&w.workspace.join(LIB), &w.workspace.join(APP), &project] {
         assert!(!has_branch(repo, "feat"), "{said}");
     }
     assert!(!bare_has(bare_of(&w, APP), "feat"), "{said}");
-    assert!(bare_has(bare_of(&w, LIB), "feat") && is_at(&project, "origin", "feat"));
+    assert!(bare_has(bare_of(&w, LIB), "feat"));
+    assert_eq!(is_at(&project, "origin", "feat"), projects_too);
     assert!(recorded(&w.workspace, "feat"), "{said}");
     let line = its["choices"][0]["run"][0].as_str().unwrap().to_owned();
     std::fs::remove_file(bare_of(&w, LIB).join("hooks/update")).unwrap();
@@ -1227,7 +1232,7 @@ fn refused_at_one_remote() -> (common::PushWorkspace, String) {
 
 #[test]
 fn what_a_remote_refused_to_delete_goes_by_the_printed_line_once_the_remote_takes_it() {
-    let (w, line) = refused_at_one_remote();
+    let (w, line) = refused_at_one_remote(true);
 
     let out = run_line(&line, &w.workspace);
 
@@ -1239,7 +1244,7 @@ fn what_a_remote_refused_to_delete_goes_by_the_printed_line_once_the_remote_take
 
 #[test]
 fn what_a_colleague_pushed_since_a_remote_refused_is_not_covered_by_the_first_word() {
-    let (w, line) = refused_at_one_remote();
+    let (w, line) = refused_at_one_remote(false);
     let at = bare_of(&w, LIB);
     let theirs = theirs_after(at, "feat");
     common::git_in(at, &["update-ref", "refs/heads/feat", &theirs]);
@@ -1360,7 +1365,10 @@ fn a_branch_its_remote_merged_and_deleted_goes_with_its_copy_and_no_other_does()
     assert!(copies.contains("origin/theirs"), "{copies}");
     if cfg!(feature = "test-pause") {
         let trace = std::fs::read_to_string(trace).unwrap();
-        let asks = |line: &&str| line.contains("\tls-remote ") || line.contains("\tfetch ");
+        let asks = |line: &&str| {
+            let mut words = line.split_whitespace();
+            words.any(|word| ["ls-remote", "fetch"].contains(&word))
+        };
         let asked: Vec<_> = trace.lines().filter(asks).collect();
         assert_eq!(asked.len(), 1, "{asked:?}");
     }

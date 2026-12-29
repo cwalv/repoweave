@@ -93,6 +93,7 @@ Designed: `id`, `view`, `history`, `display_names`, `move_branch`, `set_takes_in
 - `stood_at`: the commits a branch's own log says it stood at, less what an abort
   took back, which no view holds; a backend that keeps no such log answers none.
 - `ask_remote`: what a remote's refs name now, asked before a store goes.
+- `name_kept_as`: the name of a restore point that a plan is to make, which only the backend can spell.
 - `branches_at`: where a remote has the branches named, or all of them, with no ref moved.
 - `bring_commits`: a remote's commits brought to a store whose refs are to stay.
 - `tags_with`: the tags a push would send along, which only the VCS's own settings say.
