@@ -1127,15 +1127,18 @@ fn a_wrapper_that_a_setting_asks_for_is_made_changed_and_taken_away_beside_the_c
 #[cfg(unix)]
 #[test]
 fn a_wrapper_that_is_committed_by_hand_is_made_by_a_member_verb() {
-    let w = two_packages();
-    let text = manifest(&w) + "\n[integrations.cargo-workspace]\nrustc-wrapper = \"env\"\n";
-    std::fs::write(project(&w).join("rwv.toml"), text).unwrap();
-    git_in(project(&w), &["commit", "-qam", "a wrapper"]);
-    assert_eq!(wrapper_file(&w), None);
+    let sets_role = ["member", "set-role", LIB, "reference"];
+    for verb in [&SETS_LIB[..], &sets_role[..]] {
+        let w = two_packages();
+        let text = manifest(&w) + "\n[integrations.cargo-workspace]\nrustc-wrapper = \"env\"\n";
+        std::fs::write(project(&w).join("rwv.toml"), text).unwrap();
+        git_in(project(&w), &["commit", "-qam", "a wrapper"]);
+        assert_eq!(wrapper_file(&w), None);
 
-    succeeded(&run(&w, &SETS_LIB));
+        succeeded(&run(&w, verb));
 
-    let made = wrapper_file(&w).expect("the file is made");
-    assert!(made.contains("rustc-wrapper = \"env\""), "{made}");
-    assert_eq!(git_in(project(&w), &["ls-files", ".cargo"]), "");
+        let made = wrapper_file(&w).expect("the file is made");
+        assert!(made.contains("rustc-wrapper = \"env\""), "{made}");
+        assert_eq!(git_in(project(&w), &["ls-files", ".cargo"]), "");
+    }
 }
