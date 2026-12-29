@@ -307,7 +307,7 @@ fn an_unchanged_role_changes_nothing() {
     assert_eq!(
         rwv_lines(&stderr),
         vec![format!(
-            "'{}' is already owned; nothing to change",
+            "'{}' is already owned; its files are settled",
             weave.alpha
         )],
         "{}",
@@ -350,8 +350,10 @@ fn an_unchanged_reference_role_makes_the_files_read_only() {
 
     let out = succeed(&["member", "set-role", &weave.beta, "reference"], &weave.ws);
     assert!(
-        String::from_utf8_lossy(&out.stderr)
-            .contains(&format!("'{}' is already reference; settled ", weave.beta)),
+        String::from_utf8_lossy(&out.stderr).contains(&format!(
+            "'{}' is already reference; its files are settled",
+            weave.beta
+        )),
         "{}",
         describe(&out)
     );
@@ -387,8 +389,10 @@ fn an_unchanged_owned_role_makes_a_shared_read_only_file_a_private_writable_copy
 
     let out = succeed(&["member", "set-role", &weave.beta, "owned"], &weave.ws);
     assert!(
-        String::from_utf8_lossy(&out.stderr)
-            .contains(&format!("'{}' is already owned; settled ", weave.beta)),
+        String::from_utf8_lossy(&out.stderr).contains(&format!(
+            "'{}' is already owned; its files are settled",
+            weave.beta
+        )),
         "{}",
         describe(&out)
     );

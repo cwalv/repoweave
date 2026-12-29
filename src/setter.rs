@@ -634,7 +634,7 @@ fn as_text(text: &[u8]) -> anyhow::Result<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::manifest::{RepoPath, SubmoduleRecursion};
+    use crate::manifest::{RepoPath, Role, SubmoduleRecursion};
     use crate::owned_state::LedgerClaim;
     use crate::plan::{Bytes, Content, FileAt};
     use crate::refusal::RefusalKind;
@@ -1702,5 +1702,119 @@ mod tests {
             );
             assert_eq!(weave.git(&["status", "--porcelain"]), "");
         }
+    }
+
+    impl Weave {
+        /// The member `LIB` is a checkout of its own with two tracked files.
+        fn with_a_member(&self) -> PathBuf {
+            let member = self.root.join(LIB);
+            std::fs::create_dir_all(&member).unwrap();
+            git(&member, &["init", "-q", "-b", "main"]);
+            git(&member, &["config", "user.name", "t"]);
+            git(&member, &["config", "user.email", "t@t"]);
+            std::fs::write(member.join("one"), "1\n").unwrap();
+            std::fs::write(member.join("two"), "2\n").unwrap();
+            git(&member, &["add", "-A"]);
+            git(&member, &["commit", "-q", "-m", "a member"]);
+            member
+        }
+
+        fn set_role(&self, role: Role, keeps: &dyn KeepsTexts) -> anyhow::Result<bool> {
+            let ctx = WorkspaceContext::resolve_invocation(&self.root, None).unwrap();
+            let lib = RepoPath::new(LIB).unwrap();
+            set_keeping(&ctx, ("a setter", &[]), keeps, &|_| {
+                let lib = lib.clone();
+                Ok(Edit {
+                    makes: Box::new({
+                        let lib = lib.clone();
+                        move |manifest| {
+                            let mut entry = manifest.get_entry(&lib).cloned().unwrap();
+                            entry.role = role;
+                            manifest.insert_repo(lib.clone(), entry);
+                        }
+                    }),
+                    message: format!("role {role}"),
+                    says: String::new(),
+                    settles: Some(lib),
+                })
+            })
+        }
+    }
+
+    fn is_read_only(file: &Path) -> bool {
+        std::fs::metadata(file).unwrap().permissions().readonly()
+    }
+
+    #[test]
+    fn a_members_files_become_read_only_with_the_role_in_the_one_commit_and_writable_again() {
+        let weave = Weave::made();
+        let member = weave.with_a_member();
+
+        assert!(weave
+            .set_role(Role::Reference, crate::git::kept_texts())
+            .unwrap());
+
+        assert_eq!(weave.commits(), 2);
+        assert!(["one", "two"].iter().all(|f| is_read_only(&member.join(f))));
+        let note = std::fs::read_to_string(member.join(".git/rwv-settled")).unwrap();
+        assert!(note.ends_with(" read-only\n"), "{note}");
+
+        assert!(weave
+            .set_role(Role::Owned, crate::git::kept_texts())
+            .unwrap());
+
+        assert!(["one", "two"]
+            .iter()
+            .all(|f| !is_read_only(&member.join(f))));
+        let note = std::fs::read_to_string(member.join(".git/rwv-settled")).unwrap();
+        assert!(note.ends_with(" writable\n"), "{note}");
+    }
+
+    #[test]
+    fn a_change_to_reference_over_an_edit_of_a_tracked_file_is_refused_and_nothing_is_written() {
+        let weave = Weave::made();
+        let member = weave.with_a_member();
+        std::fs::write(member.join("one"), "mine\n").unwrap();
+        let stood = weave.stands(Manifest::FILE_NAME);
+
+        let refused = weave
+            .set_role(Role::Reference, crate::git::kept_texts())
+            .unwrap_err();
+
+        assert!(format!("{refused:#}").contains("edits"), "{refused:#}");
+        assert_eq!(weave.stands(Manifest::FILE_NAME), stood);
+        assert_eq!(weave.commits(), 1);
+        assert!(!is_read_only(&member.join("two")));
+        assert_eq!(open_entries(&weave.root), 0);
+    }
+
+    #[test]
+    fn a_file_edited_after_the_judging_stays_writable_and_the_rest_are_made_read_only() {
+        let weave = Weave::made();
+        let member = weave.with_a_member();
+        let edits = || std::fs::write(member.join("one"), "mine\n").unwrap();
+
+        let saves = SavesAs::it_asks("keep_tree", &edits);
+        assert!(weave.set_role(Role::Reference, &saves).unwrap());
+
+        assert!(saves.is_saved.get());
+        assert_eq!(
+            std::fs::read_to_string(member.join("one")).unwrap(),
+            "mine\n"
+        );
+        assert!(!is_read_only(&member.join("one")));
+        assert!(is_read_only(&member.join("two")));
+        assert_eq!(weave.commits(), 2);
+    }
+
+    #[test]
+    fn a_member_without_a_checkout_has_the_manifest_alone_changed() {
+        let weave = Weave::made();
+
+        assert!(weave
+            .set_role(Role::Reference, crate::git::kept_texts())
+            .unwrap());
+
+        assert_eq!(weave.commits(), 2);
     }
 }

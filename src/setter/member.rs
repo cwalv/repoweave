@@ -40,7 +40,7 @@ impl ProjectAt<'_> {
         let Some(store) = crate::whose::removal::store_at(vcs.as_ref(), &dir)? else {
             return Ok(());
         };
-        let held = crate::settle::role_held(&dir, entry.role);
+        let held = crate::settle::role_held_beside(&dir, entry.role, Some(self.project));
         let to = match held {
             Role::Reference => WriteBit::ReadOnly,
             _ => WriteBit::Writable,

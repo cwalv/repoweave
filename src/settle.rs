@@ -96,9 +96,16 @@ impl Listing {
 /// caller's project declares `declared`: in a primary, the first role other
 /// than `reference` any project listing the checkout declares, if one does.
 pub fn role_held(member: &Path, declared: Role) -> Role {
+    role_held_beside(member, declared, None)
+}
+
+/// [`role_held`] where the manifest of `own`, which is being changed, is not
+/// asked what it declares.
+pub(crate) fn role_held_beside(member: &Path, declared: Role, own: Option<&ProjectName>) -> Role {
     match Listing::of(member) {
         Listing::Primary(roles) if declared == Role::Reference => roles
             .into_iter()
+            .filter(|(project, _)| Some(project) != own)
             .map(|(_, role)| role)
             .find(|role| *role != Role::Reference)
             .unwrap_or(Role::Reference),
