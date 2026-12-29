@@ -270,7 +270,9 @@ impl Run<'_, '_> {
         for (n, it) in afterwards.iter().enumerate() {
             let Some(did) = self.does(it, &ended.told) else {
                 ended.afterwards.truncate(n);
-                ended.file_stays = Some("the command goes on".to_owned());
+                let deleted = self.delete_what_went(&owed, ended);
+                let why = deleted.err();
+                ended.file_stays = why.or_else(|| Some("the command goes on".to_owned()));
                 return Some(GoesOn {
                     id: ended.id.clone(),
                     _running: running,
@@ -295,9 +297,7 @@ impl Run<'_, '_> {
     /// Delete what `entry` took away, and have `ended` say what stays of it, and
     /// why the entry's file does, where that's not for what it owes.
     fn delete_for(&self, entry: &Entry, running: Option<Running>, ended: &mut Ended) {
-        let deleted = self
-            .do_the_rest(entry, ended)
-            .and_then(|()| self.delete_clones(entry, &mut ended.still_aside));
+        let deleted = self.delete_what_went(entry, ended);
         drop(running);
         let file_stays = match (deleted, entry.owes()) {
             (Ok(()), false) => self.forget(entry.id()).err(),
@@ -308,6 +308,24 @@ impl Run<'_, '_> {
             }
         };
         ended.file_stays = file_stays.or(ended.file_stays.take());
+    }
+
+    fn delete_what_went(&self, entry: &Entry, ended: &mut Ended) -> Result<(), String> {
+        self.do_the_rest(entry, ended)?;
+        self.delete_clones(entry, &mut ended.still_aside)
+    }
+
+    /// Whether the deleting stopped at something. What somebody changed was told of
+    /// then, and is theirs.
+    fn has_more_to_delete(&self, entry: &Entry) -> bool {
+        let clones = self.to_delete(entry);
+        let mut clones = clones.iter();
+        clones.any(|(it, lies)| !self.is_a_changed_clone(it, lies))
+            || self.rest_of(entry).iter().any(|rest| match rest {
+                Rest::Delete(it, lies) => !self.is_a_changed_checkout(it, lies, entry.id()),
+                Rest::Forget(_) => true,
+                Rest::Fill(_) => false,
+            })
     }
 
     /// Go on deleting what other runs left, told in `before`.
@@ -495,7 +513,7 @@ impl Run<'_, '_> {
         let Some(mut entry) = self.entries.one(id).map_err(|e| format!("{e:#}"))? else {
             return Ok(());
         };
-        if self.to_delete(&entry).is_empty() {
+        if !self.has_more_to_delete(&entry) {
             return self.forget(id);
         }
         entry.afterwards.clear();
@@ -959,6 +977,112 @@ mod tests {
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
         drop(goes_on);
         assert_eq!(named_next(&weave), Vec::<String>::new());
+    }
+
+    /// Of each kind of thing that lies aside until it's deleted: what is done to it,
+    /// and where it lay.
+    fn takes_away(kind: Kind) -> (&'static str, &'static str) {
+        match kind {
+            Kind::Clone => ("delete the clone", "old/goes"),
+            Kind::Linked => ("delete the checkout", "old/leaves"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn goes_on_once_it_is_gone(weave: &Weave, kind: Kind) -> Plan {
+        weave.plan(|draft| {
+            draft.goes_on(AGAIN);
+            weave.sample(&[kind], draft);
+            draft.runs(weave.tool("first"), AGAIN, Vec::new());
+        })
+    }
+
+    fn lies_aside(weave: &Weave, at: &str) -> Option<PathBuf> {
+        let mut lie = weave.asides().into_iter().map(|aside| aside.join(at));
+        lie.find(|lies| lies.exists())
+    }
+
+    fn goes_on_with(weave: &Weave, goes_on: &GoesOn) {
+        let plan = weave.plan_of_all(&[Kind::File]);
+        let went = weave.writer().write(&plan, &goes_on_from(weave, goes_on));
+        assert!(went.before.is_empty(), "{:?}", went.before);
+        went.this.unwrap().unwrap();
+    }
+
+    #[test]
+    fn what_the_first_step_took_away_is_deleted_before_the_command_goes_on() {
+        for kind in [Kind::Clone, Kind::Linked] {
+            let (_dir, weave) = made(&[]);
+            let (deletes, at) = takes_away(kind);
+            let order = RefCell::new(Vec::new());
+            let watch = Before(|what: &str| order.borrow_mut().push(what.to_owned()));
+            let plan = goes_on_once_it_is_gone(&weave, kind);
+            let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
+            let goes_on = went.goes_on.unwrap();
+            assert_eq!(lies_aside(&weave, at), None);
+            assert_eq!(weave.asides(), Vec::<PathBuf>::new());
+            let order = order.into_inner();
+            let at = |what: &str| order.iter().position(|one| one == what).unwrap();
+            assert!(at("run a tool") < at(deletes), "{order:?}");
+            goes_on_with(&weave, &goes_on);
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        }
+    }
+
+    #[test]
+    fn what_somebody_changed_as_it_lay_aside_is_told_of_and_the_first_step_ends_all_the_same() {
+        for kind in [Kind::Clone, Kind::Linked] {
+            let (_dir, weave) = made(&[]);
+            let (_, at) = takes_away(kind);
+            let watch = Before(|what: &str| {
+                if what == "run a tool" {
+                    let lies = lies_aside(&weave, at).unwrap();
+                    std::fs::write(lies.join("theirs"), "theirs").unwrap();
+                }
+            });
+            let plan = goes_on_once_it_is_gone(&weave, kind);
+            let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
+            let lies = lies_aside(&weave, at).unwrap();
+            let aside = went.this.unwrap().unwrap().still_aside;
+            assert_eq!(aside, std::slice::from_ref(&lies));
+            goes_on_with(&weave, &went.goes_on.unwrap());
+            assert_eq!(weave.entry_files(), Vec::<PathBuf>::new(), "{kind:?}");
+            assert_eq!(std::fs::read(lies.join("theirs")).unwrap(), b"theirs");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_could_not_all_be_deleted_is_deleted_by_the_next_command_and_the_rest_not_named() {
+        use std::os::unix::fs::PermissionsExt;
+        for kind in [Kind::Clone, Kind::Linked] {
+            let (_dir, weave) = made(&[]);
+            let (deletes, at) = takes_away(kind);
+            let mode = |at: &Path, mode| {
+                std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap();
+            };
+            let closed = RefCell::new(None);
+            let watch = Before(|what: &str| {
+                if what == deletes {
+                    let lies = lies_aside(&weave, at).unwrap();
+                    mode(lies.parent().unwrap(), 0o500);
+                    closed.replace(Some(lies));
+                }
+            });
+            let plan = goes_on_once_it_is_gone(&weave, kind);
+            let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
+            let lies = closed.take().unwrap();
+            mode(lies.parent().unwrap(), 0o700);
+            if !lies.exists() {
+                return crate::report_skip("this user deletes in a folder closed to writing");
+            }
+            let why = went.this.unwrap().unwrap().file_stays.unwrap();
+            assert!(why.contains(lies.to_str().unwrap()), "{why}");
+            goes_on_with(&weave, &went.goes_on.unwrap());
+            assert_eq!(weave.entry_files().len(), 1, "{kind:?}");
+            assert_eq!(named_next(&weave), Vec::<String>::new());
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        }
     }
 
     #[test]

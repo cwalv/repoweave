@@ -103,7 +103,9 @@ A command whose tools make what belongs into its commit is two runs. The first
 lists the command's own next step last (`Does::GoesOn` in
 `src/plan/afterwards.rs`), which the writer never takes: it hands the lock back
 as a `GoesOn`, and the first counts as at work until the command lets go of
-that or dies. The entry of the second names the first and needs all that one
+that or dies. What the first took away is deleted before that, and where the deleting
+stops at something, the first's entry stays for it alone once the command is
+through. The entry of the second names the first and needs all that one
 does, and while it stands it stands for the first: a command that only reads
 says nothing of the first, and one that writes ends the second before it. Once
 the second has gone on, whoever ends it removes the first's entry and then its

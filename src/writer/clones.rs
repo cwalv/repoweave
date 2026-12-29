@@ -201,6 +201,11 @@ impl Run<'_, '_> {
         pieces.filter_map(of_piece).collect()
     }
 
+    /// Whole, and with something in it that nobody had when it was taken away.
+    pub(super) fn is_a_changed_clone(&self, it: &OfClone, lies: &Path) -> bool {
+        disk::is_clone(lies) && self.is_as_read(it, lies) != Ok(true)
+    }
+
     /// Delete them, each store's name first, so that nothing takes for a clone
     /// what a kill leaves of one. One that somebody worked in since is
     /// `still_aside`.
@@ -210,7 +215,7 @@ impl Run<'_, '_> {
         still_aside: &mut Vec<PathBuf>,
     ) -> Result<(), String> {
         for (it, lies) in self.to_delete(entry) {
-            if disk::is_clone(&lies) && self.is_as_read(&it, &lies) != Ok(true) {
+            if self.is_a_changed_clone(&it, &lies) {
                 still_aside.push(lies);
                 continue;
             }

@@ -31,10 +31,12 @@ pub(super) mod tests {
         }
     }
 
+    const FIRST: [Kind; 3] = [Kind::File, Kind::Clone, Kind::Linked];
+
     fn first(weave: &Weave) -> Plan {
         weave.plan(|draft| {
             draft.goes_on(AGAIN);
-            weave.sample(&[Kind::File], draft);
+            weave.sample(&FIRST, draft);
             draft.runs(weave.tool("first"), AGAIN, Vec::new());
         })
     }
@@ -43,9 +45,14 @@ pub(super) mod tests {
         weave.plan_of_all(&[Kind::Ref])
     }
 
+    pub(in super::super) fn first_step(weave: &Weave, watch: &dyn Watch) -> Went {
+        let writer = weave.watched(watch);
+        writer.write(&first(weave), &weave.typed("write"))
+    }
+
     pub(in super::super) fn both_steps(weave: &Weave, watch: &dyn Watch) -> Went {
         let writer = weave.watched(watch);
-        let went = writer.write(&first(weave), &weave.typed("write"));
+        let went = first_step(weave, watch);
         let goes_on = went.goes_on.expect("it can go on");
         let typed = Typed {
             goes_on_from: Some(goes_on.id().to_owned()),
@@ -59,7 +66,7 @@ pub(super) mod tests {
 
     pub(in super::super) fn with_nothing_more(weave: &Weave, watch: &dyn Watch) -> Went {
         let writer = weave.watched(watch);
-        let mut went = writer.write(&first(weave), &weave.typed("write"));
+        let mut went = first_step(weave, watch);
         let goes_on = went.goes_on.take().expect("it can go on");
         writer.through(goes_on).unwrap();
         went
@@ -81,7 +88,7 @@ pub(super) mod tests {
     impl TwoSteps {
         pub(in super::super) fn of(template: &Weave) -> Self {
             let dir = crate::tempdir().unwrap();
-            let case = Case::of(template, dir.path(), &name_of(&[Kind::File]), Dies::Rwv);
+            let case = Case::of(template, dir.path(), &name_of(&FIRST), Dies::Rwv);
             let rest = rest(&case.weave).changes().to_vec();
             Self {
                 _dir: dir,

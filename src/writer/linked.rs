@@ -557,13 +557,17 @@ impl Run<'_, '_> {
         (is_another && leads_here).then_some(record)
     }
 
+    /// Whole, and with something in it that nobody had when it was taken away.
+    pub(super) fn is_a_changed_checkout(&self, it: &OfLinked, lies: &Path, id: &str) -> bool {
+        disk::is_clone(lies) && self.is_as_seen(it, lies, id) != Ok(true)
+    }
+
     /// Do it, and have `ended` say what of it stays.
     pub(super) fn do_the_rest(&self, entry: &Entry, ended: &mut Ended) -> Result<(), String> {
         for rest in self.rest_of(entry) {
             match rest {
                 Rest::Delete(it, lies) => {
-                    let is_whole = disk::is_clone(&lies);
-                    if is_whole && self.is_as_seen(&it, &lies, entry.id()) != Ok(true) {
+                    if self.is_a_changed_checkout(&it, &lies, entry.id()) {
                         let _ = self.unlock(&it, entry.id());
                         ended.still_aside.push(lies);
                         continue;
@@ -1394,6 +1398,27 @@ mod tests {
             left.starts_with("in/sub in ") && left.contains("the submodule isn't filled"),
             "{left}"
         );
+    }
+
+    #[test]
+    fn submodules_are_filled_before_a_command_goes_on_and_keep_no_entry_once_it_is_through() {
+        let (_dir, weave) = made();
+        let [held, _] = with_a_submodule(&weave);
+        let on = On::New(branch(&weave, "b", "fresh"), held);
+        let new = NewCheckout {
+            submodules: true,
+            ..new(at(&weave, "fresh"), on)
+        };
+        let plan = weave.plan(|draft| {
+            draft.goes_on("type it");
+            draft.makes_checkout(new.clone());
+        });
+        let writer = weave.writer();
+        let went = writer.write(&plan, &weave.typed("write"));
+        let file = weave.dir.join("fresh/in/sub/s");
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "sub");
+        writer.through(went.goes_on.unwrap()).unwrap();
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
     }
 
     #[test]

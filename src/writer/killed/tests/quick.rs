@@ -129,16 +129,20 @@ mod tests {
     /// ended.
     #[test]
     fn two_steps_killed_at_a_few_effects_are_named_or_through() {
-        use goes_on::tests::{both_steps, Across, Came, TwoSteps};
+        use goes_on::tests::{both_steps, first_step, Across, Came, TwoSteps};
         in_files(|template| {
             let dir = crate::tempdir().unwrap();
+            let weave = template.copied(&dir.path().join("first"));
+            let effects = Names::default();
+            first_step(&weave, &effects).this.unwrap();
+            let between = effects.0.into_inner().len() + 1;
             let weave = template.copied(&dir.path().join("weave"));
             let effects = Names::default();
             both_steps(&weave, &Across::of(&effects)).this.unwrap();
             let names = effects.0.into_inner();
             let last = |what: &str| names.iter().rposition(|one| one == what).unwrap() + 1;
             for (n, came) in [
-                (last("run a tool") + 2, Came::ToItsFirst),
+                (between, Came::ToItsFirst),
                 (last("write the entry") + 1, Came::Through),
                 (last("say that it's through"), Came::Through),
                 (last("say that it's through") + 1, Came::Through),

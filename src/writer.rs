@@ -650,10 +650,15 @@ impl<'a> Writer<'a> {
                 )));
             }
             writes.stores.insert(kept_in);
-            // Whoever comes upon the first then comes upon this one too.
+            // Whoever comes upon the first then comes upon this one too. A clone that
+            // the first moved or took away has no store there any more.
             if let Some(first) = &typed.goes_on_from {
-                let first = self.entries().one(first).map_err(refused)?;
-                first.iter().for_each(|it| writes.add(&it.head.needs));
+                if let Some(first) = self.entries().one(first).map_err(refused)? {
+                    let mut needs = first.head.needs;
+                    let stands = |store: &PathBuf| !matches!(disk::store_is_gone(store), Ok(true));
+                    needs.stores.retain(stands);
+                    writes.add(&needs);
+                }
             }
         }
         let mut looks = looked_at(plan.relies_on());
