@@ -240,7 +240,7 @@ pub enum BranchMove {
 pub struct Pushed {
     /// The tags the store's settings sent with the branch.
     pub tags: Vec<String>,
-    /// What git wrote on stderr: a hook's words and the remote's.
+    /// What git wrote beside its report: a hook's words and the remote's.
     pub said: String,
 }
 
