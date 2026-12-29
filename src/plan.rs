@@ -3099,8 +3099,8 @@ mod tests {
         let (one, two) = (weave.commit("a", "one"), weave.commit("a", "two"));
         let (moves, goes) = (weave.branch("a", "moves"), weave.file("goes"));
         let expected = format!(
-            "{moves}: from {} to {}\n{goes}: from \"was here\" to nothing\n\
-             relies on: {moves}: at {}\nrelies on: {goes}: \"was here\"\n\
+            "{moves}: from {} to {}\n{goes}: from 8 bytes to nothing\n\
+             relies on: {moves}: at {}\nrelies on: {goes}: 8 bytes\n\
              left: {}: it was asked for\n\
              afterwards: run `a-tool --now` in {}, only if {goes} is written\n",
             one.short(),

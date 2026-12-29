@@ -777,8 +777,8 @@ mod tests {
         };
         let [ignored, others] = ["ignored", "other"].map(named);
         let f = TreePath::from("f");
-        let many = [&ignored[..], &others, &[f.clone()]].concat();
-        let many: BTreeSet<TreePath> = many.into_iter().collect();
+        let many = ignored.iter().chain(&others).chain([&f]);
+        let many: BTreeSet<TreePath> = many.cloned().collect();
         assert_eq!(checkouts().tracked(&at, &many).unwrap(), [f].into());
         let passed_over = checkouts().passed_over(&at, &many).unwrap();
         assert_eq!(passed_over, ignored.into_iter().collect());

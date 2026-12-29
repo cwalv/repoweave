@@ -954,8 +954,8 @@ impl Run<'_, '_> {
         asides.extend(clones.filter_map(|it| aside_of_folders(it, &laid.id)));
         // A text that its person keeps out of the VCS is not to lie there for good.
         let is_told = |it: &OfFile| {
-            let by_digest = it.sides.to.as_ref().is_some_and(Content::is_by_digest);
-            by_digest || !it.makes.is_empty()
+            let mut ends = [&it.sides.from, &it.sides.to].into_iter().flatten();
+            ends.any(Content::is_by_digest) || !it.makes.is_empty()
         };
         let any_is_told = laid.files.iter().any(is_told)
             || laid.clones.iter().any(|it| !it.makes.is_empty());
@@ -3020,8 +3020,12 @@ mod tests {
         let kept = weave.writer().ended(store).unwrap();
         let kept = kept[0].as_ref().unwrap();
         assert_eq!(kept.id(), ended.id);
-        let texts: Vec<_> = kept.changes().iter().map(ToString::to_string).collect();
-        assert!(texts[0].contains("from \"old\" to \"new\""), "{texts:?}");
+        let Change::File(changes) = &kept.changes()[0] else {
+            panic!("{kept:?}");
+        };
+        let ends = [&changes.sides.from, &changes.sides.to];
+        assert_eq!(ends, [&text("old"), &text("new")]);
+        assert!(ends.into_iter().flatten().all(|end| !end.is_by_digest()));
         assert!(weave.writer().finished(store).unwrap().is_empty());
     }
 
