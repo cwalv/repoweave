@@ -119,8 +119,9 @@ fn each_commits_its_change_alone_and_says_what_changed() {
 
         let said = err_of(&out);
         assert!(said.contains(setter.changed), "{}: {said}", setter.key);
+        let line = said.lines().find(|line| line.starts_with("Committed "));
         assert!(
-            said.contains("Committed rwv.toml"),
+            line.is_some_and(|line| line.contains("rwv.toml")),
             "{}: {said}",
             setter.key
         );
