@@ -393,6 +393,8 @@ pub fn run_push(ctx: &WorkspaceContext, request: PushRequest<'_>) -> anyhow::Res
 
     let mut fetched =
         locate_url_remotes(&members, views).map_err(|e| json_refusal(&nothing_reported, e))?;
+    say_what_is_read(pvcs.as_ref(), views, &pushed, project_url_remote.as_ref())
+        .map_err(|e| json_refusal(&nothing_reported, e))?;
     let first = judge(
         ctx,
         &request,
@@ -814,6 +816,13 @@ fn contact(
             vcs: member.vcs.as_ref(),
             add: fetched.to_add.get(&member.path),
         });
+    }
+    if !jobs.is_empty() {
+        let labels: Vec<&str> = jobs.iter().map(|job| job.label.as_str()).collect();
+        eprintln!(
+            "rwv push: asking the remotes of {} what they have",
+            labels.join(", ")
+        );
     }
     let results = run_in_parallel(&jobs, request.jobs, |_, job| {
         crate::fetch::pruning_fetch(job.vcs, views, job.dir, job.add)
@@ -1809,7 +1818,39 @@ pub(crate) fn oldest_first(
     commits
 }
 
-/// The commits a push of the project branch publishes, oldest first.
+/// Tell on stderr how many commits of the project the judging reads, before it
+/// reads them; nothing where there are none.
+fn say_what_is_read(
+    pvcs: &dyn Vcs,
+    views: &crate::views::Views,
+    pushed: &Pushed,
+    project_url_remote: Option<&RemoteHandle>,
+) -> anyhow::Result<()> {
+    let (_, target) = crate::push_branch::standing_of_branch(
+        pvcs,
+        views,
+        &pushed.project_dir,
+        &pushed.raw,
+        project_url_remote,
+    )?;
+    let range = unpushed_project_range(
+        pvcs,
+        views,
+        &pushed.project_dir,
+        &pushed.raw,
+        &pushed.tip,
+        project_url_remote,
+    )?;
+    if let (false, Some(target)) = (range.is_empty(), target) {
+        eprintln!(
+            "rwv push: looking at the {} commits of {} that {target} doesn't have",
+            range.len(),
+            project_rel_path(&pushed.project),
+        );
+    }
+    Ok(())
+}
+
 /// The commits of the project branch `raw`, at `tip`, that its push branch
 /// lacks.
 fn unpushed_project_range(
