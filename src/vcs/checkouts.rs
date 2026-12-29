@@ -91,7 +91,7 @@ impl Place {
         match self {
             Self::Committed(is) => is.as_ref(),
             Self::Named(is) => is.file.as_ref().map(OnDisk::text),
-            Self::InConflict { file, .. } => Some(file),
+            Self::InConflict { file, .. } => Some(file).filter(|file| !file.is_submodule()),
             Self::Submodule(_) => None,
         }
     }
@@ -150,10 +150,19 @@ impl Place {
             Self::Named(_) | Self::Committed(_) | Self::Submodule(_) => *self = is,
             Self::InConflict { file, .. } => {
                 let why = "it's in conflict, and the new commit has no file there";
-                *file = is.file().cloned().ok_or(why)?;
+                *file = is.file().or(is.index()).cloned().ok_or(why)?;
             }
         }
         Ok(())
+    }
+
+    /// Whether what stands in its folder is a submodule's own.
+    pub fn is_a_submodules(&self) -> bool {
+        match self {
+            Self::Submodule(_) => true,
+            Self::InConflict { file, .. } => file.is_submodule(),
+            Self::Committed(_) | Self::Named(_) => false,
+        }
     }
 
     /// Whether nothing on the disk tells the two apart.
@@ -225,14 +234,35 @@ pub trait ReadsCheckouts {
     /// there does for it, with whatever is in it.
     fn in_a_submodules_way(&self, at: &CheckoutAt, path: &TreePath) -> Option<String>;
 
-    /// What to tell a person of the folder of the submodule at `path`, which
-    /// stays as it is where the submodule is recorded at `to`, or no more.
-    fn submodule_stays(
+    /// How the submodule at `path`, which is recorded at the one of `sides`, stands
+    /// to being at the other.
+    fn submodule_at(
         &self,
         at: &CheckoutAt,
         path: &TreePath,
-        to: Option<&Tracked>,
-    ) -> Result<Option<String>, VcsError>;
+        sides: [Option<&Tracked>; 2],
+    ) -> Result<SubmoduleAt, VcsError>;
+}
+
+/// How a submodule's folder stands to the commit that is to be recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubmoduleAt {
+    /// Nothing is checked out there that would move, or it's there already.
+    Nothing,
+    /// The folder isn't a checkout of it, or won't be tracked.
+    Apart(String),
+    Behind(SubmoduleBehind),
+}
+
+/// A submodule's checkout that stands at another commit than is to be recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubmoduleBehind {
+    pub store: StoreAt,
+    pub commit: CommitId,
+    /// Why it stays where it is, with what a person can run.
+    pub stays: Option<String>,
+    /// Its clone's copy on this disk, which has the commit where its store hasn't.
+    pub lies_in: Option<StoreAt>,
 }
 
 /// Whether the files of a checkout can be written in, as its role has it.

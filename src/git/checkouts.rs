@@ -3,12 +3,13 @@
 
 use super::argv::{Argv, GitArg};
 use super::nested::is_repository_folder;
+use super::submodules;
 use super::untouched::{changed_between, objects, raw_changes, whole_status, Entry};
 use super::{listed_fields, topology, GitVcs};
 use crate::tree_path::{NoSuchName, TreePath};
 use crate::vcs::{
-    Bit, Bits, CommitId, Files, FilesOnDisk, OnDisk, Paths, Place, Places, ReadsCheckouts,
-    RecordedSubmodule, Stages, Stand, SubmoduleCheckout, Tracked, Vcs, VcsError, WritesCheckouts,
+    Bit, Bits, CommitId, Files, FilesOnDisk, OnDisk, Paths, Place, Places, ReadsCheckouts, Stages,
+    Stand, SubmoduleAt, Tracked, VcsError, WritesCheckouts,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::writer::effects::Numbered;
@@ -98,11 +99,11 @@ impl ReadsCheckouts for GitVcs {
                     (is.is_some() && noted.entry.as_ref() == is, None)
                 }
             };
-            let is_submodule = matches!(placed, Place::Submodule(_));
+            let is_submodule = placed.is_a_submodules();
             let makes_room = side.is_none() && !is_submodule && makes_room(&at.0, path, paths);
             let in_the_way = match placed {
                 Place::Submodule(Some(_)) => None,
-                Place::Submodule(None) => self.in_a_submodules_way(at, path),
+                _ if is_submodule => self.in_a_submodules_way(at, path),
                 _ if makes_room => None,
                 _ => self.in_the_way(at, path),
             };
@@ -197,42 +198,37 @@ impl ReadsCheckouts for GitVcs {
         })
     }
 
-    fn submodule_stays(
+    fn submodule_at(
         &self,
         at: &CheckoutAt,
         path: &TreePath,
-        to: Option<&Tracked>,
-    ) -> Result<Option<String>, VcsError> {
+        [from, to]: [Option<&Tracked>; 2],
+    ) -> Result<SubmoduleAt, VcsError> {
         let Ok(folder) = path.on_disk() else {
-            return Ok(None);
+            return Ok(SubmoduleAt::Nothing);
         };
         let folder = at.0.join(folder);
         let is_empty = std::fs::read_dir(&folder).map_or(true, |mut all| all.next().is_none());
         if is_empty {
-            return Ok(None);
+            return Ok(SubmoduleAt::Nothing);
         }
         let Some(to) = to else {
             let why = "the submodule's folder stays as it is, and git no longer tracks it";
-            return Ok(Some(why.to_owned()));
+            return Ok(SubmoduleAt::Apart(why.to_owned()));
         };
         if !is_repository_folder(&folder) {
             let why = "what stands in the submodule's folder isn't its checkout, and git status \
                        doesn't show it";
-            return Ok(Some(why.to_owned()));
+            return Ok(SubmoduleAt::Apart(why.to_owned()));
         }
         let unread = |e| VcsError::unreadable(&at.0, format!("{path} is recorded at {e:#}"));
-        let recorded = RecordedSubmodule {
-            name: path.to_lossy(),
-            path: path.to_lossy(),
-            commit: CommitId::parse(&to.id).map_err(unread)?,
-            checkout: SubmoduleCheckout::Wanted,
-        };
-        let store = self.open_store(&at.0)?;
-        let Some(nested) = store.nested() else {
-            return Ok(None);
-        };
-        let stands = nested.standing(&at.0, &recorded)?;
-        Ok(stands.map(|stands| format!("the submodule stays where it stands, {stands}")))
+        let commit = CommitId::parse(&to.id).map_err(unread)?;
+        if !submodules::is_to_be_updated(&at.0, path)? {
+            return Ok(SubmoduleAt::Nothing);
+        }
+        let was = from.map(|from| from.id.as_str());
+        submodules::behind(&folder, was, commit)
+            .map(|it| it.map_or(SubmoduleAt::Nothing, SubmoduleAt::Behind))
     }
 }
 

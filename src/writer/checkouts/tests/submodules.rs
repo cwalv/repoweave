@@ -1,9 +1,12 @@
 //! A checkout in which a submodule's commit changes, held against what git makes
-//! of the same in a copy, with submodules left where they stand.
+//! of the same in a copy: one that nobody is at work in comes along, any other is
+//! left where it stands.
 
 #[cfg(test)]
 mod tests {
     use super::super::*;
+    use crate::plan::snapshot;
+    use crate::whose::change::StoreAt;
     use crate::writer::on_disk::sample::copy;
 
     /// Where the submodule is, and what the person did in its folder.
@@ -36,7 +39,10 @@ mod tests {
         git(&source, &["init", "-q", "-b", "main"]);
         ["1", "2", "3"].map(|text| {
             write(&source, &[("f", text.as_bytes())]);
-            git(&source, &["add", "f"]);
+            if text == "2" {
+                write(&source, &[("comes", b"comes")]);
+            }
+            git(&source, &["add", "."]);
             git(&source, &["commit", "-q", "-m", text]);
             head(&source)
         })
@@ -147,6 +153,10 @@ mod tests {
             let of_git = weave.dir.join("by-git");
             copy(&at.0, &of_git);
             git(&of_git, &["merge", "-q", "--ff-only", to.as_str()]);
+            let follows = *named == CHECKED_OUT.0 && sides[1].is_some();
+            if follows {
+                check_out(&of_git);
+            }
 
             let before = all_of(&at.0);
             let own = of_the_submodule(&at.0);
@@ -162,7 +172,10 @@ mod tests {
             let went = weave.writer().write(&plan, &weave.typed("write")).this;
             went.unwrap();
             assert_eq!(all_of(&at.0), all_of(&of_git), "{named}");
-            assert_eq!(of_the_submodule(&at.0), own, "{named}");
+            match follows {
+                true => assert_eq!(status(&at.0), "", "{named}"),
+                false => assert_eq!(of_the_submodule(&at.0), own, "{named}"),
+            }
             assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
 
             undo(&weave);
@@ -175,15 +188,17 @@ mod tests {
                 now.0.sort();
             }
             assert_eq!(now, before, "{named}, back");
-            assert_eq!(of_the_submodule(&at.0), own, "{named}, back");
+            if !follows {
+                assert_eq!(of_the_submodule(&at.0), own, "{named}, back");
+            }
         }
     }
 
     #[test]
-    fn a_submodule_moves_as_git_has_it_and_back_with_its_folder_untouched() {
+    fn a_submodule_moves_as_git_has_it_and_back_and_one_at_work_in_is_untouched() {
         let folders = [
             (NOT_CHECKED_OUT, ""),
-            (CHECKED_OUT, "1 commit behind the recorded one"),
+            (CHECKED_OUT, ""),
             (EDITED, "1 commit behind the recorded one"),
             (WITH_A_COMMIT, "no branch, tag or remote's copy holds"),
             (ELSEWHERE, "1 commit beyond the recorded one"),
@@ -245,17 +260,14 @@ mod tests {
     }
 
     #[test]
-    fn what_is_told_of_a_submodule_is_of_where_both_plans_lead() {
+    fn a_submodule_comes_to_where_both_plans_lead() {
         let (_dir, weave) = made();
         let commits = source(&weave);
         let (at, to) = moves(&weave, Some(&commits[0]), Some(&commits[1]));
         check_out(&at.0);
         let now = weave.writer().snapshot();
-        let ends = [
-            (Some(&commits[2]), "2 commits behind"),
-            (Some(&commits[0]), ""),
-        ];
-        for (last, told) in ends {
+        for end in [&commits[2], &commits[0]] {
+            let last = Some(end);
             let then = head(&at.0);
             git(&at.0, &["checkout", "-q", "--detach", to.as_str()]);
             let last = commit(&at.0, last.map(String::as_str), &[("f", b"three")]);
@@ -279,9 +291,18 @@ mod tests {
             let Ok(Planned::Plan(both)) = first.and(&now, next) else {
                 panic!("no plan");
             };
-            let left = left_of(&both);
-            assert_eq!(left.len(), usize::from(!told.is_empty()), "{left:?}");
-            assert!(left.iter().all(|left| left.contains(told)), "{left:?}");
+            assert_eq!(left_of(&both), Vec::<String>::new());
+            let sub = snapshot::checkout_named(&CheckoutAt(at.0.join(FOLDER)));
+            let mut comes = both.changes().iter().filter_map(|change| match change {
+                Change::Checkout(it) if it.at == sub => Some(it),
+                _ => None,
+            });
+            let ends = comes.next().map(|it| {
+                let head = &it.head;
+                [&head.from, &head.to].map(|on| on.commit.as_str().to_owned())
+            });
+            let moves = (*end != commits[0]).then(|| [commits[0].clone(), end.clone()]);
+            assert_eq!(ends, moves);
         }
     }
 
@@ -377,27 +398,422 @@ mod tests {
         }
     }
 
-    /// The plan rests on none of it.
+    fn undone(weave: &Weave) -> Vec<String> {
+        let writer = weave.writer();
+        let kept = writer.finished(&weave.store("a")).unwrap();
+        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        let went = writer.write(&undo, &weave.typed("undo"));
+        went.this.unwrap();
+        went.left.iter().map(ToString::to_string).collect()
+    }
+
+    fn commits_in(sub: &Path) -> String {
+        write(sub, &[("own", b"a person's")]);
+        git(sub, &["add", "own"]);
+        git(sub, &["commit", "-q", "-m", "own"]);
+        head(sub)
+    }
+
     #[test]
-    fn a_commit_made_in_the_submodule_after_the_plan_keeps_nobody_from_writing_it() {
+    fn what_a_person_does_in_a_submodule_after_the_plan_has_it_stay_and_the_rest_go_on() {
         let (_dir, weave) = made();
         let commits = source(&weave);
         let (at, to) = moves(&weave, Some(&commits[0]), Some(&commits[1]));
         check_out(&at.0);
+        let sub = at.0.join(FOLDER);
+        let (rounds, theirs) = (std::cell::Cell::new(0), std::cell::RefCell::default());
+        let planner = |_: &snapshot::Snapshot<'_>, mut draft: Draft<CommitId>| {
+            rounds.set(rounds.get() + 1);
+            draft.brings(
+                at.clone(),
+                main_of_b(&weave),
+                to.clone(),
+                WriteBit::Writable,
+            );
+            Ok(Planned::Plan(draft))
+        };
+        let watch = Once(std::cell::Cell::new(false), &|| {
+            theirs.replace(commits_in(&sub));
+        });
+        let went = weave
+            .watched(&watch)
+            .write_planned(&planner, &weave.typed("write"));
+        assert!(matches!(went.this, Ok(Planned::Plan(Some(_)))), "{went:?}");
+        assert_eq!(rounds.get(), 2);
+        assert_eq!(head(&at.0), to.as_str());
+        assert_eq!(head(&sub), *theirs.borrow());
+        let left: Vec<_> = went.left.iter().map(ToString::to_string).collect();
+        assert!(left[0].contains("copy holds"), "{left:?}");
+        undone(&weave);
+        assert_eq!(head(&sub), *theirs.borrow());
+        assert_eq!(status(&at.0), format!("M {FOLDER}"));
+    }
+
+    /// Does it before the first effect.
+    struct Once<'t>(std::cell::Cell<bool>, &'t dyn Fn());
+
+    impl crate::writer::effects::Watch for Once<'_> {
+        fn before(&self, _: usize, _: &str, _: &[u32]) {
+            if !self.0.replace(true) {
+                self.1();
+            }
+        }
+
+        fn after(&self, _: usize) {}
+    }
+
+    #[test]
+    fn an_undo_leaves_a_submodule_that_a_person_is_at_work_in_since_and_takes_back_the_rest() {
+        let ways: [(Does<'_>, &str); 3] = [
+            (&|sub| drop(commits_in(sub)), "copy holds"),
+            (&|sub| write(sub, &[("new", b"theirs")]), "it holds edits"),
+            (
+                &|sub| drop(git(sub, &["switch", "-q", "-c", "theirs"])),
+                "on branch theirs",
+            ),
+        ];
+        for (does, told) in ways {
+            let (_dir, weave) = made();
+            let commits = source(&weave);
+            let (at, to) = moves(&weave, Some(&commits[0]), Some(&commits[1]));
+            check_out(&at.0);
+            let then = head(&at.0);
+            brought(&weave, &at, &to);
+            let sub = at.0.join(FOLDER);
+            assert_eq!(head(&sub), commits[1]);
+            does(&sub);
+            let own = of_the_submodule(&at.0);
+            let left = undone(&weave);
+            assert_eq!(head(&at.0), then, "{told}");
+            assert_eq!(of_the_submodule(&at.0), own, "{told}");
+            assert!(left.len() == 1 && left[0].contains(told), "{left:?}");
+        }
+    }
+
+    /// What a person reads of one that stays, and that the line there does it.
+    #[test]
+    fn a_submodule_stays_for_each_reason_in_words_that_can_be_printed_and_run() {
+        let stops = |sub: &Path| {
+            git(sub, &["switch", "-q", "-c", "side"]);
+            write(sub, &[("f", b"side")]);
+            git(sub, &["commit", "-q", "-a", "-m", "side"]);
+            git(sub, &["checkout", "-q", "--detach", "main~2"]);
+            let mut picks = crate::git::git_command_in_test();
+            write(sub, &[("f", b"other")]);
+            git(sub, &["commit", "-q", "-a", "-m", "other"]);
+            picks.args(["cherry-pick", "side"]).current_dir(sub);
+            assert!(!picks.output().unwrap().status.success());
+        };
+        let ways: [(Does<'_>, &str, &str); 5] = [
+            (
+                &|sub| drop(git(sub, &["switch", "-q", "-c", "theirs"])),
+                "stays on branch theirs, 1 commit behind the recorded one. To move it: ",
+                "",
+            ),
+            (
+                &|sub| write(sub, &[("new", b"theirs")]),
+                "stays 1 commit behind the recorded one, for it holds edits. To move it: ",
+                "?? new",
+            ),
+            (
+                &|sub| drop(commits_in(sub)),
+                "stays parted from the recorded one, 1 commit beyond it and 1 commit behind it, \
+                 for no branch, tag or remote's copy holds ",
+                "",
+            ),
+            (
+                &stops,
+                "1 commit behind it, for a cherry-pick is stopped in it. How it ends: ",
+                "UU f",
+            ),
+            (
+                &|sub| {
+                    let of = ["rev-parse", "--path-format=absolute", "--git-path", "info"];
+                    let info = PathBuf::from(git(sub, &of));
+                    write(&info, &[("exclude", b"comes\n")]);
+                    write(sub, &[("comes", b"theirs")]);
+                },
+                "the submodule stays: comes: a file that git doesn't track stands there",
+                "",
+            ),
+        ];
+        for (does, told, own) in ways {
+            for bit in [WriteBit::Writable, WriteBit::ReadOnly] {
+                let (_dir, weave) = made();
+                let commits = source(&weave);
+                let (at, to) = moves(&weave, Some(&commits[0]), Some(&commits[1]));
+                check_out(&at.0);
+                let sub = at.0.join(FOLDER);
+                does(&sub);
+                let before = of_the_submodule(&at.0);
+                let plan = weave.plan(|draft| {
+                    let (at, to) = (at.clone(), to.clone());
+                    draft.brings(at, main_of_b(&weave), to, bit);
+                });
+                let left = left_of(&plan);
+                assert!(left.len() == 1 && left[0].contains(told), "{left:?}");
+                let lines: Vec<_> = left[0].lines().collect();
+                let records = "Until then git commit --all in ";
+                let is_ignored = told.contains("git doesn't track");
+                let says_so = lines.get(1).is_some_and(|line| line.starts_with(records));
+                let is_writable = bit == WriteBit::Writable && !is_ignored;
+                assert_eq!(says_so, is_writable, "{left:?}");
+                let went = weave.writer().write(&plan, &weave.typed("write")).this;
+                went.unwrap();
+                assert_eq!(of_the_submodule(&at.0), before, "{told}");
+                assert_eq!(status(&sub), own, "{told}");
+                let Some((_, run)) = lines[0].split_once(": git -C ") else {
+                    assert!(is_ignored, "{left:?}");
+                    continue;
+                };
+                let run = format!("git -C {run}").replace("<branch>", "kept");
+                let ran = std::process::Command::new("sh").args(["-c", &run]).output();
+                assert!(ran.unwrap().status.success(), "{run}");
+                if run.contains("checkout --detach") {
+                    assert_eq!(head(&sub), commits[1], "{told}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_submodule_comes_along_from_a_commit_that_only_its_member_records() {
+        let (_dir, weave) = made();
+        let commits = source(&weave);
+        let (at, to) = moves(&weave, Some(&commits[1]), Some(&commits[0]));
+        check_out(&at.0);
+        let sub = at.0.join(FOLDER);
+        let refs = git(&sub, &["for-each-ref", "--format=delete %(refname)"]);
+        for line in refs.lines() {
+            let name = line.strip_prefix("delete ").unwrap();
+            git(&sub, &["update-ref", "--no-deref", "-d", name]);
+        }
+        brought(&weave, &at, &to);
+        assert_eq!(head(&sub), commits[0]);
+        assert_eq!(undone(&weave), Vec::<String>::new());
+        assert_eq!(head(&sub), commits[1]);
+    }
+
+    #[test]
+    fn a_submodule_that_git_is_told_not_to_update_stays_with_no_line() {
+        let (_dir, weave) = made();
+        let commits = source(&weave);
+        let (at, to) = moves(&weave, Some(&commits[0]), Some(&commits[1]));
+        check_out(&at.0);
+        git(&at.0, &["config", "submodule.sub.update", "none"]);
+        let own = of_the_submodule(&at.0);
         let Planned::Plan(plan) = plan_to(&weave, &at, &to) else {
             panic!("no plan");
         };
-        let sub = at.0.join(FOLDER);
-        write(&sub, &[("own", b"a person's")]);
-        git(&sub, &["add", "own"]);
-        git(&sub, &["commit", "-q", "-m", "own"]);
-        let (theirs, own) = (head(&sub), of_the_submodule(&at.0));
+        assert_eq!(left_of(&plan), Vec::<String>::new());
+        assert_eq!(plan.changes().len(), 1);
+        brought(&weave, &at, &to);
+        assert_eq!(of_the_submodule(&at.0), own);
+    }
+
+    /// The clone "b" with a submodule that has one of its own, both of which its
+    /// next commit moves, and the commits they come from and go to.
+    fn nested(weave: &Weave) -> (CheckoutAt, CommitId, [[String; 2]; 2]) {
+        let inner = source(weave);
+        let outer = weave.dir.join("outer");
+        std::fs::create_dir(&outer).unwrap();
+        git(&outer, &["init", "-q", "-b", "main"]);
+        let allow = ["-c", "protocol.file.allow=always"];
+        let add = |at: &Path, from: &str| {
+            let from = weave.dir.join(from);
+            let add = ["submodule", "-q", "add", from.to_str().unwrap(), FOLDER];
+            git(at, &[&allow[..], &add].concat());
+        };
+        let records = |at: &Path, commit: &str| {
+            git(&at.join(FOLDER), &["checkout", "-q", commit]);
+            git(at, &["commit", "-q", "-a", "-m", "records"]);
+            head(at)
+        };
+        add(&outer, "source");
+        let of_outer = [0, 1].map(|n| records(&outer, &inner[n]));
+        let b = weave.dir.join("b");
+        add(&b, "outer");
+        let [then, to] = [0, 1].map(|n| records(&b, &of_outer[n]));
+        git(&b, &["reset", "-q", "--hard", &then]);
+        let all = ["submodule", "-q", "update", "--init", "--recursive"];
+        git(&b, &[&allow[..], &all].concat());
+        let to = CommitId::parse(&to).unwrap();
+        let [first, second, _] = inner;
+        (CheckoutAt(b), to, [of_outer, [first, second]])
+    }
+
+    #[test]
+    fn a_submodule_in_a_submodule_comes_along_and_goes_back() {
+        for (bit, both) in [(WriteBit::Writable, true), (WriteBit::ReadOnly, false)] {
+            let (_dir, weave) = made();
+            let (at, to, [of_outer, of_inner]) = nested(&weave);
+            let [outer, inner] = [FOLDER.to_owned(), format!("{FOLDER}/{FOLDER}")];
+            let [outer, inner] = [outer, inner].map(|folder| at.0.join(folder));
+            if !both {
+                write(&inner, &[("new", b"theirs")]);
+            }
+            let before = (all_of(&at.0), all_of(&outer), all_of(&inner));
+            let plan = weave.plan(|draft| {
+                draft.brings(at.clone(), main_of_b(&weave), to.clone(), bit);
+            });
+            weave
+                .writer()
+                .write(&plan, &weave.typed("write"))
+                .this
+                .unwrap();
+            // An edit in the inner one is one in the outer one too.
+            let n = usize::from(both);
+            assert_eq!(head(&outer), of_outer[n]);
+            assert_eq!(head(&inner), of_inner[n]);
+            let file = inner.join("f").metadata().unwrap();
+            assert!(!file.permissions().readonly());
+            assert_eq!(status(&at.0).is_empty(), both);
+            assert_eq!(undone(&weave), Vec::<String>::new());
+            let now = (all_of(&at.0), all_of(&outer), all_of(&inner));
+            assert_eq!(now, before);
+        }
+    }
+
+    #[test]
+    fn a_submodules_files_come_as_the_members_are_to_be() {
+        let (_dir, weave) = made();
+        let commits = source(&weave);
+        let (at, to) = moves(&weave, Some(&commits[0]), Some(&commits[1]));
+        check_out(&at.0);
+        let store = weave.store("b");
+        write(&at.0, &[("theirs", b"untracked")]);
+        let plan = weave.plan(|draft| {
+            let on = crate::plan::linked::On::None(store.clone(), to.clone());
+            draft.switches(at.clone(), main_of_b(&weave), on, WriteBit::ReadOnly);
+            draft.has_files(at.clone(), store.clone(), WriteBit::ReadOnly);
+        });
         let went = weave.writer().write(&plan, &weave.typed("write")).this;
         went.unwrap();
-        assert_eq!(head(&sub), theirs);
-        assert_eq!(of_the_submodule(&at.0), own);
-        undo(&weave);
-        assert_eq!(head(&sub), theirs);
-        assert_eq!(status(&at.0), format!("M {FOLDER}"));
+        let sub = at.0.join(FOLDER);
+        assert_eq!(head(&sub), commits[1]);
+        for file in [at.0.join("f"), sub.join("f")] {
+            assert!(file.metadata().unwrap().permissions().readonly());
+        }
+        undone(&weave);
+        assert_eq!(head(&sub), commits[0]);
+        for file in [at.0.join("f"), sub.join("f")] {
+            assert!(!file.metadata().unwrap().permissions().readonly());
+        }
+        assert_eq!(status(&at.0), "?? theirs");
+    }
+
+    /// The member of the workweave with the submodule at the first commit, its
+    /// clone "a" with its own copy, and a commit that has it at one that neither
+    /// has yet.
+    fn in_a_workweave(weave: &Weave) -> (CheckoutAt, CommitId, CommitId) {
+        let commits = source(weave);
+        let member = weave.member();
+        let beside_it = member.0.with_file_name("source");
+        std::fs::rename(weave.dir.join("source"), &beside_it).unwrap();
+        git(&member.0, &["switch", "-q", "--orphan", "with-sub"]);
+        let then = commit(&member.0, Some(&commits[0]), &[("f", b"one")]);
+        check_out(&member.0);
+        git(&weave.dir.join("a"), &["checkout", "-q", then.as_str()]);
+        check_out(&weave.dir.join("a"));
+        write(&beside_it, &[("f", b"4")]);
+        git(&beside_it, &["commit", "-q", "-a", "-m", "4"]);
+        let new = head(&beside_it);
+        let to = commit(&member.0, Some(&new), &[("f", b"two")]);
+        git(&member.0, &["reset", "-q", "--hard", then.as_str()]);
+        (member, to, CommitId::parse(&new).unwrap())
+    }
+
+    fn to_that(weave: &Weave, at: &CheckoutAt, to: &CommitId) -> Plan {
+        weave.plan(|draft| {
+            let on = BranchAt {
+                store: weave.store("a"),
+                branch: RawRefName::new("with-sub"),
+            };
+            draft.brings(at.clone(), on, to.clone(), WriteBit::Writable);
+        })
+    }
+
+    #[test]
+    fn a_commit_the_clones_copy_has_is_to_be_brought_and_one_held_nowhere_is_named() {
+        let (_dir, weave) = made();
+        let (at, to, new) = in_a_workweave(&weave);
+        let plan = to_that(&weave, &at, &to);
+        assert_eq!(plan.to_bring(), []);
+        let left = left_of(&plan);
+        let short = new.short();
+        let told = format!("for the recorded one, {short}, is held nowhere here and has to be");
+        assert!(left.len() == 1 && left[0].contains(&told), "{left:?}");
+
+        let a = weave.dir.join("a").join(FOLDER);
+        let fetch = ["fetch", "-q", "origin"];
+        git(&a, &fetch);
+        let plan = to_that(&weave, &at, &to);
+        assert_eq!(left_of(&plan), Vec::<String>::new());
+        let sub = at.0.join(FOLDER);
+        let of = |at: &Path| {
+            let dir = git(at, &["rev-parse", "--path-format=absolute", "--git-dir"]);
+            StoreAt(PathBuf::from(dir))
+        };
+        let expected = crate::plan::ToBring {
+            at: snapshot::checkout_named(&CheckoutAt(sub.clone())),
+            store: of(&sub),
+            commit: new.clone(),
+            from: of(&a),
+            follows: true,
+        };
+        assert_eq!(plan.to_bring(), [expected]);
+        assert!(
+            plan.to_string()
+                .contains(&format!("follows once it has {short}")),
+            "{plan}"
+        );
+        git(&sub, &["switch", "-q", "-c", "theirs"]);
+        let on_a_branch = to_that(&weave, &at, &to);
+        assert!(!on_a_branch.to_bring()[0].follows);
+        let left = left_of(&on_a_branch);
+        assert!(left[0].contains("on branch theirs"), "{left:?}");
+        git(&sub, &["checkout", "-q", "--detach"]);
+
+        let then = head(&sub);
+        let went = weave.writer().write(&plan, &weave.typed("write"));
+        went.this.unwrap();
+        assert_eq!(head(&sub), then);
+        let said = went.left[0].to_string();
+        assert!(
+            said.contains(&format!("the recorded commit {short}, which")),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_submodule_whose_recorded_commit_comes_to_be_in_conflict_stays_with_no_line() {
+        let (_dir, weave) = made();
+        let commits = source(&weave);
+        let (at, to) = moves(&weave, Some(&commits[0]), Some(&commits[1]));
+        check_out(&at.0);
+        let before = (all_of(&at.0), of_the_submodule(&at.0));
+        let stage = |id: &String| {
+            Some(Tracked {
+                mode: "160000".to_owned(),
+                id: id.clone(),
+            })
+        };
+        let stages = [stage(&commits[0]), stage(&commits[1]), stage(&commits[2])];
+        let otherwise = Otherwise {
+            conflicts: BTreeMap::from([(FOLDER.into(), stages)]),
+            ..Otherwise::default()
+        };
+        let planned = plan_otherwise(&weave, &at, &to, &otherwise);
+        let Planned::Plan(plan) = planned else {
+            panic!("{planned:?}");
+        };
+        assert_eq!(left_of(&plan), Vec::<String>::new());
+        assert_eq!(plan.changes().len(), 1);
+        let went = weave.writer().write(&plan, &weave.typed("write")).this;
+        went.unwrap();
+        assert_eq!(status(&at.0), format!("UU {FOLDER}"));
+        assert_eq!(of_the_submodule(&at.0), before.1);
+        undone(&weave);
+        assert_eq!((all_of(&at.0), of_the_submodule(&at.0)), before);
     }
 }

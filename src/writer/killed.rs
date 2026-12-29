@@ -61,6 +61,7 @@ mod tests {
     const STORES: &str = "stores";
     const TURNED: &str = "turned";
     const SUBMODULES: &str = "submodules";
+    const FOLLOWS: &str = "follows";
     const BESIDE: &str = "beside";
     const UNTRACKED: &str = "untracked";
     const FOLDERS: &str = "folders";
@@ -307,7 +308,7 @@ mod tests {
         if name == STORES {
             return weave.plan(|draft| weave.sample_of_stores(draft));
         }
-        if [TURNED, SUBMODULES].contains(&name) {
+        if [TURNED, SUBMODULES, FOLLOWS].contains(&name) {
             let otherwise = Otherwise::default;
             return weave.plan(|draft| weave.brings_clone(draft, "b", name, otherwise()));
         }
@@ -564,6 +565,7 @@ mod tests {
                     STORES,
                     TURNED,
                     SUBMODULES,
+                    FOLLOWS,
                     BESIDE,
                     UNTRACKED,
                     INDEX_ALONE,
@@ -587,6 +589,7 @@ mod tests {
                             goes(["committed", "ours"])
                         }
                         UNTRACKED => goes(["committed", "untracked"]),
+                        FOLLOWS => goes(["straight", FOLLOWS]),
                         plan if plan.starts_with(DRIFTED) => goes(["moved", "new"]),
                         _ if has_bits => self.weave.turns_write_bits(),
                         _ => self.weave.goes_and_comes_in_the_clones(),
@@ -665,6 +668,9 @@ mod tests {
             assert!(sides.iter().all(|now| now == side), "{at}: {sides:?}");
             if self.changes.iter().any(|it| Kind::of(it) == Kind::Bits) {
                 assert_eq!(self.weave.with_another_bit_than_f(), [], "{at}");
+            }
+            if self.plan == FOLLOWS {
+                submodules::tests::are_at(&self.weave, side, at);
             }
             if self.plan == SUBMODULES {
                 submodules::tests::are_untouched(&self.weave, at);

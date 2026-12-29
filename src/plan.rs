@@ -13,8 +13,8 @@ pub mod snapshot;
 use crate::state_file::OwnFile;
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    CommitId, Files, FilesOnDisk, OnCommit, OnDisk, Place, Places, Stages, Stands, Tracked, TreeId,
-    WriteBit,
+    CommitId, Files, FilesOnDisk, OnCommit, OnDisk, Place, Places, Stages, Stands, SubmoduleAt,
+    Tracked, TreeId, WriteBit,
 };
 use crate::whose::change::{
     BranchAt, CheckoutAt, ConfigAt, EntryAt, LineAt, PathAt, RecordAt, RefAt, RegionAt,
@@ -341,7 +341,8 @@ impl<C> OfCheckout<C> {
             Place::Committed(_) | Place::Submodule(_) => false,
             Place::Named(_) | Place::InConflict { .. } => true,
         });
-        beside.flat_map(Place::texts)
+        let texts = beside.flat_map(Place::texts);
+        texts.filter(|text| !text.is_submodule())
     }
 
     /// Why it can't be written where it stays on its commit: nobody merged
@@ -407,6 +408,7 @@ impl Otherwise {
             Some(is) => Place::Named(is),
             None => Place::Committed(committed),
         };
+        let comes_to_be_in_conflict_alone = !self.taken_up.contains_key(path);
         let from = named(self.taken_up.get(path).cloned(), from);
         let stages = self.conflicts.get(path);
         let to = match (stages, to) {
@@ -421,6 +423,10 @@ impl Otherwise {
         };
         let places = [from, to];
         let texts = || places.iter().flat_map(Place::texts);
+        if comes_to_be_in_conflict_alone && texts().all(Tracked::is_submodule) {
+            let [from, to] = places;
+            return Ok([Place::Submodule(from.index().cloned()), to]);
+        }
         if texts().any(Tracked::is_submodule) {
             let why = "rwv can't take up a submodule that is ready to commit or in conflict, nor \
                        leave one so, yet";
@@ -468,7 +474,7 @@ impl Otherwise {
 /// Why a submodule in `paths` can't change: the folder that stays the submodule's
 /// own would have to make room for files, or files for it.
 fn changes_places_with_a_submodule(paths: &BTreeMap<TreePath, [Place; 2]>) -> Option<String> {
-    let is = |place: &Place| matches!(place, Place::Submodule(_));
+    let is = Place::is_a_submodules;
     paths.iter().find_map(|(path, sides)| {
         if !sides.iter().any(is) {
             return None;
@@ -492,18 +498,150 @@ fn changes_places_with_a_submodule(paths: &BTreeMap<TreePath, [Place; 2]>) -> Op
     })
 }
 
-/// What the files won't be as `changes` have the commit: submodules whose entries
-/// move, and names no file here can have, which git then calls deleted. No plan
-/// relies on it, for it keeps no entry from moving.
-fn left_beside<C>(weave: &Snapshot<'_>, changes: &[Change<C>]) -> Vec<Left> {
-    let mut left = Vec::new();
+/// A submodule whose recorded commit changes, by what becomes of its checkout.
+enum OfSubmodule<C> {
+    Nothing,
+    Comes(OfCheckout<C>),
+    Stays(Option<String>, Option<ToBring>),
+}
+
+/// What becomes of the submodule at `path` of what `it` changes. One that a person
+/// is at work in stays, and no plan relies on that, for it keeps no entry from
+/// moving.
+fn submodule<C: LeadsTo>(
+    asking: &Snapshot<'_>,
+    it: &OfCheckout<C>,
+    path: &TreePath,
+    sides: [Option<&Tracked>; 2],
+) -> Result<OfSubmodule<C>, Unread> {
+    let Some(at) = folder_of(it, path) else {
+        return Ok(OfSubmodule::Nothing);
+    };
+    let recorded = |id: &str| CommitId::parse(id).ok();
+    let (store, commit) = match (asking.is_brought_alone(&at), sides[1]) {
+        (Some(store), Some(to)) => (store.clone(), recorded(&to.id)),
+        _ => match asking.submodule_at(&it.at, path, sides) {
+            SubmoduleAt::Nothing => return Ok(OfSubmodule::Nothing),
+            SubmoduleAt::Apart(why) => return Ok(OfSubmodule::Stays(Some(why), None)),
+            SubmoduleAt::Behind(it_is) => {
+                let stays = it_is.stays.map(|why| match it.bit {
+                    WriteBit::Writable => format!(
+                        "{why}\nUntil then git commit --all in {} records the commit it stands on",
+                        it.at
+                    ),
+                    WriteBit::ReadOnly => why,
+                });
+                let to_bring = it_is.lies_in.map(|from| ToBring {
+                    at: at.clone(),
+                    store: it_is.store.clone(),
+                    commit: it_is.commit.clone(),
+                    from,
+                    follows: stays.is_none(),
+                });
+                if stays.is_some() || to_bring.is_some() {
+                    return Ok(OfSubmodule::Stays(stays, to_bring));
+                }
+                (it_is.store, Some(it_is.commit))
+            }
+        },
+    };
+    let Some(to) = commit.and_then(|commit| C::of(Commit::There(commit))) else {
+        return Ok(OfSubmodule::Nothing);
+    };
+    let stays = |why| OfSubmodule::Stays(Some(format!("the submodule stays: {why}")), None);
+    let head = snapshot::head_named(&HeadAt::Lone(store));
+    let from = match alone_on::<C>(asking, &at, &head)? {
+        Ok(from) if from == to => return Ok(OfSubmodule::Nothing),
+        Ok(from) => from,
+        Err(why) => return Ok(stays(why)),
+    };
+    if let Some(why) = asking.keeps_from_switching(&at, head.store())? {
+        return Ok(stays(why));
+    }
+    let ends = [head.with(from), head.with(to)];
+    let brought = taken_there(asking, at, head.store(), ends, &Otherwise::default())?;
+    Ok(match brought {
+        Ok(brought) => OfSubmodule::Comes(OfCheckout {
+            bit: it.bit,
+            ..brought
+        }),
+        Err(why) => stays(why),
+    })
+}
+
+fn folder_of<C>(it: &OfCheckout<C>, path: &TreePath) -> Option<CheckoutAt> {
+    let at = it.at.0.join(path.on_disk().ok()?);
+    Some(snapshot::checkout_named(&CheckoutAt(at)))
+}
+
+fn checkouts_in<C>(changes: &[Change<C>]) -> BTreeSet<CheckoutAt> {
+    let checkouts = changes.iter().filter_map(|change| match change {
+        Change::Checkout(it) => Some(it.at.clone()),
+        _ => None,
+    });
+    checkouts.collect()
+}
+
+/// Have the submodules of the checkouts in `changes` come along, and those in them.
+fn with_submodules<C: LeadsTo>(
+    asking: &Snapshot<'_>,
+    changes: &mut Vec<Change<C>>,
+) -> Result<(), Unread> {
+    let mut given = checkouts_in(changes);
+    let mut next = 0;
+    while next < changes.len() {
+        let mut come = Vec::new();
+        if let Change::Checkout(it) = &changes[next] {
+            for (path, sides) in &it.paths {
+                let [Place::Submodule(from), Place::Submodule(to)] = sides else {
+                    continue;
+                };
+                if folder_of(it, path).is_none_or(|at| given.contains(&at)) {
+                    continue;
+                }
+                let sides = [from.as_ref(), to.as_ref()];
+                if let OfSubmodule::Comes(brought) = submodule(asking, it, path, sides)? {
+                    given.insert(brought.at.clone());
+                    come.push(Change::Checkout(brought));
+                }
+            }
+        }
+        changes.extend(come);
+        next += 1;
+    }
+    Ok(())
+}
+
+/// What the files won't be as `changes` have the commit: submodules that don't come
+/// along, and names no file here can have, which git then calls deleted.
+fn left_beside<C: LeadsTo>(
+    weave: &Snapshot<'_>,
+    changes: &[Change<C>],
+) -> Result<(Vec<Left>, Vec<ToBring>), Unread> {
+    let given = checkouts_in(changes);
+    let (mut left, mut to_bring) = (Vec::new(), Vec::new());
     for change in changes {
         let Change::Checkout(it) = change else {
             continue;
         };
-        for (path, [_, to]) in &it.paths {
+        for (path, [from, to]) in &it.paths {
             let why = match (to, path.on_disk()) {
-                (Place::Submodule(to), _) => weave.submodule_stays(&it.at, path, to.as_ref()),
+                (Place::Submodule(to), _) => {
+                    if folder_of(it, path).is_some_and(|at| given.contains(&at)) {
+                        continue;
+                    }
+                    let from = match from {
+                        Place::Submodule(from) => from.as_ref(),
+                        _ => None,
+                    };
+                    match submodule(weave, it, path, [from, to.as_ref()])? {
+                        OfSubmodule::Nothing | OfSubmodule::Comes(_) => None,
+                        OfSubmodule::Stays(why, lacks) => {
+                            to_bring.extend(lacks);
+                            why
+                        }
+                    }
+                }
                 (to, Err(why)) if to.index().is_some() => Some(why.to_string()),
                 _ => None,
             };
@@ -514,7 +652,7 @@ fn left_beside<C>(weave: &Snapshot<'_>, changes: &[Change<C>]) -> Vec<Left> {
             left.extend(why.map(|why| Left { thing, why }));
         }
     }
-    left
+    Ok((left, to_bring))
 }
 
 /// Where a file or a link stands that no commit has, by who writes it.
@@ -709,6 +847,19 @@ impl fmt::Debug for Bytes {
 pub struct Left {
     pub thing: Thing,
     pub why: String,
+}
+
+/// A submodule whose store hasn't the commit it's to be recorded at, which its
+/// clone's copy on this disk has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToBring {
+    pub at: CheckoutAt,
+    pub store: StoreAt,
+    pub commit: CommitId,
+    pub from: StoreAt,
+    /// Whether a plan made once it's brought has the submodule come along. One that
+    /// wouldn't is among what is [`left`](Plan::left), with why.
+    pub follows: bool,
 }
 
 /// What only the person can say, with what they can type or do to say it.
@@ -919,6 +1070,7 @@ pub struct Plan<C: LeadsTo = CommitId> {
     changes: Vec<Change<C>>,
     relies_on: Vec<Relied>,
     left: Vec<Left>,
+    to_bring: Vec<ToBring>,
     afterwards: Vec<Afterwards<C>>,
 }
 
@@ -1116,6 +1268,7 @@ fn following<C: LeadsTo>(
         led.insert(thing);
         changes.extend((!stays).then_some(change));
     }
+    with_submodules(asking, &mut changes)?;
     for (at, (store, to)) in bits {
         match bits::made(asking, &at, &store, to, &changes)? {
             Ok((it, named)) => {
@@ -1141,12 +1294,14 @@ fn following<C: LeadsTo>(
         return Ok(Planned::Refused(why));
     }
     let (relies_on, by_the_one_before) = asking.relied_on();
-    left.extend(left_beside(asking, &changes));
+    let (beside, to_bring) = left_beside(asking, &changes)?;
+    left.extend(beside);
     let plan = Plan {
         to_make: draft.to_make,
         changes,
         relies_on,
         left,
+        to_bring,
         afterwards,
     };
     Ok(Planned::Plan(Following {
@@ -1718,6 +1873,25 @@ fn beside_bits<C>(changes: &[Change<C>]) -> Option<String> {
     })
 }
 
+/// The checkouts on no branch in `changes` that are submodules of others there.
+fn submodules_in(changes: &[Change]) -> BTreeSet<CheckoutAt> {
+    let checkouts = || {
+        changes.iter().filter_map(|change| match change {
+            Change::Checkout(it) => Some(it),
+            _ => None,
+        })
+    };
+    let recorded = checkouts().flat_map(|it| {
+        let paths = it.paths.iter();
+        let paths = paths.filter(|(_, sides)| sides.iter().all(Place::is_a_submodules));
+        paths.filter_map(|(path, _)| folder_of(it, path))
+    });
+    let recorded: BTreeSet<CheckoutAt> = recorded.collect();
+    let alone = checkouts().filter(|it| !it.switches() && it.head.to.branch.is_none());
+    let alone = alone.map(|it| it.at.clone());
+    alone.filter(|at| recorded.contains(at)).collect()
+}
+
 /// The plan that takes `changes` back and does without `left`. What they relied
 /// on was so before they were made, so it asks anew.
 pub fn taking_back(
@@ -1731,6 +1905,7 @@ pub fn taking_back(
         _ => None,
     });
     let mut linked: BTreeSet<PathBuf> = linked.collect();
+    let came_along = submodules_in(&changes);
     let refs = changes.iter().filter_map(|change| match change {
         Change::Ref(it) => Some(it.clone().reversed()),
         _ => None,
@@ -1753,6 +1928,8 @@ pub fn taking_back(
             Change::Checkout(it) if it.switches() => {
                 as_it_led.extend(asking.is_still_on(it)?);
             }
+            // A person may be at work in it since, and then the rest goes back.
+            Change::Checkout(it) if came_along.contains(&it.at) => continue,
             Change::Checkout(it) => drop(asking.in_use(&it.moves())?),
             Change::File(_) | Change::Part(_) => {}
             Change::Bits(it) => {
@@ -1811,12 +1988,16 @@ pub fn taking_back(
             }
         }
     }
-    left.extend(left_beside(&asking, &back));
+    with_submodules(&asking, &mut back)?;
+    let relies_on = as_it_led.into_iter().chain(asking.relied_on().0).collect();
+    let (beside, to_bring) = left_beside(&asking, &back)?;
+    left.extend(beside);
     Ok(Plan {
         to_make: (),
-        relies_on: as_it_led.into_iter().chain(asking.relied_on().0).collect(),
+        relies_on,
         changes: back,
         left,
+        to_bring,
         afterwards: Vec::new(),
     })
 }
@@ -1865,6 +2046,24 @@ impl<C: LeadsTo> Plan<C> {
         &self.left
     }
 
+    pub fn to_bring(&self) -> &[ToBring] {
+        &self.to_bring
+    }
+
+    /// What is left where the plan is written as it is, with nothing brought.
+    pub(crate) fn left_as_it_is(&self) -> Vec<Left> {
+        let follow = self.to_bring.iter().filter(|it| it.follows);
+        let follow = follow.map(|it| Left {
+            thing: Thing::Checkout(it.at.clone()),
+            why: format!(
+                "the submodule stays, for its store hasn't the recorded commit {}, which {} has",
+                it.commit.short(),
+                it.from
+            ),
+        });
+        self.left.iter().cloned().chain(follow).collect()
+    }
+
     pub fn afterwards(&self) -> &[Afterwards<C>] {
         &self.afterwards
     }
@@ -1888,8 +2087,8 @@ impl<C: LeadsTo> Plan<C> {
         next: Following<C>,
     ) -> Result<Planned<Self>, Unread> {
         let next = next.plan;
-        let mut on_the_way = left_beside(weave, &self.changes);
-        on_the_way.extend(left_beside(weave, &next.changes));
+        let (mut on_the_way, _) = left_beside(weave, &self.changes)?;
+        on_the_way.extend(left_beside(weave, &next.changes)?.0);
         for change in next.changes {
             let kind = std::mem::discriminant::<Change<C>>;
             let same =
@@ -1912,7 +2111,9 @@ impl<C: LeadsTo> Plan<C> {
         self.to_make = next.to_make;
         self.left.extend(next.left);
         self.left.retain(|left| !on_the_way.contains(left));
-        self.left.extend(left_beside(weave, &self.changes));
+        let (beside, to_bring) = left_beside(weave, &self.changes)?;
+        self.left.extend(beside);
+        self.to_bring = to_bring;
         self.afterwards.extend(next.afterwards);
         if let Err(why) = afterwards::in_order(&mut self.afterwards) {
             return Ok(Planned::Refused(why));
@@ -1982,6 +2183,7 @@ impl Plan<Commit> {
             changes,
             relies_on: relies_on.chain(asking.relied_on().0).collect(),
             left: self.left,
+            to_bring: self.to_bring,
             afterwards: afterwards
                 .map(|it| it.map(&|commit: Commit| commit.once_made(made)))
                 .collect(),
@@ -2156,6 +2358,9 @@ impl<C: LeadsTo> fmt::Display for Plan<C> {
         }
         for left in &self.left {
             writeln!(f, "left: {left}")?;
+        }
+        for it in self.to_bring.iter().filter(|it| it.follows) {
+            writeln!(f, "{} follows once it has {}", it.at, it.commit.short())?;
         }
         for afterwards in &self.afterwards {
             writeln!(f, "afterwards: {afterwards}")?;

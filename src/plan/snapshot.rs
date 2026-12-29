@@ -8,7 +8,7 @@ use crate::path_spelling::CanonicalPath;
 use crate::tree_path::TreePath;
 use crate::vcs::{
     AtCheckout, AtPlace, Bits, CommitId, ConfigFile, Files, ListedRefs, Look, Paths, Place, Places,
-    RawRefName, ReadsCheckouts, Stand, StandingRefs, Tracked, Untouched, WriteBit,
+    RawRefName, ReadsCheckouts, Stand, StandingRefs, SubmoduleAt, Tracked, Untouched, WriteBit,
 };
 use crate::whose::change::{CheckoutAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::{unread, Answers, Fact, Question, Unread, WhyUnread};
@@ -694,16 +694,27 @@ impl<'w> Snapshot<'w> {
         Some(WhyUnread::CouldNotRead(why.to_owned()))
     }
 
-    /// What to tell a person of the submodule at `path` once it's recorded at
-    /// `to`. It isn't noted as asked.
-    pub(super) fn submodule_stays(
+    /// How the submodule at `path` stands to being recorded at the second of `sides`.
+    /// It isn't noted as asked.
+    pub(super) fn submodule_at(
         &self,
         at: &CheckoutAt,
         path: &TreePath,
-        to: Option<&Tracked>,
-    ) -> Option<String> {
-        let stays = self.sources.files.submodule_stays(at, path, to);
-        stays.unwrap_or_else(|e| Some(format!("where the submodule stands can't be read: {e:#}")))
+        sides: [Option<&Tracked>; 2],
+    ) -> SubmoduleAt {
+        let stands = self.sources.files.submodule_at(at, path, sides);
+        stands.unwrap_or_else(|e| {
+            SubmoduleAt::Apart(format!("where the submodule stands can't be read: {e:#}"))
+        })
+    }
+
+    /// The store of the checkout at `at`, which is on no branch and which a plan
+    /// before this one brings along.
+    pub(super) fn is_brought_alone(&self, at: &CheckoutAt) -> Option<&StoreAt> {
+        self.by_plan.iter().find_map(|thing| match thing {
+            Thing::Ref(RefAt::Head { store, checkout }) if checkout == at => Some(store),
+            _ => None,
+        })
     }
 
     /// The mode of what [`content_of`](Self::content_of) found at `at`.

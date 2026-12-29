@@ -56,7 +56,8 @@ pub use capability::{
 };
 pub use checkouts::{
     Bit, Bits, Files, FilesOnDisk, MakesCommits, OnDisk, Paths, Place, Places, ReadsCheckouts,
-    Stages, Stand, Stands, ToMake, Tracked, WriteBit, WritesCheckouts,
+    Stages, Stand, Stands, SubmoduleAt, SubmoduleBehind, ToMake, Tracked, WriteBit,
+    WritesCheckouts,
 };
 pub use clone_at::{AtPlace, CloneSeen, LinkText, Linked, LinkedAt, Look, StoreSeen, WholeClones};
 pub use config_file::ConfigFile;
@@ -3547,6 +3548,27 @@ pub struct NestedStanding {
 }
 
 impl NestedStanding {
+    /// Where it stands, seen from the recorded commit.
+    pub(crate) fn distance(&self) -> String {
+        let commits = |n: usize| match n {
+            1 => "1 commit".to_owned(),
+            n => format!("{n} commits"),
+        };
+        match self.apart {
+            Some((0, behind)) => format!("{} behind the recorded one", commits(behind)),
+            Some((beyond, 0)) => format!("{} beyond the recorded one", commits(beyond)),
+            Some((beyond, behind)) => format!(
+                "parted from the recorded one, {} beyond it and {} behind it",
+                commits(beyond),
+                commits(behind)
+            ),
+            None => format!(
+                "at {}, and its store lacks the recorded one",
+                self.at.short()
+            ),
+        }
+    }
+
     /// Whether the recorded commit has all that this one has.
     pub fn is_behind(&self) -> bool {
         matches!(self.apart, Some((0, _)))
@@ -3572,25 +3594,7 @@ impl NestedStanding {
 
 impl std::fmt::Display for NestedStanding {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let commits = |n: usize| match n {
-            1 => "1 commit".to_owned(),
-            n => format!("{n} commits"),
-        };
-        match self.apart {
-            Some((0, behind)) => write!(f, "{} behind the recorded one", commits(behind))?,
-            Some((beyond, 0)) => write!(f, "{} beyond the recorded one", commits(beyond))?,
-            Some((beyond, behind)) => write!(
-                f,
-                "parted from the recorded one, {} beyond it and {} behind it",
-                commits(beyond),
-                commits(behind)
-            )?,
-            None => write!(
-                f,
-                "at {}, and its store lacks the recorded one",
-                self.at.short()
-            )?,
-        }
+        write!(f, "{}", self.distance())?;
         if let Some(op) = self.stopped {
             return write!(f, "; a {} is in progress in it", op.operation());
         }

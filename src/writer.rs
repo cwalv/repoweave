@@ -561,7 +561,7 @@ impl<'a> Writer<'a> {
         };
         Went {
             before,
-            left: plan.left().to_vec(),
+            left: plan.left_as_it_is(),
             this,
             goes_on,
         }
@@ -591,7 +591,7 @@ impl<'a> Writer<'a> {
             let now = self.snapshot();
             let Looked { planned, asked } = plan::looked(&now, planner);
             let left = match &planned {
-                Ok(Planned::Plan(plan)) => plan.left().to_vec(),
+                Ok(Planned::Plan(plan)) => plan.left_as_it_is(),
                 _ => Vec::new(),
             };
             let planned = match planned {
@@ -743,7 +743,11 @@ impl<'a> Writer<'a> {
             changes: plan.changes().to_vec(),
             on_disk: Vec::new(),
             relies_on: plan.relies_on().iter().map(ToString::to_string).collect(),
-            left: plan.left().iter().map(ToString::to_string).collect(),
+            left: plan
+                .left_as_it_is()
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
             afterwards: plan.afterwards().iter().map(|it| it.act.clone()).collect(),
             goes_on_from: typed.goes_on_from.clone(),
             git: Vec::new(),

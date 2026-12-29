@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use submodules::Keeps;
 
 mod argv;
 mod backup;
@@ -65,6 +66,7 @@ mod restore_plan_tests;
 mod rwv_ref;
 mod scratch;
 mod store_view;
+mod submodules;
 mod topology;
 mod untouched;
 mod view;
@@ -4712,66 +4714,7 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
         workspace: &Path,
         submodule: &RecordedSubmodule,
     ) -> Result<Option<crate::vcs::NestedStanding>, VcsError> {
-        let dest = workspace.join(&submodule.path);
-        if dest.join(".git").symlink_metadata().is_err() {
-            return Ok(None);
-        }
-        let of_head = ["rev-parse", "--verify", "-q", "HEAD"];
-        let head = GitVcs::run_trimmed(of_head, &dest)?;
-        if head == submodule.commit.as_str() {
-            return Ok(None);
-        }
-        let commit = format!("{}^{{commit}}", submodule.commit);
-        let held = GitVcs::run(
-            ["-c", "protocol.allow=never", "cat-file", "-e", &commit],
-            &dest,
-        );
-        let apart = match held {
-            Ok(_) => {
-                let sides = format!("{head}...{}", submodule.commit);
-                let count = [
-                    "-c",
-                    "protocol.allow=never",
-                    "rev-list",
-                    "--left-right",
-                    "--count",
-                    &sides,
-                ];
-                let printed = GitVcs::run_trimmed(count, &dest)?;
-                let counts = printed.split_once('\t').and_then(|(beyond, behind)| {
-                    Some((beyond.parse().ok()?, behind.parse().ok()?))
-                });
-                Some(counts.ok_or_else(|| {
-                    let args = count.iter().map(|s| (*s).to_owned()).collect();
-                    VcsError::command_failed(args, &dest, format!("no two counts in {printed:?}"))
-                })?)
-            }
-            Err(_) => None,
-        };
-        let git_dir = git_dir_link(&dest).map(|link| match link {
-            GitDirLink::Owned(dir) | GitDirLink::Linked(dir) => dir,
-        });
-        let git_dir = git_dir.as_deref();
-        let in_the_way = match apart {
-            Some(_) => carry_plan::standing_in_the_way(&dest, &submodule.commit)?,
-            None => BTreeSet::new(),
-        };
-        let is_named = is_held_by(&["refs/heads", "refs/tags", "refs/remotes"], &head, &dest)?
-            || git_dir
-                .and_then(canonical_copy_of)
-                .filter(|copy| copy.is_dir())
-                .is_some_and(|copy| {
-                    is_held_by(&["refs/tags", "refs/remotes"], &head, &copy).unwrap_or(false)
-                });
-        Ok(Some(crate::vcs::NestedStanding {
-            at: commit_id_printed(&head, &of_head, &dest)?,
-            apart,
-            in_the_way: in_the_way.into_iter().collect(),
-            is_named,
-            stopped: git_dir
-                .and_then(view::marker)
-                .and_then(crate::vcs::StoppedKind::mid_operation),
-        }))
+        submodules::standing(&workspace.join(&submodule.path), &submodule.commit)
     }
 
     fn follow(
@@ -4788,12 +4731,7 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
         if head == submodule.commit.as_str() {
             return Ok(SubmoduleFollow::Standing);
         }
-        let commit = format!("{}^{{commit}}", submodule.commit);
-        let held = GitVcs::run(
-            ["-c", "protocol.allow=never", "cat-file", "-e", &commit],
-            &dest,
-        )
-        .is_ok()
+        let held = submodules::has(&dest, &submodule.commit)
             || module_data_holds(module_data, submodule) && {
                 let source = module_repository(module_data, submodule);
                 let source = GitArg::from_path(&source, "module data")?;
@@ -4809,23 +4747,6 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
             return Ok(SubmoduleFollow::Standing);
         };
         let in_it = format!("git -C {}", crate::workspace::quoted(&dest));
-        if standing.stopped.is_some() {
-            return Ok(SubmoduleFollow::Left {
-                why: "it has to be ended first".to_owned(),
-                by_hand: format!("`{in_it} status` says how"),
-                standing,
-            });
-        }
-        if standing.would_lose_commits() {
-            return Ok(SubmoduleFollow::Left {
-                why: "the move would leave its commits without a name".to_owned(),
-                by_hand: format!(
-                    "`{in_it} branch <branch> {}` puts them on a branch",
-                    standing.at
-                ),
-                standing,
-            });
-        }
         let left = |why: String| {
             Ok(SubmoduleFollow::Left {
                 standing: standing.clone(),
@@ -4837,19 +4758,34 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
                 ),
             })
         };
-        if !held {
-            return left(format!(
-                "the commit it records, {}, is held nowhere here, so it has to be fetched into \
-                 the submodule first",
-                submodule.commit.short()
-            ));
-        }
-        if let Ok(full) = GitVcs::run_trimmed(["symbolic-ref", "-q", "HEAD"], &dest) {
-            let branch = full.strip_prefix(LOCAL_BRANCH_NAMESPACE).unwrap_or(&full);
-            return left(format!("it is on branch {branch}"));
-        }
-        if read_now(&dest)?.reports_edits() {
-            return left("it holds edits".to_owned());
+        match submodules::keeps(&dest, &standing)? {
+            Some(Keeps::Stopped(_)) => {
+                return Ok(SubmoduleFollow::Left {
+                    why: "it has to be ended first".to_owned(),
+                    by_hand: format!("`{in_it} status` says how"),
+                    standing,
+                })
+            }
+            Some(Keeps::NoName) => {
+                return Ok(SubmoduleFollow::Left {
+                    why: "the move would leave its commits without a name".to_owned(),
+                    by_hand: format!(
+                        "`{in_it} branch <branch> {}` puts them on a branch",
+                        standing.at
+                    ),
+                    standing,
+                })
+            }
+            _ if !held => {
+                return left(format!(
+                    "the commit it records, {}, is held nowhere here, so it has to be fetched \
+                     into the submodule first",
+                    submodule.commit.short()
+                ))
+            }
+            Some(Keeps::Branch(branch)) => return left(format!("it is on branch {branch}")),
+            Some(Keeps::Edits) => return left("it holds edits".to_owned()),
+            None => {}
         }
         let checkout = ["checkout", "--quiet", "--detach", "--no-overwrite-ignore"];
         let to = submodule.commit.as_str();
@@ -4948,15 +4884,7 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
 
 fn module_data_holds(module_data: &Path, submodule: &RecordedSubmodule) -> bool {
     let source = module_repository(module_data, submodule);
-    let commit = format!("{}^{{commit}}", submodule.commit);
-    // A partial clone fetches a missing object from its promisor remote
-    // on read; refusing every transport makes the absence the answer.
-    source.is_dir()
-        && GitVcs::run(
-            ["-c", "protocol.allow=never", "cat-file", "-e", &commit],
-            &source,
-        )
-        .is_ok()
+    source.is_dir() && submodules::has(&source, &submodule.commit)
 }
 
 impl GitVcs {
