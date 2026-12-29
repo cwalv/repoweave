@@ -364,6 +364,16 @@ pub struct Stand {
 }
 
 pub trait WritesCheckouts: ReadsCheckouts + MakesCommits + super::WritesWholeCheckouts {
+    /// Have `store` hold `commit` and all it's made of, as `from` on this disk does:
+    /// the objects alone, by no ref and with no note of it. No remote is asked.
+    fn bring_over(
+        &self,
+        by: &Numbered,
+        store: &StoreAt,
+        from: &StoreAt,
+        commit: &CommitId,
+    ) -> Result<(), VcsError>;
+
     /// Where the index of the checkout at `at` stands.
     fn index_of(&self, at: &CheckoutAt) -> Result<PathBuf, VcsError>;
 

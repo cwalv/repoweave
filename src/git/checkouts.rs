@@ -251,6 +251,16 @@ fn above_in_the_way(at: &Path, path: &TreePath) -> Option<String> {
 }
 
 impl WritesCheckouts for GitVcs {
+    fn bring_over(
+        &self,
+        _: &Numbered,
+        store: &StoreAt,
+        from: &StoreAt,
+        commit: &CommitId,
+    ) -> Result<(), VcsError> {
+        submodules::bring_over(&store.0, &from.0, commit)
+    }
+
     fn index_of(&self, at: &CheckoutAt) -> Result<PathBuf, VcsError> {
         Ok(topology::of(&at.0)?.git_dir.join("index"))
     }

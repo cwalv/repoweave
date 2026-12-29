@@ -1,8 +1,11 @@
 //! How the checkout of a submodule stands to the commit that is recorded, or is to
 //! be, and what keeps it from moving there. No remote is asked.
 
+use super::argv::{Argv, GitArg};
 use super::handle::open_store;
-use super::{canonical_copy_of, carry_plan, is_held_by, read_now, topology, view, GitVcs};
+use super::{
+    canonical_copy_of, carry_plan, git_command, is_held_by, read_now, topology, view, GitVcs,
+};
 use super::{commit_id_printed, LOCAL_BRANCH_NAMESPACE};
 use super::{git_dir_link, GitDirLink};
 use crate::path_spelling::CanonicalPath;
@@ -98,6 +101,36 @@ pub(super) fn standing(dest: &Path, commit: &CommitId) -> Result<Option<NestedSt
             .and_then(view::marker)
             .and_then(StoppedKind::mid_operation),
     }))
+}
+
+/// By the second protocol a store gives a commit that none of its refs has. A
+/// partial copy would ask its own remote for what it lacks, but for the two
+/// variables.
+pub(super) fn bring_over(store: &Path, from: &Path, commit: &CommitId) -> Result<(), VcsError> {
+    let from = GitArg::from_path(from, "the store it's brought from")?;
+    let fetch = ["-c", "protocol.version=2", "-c", "gc.auto=0", "fetch"];
+    let args = Argv::from(fetch)
+        .text("--quiet")
+        .text("--no-tags")
+        .text("--no-write-fetch-head")
+        .text("--no-recurse-submodules")
+        .path(&from)
+        .text(commit.as_str());
+    let mut git = git_command();
+    git.args(&args).current_dir(store);
+    git.env("GIT_ALLOW_PROTOCOL", "file");
+    git.env("GIT_NO_LAZY_FETCH", "1");
+    let failed = |why: String| {
+        let args = ["fetch", from.as_str(), commit.as_str()];
+        VcsError::command_failed(args.map(str::to_owned).to_vec(), store, why)
+    };
+    let out = git.output().map_err(|e| failed(e.to_string()))?;
+    match out.status.success() {
+        true => Ok(()),
+        false => Err(failed(
+            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        )),
+    }
 }
 
 /// Whether git's own update would move it too.

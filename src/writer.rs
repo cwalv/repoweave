@@ -38,6 +38,7 @@ use crate::plan::part::OfPart;
 use crate::plan::snapshot::{isnt_there, isnt_there_alone, Relied, Snapshot};
 use crate::plan::{
     self, Between, Change, LeadsTo, Left, Looked, OfCheckout, OfFile, Plan, Planned, Planner,
+    ToBring,
 };
 use crate::vcs::{
     Bits, CommitId, ConfigFile, Logged, OnCommit, PreparedRefs, RefMove, RefWrites, RemoteWrites,
@@ -445,6 +446,26 @@ impl<'a> Writer<'a> {
         let mut ended = self.ended(store)?;
         ended.retain(|entry| entry.as_ref().map_or(true, went_on));
         Ok(ended)
+    }
+
+    /// Bring what a plan lacks into its stores, to plan again with it, and answer
+    /// what couldn't be, each with why. Each round may show what a submodule inside
+    /// one lacks; where nothing came, another has no use. It writes no ref and no
+    /// entry, so a plan that isn't made after all leaves only objects that nobody
+    /// has: git's gc deletes those once they are old enough, by its settings.
+    pub fn bring_over(&self, lacks: &[ToBring]) -> Vec<Left> {
+        let run = self.run();
+        let brought = lacks.iter().map(|it| {
+            let files = self.files;
+            let done = run.effects.make("bring a submodule's commit over", |by| {
+                files.bring_over(by, &it.store, &it.from, &it.commit)
+            });
+            done.err().map(|why| Left {
+                thing: Thing::Checkout(it.at.clone()),
+                why: format!("{} couldn't be brought over: {why:#}", it.commit.short()),
+            })
+        });
+        brought.flatten().collect()
     }
 
     /// The plan that takes `entry` back, but for what is out of its reach.

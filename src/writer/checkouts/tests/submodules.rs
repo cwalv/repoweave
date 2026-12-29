@@ -785,6 +785,133 @@ mod tests {
         );
     }
 
+    /// Every file below `dir` but for the objects of the stores.
+    fn but_for_objects(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut files = below(dir);
+        files.retain(|file| file.components().all(|part| part.as_os_str() != "objects"));
+        let read = |file: PathBuf| (file.clone(), std::fs::read(file).unwrap());
+        files.into_iter().map(read).collect()
+    }
+
+    /// Whoever asks the remote of the submodule at `at` leaves a file there.
+    fn tells_who_asks(at: &Path, told: &Path) {
+        let asked = format!("touch '{}'; false", told.display());
+        git(at, &["config", "remote.origin.uploadpack", &asked]);
+    }
+
+    #[test]
+    fn what_a_plan_lacks_comes_from_the_clones_copy_as_objects_alone_and_then_follows() {
+        let (_dir, weave) = made();
+        let (at, to, new) = in_a_workweave(&weave);
+        let [copy, sub] = [weave.dir.join("a"), at.0.clone()].map(|at| at.join(FOLDER));
+        git(&copy, &["fetch", "-q", "origin"]);
+        let told = weave.dir.join("asked");
+        for at in [&copy, &sub] {
+            tells_who_asks(at, &told);
+        }
+        git(&copy, &["config", "remote.origin.promisor", "true"]);
+        let writer = weave.writer();
+        let plan = to_that(&weave, &at, &to);
+        let (all, copys) = (
+            but_for_objects(&weave.dir),
+            below(&weave.dir.join("a/.git/modules")),
+        );
+        assert_eq!(writer.bring_over(plan.to_bring()), []);
+        assert_eq!(but_for_objects(&weave.dir), all);
+        assert_eq!(below(&weave.dir.join("a/.git/modules")), copys);
+        let everything = below(&weave.dir);
+        assert_eq!(writer.bring_over(plan.to_bring()), []);
+        assert_eq!(below(&weave.dir), everything);
+
+        git(&sub, &["gc", "-q"]);
+        let again = to_that(&weave, &at, &to);
+        assert_eq!((again.to_bring(), again.left()), (&[][..], &[][..]));
+        git(&sub, &["gc", "-q", "--prune=now"]);
+        let lacks = to_that(&weave, &at, &to);
+        assert_eq!(lacks.to_bring(), plan.to_bring());
+
+        assert_eq!(writer.bring_over(lacks.to_bring()), []);
+        let plan = to_that(&weave, &at, &to);
+        writer.write(&plan, &weave.typed("write")).this.unwrap();
+        assert_eq!(head(&sub), new.as_str());
+        assert_eq!(status(&at.0), "");
+        assert!(!told.exists());
+    }
+
+    #[test]
+    fn a_submodule_in_a_submodule_has_what_it_lacks_in_a_round_of_its_own() {
+        let (_dir, weave) = made();
+        let member = weave.member();
+        let [outer, inner] = ["source", "inner"].map(|name| member.0.with_file_name(name));
+        let allow = ["-c", "protocol.file.allow=always"];
+        for at in [&outer, &inner] {
+            std::fs::create_dir(at).unwrap();
+            git(at, &["init", "-q", "-b", "main"]);
+        }
+        let commits = |at: &Path, text: &str| {
+            write(at, &[("f", text.as_bytes())]);
+            git(at, &["add", "f"]);
+            git(at, &["commit", "-q", "-a", "-m", text]);
+            head(at)
+        };
+        commits(&inner, "one");
+        let add = ["submodule", "-q", "add", inner.to_str().unwrap(), "inner"];
+        git(&outer, &[&allow[..], &add].concat());
+        let first = commits(&outer, "one");
+        git(&member.0, &["switch", "-q", "--orphan", "with-sub"]);
+        let then = commit(&member.0, Some(&first), &[("f", b"one")]);
+        let a = weave.dir.join("a");
+        git(&a, &["checkout", "-q", then.as_str()]);
+        let all = ["submodule", "-q", "update", "--init", "--recursive"];
+        for at in [&a, &member.0] {
+            git(at, &[&allow[..], &all].concat());
+        }
+        let of_inner = commits(&inner, "two");
+        git(&outer.join("inner"), &["fetch", "-q"]);
+        git(&outer.join("inner"), &["checkout", "-q", &of_inner]);
+        let of_outer = commits(&outer, "two");
+        for copy in [a.join(FOLDER), a.join(FOLDER).join("inner")] {
+            git(&copy, &["fetch", "-q", "--no-recurse-submodules", "origin"]);
+        }
+        let to = commit(&member.0, Some(&of_outer), &[("f", b"two")]);
+        git(&member.0, &["reset", "-q", "--hard", then.as_str()]);
+
+        let writer = weave.writer();
+        let sub = snapshot::checkout_named(&CheckoutAt(member.0.join(FOLDER)));
+        for lacks in [sub.0.clone(), sub.0.join("inner")] {
+            let plan = to_that(&weave, &member, &to);
+            assert_eq!(left_of(&plan), Vec::<String>::new());
+            let [it] = plan.to_bring() else {
+                panic!("{plan}");
+            };
+            assert_eq!(it.at.0, lacks);
+            assert_eq!(writer.bring_over(plan.to_bring()), []);
+        }
+        let plan = to_that(&weave, &member, &to);
+        assert_eq!(plan.to_bring(), []);
+        writer.write(&plan, &weave.typed("write")).this.unwrap();
+        assert_eq!(head(&sub.0), of_outer);
+        assert_eq!(head(&sub.0.join("inner")), of_inner);
+        assert_eq!(status(&member.0), "");
+    }
+
+    #[test]
+    fn what_cannot_be_brought_over_is_named_with_why() {
+        let (_dir, weave) = made();
+        let (at, to, new) = in_a_workweave(&weave);
+        let copy = weave.dir.join("a").join(FOLDER);
+        git(&copy, &["fetch", "-q", "origin"]);
+        let plan = to_that(&weave, &at, &to);
+        std::fs::remove_dir_all(weave.dir.join("a/.git/modules/sub/objects")).unwrap();
+        let left = weave.writer().bring_over(plan.to_bring());
+        let said = left[0].to_string();
+        let short = new.short();
+        assert!(
+            said.contains(&format!("{short} couldn't be brought over: ")),
+            "{said}"
+        );
+    }
+
     #[test]
     fn a_submodule_whose_recorded_commit_comes_to_be_in_conflict_stays_with_no_line() {
         let (_dir, weave) = made();
