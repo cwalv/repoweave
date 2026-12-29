@@ -1337,13 +1337,14 @@ mod tests {
             let plan = name_of(kinds);
             let whole = tried_whole(template, &plan);
             let laid = whole.iter().map(|first| {
-                let (_dir, case) = killed_at(template, &plan, dies, *first);
+                let (_dir, case) = killed_at(template, &plan, Dies::Rwv, *first);
                 if let Some(theirs) = theirs {
                     disturb(&case, theirs, "whole");
                 }
                 lays_for_itself(&case)
             });
             let laid: Vec<_> = laid.collect();
+            let mut different = Vec::new();
             for first in (share.skipped + 1..).step_by(share.of) {
                 let dir = crate::tempdir().unwrap();
                 let once = Case::new(template, dir.path(), kinds, dies);
@@ -1361,7 +1362,7 @@ mod tests {
                 let lays = lays_for_itself(&once);
                 let is_as_ever = laid.contains(&lays);
                 if !is_as_ever {
-                    println!("{kinds:?}, {dies:?}: after effect {first} it lays {lays:?}");
+                    different.push(first);
                 }
                 let from = match is_as_ever && !whole.contains(&first) {
                     true => lays.len() + 1,
@@ -1393,6 +1394,11 @@ mod tests {
                     killed && still
                 });
             }
+            println!(
+                "{} first kills got a whole row because the next command laid \
+                 something else after them: {different:?}",
+                different.len()
+            );
             went.into_inner()
         }
 
