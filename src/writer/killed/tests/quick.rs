@@ -34,14 +34,28 @@ mod tests {
         [entry - 1, entry + 1, effects.0.borrow().len() - 1]
     }
 
-    fn run_to_its_end(template: &Weave, plan: &str) -> [usize; 3] {
+    fn effects_of(template: &Weave, plan: &str) -> Names {
         let dir = crate::tempdir().unwrap();
         let case = Case::of(template, dir.path(), plan, Dies::Rwv);
         let effects = Names::default();
         let writer = case.weave.watched(&effects);
         let went = writer.write(&plan_named(&case.weave, plan), &case.weave.typed("write"));
         assert!(went.this.is_ok(), "{plan}: {went:?}");
-        around_the_entry(&effects)
+        effects
+    }
+
+    fn run_to_its_end(template: &Weave, plan: &str) -> [usize; 3] {
+        around_the_entry(&effects_of(template, plan))
+    }
+
+    #[test]
+    fn a_file_of_two_names_is_one_in_every_copy_of_a_template_that_was_planned_in() {
+        in_files(|template| {
+            template.plan_of_all(&[Kind::Bits]);
+            let effects = effects_of(template, &name_of(&[Kind::Bits])).0.into_inner();
+            let laid = |what: &String| what == "lay a copy of its own aside";
+            assert!(effects.iter().any(laid), "{}: {effects:?}", effects.len());
+        });
     }
 
     fn killed_at_a_few(template: &Weave, plan: &str) {

@@ -263,6 +263,7 @@ next = 0
                 .unwrap();
             }
             weave.make_whole_clones(storage);
+            std::fs::hard_link(weave.dir.join("c/f"), weave.dir.join("second-name")).unwrap();
             std::fs::write(weave.note("changes"), "old").unwrap();
             std::fs::write(weave.note("goes"), "was here").unwrap();
             #[cfg(unix)]
@@ -976,11 +977,8 @@ next = 0
                         draft.takes_checkout_away(goes.unwrap());
                     }
                     Kind::Bits => {
-                        let (at, other) = (self.dir.join("c"), self.dir.join("other-name"));
-                        if !other.exists() {
-                            std::fs::hard_link(at.join("f"), other).unwrap();
-                        }
-                        draft.has_files(CheckoutAt(at), self.store("c"), WriteBit::ReadOnly);
+                        let at = CheckoutAt(self.dir.join("c"));
+                        draft.has_files(at, self.store("c"), WriteBit::ReadOnly);
                     }
                 }
             }
@@ -1789,19 +1787,34 @@ next = 0
         found
     }
 
+    /// Two names of one file are two of one in the copy too.
     pub(crate) fn copy(from: &Path, to: &Path) {
+        copy_beside(from, to, &mut std::collections::BTreeMap::new());
+    }
+
+    fn copy_beside(
+        from: &Path,
+        to: &Path,
+        copied: &mut std::collections::BTreeMap<crate::liveness::Identity, PathBuf>,
+    ) {
         std::fs::create_dir_all(to).unwrap();
         for entry in std::fs::read_dir(from).unwrap() {
             let entry = entry.unwrap();
-            let to = to.join(entry.file_name());
-            match entry.file_type().unwrap().is_dir() {
-                true => copy(&entry.path(), &to),
-                #[cfg(unix)]
-                false if entry.file_type().unwrap().is_symlink() => {
-                    std::os::unix::fs::symlink(std::fs::read_link(entry.path()).unwrap(), to)
-                        .unwrap();
-                }
-                false => drop(std::fs::copy(entry.path(), to).unwrap()),
+            let (from, to) = (entry.path(), to.join(entry.file_name()));
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() {
+                copy_beside(&from, &to, copied);
+                continue;
+            }
+            #[cfg(unix)]
+            if kind.is_symlink() {
+                std::os::unix::fs::symlink(std::fs::read_link(from).unwrap(), to).unwrap();
+                continue;
+            }
+            let file = crate::liveness::identity_at(&from).unwrap();
+            match file.and_then(|file| copied.insert(file, to.clone())) {
+                Some(first) => std::fs::hard_link(first, to).unwrap(),
+                None => drop(std::fs::copy(from, to).unwrap()),
             }
         }
     }
