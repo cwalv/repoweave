@@ -1133,7 +1133,7 @@ fn a_wrapper_that_is_committed_by_hand_is_made_by_a_member_verb() {
     git_in(project(&w), &["commit", "-qam", "a wrapper"]);
     assert_eq!(wrapper_file(&w), None);
 
-    succeeded(&run(&w, &["member", "set-role", LIB, "reference"]));
+    succeeded(&run(&w, &SETS_LIB));
 
     let made = wrapper_file(&w).expect("the file is made");
     assert!(made.contains("rustc-wrapper = \"env\""), "{made}");
