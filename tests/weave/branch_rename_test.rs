@@ -652,17 +652,17 @@ fn the_publish_and_delete_a_rename_prints_run_in_order_and_the_early_delete_says
         format!("    rwv push\n    rwv branch delete {old} --target renamed --delete-remote");
     assert!(renamed.contains(&printed), "{renamed}");
 
-    let early = describe(&succeed(
-        &[
-            "branch",
-            "delete",
-            &old,
-            "--target",
-            "renamed",
-            "--delete-remote",
-        ],
-        &w.workspace,
-    ));
+    let delete = [
+        "branch",
+        "delete",
+        &old,
+        "--target",
+        "renamed",
+        "--delete-remote",
+    ];
+    let early = run(&delete, &w.workspace);
+    assert_eq!(early.status.code(), Some(3), "{}", describe(&early));
+    let early = describe(&early);
     assert!(
         early.contains(&format!(
             "published: projects/p: origin's copy of {old} holds commits renamed does not reach"
@@ -673,17 +673,7 @@ fn the_publish_and_delete_a_rename_prints_run_in_order_and_the_early_delete_says
     assert!(on_remote(&old));
 
     succeed(&["push"], &ww);
-    succeed(
-        &[
-            "branch",
-            "delete",
-            &old,
-            "--target",
-            "renamed",
-            "--delete-remote",
-        ],
-        &w.workspace,
-    );
+    succeed(&delete, &w.workspace);
     assert!(!on_remote(&old));
     assert!(on_remote("renamed"));
 }

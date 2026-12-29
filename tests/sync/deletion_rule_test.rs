@@ -405,14 +405,14 @@ fn delete_remote_deletes_the_landed_push_branches_and_leaves_an_unlanded_one() {
         &w.workspace,
     );
 
-    assert!(out.status.success(), "{}", describe(&out));
+    assert_eq!(out.status.code(), Some(3), "{}", describe(&out));
     assert!(
         !bare_has(app_bare, &branch),
         "a push branch that landed is deleted"
     );
     assert!(
-        !bare_has(&w.project_bare, &branch),
-        "the project's push branch landed too; {}",
+        bare_has(&w.project_bare, &branch),
+        "the project's push branch says which members it has; {}",
         describe(&out)
     );
     assert!(
@@ -1195,6 +1195,7 @@ fn refused_at_one_remote() -> (common::PushWorkspace, String) {
     let w = weave(&[LIB, APP]);
     feature_branch(&w, "feat", &[LIB, APP]);
     let project = project_dir(&w.workspace);
+    common::git_in(&project, &["push", "-q", "origin", "main"]);
     for repo in [&w.workspace.join(LIB), &w.workspace.join(APP), &project] {
         common::git_in(repo, &["push", "-q", "origin", "feat"]);
     }

@@ -852,9 +852,12 @@ fn a_colleagues_fetched_branch_stays_in_the_clone_though_the_server_dropped_it()
 
     let told = seat.delete(&[]);
     told.is(3, &["unlanded"]);
-    assert!(!has_copy(&own), "the remote was asked: {}", told.said);
-    assert!(has_copy("colleague"), "{}", told.said);
-    assert!(has_copy(&alike), "{}", told.said);
+    assert!(has_copy(&own), "it stays with its branch: {}", told.said);
+    let given_up = ["branch", "delete", &own, "--discard-unlanded"];
+    let said = weave.rwv(&weave.root, &given_up);
+    assert!(!has_copy(&own), "{said}");
+    assert!(has_copy("colleague"), "{said}");
+    assert!(has_copy(&alike), "{said}");
 }
 
 #[test]

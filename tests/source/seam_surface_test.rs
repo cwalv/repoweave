@@ -138,6 +138,14 @@ const SEAM: &[Trait] = &[
             ),
             ("ask_remote", Extra("what a remote's refs name now, asked before a store goes")),
             (
+                "branches_at",
+                Extra("where a remote has a branch now, asked before it is judged"),
+            ),
+            (
+                "name_kept_as",
+                Extra("the name of a restore point that a plan is to make"),
+            ),
+            (
                 "bring_commits",
                 Extra("a remote's commits brought to a store whose refs are to stay"),
             ),

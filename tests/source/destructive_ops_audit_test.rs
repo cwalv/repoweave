@@ -666,18 +666,15 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git/store_view.rs",
         pattern: "--force-with-lease=",
-        count: 2,
+        count: 1,
         callers: &[],
-        justification: "Both sites replace a remote branch only while it still \
+        justification: "push replaces a remote branch only while it still \
             holds the tip the caller read, so a remote that moved since refuses \
-            instead of losing the move. (1) push, Publish::Tip: a leased replacement only \
+            instead of losing the move: a leased replacement only \
             under Replace::Leased, whose Lease is minted only by \
             OverwriteConsent::lease, which exists only for a repo the operator \
             named with rwv push --overwrite; the pushed branch is the PublishRef \
-            the caller names, and push.rs keeps the remote tip as a restore point first. \
-            (2) push, Publish::Gone: a remote delete takes a DestroyProof, \
-            whose landed or backed-up ground it ran the checks for, and \
-            refuses one about a local branch or another store.",
+            the caller names, and push.rs keeps the remote tip as a restore point first.",
     },
     Allowed {
         file: "git.rs",

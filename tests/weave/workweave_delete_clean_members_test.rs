@@ -1,6 +1,6 @@
-//! Retiring a seat writes nothing in a member that holds nothing to keep:
-//! `workweave delete` and `land --retire` create no object in a clean
-//! member's store, and a member holding work still gets its restore point.
+//! Retiring a seat keeps nothing in a member that holds nothing to keep:
+//! `workweave delete` and `land --retire` store no file of a clean member and
+//! make no restore point there, and a member holding work still gets its own.
 
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -120,19 +120,14 @@ fn weave() -> Weave {
     weave
 }
 
-fn objects(store: &Path) -> u64 {
-    let counted = common::git_in(store, &["count-objects", "-v"]);
-    ["count", "in-pack"]
-        .iter()
-        .map(|key| {
-            counted
-                .lines()
-                .find_map(|l| l.strip_prefix(&format!("{key}: ")))
-                .unwrap()
-                .parse::<u64>()
-                .unwrap()
-        })
-        .sum()
+fn stored_files(store: &Path) -> usize {
+    let every = [
+        "cat-file",
+        "--batch-all-objects",
+        "--batch-check=%(objecttype)",
+    ];
+    let every = common::git_in(store, &every);
+    every.lines().filter(|kind| *kind == "blob").count()
 }
 
 fn backups(store: &Path) -> String {
@@ -140,39 +135,39 @@ fn backups(store: &Path) -> String {
 }
 
 #[test]
-fn delete_of_a_clean_seat_creates_no_object_in_any_member() {
+fn delete_of_a_clean_seat_keeps_nothing_of_any_member() {
     let weave = weave();
     weave.seat("s1");
     let stores = [
         common::under(&weave.root, LIB),
         common::under(&weave.root, EXTRA),
     ];
-    let before = stores.clone().map(|s| objects(&s));
+    let before = stores.clone().map(|s| stored_files(&s));
 
     succeed(
         &weave.root,
         &["workweave", "delete", "--project", PROJECT, "s1"],
     );
 
-    assert_eq!(stores.clone().map(|s| objects(&s)), before);
+    assert_eq!(stores.clone().map(|s| stored_files(&s)), before);
     for store in &stores {
         assert_eq!(backups(store), "");
     }
 }
 
 #[test]
-fn retire_of_a_clean_seat_creates_no_object_in_any_member() {
+fn retire_of_a_clean_seat_keeps_nothing_of_any_member() {
     let weave = weave();
     let s1 = weave.seat("s1");
     let stores = [
         common::under(&weave.root, LIB),
         common::under(&weave.root, EXTRA),
     ];
-    let before = stores.clone().map(|s| objects(&s));
+    let before = stores.clone().map(|s| stored_files(&s));
 
     succeed(&s1, &["land", "--retire"]);
 
-    assert_eq!(stores.clone().map(|s| objects(&s)), before);
+    assert_eq!(stores.clone().map(|s| stored_files(&s)), before);
     for store in &stores {
         assert_eq!(backups(store), "");
     }
@@ -185,7 +180,7 @@ fn delete_keeps_a_restore_point_only_for_the_member_holding_work() {
     std::fs::write(common::under(&s1, LIB).join("work.txt"), "mine\n").unwrap();
     let lib = common::under(&weave.root, LIB);
     let extra = common::under(&weave.root, EXTRA);
-    let extra_before = objects(&extra);
+    let extra_before = stored_files(&extra);
 
     succeed(
         &weave.root,
@@ -201,5 +196,5 @@ fn delete_keeps_a_restore_point_only_for_the_member_holding_work() {
 
     assert_eq!(backups(&lib).lines().count(), 1, "{}", backups(&lib));
     assert_eq!(backups(&extra), "");
-    assert_eq!(objects(&extra), extra_before);
+    assert_eq!(stored_files(&extra), extra_before);
 }

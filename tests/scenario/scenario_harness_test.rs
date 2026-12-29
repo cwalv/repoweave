@@ -2223,7 +2223,7 @@ every_scenario!(
     a_landing_records_new_work_over_a_pin_put_back(true),
     a_landing_judges_the_checkout_it_records,
     a_pin_put_back_by_name_is_restored_by_its_printed_choice,
-    parallel_delete_fetch,
+    deletes_beside_a_fetch,
     dc11_drift_before_dirt,
     moved_and_edited(scenarios::MovedAndEditedEnd::Stash),
     moved_and_edited(scenarios::MovedAndEditedEnd::MergeClean),
@@ -7114,19 +7114,17 @@ holding_rwv! {
 }
 
 holding_rwv! {
-    /// A drop racing `branch create` keeps the record: the branch exists
-    /// before its record is written, and a re-record of the same value still
-    /// moves the records branch under the drop's compare-and-swap.
+    /// `branch create` writes its record onto what a retire's drop left, and
+    /// neither takes the other's back.
     fn a_drop_racing_a_create_keeps_the_created_branchs_record() {
         runner::run(scenarios::records_create_races_drop()).assert_fully_decided_green();
     }
 }
 
 holding_rwv! {
-    /// A pruning fetch meeting the fetch claim a delete holds waits for it, and
-    /// every deletion completes.
-    fn deletes_fetch_one_at_a_time_under_the_store_claim_and_each_completes() {
-        runner::run(scenarios::parallel_delete_fetch()).assert_green();
+    /// A deletion asks the remote what it has without the claim a fetch holds.
+    fn deletes_ask_the_remote_beside_a_fetch_that_holds_the_store_claim() {
+        runner::run(scenarios::deletes_beside_a_fetch()).assert_green();
     }
 }
 

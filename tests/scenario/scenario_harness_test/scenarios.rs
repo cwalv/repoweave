@@ -5971,9 +5971,11 @@ pub fn dc16_destroys_name_repos() -> Scenario {
             pushed(&ww("feat"), Repo::Proj, "proj--feat"),
             delete_with("feat", &["--discard-unlanded", "--delete-remote"])
                 .deletes(Remote::origin(Repo::App), "proj--feat")
-                .deletes(Remote::origin(Repo::Proj), "proj--feat")
-                .expect(Exit::Succeeds)
+                .expect(Exit::Code(3))
                 .claim(Claim::WorkweaveGone(ww("feat")))
+                .claim(Claim::OutputContains(
+                    "left: projects/proj proj--feat (remote origin): members",
+                ))
                 .claim(Claim::RemoteLacks {
                     repo: Repo::App,
                     branch: "proj--feat",
@@ -10760,11 +10762,11 @@ pub fn a_landing_contacts_no_remote_for_a_history_pin_it_lacks() -> Scenario {
     )
 }
 
-/// `parallel-delete-fetch`: three published seats whose work hasn't landed are
-/// deleted in one clone. Each asks the remote whether it landed there; one that
-/// meets the store's fetch claim held by another waits for it rather than
-/// failing on a ref lock, as a plain fetch does, and each deletion completes.
-pub fn parallel_delete_fetch() -> Scenario {
+/// `deletes-beside-a-fetch`: published seats whose work hasn't landed are deleted
+/// in one clone while a fetch holds the store's fetch claim. Each asks the remote
+/// whether it landed there, which takes no claim, so each deletion completes
+/// before the fetch does.
+pub fn deletes_beside_a_fetch() -> Scenario {
     let seats = [
         ("s1", "feat-1", "f1-app"),
         ("s2", "feat-2", "f2-app"),
@@ -10801,15 +10803,13 @@ pub fn parallel_delete_fetch() -> Scenario {
     };
     let delete = |seat: &'static str| ["workweave", "delete", seat];
     steps.extend([
-        Step::rwv_paused(&a(), &delete("s1"), "fetch-under-claim", "delete-s1"),
-        Step::rwv_paused(&a(), &delete("s2"), "claim-held", "delete-s2"),
-        Step::rwv_paused(&a(), &["fetch"], "claim-held", "fetch-a"),
-        deleted(Step::release("delete-s1"), "s1"),
-        deleted(Step::release("delete-s2"), "s2"),
+        Step::rwv_paused(&a(), &["fetch"], "fetch-under-claim", "fetch-a"),
+        deleted(Step::rwv(&a(), &delete("s1")), "s1"),
+        deleted(Step::rwv(&a(), &delete("s2")), "s2"),
         Step::release("fetch-a").expect(Exit::Succeeds),
         deleted(Step::rwv(&a(), &delete("s3")), "s3"),
     ]);
-    scenario("parallel delete fetch", steps)
+    scenario("deletes beside a fetch", steps)
 }
 
 /// `dc11-drift-before-dirt`: a member's branch moved under its worktree, by a

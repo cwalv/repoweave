@@ -846,6 +846,7 @@ impl<'a> Removing<'a> {
         }
         if stands {
             self.empty_the_root(&judged, &mut done)?;
+            self.drop_records_behind_repositories(&judged, &mut done)?;
         }
         let vcs = project_vcs();
         let roots = self.roots();
@@ -1216,6 +1217,28 @@ impl<'a> Removing<'a> {
             self.dir,
             &[crate::workspace::WORKWEAVE_MARKER_FILE, DELETING_FILE],
         )?;
+        Ok(())
+    }
+
+    /// The weave's clone still has a checkout on its branch where another
+    /// repository stood in that checkout's place, which has gone by now.
+    fn drop_records_behind_repositories(
+        &self,
+        judged: &Judged,
+        done: &mut Discarded,
+    ) -> anyhow::Result<()> {
+        let vcs = project_vcs();
+        self.views.waited();
+        let records = Records::of(vcs.as_ref(), self.views, self.primary, self.project);
+        for goes in &judged.plan.checkouts {
+            let stood = judged.stands(goes);
+            if let Some(Stands::CloneInstead { .. } | Stands::LinkedElsewhere { .. }) = stood {
+                let clone = self.clone_of(&goes.at);
+                if clone.exists() {
+                    done.gone.extend(records.let_go(&clone, &goes.at.0)?);
+                }
+            }
+        }
         Ok(())
     }
 

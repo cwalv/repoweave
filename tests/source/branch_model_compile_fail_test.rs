@@ -143,10 +143,9 @@ fn a_destroy_proof_cannot_be_written_by_literal() {
     // refusal is pinned by its message.
     let (compiled, stderr) = compile(
         r#"
-        use repoweave::vcs::{DestroyProof, RawRefName, Site};
+        use repoweave::vcs::DestroyProof;
         use std::path::PathBuf;
         pub fn forge() -> DestroyProof {
-            let _ = (Site::Local, RawRefName::new("main"));
             DestroyProof {
                 store: PathBuf::from("/tmp/store"),
             }
@@ -199,7 +198,7 @@ fn the_one_way_to_a_landed_proof_runs_the_check() {
     // Control for the probes around it: the legal route compiles.
     let (compiled, stderr) = compile(
         r#"
-        use repoweave::vcs::{DestroyProof, RawRefName, ResolvedRevisionId, Site, Vcs, VcsError};
+        use repoweave::vcs::{DestroyProof, RawRefName, ResolvedRevisionId, Vcs, VcsError};
         use std::path::Path;
         pub fn prove(
             vcs: &dyn Vcs,
@@ -207,7 +206,7 @@ fn the_one_way_to_a_landed_proof_runs_the_check() {
             branch: &RawRefName,
             onto: &[ResolvedRevisionId],
         ) -> Result<(), VcsError> {
-            if let Some(proof) = DestroyProof::landed(vcs, store, Site::Local, branch, onto)? {
+            if let Some(proof) = DestroyProof::landed(vcs, store, branch, onto)? {
                 repoweave::vcs::destroy(vcs, proof)?;
             }
             Ok(())
@@ -216,44 +215,6 @@ fn the_one_way_to_a_landed_proof_runs_the_check() {
     );
     assert!(compiled, "control snippet must compile; got:\n{stderr}");
 }
-
-#[test]
-fn a_backup_proof_needs_the_operators_consent() {
-    assert_fails_with(
-        "E0061",
-        "keeping a restore point and then destroying is the operator's named override",
-        r#"
-        use repoweave::vcs::{DestroyProof, RawRefName, Site, Vcs};
-        use std::path::Path;
-        pub fn discard(vcs: &dyn Vcs, store: &Path, branch: &RawRefName) {
-            let _ = DestroyProof::backed_up(vcs, store, Site::Local, branch);
-        }
-        "#,
-    );
-}
-
-#[test]
-fn a_backup_proof_does_not_take_a_bool_for_consent() {
-    assert_fails_with(
-        "E0308",
-        "consent is a token the flag module mints, not true",
-        r#"
-        use repoweave::vcs::{DestroyProof, RawRefName, Site, Vcs};
-        use std::path::Path;
-        pub fn discard(vcs: &dyn Vcs, store: &Path, branch: &RawRefName) {
-            let _ = DestroyProof::backed_up(vcs, store, Site::Local, branch, true);
-        }
-        "#,
-    );
-}
-
-// ---------------------------------------------------------------------------
-// §4.5 / S13 — an unborn HEAD is not an attachment
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// §4.6 (3)(4) — deleting a ref you only recognized
-// ---------------------------------------------------------------------------
 
 #[test]
 fn a_listed_name_cannot_be_deleted() {

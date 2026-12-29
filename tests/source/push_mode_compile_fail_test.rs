@@ -37,7 +37,7 @@ fn the_harness_can_push_in_each_mode() {
         }
         pub fn push_one(vcs: &dyn Vcs, repo: &Path, to: &RemoteHandle, r: &PublishRef) {
             let _ = vcs.open_store(repo).map(|store| {
-                store.push(Publish::Tip {
+                store.push(Publish {
                     remote: to.clone(),
                     r: r.clone(),
                     replace: Replace::FastForwardOnly,
@@ -73,7 +73,7 @@ fn a_push_does_not_take_a_bool_for_replacing_the_remote() {
         r#"
         use repoweave::vcs::{Publish, PublishRef, RemoteHandle, Store};
         pub fn push_one(store: &Store, to: &RemoteHandle, r: &PublishRef) {
-            let _ = store.push(Publish::Tip {
+            let _ = store.push(Publish {
                 remote: to.clone(),
                 r: r.clone(),
                 replace: true,
