@@ -92,7 +92,7 @@ impl Below {
         let git_dir = if laid.git_dir == of {
             store.clone()
         } else {
-            let own = PathBuf::from(held.path("checkout"));
+            let own = PathBuf::from(held.path("own"));
             led.push(Led::to(&laid.git_dir, own.clone()).map_err(io)?);
             own
         };

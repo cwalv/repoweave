@@ -457,6 +457,28 @@ const ALLOWLIST: &[Allowed] = &[
             built the merge's target tree in.",
     },
     Allowed {
+        file: "git/made_aside.rs",
+        pattern: "\"update-ref\"",
+        count: 1,
+        callers: &[],
+        justification: "stand_at: has HEAD of a git directory that the call \
+            made under a scratch name stand at a commit, for hooks to find. \
+            GIT_DIR names that directory, so no checkout's HEAD moves.",
+    },
+    Allowed {
+        file: "git/made_aside/below.rs",
+        pattern: "\"update-ref\"",
+        count: 2,
+        callers: &[],
+        justification: "(1) Below::of: moves the branch in a copy of the \
+            store's ref tables, in a git directory the call made under a \
+            scratch name, which GIT_DIR names. (2) move_all: does in the store \
+            what a person's hook did to a ref in that directory, each by \
+            compare-and-swap from where the hook found it, so one that moved \
+            since is named and stays. The branch the commit is for and the \
+            stash are never among them.",
+    },
+    Allowed {
         file: "git/carry_plan.rs",
         pattern: "remove_file",
         count: 1,
@@ -488,7 +510,9 @@ const ALLOWLIST: &[Allowed] = &[
             merge made inside a scratch name in the private git directory. \
             That checkout holds no work of anyone's: it is a copy of a \
             commit, made and merged by the call that owns the name, and \
-            a killed call's is swept only once its owner lock is free.",
+            a killed call's is swept only once its owner lock is free. The \
+            git directory that hooks are shown goes the same way: its folders \
+            are links to the store's, and a link is removed, never followed.",
     },
     Allowed {
         file: "git/linked.rs",
