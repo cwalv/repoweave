@@ -107,7 +107,7 @@ files changed with nothing committed. They go as `rwv member set-recurse-submodu
 now: one commit, or no file is touched, a kill in the middle is finished by the next `rwv`
 command that writes there, and a link of yours at the weave root, a change of yours inside
 `rwv`'s part of a file or a file each weave generates for itself with settings of yours in
-it is named and stays, exit 3. The output says what it said.
+it is named and stays, exit 3. The output says what it said. A file that `rwv` writes beside `rwv.toml` and that no commit has yet, such as `<project>.code-workspace`, goes into the same commit.
 
 They no longer ask which branch the project repo is on or whether its branch has a record:
 in a project repo on no branch, or on a branch no record names, the change is committed

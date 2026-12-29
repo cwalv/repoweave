@@ -146,7 +146,11 @@ fn set_history_commits_only_its_own_change() {
         stderr(&out)
     );
     assert_eq!(commits(&project(&w)), before + 1);
-    assert_eq!(changed_files(&project(&w)), ["rwv.toml"]);
+    assert_eq!(
+        changed_files(&project(&w)),
+        ["proj.code-workspace", "rwv.toml"],
+        "rwv.toml, and the file rwv makes beside it that no commit had yet"
+    );
     let head = committed(&project(&w));
     assert_eq!(parsed(&head).history, Some(History::Merge), "{head}");
     assert!(
