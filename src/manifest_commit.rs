@@ -421,8 +421,12 @@ pub(crate) fn of_tools(
             }
         }
         let is_new = goes_in && made.contains(&path);
-        if !is_new {
-            old.add(vcs, files, (&path, integration), new)?;
+        let is_committed = || -> anyhow::Result<bool> {
+            let was = vcs.untouched().recorded(files.at(), &path, None)?;
+            Ok(was.committed.is_some())
+        };
+        if !is_new && !new.is_empty() && is_committed()? {
+            old.add(files, (&path, integration), new);
         }
         if !goes_in || !shown(&path) {
             continue;
@@ -438,21 +442,23 @@ pub(crate) fn of_tools(
 }
 
 /// The committed lock files that a commit with rwv's part of each file in `new`
-/// leaves older than that. It has those in `made` anew.
+/// leaves older than that. It has those in `made` anew, and the commit before
+/// has the `committed` ones.
 pub(crate) fn old_locks(
     vcs: &dyn Vcs,
     files: &ProjectFiles<'_>,
     root: &Path,
     [new, made]: [&BTreeSet<String>; 2],
+    committed: &dyn Fn(&str) -> bool,
 ) -> anyhow::Result<OldLocks> {
     let mut old = OldLocks::default();
     for (path, integration) in files.by_tools() {
-        if made.contains(&path) {
+        if made.contains(&path) || !committed(&path) {
             continue;
         }
         let shared = files.shared_by(integration);
         let beside = shared.filter(|shared| new.contains(*shared)).collect();
-        old.add(vcs, files, (&path, integration), beside)?;
+        old.add(files, (&path, integration), beside);
     }
     old.ask_whose(vcs, files, root)?;
     Ok(old)
@@ -469,21 +475,16 @@ pub(crate) struct OldLocks {
 }
 
 impl OldLocks {
-    /// The lock at `path`, where it is committed and the part in each file of
+    /// The lock at `path`, which is committed, where the part in each file of
     /// `beside`, from which `integration` has it made, is new.
     fn add(
         &mut self,
-        vcs: &dyn Vcs,
         files: &ProjectFiles<'_>,
         (path, integration): (&str, &str),
         beside: Vec<&str>,
-    ) -> anyhow::Result<()> {
+    ) {
         if beside.is_empty() || !files.is_on(integration) {
-            return Ok(());
-        }
-        let was = vcs.untouched().recorded(files.at(), path, None)?;
-        if was.committed.is_none() {
-            return Ok(());
+            return;
         }
         self.beside.extend(beside.into_iter().map(str::to_owned));
         match files.keeps_tool_from_lock(integration) {
@@ -493,7 +494,6 @@ impl OldLocks {
             }
             None => self.to_make.push(path.to_owned()),
         }
-        Ok(())
     }
 
     fn ask_whose(

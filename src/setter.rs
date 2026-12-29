@@ -20,6 +20,7 @@ use crate::plan::afterwards::Does;
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Commit, Draft, HeadAt, Planned};
 use crate::skipped::{SkipReason, SkippedEffect};
+use crate::tree_path::TreePath;
 use crate::uncommitted::DriftReading;
 use crate::vcs::{KeepsTexts, Vcs};
 use crate::views::Views;
@@ -630,7 +631,9 @@ impl ProjectAt<'_> {
             self.newly_shown(asking, [was, committed], &mut authored)?;
         }
         let new = [&authored.parts, &authored.go_in];
-        authored.old_locks = manifest_commit::old_locks(self.vcs, &in_commit, self.root, new)?;
+        let is_committed = |lock: &str| self.in_tip.contains_key(&TreePath::of_text(lock));
+        let (vcs, root) = (self.vcs, self.root);
+        authored.old_locks = manifest_commit::old_locks(vcs, &in_commit, root, new, &is_committed)?;
         self.tells_to_commit(&mut authored);
         if lacks_a_member {
             let stays = left_without(self.root, &missing);
@@ -682,7 +685,6 @@ mod tests {
     use crate::owned_state::LedgerClaim;
     use crate::plan::{Bytes, Content, FileAt};
     use crate::refusal::RefusalKind;
-    use crate::tree_path::TreePath;
     use crate::vcs::{BackupName, CheckoutView, CommitId, Paths, Stands, TreeId, VcsError};
     use crate::whose::change::{PathAt, StoreAt};
     use crate::whose::regions;

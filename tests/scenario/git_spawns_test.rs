@@ -120,8 +120,14 @@ fn a_setter_asks_each_thing_of_the_project_once() {
     }
     let sb = project_with_two_workweaves();
     let member = Repo::Lib.rel_path();
-    let package = sb.checkout(&a(), Repo::Lib).join("Cargo.toml");
-    std::fs::write(package, "[package]\nname = \"lib\"\n").unwrap();
+    let lib = sb.checkout(&a(), Repo::Lib);
+    let packages = [
+        ("Cargo.toml", "[package]\nname = \"lib\"\n"),
+        ("package.json", "{\"name\": \"lib\"}\n"),
+    ];
+    for (file, text) in packages {
+        std::fs::write(lib.join(file), text).unwrap();
+    }
     let args = ["member", "set-recurse-submodules", &member, "false"];
     let started = started_by(&sb, &a(), &args, &sb.root.join("setter"));
     let count = |git: &str| {
@@ -149,10 +155,10 @@ fn a_setter_asks_each_thing_of_the_project_once() {
         started.tally_text()
     );
     assert_eq!(count(lists), 1, "{}", started.tally_text());
-    let new_manifest_and_cargo_workspace = 2;
+    let new_manifest_and_two_new_workspaces = 3;
     assert_eq!(
         count(stores),
-        new_manifest_and_cargo_workspace,
+        new_manifest_and_two_new_workspaces,
         "{}",
         started.tally_text()
     );
