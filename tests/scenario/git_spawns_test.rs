@@ -144,13 +144,8 @@ fn a_setter_asks_each_thing_of_the_project_once() {
         started.tally_text()
     );
     assert_eq!(count(lists), 1, "{}", started.tally_text());
-    let old_and_new_manifest = 2;
-    assert_eq!(
-        count(stores),
-        old_and_new_manifest,
-        "{}",
-        started.tally_text()
-    );
+    let new_manifest = 1;
+    assert_eq!(count(stores), new_manifest, "{}", started.tally_text());
 }
 
 const GIT_PER_MEMBER_IN_THE_PARENT: usize = 15;

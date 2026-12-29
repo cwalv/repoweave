@@ -21,11 +21,17 @@ impl KeepsTexts for GitVcs {
         Ok(GitVcs::run_with_stdin(args, &at.0, text)?.trim().to_owned())
     }
 
-    fn taken_in(&self, at: &CheckoutAt, path: &str, text: &[u8]) -> Result<Vec<u8>, VcsError> {
+    fn taken_in(
+        &self,
+        at: &CheckoutAt,
+        path: &str,
+        text: &[u8],
+    ) -> Result<(String, Vec<u8>), VcsError> {
         let path = format!("--path={path}");
         let args = ["hash-object", "-w", "--stdin", path.as_str()];
-        let id = GitVcs::run_with_stdin(args, &at.0, text)?;
-        GitVcs::run_bytes_in(&["cat-file", "blob", id.trim()], &at.0, &[], &[])
+        let id = GitVcs::run_with_stdin(args, &at.0, text)?.trim().to_owned();
+        let text = GitVcs::run_bytes_in(&["cat-file", "blob", &id], &at.0, &[], &[])?;
+        Ok((id, text))
     }
 
     fn keep_tree(&self, store: &StoreAt, of: &CommitId, paths: &Paths) -> Result<TreeId, VcsError> {

@@ -297,7 +297,7 @@ impl ProjectAt<'_> {
             let (None, Some(text)) = (&from.committed, &from.file) else {
                 continue;
             };
-            let text = self.keeps.taken_in(&self.at, path, text)?;
+            let text = self.taken_in(path, text)?;
             let mut to = from.clone();
             to.staged = from.staged.clone().or_else(|| Some(text.clone()));
             to.committed = Some(text);

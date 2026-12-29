@@ -1246,7 +1246,12 @@ mod tests {
             self.asked("keep").keep(at, text)
         }
 
-        fn taken_in(&self, at: &CheckoutAt, path: &str, text: &[u8]) -> Result<Vec<u8>, VcsError> {
+        fn taken_in(
+            &self,
+            at: &CheckoutAt,
+            path: &str,
+            text: &[u8],
+        ) -> Result<(String, Vec<u8>), VcsError> {
             self.asked("taken_in").taken_in(at, path, text)
         }
 

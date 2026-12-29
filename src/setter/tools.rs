@@ -327,7 +327,7 @@ impl ProjectAt<'_> {
                 self.is_made_from_the_commits_part([in_commit, on_disk], integration, authored)?;
             let is_shown = from.committed.is_some() || !self.keeps.passes_over(&self.at, lock)?;
             if is_of_the_part && is_shown {
-                let text = Some(self.keeps.taken_in(&self.at, lock, &text)?);
+                let text = Some(self.taken_in(lock, &text)?);
                 if from.staged == from.committed {
                     to.staged = text.clone();
                 }

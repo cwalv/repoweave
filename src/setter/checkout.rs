@@ -87,7 +87,8 @@ pub(super) struct ProjectAt<'a> {
     pub(super) behind: DriftReading,
     /// The restore point of all that stands here, once the draft makes one.
     kept: OnceCell<Option<BackupName>>,
-    /// The id of each text put into the store.
+    /// The id of each text that the store has, by the commit or since the plan
+    /// put it there.
     ids: RefCell<BTreeMap<Vec<u8>, String>>,
 }
 
@@ -285,6 +286,13 @@ impl<'a> ProjectAt<'a> {
         Ok(Some(Tracked { mode, id }))
     }
 
+    /// `text` as the VCS commits it at `path`.
+    pub(super) fn taken_in(&self, path: &str, text: &[u8]) -> anyhow::Result<Vec<u8>> {
+        let (id, text) = self.keeps.taken_in(&self.at, path, text)?;
+        self.ids.borrow_mut().insert(text.clone(), id);
+        Ok(text)
+    }
+
     /// Have every file of `turns` come to its new texts, in a commit where that
     /// one changes, and each of the `untracked` go from there and from the index.
     pub(super) fn turns(
@@ -301,7 +309,17 @@ impl<'a> ProjectAt<'a> {
         let mut alone = Vec::new();
         for (turn, named) in turns.iter().zip(&of_turns) {
             let Turn { path, from, to, .. } = turn;
+            let moved = otherwise.taken_up.contains_key(named);
+            if !moved && (&from.committed, &from.staged) == (&to.committed, &to.staged) {
+                if from.file != to.file {
+                    alone.push((path, to.file.clone()));
+                }
+                continue;
+            }
             let is = self.in_tip.get(named).cloned().flatten();
+            if let (Some(is), Some(text)) = (&is, &from.committed) {
+                self.ids.borrow_mut().insert(text.clone(), is.id.clone());
+            }
             let new_mode = if turn.is_program { "100755" } else { "100644" };
             let mode = is.as_ref().map_or(new_mode, |is| is.mode.as_str());
             let kept = |text: &Option<Vec<u8>>| {
@@ -329,14 +347,8 @@ impl<'a> ProjectAt<'a> {
                     then.index = now.index.clone();
                 }
             }
-            let moved = otherwise.taken_up.contains_key(named);
             if new != is {
                 goes_in.insert(named.clone(), new.clone());
-            } else if !moved && now.index == then.index {
-                if from.file != to.file {
-                    alone.push((path, to.file.clone()));
-                }
-                continue;
             }
             match otherwise.taken_up.get_mut(named) {
                 Some(taken_up) if !is_stale => taken_up.file = now.file,
