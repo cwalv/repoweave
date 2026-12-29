@@ -328,9 +328,8 @@ src/remap.rs	replay-unrecorded	tests/scenario/scenario_harness_test/scenarios.rs
 src/set_history.rs	(untokened:owed)	-	1
 src/set_history.rs	history contradicted	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/set_history.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
-src/setter.rs	(untokened:environment-passthrough)	-	1
+src/setter.rs	(untokened:environment-passthrough)	-	2
 src/setter.rs	(untokened:internal-invariant)	-	1
-src/setter.rs	(untokened:owed)	-	1
 src/setter/checkout.rs	(untokened:environment-passthrough)	-	2
 src/setter/checkout.rs	(untokened:owed)	-	1
 src/setter/checkout.rs	repo-without-commits	tests/weave/refusal_repair_test.rs	1

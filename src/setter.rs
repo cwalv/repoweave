@@ -160,7 +160,7 @@ pub(crate) fn set_with_tools(
         let owed = ended.iter().flat_map(Ended::owed);
         let owed: Vec<String> = owed.map(ToString::to_string).collect();
         return Err(is_not_committed(crate::untokened!(
-            Owed,
+            EnvironmentPassthrough,
             "{}",
             owed.join("\n")
         )));
