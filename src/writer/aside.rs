@@ -241,11 +241,6 @@ impl<'s, S: Side> Swap<'s, S> {
 
     pub(super) fn on(&self, effects: &Effects<'_>) -> Result<(), String> {
         if let Some((from, to)) = self.over() {
-            effects
-                .make("keep what stands aside", |by| {
-                    disk::keep(by, &self.at, &self.old)
-                })
-                .map_err(|e| format!("{e:#}"))?;
             self.is_still(from)?;
             return self.put_over(effects, to, &self.new);
         }
@@ -263,6 +258,7 @@ impl<'s, S: Side> Swap<'s, S> {
         Ok(())
     }
 
+    /// Where one is moved over the other, `old/` is to have what stood by then.
     pub(super) fn back(&self, effects: &Effects<'_>) -> Result<(), String> {
         if let Some((from, to)) = self.over() {
             self.is_still(to)?;

@@ -79,7 +79,9 @@ pub use reach::{
     reached_by_no_branch, reached_by_remote, stray_commits, summaries, unpushed_on,
     unpushed_on_each, RemotesHold,
 };
-pub use ref_writes::{ListedRefs, Logged, PreparedRefs, Process, RefMove, RefWrites, StandingRefs};
+pub use ref_writes::{
+    ListedRefs, Logged, MadeHold, PreparedRefs, Process, RefMove, RefWrites, StandingRefs,
+};
 pub use remote_writes::{Answered, RemoteWrites};
 pub(crate) use restore::RestoreStep;
 pub use restore::{

@@ -7,7 +7,7 @@
 
 use super::checkouts::OfIndex;
 use super::entry::Entry;
-use super::{disk, Became, Piece, Run, Stands, Way};
+use super::{Became, Piece, Run, Stands, Way};
 use crate::plan::Between;
 use crate::vcs::{Logged, OnCommit};
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt};
@@ -151,7 +151,6 @@ impl Run<'_, '_> {
                 told[n] = back.map_or_else(Became::Left, |()| Became::Written);
             }
         }
-        self.effects.make("have the files on the disk", disk::flush);
         Ok(())
     }
 

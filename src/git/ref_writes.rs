@@ -12,7 +12,7 @@ use super::{
 use crate::liveness;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
-    CommitId, ListedRefs, Logged, PreparedRefs, Process, RawRefName, RefMove, RefWrites,
+    CommitId, ListedRefs, Logged, MadeHold, PreparedRefs, Process, RawRefName, RefMove, RefWrites,
     StandingRefs, VcsError,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt};
@@ -163,7 +163,7 @@ impl RefWrites for GitVcs {
         commits: &BTreeSet<CommitId>,
         beside: &BTreeSet<&str>,
         text: &str,
-    ) -> Result<Vec<CommitId>, VcsError> {
+    ) -> Result<MadeHold, VcsError> {
         let store = &store.0;
         let mut parents = Vec::new();
         let mut held = Vec::new();
@@ -195,8 +195,13 @@ impl RefWrites for GitVcs {
         commit.push_str(&format!("\n{text}\n"));
         let args = ["hash-object", "-t", "commit", "-w", "--stdin"];
         let made = GitVcs::run_with_stdin(args, store, commit.as_bytes())?;
-        held.push(super::records::commit_id(&made, &args, store)?);
-        Ok(held)
+        let last = super::records::commit_id(&made, &args, store)?;
+        let files = [tree.trim(), last.as_str()].into_iter();
+        Ok(MadeHold {
+            files: files.flat_map(|id| loose(store, id)).collect(),
+            first: held,
+            last,
+        })
     }
 
     fn prepare_to_hold(
@@ -281,6 +286,64 @@ impl RefWrites for GitVcs {
         GitVcs::run(args, &at.0).map(drop)
     }
 
+    fn kept_in(&self, store: &StoreAt, refs: &[RefAt]) -> Vec<PathBuf> {
+        let mut kept = vec![log_of_entries()];
+        let mut folders = vec![store.0.clone()];
+        for at in refs {
+            match at {
+                RefAt::Head { store, checkout } => folders.extend(own_folder(store, &checkout.0)),
+                named => kept.extend(self.full_name(named)),
+            }
+        }
+        let is_of_tables = store.0.join("reftable").is_dir();
+        let mut files = Vec::new();
+        for folder in folders {
+            if is_of_tables {
+                let tables = folder.join("reftable");
+                let names = std::fs::read_dir(&tables).into_iter().flatten().flatten();
+                files.extend(names.map(|name| name.path()));
+                files.push(tables);
+            }
+            files.extend(["HEAD", "ORIG_HEAD", "logs/HEAD", "logs"].map(|name| folder.join(name)));
+            files.push(folder);
+        }
+        if !is_of_tables {
+            files.push(store.0.join("packed-refs"));
+            for name in kept {
+                let name = crate::path_spelling::native_relative(&name);
+                for file in [store.0.join(&name), store.0.join("logs").join(&name)] {
+                    let up = file
+                        .ancestors()
+                        .take_while(|at| at.strip_prefix(&store.0).is_ok());
+                    files.extend(up.map(Path::to_path_buf));
+                }
+            }
+        }
+        files
+    }
+
+    /// Those a pack has were on the disk before it had its name. None is asked for
+    /// of a remote.
+    fn new_object_files(
+        &self,
+        store: &StoreAt,
+        to: &BTreeSet<CommitId>,
+        from: &BTreeSet<CommitId>,
+    ) -> Result<Vec<PathBuf>, VcsError> {
+        let mut to = to.iter();
+        if !to.any(|id| loose(&store.0, id.as_str())[0].exists()) {
+            return Ok(Vec::new());
+        }
+        let log = log_of_entries();
+        let args = ["rev-list", "--objects", "--unpacked", "--missing=allow-any"];
+        let mut args = args.to_vec();
+        args.extend([log.as_str(), "--not", "--branches"]);
+        args.extend(from.iter().map(CommitId::as_str));
+        let listed = GitVcs::run(args, &store.0)?;
+        let ids = listed.lines().filter_map(|line| line.split(' ').next());
+        Ok(ids.flat_map(|id| loose(&store.0, id)).collect())
+    }
+
     fn ended(&self, process: &Process) -> bool {
         let numbered = liveness::body_of(process.pid, &liveness::host());
         let another = |born: &String| process_birth(process.pid).as_ref() != Some(born);
@@ -298,6 +361,14 @@ impl RefWrites for GitVcs {
         };
         (!self.ended(&process)).then_some(process)
     }
+}
+
+/// Where the object `id` lies in a file of its own, and the folders it's in.
+fn loose(store: &Path, id: &str) -> [PathBuf; 3] {
+    let objects = store.join("objects");
+    let (folder, name) = id.split_at(id.len().min(2));
+    let folder = objects.join(folder);
+    [folder.join(name), folder, objects]
 }
 
 /// Before a line, has git take the ref it names and none that this leads to.

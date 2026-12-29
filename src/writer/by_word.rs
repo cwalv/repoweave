@@ -7,6 +7,7 @@ use super::aside::Aside;
 use super::entry::{Entry, HeldByGit, How, Needs, Unreadable};
 use super::{disk, listed_paths, refused, stuck, Became, Ended, NotWritten, Outcome, Run};
 use super::{Piece, Stands, Told, Way, Writer};
+use crate::vcs::VcsError;
 use crate::whose::change::StoreAt;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -183,9 +184,10 @@ impl Run<'_, '_> {
             ..entry
         };
         let file = self.entries.file_of(entry.id());
-        let kept = self.keep(&entry).map(|()| StoreAt(entry.kept_in.clone()));
-        self.forget_what_was_laid(entry.id());
-        let kept = self.put_away(&file, kept);
+        let kept = self.keep(&entry).and_then(|kept| {
+            self.forget_what_was_laid(entry.id());
+            self.put_away(&file, kept)
+        });
         let kept = kept.map_err(|e| stuck(&entry, vec![e], told.clone()))?;
         let still_aside = self.empty_asides(&entry, &became, true);
         Ok(Stays {
@@ -249,15 +251,26 @@ impl Run<'_, '_> {
         let text = format!("{ENDED} {}\n\n{text}", unreadable.id());
         let mut why = Vec::new();
         for store in own.iter().chain(&head.needs.stores) {
-            match self.hold_these(store, &BTreeSet::new(), &BTreeSet::new(), &text) {
+            match self.hold_a_text(store, &text) {
                 Ok(()) => return Ok(StoreAt(store.clone())),
-                Err(e) => why.push(format!("{}: {e:#}", store.display())),
+                Err(e) => why.push(format!("{}: {e}", store.display())),
             }
         }
         match why.is_empty() {
             true => Err("it needs no store of this weave".to_owned()),
             false => Err(why.join("; ")),
         }
+    }
+
+    /// Nothing else tells of it once its file is gone, so its name is on the disk too.
+    fn hold_a_text(&self, store: &Path, text: &str) -> Result<(), String> {
+        let said = |e: VcsError| format!("{e:#}");
+        let nothing = (BTreeSet::new(), BTreeSet::new());
+        let ready = self.ready_to_hold(store, &nothing.0, &nothing.1, text);
+        let (ready, files) = ready.map_err(said)?;
+        self.commit("hold them", ready).map_err(said)?;
+        let kept = self.writer.refs.kept_in(&StoreAt(store.to_path_buf()), &[]);
+        self.flush(files.iter().chain(&kept).map(PathBuf::as_path))
     }
 
     /// Whether a person ended this one, whose file a kill left. A store that

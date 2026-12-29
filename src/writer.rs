@@ -18,6 +18,7 @@ mod counted;
 mod disk;
 pub mod effects;
 pub mod entry;
+mod flushes;
 mod folders;
 mod gits_file;
 mod heads;
@@ -230,6 +231,8 @@ struct RefsRead<'e> {
 /// An entry with whether its file stands.
 struct Doing {
     entry: Entry,
+    /// The files of what holds its commits, until it stands.
+    held_by: Vec<PathBuf>,
     published: bool,
     /// What this very run is to do once it's written.
     afterwards: Vec<Afterwards>,
@@ -249,6 +252,9 @@ struct Laid {
     placed: RefCell<BTreeMap<CheckoutAt, FilePlacement>>,
     entered: Cell<bool>,
 }
+
+/// What is still to be committed, and the files that go by it.
+type Ready = (Box<dyn PreparedRefs>, Vec<PathBuf>);
 
 struct Run<'r, 'a> {
     writer: &'r Writer<'a>,
@@ -989,7 +995,6 @@ impl Run<'_, '_> {
                 let came = came.map(|came| (it.sides.at.clone(), came));
                 laid.placed.borrow_mut().extend(came);
             }
-            self.effects.make("have them on the disk", disk::flush);
         }
         asides.iter().try_for_each(|aside| self.finish(aside))
     }
@@ -1385,6 +1390,7 @@ impl Run<'_, '_> {
             }
             let mut doing = Doing {
                 entry,
+                held_by: Vec::new(),
                 published: true,
                 afterwards: Vec::new(),
             };
@@ -1460,6 +1466,9 @@ impl Run<'_, '_> {
         for change in &mut entry.changes {
             if let Change::Linked(it) = change {
                 it.which = it.which.take().or_else(|| which.next());
+                if !it.is_taken_away() {
+                    self.lay_its_link(it, &laid.id).map_err(refused)?;
+                }
             }
         }
         let afterwards = self
@@ -1470,9 +1479,10 @@ impl Run<'_, '_> {
         self.keep_what_is_gone(&entry).map_err(refused)?;
         self.make_indexes(laid, &entry.on_disk).map_err(refused)?;
         entry.text(&self.entries.root).map_err(refused)?;
-        self.hold(&entry).map_err(refused)?;
+        let held_by = self.hold(&entry).map_err(refused)?;
         let mut doing = Doing {
             entry,
+            held_by,
             published: false,
             afterwards,
         };
@@ -1509,17 +1519,22 @@ impl Run<'_, '_> {
     /// What the entry needs and nothing else would keep is held where it is, so that
     /// it can go on, go back, and be taken back later, and so is what a remote loses
     /// afterwards. A store that it needs nothing of is left alone.
-    fn hold(&self, entry: &Entry) -> Result<(), VcsError> {
+    ///
+    /// Answers the files of what holds it.
+    fn hold(&self, entry: &Entry) -> Result<Vec<PathBuf>, VcsError> {
         let clones = entry.changes.iter().filter_map(clone_of);
         let go: BTreeSet<PathBuf> = clones.flat_map(OfClone::stores).collect();
+        let mut held_by = Vec::new();
         for store in entry.head.needs.stores.difference(&go) {
             let (commits, beside) = self.to_hold(store, entry);
             if !commits.is_empty() || !beside.is_empty() {
                 let text = format!("rwv holds what {} needs", entry.id());
-                self.hold_these(store, &commits, &beside, &text)?;
+                let (ready, files) = self.ready_to_hold(store, &commits, &beside, &text)?;
+                self.commit("hold them", ready)?;
+                held_by.extend(files);
             }
         }
-        Ok(())
+        Ok(held_by)
     }
 
     /// The commits of `store`, and the texts that no commit has.
@@ -1568,25 +1583,32 @@ impl Run<'_, '_> {
         (commits, beside)
     }
 
-    fn hold_these(
+    /// Have all of `commits` held but for the last step, and answer what that and
+    /// the text go by.
+    fn ready_to_hold(
         &self,
         store: &Path,
         commits: &BTreeSet<CommitId>,
         beside: &BTreeSet<&str>,
         text: &str,
-    ) -> Result<(), VcsError> {
+    ) -> Result<Ready, VcsError> {
         let store = StoreAt(store.to_path_buf());
         let refs = self.writer.refs;
-        let made = self.effects.make("make what holds the commits", |by| {
+        let holds = self.effects.make("make what holds the commits", |by| {
             refs.make_hold(by, &store, commits, beside, text)
         })?;
-        for id in made {
-            let ready = self.prepared("lock what holds them", |by| {
-                refs.prepare_to_hold(by, &store, &id)
-            })?;
-            self.commit("hold them", ready)?;
+        let ready = |id: &CommitId| {
+            self.prepared("lock what holds them", |by| {
+                refs.prepare_to_hold(by, &store, id)
+            })
+        };
+        for id in &holds.first {
+            self.commit("hold them", ready(id)?)?;
         }
-        Ok(())
+        let ready = ready(&holds.last)?;
+        let mut files = holds.files;
+        files.extend(ready.files().iter().cloned());
+        Ok((ready, files))
     }
 
     /// Git runs from here until it's told to commit, or let go.
@@ -1985,8 +2007,12 @@ impl Run<'_, '_> {
             .map_err(|e| format!("{}: {e:#}", dir.display()))?;
         self.effects
             .make("sweep what killed runs left", |by| disk::sweep(by, &dir));
+        let mut needs = self.needed(&entry)?;
+        needs.append(&mut doing.held_by.drain(..).collect());
         self.effects
-            .make("write the entry", |by| disk::publish(by, &file, &text))
+            .make("write the entry", |by| {
+                disk::publish_entry(by, &file, &text, &needs)
+            })
             .map_err(|e| format!("{}: {}", file.display(), disk::said(&e)))?;
         doing.entry = entry;
         doing.published = true;
@@ -2003,9 +2029,12 @@ impl Run<'_, '_> {
         let text = entry.text(&self.entries.root);
         let text = text.map_err(|e| format!("{e:#}"))?;
         let file = self.entries.file_of(entry.id());
+        // Only the locks of a git would be nobody's without this very one.
+        let locks = flushes::locks_in(entry);
         self.effects
-            .make("write the entry again", |by| {
-                disk::publish_again(by, &file, &text)
+            .make("write the entry again", |by| match locks.is_empty() {
+                true => disk::publish_again(by, &file, &text),
+                false => disk::publish_entry_again(by, &file, &text, &locks),
             })
             .map_err(|e| format!("{e:#}"))
     }
@@ -2034,6 +2063,7 @@ impl Run<'_, '_> {
                     self.nothing_is_in_the_way(&at)?;
                 }
                 if !on {
+                    self.lay_what_stood(it, id)?;
                     return swap(it, id).back(&self.effects);
                 }
                 self.bring_folders(&it.sides.at.path(), &aside_of_file(it, id), it.folders)?;
@@ -2090,10 +2120,6 @@ impl Run<'_, '_> {
             }
         }
         self.unless_stopped(doing, moved)?;
-        let is_bits = |(_, piece): &(usize, Piece)| matches!(piece, Piece::Bits(_));
-        if !doing.entry.on_disk.is_empty() || files.iter().any(is_bits) {
-            self.effects.make("have the files on the disk", disk::flush);
-        }
         for n in put {
             told[n] = Became::Written;
         }
@@ -2179,7 +2205,24 @@ impl Run<'_, '_> {
             }
             self.finish(aside)?;
         }
-        Ok(())
+        match asides.is_empty() {
+            true => Ok(()),
+            false => self.flush_asides(&asides),
+        }
+    }
+
+    /// The text that a file of rwv's own is to go back to is the entry's.
+    fn lay_what_stood(&self, it: &OfFile, id: &str) -> Result<(), String> {
+        let swap = swap(it, id);
+        let Some((from, _)) = swap.over() else {
+            return Ok(());
+        };
+        self.clear_if_there(&swap.old)
+            .map_err(|e| format!("{e:#}"))?;
+        self.effects.make("lay a text aside", |by| {
+            disk::lay(by, &swap.old, &swap.at, from, it.mode)
+        })?;
+        self.flush([swap.old.as_path()])
     }
 
     fn clear_if_there(&self, file: &Path) -> std::io::Result<()> {
@@ -2250,7 +2293,9 @@ impl Run<'_, '_> {
             }),
             ..doing.entry.clone()
         };
-        let kept = self.keep(&entry).map(|()| StoreAt(entry.kept_in.clone()));
+        let kept = self
+            .keep(&entry)
+            .map_err(|why| self.stuck(&doing.entry, vec![why]))?;
         let first_stays = self.forget_the_first_of(&entry).err();
         self.forget_what_was_laid(entry.id());
         let comes_more = !entry.afterwards.is_empty() || self.has_a_rest(&entry);
@@ -2349,7 +2394,28 @@ impl Run<'_, '_> {
         stuck(entry, why, self.told_where_it_stands(entry))
     }
 
-    fn keep(&self, entry: &Entry) -> Result<(), String> {
+    /// Have the store of `entry`, which has ended, keep it, once all that it moved is
+    /// on the disk. Where that can't be, it hasn't ended.
+    fn keep(&self, entry: &Entry) -> Result<Result<StoreAt, String>, String> {
+        let ready = self.ready_to_keep(entry);
+        let mut moved = self.moved(entry);
+        if let Ok((_, files)) = &ready {
+            moved.extend(files.iter().cloned());
+        }
+        if let Err(why) = self.flush(moved.iter().map(PathBuf::as_path)) {
+            if let Ok((ready, _)) = ready {
+                self.let_go(ready);
+            }
+            return Err(why);
+        }
+        let kept = ready.and_then(|(ready, _)| {
+            let kept = self.commit("hold them", ready);
+            kept.map_err(|e| format!("{e:#}"))
+        });
+        Ok(kept.map(|()| StoreAt(entry.kept_in.clone())))
+    }
+
+    fn ready_to_keep(&self, entry: &Entry) -> Result<Ready, String> {
         if let Some(why) = self.writer.store_out_of_reach(entry, &entry.kept_in)? {
             return Err(format!("{}: {why}", entry.kept_in.display()));
         }
@@ -2357,7 +2423,7 @@ impl Run<'_, '_> {
         let text = text.map_err(|e| format!("{e:#}"))?;
         let (commits, beside) = self.to_hold(&entry.kept_in, entry);
         let text = String::from_utf8_lossy(&text);
-        self.hold_these(&entry.kept_in, &commits, &beside, &text)
+        self.ready_to_hold(&entry.kept_in, &commits, &beside, &text)
             .map_err(|e| format!("{e:#}"))
     }
 }

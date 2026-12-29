@@ -126,7 +126,6 @@ impl Run<'_, '_> {
         for name in names {
             self.lay_copy_of(&it.root().join(name), &new.join(name), it.of.sides.to)?;
         }
-        self.effects.make("have them on the disk", disk::flush);
         Ok(())
     }
 
@@ -191,6 +190,7 @@ impl Run<'_, '_> {
         let swap = Swap::of(&it.aside(id), name, writes, at, sides);
         if text.stands_at(&swap.new) != Ok(true) {
             self.lay_copy_of(&swap.at, &swap.new, side)?;
+            self.flush([swap.new.as_path()])?;
         }
         swap.on(&self.effects)
     }

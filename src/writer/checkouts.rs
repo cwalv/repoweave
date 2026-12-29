@@ -8,6 +8,7 @@
 //! how far the run came.
 
 use super::aside::{Aside, Side, Swap, Writes};
+use super::effects::Numbered;
 use super::gits_file::GitsFile;
 use super::{disk, Laid, Run, Stands};
 use crate::plan::OfCheckout;
@@ -106,8 +107,18 @@ impl OfIndex {
         self.of.switches()
     }
 
-    fn aside(&self, id: &str) -> Aside {
+    pub(super) fn aside(&self, id: &str) -> Aside {
         Aside::beside(&self.index, id)
+    }
+
+    /// It and its lock, with the folder they're in.
+    pub(super) fn files(&self) -> [PathBuf; 3] {
+        let folder = self.index.parent().unwrap_or(Path::new(""));
+        [
+            disk::with_end(&self.index, ".lock"),
+            self.index.clone(),
+            folder.to_path_buf(),
+        ]
     }
 
     fn file(&self, id: &str) -> GitsFile {
@@ -179,7 +190,6 @@ impl Run<'_, '_> {
                 })
                 .map_err(|e| format!("{}: {e:#}", it.at))?;
         }
-        self.effects.make("have them on the disk", disk::flush);
         Ok(())
     }
 
@@ -216,7 +226,7 @@ impl Run<'_, '_> {
     pub(super) fn hold_checkouts(&self, laid: &Laid) -> Result<Vec<OnDisk>, String> {
         let hold = |it: &OfCheckout| {
             let index = self.index_of(&it.at)?;
-            self.lock(&GitsFile::index(&index, &laid.id))?;
+            self.lock(&GitsFile::index(&index, &laid.id), None)?;
             let new = Aside::within(&it.at.0, &laid.id).new_texts();
             let mut paths = BTreeMap::new();
             let from = it.side(0);
@@ -302,9 +312,11 @@ impl Run<'_, '_> {
         })
     }
 
+    /// The new index is on the disk only once it's in its place, for it notes when
+    /// each file came.
     pub(super) fn index_on(&self, it: &OfIndex, id: &str) -> Result<(), String> {
         let file = it.file(id);
-        self.lock(&file)?;
+        self.lock(&file, Some(&[]))?;
         let new = it.lies(it.aside(id).new_texts());
         if !disk::exists(&new).map_err(|e| format!("{e:#}"))? {
             self.make_index(it, id)?;
@@ -318,7 +330,8 @@ impl Run<'_, '_> {
         let [old, was] =
             [it.aside(id).old_texts(), it.aside(id).texts_before()].map(|of| it.lies(of));
         let is_still = || Ok(Seen::at(&it.index)? == it.was);
-        match file.put_over(&self.effects, is_still, [&new, &was, &old])? {
+        let keep = |by: &Numbered| disk::keep_over(by, &it.index, [&new, &was, &old]);
+        match file.put_over(&self.effects, is_still, &new, keep)? {
             true => Ok(()),
             false => Err("it was changed in between".to_owned()),
         }
@@ -326,7 +339,7 @@ impl Run<'_, '_> {
 
     pub(super) fn index_back(&self, it: &OfIndex, id: &str) -> Result<(), String> {
         let file = it.file(id);
-        self.lock(&file)?;
+        self.lock(&file, Some(&[]))?;
         let old = it.lies(it.aside(id).old_texts());
         match Seen::at(&old)? == it.was {
             true => file.put(&self.effects, &old),

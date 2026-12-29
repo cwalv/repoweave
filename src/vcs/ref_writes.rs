@@ -85,7 +85,7 @@ pub trait RefWrites: StandingRefs {
         commits: &BTreeSet<CommitId>,
         beside: &BTreeSet<&str>,
         text: &str,
-    ) -> Result<Vec<CommitId>, VcsError>;
+    ) -> Result<MadeHold, VcsError>;
 
     /// Have the VCS lock the one ref of rwv's own that is to stand on `id`. The
     /// one held last is held by that ref, those before it by its log.
@@ -113,12 +113,34 @@ pub trait RefWrites: StandingRefs {
     /// the name it has for that in each.
     fn keep_tip(&self, by: &Numbered, at: &CheckoutAt, tip: &CommitId) -> Result<(), VcsError>;
 
+    /// The files that say where each of `refs`, all in `store`, stands and stood, and
+    /// what is held there, with the folders that have them.
+    fn kept_in(&self, store: &StoreAt, refs: &[RefAt]) -> Vec<PathBuf>;
+
+    /// The files, and their folders, of all that is held in `store` and that no
+    /// branch and none of `from` leads to, where any of `to` lies in one of its own.
+    fn new_object_files(
+        &self,
+        store: &StoreAt,
+        to: &BTreeSet<CommitId>,
+        from: &BTreeSet<CommitId>,
+    ) -> Result<Vec<PathBuf>, VcsError>;
+
     /// Whether `process`, which ran on this machine, runs no more.
     fn ended(&self, process: &Process) -> bool;
 
     /// The rwv that moves refs right now and waits for this process, which a
     /// hook of the VCS's started.
     fn waits_for_us(&self) -> Option<Process>;
+}
+
+/// What holds commits, once it's held itself.
+pub struct MadeHold {
+    pub first: Vec<CommitId>,
+    /// This one has the text.
+    pub last: CommitId,
+    /// The files it lies in, with their folders.
+    pub files: Vec<PathBuf>,
 }
 
 /// A process of the VCS, told from any later one that gets its number where the
