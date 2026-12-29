@@ -8,6 +8,7 @@ use super::entry::Entry;
 use super::{disk, Became, Ended, Laid, Piece, Run, Stands, Way};
 use crate::path_spelling::CanonicalPath;
 use crate::plan::linked::{own_in, OfLinked};
+use crate::plan::snapshot::checkout_named;
 use crate::plan::{Change, Left};
 use crate::tree_path::TreePath;
 use crate::vcs::{AtCheckout, OnCommit, RefMove, StoreSeen, Which};
@@ -86,6 +87,50 @@ impl Run<'_, '_> {
 
     pub(super) fn has_a_store(&self, it: &OfLinked, id: &str) -> bool {
         self.store_now(it, id).0.is_dir()
+    }
+
+    /// Why nothing is done with what stands there: in a copy of a weave it leads
+    /// to the store of the first, and git run in it works there.
+    pub(super) fn leads_elsewhere(
+        &self,
+        it: &OfLinked,
+        id: &str,
+    ) -> Result<Option<String>, String> {
+        let Some(which) = &it.which else {
+            return Ok(None);
+        };
+        let untouched = self.writer.untouched;
+        let lies = lies(it, id);
+        for folder in [&it.sides.at.0, &lies] {
+            if !is(which, folder)? {
+                continue;
+            }
+            let Some(leads) = untouched.leads_to(folder).map_err(failed)? else {
+                continue;
+            };
+            let of = |store: &StoreAt| {
+                let lock = untouched.lock_of(store, &which.id);
+                let record = lock.parent().unwrap_or(Path::new(""));
+                CanonicalPath::of(record) == CanonicalPath::of(&leads)
+            };
+            // Its clone may have come or gone since it was led there.
+            let now = self.store_now(it, id);
+            let stores = [Some(&now), Some(&it.store), it.waits_in.as_ref()];
+            if !stores.into_iter().flatten().any(of) {
+                return Ok(Some(format!(
+                    "{} is linked to another store, by {}",
+                    folder.display(),
+                    leads.display()
+                )));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(super) fn recorded_elsewhere(&self, it: &OfLinked) -> Option<CheckoutAt> {
+        let which = it.which.as_ref()?;
+        let at = self.writer.untouched.recorded_at(&it.store, &which.id);
+        Some(checkout_named(&CheckoutAt(at.ok()??)))
     }
 
     /// Make it aside, whole but for its branch.
@@ -417,8 +462,10 @@ impl Run<'_, '_> {
         for (piece, became) in entry.pieces().iter().zip(became) {
             let Piece::Linked(it) = piece else { continue };
             let lies = lies(it, entry.id());
-            let is_aside =
-                it.is_taken_away() && self.which(it).and_then(|which| is(which, &lies)) == Ok(true);
+            // Where its store is gone nobody can tell, and it stays aside.
+            let is_aside = self.has_a_store(it, entry.id())
+                && it.is_taken_away()
+                && self.which(it).and_then(|which| is(which, &lies)) == Ok(true);
             if is_aside && self.is_as_seen(it, &lies, entry.id()) != Ok(true) {
                 *became = Became::Left(self.put_checkout_back(it, entry.id()));
             }
@@ -469,9 +516,8 @@ impl Run<'_, '_> {
         let record = lock.parent()?.to_path_buf();
         let own = self.writer.untouched.record_of(&it.sides.at.0).ok()??;
         let is_another = CanonicalPath::of(&own) != CanonicalPath::of(&record);
-        let leads = std::fs::read_to_string(record.join("gitdir")).ok()?;
-        let link = CanonicalPath::of(&crate::git::store_path_in(&it.sides.at.0));
-        let leads_here = CanonicalPath::of(&record.join(leads.trim_end())) == link;
+        let leads = self.writer.untouched.recorded_at(&it.store, gone).ok()??;
+        let leads_here = CanonicalPath::of(&leads) == CanonicalPath::of(&it.sides.at.0);
         (is_another && leads_here).then_some(record)
     }
 
@@ -555,10 +601,13 @@ impl Run<'_, '_> {
         let old = aside_of(it, entry.id()).old_texts();
         let kept = old.join(it.sides.at.0.file_name()?);
         let moved = self.move_folder("keep a checkout of somebody's", &lies, &kept);
-        let which = it.which.as_ref();
-        let led =
-            moved.and_then(|()| which.map_or(Ok(()), |which| self.lead(&store, which, &kept)));
-        Some(led.map_or(lies, |()| kept))
+        if moved.is_err() {
+            return Some(lies);
+        }
+        if let Some(which) = &it.which {
+            let _ = self.lead(&store, which, &kept);
+        }
+        Some(kept)
     }
 
     pub(super) fn aside_of_linked(it: &OfLinked, id: &str) -> Aside {
@@ -584,7 +633,12 @@ impl Run<'_, '_> {
     }
 
     fn sweep_records_in(&self, store: &StoreAt) {
-        for (_, lies) in self.writer.untouched.waiting_in(store).unwrap_or_default() {
+        let root = CanonicalPath::of(&self.entries.root);
+        let waiting = self.writer.untouched.waiting_in(store).unwrap_or_default();
+        // A copy of a weave has records of what waits in the first.
+        let here = waiting.into_iter();
+        let here = here.filter(|(_, lies)| root.contains(&CanonicalPath::of(lies)));
+        for (_, lies) in here {
             let Some(aside) = Aside::around(&lies) else {
                 continue;
             };
@@ -1181,15 +1235,21 @@ mod tests {
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
     }
 
-    /// A copy of a file with a name of its own is told by its time, which git
-    /// doesn't set.
+    /// One declared `reference` may share its files by hard links where the disk
+    /// copies none. A copy is told by its time, which git doesn't set.
     #[cfg(unix)]
     #[test]
     fn a_reference_members_files_are_those_of_another_checkout_of_it() {
         use std::os::unix::fs::MetadataExt;
         let (_dir, weave) = made();
         let on = || On::None(weave.store("b"), weave.commit("b", "one"));
-        let made = ["first", "second"].map(|name| {
+        let project = weave.dir.join("projects/p");
+        std::fs::create_dir_all(&project).unwrap();
+        let listed = "[repositories.\"github/o/first\"]\ntype = \"git\"\n\
+                      url = \"https://example.com/first\"\nbranch = \"main\"\n\
+                      role = \"reference\"\n";
+        std::fs::write(project.join("rwv.toml"), listed).unwrap();
+        let made = ["github/o/first", "second"].map(|name| {
             let new = NewCheckout {
                 bit: WriteBit::ReadOnly,
                 ..new(at(&weave, name), on())

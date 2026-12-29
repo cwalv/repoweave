@@ -93,6 +93,16 @@ const ALLOWLIST: &[Allowed] = &[
             reversed takes it back.",
     },
     Allowed {
+        file: "git/whole_checkout.rs",
+        pattern: "\"update-ref\"",
+        count: 1,
+        callers: &[],
+        justification: "put_on: moves the HEAD alone of a checkout that this \
+            run made, `--no-deref`, off a branch that is gone and onto the \
+            commit the checkout was made at, which its entry holds. The \
+            caller asks git first, and only where HEAD leads to no commit.",
+    },
+    Allowed {
         file: "writer/disk.rs",
         pattern: "remove_file",
         count: 1,

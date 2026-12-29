@@ -720,6 +720,18 @@ impl crate::vcs::WholeCheckouts for FakeVcs {
         unsupported("record_of")
     }
 
+    fn leads_to(&self, _folder: &Path) -> Result<Option<PathBuf>, VcsError> {
+        unsupported("leads_to")
+    }
+
+    fn recorded_at(
+        &self,
+        _store: &crate::whose::change::StoreAt,
+        _id: &str,
+    ) -> Result<Option<PathBuf>, VcsError> {
+        unsupported("recorded_at")
+    }
+
     fn waiting_in(
         &self,
         _store: &crate::whose::change::StoreAt,

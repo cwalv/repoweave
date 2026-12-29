@@ -2221,6 +2221,22 @@ mod tests {
         assert!(copied.unwrap().success());
     }
 
+    /// Lead the checkouts of clone "b" in `copy` to it, by hand: `git worktree
+    /// repair` can write in the weave it was copied from.
+    fn lead_checkouts(weave: &Weave, copy: &Weave) {
+        let [from, to] = [weave, copy].map(|of| crate::path_spelling::resolve(&of.dir).unwrap());
+        for record in std::fs::read_dir(to.join("b/.git/worktrees")).unwrap() {
+            let record = record.unwrap().path();
+            let text = std::fs::read_to_string(record.join("gitdir")).unwrap();
+            let link = to.join(Path::new(text.trim()).strip_prefix(&from).unwrap());
+            std::fs::write(record.join("gitdir"), format!("{}\n", link.display())).unwrap();
+            std::fs::write(link, format!("gitdir: {}\n", record.display())).unwrap();
+        }
+    }
+
+    /// Those a plan made, and the new branch of one.
+    const LED_TO_THE_FIRST: usize = 4;
+
     /// How many of the samples' changes are in the store `b`.
     const IN_B: usize = 10;
 
@@ -2296,7 +2312,17 @@ mod tests {
                     .collect();
                 let sides = case.weave.sides_of(&rest);
                 assert!(sides.iter().all(|side| *side == Side::To), "{sides:?}");
-                assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new());
+                // What nobody can tell without its store stays, and is named.
+                let mut asides = case.weave.left_by_rwv();
+                asides.retain(|at| {
+                    !ended
+                        .still_aside
+                        .iter()
+                        .any(|it| it.strip_prefix(at).is_ok())
+                });
+                assert_eq!(asides, Vec::<PathBuf>::new());
+                let is_a_checkout = |at: &PathBuf| at.join("f").exists();
+                assert!(ended.still_aside.iter().all(is_a_checkout), "{ended:?}");
                 assert_eq!(case.weave.left_by_git(), Vec::<PathBuf>::new());
             }
         });
@@ -2421,10 +2447,16 @@ mod tests {
             assert_eq!(weave.sides_of(plan.changes()), before);
             assert_eq!(weave.entry_files().len(), 1);
             let left = left(ended);
-            assert_eq!(left.len(), if outside { IN_B } else { 0 }, "{left:?}");
-            assert!(left
-                .iter()
-                .all(|left| left.contains("lies outside this weave")));
+            let is_linked = |change: &&Change| Kind::of(change) == Kind::Linked;
+            let (expected, why) = match outside {
+                true => (IN_B, "lies outside this weave"),
+                false => {
+                    let linked = plan.changes().iter().filter(is_linked);
+                    (linked.count(), "is linked to another store")
+                }
+            };
+            assert_eq!(left.len(), expected, "{left:?}");
+            assert!(left.iter().all(|left| left.contains(why)), "{left:?}");
             let to = copy.stands("a", "refs/heads/moves");
             assert_eq!(to.as_deref(), Some(copy.commit("a", "two").as_str()));
 
@@ -2432,6 +2464,31 @@ mod tests {
             let sides = weave.sides_of(plan.changes());
             assert!(sides.iter().all(|side| *side == Side::To), "{sides:?}");
         }
+    }
+
+    #[test]
+    fn what_waits_in_a_weave_is_nothing_to_a_command_in_a_copy_of_it() {
+        in_files(|template| {
+            let kinds = name_of(&[Kind::Linked]);
+            let (_dir, case) = killed_where(template, &kinds, Dies::Rwv, entered_and_nothing_moved);
+            let copy = Weave {
+                dir: case.dir.join("copy"),
+            };
+            copy_whole(&case.weave.dir, &copy.dir);
+            copy.link_member();
+            let all = || {
+                let files = below(&case.weave.dir).into_iter();
+                files.map(|at| (std::fs::read(&at).ok(), at)).collect()
+            };
+            let before: Vec<_> = all();
+            for file in copy.entry_files() {
+                std::fs::remove_file(file).unwrap();
+            }
+            copy.next(&copy.writer()).this.unwrap();
+            assert!(all() == before);
+            case.the_next_command_ends_it("copied");
+            case.all_are(&Side::To, "copied");
+        });
     }
 
     #[test]
@@ -2457,11 +2514,15 @@ mod tests {
             let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
             let clone = |left: &&crate::plan::Left| matches!(left.thing, Thing::Store(_));
             let left = undo.left().len() - undo.left().iter().filter(clone).count();
-            assert_eq!(left, if outside { IN_B } else { 0 });
+            let expected = if outside { IN_B } else { LED_TO_THE_FIRST };
+            assert_eq!(left, expected, "{:?}", undo.left());
             // Git in the copy's checkout is that of the first until it's mended.
             let why = writer.write(&undo, &copy.typed("undo")).this.unwrap_err();
             assert!(matches!(why, NotWritten::Refused(_)), "{why}");
             copy.link_member();
+            if !outside {
+                lead_checkouts(&weave, &copy);
+            }
             let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
             writer.write(&undo, &copy.typed("undo")).this.unwrap();
             let sides = weave.sides_of(plan.changes());

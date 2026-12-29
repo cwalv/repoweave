@@ -78,6 +78,12 @@ pub trait WholeCheckouts {
     /// The record of the checkout at `lies`, by what each says of the other.
     fn record_of(&self, lies: &Path) -> Result<Option<PathBuf>, VcsError>;
 
+    /// The record that the checkout in `folder` leads to, in whichever store.
+    fn leads_to(&self, folder: &Path) -> Result<Option<PathBuf>, VcsError>;
+
+    /// The folder that the record `id` in `store` leads to.
+    fn recorded_at(&self, store: &StoreAt, id: &str) -> Result<Option<PathBuf>, VcsError>;
+
     /// Every record in `store` of a checkout in the folder of some run, with that
     /// place.
     fn waiting_in(&self, store: &StoreAt) -> Result<Vec<(PathBuf, PathBuf)>, VcsError>;

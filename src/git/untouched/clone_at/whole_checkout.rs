@@ -55,11 +55,17 @@ impl WholeCheckouts for GitVcs {
         let id = leads.as_deref().and_then(Path::file_name);
         let id = id.and_then(|id| id.to_str()).unwrap_or_default().to_owned();
         let record = record(store, &id);
-        if !leads.is_some_and(|leads| same(&leads, &record)) || metadata_of(&record)?.is_none() {
-            return stays("what stands there is linked to no checkout of this store");
+        match leads {
+            Some(leads) if !same(&leads, &record) => {
+                let leads = leads.display();
+                return stays(&format!("it's linked to another store, by {leads}"));
+            }
+            Some(_) if metadata_of(&record)?.is_some() => {}
+            _ => return stays("its store has no record of it"),
         }
         if self.record_of(&at.0)?.is_none() {
-            return stays("its store has it elsewhere, which `git worktree repair` mends");
+            let other = self.recorded_at(store, &id)?.unwrap_or_default();
+            return stays(&format!("its store has {} for it", other.display()));
         }
         match std::fs::read_to_string(record.join(LOCKED)) {
             Ok(reason) => return Ok(AtCheckout::Stays(locked_line(&at.0, store, &reason))),
@@ -139,6 +145,16 @@ impl WholeCheckouts for GitVcs {
         let back = named_in(&record.join(LEADS_BACK), "")?;
         let leads_here = back.is_some_and(|(back, _)| same(&back, &store_path_in(lies)));
         Ok(leads_here.then_some(record))
+    }
+
+    fn leads_to(&self, folder: &Path) -> Result<Option<PathBuf>, VcsError> {
+        Ok(leads_from(folder)?.map(|at| plain(&at)))
+    }
+
+    fn recorded_at(&self, store: &StoreAt, id: &str) -> Result<Option<PathBuf>, VcsError> {
+        let named = named_in(&record(store, id).join(LEADS_BACK), "")?;
+        let link = named.map(|(link, _)| plain(&link));
+        Ok(link.and_then(|link| link.parent().map(Path::to_path_buf)))
     }
 
     fn waiting_in(&self, store: &StoreAt) -> Result<Vec<(PathBuf, PathBuf)>, VcsError> {

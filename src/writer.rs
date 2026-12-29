@@ -467,7 +467,11 @@ impl<'a> Writer<'a> {
             },
             Piece::Clone(it) => Ok(it.places().find_map(|at| self.of_another_weave(entry, at))),
             Piece::Linked(it) if self.run().has_a_store(it, entry.id()) => {
-                Ok(self.of_another_weave(entry, &it.sides.at.0))
+                let mut places = [&it.store.0, &it.sides.at.0].into_iter();
+                match places.find_map(|at| self.of_another_weave(entry, at)) {
+                    None => self.run().leads_elsewhere(it, entry.id()),
+                    why => Ok(why),
+                }
             }
             Piece::Linked(it) => self.store_out_of_reach(entry, &it.store.0),
         }
@@ -1614,11 +1618,15 @@ impl Run<'_, '_> {
         if way == Way::Back {
             steps.files.reverse();
         }
-        let linked = pieces.iter().filter_map(|piece| match piece {
-            Piece::Linked(it) => Some(it.sides.at.clone()),
-            _ => None,
-        });
-        steps.linked = linked.collect();
+        for piece in pieces {
+            let Piece::Linked(it) = piece else { continue };
+            steps.linked.insert(it.sides.at.clone());
+            // In a copy of a weave the record is of one that isn't ours to look at,
+            // and a branch of our store is made all the same.
+            if way == Way::On {
+                steps.linked.extend(self.recorded_elsewhere(it));
+            }
+        }
         self.in_their_checkouts(&steps.moving(), &steps.linked)?;
         Ok(steps)
     }

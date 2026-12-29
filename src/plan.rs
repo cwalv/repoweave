@@ -944,7 +944,11 @@ fn following<C: LeadsTo>(
         _ => None,
     });
     let made_for: BTreeSet<RefAt> = made_for.collect();
-    leads.splice(0..0, branches);
+    let first = leads
+        .iter()
+        .position(|leads| matches!(leads, Leads::Linked(_)));
+    let first = first.unwrap_or(leads.len());
+    leads.splice(first..first, branches);
     for leads in leads {
         let (change, stays) = match leads {
             Leads::Ref(at @ RefAt::Head { .. }, _) => {
