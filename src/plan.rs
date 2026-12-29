@@ -949,9 +949,15 @@ pub struct Draft<C: LeadsTo> {
 }
 
 #[derive(Debug, Clone)]
+enum Comes {
+    As(Option<Content>),
+    CopyOf(FileAt),
+}
+
+#[derive(Debug, Clone)]
 enum Leads<C> {
     Ref(RefAt, Option<C>),
-    File(FileAt, Option<Content>),
+    File(FileAt, Comes),
     Checkout(CheckoutAt, HeadAt, C, WriteBit, Otherwise, Vec<By<C>>),
     Switch(CheckoutAt, HeadAt, On, WriteBit),
     Part(PartAt, Vec<Bytes>),
@@ -974,7 +980,13 @@ impl<C: LeadsTo> Draft<C> {
     }
 
     pub fn writes(&mut self, file: FileAt, to: Option<Content>) {
-        self.leads.push(Leads::File(file, to));
+        self.leads.push(Leads::File(file, Comes::As(to)));
+    }
+
+    /// Have a copy of the file at `of`, with its mode, stand at `at`, where nothing
+    /// else may.
+    pub fn copies(&mut self, of: FileAt, at: FileAt) {
+        self.leads.push(Leads::File(at, Comes::CopyOf(of)));
     }
 
     /// Have `tool` run once all is written, which a person has done by typing
@@ -1249,11 +1261,17 @@ fn following<C: LeadsTo>(
                 let stays = from == to;
                 (Change::Ref(Between { at, from, to }), stays)
             }
-            Leads::File(at, to) => {
+            Leads::File(at, comes) => {
                 let at = snapshot::file_named(&at);
                 let from = asking.content_of(&at)?;
+                let (to, mode) = match comes {
+                    Comes::As(to) => (to, asking.mode_of(&at)),
+                    Comes::CopyOf(of) => match copied(asking, &of, &at, from.as_ref())? {
+                        Ok((copy, mode)) => (Some(copy), mode),
+                        Err(why) => return Ok(Planned::Refused(why)),
+                    },
+                };
                 let stays = from == to;
-                let mode = asking.mode_of(&at);
                 let makes = from
                     .as_ref()
                     .map_or_else(|| OfFile::makes(&at), |_| Vec::new());
@@ -1390,6 +1408,25 @@ fn following<C: LeadsTo>(
         plan,
         by_the_one_before,
     }))
+}
+
+/// What a copy of the file at `of` brings to `at`, with its mode, or why none can come
+/// there: what's replaced would give the copy its own mode, which may be a wider one.
+fn copied(
+    asking: &Snapshot<'_>,
+    of: &FileAt,
+    at: &FileAt,
+    stands: Option<&Content>,
+) -> Result<Result<(Content, Option<u32>), String>, Unread> {
+    let of = snapshot::file_named(of);
+    let Some(content) = asking.content_of(&of)? else {
+        return Ok(Err(format!("{of} isn't there to be copied")));
+    };
+    if stands.is_some_and(|stands| *stands != content) {
+        let why = format!("something else than a copy of {of} stands at {at} already");
+        return Ok(Err(why));
+    }
+    Ok(Ok((content, asking.mode_of(&of))))
 }
 
 /// The branches that checkouts come with, new or gone forward. One in a clone that
@@ -2506,6 +2543,47 @@ mod tests {
             assert_ne!(back, changes);
             assert_eq!(back[0].thing(), changes.last().unwrap().thing());
             assert_eq!(reversed(back), changes);
+        }
+    }
+
+    #[test]
+    fn a_copy_comes_with_its_mode_and_only_to_where_nothing_else_is() {
+        let (_dir, weave) = weave();
+        std::fs::write(weave.note("source"), "copied").unwrap();
+        let writer = weave.writer();
+        let copies = |of: &str, at: &str| {
+            let planner = |_: &Snapshot<'_>, mut draft: Draft<CommitId>| {
+                draft.copies(weave.file(of), weave.file(at));
+                Ok(Planned::Plan(draft))
+            };
+            planned(&writer.snapshot(), &planner).unwrap()
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let only_theirs = std::fs::Permissions::from_mode(0o600);
+            std::fs::set_permissions(weave.note("source"), only_theirs).unwrap();
+        }
+        let plan = made(Ok(copies("source", "copy")));
+        let relied = plan.relies_on().iter().map(ToString::to_string);
+        assert!(relied.filter(|it| it.starts_with("source in")).count() == 1);
+        writer.write(&plan, &weave.typed("write")).this.unwrap();
+        assert_eq!(std::fs::read(weave.note("copy")).unwrap(), b"copied");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = weave.note("copy").metadata().unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        assert!(made(Ok(copies("source", "copy"))).changes().is_empty());
+        for (of, at, says) in [
+            ("nothing", "other", "isn't there to be copied"),
+            ("source", "changes", "stands at"),
+        ] {
+            match copies(of, at) {
+                Planned::Refused(why) => assert!(why.contains(says), "{why}"),
+                other => panic!("{other:?}"),
+            }
         }
     }
 
