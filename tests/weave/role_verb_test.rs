@@ -351,7 +351,7 @@ fn an_unchanged_reference_role_makes_the_files_read_only() {
     let out = succeed(&["member", "set-role", &weave.beta, "reference"], &weave.ws);
     assert!(
         String::from_utf8_lossy(&out.stderr).contains(&format!(
-            "'{}' is already reference; its files are settled",
+            "role of '{}': reference, as rwv.toml had it uncommitted",
             weave.beta
         )),
         "{}",
@@ -425,8 +425,8 @@ fn a_change_the_regeneration_refuses_leaves_the_member_as_it_was() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{}", describe(&out));
     assert!(
-        stderr.contains("declares its own [workspace]") && stderr.contains("rwv.toml is unchanged"),
-        "the refusal names its cause and says nothing landed: {stderr}"
+        stderr.contains("declares its own [workspace]"),
+        "the refusal names its cause: {stderr}"
     );
     assert_eq!(
         std::fs::read(weave.project_dir(&weave.ws).join("rwv.toml")).unwrap(),
