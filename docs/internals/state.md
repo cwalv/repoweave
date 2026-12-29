@@ -63,6 +63,14 @@ reads ends none and names them. An entry spells the paths below the root from th
 it goes along when the weave is moved. While it writes, a run holds `rwv-writing`
 in that folder and in every store it looked at.
 
+Of a file outside commits an entry has both texts only where git has the path, in the
+index or in the commit the checkout is on, or where only rwv writes the file. Any
+other, one that git ignores or doesn't know or at the weave's root, stands in it by
+its SHA-256 (`Content::Digest` in `src/plan.rs`), for an ended entry is kept in a
+store. Its new text lies in the folder aside alone. Where somebody cleaned that away
+after a kill, the run goes back or leaves the file, and an undo can't bring back what
+such a file said before.
+
 `.rwv-<entry>/` beside a file a run changes or a clone it takes away
 (`src/writer/aside.rs`) is its folder aside: `new/` holds what is to stand
 there, `old/` what stood. `<entry>` is an entry's name, thirteen digits or more,
