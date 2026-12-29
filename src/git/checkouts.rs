@@ -424,7 +424,6 @@ pub(super) fn entries_in(
     Ok(entries)
 }
 
-/// The words git tells of a path and, after a tab, the path itself.
 fn files_of(
     store: &StoreAt,
     of: &Files,
@@ -445,6 +444,7 @@ fn files_of(
     Ok(files)
 }
 
+/// The words git tells of a path and, after a tab, the path itself.
 fn told_of(line: &[u8]) -> Option<(Vec<&str>, TreePath)> {
     let tab = line.iter().position(|b| *b == b'\t')?;
     let told = std::str::from_utf8(&line[..tab]).ok()?;
