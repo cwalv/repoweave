@@ -389,7 +389,10 @@ pub struct Stand {
     pub conflicts: BTreeMap<TreePath, Stages>,
 }
 
-pub trait WritesCheckouts: ReadsCheckouts + MakesCommits + super::WritesWholeCheckouts {
+/// Several checkouts are written side by side.
+pub trait WritesCheckouts:
+    ReadsCheckouts + MakesCommits + super::WritesWholeCheckouts + Sync
+{
     /// Have `store` hold `commit` and all it's made of, as `from` on this disk does:
     /// the objects alone, by no ref and with no note of it. No remote is asked.
     fn bring_over(

@@ -242,6 +242,52 @@ where
     guard.iter_mut().map(|slot| slot.take().unwrap()).collect()
 }
 
+/// Do `work` on `items`, up to `jobs` at once and never two that have the same
+/// `at`, and answer in their order. `goes_on` is asked on the caller's thread
+/// before each. After its first no, or a failure, none is begun: those at work
+/// end, and the others have no answer.
+pub(crate) fn side_by_side<T: Sync, K: PartialEq, R: Send, E: Send>(
+    items: &[T],
+    jobs: usize,
+    at: impl Fn(&T) -> &K,
+    goes_on: impl Fn() -> bool,
+    work: impl Fn(&T) -> Result<R, E> + Sync,
+) -> Vec<Option<Result<R, E>>> {
+    let mut done: Vec<_> = items.iter().map(|_| None).collect();
+    let mut waiting: Vec<usize> = (0..items.len()).collect();
+    let mut at_work: Vec<usize> = Vec::new();
+    let mut is_on = true;
+    let (tells, told) = std::sync::mpsc::channel();
+    thread::scope(|scope| loop {
+        while is_on && at_work.len() < jobs.max(1) {
+            let is_free = |n: &usize| at_work.iter().all(|m| at(&items[*m]) != at(&items[*n]));
+            let Some(next) = waiting.iter().position(is_free) else {
+                break;
+            };
+            is_on = goes_on();
+            if is_on {
+                let n = waiting.remove(next);
+                at_work.push(n);
+                let (tells, work) = (tells.clone(), &work);
+                scope.spawn(move || {
+                    // Without an answer the caller would wait for ever.
+                    let work = std::panic::AssertUnwindSafe(|| work(&items[n]));
+                    let _ = tells.send((n, std::panic::catch_unwind(work)));
+                });
+            }
+        }
+        if at_work.is_empty() {
+            break;
+        }
+        let (n, did) = told.recv().expect("this end has a sender too");
+        let did = did.unwrap_or_else(|panicked| std::panic::resume_unwind(panicked));
+        at_work.retain(|one| *one != n);
+        is_on &= did.is_ok();
+        done[n] = Some(did);
+    });
+    done
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

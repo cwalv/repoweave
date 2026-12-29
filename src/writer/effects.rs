@@ -13,6 +13,13 @@ pub trait Watch {
     fn before(&self, n: usize, what: &str, git: &[u32]);
     fn after(&self, n: usize);
 
+    /// Whether each deed is to be an effect of its own, one after the other and
+    /// in the same order in every run. Else what can be done side by side is, as
+    /// one effect.
+    fn sees_each(&self) -> bool {
+        true
+    }
+
     /// A person's hooks are about to be asked of a commit, and may wait for
     /// whatever is held here.
     fn before_hooks(&self) {}
@@ -31,6 +38,10 @@ pub struct Unwatched;
 impl Watch for Unwatched {
     fn before(&self, _: usize, _: &str, _: &[u32]) {}
     fn after(&self, _: usize) {}
+
+    fn sees_each(&self) -> bool {
+        false
+    }
 }
 
 pub(super) struct Effects<'a> {
@@ -55,6 +66,10 @@ impl<'a> Effects<'a> {
         let done = deed(&Numbered(()));
         self.watch.after(n);
         done
+    }
+
+    pub(super) fn sees_each(&self) -> bool {
+        self.watch.sees_each()
     }
 
     pub(super) fn with_hooks<T>(&self, asked: impl FnOnce() -> T) -> T {

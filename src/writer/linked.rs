@@ -4,6 +4,7 @@
 //! back, and is deleted once nothing leads back.
 
 use super::aside::Aside;
+use super::effects::Numbered;
 use super::entry::Entry;
 use super::{disk, Became, Ended, Laid, Piece, Run, Stands, Way};
 use crate::durable_file::CreateNewError;
@@ -13,7 +14,7 @@ use crate::plan::snapshot::checkout_named;
 use crate::plan::{Change, Left};
 use crate::share::FilePlacement;
 use crate::tree_path::TreePath;
-use crate::vcs::{AtCheckout, OnCommit, RefMove, StoreSeen, Which};
+use crate::vcs::{AtCheckout, OnCommit, RefMove, StoreSeen, VcsError, Which, WritesCheckouts};
 use crate::whose::change::{CheckoutAt, PathAt, RefAt, StoreAt, Thing};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -60,6 +61,37 @@ pub(super) enum Rest {
     /// The record that a checkout which is gone left.
     Forget(PathBuf),
     Fill(OfLinked),
+}
+
+/// Which one was made, and how its files came.
+type Came = (Which, Option<FilePlacement>);
+
+struct ToLay<'l> {
+    it: &'l OfLinked,
+    store: StoreAt,
+    lies: PathBuf,
+}
+
+impl ToLay<'_> {
+    fn named(&self, e: VcsError) -> String {
+        format!("{}: {e:#}", self.it.sides.at)
+    }
+
+    fn kept(&self, files: &dyn WritesCheckouts, by: &Numbered) -> Result<Which, String> {
+        let commit = &self.it.on().commit;
+        let kept = files.add_checkout(by, &self.store, &self.lies, commit, LOCKED);
+        kept.map_err(|e| self.named(e))
+    }
+
+    fn filled(
+        &self,
+        files: &dyn WritesCheckouts,
+        by: &Numbered,
+    ) -> Result<Option<FilePlacement>, String> {
+        let commit = &self.it.on().commit;
+        let filled = files.fill_checkout(by, &self.store, &self.lies, commit, self.it.bit);
+        filled.map_err(|e| self.named(e))
+    }
 }
 
 fn failed(e: impl std::fmt::Display) -> String {
@@ -147,29 +179,43 @@ impl Run<'_, '_> {
         Some(checkout_named(&CheckoutAt(at.ok()??)))
     }
 
-    /// Make it aside, whole but for its branch, and say how its files came.
-    pub(super) fn lay_linked(
-        &self,
-        it: &OfLinked,
-        id: &str,
-    ) -> Result<(Which, Option<FilePlacement>), String> {
-        let store = self.store_now(it, id);
-        let (files, lies) = (self.writer.files, lies(it, id));
-        let commit = &it.on().commit;
-        let named = |e| format!("{}: {e:#}", it.sides.at);
-        let which = self
-            .effects
-            .make("have the store keep a new checkout", |by| {
-                files.add_checkout(by, &store, &lies, commit, LOCKED)
-            })
-            .map_err(named)?;
-        let came = self
-            .effects
-            .make("write its files", |by| {
-                files.fill_checkout(by, &store, &lies, commit, it.bit)
-            })
-            .map_err(named)?;
-        Ok((which, came))
+    /// Make each aside, whole but for its branch, and say how its files came. Those
+    /// of one store are made one after the other.
+    pub(super) fn lay_linked(&self, laid: &Laid) -> Result<Vec<Came>, String> {
+        let files = self.writer.files;
+        let to_lay = laid.linked.iter().map(|it| ToLay {
+            it,
+            store: self.store_now(it, &laid.id),
+            lies: lies(it, &laid.id),
+        });
+        let to_lay: Vec<ToLay<'_>> = to_lay.collect();
+        let goes_on = || !(self.writer.stopped)();
+        let stopped = || "it was stopped".to_owned();
+        if self.effects.sees_each() {
+            let one_by_one = to_lay.iter().map(|one| {
+                goes_on().then_some(()).ok_or_else(stopped)?;
+                let which = self
+                    .effects
+                    .make("have the store keep a new checkout", |by| {
+                        one.kept(files, by)
+                    })?;
+                let came = self
+                    .effects
+                    .make("write its files", |by| one.filled(files, by))?;
+                Ok((which, came))
+            });
+            return one_by_one.collect();
+        }
+        let laid = self.effects.make("lay the checkouts", |by| {
+            let lay = |one: &ToLay<'_>| Ok((one.kept(files, by)?, one.filled(files, by)?));
+            let jobs = crate::parallel::resolve_jobs(None);
+            crate::parallel::side_by_side(&to_lay, jobs, |one| &one.store, goes_on, lay)
+        });
+        // Whichever of several fails first, the first in the plan is told.
+        let failed = |one: &Option<Result<_, _>>| matches!(one, Some(Err(_)));
+        let (failed, others): (Vec<_>, Vec<_>) = laid.into_iter().partition(failed);
+        let first = failed.into_iter().chain(others);
+        first.map(|one| one.ok_or_else(stopped)?).collect()
     }
 
     /// Have the clones that wait to come in have the branches of the checkouts that
@@ -678,6 +724,9 @@ impl Run<'_, '_> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    mod at_once;
+
     use super::*;
     use crate::path_spelling::native_relative;
     use crate::plan::linked::{NewCheckout, On};

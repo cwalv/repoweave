@@ -979,16 +979,12 @@ impl Run<'_, '_> {
             self.lay_checkout(it, &laid.id)?;
         }
         wholes.iter().try_for_each(|whole| self.try_parts(whole))?;
-        for it in &laid.linked {
-            if (self.writer.stopped)() {
-                return Err("it was stopped".to_owned());
-            }
-            let (which, came) = self.lay_linked(it, &laid.id)?;
-            laid.which.borrow_mut().push(which);
-            let came = came.map(|came| (it.sides.at.clone(), came));
-            laid.placed.borrow_mut().extend(came);
-        }
         if !laid.linked.is_empty() {
+            for (it, (which, came)) in laid.linked.iter().zip(self.lay_linked(laid)?) {
+                laid.which.borrow_mut().push(which);
+                let came = came.map(|came| (it.sides.at.clone(), came));
+                laid.placed.borrow_mut().extend(came);
+            }
             self.effects.make("have them on the disk", disk::flush);
         }
         asides.iter().try_for_each(|aside| self.finish(aside))

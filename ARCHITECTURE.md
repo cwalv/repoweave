@@ -221,9 +221,10 @@ funnel prints it. Arguments that do not parse exit `2` before any verb runs.
 
 ### Where parallelism lives
 
-There are no threads outside `parallel::run_in_parallel`
-(`src/parallel.rs`), which runs a closure over items in a bounded
-`std::thread::scope` pool and gathers results in input order. `clone`, `fetch`,
+There are no threads outside `src/parallel.rs`. `run_in_parallel` runs a
+closure over items in a bounded `std::thread::scope` pool and gathers results in
+input order. `side_by_side` does so for the checkouts that the writer lays, no
+two of one store at once, and begins none after a failure or a stop. `clone`, `fetch`,
 `pull`, `update` and `update --remote` default to
 `min(available_parallelism, 8)`; `sync`, `land` and
 `push` default to serial. A push authenticates and runs the repo's pre-push

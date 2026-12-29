@@ -31,6 +31,7 @@ mod tests {
     mod lone;
     mod manifest;
     mod quick;
+    mod side_by_side;
     mod submodules;
     mod switched;
     mod to_the_byte;
