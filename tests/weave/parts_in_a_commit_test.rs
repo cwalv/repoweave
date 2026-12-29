@@ -581,14 +581,8 @@ fn a_part_left_for_want_of_notes_is_left_again_by_the_next_verb() {
     let changed = weave.on_disk(file);
     std::fs::remove_file(weave.project().join(".rwv-owned-digests")).unwrap();
 
-    for time in ["first", "second"] {
-        let said = common::cli::describe(&weave.run(&[
-            "member",
-            "set-role",
-            APP,
-            "fork",
-            "--no-materialize",
-        ]));
+    for (time, role) in [("first", "fork"), ("second", "owned")] {
+        let said = common::cli::describe(&weave.run(&["member", "set-role", APP, role]));
         assert_eq!(weave.on_disk(file), changed, "{time}: {said}");
         assert!(!said.contains("restore point"), "{time}: {said}");
     }
