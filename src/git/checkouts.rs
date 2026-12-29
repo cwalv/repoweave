@@ -136,6 +136,15 @@ impl ReadsCheckouts for GitVcs {
         Ok(stand)
     }
 
+    fn keeps_from_switching(&self, at: &CheckoutAt) -> Result<Option<String>, VcsError> {
+        if let Some(stopped) = GitVcs::mid_op_state(&at.0) {
+            return Ok(Some(format!("a {} is stopped in it", stopped.operation())));
+        }
+        let mut noted = entries_in(&at.0, None)?.into_iter();
+        let conflict = noted.find(|(_, noted)| noted.stages.is_some());
+        Ok(conflict.map(|(path, _)| format!("{path} is in conflict in it")))
+    }
+
     fn bits(&self, at: &CheckoutAt) -> Result<Bits, VcsError> {
         let mut bits = Bits {
             closed: closed(&at.0)?,

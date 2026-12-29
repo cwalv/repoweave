@@ -42,6 +42,9 @@ pub trait StandingRefs {
         commits: &BTreeSet<CommitId>,
     ) -> Result<Vec<(RefAt, CommitId)>, VcsError>;
 
+    /// Whether a branch, a tag or a remote's branch in `store` has `commit`.
+    fn is_named(&self, store: &StoreAt, commit: &CommitId) -> Result<bool, VcsError>;
+
     /// The texts [`RefWrites::make_hold`] had held in `store`, the newest first, as far
     /// back as the VCS still has them by its own settings.
     fn held_texts(&self, store: &StoreAt) -> Result<Vec<String>, VcsError>;

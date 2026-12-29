@@ -357,7 +357,7 @@ next = 0
         /// Whether the text at `path` in the checkout of `it` is that of the side
         /// `n`.
         pub(crate) fn file_is(&self, it: &OfCheckout, path: &TreePath, n: usize) -> bool {
-            match it.at == self.member() {
+            match it.at == self.member() && !it.switches() {
                 true => self.members_file_is(path, n),
                 false => {
                     let place = &it.paths[path][n];
@@ -402,10 +402,11 @@ next = 0
         }
 
         fn checkout_stands(&self, it: &OfCheckout) -> Side {
-            if it.at == self.member() {
+            if it.at == self.member() && !it.switches() {
                 return self.member_stands(it);
             }
             let tip = git(&it.at.0, &["rev-parse", "HEAD"]);
+            let name = git(&it.at.0, &["rev-parse", "--abbrev-ref", "HEAD"]);
             let index = git(&it.at.0, &["ls-files", "-s"]);
             let is_its = |line: &&str| it.paths.contains_key(&listed_path(line));
             let index: Vec<_> = index.lines().filter(is_its).collect();
@@ -419,14 +420,17 @@ next = 0
                     Vec::from_iter(entries.enumerate().filter_map(line))
                 };
                 let noted: Vec<_> = it.side(n).into_iter().flat_map(noted).collect();
-                tip == [&it.head.from, &it.head.to][n].as_str()
+                let on = [&it.head.from, &it.head.to][n];
+                let branch = on.branch.as_ref().map_or("HEAD", |branch| branch.as_str());
+                tip == on.commit.as_str()
+                    && branch == name
                     && index.iter().copied().eq(noted.iter().map(String::as_str))
                     && it.paths.keys().all(|path| self.file_is(it, path, n))
             };
             match (is_at(0), is_at(1)) {
                 (true, _) => Side::From,
                 (_, true) => Side::To,
-                _ => Side::Neither(Some(format!("{tip} {index:?}"))),
+                _ => Side::Neither(Some(format!("{tip} on {name} {index:?}"))),
             }
         }
 
@@ -447,7 +451,7 @@ next = 0
                     })
                     .collect();
                 let others = |line: &&&str| !it.paths.contains_key(&listed_path(line));
-                let ends = [&it.head.from, &it.head.to];
+                let ends = [&it.head.from.commit, &it.head.to.commit];
                 let name = ["before", "after"]
                     .into_iter()
                     .find(|name| self.commit("a", name) == *ends[n]);

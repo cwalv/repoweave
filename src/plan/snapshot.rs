@@ -150,6 +150,8 @@ pub enum Relied {
     Clone(LookedAt, Answer<AtPlace>),
     Bits(CheckoutAt, StoreAt, Answer<Bits>),
     Linked(CheckoutAt, StoreAt, Answer<AtCheckout>),
+    /// What keeps a checkout of the store on what it's on.
+    Kept(CheckoutAt, StoreAt, Answer<Option<String>>),
 }
 
 #[derive(Clone)]
@@ -182,6 +184,7 @@ struct Read {
     stood: BTreeMap<CheckoutAt, Rc<StoodAs>>,
     bits: BTreeMap<CheckoutAt, Result<Bits, String>>,
     linked: BTreeMap<(CheckoutAt, StoreAt), Result<AtCheckout, String>>,
+    kept: BTreeMap<CheckoutAt, Result<Option<String>, String>>,
     /// What the plans before bring paths to.
     brought: BTreeMap<CheckoutAt, Places>,
 }
@@ -623,6 +626,58 @@ impl<'w> Snapshot<'w> {
         found.map_err(|e| unread::<WholeCheckout>(at, WhyUnread::CouldNotRead(e)))
     }
 
+    /// What somebody is in the middle of in the checkout at `at`, which going
+    /// elsewhere would take from under them.
+    pub(super) fn keeps_from_switching(
+        &self,
+        at: &CheckoutAt,
+        store: &StoreAt,
+    ) -> Result<Option<String>, Unread> {
+        let known = self.read.borrow().kept.get(at).cloned();
+        let read = || {
+            let read = self.sources.files.keeps_from_switching(at);
+            read.map_err(|e| format!("{e:#}"))
+        };
+        let keeps = known.unwrap_or_else(read);
+        let mut kept = self.read.borrow_mut();
+        kept.kept.insert(at.clone(), keeps.clone());
+        drop(kept);
+        let answer = Answer(keeps.clone());
+        self.note(Relied::Kept(at.clone(), store.clone(), answer));
+        keeps.map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(e)))
+    }
+
+    /// Whether a branch, a tag or a remote's branch has `commit`. It isn't noted as
+    /// asked.
+    pub(super) fn is_named(&self, store: &StoreAt, commit: &CommitId) -> Result<bool, String> {
+        let is_named = self.sources.refs.is_named(store, commit);
+        is_named.map_err(|e| format!("{e:#}"))
+    }
+
+    /// What has to be so for a checkout that was switched to be led back: that
+    /// it's alone on what it came to, that what it left is where it was, and that
+    /// nothing keeps it.
+    pub(super) fn is_still_on(&self, it: &super::OfCheckout) -> Result<Vec<Relied>, Unread> {
+        let tip = |on: &crate::vcs::OnCommit| {
+            let tip = Some(Commit::There(on.commit.clone()));
+            Relied::Tip(it.led_by(on), Answer(Ok(tip)))
+        };
+        let free = Answer(Ok(None));
+        let mut so = vec![Relied::Kept(it.at.clone(), it.store().clone(), free)];
+        if it.head.from.branch.is_some() {
+            let left = it.led_by(&it.head.from);
+            so.push(tip(&it.head.from));
+            so.push(Relied::InUse(left.clone(), Answer(Ok(Vec::new()))));
+            self.in_use(&left)?;
+        }
+        let of = it.led_by(&it.head.to);
+        let on_it = self.in_use(&of)?;
+        if isnt_there_alone(&of, &on_it, &it.at).is_some() {
+            so.push(Relied::InUse(of, Answer(Ok(vec![it.at.clone()]))));
+        }
+        Ok(so)
+    }
+
     pub(super) fn untouched(&self) -> &'w dyn Untouched {
         self.sources.untouched
     }
@@ -731,9 +786,17 @@ impl<'w> Snapshot<'w> {
                     let found = it.sides.to.clone().map(|content| (content, it.mode));
                     read.files.read(it.sides.at.clone(), Found(found));
                 }
+                Change::Checkout(it) if it.switches() => {
+                    for on in [&it.head.from, &it.head.to] {
+                        let why = "a plan before this one has a checkout leave it, or come to it";
+                        read.in_use.could_not_read(it.led_by(on), why);
+                    }
+                    let brought = read.brought.entry(it.at.clone()).or_default();
+                    brought.extend(it.side(1));
+                }
                 Change::Checkout(it) => {
                     let head = it.moves();
-                    let tip = Tip(Some(it.head.to.clone().into()));
+                    let tip = Tip(Some(it.head.to.commit.clone().into()));
                     read.tips.read(head.clone(), tip);
                     after.by_plan.insert(Thing::Ref(head));
                     let brought = read.brought.entry(it.at.clone()).or_default();
@@ -777,7 +840,7 @@ impl<'w> Snapshot<'w> {
             Relied::Tip(at, _) => !self.by_plan.contains(&Thing::Ref(at.clone())),
             Relied::File(at, _) => !self.by_plan.contains(&at.thing()),
             Relied::InUse(..) | Relied::Paths(..) | Relied::Clone(..) => true,
-            Relied::Bits(..) | Relied::Linked(..) => true,
+            Relied::Bits(..) | Relied::Linked(..) | Relied::Kept(..) => true,
             Relied::Part(at, _) => !self.by_plan.contains(&at.thing()),
         };
         self.asked.borrow().iter().cloned().partition(of_the_weave)
@@ -801,6 +864,10 @@ impl<'w> Snapshot<'w> {
             Relied::Linked(at, store, _) => {
                 let found = noted(&self.checkout_at(at, store));
                 Relied::Linked(at.clone(), store.clone(), found)
+            }
+            Relied::Kept(at, store, _) => {
+                let keeps = noted(&self.keeps_from_switching(at, store));
+                Relied::Kept(at.clone(), store.clone(), keeps)
             }
         }
     }
@@ -914,11 +981,11 @@ impl Relied {
                 vec![Self::File(it.sides.at.clone(), Answer(Ok(to)))]
             }
             Change::Checkout(it) => {
-                let store = it.head.at.store();
-                let tip = Some(Commit::There(it.head.to.clone()));
+                let store = it.store();
+                let tip = Some(Commit::There(it.head.to.commit.clone()));
                 let as_it_is = Answer(Ok(Stand::default()));
                 vec![
-                    Self::Tip(it.moves(), Answer(Ok(tip))),
+                    Self::Tip(it.led_by(&it.head.to), Answer(Ok(tip))),
                     Self::Paths(it.at.clone(), store.clone(), it.side(1), as_it_is),
                 ]
             }
@@ -940,9 +1007,10 @@ impl Relied {
     pub(crate) fn store(&self) -> Option<&StoreAt> {
         match self {
             Self::Tip(at, _) | Self::InUse(at, _) => Some(at.store()),
-            Self::Paths(_, store, ..) | Self::Bits(_, store, _) | Self::Linked(_, store, _) => {
-                Some(store)
-            }
+            Self::Paths(_, store, ..)
+            | Self::Bits(_, store, _)
+            | Self::Linked(_, store, _)
+            | Self::Kept(_, store, _) => Some(store),
             Self::Clone(at, _) => Some(&at.store),
             Self::File(..) => None,
             Self::Part(at, _) => at.store(),
@@ -961,7 +1029,8 @@ impl Relied {
             | Self::Part(..)
             | Self::Clone(..)
             | Self::Bits(..)
-            | Self::Linked(..) => self,
+            | Self::Linked(..)
+            | Self::Kept(..) => self,
         }
     }
 }
@@ -1028,6 +1097,17 @@ impl fmt::Display for Relied {
                             format!("at {}, as it was read", seen.on.commit.short())
                         }
                         AtCheckout::Stays(why) => why.clone(),
+                    },
+                )
+            }
+            Self::Kept(at, _, keeps) => {
+                say(
+                    f,
+                    &Thing::Checkout(at.clone()),
+                    keeps,
+                    |keeps| match keeps {
+                        None => "nothing keeps it on what it's on".to_owned(),
+                        Some(why) => why.clone(),
                     },
                 )
             }

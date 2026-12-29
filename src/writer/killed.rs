@@ -30,6 +30,7 @@ mod tests {
     mod manifest;
     mod quick;
     mod submodules;
+    mod switched;
     mod to_the_byte;
     mod turned;
     mod with_bits;
@@ -69,6 +70,7 @@ mod tests {
     const TO_THE_BYTE: &str = "to the byte";
     const BYTES: &str = "bytes";
     const WITH_BITS: &str = "with bits";
+    const SWITCHED: &str = "switched ";
     const DRIFTED: &str = "drifted to ";
     const LOCKED: &str = "locked";
     const TOLD: &str = "told";
@@ -334,6 +336,9 @@ mod tests {
         if let Some(to) = name.strip_prefix(DRIFTED) {
             return weave.plan(|draft| drifted::tests::brings(weave, draft, to));
         }
+        if let Some(way) = name.strip_prefix(SWITCHED) {
+            return switched::tests::plan(weave, way);
+        }
         if name == LONE {
             return weave.plan(|draft| {
                 weave.sample(&[Kind::Checkout], draft);
@@ -568,7 +573,9 @@ mod tests {
                     BYTES,
                 ]
                 .contains(&self.plan.as_str())
-                    || self.plan.starts_with(DRIFTED);
+                    || [DRIFTED, SWITCHED]
+                        .iter()
+                        .any(|of| self.plan.starts_with(of));
                 let has = |kind| self.changes.iter().any(|it| Kind::of(it) == kind);
                 let (has_bits, has_linked) = (has(Kind::Bits), has(Kind::Linked));
                 let elsewhere = elsewhere || has_bits || has_linked;
@@ -2312,7 +2319,7 @@ mod tests {
                 let in_b = |change: &Change| match change {
                     Change::Ref(it) => it.at.store().0 == b,
                     Change::Part(it) => it.sides.at.store().is_some_and(|store| store.0 == b),
-                    Change::Checkout(it) => it.head.at.store().0 == b,
+                    Change::Checkout(it) => it.store().0 == b,
                     Change::Bits(it) => it.store.0 == b,
                     Change::Linked(it) => it.store.0 == b,
                     Change::File(_) | Change::Clone(_) => false,

@@ -11,7 +11,7 @@ use crate::plan::clones::OfClone;
 use crate::plan::linked::OfLinked;
 use crate::plan::part::{FileThen, OfPart, PartAt};
 use crate::plan::region::EitherOf;
-use crate::plan::{Between, Bytes, Change, Content, FileAt, HeadAt, OfCheckout, OfFile};
+use crate::plan::{Between, Bytes, Change, Content, FileAt, OfCheckout, OfFile};
 use crate::state_file::OwnFile;
 use crate::tree_path::TreePath;
 use crate::vcs::{
@@ -215,10 +215,8 @@ enum Spelled {
     Checkout {
         checkout: PathBuf,
         store: PathBuf,
-        /// `None` where it's on none.
-        branch: Option<RawRefName>,
-        from: CommitId,
-        to: CommitId,
+        from: OnCommit,
+        to: OnCommit,
         paths: BTreeMap<TreePath, [Place; 2]>,
         bit: WriteBit,
     },
@@ -333,14 +331,9 @@ impl From<Change> for Spelled {
                 paths,
                 bit,
             }) => {
-                let (store, branch) = match head.at {
-                    HeadAt::Branch(BranchAt { store, branch }) => (store, Some(branch)),
-                    HeadAt::Lone(store) => (store, None),
-                };
                 return Self::Checkout {
                     checkout: at.0,
-                    store: store.0,
-                    branch,
+                    store: head.at.0,
                     from: head.from,
                     to: head.to,
                     paths,
@@ -488,17 +481,12 @@ impl From<Spelled> for Change {
             Spelled::Checkout {
                 checkout,
                 store,
-                branch,
                 from,
                 to,
                 paths,
                 bit,
             } => {
-                let store = StoreAt(store);
-                let at = match branch {
-                    Some(branch) => HeadAt::Branch(BranchAt { store, branch }),
-                    None => HeadAt::Lone(store),
-                };
+                let at = StoreAt(store);
                 return Self::Checkout(OfCheckout {
                     at: CheckoutAt(checkout),
                     head: Between { at, from, to },
@@ -856,8 +844,7 @@ impl Entry {
             }
             Change::Checkout(mut it) => {
                 it.at.0 = spelled(it.at.0);
-                let store = StoreAt(spelled(it.head.at.store().0.clone()));
-                it.head.at = it.head.at.in_store(store);
+                it.head.at = StoreAt(spelled(it.head.at.0));
                 Change::Checkout(it)
             }
             Change::Bits(mut it) => {
@@ -1326,9 +1313,15 @@ mod tests {
         changes.push(Change::Checkout(OfCheckout {
             at: CheckoutAt(PathBuf::from("/weave/a")),
             head: Between {
-                at: HeadAt::Lone(store()),
-                from: id('a').unwrap(),
-                to: id('b').unwrap(),
+                at: store(),
+                from: OnCommit {
+                    branch: None,
+                    commit: id('a').unwrap(),
+                },
+                to: OnCommit {
+                    branch: Some(RawRefName::new("b")),
+                    commit: id('b').unwrap(),
+                },
             },
             paths: paths
                 .map(|path| (TreePath::of_bytes(path), comes.clone()))
@@ -1524,7 +1517,7 @@ mod tests {
         assert!(read.changes.iter().all(|change| match change {
             Change::Ref(it) => it.at.store().0 == there,
             Change::File(it) => it.sides.at.path().parent() == Some(moved),
-            Change::Checkout(it) => it.head.at.store().0 == there,
+            Change::Checkout(it) => it.store().0 == there,
             Change::Bits(it) => it.store.0 == there && it.sides.at.0.parent() == Some(moved),
             Change::Part(it) => it.sides.at.file().strip_prefix(moved).is_ok(),
             Change::Linked(it) => {

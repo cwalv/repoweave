@@ -128,6 +128,15 @@ impl StandingRefs for GitVcs {
         Ok(on.collect())
     }
 
+    fn is_named(&self, store: &StoreAt, commit: &CommitId) -> Result<bool, VcsError> {
+        for namespace in [LOCAL_BRANCH_NAMESPACE, "refs/tags/", "refs/remotes/"] {
+            if !refs::names_with(&store.0, namespace, commit)?.is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn held_texts(&self, store: &StoreAt) -> Result<Vec<String>, VcsError> {
         refs::logged_messages(&store.0, &log_of_entries())
     }

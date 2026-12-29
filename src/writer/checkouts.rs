@@ -99,7 +99,11 @@ impl OfIndex {
     }
 
     pub(super) fn store(&self) -> &StoreAt {
-        self.of.head.at.store()
+        self.of.store()
+    }
+
+    pub(super) fn is_of_a_switch(&self) -> bool {
+        self.of.switches()
     }
 
     fn aside(&self, id: &str) -> Aside {
@@ -149,7 +153,7 @@ impl Run<'_, '_> {
     /// Lay the new texts of `it` aside, each as it's to stand.
     pub(super) fn lay_checkout(&self, it: &OfCheckout, id: &str) -> Result<(), String> {
         let new = Aside::within(&it.at.0, id).new_texts();
-        let (files, to) = (self.writer.files, &it.head.to);
+        let (files, to) = (self.writer.files, &it.head.to.commit);
         let said = self
             .effects
             .make("lay the texts of a checkout aside", |by| {
@@ -189,9 +193,9 @@ impl Run<'_, '_> {
         if it.bit == WriteBit::Writable || named.is_empty() {
             return Ok(read_only);
         }
-        let (files, to) = (self.writer.files, &it.head.to);
+        let (files, to) = (self.writer.files, &it.head.to.commit);
         let paths = named.keys().copied().collect();
-        let committed = files.has(it.head.at.store(), &Files::Of(to.clone()), &paths)?;
+        let committed = files.has(it.store(), &Files::Of(to.clone()), &paths)?;
         for (path, index) in named {
             let unnamed =
                 |why: NoSuchName| VcsError::io(format!("failed to read {path}"), why.into());

@@ -13,7 +13,8 @@ pub mod snapshot;
 use crate::state_file::OwnFile;
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    CommitId, Files, FilesOnDisk, OnDisk, Place, Places, Stages, Stands, Tracked, TreeId, WriteBit,
+    CommitId, Files, FilesOnDisk, OnCommit, OnDisk, Place, Places, Stages, Stands, Tracked, TreeId,
+    WriteBit,
 };
 use crate::whose::change::{
     BranchAt, CheckoutAt, ConfigAt, EntryAt, LineAt, PathAt, RecordAt, RefAt, RegionAt,
@@ -209,6 +210,14 @@ impl HeadAt {
         }
     }
 
+    fn with<C>(&self, commit: C) -> OnCommit<C> {
+        let branch = match self {
+            Self::Branch(at) => Some(at.branch.clone()),
+            Self::Lone(_) => None,
+        };
+        OnCommit { branch, commit }
+    }
+
     fn of(&self, at: &CheckoutAt) -> RefAt {
         match self.clone() {
             Self::Branch(branch) => RefAt::Branch(branch),
@@ -220,12 +229,14 @@ impl HeadAt {
     }
 }
 
-/// A checkout that stays on its branch or on none, whose head moves with its
-/// files and index.
+/// A checkout that stays where it is, whose head moves with its files and index:
+/// the branch it's on, its own HEAD where it's on none, or, where it
+/// [`switches`](Self::switches), its HEAD from the one to the other.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OfCheckout<C = CommitId> {
     pub(crate) at: CheckoutAt,
-    pub(crate) head: Between<HeadAt, C>,
+    /// Its store, and what it's on there.
+    pub(crate) head: Between<StoreAt, OnCommit<C>>,
     /// Every path that changes, in its file or in the index.
     pub(crate) paths: BTreeMap<TreePath, [Place; 2]>,
     /// How the files are that it brings. One that comes back from aside in the
@@ -244,9 +255,40 @@ impl<C> OfCheckout<C> {
         }
     }
 
+    pub(crate) fn store(&self) -> &StoreAt {
+        &self.head.at
+    }
+
+    /// Whether it goes from a branch to another, or to none, or comes to one. The
+    /// branches stay where they are.
+    pub(crate) fn switches(&self) -> bool {
+        self.head.from.branch != self.head.to.branch
+    }
+
     /// The ref that moves with it.
     pub(crate) fn moves(&self) -> RefAt {
-        self.head.at.of(&self.at)
+        match self.switches() {
+            true => self.its_head(),
+            false => self.led_by(&self.head.to),
+        }
+    }
+
+    pub(crate) fn its_head(&self) -> RefAt {
+        RefAt::Head {
+            store: self.store().clone(),
+            checkout: self.at.clone(),
+        }
+    }
+
+    /// The ref that leads it to its commit where it's `on` that.
+    pub(crate) fn led_by(&self, on: &OnCommit<C>) -> RefAt {
+        match &on.branch {
+            Some(branch) => RefAt::Branch(BranchAt {
+                store: self.store().clone(),
+                branch: branch.clone(),
+            }),
+            None => self.its_head(),
+        }
     }
 
     /// Its paths as they were, or as they are to be.
@@ -309,12 +351,11 @@ impl<C> OfCheckout<C> {
         C: PartialEq,
     {
         let is_in_conflict = |[_, to]: &[Place; 2]| matches!(to, Place::InConflict { .. });
-        let conflicts = self.head.from == self.head.to && self.paths.values().any(is_in_conflict);
+        let stays = self.head.from.commit == self.head.to.commit;
+        let conflicts = stays && self.paths.values().any(is_in_conflict);
         conflicts.then(|| {
-            format!(
-                "{} stays on its commit, and rwv can't have a file there come to be in conflict",
-                self.at
-            )
+            "it stays on its commit, and rwv can't have a file there come to be in conflict"
+                .to_owned()
         })
     }
 }
@@ -709,6 +750,7 @@ enum Leads<C> {
     Ref(RefAt, Option<C>),
     File(FileAt, Option<Content>),
     Checkout(CheckoutAt, HeadAt, C, WriteBit, Otherwise),
+    Switch(CheckoutAt, HeadAt, On, WriteBit),
     Part(PartAt, Vec<Bytes>),
     Clone(Goes),
     Linked(Linking),
@@ -779,6 +821,14 @@ impl<C: LeadsTo> Draft<C> {
         let head = head.into();
         let leads = Leads::Checkout(at, head, to, bit, otherwise);
         self.leads.push(leads);
+    }
+
+    /// Have the checkout at `at`, which `leaves` that and lets it stand, be `on`
+    /// this from then on, with its files. A branch it comes with needs no
+    /// [`moves`](Self::moves) beside it. That it may leave a commit no branch has is
+    /// for the planner to see, by [`why_not_switched`](Snapshot::why_not_switched).
+    pub fn switches(&mut self, at: CheckoutAt, leaves: impl Into<HeadAt>, on: On, bit: WriteBit) {
+        self.leads.push(Leads::Switch(at, leaves.into(), on, bit));
     }
 
     /// Have the key say `to` in the store's own config, one value after the
@@ -955,7 +1005,7 @@ fn following<C: LeadsTo>(
     let made_for: BTreeSet<RefAt> = made_for.collect();
     let first = leads
         .iter()
-        .position(|leads| matches!(leads, Leads::Linked(_)));
+        .position(|leads| matches!(leads, Leads::Linked(_) | Leads::Switch(..)));
     let first = first.unwrap_or(leads.len());
     leads.splice(first..first, branches);
     for leads in leads {
@@ -991,6 +1041,13 @@ fn following<C: LeadsTo>(
                 let stays = it.head.from == it.head.to && it.paths.is_empty();
                 (Change::Checkout(it), stays)
             }
+            Leads::Switch(at, leaves, on, bit) => match switched(asking, &at, &leaves, &on)? {
+                Ok(it) => (Change::Checkout(OfCheckout { bit, ..it }), false),
+                Err(why) => {
+                    let at = snapshot::checkout_named(&at);
+                    return Ok(Planned::Refused(format!("{at}: {why}")));
+                }
+            },
             Leads::Part(at, to) => {
                 let at = at.named();
                 let from = asking.part_of(&at)?;
@@ -1024,6 +1081,12 @@ fn following<C: LeadsTo>(
         let is_the_first = match &change {
             Change::Ref(it) => refs.insert(it.at.clone()),
             Change::File(it) => files.insert(snapshot::place_of(&it.sides.at.path())),
+            Change::Checkout(it) if it.switches() => {
+                // The one it comes with is a change of its own.
+                let ends = [&it.head.from, &it.head.to].map(|on| it.led_by(on));
+                let mut ends = ends.into_iter().filter(|at| !made_for.contains(at));
+                ends.all(|at| refs.insert(at))
+            }
             Change::Checkout(it) => refs.insert(it.moves()),
             Change::Part(it) => {
                 with_parts.insert(snapshot::place_of(&it.sides.at.file()));
@@ -1092,7 +1155,7 @@ fn following<C: LeadsTo>(
     }))
 }
 
-/// The branches that new checkouts come with. One in a clone that comes in the same
+/// The branches that checkouts come with. One in a clone that comes in the same
 /// plan is made there before.
 fn branches_made_for<C: LeadsTo>(leads: &[Leads<C>], clones: &[Goes]) -> Vec<Leads<C>> {
     let comes = |store: &StoreAt| {
@@ -1101,7 +1164,8 @@ fn branches_made_for<C: LeadsTo>(leads: &[Leads<C>], clones: &[Goes]) -> Vec<Lea
         stores.any(|of| of == snapshot::folder_named(&store.0))
     };
     let made = leads.iter().filter_map(|leads| match leads {
-        Leads::Linked(Linking::Makes(NewCheckout {
+        Leads::Switch(_, _, On::New(branch, commit), _)
+        | Leads::Linked(Linking::Makes(NewCheckout {
             on: On::New(branch, commit),
             ..
         })) if !comes(&branch.store) => {
@@ -1194,26 +1258,93 @@ fn brought<C: LeadsTo>(
 ) -> Result<Result<OfCheckout<C>, String>, Unread> {
     let at = snapshot::checkout_named(at);
     let head = snapshot::head_named(head);
-    let of = head.of(&at);
+    let from = match alone_on::<C>(asking, &at, &head)? {
+        Ok(from) => head.with(from),
+        Err(why) => return Ok(Err(why)),
+    };
+    let to = head.with(to.clone());
+    match taken_there(asking, at.clone(), head.store(), [from, to], otherwise)? {
+        Ok(it) => Ok(Ok(it)),
+        Err(why) => Ok(Err(format!("{at}: {why}"))),
+    }
+}
+
+/// The commit that the checkout at `at` is on, as `head` says and with no other
+/// on it.
+fn alone_on<C: LeadsTo>(
+    asking: &Snapshot<'_>,
+    at: &CheckoutAt,
+    head: &HeadAt,
+) -> Result<Result<C, String>, Unread> {
+    let of = head.of(at);
     let Some(from) = asking.tip_as::<C>(&of)? else {
         return Ok(Err(format!("{of} {}", snapshot::isnt_there(&of))));
     };
     let on_it = asking.in_use(&of)?;
-    if let Some(why) = snapshot::isnt_there_alone(&of, &on_it, &at) {
-        return Ok(Err(format!("{of} {why}")));
+    Ok(match snapshot::isnt_there_alone(&of, &on_it, at) {
+        Some(why) => Err(format!("{of} {why}")),
+        None => Ok(from),
+    })
+}
+
+/// What has a checkout leave what it's on for another, or why nothing can.
+fn switched<C: LeadsTo>(
+    asking: &Snapshot<'_>,
+    at: &CheckoutAt,
+    leaves: &HeadAt,
+    on: &On,
+) -> Result<Result<OfCheckout<C>, String>, Unread> {
+    let at = snapshot::checkout_named(at);
+    let leaves = snapshot::head_named(leaves);
+    let to = snapshot::head_named(&on.head());
+    let store = leaves.store();
+    if to.store() != store {
+        return Ok(Err(format!("{} isn't its store", to.store())));
     }
-    let ends: [Commit; 2] = [from.clone().into(), to.clone().into()];
-    let store = head.store();
+    if to == leaves {
+        return Ok(Err(format!("it's to leave {} for itself", leaves.of(&at))));
+    }
+    let from = match alone_on::<C>(asking, &at, &leaves)? {
+        Ok(from) => from,
+        Err(why) => return Ok(Err(why)),
+    };
+    let commit = match on.commit(asking, &at, None)? {
+        Ok(commit) => commit,
+        Err(why) => return Ok(Err(why)),
+    };
+    let Some(commit) = C::of(Commit::There(commit)) else {
+        unreachable!("a commit that is there is one in every plan");
+    };
+    if let Some(why) = asking.keeps_from_switching(&at, store)? {
+        return Ok(Err(why));
+    }
+    let ends = [leaves.with(from), to.with(commit)];
+    taken_there(asking, at, store, ends, &Otherwise::default())
+}
+
+/// What takes the checkout from the one end to the other, where nothing in it is
+/// in the way.
+fn taken_there<C: LeadsTo>(
+    asking: &Snapshot<'_>,
+    at: CheckoutAt,
+    store: &StoreAt,
+    [from, to]: [OnCommit<C>; 2],
+    otherwise: &Otherwise,
+) -> Result<Result<OfCheckout<C>, String>, Unread> {
+    let ends: [Commit; 2] = [&from, &to].map(|on| on.commit.clone().into());
     let paths = match asking.places(store, ends.each_ref().map(Commit::files), otherwise)? {
         Ok(places) => places,
-        Err(why) => return Ok(Err(format!("{at}: {why}"))),
+        Err(why) => return Ok(Err(why)),
     };
     let paths = match as_they_stand(asking, &at, store, paths)? {
         Ok(paths) => paths,
         Err(why) => return Ok(Err(why)),
     };
-    let to = to.clone();
-    let head = Between { at: head, from, to };
+    let head = Between {
+        at: store.clone(),
+        from,
+        to,
+    };
     let it = OfCheckout {
         at,
         head,
@@ -1241,7 +1372,7 @@ fn as_they_stand(
         Some(format!("{path}: {why}"))
     });
     if let Some(why) = in_the_way {
-        return Ok(Err(format!("{at}: {why}")));
+        return Ok(Err(why));
     }
     for (path, stages) in stand.conflicts {
         if let Some([from, _]) = paths.get_mut(&path) {
@@ -1263,9 +1394,12 @@ impl OfCheckout<Commit> {
         made: &[CommitId],
     ) -> Result<Result<OfCheckout, String>, Unread> {
         let (at, mut paths, bit) = (self.at, self.paths, self.bit);
-        let store = self.head.at.store();
+        let store = &self.head.at;
         let mut news = BTreeMap::new();
-        for (n, side) in [&self.head.from, &self.head.to].into_iter().enumerate() {
+        for (n, side) in [&self.head.from.commit, &self.head.to.commit]
+            .into_iter()
+            .enumerate()
+        {
             let Commit::New(new) = side else {
                 continue;
             };
@@ -1293,7 +1427,7 @@ impl OfCheckout<Commit> {
         if !news.is_empty() {
             match as_they_stand(asking, &at, store, news)? {
                 Ok(news) => paths.extend(news),
-                Err(why) => return Ok(Err(why)),
+                Err(why) => return Ok(Err(format!("{at}: {why}"))),
             }
         }
         paths.retain(|_, [from, to]| !from.is_as(to));
@@ -1301,10 +1435,14 @@ impl OfCheckout<Commit> {
             return Ok(Err(format!("{at}: {why}")));
         }
         let Between { at: of, from, to } = self.head;
+        let once_made = |on: OnCommit<Commit>| OnCommit {
+            branch: on.branch,
+            commit: on.commit.once_made(made),
+        };
         let head = Between {
             at: of,
-            from: from.once_made(made),
-            to: to.once_made(made),
+            from: once_made(from),
+            to: once_made(to),
         };
         Ok(Ok(OfCheckout {
             at,
@@ -1315,7 +1453,55 @@ impl OfCheckout<Commit> {
     }
 }
 
+/// Why a checkout is better left on what it's on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotSwitched {
+    /// [`Draft::switches`] would be refused.
+    For(String),
+    /// It would be done, and leave a commit that no branch, tag or remote's branch
+    /// has. Whether that is a person's or a pin, the planner knows.
+    Leaves(CommitId),
+}
+
+impl fmt::Display for NotSwitched {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::For(why) => f.write_str(why),
+            Self::Leaves(commit) => write!(
+                f,
+                "it's on no branch, and no branch, tag or remote's branch holds {}, which it's at",
+                commit.short()
+            ),
+        }
+    }
+}
+
 impl Snapshot<'_> {
+    /// Why the checkout at `at` is to stay on what it `leaves` rather than come to
+    /// be `on` that, `None` where nothing speaks for it. It names no checkout, to
+    /// be said of this one.
+    pub fn why_not_switched(
+        &self,
+        at: &CheckoutAt,
+        leaves: &HeadAt,
+        on: &On,
+    ) -> Option<NotSwitched> {
+        let of = match switched::<CommitId>(self, at, leaves, on) {
+            Ok(Ok(it)) => it.head.from,
+            Ok(Err(why)) => return Some(NotSwitched::For(why)),
+            Err(unread) => return Some(NotSwitched::For(snapshot::said(&unread))),
+        };
+        let holds_it = matches!(on, On::New(_, commit) if *commit == of.commit);
+        if of.branch.is_some() || holds_it {
+            return None;
+        }
+        match self.is_named(leaves.store(), &of.commit) {
+            Ok(true) => None,
+            Ok(false) => Some(NotSwitched::Leaves(of.commit)),
+            Err(why) => Some(NotSwitched::For(why)),
+        }
+    }
+
     /// Why [`Draft::brings_otherwise`] would be refused with the same, `None`
     /// where it wouldn't be by itself. What this asks isn't asked again for it.
     pub fn why_not_brought<C: LeadsTo>(
@@ -1402,7 +1588,7 @@ fn clash<C: LeadsTo>(
                 let moves = it.waits.is_none() && !it.is_taken_away();
                 it.meets(&other.sides.at.0) || moves && it.has(&other.store.0)
             }
-            Change::Checkout(other) => it.has(&other.at.0) || it.has(&other.head.at.store().0),
+            Change::Checkout(other) => it.has(&other.at.0) || it.has(&other.store().0),
             Change::Bits(other) => it.has(&other.sides.at.0) || it.has(&other.store.0),
         });
         if let Some((_, other)) = meets.next() {
@@ -1438,9 +1624,8 @@ fn clash<C: LeadsTo>(
             }
             Change::Checkout(it) => {
                 let turns = changes_places_with_a_submodule(&it.paths);
-                let turns = turns.map(|why| format!("{}: {why}", it.at));
                 if let Some(why) = it.conflicts_alone().or(turns) {
-                    return Ok(Some(why));
+                    return Ok(Some(format!("{}: {why}", it.at)));
                 }
             }
             Change::File(_)
@@ -1565,6 +1750,9 @@ pub fn taking_back(
                 }
                 asking.in_use(&it.at)?;
             }
+            Change::Checkout(it) if it.switches() => {
+                as_it_led.extend(asking.is_still_on(it)?);
+            }
             Change::Checkout(it) => drop(asking.in_use(&it.moves())?),
             Change::File(_) | Change::Part(_) => {}
             Change::Bits(it) => {
@@ -1654,7 +1842,7 @@ impl<C: LeadsTo> Plan<C> {
             let Change::Checkout(it) = change else {
                 continue;
             };
-            let mut comes: Vec<Commit> = vec![it.head.to.clone().into()];
+            let mut comes: Vec<Commit> = vec![it.head.to.commit.clone().into()];
             while let Some(commit) = comes.pop() {
                 if let Commit::New(new) = commit {
                     made_in[new.n].get_or_insert(&it.at);
@@ -1921,16 +2109,17 @@ impl<C: LeadsTo> Change<C> {
                     });
                     tip + &otherwise.collect::<String>()
                 };
-                let from = side(&it.head.from, it.side(0));
-                let to = side(&it.head.to, it.side(1));
-                let on = match &it.head.at {
-                    HeadAt::Branch(at) => at.branch.as_str(),
-                    HeadAt::Lone(_) => "no branch",
+                let mut from = side(&it.head.from.commit, it.side(0));
+                let to = side(&it.head.to.commit, it.side(1));
+                let on = |of: &OnCommit<C>| match &of.branch {
+                    Some(branch) => format!(", on {branch}"),
+                    None => ", on no branch".to_owned(),
                 };
-                (
-                    from,
-                    format!("{to}, on {on}, with {} paths", it.paths.len()),
-                )
+                if it.switches() {
+                    from += &on(&it.head.from);
+                }
+                let to = to + &on(&it.head.to);
+                (from, format!("{to}, with {} paths", it.paths.len()))
             }
             Self::Part(it) => (texts(&it.sides.from), texts(&it.sides.to)),
             Self::Clone(it) => it.said(),

@@ -20,6 +20,7 @@ pub mod effects;
 pub mod entry;
 mod folders;
 mod gits_file;
+mod heads;
 #[cfg(test)]
 mod killed;
 mod linked;
@@ -39,8 +40,8 @@ use crate::plan::{
     self, Between, Change, LeadsTo, Left, Looked, OfCheckout, OfFile, Plan, Planned, Planner,
 };
 use crate::vcs::{
-    Bits, CommitId, ConfigFile, Logged, PreparedRefs, RefMove, RefWrites, RemoteWrites, Untouched,
-    VcsError, Which, WritesCheckouts,
+    Bits, CommitId, ConfigFile, Logged, OnCommit, PreparedRefs, RefMove, RefWrites, RemoteWrites,
+    Untouched, VcsError, Which, WritesCheckouts,
 };
 use crate::whose::change::{CheckoutAt, PathAt, RefAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
@@ -56,6 +57,7 @@ use disk::FileSeen;
 use effects::{Effects, Numbered, Watch};
 use entry::{Entries, Entry, Head, HeldByGit, How, Needs, Open, Unreadable, Who, Why};
 use folders::{aside_of_file, swap};
+use heads::Turn;
 use linked::linked_of;
 use making::Made;
 use part::Whole;
@@ -262,8 +264,9 @@ struct Steps {
     files: Vec<(usize, Piece)>,
     parts: Vec<(usize, OfPart)>,
     refs: Vec<Together>,
-    /// The checkouts these make or take away. Before and after its move a ref
-    /// may be in use there.
+    turns: Vec<Turn>,
+    /// The checkouts these make, take away or have on something else. Before and
+    /// after its move a ref may be in use there.
     linked: BTreeSet<CheckoutAt>,
 }
 
@@ -301,6 +304,8 @@ struct Together {
 #[derive(Clone)]
 enum Piece {
     Ref(Between<RefAt, Option<CommitId>>, Option<CheckoutAt>),
+    /// The HEAD of a checkout that goes to another branch, or onto none.
+    Head(Between<RefAt, OnCommit>, CheckoutAt),
     File(OfFile),
     Path(OfPath),
     Index(OfIndex),
@@ -314,6 +319,7 @@ impl Piece {
     fn thing(&self) -> Thing {
         match self {
             Self::Ref(it, _) => Thing::Ref(it.at.clone()),
+            Self::Head(it, _) => Thing::Ref(it.at.clone()),
             Self::File(it) => it.sides.at.thing(),
             Self::Path(it) => Thing::Path(it.at.clone()),
             Self::Index(it) => Thing::Checkout(it.checkout().clone()),
@@ -328,6 +334,7 @@ impl Piece {
     fn sides(&self) -> (String, String) {
         match self {
             Self::Ref(it, _) => Change::Ref(it.clone()).sides(),
+            Self::Head(it, _) => (heads::said(&it.from), heads::said(&it.to)),
             Self::File(it) => Change::<CommitId>::File(it.clone()).sides(),
             Self::Path(it) => it.told(),
             Self::Part(it) => Change::<CommitId>::Part(it.clone()).sides(),
@@ -341,6 +348,15 @@ impl Piece {
     fn as_ref(&self) -> Option<&Between<RefAt, Option<CommitId>>> {
         match self {
             Self::Ref(it, _) => Some(it),
+            _ => None,
+        }
+    }
+
+    /// The ref or HEAD that it moves, and where to.
+    fn leads(&self) -> Option<(&RefAt, Option<&CommitId>)> {
+        match self {
+            Self::Ref(it, _) => Some((&it.at, it.to.as_ref())),
+            Self::Head(it, _) => Some((&it.at, Some(&it.to.commit))),
             _ => None,
         }
     }
@@ -361,11 +377,18 @@ impl Entry {
                     pieces.push(Piece::Bits(OfRest::beside(it, &self.changes)));
                 }
                 Change::Checkout(it) => {
-                    if it.head.from != it.head.to {
+                    if it.switches() {
+                        let sides = Between {
+                            at: it.its_head(),
+                            from: it.head.from.clone(),
+                            to: it.head.to.clone(),
+                        };
+                        pieces.push(Piece::Head(sides, it.at.clone()));
+                    } else if it.head.from != it.head.to {
                         let sides = Between {
                             at: it.moves(),
-                            from: Some(it.head.from.clone()),
-                            to: Some(it.head.to.clone()),
+                            from: Some(it.head.from.commit.clone()),
+                            to: Some(it.head.to.commit.clone()),
                         };
                         pieces.push(Piece::Ref(sides, Some(it.at.clone())));
                     }
@@ -431,7 +454,7 @@ impl<'a> Writer<'a> {
             let why = match change {
                 Change::File(it) => Ok(self.of_another_weave(entry, &it.sides.at.path())),
                 Change::Ref(it) => self.store_out_of_reach(entry, &it.at.store().0),
-                Change::Checkout(it) => self.store_out_of_reach(entry, &it.head.at.store().0),
+                Change::Checkout(it) => self.store_out_of_reach(entry, &it.store().0),
                 Change::Part(it) => match it.sides.at.store() {
                     Some(store) => self.store_out_of_reach(entry, &store.0),
                     None => Ok(self.of_another_weave(entry, &it.sides.at.file())),
@@ -464,6 +487,10 @@ impl<'a> Writer<'a> {
                 let gone = is_gone(&it.at.checkout).then(|| "its checkout is gone".to_owned());
                 Ok(of_another.or(gone))
             }
+            Piece::Head(it, at) => match self.store_out_of_reach(entry, &it.at.store().0)? {
+                None if is_gone(at) => Ok(Some("its folder is gone".to_owned())),
+                why => Ok(why),
+            },
             Piece::Index(it) => match self.store_out_of_reach(entry, &it.store().0)? {
                 None if is_gone(it.checkout()) => Ok(Some("its folder is gone".to_owned())),
                 why => Ok(why),
@@ -741,7 +768,7 @@ fn looked_at(asked: &[Relied]) -> Needs {
 fn store_of(change: &Change) -> Option<&StoreAt> {
     match change {
         Change::Ref(it) => Some(it.at.store()),
-        Change::Checkout(it) => Some(it.head.at.store()),
+        Change::Checkout(it) => Some(it.store()),
         Change::Part(it) => it.sides.at.store(),
         Change::Bits(it) => Some(&it.store),
         // One that comes is held with its clone.
@@ -1349,7 +1376,7 @@ impl Run<'_, '_> {
         let standing = self.standing(&doing.entry).into_iter();
         let pieces = doing.entry.pieces();
         let moved = pieces.iter().zip(standing).any(|(piece, stands)| {
-            piece.as_ref().is_some() && stands.is_ok_and(|stands| stands.moved_by_us())
+            piece.leads().is_some() && stands.is_ok_and(|stands| stands.moved_by_us())
         });
         let ways: &[Way] = match moved {
             true => &[Way::On, Way::Back],
@@ -1380,8 +1407,9 @@ impl Run<'_, '_> {
         let of_store = pieces.iter().filter_map(Piece::as_ref);
         let of_store = of_store.filter(|it| it.at.store().0 == store);
         let checkouts = entry.changes.iter().filter_map(checkout_of);
-        let checkouts = checkouts.filter(|it| it.head.at.store().0 == store);
-        let stays = checkouts.clone().map(|it| Some(it.head.to.clone()));
+        let checkouts = checkouts.filter(|it| it.store().0 == store);
+        let ends = |it: &OfCheckout| [&it.head.from, &it.head.to].map(|on| Some(on.commit.clone()));
+        let stays = checkouts.clone().flat_map(ends);
         let linked = entry.changes.iter().filter_map(linked_of);
         let linked = linked.filter(|it| it.store.0 == store);
         let stays = stays.chain(linked.map(|it| Some(it.on().commit.clone())));
@@ -1511,16 +1539,16 @@ impl Run<'_, '_> {
         let mut led: BTreeMap<&StoreAt, Vec<(&RefAt, &CommitId)>> = BTreeMap::new();
         for piece in pieces {
             let in_reach = || matches!(self.writer.out_of_reach(entry, piece), Ok(None));
-            let Some((it, to)) = piece.as_ref().and_then(|it| Some((it, it.to.as_ref()?))) else {
+            let Some((of, Some(to))) = piece.leads() else {
                 continue;
             };
             // The log of a HEAD stays, whatever branch it was put on since.
-            let stands = match &it.at {
+            let stands = match of {
                 RefAt::Head { checkout, .. } => checkout.0.is_dir(),
                 at => matches!(now.tip(at), Ok(Some(_))),
             };
             if in_reach() && stands {
-                led.entry(it.at.store()).or_default().push((&it.at, to));
+                led.entry(of.store()).or_default().push((of, to));
             }
         }
         let mut logged = BTreeMap::new();
@@ -1552,6 +1580,12 @@ impl Run<'_, '_> {
                 Err(why) => Stands::Theirs(named(format!("it can't be read: {why}"))),
             })
         };
+        let logged = |at: &RefAt| match read.logged.get(at) {
+            Some(Ok(logged)) => Ok(*logged),
+            Some(Err(why)) => Err(format!("{} can't be read: {why}", piece.thing())),
+            // A ref that goes takes its log with it.
+            None => Ok(Logged::Last),
+        };
         let it = match piece {
             Piece::File(it) => return named(swap(it, entry.id()).stands()),
             Piece::Path(it) => return named(it.swap(entry.id()).stands()),
@@ -1560,15 +1594,11 @@ impl Run<'_, '_> {
             Piece::Clone(it) => return self.clone_stands(it, entry.id()),
             Piece::Linked(it) => return named(self.linked_stands(it, entry.id())),
             Piece::Bits(it) => return self.bits_stand(it, entry.id()),
+            Piece::Head(it, at) => return named(self.head_stands(it, at, logged(&it.at)?)),
             Piece::Ref(it, _) => it,
         };
         let tip = read.now.tip_as(&it.at).map_err(|e| why_unread(&e))?;
-        let logged = match read.logged.get(&it.at) {
-            Some(Ok(logged)) => *logged,
-            Some(Err(why)) => return Err(format!("{} can't be read: {why}", piece.thing())),
-            // A ref that goes takes its log with it.
-            None => Logged::Last,
-        };
+        let logged = logged(&it.at)?;
         Ok(match tip {
             _ if logged == Logged::ThenOthers => Stands::Beyond,
             tip if tip == it.from => Stands::From,
@@ -1612,13 +1642,16 @@ impl Run<'_, '_> {
         let moved = pieces
             .iter()
             .zip(&standing)
-            .any(|(piece, stands)| piece.as_ref().is_some() && stands.moved_by_us());
+            .any(|(piece, stands)| piece.leads().is_some() && stands.moved_by_us());
+        let to_turn = heads::to_turn(pieces, &standing);
         let mut steps = Steps {
             refs_moved: moved,
             ..Steps::default()
         };
         for (n, (piece, stands)) in pieces.iter().zip(standing).enumerate() {
-            let is_ref = piece.as_ref().is_some();
+            let is_ref = piece.leads().is_some();
+            // Its HEAD is not to go without it.
+            let waits = matches!(piece, Piece::Index(it) if to_turn.contains(it.checkout()));
             match (way, stands) {
                 (Way::Neither, _) => continue,
                 (Way::On, Stands::From)
@@ -1638,7 +1671,7 @@ impl Run<'_, '_> {
                     told[n] = Became::Left("somebody changed it since".to_owned());
                     continue;
                 }
-                (Way::On, Stands::Theirs(why)) if is_ref || !moved => return Err(why),
+                (Way::On, Stands::Theirs(why)) if is_ref || waits || !moved => return Err(why),
                 (_, Stands::Theirs(why) | Stands::OutOfReach(why)) => {
                     told[n] = Became::Left(why);
                     continue;
@@ -1646,6 +1679,11 @@ impl Run<'_, '_> {
             };
             match piece.clone() {
                 Piece::Part(it) => steps.parts.push((n, it)),
+                Piece::Head(it, at) => heads::turn_of(&mut steps.turns, at).head = Some((n, it)),
+                Piece::Index(it) if it.is_of_a_switch() => {
+                    let turn = heads::turn_of(&mut steps.turns, it.checkout().clone());
+                    turn.index = Some((n, it));
+                }
                 Piece::Ref(it, checkout) => {
                     let it = match way {
                         Way::On => it,
@@ -1673,6 +1711,8 @@ impl Run<'_, '_> {
                 steps.linked.extend(self.recorded_elsewhere(it));
             }
         }
+        let turning = steps.turns.iter().map(|turn| turn.at.clone());
+        steps.linked.extend(turning);
         self.in_their_checkouts(&steps.moving(), &steps.linked)?;
         Ok(steps)
     }
@@ -1719,6 +1759,16 @@ impl Run<'_, '_> {
             }
         };
         let (moving, linked) = (steps.moving(), steps.linked.clone());
+        let (before, after) = heads::beside_the_refs(steps.turns, &doing.entry, way);
+        let turns_before = !before.is_empty();
+        if turns_before {
+            self.publish(doing, &[])?;
+            if way == Way::On {
+                self.write_files(doing, &steps.files, steps.refs_moved, told)?;
+                self.write_parts(doing, &steps.parts, steps.refs_moved, told)?;
+            }
+            self.turn_all(before, way, doing.entry.id(), &why, told)?;
+        }
         let mut of_store = Vec::new();
         for of in steps.refs {
             let (at, moves): (Vec<usize>, Vec<_>) = of.moves.into_iter().unzip();
@@ -1733,15 +1783,19 @@ impl Run<'_, '_> {
         self.publish(doing, prepared)?;
         match way {
             Way::On => {
-                self.write_files(doing, &steps.files, steps.refs_moved, told)?;
-                self.write_parts(doing, &steps.parts, steps.refs_moved, told)?;
+                if !turns_before {
+                    self.write_files(doing, &steps.files, steps.refs_moved, told)?;
+                    self.write_parts(doing, &steps.parts, steps.refs_moved, told)?;
+                }
                 self.in_their_checkouts(&moving, &linked)?;
-                self.move_refs(prepared, of_store, told)
+                self.move_refs(prepared, of_store, told)?;
+                self.turn_all(after, way, doing.entry.id(), &why, told)
             }
             Way::Neither => Ok(()),
             Way::Back => {
                 self.in_their_checkouts(&moving, &linked)?;
                 self.move_refs(prepared, of_store, told)?;
+                self.turn_all(after, way, doing.entry.id(), &why, told)?;
                 for (n, piece) in &steps.files {
                     let back = self.change(piece, doing.entry.id(), false);
                     told[*n] = back.map_or_else(Became::Left, |()| Became::Written);
@@ -1859,6 +1913,7 @@ impl Run<'_, '_> {
             Piece::Linked(it) if on => self.carry_linked(it, id, Way::On),
             Piece::Linked(it) => self.carry_linked(it, id, Way::Back),
             Piece::Ref(..) => unreachable!("the VCS moves the refs"),
+            Piece::Head(..) => unreachable!("it turns with its index"),
             Piece::Part(_) => unreachable!("all parts of a file are one writing of it"),
         }
     }

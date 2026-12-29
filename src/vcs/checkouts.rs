@@ -209,6 +209,10 @@ pub trait ReadsCheckouts {
     /// [`Bytes`](OnDisk::Bytes).
     fn stand(&self, at: &CheckoutAt, paths: &Places) -> Result<Stand, VcsError>;
 
+    /// What keeps the checkout at `at` from going to another branch or onto none:
+    /// an operation stopped in it, a search too, or a file in conflict anywhere.
+    fn keeps_from_switching(&self, at: &CheckoutAt) -> Result<Option<String>, VcsError>;
+
     /// How the tracked files of the checkout at `at` can be written in. It
     /// reads every one's metadata.
     fn bits(&self, at: &CheckoutAt) -> Result<Bits, VcsError>;

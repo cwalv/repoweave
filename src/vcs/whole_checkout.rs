@@ -20,9 +20,9 @@ pub struct Which {
 /// What a checkout is on: a commit by itself, or as where its branch stands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct OnCommit {
+pub struct OnCommit<C = CommitId> {
     pub(crate) branch: Option<RawRefName>,
-    pub(crate) commit: CommitId,
+    pub(crate) commit: C,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

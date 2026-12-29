@@ -3,7 +3,7 @@
 
 use super::clones::{missing_above, Goes};
 use super::snapshot::{checkout_named, folder_named, place_of, Snapshot};
-use super::{Between, Commit, Left};
+use super::{Between, Commit, HeadAt, Left};
 use crate::git::store_path_in;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
@@ -13,7 +13,7 @@ use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt, Thing};
 use crate::whose::facts::{Folder, Stands, Unread};
 use std::path::{Path, PathBuf};
 
-/// What a new checkout is on.
+/// What a checkout comes to be on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum On {
     /// A branch that the same plan makes there.
@@ -37,6 +37,49 @@ impl On {
             Self::New(at, _) | Self::Standing(at) => Some(at),
             Self::None(..) => None,
         }
+    }
+
+    pub(super) fn head(&self) -> HeadAt {
+        match self.branch() {
+            Some(branch) => HeadAt::Branch(branch.clone()),
+            None => HeadAt::Lone(self.store().clone()),
+        }
+    }
+
+    /// The commit that the checkout at `at` is on then, or why it can't be. Until
+    /// its clone comes, its store `waits_in` that.
+    pub(super) fn commit(
+        &self,
+        weave: &Snapshot<'_>,
+        at: &CheckoutAt,
+        waits_in: Option<&StoreAt>,
+    ) -> Result<Result<CommitId, String>, Unread> {
+        let in_store = |branch: &BranchAt| {
+            RefAt::Branch(BranchAt {
+                store: waits_in.unwrap_or(&branch.store).clone(),
+                branch: branch.branch.clone(),
+            })
+        };
+        Ok(Ok(match self {
+            Self::None(_, commit) => commit.clone(),
+            Self::New(branch, commit) => match weave.tip(&in_store(branch))? {
+                None => commit.clone(),
+                // What an earlier run got ready in a clone that is nobody's yet.
+                Some(Commit::There(tip)) if waits_in.is_some() && tip == *commit => tip,
+                Some(tip) => return Ok(Err(format!("{branch} is there already, at {tip}"))),
+            },
+            Self::Standing(branch) => {
+                let on = in_store(branch);
+                let Some(Commit::There(tip)) = weave.tip(&on)? else {
+                    return Ok(Err(format!("{branch} isn't there")));
+                };
+                let in_use = weave.in_use(&on)?;
+                if let Some(other) = in_use.iter().find(|other| checkout_named(other) != *at) {
+                    return Ok(Err(format!("{branch} is in use in {other}")));
+                }
+                tip
+            }
+        }))
     }
 }
 
@@ -176,31 +219,9 @@ pub(super) fn made(
         }
         goes => goes.map(|goes| StoreAt(store_path_in(&place_of(&goes.stands)))),
     };
-    let in_store = |branch: &BranchAt| {
-        RefAt::Branch(BranchAt {
-            store: waits_in.clone().unwrap_or_else(|| store.clone()),
-            branch: branch.branch.clone(),
-        })
-    };
-    let commit = match &new.on {
-        On::None(_, commit) => commit.clone(),
-        On::New(branch, commit) => match weave.tip(&in_store(branch))? {
-            None => commit.clone(),
-            // What an earlier run got ready in a clone that is nobody's yet.
-            Some(Commit::There(tip)) if waits_in.is_some() && tip == *commit => tip,
-            Some(tip) => return Ok(Err(format!("{branch} is there already, at {tip}"))),
-        },
-        On::Standing(branch) => {
-            let on = in_store(branch);
-            let Some(Commit::There(tip)) = weave.tip(&on)? else {
-                return Ok(Err(format!("{branch} isn't there")));
-            };
-            let in_use = weave.in_use(&on)?;
-            if let Some(other) = in_use.iter().find(|other| checkout_named(other) != at) {
-                return Ok(Err(format!("{branch} is in use in {other}")));
-            }
-            tip
-        }
+    let commit = match new.on.commit(weave, &at, waits_in.as_ref())? {
+        Ok(commit) => commit,
+        Err(why) => return Ok(Err(why)),
     };
     let gone = match weave.checkout_at(&at, &store)? {
         AtCheckout::Nothing(gone) => gone,
