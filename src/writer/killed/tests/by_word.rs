@@ -517,11 +517,9 @@ mod tests {
         in_files(|template| {
             for keeps in [true, false] {
                 let taken = |case: &Case| {
-                    let sides = case.changes.iter().zip(case.sides());
-                    let mut between = sides.filter(|(change, side)| {
-                        Kind::of(change) == Kind::File && matches!(side, Side::Neither(None))
-                    });
-                    between.next().map(|(change, _)| change.clone())
+                    let files = case.sides_of_kind(Kind::File).into_iter();
+                    let mut between = files.filter(|(_, side)| *side == Side::Neither(None));
+                    between.next().map(|(change, _)| change)
                 };
                 let (_dir, case) =
                     killed_where(template, &all(), Dies::Rwv, |case| taken(case).is_some());
@@ -559,8 +557,8 @@ mod tests {
         in_files(|template| {
             let kinds = name_of(&[Kind::Ref, Kind::Region]);
             let (_dir, case) = killed_where(template, &kinds, Dies::Rwv, |case| {
-                let mut sides = case.changes.iter().zip(case.sides());
-                sides.any(|(change, side)| Kind::of(change) == Kind::Region && side == Side::To)
+                let mut regions = case.sides_of_kind(Kind::Region).into_iter();
+                regions.any(|(_, side)| side == Side::To)
             });
             let weave = &case.weave;
             let manifest = weave.manifest();
@@ -581,10 +579,8 @@ mod tests {
     fn what_a_word_left_aside_stays_when_the_next_command_removes_the_entry() {
         in_files(|template| {
             let is_between = |case: &Case| {
-                let mut sides = case.changes.iter().zip(case.sides());
-                sides.any(|(change, side)| {
-                    Kind::of(change) == Kind::File && matches!(side, Side::Neither(None))
-                })
+                let mut files = case.sides_of_kind(Kind::File).into_iter();
+                files.any(|(_, side)| side == Side::Neither(None))
             };
             let (_dir, case) = killed_where(template, &all(), Dies::Rwv, is_between);
             let weave = &case.weave;

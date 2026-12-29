@@ -453,6 +453,14 @@ mod tests {
             self.weave.sides_of(&self.changes)
         }
 
+        /// Asks git about no other kind.
+        fn sides_of_kind(&self, kind: Kind) -> Vec<(Change, Side)> {
+            let of_it = self.changes.iter().filter(|it| Kind::of(it) == kind);
+            let of_it: Vec<Change> = of_it.cloned().collect();
+            let sides = self.weave.sides_of(&of_it);
+            of_it.into_iter().zip(sides).collect()
+        }
+
         fn all_stand_at_a_side(&self, at: &str) {
             for (change, side) in self.changes.iter().zip(self.sides()) {
                 if let Change::Checkout(it) = change {
@@ -773,9 +781,8 @@ mod tests {
 
     /// One store's refs moved and the other's not.
     fn halfway(case: &Case) -> bool {
-        let refs = case.changes.iter().zip(case.sides());
-        let refs = refs.filter(|(change, _)| Kind::of(change) == Kind::Ref);
-        let of = |side: Side| refs.clone().any(|(_, at)| at == side);
+        let refs = case.sides_of_kind(Kind::Ref);
+        let of = |side: Side| refs.iter().any(|(_, at)| *at == side);
         of(Side::From) && of(Side::To)
     }
 
@@ -988,8 +995,7 @@ mod tests {
     fn refs_of_which_git_moved_only_some_are_all_moved_by_the_next_command() {
         in_files(|template| {
             let (_dir, case) = killed_where(template, &name_of(Kind::ALL), Dies::GitToo, |case| {
-                let sides = case.changes.iter().zip(case.sides());
-                let mut notes = sides.filter(|(change, _)| Kind::of(change) == Kind::File);
+                let mut notes = case.sides_of_kind(Kind::File).into_iter();
                 notes.all(|(_, side)| side == Side::To)
             });
             let a = case.weave.dir.join("a");
@@ -1994,8 +2000,8 @@ mod tests {
         in_files(|template| {
             let own_is_written = |case: &Case| {
                 let own = case.weave.marker_file();
-                let mut sides = case.changes.iter().zip(case.sides());
-                sides.any(|(change, side)| {
+                let mut files = case.sides_of_kind(Kind::File).into_iter();
+                files.any(|(change, side)| {
                     side == Side::To && matches!(change, Change::File(it) if it.sides.at == own)
                 })
             };
