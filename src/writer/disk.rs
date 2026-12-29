@@ -551,10 +551,6 @@ pub(super) fn move_folder(_: &Numbered, from: &Path, to: &Path) -> Result<(), St
         .map_err(|e| format!("{e:#}"))
 }
 
-pub(super) fn remove_if_empty(_: &Numbered, folder: &Path) {
-    let _ = std::fs::remove_dir(folder);
-}
-
 /// What a clone's store is called while it's deleted, by which none opens it.
 pub(super) const NO_STORE: &str = ".rwv-was-a-store";
 

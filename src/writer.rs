@@ -55,7 +55,7 @@ use aside::{Aside, Swap};
 use bits::OfRest;
 pub use by_word::{Blocked, ByWord, InTheWay, Kept, Stays, Was};
 use checkouts::{OfIndex, OfPath};
-use clones::{aside_of, clone_of};
+use clones::{aside_of, aside_of_folders, clone_of};
 pub(crate) use disk::set_write_bit;
 use disk::FileSeen;
 use effects::{Effects, Numbered, Watch};
@@ -243,6 +243,7 @@ struct Laid {
     parts: Vec<OfPart>,
     bits: Vec<OfRest>,
     linked: Vec<OfLinked>,
+    clones: Vec<OfClone>,
     /// Which each of these is.
     which: RefCell<Vec<Which>>,
     placed: RefCell<BTreeMap<CheckoutAt, FilePlacement>>,
@@ -877,12 +878,15 @@ impl Run<'_, '_> {
         let linked = plan.changes().iter().filter_map(linked_of);
         let linked = linked.filter(|it| !it.is_taken_away()).cloned();
         let linked: Vec<OfLinked> = linked.collect();
+        let clones = plan.changes().iter().filter_map(clone_of);
+        let clones: Vec<OfClone> = clones.filter(|it| !it.is_taken_away()).cloned().collect();
         let is_for_these = |laid: &Laid| {
             laid.files == files
                 && laid.checkouts == checkouts
                 && laid.parts == parts
                 && laid.bits == bits
                 && laid.linked == linked
+                && laid.clones == clones
         };
         if laid.as_ref().is_some_and(|laid| !is_for_these(laid)) {
             self.let_go_of(laid.take());
@@ -895,6 +899,7 @@ impl Run<'_, '_> {
                 parts,
                 bits,
                 linked,
+                clones,
                 which: RefCell::default(),
                 placed: RefCell::default(),
                 entered: Cell::new(false),
@@ -926,7 +931,10 @@ impl Run<'_, '_> {
         }
         let linked = laid.linked.iter();
         asides.extend(linked.map(|it| Self::aside_of_linked(it, &laid.id)));
-        let root_comes = laid.files.iter().any(|it| !it.makes.is_empty());
+        let clones = laid.clones.iter();
+        asides.extend(clones.filter_map(|it| aside_of_folders(it, &laid.id)));
+        let root_comes = laid.files.iter().any(|it| !it.makes.is_empty())
+            || laid.clones.iter().any(|it| !it.makes.is_empty());
         if root_comes || !laid.linked.is_empty() {
             let stores = laid.linked.iter().map(|it| self.store_now(it, &laid.id));
             self.say_it_lays(&laid.id, &asides, stores.collect())?;
@@ -1141,13 +1149,18 @@ impl Run<'_, '_> {
                 }
                 Piece::Clone(it) => {
                     self.let_go_of_records(it, entry);
+                    let here = |aside: &Aside| !entry.head.is_elsewhere(&aside.dir, root);
+                    asides.extend(aside_of_folders(it, id).filter(here));
+                    if let Some(to) = &it.sides.to {
+                        self.clear_folders(&to.0, it.folders.unwrap_or(0));
+                    }
+                    if let Some(from) = &it.sides.from {
+                        self.clear_folders(&from.0, it.leaves);
+                    }
                     match self.lies_aside(it, entry) {
                         Some(lies) if to_delete.iter().any(|(_, at)| *at == lies) => {}
                         Some(lies) => stay.push(lies),
-                        None => {
-                            let here = |aside: &Aside| !entry.head.is_elsewhere(&aside.dir, root);
-                            asides.extend(aside_of(it, id).filter(here));
-                        }
+                        None => asides.extend(aside_of(it, id).filter(here)),
                     }
                 }
                 _ => {}

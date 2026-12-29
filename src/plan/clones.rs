@@ -36,6 +36,12 @@ pub struct OfClone {
     pub(crate) linked: Vec<Linked>,
     /// The folders above its new place that aren't there, the outermost first.
     pub(crate) makes: Vec<PathBuf>,
+    /// How many of the folders above its new place, from the nearest on, came with
+    /// it. Only the writer can tell.
+    pub(crate) folders: Option<usize>,
+    /// How many folders above the place it leaves came with it when it was moved
+    /// there.
+    pub(crate) leaves: usize,
 }
 
 impl OfClone {
@@ -190,6 +196,8 @@ pub(super) fn made(
         holds: seen.holds,
         linked: seen.linked,
         makes,
+        folders: None,
+        leaves: 0,
     };
     Ok(Ok((change, missing)))
 }
@@ -216,6 +224,10 @@ pub(super) fn back(
         if now.is_taken_away() && now.holds != was.holds {
             return Err("something in it changed since it was made".to_owned());
         }
+        let now = OfClone {
+            leaves: was.folders.unwrap_or(0),
+            ..now
+        };
         Ok((now, missing))
     }))
 }

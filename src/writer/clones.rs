@@ -39,6 +39,13 @@ pub(super) fn aside_of(it: &OfClone, id: &str) -> Option<Aside> {
     taken.map(|from| Aside::beside(&from.0, id))
 }
 
+/// The folder aside that the folders come to wait in, where it moves to a place that
+/// has some above it that aren't there.
+pub(super) fn aside_of_folders(it: &OfClone, id: &str) -> Option<Aside> {
+    let to = it.sides.to.as_ref()?;
+    Some(Aside::beside(it.makes.first().unwrap_or(&to.0), id))
+}
+
 /// Where it stands before the run of entry `id`, and after.
 fn ends(it: &OfClone, id: &str) -> [PathBuf; 2] {
     let from = it.sides.from.as_ref().map(|at| at.0.clone());
@@ -119,13 +126,7 @@ impl Run<'_, '_> {
     pub(super) fn carry_clone(&self, it: &OfClone, id: &str, way: Way) -> Result<(), String> {
         let [from, to] = ends(it, id);
         if way == Way::Back {
-            self.move_clone(it, way, [&to, &from])?;
-            for folder in it.makes.iter().rev() {
-                self.effects.make("remove a folder made for it", |by| {
-                    disk::remove_if_empty(by, folder);
-                });
-            }
-            return Ok(());
+            return self.move_clone(it, way, [&to, &from]);
         }
         match aside_of(it, id) {
             Some(aside) if !aside.is_whole() => {
@@ -139,12 +140,8 @@ impl Run<'_, '_> {
             }
             _ => {}
         }
-        if let (Some(above), false) = (to.parent(), it.makes.is_empty()) {
-            self.effects
-                .make("make the folder above it", |by| {
-                    disk::make_folder(by, above)
-                })
-                .map_err(failed)?;
+        if let Some(aside) = aside_of_folders(it, id) {
+            self.bring_folders(&to, &aside, it.folders)?;
         }
         self.move_clone(it, way, [&from, &to])
     }

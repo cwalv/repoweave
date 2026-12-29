@@ -1,10 +1,11 @@
-//! The folders above a file outside commits, or above a checkout, where they come
+//! The folders above a file outside commits, or above a checkout or a clone, where they come
 //! or go with it.
 //! Those that aren't there wait aside, empty, and go to their place in one move
 //! where nothing stands. So one that waits still, though a folder stands in its
 //! place, tells that this is somebody's.
 
 use super::aside::{Aside, Swap, Writes};
+use super::clones::aside_of_folders;
 use super::linked::aside_of as aside_of_linked;
 use super::{disk, Entry, Run};
 use crate::plan::{Change, Content, FileAt, OfFile};
@@ -83,6 +84,11 @@ fn comes<'c>(change: &'c mut Change, id: &str) -> Option<(PathBuf, Aside, &'c mu
             aside_of_linked(it, id),
             &mut it.folders,
         )),
+        Change::Clone(it) => {
+            let to = it.sides.to.as_ref()?;
+            let aside = aside_of_folders(it, id)?;
+            Some((to.0.clone(), aside, &mut it.folders))
+        }
         _ => None,
     }
 }

@@ -253,6 +253,8 @@ enum Spelled {
         holds: Option<String>,
         linked: Vec<Linked>,
         makes: Vec<PathBuf>,
+        folders: Option<usize>,
+        leaves: usize,
     },
     LinkedCheckout {
         checkout: PathBuf,
@@ -381,6 +383,8 @@ impl From<Change> for Spelled {
                     holds,
                     linked,
                     makes,
+                    folders,
+                    leaves,
                 } = it;
                 return Self::Clone {
                     which: sides.at,
@@ -391,6 +395,8 @@ impl From<Change> for Spelled {
                     holds,
                     linked,
                     makes,
+                    folders,
+                    leaves,
                 };
             }
             Change::Linked(it) => {
@@ -594,6 +600,8 @@ impl From<Spelled> for Change {
                 holds,
                 linked,
                 makes,
+                folders,
+                leaves,
             } => {
                 let sides = Between {
                     at: which,
@@ -607,6 +615,8 @@ impl From<Spelled> for Change {
                     holds,
                     linked,
                     makes,
+                    folders,
+                    leaves,
                 });
             }
             Spelled::Branch {
@@ -1402,6 +1412,8 @@ mod tests {
                 holds: Some("all".to_owned()),
                 linked: linked.to_vec(),
                 makes: vec![PathBuf::from("/weave/above")],
+                folders: Some(1),
+                leaves: 1,
             }));
         }
         let on = |branch: Option<&str>| {
