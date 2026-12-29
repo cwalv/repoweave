@@ -345,7 +345,7 @@ mod tests {
     }
 
     #[test]
-    fn cargo_waits_for_a_member_that_is_not_there() {
+    fn cargo_waits_for_a_member_that_is_not_there_and_names_the_projects_own_file() {
         let (dir, to_be) = weave();
         std::fs::write(
             to_be.join("Cargo.toml"),
@@ -362,12 +362,21 @@ mod tests {
         let base = IntegrationContextBase::new(&session, &project, &detected, None);
         let base = base.rehearsed_in(&to_be);
         let config = Default::default();
+        let place = crate::workspace::project_dir(dir.path(), &project).join("Cargo.toml");
+        let place = place.display().to_string();
 
         let answer = CargoWorkspace.install(&base.build_context(&config, &manifest));
 
         assert!(
-            matches!(&answer, Ok(Install::Waits(said)) if said.contains("github/acme/gone")),
+            matches!(&answer, Ok(Install::Waits(said))
+                if said.contains("github/acme/gone") && said.contains(&place)),
             "{answer:?}"
         );
+
+        std::fs::remove_file(to_be.join("Cargo.toml")).unwrap();
+        let answer = CargoWorkspace.install(&base.build_context(&config, &manifest));
+
+        let refused = format!("{:#}", answer.unwrap_err());
+        assert!(refused.contains(&format!("missing: {place};")), "{refused}");
     }
 }

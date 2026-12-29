@@ -881,13 +881,14 @@ impl Integration for CargoWorkspace {
         // add. This closes the C3 regeneration gap without pushing authoring
         // into the context path.
         let managed = ctx.output_dir().join("Cargo.toml");
+        let place = ctx.place_of("Cargo.toml");
         if !managed.exists() {
             return Err(crate::untokened!(
                 IntegrationChannel,
                 "cargo-workspace managed file missing: {}; this command does not \
                  rewrite integration workspace files to pick up rwv.toml changes — \
                  run `rwv doctor --fix` to regenerate",
-                managed.display()
+                place.display()
             ));
         }
 
@@ -906,7 +907,7 @@ impl Integration for CargoWorkspace {
         // members, so a fetch that half-failed gets the same treatment at the
         // next `rwv activate`.
         let managed_text = std::fs::read_to_string(&managed)
-            .with_context(|| format!("reading {}", managed.display()))?;
+            .with_context(|| format!("reading {}", place.display()))?;
         let unfetched = Self::unfetched_members(&managed_text, ctx.member_files());
         if !unfetched.is_empty() {
             return Ok(Install::Waits(format!(
@@ -915,7 +916,7 @@ impl Integration for CargoWorkspace {
                  unfetched leaves this state. Run `rwv update` to clone them, then `rwv activate` \
                  to generate the lockfile.",
                 unfetched.len(),
-                managed.display(),
+                place.display(),
                 unfetched.join(", "),
             )));
         }

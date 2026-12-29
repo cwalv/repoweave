@@ -142,6 +142,12 @@ impl<'a> IntegrationContext<'a> {
         self.base.output_dir()
     }
 
+    /// Where the project has `file`, to be named in a message: a rehearsal's
+    /// [`output_dir`](Self::output_dir) is a folder nobody else knows.
+    pub(crate) fn place_of(&self, file: &str) -> PathBuf {
+        project_dir(self.workspace_root(), self.base.project()).join(file)
+    }
+
     /// Whether what is written is only looked at, as
     /// [`IntegrationContextBase::rehearsed_in`] has it.
     pub(crate) fn is_rehearsal(&self) -> bool {
