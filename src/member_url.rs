@@ -421,7 +421,6 @@ impl SetUrl {
                 project_dir: &loaded.project_dir,
                 edit_manifest: Some(&edit_manifest),
                 edit_lock: had_pin.then_some(&edit_lock as &dyn Fn(&mut crate::manifest::LockFile)),
-                surfaced: &[],
                 made: Some(&made),
                 message: &format!("member set-url {member}\n\n  - {member}: {}", new),
                 naming: crate::repin::Naming::Unnamed,

@@ -7,14 +7,16 @@ use super::pins::doubts;
 use super::readers::texts;
 use super::regions::of_no_repository;
 use super::{judge, said, weave, Hold, Kept, Verdict};
-use crate::integration::{is_enabled_in, Integration, OwnedPath};
-use crate::integration_runner::DisabledIntegrationArtifacts;
+use crate::integration::{is_enabled_in, Integration, IntegrationContextBase, OwnedPath};
+use crate::integration_runner::{disabled_integration_artifacts, DisabledIntegrationArtifacts};
 use crate::manifest::{Manifest, ProjectName};
-use crate::owned_state::{edit_own_texts, own_texts};
+use crate::owned_state::{edit_own_texts, own_texts, own_texts_asked, OwnTexts};
+use crate::plan::snapshot::Asked;
+use crate::plan::FileAt;
 use crate::tree_path::TreePath;
 use crate::vcs::{Vcs, VcsErrorKind};
 use crate::workspace::{project_dir, WorkspaceSession};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 #[derive(Debug, Default)]
@@ -145,6 +147,47 @@ pub(crate) fn leaving(
     Ok(leaving)
 }
 
+/// What the integrations that go off with `files` have there, and what of it
+/// [`leaving`] says.
+pub(crate) fn leaving_asked(
+    asked: &Asked,
+    vcs: &dyn Vcs,
+    session: &WorkspaceSession,
+    files: &ProjectFiles<'_>,
+    [was, will_be]: [&Manifest; 2],
+) -> anyhow::Result<(Vec<DisabledIntegrationArtifacts>, Leaving)> {
+    let builtin = crate::integrations::builtin_integrations();
+    let integrations: Vec<&dyn Integration> = builtin.iter().map(|own| own.as_ref()).collect();
+    let project = files.project();
+    let found = {
+        let (looked_up, workweave) = (HashMap::new(), will_be.workweave.as_ref());
+        let base = IntegrationContextBase::new(session, project, &looked_up, workweave);
+        let mut found = disabled_integration_artifacts(&integrations, will_be, &base);
+        found.retain(|artifacts| files.goes_off(&artifacts.integration));
+        found
+    };
+    if found.is_empty() {
+        return Ok((found, Leaving::default()));
+    }
+    own_texts_asked(asked, &files.at().0)?;
+    for path in found.iter().flat_map(|artifacts| &artifacts.paths) {
+        let file = PathAt::new(files.at(), TreePath::of_text(path.name()));
+        let _ = asked.text(&FileAt::InCheckout(file));
+    }
+    if asked.lacks_any() {
+        return Ok((found, Leaving::default()));
+    }
+    let went = Went {
+        vcs,
+        session,
+        project,
+        committed: Some(was),
+        manifest: will_be,
+    };
+    let leaving = leaving(&went, &integrations, &found)?;
+    Ok((found, leaving))
+}
+
 /// For want of a note that says otherwise.
 fn is_the_persons(hold: &Hold) -> bool {
     matches!(hold, Hold::Edit { .. } | Hold::Region(_) | Hold::Ignored(_))
@@ -152,13 +195,20 @@ fn is_the_persons(hold: &Hold) -> bool {
 
 /// Take what rwv noted of `gone` out of its notes.
 pub(crate) fn forget(dir: &Path, integration: &str, gone: &[&OwnedPath]) -> anyhow::Result<()> {
-    edit_own_texts(dir, |own| {
-        for path in gone {
-            own.files.remove(path.name());
-            if let Some(parts) = own.regions.get_mut(path.name()) {
-                parts.remove(integration);
-            }
+    let gone = gone.iter().map(|path| path.name());
+    edit_own_texts(dir, |own| forgets(own, integration, gone))
+}
+
+pub(crate) fn forgets<'a>(
+    own: &mut OwnTexts,
+    integration: &str,
+    gone: impl Iterator<Item = &'a str>,
+) {
+    for path in gone {
+        own.files.remove(path);
+        if let Some(parts) = own.regions.get_mut(path) {
+            parts.remove(integration);
         }
-        own.regions.retain(|_, parts| !parts.is_empty());
-    })
+    }
+    own.regions.retain(|_, parts| !parts.is_empty());
 }

@@ -206,7 +206,6 @@ pub fn run_place(
             edit_lock: pin
                 .is_some()
                 .then_some(&edit_lock as &dyn Fn(&mut crate::manifest::LockFile)),
-            surfaced: &[],
             made: Some(&made),
             message: &format!("member move {from}\n\n  - {from}: moved to {to}"),
             naming: crate::repin::Naming::Unnamed,

@@ -32,8 +32,10 @@ impl ProjectAt<'_> {
             }
             (None, _) => self.at.0.join(native_relative(path)).exists(),
         };
-        let links = asking
-            .judged(&|asked| links_to_be(asked, session, self.project, manifest, &is_there))?;
+        let takes_in = |file: &str| authored.from_root.contains(file);
+        let asks: [&dyn Fn(&str) -> bool; 2] = [&is_there, &takes_in];
+        let links =
+            asking.judged(&|asked| links_to_be(asked, session, self.project, manifest, asks))?;
         for (name, leads) in links.iter().flat_map(|links| &links.turns) {
             let at = LinksToBe::place(self.root, name);
             draft.writes(at, leads.clone().map(Content::Link));

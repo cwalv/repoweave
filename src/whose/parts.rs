@@ -301,18 +301,46 @@ impl<'a> ProjectFiles<'a> {
         let mut by_tools = BTreeMap::new();
         for (n, integration) in self.integrations.iter().enumerate() {
             for manifest in [self.was, self.will_be] {
-                if is_enabled(
-                    integration.as_ref(),
-                    &config_of(manifest, integration.as_ref()),
-                ) {
-                    let written = self.authored_by(n, manifest, None).into_iter();
-                    let written =
-                        written.filter(|(_, at)| *at == SurfacedSource::WrittenThroughLink);
-                    by_tools.extend(written.map(|(path, _)| (path, integration.name())));
+                let config = config_of(manifest, integration.as_ref());
+                if integration.has_install_hook() && is_enabled(integration.as_ref(), &config) {
+                    let written = self.in_context(n, manifest, None, |ctx| {
+                        names(integration.generated_files(ctx))
+                    });
+                    by_tools.extend(written.into_iter().map(|path| (path, integration.name())));
                 }
             }
         }
         by_tools
+    }
+
+    /// The files rwv itself writes before the run or after it, whole or a part
+    /// of each.
+    pub(crate) fn by_rwv(&self) -> BTreeSet<String> {
+        let by_tools = self.by_tools();
+        let authored = self.authored().into_iter();
+        let own = authored.filter(|(path, source)| {
+            *source == SurfacedSource::WrittenAtSource && !by_tools.contains_key(path)
+        });
+        own.map(|(path, _)| path).collect()
+    }
+
+    /// What `ask` answers of each integration that the manifest to be has on,
+    /// where the project's files hold `texts`.
+    pub(crate) fn asked_where_files_hold<T>(
+        &self,
+        texts: &BTreeMap<String, Option<Vec<u8>>>,
+        ask: &dyn Fn(&dyn integration::Integration, &IntegrationContext) -> T,
+    ) -> anyhow::Result<Vec<T>> {
+        let folder = folder_of(texts.iter().map(|(path, text)| (path, text.as_deref())))?;
+        let all = self.integrations.iter().enumerate();
+        let on = all.filter(|(_, own)| self.is_on(own.name()));
+        Ok(on
+            .map(|(n, own)| {
+                self.in_context(n, self.will_be, Some(folder.path()), |ctx| {
+                    ask(own.as_ref(), ctx)
+                })
+            })
+            .collect())
     }
 
     /// The files that each weave makes for itself, which no commit has.
@@ -358,6 +386,13 @@ impl<'a> ProjectFiles<'a> {
         let mut own = self.integrations.iter();
         let own = own.find(|own| own.name() == integration);
         own.is_some_and(|own| is_enabled(own.as_ref(), &config_of(self.will_be, own.as_ref())))
+    }
+
+    /// Whether `integration` is on before the run and off after it.
+    pub(crate) fn goes_off(&self, integration: &str) -> bool {
+        let mut own = self.integrations.iter();
+        let n = own.position(|own| own.name() == integration);
+        n.and_then(|n| self.integration_state(n)) == Some(Integration::GoesOffInThisRun)
     }
 
     pub(crate) fn installs(&self, integration: &str) -> bool {

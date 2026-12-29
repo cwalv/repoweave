@@ -25,7 +25,7 @@ rwv explain rival-integrations-enabled
 $ rwv integration swap npm-workspaces pnpm-workspaces --no-materialize
 target: project app (.rwv-active)
 [skipped] core: the install hooks did not run (--no-materialize); `rwv materialize` runs them
-Committed rwv.toml, app.code-workspace, pnpm-workspace.yaml
+Committed app.code-workspace, pnpm-workspace.yaml, rwv.toml
 Swapped the integration npm-workspaces for pnpm-workspaces
 ```
 

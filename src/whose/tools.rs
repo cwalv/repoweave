@@ -7,6 +7,9 @@ use super::parts::ProjectFiles;
 use super::pins::doubts;
 use super::readers::texts;
 use super::{judge, said, weave, Hold, Kept, Persons, Verdict};
+use crate::owned_state::own_texts_asked;
+use crate::plan::snapshot::Asked;
+use crate::plan::FileAt;
 use crate::tree_path::TreePath;
 use crate::vcs::{Vcs, VcsErrorKind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,6 +30,24 @@ pub(crate) struct BeforeTools {
     pub(crate) changed: BTreeSet<String>,
     /// The integrations whose tools may not run, each with why.
     pub(crate) not_run: BTreeMap<String, String>,
+}
+
+/// [`before_tools`] for a plan that is made from it.
+pub(crate) fn before_tools_asked(
+    asked: &Asked,
+    vcs: &dyn Vcs,
+    files: &ProjectFiles<'_>,
+    root: &Path,
+) -> anyhow::Result<BeforeTools> {
+    own_texts_asked(asked, &files.at().0)?;
+    for path in files.by_tools().into_keys() {
+        let file = PathAt::new(files.at(), TreePath::of_text(&path));
+        let _ = asked.text(&FileAt::InCheckout(file));
+    }
+    match asked.lacks_any() {
+        true => Ok(BeforeTools::default()),
+        false => before_tools(vcs, files, root),
+    }
 }
 
 pub(crate) fn before_tools(

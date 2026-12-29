@@ -41,7 +41,6 @@ fn commit_entry(
             project_dir,
             edit_manifest: Some(&edit),
             edit_lock: None,
-            surfaced: &[],
             made,
             message: &message,
             naming: crate::repin::Naming::Unnamed,

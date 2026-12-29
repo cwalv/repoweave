@@ -2,17 +2,22 @@
 //! or the whole of one, for the text of `rwv.toml` that stands where it does.
 
 use super::checkout::{InEach, ProjectAt, Texts, Turn};
-use crate::integration::SurfacedSource;
-use crate::manifest_commit::{self, OldLocks};
+use super::off::Off;
+use super::tools::Failed;
+use crate::manifest::Manifest;
+use crate::manifest_commit::OldLocks;
+use crate::owned_state::Generation;
 use crate::path_spelling::native_relative;
 use crate::plan::snapshot::{Seen, Snapshot};
 use crate::plan::{Commit, Draft};
+use crate::skipped::SkippedEffect;
 use crate::tree_path::TreePath;
 use crate::uncommitted::PathDrift;
 use crate::vcs::{Files, Stands};
-use crate::whose::change::{LineAt, RefAt, RegionAt};
+use crate::whose::change::{LineAt, Region, RegionAt};
 use crate::whose::parts::ProjectFiles;
 use crate::whose::regions::{self, PartLeft};
+use crate::workspace::WorkspaceSession;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -35,6 +40,20 @@ pub(super) struct Authored {
     /// Each file that was asked for, as it stands then. A link is none of them: rwv
     /// writes nothing through it, and so notes nothing of what it leads to.
     pub(super) then: BTreeMap<String, Option<Vec<u8>>>,
+    /// Those of the files whose part of rwv's a new commit changes.
+    pub(super) parts: BTreeSet<String>,
+    pub(super) off: Off,
+    /// The tools' files that are rwv's to note, each by its digest.
+    pub(super) by_tools: BTreeMap<String, String>,
+    pub(super) made: BTreeMap<String, Generation>,
+    /// The tools' files that stand at the root in the place of their link.
+    pub(super) from_root: BTreeSet<String>,
+    /// Those that the commit has as they were made in this run.
+    pub(super) go_in: BTreeSet<String>,
+    /// Those that somebody had changed before their tool went on from them.
+    pub(super) stay_out: Vec<String>,
+    pub(super) skipped: Vec<SkippedEffect>,
+    pub(super) failed: Vec<Failed>,
 }
 
 impl Authored {
@@ -61,18 +80,16 @@ impl ProjectAt<'_> {
         &self,
         asking: &Snapshot<'_>,
         draft: &mut Draft<Commit>,
-        in_commit: &ProjectFiles<'_>,
-        on_disk: &ProjectFiles<'_>,
+        session: &WorkspaceSession,
+        [in_commit, on_disk]: [&ProjectFiles<'_>; 2],
+        manifests: [&Manifest; 2],
         lacks_a_member: bool,
     ) -> anyhow::Result<Authored> {
         let mut authored = Authored::default();
         let per_weave = self.per_weave(asking, on_disk)?;
         let mut paths = per_weave.clone();
-        for (path, source) in in_commit.authored().into_iter().chain(on_disk.authored()) {
-            if source == SurfacedSource::WrittenAtSource {
-                paths.insert(path);
-            }
-        }
+        paths.extend(in_commit.by_rwv());
+        paths.extend(on_disk.by_rwv());
         let links = self.links_among(&paths)?;
         let mut from = BTreeMap::new();
         let mut below = self.below(&per_weave)?;
@@ -135,9 +152,14 @@ impl ProjectAt<'_> {
         // What stands there is nobody's change: it comes to the committed text.
         let is_stale =
             |path: &TreePath| self.behind.left_behind(&path.to_lossy()) == Some(PathDrift::Stale);
-        left.retain(|part| !is_stale(part.path()));
-        handed_over.retain(|part| !is_stale(&part.file.path));
-        let stays: BTreeSet<&TreePath> = left.iter().map(PartLeft::path).collect();
+        // What goes with its integration is asked about by itself.
+        left.retain(|part| !is_stale(part.path()) && !on_disk.goes_off(part.integration()));
+        let goes = |of: &Region| matches!(of, Region::Managed(of) if on_disk.goes_off(of));
+        handed_over.retain(|part| !is_stale(&part.file.path) && !goes(&part.region));
+        let off = self.off(asking, draft, session, on_disk, manifests, &mut authored)?;
+        let off_stays = off.stays.iter().map(|path| TreePath::of_text(path));
+        let mut stays: BTreeSet<TreePath> = off_stays.filter(|path| !is_stale(path)).collect();
+        stays.extend(left.iter().map(|left| left.path().clone()));
         if !lacks_a_member {
             let said = left.iter().map(|left| {
                 let integration = left.integration();
@@ -189,7 +211,7 @@ impl ProjectAt<'_> {
             } else if !is_same
                 && (from.committed.is_some() || !self.keeps.passes_over(&self.at, path)?)
             {
-                parts.insert(path.as_str());
+                parts.insert(path.clone());
                 to.staged = match from.staged == from.committed {
                     true => text.clone(),
                     false => {
@@ -202,11 +224,12 @@ impl ProjectAt<'_> {
             authored.then.insert(path.clone(), to.file.clone());
             if to != *from {
                 let (path, from) = (path.clone(), from.clone());
-                authored.turns.push(Turn { path, from, to });
+                authored.turns.push(Turn::new(path, from, to));
             }
         }
-        authored.old_locks = manifest_commit::old_locks(self.vcs, in_commit, self.root, &parts)?;
-        authored.changed = left;
+        self.tools_files_go(asking, [in_commit, on_disk], &off, &mut authored)?;
+        Self::tells_of(&off, &mut authored);
+        (authored.parts, authored.off, authored.changed) = (parts, off, left);
         Ok(authored)
     }
 
@@ -240,14 +263,45 @@ impl ProjectAt<'_> {
         if handed_over.is_empty() {
             return Ok(None);
         }
-        let Some((name, commit)) = self.keeps.keep_state(&self.at, &self.seen)? else {
-            return Ok(None);
-        };
-        let said = crate::activate::written_over(self.project, handed_over, &name);
-        let (store, mark) = (self.store.clone(), None);
-        let restore_point = RefAt::RestorePoint { store, name, mark };
-        draft.moves(restore_point, Some(Commit::There(commit)));
-        Ok(Some(said))
+        let kept = self.restore_point(draft)?;
+        Ok(kept.map(|name| crate::activate::written_over(self.project, handed_over, &name)))
+    }
+
+    /// The files of the project that the change to what is committed newly shows
+    /// at the root, where no commit has them yet: a person's, which go in as they
+    /// stand. A link of theirs is none of them.
+    pub(super) fn newly_shown(
+        &self,
+        asking: &Snapshot<'_>,
+        [was, committed]: [&Manifest; 2],
+        authored: &mut Authored,
+    ) -> anyhow::Result<()> {
+        use crate::activate::{authored_paths, owned_paths};
+        let before = owned_paths(self.root, self.project, was);
+        let written = authored_paths(self.root, self.project, committed);
+        let mut new = owned_paths(self.root, self.project, committed);
+        new.retain(|path| !before.contains(path) && !written.contains(path));
+        let links = self.links_among(&new)?;
+        for path in new.difference(&links) {
+            let file = self.at.0.join(native_relative(path));
+            if !file.is_file() || self.keeps.passes_over(&self.at, path)? {
+                continue;
+            }
+            let from = self.texts(asking, path)?;
+            let (None, Some(text)) = (&from.committed, &from.file) else {
+                continue;
+            };
+            let text = self.keeps.taken_in(&self.at, path, text)?;
+            let mut to = from.clone();
+            to.staged = from.staged.clone().or_else(|| Some(text.clone()));
+            to.committed = Some(text);
+            let is_program = is_program(&file);
+            authored.turns.push(Turn {
+                is_program,
+                ..Turn::new(path.clone(), from, to)
+            });
+        }
+        Ok(())
     }
 
     /// The files that the commit or the index has below each of `folders`.
@@ -273,7 +327,7 @@ impl ProjectAt<'_> {
 
     /// Those of `paths` that are links or lie behind one, in the checkout or in
     /// its commit.
-    fn links_among(&self, paths: &BTreeSet<String>) -> anyhow::Result<BTreeSet<String>> {
+    pub(super) fn links_among(&self, paths: &BTreeSet<String>) -> anyhow::Result<BTreeSet<String>> {
         let named: Vec<_> = paths.iter().map(|path| TreePath::of_text(path)).collect();
         let tip = Files::Of(self.tip.clone());
         let committed = self.files.has(&self.store, &tip, &named.iter().collect())?;
@@ -286,4 +340,16 @@ impl ProjectAt<'_> {
         };
         Ok(paths.iter().filter(is_link).cloned().collect())
     }
+}
+
+#[cfg(unix)]
+fn is_program(file: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let read = file.metadata();
+    read.is_ok_and(|read| read.permissions().mode() & 0o100 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_program(_: &Path) -> bool {
+    false
 }

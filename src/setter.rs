@@ -5,27 +5,36 @@ mod authored;
 mod checkout;
 mod ledger;
 mod links;
+mod off;
+mod tools;
 
+use crate::activate::ActivateOptions;
 use crate::integration_runner::{left_without, missing_active_members};
 use crate::manifest::{Manifest, ProjectName};
 use crate::manifest_commit;
 use crate::open_entries::{not_written, tell_all_ended, tell_left};
+use crate::path_spelling::shell_word;
+use crate::plan::afterwards::Does;
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Commit, Draft, HeadAt, Planned};
-use crate::skipped::SkippedEffect;
+use crate::skipped::{SkipReason, SkippedEffect};
 use crate::uncommitted::DriftReading;
 use crate::vcs::{KeepsTexts, Vcs};
 use crate::views::Views;
 use crate::whose::change::CheckoutAt;
+use crate::whose::change::StoreAt;
 use crate::whose::parts::ProjectFiles;
+use crate::workspace::Checkout;
 use crate::workspace::{WorkspaceContext, WorkspaceSession};
-use crate::writer::{NotWritten, Typed, Writer};
+use crate::writer::afterwards::Did;
+use crate::writer::{Ended, NotWritten, Typed, Writer};
 use anyhow::Context;
 use authored::Authored;
 use checkout::{Comes, InEach, ProjectAt, Turn};
 use ledger::LedgerHeld;
 use std::cell::RefCell;
-use std::path::Path;
+use std::collections::BTreeMap;
+use tools::{Failed, Ran, Step, ToRun, Tools};
 
 /// `rwv.toml` as a setter finds it.
 pub(crate) struct Declared {
@@ -44,7 +53,9 @@ pub(crate) struct Edit<'v> {
 pub(crate) type Setter<'v> = dyn Fn(&Declared) -> anyhow::Result<Edit<'v>> + 'v;
 
 /// What a look at the project came to.
-struct Look {
+struct Look<'v> {
+    /// The change, where a tool is to run before it is committed.
+    edit: Option<Edit<'v>>,
     says: String,
     comes: Comes,
     behind: DriftReading,
@@ -52,14 +63,18 @@ struct Look {
     /// The manifest in the file, as it is then.
     file: Manifest,
     beside: Beside,
+    /// Somebody set what this sets to something else while the tools ran.
+    is_overtaken: bool,
 }
 
 /// What comes with a change to `rwv.toml`.
+#[derive(Default)]
 struct Beside {
     authored: Authored,
     /// Whether a member's folder is missing, so that no link was looked at.
     lacks_a_member: bool,
     root_shows_another: bool,
+    to_run: Vec<ToRun>,
 }
 
 /// Make the change that `setter` answers in the project of `ctx`, whole or not
@@ -74,65 +89,230 @@ pub(crate) fn set(
     set_keeping(ctx, typed, crate::git::kept_texts(), setter)
 }
 
+/// [`set`] for a setting that what the integrations' tools make may depend on:
+/// where one is to run, the files come first and are committed once it has run,
+/// in a plan that is made anew from what stands then. What a tool does is never
+/// taken back, and whatever becomes of it, the change is committed.
+pub(crate) fn set_with_tools(
+    ctx: &WorkspaceContext,
+    typed: (&str, &[&str]),
+    opts: ActivateOptions,
+    setter: &Setter<'_>,
+) -> anyhow::Result<()> {
+    let project = Project::of(ctx, crate::git::kept_texts())?;
+    let not_run = match &ctx.checkout {
+        Checkout::Workweave { .. } => Some(SkipReason::InsideWorkweave),
+        Checkout::Primary { .. } => opts.no_materialize.then_some(SkipReason::NoMaterialize),
+    };
+    let words = typed.1.iter().map(|arg| shell_word(arg));
+    let again = words.fold(format!("rwv {}", typed.0), |line, word| line + " " + &word);
+    let again = crate::workspace::spelled_here(again);
+    let tools = Tools::new(not_run.clone(), &again);
+    let (mut first, ended) = project.writes(typed, &Step::BeforeTools(&tools), setter)?;
+    if let Some(reason) = not_run.filter(|_| first.beside.presents_whole()) {
+        let has_work = crate::activate::hooks_have_work(ctx.active_path(), &project.name);
+        let skipped = has_work.then(|| SkippedEffect::install_hooks(reason));
+        first.beside.authored.skipped.extend(skipped);
+    }
+    if first.beside.root_shows_another {
+        let [_, tools] = SkippedEffect::not_presented(&project.name);
+        first.beside.authored.skipped.push(tools);
+    }
+    let ran = ran(std::mem::take(&mut first.beside.to_run), ended);
+    if ran.is_empty() {
+        first.tell(&project);
+        return Ok(());
+    }
+    let edit = first
+        .edit
+        .take()
+        .expect("a look with tools to run keeps it");
+    let second = project.writes(typed, &Step::AfterTools(&ran, &edit), setter);
+    let second = second.map(|(second, _)| second).map_err(|why| {
+        why.context(format!(
+            "the change stands in the files and is not committed; once this is out of the way, \
+             `{again}` commits it"
+        ))
+    });
+    match second {
+        Ok(second) if second.is_overtaken => {
+            first.tell_beside(&project);
+            eprintln!(
+                "[warning] core: {} was changed while the tools ran and no longer has what this \
+                 command set, so it stays as it is and nothing is committed; to set it again:\n    \
+                 {again}",
+                Manifest::FILE_NAME
+            );
+            crate::exit_status::something_stays();
+            Ok(())
+        }
+        Ok(second) => {
+            second.after(first).tell(&project);
+            Ok(())
+        }
+        Err(why) => {
+            first.tell_beside(&project);
+            Err(why)
+        }
+    }
+}
+
+/// How each tool ended that was `to_run`.
+fn ran(to_run: Vec<ToRun>, ended: Option<Ended>) -> Vec<Ran> {
+    let afterwards = ended.map(|ended| ended.afterwards).unwrap_or_default();
+    let how = |it: &ToRun| {
+        let mut all = afterwards.iter();
+        let after = all.find(|after| after.act.does == Does::Tool(it.tool.clone()));
+        match after.map(|after| &after.did) {
+            Some(Did::Done) => None,
+            Some(Did::Not(why) | Did::Unknown(why)) => Some(why.clone()),
+            None => Some("it was not run".to_owned()),
+        }
+    };
+    let ran = to_run.into_iter().map(|it| Ran {
+        failed: how(&it),
+        it,
+    });
+    ran.collect()
+}
+
 fn set_keeping(
     ctx: &WorkspaceContext,
-    (verb, args): (&str, &[&str]),
+    typed: (&str, &[&str]),
     keeps: &dyn KeepsTexts,
     setter: &Setter<'_>,
 ) -> anyhow::Result<bool> {
-    let vcs = crate::vcs::project_vcs();
-    let vcs = vcs.as_ref();
-    let (project, dir) = crate::add_remove::find_project(ctx)?;
-    manifest_commit::judge(&Views::new(), &dir)?;
-    let at = CheckoutAt(dir);
-    let store = crate::whose::removal::store_at(vcs, &at.0)?;
-    let store = store.ok_or_else(|| {
-        crate::untokened!(EnvironmentPassthrough, "{at} is no checkout of its own")
-    })?;
-    let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
-        let project = ProjectAt::open(
-            (vcs, keeps),
-            asking,
-            (ctx.active_path(), &project),
-            &at,
-            &store,
-        )?;
-        project.sets(asking, draft, setter)
-    };
-    let ledger = LedgerHeld::from_now(&at.0)?;
-    let is_lost = || ledger.is_lost();
-    let writer = Writer {
-        stopped: &is_lost,
-        ..crate::open_entries::writer(ctx.weave_root(), vcs, &ledger)
-    };
-    let typed = Typed {
-        verb: verb.to_owned(),
-        args: args.iter().map(|arg| (*arg).to_owned()).collect(),
-        workspace: ctx.active_path().to_path_buf(),
-        kept_in: store.clone(),
-        takes_back: None,
-    };
-    let look = written(&writer, &typed, &look).map_err(|why| ledger.why_stopped(why))?;
-    drop(ledger);
+    let project = Project::of(ctx, keeps)?;
+    let (look, _) = project.writes(typed, &Step::Alone, setter)?;
     let committed = matches!(look.comes, Comes::ACommit(_));
-    look.tell(vcs, ctx.active_path(), &project, &at.0);
+    look.tell(&project);
     Ok(committed)
 }
 
-impl Look {
+/// The project whose setting changes, in the workspace of `ctx`.
+struct Project<'a> {
+    ctx: &'a WorkspaceContext,
+    vcs: Box<dyn Vcs>,
+    keeps: &'a dyn KeepsTexts,
+    name: ProjectName,
+    at: CheckoutAt,
+    store: StoreAt,
+}
+
+impl<'a> Project<'a> {
+    fn of(ctx: &'a WorkspaceContext, keeps: &'a dyn KeepsTexts) -> anyhow::Result<Self> {
+        let vcs = crate::vcs::project_vcs();
+        let (name, dir) = crate::add_remove::find_project(ctx)?;
+        manifest_commit::judge(&Views::new(), &dir)?;
+        let at = CheckoutAt(dir);
+        let store = crate::whose::removal::store_at(vcs.as_ref(), &at.0)?;
+        let store = store.ok_or_else(|| {
+            crate::untokened!(EnvironmentPassthrough, "{at} is no checkout of its own")
+        })?;
+        Ok(Self {
+            ctx,
+            vcs,
+            keeps,
+            name,
+            at,
+            store,
+        })
+    }
+
+    /// Write one plan. The ledger is claimed for it alone.
+    fn writes<'v>(
+        &self,
+        (verb, args): (&str, &[&str]),
+        step: &Step<'_>,
+        setter: &Setter<'v>,
+    ) -> anyhow::Result<(Look<'v>, Option<Ended>)> {
+        let vcs = self.vcs.as_ref();
+        let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
+            let project = ProjectAt::open(
+                (vcs, self.keeps),
+                asking,
+                (self.ctx.active_path(), &self.name),
+                &self.at,
+                &self.store,
+            )?;
+            project.sets(asking, draft, setter, step)
+        };
+        let ledger = LedgerHeld::from_now(&self.at.0)?;
+        let is_lost = || ledger.is_lost();
+        let writer = Writer {
+            stopped: &is_lost,
+            ..crate::open_entries::writer(self.ctx.weave_root(), vcs, &ledger)
+        };
+        let typed = Typed {
+            verb: verb.to_owned(),
+            args: args.iter().map(|arg| (*arg).to_owned()).collect(),
+            workspace: self.ctx.active_path().to_path_buf(),
+            kept_in: self.store.clone(),
+            takes_back: None,
+        };
+        written(&writer, &typed, &look).map_err(|why| ledger.why_stopped(why))
+    }
+}
+
+impl Beside {
+    /// Whether the root shows this project and no member's folder is missing.
+    fn presents_whole(&self) -> bool {
+        !self.lacks_a_member && !self.root_shows_another
+    }
+}
+
+impl Look<'_> {
+    /// This look, which came after the tools that `first` had run.
+    fn after(mut self, first: Self) -> Self {
+        fn added<T: PartialEq>(first: Vec<T>, more: Vec<T>) -> Vec<T> {
+            more.into_iter().fold(first, |mut all, it| {
+                if !all.contains(&it) {
+                    all.push(it);
+                }
+                all
+            })
+        }
+        let (mine, its) = (&mut self.beside.authored, first.beside.authored);
+        mine.told = added(its.told, std::mem::take(&mut mine.told));
+        mine.left = added(its.left, std::mem::take(&mut mine.left));
+        mine.failed = added(its.failed, std::mem::take(&mut mine.failed));
+        mine.skipped = added(its.skipped, std::mem::take(&mut mine.skipped));
+        let comes = match self.comes {
+            Comes::Nothing => first.comes,
+            comes => comes,
+        };
+        Self {
+            says: first.says,
+            behind: first.behind,
+            comes,
+            ..self
+        }
+    }
+
     /// It has no error to give: by now all is written.
-    fn tell(self, vcs: &dyn Vcs, root: &Path, project: &ProjectName, dir: &Path) {
+    fn tell(self, project: &Project<'_>) {
+        let (says, comes) = (self.says.clone(), self.comes.is_nothing());
+        self.tell_beside(project);
+        let nothing = if comes { "; nothing to change" } else { "" };
+        eprintln!("{says}{nothing}");
+    }
+
+    fn tell_beside(self, project: &Project<'_>) {
+        let (vcs, root) = (project.vcs.as_ref(), project.ctx.active_path());
+        let (name, dir) = (&project.name, &project.at.0);
         let Beside {
             authored,
             lacks_a_member,
             root_shows_another,
+            ..
         } = self.beside;
         if root_shows_another {
-            let [links, _] = SkippedEffect::not_presented(project);
+            let [links, _] = SkippedEffect::not_presented(name);
             links.report();
         }
+        authored.skipped.iter().for_each(SkippedEffect::report);
         if let Some(brought) = self.behind.brought() {
-            let label = crate::workspace::project_rel_path(project);
+            let label = crate::workspace::project_rel_path(name);
             eprintln!("rwv: {label}: {}", brought.describe());
         }
         if let Comes::ACommit(paths) = &self.comes {
@@ -151,32 +331,51 @@ impl Look {
         for told in &authored.told {
             eprintln!("{told}");
         }
+        let has_a_commit = matches!(self.comes, Comes::ACommit(_));
+        for failed in &authored.failed {
+            project.tell_failed(failed, has_a_commit, &self.file);
+        }
         for left in &authored.left {
             eprintln!("[warning] {left}");
             crate::exit_status::something_stays();
         }
         if !lacks_a_member {
             use crate::activate::{member_incompatibilities, static_files_missing};
-            let missing = static_files_missing(root, project, &self.file);
-            for issue in member_incompatibilities(root, project, &self.file)
+            let missing = static_files_missing(root, name, &self.file);
+            for issue in member_incompatibilities(root, name, &self.file)
                 .iter()
                 .chain(&missing)
             {
                 eprintln!("{}", issue.line());
             }
         }
-        let left = manifest_commit::report_left(vcs, &Views::new(), root, project, &self.file);
+        let left = manifest_commit::report_left(vcs, &Views::new(), root, name, &self.file);
         if let Err(why) = left {
             eprintln!(
                 "[warning] core: the change is made, but not what stays uncommitted: {why:#}"
             );
             crate::exit_status::something_stays();
         }
-        let nothing = match self.comes {
-            Comes::Nothing => "; nothing to change",
-            _ => "",
-        };
-        eprintln!("{}{nothing}", self.says);
+    }
+}
+
+impl Project<'_> {
+    /// Say that a tool failed, and what the commit has of its file then.
+    fn tell_failed(&self, failed: &Failed, has_a_commit: bool, manifest: &Manifest) {
+        let Failed { integration, why } = failed;
+        let session = WorkspaceSession::new(self.ctx.active_path());
+        let files = ProjectFiles::new(self.vcs.as_ref(), &session, &self.name, manifest, manifest);
+        let by_tools = files.by_tools();
+        let locks = by_tools.iter().filter(|(_, of)| *of == integration);
+        let has = locks.map(|(lock, _)| {
+            let was = self.vcs.untouched().recorded(&self.at, lock, None);
+            match was.is_ok_and(|was| was.committed.is_some()) {
+                true => format!("; the commit has the old {lock}"),
+                false => format!("; the commit has no {lock}"),
+            }
+        });
+        let has: String = has.filter(|_| has_a_commit).collect();
+        SkippedEffect::hook_failed(integration, format!("{why}{has}")).report();
     }
 }
 
@@ -185,7 +384,7 @@ pub(crate) fn written<T>(
     writer: &Writer<'_>,
     typed: &Typed,
     look: &dyn Fn(&Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T>,
-) -> anyhow::Result<T> {
+) -> anyhow::Result<(T, Option<Ended>)> {
     let last = RefCell::new(None);
     let went = writer.write_planned(
         &|asking, mut draft| {
@@ -207,7 +406,7 @@ pub(crate) fn written<T>(
         (Ok(Planned::Refused(why)), _) => Err(not_written(NotWritten::Refused(why))),
         (Ok(Planned::Plan(ended)), Some(Ok(came))) => {
             ended.iter().for_each(tell_left);
-            Ok(came)
+            Ok((came, ended))
         }
         (Ok(_), _) => Err(crate::untokened!(
             InternalInvariant,
@@ -217,12 +416,13 @@ pub(crate) fn written<T>(
 }
 
 impl ProjectAt<'_> {
-    fn sets(
+    fn sets<'v>(
         &self,
         asking: &Snapshot<'_>,
         draft: &mut Draft<Commit>,
-        setter: &Setter<'_>,
-    ) -> anyhow::Result<Look> {
+        setter: &Setter<'v>,
+        step: &Step<'_>,
+    ) -> anyhow::Result<Look<'v>> {
         let from = self.texts(asking, Manifest::FILE_NAME)?;
         let file = self.at.0.join(Manifest::FILE_NAME);
         let load = || format!("failed to load manifest at {}", file.display());
@@ -247,13 +447,36 @@ impl ProjectAt<'_> {
             committed: committed.transpose()?,
             file: read,
         };
-        let edit = setter(&declared)?;
+        let asked = match step {
+            Step::AfterTools(..) => None,
+            Step::Alone | Step::BeforeTools(_) => Some(setter(&declared)?),
+        };
+        let edit = match (step, &asked) {
+            (Step::AfterTools(_, edit), _) => *edit,
+            (_, asked) => asked.as_ref().expect("it was asked"),
+        };
+        let says = edit.says.clone();
         let edited = |text: &Vec<u8>| -> anyhow::Result<(Vec<u8>, Manifest)> {
             let (text, then) = Manifest::edit_text(as_text(text)?, |it| (edit.makes)(it))?;
             Ok((text.into_bytes(), then))
         };
         let (new, committed_then) = edited(from.committed.as_ref().unwrap_or(text))?;
         let (file_then, on_disk_then) = edited(text)?;
+        if matches!(step, Step::AfterTools(..)) && !on_disk_then.declares_same(&declared.file) {
+            return Ok(Look {
+                edit: None,
+                says,
+                comes: Comes::Nothing,
+                behind: self.behind.clone(),
+                on_no_branch: false,
+                file: declared.file,
+                beside: Beside::default(),
+                is_overtaken: true,
+            });
+        }
+        if !matches!(step, Step::Alone) {
+            crate::activate::refuse_what_no_tool_reads(self.root, self.project, &on_disk_then)?;
+        }
         let mut marked_unread = None;
         let staged = match &from.staged {
             staged if *staged == from.committed => Some(new.clone()),
@@ -272,22 +495,30 @@ impl ProjectAt<'_> {
             file: Some(file_then),
         };
         let was = declared.committed.as_ref().unwrap_or(&declared.file);
-        let mut beside = self.beside(asking, draft, was, [&committed_then, &on_disk_then])?;
+        let then = [&committed_then, &on_disk_then];
+        let mut beside = self.beside(asking, draft, was, then, step)?;
         beside.authored.left.extend(marked_unread);
-        let path = Manifest::FILE_NAME.to_owned();
         let turns = &mut beside.authored.turns;
-        turns.insert(0, Turn { path, from, to });
+        turns.insert(0, Turn::new(Manifest::FILE_NAME.to_owned(), from, to));
+        if !beside.to_run.is_empty() {
+            let all = std::mem::take(&mut beside.authored.turns).into_iter();
+            beside.authored.turns = all.map(Turn::of_the_file).collect();
+            beside.authored.below = BTreeMap::new();
+        }
+        let turns = &beside.authored.turns;
         let untracked = beside.authored.untracked.iter();
         let untracked = untracked.map(|path| format!("\n  - {path}: untracked, each weave's own"));
-        let message = edit.message + &untracked.collect::<String>();
+        let message = edit.message.clone() + &untracked.collect::<String>();
         let comes = self.turns(draft, turns, &beside.authored.below, message)?;
         Ok(Look {
-            says: edit.says,
+            edit: asked.filter(|_| !beside.to_run.is_empty()),
+            says,
             comes,
             behind: self.behind.clone(),
             on_no_branch: matches!(self.head, HeadAt::Lone(_)),
             file: on_disk_then,
             beside,
+            is_overtaken: false,
         })
     }
 
@@ -308,26 +539,47 @@ impl ProjectAt<'_> {
         draft: &mut Draft<Commit>,
         was: &Manifest,
         [committed, file]: [&Manifest; 2],
+        step: &Step<'_>,
     ) -> anyhow::Result<Beside> {
         let session = &WorkspaceSession::new(self.root);
         let to = |then| ProjectFiles::new(self.vcs, session, self.project, was, then);
         let (in_commit, on_disk) = (to(committed), to(file));
         let missing = missing_active_members(self.root, file.iter_entries());
         let lacks_a_member = !missing.is_empty();
-        let mut authored = self.authored(asking, draft, &in_commit, &on_disk, lacks_a_member)?;
+        let files = [&in_commit, &on_disk];
+        let mut authored =
+            self.authored(asking, draft, session, files, [was, file], lacks_a_member)?;
+        if let Step::AfterTools(ran, _) = step {
+            self.takes_locks(asking, files, ran, &mut authored)?;
+        }
+        if !matches!(step, Step::Alone) {
+            self.newly_shown(asking, [was, committed], &mut authored)?;
+        }
+        let new = [&authored.parts, &authored.go_in];
+        authored.old_locks = manifest_commit::old_locks(self.vcs, &in_commit, self.root, new)?;
+        self.tells_to_commit(&mut authored);
         if lacks_a_member {
             let stays = left_without(self.root, &missing);
             authored
                 .left
                 .push(format!("core: each managed file is {stays}"));
+            if !authored.off.goes.is_empty() {
+                self.notes(asking, draft, &on_disk, &authored, None)?;
+            }
             return Ok(Beside {
                 authored,
                 lacks_a_member,
-                root_shows_another: false,
+                ..Beside::default()
             });
         }
         let links = self.links(asking, draft, session, file, &authored)?;
         let root_shows_another = links.is_none();
+        let to_run = match (step, &links) {
+            (Step::BeforeTools(tools), Some(links)) => {
+                self.runs_tools(asking, draft, &on_disk, tools, links, &mut authored)?
+            }
+            _ => Vec::new(),
+        };
         let surfaced = links.map(|links| {
             let stays = links.left.into_iter();
             let stays = stays.map(|said| format!("core: surfacing: {said}"));
@@ -340,6 +592,7 @@ impl ProjectAt<'_> {
             authored,
             lacks_a_member,
             root_shows_another,
+            to_run,
         })
     }
 }
@@ -362,6 +615,7 @@ mod tests {
     use crate::writer::on_disk::sample::git;
     use std::cell::Cell;
     use std::collections::{BTreeMap, BTreeSet};
+    use std::path::Path;
     use std::path::PathBuf;
 
     const LIB: &str = "github/acme/lib";
@@ -915,6 +1169,10 @@ mod tests {
     impl KeepsTexts for SavesAs<'_> {
         fn keep(&self, at: &CheckoutAt, text: &[u8]) -> Result<String, VcsError> {
             self.asked("keep").keep(at, text)
+        }
+
+        fn taken_in(&self, at: &CheckoutAt, path: &str, text: &[u8]) -> Result<Vec<u8>, VcsError> {
+            self.asked("taken_in").taken_in(at, path, text)
         }
 
         fn keep_tree(

@@ -340,6 +340,7 @@ impl Integration for NpmWorkspaces {
             lock: "package-lock.json",
             seed: None,
             if_it_fails: is_locked.then(|| super::locked_fails(self.name(), "package-lock.json")),
+            notes_inputs: false,
         }))
     }
 

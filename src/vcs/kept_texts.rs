@@ -11,6 +11,10 @@ pub trait KeepsTexts {
     /// The id of `text`, kept to the byte in the store of the checkout at `at`.
     fn keep(&self, at: &CheckoutAt, text: &[u8]) -> Result<String, VcsError>;
 
+    /// The text that the VCS has of a file at `path` that holds `text`: with other
+    /// line ends, or whatever else it's told to do with it.
+    fn taken_in(&self, at: &CheckoutAt, path: &str, text: &[u8]) -> Result<Vec<u8>, VcsError>;
+
     /// The tree of `of` with `paths` as they say, whose texts the store has.
     fn keep_tree(&self, store: &StoreAt, of: &CommitId, paths: &Paths) -> Result<TreeId, VcsError>;
 

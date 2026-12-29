@@ -10,13 +10,14 @@ use crate::refusal::RefusalKind;
 use crate::tree_path::TreePath;
 use crate::uncommitted::{DriftReading, JudgedCheckout, PathDrift};
 use crate::vcs::{
-    CheckoutView, CommitId, Files, KeepsTexts, On, OnDisk, Paths, ReadsCheckouts, Stands, Tracked,
-    Vcs, WriteBit,
+    BackupName, CheckoutView, CommitId, Files, KeepsTexts, On, OnDisk, Paths, ReadsCheckouts,
+    Stands, Tracked, Vcs, WriteBit,
 };
 use crate::views::Views;
 use crate::whose::change::{BranchAt, CheckoutAt, PathAt, RefAt, StoreAt};
 use crate::whose::facts::Unread;
 use anyhow::Context;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -37,6 +38,35 @@ pub(super) struct Turn {
     pub(super) path: String,
     pub(super) from: Texts,
     pub(super) to: Texts,
+    /// Of a file that no commit has: it is one to be run.
+    pub(super) is_program: bool,
+}
+
+impl Turn {
+    pub(super) fn new(path: String, from: Texts, to: Texts) -> Self {
+        Self {
+            path,
+            from,
+            to,
+            is_program: false,
+        }
+    }
+
+    /// The same for the file alone: what is committed and marked stays.
+    pub(super) fn of_the_file(self) -> Self {
+        let Texts {
+            committed, staged, ..
+        } = self.from.clone();
+        let file = self.to.file;
+        Self {
+            to: InEach {
+                committed,
+                staged,
+                file,
+            },
+            ..self
+        }
+    }
 }
 
 /// The project's checkout, and the commit that `head` leads to.
@@ -53,6 +83,8 @@ pub(super) struct ProjectAt<'a> {
     pub(super) seen: Arc<CheckoutView>,
     /// What a move of the branch from elsewhere left behind here.
     pub(super) behind: DriftReading,
+    /// The restore point of all that stands here, once the draft makes one.
+    kept: OnceCell<Option<BackupName>>,
 }
 
 /// What the plan comes to in the project.
@@ -65,6 +97,12 @@ pub(super) enum Comes {
     ItsTip,
     /// The paths that a new commit changes.
     ACommit(Vec<TreePath>),
+}
+
+impl Comes {
+    pub(super) fn is_nothing(&self) -> bool {
+        *self == Self::Nothing
+    }
 }
 
 impl<'a> ProjectAt<'a> {
@@ -116,6 +154,7 @@ impl<'a> ProjectAt<'a> {
                 tip,
                 seen: Arc::clone(&seen),
                 behind,
+                kept: OnceCell::new(),
             }),
             _ => Err(crate::untokened!(
                 EnvironmentPassthrough,
@@ -126,6 +165,32 @@ impl<'a> ProjectAt<'a> {
 
     pub(super) fn label(&self) -> impl std::fmt::Display {
         crate::workspace::project_rel_path(self.project)
+    }
+
+    /// Have the draft make a restore point of all that stands here, once: `None`
+    /// where nothing differs from the commit.
+    pub(super) fn restore_point(
+        &self,
+        draft: &mut Draft<Commit>,
+    ) -> anyhow::Result<Option<BackupName>> {
+        if let Some(kept) = self.kept.get() {
+            return Ok(kept.clone());
+        }
+        let kept = self.keeps.keep_state(&self.at, &self.seen)?;
+        let kept = kept.map(|(name, commit)| {
+            let (store, mark) = (self.store.clone(), None);
+            let name_there = name.clone();
+            let restore_point = RefAt::RestorePoint { store, name, mark };
+            draft.moves(restore_point, Some(Commit::There(commit)));
+            name_there
+        });
+        Ok(self.kept.get_or_init(|| kept).clone())
+    }
+
+    /// What is said of `what`, kept as the restore point `name`.
+    pub(super) fn kept_as(&self, name: &BackupName, what: Vec<String>) -> String {
+        let label = self.label().to_string();
+        crate::activate::KeptBefore::new(name.to_string(), label, what).line()
     }
 
     /// `path` in its three places. What only a move of the branch left behind
@@ -196,9 +261,11 @@ impl<'a> ProjectAt<'a> {
         let mut otherwise = self.left_behind()?;
         let mut goes_in = Paths::new();
         let mut alone = Vec::new();
-        for (Turn { path, from, to }, named) in turns.iter().zip(&of_turns) {
+        for (turn, named) in turns.iter().zip(&of_turns) {
+            let Turn { path, from, to, .. } = turn;
             let is = committed.get(named).cloned().flatten();
-            let mode = is.as_ref().map_or("100644", |is| is.mode.as_str());
+            let new_mode = if turn.is_program { "100755" } else { "100644" };
+            let mode = is.as_ref().map_or(new_mode, |is| is.mode.as_str());
             let kept = |text: &Option<Vec<u8>>| {
                 self.kept(mode, text.as_deref())
                     .with_context(|| format!("failed to keep the new text of {path}"))

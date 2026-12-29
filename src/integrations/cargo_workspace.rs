@@ -973,6 +973,7 @@ impl Integration for CargoWorkspace {
             lock: "Cargo.lock",
             seed,
             if_it_fails: Some(if_it_fails),
+            notes_inputs: true,
         }))
     }
 

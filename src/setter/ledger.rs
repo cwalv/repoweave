@@ -2,15 +2,17 @@
 
 use super::authored::Authored;
 use super::checkout::ProjectAt;
-use crate::owned_state::{ledger_at, ledger_to_be, LedgerClaim, LEDGER_FILES};
+use crate::integration::OwnedPath;
+use crate::owned_state::{ledger_at, ledger_to_be, LedgerClaim, OwnTexts, LEDGER_FILES};
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Bytes, Commit, Content, Draft};
 use crate::whose::change::LineAt;
 use crate::whose::notes;
 use crate::whose::parts::ProjectFiles;
+use crate::whose::turned_off;
 use crate::writer::effects::Watch;
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// The ledger's claim, held as the writer works but not while it waits for
@@ -76,7 +78,22 @@ impl ProjectAt<'_> {
     ) -> anyhow::Result<()> {
         let text = asking.judged(&|asked| {
             let note = notes::as_authored(on_disk, &authored.changed, &authored.then)?;
-            ledger_to_be(asked, &self.at.0, note, surfaced.cloned())
+            let edit = |own: &mut OwnTexts| {
+                note(own);
+                for (integration, goes) in &authored.off.goes {
+                    let goes = goes.iter().map(OwnedPath::name);
+                    turned_off::forgets(own, integration, goes);
+                }
+                let files = authored.by_tools.iter();
+                own.files
+                    .extend(files.map(|(path, digest)| (path.clone(), digest.clone())));
+            };
+            let made = authored.made.iter();
+            let mut generated: BTreeMap<_, _> = made
+                .map(|(file, made)| (file.clone(), Some(made.clone())))
+                .collect();
+            generated.extend(authored.off.files().map(|file| (file.to_owned(), None)));
+            ledger_to_be(asked, &self.at.0, edit, generated, surfaced.cloned())
         })?;
         let Some(text) = text else {
             return Ok(());

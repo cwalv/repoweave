@@ -718,6 +718,11 @@ impl MissingTool {
         Self(I::TOOL)
     }
 
+    /// The tool of `integration`, where it has one.
+    pub(crate) fn of_one(integration: &dyn Integration) -> Option<Self> {
+        integration.tool().map(Self)
+    }
+
     pub fn tool(self) -> Tool {
         self.0
     }
@@ -751,6 +756,8 @@ pub struct InstallRun {
     pub seed: Option<String>,
     /// What a failure of this run can mean.
     pub if_it_fails: Option<String>,
+    /// Whether rwv notes what the lock was made from.
+    pub notes_inputs: bool,
 }
 
 // ---------------------------------------------------------------------------

@@ -313,7 +313,7 @@ pub fn unreadable_refusal(state_dir: &Path, fault: &LedgerFault) -> anyhow::Erro
 }
 
 /// What one directory's ledger holds.
-#[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Ledger {
     /// Each fully-owned generated file rwv accepted, by name.
@@ -632,19 +632,38 @@ pub(crate) fn edit_own_texts(dir: &Path, edit: impl FnOnce(&mut OwnTexts)) -> an
     })
 }
 
-/// `dir`'s ledger once `edit` has noted what rwv last wrote, and the links are
-/// those in `surfaced`, where that is any other; `None` where nothing changes.
+/// A tool's file, as a plan notes it once rwv has run the tool.
+#[derive(Debug, Clone)]
+pub(crate) struct Generation {
+    pub(crate) digest: String,
+    pub(crate) inputs: BTreeMap<String, String>,
+    /// Or only where the ledger has them of the one before.
+    pub(crate) notes_inputs: bool,
+}
+
+/// `dir`'s ledger once `edit` has noted what rwv last wrote, each of `generated`
+/// is noted or, for `None`, no more, and the links are those in `surfaced`, where
+/// that is any other; `None` where nothing changes.
 pub(crate) fn ledger_to_be(
     asked: &Asked,
     dir: &Path,
     edit: impl FnOnce(&mut OwnTexts),
+    generated: BTreeMap<String, Option<Generation>>,
     surfaced: Option<BTreeSet<String>>,
 ) -> anyhow::Result<Option<Vec<u8>>> {
     let mut ledger = read_ledger_asked(asked, dir)?;
-    let before = (ledger.last_wrote.clone(), ledger.surfaced_links.clone());
+    let before = ledger.clone();
     edit(&mut ledger.last_wrote);
+    for (file, made) in generated {
+        let had = ledger.generated.remove(&file);
+        if let Some(made) = made.filter(|made| made.notes_inputs || had.is_some()) {
+            let Generation { digest, inputs, .. } = made;
+            let entry = LedgerEntry::Generated { digest, inputs };
+            ledger.generated.insert(file, entry);
+        }
+    }
     ledger.surfaced_links = surfaced.unwrap_or(ledger.surfaced_links);
-    if before == (ledger.last_wrote.clone(), ledger.surfaced_links.clone()) {
+    if before == ledger {
         return Ok(None);
     }
     text_of(&ledger, dir).map(Some)
@@ -934,7 +953,7 @@ impl ObservedInputs {
 /// Both directions: an input that has appeared since `before` moved the
 /// derivation just as much as one whose bytes changed, and an input that has
 /// gone away is not evidence that what it produced still holds.
-fn moved_inputs(
+pub(crate) fn moved_inputs(
     before: &BTreeMap<String, String>,
     after: &BTreeMap<String, String>,
 ) -> Vec<String> {
@@ -998,7 +1017,6 @@ fn generation_inputs(
     workspace_root: &Path,
     generated: &str,
 ) -> BTreeMap<String, String> {
-    let project_rel = crate::workspace::project_rel_path(project);
     let given = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))
         .ok()
         .and_then(|manifest| {
@@ -1009,6 +1027,30 @@ fn generation_inputs(
             ProjectFiles::new(vcs.as_ref(), &session, project, &manifest, &manifest)
                 .given_for(generated)
         });
+    let cargo_toml = std::fs::read_to_string(workspace_root.join("Cargo.toml")).ok();
+    inputs_of(project, project_dir, workspace_root, given, cargo_toml)
+}
+
+/// What the generation of `generated` will read for the manifest `files` come
+/// to, where the root's `Cargo.toml` is `cargo_toml`.
+pub(crate) fn generation_inputs_to_be(
+    files: &ProjectFiles<'_>,
+    workspace_root: &Path,
+    generated: &str,
+    cargo_toml: Option<String>,
+) -> BTreeMap<String, String> {
+    let (given, dir) = (files.given_for(generated), &files.at().0);
+    inputs_of(files.project(), dir, workspace_root, given, cargo_toml)
+}
+
+fn inputs_of(
+    project: &ProjectName,
+    project_dir: &Path,
+    workspace_root: &Path,
+    given: Option<String>,
+    cargo_toml: Option<String>,
+) -> BTreeMap<String, String> {
+    let project_rel = crate::workspace::project_rel_path(project);
     let pins = LockFile::from_state(&LockFile::path_in(project_dir)).ok();
     let pins = pins.map(|lock| {
         let pins = lock.iter_entries();
@@ -1023,7 +1065,11 @@ fn generation_inputs(
             Some((format!("{project_rel}/{name}"), digest))
         })
         .collect();
-    inputs.extend(non_member_path_dep_manifest_digests(workspace_root));
+    let cargo_toml = cargo_toml.unwrap_or_default();
+    inputs.extend(non_member_path_dep_manifest_digests(
+        workspace_root,
+        &cargo_toml,
+    ));
     inputs
 }
 
@@ -1049,11 +1095,10 @@ fn generation_inputs(
 /// absolute path made relative to `workspace_root`. When canonicalization
 /// fails the raw path is used, which keeps the map deterministic on
 /// filesystems that reject the syscall.
-fn non_member_path_dep_manifest_digests(workspace_root: &Path) -> BTreeMap<String, String> {
-    let ws_manifest = workspace_root.join("Cargo.toml");
-    let Ok(ws_text) = std::fs::read_to_string(&ws_manifest) else {
-        return BTreeMap::new();
-    };
+fn non_member_path_dep_manifest_digests(
+    workspace_root: &Path,
+    ws_text: &str,
+) -> BTreeMap<String, String> {
     let Ok(ws_doc) = ws_text.parse::<toml_edit::DocumentMut>() else {
         return BTreeMap::new();
     };

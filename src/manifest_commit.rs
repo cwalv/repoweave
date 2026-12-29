@@ -2,7 +2,6 @@
 //! the pin it moved, and rwv's part of the files its regeneration rewrote, with
 //! every other uncommitted edit to the project repo left where it stands.
 
-use crate::integration::SurfacedSource;
 use crate::manifest::{LockFile, Manifest, Project, ProjectName};
 use crate::path_spelling::{native_relative, shell_word};
 use crate::vcs::{project_vcs, Action, EditKind, Recorded, Staging, Vcs};
@@ -23,8 +22,6 @@ pub(crate) struct MemberCommit<'a> {
     /// `None` where it takes the pins alone.
     pub(crate) edit_manifest: Option<&'a dyn Fn(&mut Manifest)>,
     pub(crate) edit_lock: Option<&'a dyn Fn(&mut LockFile)>,
-    /// The files of the person's own that this change surfaces.
-    pub(crate) surfaced: &'a [String],
     /// What [`crate::activate::Activated::made`] names, where the tools ran.
     pub(crate) made: Option<&'a BTreeSet<String>>,
     pub(crate) message: &'a str,
@@ -178,10 +175,8 @@ pub(crate) fn own_parts(
     files: &ProjectFiles<'_>,
 ) -> anyhow::Result<Vec<Taken>> {
     let shown = shown(vcs, views, dir)?;
-    let authored = files.authored().into_iter();
-    let own = authored.filter(|(_, source)| *source == SurfacedSource::WrittenAtSource);
     let mut recorded = BTreeMap::new();
-    for (path, _) in own {
+    for path in files.by_rwv() {
         let was = vcs.untouched().recorded(files.at(), &path, None)?;
         if was.committed.is_some() || shown(&path) {
             recorded.insert(path, was);
@@ -367,17 +362,6 @@ pub(crate) fn commit(
         let (made, old) = of_tools(vcs, views, change.root, &files, &own, &made)?;
         taken.extend(made);
         old_locks = old;
-        if manifest.declares_same(&on_disk) {
-            let (shown, by_tools) = (shown(vcs, views, dir)?, files.by_tools());
-            let beside = change.surfaced.iter().filter(|path| {
-                shown(path)
-                    && !by_tools.contains_key(*path)
-                    && own.iter().all(|own| own.path != **path)
-            });
-            for path in beside {
-                taken.push(Taken::the_file(vcs, files.at(), path)?);
-            }
-        }
         taken.extend(own);
     }
 
@@ -454,17 +438,20 @@ pub(crate) fn of_tools(
 }
 
 /// The committed lock files that a commit with rwv's part of each file in `new`
-/// leaves older than that, where no tool runs.
+/// leaves older than that. It has those in `made` anew.
 pub(crate) fn old_locks(
     vcs: &dyn Vcs,
     files: &ProjectFiles<'_>,
     root: &Path,
-    new: &BTreeSet<&str>,
+    [new, made]: [&BTreeSet<String>; 2],
 ) -> anyhow::Result<OldLocks> {
     let mut old = OldLocks::default();
     for (path, integration) in files.by_tools() {
+        if made.contains(&path) {
+            continue;
+        }
         let shared = files.shared_by(integration);
-        let beside = shared.filter(|shared| new.contains(shared)).collect();
+        let beside = shared.filter(|shared| new.contains(*shared)).collect();
         old.add(vcs, files, (&path, integration), beside)?;
     }
     old.ask_whose(vcs, files, root)?;
@@ -519,6 +506,11 @@ impl OldLocks {
             self.changed = tools::of_tools(vcs, files, root, &|_| true)?.held;
         }
         Ok(())
+    }
+
+    pub(crate) fn names(&self, path: &str) -> bool {
+        let kept = self.kept.iter().map(|(path, ..)| path);
+        self.to_make.iter().chain(kept).any(|it| it == path)
     }
 
     /// Once the commit stands.

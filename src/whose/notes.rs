@@ -6,7 +6,6 @@ use super::facts::{AtPath, Digest, Parts, PathTexts, Versions, WouldWrite, Writt
 use super::parts::ProjectFiles;
 use super::readers::texts;
 use super::regions::PartLeft;
-use crate::integration::SurfacedSource;
 use crate::manifest::{LockFile, Manifest};
 use crate::owned_state::{edit_own_texts, owned_digest, OwnTexts, PinSetBy, PinWritten};
 use crate::vcs::{Standing, Vcs};
@@ -89,12 +88,9 @@ fn noting<'a>(
     mut standing: BTreeMap<Written, Digest>,
     is_looked_at: impl Fn(&str) -> bool + 'a,
 ) -> impl FnOnce(&mut OwnTexts) + 'a {
-    let generated = files.generated();
+    let (generated, by_rwv) = (files.generated(), files.by_rwv());
     standing.retain(|of, _| match of {
-        Written::File(_) => {
-            let source = of.name().and_then(|path| generated.get(path));
-            source == Some(&SurfacedSource::WrittenAtSource)
-        }
+        Written::File(_) => of.name().is_some_and(|path| by_rwv.contains(path)),
         Written::Region(at) => left.iter().all(|left| left.at != *at),
     });
     move |own: &mut OwnTexts| {

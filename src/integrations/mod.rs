@@ -9,6 +9,7 @@ pub mod vscode_workspace;
 
 use crate::integration::{
     DrivesTool, HookOutcome, Install, InstallRun, Integration, IntegrationContext, MissingTool,
+    Tool,
 };
 use crate::tool_program::ToolProgram;
 
@@ -90,14 +91,18 @@ pub(crate) fn install<I: DrivesTool>(
     if status.success() {
         return Ok(HookOutcome::Done);
     }
-    let meaning = run.if_it_fails.iter().map(|it| format!("; {it}"));
     Err(crate::untokened!(
         IntegrationChannel,
-        "{} {} failed ({status}){}",
-        I::TOOL,
-        run.args.join(" "),
-        meaning.collect::<String>()
+        "{}",
+        failed(I::TOOL, run, &format!(" ({status})"))
     ))
+}
+
+/// What is said of `run` of `tool`, which failed with `how`.
+pub(crate) fn failed(tool: Tool, run: &InstallRun, how: &str) -> String {
+    let meaning = run.if_it_fails.iter().map(|it| format!("; {it}"));
+    let args = run.args.join(" ");
+    format!("{tool} {args} failed{how}{}", meaning.collect::<String>())
 }
 
 /// The `tool-missing` finding for the tool `integration` declares, when it is
@@ -199,7 +204,7 @@ pub(crate) fn require_listed_members_present(
 /// own stdout to a machine — `--json`, or the bare path `workweave create
 /// --hook-mode` prints for the agent runtime that reads it.
 fn run_install_tool(
-    tool: crate::integration::Tool,
+    tool: Tool,
     args: &[&str],
     root: &std::path::Path,
 ) -> anyhow::Result<Option<std::process::ExitStatus>> {

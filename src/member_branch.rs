@@ -944,7 +944,6 @@ pub(crate) fn apply_entries(
             project_dir: &loaded.project_dir,
             edit_manifest: Some(&edit_manifest),
             edit_lock: touches_lock.then_some(&edit_lock as &dyn Fn(&mut LockFile)),
-            surfaced: &[],
             made: Some(&made),
             message: &format!("{verb}: set member branches\n{listing}"),
             naming: crate::repin::Naming::by_name(
@@ -1226,7 +1225,6 @@ pub(crate) fn set_branch_as(
             project_dir: &loaded.project_dir,
             edit_manifest: Some(&edit_manifest),
             edit_lock: touches_lock.then_some(&edit_lock as &dyn Fn(&mut LockFile)),
-            surfaced: &[],
             made: Some(&made),
             message: &format!(
                 "{verb} {member} {branch_now}\n\n  - {member}: branch {branch_was} -> {branch_now}"

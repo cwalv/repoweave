@@ -645,6 +645,7 @@ impl Integration for UvWorkspace {
             lock: "uv.lock",
             seed: None,
             if_it_fails: is_locked.then(|| super::locked_fails(self.name(), "uv.lock")),
+            notes_inputs: false,
         }))
     }
 

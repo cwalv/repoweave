@@ -254,7 +254,6 @@ pub fn run_pin(
             project_dir: &dir_of_project,
             edit_manifest: None,
             edit_lock: Some(&edit_lock),
-            surfaced: &[],
             made: None,
             message: &message,
             naming: Naming::by_name(verb, named),

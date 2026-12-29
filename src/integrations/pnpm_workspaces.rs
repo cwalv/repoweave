@@ -431,6 +431,7 @@ impl Integration for PnpmWorkspaces {
             lock: "pnpm-lock.yaml",
             seed: None,
             if_it_fails: is_locked.then(|| super::locked_fails(self.name(), "pnpm-lock.yaml")),
+            notes_inputs: false,
         }))
     }
 

@@ -602,17 +602,29 @@ pub(crate) struct KeptBefore {
 }
 
 impl KeptBefore {
+    pub(crate) fn new(name: String, project: String, what: Vec<String>) -> Self {
+        Self {
+            name,
+            project,
+            what,
+        }
+    }
+
     pub(crate) fn say(&self) {
+        eprintln!("{}", self.line());
+    }
+
+    pub(crate) fn line(&self) -> String {
         let line = crate::workspace::spelled_here(format!(
             "rwv restore-point restore {} {}",
             crate::workspace::quoted(Path::new(&self.project)),
             crate::path_spelling::shell_word(&self.name)
         ));
-        eprintln!(
+        format!(
             "what was changed there is kept as restore point {}: {}; to bring it back\n    {line}",
             self.name,
             self.what.join(", ")
-        );
+        )
     }
 }
 
@@ -1665,6 +1677,31 @@ fn refuse_hooks_over_rivals(
     crate::refuse!(
         RefusalKind::RivalIntegrationsEnabled,
         "activate: the install hooks were not run. {}",
+        first.message
+    );
+}
+
+/// Refuse, before anything is written, a `manifest` by which no install hook
+/// could run: with settings that don't read, or two rivals on.
+pub(crate) fn refuse_what_no_tool_reads(
+    root: &Path,
+    project: &ProjectName,
+    manifest: &Manifest,
+) -> anyhow::Result<()> {
+    refuse_over_malformed_settings(
+        &malformed_settings_at(root, project, manifest),
+        "nothing was changed",
+        "what the integrations write can't be told without them",
+    )?;
+    let builtin = builtin_integrations();
+    let integrations: Vec<&dyn Integration> = builtin.iter().map(|b| b.as_ref()).collect();
+    let rivals = crate::integration_runner::enabled_rival_issues(root, &integrations, manifest);
+    let Some(first) = rivals.first() else {
+        return Ok(());
+    };
+    crate::refuse!(
+        RefusalKind::RivalIntegrationsEnabled,
+        "nothing was changed. {}",
         first.message
     );
 }
@@ -2912,16 +2949,16 @@ impl LinksToBe {
     }
 }
 
-/// `is_there` says whether a file of the project will stand. A file that a tool
-/// wrote in a link's place stays: to take it in is no part of this. So does what
-/// would be made or removed through a person's own link, or in a repository of
-/// theirs.
+/// `is_there` says whether a file of the project will stand, and `takes_in`
+/// whether a file that a tool wrote in a link's place is taken in with this: any
+/// other stays. So does what would be made or removed through a person's own link,
+/// or in a repository of theirs.
 pub(crate) fn links_to_be(
     asked: &Asked,
     session: &WorkspaceSession,
     project: &ProjectName,
     manifest: &Manifest,
-    is_there: &dyn Fn(&str) -> bool,
+    [is_there, takes_in]: [&dyn Fn(&str) -> bool; 2],
 ) -> anyhow::Result<Option<LinksToBe>> {
     let root = session.root();
     let observed = observe_root(root);
@@ -2948,6 +2985,9 @@ pub(crate) fn links_to_be(
                 recorded.insert(file.clone());
             }
             LinkSlot::Clear => {
+                then.turns.insert(file.clone(), Some(target.clone()));
+            }
+            LinkSlot::RootWrite if takes_in(file) => {
                 then.turns.insert(file.clone(), Some(target.clone()));
             }
             LinkSlot::RootWrite => {
