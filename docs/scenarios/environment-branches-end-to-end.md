@@ -58,6 +58,8 @@ target: project app (.rwv-active)
 rwv push: github/acme/lib: member-changed branch: main -> env-x
     alignment follows the new entry; this push publishes it
 next: pin it at a commit you choose on its declared branch: rwv member pin github/acme/lib <rev> --commit
+rwv push: looking at the 2 commits of projects/app that origin doesn't have
+rwv push: asking the remotes of projects/app, github/acme/lib what they have
 # the default configuration does not carry it
 $ rwv switch main
 switched to main
