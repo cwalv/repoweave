@@ -2163,7 +2163,7 @@ impl Run<'_, '_> {
             Way::Back => self.others_on(&doing.entry.pieces(), &became),
         };
         let afterwards = match way {
-            Way::On => self.owed_of(&doing.entry.afterwards),
+            Way::On => self.owed_of(&doing.entry, &became),
             Way::Back | Way::Neither => doing.entry.afterwards.clone(),
         };
         let to_do = doing.afterwards.iter();

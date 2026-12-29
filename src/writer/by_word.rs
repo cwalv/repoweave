@@ -168,22 +168,22 @@ impl Run<'_, '_> {
 
     fn end_where_it_stands(&self, entry: Entry, why: Vec<String>) -> Outcome<Stays> {
         let told = self.told_where_it_stands(&entry);
+        let became: Vec<_> = told.iter().map(|told| told.became.clone()).collect();
         let locked = still_locked(&entry.git);
         let entry = Entry {
             ended: Some(How {
                 way: Way::Neither,
                 why: why.clone(),
-                became: told.iter().map(|told| told.became.clone()).collect(),
+                became: became.clone(),
                 others_on_it: Vec::new(),
             }),
-            afterwards: self.owed_of(&entry.afterwards),
+            afterwards: self.owed_of(&entry, &became),
             ..entry
         };
         let file = self.entries.file_of(entry.id());
         let kept = self.keep(&entry).map(|()| StoreAt(entry.kept_in.clone()));
         let kept = self.put_away(&file, kept);
         let kept = kept.map_err(|e| stuck(&entry, vec![e], told.clone()))?;
-        let became: Vec<_> = told.iter().map(|told| told.became.clone()).collect();
         let still_aside = self.empty_asides(&entry, &became, true);
         Ok(Stays {
             id: entry.id().to_owned(),

@@ -2370,6 +2370,7 @@ mod tests {
                         .any(|it| it.strip_prefix(at).is_ok())
                 });
                 assert_eq!(asides, Vec::<PathBuf>::new());
+                assert_eq!(ended.afterwards, Vec::new());
                 let is_a_checkout = |at: &PathBuf| at.join("f").exists();
                 assert!(ended.still_aside.iter().all(is_a_checkout), "{ended:?}");
                 assert_eq!(case.weave.left_by_git(), Vec::<PathBuf>::new());

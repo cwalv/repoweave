@@ -267,14 +267,26 @@ impl Run<'_, '_> {
         });
     }
 
-    /// Those of `acts` that are owed now that all is written: which hooks there are
-    /// may have changed by it. One that can't be asked about is left to its turn.
-    pub(super) fn owed_of(&self, acts: &[Act]) -> Vec<Act> {
+    /// What `entry` owes now that all of it `became` what it is: which hooks there are
+    /// may have changed by it, and none is owed where all it was to follow was left.
+    /// One that can't be asked about is left to its turn.
+    pub(super) fn owed_of(&self, entry: &Entry, became: &[Became]) -> Vec<Act> {
+        let pieces = entry.pieces();
+        let was_left = |at: &CheckoutAt| {
+            let of_it = pieces.iter().zip(became).filter(|(piece, _)| {
+                matches!(piece.thing(), Thing::Checkout(all) if all == *at)
+                    || matches!(piece.thing(), Thing::Path(path) if path.checkout == *at)
+            });
+            let mut of_it = of_it.map(|(_, became)| became).peekable();
+            of_it.peek().is_some() && of_it.all(|became| matches!(became, Became::Left(_)))
+        };
         let is_owed = |act: &&Act| match &act.does {
-            Does::Hook(hook) => self.writer.files.has_hook(hook).unwrap_or(true),
+            Does::Hook(hook) => {
+                !was_left(&hook.at) && self.writer.files.has_hook(hook).unwrap_or(true)
+            }
             Does::Tool(_) | Does::Remote(_) | Does::GoesOn => true,
         };
-        let owed: Vec<Act> = acts.iter().filter(is_owed).cloned().collect();
+        let owed: Vec<Act> = entry.afterwards.iter().filter(is_owed).cloned().collect();
         for act in &owed {
             if let Does::Hook(hook) = &act.does {
                 self.lay_what_was_rewritten(&hook.call);
