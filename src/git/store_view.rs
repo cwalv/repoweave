@@ -59,6 +59,7 @@ impl GitVcs {
         let savepoint_prefix = RwvRef::PreOp.prefix();
         let backup_prefix = RwvRef::Backup.prefix();
         let records_prefix = RwvRef::Records.prefix();
+        let entries_prefix = RwvRef::Entries.prefix();
         let rwv_root = format!("{}/", super::rwv_ref::ROOT);
         let mut unclassified: Vec<(String, String)> = Vec::new();
         let mut defaults: Vec<(String, String)> = Vec::new();
@@ -148,7 +149,7 @@ impl GitVcs {
                         earlier: !below.contains('/') && below.parse::<SavepointKey>().is_ok(),
                     }),
                 }
-            } else {
+            } else if !refname.starts_with(&entries_prefix) {
                 kept.unclaimed.push(Unclaimed {
                     spelled: refname.to_owned(),
                     tip: Some(tip),

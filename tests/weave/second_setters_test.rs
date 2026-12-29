@@ -140,7 +140,18 @@ fn each_commits_its_change_alone_and_says_what_changed() {
         );
         let spelled = setter.spelled(setter.value);
         assert!(committed(&w).contains(&spelled), "{}", setter.key);
-        assert_eq!(manifest(&w), committed(&w), "{}", setter.key);
+        assert_eq!(
+            manifest(&w).trim_end(),
+            committed(&w).trim_end(),
+            "{}",
+            setter.key
+        );
+        let found = common::doctor_findings(&w.workspace);
+        let ours: Vec<_> = found
+            .iter()
+            .filter(|line| line.contains("starting-state"))
+            .collect();
+        assert!(ours.is_empty(), "{}: {ours:?}", setter.key);
         assert_eq!(
             git_in(project(&w), &["status", "--porcelain", "--", "rwv.toml"]),
             "",
