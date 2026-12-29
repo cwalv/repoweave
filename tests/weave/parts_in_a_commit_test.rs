@@ -568,6 +568,32 @@ fn a_part_nobody_can_say_who_changed_stays_until_it_is_said() {
     }
 }
 
+/// The notes a first verb writes anew name the other parts and not this one;
+/// the next verb must not take the part for one a person handed over.
+#[test]
+fn a_part_left_for_want_of_notes_is_left_again_by_the_next_verb() {
+    let weave = Weave::new();
+    let (file, from, to) = INSIDE[0];
+    git_in(weave.project(), &["rm", "-q", "--cached", file]);
+    common::commit_staged(weave.project(), "without it");
+    weave.run(&["doctor", "--fix"]);
+    weave.edit(file, from, to);
+    let changed = weave.on_disk(file);
+    std::fs::remove_file(weave.project().join(".rwv-owned-digests")).unwrap();
+
+    for time in ["first", "second"] {
+        let said = common::cli::describe(&weave.run(&[
+            "member",
+            "set-role",
+            APP,
+            "fork",
+            "--no-materialize",
+        ]));
+        assert_eq!(weave.on_disk(file), changed, "{time}: {said}");
+        assert!(!said.contains("restore point"), "{time}: {said}");
+    }
+}
+
 #[test]
 fn doctor_repairs_the_other_files_beside_a_change_inside_rwvs_part() {
     let weave = Weave::new();

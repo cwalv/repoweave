@@ -107,6 +107,13 @@ fn noting<'a>(
             of_file.retain(|integration, _| is_left(integration));
             !of_file.is_empty()
         });
+        for part in left.iter().filter(|part| part.is_for_no_notes()) {
+            let Some(path) = part.path().as_text().filter(|path| is_looked_at(path)) else {
+                continue;
+            };
+            let of_file = own.regions.entry(path.to_owned()).or_default();
+            of_file.entry(part.integration().to_owned()).or_insert(None);
+        }
         own.files.retain(|name, _| {
             name == LockFile::FILE_NAME || generated.contains_key(name) || !is_looked_at(name)
         });

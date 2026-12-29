@@ -46,6 +46,11 @@ impl PartLeft {
         &self.at.file.path
     }
 
+    /// Left for nothing is noted of what rwv last wrote there.
+    pub(crate) fn is_for_no_notes(&self) -> bool {
+        matches!(self.why, Why::NoNotes(_))
+    }
+
     /// What follows from it, and what to do.
     pub(crate) fn says(&self, workspace: &Path) -> String {
         let part = format!("rwv's part of {}", self.path());
