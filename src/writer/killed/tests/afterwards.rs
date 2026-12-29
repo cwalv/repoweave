@@ -6,8 +6,8 @@ pub(super) mod tests {
     use super::super::*;
     use crate::plan::afterwards::{Act, Does, HookCall, Sent, Tool};
     use crate::writer::afterwards::{After, Did};
+    use crate::writer::on_disk::sample::until;
     use crate::writer::ByWord;
-    use std::time::{Duration, Instant};
 
     fn acts(case: &Case) -> Vec<Act> {
         if case.weave.has_hook("post-commit") {
@@ -320,14 +320,6 @@ pub(super) mod tests {
             began.display(),
             go.display()
         )
-    }
-
-    fn until(what: &str, is_so: impl Fn() -> bool) {
-        let until = Instant::now() + Duration::from_secs(60);
-        while !is_so() {
-            assert!(Instant::now() < until, "{what}");
-            std::thread::sleep(Duration::from_millis(5));
-        }
     }
 
     /// Whatever comes in between, the one that waits is let go.

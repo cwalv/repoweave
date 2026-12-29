@@ -9,12 +9,19 @@ mod tests {
     use crate::plan::{Commit, PlannedTree};
     use crate::vcs::{RawRefName, TreeId, WriteBit};
     use crate::whose::change::BranchAt;
+    use crate::writer::on_disk::sample::until;
 
     const ALL: [&str; 4] = ["post-checkout", "post-commit", "post-merge", "post-rewrite"];
 
     fn hooked(storage: &[&str], then: &str) -> (tempfile::TempDir, Weave) {
         let (dir, weave) = made(storage);
         (dir, weave.with_hooks(&ALL, then))
+    }
+
+    fn comes(file: &Path) {
+        until(&format!("no hook made {}", file.display()), || {
+            file.exists()
+        });
     }
 
     fn new(weave: &Weave, name: &str, on: On) -> NewCheckout {
@@ -556,9 +563,7 @@ mod tests {
             let by = |to: &CommitId| By::Rebase(vec![(one.clone(), Some(to.clone()))]);
             let by_first = by(&after);
             let first = scope.spawn(|| goes(&weave, &member, &after, by_first).owed().count());
-            while !store.join("waits").exists() {
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
+            comes(&store.join("waits"));
             let second = goes(&weave, &member, &before, by(&before));
             assert_eq!(second.owed().count(), 0);
             std::fs::write(store.join("go"), "").unwrap();
@@ -617,9 +622,7 @@ mod tests {
         assert!(!store.join("through").exists());
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
         std::fs::write(store.join("go"), "").unwrap();
-        while !store.join("through").exists() {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
+        comes(&store.join("through"));
     }
 
     /// Bring back what `ended` did.

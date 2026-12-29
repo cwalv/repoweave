@@ -120,6 +120,17 @@ pub(crate) mod sample {
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     }
 
+    /// For a minute at the most.
+    #[cfg(unix)]
+    pub(crate) fn until(what: &str, is_so: impl Fn() -> bool) {
+        use std::time::{Duration, Instant};
+        let until = Instant::now() + Duration::from_secs(60);
+        while !is_so() {
+            assert!(Instant::now() < until, "{what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Many weaves at once in one process, each with gits and pipes, pass the
     /// limit that Linux sets a process at first.
     #[cfg(unix)]
