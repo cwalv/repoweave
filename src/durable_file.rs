@@ -167,7 +167,9 @@ fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, Cla
                 Ok(()) => true,
                 Err(CreateNewError::AlreadyExists) => false,
                 Err(CreateNewError::Io(e)) => return Err(ClaimError::Io(e)),
-                Err(CreateNewError::NoExclusivePublish(e)) => return Err(ClaimError::Refused(e)),
+                Err(CreateNewError::NoExclusivePublish(e)) => {
+                    return Err(ClaimError::Refused(e))
+                }
             }
         };
         match std::fs::OpenOptions::new().write(true).open(path) {
@@ -1778,10 +1780,7 @@ mod tests {
             held.release().unwrap();
             waiter.join().unwrap()
         });
-        assert_eq!(
-            waiter_syncs, one_claim,
-            "a waiter flushed while a claim stood"
-        );
+        assert_eq!(waiter_syncs, one_claim, "a waiter flushed while a claim stood");
         assert_eq!(leftover_temps(tmp.path()), Vec::<String>::new());
         taken.release().unwrap();
     }
