@@ -525,6 +525,13 @@ mod tests {
             still.map(|file| file.path).collect()
         }
 
+        /// Whether its git was to die too and none ran when it was killed: then it
+        /// is the kill of rwv alone, which every test makes as well that makes this.
+        fn had_no_git_to_kill(&self) -> bool {
+            let ran = || std::fs::read_to_string(self.dir.join(GIT)).unwrap();
+            self.dies == Dies::GitToo && ran().is_empty()
+        }
+
         /// Whether an entry was written since the last git took its locks.
         fn the_entry_knows_every_git(&self) -> bool {
             let open = self.weave.writer().open().unwrap().entries.into_iter();
@@ -823,6 +830,9 @@ mod tests {
         if !case.killed(Deed::Write, n) {
             case.all_are(&Side::To, &at);
             return false;
+        }
+        if case.had_no_git_to_kill() {
+            return true;
         }
         case.all_stand_at_a_side(&at);
         let to_end_at = case.is_to_end_at(Side::To);
@@ -1278,11 +1288,15 @@ mod tests {
                     let case = Case::new(template, dir.path(), kinds, dies);
                     let at = format!("{dies:?} dies, effects {first} and {second}, {theirs:?}");
                     assert!(case.killed(Deed::Write, first), "{at}");
+                    let had_no_git = case.had_no_git_to_kill();
                     let on = theirs.map(|theirs| disturb(&case, theirs, &at));
                     let entry = case.weave.entry_files();
                     let killed = case.killed(Deed::Next, second);
                     let still = entry.iter().all(|file| file.exists());
                     went.fetch_add(1, Ordering::SeqCst);
+                    if had_no_git && (!killed || case.had_no_git_to_kill()) {
+                        return killed && still;
+                    }
                     let mut to_end_at = (dies == Dies::Rwv).then_some(Side::To);
                     if killed {
                         to_end_at = to_end_at.or_else(|| case.is_to_end_at(Side::To));
@@ -1399,6 +1413,9 @@ mod tests {
         if !case.killed(Deed::Undo, n) {
             case.all_are(&Side::From, &at);
             return false;
+        }
+        if case.had_no_git_to_kill() {
+            return true;
         }
         case.all_stand_at_a_side(&at);
         let to_end_at = case.is_to_end_at(Side::From);

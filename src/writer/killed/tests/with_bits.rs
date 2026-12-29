@@ -56,6 +56,9 @@ pub(super) mod tests {
                 all_are_alike(&case, &at);
                 return false;
             }
+            if case.had_no_git_to_kill() {
+                return true;
+            }
             case.all_stand_at_a_side(&at);
             let to_end_at = case.is_to_end_at(there);
             case.the_next_command_ends_it(&at);

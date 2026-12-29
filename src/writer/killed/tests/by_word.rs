@@ -406,6 +406,9 @@ mod tests {
             let open = !weave.entry_files().is_empty();
             assert!(kept || renamed || open, "{at}: its text is gone");
             kept_and_open.fetch_add(usize::from(kept && open), Ordering::SeqCst);
+            if killed && case.had_no_git_to_kill() {
+                return true;
+            }
             if let Err(why) = weave.next(&weave.writer()).this {
                 assert!(open && !kept, "{at}: {why}");
                 let left = matches!(why, NotWritten::Stuck { .. } | NotWritten::Unreadable(_));
