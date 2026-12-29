@@ -66,6 +66,7 @@ mod sync_json_test;
 mod sync_owned_state_test;
 mod sync_prune_direction_test;
 mod sync_starting_state_test;
+mod tracked_link_in_the_target_test;
 mod unmatched_selector_test;
 mod unreadable_status_repair_test;
 mod unreadable_status_take_in_test;
