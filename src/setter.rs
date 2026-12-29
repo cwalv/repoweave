@@ -9,7 +9,7 @@ mod links;
 use crate::integration_runner::{left_without, missing_active_members};
 use crate::manifest::{Manifest, ProjectName};
 use crate::manifest_commit;
-use crate::open_entries::{not_written, tell_ended, tell_left};
+use crate::open_entries::{not_written, tell_all_ended, tell_left};
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Commit, Draft, HeadAt, Planned};
 use crate::skipped::SkippedEffect;
@@ -199,7 +199,7 @@ pub(crate) fn written<T>(
         },
         typed,
     );
-    went.before.iter().for_each(tell_ended);
+    tell_all_ended(writer, &went.before);
     let last = last.into_inner();
     match (went.this, last) {
         (Err(why), _) => Err(not_written(why)),

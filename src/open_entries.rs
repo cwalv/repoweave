@@ -3,6 +3,7 @@
 
 use crate::vcs::Vcs;
 use crate::workspace::{every_manifest, project_dir, scan_projects, WeaveRoot};
+use crate::writer::afterwards::{After, Did};
 use crate::writer::effects::{Unwatched, Watch};
 use crate::writer::entry::Needs;
 use crate::writer::{Became, Ended, NotWritten, Way, Writer};
@@ -55,6 +56,11 @@ pub(crate) fn meet(workspace: &Path, writes: bool) -> anyhow::Result<()> {
     unreadable.retain(|it| ours.as_ref().is_none_or(|ours| it.stands_in(ours)));
     if !writes {
         for entry in in_the_way {
+            let owed = writer.owed_by(entry);
+            if !owed.is_empty() {
+                tell_owed(&entry.run(), &owed.iter().collect::<Vec<_>>());
+                continue;
+            }
             eprintln!(
                 "rwv: {} is still writing here or was cut short, so what is read now may be half \
                  of it; the next command that writes ends it",
@@ -82,7 +88,7 @@ pub(crate) fn meet(workspace: &Path, writes: bool) -> anyhow::Result<()> {
         return Ok(());
     }
     let ended = writer.end_open_in(&needs).map_err(not_written)?;
-    ended.iter().for_each(tell_ended);
+    tell_all_ended(&writer, &ended);
     Ok(())
 }
 
@@ -115,8 +121,38 @@ fn stores_here(vcs: &dyn Vcs, workspace: &Path) -> Option<BTreeSet<PathBuf>> {
     Some(stores)
 }
 
+/// Say how each run that was cut short was ended, and what it owes, which nobody
+/// names again after this.
+pub(crate) fn tell_all_ended(writer: &Writer<'_>, all: &[Ended]) {
+    for ended in all {
+        tell_ended(ended);
+        // Where its file can't go, the next command names it once more.
+        let _ = writer.told(ended);
+    }
+}
+
+fn tell_owed(run: &str, owed: &[&After]) {
+    eprintln!("rwv: {run} was cut short; what it wrote stands, and not all that comes after it:");
+    for After { act, did } in owed {
+        let (Did::Not(why) | Did::Unknown(why)) = did else {
+            continue;
+        };
+        eprintln!("  {act}: {why}");
+    }
+    let lines: BTreeSet<&str> = owed.iter().map(|it| it.act.by_hand.as_str()).collect();
+    for line in lines {
+        eprintln!("  to have it done:\n    {line}");
+    }
+}
+
 /// Say how a run that was cut short was ended.
 pub(crate) fn tell_ended(ended: &Ended) {
+    let owed: Vec<&After> = ended.owed().collect();
+    if !owed.is_empty() {
+        tell_owed(&ended.run, &owed);
+        tell_left(ended);
+        return;
+    }
     let how = match ended.way {
         Way::On => "is carried out now",
         Way::Back | Way::Neither => "is taken back now",
@@ -144,6 +180,7 @@ pub(crate) fn tell_left(ended: &Ended) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plan::afterwards::Tool;
     use crate::plan::{Commit, Planned};
     use crate::vcs::RawRefName;
     use crate::whose::change::{BranchAt, RefAt, StoreAt};
@@ -152,12 +189,12 @@ mod tests {
 
     const LIB: &str = "github/acme/lib";
 
-    /// Ends the run in its midst, with its entry open.
-    struct Dies;
+    /// Ends the run right before it does this.
+    struct Dies(&'static str);
 
     impl Watch for Dies {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
-            assert_ne!(what, "move the refs");
+            assert_ne!(what, self.0);
         }
 
         fn after(&self, _: usize) {}
@@ -197,7 +234,8 @@ mod tests {
             };
             let vcs = crate::vcs::project_vcs();
             let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let writer = writer(WeaveRoot::of(&weave.root), vcs.as_ref(), &Dies);
+                let watch = Dies("move the refs");
+                let writer = writer(WeaveRoot::of(&weave.root), vcs.as_ref(), &watch);
                 writer.write_planned::<Commit>(
                     &|_, mut draft| {
                         let branch = RawRefName::new("new");
@@ -238,6 +276,45 @@ mod tests {
         meet(&weave.root, true).unwrap();
 
         assert_eq!(weave.open(), 1);
+    }
+
+    #[test]
+    fn a_tool_that_a_killed_run_owes_is_named_once_by_a_command_that_writes() {
+        let weave = Weave::with_an_open_entry(true);
+        meet(&weave.root, true).unwrap();
+        let store = StoreAt(weave.root.join(LIB).join(".git"));
+        let typed = Typed {
+            verb: "a verb".to_owned(),
+            args: Vec::new(),
+            workspace: weave.root.clone(),
+            kept_in: store,
+            takes_back: None,
+        };
+        let tool = Tool {
+            program: "a-tool".to_owned(),
+            args: Vec::new(),
+            dir: weave.root.clone(),
+        };
+        let vcs = crate::vcs::project_vcs();
+        let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let watch = Dies("run a tool");
+            let writer = writer(WeaveRoot::of(&weave.root), vcs.as_ref(), &watch);
+            writer.write_planned::<Commit>(
+                &|_, mut draft| {
+                    draft.runs(tool.clone(), "rwv a verb", Vec::new());
+                    Ok(Planned::Plan(draft))
+                },
+                &typed,
+            )
+        }));
+        assert!(died.is_err());
+        assert_eq!(weave.open(), 1);
+
+        meet(&weave.root, false).unwrap();
+        assert_eq!(weave.open(), 1, "a reading command only names it");
+
+        meet(&weave.root, true).unwrap();
+        assert_eq!(weave.open(), 0);
     }
 
     #[test]
