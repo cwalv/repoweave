@@ -733,8 +733,12 @@ next = 0
         }
 
         fn hook_said(&self, hook: &Hook) -> String {
-            let at = resolved(&hook.at.0);
-            let at = at.strip_prefix(resolved(&self.dir)).unwrap_or(&at);
+            // One that is still to be made is at no other name than its own.
+            let at = crate::path_spelling::resolve(&hook.at.0);
+            let at = at.unwrap_or_else(|_| hook.at.0.clone());
+            let of_it = [resolved(&self.dir), self.dir.clone()];
+            let mut within = of_it.iter().filter_map(|dir| at.strip_prefix(dir).ok());
+            let at = within.next().unwrap_or(&at);
             let args = hook.call.args().join(" ");
             let mut said = format!("{} {args} in {}", hook.call.name(), at.display());
             if let HookCall::PostRewrite { became, .. } = &hook.call {

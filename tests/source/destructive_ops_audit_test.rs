@@ -82,15 +82,18 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git/ref_writes.rs",
         pattern: "\"update-ref\"",
-        count: 1,
+        count: 2,
         callers: &[],
-        justification: "the one transaction refs are moved by. It moves rwv's \
+        justification: "the one transaction refs are moved by, and keep_tip. The first moves rwv's \
             own refs/rwv/entries/log, whose log holds every commit an entry \
             goes from or to, before any of them is left. And it moves an \
             entry's refs, each by compare-and-swap from the tip the entry \
             names, so a ref moved since refuses before anything is written; \
             the tip it leaves is held by that log, and the entry's plan \
-            reversed takes it back.",
+            reversed takes it back. keep_tip names, `--no-deref`, the tip that a \
+            checkout still stands on with git's own ORIG_HEAD, before a merge or \
+            a rebase moves it. What that named before is named by nothing then, \
+            as after git's own merge and rebase; no branch and no commit goes.",
     },
     Allowed {
         file: "git/whole_checkout.rs",
