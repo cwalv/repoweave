@@ -1059,8 +1059,8 @@ impl<'a> Reader<'a> {
         let read = OnceCell::new();
         let (primary, of) = (self.asked.primary, self.asked.project);
         let locks = || {
-            let all = weave::live_locks(primary, of).map_err(|e| format!("{e:#}"));
-            let all = read.get_or_init(|| all).as_deref();
+            let all = || weave::live_locks(primary, of).map_err(|e| format!("{e:#}"));
+            let all = read.get_or_init(all).as_deref();
             all.map_err(|why| crate::untokened!(EnvironmentPassthrough, "{why}"))
         };
         let records = records.map_err(|e| format!("{e:#}"));
