@@ -76,6 +76,12 @@ pub(super) mod tests {
                 }
                 case.wait_for_git();
                 let weave = &case.weave;
+                let stores = ["a", "b"].map(|clone| weave.store(clone).0);
+                let named = weave
+                    .writer()
+                    .left_locked(stores.iter().map(PathBuf::as_path));
+                let is_left = |lock: &PathBuf| lock.exists() && weave.entry_files().is_empty();
+                assert_eq!(!named.is_empty(), locks(weave).iter().any(is_left), "{n}");
                 if weave.entry_files().is_empty() {
                     for (left, lock) in left.iter().zip(locks(weave)) {
                         left.fetch_add(usize::from(lock.exists()), Ordering::SeqCst);
