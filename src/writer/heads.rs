@@ -1,7 +1,9 @@
-//! The HEAD of a checkout that goes to another branch or onto none. It's the last
-//! ref of that checkout, and its index stands directly before it: between the two
-//! a commit of a person's would have the texts of the one on the other. A branch
-//! that comes with it is made before, and one that goes is gone after.
+//! The HEAD of a checkout that goes to another branch or onto none. A commit of a
+//! person's in the middle of it would have the texts of the one on the other. The
+//! index is locked until the entry closes, so git makes none. Git tells whoever
+//! finds that lock after a kill to remove it, and so the index changes last of all
+//! before HEAD: until then they commit what they had to the branch they were on. A
+//! branch that comes with it is made before, and one that goes is gone after.
 
 use super::checkouts::OfIndex;
 use super::entry::Entry;
@@ -695,8 +697,8 @@ pub(super) mod tests {
         assert_eq!(stage.commit("HEAD"), alone);
     }
 
-    /// Their deed is done before each effect in turn. `is_still_theirs` is told how
-    /// the run went.
+    /// Their deed is done before each effect in turn. `is_right` is told whether the
+    /// run went through.
     fn at_every_pause(
         way: Way,
         does: &dyn Fn(&Stage) -> bool,
@@ -767,6 +769,23 @@ pub(super) mod tests {
                 },
             );
         }
+    }
+
+    #[test]
+    fn a_git_switch_of_a_persons_at_any_pause_is_refused_or_theirs() {
+        let theirs = ["switch", "-q", OTHER];
+        at_every_pause(
+            Way::ToANewOne,
+            &|stage| may(stage, &theirs),
+            &|_| true,
+            &|stage, _, of| {
+                let comes_to = if of.contains("(None)") { "new" } else { OTHER };
+                assert_eq!(stage.name(), comes_to, "{of}");
+                assert_eq!(git(&stage.at.0, &["status", "--porcelain"]), "", "{of}");
+                let text = git(&stage.at.0, &["show", "own:changes"]);
+                assert_eq!(text, "own", "{of}");
+            },
+        );
     }
 
     #[test]

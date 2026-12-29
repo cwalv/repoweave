@@ -45,4 +45,37 @@ pub(super) mod tests {
             }
         });
     }
+
+    /// Git tells them to remove it.
+    #[test]
+    fn a_commit_after_a_person_removed_the_lock_has_what_its_branch_had() {
+        in_files(|template| {
+            let way = Way::ToANewOne;
+            Stage::of(template, true).set(way);
+            let name = format!("{SWITCHED}{way:?} true");
+            let refs_alone = |case: &Case| {
+                let at = case.weave.member().0;
+                let made = ["for-each-ref", "--format=%(refname)", "refs/heads/new"];
+                let is_on = ["symbolic-ref", "--short", "HEAD"];
+                !git(&at, &made).is_empty() && git(&at, &is_on) == "own"
+            };
+            let (_dir, case) = killed_where(template, &name, Dies::GitToo, refs_alone);
+            let at = case.weave.member().0;
+            let mut locks = case.weave.left_by_rwv();
+            locks.retain(|lock| lock.ends_with("index.lock"));
+            assert_eq!(locks.len(), 1, "{locks:?}");
+            std::fs::remove_file(&locks[0]).unwrap();
+            git(&at, &["commit", "-q", "--allow-empty", "-m", "theirs"]);
+            let theirs = git(&at, &["rev-parse", "own"]);
+
+            let writer = case.the_next_commands(&name);
+            case.weave.next(&writer).this.unwrap();
+            assert_eq!(case.weave.entry_files(), Vec::<PathBuf>::new());
+            assert_eq!(git(&at, &["rev-parse", "own"]), theirs);
+            for branch in ["own", "other"] {
+                assert_eq!(git(&at, &["show", &format!("{branch}:changes")]), branch);
+            }
+            assert_eq!(git(&at, &["status", "--porcelain"]), "");
+        });
+    }
 }
