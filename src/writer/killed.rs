@@ -1286,9 +1286,40 @@ mod tests {
             of: usize,
         }
 
+        /// The kills after which the second one is tried at every effect: the first
+        /// that leaves an entry, and the first that leaves a text of a person's aside.
+        fn tried_whole(template: &Weave, plan: &str) -> Vec<usize> {
+            let entered = |case: &Case| !case.weave.entry_files().is_empty();
+            let has_taken = |case: &Case| {
+                let mut asides = case.weave.asides().into_iter();
+                entered(case) && asides.any(|at| !below(&at.join("old")).is_empty())
+            };
+            let first = first_written_where(template, plan, entered).unwrap();
+            let taken = first_written_where(template, plan, has_taken);
+            std::iter::once(first).chain(taken).collect()
+        }
+
+        /// What the next command does before its first claim, all of it for what it
+        /// is itself to write: only then does it come upon what stands open.
+        fn lays_for_itself(case: &Case) -> Vec<String> {
+            let did = RefCell::new(Vec::new());
+            let watch = Before(|what: &str| {
+                if what == "claim" {
+                    std::panic::resume_unwind(Box::new("it claims"));
+                }
+                did.borrow_mut().push(what.to_owned());
+            });
+            let next = || case.weave.next(&case.weave.watched(&watch));
+            let next = std::panic::catch_unwind(std::panic::AssertUnwindSafe(next));
+            assert!(next.is_err(), "it claimed nothing");
+            did.into_inner()
+        }
+
         /// The first kill at every effect of `share` that leaves an entry, and the
         /// second at every effect of the command that ends it, up to where that entry
         /// is gone, where a person may have been at the change `theirs` in between.
+        /// What that command lays for itself is the same whatever it will come upon,
+        /// and is killed after two first kills only, and after each where it isn't.
         fn tried(
             template: &Weave,
             kinds: &[Kind],
@@ -1297,6 +1328,16 @@ mod tests {
             share: Share,
         ) -> usize {
             let went = AtomicUsize::new(0);
+            let plan = name_of(kinds);
+            let whole = tried_whole(template, &plan);
+            let laid = whole.iter().map(|first| {
+                let (_dir, case) = killed_at(template, &plan, dies, *first);
+                if let Some(theirs) = theirs {
+                    disturb(&case, theirs, "whole");
+                }
+                lays_for_itself(&case)
+            });
+            let laid: Vec<_> = laid.collect();
             for first in (share.skipped + 1..).step_by(share.of) {
                 let dir = crate::tempdir().unwrap();
                 let once = Case::new(template, dir.path(), kinds, dies);
@@ -1304,9 +1345,23 @@ mod tests {
                     break;
                 }
                 if once.weave.entry_files().is_empty() {
+                    assert!(!whole.contains(&first), "{first} left no entry");
                     continue;
                 }
-                until_through(|second| {
+                once.wait_for_git();
+                if let Some(theirs) = theirs {
+                    disturb(&once, theirs, "once");
+                }
+                let lays = lays_for_itself(&once);
+                let is_as_ever = laid.contains(&lays);
+                if !is_as_ever {
+                    println!("{kinds:?}, {dies:?}: after effect {first} it lays {lays:?}");
+                }
+                let from = match is_as_ever && !whole.contains(&first) {
+                    true => lays.len() + 1,
+                    false => 1,
+                };
+                until_through_from(from, |second| {
                     let dir = crate::tempdir().unwrap();
                     let case = Case::new(template, dir.path(), kinds, dies);
                     let at = format!("{dies:?} dies, effects {first} and {second}, {theirs:?}");
