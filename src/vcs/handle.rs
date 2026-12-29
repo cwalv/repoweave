@@ -4,7 +4,7 @@
 
 use super::{
     AbsentRemote, Backup, BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect,
-    History, MovedTag, PruningFetch, Publish, RawRefName, RemoteHandle, RestorePointMark,
+    History, MovedTag, PruningFetch, Publish, Pushed, RawRefName, RemoteHandle, RestorePointMark,
     SavepointDrop, SavepointFiling, Spelled, StoreView, ToolReadiness, Unclaimed, Upstream,
     VcsError,
 };
@@ -94,7 +94,7 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
     /// Move or delete a branch on a remote only from where `p` says it is
     /// there, and give the tags the store's settings sent with it; the effect is
     /// what the store's copy of the remote's branch became.
-    fn push(&self, p: Publish) -> Result<(Vec<String>, Effect), VcsError>;
+    fn push(&self, p: Publish) -> Result<(Pushed, Effect), VcsError>;
 
     /// The tags the store's settings would send with `p`, which is not sent.
     fn tags_with(&self, p: &Publish) -> Result<Vec<String>, VcsError>;

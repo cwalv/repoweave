@@ -99,6 +99,10 @@ When a member tracks a symlink to a folder and the move puts a folder of that na
 
 With thousands of project commits its remote didn't have, `rwv push` (and `--dry-run`) started a dozen git processes and more for each of them, twice, and said nothing meanwhile: for one project of 3900 such commits that was over ten minutes on a busy machine, and is a few seconds now. The commits' `rwv.toml` and `rwv.lock` are read together, once; what refuses a push is the same. `rwv push` says at the start, on stderr, how many commits of the project it is looking at, and which remotes it asks what they have. `rwv update --remote` reads the same commits the same way.
 
+### Fixed: `rwv push` shows what a pre-push hook and the remote print when the push goes through
+
+A `pre-push` hook's words, and the lines a remote sends back (`remote: ...`), were shown only when the push failed; a push that went through showed none, though plain `git push` does. They now reach stderr once the push has gone through, for each repo, under its `[<repo>]` prefix where pushes run side by side, and with `--json` as well. A push that fails says what it said before, once.
+
 ### Changed: `rwv push` no longer names older project commits whose lock points at a commit no branch holds
 
 `rwv push` used to list, under `pin` `held by no branch`, each commit that an older project commit of the range pins and that no branch reaches, with the choice to publish it under a branch name. That notice is gone, from the text and from `--json`'s `reported`. What the pushed lock itself points at is still made sure of: the project branch is withheld until every pin it holds is reached. An older commit's pin that no remote has shows only when somebody checks that commit out elsewhere; a branch pushed under any name holds it.

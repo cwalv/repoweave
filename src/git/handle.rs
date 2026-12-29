@@ -4,8 +4,8 @@ use crate::op_state::SavepointKey;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
     BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect, History, Named, On,
-    OtherKind, Publish, RawRefName, RestorePointMark, SavepointDrop, SavepointFiling, Spelled,
-    StoreView, Upstream,
+    OtherKind, Publish, Pushed, RawRefName, RestorePointMark, SavepointDrop, SavepointFiling,
+    Spelled, StoreView, Upstream,
 };
 use crate::vcs::{Checkout, CheckoutOps, Store, StoreId, StoreOps, VcsError};
 use std::collections::{BTreeMap, HashMap};
@@ -118,7 +118,7 @@ impl StoreOps for GitStore {
         GitVcs::move_branch(&self.id, &self.run_in(), m)
     }
 
-    fn push(&self, p: Publish) -> Result<(Vec<String>, Effect), VcsError> {
+    fn push(&self, p: Publish) -> Result<(Pushed, Effect), VcsError> {
         GitVcs::push(&self.id, &self.run_in(), p)
     }
 

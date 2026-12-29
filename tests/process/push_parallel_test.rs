@@ -287,3 +287,69 @@ fn push_dash_j_project_repo_runs_after_manifest_pushes() {
         "error should surface project-side failure clearly under -j; got: {stderr}"
     );
 }
+
+#[cfg(unix)]
+fn pre_push_hook_in(local: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let hook = local.join(".git/hooks/pre-push");
+    std::fs::write(&hook, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// What a pre-push hook prints reaches stderr when the push goes through, under
+/// the repo's `[<repo>]` prefix where pushes run side by side, and under
+/// `--json` as well.
+#[cfg(unix)]
+#[test]
+fn a_hook_that_lets_the_push_through_is_heard() {
+    let repos = [("local/org/a", "owned"), ("local/org/b", "owned")];
+    let ws = common::build_workspace("alpha", &repos);
+    advance_all_and_relock(&ws, &repos);
+    pre_push_hook_in(
+        &ws.workspace.join("local/org/a"),
+        "echo 'hook of a: all fine'",
+    );
+
+    let output = rwv()
+        .args(["push", "-j", "2", "--json"])
+        .current_dir(&ws.workspace)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("[local/org/a] hook of a: all fine"),
+        "stderr was:\n{stderr}"
+    );
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("hook of a"));
+}
+
+/// A hook that refuses is told once.
+#[cfg(unix)]
+#[test]
+fn a_hook_that_refuses_is_heard_once() {
+    let repos = [("local/org/a", "owned")];
+    let ws = common::build_workspace("alpha", &repos);
+    advance_all_and_relock(&ws, &repos);
+    pre_push_hook_in(
+        &ws.workspace.join("local/org/a"),
+        "echo 'hook of a: not today'; exit 1",
+    );
+
+    let output = rwv()
+        .args(["push"])
+        .current_dir(&ws.workspace)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let all = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(all.matches("hook of a: not today").count(), 1, "{all}");
+}

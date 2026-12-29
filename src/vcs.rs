@@ -79,8 +79,9 @@ pub use restore::{
 };
 pub use store_view::{
     create_branch, destroy, BranchFacts, BranchMove, Effect, Expect, Kept, LinkedWrite,
-    MoveWarrant, Named, OtherKind, OtherRef, Publish, RecordRelease, Registered, RemoteFacts,
-    RemoteRefs, RemoteRoles, SavepointDrop, SavepointEntry, SavepointFiling, StoreView, Unclaimed,
+    MoveWarrant, Named, OtherKind, OtherRef, Publish, Pushed, RecordRelease, Registered,
+    RemoteFacts, RemoteRefs, RemoteRoles, SavepointDrop, SavepointEntry, SavepointFiling,
+    StoreView, Unclaimed,
 };
 pub use untouched::{
     BranchesHeld, CheckoutHolds, RecordHolds, Recorded, SetBy, StoreHolds, Untouched,

@@ -2223,14 +2223,19 @@ fn publish(
         .collect();
     crate::test_pause::point("push-members");
     let raw_outcomes: Vec<PushOutcome> = run_in_parallel(&plan.items, request.jobs, |idx, item| {
-        let reporter = if output.is_json() {
-            Reporter::silent()
-        } else if parallel {
-            Reporter::parallel(item.repo_path.as_str().to_string(), &write_lock)
-        } else {
-            Reporter::serial()
+        let reporter_for = |silent: bool| match (silent, parallel) {
+            (true, _) => Reporter::silent(),
+            (false, true) => Reporter::parallel(item.repo_path.as_str().to_string(), &write_lock),
+            (false, false) => Reporter::serial(),
         };
-        push_one(plan_vcs[idx].as_ref(), views, item, &dirs[idx], &reporter)
+        push_one(
+            plan_vcs[idx].as_ref(),
+            views,
+            item,
+            &dirs[idx],
+            &reporter_for(output.is_json()),
+            &reporter_for(false),
+        )
     });
 
     let mut json_outcomes: Vec<PushOutcomeOutput> = Vec::new();
@@ -2465,6 +2470,7 @@ fn publish(
             &judged,
             &project_plan.replace,
             &[],
+            &Reporter::serial(),
         )
         .map_err(|e| format!("{e:#}"))
         .and_then(|sent| {
@@ -2840,6 +2846,7 @@ fn push_one(
     item: &PushPlanItem,
     repo_dir: &Path,
     reporter: &Reporter<'_>,
+    git_words: &Reporter<'_>,
 ) -> PushOutcome {
     reporter.out(&format!(
         "rwv push: pushing {} ({} -> {})",
@@ -2855,6 +2862,7 @@ fn push_one(
         &item.publish_ref,
         &item.replace,
         &item.held_pins,
+        git_words,
     ) {
         Ok(sent) => {
             for line in sent.lines(item.repo_path.as_str(), &item.target) {
@@ -2922,6 +2930,7 @@ fn publish_ref(
     r: &PublishRef,
     replace: &Replace,
     held: &[crate::pins::LivePin],
+    git_words: &Reporter<'_>,
 ) -> Result<Sent, PublishFailure> {
     let republish = match replace {
         Replace::Leased(lease) => {
@@ -2941,7 +2950,7 @@ fn publish_ref(
             })
             .map_err(PublishFailure::Backup)?;
     }
-    let tags = views
+    let crate::vcs::Pushed { tags, said } = views
         .store_write(vcs, repo, |store, _| {
             store.push(crate::vcs::Publish::Tip {
                 remote: target.clone(),
@@ -2950,6 +2959,7 @@ fn publish_ref(
             })
         })
         .map_err(PublishFailure::Push)?;
+    said.lines().for_each(|line| git_words.err(line));
     match republish {
         Some(replaced) => crate::backup::drop_republished(vcs, views, repo, r.name(), &replaced),
         None if matches!(replace, Replace::Leased(_)) => {

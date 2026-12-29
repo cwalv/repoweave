@@ -370,7 +370,10 @@ impl crate::vcs::StoreOps for FakeStore {
         unsupported("drop_savepoints")
     }
 
-    fn push(&self, _p: crate::vcs::Publish) -> Result<(Vec<String>, crate::vcs::Effect), VcsError> {
+    fn push(
+        &self,
+        _p: crate::vcs::Publish,
+    ) -> Result<(crate::vcs::Pushed, crate::vcs::Effect), VcsError> {
         unsupported("push")
     }
 

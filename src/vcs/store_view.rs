@@ -235,6 +235,15 @@ pub enum BranchMove {
     Gone(DestroyProof),
 }
 
+/// What a push that went through answered.
+#[derive(Debug, Default)]
+pub struct Pushed {
+    /// The tags the store's settings sent with the branch.
+    pub tags: Vec<String>,
+    /// What git wrote on stderr: a hook's words and the remote's.
+    pub said: String,
+}
+
 /// A compare-and-swap of one branch on a remote.
 #[derive(Debug)]
 pub enum Publish {

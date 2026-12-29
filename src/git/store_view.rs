@@ -6,8 +6,8 @@ use crate::op_state::SavepointKey;
 use crate::path_spelling::printed_path;
 use crate::vcs::{
     BackupSource, BranchFacts, BranchMove, CommitId, DestroyProof, Effect, Expect, Kept,
-    MoveWarrant, Named, On, OtherKind, OtherRef, Publish, RawRefName, Registered, RemoteFacts,
-    RemoteHandle, RemoteRoles, RemoteTracking, Replace, SavepointDrop, SavepointEntry,
+    MoveWarrant, Named, On, OtherKind, OtherRef, Publish, Pushed, RawRefName, Registered,
+    RemoteFacts, RemoteHandle, RemoteRoles, RemoteTracking, Replace, SavepointDrop, SavepointEntry,
     SavepointFiling, Site, StoreId, StoreView, Unclaimed, Upstream, VcsError,
 };
 use std::collections::BTreeMap;
@@ -869,7 +869,7 @@ impl GitVcs {
         store: &StoreId,
         run_in: &Path,
         p: Publish,
-    ) -> Result<(Vec<String>, Effect), VcsError> {
+    ) -> Result<(Pushed, Effect), VcsError> {
         let (remote, branch, words) = Self::push_words(store, run_in, &p)?;
         let sent = Self::run_push(&words, run_in)?;
         let copy = Self::ref_tip(run_in, &super::remote_tracking(&remote, branch.as_str()))?;
@@ -892,11 +892,11 @@ impl GitVcs {
         }
         let (_, _, words) = Self::push_words(store, run_in, p)?;
         let asks = ["--dry-run", "--no-verify"].map(str::to_owned);
-        Self::run_push(&[&asks[..], &words].concat(), run_in)
+        Ok(Self::run_push(&[&asks[..], &words].concat(), run_in)?.tags)
     }
 
     /// `git push` with `words`, and the tags it reports as new at the remote.
-    fn run_push(words: &[String], run_in: &Path) -> Result<Vec<String>, VcsError> {
+    fn run_push(words: &[String], run_in: &Path) -> Result<Pushed, VcsError> {
         let args = super::Argv::from(
             ["push", "--porcelain"]
                 .into_iter()
@@ -917,7 +917,10 @@ impl GitVcs {
         };
         if output.status.success() {
             let tags = of("*\t").filter_map(|(to, _)| to.strip_prefix("refs/tags/"));
-            return Ok(tags.map(str::to_owned).collect());
+            return Ok(Pushed {
+                tags: tags.map(str::to_owned).collect(),
+                said: String::from_utf8_lossy(&output.stderr).into_owned(),
+            });
         }
         let went = of("*\t").chain(of("!\t"));
         let mut said: String = went.map(|(to, why)| format!("{why} {to}\n")).collect();
