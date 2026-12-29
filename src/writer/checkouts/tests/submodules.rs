@@ -282,6 +282,7 @@ mod tests {
                     main_of_b(&weave),
                     last.clone(),
                     WriteBit::Writable,
+                    &[],
                 );
                 Ok(Planned::Plan(draft))
             });
@@ -429,6 +430,7 @@ mod tests {
                 main_of_b(&weave),
                 to.clone(),
                 WriteBit::Writable,
+                &[],
             );
             Ok(Planned::Plan(draft))
         };
@@ -577,7 +579,7 @@ mod tests {
                 let before = of_the_submodule(&at.0);
                 let plan = weave.plan(|draft| {
                     let (at, to) = (at.clone(), to.clone());
-                    draft.brings(at, main_of_b(&weave), to, bit);
+                    draft.brings(at, main_of_b(&weave), to, bit, &[]);
                 });
                 let left = left_of(&plan);
                 assert!(left.len() == 1 && left[0].contains(told), "{left:?}");
@@ -683,7 +685,7 @@ mod tests {
             }
             let before = (all_of(&at.0), all_of(&outer), all_of(&inner));
             let plan = weave.plan(|draft| {
-                draft.brings(at.clone(), main_of_b(&weave), to.clone(), bit);
+                draft.brings(at.clone(), main_of_b(&weave), to.clone(), bit, &[]);
             });
             weave
                 .writer()
@@ -758,7 +760,7 @@ mod tests {
                 store: weave.store("a"),
                 branch: RawRefName::new("with-sub"),
             };
-            draft.brings(at.clone(), on, to.clone(), WriteBit::Writable);
+            draft.brings(at.clone(), on, to.clone(), WriteBit::Writable, &[]);
         })
     }
 

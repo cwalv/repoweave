@@ -121,7 +121,7 @@ pub(super) mod tests {
                     branch: RawRefName::new(if place == "." { "main" } else { "seat" }),
                 };
                 let to = CommitId::parse(&git(&project.at.0, &["rev-parse", "after"])).unwrap();
-                draft.brings(project.at.clone(), branch, to, WriteBit::Writable);
+                draft.brings(project.at.clone(), branch, to, WriteBit::Writable, &[]);
             }
             "file" => {
                 let to = Content::Text(bytes(&project.shown(1)));

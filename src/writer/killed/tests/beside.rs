@@ -338,7 +338,7 @@ pub(super) mod tests {
             });
             let at = CheckoutAt(b.to_owned());
             let head = weave.head_of(&at, "b");
-            draft.brings_otherwise(at, head, new, WriteBit::Writable, otherwise.clone());
+            draft.brings_otherwise(at, head, new, WriteBit::Writable, &[], otherwise.clone());
             Ok(Planned::Plan(draft))
         };
         let writer = weave.writer();

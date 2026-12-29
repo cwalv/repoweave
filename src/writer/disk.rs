@@ -659,7 +659,7 @@ pub(super) fn run(_: &Numbered, tool: &Tool) -> Result<(), String> {
         .args(&tool.args)
         .current_dir(&tool.dir)
         .env_remove("RWV_WRITING")
-        .stdout(std::io::stderr())
+        .stdout(crate::stdout::with_the_messages())
         .status()
         .map_err(|e| format!("{name} can't be run: {e:#}"))?;
     match ended.success() {

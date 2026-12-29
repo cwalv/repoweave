@@ -710,6 +710,7 @@ mod tests {
                 weave.members_branch(),
                 after,
                 WriteBit::Writable,
+                &[],
             );
         };
         let with_a_value: Leads = |weave, draft| {

@@ -11,6 +11,7 @@
 
 use std::fmt;
 use std::io::{self, Write};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static READER_GONE: AtomicBool = AtomicBool::new(false);
@@ -37,6 +38,12 @@ impl Drop for Diverted {
 /// Whether this process has written anything to its standard output.
 pub(crate) fn written() -> bool {
     WRITTEN.load(Ordering::Relaxed)
+}
+
+/// For a program that rwv runs beside its answer: what that prints goes with rwv's
+/// messages.
+pub(crate) fn with_the_messages() -> Stdio {
+    io::stderr().into()
 }
 
 fn settle(result: io::Result<()>) -> io::Result<()> {

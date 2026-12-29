@@ -110,6 +110,11 @@ that git starts in turn, rwv sets aside:
 
 Hooks, signing, filters, merge drivers, line endings and names stay yours.
 
+`rwv branch set-history`, `rwv integration`, `rwv member set-recurse-submodules` and
+`rwv workweave set-link`, `set-copy` and `set-disposable` run a `post-commit` hook of the
+project repo once everything the command writes is written. One that fails is named, with the
+line that runs it again; the change stands and the exit status stays 0, as with `git commit`.
+
 ## Verbs
 
 Verbs are listed in workflow order, the order `rwv --help` groups them in: join a project, work, take in newer work, land, publish, recover from a stopped operation, check the weave, and configure a project. The verbs that serve scripts and agent harnesses follow under [Scripting helpers](#scripting-helpers).

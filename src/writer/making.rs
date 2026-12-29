@@ -266,6 +266,7 @@ pub(super) mod tests {
                 weave.members_branch(),
                 of_member.clone(),
                 WriteBit::Writable,
+                &[],
             );
             let file = PathAt {
                 checkout: self.at.clone(),
@@ -293,6 +294,7 @@ pub(super) mod tests {
                 branch,
                 of_project,
                 WriteBit::Writable,
+                &[],
                 otherwise,
             );
             Ok(Planned::Plan(draft))
@@ -638,7 +640,7 @@ pub(super) mod tests {
                     store: store.clone(),
                     branch: RawRefName::new(branch),
                 };
-                draft.brings(at.clone(), branch, new, WriteBit::Writable);
+                draft.brings(at.clone(), branch, new, WriteBit::Writable, &[]);
                 Ok(Planned::Plan(draft))
             };
             let mut typed = weave.typed("write");

@@ -10,7 +10,7 @@ pub(crate) mod sample {
     use crate::path_spelling::native_relative;
     #[cfg(unix)]
     use crate::path_spelling::CanonicalPath;
-    use crate::plan::afterwards::{Act, Does, Ground, Sent, Tool};
+    use crate::plan::afterwards::{Act, By, Does, Ground, Hook, Sent, Tool};
     use crate::plan::clones::OfClone;
     use crate::plan::linked::{NewCheckout, OfLinked, On};
     use crate::plan::part::{OfPart, PartAt};
@@ -64,7 +64,12 @@ pub(crate) mod sample {
         Linked: Change::Linked(_),
         Bits: Change::Bits(_),
     );
-    kinds!(ActKind of Does: Tool: Does::Tool(_) | Does::GoesOn, Remote: Does::Remote(_));
+    kinds!(
+        ActKind of Does:
+        // A hook comes with a change, and what goes on is the command's.
+        Tool: Does::Tool(_) | Does::Hook(_) | Does::GoesOn,
+        Remote: Does::Remote(_),
+    );
 
     /// The path in a line of `ls-files -s`.
     fn listed_path(line: &str) -> TreePath {
@@ -690,6 +695,45 @@ next = 0
             runs.map(str::to_owned).collect()
         }
 
+        /// The hooks that git runs once it's done, in both clones, each of which notes
+        /// what it's given and where it runs, and ends as `then` has it.
+        pub(crate) fn with_hooks(self, then: &str) -> Weave {
+            for clone in ["a", "b"] {
+                let hooks = self.store(clone).0.join("hooks");
+                std::fs::create_dir_all(&hooks).unwrap();
+                for hook in ["post-checkout", "post-commit"] {
+                    let script = format!(
+                        "#!/bin/sh\nstore=$(git rev-parse --path-format=absolute --git-common-dir)\n\
+                         at=$(git rev-parse --show-toplevel)\n\
+                         echo \"{hook} $* in $at\" >> \"$store/../../notes/hooks\"\n{then}\n"
+                    );
+                    crate::write_executable(&hooks.join(hook), script);
+                }
+            }
+            self
+        }
+
+        pub(crate) fn has_hooks(&self) -> bool {
+            self.store("a").0.join("hooks/post-commit").exists()
+        }
+
+        /// Every call of one of [those](Self::with_hooks), in their order.
+        pub(crate) fn hooks_ran(&self) -> Vec<String> {
+            let noted = std::fs::read_to_string(self.note("hooks")).unwrap_or_default();
+            let root = format!(" in {}/", resolved(&self.dir).display());
+            noted
+                .lines()
+                .map(|ran| ran.replace(&root, " in "))
+                .collect()
+        }
+
+        fn hook_said(&self, hook: &Hook) -> String {
+            let at = resolved(&hook.at.0);
+            let at = at.strip_prefix(resolved(&self.dir)).unwrap_or(&at);
+            let args = hook.call.args().join(" ");
+            format!("{} {args} in {}", hook.call.name(), at.display())
+        }
+
         /// What comes last is told first, for the plan to put right.
         pub(crate) fn sample_acts(&self, kinds: &[ActKind], draft: &mut Draft<CommitId>) {
             for kind in kinds.iter().rev() {
@@ -726,6 +770,12 @@ next = 0
                 Does::Tool(tool) => {
                     let of_it = tool.args.last().unwrap();
                     let times = self.ran().iter().filter(|ran| *ran == of_it).count();
+                    assert!(times < 2, "{act}: {times} times");
+                    times == 1
+                }
+                Does::Hook(hook) => {
+                    let of_it = self.hook_said(hook);
+                    let times = self.hooks_ran().iter().filter(|ran| **ran == of_it).count();
                     assert!(times < 2, "{act}: {times} times");
                     times == 1
                 }
@@ -778,7 +828,8 @@ next = 0
                     Kind::Checkout => {
                         let after = self.commit("a", "after");
                         let head = self.head_of(&self.member(), "a");
-                        draft.brings(self.member(), head, after, WriteBit::Writable);
+                        let by = [By::Commit];
+                        draft.brings(self.member(), head, after, WriteBit::Writable, &by);
                     }
                     Kind::Config => {
                         let value = |text: &str| Bytes(text.as_bytes().to_vec());
@@ -858,6 +909,7 @@ next = 0
                 head,
                 self.commit(clone, to),
                 WriteBit::Writable,
+                &[],
                 otherwise,
             );
         }
@@ -879,6 +931,7 @@ next = 0
                             self.head_of(at, clone),
                             ends[n].clone(),
                             WriteBit::Writable,
+                            &[],
                         );
                     }
                 });
@@ -1382,7 +1435,7 @@ next = 0
                         _ => continue,
                     };
                     let head = self.head_of(&self.member(), "a");
-                    draft.brings(self.member(), head, to, WriteBit::Writable);
+                    draft.brings(self.member(), head, to, WriteBit::Writable, &[]);
                 }
                 Ok(Planned::Plan(draft))
             };

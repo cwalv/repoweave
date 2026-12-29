@@ -135,7 +135,13 @@ pub(super) mod tests {
                         pins: Vec::new(),
                     },
                 });
-                draft.brings(self.at.clone(), self.head.clone(), new, WriteBit::Writable);
+                draft.brings(
+                    self.at.clone(),
+                    self.head.clone(),
+                    new,
+                    WriteBit::Writable,
+                    &[],
+                );
                 Ok(Planned::Plan(draft))
             };
             match weave

@@ -470,6 +470,7 @@ mod tests {
                 branch,
                 to.clone(),
                 WriteBit::Writable,
+                &[],
                 otherwise.clone(),
             );
             Ok(Planned::Plan(draft))
@@ -487,7 +488,13 @@ mod tests {
         };
         let grounds = [Thing::Checkout(at.clone()), Thing::Ref(main)].map(Ground::Written);
         let plan = weave.plan(|draft| {
-            draft.brings(at.clone(), branch.clone(), to.clone(), WriteBit::Writable);
+            draft.brings(
+                at.clone(),
+                branch.clone(),
+                to.clone(),
+                WriteBit::Writable,
+                &[],
+            );
             draft.runs(weave.tool("after"), "type it", grounds.to_vec());
         });
         let went = weave.writer().write(&plan, &weave.typed("write")).this;
@@ -525,6 +532,7 @@ mod tests {
                         main_of_b(&weave),
                         to.clone(),
                         WriteBit::Writable,
+                        &[],
                     );
                     beside(&mut draft);
                     Ok(Planned::Plan(draft))
@@ -725,6 +733,7 @@ mod tests {
                     main_of_b(&weave),
                     to.clone(),
                     WriteBit::Writable,
+                    &[],
                 );
                 draft.writes(FileAt::InCheckout(file.clone()), text("mine"));
                 Ok(Planned::Plan(draft))
@@ -1150,6 +1159,7 @@ mod tests {
                 main_of_b(&weave),
                 then.clone(),
                 WriteBit::Writable,
+                &[],
             );
             Ok(Planned::Plan(draft))
         });

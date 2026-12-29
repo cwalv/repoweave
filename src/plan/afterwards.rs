@@ -1,10 +1,11 @@
-//! What happens once a plan is written: a person's tools, then branches at
-//! remotes, or else the command's own next step. Each act stands by itself, and
-//! none is ever taken back.
+//! What happens once a plan is written: the hooks that git runs after what the
+//! plan does, a person's tools, then branches at remotes, or else the command's
+//! own next step. Each act stands by itself, and none is ever taken back.
 
-use super::{side, Commit, LeadsTo};
+use super::{side, Change, Commit, LeadsTo};
+use crate::path_spelling::shell_word;
 use crate::vcs::{CommitId, RemoteHandle};
-use crate::whose::change::{RemoteBranchAt, StoreAt, Thing};
+use crate::whose::change::{CheckoutAt, RemoteBranchAt, StoreAt, Thing};
 use std::fmt;
 use std::path::PathBuf;
 
@@ -24,11 +25,35 @@ pub struct Act<C = CommitId> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Does<C = CommitId> {
+    Hook(Hook<C>),
     Tool(Tool),
     Remote(AtRemote<C>),
     /// The command plans once more, for what the tools make belongs into it. The
     /// writer never does this one.
     GoesOn,
+}
+
+/// A hook that runs in the checkout at `at` if the person has set it there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hook<C = CommitId> {
+    pub(crate) at: CheckoutAt,
+    pub(crate) call: HookCall<C>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HookCall<C = CommitId> {
+    /// Of a checkout that was made.
+    PostCheckout {
+        to: C,
+    },
+    PostCommit,
+}
+
+/// What git would do to move a branch as a plan does, from which follows what it
+/// runs once it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum By {
+    Commit,
 }
 
 /// A program of the person's, looked up on `PATH`.
@@ -97,17 +122,94 @@ impl<C> AtRemote<C> {
     }
 }
 
-impl<C> Afterwards<C> {
-    pub(super) fn map<D>(self, commit: &impl Fn(C) -> D) -> Afterwards<D> {
-        let does = match self.act.does {
-            Does::Tool(tool) => Does::Tool(tool),
-            Does::Remote(it) => Does::Remote(AtRemote {
-                at: it.at,
-                from: it.from.map(commit),
-                to: it.to.map(commit),
-            }),
-            Does::GoesOn => Does::GoesOn,
-        };
+impl<C> HookCall<C> {
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Self::PostCheckout { .. } => "post-checkout",
+            Self::PostCommit => "post-commit",
+        }
+    }
+
+    /// Whether git's own exit status is another where this one fails.
+    pub(crate) fn counts(&self) -> bool {
+        matches!(self, Self::PostCheckout { .. })
+    }
+}
+
+impl<C: fmt::Display> HookCall<C> {
+    pub(crate) fn args(&self) -> Vec<String> {
+        match self {
+            Self::PostCheckout { to } => {
+                let to = to.to_string();
+                vec!["0".repeat(to.len()), to, "1".to_owned()]
+            }
+            Self::PostCommit => Vec::new(),
+        }
+    }
+}
+
+impl<C> Hook<C> {
+    /// Whether it's owed once `change` is written.
+    fn follows<D: PartialEq>(&self, change: &Change<D>) -> bool {
+        match (&self.call, change) {
+            (HookCall::PostCheckout { .. }, Change::Linked(it)) => {
+                it.sides.at == self.at && !it.is_taken_away()
+            }
+            (HookCall::PostCommit, Change::Checkout(it)) => {
+                it.at == self.at && it.head.from != it.head.to
+            }
+            _ => false,
+        }
+    }
+}
+
+impl<C: fmt::Display> Act<C> {
+    pub(crate) fn hook(hook: Hook<C>) -> Self {
+        let at = hook.at.0.to_string_lossy();
+        let mut by_hand = format!("git -C {} hook run {}", shell_word(&at), hook.call.name());
+        for (n, arg) in hook.call.args().iter().enumerate() {
+            by_hand.push_str(if n == 0 { " -- " } else { " " });
+            by_hand.push_str(arg);
+        }
+        Self {
+            does: Does::Hook(hook),
+            by_hand,
+        }
+    }
+}
+
+impl<C: LeadsTo> Afterwards<C> {
+    fn hook(at: &CheckoutAt, call: HookCall<C>, after: Thing) -> Self {
+        let at = at.clone();
+        Self {
+            act: Act::hook(Hook { at, call }),
+            only_if: vec![Ground::Written(after)],
+        }
+    }
+
+    /// Those that git runs after `change`, which a planner says is `by`.
+    pub(super) fn hooks_after(change: &Change<C>, by: &[By]) -> Vec<Self> {
+        match change {
+            Change::Linked(it) => {
+                let made = it.sides.to.as_ref();
+                let made = made.and_then(|on| C::of(Commit::There(on.commit.clone())));
+                let hook = |to| {
+                    let call = HookCall::PostCheckout { to };
+                    Self::hook(&it.sides.at, call, change.thing())
+                };
+                made.map(hook).into_iter().collect()
+            }
+            Change::Checkout(it) => {
+                let hook = |by: &By| match by {
+                    By::Commit => Self::hook(&it.at, HookCall::PostCommit, Thing::Ref(it.moves())),
+                };
+                by.iter().map(hook).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub(super) fn map<D: LeadsTo>(self, commit: &impl Fn(C) -> D) -> Afterwards<D> {
         let ground = |ground| match ground {
             Ground::Written(thing) => Ground::Written(thing),
             Ground::Has {
@@ -120,27 +222,56 @@ impl<C> Afterwards<C> {
                 commit: commit(has),
             },
         };
+        let only_if = self.only_if.into_iter().map(ground).collect();
+        let does = match self.act.does {
+            Does::Hook(Hook { at, call }) => {
+                let call = match call {
+                    HookCall::PostCheckout { to } => HookCall::PostCheckout { to: commit(to) },
+                    HookCall::PostCommit => HookCall::PostCommit,
+                };
+                let act = Act::hook(Hook { at, call });
+                return Afterwards { act, only_if };
+            }
+            Does::Tool(tool) => Does::Tool(tool),
+            Does::Remote(it) => Does::Remote(AtRemote {
+                at: it.at,
+                from: it.from.map(commit),
+                to: it.to.map(commit),
+            }),
+            Does::GoesOn => Does::GoesOn,
+        };
         Afterwards {
             act: Act {
                 does,
                 by_hand: self.act.by_hand,
             },
-            only_if: self.only_if.into_iter().map(ground).collect(),
+            only_if,
         }
     }
 }
 
-/// Tools first: what one makes may be what a remote is told of. An error where a
-/// command that goes on would have more to do before that than run tools.
+/// Without the hooks of what `changes` don't change after all.
+pub(super) fn only_owed<C: LeadsTo>(afterwards: &mut Vec<Afterwards<C>>, changes: &[Change<C>]) {
+    afterwards.retain(|it| match &it.act.does {
+        Does::Hook(hook) => changes.iter().any(|change| hook.follows(change)),
+        Does::Tool(_) | Does::Remote(_) | Does::GoesOn => true,
+    });
+}
+
+/// Hooks first, as git runs them with what they come after, then tools: what one
+/// makes may be what a remote is told of. An error where a command that goes on
+/// would have more to do before that than run those.
 pub(super) fn in_order<C: LeadsTo>(afterwards: &mut [Afterwards<C>]) -> Result<(), String> {
     afterwards.sort_by_key(|it| match it.act.does {
-        Does::Tool(_) => 0,
-        Does::Remote(_) => 1,
-        Does::GoesOn => 2,
+        Does::Hook(_) => 0,
+        Does::Tool(_) => 1,
+        Does::Remote(_) => 2,
+        Does::GoesOn => 3,
     });
     match afterwards {
         [.., before, last]
-            if last.act.does == Does::GoesOn && !matches!(before.act.does, Does::Tool(_)) =>
+            if last.act.does == Does::GoesOn
+                && !matches!(before.act.does, Does::Hook(_) | Does::Tool(_)) =>
         {
             Err(format!(
                 "the command goes on after this, and so this belongs to what it does then: {before}"
@@ -179,6 +310,9 @@ impl<C: LeadsTo> fmt::Display for AtRemote<C> {
 impl<C: LeadsTo> fmt::Display for Act<C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.does {
+            Does::Hook(Hook { at, call }) => {
+                write!(f, "run the {} hook in {}", call.name(), at.0.display())
+            }
             Does::Tool(tool) => tool.fmt(f),
             Does::Remote(it) => it.fmt(f),
             Does::GoesOn => f.write_str("go on with the rest of the command"),
@@ -209,8 +343,8 @@ impl<C: LeadsTo> fmt::Display for Afterwards<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan::{planned, Draft, NewCommit, Planned, PlannedTree};
-    use crate::vcs::TreeId;
+    use crate::plan::{planned, Draft, NewCommit, Plan, Planned, PlannedTree};
+    use crate::vcs::{TreeId, WriteBit};
     use crate::writer::on_disk::sample::{plan_of, text, ActKind, Weave};
 
     fn weave() -> (tempfile::TempDir, Weave) {
@@ -292,6 +426,48 @@ mod tests {
         };
         let both = goes_on.and(&writer.snapshot(), next).unwrap();
         assert!(why(both).contains("at the remote"));
+    }
+
+    #[test]
+    fn hooks_come_first_also_where_a_command_goes_on_and_go_with_what_two_plans_undo() {
+        let (_dir, weave) = weave();
+        let writer = weave.writer();
+        let now = writer.snapshot();
+        let names = |plan: &Plan| {
+            let does = plan.afterwards().iter().map(|it| match &it.act.does {
+                Does::Hook(hook) => hook.call.name(),
+                Does::Tool(_) => "tool",
+                Does::Remote(_) => "remote",
+                Does::GoesOn => "goes on",
+            });
+            does.collect::<Vec<_>>()
+        };
+        let member = weave.member();
+        let brings = |draft: &mut Draft<CommitId>, to: &str| {
+            let (head, to) = (weave.head_of(&member, "a"), weave.commit("a", to));
+            draft.brings(member.clone(), head, to, WriteBit::Writable, &[By::Commit]);
+        };
+        let goes_on = weave.plan(|draft| {
+            draft.goes_on("type it");
+            draft.runs(weave.tool("it"), "type it", Vec::new());
+            brings(draft, "after");
+        });
+        assert_eq!(names(&goes_on), ["post-commit", "tool", "goes on"]);
+
+        let there = weave.plan(|draft| brings(draft, "after"));
+        let after = now.after(&there);
+        let back = crate::plan::planned_after(&after, &|_, mut draft: Draft<CommitId>| {
+            brings(&mut draft, "before");
+            Ok(Planned::Plan(draft))
+        });
+        let Ok(Planned::Plan(back)) = back else {
+            panic!("{back:?}");
+        };
+        assert_eq!(names(back.plan()), ["post-commit"]);
+        let Ok(Planned::Plan(both)) = there.and(&now, back) else {
+            panic!("it's no plan");
+        };
+        assert!(both.does_nothing(), "{both}");
     }
 
     #[test]

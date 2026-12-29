@@ -9,9 +9,9 @@ use super::entry::{Entry, Needs};
 use super::linked::Rest;
 use super::{disk, Became, Ended, Outcome, Run, Told, Way, Writer};
 use crate::liveness::{Running, Runs};
-use crate::plan::afterwards::{Act, Afterwards, AtRemote, Does, Ground};
+use crate::plan::afterwards::{Act, Afterwards, AtRemote, Does, Ground, Hook};
 use crate::vcs::{Answered, CommitId};
-use crate::whose::change::{StoreAt, Thing};
+use crate::whose::change::{CheckoutAt, StoreAt, Thing};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -82,12 +82,16 @@ impl Act {
                 let both = [it.from.as_ref(), it.to.commit()];
                 both.into_iter().flatten().cloned().collect()
             }
-            Does::Remote(_) | Does::Tool(_) | Does::GoesOn => Vec::new(),
+            Does::Hook(_) | Does::Remote(_) | Does::Tool(_) | Does::GoesOn => Vec::new(),
         }
     }
 
     pub(super) fn with_paths(self, spelled: &dyn Fn(PathBuf) -> PathBuf) -> Self {
         let does = match self.does {
+            Does::Hook(Hook { at, call }) => {
+                let at = CheckoutAt(spelled(at.0));
+                return Self::hook(Hook { at, call });
+            }
             Does::Tool(mut tool) => {
                 tool.dir = spelled(tool.dir);
                 Does::Tool(tool)
@@ -189,6 +193,16 @@ impl Writer<'_> {
 }
 
 impl Run<'_, '_> {
+    /// Those of `acts` that are owed now that all is written: which hooks there are
+    /// may have changed by it. One that can't be asked about is left to its turn.
+    pub(super) fn owed_of(&self, acts: &[Act]) -> Vec<Act> {
+        let is_owed = |act: &&Act| match &act.does {
+            Does::Hook(hook) => self.writer.files.has_hook(hook).unwrap_or(true),
+            Does::Tool(_) | Does::Remote(_) | Does::GoesOn => true,
+        };
+        acts.iter().filter(is_owed).cloned().collect()
+    }
+
     /// The entry, which has ended, stays for what comes after it. This run does
     /// that where it's given `to_do`, and only once a kill can leave none of it
     /// unnamed.
@@ -355,13 +369,21 @@ impl Run<'_, '_> {
                 return Some(Did::Not(why));
             }
         }
+        let ended = |ran: Result<(), String>| match ran {
+            Ok(()) => Did::Done,
+            Err(_) if stopped() => Did::Not("it was stopped".to_owned()),
+            Err(why) => Did::Not(why),
+        };
         Some(match &it.act.does {
             Does::GoesOn => return None,
-            Does::Tool(tool) => match self.effects.make("run a tool", |by| disk::run(by, tool)) {
-                Ok(()) => Did::Done,
-                Err(_) if stopped() => Did::Not("it was stopped".to_owned()),
-                Err(why) => Did::Not(why),
-            },
+            Does::Hook(hook) => {
+                let files = self.writer.files;
+                ended(
+                    self.effects
+                        .make("run a hook", |by| files.run_hook(by, hook)),
+                )
+            }
+            Does::Tool(tool) => ended(self.effects.make("run a tool", |by| disk::run(by, tool))),
             Does::Remote(send) => {
                 let remotes = self.writer.remotes;
                 let (to, only_from) = (send.to.commit(), send.only_from());
@@ -552,6 +574,9 @@ impl fmt::Display for After {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    mod hooks;
+
     use super::*;
     use crate::owned_state::LedgerClaim;
     use crate::plan::afterwards::{Sent, Tool};

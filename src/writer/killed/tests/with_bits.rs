@@ -15,7 +15,7 @@ pub(super) mod tests {
         }
         let head = weave.head_of(&member, "a");
         draft.has_files(member.clone(), weave.store("a"), ReadOnly);
-        draft.brings(member, head, weave.commit("a", "after"), ReadOnly);
+        draft.brings(member, head, weave.commit("a", "after"), ReadOnly, &[]);
     }
 
     fn is_read_only(at: &Path) -> bool {

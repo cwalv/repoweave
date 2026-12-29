@@ -260,7 +260,7 @@ mod tests {
             let plan = of.weave.plan(|draft| {
                 let (main, to) = (main_of_b(&of.weave), of.to.clone());
                 let side = WriteBit::ReadOnly;
-                draft.brings_otherwise(of.at.clone(), main, to, side, of.otherwise.clone());
+                draft.brings_otherwise(of.at.clone(), main, to, side, &[], of.otherwise.clone());
                 if with_the_rest {
                     draft.has_files(of.at.clone(), of.weave.store("b"), side);
                 }
@@ -387,7 +387,14 @@ mod tests {
                     },
                 });
                 let (at, main) = (of.at.clone(), main_of_b(&of.weave));
-                draft.brings_otherwise(at, main, new, WriteBit::Writable, of.otherwise.clone());
+                draft.brings_otherwise(
+                    at,
+                    main,
+                    new,
+                    WriteBit::Writable,
+                    &[],
+                    of.otherwise.clone(),
+                );
                 Ok(Planned::Plan(draft))
             };
             let writer = of.weave.writer();

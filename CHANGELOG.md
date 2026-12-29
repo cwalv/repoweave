@@ -175,6 +175,15 @@ edits stay out of the commit either way.
   the output says so. In a project repo on no branch the change is committed there, and
   the output says that no branch leads to that commit.
 
+### Changed: a `post-commit` hook of the project repo runs once a setting is written whole
+
+`rwv branch set-history`, `rwv integration`, `rwv member set-recurse-submodules` and `rwv
+workweave set-link`, `set-copy` and `set-disposable` ran it as they made their commit, and
+said nothing where it failed. Now it runs once, after everything the command writes is
+written. One that fails is named with the line that runs it again, and the exit status stays
+0. If the command is killed before the hook has ended, the next `rwv` command there names it
+and doesn't run it.
+
 ### Removed: the gita integration
 
 `rwv` no longer writes `gita/repos.csv` and `gita/groups.csv`. `rwv each` runs a command

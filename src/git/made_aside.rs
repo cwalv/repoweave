@@ -4,7 +4,8 @@
 mod below;
 
 use super::argv::GitArg;
-use super::{topology, Absent, GitVcs, Scratch};
+use super::{git_command, topology, Absent, GitVcs, Scratch};
+use crate::plan::afterwards::{Hook, HookCall};
 use crate::tree_path::TreePath;
 use crate::vcs::{
     Authorship, CommitId, FileChange, MakesCommits, MessageFrom, NewCommit, ToMake, TreeFrom,
@@ -16,6 +17,7 @@ use crate::writer::effects::Numbered;
 use below::{copy_if_any, Below};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 impl MakesCommits for GitVcs {
     fn text_in(
@@ -88,6 +90,32 @@ impl MakesCommits for GitVcs {
         Ok(Err(why.collect::<Vec<_>>().join("; ")))
     }
 
+    fn has_hook(&self, hook: &Hook) -> Result<bool, VcsError> {
+        let [hooks] = hooks_named(&hook.at.0, [hook.call.name()])?;
+        Ok(hooks.are_any())
+    }
+
+    fn run_hook(&self, _: &Numbered, hook: &Hook) -> Result<(), String> {
+        let name = hook.call.name();
+        let args = hook.call.args();
+        let mut git = git_command();
+        git.args(["hook", "run", "--ignore-missing", name, "--"])
+            .args(args)
+            .current_dir(&hook.at.0)
+            .stdin(Stdio::null())
+            .stdout(crate::stdout::with_the_messages())
+            .env_remove("RWV_WRITING");
+        if hook.call == HookCall::PostCommit {
+            git.env("GIT_EDITOR", ":");
+        }
+        let ended = git.status();
+        let ended = ended.map_err(|e| format!("git can't be run: {e:#}"))?;
+        match ended.success() {
+            true => Ok(()),
+            false => Err(format!("its {name} hook ended with {ended}")),
+        }
+    }
+
     fn make(&self, _: &Numbered, dir: &Path, commit: &ToMake) -> Result<CommitId, VcsError> {
         let commit = commit.clone();
         let new = NewCommit {
@@ -119,7 +147,10 @@ struct Hooks {
 
 /// What git would run for each of [`asked_about`] in the checkout at `dir`.
 fn hooks_for(dir: &Path, commit: &ToMake) -> Result<[Hooks; 3], VcsError> {
-    let asked = asked_about(commit);
+    hooks_named(dir, asked_about(commit))
+}
+
+fn hooks_named<const N: usize>(dir: &Path, asked: [&str; N]) -> Result<[Hooks; N], VcsError> {
     let names = asked.map(|name| format!("hooks/{name}"));
     let mut args = vec!["rev-parse", "--path-format=absolute"];
     args.extend(names.iter().flat_map(|name| ["--git-path", name]));

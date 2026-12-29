@@ -176,6 +176,7 @@ impl Run<'_, '_> {
                 became: told.iter().map(|told| told.became.clone()).collect(),
                 others_on_it: Vec::new(),
             }),
+            afterwards: self.owed_of(&entry.afterwards),
             ..entry
         };
         let file = self.entries.file_of(entry.id());

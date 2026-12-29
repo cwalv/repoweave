@@ -5,7 +5,7 @@
 use super::checkouts::OnDisk;
 use super::disk::FileSeen;
 use super::{Became, Way};
-use crate::plan::afterwards::{Act, AtRemote, Does, Sent, Tool};
+use crate::plan::afterwards::{Act, AtRemote, Does, Hook, HookCall, Sent, Tool};
 use crate::plan::bits::OfBits;
 use crate::plan::clones::OfClone;
 use crate::plan::linked::OfLinked;
@@ -653,6 +653,13 @@ impl From<Spelled> for Change {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "kebab-case")]
 enum SpelledAct {
+    PostCheckout {
+        checkout: PathBuf,
+        made_at: CommitId,
+    },
+    PostCommit {
+        checkout: PathBuf,
+    },
     Tool {
         program: String,
         args: Vec<String>,
@@ -676,6 +683,13 @@ enum SpelledAct {
 impl From<Act> for SpelledAct {
     fn from(Act { does, by_hand }: Act) -> Self {
         match does {
+            Does::Hook(Hook { at, call }) => match call {
+                HookCall::PostCheckout { to } => Self::PostCheckout {
+                    checkout: at.0,
+                    made_at: to,
+                },
+                HookCall::PostCommit => Self::PostCommit { checkout: at.0 },
+            },
             Does::Tool(Tool { program, args, dir }) => Self::Tool {
                 program,
                 args,
@@ -698,7 +712,17 @@ impl From<Act> for SpelledAct {
 
 impl From<SpelledAct> for Act {
     fn from(spelled: SpelledAct) -> Self {
+        let hook = |checkout, call| {
+            Self::hook(Hook {
+                at: CheckoutAt(checkout),
+                call,
+            })
+        };
         match spelled {
+            SpelledAct::PostCheckout { checkout, made_at } => {
+                hook(checkout, HookCall::PostCheckout { to: made_at })
+            }
+            SpelledAct::PostCommit { checkout } => hook(checkout, HookCall::PostCommit),
             SpelledAct::Tool {
                 program,
                 args,
@@ -1449,14 +1473,19 @@ mod tests {
             dir: PathBuf::from("/weave/web"),
         });
         let by_hand = || "rwv push".to_owned();
-        std::iter::once(tool)
-            .chain(sent)
-            .chain([Does::GoesOn])
-            .map(|does| Act {
-                does,
-                by_hand: by_hand(),
+        let calls = [HookCall::PostCheckout { to: a() }, HookCall::PostCommit];
+        let hooks = calls.map(|call| {
+            Act::hook(Hook {
+                at: CheckoutAt(PathBuf::from("/weave/web")),
+                call,
             })
-            .collect()
+        });
+        let others = std::iter::once(tool).chain(sent).chain([Does::GoesOn]);
+        let others = others.map(|does| Act {
+            does,
+            by_hand: by_hand(),
+        });
+        hooks.into_iter().chain(others).collect()
     }
 
     #[test]
@@ -1541,6 +1570,10 @@ mod tests {
             }
         }));
         assert!(read.afterwards.iter().all(|act| match &act.does {
+            Does::Hook(hook) => {
+                let there = format!("git -C {} hook run ", moved.join("web").display());
+                hook.at.0 == moved.join("web") && act.by_hand.starts_with(&there)
+            }
             Does::Tool(tool) => tool.dir == moved.join("web"),
             Does::Remote(it) => it.at.store.0 == there,
             Does::GoesOn => true,

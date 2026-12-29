@@ -525,7 +525,13 @@ pub(super) mod tests {
                 draft.switches(at.clone(), leaves, stage.on(way), bit);
                 draft.has_files(at, stage.store.clone(), bit);
                 let head = weave.head_of(&weave.member(), "a");
-                draft.brings(weave.member(), head, weave.commit("a", "after"), Writable);
+                draft.brings(
+                    weave.member(),
+                    head,
+                    weave.commit("a", "after"),
+                    Writable,
+                    &[],
+                );
             });
             write(&weave, &plan);
             let bits = ["changes", "stays", "in/comes"].map(is_read_only);

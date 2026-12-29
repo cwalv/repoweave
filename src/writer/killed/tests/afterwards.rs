@@ -10,6 +10,10 @@ pub(super) mod tests {
     use std::time::{Duration, Instant};
 
     fn acts(case: &Case) -> Vec<Act> {
+        if case.weave.has_hooks() {
+            let plan = plan_named(&case.weave, &case.plan);
+            return plan.afterwards().iter().map(|it| it.act.clone()).collect();
+        }
         let is_change = |name: &&str| Kind::ALL.iter().any(|kind| format!("{kind:?}") == **name);
         let named: Vec<_> = case.plan.split(',').filter(|it| !is_change(it)).collect();
         let plan = plan_named(&case.weave, &named.join(","));
@@ -127,6 +131,25 @@ pub(super) mod tests {
         }
     }
 
+    /// Of a checkout that is made, of a commit, and of both with all else.
+    #[test]
+    fn a_hook_a_kill_leaves_undone_is_named_and_none_runs_twice() {
+        for storage in crate::git::ref_storages() {
+            let (_dir, template) = with_remotes(storage);
+            let template = template.with_hooks("");
+            for plan in ["Linked", "Checkout", "Checkout,Linked,Tool"] {
+                let mid_way = AtomicUsize::new(0);
+                until_through(|n| {
+                    let named = named_after_a_kill_at(&template, plan, n);
+                    mid_way.fetch_add(usize::from(named == Some(true)), Ordering::SeqCst);
+                    named.is_some()
+                });
+                let several = plan != "Checkout";
+                assert_eq!(mid_way.into_inner() > 1, several, "{plan}");
+            }
+        }
+    }
+
     fn some_are_done(case: &Case) -> bool {
         let kept = kept_and_not_removed(case, Way::On);
         let ran = case.weave.ran();
@@ -176,6 +199,7 @@ pub(super) mod tests {
     #[test]
     fn a_run_that_is_taken_back_owes_nothing() {
         let (_dir, template) = with_remotes(&[]);
+        let template = template.with_hooks("");
         let plan = all_and_acts();
         let (_dir, case) = killed_where(&template, &plan, Dies::Rwv, entered_and_nothing_moved);
         let acts = acts(&case);

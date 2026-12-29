@@ -14,7 +14,7 @@ use crate::integration_runner::{left_without, missing_active_members};
 use crate::manifest::{Manifest, ProjectName, RepoPath};
 use crate::manifest_commit;
 use crate::member_files::InOneLook;
-use crate::open_entries::{not_written, tell_all_ended, tell_left};
+use crate::open_entries::{not_written, tell_all_ended, tell_hooks, tell_left};
 use crate::path_spelling::shell_word;
 use crate::plan::afterwards::Does;
 use crate::plan::snapshot::Snapshot;
@@ -463,6 +463,7 @@ pub(crate) fn written<T>(
         (Ok(Planned::Plan(ended)), Some(Ok(came))) => {
             if let Some(ended) = &ended {
                 tell_left(ended);
+                tell_hooks(ended);
                 // What a tool didn't do is the caller's to tell.
                 let _ = writer.told(ended);
             }

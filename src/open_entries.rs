@@ -1,6 +1,7 @@
 //! What a run that was cut short left half written, met before any other
 //! command reads the weave.
 
+use crate::plan::afterwards::Does;
 use crate::vcs::Vcs;
 use crate::workspace::{every_manifest, project_dir, scan_projects, WeaveRoot};
 use crate::writer::afterwards::{After, Did};
@@ -155,10 +156,30 @@ fn tell_owed(run: &str, owed: &[&After]) {
         };
         eprintln!("  {act}: {why}");
     }
+    tell_lines(owed);
+}
+
+fn tell_lines(owed: &[&After]) {
     let lines: BTreeSet<&str> = owed.iter().map(|it| it.act.by_hand.as_str()).collect();
     for line in lines {
         eprintln!("  to have it done:\n    {line}");
     }
+}
+
+/// Say which hooks of a command that is through didn't do what they were run for.
+pub(crate) fn tell_hooks(ended: &Ended) {
+    let hook = |after: &&After| matches!(after.act.does, Does::Hook(_));
+    let owed: Vec<&After> = ended.owed().filter(hook).collect();
+    for After { act, did } in &owed {
+        let (Did::Not(why) | Did::Unknown(why)) = did else {
+            continue;
+        };
+        eprintln!("[warning] core: {act}: {why}; what the command did stands");
+        if matches!(&act.does, Does::Hook(hook) if hook.call.counts()) {
+            crate::exit_status::something_stays();
+        }
+    }
+    tell_lines(&owed);
 }
 
 /// Say how a run that was cut short was ended.

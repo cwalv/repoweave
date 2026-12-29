@@ -527,3 +527,51 @@ fn doctor_reports_history_disagreement_only_where_two_projects_record_different_
         "both projects' live branches record merge for it"
     );
 }
+
+/// The hook sees the change whole: the commit made, the files beside it written,
+/// and no command of rwv's at work.
+#[cfg(unix)]
+#[test]
+fn a_post_commit_hook_runs_once_the_change_is_written_and_its_no_is_named() {
+    let w = two_members();
+    let dir = project(&w);
+    let said = w.workspace.join("said");
+    let hook = dir.join(".git/hooks/post-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    common::write_executable(
+        &hook,
+        format!(
+            "#!/bin/sh\n{{ git log -1 --format=%h; git status --porcelain; }} >> '{}'\n\
+             [ -e \"$(dirname \"$0\")/yes\" ] || exit 7\n",
+            said.display()
+        ),
+    );
+    let set = |value: &str| run(&["branch", "set-history", value], &w.workspace);
+    let before = commits(&dir);
+    let out = set("merge");
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(commits(&dir), before + 1);
+    let head = || git_in(&dir, &["log", "-1", "--format=%h"]);
+    assert_eq!(std::fs::read_to_string(&said).unwrap().trim(), head());
+    let err = stderr(&out);
+    assert!(
+        err.contains("its post-commit hook ended with exit status: 7; what the command did stands"),
+        "{err}"
+    );
+    let line = err
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("git -C "));
+    let line = line.expect("the line that runs it again");
+    std::fs::write(hook.with_file_name("yes"), "").unwrap();
+    let typed = common::cleared_env::command("sh")
+        .args(["-c", &format!("git -C {line}")])
+        .output()
+        .unwrap();
+    assert!(typed.status.success(), "{}", stderr(&typed));
+    assert_eq!(std::fs::read_to_string(&said).unwrap().lines().count(), 2);
+
+    let out = set("linear");
+    assert_eq!(out.status.code(), Some(0));
+    assert!(!stderr(&out).contains("hook"), "{}", stderr(&out));
+    assert_eq!(std::fs::read_to_string(&said).unwrap().lines().count(), 3);
+}

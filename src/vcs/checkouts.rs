@@ -2,6 +2,7 @@
 //! writer that puts both in place by itself.
 
 use super::{CommitId, FileChange, TreeId, VcsError};
+use crate::plan::afterwards::Hook;
 use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::writer::effects::Numbered;
@@ -460,6 +461,12 @@ pub trait MakesCommits {
         commit: ToMake,
         folder: &Path,
     ) -> Result<Result<ToMake, String>, VcsError>;
+
+    /// Whether the person has set this one, which has no say in anything.
+    fn has_hook(&self, hook: &Hook) -> Result<bool, VcsError>;
+
+    /// Run it as the VCS does once it's done; what it says goes to standard error.
+    fn run_hook(&self, by: &Numbered, hook: &Hook) -> Result<(), String>;
 
     /// Make `commit` from `dir`, asking nobody.
     fn make(&self, by: &Numbered, dir: &Path, commit: &ToMake) -> Result<CommitId, VcsError>;

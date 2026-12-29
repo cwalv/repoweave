@@ -21,7 +21,7 @@ use crate::whose::change::{
     RemoteBranchAt, StoreAt, Thing,
 };
 use crate::whose::facts::Unread;
-use afterwards::{Act, Afterwards, AtRemote, Does, Ground, Sent, Tool};
+use afterwards::{Act, Afterwards, AtRemote, By, Does, Ground, Sent, Tool};
 use bits::OfBits;
 use clones::{Goes, OfClone};
 use linked::{Going, Linking, NewCheckout, OfLinked, On};
@@ -900,7 +900,7 @@ pub struct Draft<C: LeadsTo> {
 enum Leads<C> {
     Ref(RefAt, Option<C>),
     File(FileAt, Option<Content>),
-    Checkout(CheckoutAt, HeadAt, C, WriteBit, Otherwise),
+    Checkout(CheckoutAt, HeadAt, C, WriteBit, Otherwise, Vec<By>),
     Switch(CheckoutAt, HeadAt, On, WriteBit),
     Part(PartAt, Vec<Bytes>),
     Clone(Goes),
@@ -954,9 +954,18 @@ impl<C: LeadsTo> Draft<C> {
     }
 
     /// Bring the checkout at `at` to `to` with its branch, or by itself where it's
-    /// on none. Its role says whether the files it brings are read-only.
-    pub fn brings(&mut self, at: CheckoutAt, head: impl Into<HeadAt>, to: C, bit: WriteBit) {
-        self.brings_otherwise(at, head, to, bit, Otherwise::default());
+    /// on none. Its role says whether the files it brings are read-only, and `by`
+    /// what git would do for it, one after the other: nothing where that has no hook
+    /// run.
+    pub fn brings(
+        &mut self,
+        at: CheckoutAt,
+        head: impl Into<HeadAt>,
+        to: C,
+        bit: WriteBit,
+        by: &[By],
+    ) {
+        self.brings_otherwise(at, head, to, bit, by, Otherwise::default());
     }
 
     /// As [`brings`](Self::brings), but for the paths that `otherwise` names.
@@ -967,10 +976,11 @@ impl<C: LeadsTo> Draft<C> {
         head: impl Into<HeadAt>,
         to: C,
         bit: WriteBit,
+        by: &[By],
         otherwise: Otherwise,
     ) {
         let head = head.into();
-        let leads = Leads::Checkout(at, head, to, bit, otherwise);
+        let leads = Leads::Checkout(at, head, to, bit, otherwise, by.to_vec());
         self.leads.push(leads);
     }
 
@@ -1160,7 +1170,9 @@ fn following<C: LeadsTo>(
         .position(|leads| matches!(leads, Leads::Linked(_) | Leads::Switch(..)));
     let first = first.unwrap_or(leads.len());
     leads.splice(first..first, branches);
+    let mut afterwards = Vec::new();
     for leads in leads {
+        let mut by = Vec::new();
         let (change, stays) = match leads {
             Leads::Ref(at @ RefAt::Head { .. }, _) => {
                 let why = format!("{at} moves only with the files there");
@@ -1185,7 +1197,8 @@ fn following<C: LeadsTo>(
                 };
                 (Change::File(it), stays)
             }
-            Leads::Checkout(at, head, to, bit, otherwise) => {
+            Leads::Checkout(at, head, to, bit, otherwise, said) => {
+                by = said;
                 let it = match brought(asking, &at, &head, &to, &otherwise)? {
                     Ok(it) => OfCheckout { bit, ..it },
                     Err(why) => return Ok(Planned::Refused(why)),
@@ -1266,6 +1279,7 @@ fn following<C: LeadsTo>(
             led.insert(Thing::Ref(it.moves()));
         }
         led.insert(thing);
+        afterwards.extend(Afterwards::hooks_after(&change, &by));
         changes.extend((!stays).then_some(change));
     }
     with_submodules(asking, &mut changes)?;
@@ -1283,7 +1297,7 @@ fn following<C: LeadsTo>(
         return Ok(Planned::Refused(why));
     }
     in_order(&mut changes);
-    let mut afterwards = Vec::new();
+    afterwards::only_owed(&mut afterwards, &changes);
     for (asked, by_hand, only_if) in draft.acts {
         match act(asking, asked, by_hand, only_if, &led)? {
             Ok(it) => afterwards.push(it),
@@ -1992,13 +2006,16 @@ pub fn taking_back(
     let relies_on = as_it_led.into_iter().chain(asking.relied_on().0).collect();
     let (beside, to_bring) = left_beside(&asking, &back)?;
     left.extend(beside);
+    let hooks = back.iter();
+    let hooks = hooks.flat_map(|change| Afterwards::hooks_after(change, &[]));
+    let hooks = hooks.collect();
     Ok(Plan {
         to_make: (),
         relies_on,
         changes: back,
         left,
         to_bring,
-        afterwards: Vec::new(),
+        afterwards: hooks,
     })
 }
 
@@ -2115,6 +2132,7 @@ impl<C: LeadsTo> Plan<C> {
         self.left.extend(beside);
         self.to_bring = to_bring;
         self.afterwards.extend(next.afterwards);
+        afterwards::only_owed(&mut self.afterwards, &self.changes);
         if let Err(why) = afterwards::in_order(&mut self.afterwards) {
             return Ok(Planned::Refused(why));
         }

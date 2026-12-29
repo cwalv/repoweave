@@ -83,7 +83,7 @@ mod tests {
                 },
             });
             let head = HeadAt::Lone(weave.store("b"));
-            draft.brings(CheckoutAt(b.clone()), head, new, WriteBit::Writable);
+            draft.brings(CheckoutAt(b.clone()), head, new, WriteBit::Writable, &[]);
             Ok(Planned::Plan(draft))
         };
         let writer = weave.writer();

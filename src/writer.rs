@@ -2104,8 +2104,16 @@ impl Run<'_, '_> {
             Way::On | Way::Neither => Vec::new(),
             Way::Back => self.others_on(&doing.entry.pieces(), &became),
         };
+        let afterwards = match way {
+            Way::On => self.owed_of(&doing.entry.afterwards),
+            Way::Back | Way::Neither => doing.entry.afterwards.clone(),
+        };
+        let to_do = doing.afterwards.iter();
+        let to_do = to_do.filter(|it| afterwards.contains(&it.act));
+        let to_do: Vec<_> = to_do.cloned().collect();
         let entry = Entry {
             changes: self.with_folders_that_came(&doing.entry),
+            afterwards,
             git: Vec::new(),
             ended: Some(How {
                 way,
@@ -2119,7 +2127,7 @@ impl Run<'_, '_> {
         let first_stays = self.forget_the_first_of(&entry).err();
         let comes_more = !entry.afterwards.is_empty() || self.has_a_rest(&entry);
         let ended = match way == Way::On && comes_more {
-            true => self.stays(entry, kept, &doing.afterwards),
+            true => self.stays(entry, kept, &to_do),
             false => self.remove_entry(entry, kept),
         }?;
         Ok(Ended {

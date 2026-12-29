@@ -401,7 +401,7 @@ mod tests {
 
     fn brings(weave: &Weave, draft: &mut Draft<CommitId>, to: &CommitId, bit: WriteBit) {
         let head = weave.head_of(&at(weave), "c");
-        draft.brings(at(weave), head, to.clone(), bit);
+        draft.brings(at(weave), head, to.clone(), bit, &[]);
     }
 
     fn undone(weave: &Weave) {
@@ -505,7 +505,7 @@ mod tests {
         let plan = weave.plan(|draft| {
             let head = weave.head_of(&at(&weave), "c");
             let to = next.clone();
-            draft.brings_otherwise(at(&weave), head, to, ReadOnly, otherwise.clone());
+            draft.brings_otherwise(at(&weave), head, to, ReadOnly, &[], otherwise.clone());
             draft.has_files(at(&weave), weave.store("c"), ReadOnly);
         });
         let named = plan.left()[0].to_string();
@@ -535,7 +535,14 @@ mod tests {
         let stays = CommitId::parse(&git(&c, &["rev-parse", "HEAD"])).unwrap();
         let plan = weave.plan(|draft| {
             let head = weave.head_of(&at(&weave), "c");
-            draft.brings_otherwise(at(&weave), head, stays.clone(), ReadOnly, otherwise.clone());
+            draft.brings_otherwise(
+                at(&weave),
+                head,
+                stays.clone(),
+                ReadOnly,
+                &[],
+                otherwise.clone(),
+            );
             draft.has_files(at(&weave), weave.store("c"), ReadOnly);
         });
         write(&weave, &weave.writer(), &plan);

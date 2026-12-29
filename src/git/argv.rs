@@ -361,6 +361,11 @@ impl GitCommand {
         self
     }
 
+    pub(super) fn env_remove(&mut self, key: &str) -> &mut GitCommand {
+        self.command.env_remove(key);
+        self
+    }
+
     /// Hold the setting `key` at `value` for this git and those it starts,
     /// whatever the operator's config says.
     pub(super) fn set_aside(&mut self, key: String, value: &'static str) {

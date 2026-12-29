@@ -114,7 +114,7 @@ mod tests {
                             None
                         );
                     }
-                    draft.brings(at.clone(), on.clone(), to.clone(), WriteBit::Writable);
+                    draft.brings(at.clone(), on.clone(), to.clone(), WriteBit::Writable, &[]);
                     Ok(Planned::Plan(draft))
                 });
                 assert!(matches!(planned, Ok(Planned::Plan(_))), "{planned:?}");

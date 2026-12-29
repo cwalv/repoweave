@@ -87,8 +87,8 @@ even its head could be read. No release reads it or takes it for open, since an
 open entry is a `.json`. rwv never removes one; the person may, once nothing in
 it is wanted any more.
 
-An entry whose plan has something to do afterwards, a tool to run or a branch to
-move at a remote, stays in that folder once it has ended, says so, and lists what
+An entry whose plan has something to do afterwards, a hook of the person's that git
+would run once it's done, a tool to run or a branch to move at a remote, stays in that folder once it has ended, says so, and lists what
 isn't done yet. It keeps nobody from writing. The run holds none of its claims by
 then, but a lock on `<id>.json.running` beside it (`Running::hold_beside`), for
 as long as it works, and a command that meets the entry meanwhile passes it by.
@@ -98,6 +98,11 @@ entry once the person has been told. Where nobody can tell whether the run still
 works, because the filesystem has no advisory locks and the process the file
 names isn't known to be gone, every command names the list with that, and
 nothing removes the entry.
+
+Which hooks are owed follows from what the plan makes and from what the planner says git
+would do for a branch to move so (`By` in `src/plan/afterwards.rs`). Whether the person has
+set one is asked once all is written, for a commit may bring the folder of hooks along, and
+an entry that has ended lists none that isn't set.
 
 A command whose tools make what belongs into its commit is two runs. The first
 lists the command's own next step last (`Does::GoesOn` in

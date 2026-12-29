@@ -2,6 +2,7 @@
 //! stands, and how those come to others in one change.
 
 use crate::manifest::ProjectName;
+use crate::plan::afterwards::By;
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{
     Bytes, Commit, Content, Draft, FileAt, HeadAt, NewCommit, Otherwise, PlannedTree,
@@ -388,7 +389,7 @@ impl<'a> ProjectAt<'a> {
                 });
             }
             let tip = Commit::There(self.tip.clone());
-            self.brings(draft, tip, otherwise);
+            self.brings(draft, tip, &[], otherwise);
             return Ok(Comes::ItsTip);
         }
         let paths: Vec<TreePath> = goes_in.keys().cloned().collect();
@@ -402,15 +403,15 @@ impl<'a> ProjectAt<'a> {
                 pins: Vec::new(),
             },
         });
-        self.brings(draft, new, otherwise);
+        self.brings(draft, new, &[By::Commit], otherwise);
         Ok(Comes::ACommit(paths))
     }
 
     /// The project's own checkout is one a person writes in, whatever the roles of
     /// its members.
-    fn brings(&self, draft: &mut Draft<Commit>, to: Commit, otherwise: Otherwise) {
+    fn brings(&self, draft: &mut Draft<Commit>, to: Commit, by: &[By], otherwise: Otherwise) {
         let (at, head) = (self.at.clone(), self.head.clone());
-        draft.brings_otherwise(at, head, to, WriteBit::Writable, otherwise);
+        draft.brings_otherwise(at, head, to, WriteBit::Writable, by, otherwise);
     }
 
     /// Each path that the move of the branch changed, as it still stands.
