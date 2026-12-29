@@ -1502,20 +1502,28 @@ impl Run<'_, '_> {
         }
     }
 
-    /// Every commit the entry goes from or to is held where it is, so that it
-    /// can go on, go back, and be taken back later, and so is what a remote loses
-    /// afterwards.
+    /// What the entry needs and nothing else would keep is held where it is, so that
+    /// it can go on, go back, and be taken back later, and so is what a remote loses
+    /// afterwards. A store that it needs nothing of is left alone.
     fn hold(&self, entry: &Entry) -> Result<(), VcsError> {
         let clones = entry.changes.iter().filter_map(clone_of);
         let go: BTreeSet<PathBuf> = clones.flat_map(OfClone::stores).collect();
         for store in entry.head.needs.stores.difference(&go) {
-            let text = format!("rwv holds what {} needs", entry.id());
-            self.hold_in(store, entry, &text)?;
+            let (commits, beside) = self.to_hold(store, entry);
+            if !commits.is_empty() || !beside.is_empty() {
+                let text = format!("rwv holds what {} needs", entry.id());
+                self.hold_these(store, &commits, &beside, &text)?;
+            }
         }
         Ok(())
     }
 
-    fn hold_in(&self, store: &Path, entry: &Entry, text: &str) -> Result<(), VcsError> {
+    /// The commits of `store`, and the texts that no commit has.
+    fn to_hold<'e>(
+        &self,
+        store: &Path,
+        entry: &'e Entry,
+    ) -> (BTreeSet<CommitId>, BTreeSet<&'e str>) {
         let pieces = entry.pieces();
         let of_store = pieces.iter().filter_map(Piece::as_ref);
         let of_store = of_store.filter(|it| it.at.store().0 == store);
@@ -1525,23 +1533,35 @@ impl Run<'_, '_> {
         let stays = checkouts.clone().flat_map(ends);
         let linked = entry.changes.iter().filter_map(linked_of);
         let linked = linked.filter(|it| it.store.0 == store);
-        let stays = stays.chain(linked.map(|it| Some(it.on().commit.clone())));
-        let commits = of_store
-            .flat_map(|it| [it.from.clone(), it.to.clone()])
+        let (go, come): (Vec<_>, Vec<_>) = linked.partition(|it| it.is_taken_away());
+        let stays = stays.chain(go.iter().map(|it| Some(it.on().commit.clone())));
+        // One that comes keeps its commit itself, from before the entry stands, also for
+        // a branch that comes after it. Where it's gone all the same there is nothing to
+        // lose.
+        let keeps = |it: &&&OfLinked| {
+            let (which, on) = (it.which.as_ref(), &it.on().commit);
+            let record = self.store_now(it, entry.id());
+            which.is_some_and(|which| self.writer.untouched.keeps(&record, &which.id, on))
+        };
+        let come: BTreeSet<_> = come
+            .iter()
+            .filter(keeps)
+            .filter_map(|it| it.branch())
+            .collect();
+        let is_its = |at: &RefAt| matches!(at, RefAt::Branch(at) if come.contains(at));
+        let ends =
+            of_store.flat_map(|it| [it.from.clone(), it.to.clone().filter(|_| !is_its(&it.at))]);
+        let acts = entry.afterwards.iter();
+        let commits = ends
             .chain(stays)
             .flatten()
-            .chain(
-                entry
-                    .afterwards
-                    .iter()
-                    .flat_map(|act| act.commits_in(store)),
-            )
+            .chain(acts.flat_map(|act| act.commits_in(store)))
             .collect();
         let beside = checkouts
             .flat_map(OfCheckout::texts_beside)
             .map(|text| text.id.as_str())
             .collect();
-        self.hold_these(store, &commits, &beside, text)
+        (commits, beside)
     }
 
     fn hold_these(
@@ -2329,7 +2349,9 @@ impl Run<'_, '_> {
         }
         let text = entry.text(&self.entries.root);
         let text = text.map_err(|e| format!("{e:#}"))?;
-        self.hold_in(&entry.kept_in, entry, &String::from_utf8_lossy(&text))
+        let (commits, beside) = self.to_hold(&entry.kept_in, entry);
+        let text = String::from_utf8_lossy(&text);
+        self.hold_these(&entry.kept_in, &commits, &beside, &text)
             .map_err(|e| format!("{e:#}"))
     }
 }

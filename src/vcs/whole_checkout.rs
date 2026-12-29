@@ -76,6 +76,9 @@ pub trait WholeCheckouts {
     /// The file that keeps every VCS command from clearing the record `id` away.
     fn lock_of(&self, store: &StoreAt, id: &str) -> PathBuf;
 
+    /// Whether the record `id` alone keeps `commit`, whatever branch it's on.
+    fn keeps(&self, store: &StoreAt, id: &str, commit: &CommitId) -> bool;
+
     /// The record of the checkout at `lies`, by what each says of the other.
     fn record_of(&self, lies: &Path) -> Result<Option<PathBuf>, VcsError>;
 

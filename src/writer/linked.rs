@@ -306,7 +306,11 @@ impl Run<'_, '_> {
         }
         let (at, lies) = (at.display(), lies.display());
         let why = format!("it stands neither at {at} nor at {lies}");
-        Ok(Stands::OutOfReach(why))
+        // Of one that comes nothing is lost with all of it taken back.
+        Ok(match it.is_taken_away() {
+            true => Stands::OutOfReach(why),
+            false => Stands::Theirs(why),
+        })
     }
 
     /// Whether it's on what it's to be on, and that is there: a new branch is made
@@ -726,6 +730,7 @@ impl Run<'_, '_> {
 mod tests {
     #[cfg(unix)]
     mod at_once;
+    mod held;
 
     use super::*;
     use crate::path_spelling::native_relative;

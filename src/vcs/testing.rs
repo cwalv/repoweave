@@ -742,6 +742,10 @@ impl crate::vcs::WholeCheckouts for FakeVcs {
         store.0.clone()
     }
 
+    fn keeps(&self, _store: &crate::whose::change::StoreAt, _id: &str, _commit: &CommitId) -> bool {
+        false
+    }
+
     fn record_of(&self, _lies: &Path) -> Result<Option<PathBuf>, VcsError> {
         unsupported("record_of")
     }

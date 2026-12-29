@@ -157,6 +157,12 @@ impl WholeCheckouts for GitVcs {
         record(store, id).join(LOCKED)
     }
 
+    /// By the log of its HEAD, which git writes unless it's told to keep none.
+    fn keeps(&self, store: &StoreAt, id: &str, commit: &CommitId) -> bool {
+        let log = std::fs::read_to_string(record(store, id).join("logs/HEAD"));
+        log.is_ok_and(|log| log.contains(commit.as_str()))
+    }
+
     fn record_of(&self, lies: &Path) -> Result<Option<PathBuf>, VcsError> {
         let Some(record) = leads_from(lies)?.map(|at| plain(&at)) else {
             return Ok(None);
