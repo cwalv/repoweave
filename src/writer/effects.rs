@@ -19,6 +19,11 @@ pub trait Watch {
 
     /// They have answered, or couldn't be asked.
     fn after_hooks(&self) {}
+
+    /// The entry is closed, nothing is held here any more, and what comes
+    /// afterwards is about to begin, which may take long. Not called where nothing
+    /// does.
+    fn let_go(&self) {}
 }
 
 pub struct Unwatched;
@@ -57,6 +62,10 @@ impl<'a> Effects<'a> {
         let answered = asked();
         self.watch.after_hooks();
         answered
+    }
+
+    pub(super) fn let_go(&self) {
+        self.watch.let_go();
     }
 
     pub(super) fn git_runs(&self, process: u32) {

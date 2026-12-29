@@ -720,6 +720,7 @@ enum Leads<C> {
 enum Asked<C> {
     Tool(Tool),
     Remote(RemoteBranchAt, Sent<C>),
+    GoesOn,
 }
 
 impl<C: LeadsTo> Draft<C> {
@@ -736,6 +737,14 @@ impl<C: LeadsTo> Draft<C> {
     pub fn runs(&mut self, tool: Tool, by_hand: &str, only_if: Vec<Ground<C>>) {
         let asked = Asked::Tool(tool);
         self.acts.push((asked, by_hand.to_owned(), only_if));
+    }
+
+    /// Have the command go on once the tools have run, with a plan it makes then
+    /// and [names](crate::writer::Typed::goes_on_from) this one in. Where it's cut
+    /// short before that is written, `by_hand` is what a person types.
+    pub fn goes_on(&mut self, by_hand: &str) {
+        let act = (Asked::GoesOn, by_hand.to_owned(), Vec::new());
+        self.acts.push(act);
     }
 
     /// Have the remote's branch `at` led to `to`, as [`runs`](Self::runs). That
@@ -1065,7 +1074,9 @@ fn following<C: LeadsTo>(
             Err(why) => return Ok(Planned::Refused(why)),
         }
     }
-    afterwards::in_order(&mut afterwards);
+    if let Err(why) = afterwards::in_order(&mut afterwards) {
+        return Ok(Planned::Refused(why));
+    }
     let (relies_on, by_the_one_before) = asking.relied_on();
     left.extend(left_beside(asking, &changes));
     let plan = Plan {
@@ -1137,6 +1148,7 @@ fn act<C: LeadsTo>(
             }
             Does::Remote(AtRemote { at, from, to })
         }
+        Asked::GoesOn => Does::GoesOn,
     };
     let mut grounds = Vec::new();
     for ground in only_if {
@@ -1714,7 +1726,9 @@ impl<C: LeadsTo> Plan<C> {
         self.left.retain(|left| !on_the_way.contains(left));
         self.left.extend(left_beside(weave, &self.changes));
         self.afterwards.extend(next.afterwards);
-        afterwards::in_order(&mut self.afterwards);
+        if let Err(why) = afterwards::in_order(&mut self.afterwards) {
+            return Ok(Planned::Refused(why));
+        }
         Ok(match clash(weave, &self.changes)? {
             Some(why) => Planned::Refused(why),
             None => {

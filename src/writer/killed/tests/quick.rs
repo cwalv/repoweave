@@ -125,6 +125,31 @@ mod tests {
         });
     }
 
+    /// Between the two steps, once the second's entry is out, and once that has
+    /// ended.
+    #[test]
+    fn two_steps_killed_at_a_few_effects_are_named_or_through() {
+        use goes_on::tests::{both_steps, Across, Came, TwoSteps};
+        in_files(|template| {
+            let dir = crate::tempdir().unwrap();
+            let weave = template.copied(&dir.path().join("weave"));
+            let effects = Names::default();
+            both_steps(&weave, &Across::of(&effects)).this.unwrap();
+            let names = effects.0.into_inner();
+            let last = |what: &str| names.iter().rposition(|one| one == what).unwrap() + 1;
+            for (n, came) in [
+                (last("run a tool") + 2, Came::ToItsFirst),
+                (last("write the entry") + 1, Came::Through),
+                (last("say that it's through"), Came::Through),
+                (last("say that it's through") + 1, Came::Through),
+            ] {
+                let two = TwoSteps::of(template);
+                assert!(two.killed(Deed::TwoSteps, n), "{n}");
+                assert_eq!(two.ends(&format!("effect {n}")), came, "{n}: {names:?}");
+            }
+        });
+    }
+
     #[test]
     fn what_a_kill_at_a_few_effects_leaves_undone_is_named() {
         let (_dir, template) = afterwards::tests::with_remotes(&[]);

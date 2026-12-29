@@ -1,5 +1,6 @@
 //! What happens once a plan is written: a person's tools, then branches at
-//! remotes. Each act stands by itself, and none is ever taken back.
+//! remotes, or else the command's own next step. Each act stands by itself, and
+//! none is ever taken back.
 
 use super::{side, Commit, LeadsTo};
 use crate::vcs::{CommitId, RemoteHandle};
@@ -25,6 +26,9 @@ pub struct Act<C = CommitId> {
 pub enum Does<C = CommitId> {
     Tool(Tool),
     Remote(AtRemote<C>),
+    /// The command plans once more, for what the tools make belongs into it. The
+    /// writer never does this one.
+    GoesOn,
 }
 
 /// A program of the person's, looked up on `PATH`.
@@ -102,6 +106,7 @@ impl<C> Afterwards<C> {
                 from: it.from.map(commit),
                 to: it.to.map(commit),
             }),
+            Does::GoesOn => Does::GoesOn,
         };
         let ground = |ground| match ground {
             Ground::Written(thing) => Ground::Written(thing),
@@ -125,9 +130,24 @@ impl<C> Afterwards<C> {
     }
 }
 
-/// Tools first: what one makes may be what a remote is told of.
-pub(super) fn in_order<C>(afterwards: &mut [Afterwards<C>]) {
-    afterwards.sort_by_key(|it| matches!(it.act.does, Does::Remote(_)));
+/// Tools first: what one makes may be what a remote is told of. An error where a
+/// command that goes on would have more to do before that than run tools.
+pub(super) fn in_order<C: LeadsTo>(afterwards: &mut [Afterwards<C>]) -> Result<(), String> {
+    afterwards.sort_by_key(|it| match it.act.does {
+        Does::Tool(_) => 0,
+        Does::Remote(_) => 1,
+        Does::GoesOn => 2,
+    });
+    match afterwards {
+        [.., before, last]
+            if last.act.does == Does::GoesOn && !matches!(before.act.does, Does::Tool(_)) =>
+        {
+            Err(format!(
+                "the command goes on after this, and so this belongs to what it does then: {before}"
+            ))
+        }
+        _ => Ok(()),
+    }
 }
 
 fn tip<C: LeadsTo>(of: &C) -> Commit {
@@ -161,6 +181,7 @@ impl<C: LeadsTo> fmt::Display for Act<C> {
         match &self.does {
             Does::Tool(tool) => tool.fmt(f),
             Does::Remote(it) => it.fmt(f),
+            Does::GoesOn => f.write_str("go on with the rest of the command"),
         }
     }
 }
@@ -230,6 +251,47 @@ mod tests {
         ] {
             assert!(said.contains(&line), "{line}\n{said}");
         }
+    }
+
+    #[test]
+    fn a_command_goes_on_last_after_nothing_but_tools() {
+        let (_dir, weave) = weave();
+        let writer = weave.writer();
+        let asks = |kinds: &'static [ActKind], times: usize| {
+            let asked = planned(&writer.snapshot(), &|_, mut draft: Draft<CommitId>| {
+                for _ in 0..times {
+                    draft.goes_on("type it");
+                }
+                weave.sample_acts(kinds, &mut draft);
+                Ok(Planned::Plan(draft))
+            });
+            asked.unwrap()
+        };
+        let plan = |asked| match asked {
+            Planned::Plan(plan) => plan,
+            other => panic!("{other:?}"),
+        };
+        let why = |asked| match asked {
+            Planned::Refused(why) => why,
+            other => panic!("{other:?}"),
+        };
+        let goes_on = plan(asks(&[ActKind::Tool], 1));
+        let does = goes_on.afterwards().iter().map(|it| &it.act.does);
+        assert!(matches!(
+            does.collect::<Vec<_>>()[..],
+            [Does::Tool(_), Does::Tool(_), Does::GoesOn]
+        ));
+        let sends = why(asks(&[ActKind::Remote], 1));
+        assert!(sends.contains("at the remote"), "{sends}");
+        let twice = why(asks(&[], 2));
+        assert!(twice.contains("goes on after this"), "{twice}");
+
+        let next = crate::plan::Following {
+            plan: plan(asks(&[ActKind::Remote], 0)),
+            by_the_one_before: Vec::new(),
+        };
+        let both = goes_on.and(&writer.snapshot(), next).unwrap();
+        assert!(why(both).contains("at the remote"));
     }
 
     #[test]

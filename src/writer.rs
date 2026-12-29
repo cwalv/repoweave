@@ -45,7 +45,7 @@ use crate::vcs::{
 use crate::whose::change::{CheckoutAt, PathAt, RefAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
 use crate::workspace::WeaveRoot;
-use afterwards::{After, AtWork, ToDo};
+use afterwards::{After, AtWork, GoesOn, ToDo};
 use aside::{Aside, Swap};
 use bits::OfRest;
 pub use by_word::{Blocked, ByWord, InTheWay, Kept, Stays, Was};
@@ -97,6 +97,9 @@ pub struct Typed {
     /// The store that keeps the entry once it has ended.
     pub kept_in: StoreAt,
     pub takes_back: Option<String>,
+    /// The run this command [goes on](GoesOn) from, which the one that writes this
+    /// is the rest of.
+    pub goes_on_from: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,6 +164,8 @@ pub struct Went<T = Option<Ended>> {
     /// What the last plan did without, also where it changed nothing.
     pub left: Vec<Left>,
     pub this: Outcome<T>,
+    /// Where the plan has the command go on, and it can.
+    pub goes_on: Option<GoesOn>,
 }
 
 #[derive(Debug)]
@@ -384,11 +389,17 @@ impl<'a> Writer<'a> {
 
     /// The entries that stand open, for a command that needs nothing in them,
     /// and those that have ended and [owe](Self::owed_by) something nobody is
-    /// known to do.
+    /// known to do. One that another goes on from is that one's to tell of.
     pub fn open(&self) -> std::io::Result<Open> {
         let mut open = self.entries().open()?;
         let entries = &mut open.entries;
-        entries.retain(|entry| entry.ended.is_none() || self.at_work(entry) != AtWork::Yes);
+        let stood_for = entries.iter().filter_map(|it| it.goes_on_from.clone());
+        let stood_for: BTreeSet<String> = stood_for.collect();
+        entries.retain(|entry| {
+            let is_told_of =
+                || !stood_for.contains(entry.id()) && self.at_work(entry) != AtWork::Yes;
+            entry.ended.is_none() || is_told_of()
+        });
         Ok(open)
     }
 
@@ -517,11 +528,16 @@ impl<'a> Writer<'a> {
             })
         });
         run.let_go_of(laid);
-        if let Ok(Some(ended)) = &mut this {
-            run.do_afterwards(ended);
+        let goes_on = match &mut this {
+            Ok(Some(ended)) => run.do_afterwards(ended),
+            _ => None,
+        };
+        Went {
+            before,
+            left: plan.left().to_vec(),
+            this,
+            goes_on,
         }
-        let left = plan.left().to_vec();
-        Went { before, left, this }
     }
 
     /// Make so what `planner` plans of the weave. Where something moved between
@@ -540,6 +556,7 @@ impl<'a> Writer<'a> {
                 before,
                 left: Vec::new(),
                 this: Err(why),
+                goes_on: None,
             };
         }
         let (mut moved, mut made) = (false, Made::default());
@@ -559,6 +576,7 @@ impl<'a> Writer<'a> {
                             before,
                             left,
                             this: Err(why),
+                            goes_on: None,
                         };
                     }
                 },
@@ -587,10 +605,16 @@ impl<'a> Writer<'a> {
             });
             if moved || !matches!(this, Err(NotWritten::Moved(_))) {
                 run.let_go_of(laid);
-                if let Ok(Planned::Plan(Some(ended))) = &mut this {
-                    run.do_afterwards(ended);
-                }
-                return Went { before, left, this };
+                let goes_on = match &mut this {
+                    Ok(Planned::Plan(Some(ended))) => run.do_afterwards(ended),
+                    _ => None,
+                };
+                return Went {
+                    before,
+                    left,
+                    this,
+                    goes_on,
+                };
             }
             moved = true;
         }
@@ -626,6 +650,11 @@ impl<'a> Writer<'a> {
                 )));
             }
             writes.stores.insert(kept_in);
+            // Whoever comes upon the first then comes upon this one too.
+            if let Some(first) = &typed.goes_on_from {
+                let first = self.entries().one(first).map_err(refused)?;
+                first.iter().for_each(|it| writes.add(&it.head.needs));
+            }
         }
         let mut looks = looked_at(plan.relies_on());
         looks.add(&writes);
@@ -684,6 +713,7 @@ impl<'a> Writer<'a> {
             relies_on: plan.relies_on().iter().map(ToString::to_string).collect(),
             left: plan.left().iter().map(ToString::to_string).collect(),
             afterwards: plan.afterwards().iter().map(|it| it.act.clone()).collect(),
+            goes_on_from: typed.goes_on_from.clone(),
             git: Vec::new(),
             called_off: false,
             ended: None,
@@ -1193,8 +1223,21 @@ impl Run<'_, '_> {
         }
     }
 
+    /// One that goes on from another ends before it, and where it goes on that
+    /// other is through and told of no more.
     fn end_all(&self, open: Vec<Entry>, ended: &mut Vec<Ended>) -> Outcome<()> {
-        for entry in open {
+        let goes_on = |entry: &Entry| entry.goes_on_from.is_some();
+        let (rests, others): (Vec<_>, Vec<_>) = open.into_iter().partition(goes_on);
+        let first_of: BTreeMap<_, _> = rests
+            .iter()
+            .map(|it| (it.goes_on_from.clone(), it.id().to_owned()))
+            .collect();
+        for entry in rests.into_iter().rev().chain(others) {
+            let rest = first_of.get(&Some(entry.id().to_owned()));
+            let is_through = |it: &Ended| Some(&it.id) == rest && it.way == Way::On;
+            if ended.iter().any(is_through) {
+                continue;
+            }
             if self.has_ended(&entry, ended)? {
                 continue;
             }
@@ -1988,10 +2031,19 @@ impl Run<'_, '_> {
             ..doing.entry.clone()
         };
         let kept = self.keep(&entry).map(|()| StoreAt(entry.kept_in.clone()));
-        match way == Way::On && (!entry.afterwards.is_empty() || self.has_a_rest(&entry)) {
+        if kept.is_err() && way == Way::On && entry.goes_on_from.is_some() {
+            let _ = self.write_over(&entry);
+        }
+        let first_stays = self.forget_the_first_of(&entry).err();
+        let comes_more = !entry.afterwards.is_empty() || self.has_a_rest(&entry);
+        let ended = match way == Way::On && comes_more {
             true => self.stays(entry, kept, &doing.afterwards),
             false => self.remove_entry(entry, kept),
-        }
+        }?;
+        Ok(Ended {
+            file_stays: ended.file_stays.or(first_stays),
+            ..ended
+        })
     }
 
     fn others_on(&self, pieces: &[Piece], became: &[Became]) -> Vec<String> {

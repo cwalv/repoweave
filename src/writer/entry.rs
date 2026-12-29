@@ -51,6 +51,9 @@ pub struct Entry {
     /// In the file of one that has ended, those of them that aren't done.
     #[serde(with = "spelled_acts")]
     pub(crate) afterwards: Vec<Act>,
+    /// The run whose command goes on with this one, which is through once this
+    /// one has gone on.
+    pub(super) goes_on_from: Option<String>,
     pub(super) git: Vec<HeldByGit>,
     /// The person stopped it, so whoever finds it goes back first.
     pub(super) called_off: bool,
@@ -677,6 +680,9 @@ enum SpelledAct {
         rewritten: bool,
         by_hand: String,
     },
+    GoesOn {
+        by_hand: String,
+    },
 }
 
 impl From<Act> for SpelledAct {
@@ -697,6 +703,7 @@ impl From<Act> for SpelledAct {
                 rewritten: matches!(to, Sent::Over(_)),
                 by_hand,
             },
+            Does::GoesOn => Self::GoesOn { by_hand },
         }
     }
 }
@@ -737,6 +744,10 @@ impl From<SpelledAct> for Act {
                     by_hand,
                 }
             }
+            SpelledAct::GoesOn { by_hand } => Self {
+                does: Does::GoesOn,
+                by_hand,
+            },
         }
     }
 }
@@ -1132,6 +1143,11 @@ impl Entries {
         self.dir().join(format!("{id}.json"))
     }
 
+    pub(super) fn one(&self, id: &str) -> std::io::Result<Option<Entry>> {
+        let open = self.open()?.entries;
+        Ok(open.into_iter().find(|entry| entry.id() == id))
+    }
+
     /// Oldest first.
     pub(crate) fn open(&self) -> std::io::Result<Open> {
         let names = match std::fs::read_dir(self.dir()) {
@@ -1413,6 +1429,7 @@ mod tests {
             relies_on: vec!["something".to_owned()],
             left: Vec::new(),
             afterwards: acts(),
+            goes_on_from: Some("0000000000006-0badcafe".to_owned()),
             git: Vec::new(),
             called_off: false,
             ended: None,
@@ -1441,6 +1458,7 @@ mod tests {
         let by_hand = || "rwv push".to_owned();
         std::iter::once(tool)
             .chain(sent)
+            .chain([Does::GoesOn])
             .map(|does| Act {
                 does,
                 by_hand: by_hand(),
@@ -1532,6 +1550,7 @@ mod tests {
         assert!(read.afterwards.iter().all(|act| match &act.does {
             Does::Tool(tool) => tool.dir == moved.join("web"),
             Does::Remote(it) => it.at.store.0 == there,
+            Does::GoesOn => true,
         }));
         assert!(read.head.is_elsewhere(&outside, moved));
         assert!(!read.head.is_elsewhere(&there, moved));

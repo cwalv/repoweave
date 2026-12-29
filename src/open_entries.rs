@@ -247,6 +247,7 @@ mod tests {
                 workspace: weave.root.clone(),
                 kept_in: store.clone(),
                 takes_back: None,
+                goes_on_from: None,
             };
             let vcs = crate::vcs::project_vcs();
             let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -305,6 +306,7 @@ mod tests {
             workspace: weave.root.clone(),
             kept_in: store,
             takes_back: None,
+            goes_on_from: None,
         };
         let tool = Tool {
             program: "a-tool".to_owned(),

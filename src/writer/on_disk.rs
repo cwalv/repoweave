@@ -67,7 +67,7 @@ pub(crate) mod sample {
         Linked: Change::Linked(_),
         Bits: Change::Bits(_),
     );
-    kinds!(ActKind of Does: Tool: Does::Tool(_), Remote: Does::Remote(_));
+    kinds!(ActKind of Does: Tool: Does::Tool(_) | Does::GoesOn, Remote: Does::Remote(_));
 
     /// The path in a line of `ls-files -s`.
     fn listed_path(line: &str) -> TreePath {
@@ -733,6 +733,7 @@ next = 0
                     let has = self.origin_has(clone.to_str().unwrap(), it.at.branch.as_str());
                     has == it.to.commit().map(ToString::to_string)
                 }
+                Does::GoesOn => false,
             }
         }
 
@@ -1314,6 +1315,7 @@ next = 0
                 workspace: self.dir.clone(),
                 kept_in: self.store("a"),
                 takes_back: None,
+                goes_on_from: None,
             }
         }
 
@@ -1387,6 +1389,7 @@ next = 0
             Went {
                 before: went.before,
                 left: went.left,
+                goes_on: went.goes_on,
                 this: went.this.map(|planned| match planned {
                     Planned::Plan(ended) => ended,
                     other => panic!("{other:?}"),

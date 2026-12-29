@@ -253,6 +253,7 @@ impl<'a> Project<'a> {
             workspace: self.ctx.active_path().to_path_buf(),
             kept_in: self.store.clone(),
             takes_back: None,
+            goes_on_from: None,
         };
         written(&writer, &typed, &look).map_err(|why| ledger.why_stopped(why))
     }

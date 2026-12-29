@@ -42,6 +42,23 @@ pub(super) enum AtWork {
     CantTell(String),
 }
 
+/// A command between two of its steps. While it has this, no other command says
+/// a word of the first; let go of before [`Writer::through`] or the end of the
+/// step that [names](super::Typed::goes_on_from) it, as by a kill, the next one
+/// names what is owed.
+#[must_use]
+#[derive(Debug)]
+pub struct GoesOn {
+    id: String,
+    _running: Option<Running>,
+}
+
+impl GoesOn {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
 /// What this run has to do once it has let go of its claims.
 pub(super) struct ToDo {
     entry: Entry,
@@ -65,7 +82,7 @@ impl Act {
                 let both = [it.from.as_ref(), it.to.commit()];
                 both.into_iter().flatten().cloned().collect()
             }
-            Does::Remote(_) | Does::Tool(_) => Vec::new(),
+            Does::Remote(_) | Does::Tool(_) | Does::GoesOn => Vec::new(),
         }
     }
 
@@ -79,16 +96,20 @@ impl Act {
                 at.store = StoreAt(spelled(at.store.0));
                 Does::Remote(AtRemote { at, from, to })
             }
+            Does::GoesOn => Does::GoesOn,
         };
         Self { does, ..self }
     }
 }
 
 impl Entry {
+    fn went_on(&self) -> bool {
+        self.ended.as_ref().is_some_and(|how| how.way == Way::On)
+    }
+
     /// Whether anything was to come after it.
     fn owes(&self) -> bool {
-        let went_on = |how: &super::entry::How| how.way == Way::On;
-        self.ended.as_ref().is_some_and(went_on) && !self.afterwards.is_empty()
+        self.went_on() && !self.afterwards.is_empty()
     }
 
     fn owed(&self, why: &str, did: fn(String) -> Did) -> Vec<After> {
@@ -134,6 +155,11 @@ impl Writer<'_> {
         }
     }
 
+    /// The command has nothing more to write, so what it goes on from is through.
+    pub fn through(&self, goes_on: GoesOn) -> Result<(), String> {
+        self.run().owes_nothing(&goes_on.id)
+    }
+
     /// What `entry`, whose run has ended, lists that nobody is known to do.
     pub fn owed_by(&self, entry: &Entry) -> Vec<After> {
         match self.at_work(entry) {
@@ -145,8 +171,12 @@ impl Writer<'_> {
 
     pub(super) fn at_work(&self, entry: &Entry) -> AtWork {
         let file = self.entries().file_of(entry.id());
+        let is_this_one = |who: &crate::liveness::Who| {
+            who.pid == std::process::id() && who.host == crate::liveness::host()
+        };
         let named = match Running::asks_beside(&file) {
             Runs::Yes(_) => return AtWork::Yes,
+            Runs::Unknown(Some(who)) if is_this_one(&who) => return AtWork::Yes,
             Runs::No => return AtWork::No,
             Runs::Unknown(named) => named,
         };
@@ -226,24 +256,34 @@ impl Run<'_, '_> {
     }
 
     /// Do what `ended` owes, one after the other. An act whose end can't be
-    /// noted is named after a kill though it was done.
-    pub(super) fn do_afterwards(&self, ended: &mut Ended) {
-        let Some(to_do) = self.to_do_of(&ended.id) else {
-            return;
-        };
+    /// noted is named after a kill though it was done. What the command itself is
+    /// to do stays owed, and is the command's from then on.
+    pub(super) fn do_afterwards(&self, ended: &mut Ended) -> Option<GoesOn> {
         let ToDo {
             entry: mut owed,
             afterwards,
             running,
-        } = to_do;
+        } = self.to_do_of(&ended.id)?;
+        if !afterwards.is_empty() {
+            self.effects.let_go();
+        }
         for (n, it) in afterwards.iter().enumerate() {
-            ended.afterwards[n].did = self.does(it, &ended.told);
+            let Some(did) = self.does(it, &ended.told) else {
+                ended.afterwards.truncate(n);
+                ended.file_stays = Some("the command goes on".to_owned());
+                return Some(GoesOn {
+                    id: ended.id.clone(),
+                    _running: running,
+                });
+            };
+            ended.afterwards[n].did = did;
             if ended.afterwards[n].did == Did::Done {
                 owed.afterwards = ended.owed().map(|after| after.act.clone()).collect();
                 let _ = self.write_over(&owed);
             }
         }
         self.delete_for(&owed, running, ended);
+        None
     }
 
     /// Whether something of `entry`, which has ended, is still to be deleted or
@@ -286,17 +326,19 @@ impl Run<'_, '_> {
         Some(all.swap_remove(n))
     }
 
-    fn does(&self, it: &Afterwards, told: &[Told]) -> Did {
+    /// `None` for what isn't the writer's to do.
+    fn does(&self, it: &Afterwards, told: &[Told]) -> Option<Did> {
         let stopped = || (self.writer.stopped)();
         if stopped() {
-            return Did::Not("it was stopped".to_owned());
+            return Some(Did::Not("it was stopped".to_owned()));
         }
         for ground in &it.only_if {
             if let Err(why) = self.stands_on(ground, told) {
-                return Did::Not(why);
+                return Some(Did::Not(why));
             }
         }
-        match &it.act.does {
+        Some(match &it.act.does {
+            Does::GoesOn => return None,
             Does::Tool(tool) => match self.effects.make("run a tool", |by| disk::run(by, tool)) {
                 Ok(()) => Did::Done,
                 Err(_) if stopped() => Did::Not("it was stopped".to_owned()),
@@ -318,7 +360,7 @@ impl Run<'_, '_> {
                     Err(e) => Did::Not(format!("{e:#}")),
                 }
             }
-        }
+        })
     }
 
     fn stands_on(&self, ground: &Ground, told: &[Told]) -> Result<(), String> {
@@ -391,6 +433,7 @@ impl Run<'_, '_> {
         if at_work == AtWork::Yes {
             return None;
         }
+        let first_stays = self.forget_the_first_of(entry).err();
         let still_aside = self.asides_left_by(entry, kept.is_ok());
         let by_word = matches!(&entry.ended, Some(how) if how.way == Way::Neither);
         let deletes = self.has_a_rest(entry);
@@ -424,7 +467,7 @@ impl Run<'_, '_> {
         };
         Some(Ended {
             afterwards,
-            file_stays,
+            file_stays: file_stays.or(first_stays),
             still_aside,
             ..super::ended(entry, kept)
         })
@@ -436,6 +479,28 @@ impl Run<'_, '_> {
             Ok(_) => self.clears(&beside, "say that it's through"),
             Err(_) => Ok(()),
         }
+    }
+
+    /// Where `entry` went on, the run it goes on from is through. Whoever comes
+    /// before this is done finds `entry` ended, and does it.
+    pub(super) fn forget_the_first_of(&self, entry: &Entry) -> Result<(), String> {
+        match &entry.goes_on_from {
+            Some(first) if entry.went_on() => self.owes_nothing(first),
+            _ => Ok(()),
+        }
+    }
+
+    /// The entry of `id` stays only for what is still to be deleted.
+    fn owes_nothing(&self, id: &str) -> Result<(), String> {
+        let Some(mut entry) = self.entries.one(id).map_err(|e| format!("{e:#}"))? else {
+            return Ok(());
+        };
+        if self.to_delete(&entry).is_empty() {
+            return self.forget(id);
+        }
+        entry.afterwards.clear();
+        self.write_over(&entry)?;
+        self.remove_beside(id)
     }
 
     /// The entry last: while it stands, somebody comes to clear both.
@@ -470,14 +535,15 @@ impl fmt::Display for After {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan::afterwards::Sent;
+    use crate::owned_state::LedgerClaim;
+    use crate::plan::afterwards::{Sent, Tool};
     use crate::plan::{planned, Draft, Plan, Planned};
     use crate::vcs::CommitId;
     use crate::whose::change::{CheckoutAt, PathAt, Thing};
     use crate::writer::effects::Watch;
-    use crate::writer::on_disk::sample::{git, ActKind, Weave};
-    use crate::writer::NotWritten;
-    use std::cell::Cell;
+    use crate::writer::on_disk::sample::{git, text, ActKind, Kind, Weave};
+    use crate::writer::{NotWritten, Typed};
+    use std::cell::{Cell, RefCell};
 
     fn made(storage: &[&str]) -> (tempfile::TempDir, Weave) {
         let dir = crate::tempdir().unwrap();
@@ -817,6 +883,236 @@ mod tests {
             };
             weave.ran().contains(tool.args.last().unwrap())
         }));
+    }
+
+    const AGAIN: &str = "type all of it again";
+
+    fn goes_on_after(weave: &Weave, tools: &[Tool]) -> Plan {
+        weave.plan(|draft| {
+            draft.goes_on(AGAIN);
+            draft.writes(weave.file("made"), text("made"));
+            for tool in tools {
+                draft.runs(tool.clone(), AGAIN, Vec::new());
+            }
+        })
+    }
+
+    fn between(weave: &Weave) -> GoesOn {
+        let plan = goes_on_after(weave, &[weave.tool("first")]);
+        let went = weave.writer().write(&plan, &weave.typed("write"));
+        assert_eq!(went.this.unwrap().unwrap().owed().count(), 0);
+        went.goes_on.unwrap()
+    }
+
+    fn goes_on_from(weave: &Weave, goes_on: &GoesOn) -> Typed {
+        Typed {
+            goes_on_from: Some(goes_on.id().to_owned()),
+            ..weave.typed("write")
+        }
+    }
+
+    /// What the next command names, which is then told to the person.
+    fn named_next(weave: &Weave) -> Vec<String> {
+        let writer = weave.writer();
+        let went = weave.next(&writer);
+        assert!(went.this.unwrap().is_some());
+        let named = went.before.iter().flat_map(Ended::owed);
+        let named = named.map(ToString::to_string).collect();
+        went.before
+            .iter()
+            .for_each(|ended| writer.told(ended).unwrap());
+        named
+    }
+
+    fn only_the_rest_is_named(weave: &Weave) {
+        let named = named_next(weave);
+        assert_eq!(named.len(), 1, "{named:?}");
+        assert!(named[0].starts_with("go on with the rest of the command: "));
+        assert!(named[0].contains(AGAIN), "{named:?}");
+        assert_eq!(named_next(weave), Vec::<String>::new());
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn the_commands_next_step_is_its_own_and_nobody_names_it_while_it_is_at_work() {
+        let (_dir, weave) = made(&[]);
+        let goes_on = between(&weave);
+        assert_eq!(weave.ran(), ["first"]);
+        for _ in 0..2 {
+            assert_eq!(named_next(&weave), Vec::<String>::new());
+        }
+        assert!(weave.writer().open().unwrap().entries.is_empty());
+        assert_eq!(weave.entry_files().len(), 1);
+        drop(goes_on);
+        only_the_rest_is_named(&weave);
+        assert_eq!(weave.ran(), ["first"]);
+    }
+
+    #[test]
+    fn a_second_step_that_is_written_ends_the_first_with_it() {
+        let (_dir, weave) = made(&[]);
+        let goes_on = between(&weave);
+        let plan = acts_of(&weave, ActKind::ALL);
+        let went = weave.writer().write(&plan, &goes_on_from(&weave, &goes_on));
+        assert!(went.before.is_empty(), "{:?}", went.before);
+        assert_eq!(went.this.unwrap().unwrap().owed().count(), 0);
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        drop(goes_on);
+        assert_eq!(named_next(&weave), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_second_step_that_writes_nothing_leaves_the_first_to_be_named() {
+        type Answer = fn(&Weave, Draft<CommitId>) -> Planned<Draft<CommitId>>;
+        let answers: [Answer; 3] = [
+            |_, _| Planned::Refused("not so".to_owned()),
+            |_, _| Planned::Questions(Vec::new()),
+            |weave, mut draft| {
+                draft.moves(weave.branch("a", "goes"), None);
+                Planned::Plan(draft)
+            },
+        ];
+        for (n, answer) in answers.into_iter().enumerate() {
+            let (_dir, weave) = made(&[]);
+            let goes_on = between(&weave);
+            let is_asked = Cell::new(0);
+            let stopped = || {
+                is_asked.set(is_asked.get() + 1);
+                true
+            };
+            let writer = Writer {
+                stopped: &stopped,
+                ..weave.writer()
+            };
+            let typed = goes_on_from(&weave, &goes_on);
+            let went = writer.write_planned(&|_, draft| Ok(answer(&weave, draft)), &typed);
+            assert!(went.before.is_empty(), "{n}");
+            assert!(!matches!(went.this, Ok(Planned::Plan(_))), "{n}");
+            assert_eq!(is_asked.get() > 0, n == 2);
+            assert_eq!(named_next(&weave), Vec::<String>::new(), "{n}");
+            drop(goes_on);
+            only_the_rest_is_named(&weave);
+        }
+    }
+
+    #[test]
+    fn a_command_that_says_it_is_through_owes_nothing() {
+        let (_dir, weave) = made(&[]);
+        let goes_on = between(&weave);
+        weave.writer().through(goes_on).unwrap();
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        assert_eq!(named_next(&weave), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_tool_that_fails_does_not_keep_the_command_from_going_on() {
+        let (_dir, weave) = made(&[]);
+        let mut missing = weave.tool("missing");
+        missing.program = "no-such-tool".to_owned();
+        let writer = weave.writer();
+        let plan = goes_on_after(&weave, &[missing]);
+        let went = writer.write(&plan, &weave.typed("write"));
+        let ended = went.this.unwrap().unwrap();
+        assert_eq!(why(&ended), ["no-such-tool isn't on PATH"]);
+        writer.told(&ended).unwrap();
+        drop(went.goes_on.unwrap());
+        let named = named_next(&weave);
+        assert_eq!(
+            named.len(),
+            2,
+            "telling of the tool forgot the rest: {named:?}"
+        );
+    }
+
+    #[test]
+    fn a_command_that_is_stopped_does_not_go_on() {
+        let (_dir, weave) = made(&[]);
+        let runs = Cell::new(false);
+        let watch = Before(|what: &str| runs.set(runs.get() || what == "run a tool"));
+        let writer = Writer {
+            stopped: &|| runs.get(),
+            ..weave.watched(&watch)
+        };
+        let plan = goes_on_after(&weave, &[weave.tool("first")]);
+        let went = writer.write(&plan, &weave.typed("write"));
+        assert!(went.goes_on.is_none());
+        let ended = went.this.unwrap().unwrap();
+        assert_eq!(why(&ended), ["it was stopped"]);
+        writer.told(&ended).unwrap();
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    /// As a caller holds what is its own while the writer works.
+    struct Holds<'w> {
+        weave: &'w Weave,
+        claim: RefCell<Option<LedgerClaim>>,
+        let_go: Cell<usize>,
+        came: RefCell<Vec<String>>,
+    }
+
+    impl<'w> Holds<'w> {
+        fn of(weave: &'w Weave) -> Self {
+            Self {
+                weave,
+                claim: RefCell::new(Some(LedgerClaim::acquire(&weave.dir).unwrap())),
+                let_go: Cell::new(0),
+                came: RefCell::default(),
+            }
+        }
+    }
+
+    impl Watch for Holds<'_> {
+        fn before(&self, _: usize, what: &str, _: &[u32]) {
+            let is_act = ["run a tool", "ask a remote to move a branch"].contains(&what);
+            if is_act && self.let_go.get() == 1 && self.came.borrow().is_empty() {
+                drop(LedgerClaim::acquire(&self.weave.dir).unwrap());
+                self.came.replace(named_next(self.weave));
+                self.came.borrow_mut().push("another wrote".to_owned());
+            }
+        }
+
+        fn after(&self, _: usize) {}
+
+        fn let_go(&self) {
+            self.let_go.set(self.let_go.get() + 1);
+            let left = self.weave.left_by_rwv();
+            let is_claim = |file: &&PathBuf| file.ends_with(crate::writer::CLAIM);
+            assert_eq!(left.iter().find(is_claim), None);
+            let entry = std::fs::read_to_string(&self.weave.entry_files()[0]).unwrap();
+            assert!(entry.contains("\"way\": \"on\""), "{entry}");
+            assert_eq!(self.weave.ran(), Vec::<String>::new());
+            self.claim.take();
+        }
+    }
+
+    #[test]
+    fn a_caller_is_told_once_when_all_is_let_go_and_others_write_while_a_tool_runs() {
+        let plans: [fn(&Weave) -> Plan; 3] = [
+            |weave| acts_of(weave, &[ActKind::Tool]),
+            |weave| acts_of(weave, &[ActKind::Remote]),
+            |weave| goes_on_after(weave, &[weave.tool("first"), weave.tool("second")]),
+        ];
+        for (n, plan) in plans.into_iter().enumerate() {
+            let (_dir, weave) = made(&[]);
+            let plan = plan(&weave);
+            let holds = Holds::of(&weave);
+            let went = weave.watched(&holds).write(&plan, &weave.typed("write"));
+            assert_eq!(went.this.unwrap().unwrap().owed().count(), 0, "{n}");
+            assert_eq!(holds.let_go.get(), 1, "{n}");
+            assert_eq!(holds.came.into_inner(), ["another wrote"], "{n}");
+        }
+    }
+
+    #[test]
+    fn a_caller_is_told_nothing_where_nothing_comes_afterwards() {
+        for kinds in [&[Kind::File][..], &[Kind::Clone], &[]] {
+            let (_dir, weave) = made(&[]);
+            let plan = weave.plan_of_all(kinds);
+            let holds = Holds::of(&weave);
+            let went = weave.watched(&holds).write(&plan, &weave.typed("write"));
+            assert_eq!(went.this.unwrap().is_some(), !kinds.is_empty());
+            assert_eq!(holds.let_go.get(), 0, "{kinds:?}");
+        }
     }
 
     /// Else a kill among them would leave some that nobody ever names.

@@ -673,6 +673,7 @@ pub fn set_basedir(
             workspace: primary_root.to_path_buf(),
             kept_in,
             takes_back: None,
+            goes_on_from: None,
         };
         let plan = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
             let text = asking.judged(&|asked| match asked.text(&at) {

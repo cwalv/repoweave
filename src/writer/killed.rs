@@ -21,6 +21,7 @@ mod tests {
     mod drifted;
     mod filters;
     mod folders;
+    mod goes_on;
     mod hooks;
     mod index_alone;
     mod line_endings;
@@ -102,6 +103,8 @@ mod tests {
         Stopped,
         Other,
         ByWord,
+        TwoSteps,
+        NothingMore,
     }
 
     /// Does `deed` before each effect, by its name.
@@ -184,6 +187,7 @@ mod tests {
                     before: went.before,
                     left: went.left,
                     this: went.this.map(|_| None),
+                    goes_on: None,
                 }
             }
             "undo" => {
@@ -203,6 +207,7 @@ mod tests {
                     before: Vec::new(),
                     left: Vec::new(),
                     this: writer.end_by_word(id).map(|_| None),
+                    goes_on: None,
                 }
             }
             "nextandtold" => {
@@ -243,6 +248,7 @@ mod tests {
                     before: Vec::new(),
                     left: Vec::new(),
                     this: Ok(None),
+                    goes_on: None,
                 }
             }
             "other" => {
@@ -256,6 +262,10 @@ mod tests {
                     draft.moves(weave.branch("b", "back"), Some(one.clone()));
                 });
                 weave.watched(&claims).write(&plan, &typed_in(&weave, "b"))
+            }
+            "twosteps" => goes_on::tests::both_steps(&weave, &goes_on::tests::Across::of(&watch)),
+            "nothingmore" => {
+                goes_on::tests::with_nothing_more(&weave, &goes_on::tests::Across::of(&watch))
             }
             "withachild" => {
                 let watch = WithAChild(&dir);

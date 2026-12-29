@@ -99,6 +99,18 @@ works, because the filesystem has no advisory locks and the process the file
 names isn't known to be gone, every command names the list with that, and
 nothing removes the entry.
 
+A command whose tools make what belongs into its commit is two runs. The first
+lists the command's own next step last (`Does::GoesOn` in
+`src/plan/afterwards.rs`), which the writer never takes: it hands the lock back
+as a `GoesOn`, and the first counts as at work until the command lets go of
+that or dies. The entry of the second names the first and needs all that one
+does, and while it stands it stands for the first: a command that only reads
+says nothing of the first, and one that writes ends the second before it. Once
+the second has gone on, whoever ends it removes the first's entry and then its
+own. Where it goes back, or the command ends without it, the first is named like
+any other. A command that finds nothing more to write says so itself
+(`Writer::through`).
+
 Where a run changes only a part of a file (a value in a store's `config`, a line
 in its `info/exclude`, a region of rwv's in a file a person edits), the folder
 aside also has `was/`, with the text the new one was made from. Where a person
