@@ -354,5 +354,5 @@ fn a_fetch_that_fails_is_reported_as_the_fetch_not_as_a_pin_the_remote_lacks() {
     let said = describe(&updated);
     assert!(!updated.status.success(), "{said}");
     assert!(said.contains("failed to fetch"), "{said}");
-    assert!(!said.contains("either"), "{said}");
+    assert!(!said.contains("is not on origin"), "{said}");
 }
