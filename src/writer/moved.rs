@@ -9,6 +9,7 @@ mod tests {
     use crate::writer::effects::Watch;
     use crate::writer::on_disk::sample::{below, git, Side, Weave};
     use crate::writer::{Became, Ended, NotWritten, Outcome, Way, Writer};
+    #[cfg(unix)]
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
@@ -86,6 +87,7 @@ mod tests {
 
     /// Work of every sort: an edit, an untracked file, a write bit, a stopped rebase
     /// and a lock with its reason.
+    #[cfg(unix)]
     fn work_in(weave: &Weave) {
         let (keeps, walks) = (weave.dir.join("keeps"), weave.dir.join("walks"));
         std::fs::write(keeps.join(".gitignore"), "ignored\nin\nmain\n").unwrap();
