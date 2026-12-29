@@ -576,7 +576,6 @@ pub enum State {
     InterruptedCheckoutWriteCreate,
     InterruptedCheckoutWriteRemove,
     PinWouldBeUnreachable,
-    PinHeldByNoBranch,
     TargetNoTarget,
     TargetUnrecorded,
     TargetConflict,
@@ -898,7 +897,7 @@ pub fn refusals_table(verb: &str) -> Option<String> {
 }
 
 impl State {
-    pub const ALL: [State; 93] = [
+    pub const ALL: [State; 92] = [
         Self::EditsDirty,
         Self::EditsDriftLeftInPlace,
         Self::EditsMovedAndEdited,
@@ -936,7 +935,6 @@ impl State {
         Self::PinUnmerged,
         Self::PinWaived,
         Self::PinWouldBeUnreachable,
-        Self::PinHeldByNoBranch,
         Self::ProtectedDeclared,
         Self::ProtectedDeclaredMode,
         Self::NameTaken,
@@ -1969,23 +1967,6 @@ impl State {
                     ),
                 ],
                 offers: &[Form::C7Push, Form::C27],
-                verb_offers: &[],
-            },
-            Self::PinHeldByNoBranch => &StateRow {
-                axis: Axis::Pin,
-                name: "held by no branch",
-                means: "a project commit of the range being pushed pins the commit named, which \
-                        no branch or remote-tracking branch reaches, listed with the project \
-                        commits pinning it, the restore points holding it, and the pushed tip's pin \
-                        where that records a copy of it. A pin no restore point holds is not listed \
-                        where a commit of the range re-pinned the member by name off it or off \
-                        a commit containing it. Only the pushed tip's pins must be reached, so \
-                        the push publishes the range",
-                refused_by: &[
-                    Note("nothing refuses"),
-                    Meets(&["push"], "reports it"),
-                ],
-                offers: &[Form::C27],
                 verb_offers: &[],
             },
             Self::TargetNoTarget => &StateRow {

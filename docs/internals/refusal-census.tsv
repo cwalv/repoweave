@@ -290,7 +290,6 @@ src/push.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	2
 src/push.rs	name minted	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/push.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/push.rs	pin ahead	-	1
-src/push.rs	pin held by no branch	-	1
 src/push.rs	pin none	tests/doctor/benign_staleness_test.rs	1
 src/push.rs	pin unmerged	tests/scenario/pin_decided_by_both_sides_test.rs	2
 src/push.rs	pin unreachable	tests/doctor/benign_staleness_test.rs	2

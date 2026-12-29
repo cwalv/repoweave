@@ -9442,8 +9442,7 @@ pub fn a_fast_forward_landing_records_a_member_it_rebased() -> Scenario {
             publishes_records(Step::rwv(&a(), &["push"]))
                 .pushes(Remote::origin(Repo::App), "main")
                 .pushes(Remote::origin(Repo::Proj), "main")
-                .expect(Exit::Succeeds)
-                .claim(Claim::OutputLacks("held by no branch")),
+                .expect(Exit::Succeeds),
             Step::rwv(&b(), &["fetch"]).expect(Exit::Succeeds),
             Step::rwv(&b(), &["workweave", "create", "--project", "proj", "w2"])
                 .expect(Exit::Succeeds),
@@ -9499,8 +9498,7 @@ pub fn a_re_pin_follows_its_lock_through_a_replay(by: Replays) -> Scenario {
         publishes_records(Step::rwv(&a(), &["push"]))
             .pushes(Remote::origin(Repo::App), "main")
             .pushes(Remote::origin(Repo::Proj), "main")
-            .expect(Exit::Succeeds)
-            .claim(Claim::OutputLacks("held by no branch")),
+            .expect(Exit::Succeeds),
         Step::rwv(&b(), &["fetch"]).expect(Exit::Succeeds),
         Step::rwv(&b(), &["workweave", "create", "--project", "proj", "w2"]).expect(Exit::Succeeds),
         Step::commit(&b_ww("w2"), Repo::App, "w2-app"),
@@ -9554,8 +9552,7 @@ pub fn merged_project_with_rebased_members_on_a_second_machine() -> Scenario {
                 .pushes(Remote::origin(Repo::Proj), "main")
                 .expect(Exit::Succeeds)
                 .claim(Claim::OutputContains("local/remotes/app: pin waived"))
-                .claim(Claim::OutputContains("a rebase replaced it:"))
-                .claim(Claim::OutputLacks("held by no branch")),
+                .claim(Claim::OutputContains("a rebase replaced it:")),
             Step::new_machine(Machine::B),
             Step::rwv(&b(), &["workweave", "create", "--project", "proj", "w2"])
                 .expect(Exit::Succeeds),
@@ -9648,8 +9645,7 @@ pub fn sync_follows_a_member_amended_off_its_pin(project: &'static str) -> Scena
             publishes_records(Step::rwv(&a(), &["push"]))
                 .pushes(Remote::origin(Repo::App), "main")
                 .pushes(Remote::origin(Repo::Proj), "main")
-                .expect(Exit::Succeeds)
-                .claim(Claim::OutputLacks("held by no branch")),
+                .expect(Exit::Succeeds),
             Step::new_machine(Machine::B),
             Step::rwv(&b(), &["workweave", "create", "--project", "proj", "w2"])
                 .expect(Exit::Succeeds),
@@ -9701,8 +9697,7 @@ pub fn sync_rebased_members_in_a_merged_project_on_a_second_machine(
             .pushes(Remote::origin(Repo::App), "main")
             .pushes(Remote::origin(Repo::Proj), "main")
             .expect(Exit::Succeeds)
-            .claim(Claim::OutputContains("a rebase replaced it:"))
-            .claim(Claim::OutputLacks("held by no branch")),
+            .claim(Claim::OutputContains("a rebase replaced it:")),
         Step::new_machine(Machine::B),
         Step::rwv(&b(), &["workweave", "create", "--project", "proj", "w2"]).expect(Exit::Succeeds),
         Step::commit(&b_ww("w2"), Repo::App, "w2-app"),
@@ -12580,8 +12575,7 @@ pub fn main_diverged_conflicting_held() -> Scenario {
             .pushes(Remote::origin(Repo::App), "main")
             .pushes(Remote::origin(Repo::Lib), "dev")
             .may_rewind(&[Repo::Lib])
-            .expect(Exit::Succeeds)
-            .claim(Claim::OutputLacks("held by no branch")),
+            .expect(Exit::Succeeds),
         Step::git(
             &a(),
             Repo::Lib,
@@ -12642,13 +12636,7 @@ pub fn main_diverged_conflicting_copied() -> Scenario {
             .pushes(Remote::origin(Repo::App), "main")
             .pushes(Remote::origin(Repo::Lib), "dev")
             .may_rewind(&[Repo::Lib])
-            .expect(Exit::Succeeds)
-            .claim(Claim::OutputInOrder(&[
-                "local/remotes/lib: pin held by no branch",
-                "pinned by projects/proj",
-                "held by restore point",
-                "carries a recorded copy of it",
-            ])),
+            .expect(Exit::Succeeds),
         Step::git(
             &a(),
             Repo::Lib,
@@ -12664,7 +12652,7 @@ pub fn main_diverged_conflicting_copied() -> Scenario {
 
 /// The same, by the other printed route: `main`'s unpushed commits are
 /// published under a name the operator chooses, then `main` is reset; the
-/// push then reports nothing held by no branch, the remote keeping `alpha`.
+/// push then goes through, the remote keeping `alpha`.
 pub fn main_diverged_conflicting_published() -> Scenario {
     let mut steps = member_change_leaves_main_unpushed();
     steps.extend(main_diverged_conflicting());
@@ -12682,8 +12670,7 @@ pub fn main_diverged_conflicting_published() -> Scenario {
             .pushes(Remote::origin(Repo::Proj), "main")
             .pushes(Remote::origin(Repo::App), "main")
             .may_rewind(&[Repo::Lib])
-            .expect(Exit::Succeeds)
-            .claim(Claim::OutputLacks("held by no branch")),
+            .expect(Exit::Succeeds),
         Step::git(
             &a(),
             Repo::Lib,

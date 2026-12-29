@@ -67,7 +67,10 @@ remote-tracking branch of the url remote or of the push target, a declared
 branch's by the push branch of the branch each member declares, and a
 `dependency` or `reference` member's by a remote-tracking branch of its url
 remote, and a pin whose member is not materialized here is `pin`
-`unreachable`. The refusal lists the branches that do reach each pin. Each
+`unreachable`. The refusal lists the branches that do reach each pin. Only the
+pushed lock's pins must be reached: an older project commit of the range may pin
+a commit that no remote has, which shows when somebody checks that commit out
+elsewhere, and a branch pushed under any name holds such a commit. Each
 branch publishes the commit the push judged, so a branch that moves while the
 push runs keeps its new commits for the next push.
 
@@ -213,8 +216,7 @@ has an uncommitted `rwv.toml` or `rwv.lock`, before anything is pushed; and each
 push the remote rejected, as `publish` `withheld`, when the project repo was
 not pushed because of it, and the project repo the same way when its own push
 was rejected. It is empty, not absent, otherwise. `reported`
-lists the repos judged `behind`, `gone` or `pin` `held by no branch` (a pin no
-branch holds, which nothing refuses), and the merges a re-pin by name waived
+lists the repos judged `behind` or `gone`, and the merges a re-pin by name waived
 (`pin` `waived`), and went past; it is empty when none was.
 
 Schema:

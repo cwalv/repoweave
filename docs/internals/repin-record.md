@@ -159,8 +159,3 @@ After `rwv fetch`, a rerun refuses both wherever a branch or tag of a remote
 still holds the pin. Each lands work built on
 commits the target dropped, and brings them back, as merging them does in
 single-repo git.
-
-`rwv push` reads the records of the pushed range once per push, and leaves out
-of `pin held by no branch` a pin no backup holds that is the old pin of a
-record of the range for the member that names somebody, or that such an old
-pin contains.

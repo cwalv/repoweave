@@ -302,46 +302,6 @@ fn a_features_pin_off_the_remote_is_published_by_the_printed_push_repo() {
     );
 }
 
-/// A range whose first project commit pinned a member commit that no branch
-/// holds, and whose tip hand-locks back to the base, is `pin held by no
-/// branch`: reported, exit 0. The printed `git push <remote> <sha>:refs/heads/
-/// <name>` has to give the commit a branch, so the next push is silent.
-#[test]
-fn a_pin_held_by_no_branch_is_published_by_the_printed_git_push() {
-    let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
-    let member = member_dir(&ws);
-    let project = project_dir(&ws);
-    advance(&member, "x.txt");
-    common::cli::succeed(&["lock", "--commit"], &ws.workspace);
-    common::git_in(&member, &["reset", "-q", "--hard", "HEAD~1"]);
-    let base = common::git_in(&member, &["rev-parse", "HEAD"]);
-    common::fixture_lock(
-        &project,
-        &[(
-            "local/org/a",
-            &common::file_url(&ws.manifest_bares[0].1),
-            &base,
-        )],
-    );
-    common::git_in(&project, &["commit", "-qam", "hand lock back"]);
-
-    let out = common::cli::succeed(&["push"], &ws.workspace);
-    let text = stderr(&out);
-    assert!(judges(&text, State::PinHeldByNoBranch), "{text}");
-
-    let advised = printed(&text, "git -C ").replace("<name>", "kept");
-    let run = common::run_advised(&advised, &ws.workspace);
-    assert!(run.status.success(), "{}", common::cli::describe(&run));
-    assert!(remote_branch(&ws.manifest_bares[0].1, "kept").is_some());
-
-    let again = common::cli::succeed(&["push"], &ws.workspace);
-    assert!(
-        !judges(&stderr(&again), State::PinHeldByNoBranch),
-        "{}",
-        common::cli::describe(&again)
-    );
-}
-
 /// A project branch whose lock lacks an entry for a member the push does not
 /// act on is refused as `publish no pin`. The printed `rwv member pin` has to
 /// give the member a pin, after which the project branch is published.
