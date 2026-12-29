@@ -264,6 +264,7 @@ enum PushOutcome {
 struct Sent {
     replaced: Option<ReplacedOutput>,
     tags: Vec<String>,
+    said: String,
 }
 
 impl Sent {
@@ -2276,7 +2277,7 @@ fn publish(
         let path = item.repo_path.to_string();
         let absolute_path = crate::path_spelling::WirePath::of(dir);
         match raw {
-            PushOutcome::Pushed(Sent { replaced, tags }) => {
+            PushOutcome::Pushed(Sent { replaced, tags, .. }) => {
                 pushed_count += 1;
                 json_outcomes.push(PushOutcomeOutput::Pushed {
                     path,
@@ -2470,10 +2471,12 @@ fn publish(
             &judged,
             &project_plan.replace,
             &[],
-            &Reporter::serial(),
         )
         .map_err(|e| format!("{e:#}"))
         .and_then(|sent| {
+            sent.said
+                .lines()
+                .for_each(|line| Reporter::serial().err(line));
             if output == OutputMode::Text {
                 for line in sent.lines(&project_path, &project_plan.target) {
                     outln!("{line}");
@@ -2490,7 +2493,7 @@ fn publish(
             .map_err(|e| format!("pushed, but could not record the upstream: {e:#}"))
         });
         match result {
-            Ok(Sent { replaced, tags }) => {
+            Ok(Sent { replaced, tags, .. }) => {
                 json_outcomes.push(PushOutcomeOutput::ProjectRepoPushed {
                     path: project_path,
                     absolute_path: project_abs,
@@ -2862,9 +2865,9 @@ fn push_one(
         &item.publish_ref,
         &item.replace,
         &item.held_pins,
-        git_words,
     ) {
         Ok(sent) => {
+            sent.said.lines().for_each(|line| git_words.err(line));
             for line in sent.lines(item.repo_path.as_str(), &item.target) {
                 reporter.out(&line);
             }
@@ -2930,7 +2933,6 @@ fn publish_ref(
     r: &PublishRef,
     replace: &Replace,
     held: &[crate::pins::LivePin],
-    git_words: &Reporter<'_>,
 ) -> Result<Sent, PublishFailure> {
     let republish = match replace {
         Replace::Leased(lease) => {
@@ -2959,7 +2961,6 @@ fn publish_ref(
             })
         })
         .map_err(PublishFailure::Push)?;
-    said.lines().for_each(|line| git_words.err(line));
     match republish {
         Some(replaced) => crate::backup::drop_republished(vcs, views, repo, r.name(), &replaced),
         None if matches!(replace, Replace::Leased(_)) => {
@@ -2971,6 +2972,7 @@ fn publish_ref(
         return Ok(Sent {
             replaced: None,
             tags,
+            said,
         });
     };
     let of_branch = BackupSource::Branch(r.name().clone());
@@ -2985,6 +2987,7 @@ fn publish_ref(
     Ok(Sent {
         replaced: Some(replaced),
         tags,
+        said,
     })
 }
 

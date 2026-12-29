@@ -290,10 +290,8 @@ fn push_dash_j_project_repo_runs_after_manifest_pushes() {
 
 #[cfg(unix)]
 fn pre_push_hook_in(local: &Path, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
     let hook = local.join(".git/hooks/pre-push");
-    std::fs::write(&hook, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::write_executable(&hook, format!("#!/bin/sh\n{body}\n"));
 }
 
 /// What a pre-push hook prints reaches stderr when the push goes through, under
