@@ -194,7 +194,7 @@ pub(crate) fn placer<'a>(
     at: &ResolvedRevisionId,
     role: Role,
     fs: &'a dyn FilePrimitives,
-) -> impl Placer + 'a {
+) -> SharePlacer<'a> {
     SharePlacer::new(
         role,
         sources(vcs, views, store, dest, at),
@@ -229,7 +229,7 @@ pub(crate) fn reshare(
 /// Core's [`Placer`]: each file from another workspace holding its content,
 /// by copy-on-write clone, or by hard link for a `reference` member where the
 /// backend promises an update in one workspace leaves the other's file alone.
-struct SharePlacer<'a> {
+pub(crate) struct SharePlacer<'a> {
     role: Role,
     sources: Vec<Source>,
     fs: &'a dyn FilePrimitives,
@@ -260,7 +260,7 @@ impl<'a> SharePlacer<'a> {
     }
 
     /// How the files `placed` names reached the workspace.
-    fn placement(&self, placed: &Placed) -> FilePlacement {
+    pub(crate) fn placement(&self, placed: &Placed) -> FilePlacement {
         let mut placement = FilePlacement {
             written: placed.written,
             ..FilePlacement::default()

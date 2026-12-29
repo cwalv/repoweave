@@ -42,6 +42,7 @@ use crate::plan::{
     self, Between, Change, LeadsTo, Left, Looked, OfCheckout, OfFile, Plan, Planned, Planner,
     ToBring,
 };
+use crate::share::FilePlacement;
 use crate::vcs::{
     Bits, CommitId, ConfigFile, Logged, OnCommit, PreparedRefs, RefMove, RefWrites, RemoteWrites,
     Untouched, VcsError, Which, WritesCheckouts,
@@ -159,6 +160,9 @@ pub struct Ended {
     /// What was to come after it, where it went on. Whoever says so to the
     /// person says it to [`Writer::told`] too.
     pub afterwards: Vec<After>,
+    /// How the files of each checkout came that this very run made, but for
+    /// submodules. No entry has it.
+    pub placed: BTreeMap<CheckoutAt, FilePlacement>,
 }
 
 /// `T` is `None` for a plan that changes nothing.
@@ -241,6 +245,7 @@ struct Laid {
     linked: Vec<OfLinked>,
     /// Which each of these is.
     which: RefCell<Vec<Which>>,
+    placed: RefCell<BTreeMap<CheckoutAt, FilePlacement>>,
     entered: Cell<bool>,
 }
 
@@ -891,6 +896,7 @@ impl Run<'_, '_> {
                 bits,
                 linked,
                 which: RefCell::default(),
+                placed: RefCell::default(),
                 entered: Cell::new(false),
             });
             self.lay_first(new, plan).map_err(refused)?;
@@ -945,8 +951,10 @@ impl Run<'_, '_> {
             if (self.writer.stopped)() {
                 return Err("it was stopped".to_owned());
             }
-            let which = self.lay_linked(it, &laid.id)?;
+            let (which, came) = self.lay_linked(it, &laid.id)?;
             laid.which.borrow_mut().push(which);
+            let came = came.map(|came| (it.sides.at.clone(), came));
+            laid.placed.borrow_mut().extend(came);
         }
         if !laid.linked.is_empty() {
             self.effects.make("have them on the disk", disk::flush);
@@ -1435,7 +1443,11 @@ impl Run<'_, '_> {
         let went = self.go(&mut doing, Way::On, standing);
         laid.entered.set(doing.published);
         let why = match went {
-            Ok(became) => return self.close(&doing, Way::On, Vec::new(), became).map(Some),
+            Ok(became) => {
+                let ended = self.close(&doing, Way::On, Vec::new(), became)?;
+                let placed = laid.placed.take();
+                return Ok(Some(Ended { placed, ..ended }));
+            }
             Err(why) => why,
         };
         if !doing.published {
@@ -2312,6 +2324,7 @@ fn ended(entry: &Entry, kept: Result<StoreAt, String>) -> Ended {
         still_aside: Vec::new(),
         left: Vec::new(),
         afterwards: Vec::new(),
+        placed: BTreeMap::new(),
     }
 }
 

@@ -2,16 +2,17 @@
 //! and stays locked until it's led to its place.
 
 use super::argv::{Argv, GitArg};
-use super::{git_command, ref_writes, GitVcs, UNWRITTEN_REGISTRATION_WAIT};
-use crate::share::{self, Filesystem};
+use super::{git_command, ref_writes, FileMode, GitVcs, UNWRITTEN_REGISTRATION_WAIT};
+use crate::share::{self, FilePlacement, Filesystem};
 use crate::vcs::{
-    CommitId, OnCommit, Placer, Placing, ReadsCheckouts, ResolvedRevisionId, StoreSeen, VcsError,
-    Which, WholeCheckouts, WriteBit, WritesWholeCheckouts,
+    CommitId, OnCommit, Placed, Placer, Placing, ReadsCheckouts, ResolvedRevisionId, StoreSeen,
+    VcsError, Which, WholeCheckouts, WriteBit, WritesWholeCheckouts,
 };
 use crate::views::Views;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::writer::effects::Numbered;
 use crate::writer::set_write_bit;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 fn role_of(bit: WriteBit) -> crate::manifest::Role {
@@ -19,6 +20,33 @@ fn role_of(bit: WriteBit) -> crate::manifest::Role {
         WriteBit::ReadOnly => crate::manifest::Role::Reference,
         WriteBit::Writable => crate::manifest::Role::Owned,
     }
+}
+
+/// Have all files of its HEAD in `lies`, those that `placer` can place by it.
+fn write_files(lies: &Path, placer: &mut dyn Placer) -> Result<Option<Placed>, VcsError> {
+    GitVcs::run(["read-tree", "HEAD"], lies)?;
+    // Where a name isn't text git writes all of them.
+    let entries = GitVcs::index_entries(lies).ok();
+    let files = entries.iter().flatten();
+    let files: Vec<_> = files.filter(|it| it.mode != FileMode::Gitlink).collect();
+    let wanted = GitVcs::shareable(lies, &files)?;
+    let wanted: Vec<_> = wanted.iter().collect();
+    placer.plan(lies, &wanted, Placing::IntoEmpty, &|at, wanted| {
+        GitVcs::holding_wanted(at, wanted)
+    });
+    let mut kept: Vec<String> = wanted.iter().map(|file| file.path.clone()).collect();
+    kept.retain(|path| placer.place(lies, path, Placing::IntoEmpty));
+    GitVcs::run(["update-index", "-q", "--refresh"], lies)?;
+    let missing = GitVcs::run(["diff-files", "--name-only", "-z"], lies)?;
+    let missing: BTreeSet<&str> = missing.split_terminator('\0').collect();
+    kept.retain(|path| !missing.contains(path.as_str()));
+    GitVcs::run(["checkout-index", "-a", "-f", "-u", "-q"], lies)?;
+    let written = files.len() - kept.len();
+    Ok(entries.is_some().then_some(Placed {
+        kept,
+        written,
+        backup: None,
+    }))
 }
 
 impl WritesWholeCheckouts for GitVcs {
@@ -64,32 +92,18 @@ impl WritesWholeCheckouts for GitVcs {
         lies: &Path,
         commit: &CommitId,
         bit: WriteBit,
-    ) -> Result<(), VcsError> {
-        Self::run(["read-tree", "HEAD"], lies)?;
-        // Where a name isn't text git writes all of them.
-        let entries = Self::index_entries(lies).unwrap_or_default();
-        let wanted = Self::shareable(lies, &entries.iter().collect::<Vec<_>>())?;
-        let wanted: Vec<_> = wanted.iter().collect();
+    ) -> Result<Option<FilePlacement>, VcsError> {
         let (views, at) = (Views::new(), ResolvedRevisionId::from(commit.clone()));
         let mut placer =
             share::placer(self, &views, &store.0, lies, &at, role_of(bit), &Filesystem);
-        placer.plan(lies, &wanted, Placing::IntoEmpty, &|at, wanted| {
-            Self::holding_wanted(at, wanted)
-        });
-        for file in &wanted {
-            placer.place(lies, &file.path, Placing::IntoEmpty);
-        }
-        // It ends with 1 where a placed file isn't as recorded, and that one is
-        // written like those that are missing.
-        let _ = Self::run(["update-index", "-q", "--refresh"], lies);
-        Self::run(["checkout-index", "-a", "-f", "-u", "-q"], lies)?;
+        let placed = write_files(lies, &mut placer)?;
         for (path, _) in self.bits(&CheckoutAt(lies.to_path_buf()))?.to_bring(bit) {
             let Ok(name) = path.on_disk() else { continue };
             set_write_bit(by, &lies.join(name), bit)
                 .map_err(|e| VcsError::unreadable(lies, format!("{path}: {e:#}")))?;
         }
         Self::run(["update-index", "-q", "--refresh"], lies)?;
-        Ok(())
+        Ok(placed.map(|placed| placer.placement(&placed)))
     }
 
     fn put_on(
@@ -141,5 +155,50 @@ impl WritesWholeCheckouts for GitVcs {
         let noes = done.hooks_noes.into_iter();
         let noes = noes.map(|(path, no)| (path, format!("the submodule is filled, and {no}")));
         left.chain(noes).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vcs::{Holding, ShareableFile};
+    use crate::writer::on_disk::sample::{git, made};
+
+    /// Finds each file in the clone, which one of them goes from meanwhile.
+    struct FromOneThatIsEdited;
+
+    impl Placer for FromOneThatIsEdited {
+        fn plan(&mut self, _: &Path, wanted: &[&ShareableFile], _: Placing, _: &Holding<'_>) {
+            assert_eq!(wanted.len(), 2);
+        }
+
+        fn place(&mut self, dest: &Path, path: &str, _: Placing) -> bool {
+            let text = match path {
+                "edited" => "not as recorded",
+                _ => "as recorded",
+            };
+            std::fs::write(dest.join(path), text).is_ok()
+        }
+    }
+
+    #[test]
+    fn a_placed_file_that_is_not_as_recorded_is_written_and_counted_so() {
+        let (_dir, weave) = made();
+        let clone = weave.dir.join("b");
+        for name in ["edited", "same"] {
+            std::fs::write(clone.join(name), "as recorded").unwrap();
+        }
+        git(&clone, &["rm", "-q", "--cached", "f"]);
+        git(&clone, &["add", "edited", "same"]);
+        git(&clone, &["commit", "-q", "-m", "two"]);
+        let lies = weave.dir.join("lies");
+        let folder = lies.to_str().unwrap();
+        let add = ["worktree", "add", "-q", "--detach", "--no-checkout", folder];
+        git(&clone, &add);
+        let placed = write_files(&lies, &mut FromOneThatIsEdited).unwrap();
+        let (kept, written) = placed.map(|placed| (placed.kept, placed.written)).unwrap();
+        assert_eq!((kept, written), (vec!["same".to_owned()], 1));
+        let text = std::fs::read_to_string(lies.join("edited")).unwrap();
+        assert_eq!(text, "as recorded");
     }
 }

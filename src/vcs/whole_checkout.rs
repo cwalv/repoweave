@@ -2,6 +2,7 @@
 //! keeps of it, which lead to each other by path.
 
 use super::{CommitId, LinkText, RawRefName, StoreSeen, VcsError, WriteBit};
+use crate::share::FilePlacement;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::writer::effects::Numbered;
 use serde::{Deserialize, Serialize};
@@ -104,7 +105,8 @@ pub trait WritesWholeCheckouts {
     ) -> Result<Which, VcsError>;
 
     /// Have the files of its commit in it, those that another checkout of the
-    /// store has shared with that where the disk can.
+    /// store has shared with that where the disk can. The answer is how each came,
+    /// but for submodules, and `None` where a name isn't text.
     fn fill_checkout(
         &self,
         by: &Numbered,
@@ -112,7 +114,7 @@ pub trait WritesWholeCheckouts {
         lies: &Path,
         commit: &CommitId,
         bit: WriteBit,
-    ) -> Result<(), VcsError>;
+    ) -> Result<Option<FilePlacement>, VcsError>;
 
     /// Have the HEAD of the checkout at `folder` be `on` that, whether its branch
     /// is there yet or not. Files and index stay.

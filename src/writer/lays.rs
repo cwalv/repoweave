@@ -510,7 +510,7 @@ mod tests {
                 let all = root.read_dir().into_iter().flatten().flatten();
                 let all: Vec<_> = all.map(|one| one.file_name()).collect();
                 assert_eq!(all, Vec::from_iter(theirs), "{at}");
-                for name in theirs {
+                if let Some(name) = theirs {
                     let text = std::fs::read_to_string(root.join(name)).unwrap();
                     assert_eq!(text, "theirs", "{at}");
                 }

@@ -11,6 +11,7 @@ use crate::path_spelling::CanonicalPath;
 use crate::plan::linked::{own_in, OfLinked};
 use crate::plan::snapshot::checkout_named;
 use crate::plan::{Change, Left};
+use crate::share::FilePlacement;
 use crate::tree_path::TreePath;
 use crate::vcs::{AtCheckout, OnCommit, RefMove, StoreSeen, Which};
 use crate::whose::change::{CheckoutAt, PathAt, RefAt, StoreAt, Thing};
@@ -146,8 +147,12 @@ impl Run<'_, '_> {
         Some(checkout_named(&CheckoutAt(at.ok()??)))
     }
 
-    /// Make it aside, whole but for its branch.
-    pub(super) fn lay_linked(&self, it: &OfLinked, id: &str) -> Result<Which, String> {
+    /// Make it aside, whole but for its branch, and say how its files came.
+    pub(super) fn lay_linked(
+        &self,
+        it: &OfLinked,
+        id: &str,
+    ) -> Result<(Which, Option<FilePlacement>), String> {
         let store = self.store_now(it, id);
         let (files, lies) = (self.writer.files, lies(it, id));
         let commit = &it.on().commit;
@@ -158,12 +163,13 @@ impl Run<'_, '_> {
                 files.add_checkout(by, &store, &lies, commit, LOCKED)
             })
             .map_err(named)?;
-        self.effects
+        let came = self
+            .effects
             .make("write its files", |by| {
                 files.fill_checkout(by, &store, &lies, commit, it.bit)
             })
             .map_err(named)?;
-        Ok(which)
+        Ok((which, came))
     }
 
     /// Have the clones that wait to come in have the branches of the checkouts that
@@ -682,6 +688,7 @@ mod tests {
     use crate::writer::on_disk::sample::{git, made, Kind, Side, Weave};
     use crate::writer::{NotWritten, Outcome};
     use std::cell::{Cell, RefCell};
+    use std::collections::BTreeMap;
 
     fn at(weave: &Weave, name: &str) -> CheckoutAt {
         CheckoutAt(weave.dir.join(native_relative(name)))
@@ -1580,5 +1587,54 @@ mod tests {
         });
         written(&weave, &plan);
         assert!(weave.dir.join("fresh/in/f").is_file());
+    }
+
+    #[test]
+    fn a_run_says_of_each_checkout_it_made_how_its_files_came_and_no_other_run_does() {
+        let (_dir, weave) = made();
+        let clone = weave.dir.join("b");
+        std::fs::write(clone.join("runs"), "runs").unwrap();
+        git(&clone, &["add", "runs"]);
+        let link = format!(
+            "120000,{},leads",
+            git(&clone, &["hash-object", "-w", "runs"])
+        );
+        git(&clone, &["update-index", "--add", "--cacheinfo", &link]);
+        git(&clone, &["update-index", "--chmod=+x", "runs"]);
+        git(&clone, &["commit", "-q", "-m", "more"]);
+        let head = CommitId::parse(&git(&clone, &["rev-parse", "HEAD"])).unwrap();
+        let made = [WriteBit::Writable, WriteBit::ReadOnly].map(|bit| NewCheckout {
+            bit,
+            ..new(
+                at(&weave, &format!("new-{bit:?}")),
+                On::None(weave.store("b"), head.clone()),
+            )
+        });
+        let plan = weave.plan(|draft| {
+            for new in &made {
+                draft.makes_checkout(new.clone());
+            }
+        });
+        let ended = written(&weave, &plan);
+        let all: Vec<_> = ended.placed.keys().cloned().collect();
+        assert_eq!(
+            all,
+            BTreeSet::from(made.map(|new| new.at))
+                .into_iter()
+                .collect::<Vec<_>>()
+        );
+        for (at, came) in &ended.placed {
+            let files = git(&at.0, &["ls-files"]);
+            let is_shared = |name: &&str| {
+                let bit = crate::vcs::Bit::of(&at.0.join(name)).unwrap();
+                bit.is_some_and(|bit| bit.shared)
+            };
+            assert_eq!(came.hardlinked, files.lines().filter(is_shared).count());
+            let came_all = came.reflinked + came.hardlinked + came.written;
+            assert_eq!(came_all, files.lines().count(), "{at}: {came}");
+            assert!(came.written > 0, "a link is never shared: {came}");
+        }
+        let back = written(&weave, &undo(&weave));
+        assert_eq!(back.placed, BTreeMap::new());
     }
 }
