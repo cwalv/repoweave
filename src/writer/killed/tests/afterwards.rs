@@ -65,7 +65,7 @@ pub(super) mod tests {
 
     /// The next command names what isn't done and does none of it, and so does the
     /// one after it, until the person has been told.
-    fn names_what_is_not_done(case: &Case, acts: &[Act], at: &str) {
+    fn names_what_is_not_done(case: &Case, acts: &[Act], to: &Side, at: &str) {
         let stood = !case.weave.entry_files().is_empty();
         let were = done(&case.weave, acts);
         let writer = case.weave.writer();
@@ -83,7 +83,7 @@ pub(super) mod tests {
             assert!(all_or_none, "{at}: {were:?} with no entry that says so");
             return;
         }
-        case.all_are(&Side::To, at);
+        case.all_are(to, at);
         let named_acts: Vec<&Act> = named.iter().map(|after| &after.act).collect();
         let undone = acts.iter().zip(&were).filter(|(_, done)| !**done);
         for (act, _) in undone {
@@ -124,19 +124,50 @@ pub(super) mod tests {
     ) -> Option<bool> {
         let dir = crate::tempdir().unwrap();
         let case = Case::of(template, dir.path(), plan, Dies::Rwv);
-        let acts = acts(&case);
-        let at = format!("{plan}, effect {n}");
-        if !case.killed(Deed::Write, n) {
-            assert!(done(&case.weave, &acts).iter().all(|done| *done), "{at}");
+        named_after(&case, Deed::Write, &acts(&case), n)
+    }
+
+    /// Likewise, there or back; what it moved stands on one side then.
+    pub(in super::super) fn named_and_whole_after_a_kill_at(
+        template: &Weave,
+        plan: &str,
+        deed: Deed,
+        n: usize,
+    ) -> Option<bool> {
+        let dir = crate::tempdir().unwrap();
+        let mut case = Case::of(template, dir.path(), plan, Dies::Rwv);
+        let mut owes = acts(&case);
+        if deed == Deed::Undo {
+            assert!(!case.killed(Deed::Write, usize::MAX));
+            let writer = case.weave.writer();
+            let entries = writer.finished(&case.weave.store("a")).unwrap();
+            let back = writer.taking_back(entries[0].as_ref().unwrap()).unwrap();
+            owes = back.afterwards().iter().map(|it| it.act.clone()).collect();
+            case.changes = that_go_back(&case.changes);
+        }
+        assert!(!owes.is_empty(), "{plan}, {deed:?}");
+        let named = named_after(&case, deed, &owes, n);
+        case.ended_at(None, &format!("{plan}, {deed:?}, effect {n}"));
+        named
+    }
+
+    fn named_after(case: &Case, deed: Deed, acts: &[Act], n: usize) -> Option<bool> {
+        let at = format!("{}, {deed:?}, effect {n}", case.plan);
+        let to = match deed {
+            Deed::Undo => Side::From,
+            _ => Side::To,
+        };
+        if !case.killed(deed, n) {
+            assert!(done(&case.weave, acts).iter().all(|done| *done), "{at}");
             assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
-            the_tip_that_was_is_known(&case, true, &at);
+            the_tip_that_was_is_known(case, true, &at);
             return None;
         }
         case.wait_for_git();
-        let were = done(&case.weave, &acts);
+        let were = done(&case.weave, acts);
         let some = were.contains(&true) && were.contains(&false);
-        the_tip_that_was_is_known(&case, !case.weave.entry_files().is_empty(), &at);
-        names_what_is_not_done(&case, &acts, &at);
+        the_tip_that_was_is_known(case, !case.weave.entry_files().is_empty(), &at);
+        names_what_is_not_done(case, acts, &to, &at);
         Some(some)
     }
 
@@ -195,14 +226,24 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_hook_of_a_checkout_that_switched_is_named_where_a_kill_leaves_it_undone() {
+    fn the_hook_of_a_checkout_that_switched_there_or_back_is_named_where_a_kill_leaves_it_undone() {
         use crate::writer::heads::tests::{Stage, Way as Goes};
+        let ways = [
+            (Goes::ToANewOne, true),
+            (Goes::ToAnother, false),
+            (Goes::OntoNone, false),
+        ];
         for storage in crate::git::ref_storages() {
-            let (_dir, template) = with_remotes(storage);
-            Stage::of(&template, true).set(Goes::ToANewOne);
-            let template = template.with_hooks(&["post-checkout", "post-commit"], "");
-            let plan = format!("{SWITCHED}{:?} true", Goes::ToANewOne);
-            until_through(|n| named_after_a_kill_at(&template, &plan, n).is_some());
+            for (way, is_linked) in ways {
+                let (_dir, template) = with_remotes(storage);
+                Stage::of(&template, is_linked).set(way);
+                let template = template.with_hooks(&["post-checkout", "post-commit"], "");
+                let plan = format!("{SWITCHED}{way:?} {is_linked}");
+                for deed in [Deed::Write, Deed::Undo] {
+                    let named = |n| named_and_whole_after_a_kill_at(&template, &plan, deed, n);
+                    until_through(|n| named(n).is_some());
+                }
+            }
         }
     }
 
@@ -245,7 +286,7 @@ pub(super) mod tests {
                 case.wait_for_git();
                 let at = format!("state {which}, effects {first} and {second}");
                 assert!(!case.weave.entry_files().is_empty(), "{at}");
-                names_what_is_not_done(&case, &acts, &at);
+                names_what_is_not_done(&case, &acts, &Side::To, &at);
                 killed
             });
             assert!(second > 5, "{second}");

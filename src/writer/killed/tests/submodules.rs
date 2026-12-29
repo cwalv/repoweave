@@ -184,6 +184,31 @@ pub(super) mod tests {
         });
     }
 
+    /// Each of the two that come along has one, which runs once or is named.
+    #[test]
+    fn the_hook_of_a_submodule_that_comes_along_is_named_where_a_kill_leaves_it_undone() {
+        use afterwards::tests::named_and_whole_after_a_kill_at;
+        in_files(|template| {
+            with_one_that_follows(template);
+            let outer = template.dir.join("b/.git/modules/outer");
+            for store in [outer.join("modules/inner"), outer] {
+                Weave::lays_hooks(&store, &["post-checkout"], "");
+            }
+            for deed in [Deed::Write, Deed::Undo] {
+                let between = AtomicUsize::new(0);
+                until_through(|n| {
+                    let named = named_and_whole_after_a_kill_at(template, FOLLOWS, deed, n);
+                    between.fetch_add(usize::from(named == Some(true)), Ordering::SeqCst);
+                    named.is_some()
+                });
+                assert!(
+                    between.into_inner() > 1,
+                    "{deed:?}: no kill between the two"
+                );
+            }
+        });
+    }
+
     #[test]
     fn submodules_that_come_along_go_back_with_it_though_it_is_killed_on_the_way() {
         in_files(|template| {

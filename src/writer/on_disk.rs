@@ -700,22 +700,29 @@ next = 0
         #[cfg(unix)]
         pub(crate) fn with_hooks(self, named: &[&str], then: &str) -> Weave {
             for clone in ["a", "b"] {
-                let hooks = self.store(clone).0.join("hooks");
-                std::fs::create_dir_all(&hooks).unwrap();
-                for hook in named {
-                    let told = match *hook {
-                        "post-rewrite" => " of $(tr '\\n' ';')",
-                        _ => "",
-                    };
-                    let script = format!(
-                        "#!/bin/sh\nstore=$(git rev-parse --path-format=absolute --git-common-dir)\n\
-                         at=$(git rev-parse --show-toplevel)\n\
-                         echo \"{hook} $* in $at{told}\" >> \"$store/../../notes/hooks\"\n{then}\n"
-                    );
-                    crate::write_executable(&hooks.join(hook), script);
-                }
+                Self::lays_hooks(&self.store(clone).0, named, then);
             }
             self
+        }
+
+        #[cfg(unix)]
+        pub(crate) fn lays_hooks(store: &Path, named: &[&str], then: &str) {
+            let hooks = store.join("hooks");
+            std::fs::create_dir_all(&hooks).unwrap();
+            for hook in named {
+                let told = match *hook {
+                    "post-rewrite" => " of $(tr '\\n' ';')",
+                    _ => "",
+                };
+                let script = format!(
+                    "#!/bin/sh\nweave=$(git rev-parse --path-format=absolute --git-common-dir)\n\
+                     while [ ! -d \"$weave/notes\" ] && [ \"$weave\" != / ]; do\n\
+                     weave=$(dirname \"$weave\")\ndone\n\
+                     at=$(git rev-parse --show-toplevel)\n\
+                     echo \"{hook} $* in $at{told}\" >> \"$weave/notes/hooks\"\n{then}\n"
+                );
+                crate::write_executable(&hooks.join(hook), script);
+            }
         }
 
         pub(crate) fn has_hook(&self, name: &str) -> bool {
