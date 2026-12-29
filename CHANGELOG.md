@@ -99,6 +99,10 @@ When a member tracks a symlink to a folder and the move puts a folder of that na
 
 A project with thousands of commits its remote didn't have made `rwv push`, and `rwv push --dry-run`, start tens of thousands of git processes, three for each commit and again after the fetch, and print nothing meanwhile. The commits' `rwv.toml` and `rwv.lock` are now read together, once, and the pins no branch reaches are asked for together, so the work no longer grows with the number of commits in processes, and the re-pin records are taken from the commits already read. The refusals and findings are the same. `rwv push` says on stderr how many commits of the project it is looking at, and which remotes it asks what they have. `rwv update --remote` reads the same commits and gains the same.
 
+### Changed: `rwv push` no longer names older project commits whose lock points at a commit no branch holds
+
+`rwv push` used to list, under `pin` `held by no branch`, each commit that an older project commit of the range pins and that no branch reaches, with the choice to publish it under a branch name. That notice is gone, from the text and from `--json`'s `reported`. What the pushed lock itself points at is still made sure of: the project branch is withheld until every pin it holds is reached. An older commit's pin that no remote has shows only when somebody checks that commit out elsewhere; a branch pushed under any name holds it.
+
 ### Fixed: `rwv lock` and `rwv status` work from inside a project named with a slash
 
 In a project named `team/app`, run from its folder or from one below it, `rwv lock` refused: it took the project to be `team`, which does not exist, and told you to pass `--project team`. `rwv status` warned the same. The project is now the folder at or above where you stand that holds an `rwv.toml`, so `team/app` and `team/lib` side by side are told apart. A folder under `projects/` with no `rwv.toml` is no project, and gives no hint.
