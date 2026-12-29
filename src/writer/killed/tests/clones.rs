@@ -29,6 +29,7 @@ pub(super) mod tests {
                 std::fs::write(at.join("ready"), "only here").unwrap();
                 git(&at, &["add", "ready"]);
             }
+            template.lock_what_this_git_cannot_find();
             let stopped = until_through(|n| {
                 let dir = crate::tempdir().unwrap();
                 let case = Case::of(template, dir.path(), MOVES, Dies::Rwv);

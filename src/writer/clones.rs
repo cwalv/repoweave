@@ -684,6 +684,7 @@ mod tests {
         let side = weave.dir.join("moves/in/side");
         std::fs::write(side.join("ready"), "only here").unwrap();
         git(&side, &["add", "ready"]);
+        weave.lock_what_this_git_cannot_find();
     }
 
     fn side_is_whole(clone: &Path) {
@@ -692,7 +693,7 @@ mod tests {
         let all = git(clone, &["worktree", "list", "--porcelain"]);
         assert_eq!(all.matches("worktree ").count(), 4, "{all}");
         assert!(
-            !all.contains("locked") && !all.contains("prunable"),
+            !all.contains("rwv is") && !all.contains("prunable"),
             "{all}"
         );
     }

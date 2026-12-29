@@ -520,6 +520,19 @@ next = 0
             }
         }
 
+        /// A git before 2.48 clears a record away for being written relative alone, so
+        /// a person who has one there locks it.
+        pub(crate) fn lock_what_this_git_cannot_find(&self) {
+            let all = git(
+                &self.dir.join("moves"),
+                &["worktree", "list", "--porcelain"],
+            );
+            if all.contains("prunable") {
+                let record = self.dir.join("moves/.git/worktrees/rel");
+                std::fs::write(record.join("locked"), "a person's\n").unwrap();
+            }
+        }
+
         /// Write what leads the checkouts of the clone `moves` to it at `at`, and
         /// it to them: one of them is linked by relative paths.
         fn lead_links(&self, at: &Path) {
@@ -1238,7 +1251,7 @@ next = 0
             };
             let is_free = |at: &Path| {
                 let records = below(&at.join(".git/worktrees"));
-                !records.iter().any(|file| file.ends_with("locked"))
+                !records.iter().any(|file| is_our_lock(file))
             };
             let is_led = |at: &Path| {
                 it.linked.is_empty()
@@ -1597,7 +1610,7 @@ next = 0
                 name == CLAIM
                     || name.contains(".tmp.")
                     || name.ends_with(".running")
-                    || name == "locked"
+                    || is_our_lock(file)
                     || is_ours(file)
             });
             files.extend(self.entry_files());
@@ -1608,6 +1621,12 @@ next = 0
 
     fn resolved(at: &Path) -> PathBuf {
         crate::path_spelling::resolve(at).unwrap()
+    }
+
+    /// Whether it's the writer's word to git to keep a record, and not a person's.
+    pub(crate) fn is_our_lock(file: &Path) -> bool {
+        let says = |text: Vec<u8>| text.starts_with(b"rwv is ");
+        file.ends_with("locked") && std::fs::read(file).is_ok_and(says)
     }
 
     fn is_ours(lock: &Path) -> bool {
