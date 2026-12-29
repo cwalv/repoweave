@@ -1,14 +1,14 @@
 //! What every verb shares that changes a setting of a project and commits that
 //! change alone: a person's own edits stay where they are, staged or not.
 
-mod authored;
-mod checkout;
-mod ledger;
+pub(crate) mod authored;
+pub(crate) mod checkout;
+pub(crate) mod ledger;
 mod links;
 mod lock;
 mod member;
 mod off;
-mod tools;
+pub(crate) mod tools;
 
 use crate::activate::ActivateOptions;
 use crate::integration_runner::{left_without, missing_active_members};
@@ -259,7 +259,7 @@ pub(crate) fn set_each_with_tools(
 }
 
 /// How each tool ended that was `to_run`.
-fn ran(to_run: Vec<ToRun>, ended: Option<&Ended>) -> Vec<Ran> {
+pub(crate) fn ran(to_run: Vec<ToRun>, ended: Option<&Ended>) -> Vec<Ran> {
     let how = |it: &ToRun| {
         let mut all = ended.iter().flat_map(|ended| &ended.afterwards);
         let after = all.find(|after| after.act.does == Does::Tool(it.tool.clone()));

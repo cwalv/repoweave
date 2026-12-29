@@ -22,7 +22,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What a plan is made for.
-pub(super) enum Step<'a> {
+pub(crate) enum Step<'a> {
     /// The whole change, for a verb that has no tool run.
     Alone,
     /// The files alone where a tool is to run then, and else the whole change.
@@ -35,7 +35,7 @@ pub(super) enum Step<'a> {
 }
 
 impl<'a> Step<'a> {
-    pub(super) fn after_tools(&self) -> Option<(&'a [Ran], &'a Edit<'a>)> {
+    pub(crate) fn after_tools(&self) -> Option<(&'a [Ran], &'a Edit<'a>)> {
         match *self {
             Self::Alone | Self::BeforeTools(_) => None,
             Self::AfterTools(ran, edit) | Self::NotCommitted(ran, edit) => Some((ran, edit)),
@@ -44,17 +44,17 @@ impl<'a> Step<'a> {
 }
 
 /// How a verb has the integrations' tools run.
-pub(super) struct Tools<'a> {
+pub(crate) struct Tools<'a> {
     /// Why it has none run.
-    pub(super) not_run: Option<SkipReason>,
+    pub(crate) not_run: Option<SkipReason>,
     /// The verb as a person types it to have all of it done again.
-    pub(super) again: &'a str,
+    pub(crate) again: &'a str,
     /// Why the release on `PATH` can't be used, of each that was asked.
     releases: RefCell<BTreeMap<String, Option<String>>>,
 }
 
 impl<'a> Tools<'a> {
-    pub(super) fn new(not_run: Option<SkipReason>, again: &'a str) -> Self {
+    pub(crate) fn new(not_run: Option<SkipReason>, again: &'a str) -> Self {
         Self {
             not_run,
             again,
@@ -73,9 +73,9 @@ impl<'a> Tools<'a> {
 }
 
 /// A tool that runs once the files stand, and what stood there as it began.
-pub(super) struct ToRun {
-    pub(super) integration: String,
-    pub(super) tool: Tool,
+pub(crate) struct ToRun {
+    pub(crate) integration: String,
+    pub(crate) tool: Tool,
     run: InstallRun,
     name: crate::integration::Tool,
     inputs: BTreeMap<String, String>,
@@ -86,13 +86,13 @@ pub(super) struct ToRun {
 }
 
 /// A tool that ran, and how it ended.
-pub(super) struct Ran {
-    pub(super) it: ToRun,
-    pub(super) failed: Option<String>,
+pub(crate) struct Ran {
+    pub(crate) it: ToRun,
+    pub(crate) failed: Option<String>,
 }
 
 impl Ran {
-    pub(super) fn failure(&self) -> Option<Failed> {
+    pub(crate) fn failure(&self) -> Option<Failed> {
         let how = format!(": {}", self.failed.as_ref()?);
         Some(Failed {
             integration: self.it.integration.clone(),
@@ -103,9 +103,9 @@ impl Ran {
 
 /// An integration whose tool did nothing for the lock, or not all.
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct Failed {
-    pub(super) integration: String,
-    pub(super) why: String,
+pub(crate) struct Failed {
+    pub(crate) integration: String,
+    pub(crate) why: String,
 }
 
 enum Asked {
@@ -116,7 +116,7 @@ enum Asked {
 impl ProjectAt<'_> {
     /// Plan the tools that `on_disk` asks for, and answer them. Whatever keeps one
     /// from running is noted in `authored`.
-    pub(super) fn runs_tools(
+    pub(crate) fn runs_tools(
         &self,
         asking: &Snapshot<'_>,
         draft: &mut Draft<Commit>,
@@ -318,7 +318,7 @@ impl ProjectAt<'_> {
 
     /// Take in what the tools that `ran` wrote: each lock that nobody had changed
     /// before, and that was made from rwv's part as the commit has it.
-    pub(super) fn takes_locks(
+    pub(crate) fn takes_locks(
         &self,
         asking: &Snapshot<'_>,
         [in_commit, on_disk]: [&ProjectFiles<'_>; 2],
@@ -430,7 +430,7 @@ impl ProjectAt<'_> {
     }
 
     /// How a person commits each of the locks that `stay_out`.
-    pub(super) fn tells_to_commit(&self, authored: &mut Authored) {
+    pub(crate) fn tells_to_commit(&self, authored: &mut Authored) {
         for lock in std::mem::take(&mut authored.stay_out) {
             if authored.old_locks.names(&lock) {
                 continue;

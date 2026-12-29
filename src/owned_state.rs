@@ -201,6 +201,11 @@ fn read_owned_digests(state_dir: &Path) -> anyhow::Result<BTreeMap<String, Ledge
     Ok(read_ledger(state_dir)?.generated)
 }
 
+/// What rwv accepted of the generated files in `project_dir`.
+pub(crate) fn generated_in(project_dir: &Path) -> anyhow::Result<BTreeMap<String, LedgerEntry>> {
+    read_owned_digests(project_dir)
+}
+
 /// The whole ledger of `state_dir`, as [`read_owned_digests`] reads it.
 ///
 /// A ledger that does not read refuses rather than reading as empty: every

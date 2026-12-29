@@ -324,8 +324,26 @@ pub fn store_state(
     project_dir: &Path,
     next: &WorkspaceState,
 ) -> anyhow::Result<bool> {
-    let Some(path) = state_path(vcs, views, project_dir)? else {
+    let Some((path, bytes)) = state_to_be(vcs, views, project_dir, next)? else {
         return Ok(false);
+    };
+    if path.read().is_ok_and(|held| held == bytes) {
+        return Ok(false);
+    }
+    path.publish(&bytes)?;
+    Ok(true)
+}
+
+/// The file that holds `next` as the state of the workspace of `project_dir`, and
+/// its text.
+pub(crate) fn state_to_be(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+    next: &WorkspaceState,
+) -> anyhow::Result<Option<(crate::state_file::StatePath, Vec<u8>)>> {
+    let Some(path) = state_path(vcs, views, project_dir)? else {
+        return Ok(None);
     };
     let mut next = next.clone();
     next.root =
@@ -333,11 +351,7 @@ pub fn store_state(
             .next()
             .map(crate::path_spelling::CanonicalPath::of);
     let bytes = serde_json::to_vec_pretty(&next).context("failed to render the workspace state")?;
-    if path.read().is_ok_and(|held| held == bytes) {
-        return Ok(false);
-    }
-    path.publish(&bytes)?;
-    Ok(true)
+    Ok(Some((path, bytes)))
 }
 
 /// Record `tips` as the commits each member of `branch` last took in from

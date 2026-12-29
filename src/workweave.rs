@@ -53,6 +53,7 @@ use anyhow::Context;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+mod create;
 pub(crate) mod removal;
 use removal::{Deleter, Discards};
 
@@ -2630,6 +2631,34 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         &source_project,
         &manifest,
     );
+
+    let creating = intent.branch.as_ref().zip(intent.creating.as_ref());
+    let is_planned = back.is_none() && intent.opening.is_none() && intent.steps.is_empty();
+    if is_planned && creating.is_some() == intent.branch.is_some() {
+        let making = create::Making {
+            primary_root,
+            source_root,
+            project,
+            name,
+            root: CanonicalPath::of(&workweave_dir).into_path_buf(),
+            manifest: &manifest,
+            lock: &workspace_lock,
+            start: &intent.start,
+            starts_at_head: intent.start == intent.head,
+            branch: creating,
+            activation,
+        };
+        let not_started = making.makes(views)?;
+        let path = making.root.clone();
+        report_parent_leftovers(&leftovers, source_root, &path);
+        return match not_started {
+            Some(cause) => Err(HooksIncomplete { dir: path, cause }.into()),
+            None => Ok(CreatedWorkweave {
+                path,
+                placements: Vec::new(),
+            }),
+        };
+    }
 
     for (clone, gone) in recorded.iter().filter(|_| back.is_none()) {
         for line in records.let_go(clone, gone)? {

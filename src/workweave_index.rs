@@ -138,6 +138,21 @@ impl IndexedWorkweave {
 }
 
 impl WorkweaveIndex {
+    pub(crate) fn records(
+        &mut self,
+        name: &WorkweaveName,
+        path: CanonicalPath,
+        parent: CanonicalPath,
+    ) {
+        match self.workweaves.get_mut(name) {
+            Some(entry) if entry.path == path => entry.parent = parent,
+            _ => {
+                let entry = IndexedWorkweave::new(path, parent);
+                self.workweaves.insert(name.clone(), entry);
+            }
+        }
+    }
+
     /// The recorded entry whose directory is `dir`. Of several, it is the one
     /// put there, before those a link has come to stand for; and among those
     /// put there the one the marker names, or none where it names no one.
@@ -553,6 +568,42 @@ impl IndexClaim {
         crate::durable_file::after_release(outcome, released)
     }
 
+    /// Have `draft` write the index as `edit` leaves it.
+    pub(crate) fn leads(
+        &self,
+        asking: &Snapshot<'_>,
+        draft: &mut Draft<Commit>,
+        edit: &dyn Fn(&mut WorkweaveIndex),
+    ) -> anyhow::Result<()> {
+        let path = StateFile::WorkweaveIndex.in_dir(&self.store);
+        let own = path.clone().only_rwv_writes();
+        let at = FileAt::Own(own.expect("nobody but rwv writes the workweave index"));
+        let text = asking.judged(&|asked| match asked.text(&at) {
+            Seen::Is(text) => Ok(text.map(<[u8]>::to_vec)),
+            Seen::Cannot(why) => {
+                let unread = anyhow::Error::new(std::io::Error::other(why));
+                Err(unread.context(format!("failed to read {path}")))
+            }
+            Seen::NotYet => Ok(None),
+        })?;
+        let mut index = match &text {
+            Some(text) => {
+                let text =
+                    std::str::from_utf8(text).with_context(|| format!("failed to read {path}"))?;
+                parsed(&self.primary_root, &self.project, &path, text)?
+            }
+            None => WorkweaveIndex::default(),
+        };
+        edit(&mut index);
+        let new = serde_json::to_string_pretty(&index)
+            .context("failed to serialize workweave index")?
+            .into_bytes();
+        if text.as_deref() != Some(new.as_slice()) {
+            draft.writes(at, Some(Content::Text(Bytes(new))));
+        }
+        Ok(())
+    }
+
     fn acquire(primary_root: &Path, project: &ProjectName) -> anyhow::Result<Self> {
         let Some(store) = store_dir(primary_root, project) else {
             return Err(no_store(primary_root, project, "claim the workweave index"));
@@ -682,9 +733,6 @@ pub fn set_basedir(
                 "record the default workweave directory",
             )
         })?;
-        let path = StateFile::WorkweaveIndex.in_dir(&claim.store);
-        let own = path.clone().only_rwv_writes();
-        let at = FileAt::Own(own.expect("nobody but rwv writes the workweave index"));
         let writer = crate::open_entries::writer(
             crate::workspace::WeaveRoot::of(primary_root),
             vcs,
@@ -699,30 +747,9 @@ pub fn set_basedir(
             goes_on_from: None,
         };
         let plan = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
-            let text = asking.judged(&|asked| match asked.text(&at) {
-                Seen::Is(text) => Ok(text.map(<[u8]>::to_vec)),
-                Seen::Cannot(why) => {
-                    let unread = anyhow::Error::new(std::io::Error::other(why));
-                    Err(unread.context(format!("failed to read {path}")))
-                }
-                Seen::NotYet => Ok(None),
-            })?;
-            let mut index = match &text {
-                Some(text) => {
-                    let text = std::str::from_utf8(text)
-                        .with_context(|| format!("failed to read {path}"))?;
-                    parsed(primary_root, project, &path, text)?
-                }
-                None => WorkweaveIndex::default(),
-            };
-            index.basedir = Some(basedir.clone());
-            let new = serde_json::to_string_pretty(&index)
-                .context("failed to serialize workweave index")?
-                .into_bytes();
-            if text.as_deref() != Some(new.as_slice()) {
-                draft.writes(at.clone(), Some(Content::Text(Bytes(new))));
-            }
-            Ok(())
+            claim.leads(asking, draft, &|index| {
+                index.basedir = Some(basedir.clone())
+            })
         };
         crate::setter::written(&writer, &typed, &plan).map(|_| ())
     })?;
@@ -754,13 +781,7 @@ pub fn record_workweave_waiting(
 ) -> anyhow::Result<bool> {
     IndexClaim::hold(primary_root, project, |claim| {
         let mut index = read_for_edit(claim)?.unwrap_or_default();
-        match index.workweaves.get_mut(name) {
-            Some(entry) if entry.path == path => entry.parent = parent,
-            _ => {
-                let entry = IndexedWorkweave::new(path, parent);
-                index.workweaves.insert(name.clone(), entry);
-            }
-        }
+        index.records(name, path, parent);
         write(claim, &index)?;
         Ok(claim.waited())
     })

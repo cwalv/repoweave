@@ -23,7 +23,7 @@ use std::path::Path;
 /// compares the ledger with what was planned from it after the hooks. Whoever takes
 /// several waits for one as it holds another, so everybody takes them in the order
 /// of the folders' own paths.
-pub(super) struct LedgerHeld<'a> {
+pub(crate) struct LedgerHeld<'a> {
     dirs: BTreeMap<CanonicalPath, &'a Path>,
     claims: RefCell<Vec<LedgerClaim>>,
     /// Why one couldn't be taken again: another rwv may write the ledger
@@ -32,7 +32,7 @@ pub(super) struct LedgerHeld<'a> {
 }
 
 impl<'a> LedgerHeld<'a> {
-    pub(super) fn from_now(dirs: impl IntoIterator<Item = &'a Path>) -> anyhow::Result<Self> {
+    pub(crate) fn from_now(dirs: impl IntoIterator<Item = &'a Path>) -> anyhow::Result<Self> {
         let dirs = dirs.into_iter().map(|dir| (CanonicalPath::of(dir), dir));
         let held = Self {
             dirs: dirs.collect(),
@@ -51,12 +51,12 @@ impl<'a> LedgerHeld<'a> {
             .collect()
     }
 
-    pub(super) fn is_lost(&self) -> bool {
+    pub(crate) fn is_lost(&self) -> bool {
         self.lost.borrow().is_some()
     }
 
     /// `refused`, with why the claim is lost where it is.
-    pub(super) fn why_stopped(&self, refused: anyhow::Error) -> anyhow::Error {
+    pub(crate) fn why_stopped(&self, refused: anyhow::Error) -> anyhow::Error {
         match self.lost.take() {
             Some(why) => why.context(format!("{refused:#}")),
             None => refused,
@@ -88,7 +88,7 @@ impl Watch for LedgerHeld<'_> {
 impl ProjectAt<'_> {
     /// Note what the integrations wrote in `authored`, and the links that are
     /// `surfaced` then.
-    pub(super) fn notes(
+    pub(crate) fn notes(
         &self,
         asking: &Snapshot<'_>,
         draft: &mut Draft<Commit>,
@@ -112,6 +112,7 @@ impl ProjectAt<'_> {
                 let files = authored.by_tools.iter();
                 own.files
                     .extend(files.map(|(path, digest)| (path.clone(), digest.clone())));
+                own.copies.extend(authored.copies.clone());
             };
             let made = authored.made.iter();
             let mut generated: BTreeMap<_, _> = made

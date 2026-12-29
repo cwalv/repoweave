@@ -1330,6 +1330,21 @@ fn warn_integration_findings(
     }
 }
 
+/// [`warn_integration_findings`] for the project of a workspace just made.
+pub(crate) fn warn_of_findings(root: &Path, project: &ProjectName, manifest: &Manifest) {
+    let session = WorkspaceSession::new(root);
+    let builtin = builtin_integrations();
+    let integrations: Vec<&dyn Integration> = builtin.iter().map(|b| b.as_ref()).collect();
+    let detection_cache = build_detection_cache(&integrations, root, manifest.iter_entries());
+    let ctx_base = IntegrationContextBase::new(
+        &session,
+        project,
+        &detection_cache,
+        manifest.workweave.as_ref(),
+    );
+    warn_integration_findings(&integrations, manifest, &ctx_base);
+}
+
 /// The integration content step for `mode`, then the weave root's surfacing,
 /// returning what surfacing reported. `None` when the root presents a different
 /// project, which leaves it, and the hooks that act through it, untouched.

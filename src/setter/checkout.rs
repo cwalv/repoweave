@@ -26,26 +26,26 @@ use std::sync::Arc;
 
 /// A text in each place that has one of its own.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct InEach<T> {
-    pub(super) committed: T,
-    pub(super) staged: T,
-    pub(super) file: T,
+pub(crate) struct InEach<T> {
+    pub(crate) committed: T,
+    pub(crate) staged: T,
+    pub(crate) file: T,
 }
 
-pub(super) type Texts = InEach<Option<Vec<u8>>>;
+pub(crate) type Texts = InEach<Option<Vec<u8>>>;
 
 /// A file the setting reaches, as it stands and as it is to be.
 #[derive(Debug, Clone)]
-pub(super) struct Turn {
-    pub(super) path: String,
-    pub(super) from: Texts,
-    pub(super) to: Texts,
+pub(crate) struct Turn {
+    pub(crate) path: String,
+    pub(crate) from: Texts,
+    pub(crate) to: Texts,
     /// Of a file that no commit has: it is one to be run.
-    pub(super) is_program: bool,
+    pub(crate) is_program: bool,
 }
 
 impl Turn {
-    pub(super) fn new(path: String, from: Texts, to: Texts) -> Self {
+    pub(crate) fn new(path: String, from: Texts, to: Texts) -> Self {
         Self {
             path,
             from,
@@ -55,7 +55,7 @@ impl Turn {
     }
 
     /// The same for the file alone: what is committed and marked stays.
-    pub(super) fn of_the_file(self) -> Self {
+    pub(crate) fn of_the_file(self) -> Self {
         let Texts {
             committed, staged, ..
         } = self.from.clone();
@@ -72,20 +72,20 @@ impl Turn {
 }
 
 /// The project's checkout, and the commit that `head` leads to.
-pub(super) struct ProjectAt<'a> {
-    pub(super) root: &'a Path,
-    pub(super) project: &'a ProjectName,
-    pub(super) vcs: &'a dyn Vcs,
-    pub(super) files: &'a dyn ReadsCheckouts,
-    pub(super) keeps: &'a dyn KeepsTexts,
-    pub(super) at: CheckoutAt,
-    pub(super) store: StoreAt,
-    pub(super) head: HeadAt,
-    pub(super) tip: CommitId,
-    pub(super) in_tip: Paths,
-    pub(super) seen: Arc<CheckoutView>,
+pub(crate) struct ProjectAt<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) project: &'a ProjectName,
+    pub(crate) vcs: &'a dyn Vcs,
+    pub(crate) files: &'a dyn ReadsCheckouts,
+    pub(crate) keeps: &'a dyn KeepsTexts,
+    pub(crate) at: CheckoutAt,
+    pub(crate) store: StoreAt,
+    pub(crate) head: HeadAt,
+    pub(crate) tip: CommitId,
+    pub(crate) in_tip: Paths,
+    pub(crate) seen: Arc<CheckoutView>,
     /// What a move of the branch from elsewhere left behind here.
-    pub(super) behind: DriftReading,
+    pub(crate) behind: DriftReading,
     /// The restore point of all that stands here, once the draft makes one.
     kept: OnceCell<Option<BackupName>>,
     /// The id of each text that the store has, by the commit or since the plan
@@ -95,7 +95,7 @@ pub(super) struct ProjectAt<'a> {
 
 /// What the plan comes to in the project.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Comes {
+pub(crate) enum Comes {
     /// Every file is as it is to be.
     Nothing,
     FilesAlone,
@@ -106,13 +106,13 @@ pub(super) enum Comes {
 }
 
 impl Comes {
-    pub(super) fn is_nothing(&self) -> bool {
+    pub(crate) fn is_nothing(&self) -> bool {
         *self == Self::Nothing
     }
 }
 
 impl<'a> ProjectAt<'a> {
-    pub(super) fn open(
+    pub(crate) fn open(
         (vcs, keeps): (&'a dyn Vcs, &'a dyn KeepsTexts),
         asking: &Snapshot<'_>,
         (root, project): (&'a Path, &'a ProjectName),
@@ -173,14 +173,14 @@ impl<'a> ProjectAt<'a> {
         }
     }
 
-    pub(super) fn label(&self) -> impl std::fmt::Display {
+    pub(crate) fn label(&self) -> impl std::fmt::Display {
         crate::workspace::project_rel_path(self.project)
     }
 
     /// Have the draft make a restore point that holds `what`: of all that stands
     /// here, once, or of the generated files alone where it is nothing else.
     /// `None` where nothing differs from the commit.
-    pub(super) fn restore_point(
+    pub(crate) fn restore_point(
         &self,
         draft: &mut Draft<Commit>,
         what: &[Kept],
@@ -212,13 +212,13 @@ impl<'a> ProjectAt<'a> {
     }
 
     /// What is said of `what`, kept as the restore point `name`.
-    pub(super) fn kept_as(&self, name: &BackupName, what: Vec<String>) -> String {
+    pub(crate) fn kept_as(&self, name: &BackupName, what: Vec<String>) -> String {
         let label = self.label().to_string();
         crate::activate::KeptBefore::new(name.to_string(), label, what).line()
     }
 
     /// What the commit and the index have of each of `paths`.
-    pub(super) fn recorded<'p>(
+    pub(crate) fn recorded<'p>(
         &self,
         paths: impl IntoIterator<Item = &'p String>,
     ) -> anyhow::Result<BTreeMap<String, Recorded>> {
@@ -229,7 +229,7 @@ impl<'a> ProjectAt<'a> {
         Ok(paths.zip(recorded).collect())
     }
 
-    pub(super) fn texts(&self, asking: &Snapshot<'_>, path: &str) -> anyhow::Result<Texts> {
+    pub(crate) fn texts(&self, asking: &Snapshot<'_>, path: &str) -> anyhow::Result<Texts> {
         let untouched = self.vcs.untouched();
         let was = untouched.recorded(&self.at, path, Some(&self.tip))?;
         self.texts_with(asking, path, &was)
@@ -238,7 +238,7 @@ impl<'a> ProjectAt<'a> {
     /// `path` in its three places, where the commit and the index have it as it
     /// `was` recorded. What only a move of the branch left behind reads as if it
     /// had come along.
-    pub(super) fn texts_with(
+    pub(crate) fn texts_with(
         &self,
         asking: &Snapshot<'_>,
         path: &str,
@@ -274,7 +274,7 @@ impl<'a> ProjectAt<'a> {
         edits.any(|edit| edit.path == path && edit.intended_only())
     }
 
-    pub(super) fn file_at(&self, path: &str) -> FileAt {
+    pub(crate) fn file_at(&self, path: &str) -> FileAt {
         FileAt::InCheckout(PathAt::new(&self.at, TreePath::of_text(path)))
     }
 
@@ -298,7 +298,7 @@ impl<'a> ProjectAt<'a> {
 
     /// Have every file of `turns` come to its new texts, in a commit where that
     /// one changes, and each of the `untracked` go from there and from the index.
-    pub(super) fn turns(
+    pub(crate) fn turns(
         &self,
         draft: &mut Draft<Commit>,
         turns: &[Turn],
@@ -442,7 +442,7 @@ impl<'a> ProjectAt<'a> {
     }
 }
 
-pub(super) fn unread(it: Unread) -> anyhow::Error {
+pub(crate) fn unread(it: Unread) -> anyhow::Error {
     crate::untokened!(
         EnvironmentPassthrough,
         "{} can't be read: {:?}",

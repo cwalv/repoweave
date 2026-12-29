@@ -13,7 +13,7 @@ use crate::workspace::WorkspaceSession;
 impl ProjectAt<'_> {
     /// Have the links come to what `manifest` declares, once the files stand as
     /// they do in `authored`. `None` where the root shows another project.
-    pub(super) fn links(
+    pub(crate) fn links(
         &self,
         asking: &Snapshot<'_>,
         draft: &mut Draft<Commit>,

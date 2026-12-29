@@ -2323,11 +2323,15 @@ impl WorkweaveMarker {
         }
     }
 
-    pub fn write(&self, dir: &Path) -> anyhow::Result<()> {
-        let path = Self::path_in(dir);
+    pub(crate) fn text(&self) -> anyhow::Result<Vec<u8>> {
         let content =
             serde_json::to_string_pretty(self).context("failed to serialize .rwv-workweave")?;
-        path.publish(format!("{content}\n").as_bytes())
+        Ok(format!("{content}\n").into_bytes())
+    }
+
+    pub fn write(&self, dir: &Path) -> anyhow::Result<()> {
+        let path = Self::path_in(dir);
+        path.publish(&self.text()?)
             .with_context(|| format!("failed to write {path}"))?;
         Ok(())
     }

@@ -27,44 +27,46 @@ use std::path::Path;
 const LINK: &str = "120000";
 
 #[derive(Default)]
-pub(super) struct Authored {
-    pub(super) turns: Vec<Turn>,
-    pub(super) old_locks: OldLocks,
+pub(crate) struct Authored {
+    pub(crate) turns: Vec<Turn>,
+    pub(crate) old_locks: OldLocks,
     /// `rwv.lock`, where this changes the file.
     pub(super) lock: Option<lock::Written>,
     /// What the commit no longer has, since each weave makes its own.
-    pub(super) untracked: Vec<String>,
+    pub(crate) untracked: Vec<String>,
     /// Each file of a folder among them, as it stands.
-    pub(super) below: BTreeMap<TreePath, Stands>,
+    pub(crate) below: BTreeMap<TreePath, Stands>,
     /// The parts that somebody changed, which stay as they are in the file.
-    pub(super) changed: Vec<PartLeft>,
+    pub(crate) changed: Vec<PartLeft>,
     /// What stays as it is, and why, each after the name of who says so.
-    pub(super) left: Vec<String>,
-    pub(super) told: Vec<String>,
+    pub(crate) left: Vec<String>,
+    pub(crate) told: Vec<String>,
     /// Each file that was asked for, as it stands then. A link is none of them: rwv
     /// writes nothing through it, and so notes nothing of what it leads to.
-    pub(super) then: BTreeMap<String, Option<Vec<u8>>>,
+    pub(crate) then: BTreeMap<String, Option<Vec<u8>>>,
     /// The root then shows other files than the committed manifest declares.
     pub(super) shows_others: bool,
     /// Those of the files whose part of rwv's a new commit changes.
-    pub(super) parts: BTreeSet<String>,
+    pub(crate) parts: BTreeSet<String>,
     pub(super) off: Off,
     /// The tools' files that are rwv's to note, each by its digest.
-    pub(super) by_tools: BTreeMap<String, String>,
-    pub(super) made: BTreeMap<String, Generation>,
+    pub(crate) by_tools: BTreeMap<String, String>,
+    pub(crate) made: BTreeMap<String, Generation>,
     /// The tools' files that stand at the root in the place of their link.
-    pub(super) from_root: BTreeSet<String>,
+    pub(crate) from_root: BTreeSet<String>,
     /// Those that the commit has as they were made in this run.
-    pub(super) go_in: BTreeSet<String>,
+    pub(crate) go_in: BTreeSet<String>,
     /// Those that somebody had changed before their tool went on from them.
-    pub(super) stay_out: Vec<String>,
-    pub(super) skipped: Vec<SkippedEffect>,
-    pub(super) failed: Vec<Failed>,
+    pub(crate) stay_out: Vec<String>,
+    /// What was copied from where the workspace was made from, each by its digest.
+    pub(crate) copies: BTreeMap<String, String>,
+    pub(crate) skipped: Vec<SkippedEffect>,
+    pub(crate) failed: Vec<Failed>,
 }
 
 impl Authored {
     /// `paths` with each untracked folder once, in place of what is below it.
-    pub(super) fn named(&self, paths: &[TreePath]) -> Vec<String> {
+    pub(crate) fn named(&self, paths: &[TreePath]) -> Vec<String> {
         let folders = self.untracked.iter().map(|path| TreePath::of_text(path));
         let folders: Vec<TreePath> = folders.collect();
         let named = paths.iter().map(|path| {
@@ -82,7 +84,7 @@ impl ProjectAt<'_> {
     /// that of `in_commit`, and the one in the file to that of `on_disk`. No part
     /// of a file is written while a member's folder is missing, so none is named
     /// then either.
-    pub(super) fn authored(
+    pub(crate) fn authored(
         &self,
         asking: &Snapshot<'_>,
         draft: &mut Draft<Commit>,
@@ -281,7 +283,7 @@ impl ProjectAt<'_> {
     /// The files of the project that the change to what is committed newly shows
     /// at the root, where no commit has them yet: a person's, which go in as they
     /// stand. A link of theirs is none of them.
-    pub(super) fn newly_shown(
+    pub(crate) fn newly_shown(
         &self,
         asking: &Snapshot<'_>,
         [was, committed]: [&Manifest; 2],
@@ -339,7 +341,7 @@ impl ProjectAt<'_> {
 
     /// Those of `paths` that are links or lie behind one, in the checkout or in
     /// its commit.
-    pub(super) fn links_among(&self, paths: &BTreeSet<String>) -> anyhow::Result<BTreeSet<String>> {
+    pub(crate) fn links_among(&self, paths: &BTreeSet<String>) -> anyhow::Result<BTreeSet<String>> {
         let is_link = |path: &&String| {
             let is = self.in_tip.get(&TreePath::of_text(path));
             let is_committed_so = matches!(is, Some(Some(is)) if is.mode == LINK);
