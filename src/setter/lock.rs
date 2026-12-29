@@ -1,11 +1,10 @@
 //! `rwv.lock` beside `rwv.toml`: the same change in each place where it stands.
 
 use super::as_text;
-use super::checkout::{InEach, ProjectAt, Turn};
+use super::checkout::{InEach, ProjectAt, Texts, Turn};
 use crate::lock::{lock_held, render, LockSite};
 use crate::manifest::LockFile;
 use crate::owned_state::OwnTexts;
-use crate::plan::snapshot::Snapshot;
 
 /// What the change makes of the lock.
 pub(super) struct Relocked {
@@ -58,14 +57,13 @@ fn edited(
 }
 
 impl ProjectAt<'_> {
-    /// `rwv.lock` with `edit` in each text that it has. One in the file or in the
+    /// `rwv.lock`, which stands as `from`, with `edit` in each text that it has. One in the file or in the
     /// commit that does not read is refused.
     pub(super) fn relocked(
         &self,
-        asking: &Snapshot<'_>,
+        from: Texts,
         edit: &dyn Fn(&mut LockFile),
     ) -> anyhow::Result<Relocked> {
-        let from = self.texts(asking, LockFile::FILE_NAME)?;
         let read = |text: &Option<Vec<u8>>, site| {
             let text = text.as_deref().map(as_text).transpose()?;
             lock_held(text, &self.at.0, site)

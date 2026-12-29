@@ -416,13 +416,16 @@ struct Binding {
 
 /// Whether `command` goes through [`crate::setter`], which itself refuses an
 /// unmerged lock and an operation in progress, by what it reads under its claims
-/// and before it writes.
+/// and before it writes. `member remove --delete` asks remotes before that, and so
+/// is refused at the start.
 fn is_setter(command: Option<&Commands>) -> bool {
     match command {
         Some(Commands::Integration { .. }) => true,
         Some(Commands::Member { action }) => matches!(
             action,
-            MemberAction::SetRole { .. } | MemberAction::SetRecurseSubmodules { .. }
+            MemberAction::SetRole { .. }
+                | MemberAction::SetRecurseSubmodules { .. }
+                | MemberAction::Remove { delete: false, .. }
         ),
         Some(Commands::Branch { action }) => matches!(action, BranchAction::SetHistory { .. }),
         Some(Commands::Workweave {

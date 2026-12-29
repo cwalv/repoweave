@@ -509,7 +509,9 @@ impl ProjectAt<'_> {
         setter: &Setter<'v>,
         step: &Step<'_>,
     ) -> anyhow::Result<Look<'v>> {
-        let from = self.texts(asking, Manifest::FILE_NAME)?;
+        let both = [Manifest::FILE_NAME, LockFile::FILE_NAME].map(str::to_owned);
+        let recorded = self.recorded(&both)?;
+        let from = self.texts_with(asking, Manifest::FILE_NAME, &recorded[Manifest::FILE_NAME])?;
         let file = self.at.0.join(Manifest::FILE_NAME);
         let load = || format!("failed to load manifest at {}", file.display());
         let Some(text) = &from.file else {
@@ -590,7 +592,11 @@ impl ProjectAt<'_> {
         let was = declared.committed.as_ref().unwrap_or(&declared.file);
         let then = [&committed_then, &on_disk_then];
         let lock = edit.locks.as_ref();
-        let lock = lock.map(|edit| self.relocked(asking, edit)).transpose()?;
+        let lock = lock.map(|edit| {
+            let from = self.texts_with(asking, LockFile::FILE_NAME, &recorded[LockFile::FILE_NAME]);
+            self.relocked(from?, edit)
+        });
+        let lock = lock.transpose()?;
         let (lock, written) = match lock {
             Some(it) => {
                 let unread = it.is_marked_unread;
@@ -1906,12 +1912,18 @@ mod tests {
         }
 
         fn remove_lib(&self) -> anyhow::Result<bool> {
+            self.remove_lib_as(&|| {})
+        }
+
+        /// `meanwhile` happens as rwv plans, after it read `rwv.lock`.
+        fn remove_lib_as(&self, meanwhile: &dyn Fn()) -> anyhow::Result<bool> {
             let ctx = WorkspaceContext::resolve_invocation(&self.root, None).unwrap();
             let lib = RepoPath::new(LIB).unwrap();
             set(&ctx, ("a setter", &[]), &|_| {
                 Ok(Edit {
                     makes: Box::new(|manifest| drop(manifest.remove_repo(&lib))),
                     locks: Some(Box::new(|lock| {
+                        meanwhile();
                         lock.repositories.remove(&lib);
                     })),
                     message: "without lib".to_owned(),
@@ -2009,6 +2021,49 @@ mod tests {
             weave.stands(LockFile::FILE_NAME),
             [is.clone(), "{\n".to_owned(), is]
         );
+    }
+
+    #[test]
+    fn a_lock_that_comes_into_conflict_after_it_was_read_is_never_written_over() {
+        for is_still_merging in [true, false] {
+            let weave = Weave::with_a_lock(&pinned(&[(LIB, '7'), (OTHER, '1')]));
+            let lock_on = |branch: &[&str], other| {
+                weave.git(branch);
+                weave.write(LockFile::FILE_NAME, &pinned(&[(LIB, '7'), (OTHER, other)]));
+                weave.commit("another pin");
+            };
+            lock_on(&["checkout", "-q", "-b", "theirs"], '2');
+            lock_on(&["checkout", "-q", "main"], '3');
+            let stands = || {
+                let read = |file| std::fs::read_to_string(weave.project.join(file)).unwrap();
+                let index = weave.git(&["ls-files", "--stage"]);
+                (
+                    index,
+                    [Manifest::FILE_NAME, LockFile::FILE_NAME].map(read),
+                    weave.commits(),
+                )
+            };
+            let in_conflict = RefCell::new(None);
+            let merges = || {
+                if in_conflict.borrow().is_some() {
+                    return;
+                }
+                let mut merge = crate::git::git_command_in_test();
+                merge.args(["merge", "-q", "theirs"]);
+                let merged = merge.current_dir(&weave.project).status().unwrap();
+                assert!(!merged.success());
+                if !is_still_merging {
+                    weave.git(&["merge", "--quit"]);
+                }
+                in_conflict.replace(Some(stands()));
+            };
+
+            let refused = weave.remove_lib_as(&merges).unwrap_err();
+
+            assert!(in_conflict.borrow().is_some());
+            assert_eq!(Some(stands()), in_conflict.take(), "{refused:#}");
+            assert_eq!(open_entries(&weave.root), 0);
+        }
     }
 
     #[test]

@@ -412,7 +412,7 @@ What `src/setter/` reads without either, and why that may stay so:
 | the index: `recorded_of_each`, `is_intended_only`, `keep_below` | the plan's own question about each path it changes covers index and file |
 | what a move of the branch left behind: `left_by_a_move` | each such file is in the plan with its old text, so the same question covers it |
 | whether a path is a link, or lies behind one: `links_among` | a file is asked for by its place, which a link changes; what lies above a path is part of the plan's question |
-| an unmerged lock: `refuse_unresolved` | no setter writes the lock, so it stays in conflict as it is, beside the change |
+| an unmerged lock: `refuse_unresolved` | a setter that writes the lock has it in the plan, whose question about each path it changes covers index and file, so nothing is written over a conflict; beside any other setter's change it stays in conflict as it is |
 | a stopped operation: `refuse_commit_mid_operation` | the plan's question asks it again wherever the checkout changes |
 | the text behind a link | rwv writes nothing there: only the warning is old |
 | whether a member's folder is there, which folders a pattern in its manifest finds, `.gitignore` | rwv's part of a file is a little old; the text around it is the one asked for |
