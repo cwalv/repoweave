@@ -97,13 +97,12 @@ impl ProjectAt<'_> {
             generated.extend(authored.off.files().map(|file| (file.to_owned(), None)));
             ledger_to_be(asked, &self.at.0, edit, generated, surfaced.cloned())
         })?;
-        let Some(text) = text else {
-            return Ok(());
-        };
-        draft.writes(ledger_at(&self.at.0), Some(Content::Text(Bytes(text))));
         for line in LEDGER_FILES {
             let (store, line) = (self.store.clone(), line.to_owned());
             draft.excludes(LineAt { store, line }, true);
+        }
+        if let Some(text) = text {
+            draft.writes(ledger_at(&self.at.0), Some(Content::Text(Bytes(text))));
         }
         Ok(())
     }
