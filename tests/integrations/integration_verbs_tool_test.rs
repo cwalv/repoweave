@@ -190,6 +190,8 @@ fn a_tool_that_fails_is_named_with_what_the_commit_has_then() {
     ] {
         assert!(said.contains(&part), "{part}\n{said}");
     }
+    assert!(!said.contains("cut short"), "{said}");
+    assert!(!weave.done(&["status"]).contains("cut short"));
 
     let weave = Weave::with_npm();
     weave.npm("exit 7");
@@ -307,6 +309,12 @@ fn a_setting_changed_while_the_tool_runs_stays_and_nothing_is_committed() {
     assert!(weave.file("rwv.toml").contains("enabled = false"));
     let line = format!("rwv integration set-enabled {NPM} true");
     assert!(said(&out).contains(&line), "{}", said(&out));
+
+    let weave = Weave::new();
+    weave.npm("sed -i.was 's/enabled = true/enabled = false/' projects/proj/rwv.toml; exit 7");
+    let out = weave.run(ON);
+    assert_eq!(out.status.code(), Some(3), "{}", said(&out));
+    assert!(said(&out).contains("npm install failed"), "{}", said(&out));
 }
 
 #[test]
@@ -423,18 +431,24 @@ fn a_swap_is_one_commit_with_the_files_of_both_and_the_new_tools_lock() {
 }
 
 #[test]
-fn settings_of_another_integration_that_do_not_read_refuse_before_anything_is_written() {
-    let weave = Weave::new();
-    let broken = "\n[integrations.cargo-workspace]\nexclude = 7\n";
-    weave.write("rwv.toml", &(weave.file("rwv.toml") + broken));
-    let before = (weave.file("rwv.toml"), weave.status(), weave.commits());
+fn what_another_integration_s_table_has_wrong_refuses_before_anything_is_written() {
+    let malformed = "\n[integrations.cargo-workspace]\nexclude = 7\n";
+    let rivals = "\n[integrations.pnpm-workspaces]\nenabled = true\n";
+    let vscode_off = &["integration", "set-enabled", "vscode-workspace", "false"];
+    for (weave, by_hand, args) in [
+        (Weave::new(), malformed, ON),
+        (Weave::with_npm(), rivals, vscode_off),
+    ] {
+        weave.write("rwv.toml", &(weave.file("rwv.toml") + by_hand));
+        let before = (weave.file("rwv.toml"), weave.status(), weave.commits());
 
-    let out = weave.run(ON);
+        let out = weave.run(args);
 
-    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
-    assert!(said(&out).contains("cargo-workspace"), "{}", said(&out));
-    let after = (weave.file("rwv.toml"), weave.status(), weave.commits());
-    assert_eq!(after, before);
+        assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+        assert!(said(&out).contains("nothing was changed"), "{}", said(&out));
+        let after = (weave.file("rwv.toml"), weave.status(), weave.commits());
+        assert_eq!(after, before);
+    }
 }
 
 #[test]

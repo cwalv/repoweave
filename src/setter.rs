@@ -123,6 +123,8 @@ pub(crate) fn set_with_tools(
         first.tell(&project);
         return Ok(());
     }
+    let failed = ran.iter().filter_map(Ran::failure);
+    first.beside.authored.failed.extend(failed);
     let edit = first
         .edit
         .take()
@@ -405,7 +407,11 @@ pub(crate) fn written<T>(
         (Ok(Planned::Refused(_)), Some(Err(why))) => Err(why),
         (Ok(Planned::Refused(why)), _) => Err(not_written(NotWritten::Refused(why))),
         (Ok(Planned::Plan(ended)), Some(Ok(came))) => {
-            ended.iter().for_each(tell_left);
+            if let Some(ended) = &ended {
+                tell_left(ended);
+                // What a tool didn't do is the caller's to tell.
+                let _ = writer.told(ended);
+            }
             Ok((came, ended))
         }
         (Ok(_), _) => Err(crate::untokened!(

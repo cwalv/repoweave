@@ -78,6 +78,16 @@ pub(super) struct Ran {
     pub(super) failed: Option<String>,
 }
 
+impl Ran {
+    pub(super) fn failure(&self) -> Option<Failed> {
+        let how = format!(": {}", self.failed.as_ref()?);
+        Some(Failed {
+            integration: self.it.integration.clone(),
+            why: crate::integrations::failed(self.it.name, &self.it.run, &how),
+        })
+    }
+}
+
 /// An integration whose tool did nothing for the lock, or not all.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Failed {
@@ -257,13 +267,7 @@ impl ProjectAt<'_> {
         let links = self.links_among(&paths)?;
         for Ran { it, failed } in ran {
             let (lock, integration) = (it.run.lock, it.integration.as_str());
-            if let Some(why) = failed {
-                let why = crate::integrations::failed(it.name, &it.run, &format!(": {why}"));
-                let integration = integration.to_owned();
-                authored.failed.push(Failed { integration, why });
-                continue;
-            }
-            if links.contains(lock) || !on_disk.is_on(integration) {
+            if failed.is_some() || links.contains(lock) || !on_disk.is_on(integration) {
                 continue;
             }
             if it.was_changed {
