@@ -10,7 +10,8 @@
 How each weave branch's mode and landing record is stored, merged and
 published. The operator-facing statement is
 [`../explanation/joints/workweave-hierarchy.md`](../explanation/joints/workweave-hierarchy.md);
-this page is the contract for someone changing `src/records.rs`.
+this page is the contract for someone changing `src/records.rs` or
+`src/records/planned.rs`.
 
 ## What is stored
 
@@ -83,7 +84,9 @@ ones from other machines included).
 
 ## Writing
 
-`Store::write(decide)` is the one write path. Each attempt:
+The records are written in two ways: by `Store::write(decide)`, on their own,
+and as one of the changes of a plan (below). Both make their commits in
+`Store::led`. Each attempt of `Store::write`:
 
 1. reads the local tip and the remotes' tips, and folds them;
 2. runs `decide` on the folded `View`, which returns the `Write`s to apply; a
@@ -111,10 +114,34 @@ record; the only writers are `branch create`, `workweave create`,
 `branch set-mode`, an opening spelling on an unrecorded branch, `branch
 rename`, `init` and `clone` (the trunk, `declared`), and the drop rule.
 
+### As part of a plan
+
+A verb whose writes are one plan moves the records in it, through `RecordsAt`
+in `src/records/planned.rs`:
+
+- `RecordsAt::asked` reads the records branch, each records remote's copy of it
+  and, for an entry the remotes dropped, whether its branch exists here, all
+  through the plan's `Snapshot`. What moves before the plan is written
+  therefore has it made once more, and the second time refuses it, as with
+  everything else a plan reads. The list of records remotes comes from the
+  `Views` the caller hands in, and is not asked again;
+- `RecordsAt::view` is the fold, for the verb's own judgment. The refusals that
+  `decide` returns in `Store::write` are the verb's to make from it;
+- `RecordsAt::leads` makes the commit, which no ref leads to, and adds the move
+  of the records branch to the plan. It takes itself: the records are one
+  branch, which a plan moves once, so a verb hands over every write and drop in
+  one `RecordsTo`. Where nothing changes, the plan has no such move.
+
+A verb that makes a branch passes `Unchanged::Commit`, for the reason
+`write_created` has. The restored or started records branch (`Written::began`)
+is told by the verb once the plan is written, since a planner prints nothing,
+and `Views` read before then no longer hold where the records stand.
+
 ## The drop rule
 
 `write_dropping` removes, in the commit it writes, each entry the local branch
-already held whose branch the caller's `Droppable` names. `drop_records` in
+already held whose branch the caller's `Droppable` names; a plan's drops
+(`RecordsTo::drops`) are held to the same entries. `drop_records` in
 `src/branch.rs` is the one `Droppable`: of the branches it is asked about, one is
 gone when it exists as no local branch, no remote-tracking branch, and as no
 workspace's aligned branch on this machine (`ExistingBranches`). A deletion asks

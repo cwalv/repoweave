@@ -8,6 +8,8 @@
 //! writing at once lose nothing: the one that loses reads again and applies
 //! its change to what the winner wrote.
 
+pub mod planned;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -528,9 +530,20 @@ fn none_droppable(_: &[String]) -> anyhow::Result<BTreeSet<String>> {
     Ok(BTreeSet::new())
 }
 
-/// Whether a write equal to the entry it replaces makes a commit.
+/// What the records are to come to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordsTo {
+    pub writes: Vec<Write>,
+    /// Those of them stay whose entry is written too, or came with the fold.
+    pub drops: Vec<BranchName>,
+    pub unchanged: Unchanged,
+}
+
+/// Whether a write equal to the entry it replaces makes a commit. `Commit` is
+/// for whoever makes the branch: a drop judged before it was there then loses
+/// its compare-and-swap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Unchanged {
+pub enum Unchanged {
     Skip,
     Commit,
 }
@@ -596,11 +609,24 @@ impl RemoteTips {
 
 /// A fold of the local records branch and the records remotes' tips.
 struct Fold {
+    tip: Option<CommitId>,
+    remotes: RemoteTips,
     heads: Vec<CommitId>,
-    snapshot: Snapshot,
-    /// The local branch's own entries, which `snapshot` may differ from by
-    /// what a remote's merge brought in.
+    view: View,
+    /// The local branch's own entries, which `view` may differ from by what a
+    /// remote's merge brought in.
     local: Snapshot,
+}
+
+impl Fold {
+    /// The entries that may be dropped beside `writes`.
+    fn droppable(&self, writes: &[Write]) -> Vec<String> {
+        let names = self.local.keys().filter(|name| {
+            self.view.snapshot.contains_key(*name)
+                && !writes.iter().any(|w| w.branch.as_str() == name.as_str())
+        });
+        names.cloned().collect()
+    }
 }
 
 /// The records of one project repo.
@@ -739,7 +765,14 @@ impl<'a> Store<'a> {
         Ok(None)
     }
 
-    fn fold(&self, local: Option<CommitId>, remotes: &RemoteTips) -> Result<Fold, VcsError> {
+    /// `exists` says whether there is a branch of a name whose entry the remotes
+    /// have dropped.
+    fn fold(
+        &self,
+        local: Option<CommitId>,
+        remotes: RemoteTips,
+        exists: &dyn Fn(&str) -> Result<bool, VcsError>,
+    ) -> Result<Fold, VcsError> {
         let mut heads: Vec<CommitId> = local.iter().cloned().collect();
         for tip in remotes.distinct() {
             let mut covered = false;
@@ -782,15 +815,21 @@ impl<'a> Store<'a> {
             None => Snapshot::new(),
         };
         for (name, bytes) in &held {
-            if !snapshot.contains_key(name) && self.exists_here(name)? {
+            if !snapshot.contains_key(name) && exists(name)? {
                 snapshot.insert(name.clone(), bytes.clone());
             }
         }
         Ok(Fold {
+            tip: local,
+            remotes,
             heads,
-            snapshot,
+            view: View { snapshot },
             local: held,
         })
+    }
+
+    fn fold_here(&self, remotes: RemoteTips) -> Result<Fold, VcsError> {
+        self.fold(self.local_tip()?, remotes, &|name| self.exists_here(name))
     }
 
     /// Whether a branch of this name is a local branch, or a remote-tracking
@@ -815,10 +854,7 @@ impl<'a> Store<'a> {
 
     /// The records as they stand, computed in memory: nothing is written.
     pub fn view(&self) -> Result<View, VcsError> {
-        let local = self.local_tip()?;
-        Ok(View {
-            snapshot: self.fold(local, &self.remote_tips()?)?.snapshot,
-        })
+        Ok(self.fold_here(self.remote_tips()?)?.view)
     }
 
     /// The branches the local records branch has an entry for.
@@ -889,123 +925,123 @@ impl<'a> Store<'a> {
         unchanged: Unchanged,
     ) -> Result<Written, WriteError> {
         for _ in 0..WRITE_ATTEMPTS {
-            let local = self.local_tip()?;
-            let read = remotes()?;
-            let fold = self.fold(local.clone(), &read)?;
-            let folded = View {
-                snapshot: fold.snapshot.clone(),
+            let fold = self.fold_here(remotes()?)?;
+            let writes = decide(&fold.view)?;
+            let candidates = fold.droppable(&writes);
+            let gone = match candidates.is_empty() {
+                true => BTreeSet::new(),
+                false => droppable(&candidates).map_err(WriteError::Judging)?,
             };
-            let writes: Vec<Write> = decide(&folded)?
-                .into_iter()
-                .filter(|w| {
-                    unchanged == Unchanged::Commit
-                        || folded.entry(&w.branch) != Some(Entry::Value(w.record.clone()))
-                })
-                .collect();
-            let candidates: Vec<String> = fold
-                .local
-                .keys()
-                .filter(|name| {
-                    fold.snapshot.contains_key(*name)
-                        && !writes.iter().any(|w| w.branch.as_str() == name.as_str())
-                })
-                .cloned()
-                .collect();
-            let drops: Vec<String> = if candidates.is_empty() {
-                Vec::new()
-            } else {
-                let gone = droppable(&candidates).map_err(WriteError::Judging)?;
-                candidates
-                    .into_iter()
-                    .filter(|name| gone.contains(name))
-                    .collect()
+            let to = RecordsTo {
+                writes,
+                drops: gone.into_iter().map(BranchName).collect(),
+                unchanged,
             };
-            let first_snapshot = match fold.heads.first() {
-                Some(first) => self.snapshot_at(first)?,
-                None => Snapshot::new(),
-            };
-            let mut tip = match fold.heads.as_slice() {
-                [] => None,
-                [only] if fold.snapshot == first_snapshot => Some(only.clone()),
-                heads => match self.head_holding(heads, &fold.snapshot, local.as_ref())? {
-                    Some(held) => Some(held),
-                    None => Some(self.project.write_records(
-                        &self.handle,
-                        heads,
-                        &changes_between(&first_snapshot, &fold.snapshot),
-                        &commit_message("merge records"),
-                    )?),
-                },
-            };
-            let mut after = fold.snapshot;
-            if !writes.is_empty() || !drops.is_empty() {
-                let before = after.clone();
-                for name in &drops {
-                    after.remove(name);
-                }
-                for write in &writes {
-                    let entry = Entry::Value(write.record.clone());
-                    after.insert(
-                        write.branch.as_str().to_owned(),
-                        entry.render().expect("a value renders"),
-                    );
-                }
-                let mut parts: Vec<String> = Vec::new();
-                if !writes.is_empty() {
-                    parts.push(format!(
-                        "set {}",
-                        writes
-                            .iter()
-                            .map(|w| format!("{} {}", w.branch, w.record.mode().token()))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ));
-                }
-                if !drops.is_empty() {
-                    parts.push(format!("drop {}", drops.join(", ")));
-                }
-                tip = Some(self.project.write_records(
-                    &self.handle,
-                    &tip.iter().cloned().collect::<Vec<_>>(),
-                    &changes_between(&before, &after),
-                    &commit_message(&parts.join("; ")),
-                )?);
-            }
-            let committed = tip != local;
-            if let (true, Some(to)) = (committed, &tip) {
+            let local = fold.tip.clone();
+            let (tip, written) = self.led(fold, &to)?;
+            if let Some(to) = tip.filter(|_| written.committed) {
                 let (advance, effect) =
                     self.project
-                        .advance_records(&self.handle, local.as_ref(), to)?;
+                        .advance_records(&self.handle, local.as_ref(), &to)?;
                 self.views.applied(self.vcs, self.repo, &effect)?;
                 if advance == RecordsAdvance::Lost {
                     self.views.may_have_moved(self.repo);
                     continue;
                 }
             }
-            let began = (committed && local.is_none()).then(|| {
-                let mut from: Vec<RemoteHandle> = Vec::new();
-                for (remote, _) in &read.0 {
-                    if !from.contains(remote) {
-                        from.push(remote.clone());
-                    }
-                }
-                if from.is_empty() {
-                    Began::Started
-                } else {
-                    Began::Restored { from }
-                }
-            });
-            if let Some(began) = &began {
+            if let Some(began) = &written.began {
                 eprintln!("{began}");
             }
-            return Ok(Written {
-                view: View { snapshot: after },
-                committed,
-                dropped: drops,
-                began,
-            });
+            return Ok(written);
         }
         Err(WriteError::Busy)
+    }
+
+    /// The commit that has the records of `fold` led to `to`, which is made and
+    /// which no ref leads to yet, with what they then are.
+    fn led(&self, fold: Fold, to: &RecordsTo) -> Result<(Option<CommitId>, Written), VcsError> {
+        let writes: Vec<&Write> = to
+            .writes
+            .iter()
+            .filter(|w| {
+                to.unchanged == Unchanged::Commit
+                    || fold.view.entry(&w.branch) != Some(Entry::Value(w.record.clone()))
+            })
+            .collect();
+        let mut drops = fold.droppable(&to.writes);
+        drops.retain(|name| to.drops.iter().any(|gone| gone.as_str() == name));
+        let first_snapshot = match fold.heads.first() {
+            Some(first) => self.snapshot_at(first)?,
+            None => Snapshot::new(),
+        };
+        let mut after = fold.view.snapshot;
+        let mut tip = match fold.heads.as_slice() {
+            [] => None,
+            [only] if after == first_snapshot => Some(only.clone()),
+            heads => match self.head_holding(heads, &after, fold.tip.as_ref())? {
+                Some(held) => Some(held),
+                None => Some(self.project.write_records(
+                    &self.handle,
+                    heads,
+                    &changes_between(&first_snapshot, &after),
+                    &commit_message("merge records"),
+                )?),
+            },
+        };
+        if !writes.is_empty() || !drops.is_empty() {
+            let before = after.clone();
+            for name in &drops {
+                after.remove(name);
+            }
+            for write in &writes {
+                let entry = Entry::Value(write.record.clone());
+                after.insert(
+                    write.branch.as_str().to_owned(),
+                    entry.render().expect("a value renders"),
+                );
+            }
+            let mut parts: Vec<String> = Vec::new();
+            if !writes.is_empty() {
+                parts.push(format!(
+                    "set {}",
+                    writes
+                        .iter()
+                        .map(|w| format!("{} {}", w.branch, w.record.mode().token()))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            if !drops.is_empty() {
+                parts.push(format!("drop {}", drops.join(", ")));
+            }
+            tip = Some(self.project.write_records(
+                &self.handle,
+                &tip.iter().cloned().collect::<Vec<_>>(),
+                &changes_between(&before, &after),
+                &commit_message(&parts.join("; ")),
+            )?);
+        }
+        let committed = tip != fold.tip;
+        let began = (committed && fold.tip.is_none()).then(|| {
+            let mut from: Vec<RemoteHandle> = Vec::new();
+            for (remote, _) in fold.remotes.0 {
+                if !from.contains(&remote) {
+                    from.push(remote);
+                }
+            }
+            if from.is_empty() {
+                Began::Started
+            } else {
+                Began::Restored { from }
+            }
+        });
+        let written = Written {
+            view: View { snapshot: after },
+            committed,
+            dropped: drops,
+            began,
+        };
+        Ok((tip, written))
     }
 
     /// Move `from`'s entry to `to`, and point every entry whose target is
@@ -1066,10 +1102,7 @@ impl<'a> Store<'a> {
         remote: &RemoteHandle,
     ) -> anyhow::Result<bool> {
         let tips = self.remote_tips()?;
-        let fold = self.fold(self.local_tip()?, &tips)?;
-        let view = View {
-            snapshot: fold.snapshot,
-        };
+        let view = self.fold_here(tips.clone())?.view;
         let (base, next, _) = self.publication(&view, &tips, remote, branch)?;
         Ok(next != base)
     }
