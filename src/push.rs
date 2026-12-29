@@ -1627,9 +1627,12 @@ fn say_what_is_read(
         project_url_remote,
     )?;
     if let (false, Some(target)) = (range.is_empty(), target) {
+        let commits = match range.len() {
+            1 => "commit".to_owned(),
+            many => format!("{many} commits"),
+        };
         eprintln!(
-            "rwv push: looking at the {} commits of {} that {target} doesn't have",
-            range.len(),
+            "rwv push: looking at the {commits} of {} that {target} doesn't have",
             project_rel_path(&pushed.project),
         );
     }

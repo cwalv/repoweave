@@ -97,7 +97,7 @@ When a member tracks a symlink to a folder and the move puts a folder of that na
 
 ### Fixed: `rwv push` over many unpublished project commits no longer sits silent for minutes
 
-A project with thousands of commits its remote didn't have made `rwv push`, and `rwv push --dry-run`, start tens of thousands of git processes, three for each commit and again after the fetch, and print nothing meanwhile. The commits' `rwv.toml` and `rwv.lock` are now read together, once, and the pins no branch reaches are asked for together, so the work no longer grows with the number of commits in processes, and the re-pin records are taken from the commits already read. The refusals and findings are the same. `rwv push` says on stderr how many commits of the project it is looking at, and which remotes it asks what they have. `rwv update --remote` reads the same commits and gains the same.
+With thousands of project commits its remote didn't have, `rwv push` (and `--dry-run`) started a dozen git processes and more for each of them, twice, and said nothing meanwhile: for one project of 3900 such commits that was over ten minutes on a busy machine, and is a few seconds now. The commits' `rwv.toml` and `rwv.lock` are read together, once; what refuses a push is the same. `rwv push` says at the start, on stderr, how many commits of the project it is looking at, and which remotes it asks what they have. `rwv update --remote` reads the same commits the same way.
 
 ### Changed: `rwv push` no longer names older project commits whose lock points at a commit no branch holds
 
