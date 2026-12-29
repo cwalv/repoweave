@@ -1266,11 +1266,17 @@ fn gate_notes(root: &Path, args: &[&str], stdin: &str) -> String {
 const CHEAP_PASSES: &str =
     "passed-kind: fmt\npassed-kind: clippy\npassed-kind: model-build\npassed-kind: doc\npassed-kind: drift\n";
 
+fn tree_of(root: &Path) -> String {
+    gate_notes(root, &["tree"], "").trim().to_owned()
+}
+
 fn record_from_the_vm(root: &Path, passes: &str) {
+    let tree = format!("--tree={}", tree_of(root));
     gate_notes(
         root,
         &[
             "record",
+            &tree,
             "--system=vm",
             "--toolchain=pinned",
             "--run=vm run 7",
