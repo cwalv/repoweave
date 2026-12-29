@@ -457,6 +457,30 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn git_goes_back_by_itself_to_what_a_checkout_was_on_before() {
+        for storage in crate::git::ref_storages() {
+            let dir = crate::tempdir().unwrap();
+            let template = Weave::make(&dir.path().join("template"), storage);
+            for way in Way::ALL {
+                let of = format!("{way:?}, {storage:?}");
+                let weave = template.copied(&dir.path().join(format!("{way:?}")));
+                let stage = Stage::of(&weave, false);
+                stage.set(way);
+                let was = (stage.name(), stage.commit("HEAD"));
+                write(&weave, &weave.plan(|draft| stage.switches(way, draft)));
+                assert_eq!(stage.name(), way.comes_to().unwrap_or("HEAD"), "{of}");
+                let before = git(&stage.at.0, &["rev-parse", "@{-1}"]);
+                assert_eq!(before, was.1.as_str(), "{of}");
+                match way.begins_on_none() {
+                    true => git(&stage.at.0, &["switch", "-q", "--detach", "-"]),
+                    false => git(&stage.at.0, &["switch", "-q", "-"]),
+                };
+                assert_eq!((stage.name(), stage.commit("HEAD")), was, "{of}");
+            }
+        }
+    }
+
+    #[test]
     fn a_role_goes_both_ways_with_its_pin_and_another_checkout_in_one_plan() {
         for (way, bit) in [(Way::OntoNone, ReadOnly), (Way::OntoNew, Writable)] {
             let (_dir, weave) = made();
