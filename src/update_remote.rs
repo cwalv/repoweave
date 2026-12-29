@@ -1549,7 +1549,7 @@ struct DeclaredElsewhere {
 #[derive(Default)]
 struct Elsewhere {
     found: Vec<DeclaredElsewhere>,
-    range_locks: Vec<(crate::vcs::CommitId, crate::manifest::LockFile)>,
+    range_locks: Vec<(crate::vcs::CommitInfo, crate::manifest::LockFile)>,
 }
 
 /// Each branch `named` names, judged as `<m>:<branch>` must be: a branch of
@@ -1697,7 +1697,7 @@ fn judge_conflicting_as_refs(
     item: &WorkItem,
     e: &DeclaredElsewhere,
     paths: &[String],
-    range_locks: &[(crate::vcs::CommitId, crate::manifest::LockFile)],
+    range_locks: &[(crate::vcs::CommitInfo, crate::manifest::LockFile)],
     project: &ProjectName,
 ) -> anyhow::Result<crate::diagnosis::Judged> {
     use crate::diagnosis::Form;
@@ -1756,7 +1756,7 @@ fn judge_conflicting_as_refs(
         };
         listing.push(format!(
             "projects/{project} {} pins {}, which after the reset only a restore point holds; {route}",
-            project_commit.short(),
+            project_commit.id.short(),
             pin.id().short()
         ));
     }

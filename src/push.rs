@@ -1322,7 +1322,7 @@ fn report_pins_held_by_no_branch(
             pinned_by
                 .entry(pin.id().clone())
                 .or_default()
-                .push(project_commit.clone());
+                .push(project_commit.id.clone());
         }
         let tip_pin = pushed
             .lock
@@ -1379,12 +1379,7 @@ fn report_pins_held_by_no_branch(
                 None => records.insert(
                     range
                         .iter()
-                        .map(|(commit, _)| {
-                            crate::repin::recorded(pvcs, views, &pushed.project_dir, commit)
-                        })
-                        .collect::<Result<Vec<_>, _>>()?
-                        .into_iter()
-                        .flatten()
+                        .flat_map(|(commit, _)| crate::repin::recorded(commit))
                         .collect::<Vec<_>>(),
                 ),
             };
@@ -1847,14 +1842,14 @@ pub(crate) fn locks_of_unpushed_range(
     raw: &RawRefName,
     tip: &ResolvedRevisionId,
     project_url_remote: Option<&RemoteHandle>,
-) -> anyhow::Result<Vec<(crate::vcs::CommitId, LockFile)>> {
+) -> anyhow::Result<Vec<(crate::vcs::CommitInfo, LockFile)>> {
     Ok(
         unpushed_project_range(pvcs, views, project_dir, raw, tip, project_url_remote)?
             .into_iter()
             .filter_map(|commit| {
                 let at = ResolvedRevisionId::from(commit.id.clone());
                 let text = crate::vcs::text_at(pvcs, project_dir, at.id(), LockFile::FILE_NAME)?;
-                Some((commit.id, LockFile::from_json_str(&text).ok()?))
+                Some((commit, LockFile::from_json_str(&text).ok()?))
             })
             .collect(),
     )
@@ -2250,8 +2245,7 @@ fn judge_range(
             vcs: m.vcs.as_ref(),
         })
         .collect();
-    let findings =
-        crate::unmerged::analyze(views, pvcs, &pushed.project_dir, &judged, &range, tip.id())?;
+    let findings = crate::unmerged::analyze(pvcs, &pushed.project_dir, &judged, &range, tip.id())?;
     for finding in findings {
         let dir = members
             .iter()

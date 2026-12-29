@@ -123,7 +123,6 @@ fn reaches(member: &Member<'_>, ancestor: &CommitId, of: &CommitId) -> Option<bo
 /// lock. `range` is oldest first; `project_dir` is the project repo whose
 /// history it is.
 pub(crate) fn analyze(
-    views: &crate::views::Views,
     project_vcs: &dyn Vcs,
     project_dir: &Path,
     members: &[Member<'_>],
@@ -184,7 +183,7 @@ pub(crate) fn analyze(
                 let (verdict, untrusted) = if !same_branch {
                     (Verdict::ListedOnly, Vec::new())
                 } else {
-                    let found = waiver(views, &mut reader, member, range, index, &pins)?;
+                    let found = waiver(&mut reader, member, range, index, &pins)?;
                     (found.waived.unwrap_or(Verdict::Unmerged), found.untrusted)
                 };
                 findings.push(Finding {
@@ -210,7 +209,6 @@ struct Search {
 /// no pin the merge left unmerged. A record whose old pin no parent of the
 /// commit holds, or whose new pin the commit does not, is untrusted.
 fn waiver(
-    views: &crate::views::Views,
     reader: &mut Reader<'_>,
     member: &Member<'_>,
     range: &[CommitInfo],
@@ -242,11 +240,10 @@ fn waiver(
             continue;
         }
         descended.insert(&candidate.id);
-        let records: Vec<crate::repin::Repin> =
-            crate::repin::recorded(reader.vcs, views, reader.dir, &candidate.id)?
-                .into_iter()
-                .filter(|repin| &repin.member == member.path && repin.is_by_name())
-                .collect();
+        let records: Vec<crate::repin::Repin> = crate::repin::recorded(candidate)
+            .into_iter()
+            .filter(|repin| &repin.member == member.path && repin.is_by_name())
+            .collect();
         if records.is_empty() {
             continue;
         }

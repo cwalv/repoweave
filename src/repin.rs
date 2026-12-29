@@ -3,7 +3,7 @@
 //! member, its old pin, its new pin and the verb.
 
 use crate::manifest::{LockFile, RepoPath};
-use crate::vcs::{Annotation, CommitId, Range, ResolvedRevisionId, Vcs, VcsError};
+use crate::vcs::{Annotation, CommitId, CommitInfo, Range, ResolvedRevisionId, Vcs, VcsError};
 use crate::whose::pins::Whose;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -359,24 +359,11 @@ pub(crate) fn merge_notes(
 
 /// The re-pins `commit` records; a value that does not read as one is left
 /// out.
-pub(crate) fn recorded(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dir: &Path,
-    commit: &CommitId,
-) -> Result<Vec<Repin>, VcsError> {
-    let store = views.store_handle(vcs, dir)?;
-    let commits = store.history().commits(&Range {
-        to: vec![commit.clone()],
-        first_parent: true,
-        ..Range::default()
-    })?;
-    Ok(commits
-        .first()
-        .into_iter()
-        .flat_map(|info| info.annotation_values(KEY))
+pub(crate) fn recorded(commit: &CommitInfo) -> Vec<Repin> {
+    commit
+        .annotation_values(KEY)
         .filter_map(Repin::parse)
-        .collect())
+        .collect()
 }
 
 /// The pins `rwv member pin` moved `member` off, one after another, to reach
@@ -423,7 +410,13 @@ pub(crate) fn copy_with_lock(
     manifest: Option<Vec<u8>>,
     map: &mut dyn FnMut(&RepoPath, &CommitId) -> CommitId,
 ) -> Result<CommitId, VcsError> {
-    let records = recorded(vcs, views, dir, commit)?;
+    let records = views
+        .store_handle(vcs, dir)?
+        .history()
+        .commits(&Range::only(commit))?
+        .first()
+        .map(recorded)
+        .unwrap_or_default();
     let had_records = !records.is_empty();
     let parent_lock = if had_records {
         views
@@ -568,7 +561,9 @@ mod tests {
             &mut |_, pin| map_to(pin),
         )
         .unwrap();
-        recorded(vcs.as_ref(), &crate::views::Views::new(), dir, &copy).unwrap()
+        let store = vcs.open_store(dir).unwrap();
+        let info = store.history().commits(&Range::only(&copy)).unwrap();
+        recorded(&info[0])
     }
 
     /// What [`moved_off`] reads for `m` at pin `d`, where each of `records`
