@@ -60,10 +60,10 @@ impl FileSeen {
     }
 }
 
-/// Whether the store that stood at `at` is gone, and not only out of reach: the
-/// folder that held it, or its clone, still stands and can be read. What
+/// Whether the store or the folder that stood at `at` is gone, and not only out of
+/// reach: the folder that held it, or its clone, still stands and can be read. What
 /// stands there and leads nowhere is an error of whoever asks it something.
-pub(super) fn store_is_gone(at: &Path) -> std::io::Result<bool> {
+pub(super) fn is_gone(at: &Path) -> std::io::Result<bool> {
     let missing = match at.symlink_metadata() {
         Ok(_) => return Ok(false),
         Err(e) if e.kind() == ErrorKind::NotFound => e,
@@ -164,19 +164,24 @@ pub(super) fn fill_aside(_: &Numbered, dir: &Path, new: &Path) -> std::io::Resul
     sync_folder_of(dir)
 }
 
+pub(super) fn say_it_is_noted(_: &Numbered, noted: &Path) -> std::io::Result<()> {
+    std::fs::write(noted, "")
+}
+
 pub(super) fn finish_aside(_: &Numbered, old: &Path) -> std::io::Result<()> {
     std::fs::create_dir(old)?;
     sync_folder_of(old)
 }
 
 /// What is still in it stays, and the folder with that.
-pub(super) fn remove_aside(_: &Numbered, dir: &Path, folders: &[PathBuf]) {
+pub(super) fn remove_aside(_: &Numbered, dir: &Path, folders: &[PathBuf], noted: &Path) {
     let mut emptied = true;
     for folder in folders {
         remove_empty_below(folder);
         emptied &= std::fs::remove_dir(folder).is_ok() || !folder.is_dir();
     }
     if emptied {
+        let _ = std::fs::remove_file(noted);
         let _ = std::fs::remove_file(dir.join(IGNORES));
         let _ = std::fs::remove_dir(dir);
     }

@@ -24,6 +24,7 @@ mod tests {
     mod goes_on;
     mod hooks;
     mod index_alone;
+    mod laid;
     mod line_endings;
     mod locks;
     mod lone;
@@ -68,6 +69,7 @@ mod tests {
     const INDEX_ALONE: &str = "index alone";
     const FILE_ALONE: &str = "file alone";
     const LONE: &str = "lone";
+    const BESIDE_THE_WEAVE: &str = "beside the weave";
     const TO_THE_BYTE: &str = "to the byte";
     const BYTES: &str = "bytes";
     const WITH_BITS: &str = "with bits";
@@ -331,6 +333,9 @@ mod tests {
         }
         if name == UNTRACKED {
             return weave.plan(|draft| beside::tests::untracks(weave, draft));
+        }
+        if name == BESIDE_THE_WEAVE {
+            return weave.plan(|draft| laid::tests::makes(weave, draft));
         }
         if name == FOLDERS {
             return weave.plan(|draft| folders::tests::writes(weave, draft));
@@ -684,6 +689,9 @@ mod tests {
             }
             if self.plan == FOLDERS {
                 folders::tests::are_at(&self.weave, side, at);
+            }
+            if self.plan == BESIDE_THE_WEAVE {
+                laid::tests::nothing_waits(&self.weave, at);
             }
         }
     }
@@ -2415,7 +2423,7 @@ mod tests {
         });
         let dir = crate::tempdir().unwrap();
         let store = dir.path().join("disk/github/x/a/.git");
-        let gone = |store: &Path| crate::writer::disk::store_is_gone(store).map_err(|e| e.kind());
+        let gone = |store: &Path| crate::writer::disk::is_gone(store).map_err(|e| e.kind());
         assert_eq!(gone(&store), Err(std::io::ErrorKind::NotFound));
         std::fs::create_dir_all(dir.path().join("disk/github/x")).unwrap();
         assert_eq!(

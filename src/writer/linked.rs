@@ -74,7 +74,7 @@ fn is(which: &Which, folder: &Path) -> Result<bool, String> {
 
 impl Run<'_, '_> {
     /// Where the store of `it` is now: its clone may come in the same run, or go.
-    fn store_now(&self, it: &OfLinked, id: &str) -> StoreAt {
+    pub(super) fn store_now(&self, it: &OfLinked, id: &str) -> StoreAt {
         let taken = it.store.0.parent().and_then(|clone| {
             let lies = Aside::beside(clone, id)
                 .old_texts()
@@ -680,42 +680,6 @@ impl Run<'_, '_> {
         for it in &laid.linked {
             let lies = lies(it, &laid.id);
             let _ = self.delete_checkout(&self.store_now(it, &laid.id), &lies);
-        }
-    }
-
-    /// Remove the records that a killed run left of checkouts it had begun to make,
-    /// with what is there of them, in the stores this one has claimed.
-    pub(super) fn sweep_records(&self) {
-        let held = self.held.borrow();
-        let stores = held.0.iter().filter_map(|claim| claim.path().parent());
-        let stores: Vec<_> = stores.map(|at| StoreAt(at.to_path_buf())).collect();
-        drop(held);
-        stores.iter().for_each(|store| self.sweep_records_in(store));
-    }
-
-    fn sweep_records_in(&self, store: &StoreAt) {
-        let root = CanonicalPath::of(&self.entries.root);
-        let waiting = self.writer.untouched.waiting_in(store).unwrap_or_default();
-        // A copy of a weave has records of what waits in the first.
-        let here = waiting.into_iter();
-        let here = here.filter(|(_, lies)| root.contains(&CanonicalPath::of(lies)));
-        for (_, lies) in here {
-            let Some(aside) = Aside::around(&lies) else {
-                continue;
-            };
-            let waits = lies.strip_prefix(aside.new_texts()).is_ok();
-            let is_ours = self.asides.borrow().contains_key(&aside);
-            if !waits || is_ours || self.is_of_an_entry(&aside) {
-                continue;
-            }
-            match disk::exists(&aside.dir) {
-                Ok(true) => self.sweep_beside(&aside),
-                Ok(false) => {}
-                Err(_) => continue,
-            }
-            if matches!(disk::exists(&aside.dir), Ok(false)) {
-                let _ = self.delete_checkout(store, &lies);
-            }
         }
     }
 }

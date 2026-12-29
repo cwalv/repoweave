@@ -1678,6 +1678,7 @@ next = 0
             files.retain(|file| {
                 let name = file.file_name().unwrap().to_string_lossy();
                 name == CLAIM
+                    || crate::writer::lays::laid_by(file).is_some()
                     || name.contains(".tmp.")
                     || name.ends_with(".running")
                     || is_our_lock(file)

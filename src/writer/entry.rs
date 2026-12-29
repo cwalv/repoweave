@@ -4,6 +4,7 @@
 
 use super::checkouts::OnDisk;
 use super::disk::FileSeen;
+use super::lays::laid_by;
 use super::{Became, Way};
 use crate::plan::afterwards::{Act, AtRemote, Does, Hook, HookCall, Sent, Tool};
 use crate::plan::bits::OfBits;
@@ -1132,6 +1133,8 @@ pub(crate) fn parse(bytes: &[u8], root: &Path) -> Result<Entry, Why> {
 pub struct Open {
     pub entries: Vec<Entry>,
     pub unreadable: Vec<Unreadable>,
+    /// The runs that say here what they lay.
+    pub(super) began: BTreeSet<String>,
 }
 
 /// The entries kept at the root of a weave.
@@ -1162,9 +1165,12 @@ impl Entries {
         };
         let files: Result<Vec<PathBuf>, _> = names.map(|name| name.map(|n| n.path())).collect();
         let mut files = files?;
+        let mut open = Open {
+            began: files.iter().filter_map(|file| laid_by(file)).collect(),
+            ..Open::default()
+        };
         files.retain(|file| file.extension() == Some(OsStr::new("json")));
         files.sort();
-        let mut open = Open::default();
         for file in files {
             let bytes = match std::fs::read(&file) {
                 Ok(bytes) => bytes,

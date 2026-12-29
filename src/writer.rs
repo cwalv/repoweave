@@ -23,6 +23,7 @@ mod gits_file;
 mod heads;
 #[cfg(test)]
 mod killed;
+mod lays;
 mod linked;
 mod making;
 mod moved;
@@ -60,6 +61,7 @@ use effects::{Effects, Numbered, Watch};
 use entry::{Entries, Entry, Head, HeldByGit, How, Needs, Open, Unreadable, Who, Why};
 use folders::{aside_of_file, swap};
 use heads::Turn;
+use lays::Laying;
 use linked::linked_of;
 use making::Made;
 use part::Whole;
@@ -248,6 +250,10 @@ struct Run<'r, 'a> {
     entries: Entries,
     /// The folders aside this run made, each claimed for as long as it needs it.
     asides: RefCell<BTreeMap<Aside, ClaimFile>>,
+    laying: RefCell<Option<Laying>>,
+    /// The runs that say among the entries what they lay.
+    began: RefCell<BTreeSet<String>>,
+    unread_notes: RefCell<Vec<Left>>,
     still_aside: RefCell<Vec<PathBuf>>,
     to_do: RefCell<Vec<ToDo>>,
     held: RefCell<Claims>,
@@ -557,7 +563,7 @@ impl<'a> Writer<'a> {
         let unread = |e| format!("the store {} can't be read: {e:#}", store.display());
         let why = match self.of_another_weave(entry, store) {
             Some(why) => why,
-            None if disk::store_is_gone(store).map_err(unread)? => "its store is gone".to_owned(),
+            None if disk::is_gone(store).map_err(unread)? => "its store is gone".to_owned(),
             None => return Ok(None),
         };
         let locked = entry.git.iter().flat_map(|held| &held.files);
@@ -589,7 +595,7 @@ impl<'a> Writer<'a> {
         };
         Went {
             before,
-            left: plan.left_as_it_is(),
+            left: run.with_unread_notes(plan.left_as_it_is()),
             this,
             goes_on,
         }
@@ -629,7 +635,7 @@ impl<'a> Writer<'a> {
                         run.let_go_of(laid);
                         return Went {
                             before,
-                            left,
+                            left: run.with_unread_notes(left),
                             this: Err(why),
                             goes_on: None,
                         };
@@ -666,7 +672,7 @@ impl<'a> Writer<'a> {
                 };
                 return Went {
                     before,
-                    left,
+                    left: run.with_unread_notes(left),
                     this,
                     goes_on,
                 };
@@ -710,7 +716,7 @@ impl<'a> Writer<'a> {
             if let Some(first) = &typed.goes_on_from {
                 if let Some(first) = self.entries().one(first).map_err(refused)? {
                     let mut needs = first.head.needs;
-                    let stands = |store: &PathBuf| !matches!(disk::store_is_gone(store), Ok(true));
+                    let stands = |store: &PathBuf| !matches!(disk::is_gone(store), Ok(true));
                     needs.stores.retain(stands);
                     writes.add(&needs);
                 }
@@ -733,6 +739,9 @@ impl<'a> Writer<'a> {
             effects: Effects::new(self.watch),
             entries: self.entries(),
             asides: RefCell::default(),
+            laying: RefCell::default(),
+            began: RefCell::default(),
+            unread_notes: RefCell::default(),
             still_aside: RefCell::default(),
             to_do: RefCell::default(),
             held: RefCell::default(),
@@ -911,6 +920,10 @@ impl Run<'_, '_> {
         }
         let linked = laid.linked.iter();
         asides.extend(linked.map(|it| Self::aside_of_linked(it, &laid.id)));
+        if !laid.linked.is_empty() {
+            let stores = laid.linked.iter().map(|it| self.store_now(it, &laid.id));
+            self.say_it_lays(&laid.id, &asides, stores.collect())?;
+        }
         asides
             .iter()
             .try_for_each(|aside| self.claim_aside(aside))?;
@@ -954,7 +967,13 @@ impl Run<'_, '_> {
     fn fill(&self, aside: &Aside) -> Result<(), String> {
         let new = aside.new_texts();
         self.effects
-            .make("fill it", |by| disk::fill_aside(by, &aside.dir, &new))
+            .make("fill it", |by| {
+                disk::fill_aside(by, &aside.dir, &new)?;
+                match self.laying.borrow().is_some() {
+                    true => disk::say_it_is_noted(by, &aside.noted()),
+                    false => Ok(()),
+                }
+            })
             .map_err(|e| format!("{e:#}"))
     }
 
@@ -978,14 +997,15 @@ impl Run<'_, '_> {
     }
 
     /// Remove what killed runs laid beside where this one lays, for entries that
-    /// never came. Where anything was taken aside and no entry says so, it's
-    /// somebody's.
+    /// never came. What a note tells of may be of another weave, whose entry waits
+    /// for it.
     fn sweep_beside(&self, aside: &Aside) {
         let folder = aside.dir.parent().unwrap_or(Path::new(""));
         for (other, id) in Aside::all_in(folder) {
             let is_open = || self.is_of(&id);
             let is_ours = self.asides.borrow().contains_key(&other);
-            if is_ours || is_open() || !self.has_claimed(&other) {
+            let is_noted = !matches!(disk::exists(&other.noted()), Ok(false));
+            if is_ours || is_noted || is_open() || !self.has_claimed(&other) {
                 continue;
             }
             // It may have come while its run still held the claim.
@@ -993,20 +1013,26 @@ impl Run<'_, '_> {
                 self.release_aside(&other);
                 continue;
             }
-            match other.taken() {
-                Ok(taken) if taken.is_empty() => {
-                    for laid in other.all() {
-                        let _ = self.effects.make("sweep what nobody waits for", |by| {
-                            disk::sweep_aside(by, &laid)
-                        });
-                    }
-                    self.remove_aside(&other);
+            self.clear_aside(&other);
+        }
+    }
+
+    /// Remove `aside`, which this run has claimed and no entry is for. Where
+    /// anything was taken there it's somebody's.
+    fn clear_aside(&self, aside: &Aside) {
+        match aside.taken() {
+            Ok(taken) if taken.is_empty() => {
+                for laid in aside.all() {
+                    let _ = self.effects.make("sweep what nobody waits for", |by| {
+                        disk::sweep_aside(by, &laid)
+                    });
                 }
-                taken => {
-                    let taken = taken.unwrap_or_else(|_| vec![other.old_texts()]);
-                    self.still_aside.borrow_mut().extend(taken);
-                    self.release_aside(&other);
-                }
+                self.remove_aside(aside);
+            }
+            taken => {
+                let taken = taken.unwrap_or_else(|_| vec![aside.old_texts()]);
+                self.still_aside.borrow_mut().extend(taken);
+                self.release_aside(aside);
             }
         }
     }
@@ -1014,13 +1040,6 @@ impl Run<'_, '_> {
     /// Whether an entry stands that the folders aside with `id` are for.
     fn is_of(&self, id: &str) -> bool {
         !matches!(disk::exists(&self.entries.file_of(id)), Ok(false))
-    }
-
-    fn is_of_an_entry(&self, aside: &Aside) -> bool {
-        let folder = aside.dir.parent().unwrap_or(Path::new(""));
-        let mut all = Aside::all_in(folder).into_iter();
-        let id = all.find_map(|(other, id)| (other == *aside).then_some(id));
-        id.is_some_and(|id| self.is_of(&id))
     }
 
     /// Whether it's this run's now, which one of a live process never is.
@@ -1045,7 +1064,7 @@ impl Run<'_, '_> {
     fn remove_aside(&self, aside: &Aside) {
         self.release_aside(aside);
         self.effects.make("remove a folder aside", |by| {
-            disk::remove_aside(by, &aside.dir, &aside.all());
+            disk::remove_aside(by, &aside.dir, &aside.all(), &aside.noted());
         });
     }
 
@@ -1074,6 +1093,7 @@ impl Run<'_, '_> {
                 false => self.remove_aside(&aside),
             }
         }
+        self.lays_no_more(laid.entered.get());
     }
 
     /// Remove what lies aside for `entry`, and answer what stays in `old/`: the
@@ -1186,7 +1206,13 @@ impl Run<'_, '_> {
         let done = self.end_all(open, before).and_then(|()| work());
         self.release(self.held.take());
         self.delete_left(before);
+        self.clear_after_the_killed();
         done
+    }
+
+    fn with_unread_notes(&self, mut left: Vec<Left>) -> Vec<Left> {
+        left.append(&mut self.unread_notes.borrow_mut());
+        left
     }
 
     fn no_hook_of_ours(&self) -> Outcome<()> {
@@ -1213,6 +1239,7 @@ impl Run<'_, '_> {
                     return Err(refused(e));
                 }
             };
+            self.began.replace(std::mem::take(&mut open.began));
             open.unreadable.retain(|it| it.stands_in(&looks));
             for ended in open.unreadable.extract_if(.., |it| self.ended_unread(it)) {
                 // It's found so by the next command too.
@@ -1321,7 +1348,6 @@ impl Run<'_, '_> {
             ended.push(self.end(&mut doing, &ways, Vec::new())?);
         }
         self.clear_nobodys_locks();
-        self.sweep_records();
         Ok(())
     }
 
@@ -2570,6 +2596,7 @@ mod tests {
             include_str!("writer/clones.rs"),
             include_str!("writer/entry.rs"),
             include_str!("writer/folders.rs"),
+            include_str!("writer/lays.rs"),
             include_str!("writer/effects.rs"),
             include_str!("writer/part.rs"),
             include_str!("writer/gits_file.rs"),
@@ -3252,7 +3279,9 @@ mod tests {
     }
 
     /// What may take minutes, while every other command goes on.
-    const LAYS: [&str; 10] = [
+    const LAYS: [&str; 12] = [
+        "say that it lays",
+        "note what it lays",
         "make a folder aside",
         "fill it",
         "lay a text aside",
@@ -3267,7 +3296,8 @@ mod tests {
     ];
 
     /// Once its entry has ended, for which no other command waits.
-    const DELETES: [&str; 3] = [
+    const DELETES: [&str; 4] = [
+        "forget what was laid",
         "delete the checkout",
         "remove the record of a checkout that was gone",
         "delete the clone",

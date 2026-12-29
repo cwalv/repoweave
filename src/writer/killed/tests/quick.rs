@@ -94,6 +94,21 @@ mod tests {
         of_the_kind(Kind::Linked);
     }
 
+    /// By a kill as it's laid too, which is most of the time it takes.
+    #[test]
+    fn a_root_beside_the_weave_killed_at_a_few_effects_is_whole_or_not_there() {
+        in_files(|template| {
+            let [before, _, last] = run_to_its_end(template, BESIDE_THE_WEAVE);
+            for n in [before / 3, before / 2, before, before + 2, before + 6, last] {
+                let is_killed = killed_once(template, BESIDE_THE_WEAVE, Dies::Rwv, n);
+                assert!(is_killed, "{n}");
+            }
+            for n in [2, 7, 12] {
+                assert!(undone_once(template, BESIDE_THE_WEAVE, Dies::Rwv, n), "{n}");
+            }
+        });
+    }
+
     #[test]
     fn write_bits_killed_at_a_few_effects_end_on_one_side() {
         of_the_kind(Kind::Bits);

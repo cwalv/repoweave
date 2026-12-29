@@ -69,7 +69,7 @@ there, `old/` what stood. `<entry>` is an entry's name, thirteen digits or more,
 a hyphen and eight hex digits, which no other name of rwv's has. A run makes it
 before it takes any claim, holds `rwv-writing` in it, and removes it before its
 entry. The next run that writes in the same folder sweeps one whose maker is
-dead and that no entry names, as long as `old/` is empty. What lies in `old/`
+dead and that no entry names, as long as `old/` is empty and no note tells of it. What lies in `old/`
 without an entry is somebody's: it is named and never removed. A clone that is
 taken away lies in `old/` too, in a folder that is made once the entry stands.
 Once its store or the entry's file says that the run has gone through, and
@@ -80,6 +80,20 @@ an entry or without. A clone that somebody worked in stays and is named, and so
 does one whose end neither could note. A file that only rwv writes (`OwnFile` in
 `src/state_file.rs`) is replaced by one move over it, so it never goes for a
 moment; any other changes by two moves, and between them its name is empty.
+
+A run that makes a checkout says so before its first folder aside: `<id>.lays`
+among the entries names the weave's root, the folders its folders aside lie in and
+the stores that get a record of what is laid there, and the run holds a lock on
+`<id>.rwv-writing` beside it for as long as it lives (`src/writer/lays.rs`). A
+workweave stands beside its primary, so after a kill no command would come upon
+either by itself. Every command that writes looks for such notes where it looks for
+entries. Where that lock is free and no entry `<id>` stands, it deletes each
+checkout that lies in a folder aside of that run which nobody has claimed, with the
+store's record of it, then the folders, and the note last. While an entry `<id>`
+stands, that alone says what becomes of it all. A note that can't be read is named
+and left, and one of another root, as a copy of a weave has it, is removed and
+nothing with it. A folder aside that a note tells of has an empty file `noted`, by
+which a run of another weave that lays beside it leaves it alone.
 
 A `<id>.ended` in that folder is an entry that a person ended with everything
 where it stood and whose text no store could keep: its store is gone, or not

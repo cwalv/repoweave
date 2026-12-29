@@ -74,6 +74,12 @@ impl Aside {
         self.dir.join("folders")
     }
 
+    /// Stands where a note of its run tells of it, and only that run's weave may
+    /// clear it away.
+    pub(super) fn noted(&self) -> PathBuf {
+        self.dir.join("noted")
+    }
+
     /// All that it has. A kill as they go leaves what shows it whole for last.
     pub(super) fn all(&self) -> [PathBuf; 4] {
         [

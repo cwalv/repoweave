@@ -1,0 +1,490 @@
+//! What a run says of itself before it lays a checkout, for whoever comes after
+//! a kill: a note among the entries with where its folders aside lie and which
+//! stores get a record of what is in them, claimed for as long as the run lives.
+//! It's believed only for where to look. An entry of that run rules over it.
+
+use super::aside::Aside;
+use super::entry::Entries;
+use super::{claim_failed, disk, Run, CLAIM};
+use crate::durable_file::ClaimFile;
+use crate::path_spelling::CanonicalPath;
+use crate::plan::Left;
+use crate::whose::change::{RecordAt, StoreAt, Thing};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+const VERSION: u32 = 1;
+const LAYS: &str = "lays";
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Note {
+    version: u32,
+    /// The weave it's of. In a copy, or once that was moved, it says nothing.
+    root: PathBuf,
+    /// The folders that its folders aside lie in.
+    beside: BTreeSet<PathBuf>,
+    stores: BTreeSet<PathBuf>,
+}
+
+/// The claim on the note of the run `id`, which is this one.
+pub(super) struct Laying {
+    id: String,
+    claim: ClaimFile,
+}
+
+impl Entries {
+    fn note_of(&self, id: &str) -> PathBuf {
+        self.dir().join(format!("{id}.{LAYS}"))
+    }
+
+    fn claim_of(&self, id: &str) -> PathBuf {
+        self.dir().join(format!("{id}.{CLAIM}"))
+    }
+}
+
+/// The run that `file`, one among the entries, is the note of or the claim on it.
+pub(super) fn laid_by(file: &Path) -> Option<String> {
+    let id = file
+        .file_stem()?
+        .to_str()
+        .filter(|id| super::entry::is_id(id));
+    let is_its = file.extension().is_some_and(|of| of == LAYS || of == CLAIM);
+    id.filter(|_| is_its).map(str::to_owned)
+}
+
+impl Run<'_, '_> {
+    /// Say what the run `id` is to lay, before the first of it is there.
+    pub(super) fn say_it_lays(
+        &self,
+        id: &str,
+        asides: &BTreeSet<Aside>,
+        stores: BTreeSet<StoreAt>,
+    ) -> Result<(), String> {
+        let (dir, file) = (self.entries.dir(), self.entries.note_of(id));
+        let above = asides.iter().filter_map(|aside| aside.dir.parent());
+        let note = Note {
+            version: VERSION,
+            root: self.entries.root.clone(),
+            beside: above.map(Path::to_path_buf).collect(),
+            stores: stores.into_iter().map(|store| store.0).collect(),
+        };
+        let said = |why: String| format!("{}: {why}", file.display());
+        let text = serde_json::to_vec_pretty(&note).map_err(|e| said(format!("{e:#}")))?;
+        self.effects
+            .make("make the entries' folder", |by| disk::make_folder(by, &dir))
+            .map_err(|e| format!("{}: {e:#}", dir.display()))?;
+        let claim = self
+            .effects
+            .make("say that it lays", |by| {
+                disk::claim(by, &self.entries.claim_of(id))
+            })
+            .map_err(|e| said(claim_failed(e)))?;
+        let id = id.to_owned();
+        self.laying.replace(Some(Laying { id, claim }));
+        self.effects
+            .make("note what it lays", |by| disk::publish(by, &file, &text))
+            .map_err(|e| said(disk::said(&e)))
+    }
+
+    /// Forget what this run said. What it `entered` its entry has taken over.
+    pub(super) fn lays_no_more(&self, entered: bool) {
+        let Some(Laying { id, claim }) = self.laying.take() else {
+            return;
+        };
+        match entered {
+            true => drop(self.forget_what_was_laid(&id)),
+            false => drop(self.clear_what_was_laid(&id)),
+        }
+        let _ = self.effects.make("release", |by| disk::release(by, claim));
+    }
+
+    /// Clear away what each run in `began` had begun to lay, where it was killed
+    /// and has no entry. A note that can't be read is named, and stops nobody.
+    pub(super) fn clear_after_the_killed(&self) {
+        for id in self.began.take() {
+            let is_own = matches!(&*self.laying.borrow(), Some(own) if own.id == id);
+            if is_own || self.is_of(&id) {
+                continue;
+            }
+            let claim = self.effects.make("claim what a run had laid", |by| {
+                disk::claim_unless_held(by, &self.entries.claim_of(&id))
+            });
+            let Ok(claim) = claim else { continue };
+            // It may have come while its run still held the claim.
+            if !self.is_of(&id) {
+                if let Err(why) = self.clear_what_was_laid(&id) {
+                    self.unread_notes.borrow_mut().push(Left {
+                        thing: Thing::Record(RecordAt::Note(self.entries.note_of(&id))),
+                        why: format!(
+                            "a run that was cut short says there what it had begun to lay, and \
+                             that can't be read, so all of it stays: {why}. A newer rwv may \
+                             read it; else the file can be deleted"
+                        ),
+                    });
+                }
+            }
+            let _ = self.effects.make("release", |by| disk::release(by, claim));
+        }
+    }
+
+    /// The note goes once nothing is left of what it tells.
+    fn clear_what_was_laid(&self, id: &str) -> Result<(), String> {
+        let text = match std::fs::read(self.entries.note_of(id)) {
+            Ok(text) => text,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("{e:#}")),
+        };
+        let note: Note = serde_json::from_slice(&text).map_err(|e| format!("{e:#}"))?;
+        if note.version != VERSION {
+            return Err(format!("it's of version {}", note.version));
+        }
+        let is_gone = note.root != self.entries.root || self.clear_all_of(id, &note);
+        if is_gone {
+            let _ = self.forget_what_was_laid(id);
+        }
+        Ok(())
+    }
+
+    fn forget_what_was_laid(&self, id: &str) -> std::io::Result<()> {
+        let file = self.entries.note_of(id);
+        self.effects
+            .make("forget what was laid", |by| disk::clear(by, &file))
+    }
+
+    /// Whether nothing is left. A folder on a disk that isn't there may come back.
+    fn clear_all_of(&self, id: &str, note: &Note) -> bool {
+        let asides = note.beside.iter().map(|at| Aside::within(at, id));
+        let (free, others): (Vec<_>, Vec<_>) =
+            asides.partition(|aside| match disk::is_gone(&aside.dir) {
+                Ok(is_gone) => is_gone || self.has_claimed(aside),
+                Err(_) => false,
+            });
+        let places = free
+            .iter()
+            .map(|aside| CanonicalPath::of(&aside.new_texts()));
+        let places: Vec<_> = places.collect();
+        let mut is_all = others.is_empty();
+        for store in &note.stores {
+            match self.writer.untouched.waiting_in(&StoreAt(store.clone())) {
+                Ok(waiting) => {
+                    for (record, lies) in waiting {
+                        let at = CanonicalPath::of(&lies);
+                        if places.iter().any(|place| place.contains(&at)) {
+                            let deleted = self.effects.make("delete the checkout", |by| {
+                                disk::delete_checkout(by, &lies, Some(&record))
+                            });
+                            is_all &= deleted.is_ok();
+                        }
+                    }
+                }
+                Err(_) => is_all &= matches!(disk::is_gone(store), Ok(true)),
+            }
+        }
+        for aside in free {
+            if !matches!(disk::exists(&aside.dir), Ok(false)) {
+                self.clear_aside(&aside);
+                is_all &= matches!(disk::exists(&aside.new_texts()), Ok(false));
+            }
+        }
+        is_all
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::path_spelling::native_relative;
+    use crate::plan::linked::{NewCheckout, On};
+    use crate::plan::Plan;
+    use crate::vcs::WriteBit;
+    use crate::whose::change::CheckoutAt;
+    use crate::writer::effects::Watch;
+    use crate::writer::on_disk::sample::{git, made, text, Side, Weave};
+    use crate::writer::{Ended, Way, Went};
+    use std::cell::Cell;
+
+    /// Does `deed` before each effect, by its name.
+    struct Before<F: Fn(&str)>(F);
+
+    impl<F: Fn(&str)> Watch for Before<F> {
+        fn before(&self, _: usize, what: &str, _: &[u32]) {
+            (self.0)(what);
+        }
+
+        fn after(&self, _: usize) {}
+    }
+
+    /// A checkout of each of `clones` in the folder `root`.
+    fn makes(weave: &Weave, root: &str, clones: &[&str]) -> Plan {
+        weave.plan(|draft| {
+            for clone in clones {
+                let head = git(&weave.dir.join(clone), &["rev-parse", "HEAD"]);
+                let head = crate::vcs::CommitId::parse(&head).unwrap();
+                draft.makes_checkout(NewCheckout {
+                    at: CheckoutAt(weave.dir.join(native_relative(root)).join(clone)),
+                    on: On::None(weave.store(clone), head),
+                    bit: WriteBit::ReadOnly,
+                    submodules: false,
+                });
+            }
+        })
+    }
+
+    fn write(weave: &Weave, plan: &Plan) -> (Option<Ended>, Vec<Left>, Vec<Ended>) {
+        let Went {
+            before, left, this, ..
+        } = weave.writer().write(plan, &weave.typed("write"));
+        (this.unwrap(), left, before)
+    }
+
+    /// Stop `plan` before its `nth` effect of that name, as a kill would.
+    fn cut_short(weave: &Weave, plan: &Plan, what: &str, nth: usize) {
+        let to_come = Cell::new(nth);
+        let dies = Before(|of: &str| {
+            to_come.set(to_come.get() - usize::from(of == what));
+            if to_come.get() == 0 {
+                std::panic::resume_unwind(Box::new("killed"));
+            }
+        });
+        let writer = weave.watched(&dies);
+        let write = || writer.write(plan, &weave.typed("write"));
+        let write = std::panic::catch_unwind(std::panic::AssertUnwindSafe(write));
+        assert!(write.is_err(), "it got through: {what}");
+    }
+
+    fn records(weave: &Weave) -> [String; 2] {
+        let list = ["worktree", "list", "--porcelain"];
+        ["b", "keeps"].map(|clone| git(&weave.dir.join(clone), &list))
+    }
+
+    fn waiting(weave: &Weave) -> usize {
+        records(weave).concat().matches("/.rwv-").count()
+    }
+
+    fn asides_in(folder: &Path) -> Vec<PathBuf> {
+        let all = Aside::all_in(folder).into_iter();
+        all.map(|(aside, _)| aside.dir).collect()
+    }
+
+    fn only_a_file(weave: &Weave) -> Plan {
+        weave.plan(|draft| draft.writes(weave.file("made"), text("made")))
+    }
+
+    const MOMENTS: [(&str, usize); 8] = [
+        ("note what it lays", 1),
+        ("make a folder aside", 1),
+        ("have the store keep a new checkout", 1),
+        ("write its files", 1),
+        ("write its files", 2),
+        ("have it whole", 1),
+        ("claim", 1),
+        ("write the entry", 1),
+    ];
+
+    /// A workweave stands beside its primary, and not below it.
+    #[test]
+    fn what_a_killed_run_had_laid_goes_with_the_next_command_whatever_that_writes() {
+        let at_any = MOMENTS.map(|moment| ("../beside", moment, "a file"));
+        let laying = ("write its files", 2);
+        let by_another = [
+            ("fresh", laying, "a file"),
+            ("fresh", laying, "elsewhere"),
+            ("../beside", laying, "elsewhere"),
+            ("../beside", laying, "the same"),
+        ];
+        for (root, (what, nth), next) in at_any.into_iter().chain(by_another) {
+            let (_dir, weave) = made();
+            let stood = records(&weave);
+            let plan = makes(&weave, root, &["b", "keeps"]);
+            cut_short(&weave, &plan, what, nth);
+            let next_plan = match next {
+                "the same" => plan,
+                "a file" => only_a_file(&weave),
+                _ => makes(&weave, "else/where", &["b"]),
+            };
+            let (_, left, _) = write(&weave, &next_plan);
+            let at = format!("{root}, before {what} {nth}, then {next}");
+            assert_eq!(left, [], "{at}");
+            assert_eq!(waiting(&weave), 0, "{at}: {:?}", records(&weave));
+            if next == "a file" {
+                assert_eq!(records(&weave), stood, "{at}");
+            }
+            let beside = weave.dir.join(root);
+            let beside = asides_in(beside.parent().unwrap());
+            assert_eq!(beside, Vec::<PathBuf>::new(), "{at}");
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
+        }
+    }
+
+    #[test]
+    fn what_a_run_that_lives_lays_stays_while_others_write() {
+        for (what, nth) in MOMENTS {
+            let (_dir, weave) = made();
+            let plan = makes(&weave, "../beside", &["b", "keeps"]);
+            let to_come = Cell::new(nth);
+            let others = Before(|of: &str| {
+                // What is claimed another would wait for.
+                if of == what && to_come.replace(to_come.get().saturating_sub(1)) == 1 {
+                    let waits = waiting(&weave);
+                    if what != "write the entry" {
+                        write(&weave, &only_a_file(&weave));
+                    }
+                    assert_eq!(waiting(&weave), waits, "{what}");
+                }
+            });
+            let writer = weave.watched(&others);
+            writer.write(&plan, &weave.typed("write")).this.unwrap();
+            assert_eq!(to_come.get(), 0, "{what}");
+            let sides = weave.sides_of(plan.changes());
+            assert_eq!(sides, [Side::To, Side::To], "{what}");
+            assert_eq!(waiting(&weave), 0);
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        }
+    }
+
+    #[test]
+    fn what_waits_for_the_entry_of_another_weave_stays_whoever_lays_beside_it() {
+        for what in ["write its files", "bring the checkout to its place"] {
+            let dir = crate::tempdir().unwrap();
+            let [first, other] =
+                ["first", "other"].map(|name| Weave::make(&dir.path().join(name), &[]));
+            let plan = makes(&first, "../of-first", &["b", "keeps"]);
+            cut_short(&first, &plan, what, 1);
+            let waits = waiting(&first);
+            assert!(waits > 0);
+            write(&other, &makes(&other, "../of-other", &["b"]));
+            assert_eq!(waiting(&first), waits, "{what}");
+            assert_eq!(asides_in(dir.path()).len(), 1, "{what}");
+            let (_, _, before) = write(&first, &only_a_file(&first));
+            let has_an_entry = what != "write its files";
+            assert_eq!(before.len(), usize::from(has_an_entry), "{what}");
+            let side = if has_an_entry { Side::To } else { Side::From };
+            assert_eq!(
+                first.sides_of(plan.changes()),
+                [side.clone(), side],
+                "{what}"
+            );
+            assert_eq!(waiting(&first), 0, "{what}");
+            assert_eq!(asides_in(dir.path()), Vec::<PathBuf>::new(), "{what}");
+            assert_eq!(first.left_by_rwv(), Vec::<PathBuf>::new(), "{what}");
+        }
+    }
+
+    /// Every file below, with its text.
+    fn all_below(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+        let files = crate::writer::on_disk::sample::below(dir).into_iter();
+        files
+            .map(|at| (at.clone(), std::fs::read(at).ok()))
+            .collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_of_a_weave_clears_nothing_by_the_note_of_the_first() {
+        for root in ["fresh", "../beside"] {
+            let dir = crate::tempdir().unwrap();
+            let first = Weave::make(&dir.path().join("in/first"), &[]);
+            let plan = makes(&first, root, &["b", "keeps"]);
+            cut_short(&first, &plan, "claim", 1);
+            let copy = Weave {
+                dir: dir.path().join("copy"),
+            };
+            let cp = crate::test_env::command("cp")
+                .arg("-Rp")
+                .args([&first.dir, &copy.dir])
+                .status();
+            assert!(cp.unwrap().success());
+            copy.link_member();
+            let stood = all_below(&dir.path().join("in"));
+            let recorded = waiting(&copy);
+            write(&copy, &only_a_file(&copy));
+            assert!(all_below(&dir.path().join("in")) == stood, "{root}");
+            assert_eq!(waiting(&copy), recorded, "{root}");
+            assert_eq!(notes(&copy), Vec::<PathBuf>::new(), "{root}");
+            write(&first, &only_a_file(&first));
+            assert_eq!(waiting(&first), 0, "{root}");
+        }
+    }
+
+    fn notes(weave: &Weave) -> Vec<PathBuf> {
+        let dir = weave.dir.join(crate::writer::entry::DIR);
+        let mut all = crate::writer::on_disk::sample::below(&dir);
+        all.retain(|file| laid_by(file).is_some());
+        all
+    }
+
+    #[test]
+    fn a_note_that_cannot_be_read_is_named_and_stops_nobody() {
+        let of_a_newer = |text: &str| text.replace("\"version\": 1", "\"version\": 2");
+        let cut_off = |text: &str| text[..text.len() / 2].to_owned();
+        let with_more = |text: &str| text.replacen('{', "{ \"more\": 1,", 1);
+        for spoilt in [&of_a_newer as &dyn Fn(&str) -> String, &cut_off, &with_more] {
+            let (_dir, weave) = made();
+            let plan = makes(&weave, "../beside", &["b"]);
+            cut_short(&weave, &plan, "write its files", 1);
+            let mut note = notes(&weave);
+            note.retain(|file| file.extension().is_some_and(|of| of == LAYS));
+            let note = note.remove(0);
+            let text = std::fs::read_to_string(&note).unwrap();
+            assert_ne!(spoilt(&text), text);
+            std::fs::write(&note, spoilt(&text)).unwrap();
+            for _ in 0..2 {
+                let (ended, left, _) = write(&weave, &makes(&weave, "again", &["keeps"]));
+                assert_eq!(ended.unwrap().way, Way::On);
+                let [left] = &left[..] else {
+                    panic!("{left:?}");
+                };
+                assert!(left.to_string().contains(note.to_str().unwrap()), "{left}");
+                assert_eq!(waiting(&weave), 1);
+                assert_eq!(std::fs::read_to_string(&note).unwrap(), spoilt(&text));
+                std::fs::remove_dir_all(weave.dir.join("again")).unwrap();
+            }
+            std::fs::write(&note, &text).unwrap();
+            let (_, left, _) = write(&weave, &only_a_file(&weave));
+            assert_eq!(left, []);
+            assert_eq!(waiting(&weave), 0);
+        }
+    }
+
+    /// A process that got the number of the one that was killed, as this one here,
+    /// has no lock on it.
+    #[test]
+    fn a_run_lives_by_its_lock_and_not_by_its_number() {
+        let (_dir, weave) = made();
+        let plan = makes(&weave, "../beside", &["b"]);
+        cut_short(&weave, &plan, "write its files", 1);
+        let mut note = notes(&weave);
+        note.retain(|file| file.extension().is_some_and(|of| of == LAYS));
+        let claim = note[0].with_extension(CLAIM);
+        std::fs::write(&claim, crate::liveness::holder_body()).unwrap();
+        let held = crate::durable_file::claim(&claim).unwrap();
+        write(&weave, &only_a_file(&weave));
+        assert_eq!((waiting(&weave), notes(&weave).len()), (1, 2));
+        held.release().unwrap();
+        std::fs::write(&claim, crate::liveness::holder_body()).unwrap();
+        write(&weave, &only_a_file(&weave));
+        assert_eq!((waiting(&weave), notes(&weave).len()), (0, 0));
+    }
+
+    /// From the entry on there are both, until the run has let go of all.
+    #[test]
+    fn where_an_entry_stands_too_it_alone_says_what_becomes_of_what_was_laid() {
+        for what in ["bring the checkout to its place", "forget what was laid"] {
+            let (_dir, weave) = made();
+            let plan = makes(&weave, "../beside", &["b", "keeps"]);
+            cut_short(&weave, &plan, what, 1);
+            let stands = weave.entry_files().len();
+            assert_eq!(stands, usize::from(what != "forget what was laid"));
+            assert!(!notes(&weave).is_empty());
+            let (_, left, before) = write(&weave, &only_a_file(&weave));
+            assert_eq!((left, before.len()), (Vec::new(), stands), "{what}");
+            let sides = weave.sides_of(plan.changes());
+            assert_eq!(sides, [Side::To, Side::To], "{what}");
+            assert_eq!(waiting(&weave), 0, "{what}");
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{what}");
+        }
+    }
+}
