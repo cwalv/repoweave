@@ -83,6 +83,15 @@ impl ReadsCheckouts for GitVcs {
         listed_among(at, &["--with-tree=HEAD"], paths)
     }
 
+    fn passed_over(
+        &self,
+        at: &CheckoutAt,
+        paths: &BTreeSet<TreePath>,
+    ) -> Result<BTreeSet<TreePath>, VcsError> {
+        let how = ["--others", "--ignored", "--exclude-standard"];
+        listed_among(at, &how, paths)
+    }
+
     fn stand(&self, at: &CheckoutAt, paths: &Places) -> Result<Stand, VcsError> {
         let mut stand = Stand {
             closed: closed(&at.0)?,
@@ -719,7 +728,7 @@ mod tests {
     use crate::writer::on_disk::sample::{git, made};
 
     #[test]
-    fn a_path_is_tracked_by_the_index_or_by_the_commit() {
+    fn a_path_is_tracked_by_the_index_or_the_commit_and_passed_over_by_neither() {
         let (_dir, weave) = made();
         let c = weave.dir.join("c");
         std::fs::write(c.join(".gitignore"), "ignored*\n").unwrap();
@@ -757,6 +766,11 @@ mod tests {
         };
         let tracked = said(checkouts().tracked(&at, &asked).unwrap());
         assert_eq!(tracked, "[f] f ignored-and-forced in/it staged taken-out");
+        assert_eq!(
+            said(checkouts().passed_over(&at, &asked).unwrap()),
+            "ignored"
+        );
+
         let unborn = CheckoutAt(weave.dir.join("in"));
         git(&unborn.0, &["init", "-q"]);
         assert!(checkouts().tracked(&unborn, &asked).is_err());

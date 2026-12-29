@@ -221,6 +221,14 @@ pub trait ReadsCheckouts {
         paths: &BTreeSet<TreePath>,
     ) -> Result<BTreeSet<TreePath>, VcsError>;
 
+    /// Those of `paths` that the VCS is told to pass over there, and that aren't in
+    /// the index all the same.
+    fn passed_over(
+        &self,
+        at: &CheckoutAt,
+        paths: &BTreeSet<TreePath>,
+    ) -> Result<BTreeSet<TreePath>, VcsError>;
+
     /// Whether `paths` stand so in the checkout at `at`. Whether a file is the
     /// one that is [`Recorded`](OnDisk::Recorded) is the VCS's to say: line ends
     /// and filters are no edit there, and are one in a file that stands by its

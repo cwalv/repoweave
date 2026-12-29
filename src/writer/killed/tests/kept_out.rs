@@ -4,8 +4,10 @@
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::*;
-    use crate::whose::change::{EntryAt, RootAt};
-    use crate::writer::on_disk::sample::text;
+    use crate::plan::planned;
+    use crate::vcs::{OnDisk, Stands, WriteBit};
+    use crate::whose::change::{CheckoutAt, EntryAt, RootAt};
+    use crate::writer::on_disk::sample::{kept, text};
     use std::os::unix::fs::PermissionsExt;
 
     const SECRET: &str = "made-up-secret";
@@ -182,6 +184,48 @@ pub(super) mod tests {
         let went = weave.writer().write(&plan, &weave.typed("write"));
         let why = went.this.unwrap_err().to_string();
         assert!(why.contains("goes.env") && !why.contains(SECRET), "{why}");
+    }
+
+    /// Not even where the plan's own commit would have git know it from then on.
+    #[test]
+    fn a_plan_that_has_a_commit_take_in_what_git_ignores_is_refused() {
+        let (_dir, weave) = crate::writer::on_disk::sample::made();
+        let b = weave.dir.join("b");
+        for name in ["ignored", "unknown"] {
+            std::fs::write(b.join(name), "ours").unwrap();
+        }
+        git(&b, &["add", "ignored", "unknown"]);
+        git(&b, &["commit", "-q", "-m", "has them"]);
+        let has_them = CommitId::parse(&git(&b, &["rev-parse", "HEAD"])).unwrap();
+        git(&b, &["reset", "-q", "--hard", "HEAD~"]);
+        std::fs::write(weave.excluded("b"), "ignored\n").unwrap();
+        let writer = weave.writer();
+        let takes_up = |name: &'static str| {
+            std::fs::write(b.join(name), "a person's").unwrap();
+            let file = Some(OnDisk::Bytes(kept(&b, "100644", "a person's")));
+            let now = Stands { index: None, file };
+            let otherwise = Otherwise {
+                taken_up: [(name.into(), now)].into(),
+                ..Otherwise::default()
+            };
+            let planner = |_: &Snapshot<'_>, mut draft: Draft<CommitId>| {
+                let at = CheckoutAt(b.clone());
+                let (head, to) = (weave.head_of(&at, "b"), has_them.clone());
+                let otherwise = otherwise.clone();
+                draft.brings_otherwise(at, head, to, WriteBit::Writable, &[], otherwise);
+                Ok(Planned::Plan(draft))
+            };
+            let planned = planned(&writer.snapshot(), &planner).unwrap();
+            std::fs::remove_file(b.join(name)).unwrap();
+            planned
+        };
+        match takes_up("ignored") {
+            Planned::Refused(why) => {
+                assert!(why.contains("git is told to ignore ignored"), "{why}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(takes_up("unknown"), Planned::Plan(_)));
     }
 
     fn cut_short(is_it: impl Fn(&Case) -> bool) -> (tempfile::TempDir, Case) {

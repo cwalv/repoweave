@@ -556,6 +556,26 @@ impl<'w> Snapshot<'w> {
         self.sources.files.tracked(at, paths).unwrap_or_default()
     }
 
+    /// Those of `paths` that the VCS is told to pass over in the checkout at `at` and
+    /// that it hasn't all the same. It isn't noted as asked.
+    pub(super) fn passed_over(
+        &self,
+        at: &CheckoutAt,
+        paths: &BTreeSet<TreePath>,
+    ) -> Result<BTreeSet<TreePath>, Unread> {
+        if paths.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let passed_over = self.sources.files.passed_over(at, paths);
+        let mut passed_over = passed_over
+            .map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(format!("{e:#}"))))?;
+        if !passed_over.is_empty() {
+            let tracked = self.tracked(at, &passed_over);
+            passed_over.retain(|path| !tracked.contains(path));
+        }
+        Ok(passed_over)
+    }
+
     /// Those of `texts` that `store` hasn't.
     pub(super) fn lacks(
         &self,

@@ -1466,6 +1466,9 @@ fn following<C: LeadsTo>(
         changes.extend((!stays).then_some(change));
     }
     keep_out_what_the_person_does(asking, &mut changes);
+    if let Some(why) = takes_in_what_is_passed_over(asking, &changes)? {
+        return Ok(Planned::Refused(why));
+    }
     with_submodules(asking, &mut changes)?;
     let mut afterwards = Afterwards::hooks_after(&changes, said);
     for (at, (store, to)) in bits {
@@ -1564,6 +1567,37 @@ fn keep_out_what_the_person_does<C>(asking: &Snapshot<'_>, changes: &mut [Change
             sides.to = sides.to.take().map(Content::by_digest);
         }
     }
+}
+
+/// Why `changes` can't be made: one of them would have the VCS take in a file that a
+/// person told it to pass over.
+fn takes_in_what_is_passed_over<C>(
+    asking: &Snapshot<'_>,
+    changes: &[Change<C>],
+) -> Result<Option<String>, Unread> {
+    for change in changes {
+        let Change::Checkout(it) = change else {
+            continue;
+        };
+        let beside = it.paths.iter().filter(|(_, [from, _])| {
+            matches!(
+                from,
+                Place::Named(Stands {
+                    index: None,
+                    file: Some(_)
+                })
+            )
+        });
+        let beside: BTreeSet<TreePath> = beside.map(|(path, _)| path.clone()).collect();
+        if let Some(path) = asking.passed_over(&it.at, &beside)?.first() {
+            return Ok(Some(format!(
+                "{}: git is told to ignore {path}, so rwv puts it into no commit. Take it out \
+                 of what git ignores, or commit it yourself (git add -f)",
+                it.at
+            )));
+        }
+    }
+    Ok(None)
 }
 
 /// The branches that checkouts come with, new or gone forward. One in a clone that
