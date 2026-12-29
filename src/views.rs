@@ -18,7 +18,7 @@ use crate::vcs::{
     RestorePlan, RestorePointMark, RestoreWhat, Restored, Resumed, Store, StoreId, StoreView, Vcs,
     VcsError,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -242,6 +242,18 @@ impl Views {
     ) -> Result<Vec<CommitSummary>, VcsError> {
         let (store, view) = self.store_and_view(vcs, dir)?;
         crate::vcs::reached_by_no_branch(&store, &view, tip, remote_tracking)
+    }
+
+    /// [`crate::vcs::reached_by_no_branch_among`] in the store `dir` belongs to.
+    pub fn reached_by_no_branch_among(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        pins: &[CommitId],
+        remote_tracking: RemoteTracking,
+    ) -> Result<BTreeSet<CommitId>, VcsError> {
+        let (store, view) = self.store_and_view(vcs, dir)?;
+        crate::vcs::reached_by_no_branch_among(&store, &view, pins, remote_tracking)
     }
 
     /// Keep what the checkout at `dir`'s detached HEAD holds as a restore point when

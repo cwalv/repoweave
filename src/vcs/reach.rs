@@ -241,6 +241,34 @@ pub fn reached_by_no_branch(
     Ok(summaries(store.history().commits(&range)?))
 }
 
+/// Which of `pins` no local branch reaches, nor, where they count, any
+/// remote's copy of one, read from `store` in one walk.
+pub fn reached_by_no_branch_among(
+    store: &Store,
+    view: &StoreView,
+    pins: &[CommitId],
+    remote_tracking: RemoteTracking,
+) -> Result<BTreeSet<CommitId>, VcsError> {
+    let Some(first) = pins.first() else {
+        return Ok(BTreeSet::new());
+    };
+    let range = Range {
+        to: pins.to_vec(),
+        ..view.reached_by_no_branch(first, remote_tracking)
+    };
+    let listed: BTreeSet<CommitId> = store
+        .history()
+        .commits(&range)?
+        .into_iter()
+        .map(|commit| commit.id)
+        .collect();
+    Ok(pins
+        .iter()
+        .filter(|pin| listed.contains(*pin))
+        .cloned()
+        .collect())
+}
+
 /// Every restore point of `view`, each with the commits it reaches that no
 /// branch reaches, nor, where they count, any remote's copy of one; read
 /// from `store` in one walk.

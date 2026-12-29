@@ -1312,10 +1312,16 @@ fn report_pins_held_by_no_branch(
         let vcs = member.vcs.as_ref();
         let mut pinned_by: BTreeMap<crate::vcs::CommitId, Vec<crate::vcs::CommitId>> =
             BTreeMap::new();
+        let versions: BTreeSet<&str> = range
+            .iter()
+            .filter_map(|(_, lock)| lock.get_entry(&member.path))
+            .map(|entry| entry.version.as_str())
+            .collect();
+        let resolved = pins_at(vcs, views, &member.dir, &versions);
         for (project_commit, lock) in &range {
             let Some(pin) = lock
                 .get_entry(&member.path)
-                .and_then(|entry| pin_at(vcs, views, &member.dir, entry.version.as_str()))
+                .and_then(|entry| resolved.get(entry.version.as_str()))
             else {
                 continue;
             };
@@ -1331,15 +1337,15 @@ fn report_pins_held_by_no_branch(
             .and_then(|entry| pin_at(vcs, views, &member.dir, entry.version.as_str()));
         let mut backups = None;
         let mut unheld = Vec::new();
+        let pinned: Vec<crate::vcs::CommitId> = pinned_by.keys().cloned().collect();
+        let unreached = views.reached_by_no_branch_among(
+            vcs,
+            &member.dir,
+            &pinned,
+            crate::vcs::RemoteTracking::Counted,
+        )?;
         for (pin, project_commits) in pinned_by {
-            let at = ResolvedRevisionId::from(pin.clone());
-            let unreached = views.reached_by_no_branch(
-                vcs,
-                &member.dir,
-                at.id(),
-                crate::vcs::RemoteTracking::Counted,
-            )?;
-            if !unreached.iter().any(|commit| commit.id == pin) {
+            if !unreached.contains(&pin) {
                 continue;
             }
             let backups = match &mut backups {
@@ -3205,6 +3211,39 @@ fn refuse_uncommitted_project_state(
         );
     }
     Ok(())
+}
+
+/// The commit each of the lock's pin `versions` names in the checkout at
+/// `dir`; a version that names none is left out. Those spelled as a whole
+/// commit id are asked of the store together.
+fn pins_at<'a>(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+    versions: &BTreeSet<&'a str>,
+) -> BTreeMap<&'a str, ResolvedRevisionId> {
+    let ids: BTreeMap<&str, crate::vcs::CommitId> = versions
+        .iter()
+        .filter_map(|version| Some((*version, crate::vcs::CommitId::parse(version).ok()?)))
+        .collect();
+    let held = views.store_handle(vcs, dir).ok().and_then(|store| {
+        let asked: Vec<_> = ids.iter().map(|(_, id)| id.clone()).collect();
+        store.history().held(&asked).ok()
+    });
+    let mut resolved = BTreeMap::new();
+    for version in versions {
+        let whole = ids.iter().find(|(spelled, _)| spelled == version);
+        let pin = match (whole, &held) {
+            (Some((_, id)), Some(held)) => held
+                .contains(id)
+                .then(|| ResolvedRevisionId::from(id.clone())),
+            _ => pin_at(vcs, views, dir, version),
+        };
+        if let Some(pin) = pin {
+            resolved.insert(*version, pin);
+        }
+    }
+    resolved
 }
 
 /// The commit a lock's pin `version` names in the checkout at `dir`.
