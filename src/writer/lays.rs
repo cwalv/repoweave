@@ -408,12 +408,13 @@ mod tests {
     #[test]
     fn beside_the_weave_only_what_says_that_it_is_of_this_one_goes_and_below_it_all() {
         let (dir, weave) = made();
-        let ours = std::fs::canonicalize(&weave.dir).unwrap();
+        let writer = weave.writer();
+        let ours = writer.root.as_path();
         let of = |root: &Path| format!("# {}\n/*\n", serde_json::to_string(root).unwrap());
         let says = [
-            Some(of(weave.writer().root.as_path())),
+            Some(of(ours)),
             Some(of(&ours.with_file_name("another"))),
-            Some(of(&ours)[..5].to_owned()),
+            Some(of(ours)[..5].to_owned()),
             Some(String::new()),
             None,
         ];
@@ -578,17 +579,14 @@ mod tests {
         }
     }
 
-    /// Every file below, with its text.
-    fn all_below(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
-        let files = crate::writer::on_disk::sample::below(dir).into_iter();
-        files
-            .map(|at| (at.clone(), std::fs::read(at).ok()))
-            .collect()
-    }
-
     #[cfg(unix)]
     #[test]
     fn a_copy_of_a_weave_clears_nothing_by_the_note_of_the_first() {
+        let all_below = |dir: &Path| {
+            let files = crate::writer::on_disk::sample::below(dir).into_iter();
+            let texts = files.map(|at| (at.clone(), std::fs::read(at).ok()));
+            texts.collect::<Vec<_>>()
+        };
         for root in ["fresh", "../beside"] {
             let dir = crate::tempdir().unwrap();
             let first = Weave::make(&dir.path().join("in/first"), &[]);
