@@ -12,6 +12,7 @@ use crate::vcs::{
     Stand, SubmoduleAt, Tracked, VcsError, WritesCheckouts,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
+use crate::workspace::quoted;
 use crate::writer::effects::Numbered;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{ErrorKind, Write};
@@ -111,13 +112,15 @@ impl ReadsCheckouts for GitVcs {
                 why
             } else if !is_noted {
                 match placed {
-                    Place::Committed(_) | Place::Submodule(_) => {
-                        "what is staged isn't what the commit has"
-                    }
-                    Place::Named(_) => "it isn't staged as the plan has it",
-                    Place::InConflict { .. } => "it's no longer in conflict as it was",
+                    Place::Committed(_) | Place::Submodule(_) => format!(
+                        "it has something staged that isn't committed yet. To look at it: git -C \
+                         {} diff --cached -- {}",
+                        quoted(&at.0),
+                        quoted(Path::new(&path.to_lossy()))
+                    ),
+                    Place::Named(_) => "it isn't staged as the plan has it".to_owned(),
+                    Place::InConflict { .. } => "it's no longer in conflict as it was".to_owned(),
                 }
-                .to_owned()
             } else if side.is_none() && !is_submodule && stands && !makes_room {
                 "a file that git doesn't track stands there".to_owned()
             } else {

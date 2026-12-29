@@ -1217,7 +1217,7 @@ mod tests {
             ("copied: it isn't staged", &|b, _| {
                 drop(git(b, &["add", "copied"]));
             }),
-            ("added: what is staged", &|_, named| {
+            ("added: it has something staged", &|_, named| {
                 named.taken_up.remove(&"added".into());
             }),
             ("goes: a file", &|b, _| write(b, &[("goes", b"again\n")])),

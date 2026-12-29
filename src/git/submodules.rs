@@ -180,10 +180,17 @@ pub(super) fn behind(
             at.short()
         )),
         _ if standing.apart.is_none() && lies_in.is_none() => Some(format!(
-            "the submodule stays at {}, for the recorded one, {}, is held nowhere here and has \
-             to be fetched into it first",
+            "the submodule stays at {}, for the recorded one, {}, is held nowhere here{}",
             at.short(),
-            commit.short()
+            commit.short(),
+            match GitVcs::remote_names(dest)?.as_slice() {
+                // Without the id git fetches only what its branches have.
+                [remote] => format!(
+                    ". To fetch it: {in_it} fetch {} {commit}",
+                    crate::workspace::quoted(Path::new(remote))
+                ),
+                _ => " and has to be fetched into it first".to_owned(),
+            }
         )),
         Some(Keeps::Branch(branch)) => Some(format!(
             "the submodule stays on branch {branch}, {stands}. {to_move}"

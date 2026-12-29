@@ -545,7 +545,7 @@ pub(super) mod tests {
             ("changes: it was changed", &|at| {
                 puts(at, "changes", "mine\n")
             }),
-            ("changes: what is staged", &|at| {
+            ("changes: it has something staged", &|at| {
                 puts(at, "changes", "mine\n");
                 git(at, &["add", "changes"]);
             }),
@@ -610,6 +610,39 @@ pub(super) mod tests {
                 assert_eq!(refused, format!("{}: {said}", stage.at));
                 assert_eq!(stage.state(), before, "{why}");
             }
+        }
+    }
+
+    #[test]
+    fn what_is_staged_in_the_way_is_named_with_a_line_that_shows_it() {
+        let stages = |at: &Path, text: &str| {
+            std::fs::write(at.join("changes"), text).unwrap();
+            git(at, &["add", "changes"]);
+        };
+        let ways: [Does<'_>; 3] = [
+            &|at| stages(at, "other\n"),
+            &|at| stages(at, "mine\n"),
+            &|at| drop(git(at, &["rm", "-q", "--cached", "changes"])),
+        ];
+        for does in ways {
+            let (_dir, weave) = made();
+            let stage = Stage::of(&weave, true);
+            stage.set(Way::ToAnother);
+            does(&stage.at.0);
+            let now = weave.writer().snapshot();
+            let (own, other) = (stage.leaves(Way::ToAnother), stage.on(Way::ToAnother));
+            let switched = now.why_not_switched(&stage.at, &own, &other);
+            let to = stage.commit(OTHER);
+            let brought = now.why_not_brought(&stage.at, &own, &to, &Default::default());
+            let brought = brought.unwrap();
+            let named = format!("{}: ", stage.at);
+            let said = brought.strip_prefix(&named).unwrap();
+            assert_eq!(switched.unwrap().to_string(), said);
+            let told = "changes: it has something staged that isn't committed yet. To look at it: ";
+            let run = said.strip_prefix(told).unwrap();
+            let shown = crate::test_env::command("sh").args(["-c", run]).output();
+            let shown = String::from_utf8(shown.unwrap().stdout).unwrap();
+            assert!(shown.contains("-own\n"), "{run}: {shown}");
         }
     }
 

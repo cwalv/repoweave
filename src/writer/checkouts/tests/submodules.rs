@@ -363,7 +363,7 @@ mod tests {
                     git(&b.join(FOLDER), &["checkout", "-q", "main"]);
                     git(b, &["add", FOLDER]);
                 },
-                "what is staged",
+                "it has something staged",
             ),
             (
                 [None, Some(1)],
@@ -371,7 +371,7 @@ mod tests {
                     clone_there(b);
                     git(b, &["add", FOLDER]);
                 },
-                "what is staged",
+                "it has something staged",
             ),
             (
                 [None, Some(1)],
@@ -741,7 +741,8 @@ mod tests {
         assert_eq!(plan.to_bring(), []);
         let left = left_of(&plan);
         let short = new.short();
-        let told = format!("for the recorded one, {short}, is held nowhere here and has to be");
+        let told =
+            format!("for the recorded one, {short}, is held nowhere here. To fetch it: git -C ");
         assert!(left.len() == 1 && left[0].contains(&told), "{left:?}");
 
         let a = weave.dir.join("a").join(FOLDER);
@@ -783,6 +784,27 @@ mod tests {
             said.contains(&format!("the recorded commit {short}, which")),
             "{said}"
         );
+    }
+
+    #[test]
+    fn a_commit_no_branch_has_comes_by_the_line_that_is_printed_and_then_follows() {
+        let (_dir, weave) = made();
+        let (at, to, new) = in_a_workweave(&weave);
+        let source = at.0.with_file_name("source");
+        git(&source, &["reset", "-q", "--hard", "HEAD~1"]);
+        let sub = at.0.join(FOLDER);
+        git(&sub, &["fetch", "-q"]);
+        let left = left_of(&to_that(&weave, &at, &to));
+        let line = left[0].lines().next().unwrap();
+        let (_, run) = line.split_once("To fetch it: ").unwrap();
+        let ran = crate::test_env::command("sh").args(["-c", run]).output();
+        assert!(ran.unwrap().status.success(), "{run}");
+        let plan = to_that(&weave, &at, &to);
+        assert_eq!((plan.to_bring(), plan.left()), (&[][..], &[][..]));
+        let went = weave.writer().write(&plan, &weave.typed("write")).this;
+        went.unwrap();
+        assert_eq!(head(&sub), new.as_str());
+        assert_eq!(status(&at.0), "");
     }
 
     /// Every file below `dir` but for the objects of the stores.
