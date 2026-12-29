@@ -296,26 +296,30 @@ next = 0
             git(&member, &["reset", "-q", "--hard", "refs/x/before"]);
         }
 
+        /// Branches of clone "b", each with the place of its checkout.
+        const LINKED: [(&'static str, &'static str); 2] =
+            [("leaves", "leaves"), ("again", "seat/deep/again")];
+
         /// A checkout that goes, one whose folder is gone, and a branch no checkout
         /// is on.
         fn make_linked(&self, clone: &Path) {
-            for name in ["leaves", "again"] {
-                let to = format!("../{name}");
+            for (name, at) in Self::LINKED {
+                let to = format!("../{at}");
                 git(
                     clone,
                     &["worktree", "add", "-q", "-b", name, &to, "refs/x/two"],
                 );
             }
-            std::fs::remove_dir_all(self.dir.join("again")).unwrap();
+            std::fs::remove_dir_all(self.dir.join("seat/deep")).unwrap();
             git(clone, &["branch", "joins", "refs/x/three"]);
         }
 
         fn lead_linked(&self) {
             let dir = crate::path_spelling::CanonicalPath::of(&self.dir).into_path_buf();
             let slashed = |at: PathBuf| at.display().to_string().replace('\\', "/");
-            for name in ["leaves", "again"] {
+            for (name, at) in Self::LINKED {
                 let record = dir.join("b/.git/worktrees").join(name);
-                let link = dir.join(name).join(".git");
+                let link = dir.join(at).join(".git");
                 if link.is_file() {
                     let text = format!("gitdir: {}\n", slashed(record.clone()));
                     std::fs::write(&link, text).unwrap();
@@ -326,7 +330,7 @@ next = 0
         }
 
         /// The places of the checkouts that the sample makes.
-        pub(crate) const MADE: [&'static str; 4] = ["linked", "seat/deep/joins", "pinned", "again"];
+        pub(crate) const MADE: [&'static str; 3] = ["linked", "seat/deep/again", "pinned"];
 
         pub(crate) fn member(&self) -> CheckoutAt {
             CheckoutAt(self.seat().join("member"))
@@ -805,9 +809,8 @@ next = 0
                         };
                         let ons = [
                             On::New(in_b("linked"), self.commit("b", "two")),
-                            On::Standing(in_b("joins")),
-                            On::None(self.store("b"), self.commit("b", "one")),
                             On::Standing(in_b("again")),
+                            On::None(self.store("b"), self.commit("b", "one")),
                         ];
                         for (name, on) in Self::MADE.into_iter().zip(ons) {
                             let bit = match on {
@@ -1080,7 +1083,10 @@ next = 0
                 return gone;
             }
             let says = |dir: &Path, args: &[&str]| {
-                let out = git_command_in_test().args(args).current_dir(dir).output();
+                let mut git = git_command_in_test();
+                // A look that writes the index would be a change.
+                let git = git.arg("--no-optional-locks").args(args);
+                let out = git.current_dir(dir).output();
                 let out = out.unwrap();
                 let said = String::from_utf8(out.stdout).unwrap().trim().to_owned();
                 out.status.success().then_some(said)

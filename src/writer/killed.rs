@@ -2222,7 +2222,7 @@ mod tests {
     }
 
     /// How many of the samples' changes are in the store `b`.
-    const IN_B: usize = 11;
+    const IN_B: usize = 10;
 
     fn left(ended: &Ended) -> Vec<String> {
         let told = ended.told.iter().filter_map(|told| match &told.became {

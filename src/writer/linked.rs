@@ -730,7 +730,7 @@ mod tests {
         let before = records(&weave, "b");
         written(&weave, &weave.plan_of_all(&[Kind::Linked]));
         let now = records(&weave, "b");
-        for of in ["linked", "deep/joins", "again"] {
+        for of in ["linked", "deep/again"] {
             assert!(now.contains(&format!("/{of}\n")), "{now}");
         }
         assert!(
@@ -739,7 +739,7 @@ mod tests {
         );
         assert!(!weave.dir.join("leaves").exists());
         assert_eq!(undone(&weave), Vec::<String>::new());
-        assert!(!weave.dir.join("seat/deep/joins").exists());
+        assert!(!weave.dir.join("seat/deep/again").exists());
         assert_eq!(weave.stands("b", "refs/heads/linked"), None);
         let leaves = git(&weave.dir.join("leaves"), &["status", "-sb", "--ignored"]);
         assert_eq!(leaves, "## leaves");
@@ -831,20 +831,23 @@ mod tests {
     fn a_locked_record_is_refused_with_the_line_that_unlocks_it() {
         let (_dir, weave) = made();
         let b = weave.dir.join("b");
-        std::fs::create_dir(weave.dir.join("again")).unwrap();
-        let again = weave.dir.join("again");
+        std::fs::create_dir_all(weave.dir.join("seat/deep/again")).unwrap();
+        let again = weave.dir.join("seat/deep/again");
         let lock = ["worktree", "lock", "--reason", "on a stick"];
         git(&b, &[&lock[..], &[again.to_str().unwrap()]].concat());
         std::fs::remove_dir(&again).unwrap();
         let on = On::Standing(branch(&weave, "b", "again"));
         let why = why_not(&weave, |draft| {
-            draft.makes_checkout(new(at(&weave, "again"), on.clone()));
+            draft.makes_checkout(new(at(&weave, "seat/deep/again"), on.clone()));
         });
         assert!(why.contains("on a stick"), "{why}");
         let line = why.split('`').nth(1).unwrap();
         let args: Vec<_> = line.split(' ').skip(1).collect();
         git(&weave.dir, &args);
-        written(&weave, &makes(&weave, &new(at(&weave, "again"), on)));
+        written(
+            &weave,
+            &makes(&weave, &new(at(&weave, "seat/deep/again"), on)),
+        );
     }
 
     #[test]
