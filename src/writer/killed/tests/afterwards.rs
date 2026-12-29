@@ -107,6 +107,11 @@ pub(super) mod tests {
         let last = case.weave.next(&writer);
         last.this.unwrap();
         assert!(last.before.is_empty(), "{at}: {:?}", last.before);
+        assert_eq!(
+            done(&case.weave, acts),
+            were,
+            "{at}: a later command did it"
+        );
         assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
     }
 
@@ -183,7 +188,7 @@ pub(super) mod tests {
                     mid_way.fetch_add(usize::from(named == Some(true)), Ordering::SeqCst);
                     named.is_some()
                 });
-                let several = plan != "Checkout" || hooks.len() > 2;
+                let several = plan != "Checkout" || *hooks != moves[..];
                 assert_eq!(mid_way.into_inner() > 1, several, "{plan}");
             }
         }
