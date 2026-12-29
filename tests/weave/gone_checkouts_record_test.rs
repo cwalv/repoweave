@@ -310,8 +310,8 @@ fn a_create_keeps_what_the_records_in_its_place_hold_or_refuses_before_it_writes
             for id in &held {
                 assert!(refs.contains(id.as_str()), "{}: {id}: {said}", state.name);
             }
-            assert!(said.contains(state.says), "{}: {said}", state.name);
-            assert!(said.contains("next commit: beside"), "{said}");
+            let kept = said.matches("that is in a restore point now").count();
+            assert_eq!(kept, 1 + held.len().min(1), "{}: {said}", state.name);
             continue;
         }
         let said = ends(1, &w.primary, &ANEW);

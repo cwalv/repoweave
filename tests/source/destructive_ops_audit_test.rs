@@ -513,7 +513,7 @@ const ALLOWLIST: &[Allowed] = &[
         callers: &[
             ("remove_linked", 2),
             ("remove_linked_letting_go", 2),
-            ("keep_and_drop", 4),
+            ("keep_and_drop", 3),
         ],
         justification: "remove_checkout and its recover, under the bracket \
             in the store's shared state. NOTE the `--force`: git removes a \

@@ -640,10 +640,9 @@ pub(crate) fn edit_own_texts(dir: &Path, edit: impl FnOnce(&mut OwnTexts)) -> an
 /// A tool's file, as a plan notes it once rwv has run the tool.
 #[derive(Debug, Clone)]
 pub(crate) struct Generation {
-    pub(crate) digest: String,
-    pub(crate) inputs: BTreeMap<String, String>,
-    /// Or only where the ledger has them of the one before.
-    pub(crate) notes_inputs: bool,
+    pub(crate) entry: LedgerEntry,
+    /// Or only where the ledger has one of the file before.
+    pub(crate) is_noted_anew: bool,
 }
 
 /// `dir`'s ledger once `edit` has noted what rwv last wrote, each of `generated`
@@ -661,10 +660,8 @@ pub(crate) fn ledger_to_be(
     edit(&mut ledger.last_wrote);
     for (file, made) in generated {
         let had = ledger.generated.remove(&file);
-        if let Some(made) = made.filter(|made| made.notes_inputs || had.is_some()) {
-            let Generation { digest, inputs, .. } = made;
-            let entry = LedgerEntry::Generated { digest, inputs };
-            ledger.generated.insert(file, entry);
+        if let Some(made) = made.filter(|made| made.is_noted_anew || had.is_some()) {
+            ledger.generated.insert(file, made.entry);
         }
     }
     ledger.surfaced_links = surfaced.unwrap_or(ledger.surfaced_links);

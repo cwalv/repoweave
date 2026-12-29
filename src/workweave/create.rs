@@ -13,12 +13,14 @@ use crate::manifest::{
     WorkweaveName,
 };
 use crate::member_branch::{Creation, EntryStep};
-use crate::owned_state::{Generation, LedgerEntry};
+use crate::member_files::InOneLook;
+use crate::owned_state::Generation;
 use crate::path_spelling::{native_relative, resolve, shell_word, CanonicalPath};
 use crate::plan::linked::{NewCheckout, On};
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Bytes, Commit, Content, Draft, FileAt};
-use crate::records::{BranchName, Record};
+use crate::records::planned::RecordsAt;
+use crate::records::{BranchName, Record, RecordsTo, Store, Unchanged, Write};
 use crate::refusal::RefusalKind;
 use crate::setter::authored::Authored;
 use crate::setter::checkout::{unread, ProjectAt};
@@ -162,13 +164,12 @@ impl<'a> Making<'a> {
         if makes_its_folder {
             self.makes_folder()?;
         }
-        let goes_on = self.stands(vcs, &comes).inspect_err(|_| {
+        let goes_on = self.stands(vcs, views, &comes).inspect_err(|_| {
             if makes_its_folder {
                 // It stays where anything is in it.
                 let _ = std::fs::remove_dir(&self.root);
             }
         })?;
-        self.records(vcs)?;
         let members = comes.iter().filter(|it| it.member.is_some());
         let standing = Standing {
             store: store_of(&comes),
@@ -567,7 +568,8 @@ impl<'a> Making<'a> {
     }
 
     /// The first plan: all that makes it a workweave.
-    fn stands(&self, vcs: &dyn Vcs, comes: &[Comes<'_>]) -> anyhow::Result<GoesOn> {
+    fn stands(&self, vcs: &dyn Vcs, views: &Views, comes: &[Comes<'_>]) -> anyhow::Result<GoesOn> {
+        let (store, project) = (store_of(comes), project_dir(self.source_root, self.project));
         let marker = self.marker(self.source_root);
         let parent = marker.parent().clone();
         let marker = (WorkweaveMarker::path_in(&self.root), marker.text()?);
@@ -596,11 +598,23 @@ impl<'a> Making<'a> {
             claim.leads(asking, draft, &|index| {
                 index.records(self.name, CanonicalPath::of(&self.root), parent.clone());
             })?;
+            let recorded = self.records(vcs, views, asking, draft, (&project, &store))?;
             draft.goes_on(&self.again());
-            Ok(())
+            Ok(recorded)
         };
-        let typed = self.typed(&store_of(comes), None);
-        let (ended, goes_on) = in_the_index(self.primary_root, self.project, &typed, &look)?;
+        let typed = self.typed(&store, None);
+        let (recorded, ended, goes_on) =
+            in_the_index(self.primary_root, self.project, &typed, &look)?;
+        views.may_have_moved(&project);
+        recorded.iter().for_each(|line| eprintln!("{line}"));
+        if let Its::New(branch, Some(Record::Feature { target, as_mode })) = self.branch {
+            let lines = crate::branch::target_recorded_lines(
+                vcs, views, &project, branch, target, *as_mode,
+            )?;
+            for line in lines {
+                eprintln!("rwv {CREATE}: {line}");
+            }
+        }
         if let Some(ended) = &ended {
             self.tells_left(comes, ended);
         }
@@ -662,24 +676,43 @@ impl<'a> Making<'a> {
         self.manifest.workweave.as_ref()
     }
 
-    /// Its branch's record, which belongs into the first plan.
-    fn records(&self, vcs: &dyn Vcs) -> anyhow::Result<()> {
+    /// Have `draft` record its branch, as the target's mode stands then, and answer
+    /// what there is to say of that once it is written.
+    fn records(
+        &self,
+        vcs: &dyn Vcs,
+        views: &Views,
+        asking: &Snapshot<'_>,
+        draft: &mut Draft<Commit>,
+        (project, store): (&Path, &StoreAt),
+    ) -> anyhow::Result<Vec<String>> {
         let Its::New(branch, Some(record)) = self.branch else {
-            return Ok(());
+            return Ok(Vec::new());
         };
-        let (views, dir) = (&Views::new(), project_dir(self.source_root, self.project));
-        let replaced =
-            crate::switch::write_created_record(vcs, views, self.project, &dir, branch, record)?;
-        let mut lines: Vec<String> = replaced.into_iter().collect();
-        if let Record::Feature { target, as_mode } = record {
-            let recorded =
-                crate::branch::target_recorded_lines(vcs, views, &dir, branch, target, *as_mode)?;
-            lines.extend(recorded);
-        }
-        for line in lines {
-            eprintln!("rwv {CREATE}: {line}");
-        }
-        Ok(())
+        let refused = |why| match Store::open(vcs, views, project) {
+            Ok(of) => {
+                crate::branch::write_refusal(vcs, views, &of, self.project, project, branch, why)
+            }
+            Err(unread) => anyhow::Error::new(unread),
+        };
+        let records = RecordsAt::asked(asking, vcs, views, project, store)?;
+        let record =
+            crate::switch::as_it_stands(records.view(), branch, record).map_err(refused)?;
+        let had = records.view().entry(branch);
+        let write = Write {
+            branch: branch.clone(),
+            record,
+        };
+        let to = RecordsTo {
+            writes: vec![write],
+            drops: Vec::new(),
+            unchanged: Unchanged::Commit,
+        };
+        let written = records.leads(draft, &to).map_err(refused)?;
+        let began = written.began.map(|began| began.to_string());
+        let replaced = had.map(|had| crate::switch::replaced_line(branch, &had));
+        let replaced = replaced.map(|line| format!("rwv {CREATE}: {line}"));
+        Ok(began.into_iter().chain(replaced).collect())
     }
 
     /// Copy what `rwv.toml` names, and answer the digest of each. It stays out of
@@ -716,16 +749,12 @@ impl<'a> Making<'a> {
         let mut made = BTreeMap::new();
         if self.starts_at_head {
             for (name, entry) in crate::owned_state::generated_in(&dir)? {
-                let (digest, inputs, notes_inputs) = match entry {
-                    LedgerEntry::Generated { digest, inputs } => (digest, inputs, true),
-                    LedgerEntry::Adopted(digest) => (digest, BTreeMap::new(), false),
+                let is_noted_anew = true;
+                let carried = Generation {
+                    entry,
+                    is_noted_anew,
                 };
-                let made_so = Generation {
-                    digest,
-                    inputs,
-                    notes_inputs,
-                };
-                made.insert(name.clone(), made_so);
+                made.insert(name.clone(), carried);
                 names.insert(name);
             }
         }
@@ -803,9 +832,10 @@ impl<'a> Making<'a> {
             let keeps = crate::git::kept_texts();
             let at = ProjectAt::open((vcs, keeps), asking, (&self.root, self.project), &at, store)?;
             let session = WorkspaceSession::new(&self.root);
+            let members = &InOneLook::new(asking);
             let files =
                 ProjectFiles::new(vcs, &session, self.project, self.manifest, self.manifest)
-                    .reading(asking);
+                    .reading(members);
             let mut authored = self.brings(asking, &at, draft, &files, &source)?;
             self.links(draft, true);
             own.iter().for_each(|own| writes_own(draft, own));
@@ -911,9 +941,10 @@ impl<'a> Making<'a> {
             let keeps = crate::git::kept_texts();
             let at = ProjectAt::open((vcs, keeps), asking, (&self.root, self.project), at, store)?;
             let session = WorkspaceSession::new(&self.root);
+            let members = &InOneLook::new(asking);
             let files =
                 ProjectFiles::new(vcs, &session, self.project, self.manifest, self.manifest)
-                    .reading(asking);
+                    .reading(members);
             let mut authored = Authored::default();
             at.takes_locks(asking, [&files, &files], ran, &mut authored)?;
             for turn in &authored.turns {
@@ -1116,23 +1147,23 @@ pub(super) fn takes_up(
     in_the_index(primary_root, project, &typed, &look).map(|_| ())
 }
 
-type InTheIndex<'l> =
-    dyn Fn(&IndexClaim, &Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<()> + 'l;
+type InTheIndex<'l, T> =
+    dyn Fn(&IndexClaim, &Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T> + 'l;
 
-/// Write what `look` plans, the index among it. This is the one place that claims
-/// it.
-fn in_the_index(
+/// Write what `look` plans, the index among it, and answer what the look came to
+/// that was written. This is the one place that claims the index.
+fn in_the_index<T>(
     primary_root: &Path,
     project: &ProjectName,
     typed: &Typed,
-    look: &InTheIndex<'_>,
-) -> anyhow::Result<(Option<Ended>, Option<GoesOn>)> {
+    look: &InTheIndex<'_, T>,
+) -> anyhow::Result<(T, Option<Ended>, Option<GoesOn>)> {
     IndexClaim::hold(primary_root, project, |claim| {
         let (vcs, root) = (project_vcs(), WeaveRoot::of(primary_root));
         let writer = crate::open_entries::writer(root, vcs.as_ref(), &Unwatched);
         let written =
             crate::setter::written(&writer, typed, &|asking, draft| look(claim, asking, draft))?;
-        Ok((written.ended, written.goes_on))
+        Ok((written.came, written.ended, written.goes_on))
     })
 }
 

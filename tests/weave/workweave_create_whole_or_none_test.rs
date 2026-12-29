@@ -123,6 +123,10 @@ fn a_create_killed_between_two_members_is_ended_and_the_same_line_does_the_rest(
     let ended = describe(&succeed(&["lock"], &weave.of.workspace));
     assert!(ended.contains("was cut short"), "{ended}");
     assert!(ended.contains("rwv workweave create seat"), "{ended}");
+    assert!(
+        records_a_target(&weave.store(PROJECT), "proj--seat"),
+        "{ended}"
+    );
     assert!(!weave.seat("seat").join(".env").exists(), "{ended}");
     let again = describe(&succeed(&CREATE, &weave.of.workspace));
 

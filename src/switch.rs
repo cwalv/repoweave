@@ -653,24 +653,33 @@ pub(crate) fn write_created_record(
         .write_created(|view| {
             Ok(vec![Write {
                 branch: new.clone(),
-                record: match record {
-                    Record::Declared => Record::Declared,
-                    Record::Feature { target, .. } => feature_record(view, new, target)?,
-                },
+                record: as_it_stands(view, new, record)?,
             }])
         })
         .map_err(|e| write_refusal(vcs, views, &store, project, dir, new, e));
     written?;
-    Ok(replaced.map(|old| {
-        format!(
-            "replaced the record of {new}: its branch exists nowhere ({})",
-            match old {
-                Entry::Value(old) => old.to_string(),
-                Entry::Conflict(..) => "conflict".to_owned(),
-                Entry::Unreadable(why) => format!("unreadable: {why}"),
-            }
-        )
-    }))
+    Ok(replaced.map(|old| replaced_line(new, &old)))
+}
+
+/// `record` with the mode that its target has in `view`.
+pub(crate) fn as_it_stands(
+    view: &View,
+    new: &BranchName,
+    record: &Record,
+) -> Result<Record, crate::records::WriteError> {
+    match record {
+        Record::Declared => Ok(Record::Declared),
+        Record::Feature { target, .. } => feature_record(view, new, target),
+    }
+}
+
+pub(crate) fn replaced_line(new: &BranchName, old: &Entry) -> String {
+    let was = match old {
+        Entry::Value(old) => old.to_string(),
+        Entry::Conflict(..) => "conflict".to_owned(),
+        Entry::Unreadable(why) => format!("unreadable: {why}"),
+    };
+    format!("replaced the record of {new}: its branch exists nowhere ({was})")
 }
 
 /// `rwv branch create <W> [--target <T> | --declared] [--at <rev>]`.

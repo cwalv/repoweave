@@ -7,7 +7,9 @@ use super::Edit;
 use crate::activate::LinksToBe;
 use crate::integration::{Install, InstallRun, Integration, MissingTool};
 use crate::manifest::LockFile;
-use crate::owned_state::{generation_inputs_to_be, moved_inputs, owned_digest, Generation};
+use crate::owned_state::{
+    generation_inputs_to_be, moved_inputs, owned_digest, Generation, LedgerEntry,
+};
 use crate::path_spelling::{native_relative, shell_word};
 use crate::plan::afterwards::Tool;
 use crate::plan::snapshot::Snapshot;
@@ -364,9 +366,11 @@ impl ProjectAt<'_> {
             authored.made.insert(
                 lock.to_owned(),
                 Generation {
-                    digest: owned_digest(&text),
-                    inputs,
-                    notes_inputs: it.run.notes_inputs,
+                    entry: LedgerEntry::Generated {
+                        digest: owned_digest(&text),
+                        inputs,
+                    },
+                    is_noted_anew: it.run.notes_inputs,
                 },
             );
             authored.then.insert(lock.to_owned(), Some(text.clone()));

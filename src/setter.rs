@@ -562,8 +562,9 @@ pub(crate) fn written<T>(
         (Err(why), _) => Err(not_written(why)),
         (Ok(Planned::Refused(_)), Some(Err(why))) => Err(why),
         (Ok(Planned::Refused(why)), _) => Err(not_written(NotWritten::Refused(why))),
-        (Ok(Planned::Plan(ended)), Some(Ok(came))) => {
-            if let Some(ended) = &ended {
+        (Ok(Planned::Plan(mut ended)), Some(Ok(came))) => {
+            if let Some(ended) = &mut ended {
+                ended.left.splice(..0, went.left);
                 tell_left(ended);
                 tell_hooks(ended);
                 // What a tool didn't do is the caller's to tell.
