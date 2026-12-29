@@ -2,10 +2,60 @@
 //! and from then on somebody's work in it still keeps it.
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::*;
-    use crate::whose::change::{EntryAt, RootAt};
+    use crate::whose::change::{CheckoutAt, EntryAt, RootAt};
     use crate::writer::ByWord;
+
+    pub(in super::super) fn moves(weave: &Weave) -> Plan {
+        let [from, to] = places(weave).map(CheckoutAt);
+        weave.plan(|draft| draft.moves_clone(from.clone(), to.clone()))
+    }
+
+    fn places(weave: &Weave) -> [PathBuf; 2] {
+        ["moves", "new/owner/moves"].map(|name| weave.dir.join(name))
+    }
+
+    /// Only its record leads to what is ready to commit in a checkout.
+    #[test]
+    fn a_prune_after_a_kill_takes_nothing_of_a_checkout_of_a_clone_that_moves() {
+        in_files(|template| {
+            let ready_in = |weave: &Weave, checkouts: [&str; 3]| {
+                checkouts.map(|name| git(&weave.dir.join(name), &["status", "--porcelain"]))
+            };
+            let stood = ["moves/in/side", "out", "rel"];
+            for name in stood {
+                let at = template.dir.join(name);
+                std::fs::write(at.join("ready"), "only here").unwrap();
+                git(&at, &["add", "ready"]);
+            }
+            let stopped = until_through(|n| {
+                let dir = crate::tempdir().unwrap();
+                let case = Case::of(template, dir.path(), MOVES, Dies::Rwv);
+                if !case.killed(Deed::Write, n) {
+                    return false;
+                }
+                let (at, weave) = (format!("effect {n}"), &case.weave);
+                let prune = || {
+                    let places = places(weave);
+                    let clone = places.iter().find(|at| at.join(".git").exists());
+                    let clone = clone.unwrap().clone();
+                    git(&clone, &["worktree", "prune", "--expire=now"]);
+                    clone
+                };
+                case.wait_for_git();
+                prune();
+                let to_end_at = case.is_to_end_at(Side::To);
+                case.the_next_command_ends_it(&at);
+                case.ended_at(to_end_at, &at);
+                let side = prune().join("in/side");
+                let now = [side.to_str().unwrap(), "out", "rel"];
+                assert_eq!(ready_in(weave, now), ["A  ready"; 3], "{at}");
+                true
+            });
+            assert!(stopped > 15, "{stopped} effects");
+        });
+    }
 
     fn kinds() -> String {
         name_of(&[Kind::Ref, Kind::Clone])

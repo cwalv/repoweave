@@ -6,6 +6,7 @@
 use super::aside::Aside;
 use super::entry::Entry;
 use super::{disk, Became, Ended, Laid, Piece, Run, Stands, Way};
+use crate::durable_file::CreateNewError;
 use crate::path_spelling::CanonicalPath;
 use crate::plan::linked::{own_in, OfLinked};
 use crate::plan::snapshot::checkout_named;
@@ -20,8 +21,9 @@ const CHANGED: &str =
     "something in it changed in between, which the look of another program at it \
                        can do; the same command again finds it as it is now";
 const LOCKED: &str =
-    "rwv is making this checkout or taking it away, and removes this lock itself, \
+    "rwv is making, moving or taking away this checkout, and removes this lock itself, \
                       at the latest with its next command here";
+const LOCKED_BY_SOMEBODY: &str = "somebody locked it";
 
 pub(super) fn linked_of(change: &Change) -> Option<&OfLinked> {
     match change {
@@ -239,7 +241,7 @@ impl Run<'_, '_> {
         };
         if is(which, at)? {
             let is_whole = leads(at)?
-                && !self.is_locked_by_us(it, &store, which)?
+                && !self.is_locked_by_us(&store, &which.id)?
                 && self.has_its_commit(it)?;
             return Ok(if is_whole { at_place } else { Stands::Between });
         }
@@ -263,18 +265,31 @@ impl Run<'_, '_> {
         Ok(head.is_some() && self.still_to_put_on(it)?.is_none())
     }
 
-    fn is_locked_by_us(
-        &self,
-        it: &OfLinked,
-        store: &StoreAt,
-        which: &Which,
-    ) -> Result<bool, String> {
-        let lock = self.writer.untouched.lock_of(store, &which.id);
-        match std::fs::read_to_string(&lock) {
-            Ok(why) => Ok(why.trim_end() == LOCKED),
+    pub(super) fn is_locked_by_us(&self, store: &StoreAt, id: &str) -> Result<bool, String> {
+        let lock = self.writer.untouched.lock_of(store, id);
+        match std::fs::read(&lock) {
+            Ok(why) => Ok(why.trim_ascii_end() == LOCKED.as_bytes()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(format!("{}: {e:#}", it.sides.at)),
+            Err(e) => Err(format!("{}: {e:#}", lock.display())),
         }
+    }
+
+    /// Have the store keep the record `id` whatever git is asked to clear away.
+    pub(super) fn lock_record(&self, store: &StoreAt, id: &str) -> Result<(), CreateNewError> {
+        let lock = self.writer.untouched.lock_of(store, id);
+        self.effects.make("lock the checkout", |by| {
+            disk::publish(by, &lock, format!("{LOCKED}\n").as_bytes())
+        })
+    }
+
+    pub(super) fn unlock_record(&self, store: &StoreAt, id: &str) -> Result<(), String> {
+        if self.is_locked_by_us(store, id)? {
+            let lock = self.writer.untouched.lock_of(store, id);
+            self.effects
+                .make("unlock the checkout", |by| disk::clear(by, &lock))
+                .map_err(|e| format!("{}: {e:#}", lock.display()))?;
+        }
+        Ok(())
     }
 
     /// What it's still to be put on where it stands: its branch, or, where that
@@ -362,18 +377,13 @@ impl Run<'_, '_> {
     fn have_it_stand(&self, it: &OfLinked, id: &str) -> Result<(), String> {
         let (which, store) = (self.which(it)?, self.store_now(it, id));
         self.lead(&store, which, &it.sides.at.0)?;
-        self.unlock(it, id)
+        self.unlock_record(&store, &which.id)
     }
 
-    fn unlock(&self, it: &OfLinked, id: &str) -> Result<(), String> {
-        let (which, store) = (self.which(it)?, self.store_now(it, id));
-        if self.is_locked_by_us(it, &store, which)? {
-            let lock = self.writer.untouched.lock_of(&store, &which.id);
-            self.effects
-                .make("unlock the checkout", |by| disk::clear(by, &lock))
-                .map_err(|e| format!("{}: {e:#}", lock.display()))?;
+    fn unlock_it(&self, it: &OfLinked, id: &str) {
+        if let Some(which) = &it.which {
+            let _ = self.unlock_record(&self.store_now(it, id), &which.id);
         }
-        Ok(())
     }
 
     fn lead(&self, store: &StoreAt, which: &Which, folder: &Path) -> Result<(), String> {
@@ -405,9 +415,9 @@ impl Run<'_, '_> {
             return self.lead(&store, which, &lies);
         }
         let lock = self.writer.untouched.lock_of(&store, &which.id);
-        let is_ours = self.is_locked_by_us(it, &store, which)?;
+        let is_ours = self.is_locked_by_us(&store, &which.id)?;
         if !is_ours && disk::exists(&lock).map_err(failed)? {
-            return Err("somebody locked it".to_owned());
+            return Err(LOCKED_BY_SOMEBODY.to_owned());
         }
         match it.is_taken_away() {
             true if !self.is_as_seen(it, at, id)? => {
@@ -433,11 +443,10 @@ impl Run<'_, '_> {
                 .map_err(|e| format!("{}: {e:#}", aside.dir.display()))?;
         }
         if !is_ours {
-            self.effects
-                .make("lock the checkout", |by| {
-                    disk::publish_again(by, &lock, format!("{LOCKED}\n").as_bytes())
-                })
-                .map_err(|e| format!("{}: {e:#}", lock.display()))?;
+            self.lock_record(&store, &which.id).map_err(|e| match e {
+                CreateNewError::AlreadyExists => LOCKED_BY_SOMEBODY.to_owned(),
+                e => format!("{}: {}", lock.display(), disk::said(&e)),
+            })?;
         }
         if let Some(above) = lies.parent().filter(|above| !above.is_dir()) {
             self.effects
@@ -568,7 +577,7 @@ impl Run<'_, '_> {
             match rest {
                 Rest::Delete(it, lies) => {
                     if self.is_a_changed_checkout(&it, &lies, entry.id()) {
-                        let _ = self.unlock(&it, entry.id());
+                        self.unlock_it(&it, entry.id());
                         ended.still_aside.push(lies);
                         continue;
                     }
@@ -630,7 +639,7 @@ impl Run<'_, '_> {
             return None;
         }
         let stays = lies.and_then(|lies| self.clear_or_keep(it, entry, lies));
-        let _ = self.unlock(it, entry.id());
+        self.unlock_it(it, entry.id());
         stays
     }
 
@@ -1297,6 +1306,28 @@ mod tests {
             }
             assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
         }
+    }
+
+    #[test]
+    fn a_lock_that_comes_as_a_checkout_goes_has_it_stay_and_keeps_its_reason() {
+        let (_dir, weave) = made();
+        let leaves = weave.dir.join("leaves");
+        let locks = Before(|what: &str| {
+            if what == "lock the checkout" {
+                let lock = ["worktree", "lock", "--reason", "on a stick"];
+                let lock = [&lock[..], &[leaves.to_str().unwrap()]].concat();
+                git(&weave.dir.join("b"), &lock);
+            }
+        });
+        let plan = takes(&weave, "leaves", "b");
+        let went = weave.watched(&locks).write(&plan, &weave.typed("write"));
+        let why = went.this.unwrap_err();
+        assert!(matches!(why, NotWritten::WentBack(_)), "{why}");
+        assert!(why.to_string().contains("somebody locked it"), "{why}");
+        let reason = weave.store("b").0.join("worktrees/leaves/locked");
+        assert_eq!(std::fs::read_to_string(reason).unwrap(), "on a stick\n");
+        assert_eq!(git(&leaves, &["status", "--porcelain"]), "");
+        assert_eq!(weave.asides(), Vec::<PathBuf>::new());
     }
 
     /// A checkout is laid in its store before anything there is claimed.

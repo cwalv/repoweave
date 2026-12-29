@@ -74,6 +74,7 @@ mod tests {
     const SWITCHED: &str = "switched ";
     const DRIFTED: &str = "drifted to ";
     const LOCKED: &str = "locked";
+    const MOVES: &str = "a clone moves";
     const TOLD: &str = "told";
     const STOP: &str = "RWV_TEST_WRITER_STOP";
     const DIES: &str = "RWV_TEST_WRITER_DIES";
@@ -304,6 +305,9 @@ mod tests {
         }
         if name == LOCKED {
             return locks::tests::plan(weave);
+        }
+        if name == MOVES {
+            return clones::tests::moves(weave);
         }
         if name == STORES {
             return weave.plan(|draft| weave.sample_of_stores(draft));

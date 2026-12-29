@@ -1236,6 +1236,10 @@ next = 0
                 let ignored = std::fs::read_to_string(at.join("ignored"));
                 at.join(".git/HEAD").exists() && ignored.is_ok()
             };
+            let is_free = |at: &Path| {
+                let records = below(&at.join(".git/worktrees"));
+                !records.iter().any(|file| file.ends_with("locked"))
+            };
             let is_led = |at: &Path| {
                 it.linked.is_empty()
                     || self.links(at).into_iter().all(|(file, text)| {
@@ -1243,7 +1247,7 @@ next = 0
                         let dir = crate::path_spelling::resolve(&self.dir).unwrap();
                         let of_this = [dir.to_str().unwrap(), ".."];
                         stands == text || !of_this.iter().any(|dir| stands.contains(dir))
-                    })
+                    }) && is_free(at)
             };
             match to {
                 _ if lies(&from) && to.as_ref().is_none_or(|to| !to.exists()) => {

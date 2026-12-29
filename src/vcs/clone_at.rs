@@ -21,15 +21,17 @@ impl StoreSeen {
     /// The folder at `at`, `None` where none stands or nothing here tells it from
     /// another.
     pub(crate) fn at(at: &Path) -> std::io::Result<Option<Self>> {
+        let is_absent =
+            |e: &std::io::Error| matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory);
         let meta = match at.symlink_metadata() {
             Ok(meta) if meta.is_dir() => meta,
             Ok(_) => return Ok(None),
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) if is_absent(&e) => return Ok(None),
             Err(e) => return Err(e),
         };
         let identity = match crate::liveness::identity_at(at) {
             Ok(identity) => identity,
-            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Err(e) if is_absent(&e) => None,
             Err(e) => return Err(e),
         };
         let born = meta.created().ok();

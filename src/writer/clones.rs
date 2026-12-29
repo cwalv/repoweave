@@ -6,9 +6,11 @@
 use super::aside::Aside;
 use super::entry::Entry;
 use super::{disk, Became, Piece, Run, Stands, Way};
+use crate::durable_file::CreateNewError;
 use crate::path_spelling::CanonicalPath;
 use crate::plan::clones::OfClone;
 use crate::plan::Change;
+use crate::whose::change::StoreAt;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -50,6 +52,13 @@ fn ends(it: &OfClone, id: &str) -> [PathBuf; 2] {
     [from, to]
 }
 
+/// The records of the checkouts linked to one that moves.
+fn records_of(it: &OfClone) -> impl Iterator<Item = &str> {
+    let moves = it.sides.from.is_some() && it.sides.to.is_some();
+    let linked = it.linked.iter().filter(move |_| moves);
+    linked.map(|one| one.id.as_str())
+}
+
 fn failed(e: impl std::fmt::Display) -> String {
     format!("{e:#}")
 }
@@ -80,7 +89,8 @@ impl Run<'_, '_> {
         ] {
             if self.stands_there(it, at)? {
                 let links = self.writer.untouched.links_to_write(&it.linked, other, at);
-                return Ok(match links.map_err(failed)?.is_empty() {
+                let is_led = links.map_err(failed)?.is_empty() && !self.locks_any(it, at)?;
+                return Ok(match is_led {
                     true => stands,
                     false => Stands::Between,
                 });
@@ -130,25 +140,69 @@ impl Run<'_, '_> {
     fn move_clone(&self, it: &OfClone, way: Way, ends: [&Path; 2]) -> Result<(), String> {
         let [from, to] = ends;
         if !self.stands_there(it, to)? {
+            self.lock_records(it, from)?;
             self.let_go_in(&crate::git::store_path_in(from));
-            let moved = self.move_folder("move the clone", from, to);
-            moved.map_err(|why| match way {
-                Way::Back => format!("it lies at {}: {why}", from.display()),
-                Way::On | Way::Neither => why,
-            })?;
+            if let Err(why) = self.move_folder("move the clone", from, to) {
+                let Way::Back = way else { return Err(why) };
+                let stays = format!("it lies at {}: {why}", from.display());
+                let led = self.lead_to(it, to, from);
+                return Err(match led {
+                    Ok(()) => stays,
+                    Err(why) => format!("{stays}. {why}"),
+                });
+            }
             let is_ours =
                 || self.stands_there(it, to) == Ok(true) && self.is_as_read(it, to) == Ok(true);
             if way == Way::On && !is_ours() {
                 return Err(self.put_clone_back(to, from));
             }
         }
-        let links = self.writer.untouched.links_to_write(&it.linked, from, to);
+        self.lead_to(it, from, to)
+    }
+
+    /// Lead it, which stood at `stood` and stands at `stands`, and the checkouts
+    /// linked to it to each other, and let go of their records.
+    fn lead_to(&self, it: &OfClone, stood: &Path, stands: &Path) -> Result<(), String> {
+        let links = self
+            .writer
+            .untouched
+            .links_to_write(&it.linked, stood, stands);
         for link in links.map_err(failed)? {
             self.effects
                 .make("lead a checkout and its clone to each other", |by| {
                     disk::publish_again(by, &link.file, link.text.as_bytes())
                 })
                 .map_err(|e| format!("{}: {e:#}", link.file.display()))?;
+        }
+        let store = StoreAt(crate::git::store_path_in(stands));
+        records_of(it).try_for_each(|id| self.unlock_record(&store, id))
+    }
+
+    fn locks_any(&self, it: &OfClone, stands: &Path) -> Result<bool, String> {
+        let store = StoreAt(crate::git::store_path_in(stands));
+        for id in records_of(it) {
+            if self.is_locked_by_us(&store, id)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Once it has moved a record may name a place where nothing stands, that of a
+    /// checkout inside it or one written relative, and git clears such a record
+    /// away unless it's locked. By whom is all the same.
+    fn lock_records(&self, it: &OfClone, stands: &Path) -> Result<(), String> {
+        let store = StoreAt(crate::git::store_path_in(stands));
+        for id in records_of(it) {
+            let lock = self.writer.untouched.lock_of(&store, id);
+            let has_record = lock.parent().is_some_and(Path::is_dir);
+            if !has_record || disk::exists(&lock).map_err(failed)? {
+                continue;
+            }
+            match self.lock_record(&store, id) {
+                Ok(()) | Err(CreateNewError::AlreadyExists) => {}
+                Err(e) => return Err(format!("{}: {}", lock.display(), disk::said(&e))),
+            }
         }
         Ok(())
     }
@@ -621,6 +675,110 @@ mod tests {
                 git(&weave.dir.join("moves"), &["status", "--porcelain"]),
                 ""
             );
+        }
+    }
+
+    /// Have something ready to commit in the checkout inside the clone `moves`, to
+    /// which only its record leads.
+    fn ready_in_side(weave: &Weave) {
+        let side = weave.dir.join("moves/in/side");
+        std::fs::write(side.join("ready"), "only here").unwrap();
+        git(&side, &["add", "ready"]);
+    }
+
+    fn side_is_whole(clone: &Path) {
+        let side = git(&clone.join("in/side"), &["status", "--porcelain"]);
+        assert_eq!(side, "A  ready");
+        let all = git(clone, &["worktree", "list", "--porcelain"]);
+        assert_eq!(all.matches("worktree ").count(), 4, "{all}");
+        assert!(
+            !all.contains("locked") && !all.contains("prunable"),
+            "{all}"
+        );
+    }
+
+    #[test]
+    fn a_checkout_in_a_clone_that_moves_outlives_a_prune_at_any_moment() {
+        let (_dir, weave) = made();
+        ready_in_side(&weave);
+        let places = ["moves", "new/owner/moves"].map(|name| weave.dir.join(name));
+        let prune = |_: &str| {
+            let clone = places.iter().find(|at| at.join(".git").exists()).unwrap();
+            git(clone, &["worktree", "prune", "--expire=now"]);
+        };
+        let watch = Before(prune);
+        write(&weave, &weave.watched(&watch), &moves(&weave));
+        side_is_whole(&places[1]);
+        write(&weave, &weave.watched(&watch), &undo(&weave));
+        side_is_whole(&places[0]);
+    }
+
+    /// One is there before the run, one comes just as it would lay its own.
+    #[test]
+    fn a_lock_that_somebody_has_on_a_checkout_of_it_stays_with_its_reason() {
+        let (_dir, weave) = made();
+        let lock = |clone: &str, checkout: &str| {
+            let at = weave.dir.join(checkout);
+            let args = ["worktree", "lock", "--reason", "on a stick"];
+            let args = [&args[..], &[at.to_str().unwrap()]].concat();
+            git(&weave.dir.join(clone), &args);
+        };
+        lock("moves", "moves/in/side");
+        let watch = Before(|what: &str| {
+            let out = weave.dir.join("moves/.git/worktrees/out");
+            if what == "lock the checkout" && out.exists() && !out.join("locked").exists() {
+                lock("moves", "out");
+            }
+        });
+        let reasons = |clone: &str| {
+            let records = weave.dir.join(clone).join(".git/worktrees");
+            let reason = |id| std::fs::read_to_string(records.join(id).join("locked"));
+            ["side", "out", "rel"].map(|id| reason(id).ok())
+        };
+        let theirs = Some("on a stick\n".to_owned());
+        let theirs = [theirs.clone(), theirs, None];
+        write(&weave, &weave.watched(&watch), &moves(&weave));
+        assert_eq!(reasons("new/owner/moves"), theirs);
+        write(&weave, &weave.writer(), &undo(&weave));
+        assert_eq!(reasons("moves"), theirs);
+    }
+
+    #[test]
+    fn a_clone_with_no_way_back_is_led_to_where_it_stays() {
+        type Puts = fn(&Path);
+        let puts: [Puts; 2] = [
+            |at| std::fs::create_dir(at).unwrap(),
+            |at| std::fs::write(at, "a person's").unwrap(),
+        ];
+        for puts in puts {
+            let (_dir, weave) = made();
+            ready_in_side(&weave);
+            let [was, now] = ["moves", "new/owner/moves"].map(|name| weave.dir.join(name));
+            let writer = Writer {
+                stopped: &|| {
+                    let has_moved = now.exists();
+                    if has_moved && !was.exists() {
+                        puts(&was);
+                    }
+                    has_moved
+                },
+                ..weave.writer()
+            };
+            let went = writer.write(&moves(&weave), &weave.typed("write")).this;
+            let Err(NotWritten::WentBack(ended)) = went else {
+                panic!("{went:?}");
+            };
+            let Became::Left(why) = &ended.told[0].became else {
+                panic!("{ended:?}");
+            };
+            assert!(why.contains(now.to_str().unwrap()), "{why}");
+            assert!(was.exists() && !was.join(".git").exists());
+            for (file, text) in weave.links(&now) {
+                let stands = std::fs::read_to_string(&file).unwrap();
+                assert_eq!(stands, text, "{}", file.display());
+            }
+            side_is_whole(&now);
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
         }
     }
 
