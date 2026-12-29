@@ -141,10 +141,11 @@ impl<'a> ProjectAt<'a> {
                 )
             }
         };
-        let label = crate::workspace::project_rel_path(project);
+        let label = &crate::workspace::project_rel_path(project);
+        crate::lock_driver::refuse_unresolved(vcs, views, label, &at.0, Some(root))?;
+        crate::commit_guard::refuse_commit_mid_operation(vcs, views, label, &at.0, Some(root))?;
         let behind = JudgedCheckout::here(label, &at.0).left_by_a_move(vcs, views)?;
         let behind = behind.map_err(|held| held.project_repo().judge(vcs).refused())?;
-        crate::commit_guard::refuse_commit_mid_operation(vcs, views, at.0.display(), &at.0, None)?;
         let tip = asking.tip(&of).map_err(unread)?;
         let files = crate::git::checkouts();
         match (tip, seen.on.commit()) {

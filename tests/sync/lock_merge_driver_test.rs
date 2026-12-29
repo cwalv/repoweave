@@ -387,6 +387,30 @@ fn a_driver_that_finds_no_rwv_leaves_both_pins_marked_and_no_verb_reads_the_lock
 }
 
 #[test]
+fn a_setter_refuses_an_unmerged_lock_and_leaves_all_as_it_was() {
+    let (weave, ..) = both_sides_moved_app();
+    let merged = merge_with_path(&weave, path_without_rwv());
+    assert!(!merged.status.success());
+    let stands = || {
+        let manifest = std::fs::read_to_string(weave.project().join("rwv.toml")).unwrap();
+        let refs = weave.project_git(&["for-each-ref"]).stdout;
+        let status = weave.project_git(&["status", "--porcelain=v2"]).stdout;
+        (manifest, refs, status)
+    };
+    let stood = stands();
+    for args in [
+        &["member", "set-recurse-submodules", APP, "false"][..],
+        &["member", "set-role", APP, "dependency"],
+        &["integration", "set-enabled", "cargo-workspace", "false"],
+        &["branch", "set-history", "merge"],
+        &["workweave", "set-link", "shared"],
+    ] {
+        common::cli::refused(&weave.rwv(args), State::EditsLockUnresolved);
+        assert_eq!(stands(), stood, "{args:?}");
+    }
+}
+
+#[test]
 fn a_driver_whose_rwv_stops_before_it_writes_leaves_both_pins_marked() {
     let (weave, ours, theirs) = both_sides_moved_app();
     let stub = weave.root.parent().unwrap().join("stub");

@@ -411,6 +411,31 @@ struct Binding {
     workweave_flag: bool,
     writes_project: bool,
     commits_project: bool,
+    is_setter: bool,
+}
+
+/// Whether `command` goes through [`crate::setter`], which itself refuses an
+/// unmerged lock and an operation in progress, by what it reads under its claims
+/// and before it writes.
+fn is_setter(command: Option<&Commands>) -> bool {
+    match command {
+        Some(Commands::Integration { .. }) => true,
+        Some(Commands::Member { action }) => matches!(
+            action,
+            MemberAction::SetRole { .. } | MemberAction::SetRecurseSubmodules { .. }
+        ),
+        Some(Commands::Branch { action }) => matches!(action, BranchAction::SetHistory { .. }),
+        Some(Commands::Workweave {
+            action: Some(action),
+            ..
+        }) => matches!(
+            action,
+            WorkweaveAction::SetLink { .. }
+                | WorkweaveAction::SetCopy { .. }
+                | WorkweaveAction::SetDisposable { .. }
+        ),
+        _ => false,
+    }
 }
 
 /// Whether `command` writes the project repo or its lock, and so refuses a
@@ -761,21 +786,10 @@ fn commits_project(command: Option<&Commands>) -> bool {
 fn leaves_work_where_something_stays(command: Option<&Commands>) -> bool {
     match command {
         Some(Commands::Member { .. })
-        | Some(Commands::Integration { .. })
         | Some(Commands::Lock { .. })
         | Some(Commands::Materialize { .. }) => true,
         Some(Commands::Update { remote, .. }) => *remote,
-        Some(Commands::Branch { action }) => matches!(action, BranchAction::SetHistory { .. }),
-        Some(Commands::Workweave {
-            action: Some(action),
-            ..
-        }) => matches!(
-            action,
-            WorkweaveAction::SetLink { .. }
-                | WorkweaveAction::SetCopy { .. }
-                | WorkweaveAction::SetDisposable { .. }
-        ),
-        _ => false,
+        _ => is_setter(command),
     }
 }
 
@@ -793,21 +807,23 @@ fn refuse_unsettled_lock(ctx: &WorkspaceContext, binding: Binding) -> anyhow::Re
     }
     let vcs = crate::vcs::project_vcs();
     let repo = crate::workspace::project_rel_path(project);
-    crate::lock_driver::refuse_unresolved(
-        vcs.as_ref(),
-        views,
-        &repo,
-        &dir,
-        Some(ctx.active_path()),
-    )?;
-    if binding.commits_project {
-        crate::commit_guard::refuse_commit_mid_operation(
+    if !binding.is_setter {
+        crate::lock_driver::refuse_unresolved(
             vcs.as_ref(),
             views,
             &repo,
             &dir,
             Some(ctx.active_path()),
         )?;
+        if binding.commits_project {
+            crate::commit_guard::refuse_commit_mid_operation(
+                vcs.as_ref(),
+                views,
+                &repo,
+                &dir,
+                Some(ctx.active_path()),
+            )?;
+        }
     }
     if binding.writes_project {
         crate::lock_driver::refuse_unmigrated(vcs.as_ref(), views, &repo, &dir, None)?;
@@ -1215,6 +1231,7 @@ pub fn run() -> anyhow::Result<()> {
         workweave_flag: use_workweave_flag,
         writes_project: writes_project(cli.command.as_ref()),
         commits_project: commits_project(cli.command.as_ref()),
+        is_setter: is_setter(cli.command.as_ref()),
     };
 
     let enclosing = crate::workspace::enclosing_root(origin_dir);

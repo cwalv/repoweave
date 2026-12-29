@@ -133,13 +133,16 @@ fn a_setter_asks_each_thing_of_the_project_once() {
     let has_a_commit = "rev-parse --verify -q HEAD^{commit}";
     assert_eq!(count(has_a_commit), 0, "{}", started.tally_text());
     let (lists, stores) = ("ls-tree -r -z --full-tree", "hash-object -w --stdin --no");
-    let lines = started.lines();
-    let planned = lines.iter().take_while(|line| !line.starts_with(stores));
-    let texts = planned.filter(|line| *line == "cat-file --batch").count();
-    let of_the_manifest_and_then_of_the_rest = 2;
+    let mut planned = started.lines();
+    let first_stored = planned.iter().position(|line| line.starts_with(stores));
+    planned.truncate(first_stored.expect("the new manifest is stored"));
+    planned.sort();
+    let twice = planned.chunk_by(|one, other| one == other);
+    let twice: Vec<_> = twice.filter(|same| same.len() > 1).collect();
+    let of_the_manifest_and_then_of_the_rest = ["cat-file --batch"; 2];
     assert_eq!(
-        texts,
-        of_the_manifest_and_then_of_the_rest,
+        twice,
+        [of_the_manifest_and_then_of_the_rest],
         "{}",
         started.tally_text()
     );

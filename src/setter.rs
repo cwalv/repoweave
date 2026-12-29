@@ -984,6 +984,40 @@ mod tests {
     }
 
     #[test]
+    fn a_lock_that_comes_into_conflict_as_rwv_plans_refuses_where_it_looks_again() {
+        let weave = Weave::made();
+        let lock_on = |branch: &[&str], text: &str| {
+            weave.git(branch);
+            weave.write("rwv.lock", text);
+            weave.commit(text);
+        };
+        lock_on(&["checkout", "-q", "-b", "theirs"], "theirs\n");
+        lock_on(&["checkout", "-q", "main"], "ours\n");
+        let looks = Cell::new(0);
+        let meanwhile = || {
+            looks.set(looks.get() + 1);
+            let mut merge = crate::git::git_command_in_test();
+            merge.args(["merge", "-q", "theirs"]);
+            assert!(!merge
+                .current_dir(&weave.project)
+                .status()
+                .unwrap()
+                .success());
+            weave.write(Manifest::FILE_NAME, &manifest("just saved", ""));
+        };
+
+        let refused = weave.set_as(false, &meanwhile).unwrap_err();
+
+        let refused = format!("{refused:#}");
+        assert!(refused.contains("lock unresolved"), "{refused}");
+        assert_eq!(looks.get(), 1);
+        let file = std::fs::read_to_string(weave.project.join(Manifest::FILE_NAME)).unwrap();
+        assert_eq!(file, manifest("just saved", ""));
+        assert_eq!(weave.commits(), 2);
+        assert_eq!(open_entries(&weave.root), 0);
+    }
+
+    #[test]
     fn a_hook_that_rewrites_a_file_a_person_has_edited_refuses_the_change() {
         let weave = Weave::made();
         weave.write(Manifest::FILE_NAME, &manifest("by hand", ""));
