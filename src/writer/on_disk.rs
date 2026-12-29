@@ -753,8 +753,8 @@ next = 0
             runs.map(str::to_owned).collect()
         }
 
-        /// The hooks that git runs once it's done, in both clones, each of which notes
-        /// what it's given and where it runs, and ends as `then` has it.
+        /// The hooks that git runs once it's done, in clones with checkouts, each of
+        /// which notes what it's given and where it runs, and ends as `then` has it.
         #[cfg(unix)]
         pub(crate) fn with_hooks(self, named: &[&str], then: &str) -> Weave {
             for clone in ["a", "b", "keeps"] {
