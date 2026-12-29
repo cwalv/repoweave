@@ -135,6 +135,11 @@ impl WritesWholeCheckouts for GitVcs {
         bit: WriteBit,
     ) -> Vec<(String, String)> {
         let views = Views::new();
-        share::populate_submodules(self, &views, &at.0, role_of(bit), &Filesystem).left
+        let done = share::populate_submodules(self, &views, &at.0, role_of(bit), &Filesystem);
+        let left = done.left.into_iter();
+        let left = left.map(|(path, why)| (path, format!("the submodule isn't filled: {why}")));
+        let noes = done.hooks_noes.into_iter();
+        let noes = noes.map(|(path, no)| (path, format!("the submodule is filled, and {no}")));
+        left.chain(noes).collect()
     }
 }

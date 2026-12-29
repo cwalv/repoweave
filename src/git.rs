@@ -4857,9 +4857,14 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
                 module_data,
                 placer,
             } => {
-                let born = GitVcs.create_from_copy(workspace, nested, module_data, placer)?;
-                if let SubmoduleBirth::Born { source, .. } = &born {
+                let mut born = GitVcs.create_from_copy(workspace, nested, module_data, placer)?;
+                if let SubmoduleBirth::Born {
+                    source, hooks_no, ..
+                } = &mut born
+                {
                     GitVcs.connect_upstream(workspace, nested, source)?;
+                    let ran = GitVcs::run_post_checkout_hook(&workspace.join(&nested.path));
+                    *hooks_no = ran.err().map(|e| format!("{e:#}"));
                 }
                 Ok(born)
             }
@@ -4868,6 +4873,7 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
                 Ok(SubmoduleBirth::Born {
                     source: GitVcs::submodule_repository(workspace, nested)?,
                     placed: None,
+                    hooks_no: None,
                 })
             }
         }
@@ -4953,6 +4959,7 @@ impl GitVcs {
         Ok(SubmoduleBirth::Born {
             source,
             placed: Some(placed),
+            hooks_no: None,
         })
     }
 

@@ -469,6 +469,43 @@ fn workweave_create_checks_out_submodules_from_local_data_in_each_role() {
     }
 }
 
+/// As `git submodule update` leaves it, those in it included.
+#[cfg(unix)]
+#[test]
+fn a_submodule_whose_post_checkout_hook_fails_stays_checked_out_and_is_named() {
+    let weave = weave("owned", "", Store::Complete);
+    let template = weave.primary.join("template");
+    let hook = template.join("hooks/post-checkout");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    common::write_executable(&hook, "#!/bin/sh\necho not here >&2\nexit 7\n");
+
+    let out = common::rwv()
+        .args(["workweave", "create", "--project", PROJECT, "one"])
+        .env("GIT_TEMPLATE_DIR", &template)
+        .current_dir(&weave.primary)
+        .output()
+        .unwrap();
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    let member = weave.seat_path("one").join(MEMBER);
+    assert_checked_out(&weave, &member, "owned");
+    for path in [SUB, NESTED] {
+        let named = format!("{MEMBER}/{path}: submodule checked out, and its post-checkout hook");
+        assert!(stderr.contains(&named), "{stderr}");
+        let line = format!(
+            "git -C {} hook run post-checkout -- 0",
+            member.join(path).display()
+        );
+        assert!(stderr.contains(&line), "{stderr}");
+    }
+    assert!(
+        stderr.contains("not here") && !stderr.contains("uninitialized"),
+        "{stderr}"
+    );
+    weave.trap.assert_untouched();
+}
+
 #[test]
 fn fetch_into_a_workweave_checks_out_the_submodules_of_the_member_it_creates() {
     for role in ["owned", "reference"] {

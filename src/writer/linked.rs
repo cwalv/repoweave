@@ -595,7 +595,7 @@ impl Run<'_, '_> {
                             checkout: it.sides.at.clone(),
                             path: TreePath::of_lossy(&path),
                         }),
-                        why: format!("the submodule isn't filled: {why}"),
+                        why,
                     }));
                 }
             }
@@ -1398,6 +1398,43 @@ mod tests {
             left.starts_with("in/sub in ") && left.contains("the submodule isn't filled"),
             "{left}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_submodule_whose_hook_says_no_stands_and_is_named_with_the_line_that_runs_it_again() {
+        let (dir, weave) = made();
+        let [held, _] = with_a_submodule(&weave);
+        let hook = dir.path().join("hooks/post-checkout");
+        std::fs::create_dir(hook.parent().unwrap()).unwrap();
+        let said = dir.path().join("said");
+        let script = format!(
+            "#!/bin/sh\ncase $PWD in */sub) echo \"$*\" >> '{}'; exit 7;; esac\n",
+            said.display()
+        );
+        crate::write_executable(&hook, script);
+        let hooks = hook.parent().unwrap().to_str().unwrap();
+        git(
+            &weave.dir.join("b"),
+            &["config", "--global", "core.hooksPath", hooks],
+        );
+        let ended = written(&weave, &with_submodules(&weave, &held));
+        let fresh = weave.dir.join("fresh");
+        let sub = fresh.join("in/sub");
+        assert_eq!(std::fs::read_to_string(sub.join("s")).unwrap(), "sub");
+        assert_eq!(git(&fresh, &["status", "--porcelain"]), "");
+        let [left] = &ended.left[..] else {
+            panic!("{:?}", ended.left);
+        };
+        assert!(left
+            .why
+            .starts_with("the submodule is filled, and its post-checkout hook failed"));
+        let line = left.why.split("To run it again: ").nth(1).unwrap();
+        let mut typed = crate::test_env::command("sh");
+        assert_eq!(typed.args(["-c", line]).status().unwrap().code(), Some(7));
+        let head = git(&sub, &["rev-parse", "HEAD"]);
+        let call = format!("{} {head} 1\n", "0".repeat(head.len()));
+        assert_eq!(std::fs::read_to_string(said).unwrap(), call.repeat(2));
     }
 
     #[test]

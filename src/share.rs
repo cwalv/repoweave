@@ -10,12 +10,14 @@
 
 use crate::manifest::{RepoPath, Role};
 use crate::path_spelling::CanonicalPath;
+use crate::plan::afterwards::{Act, Hook, HookCall};
 use crate::vcs::{Birth, CheckoutFiles, Holding, Placed, Placer, Placing};
 use crate::vcs::{
     CommitId, FoundBranch, NestedCheckouts, NestedFrom, RecordedSubmodule, RefOrigin,
     ResolvedRevisionId, ShareableFile, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, Vcs,
     VcsError,
 };
+use crate::whose::change::CheckoutAt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -485,6 +487,9 @@ pub(crate) struct SubmodulePopulation {
     pub(crate) populated: Vec<(String, FilePlacement)>,
     /// Left uninitialized, with why.
     pub(crate) left: Vec<(String, String)>,
+    /// Checked out, with a hook that failed there: what came of it, and what runs it
+    /// again.
+    pub(crate) hooks_noes: Vec<(String, String)>,
 }
 
 impl SubmodulePopulation {
@@ -496,6 +501,9 @@ impl SubmodulePopulation {
         }
         for (path, why) in &self.left {
             eprintln!("{prefix}warning: {member}/{path}: submodule left uninitialized: {why}");
+        }
+        for (path, no) in &self.hooks_noes {
+            eprintln!("{prefix}warning: {member}/{path}: submodule checked out, and {no}");
         }
     }
 }
@@ -650,7 +658,7 @@ fn populate_level(
             fs,
             vcs.identity().updates_replace_files,
         );
-        let (source, placed) = match nested.create(
+        let (source, placed, hooks_no) = match nested.create(
             level.workspace,
             &submodule,
             NestedFrom::Local {
@@ -658,7 +666,11 @@ fn populate_level(
                 placer: &mut placer,
             },
         ) {
-            Ok(SubmoduleBirth::Born { source, placed }) => (source, placed),
+            Ok(SubmoduleBirth::Born {
+                source,
+                placed,
+                hooks_no,
+            }) => (source, placed, hooks_no),
             Ok(SubmoduleBirth::NotLocal) => {
                 done.left.push((
                     shown,
@@ -699,6 +711,18 @@ fn populate_level(
         views.populated(&dest);
         match filled {
             Ok(placement) => {
+                if let Some(why) = hooks_no {
+                    let call = HookCall::PostCheckout {
+                        from: None,
+                        to: submodule.commit.clone(),
+                        by_rebase: false,
+                    };
+                    let at = CheckoutAt(dest.clone());
+                    let by_hand = Act::hook(Hook { at, call }).by_hand;
+                    let no =
+                        format!("its post-checkout hook failed: {why}\nTo run it again: {by_hand}");
+                    done.hooks_noes.push((shown.clone(), no));
+                }
                 done.populated.push((shown, placement));
                 populate_level(vcs, views, nested, &inner, role, fs, done);
             }

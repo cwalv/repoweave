@@ -81,16 +81,18 @@ impl GitVcs {
             .collect())
     }
 
-    /// Write every tracked file `workspace` records that is missing, leave
-    /// every present one as it is, and run the hook the VCS's own checkout
-    /// runs. Only the missing paths are named: `checkout-index -a` exits 1 for
-    /// every file already present, so its status cannot tell a placed file
-    /// from a failed write.
+    /// [`write_missing_of`](Self::write_missing_of) all that `workspace` records, and
+    /// then the hook that the VCS's own checkout runs.
     #[cfg(test)]
     pub(super) fn write_missing(workspace: &Path) -> Result<(), VcsError> {
-        Self::write_missing_of(workspace, &Self::index_entries(workspace)?)
+        Self::write_missing_of(workspace, &Self::index_entries(workspace)?)?;
+        Self::run_post_checkout_hook(workspace)
     }
 
+    /// Write every tracked file `workspace` records that is missing, and leave
+    /// every present one as it is. Only the missing paths are named:
+    /// `checkout-index -a` exits 1 for every file already present, so its status
+    /// cannot tell a placed file from a failed write.
     fn write_missing_of(workspace: &Path, entries: &[IndexEntry]) -> Result<(), VcsError> {
         let missing: Vec<String> = entries
             .iter()
@@ -104,8 +106,7 @@ impl GitVcs {
                 &nul_terminated(missing.iter().map(String::as_str)),
             )?;
         }
-        Self::run(["update-index", "-q", "--refresh"], workspace)?;
-        Self::run_post_checkout_hook(workspace)
+        Self::run(["update-index", "-q", "--refresh"], workspace).map(drop)
     }
 
     /// Write `paths` in `workspace` again from what it records, replacing
@@ -178,6 +179,7 @@ impl GitVcs {
             Self::write_missing_of(dir, &entries)?;
         }
         if in_create {
+            Self::run_post_checkout_hook(dir)?;
             crate::test_pause::point("create-filled");
         }
         let placed_paths: BTreeSet<&str> = placed.iter().map(String::as_str).collect();

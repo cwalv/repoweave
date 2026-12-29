@@ -184,6 +184,13 @@ written. One that fails is named with the line that runs it again, and the exit 
 0. If the command is killed before the hook has ended, the next `rwv` command there names it
 and doesn't run it.
 
+### Fixed: a submodule whose `post-checkout` hook fails stays checked out
+
+Where `rwv` checks out a submodule in a workweave from what the clone has, a `post-checkout`
+hook in it that failed took the submodule away again, and it was called uninitialized. Now
+it stays, as after `git submodule update`, those in it are checked out too, and the hook is
+named with the line that runs it again. The exit status is as before.
+
 ### Removed: the gita integration
 
 `rwv` no longer writes `gita/repos.csv` and `gita/groups.csv`. `rwv each` runs a command

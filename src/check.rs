@@ -6580,6 +6580,12 @@ fn repair_uninitialized_submodules(
                      uninitialized: {why}"
                 );
             }
+            for (path, no) in &populated.hooks_noes {
+                eprintln!(
+                    "rwv doctor: {repo}/{path} in workweave {workweave}: submodule checked out, \
+                     and {no}"
+                );
+            }
         }
     }
 }

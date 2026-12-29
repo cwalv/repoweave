@@ -130,7 +130,8 @@ pub trait WritesWholeCheckouts {
         -> Result<(), VcsError>;
 
     /// Fill the submodules of the checkout at `at` from what its clone has, and
-    /// answer which are left, each with why. No remote is asked.
+    /// answer which are left, and which have a hook that failed there, each with that.
+    /// No remote is asked.
     fn fill_submodules(
         &self,
         by: &Numbered,

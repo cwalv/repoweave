@@ -3636,6 +3636,9 @@ pub enum SubmoduleBirth {
     Born {
         source: PathBuf,
         placed: Option<Placed>,
+        /// What came of the hook that runs in a new checkout, where that failed. The
+        /// checkout stands all the same.
+        hooks_no: Option<String>,
     },
     /// The module data holds no copy of the repository with the recorded
     /// commit.
