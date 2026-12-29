@@ -13,10 +13,8 @@
 //! lose either, and ext4's delayed-allocation flush on rename-over-an-existing
 //! file is a heuristic, not a guarantee. The workweave index is the sharp
 //! case — a workweave it records is addressed by name from then on. Git does
-//! not fsync the loose refs it writes by default, so a ref may be lost to a
-//! power loss; the entry may not, because it is the only record that names the
-//! workweave: a lost ref leaves a listed name a verb can clean up, a lost entry
-//! leaves a workweave on disk that no verb can find.
+//! not fsync the loose refs it writes by default. The entry is the only record
+//! that names the workweave, so without it no verb can find what is on the disk.
 //!
 //! ## What a refinement gives up
 //!
