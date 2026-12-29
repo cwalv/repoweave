@@ -47,7 +47,6 @@ pub struct Entry {
     /// Of each checkout among them, in their order.
     pub(super) on_disk: Vec<OnDisk>,
     /// For a person reading it, as the plan printed them.
-    pub(crate) relies_on: Vec<String>,
     pub(crate) left: Vec<String>,
     /// In the file of one that has ended, those of them that aren't done.
     #[serde(with = "spelled_acts")]
@@ -1470,7 +1469,6 @@ mod tests {
             kept_in: store().0,
             on_disk: Vec::new(),
             changes,
-            relies_on: vec!["something".to_owned()],
             left: Vec::new(),
             afterwards: acts(),
             goes_on_from: Some("0000000000006-0badcafe".to_owned()),

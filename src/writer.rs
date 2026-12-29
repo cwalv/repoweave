@@ -785,7 +785,6 @@ impl<'a> Writer<'a> {
             kept_in,
             changes: plan.changes().to_vec(),
             on_disk: Vec::new(),
-            relies_on: plan.relies_on().iter().map(ToString::to_string).collect(),
             left: plan
                 .left_as_it_is()
                 .iter()
