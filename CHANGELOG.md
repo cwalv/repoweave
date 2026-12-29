@@ -86,6 +86,22 @@ still has locked, what was moved aside, what never ran and where the run's text 
 exit 3. Where not even the start of the record can be read, it says that nobody can tell what
 the run was at; every command that writes in the weave stops until the line is run.
 
+### Changed: `rwv member set-role` writes all of its change or none
+
+The role, `rwv`'s part of `Cargo.toml` and the like, the write bits of the member's files and
+the commit were written one after another, and a kill or a failure in between left some of
+them done and the rest not; "its files could not be settled" could stand beside a commit. Now
+the role, the generated files and the write bits go together and the commit follows, or no
+file is touched. If it's killed in the middle, the next `rwv` command that writes there
+finishes it and says so; one that only reads tells you.
+
+A role you typed into `rwv.toml` and didn't commit gives way to the one you name, and the
+output says so. A role that stands already still settles the member's files and makes the
+generated files anew; it no longer says how many files it settled. A file you edit in the
+member while an install hook runs stays writable and is named; the commit is made. If somebody
+sets the role to something else meanwhile, theirs stays and nothing is committed, exit 3.
+A file that each weave makes for itself is now also made where none stands yet.
+
 ### Changed: `rwv member set-recurse-submodules` writes all of its change or none
 
 The setting, `rwv`'s part of `Cargo.toml` and the like, and the end of tracking for what

@@ -617,8 +617,9 @@ place (`rwv explain member-permissions`).
 
 Progress messages go to stderr: the integration activation output, then the
 change made. When the repo already has the role, `role` leaves `rwv.toml`
-alone, regenerates from it, settles the member's files for that role (so it
-finishes a hand edit of the role), and reports how many files it settled.
+alone, makes the generated files anew and settles the member's files for that
+role, so it finishes a hand edit of the role. A role you typed into `rwv.toml`
+and did not commit gives way to the one you name, and the output says so.
 
 A side effect the verb skipped is said on stderr in one line naming the
 command that performs it; nothing is said when it skipped none:
@@ -638,16 +639,21 @@ command that performs it; nothing is said when it skipped none:
 ### Exit codes
 
 - `0` — the role changed (or already was the one asked for).
+- `3` — something stays as it is, named with why.
 - non-zero — the path is not in the manifest; the change is to `reference`
   while the repo has uncommitted changes to tracked files (commit, set aside or
   discard them first); or the regeneration failed.
 
-The manifest edit and the regeneration land together or not at all: when
-activation refuses before the install hooks run, `rwv.toml` and every
-regenerated file are put back as they were, and the repo's files keep the
-permissions of the role they had. The install hooks run after that point and
-have no undo, so one that fails is reported as a skipped effect, and the
-repo is settled for its new role regardless.
+The role, the generated files, the write bits of the repo's tracked files and
+one commit are written all together or not at all: when activation refuses,
+nothing is changed. If the verb is killed in the middle, the next `rwv`
+command that writes there finishes it or takes it back, and says which; one
+that only reads tells you. The install hooks run after the files are written
+and have no undo: one that fails is named, with what the commit has of its
+file, and the commit is made all the same. A file of the repo that you edit
+while a hook runs stays writable and is named. If somebody sets the role to
+something else while a hook runs, theirs stays and nothing is committed, exit
+3.
 
 ### Examples
 
