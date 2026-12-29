@@ -120,6 +120,14 @@ mod tests {
         let ended = write(&weave.writer(), &weave, &makes_two(&weave));
         assert_eq!(ended.way, Way::On);
         assert!(ended.told.iter().all(|told| told.became == Became::Written));
+        let counts = |ended: &Ended| {
+            let owed = ended.owed().map(|after| match &after.act.does {
+                Does::Hook(hook) => hook.call.counts(),
+                other => panic!("{other:?}"),
+            });
+            owed.collect::<Vec<_>>()
+        };
+        assert_eq!(counts(&ended), [true, true]);
         let told = why(&ended);
         assert_eq!(told.len(), 2, "{told:?}");
         for why in &told {
@@ -152,13 +160,6 @@ mod tests {
             why(&ended),
             ["its post-commit hook ended with exit status: 7"]
         );
-        let counts = |ended: &Ended| {
-            let owed = ended.owed().map(|after| match &after.act.does {
-                Does::Hook(hook) => hook.call.counts(),
-                other => panic!("{other:?}"),
-            });
-            owed.collect::<Vec<_>>()
-        };
         assert_eq!(counts(&ended), [false]);
     }
 
