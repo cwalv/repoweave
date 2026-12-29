@@ -25,6 +25,7 @@ mod heads;
 mod killed;
 mod linked;
 mod making;
+mod moved;
 #[cfg(test)]
 pub(crate) mod on_disk;
 mod part;
@@ -482,9 +483,7 @@ impl<'a> Writer<'a> {
                 },
                 Change::Bits(it) => self.store_out_of_reach(entry, &it.store.0),
                 Change::Linked(it) => self.store_out_of_reach(entry, &it.store.0),
-                Change::Clone(it) => {
-                    Ok(it.places().find_map(|at| self.of_another_weave(entry, at)))
-                }
+                Change::Clone(it) => self.clone_out_of_reach(entry, it),
             };
             match why {
                 Ok(Some(why)) => left.push(Left {
@@ -524,7 +523,7 @@ impl<'a> Writer<'a> {
                 None if is_gone(&it.of.sides.at) => Ok(Some("its folder is gone".to_owned())),
                 why => Ok(why),
             },
-            Piece::Clone(it) => Ok(it.places().find_map(|at| self.of_another_weave(entry, at))),
+            Piece::Clone(it) => self.clone_out_of_reach(entry, it),
             Piece::Linked(it) if self.run().has_a_store(it, entry.id()) => {
                 let mut places = [&it.store.0, &it.sides.at.0].into_iter();
                 match places.find_map(|at| self.of_another_weave(entry, at)) {
@@ -533,6 +532,14 @@ impl<'a> Writer<'a> {
                 }
             }
             Piece::Linked(it) => self.store_out_of_reach(entry, &it.store.0),
+        }
+    }
+
+    fn clone_out_of_reach(&self, entry: &Entry, it: &OfClone) -> Result<Option<String>, String> {
+        let of_another = it.places().find_map(|at| self.of_another_weave(entry, at));
+        match (of_another, &it.store) {
+            (None, Some(store)) => self.store_out_of_reach(entry, &store.0),
+            (why, _) => Ok(why),
         }
     }
 
@@ -798,7 +805,8 @@ fn store_of(change: &Change) -> Option<&StoreAt> {
         Change::Bits(it) => Some(&it.store),
         // One that comes is held with its clone.
         Change::Linked(it) => it.waits_in.is_none().then_some(&it.store),
-        Change::File(_) | Change::Clone(_) => None,
+        Change::Clone(it) => it.store.as_ref(),
+        Change::File(_) => None,
     }
 }
 

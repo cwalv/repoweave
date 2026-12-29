@@ -85,20 +85,29 @@ impl Fact for Part {
     type Of = PartAt;
 }
 
-/// A folder a clone stands in or comes to, with what is to be done there.
+/// A folder a clone stands in or comes to, or a checkout of a store that stays,
+/// with what is to be done there.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LookedAt {
     pub(super) at: CheckoutAt,
     store: StoreAt,
+    /// It's a checkout that is looked at, and the store isn't in its folder.
+    pub(super) store_stays: bool,
     look: Look,
     /// The checkouts that come or go in the same plan.
     beside: BTreeSet<PathBuf>,
 }
 
 impl LookedAt {
-    pub(super) fn new(at: PathBuf, look: Look, beside: &BTreeSet<PathBuf>) -> Self {
+    pub(super) fn new(
+        at: PathBuf,
+        stays: Option<StoreAt>,
+        look: Look,
+        beside: &BTreeSet<PathBuf>,
+    ) -> Self {
         Self {
-            store: StoreAt(crate::git::store_path_in(&at)),
+            store_stays: stays.is_some(),
+            store: stays.unwrap_or_else(|| StoreAt(crate::git::store_path_in(&at))),
             at: CheckoutAt(at),
             look,
             beside: beside.clone(),
@@ -564,7 +573,7 @@ impl<'w> Snapshot<'w> {
         brings.map_err(|e| unread::<Brings>(store, WhyUnread::CouldNotRead(format!("{e:#}"))))
     }
 
-    /// The clone in a folder, whole, or that nothing stands there.
+    /// The clone in a folder, or the checkout, whole, or that nothing stands there.
     pub(super) fn clone_at(&self, at: &LookedAt) -> Result<AtPlace, Unread> {
         let known = match self.goes_with(&at.at.0) {
             Some(why) => Err(unread::<Whole>(at, why)),
@@ -573,10 +582,11 @@ impl<'w> Snapshot<'w> {
         let answer = known.or_else(|unread| {
             not_asked(unread)?;
             let mut kept = self.read.borrow_mut();
-            let read = self
-                .sources
-                .untouched
-                .clone_at(&at.at.0, at.look, &at.beside);
+            let untouched = self.sources.untouched;
+            let read = match at.store_stays {
+                true => untouched.moving_checkout_at(&at.at, &at.store, &at.beside),
+                false => untouched.clone_at(&at.at.0, at.look, &at.beside),
+            };
             let read = read.map_err(|e| format!("{e:#}"));
             kept.clones.take(at.clone(), read.map(Whole));
             kept.clones.of(at).cloned()

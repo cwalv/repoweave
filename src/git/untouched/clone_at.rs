@@ -8,6 +8,7 @@ use crate::path_spelling::{weave_relative, wire_path, CanonicalPath};
 use crate::vcs::{
     AtPlace, CloneSeen, LinkText, Linked, LinkedAt, Look, StoreSeen, VcsError, WholeClones,
 };
+use crate::whose::change::{CheckoutAt, StoreAt};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fs::Metadata;
@@ -46,18 +47,7 @@ impl WholeClones for GitVcs {
             Walked::All(holds) => holds,
             Walked::Stays(why) => return stays(why),
         };
-        let (mut linked, mut missing) = (Vec::new(), Vec::new());
-        for one in linked_to(at)? {
-            let folder = one.folder(at);
-            if is_beside(&folder, beside) {
-                continue;
-            }
-            match leads_from(&folder)? {
-                None => missing.push(folder),
-                Some(to) if same(&to, &registration(at, &one.id)) => linked.push(one),
-                Some(_) => {}
-            }
-        }
+        let (linked, missing) = found_and_missing(linked_to(&store, at)?, &store, at, beside)?;
         if look == Look::TakesAway {
             if let Some(one) = linked.first() {
                 let folder = one.folder(at);
@@ -66,7 +56,7 @@ impl WholeClones for GitVcs {
         } else {
             let elsewhere = |one: &&Linked| matches!(one.at, LinkedAt::Elsewhere(_));
             for one in linked.iter().filter(elsewhere) {
-                if !module_stores(&registration(at, &one.id).join("modules")).is_empty() {
+                if has_submodules(&store, one) {
                     let folder = one.folder(at).display().to_string();
                     return stays(format!(
                         "the checkout {folder}, which is linked to it, has a submodule"
@@ -80,6 +70,54 @@ impl WholeClones for GitVcs {
         Ok(AtPlace::Clone(CloneSeen {
             store: seen,
             holds: (look != Look::Moves).then_some(holds),
+            linked,
+            missing,
+        }))
+    }
+
+    fn moving_checkout_at(
+        &self,
+        at: &CheckoutAt,
+        store: &StoreAt,
+        beside: &BTreeSet<PathBuf>,
+    ) -> Result<AtPlace, VcsError> {
+        let stays = |why: String| Ok(AtPlace::Stays(why));
+        match self.id_at(at, store)? {
+            Ok(Some(_)) => {}
+            Ok(None) => return Ok(AtPlace::Nothing),
+            Err(why) => return stays(why),
+        }
+        let Some(seen) = StoreSeen::at(&at.0).map_err(read_failed(&at.0))? else {
+            return stays("nothing here tells its folder from another".to_owned());
+        };
+        let mut inside = linked_to(&store.0, &at.0)?;
+        inside.retain(|one| matches!(one.at, LinkedAt::Inside(_)));
+        let (linked, missing) = found_and_missing(inside, &store.0, &at.0, beside)?;
+        if let Some(one) = linked.iter().find(|one| has_submodules(&store.0, one)) {
+            let folder = one.folder(&at.0).display().to_string();
+            return stays(format!(
+                "a submodule in {folder} leads by path to its store and back, and git moves no \
+                 such checkout either"
+            ));
+        }
+        let link = store_path_in(&at.0);
+        let records = linked.iter().map(|one| record_in(&store.0, &one.id));
+        let records: Vec<PathBuf> = records.collect();
+        let folders = [(&at.0, &link)].into_iter();
+        for (root, own) in folders.chain(records.iter().map(|record| (record, record))) {
+            let part = Part {
+                root,
+                store: own,
+                own: CanonicalPath::of(&store.0.join("worktrees")),
+                told: &|_| Tells::Below,
+            };
+            if let Walked::Stays(why) = walk(&mut Sha256::new(), &part)? {
+                return stays(why);
+            }
+        }
+        Ok(AtPlace::Clone(CloneSeen {
+            store: seen,
+            holds: None,
             linked,
             missing,
         }))
@@ -100,16 +138,21 @@ impl WholeClones for GitVcs {
     fn links_to_write(
         &self,
         linked: &[Linked],
+        store: Option<&StoreAt>,
         stood: &Path,
         stands: &Path,
     ) -> Result<Vec<LinkText>, VcsError> {
+        let store_in = |clone: &Path| store.map_or_else(|| store_path_in(clone), |it| it.0.clone());
         let mut write = Vec::new();
         for one in linked {
             let (folder, stood_in) = (one.folder(stands), one.folder(stood));
-            let (record, was) = (registration(stands, &one.id), registration(stood, &one.id));
+            let [record, was] = [stands, stood].map(|at| record_in(&store_in(at), &one.id));
             let link = store_path_in(&folder);
             if let Some((now, relative)) = named_in(&link, LEADS)? {
-                if is_ours(&now, &was, &record) {
+                // What is written relative says another place once its file has moved.
+                let then = named_from(&link, LEADS, &stood_in)?.map(|(then, _)| then);
+                let says_so_still = relative && then.is_some_and(|then| same(&then, &was));
+                if is_ours(&now, &was, &record) || says_so_still && !same(&now, &record) {
                     let text = spelled(&folder, &record, relative);
                     write.push(LinkText {
                         file: link.clone(),
@@ -136,6 +179,7 @@ impl WholeClones for GitVcs {
 impl Linked {
     fn folder(&self, clone: &Path) -> PathBuf {
         match &self.at {
+            LinkedAt::Inside(path) if path.as_os_str().is_empty() => clone.to_path_buf(),
             LinkedAt::Inside(path) => clone.join(path),
             LinkedAt::Elsewhere(at) => at.clone(),
         }
@@ -171,13 +215,49 @@ fn plain(at: &Path) -> PathBuf {
     plain
 }
 
-fn registration(clone: &Path, id: &str) -> PathBuf {
-    store_path_in(clone).join("worktrees").join(id)
+fn record_in(store: &Path, id: &str) -> PathBuf {
+    store.join("worktrees").join(id)
+}
+
+fn has_submodules(store: &Path, one: &Linked) -> bool {
+    !module_stores(&record_in(store, &one.id).join("modules")).is_empty()
+}
+
+/// Those of `linked`, as seen from `home`, that lead to `store` too, and the
+/// folders of those that aren't there.
+fn found_and_missing(
+    linked: Vec<Linked>,
+    store: &Path,
+    home: &Path,
+    beside: &BTreeSet<PathBuf>,
+) -> Result<(Vec<Linked>, Vec<PathBuf>), VcsError> {
+    let (mut found, mut missing) = (Vec::new(), Vec::new());
+    for one in linked {
+        let folder = one.folder(home);
+        if is_beside(&folder, beside) {
+            continue;
+        }
+        match leads_from(&folder)? {
+            None => missing.push(folder),
+            Some(to) if same(&to, &record_in(store, &one.id)) => found.push(one),
+            Some(_) => {}
+        }
+    }
+    Ok((found, missing))
 }
 
 /// The path that `file` names after `begins`, and whether it's written relative
 /// to the file's folder. `None` where no such file stands.
 fn named_in(file: &Path, begins: &str) -> Result<Option<(PathBuf, bool)>, VcsError> {
+    named_from(file, begins, file.parent().unwrap_or(Path::new("")))
+}
+
+/// The same as if the file stood in `folder`.
+fn named_from(
+    file: &Path,
+    begins: &str,
+    folder: &Path,
+) -> Result<Option<(PathBuf, bool)>, VcsError> {
     let text = match std::fs::read_to_string(file) {
         Ok(text) => text,
         Err(e) if is_absent(&e) || e.kind() == ErrorKind::IsADirectory => return Ok(None),
@@ -185,7 +265,7 @@ fn named_in(file: &Path, begins: &str) -> Result<Option<(PathBuf, bool)>, VcsErr
     };
     let named = text.strip_prefix(begins).map(|named| named.trim_end());
     Ok(named.map(|named| {
-        let (named, folder) = (printed_path(named), file.parent().unwrap_or(Path::new("")));
+        let named = printed_path(named);
         (folder.join(&named), named.is_relative())
     }))
 }
@@ -212,20 +292,21 @@ fn spelled(folder: &Path, to: &Path, relative: bool) -> String {
     weave_relative(&up.chain(to).collect::<PathBuf>())
 }
 
-fn linked_to(clone: &Path) -> Result<Vec<Linked>, VcsError> {
-    let records = store_path_in(clone).join("worktrees");
+/// The checkouts that `store` has a record of, as seen from the folder `home`.
+fn linked_to(store: &Path, home: &Path) -> Result<Vec<Linked>, VcsError> {
+    let records = store.join("worktrees");
+    let home = CanonicalPath::of(home);
     let mut linked = Vec::new();
     for entry in entries_of(&records)? {
         let Ok(id) = entry.file_name().into_string() else {
             let not_text = "the name of one of its checkouts isn't UTF-8";
-            return Err(VcsError::unreadable(clone, not_text));
+            return Err(VcsError::unreadable(store, not_text));
         };
         let Some((link, _)) = named_in(&entry.path().join("gitdir"), "")? else {
             continue;
         };
         let link = plain(&link);
         let folder = CanonicalPath::of(link.parent().unwrap_or(&link)).into_path_buf();
-        let home = CanonicalPath::of(clone);
         let at = match folder.strip_prefix(home.as_path()) {
             Ok(inside) => LinkedAt::Inside(inside.to_path_buf()),
             Err(_) => LinkedAt::Elsewhere(folder),
@@ -256,8 +337,8 @@ enum Walked {
 fn walk_clone(clone: &Path, beside: &BTreeSet<PathBuf>) -> Result<Walked, VcsError> {
     let store = store_path_in(clone);
     let records = store.join("worktrees");
-    let of_beside = linked_to(clone)?.into_iter().filter_map(|one| {
-        is_beside(&one.folder(clone), beside).then(|| registration(clone, &one.id))
+    let of_beside = linked_to(&store, clone)?.into_iter().filter_map(|one| {
+        is_beside(&one.folder(clone), beside).then(|| record_in(&store, &one.id))
     });
     let of_beside: BTreeSet<PathBuf> = of_beside.collect();
     let mut all = Sha256::new();

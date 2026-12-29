@@ -1,7 +1,8 @@
 //! A clone on its way: one move of its folder to where nothing stands, and
 //! then the files by which linked checkouts and it lead to each other. The way
 //! back is the same with the folders changed over. One that is taken away is
-//! moved into the folder aside, and deleted once nothing leads back.
+//! moved into the folder aside, and deleted once nothing leads back. A linked
+//! checkout that moves goes this way too, and never aside.
 
 use super::aside::Aside;
 use super::entry::Entry;
@@ -10,6 +11,7 @@ use crate::durable_file::CreateNewError;
 use crate::path_spelling::CanonicalPath;
 use crate::plan::clones::OfClone;
 use crate::plan::Change;
+use crate::vcs::{LinkText, StoreSeen};
 use crate::whose::change::StoreAt;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -59,14 +61,25 @@ fn records_of(it: &OfClone) -> impl Iterator<Item = &str> {
     linked.map(|one| one.id.as_str())
 }
 
+/// Where its store is as long as it stands at `stands`.
+fn store_of(it: &OfClone, stands: &Path) -> StoreAt {
+    let stays = it.store.clone();
+    stays.unwrap_or_else(|| StoreAt(crate::git::store_path_in(stands)))
+}
+
 fn failed(e: impl std::fmt::Display) -> String {
     format!("{e:#}")
 }
 
 impl Run<'_, '_> {
-    /// Whether the clone `it` is of stands at `at`.
+    /// Whether what `it` is of stands at `at`.
     fn stands_there(&self, it: &OfClone, at: &Path) -> Result<bool, String> {
-        let seen = self.writer.untouched.store_at(at).map_err(failed)?;
+        let seen = match &it.store {
+            None => self.writer.untouched.store_at(at).map_err(failed)?,
+            // In a copy of a weave no number tells it from any other folder.
+            Some(_) if !disk::is_clone(at) => None,
+            Some(_) => StoreSeen::at(at).map_err(failed)?,
+        };
         let is_it = |seen| it.sides.at.as_ref().is_none_or(|which| *which == seen);
         Ok(seen.is_some_and(is_it))
     }
@@ -88,8 +101,8 @@ impl Run<'_, '_> {
             (&to, &from, Stands::To { ours: true }),
         ] {
             if self.stands_there(it, at)? {
-                let links = self.writer.untouched.links_to_write(&it.linked, other, at);
-                let is_led = links.map_err(failed)?.is_empty() && !self.locks_any(it, at)?;
+                let links = self.links_to_write(it, other, at);
+                let is_led = links?.is_empty() && !self.locks_any(it, at)?;
                 return Ok(match is_led {
                     true => stands,
                     false => Stands::Between,
@@ -142,7 +155,8 @@ impl Run<'_, '_> {
         if !self.stands_there(it, to)? {
             self.lock_records(it, from)?;
             self.let_go_in(&crate::git::store_path_in(from));
-            if let Err(why) = self.move_folder("move the clone", from, to) {
+            let what = it.store.as_ref().map_or("clone", |_| "checkout");
+            if let Err(why) = self.move_folder(&format!("move the {what}"), from, to) {
                 let Way::Back = way else { return Err(why) };
                 let stays = format!("it lies at {}: {why}", from.display());
                 let led = self.lead_to(it, to, from);
@@ -163,23 +177,30 @@ impl Run<'_, '_> {
     /// Lead it, which stood at `stood` and stands at `stands`, and the checkouts
     /// linked to it to each other, and let go of their records.
     fn lead_to(&self, it: &OfClone, stood: &Path, stands: &Path) -> Result<(), String> {
-        let links = self
-            .writer
-            .untouched
-            .links_to_write(&it.linked, stood, stands);
-        for link in links.map_err(failed)? {
+        for link in self.links_to_write(it, stood, stands)? {
             self.effects
                 .make("lead a checkout and its clone to each other", |by| {
                     disk::publish_again(by, &link.file, link.text.as_bytes())
                 })
                 .map_err(|e| format!("{}: {e:#}", link.file.display()))?;
         }
-        let store = StoreAt(crate::git::store_path_in(stands));
+        let store = store_of(it, stands);
         records_of(it).try_for_each(|id| self.unlock_record(&store, id))
     }
 
+    fn links_to_write(
+        &self,
+        it: &OfClone,
+        stood: &Path,
+        stands: &Path,
+    ) -> Result<Vec<LinkText>, String> {
+        let (untouched, store) = (self.writer.untouched, it.store.as_ref());
+        let links = untouched.links_to_write(&it.linked, store, stood, stands);
+        links.map_err(failed)
+    }
+
     fn locks_any(&self, it: &OfClone, stands: &Path) -> Result<bool, String> {
-        let store = StoreAt(crate::git::store_path_in(stands));
+        let store = store_of(it, stands);
         for id in records_of(it) {
             if self.is_locked_by_us(&store, id)? {
                 return Ok(true);
@@ -192,7 +213,7 @@ impl Run<'_, '_> {
     /// checkout inside it or one written relative, and git clears such a record
     /// away unless it's locked. By whom is all the same.
     fn lock_records(&self, it: &OfClone, stands: &Path) -> Result<(), String> {
-        let store = StoreAt(crate::git::store_path_in(stands));
+        let store = store_of(it, stands);
         for id in records_of(it) {
             let lock = self.writer.untouched.lock_of(&store, id);
             let has_record = lock.parent().is_some_and(Path::is_dir);

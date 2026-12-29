@@ -1041,6 +1041,7 @@ impl<C: LeadsTo> Draft<C> {
     pub fn puts_clone(&mut self, waits: PathBuf, to: CheckoutAt) {
         self.leads.push(Leads::Clone(Goes {
             stands: waits,
+            store: None,
             is_new: true,
             to: Some(to.0),
         }));
@@ -1049,6 +1050,18 @@ impl<C: LeadsTo> Draft<C> {
     pub fn moves_clone(&mut self, from: CheckoutAt, to: CheckoutAt) {
         self.leads.push(Leads::Clone(Goes {
             stands: from.0,
+            store: None,
+            is_new: false,
+            to: Some(to.0),
+        }));
+    }
+
+    /// Have the checkout of `store` at `from` stand at `to`, with all that is in it
+    /// and every other checkout of that store in its folder.
+    pub fn moves_checkout(&mut self, from: CheckoutAt, store: StoreAt, to: CheckoutAt) {
+        self.leads.push(Leads::Clone(Goes {
+            stands: from.0,
+            store: Some(store),
             is_new: false,
             to: Some(to.0),
         }));
@@ -1059,6 +1072,7 @@ impl<C: LeadsTo> Draft<C> {
     pub fn takes_clone_away(&mut self, from: CheckoutAt) {
         self.leads.push(Leads::Clone(Goes {
             stands: from.0,
+            store: None,
             is_new: false,
             to: None,
         }));
@@ -1766,7 +1780,10 @@ fn clash<C: LeadsTo>(
             Change::Ref(other) => it.has(&other.at.store().0),
             Change::File(other) => it.has(&other.sides.at.path()),
             Change::Part(other) => it.has(&other.sides.at.file()),
-            Change::Clone(other) => other.places().any(|at| it.meets(at)),
+            Change::Clone(other) => {
+                let mut stores = other.store.iter();
+                other.places().any(|at| it.meets(at)) || stores.any(|store| it.has(&store.0))
+            }
             // Its store may come with the clone, or go with it.
             Change::Linked(other) => {
                 let moves = it.waits.is_none() && !it.is_taken_away();

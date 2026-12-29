@@ -498,13 +498,20 @@ next = 0
             let moves = ["moves", "new/owner/moves"].map(|at| self.dir.join(at));
             let stands = moves.iter().find(|at| at.join(".git").exists()).unwrap();
             self.lead_links(stands);
+            let walks = ["walks", "new/walks"].map(|at| self.dir.join(at));
+            let stands = walks.iter().find(|at| at.join(".git").exists()).unwrap();
+            for (file, text) in self.links_of_walks(stands) {
+                std::fs::write(file, text).unwrap();
+            }
             self.lead_linked();
         }
 
         /// One that moves, with checkouts linked to it in it and beside it, one
-        /// brought aside, and one that goes, each with a file git ignores.
+        /// brought aside, one that goes, and one that stays, whose checkout moves with
+        /// another one in it. Each has a file git ignores, and to what is ready to
+        /// commit in the checkouts that move only their records lead.
         fn make_whole_clones(&self, storage: &[&str]) {
-            for name in ["moves", "brought/new", "goes"] {
+            for name in ["moves", "brought/new", "goes", "keeps"] {
                 let at = self.dir.join(name);
                 std::fs::create_dir_all(&at).unwrap();
                 let args = ["init", "-q", "--initial-branch=main", "--template="];
@@ -517,6 +524,14 @@ next = 0
             let moves = self.dir.join("moves");
             for (branch, to) in [("side", "in/side"), ("out", "../out"), ("rel", "../rel")] {
                 git(&moves, &["worktree", "add", "-q", "-b", branch, to]);
+            }
+            let keeps = self.dir.join("keeps");
+            for (branch, to) in [("walks", "../walks"), ("inner", "../walks/in/inner")] {
+                git(&keeps, &["worktree", "add", "-q", "-b", branch, to]);
+                let at = keeps.join(to);
+                std::fs::write(at.join("ready"), branch).unwrap();
+                git(&at, &["add", "ready"]);
+                std::fs::write(at.join("ignored"), branch).unwrap();
             }
         }
 
@@ -531,6 +546,25 @@ next = 0
                 let record = self.dir.join("moves/.git/worktrees/rel");
                 std::fs::write(record.join("locked"), "a person's\n").unwrap();
             }
+        }
+
+        /// What leads the checkout that moves, at `at`, and the one in it to their
+        /// records and back.
+        pub(crate) fn links_of_walks(&self, at: &Path) -> Vec<(PathBuf, String)> {
+            let at = crate::path_spelling::CanonicalPath::of(at).into_path_buf();
+            let store = crate::path_spelling::CanonicalPath::of(&self.dir.join("keeps/.git"));
+            let records = store.into_path_buf().join("worktrees");
+            let slashed = |at: &Path| at.display().to_string().replace('\\', "/");
+            let mut links = Vec::new();
+            for (id, folder) in [
+                ("walks", at.clone()),
+                ("inner", at.join("in").join("inner")),
+            ] {
+                let (record, link) = (records.join(id), folder.join(".git"));
+                links.push((record.join("gitdir"), format!("{}\n", slashed(&link))));
+                links.push((link, format!("gitdir: {}\n", slashed(&record))));
+            }
+            links
         }
 
         /// Write what leads the checkouts of the clone `moves` to it at `at`, and
@@ -910,6 +944,7 @@ next = 0
                     Kind::Clone => {
                         let at = |name: &str| CheckoutAt(self.dir.join(name));
                         draft.moves_clone(at("moves"), at("new/owner/moves"));
+                        draft.moves_checkout(at("walks"), self.store("keeps"), at("new/walks"));
                         draft.puts_clone(self.dir.join("brought/new"), at("made"));
                         draft.takes_clone_away(at("goes"));
                     }
@@ -1233,6 +1268,40 @@ next = 0
             }
         }
 
+        /// Whether `file` says `text`, or leads nowhere in this weave: in a copy of
+        /// one it may lead to the first.
+        fn leads_by(&self, file: &Path, text: &str) -> bool {
+            let stands = std::fs::read_to_string(file).unwrap();
+            let dir = crate::path_spelling::resolve(&self.dir).unwrap();
+            let of_this = [dir.to_str().unwrap(), ".."];
+            stands == text || !of_this.iter().any(|dir| stands.contains(dir))
+        }
+
+        /// By what git says of the checkout that moves and of the one in it.
+        fn side_of_walks(&self, it: &OfClone) -> Side {
+            let [from, to] = [&it.sides.from, &it.sides.to].map(|at| at.clone().unwrap().0);
+            let stands: Vec<_> = [&from, &to].into_iter().filter(|at| at.exists()).collect();
+            let [at] = stands[..] else {
+                return Side::Neither(None);
+            };
+            if let Ok(theirs) = std::fs::read_to_string(at.join("theirs")) {
+                return Side::Neither(Some(theirs));
+            }
+            let is_whole = |of: &str| {
+                let ready = git(&at.join(of), &["status", "--porcelain"]);
+                ready == "A  ready" && at.join(of).join("ignored").is_file()
+            };
+            let links = self.links_of_walks(at);
+            let is_led = links.iter().all(|(file, text)| self.leads_by(file, text));
+            let records = below(&self.dir.join("keeps/.git/worktrees"));
+            let is_free = !records.iter().any(|file| is_our_lock(file));
+            match is_led && is_free && ["", "in/inner"].into_iter().all(is_whole) {
+                true if *at == from => Side::From,
+                true => Side::To,
+                false => Side::Neither(None),
+            }
+        }
+
         /// By what stands in its places, and where each link leads that leads
         /// anywhere in this weave. Halfway it's neither, with nothing to name.
         fn side_of_clone(&self, it: &OfClone) -> Side {
@@ -1255,12 +1324,11 @@ next = 0
             };
             let is_led = |at: &Path| {
                 it.linked.is_empty()
-                    || self.links(at).into_iter().all(|(file, text)| {
-                        let stands = std::fs::read_to_string(file).unwrap();
-                        let dir = crate::path_spelling::resolve(&self.dir).unwrap();
-                        let of_this = [dir.to_str().unwrap(), ".."];
-                        stands == text || !of_this.iter().any(|dir| stands.contains(dir))
-                    }) && is_free(at)
+                    || self
+                        .links(at)
+                        .iter()
+                        .all(|(file, text)| self.leads_by(file, text))
+                        && is_free(at)
             };
             match to {
                 _ if lies(&from) && to.as_ref().is_none_or(|to| !to.exists()) => {
@@ -1307,6 +1375,7 @@ next = 0
             }
             let side = |change: &Change| {
                 let (now, from, to) = match change {
+                    Change::Clone(it) if it.store.is_some() => return self.side_of_walks(it),
                     Change::Clone(it) => return self.side_of_clone(it),
                     Change::Linked(it) => return self.side_of_linked(it, None),
                     Change::Bits(it) => {
@@ -1451,6 +1520,7 @@ next = 0
                     "brought/new",
                     "made",
                     "goes",
+                    "keeps",
                     "c",
                 ] {
                     if self.store(clone).0.exists() {

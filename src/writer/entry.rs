@@ -246,6 +246,7 @@ enum Spelled {
         which: Option<StoreSeen>,
         from: Option<PathBuf>,
         to: Option<PathBuf>,
+        store: Option<PathBuf>,
         waits: Option<PathBuf>,
         holds: Option<String>,
         linked: Vec<Linked>,
@@ -370,6 +371,7 @@ impl From<Change> for Spelled {
             Change::Clone(it) => {
                 let OfClone {
                     sides,
+                    store,
                     waits,
                     holds,
                     linked,
@@ -379,6 +381,7 @@ impl From<Change> for Spelled {
                     which: sides.at,
                     from: sides.from.map(|at| at.0),
                     to: sides.to.map(|at| at.0),
+                    store: store.map(|store| store.0),
                     waits,
                     holds,
                     linked,
@@ -575,6 +578,7 @@ impl From<Spelled> for Change {
                 which,
                 from,
                 to,
+                store,
                 waits,
                 holds,
                 linked,
@@ -587,6 +591,7 @@ impl From<Spelled> for Change {
                 };
                 return Self::Clone(OfClone {
                     sides,
+                    store: store.map(StoreAt),
                     waits,
                     holds,
                     linked,
@@ -890,6 +895,7 @@ impl Entry {
                         from: side(it.sides.from),
                         to: side(it.sides.to),
                     },
+                    store: it.store.map(|store| StoreAt(spelled(store.0))),
                     waits: it.waits.map(spelled),
                     linked: it.linked.into_iter().map(linked).collect(),
                     makes: it.makes.into_iter().map(spelled).collect(),
@@ -1357,10 +1363,11 @@ mod tests {
             },
             store: StoreAt(PathBuf::from("/weave/a/.git")),
         }));
-        for (from, to, waits) in [
-            (at("a"), at("b"), None),
-            (None, at("c"), Some(PathBuf::from("/weave/brought"))),
-            (at("d"), None, None),
+        for (from, to, stays, waits) in [
+            (at("a"), at("b"), None, None),
+            (at("e"), at("f"), Some(store()), None),
+            (None, at("c"), None, Some(PathBuf::from("/weave/brought"))),
+            (at("d"), None, None, None),
         ] {
             let which = StoreSeen {
                 inode: "7".to_owned(),
@@ -1372,6 +1379,7 @@ mod tests {
                     from,
                     to,
                 },
+                store: stays,
                 waits,
                 holds: Some("all".to_owned()),
                 linked: linked.to_vec(),
@@ -1571,7 +1579,9 @@ mod tests {
                 });
                 let makes = it.makes.iter().map(PathBuf::as_path);
                 let mut all = it.places().chain(linked).chain(makes);
-                it.sides.at.is_none() && all.all(|at| at.parent() == Some(moved))
+                it.store.iter().all(|store| store.0 == there)
+                    && it.sides.at.is_none()
+                    && all.all(|at| at.parent() == Some(moved))
             }
         }));
         assert!(read.afterwards.iter().all(|act| match &act.does {

@@ -659,6 +659,15 @@ impl crate::vcs::WholeClones for FakeVcs {
         unsupported("clone_at")
     }
 
+    fn moving_checkout_at(
+        &self,
+        _at: &crate::whose::change::CheckoutAt,
+        _store: &crate::whose::change::StoreAt,
+        _beside: &std::collections::BTreeSet<PathBuf>,
+    ) -> Result<crate::vcs::AtPlace, VcsError> {
+        unsupported("moving_checkout_at")
+    }
+
     fn store_at(&self, _at: &Path) -> Result<Option<crate::vcs::StoreSeen>, VcsError> {
         unsupported("store_at")
     }
@@ -674,6 +683,7 @@ impl crate::vcs::WholeClones for FakeVcs {
     fn links_to_write(
         &self,
         _linked: &[crate::vcs::Linked],
+        _store: Option<&crate::whose::change::StoreAt>,
         _stood: &Path,
         _stands: &Path,
     ) -> Result<Vec<crate::vcs::LinkText>, VcsError> {

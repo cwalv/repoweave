@@ -2,6 +2,7 @@
 //! leads to it by path.
 
 use super::VcsError;
+use crate::whose::change::{CheckoutAt, StoreAt};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::io::ErrorKind;
@@ -72,7 +73,7 @@ pub struct CloneSeen {
     pub(crate) missing: Vec<PathBuf>,
 }
 
-/// A checkout linked to a clone, which leads to it by path and is led to.
+/// A checkout linked to a store, which leads to it by path and is led to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Linked {
@@ -84,7 +85,8 @@ pub struct Linked {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum LinkedAt {
-    /// In the clone's own folder, and written from there.
+    /// In the folder that is looked at, and written from there. Empty where it's
+    /// that one itself.
     Inside(PathBuf),
     Elsewhere(PathBuf),
 }
@@ -107,6 +109,15 @@ pub trait WholeClones {
         beside: &BTreeSet<PathBuf>,
     ) -> Result<AtPlace, VcsError>;
 
+    /// The checkout at `at` of `store`, with all the others of it that lie in its
+    /// folder, to be moved there and not the store.
+    fn moving_checkout_at(
+        &self,
+        at: &CheckoutAt,
+        store: &StoreAt,
+        beside: &BTreeSet<PathBuf>,
+    ) -> Result<AtPlace, VcsError>;
+
     /// The store of the clone at `at`, `None` where none stands there.
     fn store_at(&self, at: &Path) -> Result<Option<StoreSeen>, VcsError>;
 
@@ -114,11 +125,13 @@ pub trait WholeClones {
     /// any of it is seen, but for the records of the checkouts in `beside`.
     fn holds(&self, at: &Path, beside: &BTreeSet<PathBuf>) -> Result<String, VcsError>;
 
-    /// What is still to be written once a clone that stood at `stood` stands at
-    /// `stands`. A checkout that somebody has led elsewhere since is theirs.
+    /// What is still to be written once a folder that stood at `stood` stands at
+    /// `stands`: that of a clone, or, where the `store` stays elsewhere, that of a
+    /// checkout. One that somebody has led elsewhere since is theirs.
     fn links_to_write(
         &self,
         linked: &[Linked],
+        store: Option<&StoreAt>,
         stood: &Path,
         stands: &Path,
     ) -> Result<Vec<LinkText>, VcsError>;

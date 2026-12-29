@@ -1,8 +1,8 @@
 //! A linked checkout read as a whole: its folder, and its record in the store.
 
 use super::{
-    entries_of, is_absent, leads_from, metadata_of, named_in, plain, read_failed, same, spelled,
-    store_path_in, walk, GitVcs, Part, Tells, Walked, LEADS,
+    entries_of, is_absent, leads_from, metadata_of, named_in, plain, read_failed, record_in, same,
+    spelled, store_path_in, walk, GitVcs, Part, Tells, Walked, LEADS,
 };
 use crate::git::untouched::{branch_in, checkout_state, output, record_of, stores};
 use crate::git::{module_stores, VcsError};
@@ -20,7 +20,7 @@ const LOCKED: &str = "locked";
 const LEADS_BACK: &str = "gitdir";
 
 fn record(store: &StoreAt, id: &str) -> PathBuf {
-    store.0.join("worktrees").join(id)
+    record_in(&store.0, id)
 }
 
 fn locked_line(at: &Path, store: &StoreAt, reason: &str) -> String {
@@ -34,11 +34,17 @@ fn locked_line(at: &Path, store: &StoreAt, reason: &str) -> String {
     format!("it's locked{why}; `git -C {clone} worktree unlock {at}` unlocks it")
 }
 
-impl WholeCheckouts for GitVcs {
-    fn checkout_at(&self, at: &CheckoutAt, store: &StoreAt) -> Result<AtCheckout, VcsError> {
-        let stays = |why: &str| Ok(AtCheckout::Stays(why.to_owned()));
+impl GitVcs {
+    /// What `store` calls the checkout that stands at `at`, `None` where nothing
+    /// does, or why what stands there is none of it.
+    pub(super) fn id_at(
+        &self,
+        at: &CheckoutAt,
+        store: &StoreAt,
+    ) -> Result<Result<Option<String>, String>, VcsError> {
+        let stays = |why: &str| Ok(Err(why.to_owned()));
         let Some(meta) = metadata_of(&at.0)? else {
-            return gone(at, store).map(AtCheckout::Nothing);
+            return Ok(Ok(None));
         };
         if meta.is_symlink() {
             return stays("it's a link, and what it leads to lies elsewhere");
@@ -67,6 +73,19 @@ impl WholeCheckouts for GitVcs {
             let other = self.recorded_at(store, &id)?.unwrap_or_default();
             return stays(&format!("its store has {} for it", other.display()));
         }
+        Ok(Ok(Some(id)))
+    }
+}
+
+impl WholeCheckouts for GitVcs {
+    fn checkout_at(&self, at: &CheckoutAt, store: &StoreAt) -> Result<AtCheckout, VcsError> {
+        let stays = |why: &str| Ok(AtCheckout::Stays(why.to_owned()));
+        let id = match self.id_at(at, store)? {
+            Ok(Some(id)) => id,
+            Ok(None) => return gone(at, store).map(AtCheckout::Nothing),
+            Err(why) => return Ok(AtCheckout::Stays(why)),
+        };
+        let record = record(store, &id);
         match std::fs::read_to_string(record.join(LOCKED)) {
             Ok(reason) => return Ok(AtCheckout::Stays(locked_line(&at.0, store, &reason))),
             Err(e) if is_absent(&e) => {}

@@ -2257,11 +2257,13 @@ mod tests {
         assert!(copied.unwrap().success());
     }
 
-    /// Lead the checkouts of clone "b" in `copy` to it, by hand: `git worktree
+    /// Lead the checkouts of the clones "b" and "keeps" in `copy` to them, by hand: `git worktree
     /// repair` can write in the weave it was copied from.
     fn lead_checkouts(weave: &Weave, copy: &Weave) {
         let [from, to] = [weave, copy].map(|of| crate::path_spelling::resolve(&of.dir).unwrap());
-        for record in std::fs::read_dir(to.join("b/.git/worktrees")).unwrap() {
+        let records = ["b", "keeps"].map(|clone| to.join(clone).join(".git/worktrees"));
+        let records = records.iter().flat_map(|at| std::fs::read_dir(at).unwrap());
+        for record in records {
             let record = record.unwrap().path();
             let text = std::fs::read_to_string(record.join("gitdir")).unwrap();
             let link = to.join(Path::new(text.trim()).strip_prefix(&from).unwrap());
@@ -2270,8 +2272,8 @@ mod tests {
         }
     }
 
-    /// Those a plan made, and the new branch of one.
-    const LED_TO_THE_FIRST: usize = 4;
+    /// Those a plan made, the new branch of one, and the one that moved.
+    const LED_TO_THE_FIRST: usize = 5;
 
     /// How many of the samples' changes are in the store `b`.
     const IN_B: usize = 10;
