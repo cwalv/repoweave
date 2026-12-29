@@ -1495,6 +1495,9 @@ fn recorded_of_each(
     paths: &[&str],
     files_at: Option<&CommitId>,
 ) -> Result<Vec<Recorded>, VcsError> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
     let committed_in = files_at.map_or("HEAD", CommitId::as_str);
     let mut names = vec!["HEAD^{commit}".to_owned()];
     names.extend(
