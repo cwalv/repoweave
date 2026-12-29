@@ -496,7 +496,11 @@ the remote, it stays there, and so does its record, which went before.
 
 The copy of a branch that its remote no longer has goes together with the branch, and stays
 where the branch stays. A delete of one branch no longer brings the others' copies up to date
-unless it needs them. All of this holds for `rwv workweave delete` and `rwv land --retire`.
+unless it needs them.
+
+Several deletes at once in one project change the same records. One that others overtook
+twice writes nothing and exits 1, saying that the same line does it now; it kept trying
+before. All of this holds for `rwv workweave delete` and `rwv land --retire`.
 
 ### Fixed: `rwv workweave delete` leaves a branch that a bisect goes back to
 
