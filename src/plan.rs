@@ -1375,8 +1375,8 @@ fn following<C: LeadsTo>(
     }))
 }
 
-/// The branches that checkouts come with. One in a clone that comes in the same
-/// plan is made there before.
+/// The branches that checkouts come with, new or gone forward. One in a clone that
+/// comes in the same plan is made there before.
 fn branches_made_for<C: LeadsTo>(leads: &[Leads<C>], clones: &[Goes]) -> Vec<Leads<C>> {
     let comes = |store: &StoreAt| {
         let places = clones.iter().filter_map(|goes| goes.to.as_deref());
@@ -1384,7 +1384,7 @@ fn branches_made_for<C: LeadsTo>(leads: &[Leads<C>], clones: &[Goes]) -> Vec<Lea
         stores.any(|of| of == snapshot::folder_named(&store.0))
     };
     let made = leads.iter().filter_map(|leads| match leads {
-        Leads::Switch(_, _, On::New(branch, commit), _)
+        Leads::Switch(_, _, On::New(branch, commit) | On::Forward(branch, commit), _)
         | Leads::Linked(Linking::Makes(NewCheckout {
             on: On::New(branch, commit),
             ..
@@ -2124,13 +2124,15 @@ impl<C: LeadsTo> Plan<C> {
         &self.left
     }
 
-    /// What the copy has, for [`bring_over`](crate::writer::Writer::bring_over).
+    /// What the copy has, for [`bring_over`](crate::writer::Writer::bring_over). The
+    /// plan after that needs a new snapshot, for this one keeps what it read.
     pub fn to_bring(&self) -> &[ToBring] {
         &self.lacking.to_bring
     }
 
     /// What is nowhere on this disk, and is among what is [`left`](Self::left).
-    /// Once it's fetched into the copy, it can be brought over like the rest.
+    /// Once it's fetched into the copy, it can be brought over like the rest, and
+    /// planned on a new snapshot.
     pub fn to_fetch(&self) -> &[ToBring] {
         &self.lacking.to_fetch
     }

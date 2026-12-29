@@ -20,6 +20,8 @@ pub enum On {
     New(BranchAt, CommitId),
     /// A branch that is there, where it stands.
     Standing(BranchAt),
+    /// A branch that is there, which the same plan has go forward to the commit.
+    Forward(BranchAt, CommitId),
     /// No branch.
     None(StoreAt, CommitId),
 }
@@ -27,14 +29,14 @@ pub enum On {
 impl On {
     fn store(&self) -> &StoreAt {
         match self {
-            Self::New(at, _) | Self::Standing(at) => &at.store,
+            Self::New(at, _) | Self::Standing(at) | Self::Forward(at, _) => &at.store,
             Self::None(store, _) => store,
         }
     }
 
     fn branch(&self) -> Option<&BranchAt> {
         match self {
-            Self::New(at, _) | Self::Standing(at) => Some(at),
+            Self::New(at, _) | Self::Standing(at) | Self::Forward(at, _) => Some(at),
             Self::None(..) => None,
         }
     }
@@ -68,7 +70,7 @@ impl On {
                 Some(Commit::There(tip)) if waits_in.is_some() && tip == *commit => tip,
                 Some(tip) => return Ok(Err(format!("{branch} is there already, at {tip}"))),
             },
-            Self::Standing(branch) => {
+            Self::Standing(branch) | Self::Forward(branch, _) => {
                 let on = in_store(branch);
                 let Some(Commit::There(tip)) = weave.tip(&on)? else {
                     return Ok(Err(format!("{branch} isn't there")));
@@ -77,7 +79,20 @@ impl On {
                 if let Some(other) = in_use.iter().find(|other| checkout_named(other) != *at) {
                     return Ok(Err(format!("{branch} is in use in {other}")));
                 }
-                tip
+                let Self::Forward(_, commit) = self else {
+                    return Ok(Ok(tip));
+                };
+                match weave.is_built_on(on.store(), commit, &tip) {
+                    Ok(true) => commit.clone(),
+                    Ok(false) => {
+                        return Ok(Err(format!(
+                            "{branch} is at {}, which {} isn't built on",
+                            tip.short(),
+                            commit.short()
+                        )))
+                    }
+                    Err(why) => return Ok(Err(why)),
+                }
             }
         }))
     }
@@ -207,6 +222,11 @@ pub(super) fn made(
         checkout_named(&new.at),
         StoreAt(folder_named(&new.on.store().0)),
     );
+    if let On::Forward(branch, _) = &new.on {
+        return Ok(Err(format!(
+            "{at} can't be made in one go with {branch} going forward"
+        )));
+    }
     let is_its = |goes: &&Goes| {
         let to = goes.to.as_deref().map(place_of);
         to.is_some_and(|to| store_path_in(&to) == store.0)

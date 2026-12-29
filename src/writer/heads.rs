@@ -62,24 +62,25 @@ pub(super) fn to_turn(pieces: &[Piece], standing: &[Stands]) -> BTreeSet<Checkou
 }
 
 /// `turns` by whether they come before the refs that move the same `way` or after
-/// them. Git holds the HEAD of a clone's own checkout while it deletes the branch
-/// that is on, so such a one has left it before git is asked.
+/// them. Git writes the HEAD that is on a branch along with that, and holds a
+/// clone's own meanwhile, so one that leaves a branch has left it before git is
+/// asked to change it.
 pub(super) fn beside_the_refs(turns: Vec<Turn>, entry: &Entry, way: Way) -> (Vec<Turn>, Vec<Turn>) {
     let pieces = entry.pieces();
-    let goes = |branch: &RefAt| {
+    let changes = |branch: &RefAt| {
         let mut refs = pieces.iter().filter_map(Piece::as_ref);
-        refs.any(|it| it.at == *branch && it.to.is_none())
+        refs.any(|it| it.at == *branch)
     };
-    let leaves_what_goes = |turn: &Turn| {
+    let leaves_what_changes = |turn: &Turn| {
         pieces.iter().any(|piece| match piece {
             Piece::Head(it, at) if *at == turn.at => {
-                branch_of(&it.at, &it.from).is_some_and(|branch| goes(&branch))
+                branch_of(&it.at, &it.from).is_some_and(|branch| changes(&branch))
             }
             _ => false,
         })
     };
     let turns = turns.into_iter();
-    turns.partition(|turn| leaves_what_goes(turn) == (way == Way::On))
+    turns.partition(|turn| leaves_what_changes(turn) == (way == Way::On))
 }
 
 impl Run<'_, '_> {
@@ -205,7 +206,7 @@ impl Run<'_, '_> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::plan::linked::On;
+    use crate::plan::linked::{NewCheckout, On};
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{Change, Draft, HeadAt, Plan, Planned, WhyNot};
     use crate::vcs::{CommitId, RawRefName, WriteBit};
@@ -236,28 +237,30 @@ pub(super) mod tests {
         OntoNone,
         OntoNew,
         OntoStanding,
+        OntoForward,
         ToAnother,
         ToANewOne,
     }
 
     impl Way {
-        pub(in crate::writer) const ALL: [Self; 5] = [
+        pub(in crate::writer) const ALL: [Self; 6] = [
             Self::OntoNone,
             Self::OntoNew,
             Self::OntoStanding,
+            Self::OntoForward,
             Self::ToAnother,
             Self::ToANewOne,
         ];
 
         fn begins_on_none(self) -> bool {
-            matches!(self, Self::OntoNew | Self::OntoStanding)
+            matches!(self, Self::OntoNew | Self::OntoStanding | Self::OntoForward)
         }
 
         /// What it's on then: a branch, or none.
         fn comes_to(self) -> Option<&'static str> {
             match self {
                 Self::OntoNone => None,
-                Self::OntoNew | Self::ToANewOne => Some("new"),
+                Self::OntoNew | Self::OntoForward | Self::ToANewOne => Some("new"),
                 Self::OntoStanding | Self::ToAnother => Some(OTHER),
             }
         }
@@ -302,6 +305,9 @@ pub(super) mod tests {
             git(at, &["commit", "-q", "-m", OTHER]);
             git(at, &["switch", "-q", OWN]);
             git(at, &["pack-refs", "--all"]);
+            if way == Way::OntoForward {
+                git(at, &["branch", "-q", "new"]);
+            }
             if way.begins_on_none() {
                 git(at, &["switch", "-q", "--detach"]);
             }
@@ -330,6 +336,7 @@ pub(super) mod tests {
             match way {
                 Way::OntoNone => On::None(self.store.clone(), to),
                 Way::OntoNew | Way::ToANewOne => On::New(self.branch("new"), to),
+                Way::OntoForward => On::Forward(self.branch("new"), to),
                 Way::OntoStanding | Way::ToAnother => On::Standing(self.branch(OTHER)),
             }
         }
@@ -396,7 +403,7 @@ pub(super) mod tests {
     /// Each checkout, and in tables those whose HEAD moves beside a branch.
     fn staged(way: Way, test: impl Fn(&Weave, &Stage, &str)) {
         for storage in crate::git::ref_storages() {
-            let beside_a_branch = matches!(way, Way::OntoNew | Way::ToANewOne);
+            let beside_a_branch = way.comes_to() == Some("new");
             if !storage.is_empty() && !beside_a_branch {
                 continue;
             }
@@ -437,7 +444,12 @@ pub(super) mod tests {
                 std::fs::write(at.join("staged"), "staged").unwrap();
                 git(at, &["add", "staged"]);
                 std::fs::write(at.join("theirs"), "untracked").unwrap();
-                let (before, branches) = (stage.state(), stage.branches());
+                let others = || {
+                    let branches = stage.branches();
+                    let others = branches.lines().filter(|line| !line.starts_with("new "));
+                    others.map(str::to_owned).collect::<Vec<_>>()
+                };
+                let (before, branches) = (stage.state(), others());
                 let was = stage.commit("HEAD");
                 let plan = weave.plan(|draft| stage.switches(way, draft));
                 let ended = write(weave, &plan);
@@ -445,9 +457,7 @@ pub(super) mod tests {
                 assert_eq!(stage.name(), way.comes_to().unwrap_or("HEAD"), "{of}");
                 let to = stage.commit(OTHER);
                 assert_eq!(stage.commit("HEAD"), to, "{of}");
-                let mut now: Vec<_> = stage.branches().lines().map(str::to_owned).collect();
-                now.retain(|line| !line.starts_with("new "));
-                assert_eq!(now.join("\n"), branches, "{of}");
+                assert_eq!(others(), branches, "{of}");
                 let status = git(at, &["status", "--porcelain"]);
                 assert_eq!(status, "A  staged\n M stays\n?? theirs", "{of}");
                 let read = |path: &str| std::fs::read_to_string(at.join(path)).unwrap();
@@ -472,9 +482,12 @@ pub(super) mod tests {
                 let named = if way.begins_on_none() { "" } else { OWN };
                 assert_eq!(before_it, named, "{of}");
 
+                let there = stage.state();
                 undo(weave);
                 assert_eq!(stage.state(), before, "{of}");
                 assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{of}");
+                write(weave, &weave.plan(|draft| stage.switches(way, draft)));
+                assert_eq!(stage.state(), there, "{of}");
             });
         }
     }
@@ -694,11 +707,15 @@ pub(super) mod tests {
         let own = HeadAt::from(stage.branch(OWN));
         let to = stage.commit(OTHER);
         let other = || On::Standing(stage.branch(OTHER));
+        let forward = |branch, to| On::Forward(stage.branch(branch), stage.commit(to));
         for (leaves, on, why) in [
             (&own, On::Standing(stage.branch("taken")), "is in use in"),
             (&own, On::New(stage.branch(OTHER), to), "is there already"),
             (&own, On::Standing(stage.branch("nowhere")), "isn't there"),
             (&own, On::Standing(stage.branch(OWN)), "for itself"),
+            (&own, forward("nowhere", OTHER), "isn't there"),
+            (&own, forward("taken", OTHER), "is in use in"),
+            (&own, forward(OTHER, OWN), "isn't built on"),
             (&HeadAt::from(stage.branch(OTHER)), other(), "for itself"),
             (
                 &HeadAt::from(stage.branch("main")),
@@ -924,6 +941,60 @@ pub(super) mod tests {
                 assert_eq!(git(&stage.at.0, &["status", "--porcelain"]), "", "{of}");
             },
         );
+    }
+
+    /// Once it has gone forward, theirs on top lets the run go neither on nor back.
+    #[test]
+    fn a_commit_that_a_person_puts_on_a_branch_that_goes_forward_stays_on_it() {
+        let adds = |stage: &Stage| {
+            let on_top = ["commit-tree", "-p", "new", "-m", "theirs", "new^{tree}"];
+            let on_top = git(&stage.at.0, &on_top);
+            may(stage, &["update-ref", "refs/heads/new", &on_top])
+        };
+        let is_right = |stage: &Stage, went: bool, of: &str| {
+            let says = git(&stage.at.0, &["log", "-1", "--format=%s", "new"]);
+            assert_eq!(says == "theirs", !of.contains("(None)"), "{of}");
+            assert_eq!(stage.name() == "new", went, "{of}");
+            if of.contains("Stuck") {
+                assert!(of.contains("somebody went on from branch new"), "{of}");
+            } else if !went {
+                let status = git(&stage.at.0, &["status", "--porcelain"]);
+                assert_eq!(status, "", "{of}");
+            }
+        };
+        at_every_pause(Way::OntoForward, &adds, &|_| true, &is_right);
+    }
+
+    #[test]
+    fn a_branch_that_is_there_already_goes_nowhere_and_none_goes_as_a_checkout_is_made() {
+        let (_dir, weave) = made();
+        let stage = Stage::of(&weave, true);
+        stage.set(Way::OntoForward);
+        git(&stage.at.0, &["branch", "-f", "new", OTHER]);
+        let plan = weave.plan(|draft| stage.switches(Way::OntoForward, draft));
+        assert!(
+            matches!(plan.changes(), [Change::Checkout(it)] if it.switches()),
+            "{plan}"
+        );
+        write(&weave, &plan);
+        assert_eq!(
+            (stage.name(), stage.commit("HEAD")),
+            ("new".to_owned(), stage.commit(OTHER))
+        );
+
+        let at = CheckoutAt(weave.dir.join("made"));
+        let why = weave
+            .writer()
+            .snapshot()
+            .why_not(&at, &|draft: &mut Draft<CommitId>| {
+                draft.makes_checkout(NewCheckout {
+                    at: at.clone(),
+                    on: On::Forward(stage.branch(OWN), stage.commit(OTHER)),
+                    bit: Writable,
+                    submodules: false,
+                });
+            });
+        assert!(why.unwrap().to_string().contains("going forward"));
     }
 
     #[test]
