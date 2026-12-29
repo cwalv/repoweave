@@ -68,6 +68,13 @@ const SEAM: &[Trait] = &[
             ("checkout_state", Designed),
             ("every_difference", Designed),
             ("recorded", Designed),
+            (
+                "recorded_of_each",
+                Extra(
+                    "what `recorded` tells of one path, of many, in one question to the VCS; \
+                     `recorded` is made of it",
+                ),
+            ),
             ("store_holds", Designed),
             (
                 "branches_held",

@@ -1065,7 +1065,8 @@ reaches without holding it. `RWV_TEST_GIT_TRACE=<file>` appends the program, the
 directory and the arguments of every git the process starts, one start per line, which is how a
 test counts them, and says where they ran and which git ran, without a clock. Every rwv given the same file appends to it, and
 an rwv that git runs, such as the lock merge driver, inherits the variable. The trace is an
-instrument; only `workweave create` is held to a count, by the test named below. The harness is
+instrument; only `workweave create` is held to a count, by the test named below, and a setter
+to asking nothing twice before it stores its first text. The harness is
 `tests/common/spawn_count.rs`: `started_by` runs one command with its git traced
 and returns what it started, `project_with_two_workweaves` is the fixture the
 reports were taken on, and `table` renders a set of commands. Checked tests in

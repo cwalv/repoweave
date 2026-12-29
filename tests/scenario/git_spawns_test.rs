@@ -139,7 +139,7 @@ fn a_setter_asks_each_thing_of_the_project_once() {
     planned.sort();
     let twice = planned.chunk_by(|one, other| one == other);
     let twice: Vec<_> = twice.filter(|same| same.len() > 1).collect();
-    let of_the_manifest_and_then_of_the_rest = ["cat-file --batch"; 2];
+    let of_the_manifest_and_then_of_the_rest = ["-c core.fsmonitor=false cat-file --batch"; 2];
     assert_eq!(
         twice,
         [of_the_manifest_and_then_of_the_rest],

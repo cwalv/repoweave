@@ -79,6 +79,7 @@ Designed: `identity`, `open`, `open_store`, `project_store`, `untouched`, `advic
 
 Designed: `checkout_state`, `every_difference`, `recorded`, `store_holds`, `repositories_inside`, `logged`, `made_from`, `record_holds`, `own_in_store`, `borrows_from`, `branch_moved`, `move_writes`, `standing`, `differences_at`, `submodule_recorded`, `texts_at`, `who_set`, `recorded_under`, `held`.
 
+- `recorded_of_each`: what `recorded` tells of one path, of many, in one question to the VCS; `recorded` is made of it.
 - `branches_held`: which branches a store's checkouts have, asked before every ref that moves, where everything the store holds would be read for it.
 - `work_in`: whether anybody worked in one clone, asked of a clone that stands in a checkout's place, which no walk of a folder comes by.
 
