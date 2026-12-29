@@ -1,6 +1,7 @@
 //! A checkout tracks a symlink to a directory and the move replaces it by a
 //! directory of that name, or the other way round. What lies behind the link
 //! is not at the path the move writes.
+#![cfg(unix)]
 
 use std::path::{Path, PathBuf};
 
