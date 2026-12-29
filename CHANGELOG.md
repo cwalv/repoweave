@@ -99,6 +99,26 @@ As before, every file keeps the line endings you gave it, whatever `core.autocrl
 where git would write other ones and a hook of yours changes the same file as the commit is
 made, the command now refuses and writes nothing; it went through before.
 
+### Changed: `rwv branch set-history`, `rwv workweave set-link`, `set-copy`, `set-disposable` and `set-default-create-basedir` write all of their change or none
+
+The first four wrote `rwv.toml`, the files `rwv` writes beside it and the end of tracking
+for what each weave generates for itself, and then made up to two commits; a kill left the
+files changed with nothing committed. They go as `rwv member set-recurse-submodules` does
+now: one commit, or no file is touched, a kill in the middle is finished by the next `rwv`
+command that writes there, and a link of yours at the weave root, a change of yours inside
+`rwv`'s part of a file or a file each weave generates for itself with settings of yours in
+it is named and stays, exit 3. The output says what it said.
+
+They no longer ask which branch the project repo is on or whether its branch has a record:
+in a project repo on no branch, or on a branch no record names, the change is committed
+there, and the output says that no branch leads to that commit; they were refused. A value
+you typed into `rwv.toml` and didn't commit gives way to the one you name, and the output
+says so; it was silent before.
+
+`rwv workweave set-default-create-basedir` writes the workweave index in one step, and a kill
+in the middle leaves the old index or the new one. A `rwv workweave create` recording at the
+same moment still waits for it, and its entry is not lost.
+
 ### Removed: the gita integration
 
 `rwv` no longer writes `gita/repos.csv` and `gita/groups.csv`. `rwv each` runs a command

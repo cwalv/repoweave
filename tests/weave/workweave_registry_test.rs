@@ -1609,6 +1609,50 @@ fn set_default_create_basedir_verb_records_the_basedir() {
     assert!(expected_ww_dir.exists());
 }
 
+/// Held where the first file of the change is staged and killed there: the
+/// index is the old one or the new one, never part of either, and typing the verb
+/// again ends what was cut short and records the basedir beside the entry.
+#[cfg(all(unix, feature = "test-pause"))]
+#[test]
+fn set_default_create_basedir_killed_in_its_write_leaves_a_whole_index_and_the_next_run_ends_it() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_workspace(tmp.path(), "web-app");
+    rwv()
+        .args(["workweave", "create", "--project", "web-app", "feat"])
+        .current_dir(&ws)
+        .assert()
+        .success();
+    let before = read_index(&ws, "web-app");
+    let alt = tmp.path().join("alt-container");
+    std::fs::create_dir_all(&alt).unwrap();
+    let args = [
+        "workweave",
+        "set-default-create-basedir",
+        "--project",
+        "web-app",
+        alt.to_str().unwrap(),
+    ];
+    let mut cmd = common::rwv_std();
+    cmd.args(args).current_dir(&ws);
+    let held = common::pause::Paused::spawn(cmd, "durable-file-staged", &tmp.path().join("pause"))
+        .expect("the verb stages a file");
+
+    held.kill();
+
+    let now = read_index(&ws, "web-app");
+    assert!(
+        now == before || (now["basedir"].is_string() && now["workweaves"] == before["workweaves"]),
+        "{now:#}"
+    );
+    rwv().args(args).current_dir(&ws).assert().success();
+    let after = read_index(&ws, "web-app");
+    assert!(after["basedir"].is_string(), "{after:#}");
+    assert_eq!(after["workweaves"], before["workweaves"]);
+    let status = rwv().arg("status").current_dir(&ws).output().unwrap();
+    let said = String::from_utf8_lossy(&status.stderr);
+    assert!(!said.contains("cut short"), "{said}");
+}
+
 /// A recorded name that is not a workweave name is a corrupt index, refused
 /// where the index is read: doctor names the file and the name rather than
 /// treating the entry as recorded while every reader that needs the name

@@ -130,9 +130,12 @@ repo, names the top-level setting.
 The change is committed alone, leaving any other edit to `rwv.toml`, and to
 the project repo's other tracked files, uncommitted and named. A value the
 file already holds is committed where the commit lacks it, so a hand edit is
-finished by running it. It refuses, writing nothing, a branch with no record
-that reads, a detached project repo and an operation in progress; a member
-the manifest does not list is `repo-not-in-manifest`.
+finished by running it, and a different value typed there and not committed
+gives way to the one named, which the output says. It refuses, writing nothing,
+an operation in progress; a member the manifest does not list is
+`repo-not-in-manifest`. A project repo on no branch, or on a branch with no
+record, is committed on as it stands, and the output says that no branch leads
+to that commit. All of the change is written, or none of it.
 
 ### `list`
 

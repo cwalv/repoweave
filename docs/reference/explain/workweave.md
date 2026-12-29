@@ -173,8 +173,8 @@ instead.
 Write the `[workweave]` `link` or `copy` list of the project's `rwv.toml`: the
 gitignored paths, relative to the weave root, that `create` links or copies
 from the workspace a new workweave is made from. The list becomes exactly the
-paths named; naming none clears it. Commits only this change. Takes
-`--project <name>`.
+paths named; naming none clears it. Commits only this change, in a project
+repo on no branch too, and writes all of it or none. Takes `--project <name>`.
 
 ### `rwv workweave set-disposable [<path>...]`
 
