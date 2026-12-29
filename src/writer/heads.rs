@@ -62,9 +62,9 @@ pub(super) fn to_turn(pieces: &[Piece], standing: &[Stands]) -> BTreeSet<Checkou
 }
 
 /// `turns` by whether they come before the refs that move the same `way` or after
-/// them. Git writes the HEAD that is on a branch along with that, and holds a
-/// clone's own meanwhile, so one that leaves a branch has left it before git is
-/// asked to change it.
+/// them. Git writes the log of the HEAD that is on a branch along with that, and
+/// holds a clone's own meanwhile, so one that leaves a branch has left it before git
+/// is asked to change it.
 pub(super) fn beside_the_refs(turns: Vec<Turn>, entry: &Entry, way: Way) -> (Vec<Turn>, Vec<Turn>) {
     let pieces = entry.pieces();
     let changes = |branch: &RefAt| {
@@ -483,8 +483,13 @@ pub(super) mod tests {
                 assert_eq!(before_it, named, "{of}");
 
                 let there = stage.state();
+                let logged = || git(at, &["log", "-g", "--format=%gs", "HEAD"]);
+                let log = logged();
                 undo(weave);
                 assert_eq!(stage.state(), before, "{of}");
+                let now = logged();
+                let says = now.strip_suffix(&log).unwrap().trim_end();
+                assert_eq!(says.lines().count(), 1, "{of}: {says}");
                 assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{of}");
                 write(weave, &weave.plan(|draft| stage.switches(way, draft)));
                 assert_eq!(stage.state(), there, "{of}");
