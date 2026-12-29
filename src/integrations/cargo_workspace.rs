@@ -147,8 +147,8 @@
 //! (so leaving a stale entry behind after removing a repo is not an error).
 
 use crate::integration::{
-    DrivesTool, HookOutcome, Integration, IntegrationContext, Issue, IssueKind, IssueSource,
-    MissingTool, OwnedPath, Severity, SurfacedFile, Tool,
+    DrivesTool, HookOutcome, Install, InstallRun, Integration, IntegrationContext, Issue,
+    IssueKind, IssueSource, OwnedPath, Severity, SurfacedFile, Tool,
 };
 use crate::integrations::merge::{
     drift_issues, fully_owned_drift_issue, holds_owned_region, keypath, merge_activate,
@@ -866,9 +866,9 @@ impl Integration for CargoWorkspace {
         true
     }
 
-    fn activate_hook(&self, ctx: &IntegrationContext) -> anyhow::Result<HookOutcome> {
+    fn install(&self, ctx: &IntegrationContext) -> anyhow::Result<Install> {
         if !self.hook_has_work(ctx)? {
-            return Ok(HookOutcome::Done);
+            return Ok(Install::Nothing);
         }
 
         // Precheck: `activate` is a context verb — it surfaces + verifies but
@@ -914,7 +914,7 @@ impl Integration for CargoWorkspace {
             .with_context(|| format!("reading {}", managed.display()))?;
         let unfetched = Self::unfetched_members(&managed_text, ctx.workspace_root());
         if !unfetched.is_empty() {
-            eprintln!(
+            return Ok(Install::Waits(format!(
                 "[warning] cargo-workspace: skipping the cargo lockfile step — {} \
                  workspace member(s) named by {} are not on disk: {}. A clone that left members \
                  unfetched leaves this state. Run `rwv update` to clone them, then `rwv activate` \
@@ -922,11 +922,8 @@ impl Integration for CargoWorkspace {
                 unfetched.len(),
                 managed.display(),
                 unfetched.join(", "),
-            );
-            return Ok(HookOutcome::Done);
+            )));
         }
-
-        let lock_path = ctx.output_dir().join("Cargo.lock");
 
         // `cargo fetch` honors the resolve the lock already records, adding
         // only what current membership requires and downloading what the result
@@ -939,57 +936,66 @@ impl Integration for CargoWorkspace {
         // are in place so cargo sees the workspace the user sees. output_dir
         // (project_dir) is where the canonical Cargo.toml lives, but the member
         // paths in it are resolved relative to the symlink at workspace_root.
-        // Asked of the lock cargo reads, which is the root's: through the link
-        // that is the project's, and where a tool left a real file there, it is
-        // that file whose resolve would otherwise be discarded.
-        let surfaced = ctx.workspace_root().join("Cargo.lock");
-        let locked = ctx.config().settings::<CargoWorkspaceConfig>()?.locked;
-        let args: &[&str] = if locked {
-            if !Self::lock_records_a_resolve(&surfaced) {
-                return Err(super::locked_without_a_lock(self.name(), "Cargo.lock"));
-            }
-            &["fetch", "--locked"]
-        } else if Self::lock_records_a_resolve(&surfaced) {
-            &["fetch"]
-        } else if let Some(seed) = Self::seed_from_member_locks(&managed_text, ctx.workspace_root())
-        {
-            write_parseable::<TomlDoc>(&lock_path, &seed)
-                .with_context(|| format!("seeding {}", lock_path.display()))?;
-            &["fetch"]
-        } else {
-            &["generate-lockfile"]
+        // Asked of the lock cargo reads, which is the root's: where a tool left a
+        // real file there, it is that file whose resolve would otherwise be
+        // discarded. Where nothing stands there, its link is still to come and
+        // leads to the project's.
+        let at_root = ctx.workspace_root().join("Cargo.lock");
+        let read = match at_root.exists() {
+            true => at_root,
+            false => ctx.output_dir().join("Cargo.lock"),
         };
-        let subcommand = args.join(" ");
+        let has_a_resolve = Self::lock_records_a_resolve(&read);
+        let is_locked = ctx.config().settings::<CargoWorkspaceConfig>()?.locked;
+        if is_locked && !has_a_resolve {
+            return Err(super::locked_without_a_lock(self.name(), "Cargo.lock"));
+        }
+        let seed = match has_a_resolve {
+            true => None,
+            false => Self::seed_from_member_locks(&managed_text, ctx.workspace_root()),
+        };
+        let args: &'static [&'static str] = match (is_locked, has_a_resolve || seed.is_some()) {
+            (true, _) => &["fetch", "--locked"],
+            (false, true) => &["fetch"],
+            (false, false) => &["generate-lockfile"],
+        };
+        let if_it_fails = match is_locked {
+            true => super::locked_fails(self.name(), "Cargo.lock"),
+            false => "if the error names duplicate crate names across workspace members, \
+                 resolve by one of: (a) opt a repo out with `rwv integration set \
+                 cargo-workspace exclude '[\"<repo>\"]'`, or (b) contribute sub-paths \
+                 instead of the repo root with `rwv integration set cargo-workspace \
+                 members '{ \"<repo>\" = { include = [\"<path>\"] } }'`"
+                .to_owned(),
+        };
+        Ok(Install::Runs(InstallRun {
+            args,
+            lock: "Cargo.lock",
+            seed,
+            if_it_fails: Some(if_it_fails),
+        }))
+    }
+
+    fn activate_hook(&self, ctx: &IntegrationContext) -> anyhow::Result<HookOutcome> {
+        let Some(run) = super::run_asked_for(self, ctx)? else {
+            return Ok(HookOutcome::Done);
+        };
+        let lock_path = ctx.output_dir().join(run.lock);
+        if let Some(seed) = &run.seed {
+            write_parseable::<TomlDoc>(&lock_path, seed)
+                .with_context(|| format!("seeding {}", lock_path.display()))?;
+        }
         // Before the generator runs, not after it returns: an input that moves
         // while cargo is resolving is exactly what the record must not absorb.
         let inputs = ObservedInputs::observe(
             ctx.output_dir(),
             ctx.project(),
             ctx.workspace_root(),
-            "Cargo.lock",
+            run.lock,
         );
-        let Some(status) = super::run_install_tool(Self::TOOL, args, ctx.workspace_root())? else {
-            return Ok(HookOutcome::ToolMissing(MissingTool::of::<Self>()));
-        };
-
-        if !status.success() && locked {
-            return Err(super::install_failed(
-                self.name(),
-                &format!("cargo {subcommand}"),
-                status,
-                Some("Cargo.lock"),
-            ));
-        }
-        if !status.success() {
-            return Err(crate::untokened!(
-                IntegrationChannel,
-                "cargo {subcommand} failed ({status}); \
-                 if the error names duplicate crate names across workspace members, \
-                 resolve by one of: (a) opt a repo out with `rwv integration set \
-                 cargo-workspace exclude '[\"<repo>\"]'`, or (b) contribute sub-paths \
-                 instead of the repo root with `rwv integration set cargo-workspace \
-                 members '{{ \"<repo>\" = {{ include = [\"<path>\"] }} }}'`"
-            ));
+        let outcome = super::install(self, ctx, &run)?;
+        if outcome != HookOutcome::Done {
+            return Ok(outcome);
         }
 
         // The ACCEPT moment: rwv just ran the generator, so what cargo wrote is
@@ -998,11 +1004,13 @@ impl Integration for CargoWorkspace {
         // missed its link — one this weave held before the hook ran — and
         // recording the project copy beside it would attest bytes cargo did not
         // produce; the next verb that may write adopts it instead.
+        let surfaced = ctx.workspace_root().join(run.lock);
         if std::fs::symlink_metadata(&surfaced).is_ok_and(|m| m.file_type().is_file()) {
             eprintln!(
-                "[warning] cargo-workspace: cargo {subcommand} wrote {}, a real file where \
+                "[warning] cargo-workspace: cargo {} wrote {}, a real file where \
                  its link belongs, so the generation is not recorded until it is taken \
                  into {} — run `rwv doctor --fix`",
+                run.args.join(" "),
                 surfaced.display(),
                 lock_path.display()
             );

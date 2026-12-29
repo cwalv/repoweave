@@ -1,6 +1,6 @@
 use crate::integration::{
-    DrivesTool, HookOutcome, Integration, IntegrationContext, Issue, MissingTool, OwnedPath,
-    SurfacedFile, Tool,
+    DrivesTool, HookOutcome, Install, InstallRun, Integration, IntegrationContext, Issue,
+    OwnedPath, SurfacedFile, Tool,
 };
 use crate::integrations::merge::{
     drift_issues, holds_owned_region, keypath, merge_activate, missing_issue,
@@ -312,50 +312,42 @@ impl Integration for NpmWorkspaces {
         true
     }
 
-    fn activate_hook(&self, ctx: &IntegrationContext) -> anyhow::Result<HookOutcome> {
+    fn install(&self, ctx: &IntegrationContext) -> anyhow::Result<Install> {
         if !self.hook_has_work(ctx)? {
-            return Ok(HookOutcome::Done);
+            return Ok(Install::Nothing);
         }
-
         // Full `npm install` (not `--package-lock-only`): activation is
         // the moment the workspace's membership becomes current, so
         // `node_modules` should be in sync.
-        //
-        // Run from workspace_root: the symlink at the root points at the
-        // canonical package.json in output_dir, and workspace member
-        // paths are resolved relative to the symlink location.
         super::require_listed_members_present(
             ctx,
             self.name(),
             &listed_workspaces(&ctx.output_dir().join("package.json")),
             "package.json",
         )?;
-        let locked = super::installs_locked(ctx)?;
-        let (args, command): (&[&str], &str) = if locked {
-            if !ctx.output_dir().join("package-lock.json").is_file() {
-                return Err(super::locked_without_a_lock(
-                    self.name(),
-                    "package-lock.json",
-                ));
-            }
-            (&["ci"], "npm ci")
-        } else {
-            (&["install"], "npm install")
-        };
-        let Some(status) = super::run_install_tool(Self::TOOL, args, ctx.workspace_root())? else {
-            return Ok(HookOutcome::ToolMissing(MissingTool::of::<Self>()));
-        };
-
-        if !status.success() {
-            return Err(super::install_failed(
+        let is_locked = super::installs_locked(ctx)?;
+        if is_locked && !ctx.output_dir().join("package-lock.json").is_file() {
+            return Err(super::locked_without_a_lock(
                 self.name(),
-                command,
-                status,
-                locked.then_some("package-lock.json"),
+                "package-lock.json",
             ));
         }
+        Ok(Install::Runs(InstallRun {
+            args: match is_locked {
+                true => &["ci"],
+                false => &["install"],
+            },
+            lock: "package-lock.json",
+            seed: None,
+            if_it_fails: is_locked.then(|| super::locked_fails(self.name(), "package-lock.json")),
+        }))
+    }
 
-        Ok(HookOutcome::Done)
+    fn activate_hook(&self, ctx: &IntegrationContext) -> anyhow::Result<HookOutcome> {
+        match super::run_asked_for(self, ctx)? {
+            Some(run) => super::install(self, ctx, &run),
+            None => Ok(HookOutcome::Done),
+        }
     }
 
     /// `package-lock.json` is fully-owned — gitignore-eligible, whole-deletable.

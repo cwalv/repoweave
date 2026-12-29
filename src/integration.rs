@@ -732,6 +732,27 @@ pub enum HookOutcome {
     ToolMissing(MissingTool),
 }
 
+/// What an integration's tool is to do for the members and files that stand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Install {
+    Nothing,
+    /// Nothing until a listed member is there, as this line says.
+    Waits(String),
+    Runs(InstallRun),
+}
+
+/// One run of the tool, at the weave root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallRun {
+    pub args: &'static [&'static str],
+    /// The project's file that the tool writes its resolve into.
+    pub lock: &'static str,
+    /// What the lock is to hold before the tool runs.
+    pub seed: Option<String>,
+    /// What a failure of this run can mean.
+    pub if_it_fails: Option<String>,
+}
+
 // ---------------------------------------------------------------------------
 // Member incompatibility
 // ---------------------------------------------------------------------------
@@ -998,6 +1019,20 @@ pub trait Integration {
     /// and the wrong one for a block nothing can read.
     fn activate_hook(&self, _ctx: &IntegrationContext) -> anyhow::Result<HookOutcome> {
         Ok(HookOutcome::Done)
+    }
+
+    /// What [`Integration::activate_hook`] has the tool do, or an error where it
+    /// can't. It starts no program and writes nothing, and it reads the
+    /// project's files in the context's `output_dir`, which may be a folder that
+    /// holds them as they are to be.
+    fn install(&self, _ctx: &IntegrationContext) -> anyhow::Result<Install> {
+        Ok(Install::Nothing)
+    }
+
+    /// Refuse the tool on `PATH` where its release can't do what
+    /// [`Integration::install`] answers. It may ask the tool itself.
+    fn require_tool_release(&self) -> anyhow::Result<()> {
+        Ok(())
     }
 
     /// Whether [`Integration::activate_hook`] runs an install tool: only an

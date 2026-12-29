@@ -75,8 +75,8 @@
 //! gitignore-eligible.
 
 use crate::integration::{
-    DrivesTool, HookOutcome, Integration, IntegrationContext, Issue, MissingTool, OwnedPath,
-    SurfacedFile, Tool,
+    DrivesTool, HookOutcome, Install, InstallRun, Integration, IntegrationContext, Issue,
+    OwnedPath, SurfacedFile, Tool,
 };
 use crate::integrations::merge::{
     drift_issues, holds_owned_region, keypath, merge_activate, missing_issue,
@@ -623,44 +623,36 @@ impl Integration for UvWorkspace {
         true
     }
 
-    fn activate_hook(&self, ctx: &IntegrationContext) -> anyhow::Result<HookOutcome> {
+    fn install(&self, ctx: &IntegrationContext) -> anyhow::Result<Install> {
         if !self.hook_has_work(ctx)? {
-            return Ok(HookOutcome::Done);
+            return Ok(Install::Nothing);
         }
-
-        // `uv sync` installs into `.venv` and refreshes `uv.lock`.
-        // Runs from workspace_root for the same reason as the other ecosystem
-        // hooks (activation symlinks are in place there so uv sees the
-        // workspace the user sees).
         let listed = std::fs::read_to_string(ctx.output_dir().join("pyproject.toml"))
             .ok()
             .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok())
             .and_then(|doc| toml_array_strings(&doc, &["tool", "uv", "workspace", "members"]))
             .unwrap_or_default();
         super::require_listed_members_present(ctx, self.name(), &listed, "pyproject.toml")?;
-        let locked = super::installs_locked(ctx)?;
-        let (args, command): (&[&str], &str) = if locked {
-            if !ctx.output_dir().join("uv.lock").is_file() {
-                return Err(super::locked_without_a_lock(self.name(), "uv.lock"));
-            }
-            (&["sync", "--locked"], "uv sync --locked")
-        } else {
-            (&["sync"], "uv sync")
-        };
-        let Some(status) = super::run_install_tool(Self::TOOL, args, ctx.workspace_root())? else {
-            return Ok(HookOutcome::ToolMissing(MissingTool::of::<Self>()));
-        };
-
-        if !status.success() {
-            return Err(super::install_failed(
-                self.name(),
-                command,
-                status,
-                locked.then_some("uv.lock"),
-            ));
+        let is_locked = super::installs_locked(ctx)?;
+        if is_locked && !ctx.output_dir().join("uv.lock").is_file() {
+            return Err(super::locked_without_a_lock(self.name(), "uv.lock"));
         }
+        Ok(Install::Runs(InstallRun {
+            args: match is_locked {
+                true => &["sync", "--locked"],
+                false => &["sync"],
+            },
+            lock: "uv.lock",
+            seed: None,
+            if_it_fails: is_locked.then(|| super::locked_fails(self.name(), "uv.lock")),
+        }))
+    }
 
-        Ok(HookOutcome::Done)
+    fn activate_hook(&self, ctx: &IntegrationContext) -> anyhow::Result<HookOutcome> {
+        match super::run_asked_for(self, ctx)? {
+            Some(run) => super::install(self, ctx, &run),
+            None => Ok(HookOutcome::Done),
+        }
     }
 
     /// `uv.lock` is **fully-owned** — gitignore-eligible, whole-deletable.

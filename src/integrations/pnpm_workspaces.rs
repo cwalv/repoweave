@@ -1,6 +1,6 @@
 use crate::integration::{
-    DrivesTool, HookOutcome, Integration, IntegrationContext, Issue, MissingTool, OwnedPath,
-    SurfacedFile, Tool,
+    DrivesTool, HookOutcome, Install, InstallRun, Integration, IntegrationContext, Issue,
+    OwnedPath, SurfacedFile, Tool,
 };
 use crate::integrations::merge::{
     drift_issues, holds_owned_region, merge_activate, missing_issue, orphaned_region_issues,
@@ -408,16 +408,10 @@ impl Integration for PnpmWorkspaces {
         true
     }
 
-    fn activate_hook(&self, ctx: &IntegrationContext) -> anyhow::Result<HookOutcome> {
+    fn install(&self, ctx: &IntegrationContext) -> anyhow::Result<Install> {
         if !self.hook_has_work(ctx)? {
-            return Ok(HookOutcome::Done);
+            return Ok(Install::Nothing);
         }
-
-        let Some(program) = crate::tool_program::ToolProgram::of(Self::TOOL) else {
-            return Ok(HookOutcome::ToolMissing(MissingTool::of::<Self>()));
-        };
-        require_lockfile_dir_support(&program)?;
-
         let listed = read_pnpm_packages_globs(&ctx.output_dir().join("pnpm-workspace.yaml"));
         super::require_listed_members_present(
             ctx,
@@ -425,32 +419,31 @@ impl Integration for PnpmWorkspaces {
             &listed.unwrap_or_default(),
             "package.json",
         )?;
-        let locked = super::installs_locked(ctx)?;
-        let (args, command): (&[&str], &str) = if locked {
-            if !ctx.output_dir().join("pnpm-lock.yaml").is_file() {
-                return Err(super::locked_without_a_lock(self.name(), "pnpm-lock.yaml"));
-            }
-            (
-                &["install", "--frozen-lockfile"],
-                "pnpm install --frozen-lockfile",
-            )
-        } else {
-            (&["install"], "pnpm install")
-        };
-        let Some(status) = super::run_install_tool(Self::TOOL, args, ctx.workspace_root())? else {
-            return Ok(HookOutcome::ToolMissing(MissingTool::of::<Self>()));
-        };
-
-        if !status.success() {
-            return Err(super::install_failed(
-                self.name(),
-                command,
-                status,
-                locked.then_some("pnpm-lock.yaml"),
-            ));
+        let is_locked = super::installs_locked(ctx)?;
+        if is_locked && !ctx.output_dir().join("pnpm-lock.yaml").is_file() {
+            return Err(super::locked_without_a_lock(self.name(), "pnpm-lock.yaml"));
         }
+        Ok(Install::Runs(InstallRun {
+            args: match is_locked {
+                true => &["install", "--frozen-lockfile"],
+                false => &["install"],
+            },
+            lock: "pnpm-lock.yaml",
+            seed: None,
+            if_it_fails: is_locked.then(|| super::locked_fails(self.name(), "pnpm-lock.yaml")),
+        }))
+    }
 
-        Ok(HookOutcome::Done)
+    fn require_tool_release(&self) -> anyhow::Result<()> {
+        let program = crate::tool_program::ToolProgram::of(Self::TOOL);
+        program.map_or(Ok(()), |program| require_lockfile_dir_support(&program))
+    }
+
+    fn activate_hook(&self, ctx: &IntegrationContext) -> anyhow::Result<HookOutcome> {
+        match super::run_asked_for(self, ctx)? {
+            Some(run) => super::install(self, ctx, &run),
+            None => Ok(HookOutcome::Done),
+        }
     }
 
     /// `pnpm-workspace.yaml`'s marked `packages:` block, and the

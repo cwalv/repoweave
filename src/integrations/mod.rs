@@ -7,7 +7,9 @@ pub mod static_files;
 pub mod uv_workspace;
 pub mod vscode_workspace;
 
-use crate::integration::Integration;
+use crate::integration::{
+    DrivesTool, HookOutcome, Install, InstallRun, Integration, IntegrationContext, MissingTool,
+};
 use crate::tool_program::ToolProgram;
 
 pub use cargo_workspace::CargoWorkspace;
@@ -51,22 +53,51 @@ pub(crate) fn locked_without_a_lock(integration: &str, lock: &str) -> anyhow::Er
     )
 }
 
-/// The failure of an install hook: `command` exited with `status`.
-pub(crate) fn install_failed(
-    integration: &str,
-    command: &str,
-    status: std::process::ExitStatus,
-    locked_lock: Option<&str>,
-) -> anyhow::Error {
-    match locked_lock {
-        None => crate::untokened!(IntegrationChannel, "{command} failed ({status})"),
-        Some(lock) => crate::untokened!(
-            IntegrationChannel,
-            "{command} failed ({status}); `locked = true` in `[integrations.{integration}]` \
-             installs only what {lock} records, so a lock that does not match the members \
-             fails the hook; `rwv integration set {integration} locked false` lets it update {lock}"
-        ),
+/// What a failure can mean of a run that installs only what `lock` records.
+pub(crate) fn locked_fails(integration: &str, lock: &str) -> String {
+    format!(
+        "`locked = true` in `[integrations.{integration}]` \
+         installs only what {lock} records, so a lock that does not match the members \
+         fails the hook; `rwv integration set {integration} locked false` lets it update {lock}"
+    )
+}
+
+/// The run `integration` asks for, once why there is none yet has been said.
+pub(crate) fn run_asked_for(
+    integration: &dyn Integration,
+    ctx: &IntegrationContext,
+) -> anyhow::Result<Option<InstallRun>> {
+    Ok(match integration.install(ctx)? {
+        Install::Nothing => None,
+        Install::Waits(said) => {
+            eprintln!("{said}");
+            None
+        }
+        Install::Runs(run) => Some(run),
+    })
+}
+
+/// Have `integration`'s tool do `run`.
+pub(crate) fn install<I: DrivesTool>(
+    integration: &I,
+    ctx: &IntegrationContext,
+    run: &InstallRun,
+) -> anyhow::Result<HookOutcome> {
+    integration.require_tool_release()?;
+    let Some(status) = run_install_tool(I::TOOL, run.args, ctx.workspace_root())? else {
+        return Ok(HookOutcome::ToolMissing(MissingTool::of::<I>()));
+    };
+    if status.success() {
+        return Ok(HookOutcome::Done);
     }
+    let meaning = run.if_it_fails.iter().map(|it| format!("; {it}"));
+    Err(crate::untokened!(
+        IntegrationChannel,
+        "{} {} failed ({status}){}",
+        I::TOOL,
+        run.args.join(" "),
+        meaning.collect::<String>()
+    ))
 }
 
 /// The `tool-missing` finding for the tool `integration` declares, when it is
@@ -167,7 +198,7 @@ pub(crate) fn require_listed_members_present(
 /// The tool's stdout goes to rwv's stderr: a verb that runs hooks may owe its
 /// own stdout to a machine — `--json`, or the bare path `workweave create
 /// --hook-mode` prints for the agent runtime that reads it.
-pub(crate) fn run_install_tool(
+fn run_install_tool(
     tool: crate::integration::Tool,
     args: &[&str],
     root: &std::path::Path,
@@ -184,4 +215,154 @@ pub(crate) fn run_install_tool(
         .status()
         .map(Some)
         .with_context(|| format!("failed to run {program}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::integration::IntegrationContextBase;
+    use crate::manifest::{Manifest, ProjectName};
+    use crate::workspace::WorkspaceSession;
+    use std::collections::{BTreeMap, HashMap};
+    use std::path::Path;
+
+    const LIB: &str = "github/acme/lib";
+    const LOCKS: [&str; 4] = [
+        "Cargo.lock",
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "uv.lock",
+    ];
+
+    fn weave() -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = crate::tempdir().unwrap();
+        let to_be = dir.path().join("to-be");
+        let write = |path: &Path, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        for (file, of_member, of_project) in [
+            (
+                "Cargo.toml",
+                "[package]\nname = \"lib\"\n".to_owned(),
+                format!("[workspace]\nmembers = [\"{LIB}\"]\n"),
+            ),
+            (
+                "package.json",
+                "{\"name\": \"lib\"}".to_owned(),
+                format!("{{\"workspaces\": [\"{LIB}\"]}}"),
+            ),
+            (
+                "pyproject.toml",
+                "[project]\nname = \"lib\"\n".to_owned(),
+                format!("[tool.uv.workspace]\nmembers = [\"{LIB}\"]\n"),
+            ),
+        ] {
+            write(&dir.path().join(LIB).join(file), &of_member);
+            write(&to_be.join(file), &of_project);
+        }
+        (dir, to_be)
+    }
+
+    /// What each integration with a tool answers, by its lock file.
+    fn answers(
+        root: &Path,
+        to_be: &Path,
+        is_locked: bool,
+    ) -> BTreeMap<String, Result<String, String>> {
+        let mut manifest = format!(
+            "history = \"linear\"\n[repositories.\"{LIB}\"]\ntype = \"git\"\nurl = \
+             \"https://example.invalid/acme/lib.git\"\nbranch = \"main\"\nrole = \"owned\"\n"
+        );
+        let all = builtin_integrations();
+        let with_tool = || all.iter().filter(|it| it.has_install_hook());
+        for it in with_tool() {
+            manifest += &format!("[integrations.{}]\nlocked = {is_locked}\n", it.name());
+        }
+        let manifest = Manifest::from_toml_str(&manifest).unwrap();
+        let project = ProjectName::new("demo").unwrap();
+        let (session, detected) = (WorkspaceSession::new(root), HashMap::new());
+        let base = IntegrationContextBase::new(&session, &project, &detected, None);
+        let base = base.rehearsed_in(to_be);
+        let answer = |it: &dyn Integration| {
+            let ctx = base.build_context(&manifest.integrations[it.name()], &manifest);
+            match it.install(&ctx) {
+                Ok(Install::Runs(run)) => Ok(format!("{} {}", run.lock, run.args.join(" "))),
+                Ok(other) => panic!("{}: {other:?}", it.name()),
+                Err(why) => Err(format!("{why:#}")),
+            }
+        };
+        let answers = with_tool().map(|it| (it.name().to_owned(), answer(it.as_ref())));
+        answers.collect()
+    }
+
+    fn runs(answers: BTreeMap<String, Result<String, String>>) -> Vec<String> {
+        answers.into_values().map(Result::unwrap).collect()
+    }
+
+    #[test]
+    fn each_tool_is_chosen_by_the_files_that_are_to_be_and_nothing_is_written() {
+        let (dir, to_be) = weave();
+        let root = dir.path();
+
+        assert_eq!(
+            runs(answers(root, &to_be, false)),
+            [
+                "Cargo.lock generate-lockfile",
+                "package-lock.json install",
+                "pnpm-lock.yaml install",
+                "uv.lock sync",
+            ]
+        );
+        for (integration, answer) in answers(root, &to_be, true) {
+            let why = answer.unwrap_err();
+            let names_the_way_out = format!("integration set {integration} locked false");
+            assert!(why.contains(&names_the_way_out), "{why}");
+        }
+        for lock in LOCKS {
+            assert!(!to_be.join(lock).exists() && !root.join(lock).exists());
+            std::fs::write(to_be.join(lock), "version = 4\n").unwrap();
+        }
+        assert_eq!(
+            runs(answers(root, &to_be, false))[0],
+            "Cargo.lock fetch",
+            "a resolve that is recorded is kept"
+        );
+        assert_eq!(
+            runs(answers(root, &to_be, true)),
+            [
+                "Cargo.lock fetch --locked",
+                "package-lock.json ci",
+                "pnpm-lock.yaml install --frozen-lockfile",
+                "uv.lock sync --locked",
+            ]
+        );
+    }
+
+    #[test]
+    fn cargo_waits_for_a_member_that_is_not_there() {
+        let (dir, to_be) = weave();
+        std::fs::write(
+            to_be.join("Cargo.toml"),
+            format!("[workspace]\nmembers = [\"{LIB}\", \"github/acme/gone\"]\n"),
+        )
+        .unwrap();
+        let project = ProjectName::new("demo").unwrap();
+        let (session, detected) = (WorkspaceSession::new(dir.path()), HashMap::new());
+        let manifest = Manifest::from_toml_str(&format!(
+            "history = \"linear\"\n[repositories.\"{LIB}\"]\ntype = \"git\"\nurl = \
+             \"https://example.invalid/acme/lib.git\"\nbranch = \"main\"\nrole = \"owned\"\n"
+        ))
+        .unwrap();
+        let base = IntegrationContextBase::new(&session, &project, &detected, None);
+        let base = base.rehearsed_in(&to_be);
+        let config = Default::default();
+
+        let answer = CargoWorkspace.install(&base.build_context(&config, &manifest));
+
+        assert!(
+            matches!(&answer, Ok(Install::Waits(said)) if said.contains("github/acme/gone")),
+            "{answer:?}"
+        );
+    }
 }

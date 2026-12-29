@@ -30,6 +30,10 @@ pub trait Integration {
     fn deactivate(&self, root: &Path) -> anyhow::Result<()>;
     fn check(&self, ctx: &IntegrationContext) -> anyhow::Result<Vec<Issue>>;
 
+    fn install(&self, _ctx: &IntegrationContext) -> anyhow::Result<Install> {
+        Ok(Install::Nothing)
+    }
+    fn require_tool_release(&self) -> anyhow::Result<()> { Ok(()) }
     fn activate_hook(&self, _ctx: &IntegrationContext) -> anyhow::Result<HookOutcome> {
         Ok(HookOutcome::Done)
     }
@@ -103,12 +107,19 @@ defense, never the only report.
   Loading `rwv.toml` reads every table through it and refuses a key `T` does
   not take, at any depth; its keys are `settings_schema().keys()`. The
   default, `SettingsSchema::NONE`, means only the framework's keys parse.
+- **`install`** — what the install hook has the tool do, as a value: its
+  arguments, the lock it writes, what that lock is to hold first. It starts no
+  program and writes nothing, and it reads the project's files in
+  `ctx.output_dir()`, which may be a folder that holds them as they are to be.
+  A question to the tool itself, such as its release, belongs in
+  `require_tool_release`.
 - **`activate_hook`** — run install commands (`npm install`, `uv sync`,
-  `cargo fetch`) after the config files are in place. Run the tool through
-  `run_install_tool` (`src/integrations/mod.rs`), which looks it up once as a
+  `cargo fetch`) after the config files are in place: `run_asked_for` and
+  `install` (`src/integrations/mod.rs`) do what `Integration::install` answers.
+  The tool is looked up once as a
   `ToolProgram` (`src/tool_program.rs`: the `PATH` lookup, honoring `PATHEXT`
-  on Windows, whose absolute answer is also what is spawned) and returns
-  `None` when the program is not on `PATH`; return
+  on Windows, whose absolute answer is also what is spawned); where the program
+  is not on `PATH` they return
   `HookOutcome::ToolMissing(MissingTool::of::<Self>())` for that, and the
   runner reports it as a `tool-missing` warning while the other
   integrations' hooks still run. Only an integration that implements
