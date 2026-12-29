@@ -963,8 +963,8 @@ mod tests {
 
     /// A person at work once rwv and its git are gone. Answers whether the next
     /// command goes on all the same: in a run that was through, at a file once a
-    /// ref has moved or once the run was done with it, and at a ref the run had
-    /// moved itself, unless that took its log away.
+    /// ref has moved or once the run was done with it, at a linked checkout once it
+    /// had come or gone, and at a ref the run had moved itself, unless that took its log away.
     fn disturb(case: &Case, theirs: usize, at: &str) -> bool {
         let sides = case.sides();
         let refs = case.changes.iter().zip(&sides);
@@ -979,6 +979,7 @@ mod tests {
         };
         let was_put = match &case.changes[theirs] {
             Change::Checkout(it) => was_put(&it.at.0),
+            Change::Linked(it) => it.sides.at.0.exists() != it.is_taken_away(),
             _ => false,
         };
         let change = &case.changes[theirs];
@@ -990,9 +991,10 @@ mod tests {
             _ if through => true,
             Change::Ref(it) => sides[theirs] == Side::To && it.to.is_some(),
             Change::Checkout(_) => moved || was_put,
+            Change::Linked(_) => was_put,
             Change::File(_) | Change::Part(_) => moved || sides[theirs] == Side::To,
             // What stands in none of its places closes no way.
-            Change::Clone(_) | Change::Linked(_) | Change::Bits(_) => true,
+            Change::Clone(_) | Change::Bits(_) => true,
         }
     }
 
