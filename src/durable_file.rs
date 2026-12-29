@@ -12,9 +12,11 @@
 //! both the bytes and the directory entry in the page cache: a power loss can
 //! lose either, and ext4's delayed-allocation flush on rename-over-an-existing
 //! file is a heuristic, not a guarantee. The workweave index is the sharp
-//! case — a workweave it records is addressed by name from then on, and git
-//! fsyncs the loose ref it writes beside it, so a cached index entry leaves a
-//! workweave on disk that no verb can find.
+//! case — a workweave it records is addressed by name from then on. Git does
+//! not fsync the loose refs it writes by default, so a ref may be lost to a
+//! power loss; the entry may not, because it is the only record that names the
+//! workweave: a lost ref leaves a listed name a verb can clean up, a lost entry
+//! leaves a workweave on disk that no verb can find.
 //!
 //! ## What a refinement gives up
 //!
@@ -160,11 +162,17 @@ fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, Cla
     loop {
         attempts += 1;
         let waited = attempts > 1;
-        let created = match create_new(path, holder.as_bytes()) {
-            Ok(()) => true,
-            Err(CreateNewError::AlreadyExists) => false,
-            Err(CreateNewError::Io(e)) => return Err(ClaimError::Io(e)),
-            Err(CreateNewError::NoExclusivePublish(e)) => return Err(ClaimError::Refused(e)),
+        let created = if std::fs::symlink_metadata(path).is_ok() {
+            false
+        } else {
+            match create_new(path, holder.as_bytes()) {
+                Ok(()) => true,
+                Err(CreateNewError::AlreadyExists) => false,
+                Err(CreateNewError::Io(e)) => return Err(ClaimError::Io(e)),
+                Err(CreateNewError::NoExclusivePublish(e)) => {
+                    return Err(ClaimError::Refused(e))
+                }
+            }
         };
         match std::fs::OpenOptions::new().write(true).open(path) {
             Ok(file) => {
@@ -1751,6 +1759,25 @@ mod tests {
             "a holder queued behind others must wait its turn, not refuse"
         );
         assert!(!path.exists());
+    }
+
+    /// A claim that stands is looked at, not tried for: waiting beside it
+    /// writes no temp and asks for no fsync.
+    #[test]
+    fn a_waiter_asks_for_no_fsync_and_leaves_no_temp_while_a_claim_stands() {
+        let tmp = crate::tempdir().unwrap();
+        let path = tmp.path().join("claim");
+        let held = claim(&path).unwrap();
+        let before = SYNCS.with(|n| n.get());
+        let refused = claim_within(&path, std::time::Duration::from_millis(100));
+        assert!(matches!(refused, Err(ClaimError::Held(_))), "{refused:?}");
+        assert_eq!(
+            SYNCS.with(|n| n.get()) - before,
+            0,
+            "a waiter must not flush while a claim stands"
+        );
+        assert_eq!(leftover_temps(tmp.path()), Vec::<String>::new());
+        held.release().unwrap();
     }
 
     /// A holder that stalls past the wait while it holds its claim's lock is

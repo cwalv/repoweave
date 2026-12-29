@@ -184,6 +184,13 @@ written. One that fails is named with the line that runs it again, and the exit 
 0. If the command is killed before the hook has ended, the next `rwv` command there names it
 and doesn't run it.
 
+### Fixed: a command that waits for another's claim no longer slows it down
+
+A command waiting for a claim another holds wrote and flushed a claim file of its own at
+every poll, and only then found that one stood; with three commands at once in one weave
+that was up to some 900 ms of flushing a run, and it slowed the one waited for. Now it looks
+first, and writes only where no claim stands.
+
 ### Fixed: a submodule whose `post-checkout` hook fails stays checked out
 
 Where `rwv` checks out a submodule in a workweave from what the clone has, a `post-checkout`
