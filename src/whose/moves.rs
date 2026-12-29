@@ -151,8 +151,9 @@ pub(crate) fn judged(
         }));
     }
     for in_the_way in held.iter_mut().filter(|h| h.why == HeldWhy::InTheWay) {
-        if let Some(place) = first_non_folder(dir, &in_the_way.path) {
-            in_the_way.path = place;
+        let link = first_non_folder(dir, &in_the_way.path).filter(|at| dir.join(at).is_symlink());
+        if let Some(link) = link {
+            in_the_way.path = link;
         }
     }
     held.sort_by(|a, b| a.path.cmp(&b.path));
