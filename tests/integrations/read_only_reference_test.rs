@@ -916,7 +916,7 @@ fn the_advised_set_role_clears_the_disagreement_and_settles_the_clone_read_only(
 }
 
 #[test]
-fn a_settle_that_failed_is_retried_by_the_doctor_fix_the_verb_names() {
+fn a_set_role_that_cannot_settle_the_files_writes_nothing_and_goes_through_once_it_can() {
     let tmp = common::tempdir().unwrap();
     let weave = make_weave(tmp.path());
     make_read_only(&weave.reference);
@@ -928,24 +928,23 @@ fn a_settle_that_failed_is_retried_by_the_doctor_fix_the_verb_names() {
         std::fs::Permissions::from_mode(dir_mode & !0o222),
     )
     .unwrap();
+    let manifest = weave
+        .primary
+        .join("projects")
+        .join(PROJECT)
+        .join("rwv.toml");
+    let before = std::fs::read(&manifest).unwrap();
 
     let out = run(&["member", "set-role", REF_PATH, "owned"], &weave.primary);
     let report = describe(&out);
     std::fs::set_permissions(&weave.reference, std::fs::Permissions::from_mode(dir_mode)).unwrap();
+
     assert!(!out.status.success(), "{report}");
-    assert!(
-        report.contains("could not be settled for it; `rwv doctor --fix` retries"),
-        "{report}"
-    );
+    assert!(report.contains("nothing was written"), "{report}");
+    assert_eq!(std::fs::read(&manifest).unwrap(), before, "{report}");
+    assert_read_only(&weave.reference, "after the refused change");
 
-    let advised = common::assert_advised_repair_clears(
-        &weave.primary,
-        "member-permissions",
-        "rwv doctor --all --fix",
-        &[],
-        &weave.primary,
-    );
+    succeed(&["member", "set-role", REF_PATH, "owned"], &weave.primary);
 
-    assert_eq!(advised, "rwv doctor --all --fix");
-    assert_writable(&weave.reference, "after the advised doctor --fix");
+    assert_writable(&weave.reference, "after the same line again");
 }

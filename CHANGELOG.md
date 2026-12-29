@@ -100,7 +100,6 @@ output says so. A role that stands already still settles the member's files and 
 generated files anew; it no longer says how many files it settled. A file you edit in the
 member while an install hook runs stays writable and is named; the commit is made. If somebody
 sets the role to something else meanwhile, theirs stays and nothing is committed, exit 3.
-A file that each weave makes for itself is now also made where none stands yet.
 
 ### Changed: `rwv member set-recurse-submodules` writes all of its change or none
 

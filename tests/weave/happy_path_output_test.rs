@@ -181,7 +181,7 @@ fn push_says_the_entry_change_it_reports_is_published_by_it() {
 }
 
 #[test]
-fn member_set_role_reports_the_change_then_the_commit() {
+fn member_set_role_reports_the_commit_then_the_change() {
     let (weave, _) = weave();
     let app = member_path(&weave, "app");
     let (_, stderr) = run(&weave.primary, &["member", "set-role", &app, "dependency"]);
@@ -190,5 +190,5 @@ fn member_set_role_reports_the_change_then_the_commit() {
         &format!("Changed the role of '{app}' from owned to dependency"),
     );
     let committed = position(&stderr, "Committed ");
-    assert!(changed < committed, "{stderr}");
+    assert!(committed < changed, "{stderr}");
 }
