@@ -156,7 +156,7 @@ mod tests {
         for goes in BOTH {
             let (_dir, weave) = ready(goes);
             let writes = "n=0; while [ $n -lt 20000 ] && : > out-$n; do n=$((n+1)); done";
-            let mut server = std::process::Command::new("sh");
+            let mut server = crate::test_env::command("sh");
             server
                 .args(["-c", writes])
                 .stderr(std::process::Stdio::null());
