@@ -204,22 +204,30 @@ impl Ended {
 /// A change of an entry's that lies within this weave. Of a copied weave an entry names
 /// the stores of the first, so only [`Writer::within_reach`] makes one.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Reached(Change);
+pub struct Reached {
+    change: Change,
+    /// How many changes of its entry come before it.
+    nth: usize,
+}
 
 impl Reached {
     pub fn change(&self) -> &Change {
-        &self.0
+        &self.change
     }
 
     pub(crate) fn into_change(self) -> Change {
-        self.0
+        self.change
+    }
+
+    pub(crate) fn nth(&self) -> usize {
+        self.nth
     }
 
     /// The same, with the files of a checkout writable or not as its role has them by
     /// now.
     #[must_use]
     pub fn by_role(mut self, bit: WriteBit) -> Self {
-        match &mut self.0 {
+        match &mut self.change {
             Change::Checkout(it) => it.bit = bit,
             Change::Linked(it) => it.bit = bit,
             Change::Bits(it) => it.sides.from = bit,
@@ -572,7 +580,7 @@ impl<'a> Writer<'a> {
     /// weave or of a store that is gone.
     pub fn within_reach(&self, entry: &Entry) -> (Vec<Reached>, Vec<NotBack>) {
         let (mut reached, mut out_of_reach) = (Vec::new(), Vec::new());
-        for change in entry.changes() {
+        for (nth, change) in entry.changes().iter().enumerate() {
             let why = match change {
                 Change::File(it) => Ok(self.of_another_weave(entry, &it.sides.at.path())),
                 Change::Ref(it) => self.store_out_of_reach(entry, &it.at.store().0),
@@ -593,7 +601,7 @@ impl<'a> Writer<'a> {
                     why: WhyNotBack::OutOfReach(why),
                 }),
                 // What can't be read is asked again, and says so then.
-                Ok(None) | Err(_) => reached.push(Reached(change)),
+                Ok(None) | Err(_) => reached.push(Reached { change, nth }),
             }
         }
         (reached, out_of_reach)

@@ -10,6 +10,7 @@ use crate::vcs::{CommitId, OnCommit, Place, Places, Stages};
 use crate::whose::change::{CheckoutAt, RefAt};
 use crate::whose::facts::Unread;
 use crate::writer::Reached;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -121,7 +122,8 @@ impl From<Unread> for WhyNotBack {
 /// thing stands already as it did before.
 pub(super) type Judged<C> = Result<Option<(Change<C>, Vec<Left>)>, WhyNotBack>;
 
-/// What takes changes back in one plan, those of write bits last.
+/// What takes changes back in one plan: what came last goes first, or a folder that two
+/// of them made isn't empty when the one that made it goes. Write bits are last.
 #[derive(Debug)]
 pub(super) struct Back<C> {
     pub(super) changes: Vec<Change<C>>,
@@ -168,13 +170,12 @@ pub(super) fn all<C: LeadsTo>(
     });
     let mut come: BTreeSet<CheckoutAt> = brought.flatten().collect();
     let mut stay = BTreeMap::new();
-    let mut back = Back {
-        changes: Vec::new(),
-        left: Vec::new(),
-        not_back: Vec::new(),
-    };
+    let mut changes: Vec<(_, Change<C>)> = Vec::new();
+    let (mut left, mut not_back) = (Vec::new(), Vec::new());
     for of in taken {
-        let others = beside.iter().chain(&back.changes);
+        let others = beside
+            .iter()
+            .chain(changes.iter().map(|(_, change)| change));
         let judged = match of.change() {
             Change::Linked(it) => {
                 let judged = linked::back(asking, it, &moves);
@@ -219,17 +220,23 @@ pub(super) fn all<C: LeadsTo>(
         };
         match judged {
             Ok(None) => {}
-            Ok(Some((change, left))) => {
-                back.changes.push(change);
-                back.left.extend(left);
+            Ok(Some((change, named))) => {
+                let is_bits = matches!(change, Change::Bits(_));
+                changes.push(((is_bits, Reverse(of.nth())), change));
+                left.extend(named);
             }
             Err(why) => {
                 let change = of.into_change();
-                back.not_back.push(NotBack { change, why });
+                not_back.push(NotBack { change, why });
             }
         }
     }
-    back
+    changes.sort_by_key(|(order, _)| *order);
+    Back {
+        changes: changes.into_iter().map(|(_, change)| change).collect(),
+        left,
+        not_back,
+    }
 }
 
 fn goes<C>(change: Change<C>) -> Judged<C> {
@@ -495,7 +502,41 @@ mod tests {
             };
             looks.insert(file, says);
         }
+        let mut folders = vec![weave.dir.clone()];
+        while let Some(folder) = folders.pop() {
+            let inside = std::fs::read_dir(&folder).unwrap();
+            let inside: Vec<_> = inside.map(|entry| entry.unwrap()).collect();
+            if inside.is_empty() {
+                looks.insert(folder, "an empty folder".to_owned());
+            }
+            let below = inside.iter().filter(|entry| entry.file_name() != ".git");
+            let below = below.filter(|entry| entry.file_type().unwrap().is_dir());
+            folders.extend(below.map(std::fs::DirEntry::path));
+        }
+        // Where the writer keeps what a run is in the middle of.
+        looks.remove(&weave.dir.join(".rwv-entries"));
         looks
+    }
+
+    #[test]
+    fn what_came_last_goes_first_in_whatever_order_it_is_asked_for() {
+        let (_dir, weave) = made();
+        let plan = weave.plan_of_all(&[Kind::Ref, Kind::File, Kind::Checkout, Kind::Config]);
+        write(&weave, &plan);
+        let mut came = last(&weave.writer(), &weave);
+        let things =
+            |changes: &[Change]| -> Vec<Thing> { changes.iter().map(Change::thing).collect() };
+        let mut expected = things(plan.changes());
+        expected.reverse();
+        for _ in 0..2 {
+            let undo = weave.plan(|draft| {
+                for change in &came {
+                    draft.takes_back(change.clone());
+                }
+            });
+            assert_eq!(things(undo.changes()), expected);
+            came.reverse();
+        }
     }
 
     #[test]
