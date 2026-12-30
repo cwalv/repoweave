@@ -169,6 +169,14 @@ and the output names that same line.
 - Where the project's folder is a link to a repository elsewhere, the command is refused and
   nothing changes. Run it in the weave that has the repository.
 
+### Fixed: `rwv member remove --delete` keeps what you made in the clone while it ran
+
+`--delete` looks at the clone before it writes, and once more before it deletes. The second
+look passed over what `git status` doesn't show: an ignored file such as `.env`, an edit under
+`skip-worktree`, a hook, a setting, a tag, a commit that only the reflog names. Made between
+the two looks, such a thing went with the clone, exit 0. Now the clone stays, the output says
+that it changed after it was judged, exit 3.
+
 ### Changed: `rwv integration` makes one commit, after its tools have run
 
 `rwv integration set-enabled`, `swap` and `set` wrote `rwv.toml` and the generated files,
