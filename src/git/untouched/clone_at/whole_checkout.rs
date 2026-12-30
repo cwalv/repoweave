@@ -122,7 +122,7 @@ impl WholeCheckouts for GitVcs {
             submodules,
             holds: AllInIt {
                 files,
-                index,
+                index: Some(index),
                 outputs,
             },
         }))
@@ -294,7 +294,7 @@ fn bit_of(at: &Path, listed: &[u8]) -> Result<WriteBit, VcsError> {
 
 /// Every name in the folder and in the record, but for what leads the two to each
 /// other and what git writes there for itself.
-fn checkout_files(
+pub(super) fn checkout_files(
     folder: &Path,
     record: &Path,
     outputs: &BTreeSet<TreePath>,

@@ -53,16 +53,16 @@ impl StoreSeen {
 pub struct AllInIt {
     /// Of every file but the index, what a fetch notes, and what is in `outputs`.
     pub(crate) files: String,
-    pub(crate) index: IndexAsRead,
+    /// `None` of a folder that is neither.
+    pub(crate) index: Option<IndexAsRead>,
     /// What tools write there again, each told by its name alone.
     pub(crate) outputs: BTreeSet<TreePath>,
 }
 
 impl PartialEq for AllInIt {
     fn eq(&self, other: &Self) -> bool {
-        self.files == other.files
-            && self.index.lists == other.index.lists
-            && self.outputs == other.outputs
+        let lists = |it: &Self| it.index.as_ref().map(|index| index.lists.clone());
+        self.files == other.files && lists(self) == lists(other) && self.outputs == other.outputs
     }
 }
 
@@ -74,6 +74,15 @@ pub struct IndexAsRead {
     /// Its length and when it was written, `None` where none stands.
     pub(crate) stood: Option<String>,
     pub(crate) lists: String,
+}
+
+/// What in a folder that is no clone has it stay where it changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HeldBy {
+    AnythingInIt,
+    /// It was declared to go, whatever is in it but these.
+    Repositories,
 }
 
 /// Whether what tools write is gone through for a repository that somebody has in
@@ -167,6 +176,17 @@ pub trait WholeClones {
 
     /// Whether the clone, which is at `at` now, has in it what it had.
     fn still_holds(&self, at: &Path, was: &AllInIt, outputs: Outputs) -> Result<bool, VcsError>;
+
+    /// The folder at `at`, which isn't a repository itself.
+    fn folder_at(&self, at: &Path, held_by: HeldBy) -> Result<AtPlace, VcsError>;
+
+    /// Whether the folder, which is at `at` now, has in it what it had.
+    fn folder_still_holds(
+        &self,
+        at: &Path,
+        was: &AllInIt,
+        held_by: HeldBy,
+    ) -> Result<bool, VcsError>;
 
     /// What is still to be written once a folder that stood at `stood` stands at
     /// `stands`: that of a clone, or, where the `store` stays elsewhere, that of a

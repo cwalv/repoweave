@@ -10,8 +10,8 @@ use crate::git::{git_dir_link, module_stores, GitDirLink, GIT_DIR_ENTRY_NAME};
 use crate::path_spelling::{weave_relative, wire_path, CanonicalPath};
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    AllInIt, AtPlace, CloneSeen, IndexAsRead, LinkText, Linked, LinkedAt, Look, Outputs, StoreSeen,
-    VcsError, WholeClones,
+    AllInIt, AtPlace, CloneSeen, HeldBy, IndexAsRead, LinkText, Linked, LinkedAt, Look, Outputs,
+    StoreSeen, VcsError, WholeClones,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::PathTexts;
@@ -23,6 +23,7 @@ use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
+mod folder;
 mod whole_checkout;
 
 pub(in crate::git) use whole_checkout::only_there;
@@ -150,6 +151,19 @@ impl WholeClones for GitVcs {
         // A checkout that goes with it lies aside by then, and one that comes with it still does.
         let files = clone_files(at, &was.outputs, outputs, &BTreeSet::new())?;
         is_still(at, &store_path_in(at), files, was)
+    }
+
+    fn folder_at(&self, at: &Path, held_by: HeldBy) -> Result<AtPlace, VcsError> {
+        folder::at(at, held_by)
+    }
+
+    fn folder_still_holds(
+        &self,
+        at: &Path,
+        was: &AllInIt,
+        held_by: HeldBy,
+    ) -> Result<bool, VcsError> {
+        Ok(folder::files_in(at, held_by)?.as_ref() == Ok(&was.files))
     }
 
     fn links_to_write(
@@ -379,7 +393,7 @@ fn clone_holds(
     let files = clone_files(clone, &outputs, Outputs::Searched, beside)?;
     Ok(files.map(|files| AllInIt {
         files,
-        index,
+        index: Some(index),
         outputs,
     }))
 }
@@ -413,8 +427,10 @@ fn is_still(folder: &Path, own: &Path, files: Files, was: &AllInIt) -> Result<bo
     if files.as_ref() != Ok(&was.files) {
         return Ok(false);
     }
-    Ok(index_stands(own)? == was.index.stood
-        || digest(&listed_in(folder, None)?) == was.index.lists)
+    let Some(index) = &was.index else {
+        return Ok(true);
+    };
+    Ok(index_stands(own)? == index.stood || digest(&listed_in(folder, None)?) == index.lists)
 }
 
 /// What git ignores in the checkout at `folder` under one of `names`.
@@ -513,9 +529,9 @@ fn walk(all: &mut Sha256, part: &Part<'_>) -> Result<Walked, VcsError> {
         entries.sort_by_key(std::fs::DirEntry::file_name);
         for entry in entries {
             let at = entry.path();
-            let tells = match is_searched {
-                true => Tells::Repositories,
-                false => (part.told)(&at),
+            let tells = match (part.told)(&at) {
+                Tells::All if is_searched => Tells::Repositories,
+                tells => tells,
             };
             if tells == Tells::Nothing {
                 continue;
@@ -535,6 +551,9 @@ fn walk(all: &mut Sha256, part: &Part<'_>) -> Result<Walked, VcsError> {
                 if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                     if disk_of(&at).is_ok_and(|other| other != disk) {
                         return stays(format!("another disk is mounted in it at {}", at.display()));
+                    }
+                    if is_closed_by_another(&at) {
+                        return stays(of_another_user(&at));
                     }
                     folders.push((at, true));
                 }
@@ -561,6 +580,9 @@ fn walk(all: &mut Sha256, part: &Part<'_>) -> Result<Walked, VcsError> {
             if meta.is_dir() {
                 if disk_of(&at)? != disk {
                     return stays(format!("another disk is mounted in it at {}", at.display()));
+                }
+                if tells == Tells::All && is_closed_by_another(&at) {
+                    return stays(of_another_user(&at));
                 }
                 folders.push((at.clone(), false));
             }
@@ -600,6 +622,26 @@ fn disk_of(at: &Path) -> Result<Option<u64>, VcsError> {
     use std::os::unix::fs::MetadataExt;
     let meta = at.symlink_metadata().map_err(read_failed(at))?;
     Ok(Some(meta.dev()))
+}
+
+fn of_another_user(at: &Path) -> String {
+    let at = at.display();
+    format!("the folder {at} belongs to another user, who lets nobody else delete what is in it")
+}
+
+/// The owner of a folder can open it, whatever its mode says.
+#[cfg(unix)]
+fn is_closed_by_another(at: &Path) -> bool {
+    use nix::unistd::{access, AccessFlags};
+    use std::os::unix::fs::MetadataExt;
+    let of = at.symlink_metadata().map(|meta| meta.uid());
+    of.is_ok_and(|of| of != crate::test_pause::effective_uid())
+        && access(at, AccessFlags::all()).is_err()
+}
+
+#[cfg(not(unix))]
+fn is_closed_by_another(_: &Path) -> bool {
+    false
 }
 
 /// A disk mounted in a folder is a link of its own kind there, which no walk

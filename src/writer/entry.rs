@@ -1306,10 +1306,10 @@ mod tests {
     fn holds() -> AllInIt {
         AllInIt {
             files: "all".to_owned(),
-            index: IndexAsRead {
+            index: Some(IndexAsRead {
                 stood: Some("then".to_owned()),
                 lists: "these".to_owned(),
-            },
+            }),
             outputs: ["target".into(), "web/node_modules".into()].into(),
         }
     }
