@@ -169,7 +169,7 @@ Each flush, with its reason:
 
 | When | What | Without it |
 |---|---|---|
-| with the entry's own text, before that has its name (`Run::needed`, `src/writer/flushes.rs`) | the folders aside with all in them, the files and indexes that are to go, git's lock files, which have the new value of each ref since *prepare*, the locks on indexes, the records of checkouts that were made, what holds the commits, and the objects of those that git wrote each to a file of its own | the entry can go neither on nor back |
+| with the entry's own text, before that has its name (`Run::needed`, `src/writer/flushes.rs`) | the folders aside with all in them, the files and indexes that are to go, git's lock files, which have the new value of each ref since *prepare*, the locks on indexes, the records of checkouts that were made, what holds the commits, and the objects of those that this run made, but on Linux | the entry can go neither on nor back |
 | the name of the entry | its folder | nothing tells of what follows |
 | before the entry ends (`Run::moved`) | every place it names, whichever run moved it, the folders of those, and what is to hold the ended entry | an entry that is gone, and a change it counted that is gone too |
 | before a new index or a git config comes to its place | that text, the copy of what stood, and the lock's text | an empty file under a name git reads; for an index what was staged goes with it |

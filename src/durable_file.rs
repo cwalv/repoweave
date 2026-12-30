@@ -145,6 +145,9 @@ impl ClaimFile {
 /// claim. Only where nothing shows it running, its lock free or the
 /// filesystem without locks, does the wait end [`CLAIM_WAIT`] after it was
 /// last seen running.
+///
+/// Nothing of it is forced to disk: a claim counts while its process runs, and none
+/// outlives a power loss.
 pub(crate) fn claim(path: &Path) -> Result<ClaimFile, ClaimError> {
     claim_within(path, CLAIM_WAIT)
 }
@@ -164,7 +167,8 @@ fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, Cla
         let created = if std::fs::symlink_metadata(path).is_ok() {
             false
         } else {
-            match create_new(path, holder.as_bytes()) {
+            let native = Publisher::native_at(path);
+            match create_new_forcing(native, path, holder.as_bytes(), Flush::Nothing) {
                 Ok(()) => true,
                 Err(CreateNewError::AlreadyExists) => false,
                 Err(CreateNewError::Io(e)) => return Err(ClaimError::Io(e)),
@@ -430,7 +434,7 @@ enum Flush<'n> {
     EverythingAfter(&'n BTreeSet<PathBuf>),
     /// The temp's bytes alone.
     Contents,
-    /// Nothing: the file is discarded unread.
+    /// Nothing: no reader needs it after a power loss.
     Nothing,
 }
 
@@ -1122,6 +1126,8 @@ fn staged_temp(
         .unwrap_or_else(|| "durable-file".to_owned());
     let serial = TMP_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp_path = parent_of(path).join(temp_name(&file_name, serial));
+    #[cfg(test)]
+    STAGED.with(|n| n.set(n.get() + 1));
     let deadline = std::time::Instant::now() + CLAIM_WAIT;
     loop {
         match open_held(&tmp_path, lock) {
@@ -1266,6 +1272,8 @@ thread_local! {
     /// How many times this thread asked for something to be on the disk, whether
     /// or not a test build turned that off.
     pub(crate) static SYNCS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// How many temps this thread wrote.
+    static STAGED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(all(test, unix))]
@@ -1972,31 +1980,66 @@ mod tests {
         assert!(!path.exists());
     }
 
-    /// A claim that stands is looked at, not tried for: waiting beside it
-    /// writes no temp and asks for no fsync, so a waiter flushes only for the
-    /// claim it finally takes.
+    /// Whether a test build turned flushes off or not.
     #[test]
-    fn a_waiter_asks_for_no_fsync_while_a_claim_stands() {
+    fn whatever_stands_at_a_path_is_flushed_or_passed_by_and_keeps_its_mode() {
         let tmp = crate::tempdir().unwrap();
-        let one_claim = syncs_during(|| {
-            claim(&tmp.path().join("alone")).unwrap().release().unwrap();
-        });
+        let at = |name: &str| tmp.path().join(name);
+        for name in ["one", "read-only", "folder/two"] {
+            std::fs::create_dir_all(at(name).parent().unwrap()).unwrap();
+            std::fs::write(at(name), name).unwrap();
+        }
+        let meta = at("read-only").metadata().unwrap();
+        crate::settle::set_writable(&at("read-only"), &meta, false).unwrap();
+        let mut all = [
+            "one",
+            "read-only",
+            "folder",
+            "folder/two",
+            "gone",
+            "one/below",
+        ]
+        .to_vec();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::os::unix::fs::symlink("nowhere", at("link")).unwrap();
+            std::fs::write(at("closed"), "").unwrap();
+            let closed = std::fs::Permissions::from_mode(0o000);
+            std::fs::set_permissions(at("closed"), closed).unwrap();
+            all.extend(["link", "closed"]);
+        }
+        flush_each(&all.iter().map(|name| at(name)).collect()).unwrap();
+        flush_each(&BTreeSet::from([at("one")])).unwrap();
+        flush_each(&BTreeSet::new()).unwrap();
+        assert!(at("read-only").metadata().unwrap().permissions().readonly());
+        assert_eq!(std::fs::read(at("read-only")).unwrap(), b"read-only");
+    }
+
+    #[test]
+    fn a_claim_forces_nothing_to_disk() {
+        let tmp = crate::tempdir().unwrap();
+        let taken = || claim(&tmp.path().join("claim")).unwrap().release().unwrap();
+        assert_eq!(syncs_during(taken), 0);
+    }
+
+    /// A claim that stands is looked at, not tried for: a waiter stages a file only
+    /// for the claim it finally takes.
+    #[test]
+    fn a_waiter_writes_nothing_while_a_claim_stands() {
+        let tmp = crate::tempdir().unwrap();
         let path = tmp.path().join("claim");
         let held = claim(&path).unwrap();
-        let (taken, waiter_syncs) = std::thread::scope(|s| {
+        let (taken, staged) = std::thread::scope(|s| {
             let waiter = s.spawn(|| {
-                let mut taken = None;
-                let syncs = syncs_during(|| taken = Some(claim(&path).unwrap()));
-                (taken.unwrap(), syncs)
+                let taken = claim(&path).unwrap();
+                (taken, STAGED.with(|n| n.get()))
             });
             std::thread::sleep(std::time::Duration::from_millis(200));
             held.release().unwrap();
             waiter.join().unwrap()
         });
-        assert_eq!(
-            waiter_syncs, one_claim,
-            "a waiter flushed while a claim stood"
-        );
+        assert_eq!(staged, 1, "a waiter wrote while a claim stood");
         assert_eq!(leftover_temps(tmp.path()), Vec::<String>::new());
         taken.release().unwrap();
     }

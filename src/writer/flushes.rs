@@ -276,12 +276,15 @@ fn aside_of(piece: &Piece, id: &str) -> Option<Aside> {
 
 #[cfg(all(test, unix))]
 pub(super) mod tests {
-    use crate::durable_file::SEES_FLUSHES;
+    use crate::durable_file::{SEES_FLUSHES, SYNCS};
+    use crate::plan::linked::{NewCheckout, On};
     use crate::plan::{Change, OfCheckout, Plan};
+    use crate::vcs::{CommitId, WriteBit};
+    use crate::whose::change::CheckoutAt;
     use crate::writer::effects::Watch;
     use crate::writer::entry::DIR;
     use crate::writer::heads::tests::{Stage, Way as Turn};
-    use crate::writer::on_disk::sample::{git, made, Kind, Side, Weave};
+    use crate::writer::on_disk::sample::{git, made, text, Kind, Side, Weave};
     use crate::writer::{Way, CLAIM};
     use std::cell::{Cell, RefCell};
     use std::collections::{BTreeMap, BTreeSet};
@@ -816,6 +819,49 @@ pub(super) mod tests {
                 "{kind:?}: {cut:?}"
             );
         }
+    }
+
+    /// How often the drive is asked, by what a run does and never by how much.
+    #[test]
+    fn many_files_or_checkouts_ask_for_no_more_flushes_than_one() {
+        let asked = |weave: &Weave, plan: &Plan| {
+            let before = SYNCS.with(|n| n.get());
+            let went = weave.writer().write(plan, &weave.typed("write"));
+            went.this.unwrap().unwrap();
+            SYNCS.with(|n| n.get()) - before
+        };
+        let files = |count: usize| {
+            let (_dir, weave) = made();
+            let plan = weave.plan(|draft| {
+                for n in 0..count {
+                    draft.writes(weave.file(&format!("new{n}")), text("new"));
+                }
+            });
+            asked(&weave, &plan)
+        };
+        let checkouts = |count: usize| {
+            let (_dir, weave) = made();
+            let plan = weave.plan(|draft| {
+                for clone in ["b", "keeps", "c"].into_iter().take(count) {
+                    draft.makes_checkout(NewCheckout {
+                        at: CheckoutAt(weave.dir.join("fresh").join(clone)),
+                        on: On::None(weave.store(clone), stands(&weave, clone)),
+                        bit: WriteBit::Writable,
+                        submodules: false,
+                    });
+                }
+            });
+            asked(&weave, &plan)
+        };
+        // All it needs with its text, its name, and all it moved. A checkout has the
+        // note of what is laid besides.
+        assert_eq!([files(1), files(3)], [3, 3]);
+        assert_eq!([checkouts(1), checkouts(3)], [4, 4]);
+    }
+
+    fn stands(weave: &Weave, clone: &str) -> CommitId {
+        let head = git(&weave.dir.join(clone), &["rev-parse", "HEAD"]);
+        CommitId::parse(&head).unwrap()
     }
 
     fn none(mut faults: BTreeMap<String, Vec<String>>) {
