@@ -195,21 +195,26 @@ pub(crate) fn tell_all_ended(writer: &Writer<'_>, all: &[Ended]) {
 }
 
 fn tell_owed(run: &str, owed: &[&After]) {
-    eprintln!("rwv: {run} was cut short; what it wrote stands, and not all that comes after it:");
+    eprint!("{}", said_of_owed(run, owed));
+}
+
+fn said_of_owed(run: &str, owed: &[&After]) -> String {
+    let mut said = format!(
+        "rwv: {run} was cut short; what it wrote stands, and not all that comes after it:\n"
+    );
     for After { act, did } in owed {
         let (Did::Not(why) | Did::Unknown(why)) = did else {
             continue;
         };
-        eprintln!("  {act}: {}", address::hidden(why));
+        said += &format!("  {act}: {}\n", address::hidden(why));
     }
-    tell_lines(owed);
+    said + &said_to_type(owed)
 }
 
-fn tell_lines(owed: &[&After]) {
+fn said_to_type(owed: &[&After]) -> String {
     let lines: BTreeSet<&str> = owed.iter().map(|it| it.act.by_hand.as_str()).collect();
-    for line in lines {
-        eprintln!("  to have it done:\n    {}", address::hidden(line));
-    }
+    let line = |line| format!("  to have it done:\n    {}\n", address::hidden(line));
+    lines.into_iter().map(line).collect()
 }
 
 /// Say which hooks of a command that is through didn't do what they were run for, and
@@ -217,16 +222,21 @@ fn tell_lines(owed: &[&After]) {
 pub(crate) fn tell_hooks(ended: &Ended) -> bool {
     let hook = |after: &&After| matches!(after.act.does, Does::Hook(_));
     let owed: Vec<&After> = ended.owed().filter(hook).collect();
-    for After { act, did } in &owed {
+    eprint!("{}", said_of_hooks(&owed));
+    let counts = |it: &&After| matches!(&it.act.does, Does::Hook(hook) if hook.call.counts());
+    owed.iter().any(counts)
+}
+
+fn said_of_hooks(owed: &[&After]) -> String {
+    let mut said = String::new();
+    for After { act, did } in owed {
         let (Did::Not(why) | Did::Unknown(why)) = did else {
             continue;
         };
         let why = address::hidden(why);
-        eprintln!("[warning] core: {act}: {why}; what the command did stands");
+        said += &format!("[warning] core: {act}: {why}; what the command did stands\n");
     }
-    tell_lines(&owed);
-    let counts = |it: &&After| matches!(&it.act.does, Does::Hook(hook) if hook.call.counts());
-    owed.iter().any(counts)
+    said + &said_to_type(owed)
 }
 
 /// Say how a run that was cut short was ended.
@@ -252,9 +262,9 @@ pub(crate) fn tell_left(ended: &Ended) {
     }
 }
 
-pub(crate) fn tell_stays(Left { thing, why }: &Left) {
-    let why = address::hidden(why);
-    eprintln!("[warning] core: {thing}: left as it stands: {why}");
+pub(crate) fn tell_stays(left: &Left) {
+    let Stays { named, why, .. } = Stays::of(left);
+    eprintln!("[warning] core: {named}: left as it stands: {why}");
     crate::exit_status::something_stays();
 }
 
@@ -276,7 +286,7 @@ impl Stays {
                 _ => None,
             },
             named: thing.to_string(),
-            why: why.clone(),
+            why: address::hidden(why).into_owned(),
         }
     }
 
@@ -307,7 +317,10 @@ impl Stays {
         Some(Self {
             at: None,
             named: "the note of what was done".to_owned(),
-            why: format!("it couldn't be kept, so nothing can be taken back by it: {why}"),
+            why: format!(
+                "it couldn't be kept, so nothing can be taken back by it: {}",
+                address::hidden(why)
+            ),
         })
     }
 
@@ -344,13 +357,14 @@ pub(crate) fn left_by(ended: &Ended) -> Vec<Stays> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plan::afterwards::Tool;
-    use crate::plan::{Bytes, Commit, Content, FileAt, Planned};
+    use crate::plan::afterwards::{Act, Hook, HookCall, Tool};
+    use crate::plan::back::{NotBack, WhyNotBack};
+    use crate::plan::{Between, Bytes, Change, Commit, Content, FileAt, Planned};
     use crate::tree_path::TreePath;
     use crate::vcs::RawRefName;
     use crate::whose::change::{BranchAt, CheckoutAt, EntryAt, PathAt, RefAt, RootAt, StoreAt};
     use crate::writer::on_disk::sample::git;
-    use crate::writer::Typed;
+    use crate::writer::{Kept, Typed};
 
     const LIB: &str = "github/acme/lib";
 
@@ -570,5 +584,55 @@ mod tests {
         meet(&weave.root, true).unwrap();
 
         assert_eq!(weave.open(), 0);
+    }
+
+    #[test]
+    fn nothing_that_is_said_of_a_run_has_a_password_in_it() {
+        const SAID: &str = "git can't reach https://a:made-up-password@h/x";
+        const HIDDEN: &str = "git can't reach https://***@h/x";
+        let store = StoreAt("lib/.git".into());
+        let branch = RawRefName::new("new");
+        let at = RefAt::Branch(BranchAt { store, branch });
+        let (from, to) = (None, None);
+        let not_back = NotBack {
+            change: Change::Ref(Between { at, from, to }),
+            why: WhyNotBack::Stays(SAID.to_owned()),
+        };
+        let stays = crate::writer::Stays {
+            id: "an-id".to_owned(),
+            was: None,
+            why: vec![SAID.to_owned()],
+            locked: None,
+            kept: Kept::AsFile {
+                file: "an-id.json".into(),
+                why: "no room".to_owned(),
+            },
+            still_aside: Vec::new(),
+        };
+        let left = Left {
+            thing: Thing::Checkout(CheckoutAt("lib".into())),
+            why: SAID.to_owned(),
+        };
+        let hook = |why: &str, by_hand: &str| After {
+            act: Act {
+                does: Does::Hook(Hook {
+                    at: CheckoutAt("lib".into()),
+                    call: HookCall::PostCommit,
+                }),
+                by_hand: by_hand.to_owned(),
+            },
+            did: Did::Not(why.to_owned()),
+        };
+        let (fails, to_type) = (hook(SAID, "a line"), hook("it failed", SAID));
+        let all = [
+            ("what can't go back", not_back.to_string()),
+            ("what a person ended", stays.to_string()),
+            ("what was left", Stays::of(&left).why),
+            ("what is owed", said_of_owed("a run", &[&fails])),
+            ("a hook", said_of_hooks(&[&fails])),
+            ("what to type", said_to_type(&[&to_type])),
+        ];
+        let bare = all.iter().filter(|(_, said)| !said.contains(HIDDEN));
+        assert_eq!(bare.collect::<Vec<_>>(), Vec::<&(&str, String)>::new());
     }
 }
