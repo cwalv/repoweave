@@ -1957,13 +1957,20 @@ next = 0
         Kind::ALL.iter().filter_map(first).collect()
     }
 
-    /// All but the clones that were taken away and the files whose text is kept
-    /// nowhere, which have no way back.
+    /// All but the clones that were taken away and what is kept nowhere, the text of a
+    /// file or the password of an address, which have no way back.
     pub(crate) fn that_go_back(changes: &[Change]) -> Vec<Change> {
         let is_for_good = |change: &Change| match change {
             Change::Clone(it) => it.is_taken_away(),
             Change::File(it) => it.sides.from.as_ref().is_some_and(Content::is_by_digest),
             Change::Record(_) => true,
+            Change::Part(it) => {
+                let mut texts = it.sides.from.iter().chain(&it.sides.to);
+                texts.any(|text| {
+                    let text = String::from_utf8_lossy(&text.0);
+                    crate::address::hidden(&text) != text
+                })
+            }
             _ => false,
         };
         let back = changes.iter().filter(|change| !is_for_good(change));

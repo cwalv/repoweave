@@ -7,6 +7,7 @@ use super::aside::Aside;
 use super::entry::{Entry, HeldByGit, How, Needs, TextToKeep, Unreadable};
 use super::{disk, listed_paths, records, refused, stuck, Became, Ended, NotWritten, Outcome, Run};
 use super::{Piece, Stands, Told, Way, Writer};
+use crate::address;
 use crate::plan::Left;
 use crate::vcs::VcsError;
 use crate::whose::change::StoreAt;
@@ -367,7 +368,7 @@ fn still_locked(git: &[HeldByGit]) -> Vec<PathBuf> {
 }
 
 /// How many are done, and each that isn't, a line each.
-pub(super) fn write_not_done(f: &mut fmt::Formatter<'_>, told: &[Told]) -> fmt::Result {
+pub(super) fn write_not_done(f: &mut impl fmt::Write, told: &[Told]) -> fmt::Result {
     let left: Vec<&Told> = told
         .iter()
         .filter(|told| matches!(told.became, Became::Left(_)))
@@ -393,7 +394,7 @@ pub(super) fn write_not_done(f: &mut fmt::Formatter<'_>, told: &[Told]) -> fmt::
 
 /// What a person can do about what stands in the way, and what then happens by
 /// itself.
-pub(super) fn write_way_on(f: &mut fmt::Formatter<'_>, told: &[Told]) -> fmt::Result {
+pub(super) fn write_way_on(f: &mut impl fmt::Write, told: &[Told]) -> fmt::Result {
     let blocked = told
         .iter()
         .filter_map(|told| Some((&told.thing, told.blocked.as_ref()?)));
@@ -422,6 +423,14 @@ pub(super) fn write_way_on(f: &mut fmt::Formatter<'_>, told: &[Told]) -> fmt::Re
 
 impl fmt::Display for Stays {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut said = String::new();
+        self.say(&mut said)?;
+        f.write_str(&address::hidden(&said))
+    }
+}
+
+impl Stays {
+    fn say(&self, f: &mut impl fmt::Write) -> fmt::Result {
         let (id, why) = (&self.id, self.why.join("; "));
         writeln!(f, "Entry {id} was ended with everything where it stands.")?;
         match &self.was {

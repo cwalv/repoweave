@@ -9,6 +9,7 @@ use super::aside::Aside;
 use super::entry::{Entry, How, Needs};
 use super::linked::Rest;
 use super::{checkout_of, disk, Became, Ended, Outcome, Run, Told, Typed, Way, Writer};
+use crate::address;
 use crate::git::store_path_in;
 use crate::liveness::{Running, Runs};
 use crate::plan::afterwards::{Act, Afterwards, AtRemote, Does, Ground, Hook, HookCall};
@@ -760,11 +761,8 @@ impl fmt::Display for After {
             Did::Unknown(why) => ("maybe not done", why),
         };
         let by_hand = &self.act.by_hand;
-        write!(
-            f,
-            "{}: {did}: {why}. `{by_hand}` does it, which wasn't tried here",
-            self.act
-        )
+        let said = format!("{did}: {why}. `{by_hand}` does it, which wasn't tried here");
+        write!(f, "{}: {}", self.act, address::hidden(&said))
     }
 }
 

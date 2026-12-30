@@ -4,6 +4,7 @@
 
 use super::clones::OfClone;
 use super::{side, Change, Commit, LeadsTo};
+use crate::address;
 use crate::path_spelling::shell_word;
 use crate::vcs::{CommitId, RemoteHandle, Start};
 use crate::whose::change::{CheckoutAt, RemoteBranchAt, StoreAt, Thing};
@@ -471,7 +472,7 @@ impl fmt::Display for Tool {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "run `{}", self.program)?;
         for arg in &self.args {
-            write!(f, " {arg}")?;
+            write!(f, " {}", address::hidden(arg))?;
         }
         write!(f, "` in {}", self.dir.display())
     }
@@ -507,7 +508,9 @@ impl<C: LeadsTo> fmt::Display for Ground<C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Written(thing) => write!(f, "{thing} is written"),
-            Self::Has { remote, commit, .. } => write!(f, "{remote} has {}", tip(commit)),
+            Self::Has { remote, commit, .. } => {
+                write!(f, "{} has {}", address::hidden(remote.name()), tip(commit))
+            }
         }
     }
 }

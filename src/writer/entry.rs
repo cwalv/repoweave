@@ -922,7 +922,7 @@ impl Entry {
     /// [`Head::run`], with its arguments.
     pub(crate) fn run(&self) -> String {
         let words = std::iter::once(&self.head.verb).chain(&self.args);
-        let words: Vec<&str> = words.map(String::as_str).collect();
+        let words: Vec<_> = words.map(|word| address::hidden(word)).collect();
         self.head.run_as(&words.join(" "))
     }
 
@@ -1282,16 +1282,17 @@ pub(crate) fn parse(bytes: &[u8], root: &Path) -> Result<Entry, Why> {
     let torn = |e: serde_json::Error| Why {
         head: None,
         release: None,
-        detail: format!("{e:#}"),
+        detail: address::hidden(&format!("{e:#}")).into_owned(),
     };
     let value: serde_json::Value = serde_json::from_slice(bytes).map_err(torn)?;
     let head = value.get("head").cloned().unwrap_or_default();
     let release = head.get("release").and_then(|r| r.as_str());
     let release = release.map(str::to_owned);
-    let why = |head: Option<Head>, detail| Why {
+    // What it stumbles on is quoted.
+    let why = |head: Option<Head>, detail: String| Why {
         head: head.map(Box::new),
         release: release.clone(),
-        detail,
+        detail: address::hidden(&detail).into_owned(),
     };
     let head: Head =
         serde_json::from_value(head).map_err(|e| why(None, format!("its head: {e:#}")))?;

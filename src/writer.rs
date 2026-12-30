@@ -39,6 +39,7 @@ mod root_goes;
 mod starts;
 pub(crate) mod stopped;
 
+use crate::address;
 use crate::durable_file::{ClaimError, ClaimFile};
 use crate::liveness;
 use crate::path_spelling::CanonicalPath;
@@ -1566,7 +1567,11 @@ impl Run<'_, '_> {
         for relied in asked {
             let again = now.again(relied);
             if again != *relied {
-                moved.push(format!("{relied}, and now {again}"));
+                let (was, is) = (relied.to_string(), again.to_string());
+                moved.push(match was == is {
+                    true => format!("{was}, and now something else in what isn't shown of it"),
+                    false => format!("{was}, and now {is}"),
+                });
             }
         }
         match moved.is_empty() {
@@ -2676,6 +2681,15 @@ pub(crate) fn why_unread(unread: &Unread) -> String {
 
 impl fmt::Display for NotWritten {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut said = String::new();
+        self.say(&mut said)?;
+        f.write_str(&address::hidden(&said))
+    }
+}
+
+impl NotWritten {
+    /// With whatever git said, which may name an address in full.
+    fn say(&self, f: &mut impl fmt::Write) -> fmt::Result {
         match self {
             Self::Moved(what) => write!(f, "nothing was written: {}", what.join("; ")),
             Self::Refused(why) => write!(f, "nothing was written: {why}"),
@@ -2726,7 +2740,7 @@ impl fmt::Display for NotWritten {
                     by_word::command_that_ends(id)
                 )
             }
-            Self::Unreadable(unreadable) => unreadable.fmt(f),
+            Self::Unreadable(unreadable) => write!(f, "{unreadable}"),
         }
     }
 }

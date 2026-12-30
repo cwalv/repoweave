@@ -1,6 +1,7 @@
 //! What a run that was cut short left half written, met before any other
 //! command reads the weave.
 
+use crate::address;
 use crate::path_spelling::shell_word;
 use crate::plan::afterwards::Does;
 use crate::plan::Left;
@@ -199,7 +200,7 @@ fn tell_owed(run: &str, owed: &[&After]) {
         let (Did::Not(why) | Did::Unknown(why)) = did else {
             continue;
         };
-        eprintln!("  {act}: {why}");
+        eprintln!("  {act}: {}", address::hidden(why));
     }
     tell_lines(owed);
 }
@@ -207,7 +208,7 @@ fn tell_owed(run: &str, owed: &[&After]) {
 fn tell_lines(owed: &[&After]) {
     let lines: BTreeSet<&str> = owed.iter().map(|it| it.act.by_hand.as_str()).collect();
     for line in lines {
-        eprintln!("  to have it done:\n    {line}");
+        eprintln!("  to have it done:\n    {}", address::hidden(line));
     }
 }
 
@@ -220,6 +221,7 @@ pub(crate) fn tell_hooks(ended: &Ended) -> bool {
         let (Did::Not(why) | Did::Unknown(why)) = did else {
             continue;
         };
+        let why = address::hidden(why);
         eprintln!("[warning] core: {act}: {why}; what the command did stands");
     }
     tell_lines(&owed);
@@ -251,6 +253,7 @@ pub(crate) fn tell_left(ended: &Ended) {
 }
 
 pub(crate) fn tell_stays(Left { thing, why }: &Left) {
+    let why = address::hidden(why);
     eprintln!("[warning] core: {thing}: left as it stands: {why}");
     crate::exit_status::something_stays();
 }

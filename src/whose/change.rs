@@ -1,6 +1,7 @@
 //! What a verb is about to do, thing by thing, and what the person who typed
 //! it said may go.
 
+use crate::address;
 use crate::manifest::RepoPath;
 use crate::tree_path::TreePath;
 use crate::vcs::{BackupName, CommitId, RawRefName, RemoteHandle, RestorePointMark};
@@ -457,7 +458,8 @@ impl fmt::Display for BranchAt {
 
 impl fmt::Display for RemoteBranchAt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}/{} of {}", self.remote, self.branch, self.store)
+        let remote = address::hidden(self.remote.name());
+        write!(f, "{remote}/{} of {}", self.branch, self.store)
     }
 }
 
@@ -499,7 +501,7 @@ impl fmt::Display for Thing {
             }
             Self::Record(RecordAt::Note(path)) => path.display().fmt(f),
             Self::Config(at) => {
-                write!(f, "{} in {}", crate::address::hidden(&at.key), at.store)
+                write!(f, "{} in {}", address::hidden(&at.key), at.store)
             }
             Self::Line(at) => write!(f, "{} among what {} has ignored", at.line, at.store),
         }

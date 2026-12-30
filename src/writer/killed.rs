@@ -225,8 +225,12 @@ mod tests {
                 let entries = writer.finished(&weave.store("a")).unwrap();
                 let last = entries[0].as_ref().unwrap();
                 assert_eq!(last.verb(), "write");
-                let plan = writer.taking_back(last).unwrap().unwrap();
                 let mut typed = weave.typed("undo");
+                if var(PLAN) == KEPT_OUT {
+                    kept_out::tests::types_the_old_addresses(&weave);
+                    typed.args.push(kept_out::tests::ADDRESS.to_owned());
+                }
+                let plan = writer.taking_back(last).unwrap().unwrap();
                 typed.takes_back = Some(last.id().to_owned());
                 writer.write(&plan, &typed)
             }
@@ -317,6 +321,9 @@ mod tests {
         let mut typed = weave.typed("write");
         if let Some(place) = plan.strip_prefix(COMES_ALONE) {
             typed.kept_in = Some(weave.store(place));
+        }
+        if plan == KEPT_OUT {
+            typed.args.push(kept_out::tests::ADDRESS.to_owned());
         }
         typed
     }

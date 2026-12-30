@@ -2823,9 +2823,10 @@ impl fmt::Display for NewCommit {
 
 impl fmt::Display for Bytes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match std::str::from_utf8(&self.0) {
+        let Self(shown) = self.hidden();
+        match std::str::from_utf8(&shown) {
             Ok(text) if text.len() <= 60 => write!(f, "{text:?}"),
-            _ => write!(f, "{} bytes", self.0.len()),
+            _ => write!(f, "{} bytes", shown.len()),
         }
     }
 }
@@ -2916,7 +2917,16 @@ impl<C: LeadsTo> Change<C> {
                 let to = to + &on(&it.head.to);
                 (from, format!("{to}, with {} paths", it.paths.len()))
             }
-            Self::Part(it) => (texts(&it.sides.from), texts(&it.sides.to)),
+            Self::Part(it) => {
+                let (from, to) = (texts(&it.sides.from), texts(&it.sides.to));
+                let is_lost = |of: &Bytes| of.hidden() != *of || of.has_hidden();
+                match &it.sides.at {
+                    PartAt::Config(_) if it.sides.from.iter().any(is_lost) => {
+                        (from + ", whose password rwv doesn't keep,", to)
+                    }
+                    _ => (from, to),
+                }
+            }
             Self::Clone(it) => it.said(),
             Self::Record(it) => it.said(),
             Self::Linked(it) => it.said(),

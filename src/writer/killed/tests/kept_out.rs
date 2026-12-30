@@ -1,18 +1,29 @@
-//! Files that their person keeps out of git, each with a secret in it: it stands
-//! nowhere but in them, whatever became of the run that wrote them.
+//! Files that their person keeps out of git, each with a secret in it, and addresses
+//! with a password: it stands nowhere but in them and in the settings, whatever became
+//! of the run that wrote them.
 
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::*;
-    use crate::plan::planned;
+    use crate::plan::{planned, Bytes};
     use crate::vcs::{OnDisk, Stands, WriteBit};
     use crate::whose::change::{CheckoutAt, EntryAt, RootAt};
     use crate::writer::on_disk::sample::{kept, text};
+    use crate::writer::{ByWord, Kept};
     use std::os::unix::fs::PermissionsExt;
 
     const SECRET: &str = "made-up-secret";
     /// One that git ignores and one that it doesn't know.
     const REPLACED: [&str; 2] = ["replaced.env", "lines"];
+    const PASSWORD: &str = "made-up-password";
+    pub(in super::super) const ADDRESS: &str = "https://a:made-up-password@h/x";
+    const NEW_ADDRESS: &str = "https://made-up-password-too@h/y";
+    /// Of settings in "a", each with what it says before and after.
+    const ADDRESSES: [(&str, Option<&str>, Option<&str>); 3] = [
+        ("url-changes", Some(ADDRESS), Some(NEW_ADDRESS)),
+        ("url-comes", None, Some(NEW_ADDRESS)),
+        ("url-goes", Some(ADDRESS), None),
+    ];
     const THEIRS: [&str; 3] = ["made.env", "goes.env", "at-root"];
 
     fn at_root(weave: &Weave) -> FileAt {
@@ -30,6 +41,19 @@ pub(super) mod tests {
         }
         let only_theirs = std::fs::Permissions::from_mode(0o600);
         std::fs::set_permissions(weave.note("replaced.env"), only_theirs).unwrap();
+        types_the_old_addresses(weave);
+    }
+
+    pub(in super::super) fn types_the_old_addresses(weave: &Weave) {
+        for (name, from, _) in ADDRESSES {
+            let key = weave.key("a", name).key;
+            let args = match from {
+                Some(address) => vec!["--replace-all", &key, address],
+                None if weave.values("a", &key).is_empty() => continue,
+                None => vec!["--unset-all", &key],
+            };
+            git(&weave.dir.join("a"), &[&["config"], &args[..]].concat());
+        }
     }
 
     pub(in super::super) fn writes(weave: &Weave, draft: &mut Draft<CommitId>) {
@@ -38,16 +62,21 @@ pub(super) mod tests {
         }
         draft.writes(weave.file("goes.env"), None);
         draft.writes(at_root(weave), text(SECRET));
+        for (name, _, to) in ADDRESSES {
+            let to = to.map(|to| Bytes(to.into()));
+            draft.sets(weave.key("a", name), to.into_iter().collect());
+        }
         draft.moves(weave.branch("b", "back"), Some(weave.commit("b", "one")));
     }
 
-    fn has_it(bytes: &[u8]) -> bool {
-        let mut windows = bytes.windows(SECRET.len());
-        windows.any(|window| window == SECRET.as_bytes())
+    fn has_it(bytes: &[u8], mark: &str) -> bool {
+        let mut windows = bytes.windows(mark.len());
+        windows.any(|window| window == mark.as_bytes())
     }
 
     /// Every object is looked at, for one that nothing leads to lies there all the
-    /// same. What lies aside is a file of the person's on its way.
+    /// same. What lies aside is a file of the person's on its way, and an open entry has
+    /// an address in full, to go on with.
     fn is_in_no_store_and_no_entry(weave: &Weave, at: &str) {
         for clone in ["notes", "a", "b", "c"] {
             let mut asks = crate::git::git_command_in_test();
@@ -57,18 +86,26 @@ pub(super) mod tests {
                 all.status.success() && !all.stdout.is_empty(),
                 "{at}: {clone}"
             );
-            assert!(!has_it(&all.stdout), "{at}: in an object of {clone}");
+            for mark in [SECRET, PASSWORD] {
+                assert!(!has_it(&all.stdout, mark), "{at}: in an object of {clone}");
+            }
         }
         for file in below(&weave.dir.join(crate::writer::entry::DIR)) {
             let text = std::fs::read(&file).unwrap();
-            assert!(!has_it(&text), "{at}: in {}", file.display());
+            assert!(!has_it(&text, SECRET), "{at}: in {}", file.display());
         }
     }
 
     pub(in super::super) fn is_nowhere_else(weave: &Weave, at: &str) {
         is_in_no_store_and_no_entry(weave, at);
-        let mut has = below(&weave.dir);
-        has.retain(|file| std::fs::read(file).is_ok_and(|text| has_it(&text)));
+        let all_with = |mark: &str| {
+            let mut has = below(&weave.dir);
+            has.retain(|file| std::fs::read(file).is_ok_and(|text| has_it(&text, mark)));
+            has
+        };
+        let settings = weave.store("a").0.join("config");
+        assert_eq!(all_with(PASSWORD), [settings], "{at}");
+        let mut has = all_with(SECRET);
         let theirs = REPLACED.iter().chain(&THEIRS);
         let theirs: Vec<PathBuf> = theirs
             .flat_map(|name| [weave.note(name), weave.dir.join(name)])
@@ -87,6 +124,7 @@ pub(super) mod tests {
     }
 
     fn taking_back(weave: &Weave) -> Plan {
+        types_the_old_addresses(weave);
         let writer = weave.writer();
         let kept = writer.finished(&weave.store("a")).unwrap();
         writer
@@ -117,7 +155,13 @@ pub(super) mod tests {
         let (_dir, weave) = made();
         let plan = weave.plan(|draft| writes(&weave, draft));
         let said = plan.to_string();
-        assert!(!said.contains(SECRET), "{said}");
+        assert!(!said.contains(SECRET) && !said.contains(PASSWORD), "{said}");
+        let changes = said
+            .lines()
+            .find(|line| line.starts_with("rwv.url-changes"));
+        let says = "from \"https://***@h/x\", whose password rwv doesn't keep, to \
+                    \"https://***@h/y\"";
+        assert!(changes.is_some_and(|line| line.ends_with(says)), "{said}");
         let goes = said.lines().find(|line| line.starts_with("goes.env"));
         let says = "from 30 bytes, which no undo brings back, to nothing";
         assert!(goes.is_some_and(|line| line.ends_with(says)), "{said}");
@@ -174,6 +218,69 @@ pub(super) mod tests {
         let went = weave.writer().write(&plan, &weave.typed("write"));
         let why = went.this.unwrap_err().to_string();
         assert!(why.contains("goes.env") && !why.contains(SECRET), "{why}");
+    }
+
+    fn says_no_password(said: &impl ToString) -> String {
+        let said = said.to_string();
+        assert!(!said.contains(PASSWORD), "{said}");
+        said
+    }
+
+    /// Whether it's git that names it, or rwv.
+    #[test]
+    fn what_a_person_is_told_of_a_run_has_no_password_in_it() {
+        let (_dir, weave) = made();
+        let writer = weave.writer();
+        let address = |said: &str| vec![Bytes(said.into())];
+        let mut typed = weave.typed("write");
+        typed.args.push(ADDRESS.to_owned());
+
+        let plan = weave.plan(|draft| writes(&weave, draft));
+        let key = weave.key("a", "url-changes").key;
+        let theirs = "https://made-up-password-of-theirs@h/x";
+        git(&weave.dir.join("a"), &["config", &key, theirs]);
+        let moved = says_no_password(&writer.write(&plan, &typed).this.unwrap_err());
+        assert!(moved.contains("in what isn't shown of it"), "{moved}");
+
+        // Git reads no such key, and says so with the whole command.
+        let refused = weave.plan(|draft| draft.sets(weave.key("a", "no_key"), address(ADDRESS)));
+        let went = writer.write(&refused, &typed).this.unwrap_err();
+        assert!(matches!(went, NotWritten::WentBack(_)), "{went:?}");
+        assert!(says_no_password(&went).contains("***@h/x"), "{went}");
+
+        let tool = weave.plan(|draft| {
+            let mut tool = weave.tool("");
+            tool.args = vec!["no-such-command".to_owned(), ADDRESS.to_owned()];
+            draft.runs(tool, &format!("type {ADDRESS}"), Vec::new());
+        });
+        says_no_password(&tool);
+        let ended = writer.write(&tool, &typed).this.unwrap().unwrap();
+        says_no_password(&ended.run);
+        let owed: Vec<_> = ended.owed().map(says_no_password).collect();
+        assert!(owed[0].contains("`type https://***@h/x`"), "{owed:?}");
+        is_nowhere_else(&weave, "a tool that failed");
+    }
+
+    /// By a release that says something else there. What can't be read is quoted.
+    #[test]
+    fn a_password_in_an_entry_that_cannot_be_read_is_neither_said_nor_kept() {
+        let (_dir, case) = cut_short(entered_and_nothing_moved);
+        let file = case.weave.entry_files().remove(0);
+        let mut entry: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        entry["changes"][0]["kind"] = ADDRESS.into();
+        std::fs::write(&file, entry.to_string()).unwrap();
+        let writer = case.weave.writer();
+        let unreadable = writer.open().unwrap().unreadable.remove(0);
+        assert!(says_no_password(&unreadable).contains("https://***@h/x"));
+        let ended = writer.end_by_word(unreadable.id()).unwrap();
+        let ByWord::Stays(stays) = &ended else {
+            panic!("{ended:?}");
+        };
+        says_no_password(stays);
+        assert!(matches!(stays.kept, Kept::InStore { .. }), "{stays}");
+        is_in_no_store_and_no_entry(&case.weave, "ended by word");
+        assert!(case.weave.entry_files().is_empty());
     }
 
     /// Not even where the plan's own commit would have git know it from then on.
@@ -290,8 +397,10 @@ pub(super) mod tests {
     #[test]
     fn a_secret_killed_anywhere_on_and_back_is_nowhere_else() {
         let (_dir, template) = made();
-        let stopped = killed_everywhere(&template, KEPT_OUT, Dies::Rwv);
-        assert!(stopped > 40, "{stopped} effects");
-        undone_everywhere(&template, KEPT_OUT, Dies::Rwv);
+        for dies in [Dies::Rwv, Dies::GitToo] {
+            let stopped = killed_everywhere(&template, KEPT_OUT, dies);
+            assert!(stopped > 40, "{stopped} effects");
+            undone_everywhere(&template, KEPT_OUT, dies);
+        }
     }
 }
