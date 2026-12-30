@@ -256,6 +256,20 @@ impl Views {
         crate::vcs::reached_by_no_branch(&store, &view, tip, remote_tracking)
     }
 
+    /// The commit that the checkout at `dir` is at on no branch, where no branch
+    /// reaches it.
+    pub(crate) fn unpreserved_head(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+    ) -> Result<Option<CommitId>, VcsError> {
+        let crate::vcs::On::Detached { at } = self.checkout(vcs, dir)?.on.clone() else {
+            return Ok(None);
+        };
+        let held = self.reached_by_no_branch(vcs, dir, &at, RemoteTracking::Counted)?;
+        Ok((!held.is_empty()).then_some(at))
+    }
+
     /// Keep what the checkout at `dir`'s detached HEAD holds as a restore point when
     /// no branch reaches it, from the views held; `None` when HEAD is
     /// attached or a branch holds its commits.
@@ -264,15 +278,9 @@ impl Views {
         vcs: &dyn Vcs,
         dir: &Path,
     ) -> Result<Option<crate::vcs::BackupWitness>, VcsError> {
-        let crate::vcs::On::Detached { at } = self.checkout(vcs, dir)?.on.clone() else {
+        let Some(at) = self.unpreserved_head(vcs, dir)? else {
             return Ok(None);
         };
-        if self
-            .reached_by_no_branch(vcs, dir, &at, RemoteTracking::Counted)?
-            .is_empty()
-        {
-            return Ok(None);
-        }
         self.store_write(vcs, dir, |store, _| {
             store
                 .keep(&crate::vcs::BackupSource::DetachedHead, &at, None)

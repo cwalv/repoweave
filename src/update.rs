@@ -269,18 +269,38 @@ pub(crate) fn update_members(
     )
 }
 
-/// The alignment `switch` and `branch create` run once the project repo is on
-/// its branch: `rwv update`'s, reported under the verb's name, and moving a
-/// member that holds edits as the VCS carries them.
+/// The alignment `switch` runs once the project repo is on its branch: `rwv
+/// update`'s, reported under the verb's name, and moving a member that holds
+/// edits as the VCS carries them.
 pub(crate) fn align_after_switch(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
     verb: &'static str,
 ) -> anyhow::Result<()> {
+    let selection = MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?);
+    align_carrying(views, ctx, verb, &selection)
+}
+
+/// [`align_after_switch`] for `members` alone.
+pub(crate) fn align_alone(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    verb: &'static str,
+    members: &[RepoPath],
+) -> anyhow::Result<()> {
+    align_carrying(views, ctx, verb, &MemberSelection::only(members))
+}
+
+fn align_carrying(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    verb: &'static str,
+    selection: &MemberSelection,
+) -> anyhow::Result<()> {
     update_members_for(
         views,
         ctx,
-        &MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?),
+        selection,
         crate::parallel::resolve_jobs(None),
         OutputMode::Text,
         ActivateOptions::default(),
@@ -289,10 +309,48 @@ pub(crate) fn align_after_switch(
         Flavor {
             verb,
             carry_edits: true,
-            closes_the_run: true,
+            closes_the_run: selection.names_every_member(),
         },
     )?
     .tail
+}
+
+/// Bring each commit in `lacking`, which the lock pins the member at, into the clone
+/// that `primary` has of the member.
+pub(crate) fn brings_pins(
+    views: &crate::views::Views,
+    verb: &'static str,
+    primary: &Path,
+    lacking: &[(RepoPath, RepoEntry, CommitId)],
+) -> anyhow::Result<()> {
+    let mut failed = 0;
+    for (path, entry, pin) in lacking {
+        let vcs = vcs_for(entry.vcs_type);
+        let clone = primary.join(path.as_path());
+        let (missing, says) = (MissingPin::Fails, |line: &str| outln!("{line}"));
+        let brought = make_pin_local(
+            verb,
+            vcs.as_ref(),
+            views,
+            path,
+            entry,
+            &clone,
+            pin,
+            missing,
+            &says,
+        );
+        if let MemberStep::Failed(why) = brought {
+            eprintln!("rwv {verb}: error: {why:#}");
+            failed += 1;
+        }
+    }
+    if failed == 0 {
+        return Ok(());
+    }
+    crate::refuse!(
+        RefusalKind::PartialRunAborted,
+        "nothing was changed: {failed} member(s) can't be put at the commit that rwv.lock pins"
+    )
 }
 
 /// The alignment a landing runs in the workspace that has the target
@@ -699,22 +757,8 @@ fn update_members_for(
             .extend(crate::activate::activate_with_options(
                 views, project, invocation, activation,
             )?);
-    } else if checkout_changed
-        && shared == SharedMembers::Refuse
-        && crate::activate::hooks_have_work(ctx.active_path(), &name)
-    {
-        let presented = observe_root(ctx.active_path())
-            .as_ref()
-            .and_then(RootObservation::presented_project)
-            .cloned();
-        let skip = match presented {
-            Some(active) if active == name => SkippedEffect::hooks_while_active(&active),
-            _ => SkippedEffect::install_hooks(SkipReason::NotPresented {
-                project: name.clone(),
-            }),
-        };
-        skip.report();
-        report.skipped.push(skip);
+    } else if checkout_changed && shared == SharedMembers::Refuse {
+        report.skipped.extend(says_no_hook_ran(ctx, &name));
     }
     let is_left = |judged: &JudgedOutput| {
         let state = crate::diagnosis::State::PinUnreachable;
@@ -741,6 +785,28 @@ fn update_members_for(
         envelope: report.into_update_envelope(),
         tail,
     })
+}
+
+/// Say that no install hook ran for the checkouts that changed, where one has work.
+pub(crate) fn says_no_hook_ran(
+    ctx: &WorkspaceContext,
+    name: &crate::manifest::ProjectName,
+) -> Option<SkippedEffect> {
+    if !crate::activate::hooks_have_work(ctx.active_path(), name) {
+        return None;
+    }
+    let observed = observe_root(ctx.active_path());
+    let presented = observed
+        .as_ref()
+        .and_then(RootObservation::presented_project);
+    let skip = match presented {
+        Some(active) if active == name => SkippedEffect::hooks_while_active(active),
+        _ => SkippedEffect::install_hooks(SkipReason::NotPresented {
+            project: name.clone(),
+        }),
+    };
+    skip.report();
+    Some(skip)
 }
 
 /// The project an update selects for itself: the weave's only one,

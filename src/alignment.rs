@@ -210,21 +210,6 @@ pub struct Stored {
     pub baseline: BTreeMap<String, RepoEntry>,
 }
 
-/// Forget what the workspace at `project_dir` stored for `branch`, as for a
-/// branch created under the name. Whether the state file changed is returned.
-pub fn forget_branch(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    project_dir: &Path,
-    branch: &str,
-) -> anyhow::Result<bool> {
-    let StateReading { mut state, corrupt } = read_state(vcs, views, project_dir)?;
-    if corrupt.is_some() || state.stored.remove(branch).is_none() {
-        return Ok(false);
-    }
-    store_state(vcs, views, project_dir, &state)
-}
-
 pub struct StateReading {
     pub state: WorkspaceState,
     pub corrupt: Option<String>,
@@ -1575,29 +1560,10 @@ impl Aligner {
         if views.at_rest(m.vcs, m.dir)?.is_none() {
             views.finish_own_in(m.vcs, m.dir, crate::vcs::Operation::Switch)?;
         }
-        let facts: Vec<Fact> = match &plan.target {
-            Target::Detached { why, .. } => why.fact().into_iter().collect(),
-            _ => Vec::new(),
-        };
-        let mut notes = self.notes(views, m, plan, repo)?;
-        notes.extend(Self::pin_note(m, plan, repo));
-        if let Target::Branch {
-            found: Found::Foreign { upstream },
-            name,
-            ..
-        } = &plan.target
-        {
+        let (facts, notes) = self.said_of(views, m, plan, repo)?;
+        if let Some(foreign) = Self::takes_in_from_another(m, plan, repo) {
             return Ok(Applied::Left {
-                judged: vec![State::PushBranchForeignUpstream
-                    .of(repo)
-                    .member()
-                    .subject(format!(
-                        "{name} takes in from {}/{}",
-                        upstream.remote, upstream.branch
-                    ))
-                    .checkout(m.dir)
-                    .bind("<b>", name)
-                    .judge(m.vcs)],
+                judged: vec![foreign],
             });
         }
         if let Target::Branch {
@@ -1628,13 +1594,7 @@ impl Aligner {
         let off = self.standing_of(views, m, plan)?;
         let departure = Departure(());
         let moved_from = match &off {
-            Off::OnBranch { branch, .. }
-                if !self.accounting.declares(m.path, branch)
-                    && !self.accounting.is_recorded(branch)
-                    && !self.aligned_for_aligned_branch(m, branch) =>
-            {
-                Some(branch.clone())
-            }
+            Off::OnBranch { branch, .. } => self.is_unexplained(m, branch).then(|| branch.clone()),
             _ => None,
         };
         self.move_to(views, m, plan, &departure)?;
@@ -1643,6 +1603,57 @@ impl Aligner {
             facts,
             notes,
         })
+    }
+
+    /// What there is to say of the member once it is where the plan puts it.
+    pub(crate) fn said_of(
+        &self,
+        views: &crate::views::Views,
+        m: &Member<'_>,
+        plan: &Plan,
+        repo: &dyn std::fmt::Display,
+    ) -> anyhow::Result<(Vec<Fact>, Vec<Judged>)> {
+        let facts = match &plan.target {
+            Target::Detached { why, .. } => why.fact().into_iter().collect(),
+            _ => Vec::new(),
+        };
+        let mut notes = self.notes(views, m, plan, repo)?;
+        notes.extend(Self::pin_note(m, plan, repo));
+        Ok((facts, notes))
+    }
+
+    /// The line for a member that stays where it is, for the branch it is to be on
+    /// takes in from one of another name.
+    pub(crate) fn takes_in_from_another(
+        m: &Member<'_>,
+        plan: &Plan,
+        repo: &dyn std::fmt::Display,
+    ) -> Option<Judged> {
+        let Target::Branch {
+            found: Found::Foreign { upstream },
+            name,
+            ..
+        } = &plan.target
+        else {
+            return None;
+        };
+        let takes_in = format!(
+            "{name} takes in from {}/{}",
+            upstream.remote, upstream.branch
+        );
+        let judging = State::PushBranchForeignUpstream
+            .of(repo)
+            .member()
+            .subject(takes_in);
+        Some(judging.checkout(m.dir).bind("<b>", name).judge(m.vcs))
+    }
+
+    /// Whether no declaration, no record and nothing the workspace was aligned by
+    /// says why the member is on `branch`.
+    pub(crate) fn is_unexplained(&self, m: &Member<'_>, branch: &str) -> bool {
+        !self.accounting.declares(m.path, branch)
+            && !self.accounting.is_recorded(branch)
+            && !self.aligned_for_aligned_branch(m, branch)
     }
 
     /// Refuse a plan that would switch the member onto a branch a live
@@ -1724,7 +1735,7 @@ impl Aligner {
     }
 
     /// The commit the plan leaves the member's checkout at, where it has one.
-    fn destination(
+    pub(crate) fn destination(
         views: &crate::views::Views,
         m: &Member<'_>,
         plan: &Plan,

@@ -2,6 +2,9 @@
 //! judge every repo they would move before anything moves, write the branch's
 //! record, put the project repo on the branch, and align the members.
 
+mod planned;
+
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -9,23 +12,31 @@ use anyhow::Context;
 use crate::add_remove::find_project;
 use crate::alignment::{Accounting, Aligned, Aligner, Departure, Member};
 use crate::branch::{
-    checked_out, feature_record, judge_lookup, judge_name_taken, label, target_recorded_lines,
-    write_refusal, Moving,
+    checked_out, feature_record, judge_lookup, judge_name_taken, label, write_refusal, Moving,
 };
 use crate::diagnosis::{ChoiceId, Judged, Report, State};
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoKey};
+use crate::member_branch::{Creation, EntryStep};
 use crate::names::{judge_feature_names, NameScan};
-use crate::records::{BranchName, Entry, Lookup, NameError, Record, Store, View, Write};
+use crate::plan::linked::On as PutOn;
+use crate::plan::snapshot::Snapshot;
+use crate::plan::{Commit, Draft};
+use crate::records::planned::RecordsAt;
+use crate::records::{
+    BranchName, Entry, Lookup, NameError, Record, RecordsTo, Store, Unchanged, View, Write,
+};
 use crate::refusal::{refusal, RefusalKind};
 use crate::uncommitted::JudgedCheckout;
 use crate::vcs::{
     project_vcs, short_revision, vcs_for, On, OnTheWay, RawRefName, RemoteTip, ResolvedRevisionId,
     Upstream, Vcs, VcsError,
 };
-use crate::whose::change::{CheckoutAt, PathAt};
+use crate::views::Views;
+use crate::whose::change::{BranchAt, CheckoutAt, PathAt, StoreAt};
 use crate::whose::parts::ProjectFiles;
 use crate::whose::Kept;
 use crate::workspace::WorkspaceContext;
+use planned::{Came, Lacking, Moves, Onto};
 
 /// How an opening spells the branch's use, where the record does not say.
 #[derive(Debug, Clone)]
@@ -529,6 +540,39 @@ pub(crate) fn judge_creation(
     from_commits: bool,
     report: &mut Report,
 ) -> anyhow::Result<Option<Planned>> {
+    let view = Store::open(vcs, views, dir)?.view()?;
+    judge_creation_by(
+        &view,
+        ctx,
+        vcs,
+        views,
+        project,
+        dir,
+        branch,
+        spelling,
+        at,
+        verb,
+        from_commits,
+        report,
+    )
+}
+
+/// [`judge_creation`] by the records in `view`.
+#[allow(clippy::too_many_arguments)]
+fn judge_creation_by(
+    view: &View,
+    ctx: &WorkspaceContext,
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project: &ProjectName,
+    dir: &Path,
+    branch: &str,
+    spelling: Option<&Spelling>,
+    at: Option<&str>,
+    verb: &'static str,
+    from_commits: bool,
+    report: &mut Report,
+) -> anyhow::Result<Option<Planned>> {
     let parse = |text: &str| named(vcs, project, dir, text, verb);
     let new = parse(branch)?;
     let current = checked_out(vcs, views, dir)?;
@@ -552,15 +596,12 @@ pub(crate) fn judge_creation(
         }
     };
 
-    let store = Store::open(vcs, views, dir)?;
-    let settled = store.settle();
-    let view = settled.map_err(|e| write_refusal(vcs, views, &store, project, dir, &new, e))?;
-
     let record = match &target {
         None => Some(Record::Declared),
-        Some(target) => match feature_record(&view, &new, target) {
+        Some(target) => match feature_record(view, &new, target) {
             Ok(record) => Some(record),
             Err(error) => {
+                let store = Store::open(vcs, views, dir)?;
                 report.add(judged_write_error(
                     vcs, views, &store, project, dir, &new, error,
                 )?);
@@ -682,128 +723,50 @@ pub(crate) fn replaced_line(new: &BranchName, old: &Entry) -> String {
     format!("replaced the record of {new}: its branch exists nowhere ({was})")
 }
 
-/// `rwv branch create <W> [--target <T> | --declared] [--at <rev>]`.
+/// `rwv branch create <W> [--target <T> | --declared] [--at <rev>]`: the project
+/// repo and its members onto the new branch in one plan. The member entries it is
+/// given are set after that.
 pub fn run_create(
     ctx: &WorkspaceContext,
     request: Create,
     output: crate::parallel::OutputMode,
 ) -> anyhow::Result<()> {
     let diverted = output.is_json().then(crate::stdout::Diverted::begin);
-    let views = &crate::views::Views::new();
     let (project, dir) = find_project(ctx)?;
-    crate::uncommitted::settle_project_drift(views, &project, &dir)?;
     let vcs = project_vcs();
     let vcs = vcs.as_ref();
-    let mut report = Report::default();
-    let Some(Planned {
+    let first = Views::new();
+    let store = StoreAt(first.store_handle(vcs, &dir)?.shared_dir().to_path_buf());
+    let moving = Moves {
+        ctx,
+        project: &project,
+        dir: &dir,
+        vcs,
+        store,
+        verb: CREATE,
+    };
+    let first = RefCell::new(Some(first));
+    let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>, lacks: &mut Lacking| {
+        let views = first.take().unwrap_or_default();
+        creates(&moving, &request, (asking, &views), draft, lacks)
+    };
+    let (created, ended) = moving.written(request.args(), &look)?;
+    let Created {
         new,
         record,
         start,
-        head,
-        detached,
-    }) = judge_creation(
-        ctx,
-        vcs,
-        views,
-        &project,
-        &dir,
-        &request.branch,
-        request.spelling.as_ref(),
-        request.at.as_deref(),
-        CREATE,
-        false,
-        &mut report,
-    )?
-    else {
-        return report.into_result();
-    };
-    let new_raw = RawRefName::new(new.as_str());
-
-    let at_head = start == head;
-    let way = ProjectMove {
-        project: &project,
-        root: ctx.active_path(),
-        dir: &dir,
-        detached,
-        verb: CREATE,
-        refused_files: if at_head {
-            &[]
-        } else {
-            &[crate::manifest::LockFile::FILE_NAME]
-        },
-        destination: (!at_head).then_some(&start),
-    }
-    .judge(vcs, views, &mut report)?;
-    if let Some(record) = &record {
-        judge_members_at(
-            ctx,
-            &project,
-            vcs,
-            views,
-            &dir,
-            &start,
-            Some((&new, record)),
-            &mut report,
-        )?;
-    }
-    let mut steps = Vec::new();
-    if let Some(record) = &record {
-        let (manifest, lock) = project_files(vcs, views, &dir, &start)?;
-        if let Ok(manifest) = manifest {
-            steps = crate::member_branch::judge_entries(
-                views,
-                ctx,
-                CREATE,
-                (manifest, lock),
-                (&new, record),
-                &request.entries,
-                true,
-                &mut report,
-            )?;
-        }
-    }
-    let Some(record) = record else {
-        return report.into_result();
-    };
-    report.into_result()?;
-
-    let departure = Departure::of_move(vcs, views, &dir, &start)?;
-    way.take_out_generated(vcs, views, &project)?;
-    way.clear(views)?;
-    views.bring_to(
-        vcs,
-        &dir,
-        crate::vcs::BringTo::Switch {
-            branch: crate::vcs::FoundBranch::new_at(dir.clone(), new_raw.clone(), start.clone()),
-            departure,
-        },
-        None,
-    )?;
-    crate::alignment::forget_branch(vcs, views, &dir, new.as_str())?;
-    let replaced = write_created_record(vcs, views, &project, &dir, &new, &record)?;
-    if let Lookup::Value(written) = Store::open(vcs, views, &dir)?.view()?.lookup(&new) {
-        crate::alignment::store_record(vcs, views, &dir, &new, &written)?;
-    }
-    if let Some(line) = replaced {
-        outln!("{line}");
-    }
-    outln!(
-        "created {new} at {}: {record}",
-        short_revision(start.id().as_str())
-    );
-    if let Record::Feature { target, as_mode } = &record {
-        for line in target_recorded_lines(vcs, views, &dir, &new, target, *as_mode)? {
-            outln!("{line}");
-        }
-    }
-    after_project_move(views, ctx, &project, &dir, CREATE)?;
-    crate::member_branch::apply_entries(
-        views,
-        ctx,
-        CREATE,
-        &steps,
-        crate::activate::ActivateOptions::default(),
-    )?;
+        steps,
+        began,
+        says,
+        members,
+    } = created;
+    began.iter().for_each(|line| eprintln!("{line}"));
+    says.iter().for_each(|line| outln!("{line}"));
+    let views = &Views::new();
+    moving.finishes(views, members, &ended)?;
+    crate::activate::author_what_the_branch_lacks(views, ctx.active_path(), &project)?;
+    let opts = crate::activate::ActivateOptions::default();
+    crate::member_branch::apply_entries(views, ctx, CREATE, &steps, opts)?;
     if diverted.is_some() {
         drop(diverted);
         crate::branch::print_envelope(&crate::branch::BranchCreateJsonOutput {
@@ -814,6 +777,184 @@ pub fn run_create(
         })?;
     }
     Ok(())
+}
+
+/// A new branch as it is planned, with what is said once it is there.
+struct Created {
+    new: BranchName,
+    record: Record,
+    start: ResolvedRevisionId,
+    steps: Vec<EntryStep>,
+    /// How the records branch came to be, where it wasn't there.
+    began: Option<String>,
+    says: Vec<String>,
+    members: Came,
+}
+
+fn creates(
+    moving: &Moves<'_>,
+    request: &Create,
+    (asking, views): (&Snapshot<'_>, &Views),
+    draft: &mut Draft<Commit>,
+    lacks: &mut Lacking,
+) -> anyhow::Result<Created> {
+    let &Moves {
+        ctx,
+        project,
+        dir,
+        vcs,
+        ..
+    } = moving;
+    moving.asks(asking, views)?;
+    let drifted = JudgedCheckout::here(crate::workspace::project_rel_path(project), dir)
+        .standing_drift(vcs, views)?;
+    let mut report = Report::default();
+    report.extend(drifted.map(|judging| judging.project_repo().judge(vcs)));
+    report.into_result()?;
+
+    let mut report = Report::default();
+    let records = RecordsAt::asked(asking, vcs, views, dir, &moving.store)?;
+    let planned = judge_creation_by(
+        records.view(),
+        ctx,
+        vcs,
+        views,
+        project,
+        dir,
+        &request.branch,
+        request.spelling.as_ref(),
+        request.at.as_deref(),
+        CREATE,
+        false,
+        &mut report,
+    )?;
+    let Some(planned) = planned else {
+        return Err(refused(report));
+    };
+    let Planned {
+        new, record, start, ..
+    } = planned;
+    let at_head = start == planned.head;
+    let way = ProjectMove {
+        project,
+        root: ctx.active_path(),
+        dir,
+        detached: planned.detached,
+        verb: CREATE,
+        refused_files: match at_head {
+            true => &[],
+            false => &[LockFile::FILE_NAME],
+        },
+        destination: (!at_head).then_some(&start),
+    };
+    // What is in the way of its files the writer refuses for now.
+    let _ = way.judge(vcs, views, &mut report)?;
+    let Some(record) = record else {
+        return Err(refused(report));
+    };
+    let (manifest, lock) = project_files(vcs, views, dir, &start)?;
+    let manifest = manifest?;
+    let branch = BranchAt {
+        store: moving.store.clone(),
+        branch: RawRefName::new(new.as_str()),
+    };
+    let onto = Onto {
+        on: PutOn::New(branch, start.id().clone()),
+        branch: Some((&new, &record)),
+        manifest: &manifest,
+        lock: lock.as_ref(),
+    };
+    let members = moving.judges(views, &onto, &mut report, lacks)?;
+    let steps = match request.entries.is_empty() {
+        true => Vec::new(),
+        false => crate::member_branch::judge_entries(
+            views,
+            ctx,
+            CREATE,
+            (manifest.clone(), lock.clone()),
+            (&new, &record),
+            &request.entries,
+            true,
+            &mut report,
+        )?,
+    };
+    report.into_result()?;
+
+    let members = moving.leads(views, draft, &onto, members)?;
+    let had = records.view().entry(&new);
+    let to = RecordsTo {
+        writes: vec![Write {
+            branch: new.clone(),
+            record: record.clone(),
+        }],
+        drops: Vec::new(),
+        unchanged: Unchanged::Commit,
+    };
+    let written = match records.leads(draft, &to) {
+        Ok(written) => written,
+        Err(why) => {
+            let store = Store::open(vcs, views, dir)?;
+            return Err(write_refusal(vcs, views, &store, project, dir, &new, why));
+        }
+    };
+    let mut says: Vec<String> = had
+        .map(|had| replaced_line(&new, &had))
+        .into_iter()
+        .collect();
+    says.push(format!(
+        "created {new} at {}: {record}",
+        short_revision(start.id().as_str())
+    ));
+    if let Record::Feature { target, as_mode } = &record {
+        let at = (&new, Some(start.clone()));
+        says.extend(crate::branch::target_lines_at(
+            vcs, views, dir, at, target, *as_mode,
+        )?);
+    }
+    Ok(Created {
+        new,
+        record,
+        start,
+        steps,
+        began: written.began.map(|began| began.to_string()),
+        says,
+        members,
+    })
+}
+
+fn refused(report: Report) -> anyhow::Error {
+    report
+        .into_result()
+        .expect_err("what is in the way was reported")
+}
+
+impl Create {
+    /// The arguments as a person types them.
+    fn args(&self) -> Vec<String> {
+        let mut args = vec![self.branch.clone()];
+        let mut flag = |flag: &str, value: &str| args.extend([flag.to_owned(), value.to_owned()]);
+        if let Some(Spelling::Target(target)) = &self.spelling {
+            flag("--target", target);
+        }
+        if let Some(at) = &self.at {
+            flag("--at", at);
+        }
+        for entry in &self.entries {
+            let of = |value: &str| format!("{}={value}", entry.member);
+            let sets = match entry.creation {
+                Creation::Existing => "--set-branch",
+                Creation::New => "--set-new-branch",
+            };
+            flag(sets, &of(&entry.branch));
+            if let Some(rev) = &entry.rev {
+                flag("--pin", &of(rev));
+            }
+        }
+        if let Some(Spelling::Declared) = self.spelling {
+            args.push("--declared".to_owned());
+        }
+        args
+    }
 }
 
 fn diverged_start(

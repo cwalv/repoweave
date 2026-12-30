@@ -787,7 +787,11 @@ fn commits_project(command: Option<&Commands>) -> bool {
 /// away or have done was not.
 fn leaves_work_where_something_stays(command: Option<&Commands>) -> bool {
     match command {
-        Some(Commands::Member { .. }) | Some(Commands::Materialize { .. }) => true,
+        Some(Commands::Member { .. })
+        | Some(Commands::Materialize { .. })
+        | Some(Commands::Branch {
+            action: BranchAction::Create { .. },
+        }) => true,
         Some(Commands::Update { remote, .. }) => *remote,
         // Whoever starts it as a hook takes any other status for no workweave.
         Some(Commands::Workweave {
