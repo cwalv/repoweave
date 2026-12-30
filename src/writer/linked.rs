@@ -931,6 +931,97 @@ mod tests {
     }
 
     #[test]
+    fn of_several_commits_only_a_gone_record_leads_to_all_are_kept_and_the_rest_counted() {
+        let (_dir, weave) = made();
+        let b = weave.dir.join("b");
+        let gone = weave.dir.join("lost");
+        git(
+            &b,
+            &["worktree", "add", "-q", "--detach", "../lost", "refs/x/two"],
+        );
+        let mut commits = Vec::new();
+        for (name, prefix) in [("one", "refs/bisect"), ("two", "refs/worktree")] {
+            std::fs::write(gone.join(name), name).unwrap();
+            git(&gone, &["add", name]);
+            git(&gone, &["commit", "-q", "-m", name]);
+            commits.push(git(&gone, &["rev-parse", "HEAD"]));
+            git(&gone, &["update-ref", &format!("{prefix}/it"), "HEAD"]);
+        }
+        git(&gone, &["checkout", "-q", "--detach", "refs/x/two"]);
+        std::fs::remove_dir_all(&gone).unwrap();
+        let on = On::None(weave.store("b"), weave.commit("b", "one"));
+        let plan = makes(&weave, &new(at(&weave, "lost"), on));
+        let left = plan.left()[0].to_string();
+        assert!(
+            left.contains("and 1 more, which are on no branch"),
+            "{left}"
+        );
+        written(&weave, &plan);
+        let backups = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup"];
+        let backups = git(&b, &backups);
+        for commit in &commits {
+            let leads = |of: &str| git(&b, &["rev-list", of]).contains(commit);
+            assert!(backups.lines().any(leads), "{commit}: {backups}");
+        }
+    }
+
+    struct KillAt(usize);
+
+    impl Watch for KillAt {
+        fn before(&self, n: usize, _: &str, _: &[u32]) {
+            if n == self.0 {
+                std::panic::resume_unwind(Box::new("cut short"));
+            }
+        }
+
+        fn after(&self, _: usize) {}
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_commit_only_an_own_ref_of_a_gone_record_led_to_keeps_a_name_after_a_kill_anywhere() {
+        for prefix in ["refs/bisect", "refs/worktree", "refs/rewritten"] {
+            for dies_at in 0.. {
+                let (_dir, weave) = made();
+                let b = weave.dir.join("b");
+                let gone = weave.dir.join("lost");
+                git(
+                    &b,
+                    &["worktree", "add", "-q", "--detach", "../lost", "refs/x/two"],
+                );
+                std::fs::write(gone.join("f"), "only here").unwrap();
+                git(&gone, &["add", "f"]);
+                git(&gone, &["commit", "-q", "-m", "only here"]);
+                let commit = git(&gone, &["rev-parse", "HEAD"]);
+                git(&gone, &["update-ref", &format!("{prefix}/it"), "HEAD"]);
+                git(&gone, &["checkout", "-q", "--detach", "refs/x/two"]);
+                std::fs::remove_dir_all(&gone).unwrap();
+                let on = On::None(weave.store("b"), weave.commit("b", "one"));
+                let plan = makes(&weave, &new(at(&weave, "lost"), on));
+                let watch = KillAt(dies_at);
+                let writer = weave.watched(&watch);
+                let write =
+                    std::panic::AssertUnwindSafe(|| writer.write(&plan, &weave.typed("write")));
+                if std::panic::catch_unwind(write).is_ok() {
+                    break;
+                }
+                while !weave.left_by_git().is_empty() {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                weave.end_open().unwrap();
+                let backups = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup"];
+                let backups = git(&b, &backups);
+                let leads = |of: &str| git(&b, &["rev-list", of]).contains(&commit);
+                let is_kept = backups.lines().any(leads);
+                let is_in_record = records(&weave, "b").contains("/lost\n");
+                let at = format!("{prefix}, killed at effect {dies_at}");
+                assert!(is_kept || is_in_record, "{at}: {backups}");
+                assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
+            }
+        }
+    }
+
+    #[test]
     fn a_locked_record_is_refused_with_the_line_that_unlocks_it() {
         let (_dir, weave) = made();
         let b = weave.dir.join("b");

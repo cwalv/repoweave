@@ -258,20 +258,18 @@ fn gone(at: &CheckoutAt, store: &StoreAt) -> Result<Option<GoneRecord>, VcsError
         (None, None) if has_submodules => Some("the stores of its submodules are in it".to_owned()),
         (None, None) => None,
     };
-    let alone = only_there(&record, &store.0, state.on.is_none())?
-        .into_iter()
-        .next();
-    let keeps = match (staged, alone) {
-        (0, None) => None,
-        (0, Some(commit)) => Some(format!(
-            "the commit {}, which is on no branch",
-            commit.short()
-        )),
-        (staged, None) => Some(format!("{staged} paths ready to commit")),
-        (staged, Some(commit)) => Some(format!(
-            "{staged} paths ready to commit, and the commit {}, which is on no branch",
-            commit.short()
-        )),
+    let alone = only_there(&record, &store.0, state.on.is_none())?;
+    let commits = alone.split_first().map(|(first, more)| match more.len() {
+        0 => format!("the commit {}, which is on no branch", first.short()),
+        n => format!(
+            "the commit {} and {n} more, which are on no branch",
+            first.short()
+        ),
+    });
+    let staged = (staged > 0).then(|| format!("{staged} paths ready to commit"));
+    let keeps = match (staged, commits) {
+        (Some(staged), Some(commits)) => Some(format!("{staged}, and {commits}")),
+        (staged, commits) => staged.or(commits),
     };
     Ok(Some(GoneRecord {
         id: id.to_owned(),
