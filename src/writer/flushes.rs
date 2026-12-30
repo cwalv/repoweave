@@ -212,7 +212,7 @@ impl Run<'_, '_> {
                     refs.fill_head(by, at, &stood)
                 });
                 filled.map_err(|e| refused(format!("{at}: {e:#}")))?;
-                eprintln!("{at}: its HEAD was empty, as a power cut can leave it");
+                eprintln!("{at}: what it stood at was lost, as a power cut can do; it's back");
             }
         }
         Ok(())
@@ -733,14 +733,14 @@ pub(super) mod tests {
     fn what_was_staged_outlives_a_power_cut_that_empties_the_new_index() {
         let (_dir, weave) = made();
         let member = weave.member().0;
-        std::fs::write(member.join("staged"), "staged").unwrap();
-        git(&member, &["add", "staged"]);
+        std::fs::write(member.join("marked"), "marked").unwrap();
+        git(&member, &["add", "marked"]);
         let index = weave.store("a").0.join("worktrees/member/index");
         let plan = weave.plan_of_all(&[Kind::Checkout]);
         let cut = Cut::After("put git's file in its place", 1);
         assert!(ends_on_one_side(&weave, &plan, cut, &[index]));
         let staged = git(&member, &["diff", "--cached", "--name-only"]);
-        assert_eq!(staged, "staged");
+        assert_eq!(staged, "marked");
     }
 
     #[test]

@@ -320,7 +320,7 @@ impl Run<'_, '_> {
             })
             .map_err(|e| format!("{}: {e:#}", it.index.display()))?;
         eprintln!(
-            "{}: its index was empty, as a power cut can leave it; what was staged is back",
+            "{}: what was marked for the next commit was lost, as a power cut can do; it's back",
             it.of.at
         );
         Ok(())
