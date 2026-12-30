@@ -187,8 +187,9 @@ mod tests {
                 if !at.join("f").exists() {
                     return;
                 }
-                // Only of a file that seems written since does git write what it finds.
-                let args = ["update-index", "--really-refresh", "--force-write-index"];
+                // In the other of two forms, or git may find that it needn't.
+                let form = if written.get() % 2 == 0 { "4" } else { "2" };
+                let args = ["update-index", "--index-version", form];
                 let mut refresh = crate::git::git_command_in_test();
                 refresh.args(args).current_dir(at).output().unwrap();
                 let _ = std::fs::write(

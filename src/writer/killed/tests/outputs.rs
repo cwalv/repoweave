@@ -16,7 +16,7 @@ pub(super) mod tests {
         };
         std::fs::write(at.join(output).join("deep/out"), "written since").unwrap();
         std::fs::write(at.join(output).join("new"), "written since").unwrap();
-        let anew = ["update-index", "--force-write-index", "--really-refresh"];
+        let anew = ["update-index", "--index-version", "4"];
         let mut index = crate::git::git_command_in_test();
         // Where a kill left it led nowhere there is none to write.
         let _ = index.args(anew).current_dir(at).output();
