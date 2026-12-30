@@ -802,13 +802,20 @@ mod tests {
         each.chain([Kind::ALL.to_vec()]).collect()
     }
 
+    /// What each of the tests that nextest runs at once can take of them.
+    fn share_of_the_cores() -> usize {
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        let tests = std::env::var("NEXTEST_TEST_THREADS").ok();
+        let tests = tests.and_then(|n| n.parse().ok()).unwrap_or(1);
+        (cores / tests).clamp(1, 8)
+    }
+
     /// Run `case` for 1, 2, 3 and so on until one answers that nothing was
     /// stopped, some at a time, and answer how many were.
     fn until_through(case: impl Fn(usize) -> bool + Sync) -> usize {
         let (next, through) = (AtomicUsize::new(1), AtomicUsize::new(usize::MAX));
-        let workers = std::thread::available_parallelism().map_or(2, |n| n.get().min(8));
         std::thread::scope(|scope| {
-            for _ in 0..workers {
+            for _ in 0..share_of_the_cores() {
                 scope.spawn(|| loop {
                     let n = next.fetch_add(1, Ordering::SeqCst);
                     if n >= through.load(Ordering::SeqCst) {
