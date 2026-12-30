@@ -27,6 +27,7 @@ use std::process::{ExitStatus, Stdio};
 
 mod branches;
 mod clone_at;
+pub(super) use clone_at::only_there;
 pub(super) mod refs;
 mod stores;
 

@@ -18,6 +18,8 @@ use std::time::UNIX_EPOCH;
 
 mod whole_checkout;
 
+pub(in crate::git) use whole_checkout::only_there;
+
 const LEADS: &str = "gitdir: ";
 
 impl WholeClones for GitVcs {

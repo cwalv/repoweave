@@ -4,7 +4,7 @@ use super::{
     entries_of, is_absent, leads_from, metadata_of, named_in, plain, read_failed, record_in, same,
     spelled, store_path_in, walk, GitVcs, Part, Tells, Walked, LEADS,
 };
-use crate::git::untouched::{branch_in, checkout_state, output, record_of, stores};
+use crate::git::untouched::{branch_in, checkout_state, output, record_of, stores, tips_of};
 use crate::git::{module_stores, VcsError};
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
@@ -258,10 +258,9 @@ fn gone(at: &CheckoutAt, store: &StoreAt) -> Result<Option<GoneRecord>, VcsError
         (None, None) if has_submodules => Some("the stores of its submodules are in it".to_owned()),
         (None, None) => None,
     };
-    let alone = match state.on {
-        Some(_) => None,
-        None => only_there(&record)?,
-    };
+    let alone = only_there(&record, &store.0, state.on.is_none())?
+        .into_iter()
+        .next();
     let keeps = match (staged, alone) {
         (0, None) => None,
         (0, Some(commit)) => Some(format!(
@@ -281,22 +280,35 @@ fn gone(at: &CheckoutAt, store: &StoreAt) -> Result<Option<GoneRecord>, VcsError
     }))
 }
 
-/// The commit that the HEAD in `record` alone leads to.
-fn only_there(record: &Path) -> Result<Option<CommitId>, VcsError> {
-    let args = [
-        "rev-list",
-        "-n1",
-        "HEAD",
-        "--not",
-        "--branches",
-        "--tags",
-        "--remotes",
-    ];
-    let first = GitVcs::run_trimmed(args, record)?;
-    match first.is_empty() {
-        true => Ok(None),
-        false => CommitId::parse(&first)
-            .map(Some)
-            .map_err(|e| VcsError::unreadable(record, format!("{e:#}"))),
+/// The commits that what only `record` names alone leads to, each a tip: its HEAD where
+/// that is on no branch, the places its operations began and its own refs.
+pub(in crate::git) fn only_there(
+    record: &Path,
+    store: &Path,
+    head: bool,
+) -> Result<Vec<CommitId>, VcsError> {
+    let named = tips_of(None, record, store)?;
+    let mut tips: Vec<String> = named.iter().map(|(_, commit)| commit.to_string()).collect();
+    tips.extend(head.then(|| "HEAD".to_owned()));
+    let mut alone = Vec::new();
+    for tip in tips {
+        let args = [
+            "rev-list",
+            "-n1",
+            &tip,
+            "--not",
+            "--branches",
+            "--tags",
+            "--remotes",
+        ];
+        let first = GitVcs::run_trimmed(args, record)?;
+        if !first.is_empty() {
+            let commit = CommitId::parse(&first);
+            let commit = commit.map_err(|e| VcsError::unreadable(record, format!("{e:#}")))?;
+            if !alone.contains(&commit) {
+                alone.push(commit);
+            }
+        }
     }
+    Ok(alone)
 }

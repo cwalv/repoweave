@@ -768,7 +768,12 @@ pub(super) fn keep_of_gone(store: &Path, checkout: &Path) -> Result<Option<Backu
     let nothing = whole_state::Beside::Nothing;
     let kept =
         whole_state::keep_whole_state(&record, &source, None, at.as_ref(), &snapshot, nothing);
-    kept.map(|(backup, _)| Some(backup))
+    let (backup, _) = kept?;
+    for commit in super::untouched::only_there(&record, store, false)? {
+        let tip = ResolvedRevisionId::from(commit);
+        GitVcs::write_backup_ref(&record, &source_of(None), &tip, None)?;
+    }
+    Ok(Some(backup))
 }
 
 fn link(git_dir: &Path, dir: &Path) -> Result<(), VcsError> {
