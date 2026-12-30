@@ -82,7 +82,9 @@ judged store with what its refs named, and when it was judged, so finishing a re
 kill cut short refuses only over what is newer. The verb that finishes it judges what
 stands first, and hands that to `recover_letting_go` the same way. The removal of a
 member's own clone (`member_removal::Judged::take`) calls `refuse_over_nested` itself, and
-reads the clone's files and refs again (`sync::JudgedTree`).
+reads again the clone's files, ignored and hidden ones too, its refs, its logs and what a
+person set up in it (`sync::JudgedTree`). Only what an enabled integration's tool writes
+may change in between: the tools run after the judging.
 
 The walk reads each directory of the checkout once, `target` and `node_modules`
 included, which the removal goes on to read again to delete it.

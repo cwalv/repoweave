@@ -4,6 +4,8 @@
 
 use super::what_a_removal_takes_test::{append, link, write, Seat, Told, Weave, APP, LIB, PROJECT};
 use crate::common;
+#[cfg(feature = "test-pause")]
+use common::pause::Paused;
 use common::scenario_sandbox::Repo;
 use repoweave::symlink::LinkTarget;
 use std::path::{Path, PathBuf};
@@ -499,6 +501,83 @@ fn what_came_into_the_clone_since_it_was_judged_keeps_it() {
         std::fs::read_to_string(clone.join("since")).unwrap(),
         "mine\n"
     );
+}
+
+/// `REMOVE` at `root`, with `makes` done once its list is written and before
+/// it takes the clone.
+#[cfg(feature = "test-pause")]
+fn removed_while(weave: &Weave, root: &Path, makes: impl FnOnce()) -> Told {
+    let run = weave.command(root, &REMOVE);
+    let pause = weave.sb.root.join("pause");
+    let held = Paused::spawn(run, "member-remove-written", &pause).unwrap();
+    makes();
+    Told::of(&held.release())
+}
+
+#[cfg(feature = "test-pause")]
+#[test]
+fn what_an_enabled_tool_makes_after_the_judging_goes_with_the_clone() {
+    let weave = Weave::new();
+    let clone = weave.clone_of(APP);
+    weave.commit_in(&clone, ".gitignore", "node_modules\n");
+    weave.git(&clone, &["push", "-q", "origin", "HEAD:main"]);
+    let project = common::under(&weave.root, PROJECT);
+    append(
+        &project,
+        "rwv.toml",
+        "\n[integrations.npm-workspaces]\nenabled = true\n",
+    );
+    weave.git(&project, &["commit", "-qam", "npm"]);
+    let makes = || write(&clone, "node_modules/dep/index.js", "x\n");
+    let told = removed_while(&weave, &weave.root, makes);
+    told.is(0, &["Deleted"]);
+    assert!(!clone.exists(), "{}", told.said);
+}
+
+/// What git's own status passes over is a person's all the same.
+#[cfg(feature = "test-pause")]
+#[test]
+fn what_no_status_tells_of_keeps_the_clone_where_it_came_after_the_judging() {
+    type Makes = fn(&Weave, &Path);
+    let of_a_checkout: [Makes; 2] = [
+        |_, at| write(at, ".env", "secret\n"),
+        |weave, at| {
+            weave.git(at, &["update-index", "--skip-worktree", "README"]);
+            append(at, "README", "hidden\n");
+        },
+    ];
+    let of_a_clone: [Makes; 4] = [
+        |_, at| {
+            common::write_executable(&at.join(".git/hooks/pre-push"), "#!/bin/sh\n");
+        },
+        |weave, at| drop(weave.git(at, &["config", "my.key", "value"])),
+        |weave, at| drop(weave.git(at, &["tag", "-a", "-m", "mine", "said"])),
+        |weave, at| {
+            weave.commit_in(at, "made", "only here\n");
+            weave.git(at, &["reset", "-q", "--hard", "HEAD~1"]);
+        },
+    ];
+    let mut lost = Vec::new();
+    for in_a_seat in [false, true] {
+        let only_a_clones = of_a_clone.iter().filter(|_| !in_a_seat);
+        for (which, makes) in of_a_checkout.iter().chain(only_a_clones).enumerate() {
+            let weave = Weave::new();
+            let clone = weave.clone_of(APP);
+            weave.commit_in(&clone, ".gitignore", ".env\n");
+            weave.git(&clone, &["push", "-q", "origin", "HEAD:main"]);
+            let root = match in_a_seat {
+                true => weave.seat("feat").dir.clone(),
+                false => weave.root.clone(),
+            };
+            let at = common::under(&root, APP);
+            let told = removed_while(&weave, &root, || makes(&weave, &at));
+            match at.exists() {
+                true => drop(told.is(3, &["It stays at", "changed after it was judged"])),
+                false => lost.push((in_a_seat, which, told.said)),
+            }
+        }
+    }
+    assert!(lost.is_empty(), "{lost:#?}");
 }
 
 /// Nothing in a folder nobody may write to can be taken out of it.

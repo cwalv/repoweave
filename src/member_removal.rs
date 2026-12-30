@@ -14,6 +14,7 @@ use crate::whose::{judge, said, Hold, Kept, Verdict};
 use crate::workspace::{Checkout, WorkspaceContext};
 use crate::workweave::{release_checkout, Releaser};
 use anyhow::Context;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 /// What stands in the member's place, judged before the first write.
@@ -27,6 +28,7 @@ pub(crate) struct Judged {
     recorded: Vec<String>,
     nested: Vec<NestedHolds>,
     is_a_clone: bool,
+    tool_outputs: BTreeSet<String>,
     /// As it stood.
     tree: Result<JudgedTree, VcsError>,
 }
@@ -91,7 +93,9 @@ fn read(
         return Ok(None);
     };
     let at = &goes.at.0;
-    let tree = JudgedTree::read(vcs, at);
+    let tool_outputs = plan.tool_outputs(&asked);
+    let store = is_a_clone.then_some(&goes.of);
+    let tree = JudgedTree::read(vcs, at, store, &tool_outputs);
     // What cannot be read is told so where it is judged.
     let nested = crate::workweave::stores_in(vcs, at, false)
         .map(|stores| crate::vcs::read_each(vcs, at, &stores))
@@ -114,6 +118,7 @@ fn read(
         recorded: record.map(said::recorded).unwrap_or_default(),
         nested,
         is_a_clone,
+        tool_outputs,
         tree,
         goes,
     }))
@@ -184,7 +189,9 @@ impl Judged {
             }
             _ => {
                 let changed = || format!("it {CHANGED_AFTER_JUDGED}");
-                match (self.tree, JudgedTree::read(vcs, &at)) {
+                let store = self.is_a_clone.then_some(&self.goes.of);
+                let now = JudgedTree::read(vcs, &at, store, &self.tool_outputs);
+                match (self.tree, now) {
                     (Ok(then), Ok(now)) if then == now => {}
                     (Ok(_), Ok(_)) => return Ok(Taken::Stays(changed())),
                     (Err(e), _) | (_, Err(e)) => {

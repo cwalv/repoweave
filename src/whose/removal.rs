@@ -636,6 +636,11 @@ impl Removal {
         reader.branches_go(self, records_of(views, asked));
         reader.facts
     }
+
+    /// The names of what the tools of the enabled integrations make.
+    pub(crate) fn tool_outputs(&self, asked: &Asked) -> BTreeSet<String> {
+        Reader::new(asked, self).tool_outputs
+    }
 }
 
 impl<'a> Reader<'a> {

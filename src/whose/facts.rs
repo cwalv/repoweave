@@ -298,6 +298,12 @@ impl Texts {
         }
     }
 
+    pub(crate) fn but_what_tools_make(mut self) -> BTreeMap<TreePath, PathTexts> {
+        let is_made = |texts: &PathTexts| matches!(texts, PathTexts::Ignored { tool_output: true });
+        self.differing.retain(|_, texts| !is_made(texts));
+        self.differing
+    }
+
     /// Everything that differs, where the whole checkout was looked at.
     pub(super) fn all(&self) -> Option<&BTreeMap<TreePath, PathTexts>> {
         match self.looked_at {

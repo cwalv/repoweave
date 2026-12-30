@@ -20,11 +20,14 @@ use crate::placement::PlacementOutput;
 use crate::refusal::RefusalKind;
 use crate::set_history::Integration;
 use crate::status::{compute_relation, LockRelation};
+use crate::tree_path::TreePath;
 use crate::uncommitted::{Counting, JudgedCheckout, Uncommitted};
 use crate::vcs::{
     project_vcs, vcs_for, CommitId, ConflictOp, DerivedContentPolicy, InTheWay, On, Range,
     RefSavepoint, ResolvedRevisionId, Spelled, Vcs, VcsError, VcsErrorOutput,
 };
+use crate::whose::change::{CheckoutAt, StoreAt};
+use crate::whose::facts::{OwnInStore, PathTexts};
 use crate::whose::pins::WhosePins;
 use crate::wire_token::wire_token;
 use crate::workspace::{
@@ -33,6 +36,7 @@ use crate::workspace::{
 use anyhow::Context;
 use schemars::JsonSchema;
 use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -2161,14 +2165,42 @@ pub(crate) struct JudgedTree {
     /// removes past.
     alone: Option<Vec<crate::vcs::HeldAlone>>,
     edits: Vec<String>,
+    /// Those the VCS's own status passes over too, but for what a tool makes.
+    texts: BTreeMap<TreePath, PathTexts>,
+    of_the_store: Option<OfTheStore>,
+}
+
+/// What else goes with a clone: its other refs, the commits its logs name, and
+/// what a person set up in it.
+#[derive(PartialEq, Eq)]
+struct OfTheStore {
+    refs: BTreeMap<String, crate::vcs::OtherRef>,
+    logged: Vec<CommitId>,
+    own: OwnInStore,
 }
 
 impl JudgedTree {
-    /// `dir` as it stands, read afresh.
-    pub(crate) fn read(vcs: &dyn Vcs, dir: &Path) -> Result<Self, VcsError> {
+    /// `dir` as it stands, read afresh, and `store` where that goes with it.
+    /// `tool_outputs` are the names of what a tool makes again.
+    pub(crate) fn read(
+        vcs: &dyn Vcs,
+        dir: &Path,
+        store: Option<&StoreAt>,
+        tool_outputs: &BTreeSet<String>,
+    ) -> Result<Self, VcsError> {
         let views = crate::views::Views::new();
-        let mut tips: Vec<(String, CommitId)> = views
-            .store(vcs, dir)?
+        let seen_store = views.store(vcs, dir)?;
+        let untouched = vcs.untouched();
+        let of_the_store = |store| -> Result<_, VcsError> {
+            Ok(OfTheStore {
+                refs: seen_store.others.clone(),
+                logged: untouched.logged(store)?,
+                own: untouched.own_in_store(store)?,
+            })
+        };
+        let at = CheckoutAt(dir.to_path_buf());
+        let texts = crate::whose::readers::texts(vcs, &at, None, tool_outputs, None)?;
+        let mut tips: Vec<(String, CommitId)> = seen_store
             .branch_tips()
             .into_iter()
             .map(|tip| (tip.label, tip.tip.id().clone()))
@@ -2186,6 +2218,8 @@ impl JudgedTree {
             tips,
             alone,
             edits,
+            texts: texts.but_what_tools_make(),
+            of_the_store: store.map(of_the_store).transpose()?,
         })
     }
 }
