@@ -199,7 +199,7 @@ fn stands(w: &PushWorkspace) -> [String; 5] {
 fn hook(w: &PushWorkspace, name: &str, does: &str) {
     let hook = project(w).join(".git/hooks").join(name);
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    common::write_executable(hook, format!("#!/bin/sh\n{does}\n"));
+    common::write_executable(&hook, format!("#!/bin/sh\n{does}\n"));
 }
 
 /// A member ahead of its pin, and a table typed into `rwv.toml` by hand.
