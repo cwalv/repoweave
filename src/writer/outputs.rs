@@ -178,26 +178,26 @@ mod tests {
         for goes in BOTH {
             let (_dir, weave) = ready(goes);
             let written = Cell::new(0);
-            let stands = || std::fs::metadata(goes.own(&weave).join("index"));
+            // The number of an index's form is the last of its first eight bytes.
+            let form = || Some(*std::fs::read(goes.own(&weave).join("index")).ok()?.get(7)?);
             let ended = takes(&weave, goes, |_| {
                 let at = lies(&weave, goes);
-                let Ok(before) = stands().and_then(|meta| meta.modified()) else {
+                let Some(before) = form() else {
                     return;
                 };
                 if !at.join("f").exists() {
                     return;
                 }
                 // In the other of two forms, or git may find that it needn't.
-                let form = ["4", "2"][written.get() % 2];
-                let args = ["update-index", "--index-version", form];
+                let other = if before == 4 { "2" } else { "4" };
+                let args = ["update-index", "--index-version", other];
                 let mut refresh = crate::git::git_command_in_test();
                 refresh.args(args).current_dir(at).output().unwrap();
                 let _ = std::fs::write(
                     goes.own(&weave).join("FETCH_HEAD"),
                     written.get().to_string(),
                 );
-                let now = stands().unwrap().modified().unwrap();
-                written.set(written.get() + usize::from(now != before));
+                written.set(written.get() + usize::from(form() != Some(before)));
             });
             went(&weave, goes, ended);
             assert!(written.get() > 5, "{goes:?}: {}", written.get());
