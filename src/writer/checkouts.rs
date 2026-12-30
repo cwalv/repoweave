@@ -427,9 +427,11 @@ mod tests {
     mod to_the_byte;
 
     use crate::plan::afterwards::Ground;
+    use crate::plan::back::{NotBack, WhyNotBack};
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{
-        planned_after, Bytes, Change, Draft, FileAt, OfCheckout, Otherwise, Plan, Planned, WhyNot,
+        planned_after, Bytes, Change, Draft, FileAt, NoneBack, OfCheckout, Otherwise, Plan,
+        Planned, WhyNot,
     };
     use crate::tree_path::TreePath;
     use crate::vcs::{CommitId, OnDisk, RawRefName, Stands, Tracked, WriteBit};
@@ -679,7 +681,10 @@ mod tests {
         let writer = weave.writer();
         writer.write(&plan, &weave.typed("write")).this.unwrap();
         let kept = writer.finished(&weave.store("a")).unwrap();
-        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        let undo = writer
+            .taking_back(kept[0].as_ref().unwrap())
+            .unwrap()
+            .unwrap();
         writer.write(&undo, &weave.typed("undo")).this.unwrap();
         assert_eq!(everything(&member), before);
         assert_eq!(status(&member), "");
@@ -1072,7 +1077,10 @@ mod tests {
     fn undo(weave: &Weave) {
         let writer = weave.writer();
         let kept = writer.finished(&weave.store("a")).unwrap();
-        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        let undo = writer
+            .taking_back(kept[0].as_ref().unwrap())
+            .unwrap()
+            .unwrap();
         writer.write(&undo, &weave.typed("undo")).this.unwrap();
     }
 
@@ -1134,7 +1142,7 @@ mod tests {
             .iter()
             .flatten()
             .find(|entry| entry.takes_back().is_none() && entry.changes() == plan.changes());
-        let back = writer.taking_back(of_first.unwrap()).unwrap();
+        let back = writer.taking_back(of_first.unwrap()).unwrap().unwrap();
         writer.write(&back, &weave.typed("undo")).this.unwrap();
         assert_eq!(state(&at), first);
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
@@ -1166,7 +1174,7 @@ mod tests {
     }
 
     #[test]
-    fn a_conflict_that_was_resolved_since_is_neither_gone_on_from_nor_brought_back() {
+    fn a_conflict_that_was_resolved_since_is_not_gone_on_from() {
         let (_dir, weave) = made();
         let Sorts {
             at,
@@ -1186,13 +1194,103 @@ mod tests {
         let before = everything(&at.0);
         let went = writer.write(&plan, &weave.typed("write")).this;
         assert!(matches!(went, Err(NotWritten::Moved(_))), "{went:?}");
-        let kept = writer.finished(&weave.store("a")).unwrap();
-        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
-        let went = writer.write(&undo, &weave.typed("undo")).this;
-        assert!(matches!(went, Err(NotWritten::Moved(_))), "{went:?}");
         assert_eq!(everything(&at.0), before);
         brought(&weave, &at, &then);
         assert_eq!(status(&at.0), "D  goes\nM  staged");
+    }
+
+    /// No path of the entry's has it, for it stands the same before and after.
+    #[test]
+    fn an_answer_that_was_staged_and_went_into_the_commit_is_staged_again() {
+        let (_dir, weave) = made();
+        let from: [(&str, &[u8]); 2] = [("answered", b"<<<\n"), ("f", b"from\n")];
+        let (at, to) = between(&weave, &from, |b| {
+            write(b, &[("answered", b"answer\n"), ("f", b"to\n")]);
+        });
+        write(&at.0, &[("answered", b"answer\n")]);
+        git(&at.0, &["add", "answered"]);
+        let answer = Stands::alike(Some(text_of_none(&weave, "answer\n")));
+        let otherwise = Otherwise {
+            taken_up: named(&[("answered", answer)]),
+            ..Otherwise::default()
+        };
+        let before = state(&at);
+        assert_eq!(before.2, "M  answered");
+        let Planned::Plan(plan) = plan_otherwise(&weave, &at, &to, &otherwise) else {
+            panic!("no plan");
+        };
+        let writer = weave.writer();
+        writer.write(&plan, &weave.typed("write")).this.unwrap();
+        assert_eq!(status(&at.0), "");
+        let kept = writer.finished(&weave.store("a")).unwrap();
+        let (reached, _) = writer.within_reach(kept[0].as_ref().unwrap());
+        let [change] = &reached[..] else {
+            panic!("{reached:?}");
+        };
+        let Change::Checkout(it) = change.change() else {
+            panic!("{change:?}");
+        };
+        assert!(it.paths.keys().eq([&"f".into()]));
+        let undo = weave.plan(|draft| draft.takes_back(change.clone()));
+        writer.write(&undo, &weave.typed("undo")).this.unwrap();
+        assert_eq!(state(&at), before);
+    }
+
+    /// File and index are as the commit has them then, so nothing of a person's is in
+    /// the way.
+    #[test]
+    fn a_conflict_put_back_to_the_commits_own_goes_back_and_an_answer_to_it_does_not() {
+        let ways: [(&[&str], Option<&[u8]>); 4] = [
+            (&["reset", "-q", "--hard"], None),
+            (&["add", "conflict"], None),
+            (&["add", "conflict"], Some(b"an answer\n")),
+            (&["status"], Some(b"an answer\n")),
+        ];
+        for (args, answer) in ways {
+            let (_dir, weave) = made();
+            let from: [(&str, &[u8]); 1] = [("conflict", b"tip\n")];
+            let (at, to) = between(&weave, &from, |b| write(b, &[("conflict", b"<<<\n")]));
+            let of = |text| Some(text_of_none(&weave, text));
+            let otherwise = Otherwise {
+                conflicts: named(&[(
+                    "conflict",
+                    ([of("base"), of("ours"), of("theirs")], of("<<<\n")),
+                )]),
+                ..Otherwise::default()
+            };
+            let first = state(&at);
+            let Planned::Plan(plan) = plan_otherwise(&weave, &at, &to, &otherwise) else {
+                panic!("no plan");
+            };
+            let writer = weave.writer();
+            writer.write(&plan, &weave.typed("write")).this.unwrap();
+            if let Some(answer) = answer {
+                write(&at.0, &[("conflict", answer)]);
+            }
+            git(&at.0, args);
+            let before = state(&at);
+            let kept = writer.finished(&weave.store("a")).unwrap();
+            match writer.taking_back(kept[0].as_ref().unwrap()).unwrap() {
+                Ok(back) => {
+                    assert_eq!(answer, None, "{args:?}");
+                    writer.write(&back, &weave.typed("undo")).this.unwrap();
+                    assert_eq!(state(&at), first, "{args:?}");
+                    undo(&weave);
+                    assert_eq!(state(&at), before, "{args:?}");
+                }
+                Err(NoneBack::For(not_back)) => {
+                    assert!(answer.is_some(), "{not_back:?}");
+                    let [NotBack { why, .. }] = &not_back[..] else {
+                        panic!("{not_back:?}");
+                    };
+                    let is_it =
+                        |paths: &BTreeMap<TreePath, String>| paths.keys().eq([&"conflict".into()]);
+                    assert!(matches!(why, WhyNotBack::Paths(paths) if is_it(paths)));
+                    assert_eq!(state(&at), before, "{args:?}");
+                }
+                Err(other) => panic!("{other:?}"),
+            }
+        }
     }
 
     #[test]

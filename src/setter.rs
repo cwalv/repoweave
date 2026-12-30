@@ -2618,7 +2618,10 @@ mod tests {
         let ctx = WorkspaceContext::resolve_invocation(&weave.root, None).unwrap();
         let writer = crate::open_entries::writer(ctx.weave_root(), vcs.as_ref(), &Unwatched);
         let kept = writer.finished(&store).unwrap();
-        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        let undo = writer
+            .taking_back(kept[0].as_ref().unwrap())
+            .unwrap()
+            .unwrap();
         let typed = Typed {
             verb: "undo".to_owned(),
             args: Vec::new(),

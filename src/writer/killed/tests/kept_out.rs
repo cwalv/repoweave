@@ -96,7 +96,10 @@ pub(super) mod tests {
     fn taking_back(weave: &Weave) -> Plan {
         let writer = weave.writer();
         let kept = writer.finished(&weave.store("a")).unwrap();
-        writer.taking_back(kept[0].as_ref().unwrap()).unwrap()
+        writer
+            .taking_back(kept[0].as_ref().unwrap())
+            .unwrap()
+            .unwrap()
     }
 
     fn named(plan: &Plan) -> Vec<String> {

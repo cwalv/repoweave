@@ -308,7 +308,10 @@ mod tests {
             let before = (files(&at.0), entries(&at.0));
             let writer = weave.writer();
             let kept = writer.finished(&weave.store("a")).unwrap();
-            let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+            let undo = writer
+                .taking_back(kept[0].as_ref().unwrap())
+                .unwrap()
+                .unwrap();
             let went = writer.write(&undo, &weave.typed("undo")).this;
             let said = format!("{:?}", went.unwrap_err());
             assert!(
@@ -487,7 +490,10 @@ mod tests {
                 let before = (files(&at.0), entries(&at.0));
                 let writer = weave.writer();
                 let kept = writer.finished(&weave.store("a")).unwrap();
-                let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+                let undo = writer
+                    .taking_back(kept[0].as_ref().unwrap())
+                    .unwrap()
+                    .unwrap();
                 let went = writer.write(&undo, &weave.typed("undo")).this;
                 let said = format!("{:?}", went.unwrap_err());
                 assert!(said.contains(path), "{has_every}: {said}");
@@ -606,7 +612,10 @@ mod tests {
         let before = state(&at);
         let writer = weave.writer();
         let done = writer.finished(&weave.store("a")).unwrap().swap_remove(0);
-        let said = format!("{:?}", writer.taking_back(&done.unwrap()).unwrap_err());
+        let said = format!(
+            "{:?}",
+            writer.taking_back(&done.unwrap()).unwrap().unwrap_err()
+        );
         assert!(said.contains("in/a: its text isn't in this"), "{said}");
         assert_eq!(state(&at), before);
         assert!(!told.exists());

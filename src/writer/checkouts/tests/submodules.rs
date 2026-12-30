@@ -208,6 +208,42 @@ mod tests {
         as_git_has_it([Some(0), Some(1)], &folders);
     }
 
+    /// Whoever leads what it's in, and whether anybody takes it back by itself.
+    #[test]
+    fn a_submodule_goes_back_with_what_it_is_in_whatever_leads_that() {
+        for (leads, takes_it_too) in [(true, true), (true, false), (false, false)] {
+            let (_dir, weave) = made();
+            let commits = source(&weave);
+            let (at, to) = moves(&weave, Some(&commits[0]), Some(&commits[1]));
+            check_out(&at.0);
+            let (before, stood) = (all_of(&at.0), CommitId::parse(&head(&at.0)).unwrap());
+            brought(&weave, &at, &to);
+            assert_eq!(head(&at.0.join(FOLDER)), commits[1]);
+            let writer = weave.writer();
+            let kept = writer.finished(&weave.store("a")).unwrap();
+            let (reached, _) = writer.within_reach(kept[0].as_ref().unwrap());
+            let is_whole = |thing: Thing| thing == Thing::Checkout(at.clone());
+            let undo = weave.plan(|draft| {
+                for change in &reached {
+                    match is_whole(change.change().thing()) {
+                        true if leads => {
+                            let main = main_of_b(&weave);
+                            let bit = WriteBit::Writable;
+                            draft.brings(at.clone(), main, stood.clone(), bit, &[]);
+                        }
+                        false if !takes_it_too => {}
+                        _ => draft.takes_back(change.clone()),
+                    }
+                }
+            });
+            assert_eq!(undo.changes().len(), 2, "{undo}");
+            writer.write(&undo, &weave.typed("undo")).this.unwrap();
+            assert_eq!(all_of(&at.0), before);
+            assert_eq!(status(&at.0), "");
+            assert_eq!(head(&at.0.join(FOLDER)), commits[0]);
+        }
+    }
+
     #[test]
     fn a_submodule_comes_as_git_has_it_and_goes_again_with_what_stands_there_untouched() {
         let folders = [
@@ -460,7 +496,10 @@ mod tests {
     fn undone(weave: &Weave) -> Vec<String> {
         let writer = weave.writer();
         let kept = writer.finished(&weave.store("a")).unwrap();
-        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        let undo = writer
+            .taking_back(kept[0].as_ref().unwrap())
+            .unwrap()
+            .unwrap();
         let went = writer.write(&undo, &weave.typed("undo"));
         went.this.unwrap();
         went.left.iter().map(ToString::to_string).collect()

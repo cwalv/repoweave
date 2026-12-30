@@ -189,7 +189,10 @@ mod tests {
             went.this.unwrap().unwrap();
         });
         let kept = writer.finished(&weave.store("a")).unwrap();
-        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        let undo = writer
+            .taking_back(kept[0].as_ref().unwrap())
+            .unwrap()
+            .unwrap();
         asks_for_none(&|| {
             let went = writer.write(&undo, &weave.typed("undo"));
             went.this.unwrap().unwrap();

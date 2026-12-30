@@ -146,7 +146,7 @@ mod tests {
             }
             "undo" => {
                 let last = writer.finished(&store(&weave, 0)).unwrap().swap_remove(0);
-                let plan = writer.taking_back(&last.unwrap()).unwrap();
+                let plan = writer.taking_back(&last.unwrap()).unwrap().unwrap();
                 writer.write(&plan, &typed).this.unwrap().unwrap();
             }
             _ => {

@@ -3,9 +3,7 @@
 
 use super::clones::{Is, OfClone};
 use super::part::{part_in, FileThen, PartAt};
-use super::{
-    Between, Bytes, Change, Commit, Content, FileAt, HeadAt, LeadsTo, NewCommits, Otherwise, Plan,
-};
+use super::{Bytes, Change, Commit, Content, FileAt, HeadAt, LeadsTo, NewCommits, Otherwise, Plan};
 use crate::path_spelling::CanonicalPath;
 use crate::tree_path::TreePath;
 use crate::vcs::{
@@ -919,40 +917,6 @@ impl<'w> Snapshot<'w> {
         is_built_on.map_err(|e| format!("{e:#}"))
     }
 
-    /// What has to be so for a checkout that was switched to be led back: that
-    /// it's alone on what it came to, that what it left is where it was, unless that is
-    /// among what the same plan `moved`, and that nothing keeps it.
-    pub(super) fn is_still_on(
-        &self,
-        it: &super::OfCheckout,
-        moved: &[Between<RefAt, Option<CommitId>>],
-    ) -> Result<Vec<Relied>, Unread> {
-        let tip = |on: &crate::vcs::OnCommit| {
-            let tip = Some(Commit::There(on.commit.clone()));
-            Relied::Tip(it.led_by(on), Answer(Ok(tip)))
-        };
-        let is_in_conflict = |[_, to]: &[Place; 2]| matches!(to, Place::InConflict { .. });
-        let mut so = Vec::new();
-        // What it left in conflict itself is relied on with its paths.
-        if !it.paths.values().any(is_in_conflict) {
-            let free = Answer(Ok(None));
-            so.push(Relied::Kept(it.at.clone(), it.store().clone(), free));
-        }
-        if it.head.from.branch.is_some() {
-            let left = it.led_by(&it.head.from);
-            let stays = moved.iter().all(|it| it.at != left);
-            so.extend(stays.then(|| tip(&it.head.from)));
-            so.push(Relied::InUse(left.clone(), Answer(Ok(Vec::new()))));
-            self.in_use(&left)?;
-        }
-        let of = it.led_by(&it.head.to);
-        let on_it = self.in_use(&of)?;
-        if isnt_there_alone(&of, &on_it, &it.at).is_some() {
-            so.push(Relied::InUse(of, Answer(Ok(vec![it.at.clone()]))));
-        }
-        Ok(so)
-    }
-
     pub(super) fn untouched(&self) -> &'w dyn Untouched {
         self.sources.untouched
     }
@@ -1319,37 +1283,6 @@ fn mode_at(at: &Path) -> Option<u32> {
 }
 
 impl Relied {
-    /// That a thing stands where `change` leads: nothing of a clone or of a linked
-    /// checkout, which are looked at as they stand then.
-    pub(super) fn where_it_leads(change: &Change) -> Vec<Self> {
-        match change {
-            Change::Clone(_) | Change::Linked(_) | Change::Record(_) | Change::Bits(_) => {
-                Vec::new()
-            }
-            Change::Ref(it) => {
-                let tip = it.to.clone().map(Commit::There);
-                vec![Self::Tip(it.at.clone(), Answer(Ok(tip)))]
-            }
-            Change::File(it) => {
-                let to = it.sides.to.clone();
-                vec![Self::File(it.sides.at.clone(), Answer(Ok(to)))]
-            }
-            Change::Checkout(it) => {
-                let store = it.store();
-                let tip = Some(Commit::There(it.head.to.commit.clone()));
-                let as_it_is = Answer(Ok(Stand::default()));
-                vec![
-                    Self::Tip(it.led_by(&it.head.to), Answer(Ok(tip))),
-                    Self::Paths(it.at.clone(), store.clone(), it.side(1), as_it_is),
-                ]
-            }
-            Change::Part(it) => {
-                let to = it.sides.to.clone();
-                vec![Self::Part(it.sides.at.clone(), Answer(Ok(to)))]
-            }
-        }
-    }
-
     /// The store it was asked of, `None` for what lies in none.
     pub(crate) fn bits(&self) -> Option<(&CheckoutAt, &Bits)> {
         match self {

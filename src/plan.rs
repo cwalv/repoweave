@@ -3,6 +3,7 @@
 //! prints and compares, and one in which nothing is open reverses.
 
 pub mod afterwards;
+pub mod back;
 pub mod bits;
 pub mod clones;
 pub mod led_back;
@@ -25,7 +26,9 @@ use crate::whose::change::{
     RemoteBranchAt, RootAt, StoreAt, Thing,
 };
 use crate::whose::facts::Unread;
+use crate::writer::Reached;
 use afterwards::{Act, Afterwards, AtRemote, By, Does, Ground, Sent, Tool};
+use back::NotBack;
 use bits::OfBits;
 use clones::{Goes, GoingWhole, Is, OfClone};
 use linked::{Going, Linking, NewCheckout, OfLinked, On};
@@ -61,6 +64,9 @@ impl<T, S> Between<T, S> {
 pub trait LeadsTo: Clone + Eq + fmt::Debug + fmt::Display + Into<Commit> {
     type ToMake: Clone + Eq + fmt::Debug;
     fn of(commit: Commit) -> Option<Self>;
+    fn there(commit: CommitId) -> Self {
+        Self::of(Commit::There(commit)).expect("a commit that is there is one in every plan")
+    }
     /// What a plan has to make at the least that is made after others.
     fn to_make_after(before: &NewCommits) -> Self::ToMake;
     fn listed(to_make: &Self::ToMake) -> &NewCommits;
@@ -653,23 +659,6 @@ fn checkouts_in<C>(changes: &[Change<C>]) -> BTreeSet<CheckoutAt> {
     checkouts.collect()
 }
 
-/// The checkouts in `changes` that neither go to another branch nor come along with
-/// what they are a submodule of.
-fn went_by_themselves(changes: &[Change]) -> BTreeSet<CheckoutAt> {
-    let mut all = BTreeSet::new();
-    let mut come = BTreeSet::new();
-    for change in changes {
-        let Change::Checkout(it) = change else {
-            continue;
-        };
-        all.extend((!it.switches()).then(|| it.at.clone()));
-        let paths = it.paths.iter();
-        let paths = paths.filter(|(_, sides)| matches!(sides, [Place::Submodule(_), _]));
-        come.extend(paths.filter_map(|(path, _)| folder_of(it, path)));
-    }
-    all.difference(&come).cloned().collect()
-}
-
 /// Have the submodules of the checkouts in `changes` come along, and those in them.
 fn with_submodules<C: LeadsTo>(
     asking: &Snapshot<'_>,
@@ -995,10 +984,7 @@ impl Change {
             Self::Ref(it) => Self::Ref(it.reversed()),
             Self::File(it) => Self::File(it.reversed()),
             Self::Checkout(it) => Self::Checkout(it.reversed()),
-            Self::Part(OfPart { sides, file }) => Self::Part(OfPart {
-                sides: sides.reversed(),
-                file,
-            }),
+            Self::Part(it) => Self::Part(it.reversed()),
             Self::Clone(it) => Self::Clone(it.reversed()),
             Self::Linked(it) => Self::Linked(it.reversed()),
             Self::Record(it) => Self::Record(it),
@@ -1099,7 +1085,7 @@ pub enum Planned<P> {
 /// What a planner puts together, given to it empty. Where a thing stands now
 /// isn't the planner's to say, nor what it asked: both are added to it.
 #[derive(Debug, Clone)]
-pub struct Draft<C: LeadsTo> {
+pub struct Draft<C: LeadsTo = CommitId> {
     to_make: C::ToMake,
     leads: Vec<Leads<C>>,
     pub left: Vec<Left>,
@@ -1124,6 +1110,7 @@ enum Leads<C> {
     Bits(CheckoutAt, StoreAt, WriteBit),
     Root(RootAt),
     Record(records::GoingRecord),
+    Back(Reached),
 }
 
 /// An act without where the branch it is of stands.
@@ -1341,6 +1328,13 @@ impl<C: LeadsTo> Draft<C> {
     pub fn takes_checkout_away(&mut self, goes: Going) {
         self.leads.push(Leads::Linked(Linking::Takes(goes)));
     }
+
+    /// Have what `change` of a finished run changed be as it was before, as all of it
+    /// stands now. What can't go back [`why_not_back`](Snapshot::why_not_back) tells;
+    /// taken back all the same, it has the plan refused.
+    pub fn takes_back(&mut self, change: Reached) {
+        self.leads.push(Leads::Back(change));
+    }
 }
 
 impl Draft<Commit> {
@@ -1420,6 +1414,66 @@ fn following<C: LeadsTo>(
     asking: &Snapshot<'_>,
     planner: &Planner<'_, C>,
 ) -> Result<Planned<Following<C>>, Unread> {
+    worked_out(asking, planner, &mut Vec::new())
+}
+
+/// Where each thing is led that a plan changes, to find one that is led twice.
+#[derive(Default)]
+struct Ends {
+    /// The branches that checkouts come with, each a change of its own.
+    made_for: BTreeSet<RefAt>,
+    has_a_checkout: BTreeSet<RefAt>,
+    refs: BTreeSet<RefAt>,
+    files: BTreeSet<PathBuf>,
+    parts: BTreeSet<Thing>,
+    with_parts: BTreeSet<PathBuf>,
+}
+
+impl Ends {
+    fn is_the_first<C: LeadsTo>(&mut self, change: &Change<C>) -> bool {
+        let Self {
+            made_for,
+            has_a_checkout,
+            refs,
+            files,
+            parts,
+            with_parts,
+        } = self;
+        let is_the_first = match change {
+            Change::Ref(it) => refs.insert(it.at.clone()),
+            Change::File(it) => files.insert(snapshot::place_of(&it.sides.at.path())),
+            Change::Checkout(it) if it.switches() => {
+                let [leaves, to] = [&it.head.from, &it.head.to].map(|on| it.led_by(on));
+                has_a_checkout.insert(leaves) && (made_for.contains(&to) || refs.insert(to))
+            }
+            Change::Checkout(it) => has_a_checkout.insert(it.moves()) && refs.insert(it.moves()),
+            Change::Part(it) => {
+                with_parts.insert(snapshot::place_of(&it.sides.at.file()));
+                parts.insert(it.sides.at.thing())
+            }
+            Change::Linked(it) => {
+                let branch = it.branch().filter(|_| !it.is_taken_away());
+                let branch = branch.map(RefAt::Branch);
+                let is_free = branch.is_none_or(|at| made_for.contains(&at) || refs.insert(at));
+                files.insert(it.sides.at.0.clone()) && is_free
+            }
+            Change::Record(it) => files.insert(it.at.0.clone()),
+            Change::Bits(_) => unreachable!("it's made once all else is known"),
+            Change::Clone(it) => {
+                let mut places = it.places().map(snapshot::place_of);
+                places.all(|place| files.insert(place))
+            }
+        };
+        is_the_first && files.is_disjoint(with_parts)
+    }
+}
+
+/// `not_back` comes to have what can't be taken back, for which the plan is refused.
+fn worked_out<C: LeadsTo>(
+    asking: &Snapshot<'_>,
+    planner: &Planner<'_, C>,
+    not_back: &mut Vec<NotBack>,
+) -> Result<Planned<Following<C>>, Unread> {
     let empty = Draft {
         to_make: C::to_make_after(asking.to_make()),
         leads: Vec::new(),
@@ -1433,11 +1487,14 @@ fn following<C: LeadsTo>(
         Planned::Refused(why) => return Ok(Planned::Refused(why)),
     };
     let (mut changes, mut left) = (Vec::new(), draft.left);
-    let (mut refs, mut files) = (BTreeSet::new(), BTreeSet::new());
-    let mut has_a_checkout = BTreeSet::new();
     let (mut led, mut bits) = (BTreeSet::new(), BTreeMap::new());
-    let (mut parts, mut with_parts) = (BTreeSet::new(), BTreeSet::new());
-    let mut leads = draft.leads;
+    let (mut leads, mut taken) = (Vec::new(), Vec::new());
+    for lead in draft.leads {
+        match lead {
+            Leads::Back(change) => taken.push(change),
+            other => leads.push(other),
+        }
+    }
     let clones = leads.iter().filter_map(|leads| match leads {
         Leads::Clone(goes) => Some(goes.clone()),
         _ => None,
@@ -1453,7 +1510,10 @@ fn following<C: LeadsTo>(
         Leads::Ref(at, _) => Some(snapshot::named(at)),
         _ => None,
     });
-    let made_for: BTreeSet<RefAt> = made_for.collect();
+    let mut ends = Ends {
+        made_for: made_for.collect(),
+        ..Ends::default()
+    };
     let first = leads
         .iter()
         .position(|leads| matches!(leads, Leads::Linked(_) | Leads::Switch(..)));
@@ -1533,6 +1593,7 @@ fn following<C: LeadsTo>(
                 roots.insert(snapshot::folder_named(&root));
                 continue;
             }
+            Leads::Back(_) => unreachable!("what is taken back comes after the others"),
             Leads::Clone(goes) => match clones::made(asking, &goes, &linked)? {
                 Ok((it, beside)) => {
                     left.extend(beside.missing.into_iter().map(not_led_there));
@@ -1558,49 +1619,59 @@ fn following<C: LeadsTo>(
                 Err(why) => return Ok(Planned::Refused(why)),
             },
         };
-        let is_the_first = match &change {
-            Change::Ref(it) => refs.insert(it.at.clone()),
-            Change::File(it) => files.insert(snapshot::place_of(&it.sides.at.path())),
-            Change::Checkout(it) if it.switches() => {
-                let [leaves, to] = [&it.head.from, &it.head.to].map(|on| it.led_by(on));
-                has_a_checkout.insert(leaves)
-                    // The one it comes with is a change of its own.
-                    && (made_for.contains(&to) || refs.insert(to))
-            }
-            Change::Checkout(it) => has_a_checkout.insert(it.moves()) && refs.insert(it.moves()),
-            Change::Part(it) => {
-                with_parts.insert(snapshot::place_of(&it.sides.at.file()));
-                parts.insert(it.sides.at.thing())
-            }
-            Change::Linked(it) => {
-                let branch = it.branch().filter(|_| !it.is_taken_away());
-                let branch = branch.map(RefAt::Branch);
-                // The one it comes with is a change of its own.
-                let is_free = branch.is_none_or(|at| made_for.contains(&at) || refs.insert(at));
-                files.insert(it.sides.at.0.clone()) && is_free
-            }
-            Change::Record(it) => files.insert(it.at.0.clone()),
-            Change::Bits(_) => unreachable!("it's made once all else is known"),
-            Change::Clone(it) => {
-                let mut places = it.places().map(snapshot::place_of);
-                places.all(|place| files.insert(place))
-            }
-        };
-        let thing = change.thing();
-        let is_the_first = is_the_first && files.is_disjoint(&with_parts);
-        if !is_the_first {
+        if !ends.is_the_first(&change) {
+            let thing = change.thing();
             return Ok(Planned::Refused(format!("{thing} was given two ends")));
         }
         if let Change::Checkout(it) = &change {
             led.insert(Thing::Ref(it.moves()));
         }
-        led.insert(thing);
+        led.insert(change.thing());
         changes.extend((!stays).then_some(change));
     }
-    keep_out_what_the_person_does(asking, &mut changes);
+    // A way back leads to a commit that is there and has the file already.
     if let Some(why) = takes_in_what_is_passed_over(asking, &changes)? {
         return Ok(Planned::Refused(why));
     }
+    let back = back::all(asking, taken, &changes);
+    if !back.not_back.is_empty() {
+        let said: Vec<_> = back.not_back.iter().map(ToString::to_string).collect();
+        not_back.extend(back.not_back);
+        return Ok(Planned::Refused(said.join("; ")));
+    }
+    left.extend(back.left);
+    let refs = back.changes.iter().filter_map(|change| match change {
+        Change::Ref(it) => Some(it.at.clone()),
+        _ => None,
+    });
+    ends.made_for.extend(refs);
+    for change in back.changes {
+        if !ends.is_the_first(&change) {
+            let thing = change.thing();
+            return Ok(Planned::Refused(format!("{thing} was given two ends")));
+        }
+        if let Change::Checkout(it) = &change {
+            led.insert(Thing::Ref(it.moves()));
+            if !it.switches() {
+                said.insert(it.at.clone(), Vec::new());
+            }
+        }
+        led.insert(change.thing());
+        changes.push(change);
+    }
+    for it in back.bits {
+        let Between { at, to, .. } = it.sides;
+        for change in &mut changes {
+            match change {
+                Change::Checkout(brings) if brings.at == at => brings.bit = to,
+                _ => {}
+            }
+        }
+        if bits.insert(at.clone(), (it.store, to)).is_some() {
+            return Ok(Planned::Refused(format!("{at} was given two ends")));
+        }
+    }
+    keep_out_what_the_person_does(asking, &mut changes);
     with_submodules(asking, &mut changes)?;
     afterwards.extend(Afterwards::hooks_after(&changes, said));
     for (at, (store, to)) in bits {
@@ -1907,15 +1978,12 @@ fn switched<C: LeadsTo>(
         Ok(commit) => commit,
         Err(why) => return Ok(Err(why)),
     };
-    let Some(commit) = C::of(Commit::There(commit)) else {
-        unreachable!("a commit that is there is one in every plan");
-    };
     if !otherwise.leads_back() {
         if let Some(why) = asking.keeps_from_switching(&at, store)? {
             return Ok(Err(why));
         }
     }
-    let ends = [leaves.with(from), to.with(commit)];
+    let ends = [leaves.with(from), to.with(C::there(commit))];
     taken_there(asking, at, store, ends, otherwise)
 }
 
@@ -2194,6 +2262,25 @@ impl Snapshot<'_> {
         }
     }
 
+    /// What in a plan of these `calls` can't be taken back, each asked about beside the
+    /// others, or why the plan is refused for something else. What this asks isn't asked
+    /// again for that.
+    pub fn why_not_back<C: LeadsTo>(
+        &self,
+        calls: &dyn Fn(&mut Draft<C>),
+    ) -> Result<Vec<NotBack>, String> {
+        let mut not_back = Vec::new();
+        let planner = |_: &Snapshot<'_>, mut draft: Draft<C>| {
+            calls(&mut draft);
+            Ok(Planned::Plan(draft))
+        };
+        match worked_out(self, &planner, &mut not_back) {
+            Ok(Planned::Refused(why)) if not_back.is_empty() => Err(why),
+            Ok(_) => Ok(not_back),
+            Err(unread) => Err(snapshot::said(&unread)),
+        }
+    }
+
     /// Every path that changes between the two commits or that `otherwise`
     /// names, from how it stands to how it's to stand, or why that can't be.
     fn places(
@@ -2410,180 +2497,49 @@ fn beside_bits<C>(changes: &[Change<C>]) -> Option<String> {
     })
 }
 
-/// The checkouts on no branch in `changes` that are submodules of others there.
-fn submodules_in(changes: &[Change]) -> BTreeSet<CheckoutAt> {
-    let checkouts = || {
-        changes.iter().filter_map(|change| match change {
-            Change::Checkout(it) => Some(it),
-            _ => None,
-        })
-    };
-    let recorded = checkouts().flat_map(|it| {
-        let paths = it.paths.iter();
-        let paths = paths.filter(|(_, sides)| sides.iter().all(Place::is_a_submodules));
-        paths.filter_map(|(path, _)| folder_of(it, path))
-    });
-    let recorded: BTreeSet<CheckoutAt> = recorded.collect();
-    let alone = checkouts().filter(|it| !it.switches() && it.head.to.branch.is_none());
-    let alone = alone.map(|it| it.at.clone());
-    alone.filter(|at| recorded.contains(at)).collect()
+/// Why nothing of a run is taken back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoneBack {
+    /// These can't be, and the rest doesn't go without them.
+    For(Vec<NotBack>),
+    Refused(String),
 }
 
-/// Why the file of `it` stays as it is where a change is taken back. Only one that is
-/// known by its digest alone does so by itself.
-fn keeps_from_going_back(asking: &Snapshot<'_>, it: &OfFile) -> Option<String> {
-    let [from, to] = [&it.sides.from, &it.sides.to];
-    if from.as_ref().is_some_and(Content::is_by_digest) {
-        let why = "git doesn't have the file, so rwv kept no text of it, and what stood there \
-                   can't be brought back";
-        return Some(why.to_owned());
-    }
-    let made = to.as_ref().filter(|to| to.is_by_digest())?;
-    match asking.content_of(&it.sides.at) {
-        Ok(Some(stands)) if stands == *made => None,
-        Ok(Some(_)) => Some("it was changed since".to_owned()),
-        Ok(None) => Some("it's gone already".to_owned()),
-        Err(unread) => Some(snapshot::said(&unread)),
-    }
-}
-
-/// The plan that takes `changes` back and does without `left`. What they relied
-/// on was so before they were made, so it asks anew.
-pub fn taking_back(
+/// The plan that takes the changes of a finished run back, but for what can stay by
+/// itself and what is `out_of_reach`.
+pub(crate) fn taking_back(
     weave: &Snapshot<'_>,
-    changes: Vec<Change>,
-    mut left: Vec<Left>,
-) -> Result<Plan, Unread> {
+    changes: &[Reached],
+    out_of_reach: &[NotBack],
+) -> Result<Result<Plan, NoneBack>, Unread> {
     let asking = weave.asked_anew();
-    let linked = changes.iter().filter_map(|change| match change {
-        Change::Linked(it) => Some(it.sides.at.0.clone()),
-        _ => None,
+    let not_back = asking.why_not_back(&|draft: &mut Draft| {
+        for change in changes {
+            draft.takes_back(change.clone());
+        }
     });
-    let mut linked: BTreeSet<PathBuf> = linked.collect();
-    let came_along = submodules_in(&changes);
-    let refs = changes.iter().filter_map(|change| match change {
-        Change::Ref(it) => Some(it.clone().reversed()),
-        _ => None,
+    let not_back = match not_back {
+        Ok(not_back) => not_back,
+        Err(why) => return Ok(Err(NoneBack::Refused(why))),
+    };
+    let (stay, keep): (Vec<_>, Vec<_>) = not_back.into_iter().partition(NotBack::lets_the_rest_go);
+    if !keep.is_empty() {
+        return Ok(Err(NoneBack::For(keep)));
+    }
+    let planned = planned(&asking, &|_, mut draft| {
+        draft.left.extend(out_of_reach.iter().map(NotBack::left));
+        draft.left.extend(stay.iter().map(NotBack::left));
+        for change in changes {
+            if !stay.iter().any(|it| it.change == *change.change()) {
+                draft.takes_back(change.clone());
+            }
+        }
+        Ok(Planned::Plan(draft))
     });
-    let refs: Vec<_> = refs.collect();
-    let (mut back, mut bits) = (Vec::new(), Vec::new());
-    let (mut as_it_led, mut still_on) = (Vec::new(), BTreeMap::new());
-    for change in changes.into_iter().rev() {
-        match &change {
-            Change::Ref(it) => {
-                if let (None, Some(at)) = (&it.from, still_on.get(&it.at)) {
-                    left.push(Left {
-                        thing: change.thing(),
-                        why: format!("{at} is still on it"),
-                    });
-                    continue;
-                }
-                asking.in_use(&it.at)?;
-            }
-            Change::Checkout(it) if it.ends.is_some() => {
-                let why = "what git had stopped in it is gone, and no undo brings that back";
-                left.push(Left {
-                    thing: change.thing(),
-                    why: why.to_owned(),
-                });
-                continue;
-            }
-            Change::Checkout(it) if it.switches() => {
-                as_it_led.extend(asking.is_still_on(it, &refs)?);
-            }
-            // A person may be at work in it since, and then the rest goes back.
-            Change::Checkout(it) if came_along.contains(&it.at) => continue,
-            Change::Checkout(it) => drop(asking.in_use(&it.moves())?),
-            Change::File(it) => {
-                if let Some(why) = keeps_from_going_back(&asking, it) {
-                    let thing = change.thing();
-                    left.push(Left { thing, why });
-                    continue;
-                }
-            }
-            Change::Part(_) => {}
-            Change::Bits(it) => {
-                bits.push(it.clone());
-                continue;
-            }
-            Change::Clone(it) => {
-                match clones::back(&asking, it, &linked)? {
-                    Ok((it, beside)) => {
-                        left.extend(beside.missing.into_iter().map(not_led_there));
-                        back.push(Change::Clone(it));
-                    }
-                    Err(why) => left.push(Left {
-                        thing: change.thing(),
-                        why,
-                    }),
-                }
-                continue;
-            }
-            Change::Record(_) => {
-                left.push(Left {
-                    thing: change.thing(),
-                    why: "its folder was gone already, so there is nothing to bring back"
-                        .to_owned(),
-                });
-                continue;
-            }
-            Change::Linked(it) => {
-                match linked::back(&asking, it, &refs)? {
-                    Ok((it, named)) => {
-                        left.extend(named);
-                        back.push(Change::Linked(it));
-                    }
-                    Err(why) => {
-                        linked.remove(&it.sides.at.0);
-                        let branch = it.branch().map(RefAt::Branch);
-                        still_on.extend(branch.map(|branch| (branch, it.sides.at.clone())));
-                        let thing = change.thing();
-                        left.push(Left { thing, why });
-                    }
-                }
-                continue;
-            }
-        }
-        if let Change::Checkout(it) = &change {
-            asking.has_the_texts_of(it)?;
-        }
-        as_it_led.extend(Relied::where_it_leads(&change));
-        back.push(change.reversed());
-    }
-    for it in bits {
-        let (at, to) = (&it.sides.at, it.sides.from);
-        for change in &mut back {
-            match change {
-                Change::Checkout(brings) if brings.at == *at => brings.bit = to,
-                _ => {}
-            }
-        }
-        match bits::made(&asking, at, &it.store, to, &back)? {
-            Ok((it, named)) => {
-                left.extend(named);
-                back.extend(it.map(Change::Bits));
-            }
-            Err(why) => {
-                let thing = it.thing();
-                left.push(Left { thing, why });
-            }
-        }
-    }
-    with_submodules(&asking, &mut back)?;
-    let relies_on = as_it_led.into_iter().chain(asking.relied_on().0).collect();
-    let (beside, lacking) = left_beside(&asking, &back)?;
-    left.extend(beside);
-    let said = went_by_themselves(&back)
-        .into_iter()
-        .map(|at| (at, Vec::new()));
-    let hooks = Afterwards::hooks_after(&back, said.collect());
-    Ok(Plan {
-        to_make: (),
-        relies_on,
-        changes: back,
-        left,
-        lacking,
-        afterwards: hooks,
+    Ok(match planned? {
+        Planned::Plan(plan) => Ok(plan),
+        Planned::Refused(why) => Err(NoneBack::Refused(why)),
+        Planned::Questions(_) | Planned::Lacks(_) => unreachable!("it asks nobody"),
     })
 }
 

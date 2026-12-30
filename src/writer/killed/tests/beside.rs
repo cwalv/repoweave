@@ -241,7 +241,10 @@ pub(super) mod tests {
         assert_eq!(changed, ["-ours = 0", "+ours = 1"]);
 
         let kept = writer.finished(&weave.store("a")).unwrap();
-        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        let undo = writer
+            .taking_back(kept[0].as_ref().unwrap())
+            .unwrap()
+            .unwrap();
         writer.write(&undo, &weave.typed("undo")).this.unwrap();
         assert_eq!(theirs(&b), before);
         assert!(!std::fs::read_to_string(b.join("both"))
@@ -295,7 +298,7 @@ pub(super) mod tests {
         let kept = writer.finished(&weave.store("a")).unwrap();
         let kept = kept[0].as_ref().unwrap();
         assert_eq!(kept.changes(), plan.changes());
-        let undo = writer.taking_back(kept).unwrap();
+        let undo = writer.taking_back(kept).unwrap().unwrap();
         writer.write(&undo, &weave.typed("undo")).this.unwrap();
         assert_eq!(on(), "main");
         assert_eq!((theirs(&b), texts()), (before, had));
@@ -340,7 +343,10 @@ pub(super) mod tests {
         assert_eq!(tip, weave.commit("b", "untracked").as_str());
 
         let kept = writer.finished(&weave.store("a")).unwrap();
-        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        let undo = writer
+            .taking_back(kept[0].as_ref().unwrap())
+            .unwrap()
+            .unwrap();
         writer.write(&undo, &weave.typed("undo")).this.unwrap();
         assert_eq!(texts(), had);
         assert_eq!(theirs(&b), before);

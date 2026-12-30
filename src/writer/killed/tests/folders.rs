@@ -55,7 +55,7 @@ pub(super) mod tests {
         let kept = writer.finished(&weave.store("a")).unwrap();
         let mut kept = kept.iter().flatten();
         let undo = kept.find(|entry| entry.verb() == "write").unwrap();
-        let undo = writer.taking_back(undo).unwrap();
+        let undo = writer.taking_back(undo).unwrap().unwrap();
         let went = writer.write(&undo, &weave.typed("undo")).this;
         assert!(went.is_ok(), "{at}: {went:?}");
     }

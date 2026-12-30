@@ -148,7 +148,10 @@ pub(super) mod tests {
             assert!(!case.killed(Deed::Write, usize::MAX));
             let writer = case.weave.writer();
             let entries = writer.finished(&case.weave.store("a")).unwrap();
-            let back = writer.taking_back(entries[0].as_ref().unwrap()).unwrap();
+            let back = writer
+                .taking_back(entries[0].as_ref().unwrap())
+                .unwrap()
+                .unwrap();
             owes = back.afterwards().iter().map(|it| it.act.clone()).collect();
             case.changes = that_go_back(&case.changes);
         }

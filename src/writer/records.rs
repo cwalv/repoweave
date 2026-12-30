@@ -347,7 +347,7 @@ pub(super) mod tests {
 
             let id = weave.store("a");
             let entry = weave.writer().finished(&id).unwrap().remove(0).unwrap();
-            let back = weave.writer().taking_back(&entry).unwrap();
+            let back = weave.writer().taking_back(&entry).unwrap().unwrap();
             let why: Vec<String> = back.left().iter().map(ToString::to_string).collect();
             assert!(why[0].contains("nothing to bring back"), "{why:?}");
             write(&weave, &back, |_| {}).unwrap();

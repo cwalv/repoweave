@@ -1,0 +1,736 @@
+//! What takes back what a finished run changed, each thing by how it stands now,
+//! or why one of them can't go back.
+
+use super::snapshot::{self, Snapshot};
+use super::{
+    bits, clones, folder_of, linked, not_led_there, Between, Change, Content, LeadsTo, Left,
+    OfCheckout, OfFile, OfPart,
+};
+use crate::tree_path::TreePath;
+use crate::vcs::{CommitId, OnCommit, Place, Places, Stages};
+use crate::whose::change::{CheckoutAt, RefAt};
+use crate::whose::facts::Unread;
+use crate::writer::Reached;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::path::PathBuf;
+
+/// A change that can't be taken back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotBack {
+    pub change: Change,
+    pub why: WhyNotBack,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WhyNotBack {
+    /// The ref stands elsewhere than the run led it: there now, or nowhere.
+    Moved(RefAt, Option<CommitId>),
+    /// The checkout is on something else by now. A branch is still where the run led
+    /// it.
+    NotOn(RefAt),
+    /// The checkout's folder isn't there. Its store may still have it on its branch.
+    Gone,
+    /// This checkout is on it, and does not leave it in the same plan.
+    InUse(RefAt, CheckoutAt),
+    /// This one, which the run made on the branch it made too, stays, whatever it's on
+    /// by now.
+    StillOn(CheckoutAt),
+    /// It's not as the run left it.
+    Changed,
+    /// Another one stands in its place.
+    Another,
+    /// Paths of the checkout, each with what is in the way there.
+    Paths(BTreeMap<TreePath, String>),
+    /// What stood there before is nowhere any more.
+    NotKept,
+    /// Whatever was asked about it says why it has to stay.
+    Stays(String),
+    /// It's another weave's, or its store is gone.
+    OutOfReach(String),
+    Unread(String),
+}
+
+impl NotBack {
+    /// Whether it can be left as it is, with the others of its run taken back.
+    pub fn lets_the_rest_go(&self) -> bool {
+        match (&self.change, &self.why) {
+            (_, WhyNotBack::OutOfReach(_) | WhyNotBack::StillOn(_) | WhyNotBack::NotKept) => true,
+            (Change::Clone(_) | Change::Linked(_), _) => true,
+            (Change::Bits(_), why) => !matches!(why, WhyNotBack::Unread(_)),
+            (Change::File(it), _) => it.sides.to.as_ref().is_some_and(Content::is_by_digest),
+            (Change::Ref(_) | Change::Checkout(_) | Change::Part(_) | Change::Record(_), _) => {
+                false
+            }
+        }
+    }
+
+    pub fn left(&self) -> Left {
+        Left {
+            thing: self.change.thing(),
+            why: self.said(),
+        }
+    }
+
+    fn said(&self) -> String {
+        match &self.why {
+            WhyNotBack::Moved(at, Some(tip)) => format!("{at} was moved to {}", tip.short()),
+            WhyNotBack::Moved(at, None) => format!("{at} {}", snapshot::isnt_there(at)),
+            WhyNotBack::NotOn(at) => format!("it's no longer on {at}"),
+            WhyNotBack::Gone => "its folder is gone".to_owned(),
+            WhyNotBack::InUse(at, by) => format!("{at} is in use in {by}"),
+            WhyNotBack::StillOn(at) => format!("{at}, which came with it, stays"),
+            WhyNotBack::Changed => "it was changed since".to_owned(),
+            WhyNotBack::Another => "another one stands there".to_owned(),
+            WhyNotBack::Paths(paths) => {
+                let paths = paths.iter().map(|(path, why)| format!("{path}: {why}"));
+                paths.collect::<Vec<_>>().join("; ")
+            }
+            WhyNotBack::NotKept => match &self.change {
+                Change::File(_) => {
+                    "git doesn't have the file, so rwv kept no text of it, and \
+                                    what stood there can't be brought back"
+                }
+                Change::Record(_) => {
+                    "its folder was gone already, so there is nothing to bring back"
+                }
+                Change::Checkout(_) => {
+                    "what was stopped in it is gone, and no undo brings that back"
+                }
+                _ => "it was taken away for good",
+            }
+            .to_owned(),
+            WhyNotBack::Stays(why) | WhyNotBack::OutOfReach(why) | WhyNotBack::Unread(why) => {
+                why.clone()
+            }
+        }
+    }
+}
+
+impl fmt::Display for NotBack {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.left().fmt(f)
+    }
+}
+
+impl From<Unread> for WhyNotBack {
+    fn from(unread: Unread) -> Self {
+        Self::Unread(snapshot::said(&unread))
+    }
+}
+
+/// What it takes, `None` where the thing stands already as it did before.
+pub(super) type Judged<T> = Result<Option<T>, WhyNotBack>;
+
+/// All that is taken back in one plan, beside what else is in that.
+#[derive(Debug)]
+pub(super) struct Back<C> {
+    pub(super) changes: Vec<Change<C>>,
+    pub(super) bits: Vec<bits::OfBits>,
+    pub(super) left: Vec<Left>,
+    pub(super) not_back: Vec<NotBack>,
+}
+
+impl<C> Back<C> {
+    /// Whether it goes.
+    fn takes<T>(
+        &mut self,
+        of: Reached,
+        judged: Judged<T>,
+        change: impl FnOnce(T) -> (Change<C>, Vec<Left>),
+    ) -> bool {
+        match judged {
+            Ok(None) => false,
+            Ok(Some(it)) => {
+                let (change, left) = change(it);
+                self.changes.push(change);
+                self.left.extend(left);
+                true
+            }
+            Err(why) => {
+                self.has_to_leave(of, why);
+                false
+            }
+        }
+    }
+
+    fn has_to_leave(&mut self, of: Reached, why: WhyNotBack) {
+        let change = of.into_change();
+        self.not_back.push(NotBack { change, why });
+    }
+}
+
+fn recorded_in<'c, C: 'c>(
+    checkouts: impl Iterator<Item = &'c OfCheckout<C>>,
+) -> BTreeSet<CheckoutAt> {
+    let recorded = checkouts.flat_map(|it| {
+        let paths = it.paths.iter();
+        let paths = paths.filter(|(_, sides)| sides.iter().all(Place::is_a_submodules));
+        paths.filter_map(|(path, _)| folder_of(it, path))
+    });
+    recorded.collect()
+}
+
+/// `beside` is what the plan changes by its other leads.
+pub(super) fn all<C: LeadsTo>(
+    asking: &Snapshot<'_>,
+    taken: Vec<Reached>,
+    beside: &[Change<C>],
+) -> Back<C> {
+    let mut back = Back {
+        changes: Vec::new(),
+        bits: Vec::new(),
+        left: Vec::new(),
+        not_back: Vec::new(),
+    };
+    let (mut linkeds, mut clones, mut checkouts) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut refs, mut others) = (Vec::new(), Vec::new());
+    for reached in taken {
+        match reached.change() {
+            Change::Linked(it) => linkeds.push((it.clone(), reached)),
+            Change::Clone(it) => clones.push((it.clone(), reached)),
+            Change::Checkout(it) => checkouts.push((it.clone(), reached)),
+            Change::Ref(it) => refs.push((it.clone(), reached)),
+            Change::File(_) | Change::Part(_) | Change::Record(_) | Change::Bits(_) => {
+                others.push(reached);
+            }
+        }
+    }
+    // What is asked can't be told of one is said of it further down.
+    refs.retain(|(it, _)| asking.tip(&it.at).ok() != Some(it.from.clone().map(Into::into)));
+    let moves: Vec<_> = refs.iter().map(|(it, _)| it.clone().reversed()).collect();
+
+    let mut stay = BTreeMap::new();
+    for (it, of) in linkeds {
+        let judged = linked::back(asking, &it, &moves);
+        if judged.is_err() {
+            let branch = it.branch().map(RefAt::Branch);
+            stay.extend(branch.map(|branch| (branch, it.sides.at.clone())));
+        }
+        back.takes(of, judged, |(it, named)| (Change::Linked(it), named));
+    }
+    let comes_or_goes = |change: &Change<C>| match change {
+        Change::Linked(it) => Some(it.sides.at.0.clone()),
+        _ => None,
+    };
+    let linked = beside.iter().chain(&back.changes);
+    let linked: BTreeSet<PathBuf> = linked.filter_map(comes_or_goes).collect();
+    for (it, of) in clones {
+        let judged = clones::back(asking, &it, &linked);
+        back.takes(of, judged, |(it, missing)| {
+            let missing = missing.into_iter().map(not_led_there);
+            (Change::Clone(it), missing.collect())
+        });
+    }
+
+    // What a checkout is a submodule of comes before it, and brings it along.
+    checkouts.sort_by(|(one, _), (other, _)| one.at.cmp(&other.at));
+    let brought = beside.iter().filter_map(|change| match change {
+        Change::Checkout(it) => Some(it),
+        _ => None,
+    });
+    let mut come = recorded_in(brought);
+    for (it, of) in checkouts {
+        let is_alone = !it.switches() && it.head.to.branch.is_none();
+        let comes_along = is_alone && come.contains(&it.at);
+        let goes = comes_along
+            || back.takes(of, checkout(asking, &it, &moves), |it| {
+                (Change::Checkout(it), Vec::new())
+            });
+        if goes {
+            come.extend(recorded_in(std::iter::once(&it)));
+        }
+    }
+
+    let leaves = beside.iter().chain(&back.changes);
+    let leaves = leaves.filter_map(|change| match change {
+        Change::Linked(it) if it.is_taken_away() => Some(it.sides.at.clone()),
+        Change::Checkout(it) if it.switches() => Some(it.at.clone()),
+        _ => None,
+    });
+    let leaves: BTreeSet<CheckoutAt> = leaves.collect();
+    for (it, of) in refs {
+        let judged = of_ref(asking, &it, &leaves, &stay);
+        back.takes(of, judged, |it| (Change::Ref(it), Vec::new()));
+    }
+    for of in others {
+        match of.change().clone() {
+            Change::File(it) => {
+                let judged = file(asking, it);
+                back.takes(of, judged, |it| (Change::File(it), Vec::new()));
+            }
+            Change::Part(it) => {
+                let judged = part(asking, it);
+                back.takes(of, judged, |it| (Change::Part(it), Vec::new()));
+            }
+            Change::Record(_) => back.has_to_leave(of, WhyNotBack::NotKept),
+            Change::Bits(it) => {
+                let bits = asking.bits(&it.sides.at, &it.store);
+                match bits.map(|bits| bits.closed) {
+                    Ok(None) => back.bits.push(it.reversed()),
+                    Ok(Some(why)) => back.has_to_leave(of, WhyNotBack::Stays(why)),
+                    Err(unread) => back.has_to_leave(of, unread.into()),
+                }
+            }
+            _ => unreachable!("each of these has its own turn"),
+        }
+    }
+    back
+}
+
+fn of_ref<C: LeadsTo>(
+    asking: &Snapshot<'_>,
+    was: &Between<RefAt, Option<CommitId>>,
+    leaves: &BTreeSet<CheckoutAt>,
+    stay: &BTreeMap<RefAt, CheckoutAt>,
+) -> Judged<Between<RefAt, Option<C>>> {
+    if let (None, Some(at)) = (&was.from, stay.get(&was.at)) {
+        return Err(WhyNotBack::StillOn(at.clone()));
+    }
+    let tip = asking.tip_as::<CommitId>(&was.at)?;
+    if tip != was.to {
+        return Err(WhyNotBack::Moved(was.at.clone(), tip));
+    }
+    let on_it = asking.in_use(&was.at)?.into_iter();
+    let mut on_it = on_it.map(|at| snapshot::checkout_named(&at));
+    if let Some(by) = on_it.find(|at| !leaves.contains(at)) {
+        return Err(WhyNotBack::InUse(was.at.clone(), by));
+    }
+    Ok(Some(Between {
+        at: was.at.clone(),
+        from: was.to.clone().map(C::there),
+        to: was.from.clone().map(C::there),
+    }))
+}
+
+fn file(asking: &Snapshot<'_>, was: OfFile) -> Judged<OfFile> {
+    let stands = asking.content_of(&was.sides.at)?;
+    if stands == was.sides.from {
+        return Ok(None);
+    }
+    if was.sides.from.as_ref().is_some_and(Content::is_by_digest) {
+        return Err(WhyNotBack::NotKept);
+    }
+    match stands == was.sides.to {
+        true => Ok(Some(was.reversed())),
+        false => Err(WhyNotBack::Changed),
+    }
+}
+
+fn part(asking: &Snapshot<'_>, was: OfPart) -> Judged<OfPart> {
+    let stands = asking.part_of(&was.sides.at)?;
+    if stands == was.sides.from {
+        return Ok(None);
+    }
+    match stands == was.sides.to {
+        true => Ok(Some(was.reversed())),
+        false => Err(WhyNotBack::Changed),
+    }
+}
+
+/// `moves` are the refs that are taken back in the same plan.
+fn checkout<C: LeadsTo>(
+    asking: &Snapshot<'_>,
+    was: &OfCheckout,
+    moves: &[Between<RefAt, Option<CommitId>>],
+) -> Judged<OfCheckout<C>> {
+    if matches!(was.at.0.try_exists(), Ok(false)) {
+        return Err(WhyNotBack::Gone);
+    }
+    if was.ends.is_some() {
+        return Err(WhyNotBack::NotKept);
+    }
+    let paths = match stands_as_it_was_left(asking, was) {
+        Ok(paths) => paths,
+        Err(why) => {
+            let is_back = is_alone_on(asking, was, &was.head.from).is_ok()
+                && paths_stand(asking, was, was.side(0))
+                    .is_ok_and(|conflicts| conflicts.is_empty());
+            return if is_back { Ok(None) } else { Err(why) };
+        }
+    };
+    asking.has_the_texts_of(was)?;
+    if was.switches() {
+        // What it left in conflict itself is asked about with its paths.
+        let in_conflict = paths.values().any(|[stands, _]| stands.stages().is_some());
+        if !in_conflict {
+            if let Some(why) = asking.keeps_from_switching(&was.at, was.store())? {
+                return Err(WhyNotBack::Stays(why));
+            }
+        }
+        if was.head.from.branch.is_some() {
+            let left = was.led_by(&was.head.from);
+            let comes_there = moves
+                .iter()
+                .any(|it| it.at == left && it.to.as_ref() == Some(&was.head.from.commit));
+            let tip = asking.tip_as::<CommitId>(&left)?;
+            if !comes_there && tip.as_ref() != Some(&was.head.from.commit) {
+                return Err(WhyNotBack::Moved(left, tip));
+            }
+            if let Some(by) = asking.in_use(&left)?.into_iter().next() {
+                return Err(WhyNotBack::InUse(left, by));
+            }
+        }
+    }
+    let there = |on: &OnCommit| OnCommit {
+        branch: on.branch.clone(),
+        commit: C::there(on.commit.clone()),
+    };
+    Ok(Some(OfCheckout {
+        at: was.at.clone(),
+        head: Between {
+            at: was.store().clone(),
+            from: there(&was.head.to),
+            to: there(&was.head.from),
+        },
+        paths,
+        bit: was.bit,
+        ends: None,
+    }))
+}
+
+fn is_alone_on(asking: &Snapshot<'_>, was: &OfCheckout, on: &OnCommit) -> Result<(), WhyNotBack> {
+    let of = was.led_by(on);
+    let tip = asking.tip_as::<CommitId>(&of)?;
+    if tip.is_none() && matches!(of, RefAt::Head { .. }) {
+        return Err(WhyNotBack::NotOn(of));
+    }
+    if tip.as_ref() != Some(&on.commit) {
+        return Err(WhyNotBack::Moved(of, tip));
+    }
+    let on_it = asking.in_use(&of)?;
+    let is_it = |at: &CheckoutAt| snapshot::checkout_named(at) == was.at;
+    if !on_it.iter().any(is_it) {
+        return Err(WhyNotBack::NotOn(of));
+    }
+    match on_it.into_iter().find(|at| !is_it(at)) {
+        Some(by) => Err(WhyNotBack::InUse(of, by)),
+        None => Ok(()),
+    }
+}
+
+/// Those of `paths` that are in conflict though they're asked for as committed.
+fn paths_stand(
+    asking: &Snapshot<'_>,
+    was: &OfCheckout,
+    paths: Places,
+) -> Result<BTreeMap<TreePath, Stages>, WhyNotBack> {
+    let stand = asking.stand(&was.at, was.store(), &paths)?;
+    match stand.closed {
+        Some(why) => Err(WhyNotBack::Stays(why)),
+        None if !stand.differ.is_empty() => Err(WhyNotBack::Paths(stand.differ)),
+        None => Ok(stand.conflicts),
+    }
+}
+
+/// The way back of its paths. One that the run left in conflict may have been put
+/// back to the commit's own since: nothing of a person's is in that.
+fn stands_as_it_was_left(
+    asking: &Snapshot<'_>,
+    was: &OfCheckout,
+) -> Result<BTreeMap<TreePath, [Place; 2]>, WhyNotBack> {
+    is_alone_on(asking, was, &was.head.to)?;
+    let as_committed = |place: Place| match place {
+        Place::InConflict {
+            file: Some(file), ..
+        } if !file.is_submodule() => Place::Committed(Some(file)),
+        other => other,
+    };
+    let left = was.side(1).into_iter();
+    let left = left.map(|(path, place)| (path, as_committed(place)));
+    let conflicts = paths_stand(asking, was, left.collect())?;
+    let mut otherwise = BTreeMap::new();
+    let mut paths = BTreeMap::new();
+    for (path, [before, left]) in &was.paths {
+        let stages = conflicts.get(path);
+        if stages.is_some_and(|stages| Some(stages) != left.stages()) {
+            let why = "it's in conflict, and not as it was left".to_owned();
+            otherwise.insert(path.clone(), why);
+        }
+        let stands = match stages {
+            Some(_) => left.clone(),
+            None => as_committed(left.clone()),
+        };
+        paths.insert(path.clone(), [stands, before.clone()]);
+    }
+    if !otherwise.is_empty() {
+        return Err(WhyNotBack::Paths(otherwise));
+    }
+    paths.retain(|_, [stands, before]| !stands.is_as(before));
+    Ok(paths)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::{Draft, NoneBack, Plan, Planned};
+    use crate::vcs::WriteBit;
+    use crate::whose::change::Thing;
+    use crate::writer::on_disk::sample::{below, git, made, text, that_go_back, Kind, Weave};
+    use crate::writer::{Ended, Writer};
+    use std::path::Path;
+
+    fn last(writer: &Writer<'_>, weave: &Weave) -> Vec<Reached> {
+        let kept = writer.finished(&weave.store("a")).unwrap();
+        let (reached, out_of_reach) = writer.within_reach(kept[0].as_ref().unwrap());
+        assert_eq!(out_of_reach, []);
+        reached
+    }
+
+    fn write(weave: &Weave, plan: &Plan) -> Ended {
+        let went = weave.writer().write(plan, &weave.typed("write")).this;
+        went.unwrap().unwrap()
+    }
+
+    fn undone(weave: &Weave) -> Result<Plan, NoneBack> {
+        let writer = weave.writer();
+        let kept = writer.finished(&weave.store("a")).unwrap();
+        writer.taking_back(kept[0].as_ref().unwrap()).unwrap()
+    }
+
+    /// Every file with how it can be read and written, and what git says of each store
+    /// and each checkout, but for the log of runs and for checkouts that are gone.
+    fn looks(weave: &Weave) -> BTreeMap<PathBuf, String> {
+        let mut looks = BTreeMap::new();
+        for file in below(&weave.dir) {
+            let is_gits = |at: &Path| at.file_name().is_some_and(|name| name == ".git");
+            if is_gits(&file) || file.ends_with(".git/HEAD") {
+                let of_it = file.ancestors().find(|at| is_gits(at)).unwrap();
+                let at = of_it.parent().unwrap();
+                let git = |args: &[&str]| git(at, &[&["--no-optional-locks"], args].concat());
+                let refs = git(&["for-each-ref"]);
+                let refs = refs.lines().filter(|line| !line.contains("refs/rwv/"));
+                let list = git(&["worktree", "list", "--porcelain"]);
+                let list = list.split("\n\n").filter(|one| !one.contains("prunable"));
+                let says = [
+                    refs.collect::<Vec<_>>().join("\n"),
+                    list.collect(),
+                    git(&["status", "--porcelain", "-b", "--ignored"]),
+                    git(&["ls-files", "-s"]),
+                    git(&["config", "--local", "--list"]),
+                ];
+                looks.insert(at.to_path_buf(), says.join("\n"));
+            }
+            let is_in_store = file.ancestors().skip(1).any(is_gits);
+            if is_in_store && !file.ends_with("info/exclude") {
+                continue;
+            }
+            if is_in_store {
+                // A line that comes back comes to the end.
+                let text = std::fs::read_to_string(&file).unwrap();
+                let mut lines: Vec<_> = text.lines().collect();
+                lines.sort_unstable();
+                looks.insert(file, lines.join("\n"));
+                continue;
+            }
+            let meta = file.symlink_metadata().unwrap();
+            let says = match meta.is_symlink() {
+                true => format!("{:?}", std::fs::read_link(&file).unwrap()),
+                false => String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned(),
+            };
+            #[cfg(unix)]
+            let says = {
+                use std::os::unix::fs::PermissionsExt;
+                format!("{:o} {says}", meta.permissions().mode())
+            };
+            looks.insert(file, says);
+        }
+        looks
+    }
+
+    #[test]
+    fn a_change_of_every_kind_goes_back_to_the_weave_as_it_was() {
+        let each = Kind::ALL.iter().map(std::slice::from_ref);
+        for kinds in each.chain([Kind::ALL]) {
+            let (_dir, weave) = made();
+            let plan = weave.plan_of_all(kinds);
+            let goes_back = that_go_back(plan.changes());
+            let mut before = looks(&weave);
+            for change in plan.changes() {
+                let Change::Clone(it) = change else {
+                    continue;
+                };
+                // One that was brought to its place goes for good, to be brought again.
+                if it.sides.from.is_none() || it.is_taken_away() {
+                    before.retain(|at, _| !it.places().any(|gone| at.strip_prefix(gone).is_ok()));
+                }
+            }
+            write(&weave, &plan);
+            assert_ne!(looks(&weave), before, "{kinds:?}");
+            let undo = undone(&weave).unwrap();
+            let left: Vec<_> = undo.left().iter().map(|left| left.thing.clone()).collect();
+            let for_good = plan.changes().iter();
+            let for_good = for_good.filter(|change| !goes_back.contains(change));
+            let named = |left: &&Left| left.why.starts_with("its folder isn't there");
+            let missing = undo.left().iter().filter(named).count();
+            assert_eq!(left.len() - missing, for_good.count(), "{kinds:?}: {undo}");
+            write(&weave, &undo);
+            let after = looks(&weave);
+            for at in before.keys().chain(after.keys()) {
+                let [was, is] = [&before, &after].map(|looks| looks.get(at));
+                assert_eq!(was, is, "{kinds:?}: {}", at.display());
+            }
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        }
+    }
+
+    #[test]
+    fn what_somebody_did_with_a_thing_since_is_the_no_for_that_and_for_no_other() {
+        let (_dir, weave) = made();
+        write(&weave, &weave.plan_of_all(Kind::ALL));
+        let all = last(&weave.writer(), &weave);
+        let n_of = |kind: Kind| {
+            let is_it = |one: &Reached| Kind::of(one.change()) == kind;
+            all.iter().position(is_it).unwrap()
+        };
+        for kind in Kind::ALL {
+            let (_dir, weave) = made();
+            write(&weave, &weave.plan_of_all(Kind::ALL));
+            let writer = weave.writer();
+            let all = last(&writer, &weave);
+            let nos = || {
+                let takes = |draft: &mut Draft| {
+                    for change in &all {
+                        draft.takes_back(change.clone());
+                    }
+                };
+                writer.snapshot().why_not_back(&takes).unwrap()
+            };
+            let before = nos();
+            assert!(
+                before.iter().all(|it| it.why == WhyNotBack::NotKept),
+                "{before:?}"
+            );
+            let change = all[n_of(*kind)].change();
+            if !weave.disturb(change) {
+                assert_eq!(*kind, Kind::Excluded);
+                continue;
+            }
+            let mut after = nos();
+            after.retain(|it| !before.contains(it));
+            let lets = after.iter().all(NotBack::lets_the_rest_go);
+            let is_it = |it: &NotBack| match (kind, &it.why) {
+                (Kind::Ref, WhyNotBack::Moved(RefAt::Branch(_), Some(_))) => !lets,
+                (Kind::File | Kind::Config, WhyNotBack::Changed) => !lets,
+                (Kind::Region, WhyNotBack::Unread(why)) => {
+                    !lets && why.contains("somebody changed it")
+                }
+                (Kind::Checkout, WhyNotBack::Paths(paths)) => {
+                    !lets && paths.keys().eq([&"changes".into()])
+                }
+                (Kind::Linked, WhyNotBack::Stays(why)) => lets && why.contains("theirs"),
+                (Kind::Linked, WhyNotBack::StillOn(_)) => {
+                    lets && matches!(it.change, Change::Ref(_))
+                }
+                _ => false,
+            };
+            println!("{kind:?}: {after:?}");
+            match kind {
+                // Its write bits go back, and the edit stays.
+                Kind::Bits => assert_eq!(after, []),
+                Kind::Clone => assert_eq!(after.len(), 1),
+                Kind::Linked => assert!(after.len() == 2 && after.iter().all(is_it), "{after:?}"),
+                _ => assert!(after.len() == 1 && after.iter().all(is_it), "{after:?}"),
+            }
+        }
+    }
+
+    /// Somebody put one thing back by hand.
+    #[test]
+    fn what_stands_as_before_keeps_nothing_from_going_back_and_is_no_change() {
+        let (_dir, weave) = made();
+        let kinds = [Kind::Ref, Kind::File, Kind::Checkout, Kind::Config];
+        let plan = weave.plan_of_all(&kinds);
+        write(&weave, &plan);
+        let member = weave.member().0;
+        git(&member, &["reset", "-q", "--hard", "refs/x/before"]);
+        let at = weave.dir.join("a");
+        git(&at, &["update-ref", "refs/heads/moves", "refs/x/one"]);
+        git(&at, &["config", "rwv.changes", "old"]);
+        std::fs::remove_file(weave.note("made")).unwrap();
+        let undo = undone(&weave).unwrap();
+        assert_eq!(undo.left(), []);
+        let things: Vec<_> = undo.changes().iter().map(Change::thing).collect();
+        for back in [
+            Thing::Ref(weave.branch("a", "moves")),
+            Thing::Checkout(weave.member()),
+            Thing::Config(weave.key("a", "changes")),
+            weave.file("made").thing(),
+        ] {
+            assert!(
+                !things.iter().any(|it| it.to_string() == back.to_string()),
+                "{back}"
+            );
+        }
+        assert_eq!(things.len(), plan.changes().len() - 4);
+        write(&weave, &undo);
+        assert_eq!(
+            weave.stands("b", "refs/heads/back"),
+            Some(weave.commit("b", "three").to_string())
+        );
+    }
+
+    /// The files of its commit stand, and one of the person's beside them.
+    #[test]
+    fn a_checkout_that_is_back_in_part_is_no_more_back_than_before() {
+        let (_dir, weave) = made();
+        write(&weave, &weave.plan_of_all(&[Kind::Checkout]));
+        let member = weave.member().0;
+        git(&member, &["reset", "-q", "--hard", "refs/x/before"]);
+        std::fs::write(member.join("changes"), "theirs").unwrap();
+        let Err(NoneBack::For(not_back)) = undone(&weave) else {
+            panic!("it goes back");
+        };
+        assert!(matches!(
+            not_back[..],
+            [NotBack {
+                why: WhyNotBack::Moved(..),
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn write_bits_taken_back_say_how_a_checkout_led_beside_them_comes() {
+        for role in [None, Some(WriteBit::ReadOnly)] {
+            let (_dir, weave) = made();
+            let at = CheckoutAt(weave.dir.join("c"));
+            let head = weave.head_of(&at, "c");
+            write(&weave, &weave.plan_of_all(&[Kind::Bits]));
+            let writer = weave.writer();
+            let mut taken = last(&writer, &weave).remove(0);
+            if let Some(role) = role {
+                taken = taken.by_role(role);
+            }
+            let plan = weave.plan(|draft| {
+                let two = weave.commit("c", "two");
+                draft.brings(at.clone(), head.clone(), two, WriteBit::ReadOnly, &[]);
+                draft.takes_back(taken.clone());
+            });
+            write(&weave, &plan);
+            let f = at.0.join("f");
+            assert_eq!(std::fs::read(&f).unwrap(), b"two");
+            let is_read_only = f.metadata().unwrap().permissions().readonly();
+            assert_eq!(is_read_only, role.is_some());
+        }
+    }
+
+    #[test]
+    fn a_thing_that_is_led_and_taken_back_in_one_plan_has_two_ends() {
+        let (_dir, weave) = made();
+        write(&weave, &weave.plan_of_all(&[Kind::File]));
+        let writer = weave.writer();
+        let taken = last(&writer, &weave);
+        let planned = crate::plan::planned(&writer.snapshot(), &|_, mut draft: Draft| {
+            draft.writes(weave.file("changes"), text("another"));
+            for change in &taken {
+                draft.takes_back(change.clone());
+            }
+            Ok(Planned::Plan(draft))
+        });
+        let Planned::Refused(why) = planned.unwrap() else {
+            panic!("it was planned");
+        };
+        assert!(why.contains("two ends"), "{why}");
+    }
+}

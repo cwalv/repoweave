@@ -46,6 +46,7 @@ mod tests {
     mod turned;
     mod with_bits;
 
+    use crate::plan::back::WhyNotBack;
     use crate::plan::part::{OfPart, PartAt};
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{
@@ -224,7 +225,7 @@ mod tests {
                 let entries = writer.finished(&weave.store("a")).unwrap();
                 let last = entries[0].as_ref().unwrap();
                 assert_eq!(last.verb(), "write");
-                let plan = writer.taking_back(last).unwrap();
+                let plan = writer.taking_back(last).unwrap().unwrap();
                 let mut typed = weave.typed("undo");
                 typed.takes_back = Some(last.id().to_owned());
                 writer.write(&plan, &typed)
@@ -2765,7 +2766,10 @@ mod tests {
             copy_whole(&weave.dir, &copy.dir);
             let writer = copy.writer();
             let kept = writer.finished(&copy.store("a")).unwrap();
-            let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+            let undo = writer
+                .taking_back(kept[0].as_ref().unwrap())
+                .unwrap()
+                .unwrap();
             let is_gone = |left: &&crate::plan::Left| {
                 matches!(&left.thing, Thing::Checkout(at) if at.0.ends_with(Weave::BY_HAND))
                     || matches!(left.thing, Thing::Store(_) | Thing::Entry(_))
@@ -2783,13 +2787,49 @@ mod tests {
             if !outside {
                 lead_checkouts(&weave, &copy);
             }
-            let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+            let undo = writer
+                .taking_back(kept[0].as_ref().unwrap())
+                .unwrap()
+                .unwrap();
             writer.write(&undo, &copy.typed("undo")).this.unwrap();
             let sides = weave.sides_of(plan.changes());
             assert!(sides.iter().all(|side| *side == Side::To), "{sides:?}");
             let sides = copy.sides_of(undo.changes());
             assert!(sides.iter().all(|side| *side == Side::To), "{sides:?}");
         }
+    }
+
+    /// By a planner's own call, which has no word on where the change lies.
+    #[test]
+    fn a_plan_in_a_copy_of_a_weave_takes_nothing_back_in_a_store_of_the_first() {
+        let dir = crate::tempdir().unwrap();
+        let weave = with_a_clone_outside(dir.path());
+        let plan = weave.plan_of_all(&[Kind::Ref, Kind::Config, Kind::Checkout]);
+        let writer = weave.writer();
+        writer.write(&plan, &weave.typed("write")).this.unwrap();
+        let copy = Weave {
+            dir: dir.path().join("copy"),
+        };
+        copy_whole(&weave.dir, &copy.dir);
+        copy.link_member();
+        let writer = copy.writer();
+        let kept = writer.finished(&copy.store("a")).unwrap();
+        let (reached, out_of_reach) = writer.within_reach(kept[0].as_ref().unwrap());
+        assert_eq!(out_of_reach.len(), 3, "{out_of_reach:?}");
+        for it in out_of_reach {
+            assert!(matches!(it.why, WhyNotBack::OutOfReach(_)), "{it}");
+            assert!(it.lets_the_rest_go());
+        }
+        let undo = copy.plan(|draft| {
+            for change in &reached {
+                draft.takes_back(change.clone());
+            }
+        });
+        writer.write(&undo, &copy.typed("undo")).this.unwrap();
+        let sides = copy.sides_of(undo.changes());
+        assert!(sides.iter().all(|side| *side == Side::To), "{sides:?}");
+        let sides = weave.sides_of(plan.changes());
+        assert!(sides.iter().all(|side| *side == Side::To), "{sides:?}");
     }
 
     /// Closes the way on for whatever has moved nothing yet.

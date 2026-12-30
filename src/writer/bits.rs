@@ -406,7 +406,10 @@ mod tests {
     fn undone(weave: &Weave) {
         let writer = weave.writer();
         let kept = writer.finished(&weave.store("a")).unwrap();
-        let back = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        let back = writer
+            .taking_back(kept[0].as_ref().unwrap())
+            .unwrap()
+            .unwrap();
         write(weave, &writer, &back);
     }
 

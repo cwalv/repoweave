@@ -3,6 +3,7 @@
 //! way, and its store stays where it is. A folder or a file at a root that is no
 //! repository is taken away so too.
 
+use super::back::{Judged, WhyNotBack};
 use super::linked::Going;
 use super::snapshot::{folder_named, is_in, meet, place_of, LookedAt, Snapshot};
 use super::Between;
@@ -325,15 +326,45 @@ pub(super) fn made(
     Ok(Ok((change, Beside { missing, on })))
 }
 
-/// What takes `was` back, by how all of it stands now, or why it's left.
+/// Whether nothing of `was` stands where it was led, and it where it came from.
+fn is_back(
+    weave: &Snapshot<'_>,
+    was: &OfClone,
+    beside: &BTreeSet<PathBuf>,
+) -> Result<bool, Unread> {
+    let at = |at: &CheckoutAt| {
+        let at = LookedAt::new(
+            at.0.clone(),
+            was.is.clone(),
+            Look::Moves,
+            &BTreeSet::new(),
+            beside,
+        );
+        weave.clone_at(&at)
+    };
+    let left = was.sides.to.as_ref().map(at).transpose()?;
+    if !matches!(left, Some(AtPlace::Nothing)) {
+        return Ok(false);
+    }
+    Ok(match was.sides.from.as_ref().map(at).transpose()? {
+        Some(AtPlace::Clone(seen)) => was.sides.at == Some(seen.store),
+        Some(AtPlace::Nothing | AtPlace::Stays(_)) => false,
+        None => true,
+    })
+}
+
+/// What takes `was` back, by how all of it stands now.
 pub(super) fn back(
     weave: &Snapshot<'_>,
     was: &OfClone,
     beside: &BTreeSet<PathBuf>,
-) -> Result<Made, Unread> {
+) -> Judged<(OfClone, Vec<CheckoutAt>)> {
     let Some(stands) = &was.sides.to else {
-        return Ok(Err("it was taken away for good".to_owned()));
+        return Err(WhyNotBack::NotKept);
     };
+    if is_back(weave, was, beside)? {
+        return Ok(None);
+    }
     let goes = Goes {
         stands: stands.0.clone(),
         is: was.is.clone(),
@@ -342,19 +373,18 @@ pub(super) fn back(
         outputs: BTreeSet::new(),
         to: was.sides.from.as_ref().map(|at| at.0.clone()),
     };
-    Ok(made(weave, &goes, beside)?.and_then(|(now, beside)| {
-        if was.sides.at.is_some() && was.sides.at != now.sides.at {
-            return Err("another one stands there".to_owned());
-        }
-        if now.is_taken_away() && now.holds != was.holds {
-            return Err("something in it changed since it was made".to_owned());
-        }
-        let now = OfClone {
-            leaves: was.folders.unwrap_or(0),
-            ..now
-        };
-        Ok((now, beside))
-    }))
+    let (now, Beside { missing, .. }) = made(weave, &goes, beside)?.map_err(WhyNotBack::Stays)?;
+    if was.sides.at.is_some() && was.sides.at != now.sides.at {
+        return Err(WhyNotBack::Another);
+    }
+    if now.is_taken_away() && now.holds != was.holds {
+        return Err(WhyNotBack::Changed);
+    }
+    let now = OfClone {
+        leaves: was.folders.unwrap_or(0),
+        ..now
+    };
+    Ok(Some((now, missing)))
 }
 
 impl fmt::Display for LookedAt {

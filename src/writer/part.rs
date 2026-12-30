@@ -415,7 +415,10 @@ mod tests {
                 assert_eq!(mode(weave.excluded("a")), mode(weave.excluded("b")));
             }
             let kept = writer.finished(&weave.store("a")).unwrap();
-            let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+            let undo = writer
+                .taking_back(kept[0].as_ref().unwrap())
+                .unwrap()
+                .unwrap();
             writer.write(&undo, &weave.typed("undo")).this.unwrap();
             assert!(looks.get() > 40);
             let sides = weave.sides_of(plan.changes());
@@ -638,7 +641,10 @@ mod tests {
         writer.write(&plan, &weave.typed("write")).this.unwrap();
         assert_eq!(weave.values("a", "some.SubSection.key"), ["new"]);
         let kept = writer.finished(&weave.store("a")).unwrap();
-        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        let undo = writer
+            .taking_back(kept[0].as_ref().unwrap())
+            .unwrap()
+            .unwrap();
         writer.write(&undo, &weave.typed("undo")).this.unwrap();
         assert_eq!(weave.values("a", "some.SubSection.key"), before);
     }

@@ -273,7 +273,7 @@ pub(super) mod tests {
         written(&weave, &plan, |_| {});
         let kept = weave.writer().finished(&weave.store("a")).unwrap();
         let undo = weave.writer().taking_back(kept[0].as_ref().unwrap());
-        let undo = undo.unwrap();
+        let undo = undo.unwrap().unwrap();
         let left: Vec<_> = undo.left().iter().map(|left| &left.why).collect();
         let for_good = left.iter().filter(|why| why.contains("for good"));
         assert_eq!((left.len(), for_good.count()), (6, 4), "{left:?}");

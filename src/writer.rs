@@ -43,19 +43,20 @@ use crate::durable_file::{ClaimError, ClaimFile};
 use crate::liveness;
 use crate::path_spelling::CanonicalPath;
 use crate::plan::afterwards::Afterwards;
+use crate::plan::back::{NotBack, WhyNotBack};
 use crate::plan::clones::OfClone;
 use crate::plan::linked::OfLinked;
 use crate::plan::part::OfPart;
 use crate::plan::snapshot::{isnt_there, isnt_there_alone, Relied, Snapshot};
 use crate::plan::{
-    self, Between, Change, Content, LeadsTo, Left, Looked, OfCheckout, OfFile, Plan, Planned,
-    Planner, ToBring,
+    self, Between, Change, Content, LeadsTo, Left, Looked, NoneBack, OfCheckout, OfFile, Plan,
+    Planned, Planner, ToBring,
 };
 use crate::share::FilePlacement;
 use crate::tree_path::TreePath;
 use crate::vcs::{
     BackupName, Bits, CommitId, ConfigFile, Logged, MadeHold, OnCommit, PreparedRefs, RefMove,
-    RefWrites, RemoteWrites, Untouched, VcsError, Which, WritesCheckouts,
+    RefWrites, RemoteWrites, Untouched, VcsError, Which, WriteBit, WritesCheckouts,
 };
 use crate::whose::change::{CheckoutAt, PathAt, RefAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
@@ -197,6 +198,38 @@ impl Ended {
             let stood = Aside::stood_at(lies).unwrap_or_else(|| lies.clone());
             (stood, lies.as_path())
         })
+    }
+}
+
+/// A change of an entry's that lies within this weave. Of a copied weave an entry names
+/// the stores of the first, so only [`Writer::within_reach`] makes one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reached(Change);
+
+impl Reached {
+    pub fn change(&self) -> &Change {
+        &self.0
+    }
+
+    pub(crate) fn into_change(self) -> Change {
+        self.0
+    }
+
+    /// The same, with the files of a checkout writable or not as its role has them by
+    /// now.
+    #[must_use]
+    pub fn by_role(mut self, bit: WriteBit) -> Self {
+        match &mut self.0 {
+            Change::Checkout(it) => it.bit = bit,
+            Change::Linked(it) => it.bit = bit,
+            Change::Bits(it) => it.sides.from = bit,
+            Change::Ref(_)
+            | Change::File(_)
+            | Change::Part(_)
+            | Change::Clone(_)
+            | Change::Record(_) => {}
+        }
+        self
     }
 }
 
@@ -535,9 +568,10 @@ impl<'a> Writer<'a> {
         brought.flatten().collect()
     }
 
-    /// The plan that takes `entry` back, but for what is out of its reach.
-    pub fn taking_back(&self, entry: &Entry) -> Result<Plan, Unread> {
-        let (mut changes, mut left) = (Vec::new(), Vec::new());
+    /// The changes of `entry` that can be taken back from here, and those of another
+    /// weave or of a store that is gone.
+    pub fn within_reach(&self, entry: &Entry) -> (Vec<Reached>, Vec<NotBack>) {
+        let (mut reached, mut out_of_reach) = (Vec::new(), Vec::new());
         for change in entry.changes() {
             let why = match change {
                 Change::File(it) => Ok(self.of_another_weave(entry, &it.sides.at.path())),
@@ -552,16 +586,23 @@ impl<'a> Writer<'a> {
                 Change::Record(it) => self.store_out_of_reach(entry, &it.store.0),
                 Change::Clone(it) => self.clone_out_of_reach(entry, it),
             };
+            let change = change.clone();
             match why {
-                Ok(Some(why)) => left.push(Left {
-                    thing: change.thing(),
-                    why,
+                Ok(Some(why)) => out_of_reach.push(NotBack {
+                    change,
+                    why: WhyNotBack::OutOfReach(why),
                 }),
                 // What can't be read is asked again, and says so then.
-                Ok(None) | Err(_) => changes.push(change.clone()),
+                Ok(None) | Err(_) => reached.push(Reached(change)),
             }
         }
-        plan::taking_back(&self.snapshot(), changes, left)
+        (reached, out_of_reach)
+    }
+
+    /// The plan that takes `entry` back, but for what can stay by itself.
+    pub fn taking_back(&self, entry: &Entry) -> Result<Result<Plan, NoneBack>, Unread> {
+        let (reached, out_of_reach) = self.within_reach(entry);
+        plan::taking_back(&self.snapshot(), &reached, &out_of_reach)
     }
 
     fn out_of_reach(&self, entry: &Entry, piece: &Piece) -> Result<Option<String>, String> {
@@ -2692,7 +2733,7 @@ mod tests {
     };
     use super::{NotWritten, Typed, Way, Writer};
     use crate::plan::snapshot::Snapshot;
-    use crate::plan::{Change, Draft, FileAt, Planned};
+    use crate::plan::{Change, Draft, FileAt, NoneBack, Planned};
     use crate::vcs::CommitId;
     use crate::whose::change::{CheckoutAt, PathAt, RefAt, StoreAt};
     use std::cell::{Cell, RefCell};
@@ -2793,7 +2834,10 @@ mod tests {
             });
             watched(&weave, &|writer| {
                 let kept = writer.finished(&weave.store("a")).unwrap();
-                let back = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+                let back = writer
+                    .taking_back(kept[0].as_ref().unwrap())
+                    .unwrap()
+                    .unwrap();
                 writer.write(&back, &weave.typed("undo")).this.unwrap();
             });
             all_are(&weave, &that_go_back(plan.changes()), &Side::From);
@@ -3625,7 +3669,10 @@ mod tests {
         assert_eq!(mode(&at), 0o640);
         mode_of(&at, 0o600);
         let kept = writer.finished(&weave.store("a")).unwrap();
-        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        let undo = writer
+            .taking_back(kept[0].as_ref().unwrap())
+            .unwrap()
+            .unwrap();
         writer.write(&undo, &weave.typed("undo")).this.unwrap();
         assert_eq!(mode(&at), 0o600);
         assert_eq!(waiting.into_inner(), [0o600, 0o640, 0o600]);
@@ -3740,7 +3787,10 @@ mod tests {
             git(&a, &["reflog", "expire", "--expire=now", "HEAD"]);
             git(&a, &["gc", "-q", "--prune=now"]);
             let kept = writer.finished(&weave.store("a")).unwrap();
-            let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+            let undo = writer
+                .taking_back(kept[0].as_ref().unwrap())
+                .unwrap()
+                .unwrap();
             writer.write(&undo, &weave.typed("undo")).this.unwrap();
             assert_eq!(went.map(|name| git(&a, &["rev-parse", name])), stood);
         }
@@ -3905,12 +3955,13 @@ mod tests {
             let kept = writer.finished(&weave.store("a")).unwrap();
             assert!(weave.disturb(change));
             let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
-            let went = writer.write(&undo, &weave.typed("undo")).this;
-            let Err(NotWritten::Moved(what)) = went else {
-                panic!("{went:?}");
+            let Err(NoneBack::For(not_back)) = undo else {
+                panic!("{undo:?}");
             };
-            let thing = change.thing().to_string();
-            assert!(what.iter().any(|what| what.contains(&thing)), "{what:?}");
+            assert!(
+                not_back.iter().any(|it| it.change == *change),
+                "{not_back:?}"
+            );
         }
         let rest = others[1..others.len() - 1].iter().chain(&apart);
         let rest: Vec<Change> = rest.map(|change| (*change).clone()).collect();

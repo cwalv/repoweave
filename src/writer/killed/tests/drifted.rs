@@ -111,7 +111,10 @@ pub(super) mod tests {
             assert_eq!(tip, weave.commit("b", to).as_str());
 
             let kept = writer.finished(&weave.store("a")).unwrap();
-            let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+            let undo = writer
+                .taking_back(kept[0].as_ref().unwrap())
+                .unwrap()
+                .unwrap();
             writer.write(&undo, &weave.typed("undo")).this.unwrap();
             assert_eq!(status(&b), before, "{to}");
         }
@@ -136,7 +139,10 @@ pub(super) mod tests {
         git(&b, &["reset", "-q", "--hard", moved.as_str()]);
 
         let kept = writer.finished(&weave.store("a")).unwrap();
-        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        let undo = writer
+            .taking_back(kept[0].as_ref().unwrap())
+            .unwrap()
+            .unwrap();
         writer.write(&undo, &weave.typed("undo")).this.unwrap();
         assert_eq!(status(&b), before);
     }

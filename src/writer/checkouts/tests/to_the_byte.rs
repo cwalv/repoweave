@@ -187,7 +187,10 @@ mod tests {
         fn take_back(&self) -> Result<Option<Ended>, NotWritten> {
             let writer = self.weave.writer();
             let done = writer.finished(&self.weave.store("a")).unwrap();
-            let undo = writer.taking_back(done[0].as_ref().unwrap()).unwrap();
+            let undo = writer
+                .taking_back(done[0].as_ref().unwrap())
+                .unwrap()
+                .unwrap();
             writer.write(&undo, &self.weave.typed("undo")).this
         }
 

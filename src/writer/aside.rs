@@ -523,7 +523,10 @@ mod tests {
         let writer = weave.watched(&watch);
         writer.write(&plan, &weave.typed("write")).this.unwrap();
         let kept = writer.finished(&weave.store("a")).unwrap();
-        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        let undo = writer
+            .taking_back(kept[0].as_ref().unwrap())
+            .unwrap()
+            .unwrap();
         writer.write(&undo, &weave.typed("undo")).this.unwrap();
         let texts = texts.into_inner();
         assert_eq!(texts.len(), 3, "{texts:?}");
@@ -575,7 +578,10 @@ mod tests {
         writer.write(&plan, &weave.typed("write")).this.unwrap();
         assert!(!at.exists());
         let kept = writer.finished(&weave.store("a")).unwrap();
-        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        let undo = writer
+            .taking_back(kept[0].as_ref().unwrap())
+            .unwrap()
+            .unwrap();
         writer.write(&undo, &weave.typed("undo")).this.unwrap();
         assert_eq!(at.metadata().unwrap().permissions().mode() & 0o777, 0o600);
         let link = std::fs::read_link(weave.note("link")).unwrap();

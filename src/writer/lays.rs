@@ -227,8 +227,9 @@ impl Run<'_, '_> {
 mod tests {
     use super::*;
     use crate::path_spelling::native_relative;
+    use crate::plan::back::WhyNotBack;
     use crate::plan::linked::{NewCheckout, On};
-    use crate::plan::{Change, Content, FileAt, Plan};
+    use crate::plan::{Change, Content, FileAt, NoneBack, Plan};
     use crate::vcs::WriteBit;
     use crate::whose::change::{CheckoutAt, EntryAt, PathAt, RootAt};
     use crate::writer::effects::SeesEach;
@@ -454,7 +455,7 @@ mod tests {
             write(&first, &makes(&first, "../of-first", &["b", "keeps"]));
             let kept = first.writer().finished(&first.store("a")).unwrap();
             let undo = first.writer().taking_back(kept[0].as_ref().unwrap());
-            let undo = undo.unwrap();
+            let undo = undo.unwrap().unwrap();
             let to_come = Cell::new(true);
             let others = Before(|of: &str| {
                 if of == what && to_come.replace(false) {
@@ -564,13 +565,17 @@ mod tests {
                 if went.is_ok() {
                     let kept = weave.writer().finished(&weave.store("a")).unwrap();
                     let undo = weave.writer().taking_back(kept[0].as_ref().unwrap());
-                    let undo = weave.writer().write(&undo.unwrap(), &weave.typed("undo"));
+                    let undo = undo.unwrap();
                     if theirs == Some("link") {
-                        assert!(undo.this.is_err(), "{at}");
+                        let NoneBack::For(not_back) = undo.unwrap_err() else {
+                            panic!("{at}");
+                        };
+                        assert_eq!(not_back[0].why, WhyNotBack::Changed, "{at}");
                         let text = std::fs::read_to_string(root.join("link")).unwrap();
                         assert_eq!(text, "theirs", "{at}");
                         continue;
                     }
+                    let undo = weave.writer().write(&undo.unwrap(), &weave.typed("undo"));
                     undo.this.unwrap();
                 }
                 let stays = is_theirs.get() || theirs.is_some();
@@ -604,7 +609,7 @@ mod tests {
         );
         let kept = weave.writer().finished(&weave.store("a")).unwrap();
         let undo = weave.writer().taking_back(kept[0].as_ref().unwrap());
-        write(&weave, &undo.unwrap());
+        write(&weave, &undo.unwrap().unwrap());
         assert_eq!(root.read_dir().unwrap().count(), 0);
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
     }

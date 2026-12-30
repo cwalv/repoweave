@@ -25,6 +25,13 @@ pub struct OfPart {
     pub(crate) file: FileThen,
 }
 
+impl OfPart {
+    pub(super) fn reversed(self) -> Self {
+        let sides = self.sides.reversed();
+        Self { sides, ..self }
+    }
+}
+
 impl std::fmt::Display for PartAt {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.thing().fmt(f)

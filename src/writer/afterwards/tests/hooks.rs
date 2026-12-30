@@ -301,7 +301,7 @@ mod tests {
         let back = |id: &str| {
             let all = writer.finished(&weave.store("a")).unwrap();
             let entry = all.into_iter().flatten().find(|entry| entry.id() == id);
-            writer.taking_back(&entry.unwrap()).unwrap()
+            writer.taking_back(&entry.unwrap()).unwrap().unwrap()
         };
         let plan = back(&ended.id);
         assert_eq!(plan.afterwards(), []);
@@ -715,7 +715,7 @@ mod tests {
         let all = [weave.store("a"), weave.store("b")].map(|store| writer.finished(&store));
         let mut all = all.into_iter().flat_map(Result::unwrap).flatten();
         let entry = all.find(|entry| entry.id() == ended.id).unwrap();
-        let plan = writer.taking_back(&entry).unwrap();
+        let plan = writer.taking_back(&entry).unwrap().unwrap();
         write(&writer, weave, &plan);
     }
 

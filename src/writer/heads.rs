@@ -222,9 +222,10 @@ impl Run<'_, '_> {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::plan::back::WhyNotBack;
     use crate::plan::linked::{NewCheckout, On};
     use crate::plan::snapshot::Snapshot;
-    use crate::plan::{Change, Draft, HeadAt, Otherwise, Plan, Planned, WhyNot};
+    use crate::plan::{Change, Draft, HeadAt, NoneBack, Otherwise, Plan, Planned, WhyNot};
     use crate::vcs::{CommitId, OnDisk, RawRefName, Stands as At, Tracked, WriteBit};
     use crate::whose::change::StoreAt;
     use crate::writer::effects::SeesEach;
@@ -470,7 +471,10 @@ pub(super) mod tests {
     fn undo(weave: &Weave) {
         let writer = weave.writer();
         let kept = writer.finished(&weave.store("a")).unwrap();
-        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        let undo = writer
+            .taking_back(kept[0].as_ref().unwrap())
+            .unwrap()
+            .unwrap();
         assert_eq!(undo.left(), [], "{undo}");
         let went = writer.write(&undo, &weave.typed("undo")).this;
         went.unwrap().unwrap();
@@ -891,7 +895,10 @@ pub(super) mod tests {
         assert!(status.contains("UU changes"), "{status}");
         assert_eq!(stage.commit("HEAD"), stage.commit(OTHER));
         let kept = writer.finished(&weave.store("a")).unwrap();
-        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        let undo = writer
+            .taking_back(kept[0].as_ref().unwrap())
+            .unwrap()
+            .unwrap();
         writer.write(&undo, &weave.typed("undo")).this.unwrap();
         assert_eq!(stands(), before);
     }
@@ -1357,8 +1364,9 @@ pub(super) mod tests {
             assert!(may(stage, &["update-ref", "refs/heads/own", OTHER]));
         };
         let gone_on = |stage: &Stage| assert!(may(stage, &["switch", "-q", "moves"]));
+        let gone = |stage: &Stage| std::fs::remove_dir_all(&stage.at.0).unwrap();
         let bisects = |stage: &Stage| assert!(may(stage, &["bisect", "start"]));
-        let ways: [&dyn Fn(&Stage); 4] = [&elsewhere, &moved, &gone_on, &bisects];
+        let ways: [&dyn Fn(&Stage); 5] = [&elsewhere, &moved, &gone_on, &gone, &bisects];
         for (n, does) in ways.into_iter().enumerate() {
             let (_dir, weave) = made();
             let stage = Stage::of(&weave, true);
@@ -1368,16 +1376,26 @@ pub(super) mod tests {
                 &weave.plan(|draft| stage.switches(Way::ToAnother, draft)),
             );
             does(&stage);
-            let before = stage.state();
+            let state = || stage.at.0.exists().then(|| stage.state());
+            let before = state();
             let writer = weave.writer();
             let kept = writer.finished(&weave.store("a")).unwrap();
             let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
-            let went = writer.write(&undo, &weave.typed("undo")).this;
-            assert!(
-                matches!(went, Err(NotWritten::Moved(_) | NotWritten::Refused(_))),
-                "{n}: {went:?}"
-            );
-            assert_eq!(stage.state(), before, "{n}: {went:?}");
+            let Err(NoneBack::For(not_back)) = undo else {
+                panic!("{n}: {undo:?}");
+            };
+            let why = &not_back[0].why;
+            let is_it = match n {
+                0 => matches!(why, WhyNotBack::InUse(_, by) if by.0.ends_with("taken")),
+                1 => {
+                    matches!(why, WhyNotBack::Moved(RefAt::Branch(at), Some(_)) if at.branch.as_str() == OWN)
+                }
+                2 => matches!(why, WhyNotBack::NotOn(_)),
+                3 => matches!(why, WhyNotBack::Gone),
+                _ => matches!(why, WhyNotBack::Stays(_)),
+            };
+            assert!(is_it && not_back.len() == 1, "{n}: {not_back:?}");
+            assert_eq!(state(), before, "{n}: {not_back:?}");
         }
     }
 

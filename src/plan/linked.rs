@@ -1,6 +1,7 @@
 //! A checkout linked to a store, made or taken away: its folder and the store's
 //! record of it, which come and go together.
 
+use super::back::{Judged, WhyNotBack};
 use super::clones::{missing_above, Goes};
 use super::snapshot::{checkout_named, folder_named, place_of, Snapshot};
 use super::{Between, Commit, HeadAt, Left};
@@ -315,13 +316,13 @@ fn taken(at: &CheckoutAt, store: &StoreAt, seen: CheckoutSeen) -> OfLinked {
     }
 }
 
-/// What takes `was` back, by how all of it stands now, or why it's left. `moves`
-/// are where the refs go that are taken back with it.
+/// What takes `was` back, by how all of it stands now. `moves` are where the refs go
+/// that are taken back with it.
 pub(super) fn back(
     weave: &Snapshot<'_>,
     was: &OfLinked,
     moves: &[Between<RefAt, Option<CommitId>>],
-) -> Result<Made, Unread> {
+) -> Judged<(OfLinked, Vec<Left>)> {
     let at = &was.sides.at;
     if was.is_taken_away() {
         let on = was.on();
@@ -342,28 +343,32 @@ pub(super) fn back(
             bit: was.bit,
             submodules: was.submodules,
         };
-        return made(weave, &Linking::Makes(new), &[]);
+        let made = made(weave, &Linking::Makes(new), &[])?;
+        return made.map(Some).map_err(WhyNotBack::Stays);
     }
     let seen = match weave.checkout_at(at, &was.store, &BTreeSet::new())? {
         AtCheckout::Linked(seen) => seen,
-        AtCheckout::Nothing(_) => return Ok(Err("it isn't there any more".to_owned())),
-        AtCheckout::Stays(why) => return Ok(Err(why)),
+        AtCheckout::Nothing(None) => return Ok(None),
+        AtCheckout::Nothing(Some(_)) => return Err(WhyNotBack::Gone),
+        AtCheckout::Stays(why) => return Err(WhyNotBack::Stays(why)),
     };
     if was.which.as_ref().is_some_and(|which| *which != seen.which) {
-        return Ok(Err("another checkout stands there".to_owned()));
+        return Err(WhyNotBack::Another);
     }
-    Ok(match weave.own_in(at, was.on()) {
+    match weave.own_in(at, was.on()) {
         Ok(None) => {
             let goes = OfLinked {
                 makes: was.makes.clone(),
                 folders: was.folders,
                 ..taken(at, &was.store, seen)
             };
-            Ok((goes, Vec::new()))
+            Ok(Some((goes, Vec::new())))
         }
-        Ok(Some(why)) => Err(why),
-        Err(why) => Err(format!("what is in it can't be read: {why}")),
-    })
+        Ok(Some(why)) => Err(WhyNotBack::Stays(why)),
+        Err(why) => Err(WhyNotBack::Unread(format!(
+            "what is in it can't be read: {why}"
+        ))),
+    }
 }
 
 /// What somebody has in the checkout whose folder is `at`, which was made on

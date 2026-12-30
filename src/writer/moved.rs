@@ -58,7 +58,7 @@ mod tests {
     fn undo(weave: &Weave) -> Plan {
         let kept = weave.writer().finished(&weave.store("a")).unwrap();
         let last = kept[0].as_ref().unwrap();
-        weave.writer().taking_back(last).unwrap()
+        weave.writer().taking_back(last).unwrap().unwrap()
     }
 
     fn records(weave: &Weave) -> PathBuf {
