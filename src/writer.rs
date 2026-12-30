@@ -1382,9 +1382,12 @@ impl Run<'_, '_> {
             .iter()
             .map(|it| (it.goes_on_from.clone(), it.id().to_owned()))
             .collect();
+        let open: Vec<_> = rests.into_iter().rev().chain(others).collect();
+        for entry in &open {
+            self.fill_heads(entry)?;
+        }
         self.mend_logs()?;
-        for entry in rests.into_iter().rev().chain(others) {
-            self.fill_heads(&entry)?;
+        for entry in open {
             let rest = first_of.get(&Some(entry.id().to_owned()));
             let is_through = |it: &Ended| Some(&it.id) == rest && it.way == Way::On;
             if ended.iter().any(is_through) {
