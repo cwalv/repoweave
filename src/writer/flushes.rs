@@ -248,7 +248,6 @@ impl Run<'_, '_> {
     fn moved_with_clone(&self, it: &OfClone) -> BTreeSet<PathBuf> {
         let mut all = BTreeSet::new();
         let untouched = self.writer.untouched;
-        all.extend(it.makes.iter().flat_map(|folder| with_folder(folder)));
         for place in it.places() {
             all.extend(with_folder(place));
             let store = it.store.clone();
@@ -274,7 +273,7 @@ fn aside_of(piece: &Piece, id: &str) -> Option<Aside> {
         Piece::Path(it) => Some(Aside::within(&it.at.checkout.0, id)),
         Piece::Index(it) => Some(it.aside(id)),
         Piece::Part(it) => Some(Aside::beside(&it.sides.at.file(), id)),
-        Piece::Clone(it) => clones::aside_of(it, id),
+        Piece::Clone(it) => clones::aside_of(it, id).or_else(|| clones::aside_of_folders(it, id)),
         Piece::Linked(it) => Some(Run::aside_of_linked(it, id)),
         Piece::Bits(it) => Some(it.aside(id)),
     }
@@ -898,9 +897,14 @@ pub(super) mod tests {
             });
             asked(&weave, &plan)
         };
+        let refs = || {
+            let (_dir, weave) = made();
+            asked(&weave, &weave.plan_of_all(&[Kind::Ref]))
+        };
         // All it needs with its text, its name, and all it moved. A checkout has the
-        // note of what is laid besides.
-        assert_eq!([files(1), files(3)], [3, 3]);
+        // note of what is laid besides, and so has a file that git doesn't know.
+        assert_eq!(refs(), 3);
+        assert_eq!([files(1), files(3)], [4, 4]);
         assert_eq!([checkouts(1), checkouts(3)], [4, 4]);
     }
 
@@ -917,12 +921,20 @@ pub(super) mod tests {
     #[test]
     fn an_entry_stands_once_all_it_needs_is_on_the_disk_and_ends_once_all_it_moved_is() {
         let mut faults = BTreeMap::new();
-        for kind in Kind::ALL {
+        let mut there_and_back = |name: String, plan: &dyn Fn(&Weave) -> Plan| {
             let (_dir, weave) = made();
-            let on = written(&weave, &weave.plan_of_all(&[*kind]), "write");
-            faults.insert(format!("{kind:?}"), on);
-            faults.insert(format!("{kind:?}, taken back"), undone(&weave));
+            let on = written(&weave, &plan(&weave), "write");
+            faults.insert(format!("{name}, taken back"), undone(&weave));
+            faults.insert(name, on);
+        };
+        for kind in Kind::ALL {
+            there_and_back(format!("{kind:?}"), &|weave| weave.plan_of_all(&[*kind]));
         }
+        // Among others, what goes aside beside it has the folder above it flushed.
+        there_and_back("A clone by itself".to_owned(), &|weave| {
+            let at = |name: &str| CheckoutAt(weave.dir.join(name));
+            weave.plan(|draft| draft.moves_clone(at("moves"), at("new/owner/moves")))
+        });
         none(faults);
     }
 
