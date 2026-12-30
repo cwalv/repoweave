@@ -1832,13 +1832,6 @@ fn as_they_stand(
 ) -> Result<Result<BTreeMap<TreePath, [Place; 2]>, String>, Unread> {
     let from_there = |(path, [from, _]): (&TreePath, &[Place; 2])| (path.clone(), from.clone());
     let stand = asking.stand(at, store, &paths.iter().map(from_there).collect())?;
-    let in_the_way = stand.closed.or_else(|| {
-        let (path, why) = stand.differ.into_iter().next()?;
-        Some(format!("{path}: {why}"))
-    });
-    if let Some(why) = in_the_way {
-        return Ok(Err(why));
-    }
     for (path, stages) in stand.conflicts {
         if let Some([from, _]) = paths.get_mut(&path) {
             if let Some(file) = from.file().cloned() {
@@ -1847,7 +1840,12 @@ fn as_they_stand(
         }
     }
     paths.retain(|_, [from, to]| !from.is_as(to));
-    Ok(Ok(paths))
+    let in_part = stand.in_part.filter(|_| !paths.is_empty());
+    let in_the_way = stand.closed.or(in_part).or_else(|| {
+        let (path, why) = stand.differ.into_iter().next()?;
+        Some(format!("{path}: {why}"))
+    });
+    Ok(in_the_way.map_or(Ok(paths), Err))
 }
 
 impl OfCheckout<Commit> {

@@ -1145,7 +1145,10 @@ impl fmt::Display for Relied {
                         .map(|(path, why)| format!("{path}: {why}"));
                     let conflicts = stand.conflicts.keys();
                     let conflicts = conflicts.map(|path| format!("{path} in conflict still"));
-                    let closed = stand.closed.clone().into_iter();
+                    let closed = [&stand.closed, &stand.in_part]
+                        .into_iter()
+                        .flatten()
+                        .cloned();
                     let differ: Vec<_> = closed.chain(differ).chain(conflicts).collect();
                     match differ.is_empty() {
                         true => format!("{} paths as the plan has them", paths.len()),

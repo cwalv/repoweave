@@ -104,7 +104,8 @@ impl ReadsCheckouts for GitVcs {
 
     fn stand(&self, at: &CheckoutAt, paths: &Places) -> Result<Stand, VcsError> {
         let mut stand = Stand {
-            closed: closed(&at.0)?,
+            closed: stopped(&at.0),
+            in_part: in_part(&at.0)?,
             ..Stand::default()
         };
         let mut noted = entries_in(&at.0, None)?;
@@ -178,8 +179,9 @@ impl ReadsCheckouts for GitVcs {
     }
 
     fn bits(&self, at: &CheckoutAt) -> Result<Bits, VcsError> {
+        let stopped = stopped(&at.0).map(Some);
         let mut bits = Bits {
-            closed: closed(&at.0)?,
+            closed: stopped.map_or_else(|| in_part(&at.0), Ok)?,
             ..Bits::default()
         };
         let mut hidden = BTreeSet::new();
@@ -406,12 +408,15 @@ fn has_only(at: &Path, named: &TreePath, goes: &impl Fn(&TreePath) -> bool) -> b
     entries.is_ok_and(|entries| !entries.is_empty() && entries.iter().all(goes_too))
 }
 
-/// What git makes of a checkout that rwv doesn't write in yet, or that is in
-/// the middle of something of a person's.
-fn closed(dir: &Path) -> Result<Option<String>, VcsError> {
-    if GitVcs.mid_op(dir).is_some() {
-        return Ok(Some("a git operation is stopped there".to_owned()));
-    }
+/// What a person is in the middle of there.
+fn stopped(dir: &Path) -> Option<String> {
+    let mid_op = GitVcs.mid_op(dir);
+    mid_op.map(|_| "a git operation is stopped there".to_owned())
+}
+
+/// Why git may not have every file or text of the checkout, which rwv doesn't
+/// write in yet.
+fn in_part(dir: &Path) -> Result<Option<String>, VcsError> {
     let settings = GitVcs::run_bytes_in(&["config", "--list", "-z"], dir, &[], &[])?;
     let settings = String::from_utf8_lossy(&settings).into_owned();
     for setting in settings.split('\0') {

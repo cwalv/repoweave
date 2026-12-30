@@ -382,6 +382,8 @@ impl Bits {
 pub struct Stand {
     /// What keeps rwv from writing in the checkout at all.
     pub closed: Option<String>,
+    /// What keeps rwv from writing any path of it, and only that.
+    pub in_part: Option<String>,
     /// The paths that aren't as the plan has them, each with why.
     pub differ: BTreeMap<TreePath, String>,
     /// Those whose file is as committed and which are in conflict still: a

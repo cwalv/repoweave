@@ -209,7 +209,7 @@ pub(super) mod tests {
     use crate::plan::linked::{NewCheckout, On};
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{Change, Draft, HeadAt, Otherwise, Plan, Planned, WhyNot};
-    use crate::vcs::{CommitId, RawRefName, Tracked, WriteBit};
+    use crate::vcs::{CommitId, OnDisk, RawRefName, Stands as At, Tracked, WriteBit};
     use crate::whose::change::StoreAt;
     use crate::writer::effects::Watch;
     use crate::writer::on_disk::sample::{git, made, Weave};
@@ -687,6 +687,110 @@ pub(super) mod tests {
             Planned::Plan(plan) => Ok(plan),
             Planned::Refused(why) => Err(why),
             other => panic!("{other:?}"),
+        }
+    }
+
+    /// That a person's edit in "stays" is and stays there.
+    fn as_edited(stage: &Stage) -> Otherwise {
+        let at = &stage.at.0;
+        std::fs::write(at.join("stays"), "edited").unwrap();
+        let text = |id| Tracked {
+            mode: "100644".to_owned(),
+            id,
+        };
+        let stands = At {
+            index: Some(text(git(at, &["rev-parse", ":stays"]))),
+            file: Some(OnDisk::Recorded(text(git(
+                at,
+                &["hash-object", "-w", "stays"],
+            )))),
+        };
+        let named = || [("stays".into(), stands.clone())].into();
+        Otherwise {
+            taken_up: named(),
+            comes_to: named(),
+            ..Otherwise::default()
+        }
+    }
+
+    const IN_PART: [(&str, Does<'static>); 3] = [
+        ("it's sparse", &|at| {
+            git(at, &["sparse-checkout", "set", "--no-cone", "/stays"]);
+            assert!(!at.join("changes").exists());
+        }),
+        ("it's sparse", &|at| {
+            git(at, &["sparse-checkout", "set", "--cone", "--sparse-index"]);
+        }),
+        ("its clone is a partial one", &|at| {
+            let gone = git(at, &["rev-parse", "other:changes"]);
+            let store = git(
+                at,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            );
+            let gone = Path::new(&store)
+                .join("objects")
+                .join(&gone[..2])
+                .join(&gone[2..]);
+            std::fs::remove_file(gone).unwrap();
+            git(at, &["config", "remote.o.url", "/nowhere"]);
+            git(at, &["config", "remote.o.promisor", "true"]);
+        }),
+    ];
+
+    #[test]
+    fn a_checkout_in_part_goes_to_a_branch_where_no_file_is_written_and_is_refused_where_one_is() {
+        for (n, (why, does)) in IN_PART.into_iter().enumerate() {
+            for is_linked in [false, true] {
+                let of = format!("{n}, {is_linked}");
+                let (_dir, weave) = made();
+                let stage = Stage::of(&weave, is_linked);
+                stage.set(Way::ToANewOne);
+                does(&stage.at.0);
+                let otherwise = as_edited(&stage);
+                let marks = || git(&stage.at.0, &["ls-files", "-v"]);
+                let (before, marked) = (stage.state(), marks());
+                for otherwise in [&Otherwise::default(), &otherwise] {
+                    let refused = planned_otherwise(&weave, &stage, OTHER, otherwise);
+                    let said = refused.unwrap_err();
+                    assert!(said.starts_with(&format!("{}: {why}", stage.at)), "{said}");
+                    assert_eq!(stage.state(), before, "{of}");
+
+                    let plan = planned_otherwise(&weave, &stage, OWN, otherwise).unwrap();
+                    write(&weave, &plan);
+                    assert_eq!(stage.name(), "new", "{of}");
+                    assert_eq!(marks(), marked, "{of}");
+                    let status = git(&stage.at.0, &["status", "--porcelain"]);
+                    assert_eq!(status, "M stays", "{of}");
+                    undo(&weave);
+                    assert_eq!((stage.state(), marks()), (before.clone(), marked.clone()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_stopped_git_operation_keeps_a_checkout_where_it_is_though_no_file_is_written() {
+        let whole: (&str, Does<'_>) = ("", &|_| ());
+        for (_, does) in IN_PART.into_iter().chain([whole]) {
+            let (_dir, weave) = made();
+            let stage = Stage::of(&weave, false);
+            stage.set(Way::ToANewOne);
+            does(&stage.at.0);
+            let otherwise = as_edited(&stage);
+            let head = stage.commit("HEAD");
+            std::fs::write(stage.at.0.join(".git/MERGE_HEAD"), format!("{head}\n")).unwrap();
+            for to in [OWN, OTHER] {
+                let said = planned_otherwise(&weave, &stage, to, &otherwise).unwrap_err();
+                assert_eq!(said, format!("{}: a merge is stopped in it", stage.at));
+                let now = weave.writer().snapshot();
+                let brought = now.why_not(&stage.at, &|draft| {
+                    let (at, own) = (stage.at.clone(), stage.branch(OWN));
+                    let (to, otherwise) = (stage.commit(to), otherwise.clone());
+                    draft.brings_otherwise(at, own, to, Writable, &[], otherwise);
+                });
+                let said = brought.unwrap().to_string();
+                assert_eq!(said, "a git operation is stopped there");
+            }
         }
     }
 
