@@ -371,7 +371,7 @@ mod tests {
     use crate::whose::change::{ConfigAt, Thing};
     use crate::writer::effects::SeesEach;
     use crate::writer::on_disk::sample::{git, plan_of, Kind, Side, Weave};
-    use crate::writer::NotWritten;
+    use crate::writer::{NotWritten, Writer};
     use std::cell::Cell;
     use std::path::PathBuf;
 
@@ -542,13 +542,18 @@ mod tests {
     #[test]
     fn the_file_of_an_entry_with_a_password_in_it_is_open_to_its_owner_alone() {
         use std::os::unix::fs::PermissionsExt;
-        for (address, is_closed) in [("https://made-up-secret@h/x", true), ("https://h/x", false)] {
+        let rows = [("https://made-up-secret@h/x", true), ("https://h/x", false)];
+        for ((address, is_closed), stops) in
+            rows.into_iter().flat_map(|row| [(row, false), (row, true)])
+        {
             let (_dir, weave) = made(&[]);
             let plan = plan_of(&weave, |draft| {
                 draft.sets(weave.key("a", "url"), vec![Bytes(address.into())]);
             });
             let modes = std::cell::RefCell::new(Vec::new());
-            let watch = Around(|_| {
+            let again = Cell::new(false);
+            let watch = Around(|what| {
+                again.set(again.get() || what == "write the entry again");
                 for file in weave.entry_files() {
                     let mode = file.metadata().unwrap().permissions().mode();
                     let text = std::fs::read_to_string(file).unwrap();
@@ -556,8 +561,12 @@ mod tests {
                     modes.borrow_mut().push(mode & 0o777 == 0o600);
                 }
             });
-            let writer = weave.watched(&watch);
-            writer.write(&plan, &weave.typed("write")).this.unwrap();
+            let writer = Writer {
+                stopped: &|| stops && !weave.entry_files().is_empty(),
+                ..weave.watched(&watch)
+            };
+            let went = writer.write(&plan, &weave.typed("write")).this;
+            assert_eq!((went.is_err(), again.get()), (stops, stops), "{went:?}");
             let modes = modes.into_inner();
             assert!(modes.len() > 4, "{modes:?}");
             assert!(modes.iter().all(|closed| *closed == is_closed), "{modes:?}");
