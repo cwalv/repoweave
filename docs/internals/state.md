@@ -189,6 +189,10 @@ each and `F_FULLFSYNC` once for the drive, on Windows `NtFlushBuffersFileEx` for
 and `FlushFileBuffers` once, where folders can't be flushed. No setting of git's is
 read or changed.
 
+`syncfs` writes out everything that waits on that file system, not only what the run
+wrote. Somebody who has just written much on the same disk waits for that too, which can
+take seconds. It's worth it: the other way is a flush for each file.
+
 HEAD is the one file that git writes unflushed under its own name. An empty one at a
 place the entry moves is taken for not written yet: the writer puts back what stood
 before any git runs there. An empty index there has the text of its copy put back, and
@@ -197,9 +201,9 @@ A claim without a text is nobody's, which counts where a filesystem has no locks
 claim is judged by what it says.
 
 A power cut before an entry stands can leave two things without their text. The record
-that git made for a new checkout may have lost its texts: the next command
-that ends the note takes it away, where neither its `gitdir` nor its `HEAD` says
-anything. And a lock on an index that rwv had laid may have lost what says that it's
+that git made for a new checkout may have lost its texts: the next command that writes
+takes it away with the rest of what the note tells of, where neither its `gitdir` nor its
+`HEAD` says anything. And a lock on an index that rwv had laid may have lost what says that it's
 rwv's. It looks like git's own then, so it stays, as one that git leaves does. The next
 command that needs it stops and names the file, which can be removed once no git runs
 there.
