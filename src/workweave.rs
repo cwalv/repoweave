@@ -1641,6 +1641,14 @@ pub struct CreatedWorkweave {
 }
 
 pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedWorkweave> {
+    create_seen(&crate::views::Views::new(), request)
+}
+
+/// [`create_workweave`], judged by what `views` has read already.
+pub(crate) fn create_seen(
+    views: &crate::views::Views,
+    request: CreateWorkweave<'_>,
+) -> anyhow::Result<CreatedWorkweave> {
     let CreateWorkweave {
         primary_root,
         source_root,
@@ -1650,7 +1658,6 @@ pub fn create_workweave(request: CreateWorkweave<'_>) -> anyhow::Result<CreatedW
         activation,
         ..
     } = request;
-    let views = &crate::views::Views::new();
     let project_vcs = project_vcs();
     workweave_index::require_clone(primary_root, project)?;
     crate::owned_state::require_readable_ledger(&project_dir(source_root, project))?;

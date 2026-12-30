@@ -40,6 +40,7 @@ use crate::manifest::{ProjectName, WorkweaveName};
 use crate::parallel::OutputMode;
 use crate::path_spelling::CanonicalPath;
 use crate::refusal::{refusal, RefusalKind};
+use crate::views::Views;
 use crate::workspace::{acquire_origin_dir, WorkspaceContext};
 
 use super::operand::{InvocationDir, Operand};
@@ -398,8 +399,18 @@ fn bind_project_scoped(
     ctx: WorkspaceContext,
     binding: Binding,
 ) -> anyhow::Result<WorkspaceContext> {
+    bind_project_seen(&Views::new(), ctx, binding)
+}
+
+/// [`bind_project_scoped`], reading the project repo through `views`, for a verb
+/// that goes on with them.
+fn bind_project_seen(
+    views: &Views,
+    ctx: WorkspaceContext,
+    binding: Binding,
+) -> anyhow::Result<WorkspaceContext> {
     ctx.refuse_cwd_in_inactive_project()?;
-    refuse_unsettled_lock(&ctx, binding)?;
+    refuse_unsettled_lock(views, &ctx, binding)?;
     Ok(with_target_surfaced(ctx, binding.workweave_flag))
 }
 
@@ -787,8 +798,11 @@ fn leaves_work_where_something_stays(command: Option<&Commands>) -> bool {
 /// Refuse while the project's lock is unmerged, and, for a verb that writes
 /// the project repo or its lock, while its lock merge driver is not set up as
 /// this release sets it up.
-fn refuse_unsettled_lock(ctx: &WorkspaceContext, binding: Binding) -> anyhow::Result<()> {
-    let views = &crate::views::Views::new();
+fn refuse_unsettled_lock(
+    views: &Views,
+    ctx: &WorkspaceContext,
+    binding: Binding,
+) -> anyhow::Result<()> {
     let Some(project) = ctx.active_project() else {
         return Ok(());
     };
@@ -850,7 +864,7 @@ fn resolve_project_scoped_tolerating_disputed_root(
         origin_dir,
         project_override,
     )?;
-    refuse_unsettled_lock(&ctx, binding)?;
+    refuse_unsettled_lock(&Views::new(), &ctx, binding)?;
     Ok(with_target_surfaced(ctx, binding.workweave_flag))
 }
 
@@ -1759,7 +1773,10 @@ pub fn run() -> anyhow::Result<()> {
                                  envelope; pass one"
                             );
                         }
-                        let ctx = workweave_context(origin_dir, project, binding)?;
+                        let views = &Views::new();
+                        let project = project.map(ProjectName::new).transpose()?;
+                        let ctx = WorkspaceContext::resolve_invocation(origin_dir, project)?;
+                        let ctx = bind_project_seen(views, ctx, binding)?;
                         let primary_root = ctx.primary_path();
                         let project = ctx.require_active_project_on_disk()?;
                         let source_root = ctx.active_path().to_path_buf();
@@ -1779,8 +1796,9 @@ pub fn run() -> anyhow::Result<()> {
                             (None, None, None) => crate::workweave::BranchChoice::Minted,
                         };
                         let created_name = WorkweaveName::spelled_in(project, name)?;
-                        let created =
-                            crate::workweave::create_workweave(crate::workweave::CreateWorkweave {
+                        let created = crate::workweave::create_seen(
+                            views,
+                            crate::workweave::CreateWorkweave {
                                 primary_root,
                                 source_root: &source_root,
                                 project,
@@ -1794,7 +1812,8 @@ pub fn run() -> anyhow::Result<()> {
                                     no_materialize,
                                     ..Default::default()
                                 },
-                            });
+                            },
+                        );
                         if hook_mode {
                             let workweave_path = crate::workweave::hand_over_seat(
                                 created.map(|created| created.path),
