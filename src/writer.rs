@@ -265,8 +265,6 @@ struct Run<'r, 'a> {
     /// The stores this run asked to keep a new checkout.
     laid_in: RefCell<BTreeSet<StoreAt>>,
     laying: RefCell<Option<Laying>>,
-    /// The runs that say among the entries what they lay.
-    began: RefCell<BTreeSet<String>>,
     unread_notes: RefCell<Vec<Left>>,
     still_aside: RefCell<Vec<PathBuf>>,
     to_do: RefCell<Vec<ToDo>>,
@@ -598,9 +596,7 @@ impl<'a> Writer<'a> {
     pub fn write(&self, plan: &Plan, typed: &Typed) -> Went {
         let run = self.run();
         let (mut before, mut laid) = (Vec::new(), None);
-        let places = run
-            .no_hook_of_ours()
-            .and_then(|()| self.places(plan, typed));
+        let places = run.begins().and_then(|()| self.places(plan, typed));
         let mut this = places.and_then(|(writes, looks)| {
             let laid = run.lay_all(plan, &mut laid)?;
             run.holding(&writes, looks, &mut before, || {
@@ -631,7 +627,7 @@ impl<'a> Writer<'a> {
     ) -> Went<Planned<Option<Ended>>> {
         let run = self.run();
         let (mut before, mut laid) = (Vec::new(), None);
-        if let Err(why) = run.no_hook_of_ours() {
+        if let Err(why) = run.begins() {
             return Went {
                 before,
                 left: Vec::new(),
@@ -705,7 +701,7 @@ impl<'a> Writer<'a> {
         let mut before = Vec::new();
         let nothing = Needs::default();
         let run = self.run();
-        run.no_hook_of_ours()?;
+        run.begins()?;
         run.holding(&nothing, needs.clone(), &mut before, || Ok(()))?;
         Ok(before)
     }
@@ -760,7 +756,6 @@ impl<'a> Writer<'a> {
             asides: RefCell::default(),
             laid_in: RefCell::default(),
             laying: RefCell::default(),
-            began: RefCell::default(),
             unread_notes: RefCell::default(),
             still_aside: RefCell::default(),
             to_do: RefCell::default(),
@@ -1264,13 +1259,20 @@ impl Run<'_, '_> {
         let done = self.end_all(open, before).and_then(|()| work());
         self.release(self.held.take());
         self.delete_left(before);
-        self.clear_after_the_killed();
         done
     }
 
     fn with_unread_notes(&self, mut left: Vec<Left>) -> Vec<Left> {
         left.append(&mut self.unread_notes.borrow_mut());
         left
+    }
+
+    /// What a killed run left goes before anything is planned or laid: a store with a
+    /// record in it that lost its text can't be read.
+    fn begins(&self) -> Outcome<()> {
+        self.no_hook_of_ours()?;
+        self.clear_after_the_killed(self.entries.with_notes());
+        Ok(())
     }
 
     fn no_hook_of_ours(&self) -> Outcome<()> {
@@ -1297,7 +1299,6 @@ impl Run<'_, '_> {
                     return Err(refused(e));
                 }
             };
-            self.began.replace(std::mem::take(&mut open.began));
             open.unreadable.retain(|it| it.stands_in(&looks));
             for ended in open.unreadable.extract_if(.., |it| self.ended_unread(it)) {
                 // It's found so by the next command too.

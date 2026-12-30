@@ -1153,8 +1153,6 @@ pub(crate) fn parse(bytes: &[u8], root: &Path) -> Result<Entry, Why> {
 pub struct Open {
     pub entries: Vec<Entry>,
     pub unreadable: Vec<Unreadable>,
-    /// The runs that say here what they lay.
-    pub(super) began: BTreeSet<String>,
 }
 
 /// The entries kept at the root of a weave.
@@ -1176,6 +1174,13 @@ impl Entries {
         Ok(open.into_iter().find(|entry| entry.id() == id))
     }
 
+    /// The runs that say here what they lay.
+    pub(super) fn with_notes(&self) -> BTreeSet<String> {
+        let files = std::fs::read_dir(self.dir()).into_iter().flatten();
+        let files = files.filter_map(|file| Some(file.ok()?.path()));
+        files.filter_map(|file| laid_by(&file)).collect()
+    }
+
     /// Oldest first.
     pub(crate) fn open(&self) -> std::io::Result<Open> {
         let names = match std::fs::read_dir(self.dir()) {
@@ -1185,10 +1190,7 @@ impl Entries {
         };
         let files: Result<Vec<PathBuf>, _> = names.map(|name| name.map(|n| n.path())).collect();
         let mut files = files?;
-        let mut open = Open {
-            began: files.iter().filter_map(|file| laid_by(file)).collect(),
-            ..Open::default()
-        };
+        let mut open = Open::default();
         files.retain(|file| file.extension() == Some(OsStr::new("json")));
         files.sort();
         for file in files {

@@ -103,10 +103,10 @@ impl Run<'_, '_> {
         let _ = self.effects.make("release", |by| disk::release(by, claim));
     }
 
-    /// Clear away what each run in `began` had begun to lay, where it was killed
+    /// Clear away what each of `runs` had begun to lay, where it was killed
     /// and has no entry. A note that can't be read is named, and stops nobody.
-    pub(super) fn clear_after_the_killed(&self) {
-        for id in self.began.take() {
+    pub(super) fn clear_after_the_killed(&self, runs: BTreeSet<String>) {
+        for id in runs {
             let is_own = matches!(&*self.laying.borrow(), Some(own) if own.id == id);
             if is_own || self.is_of(&id) {
                 continue;
@@ -688,7 +688,7 @@ mod tests {
         for (has_note, has_head) in [(true, false), (true, true), (false, false)] {
             let (_dir, weave) = made();
             let plan = makes(&weave, "../beside", &["b"]);
-            cut_short(&weave, &plan, "have the store keep a new checkout", 1);
+            cut_short(&weave, &plan, "write its files", 1);
             let untouched = weave.writer().untouched;
             let (record, _) = untouched.waiting_in(&weave.store("b")).unwrap().remove(0);
             for name in ["gitdir", "HEAD", "commondir", "locked"] {
@@ -701,8 +701,16 @@ mod tests {
                     .iter()
                     .for_each(|note| std::fs::remove_file(note).unwrap());
             }
-            write(&weave, &only_a_file(&weave));
             let is_gone = has_note && !has_head;
+            let into_the_store = weave.plan(|draft| {
+                draft.moves(weave.branch("b", "next"), Some(weave.commit("b", "two")));
+            });
+            let went = weave.writer().write(&into_the_store, &weave.typed("write"));
+            assert_eq!(
+                went.this.is_ok(),
+                is_gone,
+                "{has_note} {has_head}: {went:?}"
+            );
             assert_eq!(record.exists(), !is_gone, "{has_note} {has_head}");
         }
     }
