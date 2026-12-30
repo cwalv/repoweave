@@ -981,6 +981,9 @@ impl<'w> Snapshot<'w> {
         };
         let why = match named {
             Err(why) => Some(WhyUnread::CouldNotRead(why.to_string())),
+            Ok(()) if of.is_a_secret() => Some(WhyUnread::CouldNotRead(
+                "rwv doesn't touch a setting that holds a secret".to_owned(),
+            )),
             Ok(()) => self.goes_with(&of.file()),
         };
         let known = match why {

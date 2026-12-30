@@ -1110,6 +1110,14 @@ impl TextToKeep {
     }
 }
 
+/// Whether a store is to keep less than all of `text`, an entry's.
+pub(super) fn has_a_secret(text: &[u8]) -> bool {
+    let all = serde_json::from_slice(text).unwrap_or(serde_json::Value::Null);
+    let mut kept = all.clone();
+    hide(&mut kept);
+    kept != all
+}
+
 /// Hide the secret of every address, but in what an undo writes back as it is: the
 /// text of a file, and of a region.
 fn hide(value: &mut serde_json::Value) {

@@ -498,7 +498,9 @@ impl fmt::Display for Thing {
                 write!(f, "the record of branch {name} in {project}")
             }
             Self::Record(RecordAt::Note(path)) => path.display().fmt(f),
-            Self::Config(at) => write!(f, "{} in {}", at.key, at.store),
+            Self::Config(at) => {
+                write!(f, "{} in {}", crate::address::hidden(&at.key), at.store)
+            }
             Self::Line(at) => write!(f, "{} among what {} has ignored", at.line, at.store),
         }
     }

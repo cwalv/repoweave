@@ -179,7 +179,7 @@ fn claim_within(
             false
         } else {
             let native = Publisher::native_at(path);
-            match create_new_forcing(native, path, holder.as_bytes(), Flush::Nothing) {
+            match create_new_forcing(native, path, holder.as_bytes(), Flush::Nothing, None) {
                 Ok(()) => true,
                 Err(CreateNewError::AlreadyExists) => false,
                 Err(CreateNewError::Io(e)) => return Err(ClaimError::Io(e)),
@@ -432,13 +432,17 @@ pub(crate) fn replace_refining(path: &Path, bytes: &[u8]) -> anyhow::Result<()> 
 /// [`replace`] that forces nothing to disk: a kill leaves the old file or the new
 /// one whole, and a power loss may leave one without its text.
 pub(crate) fn replace_unforced(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    replace_with(
-        Publisher::native_at(path),
-        path,
-        bytes,
-        Flush::Nothing,
-        None,
-    )
+    replace_unforced_as(path, bytes, None)
+}
+
+/// [`replace_unforced`] with `permissions`, which stand before any of `bytes` does.
+pub(crate) fn replace_unforced_as(
+    path: &Path,
+    bytes: &[u8],
+    permissions: Option<std::fs::Permissions>,
+) -> anyhow::Result<()> {
+    let publisher = Publisher::native_at(path);
+    replace_with(publisher, path, bytes, Flush::Nothing, permissions)
 }
 
 /// What a publish forces to disk.
@@ -534,12 +538,28 @@ pub(crate) fn held_open(_e: &std::io::Error) -> bool {
 /// because a writer killed between the two leaves an empty file that every
 /// reader of an op record or a claim refuses.
 pub(crate) fn create_new(path: &Path, bytes: &[u8]) -> Result<(), CreateNewError> {
-    create_new_forcing(Publisher::native_at(path), path, bytes, Flush::Everything)
+    create_new_forcing(
+        Publisher::native_at(path),
+        path,
+        bytes,
+        Flush::Everything,
+        None,
+    )
 }
 
 /// [`create_new`] that forces nothing to disk, as [`replace_unforced`] does.
 pub(crate) fn create_new_unforced(path: &Path, bytes: &[u8]) -> Result<(), CreateNewError> {
-    create_new_forcing(Publisher::native_at(path), path, bytes, Flush::Nothing)
+    create_new_unforced_as(path, bytes, None)
+}
+
+/// [`create_new_unforced`] with `permissions`, which stand before any of `bytes` does.
+pub(crate) fn create_new_unforced_as(
+    path: &Path,
+    bytes: &[u8],
+    permissions: Option<std::fs::Permissions>,
+) -> Result<(), CreateNewError> {
+    let publisher = Publisher::native_at(path);
+    create_new_forcing(publisher, path, bytes, Flush::Nothing, permissions)
 }
 
 /// Give what stands at `from` the name `to`, where nothing has it. The caller
@@ -627,14 +647,16 @@ fn create_new_forcing(
     path: &Path,
     bytes: &[u8],
     flush: Flush,
+    permissions: Option<std::fs::Permissions>,
 ) -> Result<(), CreateNewError> {
     let parent = parent_of(path);
     sweep_abandoned_temps(path);
     let mut restage = Restage::new();
     let held_deadline = std::time::Instant::now() + CLAIM_WAIT;
     let published = loop {
+        let given = permissions.clone();
         let mut staged =
-            staged_temp(path, bytes, publisher.lock, flush, None).map_err(CreateNewError::Io)?;
+            staged_temp(path, bytes, publisher.lock, flush, given).map_err(CreateNewError::Io)?;
         let tmp = staged.ready_to_publish();
         let published = loop {
             match publisher.publish(tmp, path) {
@@ -1344,7 +1366,7 @@ mod tests {
         path: &Path,
         bytes: &[u8],
     ) -> Result<(), CreateNewError> {
-        create_new_forcing(publisher, path, bytes, Flush::Everything)
+        create_new_forcing(publisher, path, bytes, Flush::Everything, None)
     }
 
     fn syncs_during(publish: impl FnOnce()) -> u32 {

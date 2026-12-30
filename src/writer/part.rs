@@ -365,8 +365,10 @@ fn sides(it: &OfPart, way: Way) -> (&Vec<Bytes>, &Vec<Bytes>) {
 
 #[cfg(test)]
 mod tests {
-    use crate::plan::Bytes;
-    use crate::whose::change::Thing;
+    use crate::plan::snapshot::Snapshot;
+    use crate::plan::{Bytes, Draft, Planned};
+    use crate::vcs::CommitId;
+    use crate::whose::change::{ConfigAt, Thing};
     use crate::writer::effects::SeesEach;
     use crate::writer::on_disk::sample::{git, plan_of, Kind, Side, Weave};
     use crate::writer::NotWritten;
@@ -503,6 +505,63 @@ mod tests {
         let sides = weave.sides_of(plan.changes());
         assert!(sides.iter().all(|side| *side == Side::From), "{sides:?}");
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    /// Not even its name is said where that has one in it.
+    #[test]
+    fn a_setting_that_holds_a_secret_is_in_no_plan() {
+        let (_dir, weave) = made(&[]);
+        let writer = weave.writer();
+        for key in [
+            "credential.helper",
+            "Credential.https://h/.username",
+            "http.extraheader",
+            "http.https://h/.extraHeader",
+            "url.https://made-up-secret@h/.insteadof",
+        ] {
+            let at = ConfigAt {
+                store: weave.store("a"),
+                key: key.to_owned(),
+            };
+            let planner = |_: &Snapshot<'_>, mut draft: Draft<CommitId>| {
+                draft.sets(at.clone(), vec![Bytes(b"v".to_vec())]);
+                Ok(Planned::Plan(draft))
+            };
+            let went = crate::plan::planned(&writer.snapshot(), &planner);
+            let Err(unread) = went else {
+                panic!("{key}: {went:?}");
+            };
+            let said = crate::plan::snapshot::said(&unread);
+            assert!(said.contains("holds a secret"), "{said}");
+            assert!(!said.contains("made-up-secret"), "{said}");
+        }
+    }
+
+    /// It lies there in full for as long as the run may have to go on with it.
+    #[cfg(unix)]
+    #[test]
+    fn the_file_of_an_entry_with_a_password_in_it_is_open_to_its_owner_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        for (address, is_closed) in [("https://made-up-secret@h/x", true), ("https://h/x", false)] {
+            let (_dir, weave) = made(&[]);
+            let plan = plan_of(&weave, |draft| {
+                draft.sets(weave.key("a", "url"), vec![Bytes(address.into())]);
+            });
+            let modes = std::cell::RefCell::new(Vec::new());
+            let watch = Around(|_| {
+                for file in weave.entry_files() {
+                    let mode = file.metadata().unwrap().permissions().mode();
+                    let text = std::fs::read_to_string(file).unwrap();
+                    assert!(text.contains(address));
+                    modes.borrow_mut().push(mode & 0o777 == 0o600);
+                }
+            });
+            let writer = weave.watched(&watch);
+            writer.write(&plan, &weave.typed("write")).this.unwrap();
+            let modes = modes.into_inner();
+            assert!(modes.len() > 4, "{modes:?}");
+            assert!(modes.iter().all(|closed| *closed == is_closed), "{modes:?}");
+        }
     }
 
     /// Else a run that writes in that store alone wouldn't end this one first.

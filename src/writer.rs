@@ -2197,7 +2197,9 @@ impl Run<'_, '_> {
         self.effects
             .make("sweep what killed runs left", |by| disk::sweep(by, &dir));
         self.effects
-            .make("write the entry", |by| disk::publish(by, &file, &text))
+            .make("write the entry", |by| {
+                disk::publish_entry(by, &file, &text, entry::has_a_secret(&text))
+            })
             .map_err(|e| format!("{}: {}", file.display(), disk::said(&e)))?;
         doing.entry = entry;
         doing.published = true;
@@ -2216,7 +2218,7 @@ impl Run<'_, '_> {
         let file = self.entries.file_of(entry.id());
         self.effects
             .make("write the entry again", |by| {
-                disk::publish_again(by, &file, &text)
+                disk::publish_entry_again(by, &file, &text, entry::has_a_secret(&text))
             })
             .map_err(|e| format!("{e:#}"))
     }

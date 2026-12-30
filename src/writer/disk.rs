@@ -601,6 +601,36 @@ pub(super) fn publish(_: &Numbered, file: &Path, text: &[u8]) -> Result<(), Crea
     durable_file::create_new_unforced(file, text)
 }
 
+/// The file of an entry, which its owner alone may read where it has a secret.
+pub(super) fn publish_entry(
+    _: &Numbered,
+    file: &Path,
+    text: &[u8],
+    has_a_secret: bool,
+) -> Result<(), CreateNewError> {
+    durable_file::create_new_unforced_as(file, text, closed(has_a_secret))
+}
+
+/// [`publish_entry`] over what stands there.
+pub(super) fn publish_entry_again(
+    _: &Numbered,
+    file: &Path,
+    text: &[u8],
+    has_a_secret: bool,
+) -> anyhow::Result<()> {
+    durable_file::replace_unforced_as(file, text, closed(has_a_secret))
+}
+
+#[cfg(unix)]
+fn closed(is_closed: bool) -> Option<std::fs::Permissions> {
+    is_closed.then(|| std::os::unix::fs::PermissionsExt::from_mode(0o600))
+}
+
+#[cfg(not(unix))]
+fn closed(_: bool) -> Option<std::fs::Permissions> {
+    None
+}
+
 pub(super) fn publish_again(_: &Numbered, file: &Path, text: &[u8]) -> anyhow::Result<()> {
     durable_file::replace_unforced(file, text)
 }

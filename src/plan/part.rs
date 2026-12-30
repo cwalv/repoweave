@@ -3,6 +3,7 @@
 
 use super::region::EitherOf;
 use super::{Between, Bytes};
+use crate::address;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::ConfigFile;
 use crate::whose::change::{CheckoutAt, ConfigAt, LineAt, StoreAt, Thing};
@@ -94,6 +95,17 @@ impl PartAt {
             }
             other => other,
         }
+    }
+
+    /// Whether it holds a secret by what it is, or has one in its name.
+    pub(super) fn is_a_secret(&self) -> bool {
+        let Self::Config(at) = self else {
+            return false;
+        };
+        let key = at.key.to_lowercase();
+        key.starts_with("credential.")
+            || key.ends_with(".extraheader")
+            || address::hidden(&at.key) != at.key
     }
 
     pub(crate) fn file(&self) -> PathBuf {
