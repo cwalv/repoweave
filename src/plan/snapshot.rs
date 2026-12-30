@@ -96,6 +96,8 @@ pub struct LookedAt {
     /// It's a checkout that is looked at, and the store isn't in its folder.
     pub(super) store_stays: bool,
     look: Look,
+    /// The names of what tools write in it.
+    outputs: BTreeSet<String>,
     /// The checkouts that come or go in the same plan.
     beside: BTreeSet<PathBuf>,
 }
@@ -105,6 +107,7 @@ impl LookedAt {
         at: PathBuf,
         stays: Option<StoreAt>,
         look: Look,
+        outputs: &BTreeSet<String>,
         beside: &BTreeSet<PathBuf>,
     ) -> Self {
         Self {
@@ -112,6 +115,7 @@ impl LookedAt {
             store: stays.unwrap_or_else(|| StoreAt(crate::git::store_path_in(&at))),
             at: CheckoutAt(at),
             look,
+            outputs: outputs.clone(),
             beside: beside.clone(),
         }
     }
@@ -167,7 +171,8 @@ pub enum Relied {
     Part(PartAt, Answer<Vec<Bytes>>),
     Clone(LookedAt, Answer<AtPlace>),
     Bits(CheckoutAt, StoreAt, Answer<Bits>),
-    Linked(CheckoutAt, StoreAt, Answer<AtCheckout>),
+    /// With the names of what tools write in it.
+    Linked(CheckoutAt, StoreAt, BTreeSet<String>, Answer<AtCheckout>),
     /// What keeps a checkout of the store on what it's on.
     Kept(CheckoutAt, StoreAt, Answer<Option<String>>),
     /// How a checkout stands in the middle of what is done there.
@@ -206,7 +211,7 @@ struct Read {
     moves: BTreeMap<StoreAt, Vec<(Moves, Rc<Moved>)>>,
     stood: BTreeMap<CheckoutAt, Rc<StoodAs>>,
     bits: BTreeMap<CheckoutAt, Result<Bits, String>>,
-    linked: BTreeMap<(CheckoutAt, StoreAt), Result<AtCheckout, String>>,
+    linked: BTreeMap<(CheckoutAt, StoreAt, BTreeSet<String>), Result<AtCheckout, String>>,
     kept: BTreeMap<CheckoutAt, Result<Option<String>, String>>,
     midst: BTreeMap<(CheckoutAt, Looks), Result<Midst, String>>,
     submodules: BTreeMap<(CheckoutAt, TreePath), (SubmoduleSides, SubmoduleAt)>,
@@ -693,7 +698,7 @@ impl<'w> Snapshot<'w> {
             let untouched = self.sources.untouched;
             let read = match at.store_stays {
                 true => untouched.moving_checkout_at(&at.at, &at.store, &at.beside),
-                false => untouched.clone_at(&at.at.0, at.look, &at.beside),
+                false => untouched.clone_at(&at.at.0, at.look, &at.outputs, &at.beside),
             };
             let read = read.map_err(|e| format!("{e:#}"));
             kept.clones.take(at.clone(), read.map(Whole));
@@ -727,11 +732,12 @@ impl<'w> Snapshot<'w> {
         &self,
         at: &CheckoutAt,
         store: &StoreAt,
+        outputs: &BTreeSet<String>,
     ) -> Result<AtCheckout, Unread> {
-        let of = (at.clone(), store.clone());
+        let of = (at.clone(), store.clone(), outputs.clone());
         let known = self.read.borrow().linked.get(&of).cloned();
         let read = || {
-            let read = self.sources.untouched.checkout_at(at, store);
+            let read = self.sources.untouched.checkout_at(at, store, outputs);
             read.map_err(|e| format!("{e:#}"))
         };
         let found = match self.goes_with(&at.0) {
@@ -740,7 +746,8 @@ impl<'w> Snapshot<'w> {
         };
         self.read.borrow_mut().linked.insert(of, found.clone());
         let (of, in_store) = (at.clone(), store.clone());
-        self.note(Relied::Linked(of, in_store, Answer(found.clone())));
+        let answer = Answer(found.clone());
+        self.note(Relied::Linked(of, in_store, outputs.clone(), answer));
         found.map_err(|e| unread::<WholeCheckout>(at, WhyUnread::CouldNotRead(e)))
     }
 
@@ -1056,9 +1063,9 @@ impl<'w> Snapshot<'w> {
             Relied::Bits(at, store, _) => {
                 Relied::Bits(at.clone(), store.clone(), noted(&self.bits(at, store)))
             }
-            Relied::Linked(at, store, _) => {
-                let found = noted(&self.checkout_at(at, store));
-                Relied::Linked(at.clone(), store.clone(), found)
+            Relied::Linked(at, store, outputs, _) => {
+                let found = noted(&self.checkout_at(at, store, outputs));
+                Relied::Linked(at.clone(), store.clone(), outputs.clone(), found)
             }
             Relied::Kept(at, store, _) => {
                 let keeps = noted(&self.keeps_from_switching(at, store));
@@ -1209,7 +1216,7 @@ impl Relied {
             Self::Paths(_, store, ..)
             | Self::Texts(store, ..)
             | Self::Bits(_, store, _)
-            | Self::Linked(_, store, _)
+            | Self::Linked(_, store, ..)
             | Self::Kept(_, store, _)
             | Self::Midst(_, _, Answer(Ok(Midst { store, .. }))) => Some(store),
             Self::Clone(at, _) => Some(&at.store),
@@ -1295,7 +1302,7 @@ impl fmt::Display for Relied {
                 let all = bits.files.len();
                 format!("{read_only} of {all} files read-only, {edited} edited")
             }),
-            Self::Linked(at, _, found) => {
+            Self::Linked(at, _, _, found) => {
                 say(
                     f,
                     &Thing::Checkout(at.clone()),

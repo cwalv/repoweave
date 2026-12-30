@@ -2,31 +2,42 @@
 //! repair` mends neither a checkout inside the clone nor a link that is
 //! written relative, so both files of each link are read and spelled here.
 
-use super::{entries_of, is_absent, metadata_of, printed_path, read_failed, store_path_in, GitVcs};
+use super::{
+    entries_of, is_absent, metadata_of, printed_path, read_failed, status, store_path_in, GitVcs,
+};
+use crate::git::checkouts::listed_in;
 use crate::git::{git_dir_link, module_stores, GitDirLink, GIT_DIR_ENTRY_NAME};
 use crate::path_spelling::{weave_relative, wire_path, CanonicalPath};
+use crate::tree_path::TreePath;
 use crate::vcs::{
-    AtPlace, CloneSeen, LinkText, Linked, LinkedAt, Look, StoreSeen, VcsError, WholeClones,
+    AllInIt, AtPlace, CloneSeen, IndexAsRead, LinkText, Linked, LinkedAt, Look, Outputs, StoreSeen,
+    VcsError, WholeClones,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
+use crate::whose::facts::PathTexts;
+use crate::whose::readers::is_tool_output;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::Metadata;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 mod whole_checkout;
 
 pub(in crate::git) use whole_checkout::only_there;
 
 const LEADS: &str = "gitdir: ";
+const INDEX: &str = "index";
+/// How long a git that writes in what is looked at is waited for.
+const GIT_IS_THROUGH_WITHIN: Duration = Duration::from_secs(1);
 
 impl WholeClones for GitVcs {
     fn clone_at(
         &self,
         at: &Path,
         look: Look,
+        outputs: &BTreeSet<String>,
         beside: &BTreeSet<PathBuf>,
     ) -> Result<AtPlace, VcsError> {
         let stays = |why: String| Ok(AtPlace::Stays(why));
@@ -45,9 +56,9 @@ impl WholeClones for GitVcs {
         let Some(seen) = self.store_at(at)? else {
             return stays("nothing here tells its store from another".to_owned());
         };
-        let holds = match walk_clone(at, beside)? {
-            Walked::All(holds) => holds,
-            Walked::Stays(why) => return stays(why),
+        let holds = match clone_holds(at, outputs, beside)? {
+            Ok(holds) => holds,
+            Err(why) => return stays(why),
         };
         let (linked, missing) = found_and_missing(linked_to(&store, at)?, &store, at, beside)?;
         if look == Look::TakesAway {
@@ -113,7 +124,7 @@ impl WholeClones for GitVcs {
                 own: CanonicalPath::of(&store.0.join("worktrees")),
                 told: &|_| Tells::Below,
             };
-            if let Walked::Stays(why) = walk(&mut Sha256::new(), &part)? {
+            if let Err(why) = once_git_is_through(|| walk(&mut Sha256::new(), &part))? {
                 return stays(why);
             }
         }
@@ -130,11 +141,15 @@ impl WholeClones for GitVcs {
         StoreSeen::at(&store).map_err(read_failed(&store))
     }
 
-    fn holds(&self, at: &Path, beside: &BTreeSet<PathBuf>) -> Result<String, VcsError> {
-        match walk_clone(at, beside)? {
-            Walked::All(holds) => Ok(holds),
-            Walked::Stays(why) => Err(VcsError::unreadable(at, why)),
-        }
+    fn holds(&self, at: &Path) -> Result<AllInIt, VcsError> {
+        let holds = clone_holds(at, &BTreeSet::new(), &BTreeSet::new())?;
+        holds.map_err(|why| VcsError::unreadable(at, why))
+    }
+
+    fn still_holds(&self, at: &Path, was: &AllInIt, outputs: Outputs) -> Result<bool, VcsError> {
+        // A checkout that goes with it lies aside by then, and one that comes with it still does.
+        let files = clone_files(at, &was.outputs, outputs, &BTreeSet::new())?;
+        is_still(at, &store_path_in(at), files, was)
     }
 
     fn links_to_write(
@@ -332,35 +347,145 @@ fn borrows_by_relative_path(store: &Path) -> Result<bool, VcsError> {
 
 enum Walked {
     All(String),
+    /// Something came or went as it was read.
+    InMotion(String),
     Stays(String),
 }
 
+/// What tells the files from any other state of them, or why they stay.
+type Files = Result<String, String>;
+
+/// What `look` finds once nothing is in motion any more: whoever only asks git how
+/// files stand has it lock the index for a moment.
+fn once_git_is_through(look: impl Fn() -> Result<Walked, VcsError>) -> Result<Files, VcsError> {
+    let until = Instant::now() + GIT_IS_THROUGH_WITHIN;
+    loop {
+        match look()? {
+            Walked::All(files) => return Ok(Ok(files)),
+            Walked::Stays(why) => return Ok(Err(why)),
+            Walked::InMotion(why) if Instant::now() >= until => return Ok(Err(why)),
+            Walked::InMotion(_) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
+fn clone_holds(
+    clone: &Path,
+    outputs: &BTreeSet<String>,
+    beside: &BTreeSet<PathBuf>,
+) -> Result<Result<AllInIt, String>, VcsError> {
+    let (index, _) = index_holds(clone, &store_path_in(clone))?;
+    let outputs = outputs_in(clone, outputs)?;
+    let files = clone_files(clone, &outputs, Outputs::Searched, beside)?;
+    Ok(files.map(|files| AllInIt {
+        files,
+        index,
+        outputs,
+    }))
+}
+
+/// The index of the checkout at `folder`, which git keeps in `own`, with what it
+/// lists. When it was written is read first, so that a later writing is seen.
+fn index_holds(folder: &Path, own: &Path) -> Result<(IndexAsRead, Vec<u8>), VcsError> {
+    let stood = index_stands(own)?;
+    let listed = listed_in(folder, None)?;
+    let lists = digest(&listed);
+    Ok((IndexAsRead { stood, lists }, listed))
+}
+
+fn digest(text: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(text))
+}
+
+fn index_stands(own: &Path) -> Result<Option<String>, VcsError> {
+    let index = own.join(INDEX);
+    let Some(meta) = metadata_of(&index)? else {
+        return Ok(None);
+    };
+    let written = meta.modified().map_err(read_failed(&index))?;
+    let since = written.duration_since(UNIX_EPOCH).unwrap_or_default();
+    Ok(Some(format!("{} at {}", meta.len(), since.as_nanos())))
+}
+
+/// Whether what the checkout at `folder` has is what it had, with its `files` as
+/// they are now. Git is asked only about an index that was written since.
+fn is_still(folder: &Path, own: &Path, files: Files, was: &AllInIt) -> Result<bool, VcsError> {
+    if files.as_ref() != Ok(&was.files) {
+        return Ok(false);
+    }
+    Ok(index_stands(own)? == was.index.stood
+        || digest(&listed_in(folder, None)?) == was.index.lists)
+}
+
+/// What git ignores in the checkout at `folder` under one of `names`.
+fn outputs_in(folder: &Path, names: &BTreeSet<String>) -> Result<BTreeSet<TreePath>, VcsError> {
+    let mut found = BTreeMap::new();
+    if !names.is_empty() {
+        status(folder, &mut found)?;
+    }
+    let ignored = found
+        .into_iter()
+        .filter(|(_, texts)| matches!(texts, PathTexts::Ignored { .. }));
+    let paths = ignored.map(|(path, _)| TreePath::of_lossy(&path));
+    Ok(paths.filter(|path| is_tool_output(path, names)).collect())
+}
+
+/// How each of `outputs` is told below `root`.
+fn told_as(root: &Path, outputs: &BTreeSet<TreePath>, how: Outputs) -> BTreeMap<PathBuf, Tells> {
+    let tells = match how {
+        Outputs::PassedOver => Tells::Nothing,
+        Outputs::Searched => Tells::Repositories,
+    };
+    let places = outputs.iter().filter_map(|path| path.on_disk().ok());
+    places.map(|path| (root.join(path), tells)).collect()
+}
+
+/// Whether git writes `at`, in the folder `own` that it keeps for one checkout,
+/// without anything of a person's in it that nothing else tells: what the index has
+/// is told by what it lists.
+fn is_written_anew(own: &Path, at: &Path) -> bool {
+    let name = at.file_name().and_then(|name| name.to_str());
+    at.parent() == Some(own)
+        && name.is_some_and(|name| {
+            [INDEX, "FETCH_HEAD"].contains(&name) || name.starts_with("sharedindex.")
+        })
+}
+
 /// Every name in `clone`, but for the records of the checkouts in `beside`.
-fn walk_clone(clone: &Path, beside: &BTreeSet<PathBuf>) -> Result<Walked, VcsError> {
+fn clone_files(
+    clone: &Path,
+    outputs: &BTreeSet<TreePath>,
+    how: Outputs,
+    beside: &BTreeSet<PathBuf>,
+) -> Result<Files, VcsError> {
     let store = store_path_in(clone);
     let records = store.join("worktrees");
     let of_beside = linked_to(&store, clone)?.into_iter().filter_map(|one| {
         is_beside(&one.folder(clone), beside).then(|| record_in(&store, &one.id))
     });
     let of_beside: BTreeSet<PathBuf> = of_beside.collect();
-    let mut all = Sha256::new();
+    let outputs = told_as(clone, outputs, how);
     let part = Part {
         root: clone,
         store: &store,
         own: CanonicalPath::of(clone),
-        told: &|at| match at == records {
-            true => Tells::Below,
-            false if of_beside.contains(at) => Tells::Nothing,
-            false => Tells::All,
+        told: &|at| match outputs.get(at) {
+            Some(tells) => *tells,
+            None if at == records => Tells::Below,
+            None if of_beside.contains(at) || is_written_anew(&store, at) => Tells::Nothing,
+            None => Tells::All,
         },
     };
-    walk(&mut all, &part)
+    once_git_is_through(|| walk(&mut Sha256::new(), &part))
 }
 
 /// How much of a name and of what is below it tells one state from another.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Tells {
     All,
     Below,
+    /// Only that no repository is there.
+    Repositories,
     Nothing,
 }
 
@@ -382,26 +507,18 @@ fn walk(all: &mut Sha256, part: &Part<'_>) -> Result<Walked, VcsError> {
         return stays(format!("another disk is mounted in it at {}", at.display()));
     }
     let disk = disk_of(root)?;
-    let mut folders = vec![root.to_path_buf()];
-    while let Some(folder) = folders.pop() {
+    let mut folders = vec![(root.to_path_buf(), false)];
+    while let Some((folder, is_searched)) = folders.pop() {
         let mut entries = entries_of(&folder)?;
         entries.sort_by_key(std::fs::DirEntry::file_name);
         for entry in entries {
             let at = entry.path();
-            let tells = (part.told)(&at);
-            if matches!(tells, Tells::Nothing) {
+            let tells = match is_searched {
+                true => Tells::Repositories,
+                false => (part.told)(&at),
+            };
+            if tells == Tells::Nothing {
                 continue;
-            }
-            let meta = entry.metadata().map_err(read_failed(&at))?;
-            let in_store = folder.strip_prefix(store).is_ok();
-            if in_store && entry.file_name() == crate::writer::CLAIM {
-                continue;
-            }
-            if in_store && meta.is_file() && at.extension().is_some_and(|ext| ext == "lock") {
-                return stays(format!(
-                    "git is at work in it, or was cut short: {} stands there",
-                    at.display()
-                ));
             }
             if entry.file_name() == GIT_DIR_ENTRY_NAME && at != store {
                 match git_dir_link(&folder) {
@@ -414,13 +531,40 @@ fn walk(all: &mut Sha256, part: &Part<'_>) -> Result<Walked, VcsError> {
                     }
                 }
             }
+            if tells == Tells::Repositories {
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    if disk_of(&at).is_ok_and(|other| other != disk) {
+                        return stays(format!("another disk is mounted in it at {}", at.display()));
+                    }
+                    folders.push((at, true));
+                }
+                continue;
+            }
+            let meta = match entry.metadata() {
+                Ok(meta) => meta,
+                Err(e) if is_absent(&e) => {
+                    let why = format!("{} went as it was read", at.display());
+                    return Ok(Walked::InMotion(why));
+                }
+                Err(e) => return Err(read_failed(&at)(e)),
+            };
+            let in_store = folder.strip_prefix(store).is_ok();
+            if in_store && entry.file_name() == crate::writer::CLAIM {
+                continue;
+            }
+            if in_store && meta.is_file() && at.extension().is_some_and(|ext| ext == "lock") {
+                return Ok(Walked::InMotion(format!(
+                    "git is at work in it, or was cut short: {} stands there",
+                    at.display()
+                )));
+            }
             if meta.is_dir() {
                 if disk_of(&at)? != disk {
                     return stays(format!("another disk is mounted in it at {}", at.display()));
                 }
-                folders.push(at.clone());
+                folders.push((at.clone(), false));
             }
-            if matches!(tells, Tells::All) {
+            if tells == Tells::All {
                 let name = at.strip_prefix(root).unwrap_or(&at);
                 line_of(all, &at, name, &meta)?;
             }

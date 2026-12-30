@@ -16,8 +16,8 @@ use crate::plan::{Between, Bytes, Change, Content, FileAt, OfCheckout, OfFile};
 use crate::state_file::OwnFile;
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    BackupName, CommitId, Linked, LinkedAt, OnCommit, Place, Process, RawRefName, RemoteHandle,
-    RestorePointMark, Start, Stop, StoreSeen, Which, Work, WriteBit,
+    AllInIt, BackupName, CommitId, Linked, LinkedAt, OnCommit, Place, Process, RawRefName,
+    RemoteHandle, RestorePointMark, Start, Stop, StoreSeen, Which, Work, WriteBit,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, EntryAt, PathAt, RefAt};
 use crate::whose::change::{ConfigAt, LineAt, Region, RegionAt, RemoteBranchAt, RootAt, StoreAt};
@@ -252,7 +252,7 @@ enum Spelled {
         to: Option<PathBuf>,
         store: Option<PathBuf>,
         waits: Option<PathBuf>,
-        holds: Option<String>,
+        holds: Option<AllInIt>,
         linked: Vec<Linked>,
         makes: Vec<PathBuf>,
         folders: Option<usize>,
@@ -269,7 +269,7 @@ enum Spelled {
         makes: Vec<PathBuf>,
         folders: Option<usize>,
         which: Option<Which>,
-        holds: Option<String>,
+        holds: Option<AllInIt>,
         gone: Option<String>,
     },
     WriteBits {
@@ -1301,7 +1301,18 @@ mod tests {
     use super::*;
     use crate::plan::reversed;
     use crate::state_file::StateFile;
-    use crate::vcs::Tracked;
+    use crate::vcs::{IndexAsRead, Tracked};
+
+    fn holds() -> AllInIt {
+        AllInIt {
+            files: "all".to_owned(),
+            index: IndexAsRead {
+                stood: Some("then".to_owned()),
+                lists: "these".to_owned(),
+            },
+            outputs: ["target".into(), "web/node_modules".into()].into(),
+        }
+    }
 
     fn id(of: char) -> Option<CommitId> {
         Some(CommitId::parse(&of.to_string().repeat(40)).unwrap())
@@ -1457,7 +1468,7 @@ mod tests {
                 },
                 store: stays,
                 waits,
-                holds: Some("all".to_owned()),
+                holds: Some(holds()),
                 linked: linked.to_vec(),
                 makes: vec![PathBuf::from("/weave/above")],
                 folders: Some(1),
@@ -1491,7 +1502,7 @@ mod tests {
                         born_ns: None,
                     }),
                 }),
-                holds: (!is_made).then(|| "all".to_owned()),
+                holds: (!is_made).then(holds),
                 gone: is_made.then(|| "linked1".to_owned()),
             }));
         }

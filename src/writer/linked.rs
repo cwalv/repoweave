@@ -14,7 +14,9 @@ use crate::plan::snapshot::checkout_named;
 use crate::plan::{Change, Left};
 use crate::share::FilePlacement;
 use crate::tree_path::TreePath;
-use crate::vcs::{AtCheckout, OnCommit, RefMove, StoreSeen, VcsError, Which, WritesCheckouts};
+use crate::vcs::{
+    AtCheckout, OnCommit, Outputs, RefMove, StoreSeen, VcsError, Which, WritesCheckouts,
+};
 use crate::whose::change::{CheckoutAt, PathAt, RefAt, StoreAt, Thing};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -255,7 +257,7 @@ impl Run<'_, '_> {
             let waits =
                 waits.filter(|at| readied.contains(&StoreAt(crate::git::store_path_in(at))));
             if let Some(waits) = waits {
-                let holds = self.writer.untouched.holds(waits, &BTreeSet::new());
+                let holds = self.writer.untouched.holds(waits);
                 it.holds = Some(holds.map_err(failed)?);
             }
         }
@@ -268,7 +270,7 @@ impl Run<'_, '_> {
         let (files, untouched) = (self.writer.files, self.writer.untouched);
         let linked = entry.changes.iter().filter_map(linked_of);
         for it in linked.filter(|it| it.gone.is_some()) {
-            let found = untouched.checkout_at(&it.sides.at, &it.store);
+            let found = untouched.checkout_at(&it.sides.at, &it.store, &BTreeSet::new());
             let found = found.map_err(failed)?;
             if matches!(found, AtCheckout::Nothing(Some(gone)) if gone.keeps.is_some()) {
                 self.effects
@@ -452,14 +454,20 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    fn is_as_seen(&self, it: &OfLinked, folder: &Path, id: &str) -> Result<bool, String> {
+    fn is_as_seen(
+        &self,
+        it: &OfLinked,
+        folder: &Path,
+        id: &str,
+        outputs: Outputs,
+    ) -> Result<bool, String> {
         let (Some(holds), which) = (&it.holds, self.which(it)?) else {
             return Ok(true);
         };
         let store = self.store_now(it, id);
         let untouched = self.writer.untouched;
-        let now = untouched.checkout_holds(folder, &store, &which.id);
-        Ok(now.map_err(failed)? == *holds)
+        let still = untouched.checkout_still_holds(folder, &store, &which.id, holds, outputs);
+        still.map_err(failed)
     }
 
     fn put_checkout_aside(&self, it: &OfLinked, id: &str) -> Result<(), String> {
@@ -474,7 +482,7 @@ impl Run<'_, '_> {
             return Err(LOCKED_BY_SOMEBODY.to_owned());
         }
         match it.is_taken_away() {
-            true if !self.is_as_seen(it, at, id)? => {
+            true if !self.is_as_seen(it, at, id, Outputs::PassedOver)? => {
                 self.have_it_stand(it, id)?;
                 return Err(CHANGED.to_owned());
             }
@@ -511,7 +519,7 @@ impl Run<'_, '_> {
         }
         self.move_folder("move the checkout aside", at, &lies)?;
         self.lead(&store, which, &lies)?;
-        if it.is_taken_away() && self.is_as_seen(it, &lies, id) != Ok(true) {
+        if it.is_taken_away() && self.is_as_seen(it, &lies, id, Outputs::PassedOver) != Ok(true) {
             return Err(self.put_checkout_back(it, id));
         }
         Ok(())
@@ -557,7 +565,7 @@ impl Run<'_, '_> {
                 && self.is_of_this_weave(it, entry)
                 && it.is_taken_away()
                 && self.which(it).and_then(|which| is(which, &lies)) == Ok(true);
-            if is_aside && self.is_as_seen(it, &lies, entry.id()) != Ok(true) {
+            if is_aside && self.is_as_seen(it, &lies, entry.id(), Outputs::PassedOver) != Ok(true) {
                 *became = Became::Left(self.put_checkout_back(it, entry.id()));
             }
         }
@@ -612,9 +620,10 @@ impl Run<'_, '_> {
         (is_another && leads_here).then_some(record)
     }
 
-    /// Whole, and with something in it that nobody had when it was taken away.
+    /// Whole, and with something in it that nobody had when it was taken away. It's the
+    /// last look, so what tools wrote is gone through too.
     pub(super) fn is_a_changed_checkout(&self, it: &OfLinked, lies: &Path, id: &str) -> bool {
-        disk::is_clone(lies) && self.is_as_seen(it, lies, id) != Ok(true)
+        disk::is_clone(lies) && self.is_as_seen(it, lies, id, Outputs::Searched) != Ok(true)
     }
 
     /// Do it, and have `ended` say what of it stays.
@@ -778,7 +787,7 @@ mod tests {
 
     fn takes_in(weave: &Weave, draft: &mut Draft<CommitId>, name: &str, clone: &str) {
         let now = weave.writer().snapshot();
-        let goes = now.checkout_that_goes(&at(weave, name), &weave.store(clone));
+        let goes = now.checkout_that_goes(&at(weave, name), &weave.store(clone), &BTreeSet::new());
         draft.takes_checkout_away(goes.unwrap());
     }
 
@@ -1329,10 +1338,12 @@ mod tests {
         let goes = weave.dir.join("goes");
         git(&goes, &["worktree", "add", "-q", "-b", "out", "../of-goes"]);
         let clone = at(&weave, "goes");
-        let why = why_not(&weave, |draft| draft.takes_clone_away(clone.clone()));
+        let why = why_not(&weave, |draft| {
+            draft.takes_clone_away(clone.clone(), BTreeSet::new())
+        });
         assert!(why.contains("of-goes is linked to it"), "{why}");
         let plan = weave.plan(|draft| {
-            draft.takes_clone_away(clone.clone());
+            draft.takes_clone_away(clone.clone(), BTreeSet::new());
             takes_in(&weave, draft, "of-goes", "goes");
         });
         written(&weave, &plan);

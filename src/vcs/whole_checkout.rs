@@ -1,11 +1,12 @@
 //! A checkout linked to a store as a whole: its folder with the record the store
 //! keeps of it, which lead to each other by path.
 
-use super::{CommitId, LinkText, RawRefName, StoreSeen, VcsError, WriteBit};
+use super::{AllInIt, CommitId, LinkText, Outputs, RawRefName, StoreSeen, VcsError, WriteBit};
 use crate::share::FilePlacement;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::writer::effects::Numbered;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// Which checkout it is, wherever its folder lies.
@@ -42,8 +43,7 @@ pub struct CheckoutSeen {
     pub(crate) bit: WriteBit,
     /// Whether any of its submodules has a store.
     pub(crate) submodules: bool,
-    /// Tells every file in it and in its record as it stood.
-    pub(crate) holds: String,
+    pub(crate) holds: AllInIt,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,11 +59,24 @@ pub struct GoneRecord {
 /// Reads of linked checkouts as wholes, each of which leaves every byte as it
 /// was.
 pub trait WholeCheckouts {
-    fn checkout_at(&self, at: &CheckoutAt, store: &StoreAt) -> Result<AtCheckout, VcsError>;
+    /// What the VCS ignores in it is an output where its name is one of `outputs`.
+    fn checkout_at(
+        &self,
+        at: &CheckoutAt,
+        store: &StoreAt,
+        outputs: &BTreeSet<String>,
+    ) -> Result<AtCheckout, VcsError>;
 
-    /// What all that is in the folder at `lies` and in the record `id` comes to
-    /// now, but for what leads the two to each other.
-    fn checkout_holds(&self, lies: &Path, store: &StoreAt, id: &str) -> Result<String, VcsError>;
+    /// Whether the folder at `lies` and the record `id` have in them what they had,
+    /// but for what leads the two to each other.
+    fn checkout_still_holds(
+        &self,
+        lies: &Path,
+        store: &StoreAt,
+        id: &str,
+        was: &AllInIt,
+        outputs: Outputs,
+    ) -> Result<bool, VcsError>;
 
     /// What the checkout whose folder is `folder` is on; of a branch that isn't
     /// there yet no commit.

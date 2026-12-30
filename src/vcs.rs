@@ -60,7 +60,10 @@ pub use checkouts::{
     ReadsCheckouts, Stages, Stand, Stands, SubmoduleAt, SubmoduleBehind, ToMake, Tracked, WriteBit,
     WritesCheckouts,
 };
-pub use clone_at::{AtPlace, CloneSeen, LinkText, Linked, LinkedAt, Look, StoreSeen, WholeClones};
+pub use clone_at::{
+    AllInIt, AtPlace, CloneSeen, IndexAsRead, LinkText, Linked, LinkedAt, Look, Outputs, StoreSeen,
+    WholeClones,
+};
 pub use config_file::ConfigFile;
 pub use handle::{Checkout, CheckoutOps, Identity, Staging, Store, StoreId, StoreOps};
 pub use history::{

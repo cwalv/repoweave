@@ -1,20 +1,23 @@
 //! A linked checkout read as a whole: its folder, and its record in the store.
 
 use super::{
-    entries_of, is_absent, leads_from, metadata_of, named_in, plain, read_failed, record_in, same,
-    spelled, store_path_in, walk, GitVcs, Part, Tells, Walked, LEADS,
+    entries_of, index_holds, is_absent, is_still, is_written_anew, leads_from, metadata_of,
+    named_in, once_git_is_through, outputs_in, plain, read_failed, record_in, same, spelled,
+    store_path_in, told_as, walk, Files, GitVcs, Part, Tells, Walked, LEADS,
 };
 use crate::git::untouched::{branch_in, checkout_state, output, record_of, stores, tips_of};
 use crate::git::{commondir_target, module_stores, VcsError};
 use crate::liveness::has_no_text;
 use crate::path_spelling::CanonicalPath;
+use crate::tree_path::TreePath;
 use crate::vcs::{
-    AtCheckout, Bit, CheckoutSeen, CommitId, GoneRecord, LinkText, OnCommit, RawRefName, StoreSeen,
-    Which, WholeCheckouts, WriteBit,
+    AllInIt, AtCheckout, Bit, CheckoutSeen, CommitId, GoneRecord, LinkText, OnCommit, Outputs,
+    RawRefName, StoreSeen, Which, WholeCheckouts, WriteBit,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::workspace::quoted;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 const LOCKED: &str = "locked";
@@ -79,7 +82,12 @@ impl GitVcs {
 }
 
 impl WholeCheckouts for GitVcs {
-    fn checkout_at(&self, at: &CheckoutAt, store: &StoreAt) -> Result<AtCheckout, VcsError> {
+    fn checkout_at(
+        &self,
+        at: &CheckoutAt,
+        store: &StoreAt,
+        outputs: &BTreeSet<String>,
+    ) -> Result<AtCheckout, VcsError> {
         let stays = |why: &str| Ok(AtCheckout::Stays(why.to_owned()));
         let id = match self.id_at(at, store)? {
             Ok(Some(id)) => id,
@@ -99,26 +107,38 @@ impl WholeCheckouts for GitVcs {
         let (branch, Some(commit)) = self.head_in(&at.0)? else {
             return stays("the branch it's on isn't there");
         };
-        let bit = bit_of(&at.0)?;
+        let (index, listed) = index_holds(&at.0, &record)?;
+        let bit = bit_of(&at.0, &listed)?;
         let submodules = !module_stores(&record.join("modules")).is_empty();
-        let holds = match walk_both(&at.0, &record)? {
-            Walked::All(holds) => holds,
-            Walked::Stays(why) => return Ok(AtCheckout::Stays(why)),
+        let outputs = outputs_in(&at.0, outputs)?;
+        let files = match checkout_files(&at.0, &record, &outputs, Outputs::Searched)? {
+            Ok(files) => files,
+            Err(why) => return Ok(AtCheckout::Stays(why)),
         };
         Ok(AtCheckout::Linked(CheckoutSeen {
             which: Which { id, folder },
             on: OnCommit { branch, commit },
             bit,
             submodules,
-            holds,
+            holds: AllInIt {
+                files,
+                index,
+                outputs,
+            },
         }))
     }
 
-    fn checkout_holds(&self, lies: &Path, store: &StoreAt, id: &str) -> Result<String, VcsError> {
-        match walk_both(lies, &record(store, id))? {
-            Walked::All(holds) => Ok(holds),
-            Walked::Stays(why) => Err(VcsError::unreadable(lies, why)),
-        }
+    fn checkout_still_holds(
+        &self,
+        lies: &Path,
+        store: &StoreAt,
+        id: &str,
+        was: &AllInIt,
+        outputs: Outputs,
+    ) -> Result<bool, VcsError> {
+        let record = record(store, id);
+        let files = checkout_files(lies, &record, &was.outputs, outputs)?;
+        is_still(lies, &record, files, was)
     }
 
     fn head_in(&self, folder: &Path) -> Result<(Option<RawRefName>, Option<CommitId>), VcsError> {
@@ -260,8 +280,8 @@ fn leads_on(file: &Path) -> bool {
 }
 
 /// A read-only file that is tracked is there only where all of them are.
-fn bit_of(at: &Path) -> Result<WriteBit, VcsError> {
-    for path in crate::git::checkouts::entries_in(at, None)?.keys() {
+fn bit_of(at: &Path, listed: &[u8]) -> Result<WriteBit, VcsError> {
+    for path in crate::git::checkouts::entries_of(at, listed)?.keys() {
         let Ok(name) = path.on_disk() else { continue };
         let file = at.join(name);
         let bit = Bit::of(&file).map_err(read_failed(&file))?;
@@ -272,19 +292,26 @@ fn bit_of(at: &Path) -> Result<WriteBit, VcsError> {
     Ok(WriteBit::Writable)
 }
 
-fn walk_both(folder: &Path, record: &Path) -> Result<Walked, VcsError> {
-    let mut all = Sha256::new();
+/// Every name in the folder and in the record, but for what leads the two to each
+/// other and what git writes there for itself.
+fn checkout_files(
+    folder: &Path,
+    record: &Path,
+    outputs: &BTreeSet<TreePath>,
+    how: Outputs,
+) -> Result<Files, VcsError> {
     let link = store_path_in(folder);
-    let but = |names: Vec<PathBuf>| {
-        move |at: &Path| match names.iter().any(|name| name == at) {
-            true => Tells::Nothing,
-            false => Tells::All,
-        }
+    let mut outputs = told_as(folder, outputs, how);
+    outputs.insert(link.clone(), Tells::Nothing);
+    let of_folder = |at: &Path| outputs.get(at).copied().unwrap_or(Tells::All);
+    let leads = [record.join(LEADS_BACK), record.join(LOCKED)];
+    let of_record = |at: &Path| match leads.iter().any(|name| name == at) {
+        true => Tells::Nothing,
+        false if is_written_anew(record, at) => Tells::Nothing,
+        false => Tells::All,
     };
-    let of_folder = but(vec![link.clone()]);
-    let of_record = but(vec![record.join(LEADS_BACK), record.join(LOCKED)]);
     let own = || CanonicalPath::of(record);
-    for part in [
+    let parts = [
         Part {
             root: folder,
             store: &link,
@@ -297,12 +324,17 @@ fn walk_both(folder: &Path, record: &Path) -> Result<Walked, VcsError> {
             own: own(),
             told: &of_record,
         },
-    ] {
-        if let Walked::Stays(why) = walk(&mut all, &part)? {
-            return Ok(Walked::Stays(why));
+    ];
+    once_git_is_through(|| {
+        let mut all = Sha256::new();
+        for part in &parts {
+            match walk(&mut all, part)? {
+                Walked::All(_) => {}
+                why => return Ok(why),
+            }
         }
-    }
-    Ok(Walked::All(format!("{:x}", all.finalize())))
+        Ok(Walked::All(format!("{:x}", all.finalize())))
+    })
 }
 
 fn gone(at: &CheckoutAt, store: &StoreAt) -> Result<Option<GoneRecord>, VcsError> {

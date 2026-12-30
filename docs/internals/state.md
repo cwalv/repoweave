@@ -93,6 +93,13 @@ does one whose end neither could note. A file that only rwv writes (`OwnFile` in
 `src/state_file.rs`) is replaced by one move over it, so it never goes for a
 moment; any other changes by two moves, and between them its name is empty.
 
+What in a clone or a checkout counts as worked in is every file by its place, length
+and time, and what the index lists (`AllInIt` in `src/vcs/clone_at.rs`). Three things
+don't count: when the index was written, for whoever asks git how the files stand has
+it written anew; `FETCH_HEAD`, for a fetch in the background writes it; and what git
+ignores under a name that an enabled integration declares as its tool's output, but
+for a repository in it. A git that has a lock there is waited for up to a second.
+
 A run that makes a checkout, or a root that isn't there yet, says so before its first
 folder aside: `<id>.lays`
 among the entries names the weave's root, the folders its folders aside lie in and

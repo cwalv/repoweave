@@ -5,7 +5,7 @@
 use super::snapshot::{folder_named, place_of, LookedAt, Snapshot};
 use super::Between;
 use crate::path_spelling::CanonicalPath;
-use crate::vcs::{AtPlace, Linked, Look, StoreSeen};
+use crate::vcs::{AllInIt, AtPlace, Linked, Look, StoreSeen};
 use crate::whose::change::{CheckoutAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
 use std::collections::BTreeSet;
@@ -19,6 +19,8 @@ pub(super) struct Goes {
     pub(super) store: Option<StoreAt>,
     /// It was brought to where it stands and is no clone of the weave's yet.
     pub(super) is_new: bool,
+    /// The names of what tools write in it.
+    pub(super) outputs: BTreeSet<String>,
     pub(super) to: Option<PathBuf>,
 }
 
@@ -32,7 +34,7 @@ pub struct OfClone {
     pub(crate) store: Option<StoreAt>,
     /// Where one that is made was brought, and goes back to.
     pub(crate) waits: Option<PathBuf>,
-    pub(crate) holds: Option<String>,
+    pub(crate) holds: Option<AllInIt>,
     pub(crate) linked: Vec<Linked>,
     /// The folders above its new place that aren't there, the outermost first.
     pub(crate) makes: Vec<PathBuf>,
@@ -140,7 +142,7 @@ pub(super) fn made(
         .store
         .as_ref()
         .map(|store| StoreAt(folder_named(&store.0)));
-    let at = LookedAt::new(stands.clone(), store.clone(), look, beside);
+    let at = LookedAt::new(stands.clone(), store.clone(), look, &goes.outputs, beside);
     let none = match store {
         Some(_) => "no checkout stands at",
         None => "no clone stands at",
@@ -152,7 +154,7 @@ pub(super) fn made(
     };
     let mut makes = Vec::new();
     if let Some(to) = &to {
-        let at = LookedAt::new(to.clone(), None, Look::Moves, beside);
+        let at = LookedAt::new(to.clone(), None, Look::Moves, &BTreeSet::new(), beside);
         if !matches!(weave.clone_at(&at)?, AtPlace::Nothing) {
             return Ok(Err(format!("something stands at {}", to.display())));
         }
@@ -215,6 +217,7 @@ pub(super) fn back(
         stands: stands.0.clone(),
         store: was.store.clone(),
         is_new: false,
+        outputs: BTreeSet::new(),
         to: was.sides.from.as_ref().map(|at| at.0.clone()),
     };
     Ok(made(weave, &goes, beside)?.and_then(|(now, missing)| {

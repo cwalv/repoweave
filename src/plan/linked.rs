@@ -7,10 +7,11 @@ use super::{Between, Commit, HeadAt, Left};
 use crate::git::store_path_in;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
-    AtCheckout, CheckoutSeen, CommitId, OnCommit, Untouched, VcsError, Which, WriteBit,
+    AllInIt, AtCheckout, CheckoutSeen, CommitId, OnCommit, Untouched, VcsError, Which, WriteBit,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt, Thing};
 use crate::whose::facts::{Folder, Stands, Unread};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// What a checkout comes to be on.
@@ -116,6 +117,7 @@ pub struct NewCheckout {
 pub struct Going {
     at: CheckoutAt,
     store: StoreAt,
+    outputs: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -149,7 +151,7 @@ pub struct OfLinked {
     /// Which one it is, `None` until one that is made is laid.
     pub(crate) which: Option<Which>,
     /// All that is in one that goes.
-    pub(crate) holds: Option<String>,
+    pub(crate) holds: Option<AllInIt>,
     /// What the store calls the one that stood there before and has no folder.
     pub(crate) gone: Option<String>,
 }
@@ -213,7 +215,7 @@ pub(super) fn made(
     let new = match linking {
         Linking::Makes(new) => new,
         Linking::Takes(goes) => {
-            let seen = match weave.checkout_at(&goes.at, &goes.store)? {
+            let seen = match weave.checkout_at(&goes.at, &goes.store, &goes.outputs)? {
                 AtCheckout::Linked(seen) => seen,
                 AtCheckout::Nothing(_) => return Ok(Err(format!("no checkout is at {}", goes.at))),
                 AtCheckout::Stays(why) => return Ok(Err(format!("{}: {why}", goes.at))),
@@ -246,7 +248,7 @@ pub(super) fn made(
         Ok(commit) => commit,
         Err(why) => return Ok(Err(why)),
     };
-    let gone = match weave.checkout_at(&at, &store)? {
+    let gone = match weave.checkout_at(&at, &store, &BTreeSet::new())? {
         AtCheckout::Nothing(gone) => gone,
         AtCheckout::Linked(_) => return Ok(Err(format!("a checkout is at {at} already"))),
         AtCheckout::Stays(why) => return Ok(Err(format!("{at}: {why}"))),
@@ -336,7 +338,7 @@ pub(super) fn back(
         };
         return made(weave, &Linking::Makes(new), &[]);
     }
-    let seen = match weave.checkout_at(at, &was.store)? {
+    let seen = match weave.checkout_at(at, &was.store, &BTreeSet::new())? {
         AtCheckout::Linked(seen) => seen,
         AtCheckout::Nothing(_) => return Ok(Err("it isn't there any more".to_owned())),
         AtCheckout::Stays(why) => return Ok(Err(why)),
@@ -401,11 +403,21 @@ pub(crate) fn own_in(
 
 impl Snapshot<'_> {
     /// The checkout at `at` of `store` as it is now, to be asked before anything
-    /// in it is judged. [`Draft::takes_checkout_away`](super::Draft) wants it.
-    pub fn checkout_that_goes(&self, at: &CheckoutAt, store: &StoreAt) -> Result<Going, Unread> {
+    /// in it is judged. [`Draft::takes_checkout_away`](super::Draft) wants it. What
+    /// the VCS ignores in it under one of the names in `outputs` may change as it goes.
+    pub fn checkout_that_goes(
+        &self,
+        at: &CheckoutAt,
+        store: &StoreAt,
+        outputs: &BTreeSet<String>,
+    ) -> Result<Going, Unread> {
         let (at, store) = (checkout_named(at), StoreAt(folder_named(&store.0)));
-        self.checkout_at(&at, &store)?;
-        Ok(Going { at, store })
+        self.checkout_at(&at, &store, outputs)?;
+        Ok(Going {
+            at,
+            store,
+            outputs: outputs.clone(),
+        })
     }
 
     fn own_in(&self, at: &CheckoutAt, was: &OnCommit) -> Result<Option<String>, String> {

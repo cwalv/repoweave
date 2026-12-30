@@ -2,6 +2,7 @@
 //! leads to it by path.
 
 use super::VcsError;
+use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -44,6 +45,45 @@ impl StoreSeen {
     }
 }
 
+/// All that is in a clone or a checkout with what the VCS has of it, as it stood,
+/// by which a change in any of it is seen. Two are the same whenever the files and
+/// what the index lists are.
+#[derive(Debug, Clone, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AllInIt {
+    /// Of every file but the index, what a fetch notes, and what is in `outputs`.
+    pub(crate) files: String,
+    pub(crate) index: IndexAsRead,
+    /// What tools write there again, each told by its name alone.
+    pub(crate) outputs: BTreeSet<TreePath>,
+}
+
+impl PartialEq for AllInIt {
+    fn eq(&self, other: &Self) -> bool {
+        self.files == other.files
+            && self.index.lists == other.index.lists
+            && self.outputs == other.outputs
+    }
+}
+
+/// The VCS writes an index anew that lists the same, whenever it's asked how the
+/// files stand.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IndexAsRead {
+    /// Its length and when it was written, `None` where none stands.
+    pub(crate) stood: Option<String>,
+    pub(crate) lists: String,
+}
+
+/// Whether what tools write is gone through for a repository that somebody has in
+/// it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outputs {
+    PassedOver,
+    Searched,
+}
+
 /// What is to be done with a clone, which decides what has to be known of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Look {
@@ -64,10 +104,9 @@ pub enum AtPlace {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloneSeen {
     pub(crate) store: StoreSeen,
-    /// Tells every file in it, those the VCS leaves out and its own too, as it
-    /// stood. `None` for one that only [moves](Look::Moves), which loses nothing
+    /// `None` for one that only [moves](Look::Moves), which loses nothing
     /// by what comes into it.
-    pub(crate) holds: Option<String>,
+    pub(crate) holds: Option<AllInIt>,
     pub(crate) linked: Vec<Linked>,
     /// The folders of checkouts linked to it that aren't there.
     pub(crate) missing: Vec<PathBuf>,
@@ -101,11 +140,13 @@ pub struct LinkText {
 /// Reads of clones as wholes, each of which leaves every byte as it was.
 pub trait WholeClones {
     /// The checkouts in `beside`, by their folders, come or go in the same plan and
-    /// are no part of the answer.
+    /// are no part of the answer. What the VCS ignores is an output where its name is
+    /// one of `outputs`.
     fn clone_at(
         &self,
         at: &Path,
         look: Look,
+        outputs: &BTreeSet<String>,
         beside: &BTreeSet<PathBuf>,
     ) -> Result<AtPlace, VcsError>;
 
@@ -121,9 +162,11 @@ pub trait WholeClones {
     /// The store of the clone at `at`, `None` where none stands there.
     fn store_at(&self, at: &Path) -> Result<Option<StoreSeen>, VcsError>;
 
-    /// What all that is in the folder at `at` comes to now, by which a change in
-    /// any of it is seen, but for the records of the checkouts in `beside`.
-    fn holds(&self, at: &Path, beside: &BTreeSet<PathBuf>) -> Result<String, VcsError>;
+    /// What the clone at `at` has in it now.
+    fn holds(&self, at: &Path) -> Result<AllInIt, VcsError>;
+
+    /// Whether the clone, which is at `at` now, has in it what it had.
+    fn still_holds(&self, at: &Path, was: &AllInIt, outputs: Outputs) -> Result<bool, VcsError>;
 
     /// What is still to be written once a folder that stood at `stood` stands at
     /// `stands`: that of a clone, or, where the `store` stays elsewhere, that of a

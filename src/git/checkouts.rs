@@ -567,11 +567,22 @@ pub(super) fn entries_in(
     dir: &Path,
     index: Option<&Path>,
 ) -> Result<BTreeMap<TreePath, Noted>, VcsError> {
+    entries_of(dir, &listed_in(dir, index)?)
+}
+
+/// All that an index says of its paths but how their files stood.
+pub(super) fn listed_in(dir: &Path, index: Option<&Path>) -> Result<Vec<u8>, VcsError> {
     let args = ["ls-files", "-s", "-v", "-z"];
-    let printed = match index {
-        Some(index) => in_index(&args, dir, &[], index)?,
-        None => git(&args, dir, &[])?,
-    };
+    match index {
+        Some(index) => in_index(&args, dir, &[], index),
+        None => git(&args, dir, &[]),
+    }
+}
+
+pub(super) fn entries_of(
+    dir: &Path,
+    printed: &[u8],
+) -> Result<BTreeMap<TreePath, Noted>, VcsError> {
     let mut entries = BTreeMap::new();
     for line in printed.split(|b| *b == 0).filter(|line| !line.is_empty()) {
         let unread = || unlisted(dir, line);

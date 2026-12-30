@@ -1246,6 +1246,7 @@ impl<C: LeadsTo> Draft<C> {
             stands: waits,
             store: None,
             is_new: true,
+            outputs: BTreeSet::new(),
             to: Some(to.0),
         }));
     }
@@ -1255,6 +1256,7 @@ impl<C: LeadsTo> Draft<C> {
             stands: from.0,
             store: None,
             is_new: false,
+            outputs: BTreeSet::new(),
             to: Some(to.0),
         }));
     }
@@ -1266,17 +1268,20 @@ impl<C: LeadsTo> Draft<C> {
             stands: from.0,
             store: Some(store),
             is_new: false,
+            outputs: BTreeSet::new(),
             to: Some(to.0),
         }));
     }
 
     /// Have the clone at `from` deleted, once [`judge`](crate::whose::judge) has
-    /// said that it may go: nothing here asks whose anything in it is.
-    pub fn takes_clone_away(&mut self, from: CheckoutAt) {
+    /// said that it may go: nothing here asks whose anything in it is. What the VCS
+    /// ignores in it under one of the names in `outputs` may change as it goes.
+    pub fn takes_clone_away(&mut self, from: CheckoutAt, outputs: BTreeSet<String>) {
         self.leads.push(Leads::Clone(Goes {
             stands: from.0,
             store: None,
             is_new: false,
+            outputs,
             to: None,
         }));
     }
@@ -2983,7 +2988,7 @@ mod tests {
                 &|at| drop(git(at, &["worktree", "lock", at.to_str().unwrap()])),
                 &|now, weave, draft| {
                     let at = CheckoutAt(weave.dir.join("leaves"));
-                    let goes = now.checkout_that_goes(&at, &weave.store("b"));
+                    let goes = now.checkout_that_goes(&at, &weave.store("b"), &BTreeSet::new());
                     draft.takes_checkout_away(goes.unwrap());
                 },
             ),

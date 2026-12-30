@@ -971,7 +971,7 @@ next = 0
                         draft.moves_clone(at("moves"), at("new/owner/moves"));
                         draft.moves_checkout(at("walks"), self.store("keeps"), at("new/walks"));
                         draft.puts_clone(self.dir.join("brought/new"), at("made"));
-                        draft.takes_clone_away(at("goes"));
+                        draft.takes_clone_away(at("goes"), Default::default());
                     }
                     Kind::Linked => {
                         let in_b = |name: &str| BranchAt {
@@ -997,7 +997,8 @@ next = 0
                         }
                         let leaves = CheckoutAt(self.dir.join("leaves"));
                         let now = self.writer().snapshot();
-                        let goes = now.checkout_that_goes(&leaves, &self.store("b"));
+                        let goes =
+                            now.checkout_that_goes(&leaves, &self.store("b"), &Default::default());
                         draft.takes_checkout_away(goes.unwrap());
                     }
                     Kind::Bits => {
@@ -1075,7 +1076,10 @@ next = 0
             let take = self.plan(|draft| {
                 let now = self.writer().snapshot();
                 for at in &at {
-                    draft.takes_checkout_away(now.checkout_that_goes(at, &store).unwrap());
+                    draft.takes_checkout_away(
+                        now.checkout_that_goes(at, &store, &Default::default())
+                            .unwrap(),
+                    );
                 }
             });
             self.writer().write(&take, &self.typed("other")).this?;

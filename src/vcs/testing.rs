@@ -678,6 +678,7 @@ impl crate::vcs::WholeClones for FakeVcs {
         &self,
         _at: &Path,
         _look: crate::vcs::Look,
+        _outputs: &std::collections::BTreeSet<String>,
         _beside: &std::collections::BTreeSet<PathBuf>,
     ) -> Result<crate::vcs::AtPlace, VcsError> {
         unsupported("clone_at")
@@ -696,12 +697,17 @@ impl crate::vcs::WholeClones for FakeVcs {
         unsupported("store_at")
     }
 
-    fn holds(
+    fn holds(&self, _at: &Path) -> Result<crate::vcs::AllInIt, VcsError> {
+        unsupported("holds")
+    }
+
+    fn still_holds(
         &self,
         _at: &Path,
-        _beside: &std::collections::BTreeSet<PathBuf>,
-    ) -> Result<String, VcsError> {
-        unsupported("holds")
+        _was: &crate::vcs::AllInIt,
+        _outputs: crate::vcs::Outputs,
+    ) -> Result<bool, VcsError> {
+        unsupported("still_holds")
     }
 
     fn links_to_write(
@@ -720,17 +726,20 @@ impl crate::vcs::WholeCheckouts for FakeVcs {
         &self,
         _at: &crate::whose::change::CheckoutAt,
         _store: &crate::whose::change::StoreAt,
+        _outputs: &std::collections::BTreeSet<String>,
     ) -> Result<crate::vcs::AtCheckout, VcsError> {
         unsupported("checkout_at")
     }
 
-    fn checkout_holds(
+    fn checkout_still_holds(
         &self,
         _lies: &Path,
         _store: &crate::whose::change::StoreAt,
         _id: &str,
-    ) -> Result<String, VcsError> {
-        unsupported("checkout_holds")
+        _was: &crate::vcs::AllInIt,
+        _outputs: crate::vcs::Outputs,
+    ) -> Result<bool, VcsError> {
+        unsupported("checkout_still_holds")
     }
 
     fn head_in(&self, _folder: &Path) -> Result<(Option<RawRefName>, Option<CommitId>), VcsError> {
