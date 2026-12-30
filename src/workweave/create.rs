@@ -178,7 +178,7 @@ impl<'a> Making<'a> {
                 .collect(),
             state: self.state_after(self.took_in(&comes)?),
         };
-        let not_started = self.settles(vcs, &standing, Some(goes_on))?;
+        let not_started = self.settles(vcs, views, &standing, Some(goes_on))?;
         if !self.steps.is_empty() {
             self.sets_entries()?;
         } else if comes.iter().any(|it| it.is_unaligned) {
@@ -208,7 +208,7 @@ impl<'a> Making<'a> {
             members,
             state: self.state_after(took_in),
         };
-        let not_started = self.settles(vcs, &standing, None)?;
+        let not_started = self.settles(vcs, views, &standing, None)?;
         if !self.steps.is_empty() {
             self.sets_entries()?;
         }
@@ -276,7 +276,7 @@ impl<'a> Making<'a> {
             members: Vec::new(),
             state: State::AsKept,
         };
-        self.settles(vcs, &standing, None)
+        self.settles(vcs, &Views::new(), &standing, None)
     }
 
     fn member_comes_back(
@@ -807,10 +807,11 @@ impl<'a> Making<'a> {
     fn settles(
         &self,
         vcs: &dyn Vcs,
+        views: &Views,
         standing: &Standing,
         goes_on: Option<GoesOn>,
     ) -> anyhow::Result<Option<anyhow::Error>> {
-        let (views, dir) = (&Views::new(), self.dir());
+        let dir = self.dir();
         let source = self.sources(vcs, views, goes_on.is_some())?;
         let mut own: Vec<Own> = Vec::from_iter(self.state(vcs, views, &standing.state)?);
         for (place, commit, role) in &standing.members {
