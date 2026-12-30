@@ -317,6 +317,10 @@ const SEAM: &[Trait] = &[
             ("commits", Designed),
             ("file_in_each", Designed),
             (
+                "files_at",
+                Extra("several files of one tree, asked at once"),
+            ),
+            (
                 "held",
                 Extra(
                     "which of many ids name a commit the store holds, asked at once, where a \

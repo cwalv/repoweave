@@ -108,16 +108,16 @@ pub(crate) fn committed_files(
     at: &ResolvedRevisionId,
 ) -> anyhow::Result<(anyhow::Result<Manifest>, Option<LockFile>)> {
     let store = views.store_handle(vcs, dir)?;
-    let history = store.history();
-    let manifest = history
-        .text(at.id(), Manifest::FILE_NAME)
+    let files = [Manifest::FILE_NAME, LockFile::FILE_NAME];
+    let [manifest, lock] = store.history().texts_at(at.id(), files)?;
+    let manifest = manifest
         .map_err(anyhow::Error::from)
         .and_then(|text| {
             text.ok_or_else(|| crate::refusal::file_not_at(dir, at.id(), Manifest::FILE_NAME))
         })
         .and_then(|text| Manifest::at_commit(&text, dir, at.id()));
     let lock = crate::lock::lock_held(
-        history.text(at.id(), LockFile::FILE_NAME)?.as_deref(),
+        lock?.as_deref(),
         dir,
         crate::lock::LockSite::Commit(at.id()),
     )?;

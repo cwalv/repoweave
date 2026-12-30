@@ -28,6 +28,11 @@ pub trait History: Send + Sync {
         path: &str,
     ) -> Result<Vec<Option<Vec<u8>>>, VcsError>;
 
+    /// The bytes of each of `paths` in the tree `at` names, in the order asked;
+    /// `None` where that tree holds no file there.
+    fn files_at(&self, at: ContentAt<'_>, paths: &[&str])
+        -> Result<Vec<Option<Vec<u8>>>, VcsError>;
+
     /// Those of `of` that name a commit this store holds.
     fn held(&self, of: &[CommitId]) -> Result<BTreeSet<CommitId>, VcsError>;
 
@@ -392,18 +397,32 @@ impl dyn History + '_ {
     ) -> Result<Vec<Option<String>>, VcsError> {
         at.iter()
             .zip(self.file_in_each(at, path)?)
-            .map(|(at, bytes)| {
-                bytes
-                    .map(|bytes| {
-                        String::from_utf8(bytes).map_err(|_| {
-                            VcsError::io(
-                                format!("{path} at {at} is not UTF-8"),
-                                std::io::Error::from(std::io::ErrorKind::InvalidData),
-                            )
-                        })
-                    })
-                    .transpose()
-            })
+            .map(|(at, bytes)| as_text(at, path, bytes))
             .collect()
     }
+
+    /// [`History::files_at`] as text, or why one isn't.
+    pub fn texts_at<const N: usize>(
+        &self,
+        at: &CommitId,
+        paths: [&str; N],
+    ) -> Result<[Result<Option<String>, VcsError>; N], VcsError> {
+        let at = ContentAt::Commit(at);
+        let mut read = self.files_at(at, &paths)?.into_iter();
+        Ok(paths.map(|path| as_text(&at, path, read.next().flatten())))
+    }
+}
+
+fn as_text(
+    at: &ContentAt<'_>,
+    path: &str,
+    bytes: Option<Vec<u8>>,
+) -> Result<Option<String>, VcsError> {
+    let text = bytes.map(String::from_utf8).transpose();
+    text.map_err(|_| {
+        VcsError::io(
+            format!("{path} at {at} is not UTF-8"),
+            std::io::Error::from(std::io::ErrorKind::InvalidData),
+        )
+    })
 }
