@@ -592,17 +592,7 @@ mod tests {
             let missing = undo.left().iter().filter(named).count();
             assert_eq!(left.len() - missing, for_good.count(), "{kinds:?}: {undo}");
             write(&weave, &undo);
-            let mut after = looks(&weave);
-            let clones = plan.changes().iter().filter_map(|change| match change {
-                Change::Clone(it) => Some(it),
-                _ => None,
-            });
-            // The folders that a clone's move made above its new place stay, empty.
-            for made in clones.flat_map(|it| &it.makes) {
-                if after.get(made).is_some_and(|is| is == EMPTY) {
-                    after.remove(made);
-                }
-            }
+            let after = looks(&weave);
             for at in before.keys().chain(after.keys()) {
                 let [was, is] = [&before, &after].map(|looks| looks.get(at));
                 assert_eq!(was, is, "{kinds:?}: {}", at.display());

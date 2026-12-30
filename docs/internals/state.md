@@ -69,8 +69,7 @@ other, one that git ignores or doesn't know or at the weave's root, stands in it
 its SHA-256 (`Content::Digest` in `src/plan.rs`), for an ended entry may be kept in a
 store. Its new text lies in the folder aside alone. Where somebody cleaned that away
 after a kill, the run goes back or leaves the file, and an undo can't bring back what
-such a file said before; and it leaves the folders, empty, that came above a clone it
-moves back.
+such a file said before.
 
 Of an address the open entry has all, in a file that its owner alone may read, and the
 kept one has `***` for a password or token (`src/address.rs`). An undo then leaves the
