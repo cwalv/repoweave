@@ -105,7 +105,10 @@ impl ReadsCheckouts for GitVcs {
     fn stand(&self, at: &CheckoutAt, paths: &Places) -> Result<Stand, VcsError> {
         let mut stand = Stand {
             closed: stopped(&at.0),
-            in_part: in_part(&at.0)?,
+            in_part: match paths.is_empty() {
+                true => None,
+                false => in_part(&at.0)?,
+            },
             ..Stand::default()
         };
         let mut noted = entries_in(&at.0, None)?;
