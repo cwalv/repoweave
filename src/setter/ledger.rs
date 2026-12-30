@@ -149,3 +149,56 @@ impl ProjectAt<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::LedgerHeld;
+    use crate::writer::effects::Watch;
+    use std::sync::{mpsc, Barrier};
+    use std::time::Duration;
+
+    fn two() -> (tempfile::TempDir, [std::path::PathBuf; 2]) {
+        let tmp = crate::tempdir().unwrap();
+        let dirs = ["one", "two"].map(|name| tmp.path().join(name));
+        dirs.iter()
+            .for_each(|dir| std::fs::create_dir(dir).unwrap());
+        (tmp, dirs)
+    }
+
+    #[test]
+    fn two_that_name_their_projects_in_opposite_orders_both_get_the_claims() {
+        const ROUNDS: usize = 200;
+        let (_tmp, [one, two]) = two();
+        let (ended, all) = mpsc::channel();
+        let start = std::sync::Arc::new(Barrier::new(2));
+        for dirs in [[one.clone(), two.clone()], [two, one]] {
+            let (ended, start) = (ended.clone(), start.clone());
+            std::thread::spawn(move || {
+                for _ in 0..ROUNDS {
+                    start.wait();
+                    LedgerHeld::from_now(dirs.iter().map(|dir| &**dir)).unwrap();
+                }
+                ended.send(()).unwrap();
+            });
+        }
+        for _ in 0..2 {
+            all.recv_timeout(Duration::from_secs(60)).unwrap();
+        }
+    }
+
+    #[test]
+    fn where_one_cannot_be_had_again_after_hooks_the_other_is_let_go_too() {
+        let (_tmp, [one, two]) = two();
+        let files = |dir: &std::path::Path| std::fs::read_dir(dir).unwrap().count();
+        let held = LedgerHeld::from_now([&*two, &*one]).unwrap();
+        assert_eq!([files(&one), files(&two)], [1, 1]);
+        held.before_hooks();
+        assert_eq!([files(&one), files(&two)], [0, 0]);
+        std::fs::remove_dir(&two).unwrap();
+
+        held.after_hooks();
+
+        assert!(held.is_lost());
+        assert_eq!(files(&one), 0);
+    }
+}

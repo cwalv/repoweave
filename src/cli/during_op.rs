@@ -45,7 +45,6 @@ const RUN: &[&str] = &[
     "land --continue",
     "lock --merge-driver",
     "log",
-    "member move --continue",
     "prime",
     "pull --continue",
     "resolve",

@@ -424,6 +424,7 @@ fn is_setter(command: Option<&Commands>) -> bool {
         Some(Commands::Member { action }) => matches!(
             action,
             MemberAction::SetRole { .. }
+                | MemberAction::Move { .. }
                 | MemberAction::SetRecurseSubmodules { .. }
                 | MemberAction::Remove { delete: false, .. }
         ),
@@ -672,14 +673,6 @@ fn continued(command: Option<&Commands>) -> Option<(crate::op_state::OpVerb, Opt
             consent,
             ..
         } => Some((OpVerb::CherryPick, None, consent.abandon_interrupted)),
-        Commands::Member {
-            action:
-                MemberAction::Move {
-                    do_continue: true,
-                    abandon_interrupted,
-                    ..
-                },
-        } => Some((OpVerb::MemberMove, None, *abandon_interrupted)),
         Commands::Adopt {
             do_continue: true, ..
         } => Some((OpVerb::Adopt, None, false)),
@@ -767,11 +760,6 @@ fn continues(
 /// `--continue` is not counted: it concludes the operation that stopped.
 fn commits_project(command: Option<&Commands>) -> bool {
     match command {
-        Some(Commands::Member {
-            action: MemberAction::Move {
-                do_continue: true, ..
-            },
-        }) => false,
         Some(Commands::Member { .. }) | Some(Commands::Integration { .. }) => true,
         Some(Commands::Lock { commit, .. }) => *commit,
         Some(Commands::Sync { do_continue, .. })
@@ -1501,8 +1489,6 @@ pub fn run() -> anyhow::Result<()> {
             MemberAction::Move {
                 repos,
                 to,
-                do_continue,
-                abandon_interrupted: _,
                 project,
                 no_materialize,
                 json,
@@ -1510,17 +1496,12 @@ pub fn run() -> anyhow::Result<()> {
                 let project_override =
                     project.map(crate::manifest::ProjectName::new).transpose()?;
                 let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-                let run = match to {
-                    Some(to) if !do_continue => {
-                        crate::member_move::Run::Fresh(crate::member_move::MoveArgs {
-                            repos,
-                            to,
-                            no_materialize,
-                        })
-                    }
-                    _ => crate::member_move::Run::Continue,
+                let args = crate::member_move::MoveArgs {
+                    repos,
+                    to,
+                    no_materialize,
                 };
-                crate::member_move::run_move(&ctx, run, OutputMode::from_flag(json))?;
+                crate::member_move::run_move(&ctx, args, OutputMode::from_flag(json))?;
             }
             MemberAction::SetRole {
                 repo,

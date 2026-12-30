@@ -1,6 +1,7 @@
-//! `rwv integration set-enabled`, `swap` and `set`, and `rwv member remove`, where
-//! an integration's tool has work: the files first, then the tool, then the one commit. A stand-in on
-//! `PATH` is the tool.
+//! `rwv integration set-enabled`, `swap` and `set`, and `rwv member remove` and
+//! `move`, where an integration's tool has work: the files first, then the tool,
+//! then the one commit, a move's in each of its projects. A stand-in on `PATH` is
+//! the tool.
 #![cfg(unix)]
 
 use std::path::PathBuf;
@@ -12,6 +13,7 @@ use common::{git_in, PushWorkspace};
 const APP: &str = "github/acme/app";
 const LIB: &str = "github/acme/lib";
 const REMOVE: &[&str] = &["member", "remove", LIB, "--delete"];
+const MOVE: &[&str] = &["member", "move", LIB, "--to", "tools"];
 const NPM: &str = "npm-workspaces";
 const ON: &[&str] = &["integration", "set-enabled", NPM, "true"];
 const OFF: &[&str] = &["integration", "set-enabled", NPM, "false"];
@@ -672,4 +674,77 @@ fn a_member_put_back_on_the_list_while_the_tool_runs_keeps_its_clone() {
     assert_eq!(weave.commits(), before);
     assert!(weave.file("rwv.toml").contains(LIB));
     assert!(weave.library().exists(), "{}", said(&out));
+}
+
+/// Where a second project stands, which the root does not show.
+fn with_tools() -> (Weave, PathBuf) {
+    let weave = Weave::with_a_library();
+    weave.done(&["init", "tools", "--history", "linear"]);
+    weave.done(&["activate", "proj"]);
+    let tools = weave.w.workspace.join("projects/tools");
+    (weave, tools)
+}
+
+fn commits_in(dir: &PathBuf) -> usize {
+    let count = git_in(dir, &["rev-list", "--count", "HEAD"]);
+    count.trim().parse().unwrap()
+}
+
+#[test]
+fn a_move_killed_in_the_tool_is_one_commit_in_each_project_by_the_line_it_names() {
+    let (weave, tools) = with_tools();
+    weave.npm(KILLS_RWV);
+    let before = (weave.commits(), commits_in(&tools));
+
+    assert_eq!(weave.run(MOVE).status.code(), None);
+
+    assert_eq!((weave.commits(), commits_in(&tools)), before);
+    let in_tools = |file: &str| std::fs::read_to_string(tools.join(file)).unwrap();
+    for file in ["rwv.toml", "rwv.lock"] {
+        assert!(!weave.file(file).contains(LIB), "{file}");
+        assert!(in_tools(file).contains(LIB), "{file}");
+    }
+    let told = weave.done(&["status"]);
+    let line = format!("rwv {}", MOVE.join(" "));
+    assert!(told.contains(&line), "{told}");
+
+    weave.npm("echo without > package-lock.json");
+    let said = weave.done(MOVE);
+
+    let after = (weave.commits(), commits_in(&tools));
+    assert_eq!(after, (before.0 + 1, before.1 + 1), "{said}");
+    assert_eq!(weave.committed(LOCK), "without\n", "{said}");
+    for file in ["rwv.toml", "rwv.lock"] {
+        assert!(!weave.committed(file).contains(LIB), "{file}\n{said}");
+        let there = git_in(&tools, &["show", &format!("HEAD:{file}")]);
+        assert!(there.contains(LIB), "{file}\n{said}");
+    }
+    assert_eq!(weave.status(), "", "{said}");
+    assert_eq!(git_in(&tools, &["status", "--porcelain"]), "", "{said}");
+}
+
+#[test]
+fn a_move_that_somebody_takes_back_in_either_project_as_the_tool_runs_is_committed_in_none() {
+    for project in ["proj", "tools"] {
+        let (weave, tools) = with_tools();
+        let file = weave
+            .w
+            .workspace
+            .join("projects")
+            .join(project)
+            .join("rwv.toml");
+        let kept = weave.bin.join("as-it-was");
+        std::fs::copy(&file, &kept).unwrap();
+        weave.npm(&format!("cp '{}' '{}'", kept.display(), file.display()));
+        let before = (weave.commits(), commits_in(&tools));
+
+        let out = weave.run(MOVE);
+
+        let said = said(&out);
+        assert_eq!(out.status.code(), Some(3), "{project}: {said}");
+        let named = format!("projects/{project}/rwv.toml was changed");
+        assert!(said.contains(&named), "{project}: {said}");
+        assert_eq!((weave.commits(), commits_in(&tools)), before, "{project}");
+        assert_eq!(std::fs::read(&file).unwrap(), std::fs::read(&kept).unwrap());
+    }
 }

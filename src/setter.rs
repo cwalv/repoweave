@@ -12,6 +12,7 @@ mod tools;
 
 use crate::activate::ActivateOptions;
 use crate::integration_runner::{left_without, missing_active_members};
+use crate::lock::LockSite;
 use crate::manifest::{LockFile, Manifest, ProjectName};
 use crate::manifest_commit;
 use crate::member_files::InOneLook;
@@ -594,6 +595,19 @@ impl Listed<'_, '_> {
     fn lock_texts(&self) -> anyhow::Result<Texts> {
         let recorded = &self.recorded[LockFile::FILE_NAME];
         (self.project).texts_with(self.asking, LockFile::FILE_NAME, recorded)
+    }
+
+    /// `rwv.lock` as the file has it.
+    pub(crate) fn lock(&self) -> anyhow::Result<Option<LockFile>> {
+        let text = self.lock_texts()?.file;
+        let text = text.as_deref().map(as_text).transpose()?;
+        crate::lock::lock_held(text, &self.project.at.0, LockSite::Checkout)
+    }
+
+    /// The manifest that is marked for commit, `None` where it does not read.
+    pub(crate) fn staged(&self) -> Option<Manifest> {
+        let text = as_text(self.from.staged.as_ref()?).ok()?;
+        Manifest::edit_text(text, |_| {}).ok().map(|(_, read)| read)
     }
 
     fn file(&self) -> &Vec<u8> {

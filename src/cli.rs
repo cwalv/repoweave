@@ -1343,32 +1343,16 @@ pub enum MemberAction {
     /// Move members to another project in one operation: each entry and its pin are copied as they stand into the destination and removed from the source, as two commits an abort puts back together. The clone stays where it is. A stop is resumed with `--continue`
     Move {
         /// Paths of the repos to move, as `rwv.toml` lists them
-        #[arg(
-            required_unless_present = "do_continue",
-            conflicts_with = "do_continue"
-        )]
+        #[arg(required = true)]
         repos: Vec<String>,
         /// The project to move them to
-        #[arg(
-            long,
-            required_unless_present = "do_continue",
-            conflicts_with = "do_continue"
-        )]
-        to: Option<String>,
-        /// Resume the move a stop left, from the workspace it runs in
-        #[arg(long = "continue")]
-        do_continue: bool,
-        /// With `--continue`, end each write this move began that a kill or a
-        /// failed step cut short and that can no longer be finished (the
-        /// checkout moved since): leave the checkout as it stands, keep what
-        /// the write held as a restore point (`rwv restore-point list`), and go on.
-        #[arg(long, requires = "do_continue")]
-        abandon_interrupted: bool,
+        #[arg(long)]
+        to: String,
         /// Move them out of this project instead of the active project (does not change `.rwv-active`)
-        #[arg(long, conflicts_with = "do_continue")]
+        #[arg(long)]
         project: Option<String>,
         /// Skip integration install hooks (e.g., `npm install`, `uv sync`); `rwv materialize` runs them later
-        #[arg(long, conflicts_with = "do_continue")]
+        #[arg(long)]
         no_materialize: bool,
         /// Emit one `{ "$schema": ..., "from": ..., "to": ..., "moved": [...] }` JSON envelope once the move is done. See `rwv explain member`.
         #[arg(long)]
