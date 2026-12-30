@@ -58,7 +58,8 @@ What a script or a colleague notices, one line each. The entries below say more.
 
 **A command refuses, exit 1, where it went on:**
 
-- `rwv lock`: over an `rwv.lock` that does not parse.
+- `rwv lock`: over an `rwv.lock` that does not parse, and in a project folder that is no repository.
+- `rwv lock --commit`: over a member's `branch` changed by hand in `rwv.toml`; `rwv member set-branch` changes it.
 - `rwv lock` and `rwv update --remote`, where the pin would move: over a full clone, a link or another clone's checkout in a member's place, and over a checkout with a stopped operation.
 - `rwv lock --commit`: during a `git bisect` in the project repo.
 - `rwv workweave delete`, and `rwv land --retire` before or after it lands: over an edit hidden from git, a checkout locked with `git worktree lock`, a member's folder without its `.git`, something that can't be read, and a clone or submodule whose commits may be the last copy.
@@ -209,6 +210,32 @@ the line that makes both commits, which is the same command again.
   the line that runs it again, and the exit status stays 0; it was said nowhere.
 - Where the folder of either project is a link to a repository elsewhere, or its repository has no
   commit yet, the command is refused and nothing changes.
+
+### Changed: `rwv lock` writes all of its change or none
+
+`rwv lock --commit` wrote `rwv.lock`, settled what a hand edit of `rwv.toml` asked for, and
+committed last. A hook that refused, or a kill in between, left the new lock in the file, and
+sometimes a branch switched or a pin moved, with nothing committed. Now the lock, the commit
+and all that goes with it are there together or not at all: after a refusing hook `rwv.lock`
+is as it was. If it's killed in the middle, the next `rwv` command that writes finishes it or
+takes it back, and says so.
+
+If you change a member's `branch` in `rwv.toml` by hand, `rwv lock --commit` refuses and
+prints the `rwv member set-branch` line that takes the member there. It used to switch the
+member and move its pin itself.
+
+A project folder that is no repository is refused by plain `rwv lock` too, as by the commands
+that commit: rwv keeps what it is about to do in the project's store. Type `git init` in that
+folder and commit `rwv.toml` once; `rwv init` and `rwv clone` always make one.
+
+`rwv lock` no longer writes into the project's `rwv-records` branch what was fetched for it.
+It reads the two together, and the next command that writes a record puts them into one.
+
+### Fixed: `rwv update` sees the `rwv.toml` that another checkout committed
+
+When git moved the project's branch from another checkout, `rwv update` went by the `rwv.toml` that still stood in the folder and said it was done, and
+a member the move had added was never made. Now it takes the project's files along first, as
+`rwv switch` and `rwv pull` do.
 
 ### Changed: `rwv integration` makes one commit, after its tools have run
 

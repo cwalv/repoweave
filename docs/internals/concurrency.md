@@ -428,6 +428,13 @@ What `src/setter/` reads without either, and why that may stay so:
 
 A read that fits no row goes through `Asked`.
 
+What `rwv lock` (`src/setter/whole.rs`) reads the same way:
+
+| Read | If it changes in between |
+|---|---|
+| a member's `HEAD`, branch and edits, and how it stands to its pin | the pin is a moment old, as if the command had run a moment sooner, and the next one takes it forward |
+| the branch's record, a claim on the workspace, what other projects declare and pin | the same |
+
 What a deletion of branches (`src/deletion/planned.rs`) reads the same way:
 
 | Read | If it changes in between |

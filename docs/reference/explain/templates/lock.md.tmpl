@@ -68,9 +68,15 @@ holds for it. Every other pin stays as it was.
   puts it): refused on the `alignment` axis, with `rwv update` as the choice.
 - **Detached workspace or project repo**: refused (`alignment` `project
   detached`).
+- **A project folder that is no repository, or has no commit yet**: refused, with
+  or without `--commit`. Make it one and commit `rwv.toml` there once (git:
+  `git init`).
 
 Every member is judged before `rwv.lock` is written, so a refusal changes
-nothing, and all refusals are reported together.
+nothing, and all refusals are reported together. The lock, the commit and all
+that goes with it are written whole or not at all: a hook that refuses the commit
+leaves `rwv.lock` as it was, and what a kill cuts short is finished or taken back
+by the next `rwv` command that writes.
 
 A forward move over commits no remote-tracking branch reaches names them
 when another project's lock for the member does not pin them. That
@@ -114,15 +120,14 @@ single repo) to record the new cross-repo state. Common patterns:
 
 - Manual cross-repo feature: commit in each affected repo, then `rwv lock`
   to capture the joint state.
-- After a hand edit of `rwv.toml`: `rwv lock --commit` commits the whole file.
-  It first runs the step of each setter for the entries that changed (a
-  declared branch is pinned at its tip and the member switched onto it, a pin
-  moved backward reported as `re-pinned <old> to <new>, by name`, a branch
-  that exists nowhere refusing as `name` `no-such-branch`; a url relinks, or
-  is reported waiting for a fetch, naming `rwv fetch`; a hand-added member
-  gets its first pin), then commits every other
-  change as it stands, `[integrations]` and `[workweave]` included, with the
-  files its regeneration rewrites. Every refusal is judged before anything is
+- After a hand edit of `rwv.toml`: `rwv lock --commit` commits the whole file,
+  `[integrations]` and `[workweave]` included, with `rwv`'s part of each other
+  file as that `rwv.toml` asks for. A changed `url` relinks the member's branch,
+  or is reported waiting for a fetch, naming `rwv fetch`; a changed `role` sets
+  the write bits of the member's files; a hand-added member gets its first pin,
+  and refuses where its clone isn't there yet, naming `rwv update`. A changed
+  `branch` refuses, naming the `rwv member set-branch` line that takes the member
+  there: `lock` moves no checkout. Every refusal is judged before anything is
   written. The `member` verbs commit their own change.
 
 Do **not** run `rwv lock` in place of `rwv update --remote`. `lock` records
@@ -169,8 +174,8 @@ rwv lock --merge-driver <BASE> <OURS> <THEIRS>
   path, `glob:<pat>` or `re:<pat>`; repeat for union). It only narrows: it
   moves no pin backward. A selector matching no member refuses with
   `repo-not-in-manifest`.
-- `--commit` — after writing `rwv.lock`, commit it from the project
-  directory, with an auto-generated message listing which repos advanced or were dropped. A
+- `--commit` — commit `rwv.lock` in the project repo as it is written,
+  with an auto-generated message listing which repos advanced or were dropped. A
   `rwv.toml` with uncommitted changes, or one never committed, goes into the
   same commit: the lock is derived from the manifest, so a membership edit and
   the relock it calls for are one change. The message then also names
@@ -180,10 +185,10 @@ rwv lock --merge-driver <BASE> <OURS> <THEIRS>
   named in one line; of a file `rwv` writes a part of, such as `Cargo.toml`, that
   part is written anew where it is not the committed one, and goes in; yours stays. What is marked for commit of `rwv.toml` or `rwv.lock`,
   and is neither in the last commit nor in the file, is kept as a restore point
-  first. A lock commit an earlier `rwv lock --commit` left cut
-  short by a kill is finished first; any other interrupted write in the
-  project repo refuses before `rwv.lock` is written, naming the verb that
-  finishes it.
+  first. A lock commit that a kill of `rwv member pin --commit`, `rwv update
+  --remote --commit` or the like cut short is finished first; any other
+  interrupted write in the project repo refuses before `rwv.lock` is written,
+  naming the verb that finishes it.
 - `-m, --message <MSG>` — the commit message for `--commit`, in place of the
   generated one. Without `--commit` it is a usage error (exit 2).
 - `--project <name>` — operate on this project rather than the active project.
@@ -194,8 +199,7 @@ Run `rwv lock --help` for the full clap surface.
 ## Output
 
 `Wrote <path>` to stderr on success (one line naming the lock file written),
-then a line for each pin that follows a rewritten branch, one for each the run
-moved backward by name (`re-pinned`) and the
+then a line for each pin that follows a rewritten branch and the
 `pin` `none` lines for the members that keep no pin.
 
 When `--commit` is set, also prints `Committed rwv.lock`, or `Committed rwv.lock,
@@ -210,7 +214,8 @@ commit.` if nothing changed).
 - any other — workspace could not be resolved, a manifest or lock that does not
   parse, a repo has uncommitted changes (without `--dirty`), a pin would move
   backward or be taken from what is not the member's checkout, a member is not
-  aligned, or a git operation failed. Nothing is written.
+  aligned, a `branch` was changed by hand, a hook refused the commit, or a git
+  operation failed. Nothing is written.
 
 ## Examples
 

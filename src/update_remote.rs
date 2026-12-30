@@ -862,7 +862,6 @@ fn update_for_project(
             unaligned: lock::Unaligned::Placed,
             whole: lock::WholeFile {
                 skipping: Some(&stay),
-                ..Default::default()
             },
             by_name: Some(&settled.named),
             moved_as_refs: Some(

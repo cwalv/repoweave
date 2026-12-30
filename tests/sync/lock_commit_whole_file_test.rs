@@ -1,6 +1,5 @@
-//! `rwv lock --commit` over a hand-edited `rwv.toml`: every refusal is judged
-//! before anything is written, each changed entry runs its setter's step, and
-//! the rest of the file is committed as it stands.
+//! `rwv lock` is written whole or not at all, and `--commit` takes a hand-edited
+//! `rwv.toml` in as it stands, but for a changed branch.
 
 use std::path::{Path, PathBuf};
 
@@ -53,6 +52,12 @@ fn manifest(w: &PushWorkspace) -> String {
     std::fs::read_to_string(project(w).join("rwv.toml")).unwrap()
 }
 
+fn before_lib_and_from_it(w: &PushWorkspace) -> (String, String) {
+    let text = manifest(w);
+    let (before, from) = text.split_at(text.find(LIB).unwrap());
+    (before.to_owned(), from.to_owned())
+}
+
 fn lock_text(w: &PushWorkspace) -> String {
     std::fs::read_to_string(project(w).join("rwv.lock")).unwrap()
 }
@@ -93,7 +98,7 @@ fn every_refusal_is_named_at_once_and_nothing_is_written() {
     let w = two_members();
     hand_declare_lib_on(&w, "dev");
     std::fs::write(member(&w, APP).join("file.txt"), "not committed\n").unwrap();
-    git_in(&member(&w, APP), &["add", "file.txt"]);
+    git_in(member(&w, APP), &["add", "file.txt"]);
     let before = (commits(&w), manifest(&w), lock_text(&w));
 
     let text = refused(&run(&w, &["lock", "--commit"]));
@@ -194,7 +199,7 @@ fn stands(w: &PushWorkspace) -> [String; 5] {
 fn hook(w: &PushWorkspace, name: &str, does: &str) {
     let hook = project(w).join(".git/hooks").join(name);
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    common::write_executable(&hook, format!("#!/bin/sh\n{does}\n"));
+    common::write_executable(hook, format!("#!/bin/sh\n{does}\n"));
 }
 
 /// A member ahead of its pin, and a table typed into `rwv.toml` by hand.
@@ -298,4 +303,75 @@ fn a_lock_alone_is_written_while_a_merge_of_the_project_waits_for_its_commit() {
     assert_eq!(pin_of(&w, APP), Some(ahead));
     assert!(project(&w).join(".git/MERGE_HEAD").exists());
     refused(&run(&w, &["lock", "--commit"]));
+}
+
+/// Every object of the project's store is looked through, those of the runs
+/// that were kept included.
+#[test]
+fn nothing_of_an_ignored_file_gets_into_the_projects_store() {
+    let w = two_members();
+    let secret = "a word of the person's alone";
+    std::fs::write(project(&w).join(".env"), secret).unwrap();
+    let exclude = project(&w).join(".git/info/exclude");
+    std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    std::fs::write(exclude, ".env\n").unwrap();
+    commit_in(&member(&w, APP), "app-ahead");
+    let typed = manifest(&w) + "\n[workweave]\ncopy = [\".env\"]\n";
+    std::fs::write(project(&w).join("rwv.toml"), &typed).unwrap();
+
+    succeeded(&run(&w, &["lock", "--commit"]));
+
+    let all = common::git()
+        .args(["cat-file", "--batch", "--batch-all-objects"])
+        .current_dir(project(&w))
+        .output()
+        .unwrap();
+    let all = String::from_utf8_lossy(&all.stdout);
+    assert!(
+        all.contains("lock: refresh 1 repo"),
+        "the kept texts are here"
+    );
+    assert!(!all.contains(secret));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_role_changed_by_hand_settles_whether_the_members_files_may_be_written() {
+    let w = two_members();
+    let file = commit_in(&member(&w, LIB), "a-file");
+    let is_readonly = || {
+        let of = std::fs::metadata(member(&w, LIB).join("a-file")).unwrap();
+        of.permissions().readonly()
+    };
+    assert!(!is_readonly());
+    let (before, lib) = before_lib_and_from_it(&w);
+    let changed = before + &lib.replacen("role = \"owned\"", "role = \"reference\"", 1);
+    std::fs::write(project(&w).join("rwv.toml"), changed).unwrap();
+
+    let said = succeeded(&run(&w, &["lock", "--commit"]));
+
+    assert!(is_readonly(), "{said}");
+    assert_eq!(pin_of(&w, LIB), Some(file), "{said}");
+}
+
+#[test]
+fn a_url_changed_by_hand_relinks_the_members_branch() {
+    let w = two_members();
+    let lib = member(&w, LIB);
+    let mirror = w._tmp.path().join("mirror.git");
+    let (from, to) = (lib.to_str().unwrap(), mirror.to_str().unwrap());
+    git_in(w._tmp.path(), &["clone", "-q", "--bare", from, to]);
+    let url = common::file_url(&mirror);
+    git_in(&lib, &["remote", "add", "mirror", &url]);
+    git_in(&lib, &["fetch", "-q", "mirror"]);
+    let (before, entry) = before_lib_and_from_it(&w);
+    let was = entry.lines().find(|line| line.starts_with("url = "));
+    let changed = before + &entry.replacen(was.unwrap(), &format!("url = \"{url}\""), 1);
+    std::fs::write(project(&w).join("rwv.toml"), changed).unwrap();
+    assert_eq!(git_in(&lib, &["config", "branch.main.remote"]), "origin");
+
+    let said = succeeded(&run(&w, &["lock", "--commit"]));
+
+    let remote = git_in(&lib, &["config", "branch.main.remote"]);
+    assert_eq!(remote, "mirror", "{said}");
 }

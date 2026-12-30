@@ -115,8 +115,8 @@ while such a result stands.
 The marker records the intended parent, the intended tree (computed before
 committing, on a private copy of the index with the paths added) and the message.
 `recover` takes a tip whose parent, tree and message are those as the commit's own,
-with or without a key, so `rwv lock --commit` killed after the commit and before the
-marker's removal finishes with no flag. A tip whose parent is the start but whose tree
+with or without a key, so a lock commit whose verb was killed after the commit and before
+the marker's removal is finished by `rwv lock --commit` with no flag. A tip whose parent is the start but whose tree
 differs (a hook changed what was committed) is not recognized: `recover` refuses
 `Moved`, and `--abandon-interrupted` removes the marker and moves nothing.
 

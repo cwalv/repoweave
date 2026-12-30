@@ -4980,7 +4980,7 @@ fn a_replay_killed_between_its_picks_is_put_back_by_abort() {
 }
 
 /// A landing into a workspace while another process writes a checkout
-/// there, `rwv lock --commit` held once its commit is marked: the landing
+/// there, `rwv member pin --commit` held once its commit is marked: the landing
 /// refuses naming that write and that process, and writes nothing, then
 /// lands once the write ends. `withheld` runs every process as on a
 /// filesystem with no advisory locks, where the holder's pid decides.
