@@ -456,14 +456,21 @@ mod tests {
                 let places = [&stores[..], &[weave.dir.join(ENTRIES)]].concat();
                 let claimed = |place: &PathBuf| place.join(crate::writer::CLAIM).exists();
                 let looked = Cell::new(0);
+                let clears = Cell::new(false);
                 let watch = Before(|what: &str| {
-                    if !["make the entries' folder", "claim", "release"].contains(&what) {
+                    // What the run had laid has a claim of its own, and nobody waits for it.
+                    if what == "claim what a run had laid" {
+                        assert!(!places.iter().any(claimed), "before {what}");
+                        clears.set(true);
+                    }
+                    let claims = ["make the entries' folder", "claim", "release"].contains(&what);
+                    if !claims && !clears.get() {
                         assert!(places.iter().all(claimed), "before {what}");
                         looked.set(looked.get() + 1);
                     }
                 });
                 stays(weave.watched(&watch).end_by_word(&id).unwrap());
-                assert!(looked.get() > 3);
+                assert!(looked.get() > 3 && clears.get());
                 assert!(!places.iter().any(claimed));
             }
         });
