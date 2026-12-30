@@ -192,7 +192,7 @@ the line that makes both commits, which is the same command again.
   release finishes or aborts it, or `rwv abort --discard-unreadable-record` ends it here. That moves
   nothing back, and says for each project whether it lists the member.
 - If the member's entry in the source's `rwv.toml` has a change that isn't committed, the move is
-  refused. The committed entry went over, and the change was lost.
+  refused as `member-entry-uncommitted`. The committed entry went over, and the change was lost.
 - Where the folder of either project is a link to a repository elsewhere, or its repository has no
   commit yet, the command is refused and nothing changes.
 

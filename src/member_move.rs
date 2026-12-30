@@ -205,14 +205,14 @@ impl Between {
         match (entry, marked) {
             (Some(entry), None) => Ok(entry),
             (Some(entry), Some(Some(marked))) if is_same(&entry, &marked) => Ok(entry),
-            _ => Err(crate::untokened!(
-                Owed,
+            _ => crate::refuse!(
+                RefusalKind::MemberEntryUncommitted,
                 "rwv member move: the entry of '{repo}' in {}/{} has a change that is not \
                  committed, and only what is committed goes over: commit it or undo it, and run \
                  this again. Nothing was changed",
                 crate::workspace::project_rel_path(from),
                 Manifest::FILE_NAME
-            )),
+            ),
         }
     }
 }

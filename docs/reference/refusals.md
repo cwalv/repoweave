@@ -2701,6 +2701,20 @@ neither is a move.
 **Exits.** Drop the repo from the source alone with `rwv member remove <repo>`,
 or leave it in both projects. Nothing was written by this refusal.
 
+### `member-entry-uncommitted`
+
+**Condition.** `rwv member move` names a member whose entry in the source
+project's `rwv.toml` differs between the file, what is marked for commit and the
+commit, or that no commit has yet. Another uncommitted edit of the file is no
+reason.
+
+**Why.** Each project takes one commit, and only what is committed goes over. The
+entry leaves the source's file with the move, and an edit of it would be lost
+there.
+
+**Exits.** Commit `rwv.toml` in the source project's repo, or undo the edit of
+that entry, then run the move again. Nothing was written by this refusal.
+
 ### `repo-without-commits`
 
 **Condition.** A repo the create would fork has no resolvable HEAD, or the

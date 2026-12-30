@@ -426,6 +426,9 @@ fn a_hook_may_itself_change_the_other_project() {
     assert!(tools.contains("recurse-submodules = false"), "{tools}");
 }
 
+const UNCOMMITTED: repoweave::refusal::RefusalKind =
+    repoweave::refusal::RefusalKind::MemberEntryUncommitted;
+
 #[test]
 fn an_entry_with_a_change_that_is_not_committed_stays_and_another_edit_is_no_reason() {
     let w = weave();
@@ -443,7 +446,7 @@ fn an_entry_with_a_change_that_is_not_committed_stays_and_another_edit_is_no_rea
     for (case, edit) in edits {
         edit();
         let before = stands(&w);
-        let said = refused(&w, &args);
+        let said = cli::refused(&cli::run(&args, &w.ws), UNCOMMITTED);
         assert!(said.contains(&w.member), "{case}: {said}");
         assert!(said.contains("commit it or undo it"), "{case}: {said}");
         assert_eq!(stands(&w), before, "{case}");
@@ -468,7 +471,8 @@ fn an_entry_that_no_commit_has_is_not_moved() {
     cli::succeed(&["member", "remove", &w.member], &w.ws);
     std::fs::write(app.join("rwv.toml"), &listed).unwrap();
 
-    let said = refused(&w, &["member", "move", &w.member, "--to", "tools"]);
+    let args = ["member", "move", &w.member, "--to", "tools"];
+    let said = cli::refused(&cli::run(&args, &w.ws), UNCOMMITTED);
 
     assert!(said.contains("commit it or undo it"), "{said}");
     assert_eq!(manifest(&w.ws, "app"), listed);
@@ -562,7 +566,7 @@ fn a_member_that_neither_project_lists_after_an_older_move_is_adopted_again_by_t
     let ends = ["abort", "--discard-unreadable-record"];
     let told = cli::describe(&cli::succeed(&ends, &w.ws));
 
-    let adopts = cli::printed_rwv_command(&told, "-C", &[]);
+    let adopts = cli::printed_rwv_command(&told, "member add", &[]);
     let adopts: Vec<&str> = adopts.iter().map(String::as_str).collect();
     cli::succeed(&adopts, &w.ws);
     assert!(manifest(&w.ws, "app").contains(&w.member));

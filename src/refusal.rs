@@ -199,6 +199,9 @@ pub enum RefusalKind {
     RepoNotInManifest,
     /// `rwv member move` names a repo the destination project already lists.
     RepoAlreadyInProject,
+    /// `rwv member move` names a member whose entry in the source project's
+    /// `rwv.toml` has a change that is not committed.
+    MemberEntryUncommitted,
     /// `rwv member split-branch` names a member it cannot split: one that
     /// carries no commits only the checked-out branch holds on a shared
     /// branch, or one whose split would have to guess.
