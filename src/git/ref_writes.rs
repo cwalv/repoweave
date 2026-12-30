@@ -328,12 +328,13 @@ impl RefWrites for GitVcs {
     fn new_object_files(
         &self,
         store: &StoreAt,
+        made: &BTreeSet<CommitId>,
         from: &BTreeSet<CommitId>,
     ) -> Result<Vec<PathBuf>, VcsError> {
-        let log = log_of_entries();
         let args = ["rev-list", "--objects", "--unpacked", "--missing=allow-any"];
         let mut args = args.to_vec();
-        args.extend([log.as_str(), "--not", "--branches"]);
+        args.extend(made.iter().map(CommitId::as_str));
+        args.extend(["--not", "--branches"]);
         args.extend(from.iter().map(CommitId::as_str));
         let listed = GitVcs::run(args, &store.0)?;
         let ids = listed.lines().filter_map(|line| line.split(' ').next());

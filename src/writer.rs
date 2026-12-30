@@ -271,8 +271,8 @@ struct Run<'r, 'a> {
     still_aside: RefCell<Vec<PathBuf>>,
     to_do: RefCell<Vec<ToDo>>,
     held: RefCell<Claims>,
-    /// The stores this run made commits in.
-    made_in: RefCell<BTreeSet<StoreAt>>,
+    /// The commits this run made, by the store each is in.
+    made_in: RefCell<BTreeMap<StoreAt, BTreeSet<CommitId>>>,
     /// How the files stand whose write bit changes, by the look under the
     /// claims, until this run changes the first.
     looked: RefCell<BTreeMap<CheckoutAt, Bits>>,

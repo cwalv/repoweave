@@ -111,16 +111,21 @@ impl Run<'_, '_> {
     /// own and doesn't flush. What lay there before is whoever's that made it. Linux
     /// flushes a file system whole.
     fn new_objects(&self, store: &StoreAt, entry: &Entry) -> Result<Vec<PathBuf>, String> {
-        if cfg!(target_os = "linux") || !self.made_in.borrow().contains(store) {
+        let made_in = self.made_in.borrow();
+        let made = made_in.get(store).filter(|_| !cfg!(target_os = "linux"));
+        let Some(made) = made else {
             return Ok(Vec::new());
-        }
+        };
         let pieces = entry.pieces();
         let from = pieces.iter().filter_map(|piece| match piece {
             Piece::Ref(it, _) if it.at.store() == store => it.from.clone(),
             Piece::Head(it, _) if it.at.store() == store => Some(it.from.commit.clone()),
             _ => None,
         });
-        let new = self.writer.refs.new_object_files(store, &from.collect());
+        let new = self
+            .writer
+            .refs
+            .new_object_files(store, made, &from.collect());
         new.map_err(|e| format!("{e:#}"))
     }
 
@@ -278,12 +283,13 @@ fn aside_of(piece: &Piece, id: &str) -> Option<Aside> {
 pub(super) mod tests {
     use crate::durable_file::{SEES_FLUSHES, SYNCS};
     use crate::plan::linked::{NewCheckout, On};
-    use crate::plan::{Change, OfCheckout, Plan};
+    use crate::plan::{Change, OfCheckout, Otherwise, Plan, Planned};
     use crate::vcs::{CommitId, WriteBit};
     use crate::whose::change::CheckoutAt;
     use crate::writer::effects::Watch;
     use crate::writer::entry::DIR;
     use crate::writer::heads::tests::{Stage, Way as Turn};
+    use crate::writer::making::tests::Project;
     use crate::writer::on_disk::sample::{git, made, text, Kind, Side, Weave};
     use crate::writer::{Way, CLAIM};
     use std::cell::{Cell, RefCell};
@@ -819,6 +825,19 @@ pub(super) mod tests {
                 "{kind:?}: {cut:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_commit_that_a_run_makes_is_on_the_disk_with_all_in_it_before_its_entry_stands() {
+        let (_dir, weave) = made();
+        let project = Project::made(&weave);
+        let sees = InOrder::new(&weave, &weave.plan(|_| {}));
+        let faults = sees.during(|watch| {
+            let went = project.write_with(&weave.watched(watch), &weave, &Otherwise::default());
+            assert!(matches!(went.this, Ok(Planned::Plan(Some(_)))), "{went:?}");
+        });
+        let of_objects = faults.iter().filter(|fault| fault.contains("/objects/"));
+        assert_eq!(of_objects.collect::<Vec<_>>(), Vec::<&String>::new());
     }
 
     /// How often the drive is asked, by what a run does and never by how much.

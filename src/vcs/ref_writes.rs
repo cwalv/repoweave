@@ -117,11 +117,12 @@ pub trait RefWrites: StandingRefs {
     /// what is held there, with the folders that have them.
     fn kept_in(&self, store: &StoreAt, refs: &[RefAt]) -> Vec<PathBuf>;
 
-    /// The files, and their folders, of all that is held in `store`, that no branch
-    /// and none of `from` leads to and that isn't packed.
+    /// The files, and their folders, of all that the commits `made` in `store` lead to,
+    /// that no branch and none of `from` does and that isn't packed.
     fn new_object_files(
         &self,
         store: &StoreAt,
+        made: &BTreeSet<CommitId>,
         from: &BTreeSet<CommitId>,
     ) -> Result<Vec<PathBuf>, VcsError>;
 
