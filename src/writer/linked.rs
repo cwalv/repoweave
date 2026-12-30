@@ -919,7 +919,7 @@ mod tests {
             let record = writer.untouched.record_of(&linked).unwrap().unwrap();
             std::fs::write(record.join("HEAD"), "").unwrap();
             let unread = writer.untouched.head_in(&linked).unwrap_err().to_string();
-            assert!(unread.contains("HEAD"), "{unread}");
+            assert!(unread.contains("it's empty"), "{unread}");
         }
     }
 

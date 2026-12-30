@@ -287,8 +287,9 @@ struct Steps {
 }
 
 impl Steps {
-    fn moving(&self) -> Vec<(RefAt, Option<CheckoutAt>)> {
+    fn moving(&self, which: impl Fn(&RefMove) -> bool) -> Vec<(RefAt, Option<CheckoutAt>)> {
         let moves = self.refs.iter().flat_map(|of| &of.moves);
+        let moves = moves.filter(|(_, (one, _))| which(one));
         let moves = moves.map(|(_, (one, checkout))| (one.at.clone(), checkout.clone()));
         moves.collect()
     }
@@ -1849,6 +1850,9 @@ impl Run<'_, '_> {
         }
         let turning = steps.turns.iter().map(|turn| turn.at.clone());
         steps.linked.extend(turning);
+        // One that is made has no other name yet that a checkout could be on.
+        let stands = |one: &RefMove| one.from.is_some();
+        self.in_their_checkouts(&steps.moving(stands), &steps.linked)?;
         Ok(steps)
     }
 
@@ -1893,7 +1897,7 @@ impl Run<'_, '_> {
                 )
             }
         };
-        let (moving, linked) = (steps.moving(), steps.linked.clone());
+        let (moving, linked) = (steps.moving(|_| true), steps.linked.clone());
         if way == Way::On && !doing.published {
             self.keep_old_tips(&doing.entry)?;
         }
