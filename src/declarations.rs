@@ -8,7 +8,7 @@ use std::path::Path;
 
 use crate::branch_ref::BranchRef;
 use crate::manifest::{Manifest, ProjectName, RepoPath};
-use crate::vcs::project_vcs;
+use crate::vcs::{project_vcs, Store, StoreView};
 
 /// A live weave branch that declares a member branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,18 +42,10 @@ pub struct LiveDeclarations {
 }
 
 impl LiveDeclarations {
-    /// Read every project of the weave at `primary`. A tip with no
-    /// `rwv.toml`, or a pre-schema one, declares nothing; a tip or a file
-    /// that cannot be read is an error, never "declares nothing".
-    pub fn scan(views: &crate::views::Views, primary: &Path) -> anyhow::Result<Self> {
-        Self::scan_projects(
-            views,
-            primary,
-            &crate::workspace::discover_projects(primary),
-        )
-    }
-
-    /// Read only `projects`, as [`Self::scan`] reads the weave.
+    /// Read `projects` of the weave at `primary`, the branches of each as they
+    /// stand now. A tip with no `rwv.toml`, or a pre-schema one, declares
+    /// nothing; a tip or a file that cannot be read is an error, never
+    /// "declares nothing".
     pub fn scan_projects(
         views: &crate::views::Views,
         primary: &Path,
@@ -67,45 +59,56 @@ impl LiveDeclarations {
                 continue;
             }
             let store = views.store_handle(&*vcs, &dir)?;
-            let tips = views.store(&*vcs, &dir)?.branch_tips();
-            let at: Vec<crate::vcs::ContentAt<'_>> =
-                tips.iter().map(|tip| tip.tip.id().into()).collect();
-            let read = store.history().texts_in_each(&at, Manifest::FILE_NAME)?;
-            for (tip, text) in tips.iter().zip(read) {
-                let Some(text) = text else {
-                    continue;
+            live.take(project, &store, &views.store(&*vcs, &dir)?)?;
+        }
+        Ok(live)
+    }
+
+    /// Take in what the branches of `project` declare, where `seen` has them.
+    pub(crate) fn take(
+        &mut self,
+        project: &ProjectName,
+        store: &Store,
+        seen: &StoreView,
+    ) -> anyhow::Result<()> {
+        let tips = seen.branch_tips();
+        let at: Vec<crate::vcs::ContentAt<'_>> =
+            tips.iter().map(|tip| tip.tip.id().into()).collect();
+        let read = store.history().texts_in_each(&at, Manifest::FILE_NAME)?;
+        for (tip, text) in tips.iter().zip(read) {
+            let Some(text) = text else {
+                continue;
+            };
+            let Some(manifest) = Manifest::reads_at_commit(&text) else {
+                continue;
+            };
+            for (path, entry) in manifest.iter_entries() {
+                let declarers = self
+                    .declared
+                    .entry(path.to_string())
+                    .or_default()
+                    .entry(entry.branch.local_counterpart().as_str().to_owned())
+                    .or_default();
+                let declarer = Declarer {
+                    project: project.clone(),
+                    branch: tip.branch.clone(),
                 };
-                let Some(manifest) = Manifest::reads_at_commit(&text) else {
-                    continue;
-                };
-                for (path, entry) in manifest.iter_entries() {
-                    let declarers = live
-                        .declared
-                        .entry(path.to_string())
+                if !declarers.contains(&declarer) {
+                    declarers.push(declarer);
+                }
+                if let Some(history) = manifest.history_for(path) {
+                    self.histories
+                        .entry(path.clone())
                         .or_default()
-                        .entry(entry.branch.local_counterpart().as_str().to_owned())
-                        .or_default();
-                    let declarer = Declarer {
-                        project: project.clone(),
-                        branch: tip.branch.clone(),
-                    };
-                    if !declarers.contains(&declarer) {
-                        declarers.push(declarer);
-                    }
-                    if let Some(history) = manifest.history_for(path) {
-                        live.histories
-                            .entry(path.clone())
-                            .or_default()
-                            .push(RecordedHistory {
-                                project: project.clone(),
-                                branch: tip.branch.to_string(),
-                                history,
-                            });
-                    }
+                        .push(RecordedHistory {
+                            project: project.clone(),
+                            branch: tip.branch.to_string(),
+                            history,
+                        });
                 }
             }
         }
-        Ok(live)
+        Ok(())
     }
 
     /// The live weave branches that declare `branch` for `member`.
