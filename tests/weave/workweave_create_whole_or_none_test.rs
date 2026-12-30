@@ -304,7 +304,7 @@ fn a_post_checkout_can_run_an_rwv_that_changes_the_workweaves() {
 }
 
 /// Written while the files of the new checkouts are, by a filter of `lib`'s: the
-/// create has looked by then, and looks again before it writes.
+/// create has looked by then. It looks again, since the records moved too.
 #[cfg(unix)]
 #[test]
 fn a_lock_committed_in_the_parent_meanwhile_is_not_the_new_workweaves() {
@@ -324,7 +324,9 @@ fn a_lock_committed_in_the_parent_meanwhile_is_not_the_new_workweaves() {
     let script = format!(
         "#!/bin/sh\nunset $(git rev-parse --local-env-vars)\ncd '{}' || exit 1\n\
          if ! grep -q {after} rwv.lock; then\n  sed s/{pin}/{after}/ rwv.lock > saved && \
-         mv saved rwv.lock && git commit -qam 'a newer pin' >&2\nfi\nexec cat\n",
+         mv saved rwv.lock && git commit -qam 'a newer pin' >&2\n  \
+         git update-ref refs/heads/rwv-records \\\n    \
+         \"$(git commit-tree -p rwv-records -m moved 'rwv-records^{{tree}}')\"\nfi\nexec cat\n",
         project.display()
     );
     common::write_executable(&smudge, script);
