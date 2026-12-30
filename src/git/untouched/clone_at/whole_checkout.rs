@@ -5,7 +5,7 @@ use super::{
     spelled, store_path_in, walk, GitVcs, Part, Tells, Walked, LEADS,
 };
 use crate::git::untouched::{branch_in, checkout_state, output, record_of, stores, tips_of};
-use crate::git::{module_stores, VcsError};
+use crate::git::{commondir_target, module_stores, VcsError};
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
     AtCheckout, Bit, CheckoutSeen, CommitId, GoneRecord, LinkText, OnCommit, RawRefName, StoreSeen,
@@ -209,10 +209,12 @@ enum HeadWritten {
 }
 
 /// What the file says that git keeps the HEAD of the checkout at `folder` in. None is
-/// where git keeps it elsewhere, or the file isn't one that git writes.
+/// where git keeps it elsewhere, where the branch it names is another name of one, or
+/// where the file isn't one that git writes.
 fn head_written_in(folder: &Path) -> Result<Option<HeadWritten>, VcsError> {
     let record = leads_from(folder)?.map(|record| plain(&record));
-    let file = record.unwrap_or(store_path_in(folder)).join("HEAD");
+    let own = record.unwrap_or(store_path_in(folder));
+    let file = own.join("HEAD");
     if !metadata_of(&file)?.is_some_and(|meta| meta.is_file()) {
         return Ok(None);
     }
@@ -224,9 +226,22 @@ fn head_written_in(folder: &Path) -> Result<Option<HeadWritten>, VcsError> {
     Ok(match text.strip_prefix("ref: refs/heads/") {
         // What a store that keeps its refs in tables has there for older gits.
         Some(".invalid") => None,
-        Some(branch) => Some(HeadWritten::On(RawRefName::new(branch))),
+        Some(branch) => {
+            let store = commondir_target(&own).unwrap_or(own);
+            let leads = leads_on(&store.join("refs/heads").join(branch));
+            (!leads).then(|| HeadWritten::On(RawRefName::new(branch)))
+        }
         None => CommitId::parse(text).ok().map(HeadWritten::Lone),
     })
+}
+
+/// Whether the ref in `file` may be another name of one. Such a one is never packed.
+fn leads_on(file: &Path) -> bool {
+    file.is_symlink()
+        || match std::fs::read(file) {
+            Ok(text) => text.starts_with(b"ref:"),
+            Err(e) => !is_absent(&e),
+        }
 }
 
 /// A read-only file that is tracked is there only where all of them are.

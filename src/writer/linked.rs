@@ -910,7 +910,13 @@ mod tests {
                 git(at, &["checkout", "-q", "-b", new]);
                 let on = writer.untouched.head_in(at).unwrap();
                 assert_eq!(on, (name.clone(), Some(commit.clone())), "{storage:?}");
+                let alias = ["symbolic-ref", "refs/heads/alias"];
+                git(at, &[&alias[..], &[&format!("refs/heads/{new}")]].concat());
+                git(at, &["checkout", "-q", "alias"]);
+                let on = writer.untouched.head_in(at).unwrap();
+                assert_eq!(on, (name.clone(), Some(commit.clone())), "{storage:?}");
                 git(at, &["checkout", "-q", "--detach"]);
+                git(at, &["symbolic-ref", "-d", "refs/heads/alias"]);
                 git(at, &["branch", "-q", "-D", new]);
                 git(at, &["symbolic-ref", "HEAD", &format!("refs/heads/{new}")]);
                 let on = writer.untouched.head_in(at).unwrap();
