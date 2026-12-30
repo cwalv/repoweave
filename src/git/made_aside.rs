@@ -95,7 +95,11 @@ impl MakesCommits for GitVcs {
     }
 
     fn has_hook(&self, hook: &Hook) -> Result<bool, VcsError> {
-        let [hooks] = hooks_named(&hook.at.0, [hook.call.name()])?;
+        let (dir, name) = (&hook.at.0, hook.call.name());
+        if super::lists_hooks() == Some(true) {
+            return Ok(listed_for(dir, name)?.iter().any(|one| one.is_on()));
+        }
+        let [hooks] = hooks_named(dir, [name])?;
         Ok(hooks.are_any())
     }
 
@@ -177,17 +181,42 @@ fn hooks_named<const N: usize>(dir: &Path, asked: [&str; N]) -> Result<[Hooks; N
     Ok(hooks)
 }
 
-fn set_for(dir: &Path, hook: &str) -> Result<Vec<String>, VcsError> {
+/// One that git lists for a hook.
+enum Listed {
+    File,
+    /// By the name that git's configuration has for it.
+    Set(String),
+}
+
+impl Listed {
+    fn is_on(&self) -> bool {
+        let is_off =
+            |name: &str| name.starts_with("disabled\t") || name.starts_with("event-disabled\t");
+        !matches!(self, Self::Set(name) if is_off(name))
+    }
+}
+
+fn listed_for(dir: &Path, hook: &str) -> Result<Vec<Listed>, VcsError> {
     let args = ["hook", "list", "-z", "--show-scope", hook];
     let listed = GitVcs::run_or_absent(args, dir, Absent::Hook)?.unwrap_or_default();
-    // A file is listed too, but has no scope.
-    let set = listed
-        .split_terminator('\0')
-        .filter_map(|of| of.split_once('\t'));
-    let is_off =
-        |name: &str| name.starts_with("disabled\t") || name.starts_with("event-disabled\t");
-    let on = set.map(|(_, name)| name).filter(|name| !is_off(name));
-    Ok(on.map(str::to_owned).collect())
+    let listed = listed.split_terminator('\0').map(|of| {
+        // Only what is set has a scope.
+        of.split_once('\t')
+            .map_or(Listed::File, |(_, name)| Listed::Set(name.to_owned()))
+    });
+    Ok(listed.collect())
+}
+
+fn set_for(dir: &Path, hook: &str) -> Result<Vec<String>, VcsError> {
+    if super::lists_hooks() == Some(false) {
+        return Ok(Vec::new());
+    }
+    let on = listed_for(dir, hook)?.into_iter().filter(Listed::is_on);
+    let set = on.filter_map(|one| match one {
+        Listed::Set(name) => Some(name),
+        Listed::File => None,
+    });
+    Ok(set.collect())
 }
 
 impl Hooks {

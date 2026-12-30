@@ -1849,7 +1849,6 @@ impl Run<'_, '_> {
         }
         let turning = steps.turns.iter().map(|turn| turn.at.clone());
         steps.linked.extend(turning);
-        self.in_their_checkouts(&steps.moving(), &steps.linked)?;
         Ok(steps)
     }
 

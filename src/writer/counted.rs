@@ -285,7 +285,7 @@ mod tests {
     }
 
     #[test]
-    fn to_lay_a_checkout_starts_eight_gits_at_most() {
+    fn to_lay_a_checkout_starts_eight_gits_at_most_and_one_for_each_it_is_compared_with() {
         let counted = Counted::new(Size { stores: 1, refs: 1 }, &[]);
         let gits = counted.gits("lays");
         // A run asks once which git it has.
@@ -293,11 +293,41 @@ mod tests {
             let effects = ["have the store keep a new checkout", "write its files"];
             effects.contains(&doing.as_str()) && args != "version"
         };
-        let laid: Vec<_> = gits.iter().filter(lays).collect();
-        let adds = |(_, args): &&&Started| args.contains("worktree add");
-        let checkouts = laid.iter().filter(adds).count();
-        assert!(checkouts > 1, "{gits:#?}");
-        assert!(laid.len() <= 8 * checkouts, "{laid:#?}");
+        let laid: Vec<&Started> = gits.iter().filter(lays).collect();
+        let adds = |(_, args): &&Started| args.contains("worktree add");
+        let starts = laid.iter().enumerate().filter(|(_, one)| adds(one));
+        let mut starts: Vec<usize> = starts.map(|(n, _)| n).collect();
+        assert!(starts.len() > 1, "{gits:#?}");
+        starts.push(laid.len());
+        // The store has two before.
+        for (others, of) in (2..).zip(starts.windows(2)) {
+            let one = &laid[of[0]..of[1]];
+            let compares = |(_, args): &&&Started| args.starts_with("hash-object");
+            let compared = one.iter().filter(compares).count();
+            assert!(compared <= others, "{one:#?}");
+            assert!(one.len() - compared <= 8, "{one:#?}");
+        }
+    }
+
+    #[test]
+    fn under_its_claims_a_checkout_that_comes_is_asked_for_its_hook_and_its_branch_for_users() {
+        let counted = Counted::new(Size { stores: 1, refs: 1 }, &[]);
+        let gits = counted.gits("lays");
+        let of = |gits: &[Started], what: &str| {
+            let looks = gits.iter().filter(|(doing, _)| doing == LOOKS);
+            looks.filter(|(_, args)| args.contains(what)).count()
+        };
+        let checkouts = gits
+            .iter()
+            .filter(|(_, args)| args.contains("worktree add"));
+        let hooks = of(&gits, "hook list") + of(&gits, "hooks/post-checkout");
+        assert_eq!(hooks, checkouts.count(), "{gits:#?}");
+        // By the plan, once all is claimed, and once git has the branch locked.
+        assert_eq!(of(&gits, "core.worktree"), 3, "{gits:#?}");
+        let prepared = |(doing, _): &Started| doing == "prepare the refs";
+        let after = &gits[gits.iter().rposition(prepared).unwrap()..];
+        assert_eq!(of(after, "core.worktree"), 1, "{after:#?}");
+        assert_eq!(of(after, "symbolic-ref"), 0, "{after:#?}");
     }
 
     #[test]

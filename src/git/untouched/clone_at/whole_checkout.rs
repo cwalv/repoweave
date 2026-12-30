@@ -121,7 +121,11 @@ impl WholeCheckouts for GitVcs {
     }
 
     fn head_in(&self, folder: &Path) -> Result<(Option<RawRefName>, Option<CommitId>), VcsError> {
-        let branch = branch_in(folder)?;
+        let branch = match head_written_in(folder)? {
+            Some(HeadWritten::Lone(commit)) => return Ok((None, Some(commit))),
+            Some(HeadWritten::On(branch)) => Some(branch),
+            None => branch_in(folder)?,
+        };
         let args = ["rev-parse", "--verify", "-q", "HEAD"];
         let head = output(&args, folder, &[])?;
         if !head.status.success() {
@@ -197,6 +201,32 @@ impl WholeCheckouts for GitVcs {
         }
         Ok(waiting)
     }
+}
+
+enum HeadWritten {
+    Lone(CommitId),
+    On(RawRefName),
+}
+
+/// What the file says that git keeps the HEAD of the checkout at `folder` in. None is
+/// where git keeps it elsewhere, or the file isn't one that git writes.
+fn head_written_in(folder: &Path) -> Result<Option<HeadWritten>, VcsError> {
+    let record = leads_from(folder)?.map(|record| plain(&record));
+    let file = record.unwrap_or(store_path_in(folder)).join("HEAD");
+    if !metadata_of(&file)?.is_some_and(|meta| meta.is_file()) {
+        return Ok(None);
+    }
+    let text = std::fs::read_to_string(&file).map_err(read_failed(&file))?;
+    let text = text.trim_end();
+    if text.is_empty() {
+        return Err(VcsError::unreadable(&file, "it's empty"));
+    }
+    Ok(match text.strip_prefix("ref: refs/heads/") {
+        // What a store that keeps its refs in tables has there for older gits.
+        Some(".invalid") => None,
+        Some(branch) => Some(HeadWritten::On(RawRefName::new(branch))),
+        None => CommitId::parse(text).ok().map(HeadWritten::Lone),
+    })
 }
 
 /// A read-only file that is tracked is there only where all of them are.

@@ -144,11 +144,20 @@ pub(crate) fn ref_storages() -> Vec<&'static [&'static str]> {
     storages
 }
 
+/// Whether the git here lists what it would run for a hook, those that its
+/// configuration defines among them. None is where its release isn't known.
+fn lists_hooks() -> Option<bool> {
+    match git_reading() {
+        GitReading::Release { release, .. } => Some(*release >= (2, 54)),
+        _ => None,
+    }
+}
+
 /// Whether the installed git runs hooks that its configuration defines: what a
 /// test holds of one goes through here, so an older git skips that part.
 #[cfg(test)]
 pub(crate) fn runs_hooks_of_its_config() -> bool {
-    let runs = matches!(git_reading(), GitReading::Release { release, .. } if *release >= (2, 54));
+    let runs = lists_hooks() == Some(true);
     if !runs {
         crate::report_skip("git before 2.54 runs no hook that its configuration defines");
     }

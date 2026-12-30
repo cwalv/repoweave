@@ -892,6 +892,38 @@ mod tests {
     }
 
     #[test]
+    fn what_a_checkout_is_on_is_as_git_says_and_a_head_with_no_text_is_named() {
+        for storage in crate::git::ref_storages() {
+            let dir = crate::tempdir().unwrap();
+            let weave = Weave::make(&dir.path().join("weave"), storage);
+            let b = weave.dir.join("b");
+            let linked = weave.dir.join("beside");
+            git(&b, &["worktree", "add", "-q", "--detach", "../beside"]);
+            let commit = CommitId::parse(&git(&b, &["rev-parse", "HEAD"])).unwrap();
+            let writer = weave.writer();
+            for at in [&linked, &b] {
+                git(at, &["checkout", "-q", "--detach"]);
+                let on = writer.untouched.head_in(at).unwrap();
+                assert_eq!(on, (None, Some(commit.clone())), "{storage:?}");
+                let new = if at == &b { "a/new" } else { "a/newer" };
+                let name = Some(RawRefName::new(new));
+                git(at, &["checkout", "-q", "-b", new]);
+                let on = writer.untouched.head_in(at).unwrap();
+                assert_eq!(on, (name.clone(), Some(commit.clone())), "{storage:?}");
+                git(at, &["checkout", "-q", "--detach"]);
+                git(at, &["branch", "-q", "-D", new]);
+                git(at, &["symbolic-ref", "HEAD", &format!("refs/heads/{new}")]);
+                let on = writer.untouched.head_in(at).unwrap();
+                assert_eq!(on, (name, None), "{storage:?}");
+            }
+            let record = writer.untouched.record_of(&linked).unwrap().unwrap();
+            std::fs::write(record.join("HEAD"), "").unwrap();
+            let unread = writer.untouched.head_in(&linked).unwrap_err().to_string();
+            assert!(unread.contains("HEAD"), "{unread}");
+        }
+    }
+
+    #[test]
     fn a_checkout_that_was_made_is_on_record_as_settled() {
         use crate::manifest::Role;
         use crate::settle::{settle_moved, Moved};
