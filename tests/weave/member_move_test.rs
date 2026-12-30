@@ -426,6 +426,49 @@ fn a_hook_may_itself_change_the_other_project() {
     assert!(tools.contains("recurse-submodules = false"), "{tools}");
 }
 
+#[test]
+fn a_post_commit_hook_that_fails_in_either_project_is_named_once_both_are_written() {
+    for fails in SIDES {
+        let w = weave();
+        let said = |project: &str| w.ws.join(format!("said-{project}"));
+        for project in SIDES {
+            let subjects: String = SIDES
+                .map(|side| project_dir(&w.ws, side))
+                .map(|dir| format!("git -C '{}' log -1 --format=%s\n", dir.display()))
+                .concat();
+            let status = if project == fails { 7 } else { 0 };
+            let does = format!(
+                "unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE\n{{ {subjects}}} >> '{}'\nexit {status}",
+                said(project).display()
+            );
+            hook(&w, project, "post-commit", &does);
+        }
+
+        let out = cli::run(&["member", "move", &w.member, "--to", "tools"], &w.ws);
+
+        let told = cli::describe(&out);
+        assert_eq!(out.status.code(), Some(0), "{fails}: {told}");
+        moved(&w);
+        for project in SIDES {
+            let both = std::fs::read_to_string(said(project)).unwrap();
+            let both: Vec<&str> = both.lines().collect();
+            let of = |verb: &str, other: &str| format!("member move {} {verb} {other}", w.member);
+            assert_eq!(
+                both,
+                [of("to", "tools"), of("from", "app")],
+                "{fails}: {told}"
+            );
+        }
+        let no = "its post-commit hook ended with exit status: 7; what the command did stands";
+        let named: Vec<&str> = told.lines().filter(|line| line.contains(no)).collect();
+        assert_eq!(named.len(), 1, "{fails}: {told}");
+        let dir = project_dir(&w.ws, fails).display().to_string();
+        assert!(named[0].contains(&dir), "{fails}: {told}");
+        let again = format!("git -C {dir} hook run");
+        assert!(told.contains(&again), "{fails}: {told}");
+    }
+}
+
 const UNCOMMITTED: repoweave::refusal::RefusalKind =
     repoweave::refusal::RefusalKind::MemberEntryUncommitted;
 

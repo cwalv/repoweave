@@ -63,7 +63,7 @@ mod tests {
                 store,
                 branch: RawRefName::new(self.branch),
             };
-            draft.brings(self.at.clone(), branch, new, WriteBit::Writable);
+            draft.brings(self.at.clone(), branch, new, WriteBit::Writable, &[]);
         }
     }
 

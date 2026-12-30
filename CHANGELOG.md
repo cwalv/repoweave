@@ -193,6 +193,8 @@ the line that makes both commits, which is the same command again.
   nothing back, and says for each project whether it lists the member.
 - If the member's entry in the source's `rwv.toml` has a change that isn't committed, the move is
   refused as `member-entry-uncommitted`. The committed entry went over, and the change was lost.
+- A `post-commit` hook of either project runs once both are written. One that fails is named with
+  the line that runs it again, and the exit status stays 0; it was said nowhere.
 - Where the folder of either project is a link to a repository elsewhere, or its repository has no
   commit yet, the command is refused and nothing changes.
 

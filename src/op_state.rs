@@ -1,7 +1,7 @@
 //! Op-state files: multi-workspace operation tracking for the verbs that stop
 //! and resume (`sync`, `land`, `pull`, `update --remote`, `cherry-pick`, `adopt`).
 //!
-//! # Schema v9 (no back-compat with v8)
+//! # Schema (no back-compat; `OP_RECORD_SCHEMA` numbers it)
 //!
 //! A record carries its `schema`. One that carries another, or none, or that
 //! does not read whole, is refused by every reader, naming the rwv that wrote
