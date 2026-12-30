@@ -25,7 +25,7 @@ Committed rwv.toml
 Set enabled = false for the integration vscode-workspace
 $ rwv member remove github/acme/lib
 target: project app (.rwv-active)
-Committed rwv.toml, rwv.lock
+Committed rwv.lock, rwv.toml
 Removed 'github/acme/lib' from manifest
 The clone at '<sandbox>/ws/github/acme/lib' stays on disk, where `rwv doctor --all` reports it as orphaned-clone; `rwv member remove github/acme/lib --delete` removes it
 $ git add README.md
