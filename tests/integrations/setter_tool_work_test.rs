@@ -119,8 +119,10 @@ impl Weave {
 
     /// How many entries the project's store keeps, one of each plan that rwv wrote.
     fn entries(&self) -> usize {
-        let log = self.git(&["reflog", "show", "refs/rwv/entries/log"]);
-        log.lines().count()
+        let log = self.project().join(".git/logs/refs/rwv/entries/log");
+        let log = std::fs::read_to_string(log).unwrap_or_default();
+        eprintln!("LOG {log}");
+        log.lines().filter(|line| line.contains("\"verb\"")).count()
     }
 
     fn commits(&self) -> usize {
