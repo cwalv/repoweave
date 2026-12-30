@@ -957,8 +957,8 @@ impl Run<'_, '_> {
             let mut ends = [&it.sides.from, &it.sides.to].into_iter().flatten();
             ends.any(Content::is_by_digest) || !it.makes.is_empty()
         };
-        let any_is_told = laid.files.iter().any(is_told)
-            || laid.clones.iter().any(|it| !it.makes.is_empty());
+        let any_is_told =
+            laid.files.iter().any(is_told) || laid.clones.iter().any(|it| !it.makes.is_empty());
         if any_is_told || !laid.linked.is_empty() {
             let stores = laid.linked.iter().map(|it| self.store_now(it, &laid.id));
             self.say_it_lays(&laid.id, &asides, stores.collect())?;
