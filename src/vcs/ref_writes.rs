@@ -2,7 +2,7 @@
 //! refuses in the first, and between the two nothing has moved and nobody else
 //! can move them.
 
-use super::{CommitId, VcsError};
+use super::{CommitId, OnCommit, VcsError};
 use crate::whose::change::{CheckoutAt, RefAt, StoreAt};
 use crate::writer::effects::Numbered;
 use serde::{Deserialize, Serialize};
@@ -117,14 +117,27 @@ pub trait RefWrites: StandingRefs {
     /// what is held there, with the folders that have them.
     fn kept_in(&self, store: &StoreAt, refs: &[RefAt]) -> Vec<PathBuf>;
 
-    /// The files, and their folders, of all that is held in `store` and that no
-    /// branch and none of `from` leads to, where any of `to` lies in one of its own.
+    /// The files, and their folders, of all that is held in `store`, that no branch
+    /// and none of `from` leads to and that isn't packed.
     fn new_object_files(
         &self,
         store: &StoreAt,
-        to: &BTreeSet<CommitId>,
         from: &BTreeSet<CommitId>,
     ) -> Result<Vec<PathBuf>, VcsError>;
+
+    /// Whether what says where the checkout at `at` is has no text, which the VCS
+    /// can't read and which it's asked nothing about.
+    fn has_empty_head(&self, at: &CheckoutAt) -> bool;
+
+    /// Have the checkout at `at` be `on` that, by no log.
+    fn fill_head(&self, by: &Numbered, at: &CheckoutAt, on: &OnCommit) -> Result<(), VcsError>;
+
+    /// Whether the ref of [`prepare_to_hold`](Self::prepare_to_hold) has no text.
+    fn has_empty_log(&self, store: &StoreAt) -> bool;
+
+    /// Have that ref on the last commit its log has and `store` too, or have none:
+    /// whether there was one.
+    fn mend_log(&self, by: &Numbered, store: &StoreAt) -> Result<bool, VcsError>;
 
     /// Whether `process`, which ran on this machine, runs no more.
     fn ended(&self, process: &Process) -> bool;

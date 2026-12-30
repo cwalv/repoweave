@@ -394,7 +394,7 @@ pub(super) mod tests {
             state
         }
 
-        fn name(&self) -> String {
+        pub(in crate::writer) fn name(&self) -> String {
             git(&self.at.0, &["rev-parse", "--abbrev-ref", "HEAD"])
         }
     }

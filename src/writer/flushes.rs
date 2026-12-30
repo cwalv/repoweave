@@ -6,8 +6,9 @@ use super::aside::Aside;
 use super::checkouts::pieces_of;
 use super::clones;
 use super::entry::Entry;
-use super::{aside_of_file, checkout_of, disk, Piece, Run};
+use super::{aside_of_file, checkout_of, disk, refused, Outcome, Piece, Run};
 use crate::plan::clones::OfClone;
+use crate::vcs::OnCommit;
 use crate::whose::change::{CheckoutAt, RefAt, StoreAt};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -106,25 +107,20 @@ impl Run<'_, '_> {
         Ok(all)
     }
 
-    /// The objects of what `entry` leads to in `store` that git wrote each to a file
-    /// of its own, which it doesn't flush. Linux flushes a file system whole.
+    /// The objects this run made in `store`, each of which git wrote to a file of its
+    /// own and doesn't flush. What lay there before is whoever's that made it. Linux
+    /// flushes a file system whole.
     fn new_objects(&self, store: &StoreAt, entry: &Entry) -> Result<Vec<PathBuf>, String> {
-        if cfg!(target_os = "linux") {
+        if cfg!(target_os = "linux") || !self.made_in.borrow().contains(store) {
             return Ok(Vec::new());
         }
         let pieces = entry.pieces();
-        let leads = pieces.iter().filter_map(Piece::leads);
-        let leads = leads.filter(|(at, _)| at.store() == store);
-        let to: BTreeSet<_> = leads.filter_map(|(_, to)| to.cloned()).collect();
         let from = pieces.iter().filter_map(|piece| match piece {
             Piece::Ref(it, _) if it.at.store() == store => it.from.clone(),
             Piece::Head(it, _) if it.at.store() == store => Some(it.from.commit.clone()),
             _ => None,
         });
-        let new = self
-            .writer
-            .refs
-            .new_object_files(store, &to, &from.collect());
+        let new = self.writer.refs.new_object_files(store, &from.collect());
         new.map_err(|e| format!("{e:#}"))
     }
 
@@ -193,6 +189,56 @@ impl Run<'_, '_> {
         all
     }
 
+    /// Git takes a checkout whose HEAD is empty for none, and a store with it. It writes
+    /// that file without a flush, and no person leaves it empty.
+    pub(super) fn fill_heads(&self, entry: &Entry) -> Outcome<()> {
+        let refs = self.writer.refs;
+        for piece in entry.pieces() {
+            let (at, stood) = match &piece {
+                Piece::Head(it, at) => (at, it.from.clone()),
+                Piece::Linked(it) if !it.is_taken_away() => {
+                    let commit = it.on().commit.clone();
+                    let laid_on = OnCommit {
+                        branch: None,
+                        commit,
+                    };
+                    (&it.sides.at, laid_on)
+                }
+                _ => continue,
+            };
+            let is_ours = !entry.head.is_elsewhere(&at.0, &self.entries.root);
+            if is_ours && refs.has_empty_head(at) {
+                let filled = self.effects.make("fill a HEAD that was emptied", |by| {
+                    refs.fill_head(by, at, &stood)
+                });
+                filled.map_err(|e| refused(format!("{at}: {e:#}")))?;
+                eprintln!("{at}: its HEAD was empty, as a power cut can leave it");
+            }
+        }
+        Ok(())
+    }
+
+    /// The ref that holds what entries need is rwv's alone, and no store is closed for
+    /// it.
+    pub(super) fn mend_logs(&self) -> Outcome<()> {
+        let refs = self.writer.refs;
+        for claim in &self.held.borrow().0 {
+            let store = StoreAt(claim.path().parent().unwrap_or(Path::new("")).to_path_buf());
+            if !refs.has_empty_log(&store) {
+                continue;
+            }
+            let mended = self.effects.make("mend what holds the commits", |by| {
+                refs.mend_log(by, &store)
+            });
+            let how = match mended.map_err(|e| refused(format!("{store}: {e:#}")))? {
+                true => "it was set from its log",
+                false => "it is begun anew, and no run before can be taken back",
+            };
+            eprintln!("{store}: rwv's own ref there was empty, as a power cut can leave it; {how}");
+        }
+        Ok(())
+    }
+
     fn moved_with_clone(&self, it: &OfClone) -> BTreeSet<PathBuf> {
         let mut all = BTreeSet::new();
         let untouched = self.writer.untouched;
@@ -229,14 +275,14 @@ fn aside_of(piece: &Piece, id: &str) -> Option<Aside> {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+pub(super) mod tests {
     use crate::durable_file::SEES_FLUSHES;
     use crate::plan::{Change, OfCheckout, Plan};
     use crate::writer::effects::Watch;
     use crate::writer::entry::DIR;
     use crate::writer::heads::tests::{Stage, Way as Turn};
-    use crate::writer::on_disk::sample::{made, Kind, Weave};
-    use crate::writer::CLAIM;
+    use crate::writer::on_disk::sample::{git, made, Kind, Side, Weave};
+    use crate::writer::{Way, CLAIM};
     use std::cell::{Cell, RefCell};
     use std::collections::{BTreeMap, BTreeSet};
     use std::ffi::OsString;
@@ -303,8 +349,10 @@ mod tests {
 
     /// Where a kill ends a run whose entry stands.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    enum Cut {
-        BeforeAnyMove,
+    pub(in crate::writer) enum Cut {
+        /// The effect of that name for the so many-th time.
+        After(&'static str, usize),
+        AfterEffect(usize),
         /// With all of it moved, and none of that on the disk.
         BeforeItsEnd,
     }
@@ -345,6 +393,12 @@ mod tests {
         is_aside(at) && name(at) == ".gitignore"
     }
 
+    /// Linux has all of a file system on the disk at once, and nobody asks which
+    /// objects are new.
+    fn goes_unnamed(at: &Path) -> bool {
+        cfg!(target_os = "linux") && has(at, "objects")
+    }
+
     /// Whether `at` is the writer's or git's own to have before an entry stands.
     fn may_come_first(at: &Path) -> bool {
         is_aside(at)
@@ -360,9 +414,11 @@ mod tests {
     /// the end.
     fn may_be_cut(at: &Path) -> bool {
         let is_gits = has(at, "logs") || has(at, "objects") || name(at) == "HEAD";
-        let is_lock = has(at, "refs") || ["HEAD.lock", "packed-refs.lock"].contains(&&*name(at));
+        let of_refs = ["HEAD.lock", "packed-refs.lock", "packed-refs.new"];
+        let is_lock = of_refs.contains(&&*name(at))
+            || has(at, "refs") && at.extension().is_some_and(|end| end == "lock");
         let waits = is_aside(at) && !has(at, "old") || at.ends_with("old/index");
-        is_gits || waits || is_lock && at.extension().is_some_and(|end| end == "lock")
+        is_gits || waits || is_lock
     }
 
     impl InOrder {
@@ -445,6 +501,28 @@ mod tests {
             }
         }
 
+        fn dies(&self) -> ! {
+            self.cut.take();
+            std::panic::resume_unwind(Box::new("cut"))
+        }
+
+        /// Leave each file as it was when it was last on the disk, and one that never
+        /// was with no text.
+        fn cut_power(&self) {
+            self.look();
+            for (at, is) in self.last.borrow().iter() {
+                if is.is_folder() || self.is_safe_text(is) {
+                    continue;
+                }
+                let safe = self.safe.borrow();
+                let text = match safe.get(&is.inode).map(|safe| &safe.holds) {
+                    Some(Holds::Text(text)) => text.clone(),
+                    _ => Vec::new(),
+                };
+                rewrite(at, &text);
+            }
+        }
+
         fn fault(&self, why: String) {
             self.faults.borrow_mut().insert(why);
         }
@@ -471,7 +549,8 @@ mod tests {
                 (Stands::NotYet, true) => {
                     self.stands.set(Stands::Entry);
                     for (at, is) in &now {
-                        if !is_passing(at) && !is.is_folder() && !self.is_safe_text(is) {
+                        let is_asked = !is_passing(at) && !goes_unnamed(at) && !is.is_folder();
+                        if is_asked && !self.is_safe_text(is) {
                             self.fault(format!(
                                 "before the entry: {} isn't on the disk",
                                 named(at)
@@ -508,7 +587,8 @@ mod tests {
             self.stands.set(Stands::Ended);
             for (at, is) in self.last.borrow().iter() {
                 let folder_of_locks = is.is_folder() && self.differs_by_what_passes(is);
-                if !is_passing(at) && !is_ignores(at) && !folder_of_locks && !self.is_safe(is) {
+                let is_asked = !is_passing(at) && !is_ignores(at) && !goes_unnamed(at);
+                if is_asked && !folder_of_locks && !self.is_safe(is) {
                     let at = at.strip_prefix(&self.root).unwrap().display();
                     self.fault(format!("the entry closes, and {at} isn't on the disk"));
                 }
@@ -529,7 +609,6 @@ mod tests {
             SEES_FLUSHES.with(|all| all.replace(Some(Rc::new(sees))));
             deed(self.as_ref());
             SEES_FLUSHES.with(|all| all.replace(None));
-            assert_ne!(self.stands.get(), Stands::NotYet, "no entry was seen");
             self.faults.take().into_iter().collect()
         }
     }
@@ -537,14 +616,12 @@ mod tests {
     impl Watch for InOrder {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
             self.look();
-            let is_there = match self.cut.get() {
-                Some(Cut::BeforeAnyMove) => true,
-                Some(Cut::BeforeItsEnd) => what == "make what holds the commits",
-                None => false,
-            };
-            if is_there && self.stands.get() == Stands::Entry {
-                self.cut.take();
-                std::panic::resume_unwind(Box::new("cut"));
+            let is_its_end = what == "make what holds the commits";
+            if self.cut.get() == Some(Cut::BeforeItsEnd)
+                && is_its_end
+                && self.stands.get() == Stands::Entry
+            {
+                self.dies();
             }
             let closes = ["hold them", "remove the entry"].contains(&what);
             if closes && self.stands.get() == Stands::Entry {
@@ -556,8 +633,16 @@ mod tests {
             self.what.replace(what.to_owned());
         }
 
-        fn after(&self, _: usize) {
+        fn after(&self, n: usize) {
             self.look();
+            match self.cut.get() {
+                Some(Cut::After(what, nth)) if *self.what.borrow() == what => match nth {
+                    1 => self.dies(),
+                    _ => self.cut.set(Some(Cut::After(what, nth - 1))),
+                },
+                Some(Cut::AfterEffect(at)) if at == n => self.dies(),
+                _ => {}
+            }
         }
     }
 
@@ -566,6 +651,7 @@ mod tests {
         sees.during(|watch| {
             let went = weave.watched(watch).write(plan, &weave.typed(verb));
             went.this.unwrap().unwrap();
+            assert_ne!(sees.stands.get(), Stands::NotYet, "no entry was seen");
         })
     }
 
@@ -592,6 +678,146 @@ mod tests {
         })
     }
 
+    fn rewrite(at: &Path, text: &[u8]) {
+        use std::os::unix::fs::PermissionsExt;
+        let had = at.metadata().unwrap().permissions();
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::write(at, text).unwrap();
+        std::fs::set_permissions(at, had).unwrap();
+    }
+
+    /// Whether `plan` came as far as the cut. Then the power went, with the texts at
+    /// `empties` too, and the next command has brought all to one side.
+    pub(in crate::writer) fn ends_on_one_side(
+        weave: &Weave,
+        plan: &Plan,
+        cut: Cut,
+        empties: &[PathBuf],
+    ) -> bool {
+        let sees = InOrder::new(weave, plan);
+        sees.cut.set(Some(cut));
+        let through = Cell::new(false);
+        sees.during(|watch| {
+            let writer = weave.watched(watch);
+            let write = || writer.write(plan, &weave.typed("write"));
+            let write = std::panic::catch_unwind(std::panic::AssertUnwindSafe(write));
+            through.set(write.is_ok());
+        });
+        if through.get() {
+            return false;
+        }
+        while !weave.left_by_git().is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        sees.cut_power();
+        for at in empties {
+            assert!(!std::fs::read(at).unwrap().is_empty(), "{cut:?}: {at:?}");
+            rewrite(at, b"");
+        }
+        let next = weave.next(&weave.writer());
+        assert!(next.this.is_ok(), "{cut:?}: {next:?}");
+        let sides = weave.sides_of(plan.changes());
+        let is_one = sides.iter().all(|side| *side == sides[0]);
+        assert!(
+            is_one && matches!(sides[0], Side::From | Side::To),
+            "{cut:?}: {sides:?}"
+        );
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{cut:?}");
+        true
+    }
+
+    #[test]
+    fn what_was_staged_outlives_a_power_cut_that_empties_the_new_index() {
+        let (_dir, weave) = made();
+        let member = weave.member().0;
+        std::fs::write(member.join("staged"), "staged").unwrap();
+        git(&member, &["add", "staged"]);
+        let index = weave.store("a").0.join("worktrees/member/index");
+        let plan = weave.plan_of_all(&[Kind::Checkout]);
+        let cut = Cut::After("put git's file in its place", 1);
+        assert!(ends_on_one_side(&weave, &plan, cut, &[index]));
+        let staged = git(&member, &["diff", "--cached", "--name-only"]);
+        assert_eq!(staged, "staged");
+    }
+
+    #[test]
+    fn a_checkout_whose_head_a_power_cut_empties_is_put_on_its_branch_all_the_same() {
+        for is_linked in [false, true] {
+            let (_dir, weave) = made();
+            let stage = Stage::of(&weave, is_linked);
+            stage.set(Turn::ToAnother);
+            let plan = weave.plan(|draft| stage.switches(Turn::ToAnother, draft));
+            let head = match is_linked {
+                true => weave.store("a").0.join("worktrees/member/HEAD"),
+                false => weave.store("b").0.join("HEAD"),
+            };
+            let sees = InOrder::new(&weave, &plan);
+            let cut = Cut::After("have a checkout on its branch or commit", 1);
+            sees.cut.set(Some(cut));
+            sees.during(|watch| {
+                let writer = weave.watched(watch);
+                let write = || writer.write(&plan, &weave.typed("write"));
+                let write = std::panic::catch_unwind(std::panic::AssertUnwindSafe(write));
+                assert!(write.is_err(), "it got through");
+            });
+            sees.cut_power();
+            assert_eq!(std::fs::read(&head).unwrap(), b"");
+            let entry = weave.writer().open().unwrap().entries.remove(0);
+            let ended = weave.writer().end_open_in(&entry.head.needs).unwrap();
+            assert_eq!(ended[0].way, Way::On, "{ended:?}");
+            assert_eq!(stage.name(), "other");
+        }
+    }
+
+    /// Before an entry stands nothing leads back to this ref but its own log.
+    #[test]
+    fn a_store_stays_open_where_a_power_cut_empties_the_ref_that_holds_what_entries_need() {
+        for has_its_log in [true, false] {
+            let (_dir, weave) = made();
+            weave.next(&weave.writer()).this.unwrap();
+            let store = weave.store("a").0;
+            let [log, ref_itself] =
+                ["logs/", ""].map(|of| store.join(format!("{of}refs/rwv/entries/log")));
+            let held = std::fs::read(&ref_itself).unwrap();
+            rewrite(&ref_itself, b"");
+            if !has_its_log {
+                std::fs::remove_file(&log).unwrap();
+            }
+            let went = weave.next(&weave.writer()).this.unwrap().unwrap();
+            assert!(went.kept.is_ok(), "{went:?}");
+            assert_ne!(std::fs::read(&ref_itself).unwrap(), held);
+            let kept = weave.writer().finished(&weave.store("a")).unwrap();
+            assert_eq!(kept.len(), if has_its_log { 2 } else { 1 });
+            git(&store, &["fsck", "--strict"]);
+        }
+    }
+
+    /// The others a cut could empty: a branch, the locks, the entry and what holds it.
+    #[test]
+    fn a_power_cut_at_a_few_effects_leaves_all_on_one_side() {
+        for (kind, cut) in [
+            (Kind::Ref, Cut::After("hold them", 1)),
+            (Kind::Ref, Cut::After("write the entry", 1)),
+            (Kind::Ref, Cut::After("move the refs", 1)),
+            (Kind::Ref, Cut::After("remove the entry", 1)),
+            (Kind::Checkout, Cut::After("write the entry", 1)),
+            (Kind::Checkout, Cut::After("have it know the new files", 1)),
+            (Kind::Config, Cut::After("lock git's file", 1)),
+            (Kind::Config, Cut::After("put git's file in its place", 1)),
+            (
+                Kind::Linked,
+                Cut::After("bring the checkout to its place", 1),
+            ),
+        ] {
+            let (_dir, weave) = made();
+            let plan = weave.plan_of_all(&[kind]);
+            assert!(
+                ends_on_one_side(&weave, &plan, cut, &[]),
+                "{kind:?}: {cut:?}"
+            );
+        }
+    }
+
     fn none(mut faults: BTreeMap<String, Vec<String>>) {
         faults.retain(|_, faults| !faults.is_empty());
         assert!(faults.is_empty(), "{faults:#?}");
@@ -612,7 +838,7 @@ mod tests {
     #[test]
     fn a_kill_leaves_the_order_of_what_is_on_the_disk_to_the_next_command() {
         let mut faults = BTreeMap::new();
-        for cut in [Cut::BeforeAnyMove, Cut::BeforeItsEnd] {
+        for cut in [Cut::After("write the entry", 1), Cut::BeforeItsEnd] {
             let (_dir, weave) = made();
             let plan = weave.plan_of_all(Kind::ALL);
             faults.insert(format!("{cut:?}"), cut_and_ended(&weave, &plan, cut));

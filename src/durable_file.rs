@@ -1318,6 +1318,13 @@ pub(crate) fn flush_all(paths: &BTreeSet<PathBuf>) -> std::io::Result<()> {
     flush_each(paths)
 }
 
+/// Whether the file at `at` has no text, as a power cut leaves one that had its name
+/// before that was on the disk.
+pub(crate) fn is_emptied(at: &Path) -> bool {
+    at.symlink_metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.len() == 0)
+}
+
 fn unless_out_of_reach<T>(opened: std::io::Result<T>) -> std::io::Result<Option<T>> {
     use std::io::ErrorKind::{NotADirectory, NotFound, PermissionDenied};
     match opened {

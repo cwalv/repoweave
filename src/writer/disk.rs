@@ -84,6 +84,8 @@ pub(super) fn is_gone(at: &Path) -> std::io::Result<bool> {
     Err(missing)
 }
 
+pub(super) use crate::durable_file::is_emptied;
+
 pub(super) fn exists(at: &Path) -> std::io::Result<bool> {
     match at.symlink_metadata() {
         Ok(_) => Ok(true),
@@ -494,6 +496,14 @@ pub(super) fn keep_over(
 /// The same with the copy that [`lay_copy`] laid.
 pub(super) fn keep_laid(_: &Numbered, was: &Path, aside: &Path) -> std::io::Result<()> {
     durable_file::rename_over(&kept_beside(was), aside)
+}
+
+/// Have a copy of `aside` at `at`, over what stands there. `was` is where it's made.
+pub(super) fn put_copy_over(_: &Numbered, [aside, was, at]: [&Path; 3]) -> std::io::Result<()> {
+    let made = kept_beside(was);
+    copy_own(aside, &made)?;
+    durable_file::flush_all(&BTreeSet::from([made.clone()]))?;
+    durable_file::rename_over(&made, at)
 }
 
 pub(super) fn keep(_: &Numbered, at: &Path, aside: &Path) -> std::io::Result<()> {

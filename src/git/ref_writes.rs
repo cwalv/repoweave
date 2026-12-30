@@ -9,11 +9,12 @@ use super::{
     git_command, remote_tracking, topology, view, GitCommand, GitVcs, RwvRef,
     LOCAL_BRANCH_NAMESPACE,
 };
+use crate::durable_file::{is_emptied, replace_refining};
 use crate::liveness;
-use crate::path_spelling::CanonicalPath;
+use crate::path_spelling::{native_relative, CanonicalPath};
 use crate::vcs::{
-    CommitId, ListedRefs, Logged, MadeHold, PreparedRefs, Process, RawRefName, RefMove, RefWrites,
-    StandingRefs, VcsError,
+    CommitId, ListedRefs, Logged, MadeHold, OnCommit, PreparedRefs, Process, RawRefName, RefMove,
+    RefWrites, StandingRefs, Vcs as _, VcsError,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt};
 use crate::writer::effects::Numbered;
@@ -310,7 +311,7 @@ impl RefWrites for GitVcs {
         if !is_of_tables {
             files.push(store.0.join("packed-refs"));
             for name in kept {
-                let name = crate::path_spelling::native_relative(&name);
+                let name = native_relative(&name);
                 for file in [store.0.join(&name), store.0.join("logs").join(&name)] {
                     let up = file
                         .ancestors()
@@ -327,13 +328,8 @@ impl RefWrites for GitVcs {
     fn new_object_files(
         &self,
         store: &StoreAt,
-        to: &BTreeSet<CommitId>,
         from: &BTreeSet<CommitId>,
     ) -> Result<Vec<PathBuf>, VcsError> {
-        let mut to = to.iter();
-        if !to.any(|id| loose(&store.0, id.as_str())[0].exists()) {
-            return Ok(Vec::new());
-        }
         let log = log_of_entries();
         let args = ["rev-list", "--objects", "--unpacked", "--missing=allow-any"];
         let mut args = args.to_vec();
@@ -342,6 +338,44 @@ impl RefWrites for GitVcs {
         let listed = GitVcs::run(args, &store.0)?;
         let ids = listed.lines().filter_map(|line| line.split(' ').next());
         Ok(ids.flat_map(|id| loose(&store.0, id)).collect())
+    }
+
+    fn has_empty_head(&self, at: &CheckoutAt) -> bool {
+        head_file(at).is_some_and(|head| is_emptied(&head))
+    }
+
+    fn fill_head(&self, _: &Numbered, at: &CheckoutAt, on: &OnCommit) -> Result<(), VcsError> {
+        let head = head_file(at).ok_or_else(|| VcsError::unreadable(&at.0, "it leads nowhere"))?;
+        let text = match &on.branch {
+            Some(branch) => format!("ref: {LOCAL_BRANCH_NAMESPACE}{branch}\n"),
+            None => format!("{}\n", on.commit),
+        };
+        let written = replace_refining(&head, text.as_bytes());
+        written.map_err(|e| VcsError::unreadable(&head, format!("{e:#}")))
+    }
+
+    fn has_empty_log(&self, store: &StoreAt) -> bool {
+        is_emptied(&store.0.join(native_relative(&log_of_entries())))
+    }
+
+    /// Git refuses to set a ref whose file is empty, and to delete it.
+    fn mend_log(&self, _: &Numbered, store: &StoreAt) -> Result<bool, VcsError> {
+        let name = native_relative(&log_of_entries());
+        let file = store.0.join(&name);
+        let io = |e| VcsError::io(format!("failed to mend {}", file.display()), e);
+        let log = std::fs::read_to_string(store.0.join("logs").join(&name)).unwrap_or_default();
+        let led_to = log.lines().rev().filter_map(|line| line.split(' ').nth(1));
+        let led_to: Vec<CommitId> = led_to.filter_map(|id| CommitId::parse(id).ok()).collect();
+        let kinds = refs::kinds(&store.0, &led_to.iter().collect::<Vec<_>>())?;
+        let mut kinds = kinds.into_iter();
+        let last = kinds.find(|(_, kind)| kind.as_deref() == Some("commit"));
+        let Some((last, _)) = last else {
+            std::fs::remove_file(&file).map_err(io)?;
+            return Ok(false);
+        };
+        let written = replace_refining(&file, format!("{last}\n").as_bytes());
+        written.map_err(|e| VcsError::unreadable(&file, format!("{e:#}")))?;
+        Ok(true)
     }
 
     fn ended(&self, process: &Process) -> bool {
@@ -361,6 +395,13 @@ impl RefWrites for GitVcs {
         };
         (!self.ended(&process)).then_some(process)
     }
+}
+
+/// By the files alone, for git answers nothing where one of them has no text.
+fn head_file(at: &CheckoutAt) -> Option<PathBuf> {
+    let own = GitVcs.untouched().leads_to(&at.0).ok()?;
+    let own = own.unwrap_or_else(|| super::store_path_in(&at.0));
+    Some(own.join("HEAD"))
 }
 
 /// Where the object `id` lies in a file of its own, and the folders it's in.
@@ -469,11 +510,7 @@ fn locks_of(store: &Path, git_dirs: &[PathBuf], names: &[String], removes: bool)
         locks.dedup();
         return locks;
     }
-    let of_a_ref = |name: &String| {
-        store.join(crate::path_spelling::native_relative(&format!(
-            "{name}.lock"
-        )))
-    };
+    let of_a_ref = |name: &String| store.join(native_relative(&format!("{name}.lock")));
     let mut locks: Vec<PathBuf> = names.iter().map(of_a_ref).collect();
     for git_dir in git_dirs {
         let head = std::fs::read_to_string(git_dir.join("HEAD")).ok();

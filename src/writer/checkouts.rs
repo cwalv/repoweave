@@ -300,7 +300,36 @@ impl Run<'_, '_> {
         }
     }
 
+    /// What was staged is in the copy alone.
+    fn is_emptied(&self, it: &OfIndex, id: &str) -> Result<bool, String> {
+        let old = it.lies(it.aside(id).old_texts());
+        Ok(disk::is_emptied(&it.index) && it.was.is_some() && Seen::at(&old)? == it.was)
+    }
+
+    /// An index that a power cut emptied has the text back that stood, and is changed
+    /// anew.
+    fn fill_index(&self, it: &OfIndex, id: &str) -> Result<(), String> {
+        if !self.is_emptied(it, id)? {
+            return Ok(());
+        }
+        let [old, was] =
+            [it.aside(id).old_texts(), it.aside(id).texts_before()].map(|of| it.lies(of));
+        self.effects
+            .make("fill an index that was emptied", |by| {
+                disk::put_copy_over(by, [&old, &was, &it.index])
+            })
+            .map_err(|e| format!("{}: {e:#}", it.index.display()))?;
+        eprintln!(
+            "{}: its index was empty, as a power cut can leave it; what was staged is back",
+            it.of.at
+        );
+        Ok(())
+    }
+
     pub(super) fn index_stands(&self, it: &OfIndex, id: &str) -> Result<Stands, String> {
+        if self.is_emptied(it, id)? {
+            return Ok(Stands::Between);
+        }
         let waits = disk::exists(&it.lies(it.aside(id).new_texts()));
         let waits = waits.map_err(|e| format!("{e:#}"))?;
         let is_as_it_was = Seen::at(&it.index)? == it.was;
@@ -317,8 +346,9 @@ impl Run<'_, '_> {
     pub(super) fn index_on(&self, it: &OfIndex, id: &str) -> Result<(), String> {
         let file = it.file(id);
         self.lock(&file, Some(&[]))?;
+        self.fill_index(it, id)?;
         let new = it.lies(it.aside(id).new_texts());
-        if !disk::exists(&new).map_err(|e| format!("{e:#}"))? {
+        if disk::is_emptied(&new) || !disk::exists(&new).map_err(|e| format!("{e:#}"))? {
             self.make_index(it, id)?;
         }
         let files = self.writer.files;
@@ -340,6 +370,7 @@ impl Run<'_, '_> {
     pub(super) fn index_back(&self, it: &OfIndex, id: &str) -> Result<(), String> {
         let file = it.file(id);
         self.lock(&file, Some(&[]))?;
+        self.fill_index(it, id)?;
         let old = it.lies(it.aside(id).old_texts());
         match Seen::at(&old)? == it.was {
             true => file.put(&self.effects, &old),

@@ -271,6 +271,8 @@ struct Run<'r, 'a> {
     still_aside: RefCell<Vec<PathBuf>>,
     to_do: RefCell<Vec<ToDo>>,
     held: RefCell<Claims>,
+    /// The stores this run made commits in.
+    made_in: RefCell<BTreeSet<StoreAt>>,
     /// How the files stand whose write bit changes, by the look under the
     /// claims, until this run changes the first.
     looked: RefCell<BTreeMap<CheckoutAt, Bits>>,
@@ -761,6 +763,7 @@ impl<'a> Writer<'a> {
             still_aside: RefCell::default(),
             to_do: RefCell::default(),
             held: RefCell::default(),
+            made_in: RefCell::default(),
             looked: RefCell::default(),
         }
     }
@@ -1379,7 +1382,9 @@ impl Run<'_, '_> {
             .iter()
             .map(|it| (it.goes_on_from.clone(), it.id().to_owned()))
             .collect();
+        self.mend_logs()?;
         for entry in rests.into_iter().rev().chain(others) {
+            self.fill_heads(&entry)?;
             let rest = first_of.get(&Some(entry.id().to_owned()));
             let is_through = |it: &Ended| Some(&it.id) == rest && it.way == Way::On;
             if ended.iter().any(is_through) {

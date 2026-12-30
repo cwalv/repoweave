@@ -161,6 +161,39 @@ so one that a killed run left is told from git's. The end of the entry removes
 it, and till then git writes nothing in that file. Where the run died before its
 entry stood, the next run that claims the store removes it.
 
+## What is on the disk, and when
+
+A power cut is a kill that can also take what was written and not flushed, in any
+order. The writer (`src/writer.rs`) flushes for its entry and for nothing else.
+Each flush, with its reason:
+
+| When | What | Without it |
+|---|---|---|
+| with the entry's own text, before that has its name (`Run::needed`, `src/writer/flushes.rs`) | the folders aside with all in them, the files and indexes that are to go, git's lock files, which have the new value of each ref since *prepare*, the locks on indexes, the records of checkouts that were made, what holds the commits, and the objects of those that git wrote each to a file of its own | the entry can go neither on nor back |
+| the name of the entry | its folder | nothing tells of what follows |
+| before the entry ends (`Run::moved`) | every place it names, whichever run moved it, the folders of those, and what is to hold the ended entry | an entry that is gone, and a change it counted that is gone too |
+| before a new index or a git config comes to its place | that text, the copy of what stood, and the lock's text | an empty file under a name git reads; for an index what was staged goes with it |
+| before a checkout's or a clone's link, or the lock on a record, has its name | its text | git finds no repository there, or takes the lock for a person's |
+| before a text the entry has is laid anew has its name | its text | an empty file that is neither from nor to |
+| before an entry is written again | its text. Where it names the locks of a git that runs, those and its name too | an entry nobody can read; locks nobody knows for ours |
+| when an entry that can't be read is ended by a person's word | what holds its text, with its name | the only copy |
+
+Between these nothing is flushed: the name of a thing that moved may be lost, and the
+thing is then where it was. Claims, the names of git's locks and what is deleted once
+an entry has ended are never flushed. A cut in that deleting can leave a part of a
+clone, which is then named.
+
+Many files are flushed at once (`flush_all`, `src/durable_file.rs`), by the cheapest
+call that promises it: on Linux `syncfs` once for a file system, on macOS `fsync` for
+each and `F_FULLFSYNC` once for the drive, on Windows `NtFlushBuffersFileEx` for each
+and `FlushFileBuffers` once, where folders can't be flushed. No setting of git's is
+read or changed.
+
+HEAD is the one file that git writes unflushed under its own name. An empty one at a
+place the entry moves is taken for not written yet: the writer puts back what stood
+before any git runs there. An empty `refs/rwv/entries/log` is set from its own log, or
+begun anew.
+
 ## Refs
 
 Every ref rwv writes is below `refs/rwv/` and in a namespace of `RwvRef`
