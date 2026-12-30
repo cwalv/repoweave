@@ -8,7 +8,7 @@ neither loses a commit or an edit without keeping it.
 
 ## Operations
 
-`rwv sync`, `rwv land`, `rwv cherry-pick`, `rwv member move`, `rwv adopt`, and
+`rwv sync`, `rwv land`, `rwv cherry-pick`, `rwv adopt`, and
 `rwv pull` and `rwv update --remote` with `--merge-upstream` or `--reset-to-upstream`
 run as **operations**. An operation writes
 an **op record** at the workspace it started in, before it moves anything. The record

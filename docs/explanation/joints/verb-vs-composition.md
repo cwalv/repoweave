@@ -359,8 +359,8 @@ change with what it regenerates.
 
 - *Per-repo policy from role?* Yes — role decides placement, sharing and the
   push scope these entries feed.
-- *Cross-repo ordering?* Yes — `member move` changes two project repos as
-  one operation, the destination's first.
+- *Cross-repo ordering?* Yes — `member move` changes two project repos in
+  one change: both have their commit, or neither.
 - *rwv-owned state?* `rwv.toml`, `rwv.lock` and the integrations' generated
   files are written.
 

@@ -10,16 +10,12 @@ rwv member move github/acme/util --to tools --project app
 ```
 
 The verb copies each entry from `app` into `tools` and removes it from `app`,
-as one commit in each project repo, the destination's first. List every member
+as one commit in each project repo: both are made, or neither. List every member
 to move on one command line: they move together or not at all.
 
-If a commit is refused, for example by a hook in a project repo, the verb stops
-and names the two ways on:
-
-```sh
-rwv member move --continue   # finish it once the cause is fixed
-rwv abort                    # put both projects back as they were
-```
+If a hook in either project repo refuses the commit, nothing has changed: fix
+what it refused and run the same line again. An entry with a change in `rwv.toml`
+that is not committed is refused too: commit it or undo it first.
 
 A project that is not the one the weave root presents is not refreshed by the
 move: `rwv activate <project>` refreshes the links and runs the install hooks.

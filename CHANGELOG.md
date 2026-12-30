@@ -177,6 +177,25 @@ look passed over what `git status` doesn't show: an ignored file such as `.env`,
 the two looks, such a thing went with the clone, exit 0. Now the clone stays, the output says
 that it changed after it was judged, exit 3.
 
+### Changed: `rwv member move` changes both projects or neither
+
+The destination's commit came first and the source's after it, so a hook that refused in the
+source, or a kill, left the member in both. Now both commits are made or neither, and a hook that
+refuses in either project leaves nothing written. A move that is killed is ended by the next `rwv`
+command that writes there. If it's killed while an install hook runs, the next `rwv` command names
+the line that makes both commits, which is the same command again.
+
+- `rwv member move --continue` and `--abandon-interrupted` are gone, and `rwv abort` has nothing to
+  put back. The operation's `verb` in the `--json` of `rwv status`, `rwv abort` and `rwv doctor` is
+  never `member-move`.
+- A move that 0.28.4 or an earlier release left stopped is refused with the ways to end it: that
+  release finishes or aborts it, or `rwv abort --discard-unreadable-record` ends it here. That moves
+  nothing back, and says for each project whether it lists the member.
+- If the member's entry in the source's `rwv.toml` has a change that isn't committed, the move is
+  refused. The committed entry went over, and the change was lost.
+- Where the folder of either project is a link to a repository elsewhere, or its repository has no
+  commit yet, the command is refused and nothing changes.
+
 ### Changed: `rwv integration` makes one commit, after its tools have run
 
 `rwv integration set-enabled`, `swap` and `set` wrote `rwv.toml` and the generated files,

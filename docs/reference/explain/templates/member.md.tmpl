@@ -31,7 +31,6 @@ rwv member split-branch <repo>... [--project <name>] [--no-materialize]
 rwv member set-url <repo> <url> [--project <name>] [--no-materialize]
 rwv member place <repo> [--project <name>] [--no-materialize]
 rwv member move <repo>... --to <project> [--project <name>] [--no-materialize] [--json]
-rwv member move --continue [--abandon-interrupted] [--json]
 ```
 
 Every member verb but `member pin` commits its own change and nothing else:
@@ -68,17 +67,16 @@ says `rwv update` clones it.
 project repo's url remote, adding the remote when the repo has none for it.
 
 `rwv member move <repo>... --to <project>` moves the entries and their pins
-from the project it runs against into another, as two commits in the two
-project repos, and leaves each clone where it is. `rwv abort` puts both
-commits back. It refuses a name that is not a member of the source project
+from the project it runs against into another, as one commit in each of the two
+project repos, and leaves each clone where it is. Both commits are made or
+neither: a commit hook that refuses in either project leaves both as they were,
+and where the command is killed the next `rwv` command that writes there ends
+it. It refuses a name that is not a member of the source project
 (`repo-not-in-manifest`), a member the destination already lists
-(`repo-already-in-project`), a `--to` that names the source project, and a
-command that names no member. A stop is resumed with `--continue`.
-
-`rwv member move --continue --abandon-interrupted` ends each write the move
-began that a kill or a failed step cut short and that can no longer be
-finished, because the checkout moved since: the checkout is left as it stands,
-what the write held is kept as a restore point, and the move goes on.
+(`repo-already-in-project`), a `--to` that names the source project, a command
+that names no member, and a member whose entry in the source's `rwv.toml` has a
+change that is not committed: only what is committed goes over. Any other
+uncommitted edit stays where it is.
 
 `rwv member move --json` prints one envelope once the move is done: the
 project the members left, the one they are in now, and the members moved.
@@ -900,19 +898,22 @@ rwv member pin github/myorg/lib v1.4.0
 
 - `<repo>...` — the members to move, from the project the verb runs against.
 - `--to <project>` — the destination project.
-- `--continue` — resume a stopped move; `--abandon-interrupted` with it ends
-  each write a kill or a failed step cut short that can no longer be finished.
 - `--json` — one envelope once the move is done.
 
 ### Exit codes
 
 - `0` — the move is done.
-- non-zero — a refusal, or a stop to resume with `--continue` or put back with
-  `rwv abort`.
+- `3` — the move is done, and something stays as it is that you changed, named;
+  or somebody set one of the two `rwv.toml` back while an install hook ran, and
+  nothing is committed.
+- other non-zero — a refusal, and nothing is written; or a commit failed after an
+  install hook had run, and the files stay changed, with the line that commits
+  them.
 
 ### Common errors
 
 - *`repo-not-in-manifest`* — a name that is not a member of the source project.
 - *`repo-already-in-project`* — a member the destination already lists.
+- an entry whose change in `rwv.toml` is not committed: commit it or undo it.
 - a `--to` that names the source project, or a command that names no member,
   refuses.
