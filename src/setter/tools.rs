@@ -6,7 +6,7 @@ use super::checkout::{ProjectAt, Turn};
 use super::Edit;
 use crate::activate::LinksToBe;
 use crate::integration::{Install, InstallRun, Integration, MissingTool};
-use crate::manifest::{LockFile, Manifest};
+use crate::manifest::LockFile;
 use crate::owned_state::{generation_inputs_to_be, moved_inputs, owned_digest, Generation};
 use crate::path_spelling::{native_relative, shell_word};
 use crate::plan::afterwards::Tool;
@@ -252,14 +252,13 @@ impl ProjectAt<'_> {
         authored: &Authored,
     ) -> bool {
         let is_edited = |path: &str| self.seen.edits.iter().any(|edit| edit.path == path);
-        let is_in_tip = |path: &str| self.in_tip.contains_key(&TreePath::of_text(path));
         let is_written = |path: &str| authored.turns.iter().any(|turn| turn.path == path);
-        let is_as_committed = |path: &str| is_in_tip(path) && !is_edited(path);
+        let is_as_committed =
+            |path: &str| self.in_tip.contains_key(&TreePath::of_text(path)) && !is_edited(path);
         let mut read = on_disk.read_by_the_tool_of(integration).into_iter();
         run.notes_inputs
             && run.goes_on
             && is_as_committed(run.lock)
-            && is_in_tip(Manifest::FILE_NAME)
             && as_committed.given_for(run.lock) == on_disk.given_for(run.lock)
             && authored.lock.is_none()
             && !is_edited(LockFile::FILE_NAME)

@@ -10,11 +10,23 @@ use common::{git_in, PushWorkspace};
 
 const APP: &str = "github/acme/app";
 const LIB: &str = "github/acme/lib";
+/// No crate at first.
+const TOOL: &str = "github/acme/tool";
 const LOCK: &str = "Cargo.lock";
 const LEDGER: &str = ".rwv-owned-digests";
 const TO_DEPENDENCY: &[&str] = &["member", "set-role", LIB, "dependency"];
 const TO_OWNED: &[&str] = &["member", "set-role", LIB, "owned"];
 const TO_REFERENCE: &[&str] = &["member", "set-role", LIB, "reference"];
+const SET: [&str; 2] = ["integration", "set"];
+const LOCKED: &[&str] = &[SET[0], SET[1], "cargo-workspace", "locked", "true"];
+const CONFIG: &str = ".cargo/config.toml";
+const SHOWS_THE_CONFIG: &[&str] = &[
+    SET[0],
+    SET[1],
+    "static-files",
+    "files",
+    "[\".cargo/config.toml\"]",
+];
 /// The lock it makes says which members it was made from.
 const MAKES_THE_LOCK: &str =
     "{ echo 'version = 4'; grep '^members' Cargo.toml | sed 's/^/# /'; } > made && \
@@ -28,7 +40,7 @@ struct Weave {
 impl Weave {
     /// Two crates, and the lock that cargo made of them in the commit.
     fn new() -> Self {
-        let w = common::build_workspace("proj", &[(APP, "owned"), (LIB, "owned")]);
+        let w = common::build_workspace("proj", &[(APP, "owned"), (LIB, "owned"), (TOOL, "owned")]);
         let bin = w.workspace.parent().unwrap().join("stand-ins");
         std::fs::create_dir_all(&bin).unwrap();
         let weave = Self { w, bin };
@@ -41,6 +53,18 @@ impl Weave {
         weave.commit_all("as made");
         assert!(weave.lock().contains(LIB));
         assert_eq!(weave.stale(), Vec::<String>::new());
+        weave.starts();
+        weave
+    }
+
+    /// With a config of cargo's in the commit that the root doesn't show.
+    fn with_a_config() -> Self {
+        let weave = Self::new();
+        weave.done(&["integration", "set-enabled", "static-files", "true"]);
+        let config = weave.project().join(CONFIG);
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        std::fs::write(config, "[net]\n").unwrap();
+        weave.commit_all("a config");
         weave.starts();
         weave
     }
@@ -158,7 +182,20 @@ impl Weave {
 
 #[test]
 fn a_role_that_leaves_what_cargo_reads_as_it_is_starts_no_tool_and_is_one_entry() {
-    let weave = Weave::new();
+    for has_a_wrapper in [false, true] {
+        let weave = Weave::new();
+        if has_a_wrapper {
+            weave.tool("sccache", "");
+            let wrapper = ["cargo-workspace", "rustc-wrapper", "\"sccache\""];
+            weave.done(&[&SET[..], &wrapper].concat());
+            assert!(weave.w.workspace.join(CONFIG).exists());
+            weave.starts();
+        }
+        is_one_entry_for_each_role(&weave);
+    }
+}
+
+fn is_one_entry_for_each_role(weave: &Weave) {
     for role in [TO_DEPENDENCY, TO_OWNED] {
         let (entries, commits, lock) = (weave.entries(), weave.commits(), weave.lock());
 
@@ -175,20 +212,12 @@ fn a_role_that_leaves_what_cargo_reads_as_it_is_starts_no_tool_and_is_one_entry(
 
 #[test]
 fn a_change_to_what_cargo_reads_starts_it() {
-    let locked = &["integration", "set", "cargo-workspace", "locked", "true"];
-    let config = "[\".cargo/config.toml\"]";
-    let shows = &["integration", "set", "static-files", "files", config];
     for (args, starts) in [
         (TO_REFERENCE, "cargo fetch"),
-        (locked, "cargo fetch --locked"),
-        (shows, "cargo fetch"),
+        (LOCKED, "cargo fetch --locked"),
+        (SHOWS_THE_CONFIG, "cargo fetch"),
     ] {
-        let weave = Weave::new();
-        weave.done(&["integration", "set-enabled", "static-files", "true"]);
-        std::fs::create_dir_all(weave.project().join(".cargo")).unwrap();
-        std::fs::write(weave.project().join(".cargo/config.toml"), "[net]\n").unwrap();
-        weave.commit_all("a config");
-        weave.starts();
+        let weave = Weave::with_a_config();
         let entries = weave.entries();
 
         let said = weave.done(args);
@@ -202,7 +231,7 @@ fn a_change_to_what_cargo_reads_starts_it() {
 #[test]
 fn where_it_cannot_be_told_that_the_lock_follows_cargo_is_started() {
     type Stands = fn(&Weave);
-    let cases: [(&str, Stands, &str); 5] = [
+    let cases: [(&str, Stands, &str); 8] = [
         (
             "the lock is missing",
             |weave| {
@@ -239,6 +268,31 @@ fn where_it_cannot_be_told_that_the_lock_follows_cargo_is_started() {
             },
             "cargo fetch",
         ),
+        (
+            "a member has become a crate since",
+            |weave| {
+                let tool = weave.w.workspace.join(TOOL);
+                std::fs::write(tool.join("Cargo.toml"), "[package]\nname = \"tool\"\n").unwrap();
+                git_in(&tool, &["add", "-A"]);
+                git_in(&tool, &["commit", "-q", "-m", "a crate"]);
+                weave.done(&["lock", "--commit"]);
+            },
+            "cargo fetch",
+        ),
+        (
+            "the root shows no Cargo.toml",
+            |weave| std::fs::remove_file(weave.w.workspace.join("Cargo.toml")).unwrap(),
+            "cargo fetch",
+        ),
+        (
+            "another lock stands in the place of its link",
+            |weave| {
+                let at_root = weave.w.workspace.join(LOCK);
+                std::fs::remove_file(&at_root).unwrap();
+                std::fs::write(at_root, "version = 4\n").unwrap();
+            },
+            "cargo fetch",
+        ),
     ];
     for (what, stands, starts) in cases {
         let weave = Weave::new();
@@ -254,18 +308,23 @@ fn where_it_cannot_be_told_that_the_lock_follows_cargo_is_started() {
 
 #[test]
 fn a_run_killed_before_cargo_wrote_the_lock_starts_it_again_by_the_same_line() {
-    let weave = Weave::new();
-    weave.cargo("kill -9 $PPID; sleep 1");
-    assert_eq!(weave.run(TO_REFERENCE).status.code(), None);
-    assert!(weave.lock().contains(LIB));
-    weave.starts();
+    for (args, starts) in [
+        (TO_REFERENCE, "cargo fetch"),
+        (LOCKED, "cargo fetch --locked"),
+        (SHOWS_THE_CONFIG, "cargo fetch"),
+    ] {
+        let weave = Weave::with_a_config();
+        weave.cargo("kill -9 $PPID; sleep 1");
+        assert_eq!(weave.run(args).status.code(), None);
+        weave.starts();
 
-    weave.cargo(MAKES_THE_LOCK);
-    let said = weave.done(TO_REFERENCE);
+        weave.cargo(MAKES_THE_LOCK);
+        let said = weave.done(args);
 
-    assert_eq!(weave.starts(), ["cargo fetch"], "{said}");
-    assert!(!weave.lock().contains(LIB), "{said}");
-    assert_eq!(weave.git(&["status", "--porcelain"]), "", "{said}");
+        assert_eq!(weave.starts(), [starts], "{args:?}: {said}");
+        assert_eq!(weave.lock().contains(LIB), args != TO_REFERENCE, "{said}");
+        assert_eq!(weave.git(&["status", "--porcelain"]), "", "{said}");
+    }
 }
 
 #[test]
