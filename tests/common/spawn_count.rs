@@ -26,9 +26,10 @@ impl Started {
         self.0.iter().map(|(_, _, args)| args.clone()).collect()
     }
 
-    /// The directory and the arguments of each, in order.
+    /// The directory and the arguments of each, in order. An argument of several
+    /// lines, as a commit's message is, leaves lines in the trace that are no start.
     pub fn places(&self) -> Vec<(&str, &str)> {
-        let each = self.0.iter();
+        let each = self.0.iter().filter(|(_, _, args)| !args.is_empty());
         each.map(|(_, dir, args)| (dir.as_str(), args.as_str()))
             .collect()
     }
