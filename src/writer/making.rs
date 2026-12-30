@@ -142,6 +142,8 @@ pub(super) mod tests {
     mod merges;
     #[cfg(unix)]
     mod signed;
+    #[cfg(unix)]
+    mod two;
 
     use super::super::on_disk::sample::{git, made, text, Weave};
     use super::super::{NotWritten, Went, Writer};
