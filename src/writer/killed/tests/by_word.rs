@@ -303,7 +303,11 @@ mod tests {
                     (Kept::InStore { .. }, true) => {
                         let kept = &kept_texts(weave)[0];
                         assert!(kept.starts_with("ended by a person's word"), "{kept}");
-                        assert!(kept.ends_with(text.trim()), "{kept}");
+                        let json = |text: &str| -> serde_json::Value {
+                            serde_json::from_str(text).unwrap()
+                        };
+                        let kept = kept.split_once("\n\n").unwrap().1;
+                        assert_eq!(json(kept), json(&text));
                         let listed = weave.writer().ended(&weave.store("a")).unwrap();
                         assert_eq!(listed.len(), 0);
                     }

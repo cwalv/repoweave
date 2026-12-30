@@ -71,7 +71,7 @@ pub(crate) use disk::set_write_bit;
 use disk::FileSeen;
 pub(crate) use effects::Watch;
 use effects::{Effects, Numbered};
-use entry::{Entries, Entry, Head, HeldByGit, How, Needs, Open, Unreadable, Who, Why};
+use entry::{Entries, Entry, Head, HeldByGit, How, Needs, Open, TextToKeep, Unreadable, Who, Why};
 use folders::{aside_of_file, swap};
 use heads::Turn;
 use lays::Laying;
@@ -1693,12 +1693,12 @@ impl Run<'_, '_> {
             .filter(|(_, (commits, beside))| !commits.is_empty() || !beside.is_empty())
             .collect();
         let refs = self.writer.refs;
-        let text = format!("rwv holds what {} needs", entry.id());
+        let text = TextToKeep::held_for(entry.id());
         let holds = self.make_each(
             "make what holds the commits",
             &to_hold,
             |by, (store, (commits, beside))| {
-                let made = refs.make_hold(by, store, commits, beside, &text);
+                let made = refs.make_hold(by, store, commits, beside, text.text());
                 made.map_err(|e| format!("{e:#}"))
             },
         )?;
@@ -1765,12 +1765,12 @@ impl Run<'_, '_> {
         store: &Path,
         commits: &BTreeSet<CommitId>,
         beside: &BTreeSet<&str>,
-        text: &str,
+        text: &TextToKeep,
     ) -> Result<Box<dyn PreparedRefs>, VcsError> {
         let store = StoreAt(store.to_path_buf());
         let refs = self.writer.refs;
         let holds = self.effects.make("make what holds the commits", |by| {
-            refs.make_hold(by, &store, commits, beside, text)
+            refs.make_hold(by, &store, commits, beside, text.text())
         })?;
         self.ready_with(&store, &holds)
     }
@@ -2597,10 +2597,9 @@ impl Run<'_, '_> {
         if let Some(why) = self.writer.store_out_of_reach(entry, store)? {
             return Err(format!("{}: {why}", store.display()));
         }
-        let text = entry.text(&self.entries.root);
+        let text = TextToKeep::entry(entry, &self.entries.root);
         let text = text.map_err(|e| format!("{e:#}"))?;
         let (commits, beside) = self.to_hold(store, entry);
-        let text = String::from_utf8_lossy(&text);
         self.ready_to_hold(store, &commits, &beside, &text)
             .map_err(|e| format!("{e:#}"))
     }

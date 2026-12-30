@@ -4,7 +4,7 @@
 
 use super::afterwards::After;
 use super::aside::Aside;
-use super::entry::{Entry, HeldByGit, How, Needs, Unreadable};
+use super::entry::{Entry, HeldByGit, How, Needs, TextToKeep, Unreadable};
 use super::{disk, listed_paths, records, refused, stuck, Became, Ended, NotWritten, Outcome, Run};
 use super::{Piece, Stands, Told, Way, Writer};
 use crate::plan::Left;
@@ -213,7 +213,7 @@ impl Run<'_, '_> {
             .and_then(|text| serde_json::from_str(text).ok())
             .unwrap_or_default();
         let kept = text.map_err(|e| format!("it can't be read: {e:#}"));
-        let kept = kept.and_then(|text| self.keep_unread(&unreadable, &text, &value));
+        let kept = kept.and_then(|_| self.keep_unread(&unreadable, &value));
         let kept = self.put_away(&unreadable.file, kept).map_err(refused)?;
         let git: Option<Vec<HeldByGit>> = value
             .get("git")
@@ -235,13 +235,12 @@ impl Run<'_, '_> {
         })
     }
 
-    /// The store that keeps `text`: the one it names itself, or another of those
+    /// The store that keeps its text: the one it names itself, or another of those
     /// its head says it needs, which is where [`ended_unread`](Self::ended_unread)
     /// looks for it.
     fn keep_unread(
         &self,
         unreadable: &Unreadable,
-        text: &str,
         value: &serde_json::Value,
     ) -> Result<StoreAt, String> {
         let Some(head) = &unreadable.why.head else {
@@ -250,7 +249,8 @@ impl Run<'_, '_> {
         let own = value.get("kept_in").and_then(|at| at.as_str());
         let own = own.map(|at| self.entries.root.join(at));
         let own = own.filter(|own| head.needs.stores.contains(own));
-        let text = format!("{ENDED} {}\n\n{text}", unreadable.id());
+        let begins = format!("{ENDED} {}\n\n", unreadable.id());
+        let text = TextToKeep::unread(value.clone(), &begins).map_err(|e| format!("{e:#}"))?;
         let mut why = Vec::new();
         for store in own.iter().chain(&head.needs.stores) {
             match self.hold_a_text(store, &text) {
@@ -264,7 +264,7 @@ impl Run<'_, '_> {
         }
     }
 
-    fn hold_a_text(&self, store: &Path, text: &str) -> Result<(), String> {
+    fn hold_a_text(&self, store: &Path, text: &TextToKeep) -> Result<(), String> {
         let said = |e: VcsError| format!("{e:#}");
         let nothing = (BTreeSet::new(), BTreeSet::new());
         let ready = self.ready_to_hold(store, &nothing.0, &nothing.1, text);

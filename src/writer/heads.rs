@@ -230,7 +230,7 @@ pub(super) mod tests {
     use crate::whose::change::StoreAt;
     use crate::writer::effects::SeesEach;
     use crate::writer::on_disk::sample::{git, made, Weave};
-    use crate::writer::Ended;
+    use crate::writer::{Ended, NotWritten};
     use std::cell::Cell;
     use std::path::{Path, PathBuf};
     use WriteBit::{ReadOnly, Writable};
@@ -390,10 +390,7 @@ pub(super) mod tests {
         /// Commands that write in it and leave it as it was, which sweeps what a
         /// killed run laid there.
         #[cfg(unix)]
-        pub(in crate::writer) fn goes_and_comes(
-            &self,
-            weave: &Weave,
-        ) -> Result<(), crate::writer::NotWritten> {
+        pub(in crate::writer) fn goes_and_comes(&self, weave: &Weave) -> Result<(), NotWritten> {
             let stands = self.commit("HEAD");
             let ends = [OWN, OTHER].map(|name| self.commit(name));
             let other = ends.into_iter().find(|end| *end != stands).unwrap();

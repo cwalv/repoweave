@@ -6,6 +6,7 @@ use super::checkouts::OnDisk;
 use super::disk::FileSeen;
 use super::lays::laid_by;
 use super::{Became, Way};
+use crate::address;
 use crate::plan::afterwards::{Act, AtRemote, Does, Hook, HookCall, Sent, Tool};
 use crate::plan::bits::OfBits;
 use crate::plan::clones::{Is, OfClone};
@@ -1078,6 +1079,59 @@ impl Entry {
     }
 }
 
+/// What a store is given to keep. It lies there where nobody looks for a secret, and
+/// no removal of a file takes it away.
+pub(super) struct TextToKeep(String);
+
+impl TextToKeep {
+    pub(super) fn text(&self) -> &str {
+        &self.0
+    }
+
+    /// What says whose commits a store holds while `id` stands open.
+    pub(super) fn held_for(id: &str) -> Self {
+        Self(format!("rwv holds what {id} needs"))
+    }
+
+    pub(super) fn entry(entry: &Entry, root: &Path) -> anyhow::Result<Self> {
+        let text = entry.text(root)?;
+        Self::kept(serde_json::from_slice(&text)?, "")
+    }
+
+    /// Of an entry that this release can't read, after the line it begins with.
+    pub(super) fn unread(value: serde_json::Value, begins: &str) -> anyhow::Result<Self> {
+        Self::kept(value, begins)
+    }
+
+    fn kept(mut value: serde_json::Value, begins: &str) -> anyhow::Result<Self> {
+        hide(&mut value);
+        let text = serde_json::to_string_pretty(&value)?;
+        Ok(Self(format!("{begins}{text}\n")))
+    }
+}
+
+/// Hide the secret of every address, but in what an undo writes back as it is: the
+/// text of a file, and of a region.
+fn hide(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::String(text) => {
+            let hidden = address::hidden(text).into_owned();
+            *text = hidden;
+        }
+        serde_json::Value::Array(all) => all.iter_mut().for_each(hide),
+        serde_json::Value::Object(all) => {
+            let kind = all.get("kind").and_then(|kind| kind.as_str());
+            let has_texts = matches!(kind, Some("file" | "region"));
+            for (name, value) in all.iter_mut() {
+                if !(has_texts && ["from", "to"].contains(&name.as_str())) {
+                    hide(value);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Why a file is no entry this release can read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Why {
@@ -1718,6 +1772,75 @@ mod tests {
             ..one
         };
         assert_eq!(parse(&back.text(root).unwrap(), root), Ok(back));
+    }
+
+    #[test]
+    fn what_a_store_keeps_has_no_secret_of_an_address_but_in_the_text_of_a_file_or_a_region() {
+        const ADDRESS: &str = "https://a:made-up-secret@host/x";
+        let root = Path::new("/weave");
+        let mut entry = entry();
+        let has_it = |bytes: &mut Vec<Bytes>| bytes.push(Bytes(ADDRESS.into()));
+        entry.args.push(ADDRESS.to_owned());
+        let (mut hides, mut keeps) = (1, 0);
+        for change in &mut entry.changes {
+            match change {
+                Change::Part(it) => {
+                    has_it(&mut it.sides.from);
+                    has_it(&mut it.sides.to);
+                    match &it.sides.at {
+                        PartAt::Region(_) => keeps += 2,
+                        PartAt::Config(_) | PartAt::Excluded(_) => hides += 2,
+                    }
+                }
+                Change::File(it) => {
+                    it.sides.to = Some(Content::Text(Bytes(ADDRESS.into())));
+                    keeps += 1;
+                }
+                _ => {}
+            }
+        }
+        for act in &mut entry.afterwards {
+            // A hook's own line is worked out anew by whoever reads the entry.
+            if !matches!(act.does, Does::Hook(_)) {
+                act.by_hand.push_str(ADDRESS);
+                hides += 1;
+            }
+            match &mut act.does {
+                Does::Tool(tool) => {
+                    tool.args.push(ADDRESS.to_owned());
+                    hides += 1;
+                }
+                Does::Remote(it) => {
+                    it.at.remote = RemoteHandle::new(ADDRESS);
+                    hides += 1;
+                }
+                Does::Hook(_) | Does::Start(_) | Does::GoesOn => {}
+            }
+        }
+        entry.ended = Some(How {
+            way: Way::Neither,
+            why: vec![format!("git said {ADDRESS}")],
+            became: vec![Became::Left(format!("git said {ADDRESS}"))],
+            others_on_it: Vec::new(),
+        });
+        hides += 2;
+        assert!(keeps >= 5 && hides >= 11, "{keeps}, {hides}");
+        let value = serde_json::from_slice(&entry.text(root).unwrap()).unwrap();
+        for kept in [
+            TextToKeep::entry(&entry, root).unwrap(),
+            TextToKeep::unread(value, "it begins so\n").unwrap(),
+        ] {
+            let kept = kept.text();
+            assert_eq!(kept.matches("made-up-secret").count(), keeps, "{kept}");
+            assert_eq!(kept.matches("https://***@host/x").count(), hides, "{kept}");
+            let text = kept.trim_start_matches("it begins so\n");
+            let read = parse(text.as_bytes(), root).unwrap();
+            for (read, was) in read.changes.iter().zip(&entry.changes) {
+                if matches!(was, Change::File(_)) {
+                    assert_eq!(read, was);
+                }
+            }
+        }
     }
 
     #[test]
