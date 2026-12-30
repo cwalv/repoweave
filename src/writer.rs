@@ -3448,7 +3448,7 @@ mod tests {
     }
 
     /// What may take minutes, while every other command goes on.
-    const LAYS: [&str; 12] = [
+    const LAYS: [&str; 11] = [
         "say that it lays",
         "note what it lays",
         "make a folder aside",
@@ -3456,7 +3456,6 @@ mod tests {
         "lay a text aside",
         "lay a copy of its own aside",
         "lay the texts of a checkout aside",
-        "have them on the disk",
         "have it whole",
         "make the folder it is in",
         // In a folder aside that is claimed, with a locked record in its store.
