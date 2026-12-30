@@ -544,8 +544,9 @@ fn an_integration_goes_off_with_its_files_and_a_persons_change_there_is_kept() {
     let line = line.unwrap_or_else(|| panic!("{said}")).trim();
     let words: Vec<&str> = line.split(' ').skip(1).collect();
     weave.done(&words);
-    assert_eq!(weave.file(LOCK), "mine\n");
-    assert_eq!(weave.file("package.json"), mine);
+    let restored = |file| common::read_normalized(weave.project().join(file));
+    assert_eq!(restored(LOCK), "mine\n");
+    assert_eq!(restored("package.json"), mine);
 }
 
 #[test]
