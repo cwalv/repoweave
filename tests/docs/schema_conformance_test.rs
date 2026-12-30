@@ -818,7 +818,6 @@ fn doctor_corpus_supplement() -> (Vec<CheckViolation>, Vec<Issue>) {
         OpVerb::Pull,
         OpVerb::UpdateRemote,
         OpVerb::CherryPick,
-        OpVerb::MemberMove,
         OpVerb::Adopt,
     ]
     .into_iter()
@@ -1783,7 +1782,6 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
         ("op-land-retire", OpVerb::Land, OpPhase::Retire),
         ("op-pull-replay", OpVerb::Pull, OpPhase::Replay),
         ("op-cherry-pick-replay", OpVerb::CherryPick, OpPhase::Replay),
-        ("op-member-move-replay", OpVerb::MemberMove, OpPhase::Replay),
         ("op-adopt-move", OpVerb::Adopt, OpPhase::Move),
         (
             "op-update-remote-relock",
@@ -2500,14 +2498,6 @@ fn abort_corpus() -> Vec<(&'static str, Value)> {
                 schema_url: ABORT_SCHEMA_URL.to_owned(),
                 how: AbortHow::Restored,
                 operation: Some(operation(OpVerb::CherryPick)),
-            }),
-        ),
-        (
-            "member-move",
-            value(AbortJsonOutput {
-                schema_url: ABORT_SCHEMA_URL.to_owned(),
-                how: AbortHow::Restored,
-                operation: Some(operation(OpVerb::MemberMove)),
             }),
         ),
         (

@@ -696,9 +696,8 @@ pub enum Commands {
 
     /// Roll the operation in progress back in every workspace it touched
     ///
-    /// A sync, landing, pull or update --remote that merges or resets, a cherry-pick, a member
-    /// move or an adopt rolls back to its starting states; run it from any workspace the operation
-    /// touched.
+    /// A sync, landing, pull or update --remote that merges or resets, a cherry-pick or an
+    /// adopt rolls back to its starting states; run it from any workspace the operation touched.
     ///
     /// The tip of each branch it resets, where nothing else reaches it, and
     /// the working copy of each checkout it cancels or discards edits in, are

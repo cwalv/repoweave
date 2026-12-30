@@ -17,7 +17,6 @@ use std::str::FromStr;
 
 pub(crate) mod census;
 mod edit;
-pub(crate) use edit::in_the_form_of;
 pub(crate) mod ignore_list;
 
 // ---------------------------------------------------------------------------

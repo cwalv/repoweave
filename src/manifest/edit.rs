@@ -787,7 +787,7 @@ fn split_header(text: &str) -> (&str, &str) {
 
 /// `edited` with the line endings, the final newline and the byte order mark
 /// `original` has.
-pub(crate) fn in_the_form_of(original: &str, mut edited: String) -> String {
+fn in_the_form_of(original: &str, mut edited: String) -> String {
     if !original.is_empty() && !original.ends_with('\n') && edited.ends_with('\n') {
         edited.pop();
     }

@@ -5,13 +5,12 @@
 
 use repoweave::op_state::{verb_words, OpVerb};
 
-const VERBS: [OpVerb; 7] = [
+const VERBS: [OpVerb; 6] = [
     OpVerb::Sync,
     OpVerb::Land,
     OpVerb::Pull,
     OpVerb::UpdateRemote,
     OpVerb::CherryPick,
-    OpVerb::MemberMove,
     OpVerb::Adopt,
 ];
 
@@ -22,7 +21,6 @@ fn exhaustive(verb: OpVerb) {
         | OpVerb::Pull
         | OpVerb::UpdateRemote
         | OpVerb::CherryPick
-        | OpVerb::MemberMove
         | OpVerb::Adopt => {}
     }
 }

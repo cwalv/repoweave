@@ -3245,7 +3245,6 @@ fn announce_completion(ctx: &OpContext<'_>) {
         | op_state::OpVerb::Pull
         | op_state::OpVerb::UpdateRemote
         | op_state::OpVerb::CherryPick
-        | op_state::OpVerb::MemberMove
         | op_state::OpVerb::Adopt => {}
         op_state::OpVerb::Land => {
             eprintln!(
@@ -3320,7 +3319,6 @@ fn next_after_relock(ctx: &OpContext<'_>) -> Option<op_state::OpPhase> {
         | op_state::OpVerb::Pull
         | op_state::OpVerb::UpdateRemote
         | op_state::OpVerb::CherryPick
-        | op_state::OpVerb::MemberMove
         | op_state::OpVerb::Adopt => None,
         op_state::OpVerb::Land => Some(op_state::OpPhase::AdvanceTarget),
     }
@@ -9200,16 +9198,6 @@ pub(crate) fn release_records_in(
     record: &op_state::OwnerRecord,
     released: &mut std::collections::BTreeSet<CanonicalPath>,
 ) {
-    let moved_to = record
-        .take_in
-        .as_ref()
-        .and_then(|take_in| take_in.moving.as_ref())
-        .map(|moving| {
-            (
-                project_dir(workspace, &moving.to),
-                crate::manifest::VcsType::Git,
-            )
-        });
     let dirs = record
         .backends
         .iter()
@@ -9223,8 +9211,7 @@ pub(crate) fn release_records_in(
                 RepoKey::Member(path) => workspace.join(path.as_path()),
             };
             (dir, *vcs_type)
-        })
-        .chain(moved_to);
+        });
     for (dir, vcs_type) in dirs {
         if !dir.exists() {
             continue;
@@ -9885,6 +9872,10 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
             crate::refuse!(RefusalKind::NoOpRecorded, "no operation in progress")
         }
     }
+    let of_a_move = record
+        .read_to_string()
+        .ok()
+        .and_then(|text| crate::member_move::Stopped::read(&text));
     let header = op_state::read_owner_header_of_any_schema(owner.as_path());
     let mut workspaces = vec![owner.clone()];
     let others = std::iter::once(CanonicalPath::of(ctx.primary_path())).chain(
@@ -10019,6 +10010,11 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
              act on the restore points.",
             left.join("\n")
         );
+    }
+    if let Some(stopped) = of_a_move {
+        for line in stopped.where_each_stands(views, owner.as_path()) {
+            eprintln!("{line}");
+        }
     }
     Ok(Aborted {
         how: AbortHow::DiscardedUnreadableRecord,
@@ -10332,35 +10328,6 @@ fn abort_op(
             }
         }
 
-        if let Some(moving) = record.take_in.as_ref().and_then(|t| t.moving.as_ref()) {
-            let side = AbortSide::of(workspace, &header);
-            let to_dir = project_dir(&workspace_dir, &moving.to);
-            match project_to_abort(
-                views,
-                &to_dir,
-                moving.to.clone(),
-                &side.savepoint_key(&op_id),
-            ) {
-                Ok(to_project) => plan_abort_workspace(
-                    views,
-                    ctx.primary_path(),
-                    &workspace_dir,
-                    &to_dir,
-                    &to_project,
-                    side,
-                    "",
-                    &op_id,
-                    &moved_in_target,
-                    record,
-                    &mut plan,
-                ),
-                Err(e) => plan.unread(
-                    false,
-                    format!("the project at {}", to_dir.display()),
-                    format!("{e:#}"),
-                ),
-            }
-        }
         plan_in_place(views, record, &op_project_name, &stores, &mut plan);
         let target_dir = if header.target.as_ref() == Some(workspace) {
             Some(workspace_dir.as_path())
@@ -10500,9 +10467,6 @@ fn abort_op(
     if tally.clean() {
         put_back_takes(views, record, &cwd_project_dir)?;
         put_back_cleared(views, record)?;
-        if let Some(moving) = record.take_in.as_ref().and_then(|t| t.moving.as_ref()) {
-            crate::member_move::put_back(views, &workspace_dir, &op_project_name, moving)?;
-        }
         let mut released = std::collections::BTreeSet::new();
         for dir in std::iter::once(&workspace_dir).chain(&other_ws_dir) {
             drop_reached_rebased_backups(views, dir, &op_project_name);
@@ -11561,27 +11525,6 @@ fn op_wrote(
             wrote.push(done.tip);
             wrote.extend(done.rewrites.written);
             wrote.extend(done.rewrites.superseded);
-        }
-    }
-    if record.verb == op_state::OpVerb::MemberMove {
-        let kept: Vec<crate::vcs::RecordKey> = views
-            .store_handle(vcs, dir)
-            .and_then(|store| store.view())
-            .map(|view| {
-                view.kept
-                    .records
-                    .iter()
-                    .filter(|key| {
-                        matches!(key, crate::vcs::RecordKey::Op { op, .. } if *op == record.id)
-                    })
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        for key in kept {
-            if let Ok(Some(id)) = crate::take_in::committed(vcs, views, dir, &key) {
-                wrote.push(id);
-            }
         }
     }
     wrote.sort();

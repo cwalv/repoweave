@@ -290,7 +290,6 @@ pub fn resume_command(verb: OpVerb) -> String {
 pub fn verb_words(verb: OpVerb) -> String {
     match verb {
         OpVerb::UpdateRemote => "update --remote".to_owned(),
-        OpVerb::MemberMove => "member move".to_owned(),
         other => other.to_string(),
     }
 }
@@ -325,9 +324,6 @@ pub enum OpVerb {
     /// `rwv cherry-pick`: copy each member's range of a project commit, then
     /// the project commit with the relock.
     CherryPick,
-    /// `rwv member move`: members change projects, the add in the destination
-    /// and the remove in the source committed as one operation.
-    MemberMove,
     /// `rwv adopt`: move projects of another weave, with their member clones,
     /// into this one.
     Adopt,
@@ -485,9 +481,6 @@ pub struct TakeInRecord {
     /// What a `cherry-pick` ports, and how far it got.
     #[serde(default)]
     pub pick: Option<PickRecord>,
-    /// What a `member move` carries between projects.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub moving: Option<MoveRecord>,
     /// The repos the op integrates by a merge commit rather than a rebase.
     #[serde(default)]
     pub merged: Vec<RepoKey>,
@@ -1155,14 +1148,6 @@ pub struct LeftBehind {
     pub checkout: Option<PathBuf>,
 }
 
-/// The members a `member move` carries from the op's project to `to`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MoveRecord {
-    pub to: ProjectName,
-    pub repos: Vec<crate::manifest::RepoPath>,
-}
-
 /// The port a `cherry-pick` planned, and each member's copies so far.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1696,11 +1681,7 @@ impl OwnerHeader {
     /// as long as its record exists.
     pub fn savepoint_keys(&self) -> Vec<SavepointKey> {
         match self.verb {
-            OpVerb::Sync
-            | OpVerb::Pull
-            | OpVerb::UpdateRemote
-            | OpVerb::CherryPick
-            | OpVerb::MemberMove => {
+            OpVerb::Sync | OpVerb::Pull | OpVerb::UpdateRemote | OpVerb::CherryPick => {
                 vec![SavepointKey::Op(self.id.clone())]
             }
             OpVerb::Adopt => Vec::new(),
@@ -1922,10 +1903,17 @@ pub fn read_owner(workspace_dir: &Path) -> anyhow::Result<Option<OwnerRecord>> {
              records would not be put back. The rwv that wrote it resumes or aborts it",
             writer = writer_of(&json),
         ),
-        Err(_) => format!(
-            "it names no operation this rwv can read ({whole_error:#}), so nothing can \
-             resume it or restore from it"
-        ),
+        Err(_) => match verb_unknown_here(&json) {
+            Some(verb) => format!(
+                "it is of a `{verb}`, which is no operation of this release. {writer} wrote it, \
+                 and that rwv finishes it or aborts it",
+                writer = writer_of(&json),
+            ),
+            None => format!(
+                "it names no operation this rwv can read ({whole_error:#}), so nothing can \
+                 resume it or restore from it"
+            ),
+        },
     };
     Err(unreadable_record(&path, &why))
 }
@@ -2023,6 +2011,14 @@ fn doctor_fix_in(workspace: &Path) -> String {
         "rwv -C {} doctor --fix",
         crate::workspace::quoted(workspace)
     )
+}
+
+/// The verb that a record names, where no [`OpVerb`] is it.
+fn verb_unknown_here(json: &str) -> Option<String> {
+    let record: serde_json::Value = serde_json::from_str(json).ok()?;
+    let verb = record.get("verb")?;
+    let is_known = serde_json::from_value::<OpVerb>(verb.clone()).is_ok();
+    verb.as_str().filter(|_| !is_known).map(str::to_owned)
 }
 
 /// The release a record names as its writer, as a message names it.
@@ -2876,7 +2872,6 @@ impl TouchedWorkspaces {
             | OpVerb::Pull
             | OpVerb::UpdateRemote
             | OpVerb::CherryPick
-            | OpVerb::MemberMove
             | OpVerb::Adopt => Vec::new(),
             OpVerb::Land => dest_workspace_dir
                 .map(Path::to_path_buf)

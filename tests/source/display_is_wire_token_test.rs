@@ -55,7 +55,6 @@ fn op_verb_displays_as_the_token_it_serializes_to() {
         OpVerb::Pull,
         OpVerb::UpdateRemote,
         OpVerb::CherryPick,
-        OpVerb::MemberMove,
         OpVerb::Adopt,
     ]);
 }

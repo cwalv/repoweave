@@ -5,13 +5,13 @@ use std::path::Path;
 
 use crate::activate::ActivateOptions;
 use crate::add_remove::find_project;
-use crate::manifest::{LockEntry, LockFile, Manifest, ProjectName, RepoEntry, RepoPath};
-use crate::manifest_commit::{committed_lock, committed_text};
-use crate::op_state::MoveRecord;
+use crate::manifest::{LockEntry, Manifest, ProjectName, RepoEntry, RepoPath};
+use crate::manifest_commit::committed_manifest;
 use crate::path_spelling::CanonicalPath;
 use crate::refusal::RefusalKind;
 use crate::setter::{Edit, Listed};
 use crate::vcs::project_vcs;
+use crate::views::Views;
 use crate::workspace::{project_dir, WorkspaceContext};
 
 pub struct MoveArgs {
@@ -222,56 +222,65 @@ fn is_same(one: &RepoEntry, other: &RepoEntry) -> bool {
     text(one) == text(other)
 }
 
-fn committed(views: &crate::views::Views, dir: &std::path::Path) -> anyhow::Result<Manifest> {
-    match crate::manifest_commit::committed_manifest(project_vcs().as_ref(), views, dir)? {
-        Some(manifest) => Ok(manifest),
-        None => Manifest::from_path(&dir.join(Manifest::FILE_NAME)),
-    }
+/// A move that an rwv up to 0.28 left stopped, whose record this one does not
+/// read.
+#[derive(serde::Deserialize)]
+pub(crate) struct Stopped {
+    project: ProjectName,
+    take_in: Carried,
 }
 
-/// Take what a move cut short left in either project's `rwv.toml` and
-/// `rwv.lock` back to its commit's: the text whole, with the line endings the
-/// file has, where that is all the file changed, else the moved entries alone.
-pub(crate) fn put_back(
-    views: &crate::views::Views,
-    root: &Path,
-    from: &ProjectName,
-    MoveRecord { to, repos }: &MoveRecord,
-) -> anyhow::Result<()> {
-    fn as_in<T: Clone>(of: &Entries<T>, repos: &[RepoPath], here: &mut Entries<T>) {
-        here.retain(|repo, _| !repos.contains(repo));
-        let moved = of.iter().filter(|(repo, _)| repos.contains(repo));
-        here.extend(moved.map(|(repo, entry)| (repo.clone(), entry.clone())));
-    }
-    let vcs = &*project_vcs();
-    for dir in [from, to].map(|project| project_dir(root, project)) {
-        let path = dir.join(Manifest::FILE_NAME);
-        let (now, head) = (Manifest::from_path(&path)?, committed(views, &dir)?);
-        if (repos.iter()).all(|r| now.get_entry(r).is_some() == head.get_entry(r).is_some()) {
-            continue;
-        }
-        let here = std::fs::read_to_string(&path)?;
-        let text = committed_text(vcs, views, &dir).unwrap_or_default();
-        let text = text.trim_start_matches('\u{feff}').to_owned();
-        let text = crate::manifest::in_the_form_of(&here, text);
-        let set =
-            |of: &Manifest, m: &mut Manifest| as_in(&of.repositories, repos, &mut m.repositories);
-        match Manifest::edit_text(&text, |m| set(&now, m))?.0 == here {
-            true => crate::durable_file::replace(&path, text.as_bytes())?,
-            false => drop(Manifest::edit_file(&path, |m| set(&head, m))?),
-        }
-        let head = committed_lock(vcs, views, &dir)?;
-        if let Some((mut lock, head)) = crate::lock::read_old_lock(&dir)?.zip(head) {
-            as_in(&head.repositories, repos, &mut lock.repositories);
-            crate::lock::write_lock_in(views, &lock, &dir)?;
-        }
-        let files = [Manifest::FILE_NAME, LockFile::FILE_NAME];
-        views.stage(vcs, &dir, crate::vcs::Staging::Unstage(&files))?;
-    }
-    Ok(())
+#[derive(serde::Deserialize)]
+struct Carried {
+    moving: MovedTo,
 }
 
-type Entries<T> = std::collections::BTreeMap<RepoPath, T>;
+#[derive(serde::Deserialize)]
+struct MovedTo {
+    to: ProjectName,
+    repos: Vec<RepoPath>,
+}
+
+impl Stopped {
+    pub(crate) fn read(record: &str) -> Option<Self> {
+        serde_json::from_str(record).ok()
+    }
+
+    /// Which of the two projects lists each member, and what puts one on a list
+    /// again that neither has.
+    pub(crate) fn where_each_stands(&self, views: &Views, root: &Path) -> Vec<String> {
+        let Self { project, take_in } = self;
+        let MovedTo { to, repos } = &take_in.moving;
+        let each = [project, to].map(|name| {
+            let dir = project_dir(root, name);
+            let file = Manifest::from_path(&dir.join(Manifest::FILE_NAME)).ok();
+            let committed = committed_manifest(project_vcs().as_ref(), views, &dir);
+            (name, file, committed.ok().flatten())
+        });
+        let mut lines = Vec::new();
+        for repo in repos {
+            let lists = |of: &Option<Manifest>| of.as_ref().map(|it| it.contains_repo(repo));
+            let stands = each.iter().map(|(name, file, committed)| {
+                let says = match (lists(file), lists(committed)) {
+                    (Some(true), Some(true)) => "lists it",
+                    (Some(false), Some(false)) => "does not list it",
+                    (Some(true), _) => "lists it in the file and not in the commit",
+                    (Some(false), Some(true)) => "lists it in the commit and not in the file",
+                    (Some(false), None) => "does not list it in the file",
+                    (None, _) => "has an rwv.toml that cannot be read",
+                };
+                format!("project `{name}` {says}")
+            });
+            lines.push(format!("{repo}: {}", stands.collect::<Vec<_>>().join(", ")));
+            if each.iter().all(|(_, file, _)| lists(file) == Some(false)) {
+                let adopts = format!("member add --adopt {repo} --project {project}");
+                let adopts = crate::workspace::rwv_line(root, &adopts);
+                lines.push(format!("  its clone stands; `{adopts}` lists it again"));
+            }
+        }
+        lines
+    }
+}
 
 fn message(verb: &str, repos: &[RepoPath], other: &ProjectName, role: &str) -> String {
     let lines: Vec<String> = repos

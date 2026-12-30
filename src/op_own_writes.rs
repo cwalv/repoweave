@@ -52,9 +52,6 @@ pub(crate) fn checkouts(record: &OwnerRecord, owner: &Path) -> Vec<(PathBuf, Box
                 ));
             }
         }
-        if let Some(moving) = &take_in.moving {
-            out.push((project_dir(owner, &moving.to), crate::vcs::project_vcs()));
-        }
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out.dedup_by(|a, b| a.0 == b.0);

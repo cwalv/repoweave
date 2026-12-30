@@ -1141,7 +1141,6 @@ fn way_args(verb: &str, way: Way) -> Option<Vec<String>> {
         (Way::Continue, "pull") => &["pull", "--continue"],
         (Way::Continue, "update-remote") => &["update", "--remote", "--continue"],
         (Way::Continue, "cherry-pick") => &["cherry-pick", "--continue"],
-        (Way::Continue, "member-move") => &["member", "move", "--continue"],
         (Way::Continue, "adopt") => &["adopt", "--continue"],
         (Way::Continue, _) => return None,
     };

@@ -474,3 +474,96 @@ fn an_entry_that_no_commit_has_is_not_moved() {
     assert_eq!(manifest(&w.ws, "app"), listed);
     assert!(!manifest(&w.ws, "tools").contains(&w.member));
 }
+
+/// The record of a stopped move as 0.28.4 writes it, and the starting states it
+/// filed.
+fn as_an_older_rwv_left_it(w: &Weave) {
+    const ID: &str = "1798596384594986000";
+    let root = w.ws.display().to_string();
+    let record = serde_json::json!({
+        "schema": 11,
+        "release": "0.28.4",
+        "id": ID,
+        "verb": "member-move",
+        "history": null,
+        "project": "app",
+        "source": root,
+        "target": root,
+        "retire": false,
+        "phase": "replay",
+        "backends": { "(project)": "git", w.member.as_str(): "git" },
+        "started_at": "2026-12-30T02:06:24Z",
+        "take_in": {
+            "merge_upstream": false,
+            "reset_to_upstream": [],
+            "roles": [],
+            "repos": [],
+            "dirty": false,
+            "commit": false,
+            "message": null,
+            "no_materialize": false,
+            "upstream_tips": {},
+            "sync_from": null,
+            "reset_to_target": [],
+            "source_tip": null,
+            "allow_member_change": [],
+            "receiving": {},
+            "realigned": [],
+            "left_behind": [],
+            "planned_reports": [],
+            "steps": [],
+            "next_step": 0,
+            "pick": null,
+            "moving": { "to": "tools", "repos": [w.member] },
+            "merged": [],
+            "abort_begun": false,
+            "retire_stopped": false,
+            "take_as_finished_consent": false
+        }
+    });
+    std::fs::write(w.ws.join(".rwv-op"), record.to_string()).unwrap();
+    for project in SIDES {
+        let state = format!("refs/rwv/pre-op/{ID}/checkout/main");
+        common::git_in(project_dir(&w.ws, project), &["update-ref", &state, "HEAD"]);
+    }
+}
+
+#[test]
+fn a_move_that_an_older_rwv_left_is_refused_with_both_ways_and_the_one_here_tells_where_it_stands()
+{
+    let w = weave();
+    as_an_older_rwv_left_it(&w);
+    let before = stands(&w);
+
+    let out = cli::run(&["abort"], &w.ws);
+
+    let said = cli::refused(&out, repoweave::refusal::RefusalKind::UnreadableOpRecord);
+    assert!(said.contains("rwv 0.28.4 wrote it"), "{said}");
+    assert!(said.contains("finishes it or aborts it"), "{said}");
+    assert!(said.contains("moves nothing back"), "{said}");
+    let ends = "abort --discard-unreadable-record";
+    assert!(said.lines().any(|line| line.ends_with(ends)), "{said}");
+    let ends: Vec<&str> = ends.split(' ').collect();
+    let told = cli::describe(&cli::succeed(&ends, &w.ws));
+    let lists = "project `app` lists it, project `tools` does not list it";
+    assert!(told.contains(&format!("{}: {lists}", w.member)), "{told}");
+    assert_eq!(stands(&w), before);
+    assert!(!w.ws.join(".rwv-op").exists());
+    cli::succeed(&["member", "move", &w.member, "--to", "tools"], &w.ws);
+    moved(&w);
+}
+
+#[test]
+fn a_member_that_neither_project_lists_after_an_older_move_is_adopted_again_by_the_line() {
+    let w = weave();
+    cli::succeed(&["member", "remove", &w.member], &w.ws);
+    as_an_older_rwv_left_it(&w);
+
+    let ends = ["abort", "--discard-unreadable-record"];
+    let told = cli::describe(&cli::succeed(&ends, &w.ws));
+
+    let adopts = cli::printed_rwv_command(&told, "-C", &[]);
+    let adopts: Vec<&str> = adopts.iter().map(String::as_str).collect();
+    cli::succeed(&adopts, &w.ws);
+    assert!(manifest(&w.ws, "app").contains(&w.member));
+}
