@@ -183,6 +183,77 @@ fn an_uncommitted_edit_has_a_setter_ask_nothing_more() {
     assert_eq!(edited.total(), clean.total(), "{}", edited.tally_text());
 }
 
+#[test]
+fn a_create_asks_each_thing_once_before_its_first_plan_and_once_after_it() {
+    if needs_trace() {
+        return;
+    }
+    let sb = project_with_two_workweaves();
+    let args = ["workweave", "create", "--project", "proj", "w3"];
+    let started = started_by(&sb, &a(), &args, &sb.root.join("create"));
+    let all = started.places();
+    let at = |what: &str| all.iter().position(|(_, args)| args.starts_with(what));
+    let judged = &all[..at("worktree add").unwrap()];
+
+    let texts = "cat-file --batch";
+    let mut asked = std::collections::BTreeMap::new();
+    for one in judged.iter().filter(|(_, args)| *args != texts) {
+        *asked.entry(one).or_insert(0) += 1;
+    }
+    let again: Vec<_> = asked.iter().filter(|(_, times)| **times > 1).collect();
+    assert!(again.is_empty(), "asked more than once: {again:#?}");
+    let judging = |what: &str| {
+        judged
+            .iter()
+            .filter(|(_, args)| args.starts_with(what))
+            .count()
+    };
+    let records_and_the_start_commits_files = 2;
+    assert_eq!(
+        judging(texts),
+        records_and_the_start_commits_files,
+        "{judged:#?}"
+    );
+    let sought = judged
+        .iter()
+        .find(|(_, args)| args.starts_with("rev-parse") && args.ends_with(":rwv.toml"));
+    assert_eq!(sought, None, "no commit is searched for a file it lacks");
+    let the_projects_whole_view = 1;
+    assert_eq!(
+        judging("ls-files -v"),
+        the_projects_whole_view,
+        "{judged:#?}"
+    );
+
+    let what_is_tracked = at("ls-files -z").unwrap();
+    let moves = |(_, args): &(&str, &str)| {
+        args.starts_with("update-ref") || args.starts_with("symbolic-ref")
+    };
+    let from = all[..what_is_tracked].iter().rposition(moves).unwrap() + 1;
+    let until = all[from..]
+        .iter()
+        .position(|(_, args)| args.contains(" status "))
+        .unwrap();
+    let between: Vec<&str> = all[from..from + until]
+        .iter()
+        .map(|(_, args)| args.split(" -").next().unwrap())
+        .collect();
+    assert_eq!(
+        between,
+        [
+            "config",
+            "for-each-ref",
+            "worktree list",
+            "rev-parse",
+            "ls-files",
+            "ls-tree",
+            "cat-file"
+        ],
+        "{:#?}",
+        &all[from..from + until]
+    );
+}
+
 const GIT_PER_MEMBER_IN_THE_PARENT: usize = 15;
 const GIT_PER_MEMBER_IN_THE_NEW_SEAT: usize = 29;
 

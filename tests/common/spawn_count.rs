@@ -26,6 +26,13 @@ impl Started {
         self.0.iter().map(|(_, _, args)| args.clone()).collect()
     }
 
+    /// The directory and the arguments of each, in order.
+    pub fn places(&self) -> Vec<(&str, &str)> {
+        let each = self.0.iter();
+        each.map(|(_, dir, args)| (dir.as_str(), args.as_str()))
+            .collect()
+    }
+
     /// The program each start ran, in order.
     pub fn programs(&self) -> Vec<&str> {
         self.0

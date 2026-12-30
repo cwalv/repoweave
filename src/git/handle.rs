@@ -898,6 +898,40 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_path_that_a_merge_left_unresolved_is_among_the_recorded_ones() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = tmp.path().join("main");
+        std::fs::create_dir(&dir).unwrap();
+        git(&dir, &["init", "-q", "--initial-branch=main"]);
+        let commit = |branch: &[&str], text: &str| {
+            git(&dir, branch);
+            std::fs::write(dir.join("both"), text).unwrap();
+            git(&dir, &["add", "both"]);
+            let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+            git(&dir, &[&who[..], &["commit", "-q", "-m", text]].concat());
+        };
+        std::fs::write(dir.join("kept"), "").unwrap();
+        git(&dir, &["add", "kept"]);
+        commit(&["status"], "base");
+        commit(&["checkout", "-q", "-b", "theirs"], "theirs");
+        commit(&["checkout", "-q", "main"], "ours");
+        let merge = crate::test_env::command("git")
+            .args(["merge", "-q", "theirs"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(!merge.status.success());
+        std::fs::write(dir.join("untracked"), "").unwrap();
+
+        let checkout = open(&dir).unwrap();
+
+        let recorded: Vec<_> = checkout.recorded_paths().unwrap().into_iter().collect();
+        assert_eq!(recorded, ["both", "kept"]);
+        let whole: Vec<_> = checkout.tracked().unwrap();
+        assert_eq!(whole.len(), 1, "{whole:?}");
+    }
+
     fn clone_with_linked(root: &Path) -> (PathBuf, PathBuf) {
         let main = root.join("main");
         std::fs::create_dir(&main).unwrap();
