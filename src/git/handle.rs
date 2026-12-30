@@ -556,6 +556,11 @@ impl CheckoutOps for GitCheckout {
         GitVcs::tracked_in(&self.dir)
     }
 
+    fn recorded_paths(&self) -> Result<std::collections::BTreeSet<String>, VcsError> {
+        let listing = GitVcs::run_with_stdin(["ls-files", "-z"], &self.dir, &[])?;
+        Ok(super::nul_terminated_fields(&listing).into_iter().collect())
+    }
+
     fn next_commit_version(&self, path: &str) -> Result<Option<String>, VcsError> {
         GitVcs::staged(&self.dir, path)
     }

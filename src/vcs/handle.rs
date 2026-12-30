@@ -486,6 +486,9 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// and is omitted.
     fn tracked(&self) -> Result<Vec<crate::vcs::TrackedFile>, VcsError>;
 
+    /// The path of everything the checkout records, a path mid-merge too.
+    fn recorded_paths(&self) -> Result<std::collections::BTreeSet<String>, VcsError>;
+
     /// The next-commit version of `path`, as text; `None` where the checkout
     /// records none for it.
     fn next_commit_version(&self, path: &str) -> Result<Option<String>, VcsError>;

@@ -606,14 +606,7 @@ impl Views {
     /// What the checkout at `dir` tracks: each file it records, and each
     /// path an operation left unresolved there.
     pub fn tracked(&self, vcs: &dyn Vcs, dir: &Path) -> Result<Tracked, VcsError> {
-        let mut paths: std::collections::BTreeSet<String> = self
-            .handle(vcs, dir)?
-            .tracked()?
-            .into_iter()
-            .map(|file| file.path)
-            .collect();
-        paths.extend(self.checkout(vcs, dir)?.unresolved_paths());
-        Ok(Tracked(paths))
+        self.handle(vcs, dir)?.recorded_paths().map(Tracked)
     }
 
     /// Write `staging` in the checkout at `dir`, taking the view it reads
