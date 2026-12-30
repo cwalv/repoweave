@@ -8,7 +8,7 @@ mod tests {
     use crate::vcs::CommitId;
     use crate::whose::change::CheckoutAt;
     use crate::writer::effects::Watch;
-    use crate::writer::on_disk::sample::{below, git, made, Weave};
+    use crate::writer::on_disk::sample::{git, made, Weave};
     use crate::writer::{Became, Ended, NotWritten, Outcome};
     use std::cell::Cell;
     use std::path::{Path, PathBuf};
@@ -234,7 +234,7 @@ mod tests {
 
     type Deed = fn(&Path);
 
-    /// What a person does, and where it's told by.
+    /// What a person does, and the file that has it.
     const THEIRS: [(&str, &str, Deed); 5] = [
         ("a tracked file", "f", |at| {
             std::fs::write(at.join("f"), "theirs").unwrap();
@@ -245,9 +245,16 @@ mod tests {
         ("an ignored file that nobody declares", "kept-out", |at| {
             std::fs::write(at.join("kept-out"), "theirs").unwrap();
         }),
-        ("a text that is ready to commit", "own", |at| {
-            std::fs::write(at.join("own"), "theirs").unwrap();
-            git(at, &["add", "own"]);
+        ("a text that only the index has", "index", |at| {
+            let dir = crate::tempdir().unwrap();
+            let blob = dir.path().join("blob");
+            std::fs::write(&blob, "theirs").unwrap();
+            let blob = git(at, &["hash-object", "-w", blob.to_str().unwrap()]);
+            let entry = format!("100644,{blob},f");
+            let _ = crate::git::git_command_in_test()
+                .args(["update-index", "--cacheinfo", &entry])
+                .current_dir(at)
+                .output();
         }),
         ("a repository in the output", "target/of-theirs/own", |at| {
             let own = at.join("target/of-theirs");
@@ -271,11 +278,12 @@ mod tests {
                         }
                     });
                     assert!(is_done.get(), "{case}");
-                    let files = below(&weave.dir).into_iter();
-                    let mut theirs = files.filter(|at| at.ends_with(file));
-                    let stands = |at: PathBuf| std::fs::read(at).unwrap() == b"theirs";
-                    assert!(theirs.any(stands), "{case}: {ended:?}");
                     let place = lies(&weave, goes);
+                    let theirs = match file {
+                        "index" => git(&place, &["show", ":f"]),
+                        file => std::fs::read_to_string(place.join(file)).unwrap(),
+                    };
+                    assert_eq!(theirs, "theirs", "{case}: {ended:?}");
                     assert!(place.join("f").exists(), "{case}: {ended:?}");
                     let is_named = match &ended {
                         Err(NotWritten::WentBack(ended)) => !ended.why.is_empty(),

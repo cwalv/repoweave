@@ -336,7 +336,7 @@ next = 0
         }
 
         /// What tools write in the checkout and in the clone that go.
-        const OUTPUTS: [&'static str; 2] = ["stays", "in"];
+        pub(crate) const OUTPUTS: [&'static str; 2] = ["stays", "tooled"];
 
         fn make_output(&self, of: &str, name: &str) {
             let folder = self.dir.join(of).join(name).join("deep");
@@ -544,7 +544,7 @@ next = 0
                 std::fs::create_dir_all(&at).unwrap();
                 let args = ["init", "-q", "--initial-branch=main", "--template="];
                 git(&at, &[&args[..], storage].concat());
-                std::fs::write(at.join(".gitignore"), "ignored\nin\n").unwrap();
+                std::fs::write(at.join(".gitignore"), "ignored\nin\ntooled\n").unwrap();
                 std::fs::write(at.join("ignored"), name).unwrap();
                 git(&at, &["add", ".gitignore"]);
                 git(&at, &["commit", "-q", "-m", name]);
