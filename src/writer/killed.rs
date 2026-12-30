@@ -196,7 +196,15 @@ mod tests {
                     goes_on: None,
                 }
             }
-            "undo" => undo(&weave, &writer),
+            "undo" => {
+                let entries = writer.finished(&weave.store("a")).unwrap();
+                let last = entries[0].as_ref().unwrap();
+                assert_eq!(last.verb(), "write");
+                let plan = writer.taking_back(last).unwrap();
+                let mut typed = weave.typed("undo");
+                typed.takes_back = Some(last.id().to_owned());
+                writer.write(&plan, &typed)
+            }
             "next" => weave.next(&writer),
             "byword" => {
                 let file = weave.entry_files().remove(0);
@@ -278,16 +286,6 @@ mod tests {
         let went = went.this;
         let went = went.map_or_else(|e| format!("{e:#}"), |_| "written".to_owned());
         std::fs::write(dir.join(OUTCOME), went).unwrap();
-    }
-
-    fn undo(weave: &Weave, writer: &Writer<'_>) -> Went {
-        let entries = writer.finished(&weave.store("a")).unwrap();
-        let last = entries[0].as_ref().unwrap();
-        assert_eq!(last.verb(), "write");
-        let plan = writer.taking_back(last).unwrap();
-        let mut typed = weave.typed("undo");
-        typed.takes_back = Some(last.id().to_owned());
-        writer.write(&plan, &typed)
     }
 
     /// The plan of a case, by the name its child is given.
@@ -575,16 +573,6 @@ mod tests {
         /// entry could note its locks they are nobody's, so a person removes those
         /// it names.
         fn the_next_command_ends_it(&self, at: &str) -> Vec<Told> {
-            self.is_ended(at, true)
-        }
-
-        /// Without what a command writes for itself. What a killed one laid for that
-        /// is left then, and the claims of its that no entry needs.
-        fn its_end_alone_ends_it(&self, at: &str) {
-            self.is_ended(at, false);
-        }
-
-        fn is_ended(&self, at: &str, by_a_whole_command: bool) -> Vec<Told> {
             if self.weave.entry_files().is_empty() {
                 self.wait_for_git();
             }
@@ -643,33 +631,10 @@ mod tests {
                 }
                 went
             };
-            let ends = || {
-                let ended = self.weave.end_open();
-                let (before, this) = match ended {
-                    Ok(ended) => (ended, Ok(None)),
-                    Err(why) => (Vec::new(), Err(why)),
-                };
-                Went {
-                    before,
-                    left: Vec::new(),
-                    this,
-                    goes_on: None,
-                }
-            };
-            let of_the_entry = format!(".rwv-{}", self.entry_of_it());
-            let laid_since = |left: &PathBuf| {
-                left.ends_with(crate::writer::CLAIM)
-                    || self.weave.asides().contains(left) && !left.ends_with(&of_the_entry)
-            };
-            let mut laid = self.weave.left_by_rwv();
-            laid.retain(|left| !by_a_whole_command && laid_since(left));
             let mut tries = 0;
             let (mut aside, mut told) = (Vec::new(), Vec::new());
             loop {
-                let went = match by_a_whole_command {
-                    true => next(),
-                    false => ends(),
-                };
+                let went = next();
                 let ended = went
                     .before
                     .into_iter()
@@ -700,7 +665,6 @@ mod tests {
             // A claim goes along with a store that somebody moves.
             let elsewhere = self.weave.dir.join("elsewhere");
             left.retain(|left| left.strip_prefix(&elsewhere).is_err());
-            left.retain(|left| !laid.contains(left));
             assert_eq!(left, Vec::<PathBuf>::new(), "{at}");
             told
         }
@@ -833,11 +797,7 @@ mod tests {
     /// Run `case` for 1, 2, 3 and so on until one answers that nothing was
     /// stopped, some at a time, and answer how many were.
     fn until_through(case: impl Fn(usize) -> bool + Sync) -> usize {
-        until_through_from(1, case)
-    }
-
-    fn until_through_from(first: usize, case: impl Fn(usize) -> bool + Sync) -> usize {
-        let (next, through) = (AtomicUsize::new(first), AtomicUsize::new(usize::MAX));
+        let (next, through) = (AtomicUsize::new(1), AtomicUsize::new(usize::MAX));
         let workers = std::thread::available_parallelism().map_or(2, |n| n.get().min(8));
         std::thread::scope(|scope| {
             for _ in 0..workers {
@@ -1127,22 +1087,6 @@ mod tests {
     mod a_person_at {
         use super::*;
 
-        /// Before that a person's deed is none in between.
-        fn first_with_an_entry(template: &Weave, deed: Deed) -> usize {
-            let entered = |case: &Case| !case.weave.entry_files().is_empty();
-            if deed == Deed::Write {
-                return first_written_where(template, &all(), entered).unwrap();
-            }
-            let dir = crate::tempdir().unwrap();
-            let case = Case::of(template, dir.path(), &all(), Dies::Rwv);
-            assert!(!case.killed(Deed::Write, usize::MAX));
-            let undo = |watch: &dyn Watch| {
-                let went = undo(&case.weave, &case.weave.watched(watch));
-                assert!(went.this.is_ok(), "{went:?}");
-            };
-            first_where(|| entered(&case), undo).unwrap()
-        }
-
         fn killed_and_then_disturbed(kind: Kind) {
             in_files(|template| {
                 let plan = template.plan_of_all(Kind::ALL);
@@ -1154,9 +1098,8 @@ mod tests {
                 let undone = undone.filter(|n| Kind::of(&back[*n]) == kind);
                 assert!(!each.is_empty());
                 for (deed, of) in [(Deed::Write, each), (Deed::Undo, undone.collect())] {
-                    let first = first_with_an_entry(template, deed);
                     for theirs in of {
-                        until_through_from(first, |n| {
+                        until_through(|n| {
                             let dir = crate::tempdir().unwrap();
                             let mut case = Case::new(template, dir.path(), Kind::ALL, Dies::Rwv);
                             if deed == Deed::Undo {
@@ -1326,40 +1269,9 @@ mod tests {
             of: usize,
         }
 
-        /// The kills after which the second one is tried at every effect: the first
-        /// that leaves an entry, and the first that leaves a text of a person's aside.
-        fn tried_whole(template: &Weave, plan: &str) -> Vec<usize> {
-            let entered = |case: &Case| !case.weave.entry_files().is_empty();
-            let has_taken = |case: &Case| {
-                let mut asides = case.weave.asides().into_iter();
-                entered(case) && asides.any(|at| !below(&at.join("old")).is_empty())
-            };
-            let first = first_written_where(template, plan, entered).unwrap();
-            let taken = first_written_where(template, plan, has_taken);
-            std::iter::once(first).chain(taken).collect()
-        }
-
-        /// What the next command does before its first claim, all of it for what it
-        /// is itself to write: only then does it come upon what stands open.
-        fn lays_for_itself(case: &Case) -> Vec<String> {
-            let did = RefCell::new(Vec::new());
-            let watch = Before(|what: &str| {
-                if what == "claim" {
-                    std::panic::resume_unwind(Box::new("it claims"));
-                }
-                did.borrow_mut().push(what.to_owned());
-            });
-            let next = || case.weave.next(&case.weave.watched(&watch));
-            let next = std::panic::catch_unwind(std::panic::AssertUnwindSafe(next));
-            assert!(next.is_err(), "it claimed nothing");
-            did.into_inner()
-        }
-
         /// The first kill at every effect of `share` that leaves an entry, and the
         /// second at every effect of the command that ends it, up to where that entry
         /// is gone, where a person may have been at the change `theirs` in between.
-        /// What that command lays for itself is the same whatever it will come upon,
-        /// and is killed after two first kills only, and after each where it isn't.
         fn tried(
             template: &Weave,
             kinds: &[Kind],
@@ -1368,17 +1280,6 @@ mod tests {
             share: Share,
         ) -> usize {
             let went = AtomicUsize::new(0);
-            let plan = name_of(kinds);
-            let whole = tried_whole(template, &plan);
-            let laid = whole.iter().map(|first| {
-                let (_dir, case) = killed_at(template, &plan, Dies::Rwv, *first);
-                if let Some(theirs) = theirs {
-                    disturb(&case, theirs, "whole");
-                }
-                lays_for_itself(&case)
-            });
-            let laid: Vec<_> = laid.collect();
-            let mut different = Vec::new();
             for first in (share.skipped + 1..).step_by(share.of) {
                 let dir = crate::tempdir().unwrap();
                 let once = Case::new(template, dir.path(), kinds, dies);
@@ -1386,23 +1287,9 @@ mod tests {
                     break;
                 }
                 if once.weave.entry_files().is_empty() {
-                    assert!(!whole.contains(&first), "{first} left no entry");
                     continue;
                 }
-                once.wait_for_git();
-                if let Some(theirs) = theirs {
-                    disturb(&once, theirs, "once");
-                }
-                let lays = lays_for_itself(&once);
-                let is_as_ever = laid.contains(&lays);
-                if !is_as_ever {
-                    different.push(first);
-                }
-                let from = match is_as_ever && !whole.contains(&first) {
-                    true => lays.len() + 1,
-                    false => 1,
-                };
-                until_through_from(from, |second| {
+                until_through(|second| {
                     let dir = crate::tempdir().unwrap();
                     let case = Case::new(template, dir.path(), kinds, dies);
                     let at = format!("{dies:?} dies, effects {first} and {second}, {theirs:?}");
@@ -1419,10 +1306,7 @@ mod tests {
                     let mut to_end_at = (dies == Dies::Rwv).then_some(Side::To);
                     if killed {
                         to_end_at = to_end_at.or_else(|| case.is_to_end_at(Side::To));
-                        match whole[0] == first {
-                            true => drop(case.the_next_command_ends_it(&at)),
-                            false => case.its_end_alone_ends_it(&at),
-                        }
+                        case.the_next_command_ends_it(&at);
                     }
                     match theirs {
                         Some(theirs) => theirs_stands(&case, theirs, on == Some(true), &at),
@@ -1431,11 +1315,6 @@ mod tests {
                     killed && still
                 });
             }
-            println!(
-                "{} first kills got a whole row because the next command laid \
-                 something else after them: {different:?}",
-                different.len()
-            );
             went.into_inner()
         }
 

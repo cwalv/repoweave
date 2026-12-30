@@ -68,12 +68,5 @@ path = "junit.xml"
 default-filter = 'kind(lib) & ((test(/^writer::killed::/) & not test(/^writer::killed::tests::quick::/)) | test(=writer::tests::what_a_person_does_while_it_runs_stands_afterwards) | test(=writer::tests::a_stop_leads_back_until_the_first_ref_moves_and_not_after) | test(=writer::part::tests::what_a_person_writes_beside_it_while_it_runs_stays))'
 slow-timeout = { period = "60s", terminate-after = 60 }
 
-# Two kills in a row say how many of the first ones got more second ones than
-# most, which nobody would see of a test that passes.
-[[profile.kind-writer-kills.overrides]]
-filter = 'test(/^writer::killed::tests::twice::/)'
-success-output = "final"
-junit.store-success-output = true
-
 [profile.kind-writer-kills.junit]
 path = "junit.xml"
