@@ -245,7 +245,7 @@ pub(super) mod tests {
         // Git reads no such key, and says so with the whole command.
         let refused = weave.plan(|draft| draft.sets(weave.key("a", "no_key"), address(ADDRESS)));
         let went = writer.write(&refused, &typed).this.unwrap_err();
-        assert!(matches!(went, NotWritten::WentBack(_)), "{went:?}");
+        assert!(matches!(went, NotWritten::Refused(_)), "{went:?}");
         assert!(says_no_password(&went).contains("***@h/x"), "{went}");
 
         let tool = weave.plan(|draft| {
