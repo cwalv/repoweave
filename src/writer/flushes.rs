@@ -162,11 +162,12 @@ impl Run<'_, '_> {
                 }
                 Piece::Part(it) => all.extend(with_folder(&it.sides.at.file())),
                 Piece::Bits(it) => {
-                    let root = &it.of.sides.at.0;
-                    let bits = self.writer.files.bits(&it.of.sides.at);
+                    let at = &it.of.sides.at;
+                    let turned = self.turned.borrow_mut().remove(at);
+                    let bits = turned.or_else(|| self.writer.files.bits(at).ok());
                     for path in bits.iter().flat_map(|bits| bits.files.keys()) {
                         if let Ok(name) = path.on_disk() {
-                            all.extend(up_to(&root.join(name), root));
+                            all.extend(up_to(&at.0.join(name), &at.0));
                         }
                     }
                 }

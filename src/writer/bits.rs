@@ -154,6 +154,8 @@ impl Run<'_, '_> {
                 failed.push(format!("{}: {why}", name.display()));
             }
         }
+        let at = it.of.sides.at.clone();
+        self.turned.borrow_mut().insert(at, bits);
         match &failed[..] {
             [] => Ok(()),
             [why] => Err(why.clone()),

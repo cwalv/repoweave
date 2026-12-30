@@ -276,6 +276,8 @@ struct Run<'r, 'a> {
     /// How the files stand whose write bit changes, by the look under the
     /// claims, until this run changes the first.
     looked: RefCell<BTreeMap<CheckoutAt, Bits>>,
+    /// What this run went by as it changed them.
+    turned: RefCell<BTreeMap<CheckoutAt, Bits>>,
 }
 
 #[derive(Default)]
@@ -765,6 +767,7 @@ impl<'a> Writer<'a> {
             held: RefCell::default(),
             made_in: RefCell::default(),
             looked: RefCell::default(),
+            turned: RefCell::default(),
         }
     }
 
