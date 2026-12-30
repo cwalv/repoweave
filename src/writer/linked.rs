@@ -194,6 +194,7 @@ impl Run<'_, '_> {
         if self.effects.sees_each() {
             let one_by_one = to_lay.iter().map(|one| {
                 goes_on().then_some(()).ok_or_else(stopped)?;
+                self.laid_in.borrow_mut().insert(one.store.clone());
                 let which = self
                     .effects
                     .make("have the store keep a new checkout", |by| {
@@ -211,6 +212,9 @@ impl Run<'_, '_> {
             let jobs = crate::parallel::resolve_jobs(None);
             crate::parallel::side_by_side(&to_lay, jobs, |one| &one.store, goes_on, lay)
         });
+        let begun = to_lay.iter().zip(&laid).filter(|(_, did)| did.is_some());
+        let begun = begun.map(|(one, _)| one.store.clone());
+        self.laid_in.borrow_mut().extend(begun);
         // Whichever of several fails first, the first in the plan is told.
         let failed = |one: &Option<Result<_, _>>| matches!(one, Some(Err(_)));
         let (failed, others): (Vec<_>, Vec<_>) = laid.into_iter().partition(failed);

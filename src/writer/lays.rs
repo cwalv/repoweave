@@ -163,7 +163,8 @@ impl Run<'_, '_> {
     }
 
     /// Whether nothing is left. A folder on a disk that isn't there may come back,
-    /// where it isn't known that it was never `claimed`.
+    /// where it isn't known that it was never `claimed`, and in a store that can't be
+    /// read may be something, where it isn't known that it was never asked.
     fn clear_all_of(&self, id: &str, note: &Note, claimed: Option<&[Aside]>) -> bool {
         let asides = note.beside.iter().map(|at| Aside::within(at, id));
         let (free, others): (Vec<_>, Vec<_>) =
@@ -176,7 +177,10 @@ impl Run<'_, '_> {
             .map(|aside| CanonicalPath::of(&aside.new_texts()));
         let places: Vec<_> = places.collect();
         let mut is_all = others.is_empty();
-        for store in &note.stores {
+        let laid_in = self.laid_in.borrow();
+        let may_have =
+            |store: &&PathBuf| claimed.is_none() || laid_in.contains(&StoreAt(store.to_path_buf()));
+        for store in note.stores.iter().filter(may_have) {
             match self.writer.untouched.waiting_in(&StoreAt(store.clone())) {
                 Ok(waiting) => {
                     for (record, lies) in waiting {
@@ -212,7 +216,7 @@ mod tests {
     use crate::whose::change::{CheckoutAt, EntryAt, PathAt, RootAt};
     use crate::writer::effects::Watch;
     use crate::writer::on_disk::sample::{git, made, text, Side, Weave};
-    use crate::writer::{Ended, NotWritten, Way, Went};
+    use crate::writer::{Ended, NotWritten, Way, Went, Writer};
     use std::cell::Cell;
 
     /// Does `deed` before each effect, by its name.
@@ -753,6 +757,40 @@ mod tests {
             }
             let left = weave.left_by_rwv();
             assert_eq!(left, Vec::<PathBuf>::new(), "killed: {is_killed}");
+        }
+    }
+
+    #[test]
+    fn a_store_that_cannot_be_read_keeps_the_note_of_a_killed_run_and_not_of_one_that_lives() {
+        for is_killed in [false, true] {
+            let (_dir, weave) = made();
+            let plan = makes(&weave, "../beside", &["b", "keeps"]);
+            let record = weave.store("b").0.join("worktrees/unreadable");
+            let garbles = Before(|what: &str| {
+                if what == "make a folder aside" {
+                    std::fs::create_dir_all(&record).unwrap();
+                    std::fs::write(record.join("gitdir"), [0xff, 0, b'\n']).unwrap();
+                    if is_killed {
+                        std::panic::resume_unwind(Box::new("killed"));
+                    }
+                }
+            });
+            let stops = || record.exists();
+            let writer = Writer {
+                stopped: &stops,
+                ..weave.watched(&garbles)
+            };
+            let write_it = || writer.write(&plan, &weave.typed("write")).this;
+            let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(write_it));
+            assert_eq!(went.is_err(), is_killed);
+            assert!(!matches!(went, Ok(Ok(_))), "{went:?}");
+            assert!(weave
+                .writer()
+                .untouched
+                .waiting_in(&weave.store("b"))
+                .is_err());
+            write(&weave, &only_a_file(&weave));
+            assert_eq!(notes(&weave).len(), usize::from(is_killed));
         }
     }
 

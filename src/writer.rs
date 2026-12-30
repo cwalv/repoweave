@@ -256,6 +256,8 @@ struct Run<'r, 'a> {
     entries: Entries,
     /// The folders aside this run made, each claimed for as long as it needs it.
     asides: RefCell<BTreeMap<Aside, ClaimFile>>,
+    /// The stores this run asked to keep a new checkout.
+    laid_in: RefCell<BTreeSet<StoreAt>>,
     laying: RefCell<Option<Laying>>,
     /// The runs that say among the entries what they lay.
     began: RefCell<BTreeSet<String>>,
@@ -745,6 +747,7 @@ impl<'a> Writer<'a> {
             effects: Effects::new(self.watch),
             entries: self.entries(),
             asides: RefCell::default(),
+            laid_in: RefCell::default(),
             laying: RefCell::default(),
             began: RefCell::default(),
             unread_notes: RefCell::default(),
