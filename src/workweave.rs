@@ -1888,7 +1888,10 @@ pub(crate) fn create_seen(
         args,
         activation,
     };
-    let not_started = match back {
+    let create::Made {
+        not_started,
+        placements,
+    } = match back {
         Some(gone) => making.comes_back(views, gone.parent.as_path())?,
         None => making.makes(views)?,
     };
@@ -1904,10 +1907,7 @@ pub(crate) fn create_seen(
     }
     match not_started {
         Some(cause) => Err(HooksIncomplete { dir: path, cause }.into()),
-        None => Ok(CreatedWorkweave {
-            path,
-            placements: Vec::new(),
-        }),
+        None => Ok(CreatedWorkweave { path, placements }),
     }
 }
 
@@ -4199,8 +4199,8 @@ pub struct WorkweaveCreateJsonOutput {
     pub path: crate::path_spelling::WirePath,
     /// The branch its project repo is on; absent when detached.
     pub branch: Option<String>,
-    /// How each member's files, and each submodule's checked out with it,
-    /// were placed, where the backend could say.
+    /// How each member's files were placed, those of a submodule in it left
+    /// out, where the backend could say.
     pub placements: Vec<PlacementOutput>,
 }
 

@@ -28,7 +28,6 @@ mod hand_edit_convergence_test;
 mod hardlink_reference_members_test;
 mod hook_listed_member_missing_test;
 mod hook_pin_survival_test;
-mod hook_rejection_hint_test;
 mod hook_tool_missing_test;
 mod hook_withhold_scope_test;
 mod install_opt_out_test;

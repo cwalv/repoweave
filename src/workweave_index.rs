@@ -635,13 +635,26 @@ impl IndexClaim {
 }
 
 /// The claim, held from before the writer looks until what comes after its
-/// writing begins, so that others who change the project's branch records wait.
+/// writing begins, so that others who change the project's branch records wait. A
+/// person's hook may run a verb that takes it, so it is let go before one runs.
 pub(crate) struct IndexHeld(RefCell<Option<IndexClaim>>);
 
 impl IndexHeld {
     pub(crate) fn from_now(primary_root: &Path, project: &ProjectName) -> anyhow::Result<Self> {
         let claim = IndexClaim::acquire(primary_root, project)?;
         Ok(Self(RefCell::new(Some(claim))))
+    }
+
+    /// [`IndexClaim::leads`], while the writer looks.
+    pub(crate) fn leads(
+        &self,
+        asking: &Snapshot<'_>,
+        draft: &mut Draft<Commit>,
+        edit: &dyn Fn(&mut WorkweaveIndex),
+    ) -> anyhow::Result<()> {
+        let claim = self.0.borrow();
+        let claim = claim.as_ref().expect("it is held while the writer looks");
+        claim.leads(asking, draft, edit)
     }
 }
 

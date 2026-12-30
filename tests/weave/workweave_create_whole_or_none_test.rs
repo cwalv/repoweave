@@ -1,5 +1,6 @@
 //! `rwv workweave create` makes a whole workweave or none, also where it is
-//! killed, where a member refuses, and where several run at once.
+//! killed, where a member refuses, where several run at once and whatever a
+//! person's `post-checkout` hooks do.
 
 use crate::common;
 use crate::common::cli::{describe, run, succeed};
@@ -44,6 +45,29 @@ impl Weave {
     fn seat(&self, name: &str) -> PathBuf {
         let beside = self.of.workspace.parent().unwrap();
         common::under(beside, &format!(".workweaves/proj--{name}"))
+    }
+
+    /// Have `deeds` run in each checkout of `repo` that is made, by a shell that no
+    /// variable of git's reaches.
+    fn once_made(&self, repo: &str, deeds: &str) {
+        let hook = self.store(repo).join(".git/hooks/post-checkout");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        let script = format!("#!/bin/sh\nunset $(git rev-parse --local-env-vars)\n{deeds}\n");
+        common::write_executable(&hook, script);
+    }
+
+    /// A package in `lib` that is pinned, and a file for cargo that each weave
+    /// makes for itself.
+    fn with_a_package(&self) {
+        let lib = self.store(LIB);
+        self.adds_to_manifest("\n[integrations.cargo-workspace]\nrustc-wrapper = \"env\"\n");
+        std::fs::create_dir(lib.join("src")).unwrap();
+        std::fs::write(lib.join("src/lib.rs"), "").unwrap();
+        let package = "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n";
+        std::fs::write(lib.join("Cargo.toml"), package).unwrap();
+        common::git_in(&lib, &["add", "-A"]);
+        common::git_in(&lib, &["commit", "-qm", "a package"]);
+        succeed(&["lock", "--commit"], &self.of.workspace);
     }
 
     /// Every ref, checkout and index entry that the clones know of.
@@ -134,6 +158,183 @@ fn a_create_killed_between_two_members_is_ended_and_the_same_line_does_the_rest(
     weave.assert_whole("seat");
     let once_more = describe(&succeed(&CREATE, &weave.of.workspace));
     assert!(once_more.contains("returned as it is"), "{once_more}");
+}
+
+/// The create dies in the hook that git would have run last of `lib`, when all
+/// checkouts stand and nothing of what belongs in them does.
+#[cfg(unix)]
+#[test]
+fn a_create_killed_by_a_post_checkout_is_named_with_its_line_which_does_the_rest() {
+    use std::os::unix::process::ExitStatusExt;
+    let weave = Weave::new();
+    weave.with_a_package();
+    let made = "projects/proj/.cargo/config.toml";
+    let typed = [&CREATE[..], &["--no-materialize"]].concat();
+    let fixed = describe(&run(&["doctor", "--fix"], &weave.of.workspace));
+    assert!(weave.store(made).is_file(), "{fixed}");
+    let gits_parent = "\"$(ps -o ppid= -p $PPID | tr -d ' ')\"";
+    let kills = common::ends_its_own::ends_its_own(gits_parent, "rwv");
+    weave.once_made(LIB, &kills);
+    let killed = run(&typed, &weave.of.workspace);
+    assert_eq!(killed.status.signal(), Some(9), "{}", describe(&killed));
+    let seat = weave.seat("seat");
+
+    let named = describe(&succeed(&["lock"], &weave.of.workspace));
+
+    assert!(named.contains("was cut short"), "{named}");
+    let line = "rwv workweave create seat --no-materialize";
+    assert!(named.lines().any(|it| it.trim() == line), "{named}");
+    let hook = format!("hook run post-checkout -- {}", "0".repeat(40));
+    assert!(named.contains(&hook), "{named}");
+    assert!(!seat.join(".env").exists() && !seat.join(made).exists());
+    let again = describe(&succeed(&typed, &weave.of.workspace));
+    assert!(again.contains("which it has now"), "{again}");
+    weave.assert_whole("seat");
+    let text = |root: &Path| std::fs::read_to_string(common::under(root, made)).unwrap();
+    assert_eq!(text(&seat), text(&weave.of.workspace), "{again}");
+    let after = describe(&succeed(&["lock"], &weave.of.workspace));
+    assert!(!after.contains("cut short"), "{after}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_post_checkout_that_says_no_leaves_the_workweave_whole_and_is_named_with_its_line() {
+    for refuses in [LIB, PROJECT] {
+        let weave = Weave::new();
+        let ran = weave.of.workspace.with_file_name("ran");
+        for repo in REPOS {
+            let ends = if repo == refuses { "exit 7" } else { "" };
+            weave.once_made(repo, &format!("echo {repo} >> '{}'\n{ends}", ran.display()));
+        }
+
+        let out = run(&CREATE, &weave.of.workspace);
+
+        let said = describe(&out);
+        assert_eq!(out.status.code(), Some(3), "{said}");
+        weave.assert_whole("seat");
+        let ran = || {
+            let ran = std::fs::read_to_string(&ran).unwrap();
+            let mut ran: Vec<String> = ran.lines().map(str::to_owned).collect();
+            ran.sort();
+            ran
+        };
+        let mut once_each = REPOS.map(str::to_owned).to_vec();
+        once_each.sort();
+        assert_eq!(ran(), once_each, "{said}");
+        let checkout = common::under(weave.seat("seat"), refuses);
+        let named = format!("run the post-checkout hook in {}: ", checkout.display());
+        assert_eq!(said.matches(&named).count(), 1, "{said}");
+        let its = format!("git -C {} hook run post-checkout", checkout.display());
+        let line = said.lines().find(|line| line.trim().starts_with(&its));
+        let line = line.unwrap_or_else(|| panic!("no line runs it again:\n{said}"));
+        let mut typed = common::git();
+        typed.args(line.split_whitespace().skip(1));
+        assert_eq!(typed.status().unwrap().code(), Some(7), "{line}");
+        assert_eq!(ran().len(), REPOS.len() + 1, "{line}");
+    }
+}
+
+/// An agent runtime that starts the create as its hook takes any other status for
+/// a workweave that wasn't made.
+#[cfg(unix)]
+#[test]
+fn a_create_in_hook_mode_hands_over_the_workweave_though_a_post_checkout_says_no() {
+    let weave = Weave::new();
+    weave.once_made(LIB, "exit 7");
+    let typed = [&["workweave", "--hook-mode"], &CREATE[1..]].concat();
+
+    let out = succeed(&typed, &weave.of.workspace);
+
+    let said = describe(&out);
+    let handed = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert_eq!(handed.trim_end(), weave.seat("seat").to_str().unwrap());
+    assert!(said.contains("run the post-checkout hook in "), "{said}");
+}
+
+#[test]
+fn what_a_post_checkout_makes_in_its_checkout_stays() {
+    let weave = Weave::new();
+    let pin = common::git_in(weave.store(LIB), &["rev-parse", "HEAD"]);
+    let deeds = "echo theirs > theirs && git add theirs && git commit -qm theirs\n\
+                 echo edited > theirs\ngit init -q inner";
+    weave.once_made(LIB, deeds);
+
+    let said = describe(&succeed(&CREATE, &weave.of.workspace));
+
+    let lib = common::under(weave.seat("seat"), LIB);
+    let git = |args: &[&str]| common::git_in(&lib, args);
+    assert_eq!(git(&["branch", "--show-current"]), "proj--seat", "{said}");
+    assert_eq!(git(&["rev-parse", "HEAD~1"]), pin, "{said}");
+    assert_eq!(git(&["log", "-1", "--format=%s"]), "theirs", "{said}");
+    let edited = std::fs::read_to_string(lib.join("theirs")).unwrap();
+    assert_eq!(edited.trim_end(), "edited", "{said}");
+    assert!(lib.join("inner/.git").is_dir(), "{said}");
+}
+
+/// The hook's own `rwv` would wait for good for a claim of the create's.
+#[cfg(unix)]
+#[test]
+fn a_post_checkout_can_run_an_rwv_that_changes_the_workweaves() {
+    let weave = Weave::new();
+    let to = weave.of.workspace.with_file_name("elsewhere");
+    let deeds = format!(
+        "'{}' -C '{}' workweave set-default-create-basedir '{}' &\nruns=$!\n\
+         for _ in $(seq 300); do kill -0 $runs 2>/dev/null || break; sleep 0.1; done\n\
+         kill -9 $runs 2>/dev/null && exit 9\nwait $runs",
+        common::rwv_binary().display(),
+        weave.of.workspace.display(),
+        to.display()
+    );
+    weave.once_made(PROJECT, &deeds);
+
+    let said = describe(&succeed(&CREATE, &weave.of.workspace));
+
+    weave.assert_whole("seat");
+    let index = common::index_file_of(weave.store(PROJECT));
+    let index = std::fs::read_to_string(index).unwrap();
+    let both = index.contains("elsewhere") && index.contains("\"seat\"");
+    assert!(both, "{index}\n{said}");
+}
+
+/// Written while the files of the new checkouts are, by a filter of `lib`'s: the
+/// create has looked by then, and looks again before it writes.
+#[cfg(unix)]
+#[test]
+fn a_lock_committed_in_the_parent_meanwhile_is_not_the_new_workweaves() {
+    let weave = Weave::new();
+    let (lib, project) = (weave.store(LIB), weave.store(PROJECT));
+    std::fs::write(lib.join(".gitattributes"), "filtered filter=slow\n").unwrap();
+    std::fs::write(lib.join("filtered"), "text\n").unwrap();
+    common::git_in(&lib, &["add", "-A"]);
+    common::git_in(&lib, &["commit", "-qm", "the pin"]);
+    succeed(&["lock", "--commit"], &weave.of.workspace);
+    let head = |at: &Path| common::git_in(at, &["rev-parse", "HEAD"]);
+    let (pin, start) = (head(&lib), head(&project));
+    let mine = ["commit", "-q", "--allow-empty", "-m", "after the pin"];
+    common::git_in(&lib, &mine);
+    let after = head(&lib);
+    let smudge = weave.of.workspace.with_file_name("smudge");
+    let script = format!(
+        "#!/bin/sh\nunset $(git rev-parse --local-env-vars)\ncd '{}' || exit 1\n\
+         if ! grep -q {after} rwv.lock; then\n  sed s/{pin}/{after}/ rwv.lock > saved && \
+         mv saved rwv.lock && git commit -qam 'a newer pin' >&2\nfi\nexec cat\n",
+        project.display()
+    );
+    common::write_executable(&smudge, script);
+    let smudge = smudge.to_str().unwrap();
+    common::git_in(&lib, &["config", "filter.slow.smudge", smudge]);
+
+    let said = describe(&succeed(&CREATE, &weave.of.workspace));
+
+    assert_ne!(
+        head(&project),
+        start,
+        "the lock was saved meanwhile: {said}"
+    );
+    let seat = weave.seat("seat");
+    assert_eq!(head(&common::under(&seat, LIB)), pin, "{said}");
+    assert_eq!(head(&common::under(&seat, PROJECT)), start, "{said}");
+    weave.assert_whole("seat");
 }
 
 /// What is typed again after a kill keeps what a person wrote in the meantime.
@@ -236,15 +437,8 @@ fn records_a_target(project: &Path, branch: &str) -> bool {
 #[test]
 fn a_committed_file_that_each_weave_makes_for_itself_is_named_once_and_stays() {
     let weave = Weave::new();
-    let (lib, project) = (weave.store(LIB), weave.store(PROJECT));
-    weave.adds_to_manifest("\n[integrations.cargo-workspace]\nrustc-wrapper = \"env\"\n");
-    std::fs::create_dir(lib.join("src")).unwrap();
-    std::fs::write(lib.join("src/lib.rs"), "").unwrap();
-    let package = "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n";
-    std::fs::write(lib.join("Cargo.toml"), package).unwrap();
-    common::git_in(&lib, &["add", "-A"]);
-    common::git_in(&lib, &["commit", "-qm", "a package"]);
-    succeed(&["lock", "--commit"], &weave.of.workspace);
+    let project = weave.store(PROJECT);
+    weave.with_a_package();
     std::fs::create_dir_all(project.join(".cargo")).unwrap();
     std::fs::write(project.join(".cargo/config.toml"), "# committed\n").unwrap();
     common::git_in(&project, &["add", "-f", ".cargo/config.toml"]);

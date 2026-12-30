@@ -16,6 +16,7 @@ use crate::member_branch::{Creation, EntryStep};
 use crate::member_files::InOneLook;
 use crate::owned_state::Generation;
 use crate::path_spelling::{native_relative, resolve, shell_word, CanonicalPath};
+use crate::placement::PlacementOutput;
 use crate::plan::linked::{NewCheckout, On};
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Bytes, Commit, Content, Draft, FileAt};
@@ -26,6 +27,8 @@ use crate::setter::authored::Authored;
 use crate::setter::checkout::{unread, ProjectAt};
 use crate::setter::ledger::LedgerHeld;
 use crate::setter::tools::{Ran, ToRun, Tools};
+use crate::setter::Written;
+use crate::share::FilePlacement;
 use crate::skipped::{SkipReason, SkippedEffect};
 use crate::state_file::StatePath;
 use crate::switch::{Opening, Spelling};
@@ -40,7 +43,7 @@ use crate::whose::parts::ProjectFiles;
 use crate::workspace::{
     project_dir, project_rel_dir, WeaveRoot, WorkspaceContext, WorkspaceSession, WorkweaveMarker,
 };
-use crate::workweave_index::IndexClaim;
+use crate::workweave_index::IndexHeld;
 use crate::writer::afterwards::GoesOn;
 use crate::writer::effects::Unwatched;
 use crate::writer::{Ended, Typed};
@@ -64,6 +67,13 @@ pub(super) struct Making<'a> {
     /// The command's arguments as a person types them.
     pub(super) args: Vec<String>,
     pub(super) activation: ActivateOptions,
+}
+
+/// What came of one that was made.
+pub(super) struct Made {
+    /// Why the tools could not be started, where it stands without what they make.
+    pub(super) not_started: Option<anyhow::Error>,
+    pub(super) placements: Vec<PlacementOutput>,
 }
 
 /// The branch that its project repo is on.
@@ -154,22 +164,11 @@ struct FromSource {
 }
 
 impl<'a> Making<'a> {
-    /// Why the tools could not be started, where the workweave stands without
-    /// what they make.
-    pub(super) fn makes(&self, views: &Views) -> anyhow::Result<Option<anyhow::Error>> {
+    pub(super) fn makes(&self, views: &Views) -> anyhow::Result<Made> {
         let vcs = project_vcs();
         let vcs = vcs.as_ref();
         let comes = self.checkouts(vcs, views)?;
-        let makes_its_folder = !self.root.exists();
-        if makes_its_folder {
-            self.makes_folder()?;
-        }
-        let goes_on = self.stands(vcs, views, &comes).inspect_err(|_| {
-            if makes_its_folder {
-                // It stays where anything is in it.
-                let _ = std::fs::remove_dir(&self.root);
-            }
-        })?;
+        let (goes_on, placements) = self.stands(vcs, views, &comes)?;
         let members = comes.iter().filter(|it| it.member.is_some());
         let standing = Standing {
             store: store_of(&comes),
@@ -184,10 +183,14 @@ impl<'a> Making<'a> {
         } else if comes.iter().any(|it| it.is_unaligned) {
             self.aligns(&Views::new())?;
         }
-        Ok(not_started)
+        Ok(Made {
+            not_started,
+            placements,
+        })
     }
 
-    /// Do what an earlier run of the same line did not come to.
+    /// Do what an earlier run of the same line did not come to, and answer why the
+    /// tools could not be started, as [`Made`] does.
     pub(super) fn finishes(&self, views: &Views) -> anyhow::Result<Option<anyhow::Error>> {
         let vcs = project_vcs();
         let vcs = vcs.as_ref();
@@ -216,11 +219,7 @@ impl<'a> Making<'a> {
     }
 
     /// Bring back one whose folder is gone, on what its clones have recorded of it.
-    pub(super) fn comes_back(
-        &self,
-        views: &Views,
-        parent: &Path,
-    ) -> anyhow::Result<Option<anyhow::Error>> {
+    pub(super) fn comes_back(&self, views: &Views, parent: &Path) -> anyhow::Result<Made> {
         let vcs = project_vcs();
         let vcs = vcs.as_ref();
         self.makes_folder()?;
@@ -243,10 +242,15 @@ impl<'a> Making<'a> {
             let _ = std::fs::remove_dir(dir.parent().unwrap_or(&dir));
             let _ = std::fs::remove_dir(&self.root);
         })?;
-        let mut failed = Vec::new();
+        let (mut failed, mut placements) = (Vec::new(), Vec::new());
         for (path, entry) in self.manifest.iter_entries() {
-            if let Err(why) = self.member_comes_back(views, path, entry) {
-                failed.push(format!("{path}: {why:#}"));
+            match self.member_comes_back(views, path, entry) {
+                Ok(files) => {
+                    let at = self.root.join(path.as_path());
+                    let placed = files.map(|files| PlacementOutput::new(path, &at, files));
+                    placements.extend(placed);
+                }
+                Err(why) => failed.push(format!("{path}: {why:#}")),
             }
         }
         if !failed.is_empty() {
@@ -261,6 +265,7 @@ impl<'a> Making<'a> {
                 crate::workspace::rwv_line(&self.root, "update")
             ));
         }
+        tells_placed(&placements);
         if Views::new().at_rest(vcs, &dir)?.is_none() {
             eprintln!(
                 "rwv {CREATE}: an operation is stopped in {}; once it is over, this brings what \
@@ -268,7 +273,10 @@ impl<'a> Making<'a> {
                 dir.display(),
                 crate::workspace::rwv_line(&self.root, "materialize")
             );
-            return Ok(None);
+            return Ok(Made {
+                not_started: None,
+                placements,
+            });
         }
         let store = views.store_handle(vcs, &dir)?;
         let standing = Standing {
@@ -276,7 +284,10 @@ impl<'a> Making<'a> {
             members: Vec::new(),
             state: State::AsKept,
         };
-        self.settles(vcs, &Views::new(), &standing, None)
+        Ok(Made {
+            not_started: self.settles(vcs, &Views::new(), &standing, None)?,
+            placements,
+        })
     }
 
     fn member_comes_back(
@@ -284,7 +295,7 @@ impl<'a> Making<'a> {
         views: &Views,
         path: &RepoPath,
         entry: &RepoEntry,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Option<FilePlacement>> {
         let vcs = vcs_for(entry.vcs_type);
         let vcs = vcs.as_ref();
         let clone = self.source_root.join(path.as_path());
@@ -314,7 +325,7 @@ impl<'a> Making<'a> {
             entry.recurse_submodules,
             &format!("rwv {CREATE}: "),
         );
-        Ok(())
+        Ok(made.files)
     }
 
     fn makes_folder(&self) -> anyhow::Result<()> {
@@ -568,12 +579,17 @@ impl<'a> Making<'a> {
     }
 
     /// The first plan: all that makes it a workweave.
-    fn stands(&self, vcs: &dyn Vcs, views: &Views, comes: &[Comes<'_>]) -> anyhow::Result<GoesOn> {
+    fn stands(
+        &self,
+        vcs: &dyn Vcs,
+        views: &Views,
+        comes: &[Comes<'_>],
+    ) -> anyhow::Result<(GoesOn, Vec<PlacementOutput>)> {
         let (store, project) = (store_of(comes), project_dir(self.source_root, self.project));
         let marker = self.marker(self.source_root);
         let parent = marker.parent().clone();
         let marker = (WorkweaveMarker::path_in(&self.root), marker.text()?);
-        let look = |claim: &IndexClaim, asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
+        let look = |claim: &IndexHeld, asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
             for it in comes {
                 draft.makes_checkout(NewCheckout {
                     at: CheckoutAt(self.root.join(&it.place)),
@@ -603,11 +619,17 @@ impl<'a> Making<'a> {
             Ok(recorded)
         };
         let typed = self.typed(&store, None);
-        let (recorded, ended, goes_on) =
-            in_the_index(self.primary_root, self.project, &typed, &look)?;
+        let Written {
+            came: recorded,
+            ended,
+            goes_on,
+        } = in_the_index(self.primary_root, self.project, &typed, &look)?;
         // The texts of commits that were read are forgotten with the last handle.
         let _its_texts = views.store_handle(vcs, &project)?;
         views.may_have_moved(&project);
+        let placements = ended.as_ref().map(|ended| self.placed(comes, ended));
+        let placements = placements.unwrap_or_default();
+        tells_placed(&placements);
         recorded.iter().for_each(|line| eprintln!("{line}"));
         if let Its::New(branch, Some(Record::Feature { target, as_mode })) = self.branch {
             let lines = crate::branch::target_recorded_lines(
@@ -620,7 +642,25 @@ impl<'a> Making<'a> {
         if let Some(ended) = &ended {
             self.tells_left(comes, ended);
         }
-        goes_on.context("the workweave stands, and what belongs in its checkouts is missing")
+        let goes_on = goes_on.with_context(|| {
+            format!(
+                "the workweave stands at {}, and what belongs in its checkouts is missing; this \
+                 brings it:\n  {}",
+                self.root.display(),
+                self.again()
+            )
+        })?;
+        Ok((goes_on, placements))
+    }
+
+    /// How the files of each member came. The submodules in it aren't counted.
+    fn placed(&self, comes: &[Comes<'_>], ended: &Ended) -> Vec<PlacementOutput> {
+        let placed = comes.iter().filter_map(|it| {
+            let at = CheckoutAt(self.root.join(&it.place));
+            let files = ended.placed.get(&at)?;
+            Some(PlacementOutput::new(it.member?, &at.0, *files))
+        });
+        placed.collect()
     }
 
     fn tells_left(&self, comes: &[Comes<'_>], ended: &Ended) {
@@ -630,6 +670,9 @@ impl<'a> Making<'a> {
             let Thing::Path(at) = &left.thing else {
                 continue;
             };
+            if at.as_told().join(".git").exists() {
+                continue;
+            }
             let its = |it: &&Comes<'_>| self.root.join(&it.place) == at.checkout.0;
             lack.extend(comes.iter().find(its).and_then(|it| it.member));
         }
@@ -854,7 +897,12 @@ impl<'a> Making<'a> {
         };
         let typed = self.typed(store, goes_on.as_ref());
         let (settled, ended) = self.written(vcs, &typed, &second)?;
-        drop(goes_on);
+        if let Some(goes_on) = goes_on {
+            let root = WeaveRoot::of(self.primary_root);
+            let writer = crate::open_entries::writer(root, vcs, &Unwatched);
+            // Where its file can't go, the next command names it once more.
+            let _ = writer.through(goes_on);
+        }
         let Settled {
             mut authored,
             to_run,
@@ -1140,7 +1188,7 @@ pub(super) fn takes_up(
         goes_on_from: None,
     };
     let own = (WorkweaveMarker::path_in(root), marker.text()?);
-    let look = |claim: &IndexClaim, asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
+    let look = |claim: &IndexHeld, asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
         writes_own(draft, &own);
         claim.leads(asking, draft, &|index| {
             let parent = marker.parent().clone();
@@ -1151,23 +1199,37 @@ pub(super) fn takes_up(
 }
 
 type InTheIndex<'l, T> =
-    dyn Fn(&IndexClaim, &Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T> + 'l;
+    dyn Fn(&IndexHeld, &Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T> + 'l;
 
-/// Write what `look` plans, the index among it, and answer what the look came to
-/// that was written. This is the one place that claims the index.
+/// Write what `look` plans, the index among it. This is the one place that claims
+/// the index.
 fn in_the_index<T>(
     primary_root: &Path,
     project: &ProjectName,
     typed: &Typed,
     look: &InTheIndex<'_, T>,
-) -> anyhow::Result<(T, Option<Ended>, Option<GoesOn>)> {
-    IndexClaim::hold(primary_root, project, |claim| {
-        let (vcs, root) = (project_vcs(), WeaveRoot::of(primary_root));
-        let writer = crate::open_entries::writer(root, vcs.as_ref(), &Unwatched);
-        let written =
-            crate::setter::written(&writer, typed, &|asking, draft| look(claim, asking, draft))?;
-        Ok((written.came, written.ended, written.goes_on))
-    })
+) -> anyhow::Result<Written<T>> {
+    let (vcs, root) = (project_vcs(), WeaveRoot::of(primary_root));
+    let held = IndexHeld::from_now(primary_root, project)?;
+    let writer = crate::open_entries::writer(root, vcs.as_ref(), &held);
+    crate::setter::written(&writer, typed, &|asking, draft| look(&held, asking, draft))
+}
+
+/// One line for all members, or none where nobody could say how their files came.
+fn tells_placed(members: &[PlacementOutput]) {
+    if members.is_empty() {
+        return;
+    }
+    let mut total = FilePlacement::default();
+    for PlacementOutput { files, .. } in members {
+        total.reflinked += files.reflinked;
+        total.hardlinked += files.hardlinked;
+        total.written += files.written;
+    }
+    eprintln!(
+        "rwv {CREATE}: files of {} member(s): {total}",
+        members.len()
+    );
 }
 
 fn store_of(comes: &[Comes<'_>]) -> StoreAt {

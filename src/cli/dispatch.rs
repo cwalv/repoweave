@@ -783,14 +783,20 @@ fn commits_project(command: Option<&Commands>) -> bool {
     }
 }
 
-/// Whether `command` writes what the integrations generate, or takes it away,
-/// and so left part of its work where some of that stays.
+/// Whether `command` left part of its work where something it was to write, take
+/// away or have done was not.
 fn leaves_work_where_something_stays(command: Option<&Commands>) -> bool {
     match command {
         Some(Commands::Member { .. })
         | Some(Commands::Lock { .. })
         | Some(Commands::Materialize { .. }) => true,
         Some(Commands::Update { remote, .. }) => *remote,
+        // Whoever starts it as a hook takes any other status for no workweave.
+        Some(Commands::Workweave {
+            action: Some(WorkweaveAction::Create { .. }),
+            hook_mode,
+            ..
+        }) => !hook_mode,
         _ => is_setter(command),
     }
 }

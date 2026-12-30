@@ -140,23 +140,15 @@ impl Weave {
 
     /// Create seat `name`; returns its root and create's stderr.
     fn seat(&self, name: &str) -> (PathBuf, String) {
-        let (seat, stderr, _) = self.seat_reporting(name);
-        (seat, stderr)
-    }
-
-    /// Create seat `name`; returns its root, create's stderr, and its
-    /// `--json` envelope.
-    fn seat_reporting(&self, name: &str) -> (PathBuf, String, String) {
         let output = common::rwv()
             .envs(common::git_config_env(self.config))
-            .args(["workweave", "create", "--project", PROJECT, name, "--json"])
+            .args(["workweave", "create", "--project", PROJECT, name])
             .current_dir(&self.primary)
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         assert!(output.status.success(), "create {name} failed:\n{stderr}");
-        let envelope = String::from_utf8_lossy(&output.stdout).into_owned();
-        (self.seat_path(name), stderr, envelope)
+        (self.seat_path(name), stderr)
     }
 
     fn findings(&self) -> Vec<serde_json::Value> {
@@ -326,8 +318,9 @@ fn is_empty(dir: &Path) -> bool {
     std::fs::read_dir(dir).map_or(true, |mut entries| entries.next().is_none())
 }
 
-/// Whether this filesystem clones files: where it does, every submodule
-/// file is placed from the canonical clone's checkout and none is written.
+/// Whether this filesystem clones files, which leaves no trace that a test can
+/// read; where it doesn't, a read-only file is linked instead.
+#[cfg(target_os = "linux")]
 fn reflinks(dir: &Path) -> bool {
     let from = dir.join(".reflink-probe-from");
     let to = dir.join(".reflink-probe-to");
@@ -411,15 +404,6 @@ fn remove_member(weave: &Weave, seat: &Path) {
 
 /// `(reflinked, hardlinked, written)` from create's placement record for
 /// [`SUB`].
-fn sub_placement(envelope: &str) -> (usize, usize, usize) {
-    common::placement_counts(envelope, &format!("{MEMBER}/{SUB}"))
-}
-
-/// Every path the submodule's index records, gitlinks included.
-fn sub_tracked(weave: &Weave, member: &Path) -> usize {
-    weave.git(member.join(SUB), &["ls-files"]).lines().count()
-}
-
 /// Fixture check: the submodule's files in `member` are on disk as `endings`
 /// writes them, so the arm under test is the one its name says.
 fn assert_written_as(member: &Path, endings: LineEndings) {
@@ -440,24 +424,10 @@ fn workweave_create_checks_out_submodules_from_local_data_in_each_role() {
             let weave = weave_checked_out(role, endings);
             let store_config = std::fs::read(weave.module_store().join("config")).unwrap();
 
-            let (seat, _, envelope) = weave.seat_reporting("one");
+            let (seat, _) = weave.seat("one");
 
             assert_checked_out(&weave, &seat.join(MEMBER), role);
             assert_written_as(&seat.join(MEMBER), endings);
-            let (reflinked, hardlinked, written) = sub_placement(&envelope);
-            match endings {
-                LineEndings::Verbatim if reflinks(&seat) => assert_eq!(
-                    reflinked,
-                    SUB_FILES.len() + 1,
-                    "every file, .gitmodules included, is cloned from the canonical checkout"
-                ),
-                LineEndings::Verbatim => {}
-                LineEndings::Converted => assert_eq!(
-                    (reflinked, hardlinked, written),
-                    (0, 0, sub_tracked(&weave, &seat.join(MEMBER))),
-                    "a checkout that converts line endings writes every file, as {role}"
-                ),
-            }
             assert_eq!(
                 std::fs::read(weave.module_store().join("config")).unwrap(),
                 store_config,
@@ -491,7 +461,7 @@ fn a_submodule_whose_post_checkout_hook_fails_stays_checked_out_and_is_named() {
     let member = weave.seat_path("one").join(MEMBER);
     assert_checked_out(&weave, &member, "owned");
     for path in [SUB, NESTED] {
-        let named = format!("{MEMBER}/{path}: submodule checked out, and its post-checkout hook");
+        let named = format!("{MEMBER}/{path}: the submodule is filled, and its post-checkout hook");
         assert!(stderr.contains(&named), "{stderr}");
         let line = format!(
             "git -C {} hook run post-checkout -- 0",
@@ -716,23 +686,19 @@ fn a_second_seat_places_submodule_files_from_the_first() {
     for endings in [LineEndings::Verbatim, LineEndings::Converted] {
         let weave = weave_checked_out("reference", endings);
         let (one, _) = weave.seat("one");
-        let (two, _, envelope) = weave.seat_reporting("two");
+        let (two, _) = weave.seat("two");
 
         assert_checked_out(&weave, &two.join(MEMBER), "reference");
         assert_written_as(&two.join(MEMBER), endings);
-        let (reflinked, hardlinked, written) = sub_placement(&envelope);
-        match endings {
-            LineEndings::Verbatim if cfg!(target_os = "linux") => assert_eq!(
-                reflinked + hardlinked,
-                SUB_FILES.len() + 1,
-                "every file is cloned, or linked to a read-only reference copy"
-            ),
-            LineEndings::Verbatim => {}
-            LineEndings::Converted => assert_eq!(
-                (reflinked, hardlinked, written),
-                (0, 0, sub_tracked(&weave, &two.join(MEMBER))),
-                "a checkout that converts line endings writes every file"
-            ),
+        #[cfg(target_os = "linux")]
+        if !reflinks(&two) {
+            use std::os::unix::fs::MetadataExt;
+            for file in SUB_FILES {
+                let of = |seat: &Path| seat.join(MEMBER).join(SUB).join(file);
+                let [first, second] = [&one, &two].map(|seat| of(seat).metadata().unwrap().ino());
+                let is_linked = endings == LineEndings::Verbatim;
+                assert_eq!(first == second, is_linked, "{file}, {endings:?}");
+            }
         }
         assert!(one.join(MEMBER).join(SUB).join(SUB_FILES[0]).is_file());
         weave.trap.assert_untouched();
