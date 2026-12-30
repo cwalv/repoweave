@@ -10,8 +10,7 @@
 use rwv_model::explore::{explore, Limits, Outcome};
 use rwv_model::{
     adopt, birth, bracket, carry, checkouts, claim, clear, hold, housekeep, integrate, linked,
-    member_move, migrate, one_run, partial_abort, restore, seats, threaded, trash, update,
-    workweave_delete,
+    migrate, one_run, partial_abort, restore, seats, threaded, trash, update, workweave_delete,
 };
 
 const USAGE: &str = "usage:
@@ -58,7 +57,6 @@ const USAGE: &str = "usage:
                   [--mut-mark-read-as-cut-short] [COMMON]
                   OPERATION: replay | merge | copy
   rwv-model update [--repos N] [--kills N] [--mut-recompute] [--mut-reset-over-relock] [COMMON]
-  rwv-model member-move [--kills N] [--mut-journal-after-commit] [--mut-progress-from-disk] [COMMON]
   rwv-model birth [--unpinned] [--kills N] [--mut-create-twice] [--mut-unborn-unaligned]
                   [--mut-clone-makes-branch] [COMMON]
   rwv-model clear [--kills N] [--edits N] [--mut-clear-unchecked] [--mut-clear-unrecorded] [COMMON]
@@ -500,17 +498,6 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             let cfg = integrate_cfg(a)?;
             println!("integrate {cfg:?}");
             explore(&integrate::IntegrateModel::new(cfg), &limits)
-        }
-        Some("member-move") => {
-            let cfg = member_move::Cfg {
-                kills: a.num("--kills", 2)? as u8,
-                mutants: member_move::Mutants {
-                    journal_after_commit: a.has("--mut-journal-after-commit"),
-                    progress_from_disk: a.has("--mut-progress-from-disk"),
-                },
-            };
-            println!("member-move {cfg:?}");
-            explore(&member_move::MemberMoveModel { cfg }, &limits)
         }
         Some("birth") => {
             let cfg = birth::Cfg {
@@ -996,7 +983,6 @@ const RELEASE: &[&str] = &[
     "trash --kills 8 --edits 4",
     "workweave-delete --kills 10 --edits 3 --puts 3",
     "workweave-delete --retiring-landing --kills 10 --edits 3 --puts 3",
-    "member-move --kills 8",
     "clear --kills 8 --edits 4",
     "adopt --cross-fs --kills 2 --edits 2 --check-reduction",
     "linked align --placement placed --edits 15 --kills 15 --concurrent",
@@ -1066,8 +1052,6 @@ const RELEASE: &[&str] = &[
     "workweave-delete --kills 0 --edits 1 --mut-rule-unchecked --expect LOSS",
     "workweave-delete --kills 1 --edits 0 --mut-forget-first --expect RECOVERY-FAILS",
     "workweave-delete --kills 0 --edits 0 --puts 1 --mut-journal-first --expect WRONG-WRITE",
-    "member-move --kills 1 --mut-journal-after-commit --expect RECOVERY-FAILS",
-    "member-move --kills 1 --mut-progress-from-disk --expect WRONG-WRITE",
     "clear --kills 0 --edits 1 --mut-clear-unchecked --expect LOSS",
     "clear --kills 1 --edits 0 --mut-clear-unrecorded --expect WRONG-WRITE",
     "adopt --cross-fs --kills 1 --edits 0 --mut-staging-trusted --expect WRONG-WRITE",

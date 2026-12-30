@@ -164,18 +164,6 @@ A violation prints the shortest trace from an initial state, and for
   that leaves the markers at the destination (`--mut-abort-skips-repoint`),
   and a copy that removes its source before the rename
   (`--mut-remove-before-rename`).
-- `member_move.rs`: `rwv member move`, members changing projects as one
-  operation over two project repos under its record and a savepoint of
-  each: the destination's add, then the source's remove, each written to
-  disk and committed under the operation's key, whose record is how abort
-  knows the commit as the operation's. rwv is killed between any two steps; `--continue` judges what
-  is done from each repo's committed manifest, and `rwv abort` moves each
-  branch the operation committed on back to its savepoint. The operation
-  ends with both sides moved or both back (`WRONG-WRITE` otherwise), and
-  both ways out finish from every kill (`RECOVERY-FAILS` otherwise).
-  Mutants: a side's commit known to abort only through a tip journaled
-  after it, not its keyed record (`--mut-journal-after-commit`), and progress judged from the
-  manifest on disk (`--mut-progress-from-disk`).
 - `clear.rs`: a move of the project repo inside an operation (a sync's
   or a landing's bring or integrate) onto a tip that tracks, byte for byte,
   a generated file the checkout holds untracked: the clear journaled under
@@ -726,7 +714,6 @@ The bounds each explorer reaches there:
 | `trash` | 8 kills, 4 edits | |
 | `migrate` | 3 workspaces: all starting dimensions across six lines, kills 2 to 10, edits 0 to 2, concurrent | marker, hold, file, ledger and record at kills 3, edits 2: 26.8M states, 945 MB |
 | `workweave-delete` | 10 kills, 3 edits, deleted or retired by a landing | |
-| `member-move` | 8 kills | |
 | `clear` | 8 kills, 4 edits | |
 | `checkouts` | create at edits 12, commits 8, kills 12; remove at edits 10, commits 6, kills 10, with and without consent; each concurrent | remove with consent 25.8M states, 1.7 GB, 6 minutes |
 | `recovers` | 4 calls | |
