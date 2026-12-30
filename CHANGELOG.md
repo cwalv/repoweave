@@ -409,8 +409,8 @@ goes on.
 `rwv doctor` said that a `Cargo.lock` may no longer match (`derived-state-stale`) after any
 change of `rwv.toml`: a comment, `rwv branch set-history`, `rwv workweave set-link`, a
 member's `recurse-submodules`. It says so now only after a change that such a file is made
-from: a member more or less, a member's role or pin, or a setting of the integration that
-makes the file. A file that was up to date before `rwv doctor --migrate` is so after it,
+from: a member more or less, one that becomes a `reference` or no longer is one, a pin, or a
+setting of the integration that makes the file. A file that was up to date before `rwv doctor --migrate` is so after it,
 and one that was not still is not.
 
 ### Fixed: `rwv cherry-pick` leaves a pin you set by name yours

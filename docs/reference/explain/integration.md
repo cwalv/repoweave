@@ -61,7 +61,9 @@ commit gives way to the one you name, and the output says so.
 
 At the primary the integrations' install hooks run once the files stand. The
 commit comes after them and takes in the lock file each made. In a workweave, with
-`--no-materialize`, or where no hook has work, there is only the commit.
+`--no-materialize`, or where no hook has work, there is only the commit. `cargo`
+has none where the change leaves all it reads as it is and the commit has
+`Cargo.lock` as it stands.
 
 - A tool that fails is named with its error and with what the commit has of its
   lock file: the old one, or none. The setting is committed all the same.
