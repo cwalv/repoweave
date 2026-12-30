@@ -33,10 +33,7 @@ pub(crate) fn hidden(text: &str) -> Cow<'_, str> {
     }
     match said.is_empty() {
         true => Cow::Borrowed(text),
-        false => match said + rest {
-            same if same == text => Cow::Borrowed(text),
-            hidden => Cow::Owned(hidden),
-        },
+        false => Cow::Owned(said + rest),
     }
 }
 
@@ -47,14 +44,10 @@ pub(crate) fn has_hidden(text: &str) -> bool {
 
 /// By what stands before the address, its `://` included.
 fn is_ssh(before: &str) -> bool {
-    let scheme = before.trim_end_matches("://");
-    let is_of_it = |c: char| c.is_ascii_alphanumeric() || "+-.".contains(c);
-    let begins = scheme.rfind(|c| !is_of_it(c));
-    let scheme = begins.map_or(scheme, |at| {
-        scheme[at..].trim_start_matches(|c| !is_of_it(c))
-    });
-    let mut parts = scheme.split('+');
-    parts.any(|part| part.eq_ignore_ascii_case("ssh"))
+    let before = before.to_ascii_lowercase();
+    ["ssh://", "ssh+git://"]
+        .iter()
+        .any(|it| before.ends_with(it))
 }
 
 #[cfg(test)]

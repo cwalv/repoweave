@@ -258,6 +258,7 @@ pub(super) mod tests {
         says_no_password(&ended.run);
         let owed: Vec<_> = ended.owed().map(says_no_password).collect();
         assert!(owed[0].contains("`type https://***@h/x`"), "{owed:?}");
+        writer.told(&ended).unwrap();
         is_nowhere_else(&weave, "a tool that failed");
     }
 
