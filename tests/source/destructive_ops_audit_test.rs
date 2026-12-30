@@ -106,6 +106,19 @@ const ALLOWLIST: &[Allowed] = &[
             caller asks git first, and only where HEAD leads to no commit.",
     },
     Allowed {
+        file: "git/ref_writes.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "mend_log: the file of rwv's own refs/rwv/entries/log, \
+            only while it has no text (is_emptied, asked right before), so it \
+            names no commit and nothing is lost with it. Git refuses to set or \
+            to delete such a ref. It's under the store's claim, and only where \
+            the ref's own log names no commit that the store still has; else \
+            the ref is set to the last of those and nothing is removed. The \
+            log stays.",
+    },
+    Allowed {
         file: "writer/disk.rs",
         pattern: "remove_file",
         count: 1,

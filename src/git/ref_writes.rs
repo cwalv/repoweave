@@ -371,6 +371,9 @@ impl RefWrites for GitVcs {
         let mut kinds = kinds.into_iter();
         let last = kinds.find(|(_, kind)| kind.as_deref() == Some("commit"));
         let Some((last, _)) = last else {
+            if !is_emptied(&file) {
+                return Err(VcsError::unreadable(&file, "it was written in between"));
+            }
             std::fs::remove_file(&file).map_err(io)?;
             return Ok(false);
         };

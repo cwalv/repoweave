@@ -253,7 +253,7 @@ impl Run<'_, '_> {
         for store in own.iter().chain(&head.needs.stores) {
             match self.hold_a_text(store, &text) {
                 Ok(()) => return Ok(StoreAt(store.clone())),
-                Err(e) => why.push(format!("{}: {e}", store.display())),
+                Err(e) => why.push(format!("{}: {e:#}", store.display())),
             }
         }
         match why.is_empty() {

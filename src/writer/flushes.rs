@@ -280,7 +280,8 @@ fn aside_of(piece: &Piece, id: &str) -> Option<Aside> {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 pub(super) mod tests {
     use crate::durable_file::{SEES_FLUSHES, SYNCS};
     use crate::plan::linked::{NewCheckout, On};
