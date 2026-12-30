@@ -372,6 +372,8 @@ pub(super) mod tests {
     /// counts as on the disk, but for what git may have written a moment ago.
     struct InOrder {
         root: PathBuf,
+        /// What stood before the run, by its inode.
+        first: BTreeMap<u64, Is>,
         last: RefCell<Tree>,
         safe: RefCell<BTreeMap<u64, Is>>,
         what: RefCell<String>,
@@ -438,6 +440,7 @@ pub(super) mod tests {
             walk(&weave.dir, &mut last);
             let mut safe: BTreeMap<u64, Is> =
                 last.values().map(|is| (is.inode, is.clone())).collect();
+            let first = safe.clone();
             for at in Self::goes(plan) {
                 if let Ok(meta) = at.symlink_metadata() {
                     safe.remove(&meta.ino());
@@ -445,6 +448,7 @@ pub(super) mod tests {
             }
             Rc::new(Self {
                 root: weave.dir.clone(),
+                first,
                 last: RefCell::new(last),
                 safe: RefCell::new(safe),
                 what: RefCell::default(),
@@ -518,11 +522,14 @@ pub(super) mod tests {
         }
 
         /// Leave each file as it was when it was last on the disk, and one that never
-        /// was with no text.
+        /// was with no text. One that stood before the run and wasn't changed is as
+        /// safe as the person left it.
         fn cut_power(&self) {
             self.look();
             for (at, is) in self.last.borrow().iter() {
-                if is.is_folder() || self.is_safe_text(is) {
+                let stood = self.first.get(&is.inode);
+                let is_as_it_stood = stood.is_some_and(|stood| stood.holds == is.holds);
+                if is.is_folder() || is_as_it_stood || self.is_safe_text(is) {
                     continue;
                 }
                 let safe = self.safe.borrow();
