@@ -53,6 +53,7 @@ mod primary_sourced_surfacing_test;
 mod read_only_reference_test;
 mod reshare_after_move_test;
 mod rustc_wrapper_materialization_test;
+mod setter_tool_work_test;
 mod settings_wrong_type_is_reported_test;
 mod skipped_effects_test;
 mod surfacing_verify_test;
