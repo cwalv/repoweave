@@ -32,6 +32,10 @@ pub(super) mod refs;
 mod stores;
 
 impl Untouched for GitVcs {
+    fn stands(&self, at: &CheckoutAt) -> Result<Stands, VcsError> {
+        stands_at(&at.0).map(|(stands, _)| stands)
+    }
+
     fn checkout_state(
         &self,
         at: &CheckoutAt,
@@ -406,21 +410,33 @@ fn is_reftable(common_dir: &Path) -> bool {
 type Told = (CheckoutState, Option<OpId>);
 
 fn checkout_state(at: &Path, store: Option<&Path>) -> Result<Told, VcsError> {
-    let missing = Stands::Missing {
-        its_root_too: false,
-    };
-    let Some(meta) = metadata_of(at)? else {
-        return match store {
-            Some(store) if metadata_of(store)?.is_none() => {
-                let store = StoreAt(store.to_path_buf());
-                Ok(of_nothing(Stands::StoreGone { store }))
+    match (stands_at(at)?, store) {
+        ((stands, Some([private_dir, common_dir])), _) => {
+            standing(&private_dir, &common_dir, stands)
+        }
+        ((Stands::Missing { .. }, None), Some(store)) if metadata_of(store)?.is_none() => {
+            let store = StoreAt(store.to_path_buf());
+            Ok(of_nothing(Stands::StoreGone { store }))
+        }
+        ((stands, None), store) => match stands {
+            Stands::Missing { .. } | Stands::Link { .. } | Stands::NoRepository => {
+                from_its_record(at, store, stands)
             }
-            _ => from_its_record(at, store, missing),
-        };
+            stands => Ok(of_nothing(stands)),
+        },
+    }
+}
+
+/// What stands at `at`, by the files alone, and the checkout's own git directory
+/// with the one its store shares, where they are there to tell more.
+fn stands_at(at: &Path) -> Result<(Stands, Option<[PathBuf; 2]>), VcsError> {
+    let Some(meta) = metadata_of(at)? else {
+        let its_root_too = false;
+        return Ok((Stands::Missing { its_root_too }, None));
     };
     if meta.is_symlink() {
         let to = std::fs::read_link(at).map_err(read_failed(at))?;
-        return from_its_record(at, store, Stands::Link { to });
+        return Ok((Stands::Link { to }, None));
     }
     let entry = store_path_in(at);
     let private_dir = match metadata_of(&entry)? {
@@ -428,13 +444,13 @@ fn checkout_state(at: &Path, store: Option<&Path>) -> Result<Told, VcsError> {
             let store = resolved(&jj_store(at)?);
             if CanonicalPath::of(at).contains(&CanonicalPath::of(&store)) {
                 let store = StoreAt(store);
-                return Ok(of_nothing(Stands::HomeOf { store }));
+                return Ok((Stands::HomeOf { store }, None));
             }
             let why = format!("jj keeps its commits elsewhere, at {}", store.display());
             return Err(VcsError::unreadable(at, why));
         }
         None if is_a_store(at) => at.to_path_buf(),
-        None => return from_its_record(at, store, Stands::NoRepository),
+        None => return Ok((Stands::NoRepository, None)),
         Some(_) if entry.metadata().map_err(read_failed(&entry))?.is_dir() => entry,
         Some(_) => {
             let link = text_of(&entry)?.unwrap_or_default();
@@ -449,20 +465,21 @@ fn checkout_state(at: &Path, store: Option<&Path>) -> Result<Told, VcsError> {
         }
     };
     if metadata_of(&private_dir)?.is_none() {
-        return no_record_left(at, &private_dir);
+        return no_record_left(at, &private_dir).map(|stands| (stands, None));
     }
     if text_of(&private_dir.join("commondir"))?.is_none() {
         let store = StoreAt(resolved(&private_dir));
-        return standing(&private_dir, &private_dir, Stands::HomeOf { store });
+        let dirs = [private_dir.clone(), private_dir];
+        return Ok((Stands::HomeOf { store }, Some(dirs)));
     }
     let common_dir = commondir_target(&private_dir)
         .ok_or_else(|| VcsError::unreadable(at, "its record names no store"))?;
     let store = StoreAt(resolved(&common_dir));
     if metadata_of(&common_dir)?.is_none() {
-        return Ok(of_nothing(Stands::StoreGone { store }));
+        return Ok((Stands::StoreGone { store }, None));
     }
     refuse_a_copy(at, &private_dir)?;
-    standing(&private_dir, &common_dir, Stands::Linked { store })
+    Ok((Stands::Linked { store }, Some([private_dir, common_dir])))
 }
 
 fn resolved(dir: &Path) -> PathBuf {
@@ -480,7 +497,7 @@ fn of_nothing(stands: Stands) -> Told {
     (state, None)
 }
 
-fn no_record_left(at: &Path, private_dir: &Path) -> Result<Told, VcsError> {
+fn no_record_left(at: &Path, private_dir: &Path) -> Result<Stands, VcsError> {
     let is_linked = private_dir
         .parent()
         .and_then(Path::file_name)
@@ -494,7 +511,7 @@ fn no_record_left(at: &Path, private_dir: &Path) -> Result<Told, VcsError> {
         return Err(VcsError::unreadable(at, why));
     }
     let store = StoreAt(resolved(&store));
-    Ok(of_nothing(Stands::StoreGone { store }))
+    Ok(Stands::StoreGone { store })
 }
 
 /// A folder copied with its link shares the record of the checkout it was

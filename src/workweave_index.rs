@@ -46,6 +46,8 @@ use crate::plan::{Bytes, Commit, Content, Draft, FileAt};
 use crate::refusal::RefusalKind;
 use crate::state_file::{StateFile, StatePath};
 use crate::vcs::project_vcs;
+use crate::whose::change::CheckoutAt;
+use crate::whose::facts::Stands;
 use crate::workspace::project_dir;
 use crate::writer::effects::Watch;
 use anyhow::Context;
@@ -292,17 +294,11 @@ fn store_dir(primary_root: &Path, project: &ProjectName) -> Option<PathBuf> {
 }
 
 fn locate_store(primary_root: &Path, project: &ProjectName) -> Option<PathBuf> {
-    let dir = project_dir(primary_root, project);
-    let vcs = project_vcs();
-    let clone = CanonicalPath::existing(vcs.open(&dir).ok()?.store().view().ok()?.home()?).ok()?;
-    clone
-        .same_directory(&dir)
-        .then(|| {
-            vcs.open_store(&dir)
-                .ok()
-                .map(|store| store.shared_dir().to_path_buf())
-        })
-        .flatten()
+    let dir = CheckoutAt(project_dir(primary_root, project));
+    match project_vcs().untouched().stands(&dir) {
+        Ok(Stands::HomeOf { store }) => Some(store.0),
+        _ => None,
+    }
 }
 
 /// Where the index file for `(primary_root, project)` lives; `None` when the

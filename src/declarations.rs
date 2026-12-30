@@ -67,7 +67,7 @@ impl LiveDeclarations {
                 continue;
             }
             let store = views.store_handle(&*vcs, &dir)?;
-            let tips = store.view()?.branch_tips();
+            let tips = views.store(&*vcs, &dir)?.branch_tips();
             let at: Vec<crate::vcs::ContentAt<'_>> =
                 tips.iter().map(|tip| tip.tip.id().into()).collect();
             let read = store.history().texts_in_each(&at, Manifest::FILE_NAME)?;

@@ -21,12 +21,14 @@ use crate::manifest::LockFile;
 use crate::manifest::{Manifest, ProjectName, RepoOperand, RepoPath};
 use crate::push_branch::{newer_of_branch_and_upstream, upstream_copy, NewerOfBranchAndUpstream};
 use crate::records::{BranchName, Lookup, Mode, Store};
+use crate::shared_members::projects_sharing;
 use crate::vcs::CommitId;
 use crate::vcs::{
     project_vcs, vcs_for, Range, RawRefName, RemoteHandle, RemoteTip, ResolvedRevisionId, Vcs,
     VcsError,
 };
 use crate::whose::change::{BranchAt, RemoteBranchAt, RootAt, StoreAt, Words};
+use crate::whose::facts::Facts;
 use crate::whose::removal::{Asked, Home, Judged, Removal, Said};
 use crate::whose::{said, Hold, Verdict};
 use crate::workspace::project_dir;
@@ -638,7 +640,11 @@ fn delete_branch_with(
         ..Said::default()
     };
     let plan = Removal::planned(views, &asked)?;
-    let facts = plan.facts(views, &asked);
+    // With remotes to ask, all is judged once they have answered.
+    let facts = match request.remote_deletes.any() {
+        true => Facts::default(),
+        false => plan.facts(views, &asked),
+    };
     let words = plan.words(&said, &facts);
     let judged = Judged::of(plan, facts, words);
     let mut rule = Rule::over(views, request, &judged.plan)?;
@@ -700,7 +706,19 @@ impl<'a> Rule<'a> {
         said: &Said,
         judged: &Judged,
     ) -> anyhow::Result<Judged> {
-        views.waited();
+        match asked.workweave {
+            Some(_) => views.waited(),
+            // Any of the projects may declare the branch by now; a member that hasn't
+            // it stays as it was read.
+            None => {
+                let (primary, homes) = (self.request.primary, judged.plan.homes.iter());
+                let sharing = projects_sharing(primary, primary, self.request.project);
+                let projects = sharing.iter().map(|project| project_dir(primary, project));
+                let judged = homes.filter(|home| !home.stood.is_empty());
+                let judged = judged.map(|home| home.dir.clone());
+                views.waited_over(&projects.chain(judged).collect::<Vec<_>>());
+            }
+        }
         let Judged {
             mut plan,
             mut facts,

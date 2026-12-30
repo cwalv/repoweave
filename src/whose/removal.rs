@@ -154,7 +154,8 @@ pub(crate) struct Home {
     pub(crate) store: StoreAt,
     pub(crate) url_remote: Option<RemoteHandle>,
     pub(crate) lands_into: Vec<RawRefName>,
-    /// Where each ref stood that the feature's branch is judged by.
+    /// Where each ref stood that the feature's branch is judged by; none in a
+    /// member that hasn't the branch, of which nothing goes.
     pub(crate) stood: BTreeMap<RefAt, Option<CommitId>>,
 }
 
@@ -440,9 +441,12 @@ impl Removal {
                 continue;
             };
             let view = views.store(vcs, &dir)?;
-            let mut judged_by: Vec<RawRefName> = lands_into.clone();
-            judged_by.push(name.clone());
-            if matches!(repo, RepoOperand::Project(_)) {
+            let is_projects = matches!(repo, RepoOperand::Project(_));
+            let mut judged_by = Vec::new();
+            if is_projects || view.tip(&name).is_some() || !view.copies_of(&name).is_empty() {
+                judged_by.extend(lands_into.iter().chain([&name]).cloned());
+            }
+            if is_projects {
                 judged_by.push(RawRefName::new(vcs.project(&dir)?.records_branch()));
             }
             self.homes.push(Home {
@@ -501,7 +505,7 @@ impl Removal {
                     name: backup.name.clone(),
                     mark: backup.mark,
                 }));
-            if matches!(repo, RepoOperand::Project(_)) && copies.is_empty() {
+            if is_projects && copies.is_empty() {
                 self.records.push(RecordAt::Branch {
                     project: CheckoutAt(dir),
                     name: name.clone(),
@@ -562,12 +566,12 @@ fn exists(at: &Path) -> anyhow::Result<bool> {
 
 /// The store of the clone at `dir`, `None` where none stands there.
 pub(crate) fn store_at(vcs: &dyn Vcs, dir: &Path) -> Result<Option<StoreAt>, VcsError> {
-    let at = CheckoutAt(dir.to_path_buf());
-    let (state, _) = vcs.untouched().checkout_state(&at, None)?;
-    Ok(match state.stands {
-        Stands::HomeOf { store } | Stands::Linked { store } => Some(store),
-        _ => None,
-    })
+    Ok(
+        match vcs.untouched().stands(&CheckoutAt(dir.to_path_buf()))? {
+            Stands::HomeOf { store } | Stands::Linked { store } => Some(store),
+            _ => None,
+        },
+    )
 }
 
 fn records_of(views: &Views, asked: &Asked) -> anyhow::Result<View> {

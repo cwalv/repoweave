@@ -775,6 +775,13 @@ impl crate::vcs::WholeCheckouts for FakeVcs {
 }
 
 impl crate::vcs::Untouched for FakeVcs {
+    fn stands(
+        &self,
+        _at: &crate::whose::change::CheckoutAt,
+    ) -> Result<crate::whose::facts::Stands, VcsError> {
+        unsupported("stands")
+    }
+
     fn checkout_state(
         &self,
         _at: &crate::whose::change::CheckoutAt,

@@ -6,7 +6,7 @@ use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::{
     BranchMoved, CheckoutState, Folder, OwnInStore, PathTexts, RepositoriesInside, Standing,
-    WorkInside, Writes,
+    Stands, WorkInside, Writes,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -15,6 +15,10 @@ use std::path::PathBuf;
 /// that stays. What can't be read whole is an error, never an answer with a
 /// part left out.
 pub trait Untouched: super::WholeClones + super::WholeCheckouts {
+    /// What stands at `at`, of which [`checkout_state`](Self::checkout_state) tells
+    /// all. It asks the VCS nothing.
+    fn stands(&self, at: &CheckoutAt) -> Result<Stands, VcsError>;
+
     /// How the checkout at `at` stands. Where no checkout of its own stands
     /// there, what is locked, stopped and checked out is told from the record
     /// `store` keeps of it. Whether more than its own folder is missing is not
