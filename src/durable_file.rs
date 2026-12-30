@@ -871,20 +871,44 @@ fn c_path(path: &Path) -> std::io::Result<std::ffi::CString> {
 /// deletion denies for a moment, so that is retried as [`rename_over`] retries.
 #[cfg(windows)]
 fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
-    use windows::core::HSTRING;
     use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS};
+    let (from, to) = (of_any_length(from)?, of_any_length(to)?);
     let deadline = std::time::Instant::now() + CLAIM_WAIT;
     loop {
         // SAFETY: both strings are NUL-terminated and outlive the call.
-        match unsafe { MoveFileExW(&HSTRING::from(from), &HSTRING::from(to), MOVE_FILE_FLAGS(0)) }
-            .map_err(win32_io_error)
-        {
+        match unsafe { MoveFileExW(&from, &to, MOVE_FILE_FLAGS(0)) }.map_err(win32_io_error) {
             Err(e) if held_open(&e) && std::time::Instant::now() < deadline => {
                 std::thread::sleep(CLAIM_POLL)
             }
             outcome => return outcome,
         }
     }
+}
+
+/// `path` as Win32 takes it beyond 259 units: in its verbatim spelling, which
+/// `std::fs` gives it by itself.
+#[cfg(windows)]
+fn of_any_length(path: &Path) -> std::io::Result<windows::core::HSTRING> {
+    use std::path::{Component, Prefix};
+    let path = std::path::absolute(path)?;
+    let mut parts = path.components();
+    let mut verbatim = std::ffi::OsString::from(r"\\?\");
+    match parts.next() {
+        Some(Component::Prefix(drive)) if matches!(drive.kind(), Prefix::Disk(_)) => {
+            verbatim.push(drive.as_os_str())
+        }
+        Some(Component::Prefix(share)) => match share.kind() {
+            Prefix::UNC(server, share) => {
+                for part in ["UNC\\".as_ref(), server, "\\".as_ref(), share] {
+                    verbatim.push(part);
+                }
+            }
+            _ => return Ok(path.as_os_str().into()),
+        },
+        _ => return Ok(path.as_os_str().into()),
+    }
+    verbatim.push(parts.as_path());
+    Ok(verbatim.as_os_str().into())
 }
 
 /// `windows::core::Error` carries an HRESULT; a Win32 code rides in its low
@@ -1325,6 +1349,21 @@ fn sync_dir(_dir: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_move_takes_paths_of_any_length() {
+        let dir = tempfile::tempdir().unwrap();
+        let deep = dir.path().join("d".repeat(150)).join("e".repeat(150));
+        std::fs::create_dir_all(&deep).unwrap();
+        let [from, to] = ["from", "to"].map(|name| deep.join(name));
+        std::fs::write(&from, "1").unwrap();
+
+        move_where_nothing_stands(&from, &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"1");
+        std::fs::write(&from, "2").unwrap();
+        let again = move_where_nothing_stands(&from, &to);
+        assert!(matches!(again, Err(CreateNewError::AlreadyExists)));
+    }
 
     #[test]
     fn a_move_leaves_what_stands_however_the_filesystem_makes_it() {
