@@ -605,6 +605,8 @@ impl<'a> Making<'a> {
         let typed = self.typed(&store, None);
         let (recorded, ended, goes_on) =
             in_the_index(self.primary_root, self.project, &typed, &look)?;
+        // The texts of commits that were read are forgotten with the last handle.
+        let _its_texts = views.store_handle(vcs, &project)?;
         views.may_have_moved(&project);
         recorded.iter().for_each(|line| eprintln!("{line}"));
         if let Its::New(branch, Some(Record::Feature { target, as_mode })) = self.branch {
