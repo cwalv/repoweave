@@ -315,7 +315,7 @@ impl ProjectAt<'_> {
             Some(lock) => Some(lock.then.clone()),
             None => LockFile::from_state(&LockFile::path_in(&self.at.0)).ok(),
         };
-        generation_inputs_to_be(on_disk, self.root, lock, text, pins)
+        generation_inputs_to_be(on_disk, lock, text, pins)
     }
 
     /// Take in what the tools that `ran` wrote: each lock that nobody had changed

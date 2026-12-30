@@ -1907,7 +1907,7 @@ impl CargoWorkspace {
                     };
                     let Some(rel) = path_str else { continue };
 
-                    let target_abs = CanonicalPath::of(&files.place(member).as_path().join(rel));
+                    let target_abs = files.leads_to(&files.place(member).as_path().join(rel));
 
                     let Some((target_member, target_crate)) = by_abs.get(&target_abs) else {
                         continue;

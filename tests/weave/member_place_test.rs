@@ -7,7 +7,7 @@ use repoweave::diagnosis::State;
 use repoweave::refusal::RefusalKind;
 
 use crate::common;
-use crate::common::cli::refused;
+use crate::common::cli::{self, refused};
 
 const OLD: &str = "local/acme/old";
 const NEW: &str = "local/acme/new";
@@ -354,7 +354,11 @@ fn set_url_then_place_ends_with_a_remote_at_the_new_url() {
     let (ws, old_url, new_url) = renamed_weave(tmp.path());
     let out = place(&ws, OLD);
     assert!(out.status.success(), "{}", stderr(&out));
-    assert!(stderr(&out).contains(&format!("remote acme added at {new_url}")));
+    assert!(
+        stderr(&out).contains("remote acme added"),
+        "{}",
+        stderr(&out)
+    );
 
     let remotes = common::git_in(common::under(&ws, NEW), &["remote", "-v"]);
     assert!(remotes.contains(&new_url), "{remotes}");
@@ -375,14 +379,18 @@ fn a_key_at_its_placement_gains_the_url_remote_once() {
 
     let again = place(&ws, NEW);
     assert!(again.status.success(), "{}", stderr(&again));
-    assert!(stderr(&again).contains(&format!("remote acme added at {new_url}")));
+    assert!(
+        stderr(&again).contains("remote acme added"),
+        "{}",
+        stderr(&again)
+    );
     assert!(!stderr(&again).contains("nothing to change"));
     assert!(common::git_in(&clone, &["remote", "-v"]).contains(&new_url));
 
     let settled = place(&ws, NEW);
     assert!(settled.status.success(), "{}", stderr(&settled));
     assert!(stderr(&settled).contains("nothing to change"));
-    assert!(!stderr(&settled).contains("added at"));
+    assert!(!stderr(&settled).contains("added"));
 }
 
 /// A remote name another url holds refuses before the clone moves: the clone
@@ -423,4 +431,374 @@ fn a_taken_remote_name_refuses_before_the_clone_moves() {
     let again = place(&ws, OLD);
     assert!(again.status.success(), "{}", stderr(&again));
     assert!(common::under(&ws, NEW).join(".git").exists());
+}
+
+const PROJECT: &str = "projects/demo";
+
+/// Each file below `dir` but what is in a `.git`, with its text.
+fn files_below(dir: &Path) -> Vec<(PathBuf, String)> {
+    let mut files = Vec::new();
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let at = entry.unwrap().path();
+            match at.is_dir() {
+                _ if at.ends_with(".git") => {}
+                true => folders.push(at),
+                false => {
+                    let text = std::fs::read_to_string(&at).unwrap();
+                    files.push((at.strip_prefix(dir).unwrap().to_path_buf(), text));
+                }
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+fn write(at: PathBuf, text: &str) {
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    std::fs::write(at, text).unwrap();
+}
+
+fn commits_file(clone: &Path, text: &str) {
+    write(clone.join("both.txt"), text);
+    common::git_in(clone, &["add", "both.txt"]);
+    common::git_in(clone, &["commit", "-qm", text]);
+}
+
+/// Every object of the store of `repo`, as text.
+fn objects_of(repo: &Path) -> String {
+    let all = ["cat-file", "--batch-all-objects", "--batch"];
+    let out = common::git().args(all).current_dir(repo).output().unwrap();
+    assert!(out.status.success());
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// What somebody has in the clone goes along as it stands, whatever git makes of
+/// it, and no file that git ignores is kept anywhere by rwv.
+#[test]
+fn whatever_somebody_has_in_the_clone_goes_along_as_it_stands() {
+    const IGNORED: &str = "made-up-text-of-an-ignored-file";
+    let tmp = common::tempdir().unwrap();
+    let (ws, _) = weave(tmp.path());
+    let clone = common::under(&ws, OLD);
+    commits_file(&clone, "one");
+    common::git_in(&clone, &["branch", "side"]);
+    commits_file(&clone, "two");
+    write(clone.join("both.txt"), "stashed");
+    common::git_in(&clone, &["stash", "-q"]);
+    common::git_in(&clone, &["checkout", "-q", "side"]);
+    commits_file(&clone, "three");
+    let rebase = common::git()
+        .args(["rebase", "-q", "main"])
+        .current_dir(&clone)
+        .output()
+        .unwrap();
+    assert!(!rebase.status.success(), "the rebase stops");
+    write(clone.join("both.txt"), "resolved by half");
+    write(clone.join("new/untracked.txt"), "untracked");
+    write(clone.join(".git/info/exclude"), "*.secret\n");
+    write(clone.join("deep/a.secret"), IGNORED);
+    let state = |clone: &Path| {
+        let asked = [
+            &["status", "--short", "--branch", "--ignored"][..],
+            &["stash", "list", "-p"],
+            &["rev-parse", "REBASE_HEAD", "main", "side"],
+        ];
+        asked.map(|args| common::git_in(clone, args))
+    };
+    let (had, stood) = (files_below(&clone), state(&clone));
+
+    cli::succeed(&["member", "place", OLD], &ws);
+
+    let moved = common::under(&ws, NEW);
+    assert!(!clone.exists());
+    assert_eq!(files_below(&moved), had);
+    assert_eq!(state(&moved), stood);
+    for repo in [moved.clone(), ws.join(PROJECT)] {
+        assert!(!objects_of(&repo).contains(IGNORED), "{}", repo.display());
+    }
+    let open = std::fs::read_dir(ws.join(".rwv-entries"));
+    for entry in open.into_iter().flatten() {
+        let text = std::fs::read(entry.unwrap().path()).unwrap_or_default();
+        assert!(!String::from_utf8_lossy(&text).contains(IGNORED));
+    }
+    common::git_in(&moved, &["rebase", "--abort"]);
+    assert_eq!(
+        common::git_in(&moved, &["branch", "--show-current"]),
+        "side"
+    );
+}
+
+/// A worktree of the clone works on after the move, with the edit that was in it,
+/// wherever it stands.
+#[test]
+fn a_worktree_of_the_clone_inside_it_or_beside_it_works_after_the_move() {
+    let tmp = common::tempdir().unwrap();
+    let (ws, _) = weave(tmp.path());
+    let clone = common::under(&ws, OLD);
+    let beside = tmp.path().join("beside");
+    let inside = ".claude/worktrees/one";
+    for (branch, at) in [("one", clone.join(inside)), ("two", beside.clone())] {
+        let at = at.to_str().unwrap();
+        common::git_in(&clone, &["worktree", "add", "-q", "-b", branch, at]);
+        write(Path::new(at).join("edit.txt"), branch);
+        common::git_in(at, &["add", "edit.txt"]);
+        write(Path::new(at).join("edit.txt"), "edited since");
+    }
+
+    cli::succeed(&["member", "place", OLD], &ws);
+
+    let moved = common::under(&ws, NEW);
+    for (branch, at) in [("one", moved.join(inside)), ("two", beside)] {
+        assert_eq!(common::git_in(&at, &["branch", "--show-current"]), branch);
+        assert_eq!(common::git_in(&at, &["status", "--short"]), "AM edit.txt");
+        common::git_in(&at, &["commit", "-qam", branch]);
+        let tip = common::git_in(&at, &["rev-parse", "HEAD"]);
+        assert_eq!(common::git_in(&moved, &["rev-parse", branch]), tip);
+    }
+    let pruned = common::git_in(&moved, &["worktree", "prune", "--dry-run", "-v"]);
+    assert_eq!(pruned, "");
+}
+
+/// A worktree whose folder is away, on a disk that is not mounted, say, is named:
+/// nobody could tell it where its clone went.
+#[test]
+fn a_worktree_whose_folder_is_away_is_named_with_status_3() {
+    let tmp = common::tempdir().unwrap();
+    let (ws, _) = weave(tmp.path());
+    let clone = common::under(&ws, OLD);
+    let away = tmp.path().join("away");
+    let at = away.to_str().unwrap();
+    common::git_in(&clone, &["worktree", "add", "-q", "-b", "one", at]);
+    std::fs::rename(&away, tmp.path().join("unplugged")).unwrap();
+
+    let out = place(&ws, OLD);
+
+    assert_eq!(out.status.code(), Some(3), "{}", cli::describe(&out));
+    let said = stderr(&out);
+    assert!(
+        said.contains("away: left as it stands: its folder isn't there"),
+        "{said}"
+    );
+    assert!(common::under(&ws, NEW).join(".git").exists());
+    assert!(manifest(&ws).contains(NEW));
+}
+
+/// What git couldn't be told of a move keeps the clone where it is, and the
+/// refusal leads on.
+#[test]
+fn a_clone_that_no_move_leaves_whole_is_refused_by_name() {
+    let lends = |tmp: &Path, clone: &Path| {
+        let lender = tmp.join("ws/local/acme/lender");
+        common::git_in(
+            tmp,
+            &[
+                "clone",
+                "-q",
+                clone.to_str().unwrap(),
+                lender.to_str().unwrap(),
+            ],
+        );
+        write(
+            clone.join(".git/objects/info/alternates"),
+            "../../../lender/.git/objects\n",
+        );
+        "a path written relative to it"
+    };
+    let has_a_submodule = |tmp: &Path, clone: &Path| {
+        let sub = origin(tmp, "acme/sub");
+        let at = tmp.join("beside");
+        common::git_in(
+            clone,
+            &["worktree", "add", "-q", "-b", "one", at.to_str().unwrap()],
+        );
+        common::git_in(
+            &at,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                &sub,
+                "sub",
+            ],
+        );
+        "has a submodule"
+    };
+    type Makes<'a> = &'a dyn Fn(&Path, &Path) -> &'static str;
+    let all: [Makes<'_>; 2] = [&lends, &has_a_submodule];
+    for makes in all {
+        let tmp = common::tempdir().unwrap();
+        let (ws, _) = weave(tmp.path());
+        let clone = common::under(&ws, OLD);
+        let because = makes(tmp.path(), &clone);
+        let before = manifest(&ws);
+
+        let out = place(&ws, OLD);
+
+        assert_eq!(out.status.code(), Some(1), "{}", cli::describe(&out));
+        let said = stderr(&out);
+        assert!(said.contains(because), "{said}");
+        assert!(
+            said.contains(&format!("'{OLD}' can't be moved whole")),
+            "{said}"
+        );
+        assert_untouched(&ws, &before);
+        assert!(!common::under(&ws, NEW).exists());
+
+        std::fs::rename(&clone, common::under(&ws, NEW)).unwrap();
+        cli::succeed(&["member", "place", OLD], &ws);
+        assert!(manifest(&ws).contains(NEW));
+    }
+}
+
+#[cfg(unix)]
+fn hook(repo: &Path, name: &str, script: &str) {
+    let hook = repo.join(".git/hooks").join(name);
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    common::write_executable(&hook, format!("#!/bin/sh\n{script}\n"));
+}
+
+/// The commit is refused before the clone has moved, and not after.
+#[cfg(unix)]
+#[test]
+fn a_hook_that_refuses_the_commit_leaves_the_clone_and_the_lists_as_they_were() {
+    let tmp = common::tempdir().unwrap();
+    let (ws, _) = weave(tmp.path());
+    let project = ws.join(PROJECT);
+    let stands = || {
+        let status = common::git_in(&project, &["status", "--porcelain"]);
+        (common::git_in(&project, &["rev-parse", "HEAD"]), status)
+    };
+    let (before, stood) = (manifest(&ws), stands());
+    hook(&project, "pre-commit", "echo not here >&2\nexit 1");
+
+    let out = place(&ws, OLD);
+
+    assert_eq!(out.status.code(), Some(1), "{}", cli::describe(&out));
+    assert!(stderr(&out).contains("not here"), "{}", stderr(&out));
+    assert_untouched(&ws, &before);
+    assert!(!common::under(&ws, NEW).exists());
+    assert_eq!(stands(), stood);
+}
+
+/// Killed wherever git moves a ref of the project, the next command ends it: the
+/// clone, the entry and the pin are all at one path, and the same line does the rest.
+#[cfg(unix)]
+#[test]
+fn a_place_that_is_killed_is_ended_by_the_next_command() {
+    use std::os::unix::process::ExitStatusExt;
+    let gits_parent = "\"$(ps -o ppid= -p $PPID | tr -d ' ')\"";
+    let kills = common::ends_its_own::ends_its_own(gits_parent, "rwv");
+    let mut ended = 0;
+    for nth in 1.. {
+        let tmp = common::tempdir().unwrap();
+        let (ws, _) = weave(tmp.path());
+        let project = ws.join(PROJECT);
+        write(common::under(&ws, OLD).join("mine.txt"), "mine");
+        let count = "echo >> .git/calls\n[ $(wc -l < .git/calls) -eq";
+        let kill = format!(
+            "cd '{}'\n{count} {nth} ] || exit 0\n{kills}",
+            project.display()
+        );
+        hook(&project, "reference-transaction", &kill);
+        let stands = || {
+            [OLD, NEW].map(|at| {
+                let head =
+                    |file: &str| common::git_in(&project, &["show", &format!("HEAD:{file}")]);
+                [
+                    common::under(&ws, at).join("mine.txt").exists(),
+                    manifest(&ws).contains(at),
+                    head("rwv.toml").contains(at),
+                    head("rwv.lock").contains(at),
+                ]
+            })
+        };
+        let whole = [[[true; 4], [false; 4]], [[false; 4], [true; 4]]];
+
+        let out = place(&ws, OLD);
+
+        if out.status.success() {
+            break;
+        }
+        assert_eq!(
+            out.status.signal(),
+            Some(9),
+            "{nth}: {}",
+            cli::describe(&out)
+        );
+        let said = cli::describe(&cli::succeed(&["lock"], &ws));
+        ended += usize::from(said.contains("was cut short and"));
+        assert!(whole.contains(&stands()), "{nth}: {:?}\n{said}", stands());
+        cli::run(&["member", "place", OLD], &ws);
+        assert_eq!(stands(), whole[1], "{nth}");
+        assert_eq!(common::git_in(&project, &["status", "--porcelain"]), "");
+    }
+    assert!(ended > 0, "no kill came once anything was written");
+}
+
+/// A crate that takes another by its path beside it is patched to the other as a
+/// member, though neither had its new place as the file was written.
+#[test]
+fn the_members_part_of_cargo_toml_is_as_the_clone_stands_in_its_new_place() {
+    let tmp = common::tempdir().unwrap();
+    let (ws, _) = weave(tmp.path());
+    let clone = common::under(&ws, OLD);
+    let named = |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+    let takes = "[dependencies]\nbeside = { path = \"../../beside/lib\" }\n";
+    write(clone.join("Cargo.toml"), &(named("placed") + takes));
+    let url = origin(tmp.path(), "beside/lib");
+    cli::succeed(&["member", "add", &url, "--no-materialize"], &ws);
+    write(
+        common::under(&ws, "local/beside/lib").join("Cargo.toml"),
+        &named("beside"),
+    );
+    let patches = [
+        "integration",
+        "set",
+        "cargo-workspace",
+        "patch",
+        "\"committed-paths\"",
+    ];
+    cli::succeed(&patches, &ws);
+    let args = ["member", "place", OLD, "--no-materialize"];
+
+    cli::succeed(&args, &ws);
+
+    let written = std::fs::read_to_string(ws.join(PROJECT).join("Cargo.toml")).unwrap();
+    assert!(written.contains(NEW) && !written.contains(OLD), "{written}");
+    assert!(
+        written.contains("beside = { path = \"local/beside/lib\" }"),
+        "{written}"
+    );
+    let at_root = std::fs::read_to_string(ws.join("Cargo.toml")).unwrap();
+    assert_eq!(at_root, written);
+}
+
+/// The files stand and the commit is missing where a run was cut short as a tool
+/// ran, or where somebody moved it all by hand: the same line commits it.
+#[test]
+fn what_stands_in_its_new_place_uncommitted_is_committed_by_the_same_line() {
+    let tmp = common::tempdir().unwrap();
+    let (ws, _) = weave(tmp.path());
+    let project = ws.join(PROJECT);
+    std::fs::rename(common::under(&ws, OLD), common::under(&ws, NEW)).unwrap();
+    let moved = manifest(&ws).replace(OLD, NEW);
+    std::fs::write(project.join("rwv.toml"), moved).unwrap();
+
+    cli::succeed(&["member", "place", OLD], &ws);
+
+    for file in ["rwv.toml", "rwv.lock"] {
+        let committed = common::git_in(&project, &["show", &format!("HEAD:{file}")]);
+        assert!(
+            committed.contains(NEW) && !committed.contains(OLD),
+            "{committed}"
+        );
+    }
+    assert_eq!(common::git_in(&project, &["status", "--porcelain"]), "");
+    let subject = common::git_in(&project, &["log", "-1", "--format=%s"]);
+    assert_eq!(subject, format!("member place {OLD}"));
 }

@@ -358,15 +358,7 @@ pub(crate) fn refuse_in_the_place_of_another(
     rerun: &str,
 ) -> anyhow::Result<()> {
     let there = CanonicalPath::of(root);
-    let mut way = PathBuf::new();
-    for part in typed.components() {
-        match part {
-            std::path::Component::ParentDir => {
-                way.pop();
-            }
-            part => way.push(part),
-        }
-    }
+    let way = crate::path_spelling::by_name(typed);
     let link = way
         .ancestors()
         .filter_map(|at| Some((CanonicalPath::of(at.parent()?), at.file_name()?)))

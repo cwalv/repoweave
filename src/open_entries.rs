@@ -2,6 +2,7 @@
 //! command reads the weave.
 
 use crate::plan::afterwards::Does;
+use crate::plan::Left;
 use crate::vcs::Vcs;
 use crate::workspace::{every_manifest, project_dir, scan_projects, WeaveRoot};
 use crate::writer::afterwards::{After, Did};
@@ -205,8 +206,10 @@ pub(crate) fn tell_ended(ended: &Ended) {
 pub(crate) fn tell_left(ended: &Ended) {
     for told in &ended.told {
         if let Became::Left(why) = &told.became {
-            eprintln!("[warning] core: {}: left as it stands: {why}", told.thing);
-            crate::exit_status::something_stays();
+            tell_stays(&Left {
+                thing: told.thing.clone(),
+                why: why.clone(),
+            });
         }
     }
     for text in &ended.still_aside {
@@ -216,6 +219,11 @@ pub(crate) fn tell_left(ended: &Ended) {
         );
         crate::exit_status::something_stays();
     }
+}
+
+pub(crate) fn tell_stays(Left { thing, why }: &Left) {
+    eprintln!("[warning] core: {thing}: left as it stands: {why}");
+    crate::exit_status::something_stays();
 }
 
 #[cfg(test)]

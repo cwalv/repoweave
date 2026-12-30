@@ -2,8 +2,10 @@
 //! clone, or the remote that is added first.
 
 use crate::diagnosis::{Judged, Report, State};
+use crate::plan::{Bytes, Commit, Draft};
 use crate::registry::CloneUrl;
 use crate::vcs::{AbsentRemote, RemoteHandle, RemoteNameTaken, UrlRemote, Vcs, VcsError};
+use crate::whose::change::{ConfigAt, StoreAt};
 use std::fmt;
 use std::path::Path;
 
@@ -32,6 +34,21 @@ impl Found {
                 add: Some(absent),
             }),
             Found::Taken(judged) => Err(Box::new(judged)),
+        }
+    }
+}
+
+impl AbsentRemote {
+    /// Have `draft` add it to `store`, with all branches of it copied by a fetch.
+    pub(crate) fn is_added(&self, draft: &mut Draft<Commit>, store: &StoreAt) {
+        let name = self.remote().name();
+        let copies = format!("+refs/heads/*:refs/remotes/{name}/*");
+        for (key, value) in [("url", self.url().as_str()), ("fetch", &copies)] {
+            let at = ConfigAt {
+                store: store.clone(),
+                key: format!("remote.{name}.{key}"),
+            };
+            draft.sets(at, vec![Bytes(value.as_bytes().to_vec())]);
         }
     }
 }

@@ -41,12 +41,13 @@ use crate::integration::{
     SurfacedAuthor, SurfacedCopy, SurfacedSource,
 };
 use crate::integration_runner::{
-    build_detection_cache, disabled_integration_artifacts, enabled_integrations,
+    build_detection_cache, detected, disabled_integration_artifacts, enabled_integrations,
     malformed_settings, run_activate_hooks, run_activations, run_checks, run_host_fits,
     run_verifications, Acted,
 };
 use crate::integrations::builtin_integrations;
 use crate::manifest::{IntegrationConfig, Manifest, ProjectName};
+use crate::member_files::OnDisk;
 use crate::owned_state::{
     attested_owned_files, forget_owned_digest, ledger_path, reset_unreadable_ledger,
     surfaced_links_asked,
@@ -2193,7 +2194,6 @@ fn compute_owned_set(
 ) -> std::collections::BTreeMap<String, SurfacedEntry> {
     compute_owned_set_in(
         &WorkspaceSession::new(root),
-        root,
         project,
         manifest,
         &|_| false,
@@ -2203,14 +2203,14 @@ fn compute_owned_set(
 /// `is_written` says whether a file that isn't there yet comes with this.
 fn compute_owned_set_in(
     session: &WorkspaceSession,
-    root: &Path,
     project: &ProjectName,
     manifest: &Manifest,
     is_written: &dyn Fn(&str) -> bool,
 ) -> std::collections::BTreeMap<String, SurfacedEntry> {
     let builtin = builtin_integrations();
     let integrations: Vec<&dyn Integration> = builtin.iter().map(|b| b.as_ref()).collect();
-    let detection_cache = build_detection_cache(&integrations, root, manifest.iter_entries());
+    let files = session.member_files(&OnDisk);
+    let detection_cache = detected(&integrations, files, manifest.iter_entries());
     let ctx_base = IntegrationContextBase::new(
         session,
         project,
@@ -2970,7 +2970,7 @@ pub(crate) fn links_to_be(
     }
     let mut recorded = surfaced_links_asked(asked, &project_dir(root, project))?;
     let links = RootLinks::of(root, Some(project));
-    let owned = compute_owned_set_in(session, root, project, manifest, is_written);
+    let owned = compute_owned_set_in(session, project, manifest, is_written);
     let mut then = LinksToBe::default();
     let is_there = |file: &str, planned: &PlannedLink| match planned.own_copy {
         true => is_there(file),
@@ -3512,7 +3512,7 @@ fn undeclared_project_links_in(
     }
     let mut exempt = declared.clone();
     exempt.extend(disabled_integration_declarations_in(
-        session, root, presented, manifest,
+        session, presented, manifest,
     ));
     let skip = sweep_descent_skip(root);
     let sites = SurfacingSites::of(root);
@@ -3538,18 +3538,18 @@ fn disabled_integration_declarations(
     project: &ProjectName,
     manifest: &Manifest,
 ) -> BTreeSet<String> {
-    disabled_integration_declarations_in(&WorkspaceSession::new(root), root, project, manifest)
+    disabled_integration_declarations_in(&WorkspaceSession::new(root), project, manifest)
 }
 
 fn disabled_integration_declarations_in(
     session: &WorkspaceSession,
-    root: &Path,
     project: &ProjectName,
     manifest: &Manifest,
 ) -> BTreeSet<String> {
     let builtin = builtin_integrations();
     let integrations: Vec<&dyn Integration> = builtin.iter().map(|b| b.as_ref()).collect();
-    let detection_cache = build_detection_cache(&integrations, root, manifest.iter_entries());
+    let files = session.member_files(&OnDisk);
+    let detection_cache = detected(&integrations, files, manifest.iter_entries());
     let ctx_base = IntegrationContextBase::new(
         session,
         project,
@@ -3808,7 +3808,7 @@ pub fn verify_surfacing(
         .as_ref()
         .and_then(RootObservation::presented_project)
         == Some(project);
-    let owned = compute_owned_set_in(&session, root, project, manifest, &|_| false);
+    let owned = compute_owned_set_in(&session, project, manifest, &|_| false);
     let mut issues = Vec::new();
 
     if presents_project {

@@ -171,7 +171,7 @@ impl<'a> IntegrationContext<'a> {
 
     /// The members' files: the one way to them for an integration.
     pub fn member_files(&self) -> MemberFiles<'a> {
-        MemberFiles::new(self.workspace_root(), self.base.reads)
+        self.base.session.member_files(self.base.reads)
     }
 
     /// `rwv <args>` as the line to run against this workspace, wherever the

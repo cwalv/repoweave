@@ -12,16 +12,16 @@ pub(crate) mod tools;
 mod whole;
 
 use crate::activate::ActivateOptions;
-use crate::integration_runner::{left_without, missing_active_members};
+use crate::integration_runner::{left_without, missing_members};
 use crate::lock::LockSite;
 use crate::manifest::{LockFile, Manifest, ProjectName};
 use crate::manifest_commit::{self, OldLocks};
-use crate::member_files::InOneLook;
-use crate::open_entries::{not_written, tell_all_ended, tell_hooks, tell_left};
+use crate::member_files::{Coming, InOneLook};
+use crate::open_entries::{not_written, tell_all_ended, tell_hooks, tell_left, tell_stays};
 use crate::path_spelling::shell_word;
 use crate::plan::afterwards::Does;
 use crate::plan::snapshot::Snapshot;
-use crate::plan::{Commit, Draft, HeadAt, Planned};
+use crate::plan::{Commit, Draft, HeadAt, Left, Planned};
 use crate::skipped::{SkipReason, SkippedEffect};
 use crate::tree_path::TreePath;
 use crate::uncommitted::DriftReading;
@@ -62,6 +62,8 @@ pub(crate) struct Edit<'v> {
     /// The same change to `rwv.lock`, in each place where it stands.
     pub(crate) locks: Option<Relocks<'v>>,
     pub(crate) carries: Option<Carries<'v>>,
+    /// The member whose clone `carries` puts in its place.
+    pub(crate) coming: Option<Coming>,
 }
 
 pub(crate) type Relocks<'v> = Box<dyn Fn(&mut LockFile) + 'v>;
@@ -78,6 +80,7 @@ impl Default for Edit<'_> {
             says: String::new(),
             locks: None,
             carries: None,
+            coming: None,
         }
     }
 }
@@ -87,6 +90,9 @@ pub(crate) type Setter<'v> = dyn Fn(&Declared) -> anyhow::Result<Edit<'v>> + 'v;
 /// A setter of several projects, which answers an edit for each of them.
 pub(crate) type SetterOfEach<'s, 'v> =
     dyn Fn(&[Listed<'_, '_>]) -> anyhow::Result<Vec<Edit<'v>>> + 's;
+
+type LooksAt<'l, T> =
+    dyn Fn(&[ProjectAt<'_>], &Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T> + 'l;
 
 /// What a look at the project came to.
 struct Look<'v> {
@@ -123,6 +129,8 @@ pub(crate) struct Written<T> {
     pub(crate) came: T,
     pub(crate) ended: Option<Ended>,
     pub(crate) goes_on: Option<GoesOn>,
+    /// What the plan did without.
+    pub(crate) left: Vec<Left>,
 }
 
 /// Make the change that `setter` answers in the project of `ctx`, whole or not
@@ -151,6 +159,21 @@ pub(crate) fn set_with_tools(
     set_each_with_tools(&[ctx], typed, opts, &of_one(setter))
 }
 
+/// Write what `drafts` has before the change of the setter that was `typed`, once
+/// nothing about the project refuses a change.
+pub(crate) fn first(
+    ctx: &WorkspaceContext,
+    typed: (&str, &[&str]),
+    drafts: &dyn Fn(&mut Draft<Commit>),
+) -> anyhow::Result<()> {
+    let projects = Projects::of(&[ctx], crate::git::kept_texts())?;
+    let look = |_: &[ProjectAt<'_>], _: &Snapshot<'_>, draft: &mut Draft<Commit>| {
+        drafts(draft);
+        Ok(())
+    };
+    projects.planned(typed, None, &look).map(drop)
+}
+
 /// [`set_with_tools`] in several projects of one workspace, all of them or none.
 /// The command is typed for the last: its store keeps what was done, and what its
 /// edit says is said last.
@@ -174,6 +197,7 @@ pub(crate) fn set_each_with_tools(
         came: mut first,
         ended,
         goes_on,
+        ..
     } = projects.writes(typed, &|_| Step::BeforeTools(&tools), None, setter)?;
     let mut all_ran = Vec::new();
     for (first, project) in first.iter_mut().zip(&projects.0) {
@@ -372,17 +396,30 @@ impl<'a> Projects<'a> {
         setter: &SetterOfEach<'_, 'v>,
     ) -> anyhow::Result<Written<Vec<Look<'v>>>> {
         let steps: Vec<Step<'_>> = (0..self.0.len()).map(step).collect();
+        let look = |each: &[ProjectAt<'_>], asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
+            set_each(each, asking, draft, setter, &steps)
+        };
+        self.planned(typed, from, &look)
+    }
+
+    /// Write what `look` plans once each project was found fit to be changed.
+    fn planned<T>(
+        &self,
+        typed: (&str, &[&str]),
+        from: Option<&GoesOn>,
+        look: &LooksAt<'_, T>,
+    ) -> anyhow::Result<Written<T>> {
         let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
             let each = self.0.iter();
             let each = each.map(|project| project.open(asking, Rc::default(), true));
             let each: Vec<ProjectAt<'_>> = each.collect::<anyhow::Result<_>>()?;
-            set_each(&each, asking, draft, setter, &steps)
+            look(&each, asking, draft)
         };
         self.writes_what(typed, from, &look)
     }
 
-    /// Write what `look` plans. The ledgers are claimed for it alone, and no
-    /// longer once tools run.
+    /// Write what `look` plans, and say what the plan does without. The ledgers are
+    /// claimed for it alone, and no longer once tools run.
     fn writes_what<T>(
         &self,
         (verb, args): (&str, &[&str]),
@@ -404,7 +441,10 @@ impl<'a> Projects<'a> {
             takes_back: None,
             goes_on_from: from.map(|first| first.id().to_owned()),
         };
-        written(&writer, &typed, look).map_err(|why| ledgers.why_stopped(why))
+        let written = written(&writer, &typed, look);
+        let written = written.map_err(|why| ledgers.why_stopped(why))?;
+        written.left.iter().for_each(tell_stays);
+        Ok(written)
     }
 
     /// All is told, and nothing more is written of the run that `goes_on`.
@@ -602,6 +642,7 @@ pub(crate) fn written<T>(
                 came,
                 ended,
                 goes_on: went.goes_on,
+                left: went.left,
             })
         }
         (Ok(_), _) => Err(crate::untokened!(
@@ -810,7 +851,6 @@ impl ProjectAt<'_> {
             file: Some(file_then),
         };
         let was = declared.committed.as_ref().unwrap_or(&declared.file);
-        let then = [&committed_then, &on_disk_then];
         let lock = edit.locks.as_ref();
         let lock = lock.map(|edit| self.relocked(listed.lock_texts()?, edit));
         let lock = lock.transpose()?;
@@ -823,7 +863,10 @@ impl ProjectAt<'_> {
             }
             None => (None, None),
         };
-        let mut beside = self.beside(asking, draft, was, then, step, written)?;
+        let coming = edit.coming.clone().filter(|_| after_tools.is_none());
+        let session = &WorkspaceSession::new(self.root).once_come(coming);
+        let manifests = [was, &committed_then, &on_disk_then];
+        let mut beside = self.beside(asking, draft, session, manifests, step, written)?;
         beside.authored.left.extend(marked_unread);
         let turns = &mut beside.authored.turns;
         turns.insert(
@@ -893,17 +936,16 @@ impl ProjectAt<'_> {
         &self,
         asking: &Snapshot<'_>,
         draft: &mut Draft<Commit>,
-        was: &Manifest,
-        [committed, file]: [&Manifest; 2],
+        session: &WorkspaceSession,
+        [was, committed, file]: [&Manifest; 3],
         step: &Step<'_>,
         lock: Option<lock::Written>,
     ) -> anyhow::Result<Beside> {
-        let session = &WorkspaceSession::new(self.root);
         let members = &InOneLook::new(asking);
         let to =
             |then| ProjectFiles::new(self.vcs, session, self.project, was, then).reading(members);
         let (in_commit, on_disk) = (to(committed), to(file));
-        let missing = missing_active_members(self.root, file.iter_entries());
+        let missing = missing_members(on_disk.on_the_disk(), file.iter_entries());
         let lacks_a_member = !missing.is_empty();
         let files = [&in_commit, &on_disk];
         let mut authored = self.authored(

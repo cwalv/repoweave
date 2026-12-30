@@ -265,7 +265,9 @@ impl Project<'_> {
                 beside = match &changes {
                     Some(_) => {
                         let was = was.expect("they are changes to it");
-                        at.beside(asking, draft, was, [manifest; 2], &Step::Alone, written)?
+                        let session = &WorkspaceSession::new(at.root);
+                        let manifests = [was, manifest, manifest];
+                        at.beside(asking, draft, session, manifests, &Step::Alone, written)?
                     }
                     None => at.brought_along(asking, draft, manifest, written)?,
                 };

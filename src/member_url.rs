@@ -314,23 +314,6 @@ pub(crate) fn refuse_taken_url_remote(
     Ok(())
 }
 
-/// Adds a remote for `url` beside any existing one, never re-pointing one; returns it when added.
-pub(crate) fn ensure_url_remote(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    member: &RepoPath,
-    dir: &Path,
-    url: &RepoUrl,
-) -> anyhow::Result<Option<RemoteHandle>> {
-    let url = clone_url(url)?;
-    match crate::url_remote::find(vcs, views, member, VERB, dir, &url)? {
-        crate::url_remote::Found::Present(_) => Ok(None),
-        _ => Ok(Some(crate::url_remote::ensure(
-            vcs, views, member, VERB, dir, &url,
-        )?)),
-    }
-}
-
 pub(crate) struct SetUrl {
     was: RepoEntry,
     relink: Relinking,

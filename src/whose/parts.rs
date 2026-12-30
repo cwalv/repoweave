@@ -9,9 +9,9 @@ use crate::integration::{
     self, is_enabled, IntegrationContext, IntegrationContextBase, Issue, OwnedPath, SurfacedAuthor,
     SurfacedFile, SurfacedSource,
 };
-use crate::integration_runner::missing_active_members;
+use crate::integration_runner::missing_members;
 use crate::manifest::{IntegrationConfig, LockFile, Manifest, ProjectName, RepoPath};
-use crate::member_files::{OnDisk, ReadsFiles};
+use crate::member_files::{MemberFiles, OnDisk, ReadsFiles};
 use crate::owned_state::{own_texts, PinSetBy};
 use crate::path_spelling::native_relative;
 use crate::repin::{self, Repin};
@@ -84,6 +84,11 @@ impl<'a> ProjectFiles<'a> {
     /// The same, with the members' files as `members` has them.
     pub(crate) fn reading(self, members: &'a dyn ReadsFiles) -> Self {
         Self { members, ..self }
+    }
+
+    /// The members' files as they stand, whatever a plan read of them.
+    pub(crate) fn on_the_disk(&self) -> MemberFiles<'a> {
+        self.session.member_files(&OnDisk)
     }
 
     /// The versions of a file with rwv's parts told from the person's, where it
@@ -250,7 +255,7 @@ impl<'a> ProjectFiles<'a> {
         let standing = texts.iter().map(|(path, text)| (path, text.as_deref()));
         let folder = folder_of(standing)?;
         let members = self.will_be.iter_entries();
-        let is_whole = missing_active_members(self.session.root(), members).is_empty();
+        let is_whole = missing_members(self.on_the_disk(), members).is_empty();
         for (n, integration) in self.integrations.iter().enumerate() {
             let issues = match self.integration_state(n) {
                 None => continue,

@@ -2,11 +2,13 @@
 //! what rwv writes into a file of the project, so a plan has to know which of
 //! them it went by.
 
-use crate::path_spelling::{native_relative, CanonicalPath};
+use crate::manifest::RepoPath;
+use crate::path_spelling::{by_name, native_relative, CanonicalPath};
 use crate::plan::snapshot::{said, Snapshot};
 use crate::plan::{Content, FileAt};
 use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, PathAt};
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io;
@@ -94,17 +96,42 @@ impl ReadsFiles for InOneLook<'_> {
     }
 }
 
+/// A member whose folder a plan puts in its place, and where it stands until then.
+#[derive(Clone)]
+pub(crate) struct Coming {
+    place: PathBuf,
+    stands: PathBuf,
+}
+
+impl Coming {
+    pub(crate) fn new(root: &Path, member: &RepoPath, stands: PathBuf) -> Self {
+        let place = root.join(member.as_path());
+        Self { place, stands }
+    }
+}
+
 /// The files below the weave's root that are the members', each by its path from
 /// there.
 #[derive(Clone, Copy)]
 pub struct MemberFiles<'a> {
     root: &'a Path,
     reads: &'a dyn ReadsFiles,
+    coming: Option<&'a Coming>,
 }
 
 impl<'a> MemberFiles<'a> {
     pub fn new(root: &'a Path, reads: &'a dyn ReadsFiles) -> Self {
-        Self { root, reads }
+        Self {
+            root,
+            reads,
+            coming: None,
+        }
+    }
+
+    /// The same, with the files of the member that is `coming` read where it stands
+    /// until then. They are named and told apart by its place all the same.
+    pub(crate) fn once_come(self, coming: Option<&'a Coming>) -> Self {
+        Self { coming, ..self }
     }
 
     pub fn on_disk(root: &'a Path) -> Self {
@@ -115,30 +142,68 @@ impl<'a> MemberFiles<'a> {
         self.root.join(native_relative(path))
     }
 
+    pub(crate) fn root(&self) -> &'a Path {
+        self.root
+    }
+
+    /// Where what is to stand at `at` stands now.
+    fn stands<'p>(&self, at: &'p Path) -> Cow<'p, Path> {
+        let Some(coming) = self.coming else {
+            return Cow::Borrowed(at);
+        };
+        let place = CanonicalPath::of(&coming.place);
+        let led = self.leads_to(at);
+        match led.as_path().strip_prefix(place.as_path()) {
+            Ok(below) => Cow::Owned(coming.stands.join(below)),
+            Err(_) => Cow::Borrowed(at),
+        }
+    }
+
+    /// Where `at` leads, to tell one place from another.
+    pub(crate) fn leads_to(&self, at: &Path) -> CanonicalPath {
+        let starts_in = |coming: &&Coming| {
+            let place = CanonicalPath::of(&coming.place);
+            [place.as_path(), &coming.place]
+                .iter()
+                .any(|place| at.strip_prefix(place).is_ok())
+        };
+        match self.coming.filter(starts_in) {
+            Some(_) => CanonicalPath::of(&by_name(at)),
+            None => CanonicalPath::of(at),
+        }
+    }
+
     pub fn text(&self, path: &str) -> io::Result<String> {
         self.text_at(&self.at(path))
     }
 
     /// [`text`](Self::text) of a file that a walk up from a member came to.
     pub fn text_at(&self, at: &Path) -> io::Result<String> {
-        let bytes = self.reads.bytes(at)?;
+        let bytes = self.reads.bytes(&self.stands(at))?;
         let bytes = bytes.ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
         String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }
 
     pub fn has(&self, path: &str) -> bool {
-        self.reads.stands(&self.at(path))
+        self.reads.stands(&self.stands(&self.at(path)))
+    }
+
+    /// Whether anything stands at `path`, as [`has_folder`](Self::has_folder) has it.
+    pub(crate) fn stands_on_disk(&self, path: &str) -> bool {
+        self.stands(&self.at(path)).exists()
     }
 
     /// Whether a folder stands at `path`. No plan knows that it went by this.
     pub fn has_folder(&self, path: &str) -> bool {
-        self.at(path).is_dir()
+        self.stands(&self.at(path)).is_dir()
     }
 
     /// The names of the folders in `path`, as [`has_folder`](Self::has_folder)
     /// has them.
     pub fn folders_in(&self, path: &str) -> Vec<String> {
-        let entries = std::fs::read_dir(self.at(path)).into_iter().flatten();
+        let entries = std::fs::read_dir(self.stands(&self.at(path)))
+            .into_iter()
+            .flatten();
         let folders = entries
             .flatten()
             .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
@@ -154,7 +219,7 @@ impl<'a> MemberFiles<'a> {
 
     /// Where `path` lies, to tell one place from another.
     pub fn place(&self, path: &str) -> CanonicalPath {
-        CanonicalPath::of(&self.at(path))
+        self.leads_to(&self.at(path))
     }
 }
 

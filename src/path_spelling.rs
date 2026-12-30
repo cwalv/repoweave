@@ -34,7 +34,7 @@
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// `path` with every symlink and `.`/`..` resolved, spelled as
 /// [`plain_spelling`] spells it.
@@ -60,6 +60,18 @@ pub(crate) fn plain_path(path: &Path) -> Cow<'_, Path> {
         Some(Cow::Borrowed(plain)) => Cow::Borrowed(Path::new(plain)),
         None => Cow::Borrowed(path),
     }
+}
+
+/// `path` with each `..` taken by name, for a folder before it that need not stand.
+pub(crate) fn by_name(path: &Path) -> PathBuf {
+    let mut way = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => drop(way.pop()),
+            part => way.push(part),
+        }
+    }
+    way
 }
 
 /// The identity of a location: the one spelling every equivalent spelling of

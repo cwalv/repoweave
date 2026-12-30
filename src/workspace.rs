@@ -26,6 +26,7 @@
 //! [`acquire_origin_dir`], and everything downstream would still work.
 
 use crate::manifest::{Manifest, ProjectName, RepoPath, WorkweaveId, WorkweaveName};
+use crate::member_files::{Coming, MemberFiles, ReadsFiles};
 use crate::path_spelling::{native_relative, CanonicalPath};
 use crate::refusal::RefusalKind;
 use crate::registry::builtin_registry_names;
@@ -1323,6 +1324,7 @@ pub struct WorkspaceSession {
     root: PathBuf,
     container_kind: ContainerKind,
     project_paths: Vec<ProjectName>,
+    coming: Option<Coming>,
 }
 
 impl WorkspaceSession {
@@ -1336,7 +1338,17 @@ impl WorkspaceSession {
             root: root.to_path_buf(),
             container_kind,
             project_paths,
+            coming: None,
         }
+    }
+
+    /// The same, for a plan that puts the member that is `coming` in its place.
+    pub(crate) fn once_come(self, coming: Option<Coming>) -> Self {
+        Self { coming, ..self }
+    }
+
+    pub(crate) fn member_files<'a>(&'a self, reads: &'a dyn ReadsFiles) -> MemberFiles<'a> {
+        MemberFiles::new(&self.root, reads).once_come(self.coming.as_ref())
     }
 
     /// The root this session observed.

@@ -1565,6 +1565,7 @@ impl State {
                     ("workweave create", Form::AnotherDir),
                     ("workweave create", Form::C9WorkweaveDelete),
                     ("member set-url", Form::AddRemote),
+                    ("member place", Form::AddRemote),
                     ("fetch", Form::AddRemote),
                     ("pull", Form::AddRemote),
                     ("restore-point prune", Form::AddRemote),

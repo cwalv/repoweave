@@ -43,12 +43,16 @@ pub fn detection_vocabulary(integrations: &[&dyn Integration]) -> BTreeSet<Strin
 pub fn build_detection_cache<'a>(
     integrations: &[&dyn Integration],
     workspace_root: &Path,
-    repos: impl IntoIterator<
-        Item = (
-            &'a crate::manifest::RepoPath,
-            &'a crate::manifest::RepoEntry,
-        ),
-    >,
+    repos: impl IntoIterator<Item = (&'a RepoPath, &'a RepoEntry)>,
+) -> HashMap<String, Vec<String>> {
+    detected(integrations, MemberFiles::on_disk(workspace_root), repos)
+}
+
+/// [`build_detection_cache`] of the members' files as `files` has them.
+pub(crate) fn detected<'a>(
+    integrations: &[&dyn Integration],
+    files: MemberFiles<'_>,
+    repos: impl IntoIterator<Item = (&'a RepoPath, &'a RepoEntry)>,
 ) -> HashMap<String, Vec<String>> {
     let repos: Vec<(RepoPath, Role)> = repos
         .into_iter()
@@ -57,11 +61,8 @@ pub fn build_detection_cache<'a>(
     detection_vocabulary(integrations)
         .into_iter()
         .map(|manifest_file| {
-            let paths = crate::integration::detect_repos_with_manifest_impl(
-                MemberFiles::on_disk(workspace_root),
-                &repos,
-                &manifest_file,
-            );
+            let detect = crate::integration::detect_repos_with_manifest_impl;
+            let paths = detect(files, &repos, &manifest_file);
             (manifest_file, paths)
         })
         .collect()
@@ -80,10 +81,18 @@ pub fn missing_active_members<'a>(
     workspace_root: &Path,
     repos: impl IntoIterator<Item = (&'a RepoPath, &'a RepoEntry)>,
 ) -> Vec<String> {
+    missing_members(MemberFiles::on_disk(workspace_root), repos)
+}
+
+/// [`missing_active_members`] where the members' files are as `files` has them.
+pub(crate) fn missing_members<'a>(
+    files: MemberFiles<'_>,
+    repos: impl IntoIterator<Item = (&'a RepoPath, &'a RepoEntry)>,
+) -> Vec<String> {
     let mut missing: Vec<String> = repos
         .into_iter()
         .filter(|(_, e)| e.role.is_active())
-        .filter(|(rp, _)| !workspace_root.join(rp.as_path()).exists())
+        .filter(|(rp, _)| !files.stands_on_disk(rp.as_str()))
         .map(|(rp, _)| rp.as_str().to_string())
         .collect();
     missing.sort();

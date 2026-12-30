@@ -38,6 +38,7 @@
 //! identical story and can port by calling the same three helpers.
 
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoPath};
+use crate::member_files::MemberFiles;
 use crate::path_spelling::{weave_relative, wire_path, CanonicalPath};
 use crate::plan::snapshot::{Asked, Seen};
 use crate::plan::FileAt;
@@ -1043,25 +1044,26 @@ fn generation_inputs(
         });
     let cargo_toml = std::fs::read_to_string(workspace_root.join("Cargo.toml")).ok();
     let lock = LockFile::from_state(&LockFile::path_in(project_dir)).ok();
-    inputs_of(project, workspace_root, given, cargo_toml, lock)
+    let members = MemberFiles::on_disk(workspace_root);
+    inputs_of(project, members, given, cargo_toml, lock)
 }
 
 /// What the generation of `generated` will read for the manifest `files` come
 /// to, where the root's `Cargo.toml` is `cargo_toml` and the pins are `lock`'s.
 pub(crate) fn generation_inputs_to_be(
     files: &ProjectFiles<'_>,
-    workspace_root: &Path,
     generated: &str,
     cargo_toml: Option<String>,
     lock: Option<LockFile>,
 ) -> BTreeMap<String, String> {
     let given = files.given_for(generated);
-    inputs_of(files.project(), workspace_root, given, cargo_toml, lock)
+    let members = files.on_the_disk();
+    inputs_of(files.project(), members, given, cargo_toml, lock)
 }
 
 fn inputs_of(
     project: &ProjectName,
-    workspace_root: &Path,
+    members: MemberFiles<'_>,
     given: Option<String>,
     cargo_toml: Option<String>,
     lock: Option<LockFile>,
@@ -1081,10 +1083,7 @@ fn inputs_of(
         })
         .collect();
     let cargo_toml = cargo_toml.unwrap_or_default();
-    inputs.extend(non_member_path_dep_manifest_digests(
-        workspace_root,
-        &cargo_toml,
-    ));
+    inputs.extend(non_member_path_dep_manifest_digests(members, &cargo_toml));
     inputs
 }
 
@@ -1111,17 +1110,15 @@ fn inputs_of(
 /// fails the raw path is used, which keeps the map deterministic on
 /// filesystems that reject the syscall.
 fn non_member_path_dep_manifest_digests(
-    workspace_root: &Path,
+    files: MemberFiles<'_>,
     ws_text: &str,
 ) -> BTreeMap<String, String> {
+    let workspace_root = files.root();
     let Ok(ws_doc) = ws_text.parse::<toml_edit::DocumentMut>() else {
         return BTreeMap::new();
     };
     let members = workspace_members(&ws_doc);
-    let member_dirs: BTreeSet<CanonicalPath> = members
-        .iter()
-        .map(|m| CanonicalPath::of(&workspace_root.join(m)))
-        .collect();
+    let member_dirs: BTreeSet<CanonicalPath> = members.iter().map(|m| files.place(m)).collect();
 
     let ws_root_canon = CanonicalPath::of(workspace_root);
 
@@ -1133,7 +1130,7 @@ fn non_member_path_dep_manifest_digests(
     let mut outside: BTreeMap<String, String> = BTreeMap::new();
 
     while let Some(manifest_path) = queue.pop() {
-        let manifest_canon = CanonicalPath::of(&manifest_path);
+        let manifest_canon = files.leads_to(&manifest_path);
         if !seen.insert(manifest_canon.clone()) {
             continue;
         }
@@ -1141,7 +1138,7 @@ fn non_member_path_dep_manifest_digests(
             .parent()
             .map(std::path::Path::to_path_buf)
             .unwrap_or_else(|| workspace_root.to_path_buf());
-        let Ok(text) = std::fs::read_to_string(&manifest_path) else {
+        let Ok(text) = files.text_at(&manifest_path) else {
             continue;
         };
         let Ok(doc) = text.parse::<toml_edit::DocumentMut>() else {
@@ -1149,7 +1146,7 @@ fn non_member_path_dep_manifest_digests(
         };
 
         for target_manifest in path_dep_targets(&doc, &manifest_dir) {
-            let target_canon = CanonicalPath::of(&target_manifest);
+            let target_canon = files.leads_to(&target_manifest);
             let target_dir_canon = target_canon
                 .parent()
                 .unwrap_or_else(|| target_canon.clone());
