@@ -121,8 +121,12 @@ impl Weave {
     fn entries(&self) -> usize {
         let log = self.project().join(".git/logs/refs/rwv/entries/log");
         let log = std::fs::read_to_string(log).unwrap_or_default();
-        eprintln!("LOG {log}");
-        log.lines().filter(|line| line.contains("\"verb\"")).count()
+        let ids = log.lines().map(|line| line.split(' ').nth(1).unwrap());
+        let kept: Vec<String> = ids
+            .map(|id| self.git(&["show", "-s", "--format=%B", id]))
+            .collect();
+        eprintln!("KEPT {kept:#?}");
+        kept.iter().filter(|text| text.contains("\"verb\"")).count()
     }
 
     fn commits(&self) -> usize {
