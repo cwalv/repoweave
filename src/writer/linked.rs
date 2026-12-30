@@ -891,6 +891,31 @@ mod tests {
         assert!(!is_read_only("linked"));
     }
 
+    #[test]
+    fn a_checkout_that_was_made_is_on_record_as_settled() {
+        use crate::manifest::Role;
+        use crate::settle::{settle_moved, Moved};
+        let (_dir, weave) = made();
+        written(&weave, &weave.plan_of_all(&[Kind::Linked]));
+        for (name, role, held) in [
+            ("pinned", Role::Reference, "read-only"),
+            ("linked", Role::Owned, "writable"),
+        ] {
+            let at = weave.dir.join(name);
+            let record = weave.writer().untouched.record_of(&at).unwrap().unwrap();
+            let settled = crate::state_file::StateFile::Settled.in_dir(&record);
+            let is_noted = format!("{} {held}\n", git(&at, &["rev-parse", "HEAD"]));
+            let noted = settled.read().unwrap();
+            assert_eq!(String::from_utf8_lossy(&noted), is_noted, "{name}");
+            // Whoever finds the note leaves the files alone.
+            std::fs::remove_file(at.join("f")).unwrap();
+            std::fs::write(at.join("f"), "x").unwrap();
+            let (vcs, views) = (crate::git::git_vcs(), crate::views::Views::new());
+            let done = settle_moved(vcs.as_ref(), &views, &at, role, Moved::Not).unwrap();
+            assert_eq!(done.permissions, 0, "{name}");
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn a_file_whose_name_is_no_text_comes_and_goes_with_its_checkout() {

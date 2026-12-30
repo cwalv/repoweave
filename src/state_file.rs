@@ -265,6 +265,11 @@ impl StatePath {
         crate::durable_file::replace_refining(&self.located(), bytes)
     }
 
+    /// Write it where nobody looks yet, flushing nothing.
+    pub(crate) fn lay(&self, bytes: &[u8]) -> std::io::Result<()> {
+        std::fs::write(self.located(), bytes)
+    }
+
     /// Publish `bytes` only if nothing is there.
     pub(crate) fn create(&self, bytes: &[u8]) -> Result<(), CreateNewError> {
         crate::durable_file::create_new(&self.located(), bytes)

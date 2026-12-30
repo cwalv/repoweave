@@ -161,13 +161,22 @@ pub(crate) fn settled_record(
     role: Role,
 ) -> Option<(StatePath, String)> {
     let head = checkout.at_rest().ok()??.head(member).ok()?;
-    let held = if role == Role::Reference {
-        "read-only"
-    } else {
-        "writable"
+    let (record, text) = as_settled(checkout.private_dir().ok()?, head.id(), role);
+    Some((record, String::from_utf8(text).ok()?))
+}
+
+/// The record of a checkout whose files hold `role` at `commit`, and its text.
+pub(crate) fn as_settled(
+    private_dir: &Path,
+    commit: &crate::vcs::CommitId,
+    role: Role,
+) -> (StatePath, Vec<u8>) {
+    let held = match role {
+        Role::Reference => "read-only",
+        Role::Owned | Role::Fork | Role::Dependency => "writable",
     };
-    let record = StateFile::Settled.in_dir(checkout.private_dir().ok()?);
-    Some((record, format!("{} {held}\n", head.id())))
+    let record = StateFile::Settled.in_dir(private_dir);
+    (record, format!("{commit} {held}\n").into_bytes())
 }
 
 fn already_settled(checkout: &Checkout, member: &Path, role: Role) -> bool {

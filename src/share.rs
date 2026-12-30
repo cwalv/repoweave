@@ -184,23 +184,25 @@ pub(crate) fn create_detached_populated(
     Ok(placed.map(|placed| placer.placement(&placed)))
 }
 
-/// What places the files of a checkout at `dest`, for a member of `role`, from
-/// the other checkouts of `store`.
+/// Another checkout of a store, and the commit it stands on where that's known.
+pub(crate) struct Other {
+    pub(crate) dir: PathBuf,
+    pub(crate) at: Option<CommitId>,
+    pub(crate) is_home: bool,
+}
+
+/// What places the files of a checkout of `commit` at `dest`, for a member of `role`,
+/// from the `others` of its store.
 pub(crate) fn placer<'a>(
     vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    store: &Path,
+    others: Vec<Other>,
     dest: &Path,
-    at: &ResolvedRevisionId,
+    commit: &CommitId,
     role: Role,
     fs: &'a dyn FilePrimitives,
 ) -> SharePlacer<'a> {
-    SharePlacer::new(
-        role,
-        sources(vcs, views, store, dest, at),
-        fs,
-        vcs.identity().updates_replace_files,
-    )
+    let sources = ranked(others, dest, commit);
+    SharePlacer::new(role, sources, fs, vcs.identity().updates_replace_files)
 }
 
 /// After the backend rewrote `changed` in the member of `role` checked out at
@@ -363,34 +365,30 @@ fn sources(
     dest: &Path,
     at: &ResolvedRevisionId,
 ) -> Vec<Source> {
+    let Ok(view) = views.store(vcs, store) else {
+        return Vec::new();
+    };
+    let others = view.checkout_dirs().into_iter().map(|dir| Other {
+        at: view.commit_recorded_at(&dir).map(|at| at.id().clone()),
+        is_home: view.home() == Some(dir.as_path()),
+        dir,
+    });
+    ranked(others.collect(), dest, at.id())
+}
+
+fn ranked(others: Vec<Other>, dest: &Path, commit: &CommitId) -> Vec<Source> {
     let same = |a: &Path, b: &Path| match (CanonicalPath::existing(a), CanonicalPath::existing(b)) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
     };
-    let primary = views
-        .store(vcs, store)
-        .ok()
-        .and_then(|view| view.home().map(Path::to_path_buf));
-    let view = views.store(vcs, store).ok();
-    let mut found: Vec<(bool, bool, PathBuf)> = view
-        .iter()
-        .flat_map(|view| view.checkout_dirs())
-        .filter(|w| w.is_dir() && !same(w, dest))
-        .map(|w| {
-            let elsewhere = view
-                .as_ref()
-                .and_then(|view| view.commit_recorded_at(&w))
-                .is_none_or(|head| head != *at);
-            let secondary = !primary.as_deref().is_some_and(|p| same(p, &w));
-            (elsewhere, secondary, w)
-        })
-        .collect();
-    found.sort_by_key(|(elsewhere, secondary, _)| (*elsewhere, *secondary));
+    let mut found = others;
+    found.retain(|other| other.dir.is_dir() && !same(&other.dir, dest));
+    found.sort_by_key(|other| (other.at.as_ref() != Some(commit), !other.is_home));
     found
         .into_iter()
-        .map(|(_, _, path)| Source {
-            reference: crate::settle::Listing::of(&path).is_reference(),
-            path,
+        .map(|other| Source {
+            reference: crate::settle::Listing::of(&other.dir).is_reference(),
+            path: other.dir,
         })
         .collect()
 }

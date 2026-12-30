@@ -3945,6 +3945,7 @@ fn ref_savepoint_ref(key: &SavepointKey, branch: &RawRefName) -> String {
 /// One record of `git worktree list --porcelain`.
 struct WorktreeRecord {
     path: PathBuf,
+    head: Option<CommitId>,
     branch: Option<RawRefName>,
     /// git marks a registration prunable when it no longer leads to a
     /// worktree, unless it is locked.
@@ -3976,6 +3977,7 @@ impl GitVcs {
         for block in output.split("\n\n") {
             let mut record = WorktreeRecord {
                 path: PathBuf::new(),
+                head: None,
                 branch: None,
                 prunable: false,
                 locked: false,
@@ -3983,6 +3985,8 @@ impl GitVcs {
             for line in block.lines() {
                 if let Some(path) = line.strip_prefix("worktree ") {
                     record.path = printed_path(path);
+                } else if let Some(head) = line.strip_prefix("HEAD ") {
+                    record.head = CommitId::parse(head).ok();
                 } else if let Some(name) = line
                     .strip_prefix("branch ")
                     .and_then(|full| full.strip_prefix(LOCAL_BRANCH_NAMESPACE))

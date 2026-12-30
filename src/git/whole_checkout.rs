@@ -2,11 +2,13 @@
 //! and stays locked until it's led to its place.
 
 use super::argv::{Argv, GitArg};
-use super::{git_command, ref_writes, FileMode, GitVcs, UNWRITTEN_REGISTRATION_WAIT};
-use crate::share::{self, FilePlacement, Filesystem};
+use super::checkouts::{entries_in, Noted};
+use super::{git_command, ref_writes, FileMode, GitVcs, IndexEntry, UNWRITTEN_REGISTRATION_WAIT};
+use crate::share::{self, FilePlacement, Filesystem, Other};
+use crate::tree_path::TreePath;
 use crate::vcs::{
-    CommitId, OnCommit, Placed, Placer, Placing, ReadsCheckouts, ResolvedRevisionId, StoreSeen,
-    VcsError, Which, WholeCheckouts, WriteBit, WritesWholeCheckouts,
+    Bit, CommitId, OnCommit, Placed, Placer, Placing, StoreSeen, VcsError, Which, WholeCheckouts,
+    WriteBit, WritesWholeCheckouts,
 };
 use crate::views::Views;
 use crate::whose::change::{CheckoutAt, StoreAt};
@@ -22,12 +24,58 @@ fn role_of(bit: WriteBit) -> crate::manifest::Role {
     }
 }
 
-/// Have all files of its HEAD in `lies`, those that `placer` can place by it.
-fn write_files(lies: &Path, placer: &mut dyn Placer) -> Result<Option<Placed>, VcsError> {
+/// Every other checkout of `store`, the one it lives in first.
+fn others_of(store: &Path) -> Vec<Other> {
+    let all = GitVcs::worktree_records(&GitVcs::work_dir_for_store(store)).unwrap_or_default();
+    let all = all.into_iter().enumerate();
+    all.map(|(n, one)| Other {
+        dir: one.path,
+        at: one.head,
+        is_home: n == 0,
+    })
+    .collect()
+}
+
+type GivesBit<'a> = dyn Fn(&Path) -> std::io::Result<()> + 'a;
+
+/// Whether the file at `path` lacked `bit`, which it has then.
+fn lacked_bit(
+    lies: &Path,
+    path: &TreePath,
+    bit: WriteBit,
+    gives: &GivesBit<'_>,
+) -> Result<bool, VcsError> {
+    let Ok(name) = path.on_disk() else {
+        return Ok(false);
+    };
+    let file = lies.join(name);
+    let given = Bit::of(&file).and_then(|has| match has.is_some_and(|has| !has.holds(bit)) {
+        true => gives(&file).map(|()| true),
+        false => Ok(false),
+    });
+    given.map_err(|e| VcsError::unreadable(&file, format!("{e:#}")))
+}
+
+/// Have all files of its HEAD in `lies` with that `bit`, those that `placer` can place
+/// by it. None is where a name isn't text: git writes all of them then.
+fn write_files(
+    lies: &Path,
+    placer: &mut dyn Placer,
+    bit: WriteBit,
+    gives: &GivesBit<'_>,
+) -> Result<Option<Placed>, VcsError> {
     GitVcs::run(["read-tree", "HEAD"], lies)?;
-    // Where a name isn't text git writes all of them.
-    let entries = GitVcs::index_entries(lies).ok();
-    let files = entries.iter().flatten();
+    let entries = entries_in(lies, None)?;
+    let as_text = |(path, noted): (&TreePath, &Noted)| {
+        let entry = noted.entry.as_ref()?;
+        Some(IndexEntry {
+            mode: FileMode::parse(&entry.mode)?,
+            blob: entry.id.clone(),
+            path: path.as_text()?.to_owned(),
+        })
+    };
+    let text: Option<Vec<IndexEntry>> = entries.iter().map(as_text).collect();
+    let files = text.iter().flatten();
     let files: Vec<_> = files.filter(|it| it.mode != FileMode::Gitlink).collect();
     let wanted = GitVcs::shareable(lies, &files)?;
     let wanted: Vec<_> = wanted.iter().collect();
@@ -36,16 +84,28 @@ fn write_files(lies: &Path, placer: &mut dyn Placer) -> Result<Option<Placed>, V
     });
     let mut kept: Vec<String> = wanted.iter().map(|file| file.path.clone()).collect();
     kept.retain(|path| placer.place(lies, path, Placing::IntoEmpty));
-    GitVcs::run(["update-index", "-q", "--refresh"], lies)?;
-    // None is where a name isn't text, which `run` doesn't read.
-    if !kept.is_empty() {
-        let missing = GitVcs::run(["diff-files", "--name-only", "-z"], lies)?;
-        let missing: BTreeSet<&str> = missing.split_terminator('\0').collect();
-        kept.retain(|path| !missing.contains(path.as_str()));
+    for path in &kept {
+        lacked_bit(lies, &TreePath::of_text(path), bit, gives)?;
     }
-    GitVcs::run(["checkout-index", "-a", "-f", "-u", "-q"], lies)?;
+    // Without -q it fails where anything is missing or isn't as recorded.
+    let is_whole = !kept.is_empty() && GitVcs::run(["update-index", "--refresh"], lies).is_ok();
+    if !is_whole {
+        if !kept.is_empty() {
+            let missing = GitVcs::run(["diff-files", "--name-only", "-z"], lies)?;
+            let missing: BTreeSet<&str> = missing.split_terminator('\0').collect();
+            kept.retain(|path| !missing.contains(path.as_str()));
+        }
+        GitVcs::run(["checkout-index", "-a", "-f", "-u", "-q"], lies)?;
+        let mut changed = false;
+        for path in entries.keys() {
+            changed |= lacked_bit(lies, path, bit, gives)?;
+        }
+        if changed {
+            GitVcs::run(["update-index", "-q", "--refresh"], lies)?;
+        }
+    }
     let written = files.len() - kept.len();
-    Ok(entries.is_some().then_some(Placed {
+    Ok(text.is_some().then_some(Placed {
         kept,
         written,
         backup: None,
@@ -96,16 +156,16 @@ impl WritesWholeCheckouts for GitVcs {
         commit: &CommitId,
         bit: WriteBit,
     ) -> Result<Option<FilePlacement>, VcsError> {
-        let (views, at) = (Views::new(), ResolvedRevisionId::from(commit.clone()));
-        let mut placer =
-            share::placer(self, &views, &store.0, lies, &at, role_of(bit), &Filesystem);
-        let placed = write_files(lies, &mut placer)?;
-        for (path, _) in self.bits(&CheckoutAt(lies.to_path_buf()))?.to_bring(bit) {
-            let Ok(name) = path.on_disk() else { continue };
-            set_write_bit(by, &lies.join(name), bit)
-                .map_err(|e| VcsError::unreadable(lies, format!("{path}: {e:#}")))?;
-        }
-        Self::run(["update-index", "-q", "--refresh"], lies)?;
+        let others = others_of(&store.0);
+        let mut placer = share::placer(self, others, lies, commit, role_of(bit), &Filesystem);
+        let gives = |file: &Path| set_write_bit(by, file, bit);
+        let placed = write_files(lies, &mut placer, bit, &gives)?;
+        let record = self.record_of(lies)?;
+        let record = record.ok_or_else(|| VcsError::unreadable(lies, "it has no record"))?;
+        // No sooner on the disk than the rest that is laid.
+        let (note, text) = crate::settle::as_settled(&record, commit, role_of(bit));
+        note.lay(&text)
+            .map_err(|e| VcsError::unreadable(&record, format!("{e:#}")))?;
         Ok(placed.map(|placed| placer.placement(&placed)))
     }
 
@@ -198,7 +258,10 @@ mod tests {
         let folder = lies.to_str().unwrap();
         let add = ["worktree", "add", "-q", "--detach", "--no-checkout", folder];
         git(&clone, &add);
-        let placed = write_files(&lies, &mut FromOneThatIsEdited).unwrap();
+        let placed = write_files(&lies, &mut FromOneThatIsEdited, WriteBit::Writable, &|_| {
+            Ok(())
+        })
+        .unwrap();
         let (kept, written) = placed.map(|placed| (placed.kept, placed.written)).unwrap();
         assert_eq!((kept, written), (vec!["same".to_owned()], 1));
         let text = std::fs::read_to_string(lies.join("edited")).unwrap();

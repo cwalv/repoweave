@@ -11,7 +11,7 @@ mod tests {
     use crate::writer::effects::Watch;
     use crate::writer::entry::Needs;
     use crate::writer::making::tests::Project;
-    use crate::writer::on_disk::sample::{git, Weave};
+    use crate::writer::on_disk::sample::{git, Kind, Weave};
     use std::path::{Path, PathBuf};
 
     const DIR: &str = "RWV_TEST_COUNTED_DIR";
@@ -135,6 +135,10 @@ mod tests {
                 let weave = false;
                 let ended = writer.end_open_in(&Needs { weave, stores }).unwrap();
                 assert_eq!(ended.len(), 1);
+            }
+            "lays" => {
+                let plan = weave.plan_of_all(&[Kind::Linked]);
+                writer.write(&plan, &typed).this.unwrap().unwrap();
             }
             "undo" => {
                 let last = writer.finished(&typed.kept_in).unwrap().swap_remove(0);
@@ -278,6 +282,22 @@ mod tests {
             (5, 2 * 4),
             "{gits:#?}"
         );
+    }
+
+    #[test]
+    fn to_lay_a_checkout_starts_eight_gits_at_most() {
+        let counted = Counted::new(Size { stores: 1, refs: 1 }, &[]);
+        let gits = counted.gits("lays");
+        // A run asks once which git it has.
+        let lays = |(doing, args): &&Started| {
+            let effects = ["have the store keep a new checkout", "write its files"];
+            effects.contains(&doing.as_str()) && args != "version"
+        };
+        let laid: Vec<_> = gits.iter().filter(lays).collect();
+        let adds = |(_, args): &&&Started| args.contains("worktree add");
+        let checkouts = laid.iter().filter(adds).count();
+        assert!(checkouts > 1, "{gits:#?}");
+        assert!(laid.len() <= 8 * checkouts, "{laid:#?}");
     }
 
     #[test]
