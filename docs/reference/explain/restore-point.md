@@ -28,8 +28,8 @@ Restore points are made by:
 - `rwv sync --reset-to-target`, `rwv pull --reset-to-upstream` and `rwv update
   --remote --reset-to-upstream`, which keep the tip of the branch they move to
   another commit;
-- `--abandon-interrupted` of `rwv sync`, `rwv land`, `rwv pull`, `rwv update`
-  and `rwv member move`, which keeps what each write it ends held;
+- `--abandon-interrupted` of `rwv sync`, `rwv land`, `rwv pull` and
+  `rwv update`, which keeps what each write it ends held;
 - `rwv fetch`, which keeps the old tip of a remote-tracking branch the remote
   rewrote, marked `superseded`, so work built on it stays reachable and is not
   counted as unpushed;

@@ -78,7 +78,7 @@ rwv push
 | `rwv adopt PROJECT_DIR` | Move a project of another weave, with its clones, into this one; its workweaves are re-pointed here (`rwv abort` puts everything back) |
 | `rwv integration <set-enabled\|swap\|set>` | Turn an integration on or off, swap it for its rival, or set one of its keys in the project's `rwv.toml` |
 | `rwv resolve` | Print the weave root path |
-| `rwv abort` | Roll an operation that stopped (`sync`, `land`, `pull`, `update --remote`, `cherry-pick`, `member move`, `adopt`) back to its starting states, from either workspace it touched |
+| `rwv abort` | Roll an operation that stopped (`sync`, `land`, `pull`, `update --remote`, `cherry-pick`, `adopt`) back to its starting states, from either workspace it touched |
 | `rwv restore-point <list\|show\|restore\|drop\|prune>` | List, show, restore, drop or prune the restore points kept before a discard (`--json` on `list`); `restore` keeps what stands as a restore point before it writes; `drop` and `prune` refuse where a live lock pins a commit only the restore point reaches |
 | `rwv branch <set-mode\|list>` | Record how a weave branch is used (`feature --target T` or `declared`), or list the weave branches with their records (`--json` on `list`); the verbs that align, lock, land or publish refuse a branch with no record |
 | `rwv explain [VERB]` | Print per-verb reference bundle and JSON Schema (or error/finding entry) |

@@ -181,7 +181,7 @@ Empty, not absent, when every read succeeded.
 
 `op` is present only when this workspace owns or leases an in-flight op: an
 `OpStatus` record carrying `id`, `verb` (`sync`, `land`, `pull`,
-`update-remote`, `cherry-pick`, `member-move` or `adopt`), `phase` (`replay`,
+`update-remote`, `cherry-pick` or `adopt`), `phase` (`replay`,
 `relock`, `advance-target`, `retire` or `move`), `started_at`, the `owner`
 workspace (where `--continue`/`abort` must run), `source`, and `target` (absent
 where the landing's target is checked out nowhere). Absent (not `null`) when no op is in progress.

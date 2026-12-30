@@ -2535,7 +2535,7 @@ present and the exits are resume-or-abort rather than retry.
 ### `op-in-progress`
 
 **Condition.** An operation (`rwv sync`, `rwv land`, `rwv cherry-pick`,
-`rwv member move`, `rwv adopt`, or `rwv pull` or `rwv update --remote` that merges
+`rwv adopt`, or `rwv pull` or `rwv update --remote` that merges
 or resets) is recorded in this workspace or leases it, and the verb is not one
 that runs during it. Those
 are the verbs that only read (`rwv status`, `rwv log`, `rwv doctor`, `rwv
@@ -2783,7 +2783,7 @@ as `config-rejected`, and turning either one off with the verb clears it.
 ### `starting-state-unfiled`
 
 **Condition.** An operation that moves repos (`rwv land`, `rwv sync`, `rwv pull`,
-`rwv update --remote`, `rwv cherry-pick`, `rwv member move`) could not write the
+`rwv update --remote`, `rwv cherry-pick`) could not write the
 starting state it keeps of a repo before moving it, so it did not start, or a resumed
 port did not go on. The message names the repo and what the VCS said.
 

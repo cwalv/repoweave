@@ -823,13 +823,6 @@
           ]
         },
         {
-          "description": "`rwv member move`: members change projects, the add in the destination and the remove in the source committed as one operation.",
-          "type": "string",
-          "enum": [
-            "member-move"
-          ]
-        },
-        {
           "description": "`rwv adopt`: move projects of another weave, with their member clones, into this one.",
           "type": "string",
           "enum": [

@@ -5,7 +5,7 @@
 Roll the operation in progress back to the starting state refs it wrote at its
 start, in every workspace it touched: `rwv sync`, `rwv land`, `rwv pull` or
 `rwv update --remote` with `--merge-upstream` or `--reset-to-upstream`,
-`rwv cherry-pick`, `rwv member move`, and `rwv adopt`, each of which leaves an operation
+`rwv cherry-pick`, and `rwv adopt`, each of which leaves an operation
 record when it stops.
 Call `abort` when one has left the workspace in a state you would rather
 undo than continue, and you want to
