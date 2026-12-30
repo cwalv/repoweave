@@ -371,7 +371,7 @@ mod tests {
     use crate::whose::change::{ConfigAt, Thing};
     use crate::writer::effects::SeesEach;
     use crate::writer::on_disk::sample::{git, plan_of, Kind, Side, Weave};
-    use crate::writer::{NotWritten, Writer};
+    use crate::writer::NotWritten;
     use std::cell::Cell;
     use std::path::PathBuf;
 
@@ -561,7 +561,7 @@ mod tests {
                     modes.borrow_mut().push(mode & 0o777 == 0o600);
                 }
             });
-            let writer = Writer {
+            let writer = crate::writer::Writer {
                 stopped: &|| stops && !weave.entry_files().is_empty(),
                 ..weave.watched(&watch)
             };
