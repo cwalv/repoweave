@@ -670,7 +670,7 @@ impl<'a> Making<'a> {
             let Thing::Path(at) = &left.thing else {
                 continue;
             };
-            if at.as_told().join(".git").exists() {
+            if at.as_told().join(crate::git::GIT_DIR_ENTRY_NAME).exists() {
                 continue;
             }
             let its = |it: &&Comes<'_>| self.root.join(&it.place) == at.checkout.0;

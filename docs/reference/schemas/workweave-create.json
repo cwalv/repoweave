@@ -34,7 +34,7 @@
       ]
     },
     "placements": {
-      "description": "How each member's files, and each submodule's checked out with it, were placed, where the backend could say.",
+      "description": "How each member's files were placed, those of a submodule in it left out, where the backend could say.",
       "type": "array",
       "items": {
         "$ref": "#/definitions/PlacementOutput"

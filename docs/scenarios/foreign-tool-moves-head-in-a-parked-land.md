@@ -13,8 +13,8 @@ if it is not.
 $ rwv workweave create --project app feat
 workweave feat: <sandbox>/.workweaves/app--feat
 rwv workweave create: files of 1 member(s): <placed>
-[warning: managed-file-missing] vscode-workspace: vscode-workspace managed file missing: <sandbox>/.workweaves/app--feat/projects/app/app.code-workspace; run rwv -C <sandbox>/.workweaves/app--feat doctor --fix to regenerate
 rwv workweave create: target-recorded: app--feat lands into main
+[warning: managed-file-missing] vscode-workspace: vscode-workspace managed file missing: <sandbox>/.workweaves/app--feat/projects/app/app.code-workspace; run rwv -C <sandbox>/.workweaves/app--feat doctor --fix to regenerate
 $ git add s2.txt
 $ git commit -q -m 'seat: s2'
 $ rwv lock --commit

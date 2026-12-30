@@ -172,6 +172,11 @@ fn a_create_killed_by_a_post_checkout_is_named_with_its_line_which_does_the_rest
     let typed = [&CREATE[..], &["--no-materialize"]].concat();
     let fixed = describe(&run(&["doctor", "--fix"], &weave.of.workspace));
     assert!(weave.store(made).is_file(), "{fixed}");
+    common::git_in(weave.store(PROJECT), &["add", "-A"]);
+    common::git_in(
+        weave.store(PROJECT),
+        &["commit", "-qm", "what is generated"],
+    );
     let gits_parent = "\"$(ps -o ppid= -p $PPID | tr -d ' ')\"";
     let kills = common::ends_its_own::ends_its_own(gits_parent, "rwv");
     weave.once_made(LIB, &kills);
@@ -256,11 +261,13 @@ fn what_a_post_checkout_makes_in_its_checkout_stays() {
     let weave = Weave::new();
     let pin = common::git_in(weave.store(LIB), &["rev-parse", "HEAD"]);
     let deeds = "echo theirs > theirs && git add theirs && git commit -qm theirs\n\
-                 echo edited > theirs\ngit init -q inner";
+                 echo edited > theirs\ngit init -q inner\nexit 7";
     weave.once_made(LIB, deeds);
 
-    let said = describe(&succeed(&CREATE, &weave.of.workspace));
+    let out = run(&CREATE, &weave.of.workspace);
 
+    let said = describe(&out);
+    assert_eq!(out.status.code(), Some(3), "{said}");
     let lib = common::under(weave.seat("seat"), LIB);
     let git = |args: &[&str]| common::git_in(&lib, args);
     assert_eq!(git(&["branch", "--show-current"]), "proj--seat", "{said}");

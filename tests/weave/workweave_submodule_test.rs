@@ -461,7 +461,10 @@ fn a_submodule_whose_post_checkout_hook_fails_stays_checked_out_and_is_named() {
     let member = weave.seat_path("one").join(MEMBER);
     assert_checked_out(&weave, &member, "owned");
     for path in [SUB, NESTED] {
-        let named = format!("{MEMBER}/{path}: the submodule is filled, and its post-checkout hook");
+        let named = format!(
+            "{path} in {}: the submodule is filled, and its post-checkout hook",
+            member.display()
+        );
         assert!(stderr.contains(&named), "{stderr}");
         let line = format!(
             "git -C {} hook run post-checkout -- 0",
@@ -470,7 +473,7 @@ fn a_submodule_whose_post_checkout_hook_fails_stays_checked_out_and_is_named() {
         assert!(stderr.contains(&line), "{stderr}");
     }
     assert!(
-        stderr.contains("not here") && !stderr.contains("uninitialized"),
+        stderr.contains("not here") && !stderr.contains("not initialized"),
         "{stderr}"
     );
     weave.trap.assert_untouched();
