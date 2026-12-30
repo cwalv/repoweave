@@ -694,6 +694,26 @@ mod claim {
         assert!(!claim_file(&weave).exists());
     }
 
+    /// A power loss leaves a claim that nobody forced to disk with its name and no
+    /// text. Where the filesystem has no advisory locks either, no one holds it.
+    #[test]
+    fn without_file_locks_a_claim_that_lost_its_text_is_taken_over_and_no_ones() {
+        let weave = weave();
+        for left in ["", "\0\0\0\0"] {
+            std::fs::write(claim_file(&weave), left).unwrap();
+
+            let report = doctor(&weave, &[], true);
+            let said = common::cli::describe(&report);
+            assert!(!said.contains("claim-holder-unreachable"), "{said}");
+
+            let (out, waited) = next_fetch(&weave, true);
+            let said = common::pause::describe("fetch", &out);
+            assert!(out.status.success(), "{left:?}: {said}");
+            assert!(!waited, "the next fetch waited on a claim no one holds");
+            assert!(!claim_file(&weave).exists());
+        }
+    }
+
     fn doctor(weave: &Weave, args: &[&str], no_locks: bool) -> std::process::Output {
         let mut doctor = common::rwv_std();
         doctor.arg("doctor").args(args).current_dir(&weave.primary);

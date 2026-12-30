@@ -203,9 +203,10 @@ fn claim_within(path: &Path, wait: std::time::Duration) -> Result<ClaimFile, Cla
                         });
                     }
                     crate::liveness::Hold::Unavailable => {
-                        if let Some(body) = std::fs::read(path).ok().filter(|body| {
-                            crate::liveness::holder_is_gone(&String::from_utf8_lossy(body))
-                        }) {
+                        let body = std::fs::read(path).ok();
+                        if let Some(body) =
+                            body.filter(|body| crate::liveness::claim_is_nobodys(body))
+                        {
                             drop(file);
                             if let Err(e) =
                                 remove_abandoned_claim(path, &body, || std::fs::remove_file(path))
@@ -1991,15 +1992,15 @@ mod tests {
         }
         let meta = at("read-only").metadata().unwrap();
         crate::settle::set_writable(&at("read-only"), &meta, false).unwrap();
-        let mut all = [
+        let all = [
             "one",
             "read-only",
             "folder",
             "folder/two",
             "gone",
             "one/below",
-        ]
-        .to_vec();
+        ];
+        flush_each(&all.iter().map(|name| at(name)).collect()).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -2007,9 +2008,8 @@ mod tests {
             std::fs::write(at("closed"), "").unwrap();
             let closed = std::fs::Permissions::from_mode(0o000);
             std::fs::set_permissions(at("closed"), closed).unwrap();
-            all.extend(["link", "closed"]);
+            flush_each(&["link", "closed"].map(at).into()).unwrap();
         }
-        flush_each(&all.iter().map(|name| at(name)).collect()).unwrap();
         flush_each(&BTreeSet::from([at("one")])).unwrap();
         flush_each(&BTreeSet::new()).unwrap();
         assert!(at("read-only").metadata().unwrap().permissions().readonly());

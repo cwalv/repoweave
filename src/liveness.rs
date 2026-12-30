@@ -443,7 +443,20 @@ pub fn pid_reads_gone(pid: u32) -> bool {
     holder_is_gone(&format!("pid {pid} host {}\n", host()))
 }
 
-/// What the file at `path` says of its holder when this host cannot tell
+/// Whether the claim that reads `body` has no holder that may still run. One is
+/// published with its text and never forced to disk, so only a power loss leaves
+/// one without. Any other holder's file is written in place and may be a live
+/// one's without a text for a moment.
+pub(crate) fn claim_is_nobodys(body: &[u8]) -> bool {
+    has_no_text(body) || holder_is_gone(&String::from_utf8_lossy(body))
+}
+
+/// A filesystem may keep a file's length and lose what was in it.
+fn has_no_text(body: &[u8]) -> bool {
+    body.iter().all(|byte| *byte == 0)
+}
+
+/// What the claim at `path` says of its holder when this host cannot tell
 /// whether it still runs: the filesystem has no advisory locks, and the file
 /// names a process on another host or no process at all. `None` wherever the
 /// lock is the evidence, and wherever a process on this host answers.
@@ -452,7 +465,12 @@ pub(crate) fn unreachable_holder(path: &Path) -> Option<String> {
     if !matches!(try_hold(&file, path), Hold::Unavailable) {
         return None;
     }
-    let body = std::fs::read_to_string(path).unwrap_or_default();
+    let body = std::fs::read(path);
+    if body.as_deref().is_ok_and(has_no_text) {
+        return None;
+    }
+    let body = body.ok().and_then(|body| String::from_utf8(body).ok());
+    let body = body.unwrap_or_default();
     (local_pid(&body).is_none()).then(|| body.trim().to_owned())
 }
 
