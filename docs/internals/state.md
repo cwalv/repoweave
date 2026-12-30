@@ -72,6 +72,12 @@ after a kill, the run goes back or leaves the file, and an undo can't bring back
 such a file said before; and it leaves the folders, empty, that came above a clone it
 moves back.
 
+Of an address the open entry has all, in a file that its owner alone may read, and the
+kept one has `***` for a password or token (`src/address.rs`). An undo then leaves the
+setting to whoever set it, and refuses until its address is the old one again but for
+that. A setting that is a secret by what it is, `credential.*` or `*.extraHeader`, no
+plan takes.
+
 `.rwv-<entry>/` beside a file a run changes or a clone or folder it takes away
 (`src/writer/aside.rs`) is its folder aside: `new/` holds what is to stand
 there, `old/` what stood, `going/` what is being deleted. `<entry>` is an entry's name, thirteen digits or more,
@@ -241,7 +247,8 @@ needs it stops and names the file, which can be removed once no git runs there.
 Every ref rwv writes is below `refs/rwv/` and in a namespace of `RwvRef`
 (`src/git/rwv_ref.rs`), which names it, its owner and how long it lives.
 `rwv doctor` reports a ref below `refs/rwv/` in no namespace as
-`unrecognized-starting-state-ref`. Plain `rwv doctor --fix` leaves it;
+`unrecognized-starting-state-ref`. rwv sends none of them to a remote, where the paths
+on this disk that an entry has would go along; `git push --mirror` by hand does. Plain `rwv doctor --fix` leaves it;
 `--drop-unrecognized-refs` keeps what it points at as a backup where no branch
 reaches it, then removes it.
 

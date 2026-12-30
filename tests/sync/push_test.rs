@@ -2236,6 +2236,31 @@ fn published_from_a_workweave(ws: &common::PushWorkspace) -> std::path::PathBuf 
     seat
 }
 
+/// They say what ran on this disk, and where.
+#[test]
+fn neither_a_push_nor_a_landing_sends_a_remote_what_rwv_keeps_for_itself() {
+    let ws = common::build_workspace("alpha", &[("local/org/a", "owned")]);
+    let project = ws.workspace.join("projects").join(&ws.project_name);
+    let member = ws.workspace.join("local/org/a");
+    common::git_in(&member, &["update-ref", "refs/rwv/backup/main/x", "main"]);
+    let run = |args: &[&str], at: &Path| {
+        rwv().args(args).current_dir(at).assert().success();
+    };
+    run(&["branch", "set-history", "merge"], &ws.workspace);
+    let seat = published_from_a_workweave(&ws);
+    run(&["land"], &seat);
+    run(&["push"], &ws.workspace);
+    let own = |at: &Path| common::git_in(at, &["for-each-ref", "refs/rwv/"]);
+    assert!(own(&project).contains("refs/rwv/entries/log"));
+    assert!(own(&member).contains("refs/rwv/backup/main/x"));
+    let member_bare = &ws.manifest_bares[0].1;
+    for (here, bare) in [(&project, &ws.project_bare), (&member, member_bare)] {
+        let tip = common::git_in(here, &["rev-parse", "main"]);
+        assert_eq!(bare_main_sha(bare), Some(tip), "it was pushed");
+        assert_eq!(own(bare), "");
+    }
+}
+
 /// [`published_from_a_workweave`], then rebased by `rwv sync` onto a `main`
 /// that moved: its member and its project repo each diverge from their push
 /// branch, a `rebased` restore point holding each published tip.
