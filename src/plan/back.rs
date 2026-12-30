@@ -436,6 +436,8 @@ mod tests {
     use std::path::Path;
     use std::path::PathBuf;
 
+    const EMPTY: &str = "an empty folder";
+
     fn last(writer: &Writer<'_>, weave: &Weave) -> Vec<Reached> {
         let kept = writer.finished(&weave.store("a")).unwrap();
         let (reached, out_of_reach) = writer.within_reach(kept[0].as_ref().unwrap());
@@ -507,7 +509,7 @@ mod tests {
             let inside = std::fs::read_dir(&folder).unwrap();
             let inside: Vec<_> = inside.map(|entry| entry.unwrap()).collect();
             if inside.is_empty() {
-                looks.insert(folder, "an empty folder".to_owned());
+                looks.insert(folder, EMPTY.to_owned());
             }
             let below = inside.iter().filter(|entry| entry.file_name() != ".git");
             let below = below.filter(|entry| entry.file_type().unwrap().is_dir());
@@ -554,6 +556,11 @@ mod tests {
                 // One that was brought to its place goes for good, to be brought again.
                 if it.sides.from.is_none() || it.is_taken_away() {
                     before.retain(|at, _| !it.places().any(|gone| at.strip_prefix(gone).is_ok()));
+                    let lay_in = it.waits.iter().filter_map(|at| at.parent());
+                    let is_empty =
+                        |at: &&Path| !before.keys().any(|it| it.strip_prefix(at).is_ok());
+                    let empty: Vec<_> = lay_in.filter(is_empty).map(Path::to_path_buf).collect();
+                    before.extend(empty.into_iter().map(|at| (at, EMPTY.to_owned())));
                 }
             }
             write(&weave, &plan);
@@ -566,7 +573,17 @@ mod tests {
             let missing = undo.left().iter().filter(named).count();
             assert_eq!(left.len() - missing, for_good.count(), "{kinds:?}: {undo}");
             write(&weave, &undo);
-            let after = looks(&weave);
+            let mut after = looks(&weave);
+            let clones = plan.changes().iter().filter_map(|change| match change {
+                Change::Clone(it) => Some(it),
+                _ => None,
+            });
+            // The folders that a clone's move made above its new place stay, empty.
+            for made in clones.flat_map(|it| &it.makes) {
+                if after.get(made).is_some_and(|is| is == EMPTY) {
+                    after.remove(made);
+                }
+            }
             for at in before.keys().chain(after.keys()) {
                 let [was, is] = [&before, &after].map(|looks| looks.get(at));
                 assert_eq!(was, is, "{kinds:?}: {}", at.display());
