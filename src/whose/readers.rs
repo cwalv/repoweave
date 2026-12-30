@@ -10,6 +10,7 @@ use super::facts::{
 };
 use super::parts::ProjectFiles;
 use crate::path_spelling::CanonicalPath;
+use crate::tree_path::TreePath;
 use crate::vcs::{
     held_beyond, BackupName, CommitId, HeldAlone, HeldKind, Named, OtherKind, Range, RawRefName,
     RemotesHold, RestorePointMark, Store, StoreHolds, Vcs, VcsError,
@@ -101,6 +102,12 @@ pub fn checkout_state(
     Ok(state)
 }
 
+/// Whether the VCS ignores in `path` what a tool writes, by the `declared` names.
+pub(crate) fn is_tool_output(path: &TreePath, declared: &BTreeSet<String>) -> bool {
+    let name = path.as_text().and_then(|path| path.rsplit('/').next());
+    name.is_some_and(|name| declared.contains(name))
+}
+
 /// The texts of every path of the checkout, which stand at `files_at` where
 /// its branch was moved to another commit and they go along. `tool_outputs` are
 /// the names the enabled integrations declare as what their tools write;
@@ -116,8 +123,7 @@ pub fn texts(
     let mut differing = vcs.untouched().every_difference(at, files_at)?;
     for (path, texts) in &mut differing {
         if let PathTexts::Ignored { tool_output } = texts {
-            let name = path.as_text().and_then(|path| path.rsplit('/').next());
-            *tool_output = name.is_some_and(|name| tool_outputs.contains(name));
+            *tool_output = is_tool_output(path, tool_outputs);
         }
     }
     if let Some(files) = files {

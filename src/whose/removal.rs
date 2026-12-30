@@ -109,6 +109,35 @@ pub struct Asked<'a> {
     pub(crate) goes_as_fetched: bool,
 }
 
+impl Asked<'_> {
+    /// The project's list where the run goes, and that of the weave.
+    fn manifests(&self) -> [Result<Manifest, String>; 2] {
+        [self.workweave.unwrap_or(self.primary), self.primary].map(|root| {
+            let dir = project_dir(&root.0, self.project);
+            let read = Manifest::from_path(&dir.join(Manifest::FILE_NAME));
+            read.map_err(|e| format!("{e:#}"))
+        })
+    }
+
+    /// The names that an enabled integration declares as what its tool writes. Only
+    /// what the VCS ignores is that.
+    pub fn tool_outputs(&self) -> BTreeSet<String> {
+        tool_outputs(self.manifests().iter().flatten())
+    }
+}
+
+fn tool_outputs<'m>(manifests: impl Iterator<Item = &'m Manifest>) -> BTreeSet<String> {
+    let builtin = crate::integrations::builtin_integrations();
+    let integrations: Vec<&dyn Integration> = builtin.iter().map(|b| b.as_ref()).collect();
+    let default = IntegrationConfig::default();
+    let of = |manifest| -> Vec<&str> {
+        let enabled = enabled_integrations(&integrations, manifest, &default);
+        let names = enabled.flat_map(|(integration, _)| integration.tool_outputs());
+        names.copied().collect()
+    };
+    manifests.flat_map(of).map(str::to_owned).collect()
+}
+
 /// Everything one such run takes away.
 #[derive(Debug, Clone, Default)]
 pub struct Removal {
@@ -700,21 +729,12 @@ impl Removal {
 impl<'a> Reader<'a> {
     fn new(asked: &'a Asked<'a>, plan: &Removal) -> Self {
         let root = asked.workweave.unwrap_or(asked.primary);
-        let manifest = |root: &RootAt| {
-            let dir = project_dir(&root.0, asked.project);
-            let read = Manifest::from_path(&dir.join(Manifest::FILE_NAME));
-            read.map_err(|e| format!("{e:#}"))
-        };
-        let (own, listed) = (manifest(root), manifest(asked.primary));
+        let [own, listed] = asked.manifests();
         let session = WorkspaceSession::new(&root.0);
         let builtin = crate::integrations::builtin_integrations();
         let integrations: Vec<&dyn Integration> = builtin.iter().map(|b| b.as_ref()).collect();
-        let default = IntegrationConfig::default();
-        let (mut tool_outputs, mut per_weave) = (BTreeSet::new(), BTreeSet::new());
+        let mut per_weave = BTreeSet::new();
         for manifest in own.iter().chain(&listed) {
-            let enabled = enabled_integrations(&integrations, manifest, &default);
-            let names = enabled.flat_map(|(integration, _)| integration.tool_outputs());
-            tool_outputs.extend(names.map(|name| (*name).to_owned()));
             let cache = Default::default();
             let base = IntegrationContextBase::new(&session, asked.project, &cache, None);
             per_weave.extend(per_weave_files(&integrations, manifest, &base));
@@ -730,8 +750,8 @@ impl<'a> Reader<'a> {
             beside: plan.beside(),
             going,
             session,
+            tool_outputs: tool_outputs(own.iter().chain(&listed)),
             own,
-            tool_outputs,
             per_weave,
             stores: BTreeMap::new(),
             clones: BTreeSet::new(),
@@ -1378,6 +1398,42 @@ mod tests {
         };
         let (goes, _) = planned_with(&two, &asked_for);
         assert_eq!((goes.at_remotes.len(), goes.records.len()), (1, 1));
+    }
+
+    #[test]
+    fn what_tools_write_is_declared_by_the_list_of_the_weave_and_by_that_of_the_workweave() {
+        let two = Two::new();
+        let says = |root: PathBuf, integrations: &str| {
+            let project = root.join("projects/app");
+            commit(&project, "rwv.toml", &listing(LIB, integrations));
+        };
+        let is = |name: &str, on: bool| format!("[integrations.{name}]\nenabled = {on}\n");
+        let [cargo, npm, uv] = ["cargo-workspace", "npm-workspaces", "uv-workspace"];
+        let pnpm = is("pnpm-workspaces", false);
+        says(
+            two.primary(),
+            &[is(cargo, true), is(npm, false), is(uv, false), pnpm.clone()].concat(),
+        );
+        says(
+            two.feat(),
+            &[is(cargo, false), is(npm, true), is(uv, false), pnpm].concat(),
+        );
+        let (primary, feat, project) = (two.at_primary(), RootAt(two.feat()), app());
+        let (vcs, nothing) = (git_vcs(), RemoteDeletes::default());
+        let of = |workweave| {
+            let asked = Asked {
+                vcs: vcs.as_ref(),
+                primary: &primary,
+                project: &project,
+                workweave,
+                feature: None,
+                remote_deletes: &nothing,
+                goes_as_fetched: false,
+            };
+            Vec::from_iter(asked.tool_outputs())
+        };
+        assert_eq!(of(None), ["target"]);
+        assert_eq!(of(Some(&feat)), ["node_modules", "target"]);
     }
 
     #[test]
