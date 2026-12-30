@@ -969,6 +969,7 @@ impl Integration for CargoWorkspace {
             seed,
             if_it_fails: Some(if_it_fails),
             notes_inputs: true,
+            goes_on: has_a_resolve,
         }))
     }
 

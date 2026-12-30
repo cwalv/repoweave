@@ -191,11 +191,13 @@ impl<'a> IntegrationContext<'a> {
 
     /// All that a file made with this context can depend on of `rwv.toml`. The
     /// `[workweave]` lists aren't in it: they name what stands at a root, and
-    /// say nothing of a file's text.
+    /// say nothing of a file's text. Of a role it is whether the member counts.
     pub(crate) fn given(&self) -> String {
         let settings = self.config.settings::<toml::Table>();
         let settings = settings.expect("a table reads as a table");
-        serde_json::to_string(&(settings, &self.repos)).expect("paths, roles and TOML are JSON")
+        let members = self.repos.iter();
+        let members: Vec<_> = members.map(|(at, role)| (at, role.is_active())).collect();
+        serde_json::to_string(&(settings, members)).expect("paths, flags and TOML are JSON")
     }
 
     /// This integration's `[integrations.<name>]` block from `rwv.toml`.
@@ -769,8 +771,11 @@ pub struct InstallRun {
     pub seed: Option<String>,
     /// What a failure of this run can mean.
     pub if_it_fails: Option<String>,
-    /// Whether rwv notes what the lock was made from.
+    /// Whether rwv notes what the lock was made from, so that `rwv doctor` can say
+    /// when it no longer follows.
     pub notes_inputs: bool,
+    /// Whether the lock holds a resolve that the tool goes on from.
+    pub goes_on: bool,
 }
 
 // ---------------------------------------------------------------------------

@@ -327,7 +327,8 @@ impl Integration for NpmWorkspaces {
             "package.json",
         )?;
         let is_locked = super::installs_locked(ctx)?;
-        if is_locked && !ctx.output_dir().join("package-lock.json").is_file() {
+        let has_a_lock = ctx.output_dir().join("package-lock.json").is_file();
+        if is_locked && !has_a_lock {
             return Err(super::locked_without_a_lock(
                 self.name(),
                 "package-lock.json",
@@ -342,6 +343,7 @@ impl Integration for NpmWorkspaces {
             seed: None,
             if_it_fails: is_locked.then(|| super::locked_fails(self.name(), "package-lock.json")),
             notes_inputs: false,
+            goes_on: has_a_lock,
         }))
     }
 

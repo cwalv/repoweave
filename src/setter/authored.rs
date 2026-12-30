@@ -44,6 +44,8 @@ pub(super) struct Authored {
     /// Each file that was asked for, as it stands then. A link is none of them: rwv
     /// writes nothing through it, and so notes nothing of what it leads to.
     pub(super) then: BTreeMap<String, Option<Vec<u8>>>,
+    /// The root then shows other files than the committed manifest declares.
+    pub(super) shows_others: bool,
     /// Those of the files whose part of rwv's a new commit changes.
     pub(super) parts: BTreeSet<String>,
     pub(super) off: Off,
@@ -289,6 +291,7 @@ impl ProjectAt<'_> {
         let before = owned_paths(self.root, self.project, was);
         let written = authored_paths(self.root, self.project, committed);
         let mut new = owned_paths(self.root, self.project, committed);
+        authored.shows_others = new != before;
         new.retain(|path| !before.contains(path) && !written.contains(path));
         let links = self.links_among(&new)?;
         for path in new.difference(&links) {

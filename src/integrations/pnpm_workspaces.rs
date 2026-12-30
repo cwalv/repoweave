@@ -424,7 +424,8 @@ impl Integration for PnpmWorkspaces {
             "package.json",
         )?;
         let is_locked = super::installs_locked(ctx)?;
-        if is_locked && !ctx.output_dir().join("pnpm-lock.yaml").is_file() {
+        let has_a_lock = ctx.output_dir().join("pnpm-lock.yaml").is_file();
+        if is_locked && !has_a_lock {
             return Err(super::locked_without_a_lock(self.name(), "pnpm-lock.yaml"));
         }
         Ok(Install::Runs(InstallRun {
@@ -436,6 +437,7 @@ impl Integration for PnpmWorkspaces {
             seed: None,
             if_it_fails: is_locked.then(|| super::locked_fails(self.name(), "pnpm-lock.yaml")),
             notes_inputs: false,
+            goes_on: has_a_lock,
         }))
     }
 

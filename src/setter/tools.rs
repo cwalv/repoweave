@@ -6,7 +6,7 @@ use super::checkout::{ProjectAt, Turn};
 use super::Edit;
 use crate::activate::LinksToBe;
 use crate::integration::{Install, InstallRun, Integration, MissingTool};
-use crate::manifest::LockFile;
+use crate::manifest::{LockFile, Manifest};
 use crate::owned_state::{generation_inputs_to_be, moved_inputs, owned_digest, Generation};
 use crate::path_spelling::{native_relative, shell_word};
 use crate::plan::afterwards::Tool;
@@ -120,7 +120,7 @@ impl ProjectAt<'_> {
         &self,
         asking: &Snapshot<'_>,
         draft: &mut Draft<Commit>,
-        on_disk: &ProjectFiles<'_>,
+        [as_committed, on_disk]: [&ProjectFiles<'_>; 2],
         tools: &Tools<'_>,
         links: &LinksToBe,
         authored: &mut Authored,
@@ -128,10 +128,8 @@ impl ProjectAt<'_> {
         if tools.not_run.is_some() {
             return Ok(Vec::new());
         }
-        let before = asking
-            .judged(&|asked| tools::before_tools_asked(asked, self.vcs, on_disk, self.root))?;
         let texts = self.files_then(asking, on_disk, authored)?;
-        let answers = on_disk.asked_where_files_hold(&texts, &|own, ctx| {
+        let mut answers = on_disk.asked_where_files_hold(&texts, &|own, ctx| {
             let is_off = !ctx.config().installs() && own.has_install_hook();
             let asked = match is_off {
                 true if own.hook_has_work(ctx).unwrap_or(true) => Asked::IsOff,
@@ -140,6 +138,19 @@ impl ProjectAt<'_> {
             };
             (own.name().to_owned(), asked)
         })?;
+        answers.retain(|(integration, asked)| match asked {
+            Asked::Asked(Ok(Install::Runs(run))) => {
+                let files = [as_committed, on_disk];
+                !self.leaves_as_it_is(files, integration, run, links, authored)
+            }
+            _ => true,
+        });
+        let runs = |(_, asked): &_| matches!(asked, Asked::Asked(Ok(Install::Runs(_))));
+        let before = match answers.iter().any(runs) {
+            true => asking
+                .judged(&|asked| tools::before_tools_asked(asked, self.vcs, on_disk, self.root))?,
+            false => tools::BeforeTools::default(),
+        };
         let builtin = crate::integrations::builtin_integrations();
         let mut to_run = Vec::new();
         for (integration, asked) in answers {
@@ -226,6 +237,38 @@ impl ProjectAt<'_> {
                 .extend(name.map(|name| self.kept_as(&name, what)));
         }
         Ok(to_run)
+    }
+
+    /// Whether this change gives the tool of `integration` nothing to do: its lock
+    /// is in the commit as it stands, and so is all that the tool reads once the
+    /// plan is written. It is the commit that is compared, and not the files as they
+    /// stand now, for a run cut short before its tool left its files behind.
+    fn leaves_as_it_is(
+        &self,
+        [as_committed, on_disk]: [&ProjectFiles<'_>; 2],
+        integration: &str,
+        run: &InstallRun,
+        links: &LinksToBe,
+        authored: &Authored,
+    ) -> bool {
+        let is_edited = |path: &str| self.seen.edits.iter().any(|edit| edit.path == path);
+        let is_in_tip = |path: &str| self.in_tip.contains_key(&TreePath::of_text(path));
+        let is_written = |path: &str| authored.turns.iter().any(|turn| turn.path == path);
+        let is_as_committed = |path: &str| is_in_tip(path) && !is_edited(path);
+        let mut read = on_disk.read_by_the_tool_of(integration).into_iter();
+        run.notes_inputs
+            && run.goes_on
+            && is_as_committed(run.lock)
+            && is_in_tip(Manifest::FILE_NAME)
+            && as_committed.given_for(run.lock) == on_disk.given_for(run.lock)
+            && authored.lock.is_none()
+            && !is_edited(LockFile::FILE_NAME)
+            && !authored.shows_others
+            && links.turns.is_empty()
+            && links.left.is_empty()
+            && read.all(|(path, is_each_weaves)| {
+                !is_written(&path) && (is_each_weaves || is_as_committed(&path))
+            })
     }
 
     /// The files of the integrations as they stand once the plan is written.

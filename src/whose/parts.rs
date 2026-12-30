@@ -390,6 +390,27 @@ impl<'a> ProjectFiles<'a> {
         Some(self.in_context(n, self.will_be, None, |ctx| ctx.given()))
     }
 
+    /// The files that `integration` writes for its tool to read, before the run or
+    /// after it, each with whether every weave makes its own.
+    pub(crate) fn read_by_the_tool_of(&self, integration: &str) -> BTreeMap<String, bool> {
+        let by_tools = self.by_tools();
+        let mut own = self.integrations.iter();
+        let Some(n) = own.position(|own| own.name() == integration) else {
+            return BTreeMap::new();
+        };
+        let mut read = BTreeMap::new();
+        for manifest in [self.was, self.will_be] {
+            let written = self.authored_by(n, manifest, None).into_keys();
+            read.extend(written.map(|path| (path, false)));
+            let own = self.in_context(n, manifest, None, |ctx| {
+                self.integrations[n].per_weave_files(ctx)
+            });
+            read.extend(own.into_iter().map(|path| (path, true)));
+        }
+        read.retain(|path, _| !by_tools.contains_key(path));
+        read
+    }
+
     /// Whether the manifest to be has `integration` on.
     pub(crate) fn is_on(&self, integration: &str) -> bool {
         let mut own = self.integrations.iter();

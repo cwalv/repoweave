@@ -634,7 +634,8 @@ impl Integration for UvWorkspace {
             .unwrap_or_default();
         super::require_listed_members_present(ctx, self.name(), &listed, "pyproject.toml")?;
         let is_locked = super::installs_locked(ctx)?;
-        if is_locked && !ctx.output_dir().join("uv.lock").is_file() {
+        let has_a_lock = ctx.output_dir().join("uv.lock").is_file();
+        if is_locked && !has_a_lock {
             return Err(super::locked_without_a_lock(self.name(), "uv.lock"));
         }
         Ok(Install::Runs(InstallRun {
@@ -646,6 +647,7 @@ impl Integration for UvWorkspace {
             seed: None,
             if_it_fails: is_locked.then(|| super::locked_fails(self.name(), "uv.lock")),
             notes_inputs: false,
+            goes_on: has_a_lock,
         }))
     }
 
