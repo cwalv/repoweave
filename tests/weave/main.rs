@@ -7,6 +7,7 @@ mod add_remove_test;
 mod adopt_test;
 mod adopt_unspellable_directory_name_test;
 mod branch_create_switch_test;
+mod branch_create_whole_test;
 mod branch_gate_test;
 mod branch_records_test;
 mod branch_rename_test;

@@ -244,14 +244,18 @@ fn a_feature_a_sharing_project_uses_for_the_shared_member_refuses_the_name() {
         String::from_utf8_lossy(&control.stdout),
         String::from_utf8_lossy(&control.stderr)
     );
-    let made =
-        w.sb.rwv(&w.root, &["branch", "create", "taken", "--project", "solo"]);
+    let takes = ["branch", "create", "taken", "--project", "solo"];
+    let made = w.sb.rwv(&w.root, &takes);
+    let said = String::from_utf8_lossy(&made.stderr);
     assert!(
-        String::from_utf8_lossy(&made.stdout).contains("created taken"),
-        "{}{}",
-        String::from_utf8_lossy(&made.stdout),
-        String::from_utf8_lossy(&made.stderr)
+        !made.status.success() && said.contains("activate"),
+        "{said}"
     );
+    let solo = w.root.join("projects").join("solo");
+    let named = ["branch", "--list", "taken"];
+    assert_eq!(w.sb.git_ok(&solo, &named).trim(), "", "nothing is made");
+    w.rwv_ok(&w.root, &["activate", "solo"]);
+    w.rwv_ok(&w.root, &takes);
     let refused = created("taken");
     assert!(
         !refused.status.success(),

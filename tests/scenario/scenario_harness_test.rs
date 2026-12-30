@@ -1390,7 +1390,6 @@ every_scenario!(
     j20_a_colleague_moves_a_nested_repository,
     j21_an_integration_is_switched_on_by_its_verb,
     j22_an_in_place_feature_is_landed_from_the_primary,
-    dc07_crash_convergence(scenarios::CrashVerb::BranchCreate),
     dc07_crash_convergence(scenarios::CrashVerb::BranchRename),
     dc07_crash_convergence(scenarios::CrashVerb::SetMode),
     dc07_crash_convergence(scenarios::CrashVerb::MemberSetBranch),
@@ -2177,7 +2176,6 @@ every_scenario!(
     a_landing_waits_on_another_landings_claim,
     an_interrupted_step_is_ended_as_doctor_names("land --continue"),
     an_interrupted_step_is_ended_as_doctor_names("abort"),
-    records_create_races_drop,
     landed_history_pin_no_ref_keeps,
     landed_history_waived_pin_on_a_second_machine,
     a_re_pin_follows_its_lock_through_a_replay(scenarios::Replays::Landing),
@@ -7110,14 +7108,6 @@ holding_rwv! {
     /// it, then lands on the tips the first left.
     fn a_landing_into_a_held_target_waits_and_then_lands() {
         runner::run(scenarios::a_landing_waits_on_another_landings_claim()).assert_green();
-    }
-}
-
-holding_rwv! {
-    /// `branch create` writes its record onto what a retire's drop left, and
-    /// neither takes the other's back.
-    fn a_drop_racing_a_create_keeps_the_created_branchs_record() {
-        runner::run(scenarios::records_create_races_drop()).assert_fully_decided_green();
     }
 }
 

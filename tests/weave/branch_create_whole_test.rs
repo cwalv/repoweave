@@ -1,0 +1,321 @@
+//! `rwv branch create` is whole or not there: the project, every member and the
+//! record come onto the new branch together, and what is a person's stays.
+
+use std::path::{Path, PathBuf};
+
+use crate::common;
+use common::{cli::describe, git_in};
+
+const PROJECT: &str = "p";
+const APP: &str = "github/o/app";
+const LIB: &str = "github/o/lib";
+const OWN: &str = "what a person keeps out of git\n";
+
+struct Weave {
+    _of: common::PushWorkspace,
+    at: PathBuf,
+}
+
+impl Weave {
+    fn new() -> Self {
+        let of = common::build_workspace(PROJECT, &[(APP, "owned"), (LIB, "owned")]);
+        let at = of.workspace.clone();
+        Self { _of: of, at }
+    }
+
+    fn project(&self) -> PathBuf {
+        self.at.join("projects").join(PROJECT)
+    }
+
+    fn lib(&self) -> PathBuf {
+        self.at.join(LIB)
+    }
+
+    fn run(&self, args: &[&str]) -> std::process::Output {
+        let mut rwv = common::rwv();
+        rwv.args(args).current_dir(&self.at).output().unwrap()
+    }
+
+    #[track_caller]
+    fn done(&self, args: &[&str]) -> String {
+        let out = self.run(args);
+        assert!(out.status.success(), "rwv {args:?}: {}", describe(&out));
+        describe(&out)
+    }
+
+    /// The branch that each checkout is on.
+    fn on(&self) -> [String; 3] {
+        [self.project(), self.at.join(APP), self.lib()]
+            .map(|dir| git_in(dir, &["branch", "--show-current"]))
+    }
+
+    /// Whether the branch `feat` is in each store, and its record.
+    fn has_feat(&self) -> [bool; 4] {
+        let named = |dir: PathBuf| !git_in(dir, &["branch", "--list", "feat"]).is_empty();
+        let record = format!("rwv-records:{}", common::records::path("feat"));
+        [
+            named(self.project()),
+            named(self.at.join(APP)),
+            named(self.lib()),
+            git_out(&self.project(), &["show", &record])
+                .status
+                .success(),
+        ]
+    }
+
+    #[track_caller]
+    fn made_nothing(&self, said: &str) {
+        assert_eq!(self.has_feat(), [false; 4], "{said}");
+        assert!(self.on().iter().all(|on| on != "feat"), "{said}");
+    }
+
+    /// The second member one commit behind its pin, which brings `new.txt`.
+    fn behind() -> Self {
+        let weave = Self::new();
+        let lib = weave.lib();
+        write(&lib, "new.txt", "brought\n");
+        git_in(&lib, &["add", "-A"]);
+        git_in(&lib, &["commit", "-qm", "a new file"]);
+        git_in(&lib, &["push", "-q", "origin", "main"]);
+        weave.done(&["lock", "--commit"]);
+        git_in(&lib, &["reset", "-q", "--hard", "HEAD~1"]);
+        weave
+    }
+
+    /// The second member declares `dev`.
+    fn with_dev_declared(&self) {
+        let at = self.project().join("rwv.toml");
+        let text = std::fs::read_to_string(&at).unwrap();
+        let (before, of_lib) = text.split_once(LIB).unwrap();
+        let of_lib = of_lib.replacen("branch = \"main\"", "branch = \"dev\"", 1);
+        std::fs::write(&at, format!("{before}{LIB}{of_lib}")).unwrap();
+        git_in(self.project(), &["commit", "-qam", "lib on dev"]);
+    }
+}
+
+fn git_out(dir: &Path, args: &[&str]) -> std::process::Output {
+    common::git().args(args).current_dir(dir).output().unwrap()
+}
+
+fn write(dir: &Path, file: &str, text: &str) {
+    std::fs::write(dir.join(file), text).unwrap();
+}
+
+/// Whether `text` is in an object or a file of the store at `dir`.
+fn holds(dir: &Path, text: &str) -> bool {
+    let has = |bytes: &[u8]| bytes.windows(text.len()).any(|at| at == text.as_bytes());
+    let objects = git_out(dir, &["cat-file", "--batch-all-objects", "--batch"]);
+    let mut dirs = vec![dir.join(".git")];
+    let mut found = has(&objects.stdout);
+    while let Some(at) = dirs.pop() {
+        for of in std::fs::read_dir(at).unwrap().map(|of| of.unwrap().path()) {
+            match of.is_dir() {
+                true => dirs.push(of),
+                false => found |= has(&std::fs::read(of).unwrap()),
+            }
+        }
+    }
+    found
+}
+
+#[cfg(unix)]
+fn killed_once_a_branch_moved_in(weave: &Weave, dir: &Path, args: &[&str]) {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::ExitStatusExt;
+    let gits_parent = "\"$(ps -o ppid= -p $PPID | tr -d ' ')\"";
+    let kills = common::ends_its_own::ends_its_own(gits_parent, "rwv");
+    let hook = dir.join(".git").join("hooks").join("reference-transaction");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let does = format!(
+        "#!/bin/sh\n[ \"$1\" = committed ] || exit 0\ngrep -q refs/heads/ || exit 0\n\
+         rm -f \"$0\"\n{kills}\n"
+    );
+    std::fs::write(&hook, does).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = weave.run(args);
+    assert_eq!(out.status.signal(), Some(9), "{}", describe(&out));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_create_killed_midway_is_whole_or_not_there_with_the_next_command() {
+    let mut halfway = 0;
+    for killed_in in [
+        PathBuf::from("projects").join(PROJECT),
+        APP.into(),
+        LIB.into(),
+    ] {
+        let weave = Weave::behind();
+        write(&weave.lib(), "mine.txt", "mine\n");
+        write(&weave.lib().join(".git").join("info"), "exclude", "kept\n");
+        write(&weave.lib(), "kept", OWN);
+
+        killed_once_a_branch_moved_in(
+            &weave,
+            &weave.at.join(&killed_in),
+            &["branch", "create", "feat"],
+        );
+
+        let stood = weave.has_feat();
+        halfway += usize::from(stood.contains(&true) && stood.contains(&false));
+        assert!(!holds(&weave.lib(), OWN));
+        let said = weave.done(&["status"]);
+        let said = said + &weave.done(&["lock"]);
+        assert!(said.contains("was cut short and"), "{killed_in:?}: {said}");
+        let has = weave.has_feat();
+        assert!(has == [true; 4] || has == [false; 4], "{has:?}: {said}");
+        let on = if has[0] { "feat" } else { "main" };
+        assert_eq!(weave.on(), [on; 3].map(str::to_owned), "{said}");
+        let stands = git_in(weave.lib(), &["status", "--porcelain"]);
+        assert_eq!(stands, "?? mine.txt", "{said}");
+        assert_eq!(common::read_normalized(weave.lib().join("kept")), OWN);
+        if !has[0] {
+            weave.done(&["branch", "create", "feat"]);
+        }
+        assert_eq!(weave.has_feat(), [true; 4]);
+    }
+    assert!(halfway > 0);
+}
+
+#[test]
+fn a_create_leaves_every_edit_as_it_stands() {
+    let weave = Weave::new();
+    let dirs = [weave.project(), weave.lib()];
+    for dir in &dirs {
+        write(dir, "staged.txt", "staged\n");
+        git_in(dir, &["add", "staged.txt"]);
+        write(dir, "staged.txt", "and changed\n");
+        write(dir, "new.txt", "new\n");
+    }
+    write(&weave.lib(), "README", "mine\n");
+    let stands = || {
+        dirs.each_ref().map(|dir| {
+            let edits = git_in(dir, &["diff", "HEAD"]) + &git_in(dir, &["diff", "--cached"]);
+            edits + &git_in(dir, &["status", "--porcelain"])
+        })
+    };
+    let before = stands();
+
+    let said = weave.done(&["branch", "create", "feat"]);
+
+    assert_eq!(weave.has_feat(), [true; 4], "{said}");
+    assert_eq!(stands(), before, "{said}");
+    assert!(!said.contains("restore point"), "{said}");
+}
+
+#[test]
+fn an_ignored_file_in_a_members_way_refuses_the_whole_create_and_is_put_in_no_store() {
+    let weave = Weave::behind();
+    let lib = weave.lib();
+    write(&lib.join(".git").join("info"), "exclude", "new.txt\n");
+    write(&lib, "new.txt", OWN);
+
+    let out = weave.run(&["branch", "create", "feat"]);
+
+    let said = describe(&out);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains("new.txt"), "{said}");
+    weave.made_nothing(&said);
+    assert_eq!(common::read_normalized(lib.join("new.txt")), OWN);
+    assert!(!holds(&lib, OWN) && !holds(&weave.project(), OWN));
+}
+
+#[test]
+fn a_pin_that_nobody_has_refuses_before_anything_is_made() {
+    let mut weave = Weave::new();
+    weave.done(&["workweave", "create", "w"]);
+    let container = weave.at.with_file_name(".workweaves");
+    weave.at = container.join(format!("{PROJECT}--w"));
+    let lock = weave.project().join("rwv.lock");
+    let text = std::fs::read_to_string(&lock).unwrap();
+    let pin = git_in(weave.lib(), &["rev-parse", "HEAD"]);
+    let nobodys = "5".repeat(pin.len());
+    let (before, of_lib) = text.split_once(LIB).unwrap();
+    let of_lib = of_lib.replacen(&pin, &nobodys, 1);
+    std::fs::write(&lock, format!("{before}{LIB}{of_lib}")).unwrap();
+    git_in(weave.project(), &["commit", "-qam", "a pin of nobody's"]);
+
+    let out = weave.run(&["branch", "create", "feat"]);
+
+    let said = describe(&out);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains(&nobodys[..7]), "{said}");
+    weave.made_nothing(&said);
+}
+
+#[test]
+fn a_member_whose_clone_is_gone_is_cloned_and_comes_onto_the_new_branch() {
+    let weave = Weave::new();
+    std::fs::remove_dir_all(weave.lib()).unwrap();
+
+    let said = weave.done(&["branch", "create", "feat"]);
+
+    assert_eq!(weave.on(), ["feat"; 3].map(str::to_owned), "{said}");
+    let status = weave.done(&["status"]);
+    assert!(!status.contains("unaligned"), "{status}");
+}
+
+#[test]
+fn a_declared_branch_only_the_remote_has_comes_with_what_it_takes_in_from() {
+    let weave = Weave::new();
+    let lib = weave.lib();
+    git_in(&lib, &["push", "-q", "origin", "main:dev"]);
+    git_in(&lib, &["fetch", "-q", "origin"]);
+    weave.with_dev_declared();
+
+    let said = weave.done(&["branch", "create", "rel", "--declared"]);
+
+    assert_eq!(weave.on(), ["rel", "main", "dev"], "{said}");
+    let upstream = ["rev-parse", "--abbrev-ref", "dev@{upstream}"];
+    assert_eq!(git_in(&lib, &upstream), "origin/dev");
+}
+
+#[test]
+fn a_member_whose_branch_takes_in_from_another_name_stays_and_the_create_ends_in_3() {
+    let weave = Weave::new();
+    let lib = weave.lib();
+    git_in(&lib, &["push", "-q", "origin", "main"]);
+    git_in(&lib, &["fetch", "-q", "origin"]);
+    git_in(&lib, &["branch", "-q", "dev", "main"]);
+    git_in(&lib, &["branch", "-q", "-u", "origin/main", "dev"]);
+    weave.with_dev_declared();
+
+    let out = weave.run(&["branch", "create", "rel", "--declared"]);
+
+    let said = describe(&out);
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    assert!(said.contains("created rel"), "{said}");
+    assert_eq!(weave.on(), ["rel", "main", "main"], "{said}");
+}
+
+#[test]
+fn a_create_from_a_commit_on_no_branch_keeps_it_as_a_restore_point() {
+    let weave = Weave::new();
+    let project = weave.project();
+    git_in(&project, &["checkout", "-q", "--detach"]);
+    write(&project, "lone.txt", "lone\n");
+    git_in(&project, &["add", "lone.txt"]);
+    git_in(&project, &["commit", "-qm", "on no branch"]);
+    let lone = git_in(&project, &["rev-parse", "HEAD"]);
+
+    let said = weave.done(&[
+        "branch", "create", "feat", "--target", "main", "--at", "main",
+    ]);
+
+    assert_eq!(weave.on()[0], "feat", "{said}");
+    let keeps = git_in(&project, &["for-each-ref", "--contains", &lone]);
+    assert!(!keeps.is_empty(), "{said}");
+}
+
+#[test]
+fn a_sparse_member_at_its_pin_comes_onto_the_new_branch() {
+    let weave = Weave::new();
+    git_in(
+        weave.lib(),
+        &["sparse-checkout", "set", "--no-cone", "/README"],
+    );
+
+    let said = weave.done(&["branch", "create", "feat"]);
+
+    assert_eq!(weave.on(), ["feat"; 3].map(str::to_owned), "{said}");
+}

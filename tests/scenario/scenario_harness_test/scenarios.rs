@@ -9188,43 +9188,6 @@ pub fn a_landing_waits_on_another_landings_claim() -> Scenario {
     )
 }
 
-/// `records-local-writers`, a create racing a drop: a landing retires its
-/// seat, record and all, while `branch create` has made its branch and is about
-/// to write the record. Both stand.
-pub fn records_create_races_drop() -> Scenario {
-    scenario(
-        "records create races drop",
-        vec![
-            create("s1"),
-            create("s2"),
-            Step::commit(&ww("s1"), Repo::App, "s1-app"),
-            Step::rwv_paused(
-                &ww("s2"),
-                &["branch", "create", "fresh", "--target", "main"],
-                "records-write",
-                "create-fresh",
-            ),
-            Step::git(
-                &ww("s2"),
-                Repo::Proj,
-                &["rev-parse", "--verify", "-q", "refs/heads/fresh"],
-            ),
-            Step::rwv(&ww("s1"), &["land", "--history", "linear", "--retire"])
-                .expect(Exit::Succeeds)
-                .claim(Claim::WorkweaveGone(ww("s1")))
-                .claim(seat_recorded("s1", false)),
-            Step::release("create-fresh")
-                .expect(Exit::Succeeds)
-                .claim(Claim::RecordIs {
-                    machine: Machine::A,
-                    branch: "fresh",
-                    record: Some(feature_onto("main", Mode::Declared)),
-                })
-                .claim(seat_recorded("s1", false)),
-        ],
-    )
-}
-
 /// The steps that leave `main`'s history pinning an `app` commit no clone
 /// and no remote holds: a seat locks its `app` work, amends it and re-pins
 /// by name, lands and publishes, and machine A drops the amended-away
@@ -33285,15 +33248,13 @@ pub fn schema_history() -> Scenario {
 
 #[derive(Debug, Clone, Copy)]
 pub enum CrashVerb {
-    BranchCreate,
     BranchRename,
     SetMode,
     MemberSetBranch,
 }
 
 impl CrashVerb {
-    pub const ALL: [CrashVerb; 4] = [
-        CrashVerb::BranchCreate,
+    pub const ALL: [CrashVerb; 3] = [
         CrashVerb::BranchRename,
         CrashVerb::SetMode,
         CrashVerb::MemberSetBranch,
@@ -33308,7 +33269,7 @@ impl CrashVerb {
 
     fn setup(self) -> Vec<Step> {
         match self {
-            CrashVerb::BranchCreate | CrashVerb::MemberSetBranch => Vec::new(),
+            CrashVerb::MemberSetBranch => Vec::new(),
             CrashVerb::BranchRename | CrashVerb::SetMode => {
                 vec![Step::rwv(&a(), &["branch", "create", "feat"]).expect(Exit::Succeeds)]
             }
@@ -33317,7 +33278,6 @@ impl CrashVerb {
 
     fn args(self) -> Vec<&'static str> {
         match self {
-            CrashVerb::BranchCreate => vec!["branch", "create", "feat"],
             CrashVerb::BranchRename => vec!["branch", "rename", "feat2"],
             CrashVerb::SetMode => vec!["branch", "set-mode", "feat", "declared"],
             CrashVerb::MemberSetBranch => vec!["member", "set-branch", LIB, "dev"],
@@ -33332,20 +33292,6 @@ impl CrashVerb {
                 .claim(claim)
         };
         match self {
-            CrashVerb::BranchCreate => vec![
-                status(Claim::Judged(Repo::Proj, State::AlignmentProjectMoved)),
-                Step::rwv(&a(), &args)
-                    .expect(Exit::refuses(Repo::Proj, State::NameExists))
-                    .claim(Claim::Judged(Repo::Proj, State::TargetCycle))
-                    .claim(Claim::OutputContains("rwv branch set-mode feat declared")),
-                Step::rwv_printed_exactly(&a(), "rwv branch set-mode feat declared")
-                    .expect(Exit::Succeeds)
-                    .claim(Claim::RecordIs {
-                        machine: Machine::A,
-                        branch: "feat",
-                        record: Some(Record::Declared),
-                    }),
-            ],
             CrashVerb::BranchRename => vec![
                 status(Claim::Judged(Repo::App, State::AlignmentOnBranch)),
                 Step::rwv(&a(), &args)

@@ -302,6 +302,20 @@ fn a_switch_keeps_a_changed_generated_file_and_names_the_restore_point() {
 }
 
 #[test]
+fn a_create_elsewhere_keeps_a_changed_generated_file_and_names_the_restore_point() {
+    let weave = with_generated_locks();
+    let project = weave.project();
+    let changed = read(&project, "Cargo.lock") + "# mine\n";
+    write(&project, "Cargo.lock", &changed);
+
+    let said = weave.done(&["branch", "create", "next", "--target", "feat"]);
+
+    assert_eq!(branch(&project), "next");
+    assert!(!read(&project, "Cargo.lock").contains("# mine"), "{said}");
+    assert!(said.contains("rwv restore-point restore"), "{said}");
+}
+
+#[test]
 fn a_pull_keeps_a_changed_generated_file_and_names_the_restore_point() {
     let weave = with_generated_locks();
     let project = weave.project();
