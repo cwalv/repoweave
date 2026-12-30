@@ -361,7 +361,7 @@ mod tests {
 
     #[test]
     fn a_further_ref_starts_no_git_and_a_further_store_a_few() {
-        const A_FURTHER_STORE: [usize; 3] = [16, 15, 8];
+        const A_FURTHER_STORE: [usize; 3] = [16, 16, 8];
         for storage in crate::git::ref_storages() {
             let of = |stores, refs| runs(Size { stores, refs }, storage);
             let (one, ten_refs, three_stores) = (of(1, 1), of(1, 10), of(3, 1));

@@ -531,7 +531,8 @@ mod tests {
             #[cfg(unix)]
             let says = {
                 use std::os::unix::fs::PermissionsExt;
-                format!("{:o} {says}", meta.permissions().mode())
+                // Whether a group can write is not brought back.
+                format!("{:o} {says}", meta.permissions().mode() & 0o700)
             };
             looks.insert(file, says);
         }

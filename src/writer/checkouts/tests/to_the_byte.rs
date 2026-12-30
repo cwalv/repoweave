@@ -184,14 +184,14 @@ mod tests {
             writer.write(plan, &self.weave.typed("write")).this
         }
 
-        fn take_back(&self) -> Result<Option<Ended>, NotWritten> {
+        fn taking_back(&self) -> Result<Plan, NoneBack> {
             let writer = self.weave.writer();
             let done = writer.finished(&self.weave.store("a")).unwrap();
-            let undo = writer
-                .taking_back(done[0].as_ref().unwrap())
-                .unwrap()
-                .unwrap();
-            writer.write(&undo, &self.weave.typed("undo")).this
+            writer.taking_back(done[0].as_ref().unwrap()).unwrap()
+        }
+
+        fn take_back(&self) -> Result<Option<Ended>, NotWritten> {
+            self.write(&self.taking_back().unwrap())
         }
 
         fn read(&self, path: &str) -> String {
@@ -329,17 +329,19 @@ mod tests {
             has_git_read(&of.at.0, "in/keeps");
             assert_eq!(status(&of.at.0), "");
         };
-        let is_kept = |went: Result<Option<Ended>, NotWritten>, text: &str| {
-            let why = went.unwrap_err().to_string();
+        let is_kept = |why: String, text: &str| {
             assert!(why.contains("in/keeps: it was changed"), "{why}");
             assert_eq!(of.read("in/keeps"), with_crlf(text));
         };
         change(TEXTS[0]);
-        is_kept(of.write(&plan), TEXTS[0]);
+        is_kept(of.write(&plan).unwrap_err().to_string(), TEXTS[0]);
         write(&of.at.0, &[("in/keeps", TEXTS[0].as_bytes())]);
         of.write(&plan).unwrap();
         change(TEXTS[1]);
-        is_kept(of.take_back(), TEXTS[1]);
+        let Err(NoneBack::For(not_back)) = of.taking_back() else {
+            panic!("it goes back");
+        };
+        is_kept(not_back[0].to_string(), TEXTS[1]);
     }
 
     #[cfg(unix)]

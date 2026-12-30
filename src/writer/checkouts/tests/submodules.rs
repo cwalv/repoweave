@@ -208,17 +208,24 @@ mod tests {
         as_git_has_it([Some(0), Some(1)], &folders);
     }
 
-    /// Whoever leads what it's in, and whether anybody takes it back by itself.
+    /// Whoever leads what it's in, and whether anybody takes it back by itself. One that
+    /// somebody works in by then keeps nothing else from going back.
     #[test]
     fn a_submodule_goes_back_with_what_it_is_in_whatever_leads_that() {
-        for (leads, takes_it_too) in [(true, true), (true, false), (false, false)] {
+        let ways = [(true, true), (true, false), (false, true), (false, false)];
+        let ways = ways.into_iter().flat_map(|way| [(way, false), (way, true)]);
+        for ((leads, takes_it_too), is_worked_in) in ways {
             let (_dir, weave) = made();
             let commits = source(&weave);
             let (at, to) = moves(&weave, Some(&commits[0]), Some(&commits[1]));
             check_out(&at.0);
             let (before, stood) = (all_of(&at.0), CommitId::parse(&head(&at.0)).unwrap());
             brought(&weave, &at, &to);
-            assert_eq!(head(&at.0.join(FOLDER)), commits[1]);
+            let sub = at.0.join(FOLDER);
+            assert_eq!(head(&sub), commits[1]);
+            if is_worked_in {
+                write(&sub, &[("f", b"a person's")]);
+            }
             let writer = weave.writer();
             let kept = writer.finished(&weave.store("a")).unwrap();
             let (reached, _) = writer.within_reach(kept[0].as_ref().unwrap());
@@ -236,11 +243,18 @@ mod tests {
                     }
                 }
             });
-            assert_eq!(undo.changes().len(), 2, "{undo}");
+            assert_eq!(undo.left().len(), usize::from(is_worked_in), "{undo}");
+            assert_eq!(undo.changes().len(), 2 - undo.left().len(), "{undo}");
             writer.write(&undo, &weave.typed("undo")).this.unwrap();
+            assert_eq!(head(&at.0), stood.as_str());
+            if is_worked_in {
+                assert_eq!(std::fs::read(sub.join("f")).unwrap(), b"a person's");
+                assert_eq!(head(&sub), commits[1]);
+                continue;
+            }
             assert_eq!(all_of(&at.0), before);
             assert_eq!(status(&at.0), "");
-            assert_eq!(head(&at.0.join(FOLDER)), commits[0]);
+            assert_eq!(head(&sub), commits[0]);
         }
     }
 
