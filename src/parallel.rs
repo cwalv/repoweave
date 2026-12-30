@@ -372,6 +372,23 @@ mod tests {
     }
 
     #[test]
+    fn side_by_side_begins_none_after_a_failure_and_answers_in_order() {
+        let work = |it: &u32| if *it == 2 { Err(*it) } else { Ok(*it) };
+        let out = side_by_side(&[1, 2, 3], 1, |it| it, || true, work);
+        assert_eq!(out, [Some(Ok(1)), Some(Err(2)), None]);
+    }
+
+    #[test]
+    #[should_panic(expected = "of the second")]
+    fn side_by_side_hands_a_panic_to_its_caller() {
+        let work = |it: &u32| match it {
+            2 => panic!("of the second"),
+            _ => Ok::<_, ()>(*it),
+        };
+        side_by_side(&[1, 2], 2, |it| it, || true, work);
+    }
+
+    #[test]
     fn reporter_serial_is_not_parallel() {
         let r = Reporter::serial();
         assert!(!r.is_parallel());
