@@ -190,7 +190,7 @@ and `FlushFileBuffers` once, where folders can't be flushed. No setting of git's
 read or changed.
 
 `syncfs` writes out everything that waits on that file system, not only what the run
-wrote. Somebody who has just written much on the same disk waits for that too, which can
+wrote. Where others have left much to write there, the run waits for that too, which can
 take seconds. It's worth it: the other way is a flush for each file.
 
 HEAD is the one file that git writes unflushed under its own name. An empty one at a
