@@ -2375,4 +2375,132 @@ mod tests {
 
         assert_eq!(weave.commits(), 2);
     }
+
+    const MARKER: &str = "made-up-marker";
+    const FILES: [&str; 2] = ["demo.code-workspace", "package.json"];
+
+    fn has_marker(bytes: &[u8]) -> bool {
+        let mut windows = bytes.windows(MARKER.len());
+        windows.any(|window| window == MARKER.as_bytes())
+    }
+
+    fn files_below(dir: &Path) -> Vec<PathBuf> {
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut files = Vec::new();
+        for entry in read.map(Result::unwrap) {
+            match entry.file_type().unwrap().is_dir() {
+                true => files.extend(files_below(&entry.path())),
+                false => files.push(entry.path()),
+            }
+        }
+        files
+    }
+
+    /// Every object of the project's store, one that nothing leads to included,
+    /// and every file of an entry.
+    fn the_marker_is_in(weave: &Weave) -> Vec<String> {
+        let mut shows = Vec::new();
+        let mut asks = crate::git::git_command_in_test();
+        asks.args(["cat-file", "--batch-all-objects", "--batch"]);
+        let all = asks.current_dir(&weave.project).output().unwrap();
+        assert!(all.status.success() && !all.stdout.is_empty());
+        if has_marker(&all.stdout) {
+            shows.push("an object of the project's store".to_owned());
+        }
+        for file in files_below(&weave.root.join(crate::writer::entry::DIR)) {
+            if std::fs::read(&file).is_ok_and(|text| has_marker(&text)) {
+                shows.push(file.display().to_string());
+            }
+        }
+        shows
+    }
+
+    fn the_run_is_undone(weave: &Weave) {
+        let vcs = crate::vcs::project_vcs();
+        let store = crate::whose::removal::store_at(vcs.as_ref(), &weave.project);
+        let store = store.unwrap().unwrap();
+        let ctx = WorkspaceContext::resolve_invocation(&weave.root, None).unwrap();
+        let writer = crate::open_entries::writer(ctx.weave_root(), vcs.as_ref(), &Unwatched);
+        let kept = writer.finished(&store).unwrap();
+        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        let typed = Typed {
+            verb: "undo".to_owned(),
+            args: Vec::new(),
+            workspace: weave.root.clone(),
+            kept_in: store,
+            takes_back: None,
+            goes_on_from: None,
+        };
+        writer.write(&undo, &typed).this.unwrap();
+    }
+
+    /// A weave where rwv made `name`, a person put a line of their own in it, and
+    /// the next setter changes rwv's part of it. `ignored` says whether git
+    /// ignores it, and else it is one that git doesn't track.
+    fn with_theirs_beside_a_change_to_rwvs_part(name: &str, ignored: bool) -> Weave {
+        let weave = Weave::made();
+        let lib = weave.root.join(LIB);
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(lib.join("package.json"), "{\"workspaces\": [\"one/*\"]}\n").unwrap();
+        if ignored {
+            weave.write(".gitignore", &format!("{name}\n"));
+            weave.commit("ignores it");
+        }
+        weave.set(false).unwrap();
+        if !ignored {
+            weave.git(&["rm", "-q", "--cached", name]);
+            weave.git(&["commit", "-q", "-m", "not tracked"]);
+        }
+        let made = std::fs::read_to_string(weave.project.join(name)).unwrap();
+        let (opens, key) = match name.ends_with(".json") {
+            true => ("{", "description"),
+            false => ("\"settings\": {", "mine"),
+        };
+        let theirs = made.replacen(opens, &format!("{opens}\"{key}\": \"{MARKER}\","), 1);
+        assert!(theirs.contains(MARKER), "{name}: {theirs}");
+        weave.write(name, &theirs);
+        let changes = std::fs::read_to_string(weave.project.join(Manifest::FILE_NAME)).unwrap();
+        let changes = changes + "\n[integrations.vscode-workspace]\nhide-dotfiles = false\n";
+        weave.write(Manifest::FILE_NAME, &changes);
+        weave.git(&["commit", "-q", "-am", "changes it"]);
+        std::fs::write(lib.join("package.json"), "{\"workspaces\": [\"two/*\"]}\n").unwrap();
+        weave.set(true).unwrap();
+        weave
+    }
+
+    #[test]
+    fn a_file_git_ignores_has_its_text_in_no_object_no_entry_and_no_commit_and_an_undo_keeps_it() {
+        for name in FILES {
+            let weave = with_theirs_beside_a_change_to_rwvs_part(name, true);
+
+            let now = std::fs::read_to_string(weave.project.join(name)).unwrap();
+            assert!(now.contains(MARKER), "{name}: {now}");
+            assert!(!now.contains("one/"), "{name}: {now}");
+            assert_eq!(the_marker_is_in(&weave), Vec::<String>::new(), "{name}");
+            assert_eq!(weave.git(&["status", "--porcelain"]), "", "{name}");
+            assert_eq!(weave.git(&["ls-files", name]), "", "{name}");
+
+            the_run_is_undone(&weave);
+
+            let back = std::fs::read_to_string(weave.project.join(name)).unwrap();
+            assert!(back.contains(MARKER), "{name}: {back}");
+            assert_eq!(the_marker_is_in(&weave), Vec::<String>::new(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_file_git_does_not_track_and_does_not_ignore_has_rwvs_part_alone_in_the_commit_and_a_text_in_the_store_may_stay(
+    ) {
+        for name in FILES {
+            let weave = with_theirs_beside_a_change_to_rwvs_part(name, false);
+
+            let now = std::fs::read_to_string(weave.project.join(name)).unwrap();
+            assert!(now.contains(MARKER), "{name}: {now}");
+            assert!(!now.contains("one/"), "{name}: {now}");
+            let [committed, ..] = weave.stands(name);
+            assert!(!committed.contains(MARKER), "{name}: {committed}");
+        }
+    }
 }
