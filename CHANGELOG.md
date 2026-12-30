@@ -966,6 +966,15 @@ commit took the file and the staged text was gone. It is now kept as a restore p
 first, and named. `rwv lock --commit` also names the untracked files it leaves, and
 refuses while the project repo is in a `git bisect`, before it writes anything.
 
+### Fixed: `rwv land` no longer offers to take the target's pin back where a member lagged
+
+Where the project here held what `main` had, and a member did not, the pin here was older
+than `main`'s, though nobody had chosen it. `rwv land` refused, and the lines it printed
+kept the older commit: one of them, typed as it stood, took `main`'s pin back. It says
+`target` `not taken in` now, names each such member, and prints `rwv sync`, which brings it
+along; `--allow-member-change` doesn't land it. A pin put back with `rwv member pin` is
+offered what it was.
+
 ### Fixed: `rwv land --continue` ends a retire that was killed near its end
 
 Where `rwv land --retire` was killed after it had removed the workweave's last checkout,

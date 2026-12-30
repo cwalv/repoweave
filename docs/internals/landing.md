@@ -154,6 +154,15 @@ its removal, or a backward pin, refuses unless the operator names the member
 `projects/<p>`. `entry_changes` and `judge_entry_changes` compute them from the
 merged manifest.
 
+A member that lacks what the source's project has taken in is refused before that
+(`target` `not taken in`, `judge_behind`), and no change of its entry is offered. Two
+signs tell it. The last sync left it: the lock at the project commit `took_in` holds pins
+a commit that neither the member's own `took_in`, its checkout nor `W`'s pin reaches. Or
+its pin would go backward though no [re-pin record](./repin-record.md) of the feature's
+commits names it. A sync that takes every member in moves both `took_in` entries together,
+so a landing with no sync before it, which composes the member's work itself, meets
+neither.
+
 The source's pins are `W`'s committed lock overlaid with `Plan::relocked`,
 which `Sides::relocks` selects before any judgment from the checkouts ahead of
 their pins, or rewritten off them (`CheckoutAhead`, `pins::Following`): an `owned` or `fork` member whose checkout `T`'s

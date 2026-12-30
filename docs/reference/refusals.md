@@ -358,6 +358,7 @@ The others follow.
 | `record changed` | the checked-out branch's record differs from the one this workspace last saw it hold, and this workspace did not write the change: the old and the new value, listed, and whether the change arrived by fetch or was written in another workspace of this clone | `rwv sync` and `rwv land`, before anything moves, until the change is accepted or the old value restored; `rwv status`, `rwv update`, `rwv pull`, `rwv switch` and `rwv push` report it |
 | `mode changed` | the branch the feature lands into is used another way than when the feature's record was written: its mode then and now, listed. A landing never redirects into it | `rwv land`, where the target is used another way than the feature's record says, before anything moves, until the feature is rebound or the target's mode restored |
 | `member changes` | the landing would change the target's entry for a member, each changed field listed with the target's value and the feature's, remove the member, move a `dependency` or `reference` member's pin backward, or change the target's top-level `history`; a landing changes the target's entries only where they are named. Each live weave branch whose entries match the feature's is listed as a `--target` candidate | `rwv land`, where the landing would change the target's entries or top-level `history`, before anything moves, unless `--allow-member-change` names the repo: the member's path, or `projects/<p>` for the top-level `history`; and at its `--continue`, judging `rwv.toml` as the stop's resolution leaves it, unless the landing's start or the `--continue` names the repo |
+| `not taken in` | an `owned` or `fork` member's branch here lacks the commit the target pins it at, though the project here has taken in the lock that pins it: `rwv sync` left the member as it was, or the project was merged without it | `rwv land`, into the target its record names, before anything moves, whatever `--allow-member-change` names |
 | `moved mid-operation` | the target, or a branch the landing fast-forwards, moved after the landing read it, or the checkout there is on another branch, so the work composed in the source no longer fast-forwards onto it: the repo and where it now stands, listed. The landing stopped with its op record kept and the refs it already moved left as moved. Once the landing has written its target, abort cannot put the target back over what moved it, so the choice ends the landing leaving the target as it stands | `rwv land`, at the fast-forward, and at its `--continue`, since the plan no longer describes the landing |
 
 **Choices.** Each state's choices print under `choices:` in this order, with a directory named where a choice does not run where the verb did. A state with no row here prints none.
@@ -424,6 +425,7 @@ The others follow.
 | `member changes` | C31: land these changes too (this changes the target's entries, or its top-level setting) | `rwv land` with the flags it was run with, and `--allow-member-change <changed>` | the workspace with that feature | only named entries change; the lineage rule still judges |
 | `member changes` | C31: land these changes too (this changes the target's entries, or its top-level setting) | the stopped operation's `--continue --allow-member-change <m>` | the workspace with that feature | only named entries change; the lineage rule still judges |
 | `member changes` | put back every ref the operation moved, then run it again from the new tips | `rwv abort`; `rwv land` | here | `rwv abort` moves only what the operation moved, from the tips it wrote; a branch someone else moved stays where they left it |
+| `not taken in` | C36: take the target's new work in first | `rwv sync` | the workspace with that feature | by the target's setting; `rwv abort` undoes it |
 | `moved mid-operation` | put back every ref the operation moved, then run it again from the new tips | `rwv abort`; `rwv land` with the flags the stopped landing was started with | here | `rwv abort` moves only what the operation moved, from the tips it wrote; a branch someone else moved stays where they left it |
 | `moved mid-operation` | end the landing, putting back the source and leaving the target as it stands, the landing's tips in it included | `rwv abort --leave-target` | here | each tip the landing wrote in the target is kept as a restore point first where no branch reaches it |
 
@@ -1509,6 +1511,18 @@ there.
 | C31: land these changes too (this changes the target's entries, or its top-level setting) | `rwv land` with the flags it was run with, and `--allow-member-change <changed>` | the workspace with that feature | only named entries change; the lineage rule still judges |
 | C31: land these changes too (this changes the target's entries, or its top-level setting) | the stopped operation's `--continue --allow-member-change <m>` | the workspace with that feature | only named entries change; the lineage rule still judges |
 | put back every ref the operation moved, then run it again from the new tips | `rwv abort`; `rwv land` | here | `rwv abort` moves only what the operation moved, from the tips it wrote; a branch someone else moved stays where they left it |
+
+### `target/not taken in`
+
+**Means.** an `owned` or `fork` member's branch here lacks the commit the target pins it at, though the project here has taken in the lock that pins it: `rwv sync` left the member as it was, or the project was merged without it
+
+**Refused by.** `rwv land`, into the target its record names, before anything moves, whatever `--allow-member-change` names
+
+**Choices.**
+
+| Choice | Spelled | Where | Keeps work because |
+|---|---|---|---|
+| C36: take the target's new work in first | `rwv sync` | the workspace with that feature | by the target's setting; `rwv abort` undoes it |
 
 ### `target/moved mid-operation`
 

@@ -340,6 +340,7 @@ the landing.
 | `target` | `record changed` | before anything moves, until the change is accepted or the old value restored |
 | `target` | `mode changed` | where the target is used another way than the feature's record says, before anything moves, until the feature is rebound or the target's mode restored |
 | `target` | `member changes` | where the landing would change the target's entries or top-level `history`, before anything moves, unless `--allow-member-change` names the repo: the member's path, or `projects/<p>` for the top-level `history`; and at its `--continue`, judging `rwv.toml` as the stop's resolution leaves it, unless the landing's start or the `--continue` names the repo |
+| `target` | `not taken in` | into the target its record names, before anything moves, whatever `--allow-member-change` names |
 | `target` | `moved mid-operation` | at the fast-forward, and at its `--continue`, since the plan no longer describes the landing |
 | `history` | `contradicted` | with a `--history` differing from the setting the target records for a repo |
 | `history` | `not fast-forward` | into a branch that records `ff-only` |

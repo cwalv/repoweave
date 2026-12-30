@@ -592,6 +592,7 @@ pub enum State {
     TargetRecordChanged,
     TargetModeChanged,
     TargetMemberChanges,
+    TargetNotTakenIn,
     TargetMovedMidOperation,
     PublishTargetUnpublished,
     AlignmentOnBranch,
@@ -897,7 +898,7 @@ pub fn refusals_table(verb: &str) -> Option<String> {
 }
 
 impl State {
-    pub const ALL: [State; 92] = [
+    pub const ALL: [State; 93] = [
         Self::EditsDirty,
         Self::EditsDriftLeftInPlace,
         Self::EditsMovedAndEdited,
@@ -976,6 +977,7 @@ impl State {
         Self::TargetRecordChanged,
         Self::TargetModeChanged,
         Self::TargetMemberChanges,
+        Self::TargetNotTakenIn,
         Self::TargetMovedMidOperation,
         Self::PublishTargetUnpublished,
         Self::AlignmentOnBranch,
@@ -2805,6 +2807,20 @@ impl State {
                     Form::C31Continue,
                     Form::LostRace,
                 ],
+                verb_offers: &[],
+            },
+            Self::TargetNotTakenIn => &StateRow {
+                axis: Axis::Target,
+                name: "not taken in",
+                means: "an `owned` or `fork` member's branch here lacks the commit the target \
+                        pins it at, though the project here has taken in the lock that pins it: \
+                        `rwv sync` left the member as it was, or the project was merged without it",
+                refused_by: &[When(
+                    "land",
+                    "into the target its record names, before anything moves, whatever \
+                     `--allow-member-change` names",
+                )],
+                offers: &[Form::C36],
                 verb_offers: &[],
             },
             Self::TargetMovedMidOperation => &StateRow {

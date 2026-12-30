@@ -98,6 +98,10 @@ target's value here with that field's setter, and last the consent, stating that
 changes the target's entry. This keeps a branch that was meant to carry a code change
 from silently re-declaring where a line's members live.
 
+A pin that is older only because the member was not taken in with the project is no
+change anybody made. The landing refuses it as `target` `not taken in` and names
+`rwv sync`, whatever `--allow-member-change` names.
+
 ## Stacks and dependents
 
 A feature can target another feature. Landing into such a target moves each member onto

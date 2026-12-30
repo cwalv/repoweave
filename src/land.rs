@@ -15,6 +15,7 @@ use crate::merge_base::{MergeBase, Unsettled};
 use crate::op_state::{CreatedRef, LeftBehind, Moves};
 use crate::records::{BranchName, Mode, Record, Store};
 use crate::refusal::RefusalKind;
+use crate::repin;
 use crate::set_history::Integration;
 use crate::vcs::{
     project_vcs, vcs_for, CommitId, CommitSummary, DestroyProof, Range, RawRefName,
@@ -696,6 +697,7 @@ pub(crate) struct Sides {
     unsettled: Unsettled,
     pub(crate) history: PinHistory,
     relocked: BTreeMap<RepoPath, CommitId>,
+    behind: BTreeSet<RepoPath>,
 }
 
 impl Sides {
@@ -723,6 +725,7 @@ impl Sides {
                 .unwrap_or_default(),
             history: PinHistory::of(views, vcs, dir, target_tip)?.since(head),
             relocked: BTreeMap::new(),
+            behind: BTreeSet::new(),
         })
     }
 
@@ -767,7 +770,7 @@ impl Sides {
             let settled = match self.their_pin(&ahead.repo) {
                 Some(theirs) => vec![theirs],
                 None if self.theirs.get_entry(&ahead.repo).is_some() => Vec::new(),
-                None => crate::repin::moved_off(
+                None => repin::moved_off(
                     project_vcs().as_ref(),
                     views,
                     records,
@@ -1063,9 +1066,11 @@ pub fn judge(
             .relocked
             .insert(relock.repo.clone(), relock.now.clone());
     }
+    sides.behind = judge_behind(views, landing, &sides, source_root, &one_run_takes, report)?;
     let (landed_changes, inapplicable) =
         judge_entry_changes(views, landing, &sides, source_root, source.typed, report)?;
-    let off_alignment = judge_source_members(views, source_root, &landing.project, report)?;
+    let mut refused = judge_source_members(views, source_root, &landing.project, report)?;
+    refused.extend(sides.behind.iter().cloned());
     let target_aligner = landing
         .target_workspace
         .as_deref()
@@ -1123,7 +1128,7 @@ pub fn judge(
             without_checkout.extend(unlanded.map(|commit| (path, commit)));
             continue;
         }
-        if !views.handle(&*mvcs, &mdir).is_ok() || off_alignment.contains(path) {
+        if !views.handle(&*mvcs, &mdir).is_ok() || refused.contains(path) {
             continue;
         }
         let member = Member {
@@ -1463,10 +1468,11 @@ fn backward_pin(
     let theirs = sides.their_pin(path)?;
     let mvcs = vcs_for(ours.vcs_type);
     let dir = source_root.join(path.as_path());
-    if matches!(ours.role, Role::Owned | Role::Fork)
-        && into.and_then(|into| composed(into, sides, path, ours, mvcs.as_ref(), views, &dir))
-            != Some(false)
-    {
+    let is_composed = |into| {
+        let (vcs, head) = (&*mvcs, views.head(&*mvcs, &dir).ok()?);
+        composed(into, sides, path, ours, vcs, views, &dir, head.id())
+    };
+    if matches!(ours.role, Role::Owned | Role::Fork) && into.and_then(is_composed) != Some(false) {
         return None;
     }
     let reach = CheckoutReach {
@@ -1486,10 +1492,11 @@ fn backward_pin(
     })
 }
 
-/// Whether the landing composes an `owned` or `fork` member, or moves it
-/// onto a branch it declares anew: its checkout holds work its receiving
+/// Whether the landing composes an `owned` or `fork` member that stands at `head`,
+/// or moves it onto a branch it declares anew: `head` holds work its receiving
 /// branch lacks, or the receiving branch is not `T`'s. `None` where that
 /// cannot be read.
+#[allow(clippy::too_many_arguments)]
 fn composed(
     (target, mode): (&str, Mode),
     sides: &Sides,
@@ -1498,6 +1505,7 @@ fn composed(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     dir: &Path,
+    head: &CommitId,
 ) -> Option<bool> {
     let theirs = sides.theirs.get_entry(path)?;
     if theirs.branch.local_counterpart() != ours.branch.local_counterpart() {
@@ -1523,12 +1531,77 @@ fn composed(
     else {
         return None;
     };
-    let head = views.head(vcs, dir).ok()?;
     views
         .store_handle(vcs, dir)
-        .and_then(|store| store.history().is_ancestor(head.id(), tip.id()))
+        .and_then(|store| store.history().is_ancestor(head, tip.id()))
         .ok()
         .map(|lands| !lands)
+}
+
+/// Refuse each `owned` or `fork` member of `W` that lacks what `W`'s project has
+/// taken in: one the last sync left as it was, and one whose pin would take `T`'s
+/// back though no commit of `W` names it. What cannot be read tells of neither.
+fn judge_behind(
+    views: &crate::views::Views,
+    landing: &Landing,
+    sides: &Sides,
+    source_root: &Path,
+    one_run_takes: &OneRunTakes,
+    report: &mut Report,
+) -> anyhow::Result<BTreeSet<RepoPath>> {
+    let vcs = project_vcs();
+    let vcs = vcs.as_ref();
+    let project_dir = project_dir(source_root, &landing.project);
+    let mut behind = BTreeSet::new();
+    if !one_run_takes.into_its_target {
+        return Ok(behind);
+    }
+    let took_in = crate::alignment::took_in(vcs, views, &project_dir, landing.feature.as_str())?;
+    let took = |repo: &RepoKey| took_in.get(&crate::alignment::took_in_key(repo, &landing.project));
+    let taken = took(&RepoKey::Project).and_then(|at| lock_at(vcs, &project_dir, at).ok()?);
+    let own = Range::beyond(views.head(vcs, &project_dir)?.id(), &landing.target_tip);
+    let store = views.store_handle(vcs, &project_dir)?;
+    let own = store.history().commits(&own)?;
+    let named = own.iter().flat_map(|it| it.annotation_values(repin::KEY));
+    let named: Vec<_> = named.filter_map(repin::Repin::parse).collect();
+    let into = (landing.target.as_str(), landing.target_mode);
+    for (path, entry) in sides.ours.iter_entries() {
+        let (Role::Owned | Role::Fork, Some(theirs), Some(mine)) =
+            (entry.role, sides.their_pin(path), sides.our_pin(path))
+        else {
+            continue;
+        };
+        let (dir, mvcs) = (source_root.join(path.as_path()), vcs_for(entry.vcs_type));
+        let (Ok(head), Ok(store)) = (views.head(&*mvcs, &dir), views.store_handle(&*mvcs, &dir))
+        else {
+            continue;
+        };
+        let holds =
+            |of: &CommitId, it: &CommitId| store.history().is_ancestor(it, of).unwrap_or(false);
+        let is_on_branch = |it: &CommitId| {
+            composed(into, sides, path, entry, &*mvcs, views, &dir, it) == Some(false)
+        };
+        let took = took(&RepoKey::Member(path.clone()));
+        let took = took.zip(pin_of(taken.as_ref(), path));
+        let was_left = took.is_some_and(|(took, pin)| {
+            ![took, head.id(), &mine].iter().any(|of| holds(of, &pin)) && is_on_branch(&pin)
+        });
+        let is_named = named.iter().any(|it| it.member == *path && it.to == mine);
+        let goes_back = || {
+            holds(&theirs, &mine)
+                && is_on_branch(&theirs)
+                && backward_pin(views, Some(into), sides, path, entry, source_root).is_some()
+        };
+        if was_left || !is_named && goes_back() {
+            let (target, pin) = (&landing.target, theirs.short());
+            let lacks = format!("'{target}' pins {pin} for it, which its branch here lacks");
+            let judging = State::TargetNotTakenIn.of(path).member().subject(lacks);
+            let judging = judging.bind_list("<syncing>", one_run_takes.syncing(landing));
+            report.add(judging.by_verb("land").judge(vcs));
+            behind.insert(path.clone());
+        }
+    }
+    Ok(behind)
 }
 
 /// The changes the landing would make to `T`'s member entries and top-level
@@ -1648,7 +1721,7 @@ fn judge_entry_changes(
     let vcs = vcs.as_ref();
     let dir = project_dir(source_root, &landing.project);
     let label = project_rel_path(&landing.project);
-    let changes = entry_changes(
+    let mut changes = entry_changes(
         views,
         &landing.project,
         sides,
@@ -1660,6 +1733,8 @@ fn judge_entry_changes(
         &changes,
         landing.target.as_str(),
     );
+    changes
+        .retain(|c| !matches!(&c.repo, RepoOperand::Member(path) if sides.behind.contains(path)));
     let (named, unnamed): (Vec<&Changed>, Vec<&Changed>) = changes
         .iter()
         .partition(|c| landing.allow_member_change.contains(&c.repo));
@@ -1784,6 +1859,7 @@ pub fn rejudge_resolved(
             .unwrap_or_default(),
         history: PinHistory::of(views, vcs, &dir, resumed.target_tip)?.since(&head),
         relocked: BTreeMap::new(),
+        behind: BTreeSet::new(),
     };
     let changes = entry_changes(views, resumed.project, &sides, source_root, None);
     if let Some(refused) = inapplicable(resumed.added, &changes, resumed.target) {
