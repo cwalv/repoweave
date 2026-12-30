@@ -191,8 +191,10 @@ read or changed.
 
 HEAD is the one file that git writes unflushed under its own name. An empty one at a
 place the entry moves is taken for not written yet: the writer puts back what stood
-before any git runs there. An empty `refs/rwv/entries/log` is set from its own log, or
-begun anew.
+before any git runs there. An empty index there has the text of its copy put back, and
+is changed anew. An empty `refs/rwv/entries/log` is set from its own log, or begun anew.
+A claim without a text is nobody's, which counts where a filesystem has no locks and a
+claim is judged by what it says.
 
 ## Refs
 
