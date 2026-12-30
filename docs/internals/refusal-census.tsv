@@ -226,8 +226,7 @@ src/member_pin.rs	alignment detached with unpushed commits	tests/doctor/benign_s
 src/member_pin.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/member_pin.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
 src/member_place.rs	(untokened:environment-passthrough)	-	1
-src/member_place.rs	(untokened:owed)	-	1
-src/member_place.rs	clone-topology	tests/doctor/provenance_test.rs	1
+src/member_place.rs	clone-topology	tests/doctor/provenance_test.rs	2
 src/member_place.rs	foreign-clone-at-placement	tests/weave/add_remove_test.rs	1
 src/member_place.rs	missing-canonical-clone	tests/weave/member_place_test.rs	1
 src/member_place.rs	non-clone-at-placement	tests/weave/invocation_relative_paths_test.rs	2

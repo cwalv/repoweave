@@ -637,10 +637,8 @@ fn a_clone_that_no_move_leaves_whole_is_refused_by_name() {
         let because = makes(tmp.path(), &clone);
         let before = manifest(&ws);
 
-        let out = place(&ws, OLD);
+        let said = refused(&place(&ws, OLD), RefusalKind::CloneTopology);
 
-        assert_eq!(out.status.code(), Some(1), "{}", cli::describe(&out));
-        let said = stderr(&out);
         assert!(said.contains(because), "{said}");
         assert!(
             said.contains(&format!("'{OLD}' can't be moved whole")),

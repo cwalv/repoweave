@@ -118,6 +118,7 @@ fn a_session_cannot_be_written_as_a_literal() {
                 root,
                 container_kind: ContainerKind::Primary,
                 project_paths: Vec::new(),
+                coming: None,
             }
         }
         "#,

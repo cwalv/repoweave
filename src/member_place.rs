@@ -250,12 +250,12 @@ impl Placing {
             return Ok(());
         };
         let to = &self.to;
-        Err(crate::untokened!(
-            Owed,
+        crate::refuse!(
+            RefusalKind::CloneTopology,
             "rwv {VERB}: '{from}' can't be moved whole: {why}. Nothing was changed. Put that right \
              and run this again, or move the clone to '{to}' yourself: `rwv {VERB} {from}` then \
              changes the entry alone"
-        ))
+        )
     }
 }
 
