@@ -536,6 +536,28 @@ fn branch_delete_deletes_what_landed_in_every_repo_and_drops_the_record() {
     assert!(!recorded(&w.workspace, "feat"));
 }
 
+/// Opening the member's store and reading it once: its settings, its refs and its
+/// checkouts.
+#[cfg(feature = "test-pause")]
+const TO_READ_A_STORE_ONCE: usize = 4;
+
+#[test]
+#[cfg(feature = "test-pause")]
+fn branch_delete_reads_a_member_without_the_branch_once() {
+    let w = weave(&[LIB]);
+    for flags in [&[][..], &["--delete-remote"][..]] {
+        feature_branch(&w, "feat", &[]);
+        let mut delete = common::rwv_std();
+        delete.args(["branch", "delete", "feat"]).args(flags);
+        delete.current_dir(&w.workspace);
+
+        let started = common::spawn_count::started(delete, &w._tmp.path().join("trace"));
+
+        let in_it = started.touching(&w.workspace.join(LIB));
+        assert_eq!(in_it.len(), TO_READ_A_STORE_ONCE, "{flags:?}: {in_it:#?}");
+    }
+}
+
 #[test]
 fn branch_delete_keeps_an_unlanded_branch_unless_discard_unlanded_is_given() {
     let w = weave(&[LIB]);

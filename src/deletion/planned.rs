@@ -806,13 +806,29 @@ mod tests {
     use super::*;
     use crate::writer::on_disk::sample::git;
 
-    #[test]
-    fn a_commit_made_once_the_branch_was_judged_keeps_it() {
+    fn with_feat(repo: &Path, manifest: &str) {
+        std::fs::write(repo.join("rwv.toml"), manifest).unwrap();
+        git(repo, &["add", "."]);
+        git(repo, &["commit", "-q", "-m", "one"]);
+        git(repo, &["commit", "-q", "--allow-empty", "-m", "two"]);
+        git(repo, &["branch", "feat"]);
+        git(repo, &["commit", "-q", "--allow-empty", "-m", "more"]);
+        git(repo, &["update-ref", "refs/x/more", "HEAD"]);
+        git(repo, &["reset", "-q", "--hard", "HEAD^"]);
+    }
+
+    /// What the branch of `at` came to, where `args` of git moves a ref there once it
+    /// was judged.
+    fn moved_once_judged(at: &str, args: &[&str]) {
         let tmp = crate::tempdir().unwrap();
         let root = crate::path_spelling::resolve(tmp.path()).unwrap();
-        let project = root.join("projects/demo");
-        std::fs::create_dir_all(&project).unwrap();
-        git(&project, &["init", "-q", "-b", "rwv-records"]);
+        let (project, member) = (root.join("projects/demo"), root.join("github/acme/lib"));
+        for repo in [&project, &member] {
+            std::fs::create_dir_all(repo).unwrap();
+            git(repo, &["init", "-q", "-b", "main"]);
+        }
+        with_feat(&member, "");
+        git(&project, &["switch", "-q", "--orphan", "rwv-records"]);
         for name in ["main", "feat"] {
             let entry = project.join(crate::records::entry_path(name));
             std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
@@ -821,14 +837,10 @@ mod tests {
         git(&project, &["add", "."]);
         git(&project, &["commit", "-q", "-m", "records"]);
         git(&project, &["switch", "-q", "--orphan", "main"]);
-        std::fs::write(
-            project.join("rwv.toml"),
-            "history = \"linear\"\n\n[repositories]\n",
-        )
-        .unwrap();
-        git(&project, &["add", "."]);
-        git(&project, &["commit", "-q", "-m", "one"]);
-        git(&project, &["branch", "feat"]);
+        let listed = "history = \"linear\"\n\n[repositories.\"github/acme/lib\"]\n\
+                      type = \"git\"\nurl = \"https://example.invalid/acme/lib.git\"\n\
+                      version = \"main\"\nrole = \"owned\"\n";
+        with_feat(&project, listed);
         let vcs = project_vcs();
         let name = |of: &str| BranchName::parse(vcs.as_ref(), of).unwrap();
         let of = ProjectName::new("demo").unwrap();
@@ -841,17 +853,27 @@ mod tests {
             remote_deletes: &RemoteDeletes::default(),
             verb: "branch delete",
         };
-        let work = std::cell::RefCell::new(String::new());
-        let somebody_commits = || {
-            let commit = ["commit-tree", "-p", "feat", "-m", "work", "feat^{tree}"];
-            work.replace(git(&project, &commit));
-            git(&project, &["update-ref", "refs/heads/feat", &work.borrow()]);
+        let repo = root.join(at);
+        let stood = std::cell::RefCell::new(String::new());
+        let somebody_moves_it = || {
+            git(&repo, args);
+            stood.replace(git(&repo, &["rev-parse", "feat"]));
         };
 
-        let outcome = delete_branch_with(&Views::new(), request, &somebody_commits).unwrap();
+        let outcome = delete_branch_with(&Views::new(), request, &somebody_moves_it).unwrap();
 
-        let reasons: Vec<Reason> = outcome.survivors.iter().map(|it| it.reason).collect();
-        assert_eq!(reasons, [Reason::Unlanded]);
-        assert_eq!(git(&project, &["rev-parse", "feat"]), *work.borrow());
+        let reason = outcome.survivors.first().map(|it| it.reason);
+        assert_eq!(reason, Some(Reason::Unlanded), "{at}: {args:?}");
+        assert_eq!(git(&repo, &["rev-parse", "feat"]), *stood.borrow());
+    }
+
+    #[test]
+    fn a_ref_by_which_a_branch_was_judged_that_moves_since_keeps_it() {
+        let goes_on = ["fetch", "-q", ".", "refs/x/more:refs/heads/feat"];
+        let target_goes_back = ["update-ref", "refs/heads/main", "main^"];
+        for at in ["projects/demo", "github/acme/lib"] {
+            moved_once_judged(at, &goes_on);
+            moved_once_judged(at, &target_goes_back);
+        }
     }
 }

@@ -87,18 +87,23 @@ pub fn started_with_path(
     trace: &Path,
     path: Option<&std::ffi::OsStr>,
 ) -> Started {
-    let _ = std::fs::remove_file(trace);
     let mut command = sb.rwv_command(&sb.place_root(at), args);
     if let Some(path) = path {
         command.env("PATH", path);
     }
+    started(command, trace)
+}
+
+/// [`started_by`] for any `command` that runs rwv.
+pub fn started(mut command: std::process::Command, trace: &Path) -> Started {
+    let _ = std::fs::remove_file(trace);
     let out = command
         .env("RWV_TEST_GIT_TRACE", trace)
         .output()
-        .unwrap_or_else(|e| panic!("rwv {args:?} failed to start: {e}"));
+        .unwrap_or_else(|e| panic!("{command:?} failed to start: {e}"));
     assert!(
         out.status.success(),
-        "rwv {args:?} failed:\n{}{}",
+        "{command:?} failed:\n{}{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
