@@ -40,6 +40,11 @@ pub(crate) fn hidden(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// Whether `text` is as [`hidden`] leaves one that has a secret.
+pub(crate) fn has_hidden(text: &str) -> bool {
+    ["://***@", ":***@"].iter().any(|it| text.contains(it))
+}
+
 /// By what stands before the address, its `://` included.
 fn is_ssh(before: &str) -> bool {
     let scheme = before.trim_end_matches("://");
@@ -81,6 +86,7 @@ mod tests {
         ] {
             assert_eq!(hidden(text), says);
             assert_eq!(hidden(says), says, "once more");
+            assert!(has_hidden(says) && !has_hidden(text), "{text}");
         }
         for text in [
             "",
@@ -92,6 +98,7 @@ mod tests {
             "someone@home: no ://",
         ] {
             assert_eq!(hidden(text), text);
+            assert!(!has_hidden(text), "{text}");
         }
     }
 }

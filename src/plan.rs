@@ -15,6 +15,7 @@ pub mod region;
 mod roots;
 pub mod snapshot;
 
+use crate::address;
 use crate::state_file::OwnFile;
 use crate::tree_path::TreePath;
 use crate::vcs::{
@@ -1008,6 +1009,20 @@ pub struct Bytes(pub Vec<u8>);
 enum Spelled {
     Text(String),
     Bytes(Vec<u8>),
+}
+
+impl Bytes {
+    /// As a store keeps it and a person is shown it, where it is a setting's value.
+    fn hidden(&self) -> Self {
+        match std::str::from_utf8(&self.0) {
+            Ok(text) => Self(address::hidden(text).into_owned().into_bytes()),
+            Err(_) => self.clone(),
+        }
+    }
+
+    fn has_hidden(&self) -> bool {
+        std::str::from_utf8(&self.0).is_ok_and(address::has_hidden)
+    }
 }
 
 impl From<Spelled> for Bytes {

@@ -1,13 +1,15 @@
 //! What takes back what a finished run changed, each thing by how it stands now,
 //! or why one of them can't go back.
 
+use super::part::PartAt;
 use super::snapshot::{self, Snapshot};
 use super::{
-    clones, folder_of, linked, Between, Change, Content, LeadsTo, Left, OfCheckout, OfFile, OfPart,
+    clones, folder_of, linked, Between, Bytes, Change, Content, LeadsTo, Left, OfCheckout, OfFile,
+    OfPart,
 };
 use crate::tree_path::TreePath;
 use crate::vcs::{CommitId, OnCommit, Place, Places, Stages};
-use crate::whose::change::{CheckoutAt, RefAt};
+use crate::whose::change::{CheckoutAt, ConfigAt, RefAt};
 use crate::whose::facts::Unread;
 use crate::writer::Reached;
 use std::cmp::Reverse;
@@ -39,6 +41,9 @@ pub enum WhyNotBack {
     Changed,
     /// Another one stands in its place.
     Another,
+    /// The setting had or was given an address with a password, which rwv doesn't keep, so
+    /// nobody can tell whose stands there. What it was before, with `***` for that.
+    Hidden(ConfigAt, Vec<Bytes>),
     /// Paths of the checkout, each with what is in the way there.
     Paths(BTreeMap<TreePath, String>),
     /// What stood there before is nowhere any more.
@@ -81,6 +86,11 @@ impl NotBack {
             WhyNotBack::StillOn(at) => format!("{at}, which came with it, stays"),
             WhyNotBack::Changed => "it was changed since".to_owned(),
             WhyNotBack::Another => "another one stands there".to_owned(),
+            WhyNotBack::Hidden(_, before) => format!(
+                "an address in it had a password, which rwv doesn't keep, so what stands there \
+                 is left to whoever set it; before it was {}",
+                super::texts(before)
+            ),
             WhyNotBack::Paths(paths) => {
                 let paths = paths.iter().map(|(path, why)| format!("{path}: {why}"));
                 paths.collect::<Vec<_>>().join("; ")
@@ -286,6 +296,14 @@ fn file<C>(asking: &Snapshot<'_>, was: &OfFile) -> Judged<C> {
 
 fn part<C>(asking: &Snapshot<'_>, was: &OfPart) -> Judged<C> {
     let stands = asking.part_of(&was.sides.at)?;
+    let mut both = was.sides.from.iter().chain(&was.sides.to);
+    if let (PartAt::Config(at), true) = (&was.sides.at, both.any(Bytes::has_hidden)) {
+        let stands: Vec<_> = stands.iter().map(Bytes::hidden).collect();
+        return match stands == was.sides.from {
+            true => Ok(None),
+            false => Err(WhyNotBack::Hidden(at.clone(), was.sides.from.clone())),
+        };
+    }
     match &was.sides {
         sides if stands == sides.from => Ok(None),
         sides if stands == sides.to => goes(Change::Part(was.clone().reversed())),
@@ -706,6 +724,57 @@ mod tests {
                 ..
             }]
         ));
+    }
+
+    fn sets(weave: &Weave, at: &ConfigAt, value: &str) {
+        let args = ["config", "--replace-all", &at.key, value];
+        git(&weave.dir.join("a"), &args);
+    }
+
+    /// The setting's address had a password on the side that it says, or on both.
+    #[test]
+    fn a_password_that_rwv_does_not_keep_is_never_written_over_and_its_line_comes_first() {
+        let [old, new] = ["https://old@h/x", "https://new@h/y"];
+        let [plain, other] = ["https://h/x", "https://h/y"];
+        for (from, to, hides) in [
+            (old, new, "https://***@h/x"),
+            (old, other, "https://***@h/x"),
+            (plain, new, plain),
+        ] {
+            let (_dir, weave) = made();
+            let at = weave.key("a", "address");
+            sets(&weave, &at, from);
+            let plan = weave.plan(|draft| {
+                draft.sets(at.clone(), vec![Bytes(to.into())]);
+                draft.sets(weave.key("a", "beside"), vec![Bytes(b"set".to_vec())]);
+            });
+            write(&weave, &plan);
+            let theirs = "https://a-persons-own@h/y";
+            for stands in [to, theirs] {
+                sets(&weave, &at, stands);
+                let Err(NoneBack::For(not_back)) = undone(&weave) else {
+                    panic!("{from} to {to}, now {stands}: it goes back");
+                };
+                let [NotBack { why, .. }] = &not_back[..] else {
+                    panic!("{not_back:?}");
+                };
+                let expected = WhyNotBack::Hidden(at.clone(), vec![Bytes(hides.into())]);
+                assert_eq!(*why, expected);
+                assert_eq!(weave.values("a", "rwv.address"), [stands]);
+                assert_eq!(weave.values("a", "rwv.beside"), ["set"]);
+            }
+            let typed = if from == plain {
+                plain
+            } else {
+                "https://yet-another@h/x"
+            };
+            sets(&weave, &at, typed);
+            let undo = undone(&weave).unwrap();
+            assert_eq!(undo.changes().len(), 1, "{undo}");
+            write(&weave, &undo);
+            assert_eq!(weave.values("a", "rwv.address"), [typed]);
+            assert!(weave.values("a", "rwv.beside").is_empty());
+        }
     }
 
     #[test]
