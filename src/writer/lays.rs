@@ -181,7 +181,11 @@ impl Run<'_, '_> {
         let may_have =
             |store: &&PathBuf| claimed.is_none() || laid_in.contains(&StoreAt(store.to_path_buf()));
         for store in note.stores.iter().filter(may_have) {
-            match self.writer.untouched.waiting_in(&StoreAt(store.clone())) {
+            let at = StoreAt(store.clone());
+            if claimed.is_none() {
+                is_all &= self.clear_blank_in(&at);
+            }
+            match self.writer.untouched.waiting_in(&at) {
                 Ok(waiting) => {
                     for (record, lies) in waiting {
                         let at = CanonicalPath::of(&lies);
@@ -201,6 +205,19 @@ impl Run<'_, '_> {
                 self.clear_aside(&aside);
                 is_all &= matches!(disk::exists(&aside.new_texts()), Ok(false));
             }
+        }
+        is_all
+    }
+
+    /// Whether no record is left there that lost to a power cut all that leads from it.
+    /// Nobody can read the store until it's gone, and git leaves it, for it's locked.
+    fn clear_blank_in(&self, store: &StoreAt) -> bool {
+        let mut is_all = true;
+        for record in self.writer.untouched.blank_in(store).unwrap_or_default() {
+            let deleted = self
+                .effects
+                .make("delete the checkout", |by| disk::delete_record(by, &record));
+            is_all &= deleted.is_ok();
         }
         is_all
     }
@@ -662,6 +679,31 @@ mod tests {
             let (_, left, _) = write(&weave, &only_a_file(&weave));
             assert_eq!(left, []);
             assert_eq!(waiting(&weave), 0);
+        }
+    }
+
+    /// A HEAD may be all that leads to a commit of somebody's.
+    #[test]
+    fn a_record_that_lost_its_texts_goes_by_a_killed_runs_note_and_only_without_a_head() {
+        for (has_note, has_head) in [(true, false), (true, true), (false, false)] {
+            let (_dir, weave) = made();
+            let plan = makes(&weave, "../beside", &["b"]);
+            cut_short(&weave, &plan, "have the store keep a new checkout", 1);
+            let untouched = weave.writer().untouched;
+            let (record, _) = untouched.waiting_in(&weave.store("b")).unwrap().remove(0);
+            for name in ["gitdir", "HEAD", "commondir", "locked"] {
+                if name != "HEAD" || !has_head {
+                    std::fs::write(record.join(name), "").unwrap();
+                }
+            }
+            if !has_note {
+                notes(&weave)
+                    .iter()
+                    .for_each(|note| std::fs::remove_file(note).unwrap());
+            }
+            write(&weave, &only_a_file(&weave));
+            let is_gone = has_note && !has_head;
+            assert_eq!(record.exists(), !is_gone, "{has_note} {has_head}");
         }
     }
 

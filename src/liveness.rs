@@ -452,7 +452,7 @@ pub(crate) fn claim_is_nobodys(body: &[u8]) -> bool {
 }
 
 /// A filesystem may keep a file's length and lose what was in it.
-fn has_no_text(body: &[u8]) -> bool {
+pub(crate) fn has_no_text(body: &[u8]) -> bool {
     body.iter().all(|byte| *byte == 0)
 }
 

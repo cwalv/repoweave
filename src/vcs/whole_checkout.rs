@@ -91,6 +91,10 @@ pub trait WholeCheckouts {
     /// Every record in `store` of a checkout in the folder of some run, with that
     /// place.
     fn waiting_in(&self, store: &StoreAt) -> Result<Vec<(PathBuf, PathBuf)>, VcsError>;
+
+    /// Every record in `store` that a power cut left without a word of where its
+    /// checkout is and of what that is at.
+    fn blank_in(&self, store: &StoreAt) -> Result<Vec<PathBuf>, VcsError>;
 }
 
 /// Makes linked checkouts in folders of a run's own and leads them on. Which of

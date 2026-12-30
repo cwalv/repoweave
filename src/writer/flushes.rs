@@ -704,14 +704,16 @@ pub(super) mod tests {
         std::fs::set_permissions(at, had).unwrap();
     }
 
-    /// Whether `plan` came as far as the cut. Then the power went, with the texts at
-    /// `empties` too, and the next command has brought all to one side.
+    /// `None` where `plan` got through before the cut. Else the power went, with the
+    /// texts at `empties` too, and the next command has brought all to one side. It
+    /// answers how many locks a person had to remove for it, which git leaves so too:
+    /// only before an entry stands, and each named.
     pub(in crate::writer) fn ends_on_one_side(
         weave: &Weave,
         plan: &Plan,
         cut: Cut,
         empties: &[PathBuf],
-    ) -> bool {
+    ) -> Option<usize> {
         let sees = InOrder::new(weave, plan);
         sees.cut.set(Some(cut));
         let through = Cell::new(false);
@@ -722,7 +724,7 @@ pub(super) mod tests {
             through.set(write.is_ok());
         });
         if through.get() {
-            return false;
+            return None;
         }
         while !weave.left_by_git().is_empty() {
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -732,8 +734,22 @@ pub(super) mod tests {
             assert!(!std::fs::read(at).unwrap().is_empty(), "{cut:?}: {at:?}");
             rewrite(at, b"");
         }
-        let next = weave.next(&weave.writer());
+        let mut removed = 0;
+        let mut next = weave.next(&weave.writer());
+        while let (Stands::NotYet, Err(why)) = (sees.stands.get(), &next.this) {
+            let is_named = |lock: &PathBuf| why.to_string().contains(lock.to_str().unwrap());
+            let lock = weave.left_by_git().into_iter().find(is_named);
+            let lock = lock.unwrap_or_else(|| panic!("{cut:?}: {why}"));
+            assert!(
+                ["index.lock", "config.lock"].contains(&&*name(&lock)),
+                "{lock:?}"
+            );
+            std::fs::remove_file(lock).unwrap();
+            removed += 1;
+            next = weave.next(&weave.writer());
+        }
         assert!(next.this.is_ok(), "{cut:?}: {next:?}");
+        assert_eq!(weave.left_by_git(), Vec::<PathBuf>::new(), "{cut:?}");
         let sides = weave.sides_of(plan.changes());
         let is_one = sides.iter().all(|side| *side == sides[0]);
         assert!(
@@ -741,7 +757,7 @@ pub(super) mod tests {
             "{cut:?}: {sides:?}"
         );
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{cut:?}");
-        true
+        Some(removed)
     }
 
     #[test]
@@ -753,7 +769,7 @@ pub(super) mod tests {
         let index = weave.store("a").0.join("worktrees/member/index");
         let plan = weave.plan_of_all(&[Kind::Checkout]);
         let cut = Cut::After("put git's file in its place", 1);
-        assert!(ends_on_one_side(&weave, &plan, cut, &[index]));
+        assert_eq!(ends_on_one_side(&weave, &plan, cut, &[index]), Some(0));
         let staged = git(&member, &["diff", "--cached", "--name-only"]);
         assert_eq!(staged, "marked");
     }
@@ -829,10 +845,8 @@ pub(super) mod tests {
         ] {
             let (_dir, weave) = made();
             let plan = weave.plan_of_all(&[kind]);
-            assert!(
-                ends_on_one_side(&weave, &plan, cut, &[]),
-                "{kind:?}: {cut:?}"
-            );
+            let removed = ends_on_one_side(&weave, &plan, cut, &[]);
+            assert_eq!(removed, Some(0), "{kind:?}: {cut:?}");
         }
     }
 

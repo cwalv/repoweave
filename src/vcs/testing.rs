@@ -762,6 +762,10 @@ impl crate::vcs::WholeCheckouts for FakeVcs {
         unsupported("recorded_at")
     }
 
+    fn blank_in(&self, _store: &crate::whose::change::StoreAt) -> Result<Vec<PathBuf>, VcsError> {
+        unsupported("blank_in")
+    }
+
     fn waiting_in(
         &self,
         _store: &crate::whose::change::StoreAt,

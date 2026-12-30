@@ -196,6 +196,14 @@ is changed anew. An empty `refs/rwv/entries/log` is set from its own log, or beg
 A claim without a text is nobody's, which counts where a filesystem has no locks and a
 claim is judged by what it says.
 
+A power cut before an entry stands can leave two things without their text. The record
+that git made for a new checkout may have lost its texts: the next command
+that ends the note takes it away, where neither its `gitdir` nor its `HEAD` says
+anything. And a lock on an index that rwv had laid may have lost what says that it's
+rwv's. It looks like git's own then, so it stays, as one that git leaves does. The next
+command that needs it stops and names the file, which can be removed once no git runs
+there.
+
 ## Refs
 
 Every ref rwv writes is below `refs/rwv/` and in a namespace of `RwvRef`

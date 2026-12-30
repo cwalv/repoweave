@@ -6,6 +6,7 @@ use super::{
 };
 use crate::git::untouched::{branch_in, checkout_state, output, record_of, stores, tips_of};
 use crate::git::{commondir_target, module_stores, VcsError};
+use crate::liveness::has_no_text;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
     AtCheckout, Bit, CheckoutSeen, CommitId, GoneRecord, LinkText, OnCommit, RawRefName, StoreSeen,
@@ -200,6 +201,20 @@ impl WholeCheckouts for GitVcs {
             }
         }
         Ok(waiting)
+    }
+
+    /// Git writes the two one after the other, so of one that it's at work on they
+    /// aren't both there without a text. Where refs are in tables, what the checkout is
+    /// at is told there.
+    fn blank_in(&self, store: &StoreAt) -> Result<Vec<PathBuf>, VcsError> {
+        let records = entries_of(&store.0.join("worktrees"))?;
+        let records = records.into_iter().map(|entry| entry.path());
+        let is_blank = |file: PathBuf| std::fs::read(file).is_ok_and(|text| has_no_text(&text));
+        let blank = records.filter(|record| {
+            let all = [LEADS_BACK, "HEAD"].map(|name| record.join(name));
+            all.into_iter().all(is_blank) && !record.join("reftable").exists()
+        });
+        Ok(blank.collect())
     }
 }
 
