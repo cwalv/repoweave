@@ -17,6 +17,7 @@ use crate::views::Views;
 use crate::whose::change::{BranchAt, ConfigAt, RefAt, RemoteBranchAt, StoreAt, Thing};
 use crate::whose::removal::{store_at, Asked, Judged, Removal, Said};
 use crate::workspace::{project_dir, spelled_here, WeaveRoot};
+use crate::workweave_index::IndexHeld;
 use crate::writer::afterwards::Did;
 use crate::writer::{Became, Ended, Typed};
 use std::cell::{Cell, RefCell};
@@ -149,7 +150,7 @@ impl<'a> Rule<'a> {
         for repo in &deletes.unlanded {
             args.extend(["--delete-remote-unlanded".to_owned(), repo.to_string()]);
         }
-        written(of.primary, &self.repos[0].store, args, look)
+        written((of.primary, of.project), &self.repos[0].store, args, look)
     }
 
     fn named(&self) -> (&Path, &ProjectName, &BranchName) {
@@ -728,17 +729,19 @@ fn record_goes(
     ))
 }
 
-/// Have what `look` plans written, as the command `args` of the verb.
+/// Have what `look` plans written, as the command `args` of the verb. All who
+/// change the records of the project's branches this way wait for each other, but
+/// for no remote.
 fn written<T>(
-    primary: &Path,
+    (primary, project): (&Path, &ProjectName),
     kept_in: &StoreAt,
     args: Vec<String>,
     look: &dyn Fn(&Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T>,
 ) -> anyhow::Result<(T, Option<Ended>)> {
     let vcs = project_vcs();
     let root = WeaveRoot::of(primary);
-    let writer =
-        crate::open_entries::writer(root, vcs.as_ref(), &crate::writer::effects::Unwatched);
+    let held = IndexHeld::from_now(primary, project)?;
+    let writer = crate::open_entries::writer(root, vcs.as_ref(), &held);
     let typed = Typed {
         verb: "branch delete".to_owned(),
         args,
@@ -791,7 +794,8 @@ pub(crate) fn drop_record_alone(
         }
         Ok(gone)
     };
-    let ((dropped, began), _) = written(primary, &store, vec![branch.to_string()], &look)?;
+    let ((dropped, began), _) =
+        written((primary, project), &store, vec![branch.to_string()], &look)?;
     began.iter().for_each(|began| eprintln!("{began}"));
     Ok(dropped)
 }

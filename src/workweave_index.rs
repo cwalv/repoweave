@@ -47,8 +47,10 @@ use crate::refusal::RefusalKind;
 use crate::state_file::{StateFile, StatePath};
 use crate::vcs::project_vcs;
 use crate::workspace::project_dir;
+use crate::writer::effects::Watch;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -503,6 +505,10 @@ pub fn write(claim: &IndexClaim, index: &WorkweaveIndex) -> anyhow::Result<()> {
 ///
 /// A crash between acquisition and release leaves a file that the next
 /// claimant takes over: the claim is a lock the kernel drops with the process.
+///
+/// Whoever takes both takes this claim before the writer's own. A deletion of
+/// branches takes it, so whoever holds it already can't call one: it would wait
+/// for itself.
 #[derive(Debug)]
 pub struct IndexClaim {
     primary_root: PathBuf,
@@ -576,6 +582,27 @@ impl IndexClaim {
             Err(crate::durable_file::ClaimError::Io(e)) => Err(anyhow::Error::new(e)
                 .context(format!("failed to claim the workweave index at {path}"))),
         }
+    }
+}
+
+/// The claim, held from before the writer looks until what comes after its
+/// writing begins, so that others who change the project's branch records wait.
+pub(crate) struct IndexHeld(RefCell<Option<IndexClaim>>);
+
+impl IndexHeld {
+    pub(crate) fn from_now(primary_root: &Path, project: &ProjectName) -> anyhow::Result<Self> {
+        let claim = IndexClaim::acquire(primary_root, project)?;
+        Ok(Self(RefCell::new(Some(claim))))
+    }
+}
+
+impl Watch for IndexHeld {
+    fn before(&self, _: usize, _: &str, _: &[u32]) {}
+
+    fn after(&self, _: usize) {}
+
+    fn let_go(&self) {
+        self.0.take();
     }
 }
 

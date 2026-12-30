@@ -1417,6 +1417,107 @@ fn a_deletion_killed_once_the_remotes_answered_is_ended_by_the_same_line() {
     assert!(!doctor.contains("feat"), "{doctor}");
 }
 
+fn index_claim_of(ws: &Path) -> PathBuf {
+    common::index_file_of(project_dir(ws)).with_extension("lock")
+}
+
+/// Run `lines` at once, each of which has to wait for whoever writes the project's
+/// index or its records, and all of which then end well.
+#[cfg(feature = "test-pause")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test acting as the process that holds the lock another rwv meets"
+)]
+fn wait_for_the_index_and_end(w: &common::PushWorkspace, lines: &[&[&str]]) {
+    use std::process::Stdio;
+    let claim = index_claim_of(&w.workspace);
+    let holder = std::fs::File::create_new(&claim).unwrap();
+    holder.try_lock().unwrap();
+    let trace = |i: usize| w._tmp.path().join(format!("{i}.trace"));
+    let traces: Vec<PathBuf> = (0..lines.len()).map(trace).collect();
+    let spawned = lines.iter().zip(&traces).map(|(line, trace)| {
+        let mut rwv = common::rwv_std();
+        rwv.args(*line).current_dir(&w.workspace);
+        rwv.env(common::pause::TRACE_VARIABLE, trace);
+        rwv.stdout(Stdio::piped()).stderr(Stdio::piped());
+        rwv.spawn().unwrap()
+    });
+    let mut children: Vec<_> = spawned.collect();
+
+    let waited = common::pause::until_each_passes(&mut children, &traces, "claim-held");
+    std::fs::remove_file(&claim).unwrap();
+    drop(holder);
+
+    let ended = children
+        .into_iter()
+        .map(|it| it.wait_with_output().unwrap());
+    let ended: Vec<_> = ended.collect();
+    if let Err(i) = waited {
+        panic!("{:?} waited for nobody: {}", lines[i], describe(&ended[i]));
+    }
+    for (line, out) in lines.iter().zip(&ended) {
+        assert!(out.status.success(), "{line:?}: {}", describe(out));
+    }
+}
+
+#[test]
+#[cfg(feature = "test-pause")]
+fn three_deletes_at_once_wait_for_each_other_and_all_end() {
+    let w = weave(&[LIB]);
+    let names = ["one", "two", "three"];
+    for name in names {
+        feature_branch(&w, name, &[LIB]);
+    }
+
+    let lines = names.map(|name| ["branch", "delete", name]);
+    let lines: Vec<&[&str]> = lines.iter().map(|line| &line[..]).collect();
+    wait_for_the_index_and_end(&w, &lines);
+
+    for name in names {
+        assert!(!recorded(&w.workspace, name), "{name}");
+        assert!(!has_branch(&w.workspace.join(LIB), name), "{name}");
+    }
+}
+
+#[test]
+#[cfg(feature = "test-pause")]
+fn a_workweave_delete_beside_a_branch_delete_waits_for_it_and_both_end() {
+    let w = weave(&[LIB]);
+    let seat = create_workweave(&w.workspace, "seat");
+    feature_branch(&w, "feat", &[LIB]);
+
+    let lines: [&[&str]; 2] = [
+        &["branch", "delete", "feat"],
+        &["workweave", "delete", "seat"],
+    ];
+    wait_for_the_index_and_end(&w, &lines);
+
+    assert!(!seat.exists());
+    for name in ["feat", &minted("seat")] {
+        assert!(!recorded(&w.workspace, name), "{name}");
+        assert!(!has_branch(&w.workspace.join(LIB), name), "{name}");
+    }
+}
+
+#[test]
+fn nobody_waits_for_the_remote_that_a_delete_asks() {
+    let w = weave(&[LIB]);
+    feature_branch(&w, "feat", &[LIB]);
+    common::git_in(w.workspace.join(LIB), &["push", "-q", "origin", "feat"]);
+    let hook = bare_of(&w, LIB).join("hooks/update");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let claim = index_claim_of(&w.workspace);
+    let refuses = format!("#!/bin/sh\n[ ! -e '{}' ]\n", claim.display());
+    common::write_executable(&hook, refuses);
+
+    succeed(
+        &["branch", "delete", "feat", "--delete-remote"],
+        &w.workspace,
+    );
+
+    assert!(!bare_has(bare_of(&w, LIB), "feat") && !recorded(&w.workspace, "feat"));
+}
+
 /// "Landed on `T`'s remote-tracking branch" reads `T`'s upstream: a
 /// colleague's remote whose `main` holds the work does not make it landed.
 #[test]

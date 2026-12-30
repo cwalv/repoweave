@@ -40,6 +40,13 @@ project clone's shared directory, not in the project's working tree. The primary
 and every workweave of a project write the one index from different checkouts,
 so the claim has to be the one file they all reach, which that directory is.
 
+A deletion of branches holds that claim too (`IndexHeld` in
+`src/workweave_index.rs`), from before its plan looks until the plan is written:
+the records of all the project's branches are one ref, so each of several
+deletions at once would find the records moved by another. It lets go before it
+asks a remote to delete, and takes the claim again for each plan after that.
+Nobody who holds the claim calls a deletion.
+
 Readers of these records take no claim, as git's readers take no
 `index.lock`: the claim serializes writers, and write-then-rename is all a
 reader needs. Windows will not rename onto a file while any handle to it is
