@@ -556,6 +556,10 @@ impl CheckoutOps for GitCheckout {
         GitVcs::tracked_in(&self.dir)
     }
 
+    fn reports_edits(&self) -> Result<bool, VcsError> {
+        super::view::reports_edits(&self.dir)
+    }
+
     fn recorded_paths(&self) -> Result<std::collections::BTreeSet<String>, VcsError> {
         let listing = GitVcs::run_with_stdin(["ls-files", "-z"], &self.dir, &[])?;
         Ok(super::nul_terminated_fields(&listing).into_iter().collect())

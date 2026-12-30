@@ -2101,11 +2101,9 @@ fn parent_leftovers(
         if views.handle(vcs.as_ref(), &dir).is_err() {
             continue;
         }
-        match views.checkout(vcs.as_ref(), &dir) {
-            Ok(seen) if seen.reports_edits() => {
-                held.push(format!("{path} (uncommitted changes)"));
-            }
-            Ok(_) => {}
+        match views.reports_edits(vcs.as_ref(), &dir) {
+            Ok(true) => held.push(format!("{path} (uncommitted changes)")),
+            Ok(false) => {}
             Err(e) => held.push(unread(path, e)),
         }
     }

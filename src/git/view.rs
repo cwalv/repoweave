@@ -80,6 +80,10 @@ pub(super) fn read(at: &Layout) -> Result<CheckoutView, VcsError> {
     })
 }
 
+pub(super) fn reports_edits(dir: &Path) -> Result<bool, VcsError> {
+    Ok(!status(dir)?.records.is_empty())
+}
+
 /// The branch named by the newest switch in the checkout's `HEAD` log, as
 /// git's `@{-1}` reads it.
 fn branch_left(at: &Layout, reftable: bool) -> Result<Option<RawRefName>, VcsError> {

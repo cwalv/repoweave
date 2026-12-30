@@ -480,6 +480,9 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// files as they stand, and read the checkout after.
     fn stage(&self, staging: Staging<'_>) -> Result<CheckoutView, VcsError>;
 
+    /// [`CheckoutView::reports_edits`], without reading the rest of the view.
+    fn reports_edits(&self) -> Result<bool, VcsError>;
+
     /// Every tracked file the checkout records, with its kind, read from the
     /// record alone: no file's attributes or content are read, so the cost
     /// is the size of the record. A path mid-merge records no single content

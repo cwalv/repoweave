@@ -133,6 +133,18 @@ impl Views {
         }
     }
 
+    /// Whether the VCS reports an edit in the checkout at `dir`: what
+    /// [`CheckoutView::reports_edits`] answers, read alone where this verb
+    /// does not hold the view.
+    pub fn reports_edits(&self, vcs: &dyn Vcs, dir: &Path) -> Result<bool, VcsError> {
+        let mut held = self.lock();
+        let checkout = held.checkout(vcs, dir)?;
+        match &checkout.seen {
+            Seen::Read(view) => Ok(view.reports_edits()),
+            Seen::Unread | Seen::AtRest(_) | Seen::Written(_) => checkout.handle.reports_edits(),
+        }
+    }
+
     /// Where HEAD stands in the checkout at `dir` where it is at rest, read
     /// without its edits; `None` where it is not, or where this verb already
     /// holds the whole view.

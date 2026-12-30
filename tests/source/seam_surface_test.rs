@@ -271,6 +271,10 @@ const SEAM: &[Trait] = &[
                 Extra("what a checkout writes for each tracked file, which settling and placing read"),
             ),
             (
+                "reports_edits",
+                Extra("whether there is an edit at all, without what a view says of each"),
+            ),
+            (
                 "recorded_paths",
                 Extra("which paths a checkout tracks, those mid-merge too, without its edits"),
             ),
