@@ -64,14 +64,17 @@ impl LiveDeclarations {
         Ok(live)
     }
 
-    /// Take in what the branches of `project` declare, where `seen` has them.
+    /// Take in what the branches of `project` declare, where `seen` has them. The
+    /// one that holds the records is no weave branch.
     pub(crate) fn take(
         &mut self,
         project: &ProjectName,
         store: &Store,
         seen: &StoreView,
     ) -> anyhow::Result<()> {
-        let tips = seen.branch_tips();
+        let records = project_vcs().project_store().map(|it| it.records_branch());
+        let mut tips = seen.branch_tips();
+        tips.retain(|tip| Some(tip.branch.name().as_str()) != records);
         let at: Vec<crate::vcs::ContentAt<'_>> =
             tips.iter().map(|tip| tip.tip.id().into()).collect();
         let read = store.history().texts_in_each(&at, Manifest::FILE_NAME)?;
