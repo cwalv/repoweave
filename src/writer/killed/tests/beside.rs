@@ -4,9 +4,10 @@
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::*;
+    use crate::plan::linked::On;
     use crate::plan::{Commit, NewCommit, PlannedTree};
-    use crate::vcs::{OnDisk, Stands, Tracked, TreeId, WriteBit};
-    use crate::whose::change::CheckoutAt;
+    use crate::vcs::{OnDisk, RawRefName, Stands, Tracked, TreeId, WriteBit};
+    use crate::whose::change::{BranchAt, CheckoutAt};
 
     /// The first is what a commit has. Of each file, what the person staged of
     /// theirs and what they have in the file.
@@ -136,7 +137,7 @@ pub(super) mod tests {
         weave: &Weave,
         ends: [&str; 2],
     ) -> Result<(), NotWritten> {
-        let at = weave.stands("b", "refs/heads/main").unwrap();
+        let at = git(&weave.dir.join("b"), &["rev-parse", "HEAD"]);
         let is_at = |name: &&str| weave.commit("b", name).as_str() == at;
         let name = ends.into_iter().find(is_at).unwrap();
         for to in [format!("swept-{name}"), name.to_owned()] {
@@ -146,6 +147,65 @@ pub(super) mod tests {
             weave.writer().write(&plan, &weave.typed("other")).this?;
         }
         Ok(())
+    }
+
+    /// What the commit "start" has besides, each with what the person has there,
+    /// which git doesn't track.
+    const BESIDES: [(&str, &str, &str); 2] = [
+        ("generated", "generated", "generated"),
+        (
+            "noted",
+            "ours = 1\n\n\n\nedited = 0",
+            "ours = 1\n\n\n\nedited = 1",
+        ),
+    ];
+
+    /// As [`make`], with a commit "start" on top of rwv's change.
+    pub(in super::super) fn make_start(weave: &Weave) {
+        let b = make(weave);
+        let theirs = FILES.map(|(path, _)| (path, std::fs::read(b.join(path)).unwrap()));
+        let index = std::fs::read(b.join(".git/index")).unwrap();
+        git(&b, &["reset", "-q", "--hard", "refs/x/ours"]);
+        for (path, text, _) in BESIDES {
+            std::fs::write(b.join(path), text).unwrap();
+        }
+        git(&b, &["add", "."]);
+        git(&b, &["commit", "-q", "-m", "start"]);
+        git(&b, &["update-ref", "refs/x/start", "HEAD"]);
+        make_swept(&b, "start");
+        git(&b, &["reset", "-q", "--hard", "refs/x/committed"]);
+        std::fs::write(b.join(".git/index"), index).unwrap();
+        for (path, text) in theirs {
+            std::fs::write(b.join(path), text).unwrap();
+        }
+        for (path, _, text) in BESIDES {
+            std::fs::write(b.join(path), text).unwrap();
+        }
+        list(weave);
+    }
+
+    /// To a new branch at "start". The edit in "edited" makes room for what that
+    /// has, and every other stays.
+    pub(in super::super) fn switches(weave: &Weave, draft: &mut Draft<CommitId>) {
+        let at = CheckoutAt(weave.dir.join("b"));
+        let mut otherwise = otherwise(&at.0);
+        otherwise.comes_to.remove(&"edited".into());
+        for (path, text, theirs) in BESIDES {
+            let stands = |index| Stands {
+                index,
+                file: tracked(&at.0, theirs).map(OnDisk::Recorded),
+            };
+            otherwise.taken_up.insert(path.into(), stands(None));
+            if text != theirs {
+                let then = stands(tracked(&at.0, text));
+                otherwise.comes_to.insert(path.into(), then);
+            }
+        }
+        let store = weave.store("b");
+        let branch = RawRefName::new("new");
+        let on = On::New(BranchAt { store, branch }, weave.commit("b", "start"));
+        let leaves = weave.head_of(&at, "b");
+        draft.switches_otherwise(at, leaves, on, WriteBit::Writable, otherwise);
     }
 
     fn made() -> (tempfile::TempDir, Weave, PathBuf) {
@@ -199,6 +259,69 @@ pub(super) mod tests {
                 undone_everywhere(template, BESIDE, dies);
             }
         });
+    }
+
+    #[test]
+    fn a_switch_takes_a_persons_files_along_or_keeps_them_and_goes_back() {
+        let dir = crate::tempdir().unwrap();
+        let weave = Weave::make(&dir.path().join("weave"), &[]);
+        make_start(&weave);
+        let b = weave.dir.join("b");
+        let paths = ["both", "edited", "staged", "generated", "noted"];
+        let texts = || paths.map(|path| std::fs::read_to_string(b.join(path)).unwrap());
+        let (before, had) = (theirs(&b), texts());
+        assert_eq!(
+            before[2],
+            "MM both\n M edited\nM  staged\n?? generated\n?? noted"
+        );
+        let plan = weave.plan(|draft| switches(&weave, draft));
+        let writer = weave.writer();
+        writer.write(&plan, &weave.typed("write")).this.unwrap();
+        let on = || git(&b, &["rev-parse", "--abbrev-ref", "HEAD"]);
+        assert_eq!(on(), "new");
+        assert_eq!(theirs(&b)[2], "MM both\n M noted\nM  staged");
+        let [both, _, staged, generated, noted] = had.clone();
+        let ours = |text: &str| with(OURS, text);
+        let now = [
+            ours(&both),
+            ours(COMMITTED),
+            ours(&staged),
+            generated,
+            noted,
+        ];
+        assert_eq!(texts(), now);
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+
+        let kept = writer.finished(&weave.store("a")).unwrap();
+        let kept = kept[0].as_ref().unwrap();
+        assert_eq!(kept.changes(), plan.changes());
+        let undo = writer.taking_back(kept).unwrap();
+        writer.write(&undo, &weave.typed("undo")).this.unwrap();
+        assert_eq!(on(), "main");
+        assert_eq!((theirs(&b), texts()), (before, had));
+        assert_eq!(weave.stands("b", "refs/heads/new"), None);
+    }
+
+    fn switches_killed(ends: impl Fn(&Weave, Dies)) {
+        in_files(|template| {
+            make_start(template);
+            for dies in [Dies::Rwv, Dies::GitToo] {
+                ends(template, dies);
+            }
+        });
+    }
+
+    #[test]
+    fn a_switch_with_a_persons_files_killed_anywhere_ends_on_its_branch() {
+        switches_killed(|template, dies| {
+            let stopped = killed_everywhere(template, GOES_WITH_THEIRS, dies);
+            assert!(stopped > 20, "{stopped} effects");
+        });
+    }
+
+    #[test]
+    fn a_switch_with_a_persons_files_killed_anywhere_on_the_way_back_is_undone_whole() {
+        switches_killed(|template, dies| undone_everywhere(template, GOES_WITH_THEIRS, dies));
     }
 
     #[test]

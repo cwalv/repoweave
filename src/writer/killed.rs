@@ -67,6 +67,7 @@ mod tests {
     const FOLLOWS: &str = "follows";
     const BESIDE: &str = "beside";
     const UNTRACKED: &str = "untracked";
+    const GOES_WITH_THEIRS: &str = "goes to a branch with theirs";
     const FOLDERS: &str = "folders";
     const KEPT_OUT: &str = "kept out";
     const INDEX_ALONE: &str = "index alone";
@@ -337,6 +338,9 @@ mod tests {
         if name == UNTRACKED {
             return weave.plan(|draft| beside::tests::untracks(weave, draft));
         }
+        if name == GOES_WITH_THEIRS {
+            return weave.plan(|draft| beside::tests::switches(weave, draft));
+        }
         if name == BESIDE_THE_WEAVE {
             return weave.plan(|draft| laid::tests::makes(weave, draft));
         }
@@ -598,6 +602,7 @@ mod tests {
                     FOLLOWS,
                     BESIDE,
                     UNTRACKED,
+                    GOES_WITH_THEIRS,
                     INDEX_ALONE,
                     FILE_ALONE,
                     LONE,
@@ -619,6 +624,7 @@ mod tests {
                             goes(["committed", "ours"])
                         }
                         UNTRACKED => goes(["committed", "untracked"]),
+                        GOES_WITH_THEIRS => goes(["committed", "start"]),
                         FOLLOWS => goes(["straight", FOLLOWS]),
                         plan if plan.starts_with(SWITCHED) => {
                             switched::tests::goes_and_comes(&self.weave, plan)

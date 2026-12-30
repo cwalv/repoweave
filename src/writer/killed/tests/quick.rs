@@ -108,6 +108,18 @@ mod tests {
         of_the_kind(Kind::Linked);
     }
 
+    #[test]
+    fn a_switch_with_a_persons_files_killed_at_a_few_effects_on_and_back_ends_on_one_side() {
+        in_files(|template| {
+            beside::tests::make_start(template);
+            killed_at_a_few(template, GOES_WITH_THEIRS);
+            for n in [7, 14, 21] {
+                let is_killed = undone_once(template, GOES_WITH_THEIRS, Dies::Rwv, n);
+                assert!(is_killed, "{n}");
+            }
+        });
+    }
+
     /// By a kill as it's laid too, which is most of the time it takes.
     #[test]
     fn a_root_beside_the_weave_killed_at_a_few_effects_is_whole_or_not_there() {

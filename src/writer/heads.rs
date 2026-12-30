@@ -208,8 +208,8 @@ pub(super) mod tests {
     use super::*;
     use crate::plan::linked::{NewCheckout, On};
     use crate::plan::snapshot::Snapshot;
-    use crate::plan::{Change, Draft, HeadAt, Plan, Planned, WhyNot};
-    use crate::vcs::{CommitId, RawRefName, WriteBit};
+    use crate::plan::{Change, Draft, HeadAt, Otherwise, Plan, Planned, WhyNot};
+    use crate::vcs::{CommitId, RawRefName, Tracked, WriteBit};
     use crate::whose::change::StoreAt;
     use crate::writer::effects::Watch;
     use crate::writer::on_disk::sample::{git, made, Weave};
@@ -665,6 +665,47 @@ pub(super) mod tests {
         now.why_not(&stage.at, &|draft: &mut Draft<CommitId>| {
             draft.switches(stage.at.clone(), leaves.clone(), on.clone(), Writable);
         })
+    }
+
+    fn planned_otherwise(
+        weave: &Weave,
+        stage: &Stage,
+        to: &str,
+        otherwise: &Otherwise,
+    ) -> Result<Plan, String> {
+        let planned = crate::plan::planned(&weave.writer().snapshot(), &|_, mut draft| {
+            draft.switches_otherwise(
+                stage.at.clone(),
+                stage.branch(OWN),
+                On::New(stage.branch("new"), stage.commit(to)),
+                Writable,
+                otherwise.clone(),
+            );
+            Ok(Planned::Plan(draft))
+        });
+        match planned.unwrap() {
+            Planned::Plan(plan) => Ok(plan),
+            Planned::Refused(why) => Err(why),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_file_does_not_come_to_be_in_conflict_where_the_checkout_switches() {
+        let (_dir, weave) = made();
+        let stage = Stage::of(&weave, false);
+        stage.set(Way::ToANewOne);
+        let text = |name: &str| {
+            let id = git(&stage.at.0, &["rev-parse", &format!("{name}:changes")]);
+            let mode = "100644".to_owned();
+            Some(Tracked { mode, id })
+        };
+        let otherwise = Otherwise {
+            conflicts: [("changes".into(), [text(OWN), text(OWN), text(OTHER)])].into(),
+            ..Otherwise::default()
+        };
+        let said = planned_otherwise(&weave, &stage, OTHER, &otherwise).unwrap_err();
+        assert!(said.contains("it switches, and rwv can't"), "{said}");
     }
 
     #[test]

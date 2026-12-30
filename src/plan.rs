@@ -346,19 +346,22 @@ impl<C> OfCheckout<C> {
         texts.filter(|text| !text.is_submodule())
     }
 
-    /// Why it can't be written where it stays on its commit: nobody merged
-    /// anything there that could be in conflict.
+    /// Why it can't be written where it stays on its commit or switches: nobody
+    /// merged anything there that could be in conflict, and one that switched isn't
+    /// led back while something is.
     fn conflicts_alone(&self) -> Option<String>
     where
         C: PartialEq,
     {
         let is_in_conflict = |[_, to]: &[Place; 2]| matches!(to, Place::InConflict { .. });
         let stays = self.head.from.commit == self.head.to.commit;
-        let conflicts = stays && self.paths.values().any(is_in_conflict);
-        conflicts.then(|| {
-            "it stays on its commit, and rwv can't have a file there come to be in conflict"
-                .to_owned()
-        })
+        let why = match stays {
+            _ if self.switches() => "it switches",
+            true => "it stays on its commit",
+            false => return None,
+        };
+        let conflicts = self.paths.values().any(is_in_conflict);
+        conflicts.then(|| format!("{why}, and rwv can't have a file there come to be in conflict"))
     }
 }
 
@@ -1056,7 +1059,7 @@ enum Leads<C> {
     Ref(RefAt, Option<C>),
     File(FileAt, Comes),
     Checkout(CheckoutAt, HeadAt, C, WriteBit, Otherwise, Vec<By<C>>),
-    Switch(CheckoutAt, HeadAt, On, WriteBit),
+    Switch(CheckoutAt, HeadAt, On, WriteBit, Otherwise),
     Part(PartAt, Vec<Bytes>),
     Clone(Goes),
     Linked(Linking),
@@ -1150,7 +1153,21 @@ impl<C: LeadsTo> Draft<C> {
     /// [`moves`](Self::moves) beside it. That it may leave a commit no branch has is
     /// for the planner to see, by [`why_not`](Snapshot::why_not).
     pub fn switches(&mut self, at: CheckoutAt, leaves: impl Into<HeadAt>, on: On, bit: WriteBit) {
-        self.leads.push(Leads::Switch(at, leaves.into(), on, bit));
+        self.switches_otherwise(at, leaves, on, bit, Otherwise::default());
+    }
+
+    /// As [`switches`](Self::switches), but for the paths that `otherwise` names.
+    /// What it names is in the store already, and none of it comes to be in conflict.
+    pub fn switches_otherwise(
+        &mut self,
+        at: CheckoutAt,
+        leaves: impl Into<HeadAt>,
+        on: On,
+        bit: WriteBit,
+        otherwise: Otherwise,
+    ) {
+        let leads = Leads::Switch(at, leaves.into(), on, bit, otherwise);
+        self.leads.push(leads);
     }
 
     /// Have the key say `to` in the store's own config, one value after the
@@ -1390,13 +1407,15 @@ fn following<C: LeadsTo>(
                 said.insert(it.at.clone(), by);
                 (Change::Checkout(it), stays)
             }
-            Leads::Switch(at, leaves, on, bit) => match switched(asking, &at, &leaves, &on)? {
-                Ok(it) => (Change::Checkout(OfCheckout { bit, ..it }), false),
-                Err(why) => {
-                    let at = snapshot::checkout_named(&at);
-                    return Ok(Planned::Refused(format!("{at}: {why}")));
+            Leads::Switch(at, leaves, on, bit, otherwise) => {
+                match switched(asking, &at, &leaves, &on, &otherwise)? {
+                    Ok(it) => (Change::Checkout(OfCheckout { bit, ..it }), false),
+                    Err(why) => {
+                        let at = snapshot::checkout_named(&at);
+                        return Ok(Planned::Refused(format!("{at}: {why}")));
+                    }
                 }
-            },
+            }
             Leads::Part(at, to) => {
                 let at = at.named();
                 let from = asking.part_of(&at)?;
@@ -1609,7 +1628,7 @@ fn branches_made_for<C: LeadsTo>(leads: &[Leads<C>], clones: &[Goes]) -> Vec<Lea
         stores.any(|of| of == snapshot::folder_named(&store.0))
     };
     let made = leads.iter().filter_map(|leads| match leads {
-        Leads::Switch(_, _, On::New(branch, commit) | On::Forward(branch, commit), _)
+        Leads::Switch(_, _, On::New(branch, commit) | On::Forward(branch, commit), _, _)
         | Leads::Linked(Linking::Makes(NewCheckout {
             on: On::New(branch, commit),
             ..
@@ -1738,6 +1757,7 @@ fn switched<C: LeadsTo>(
     at: &CheckoutAt,
     leaves: &HeadAt,
     on: &On,
+    otherwise: &Otherwise,
 ) -> Result<Result<OfCheckout<C>, String>, Unread> {
     let at = snapshot::checkout_named(at);
     let leaves = snapshot::head_named(leaves);
@@ -1764,7 +1784,7 @@ fn switched<C: LeadsTo>(
         return Ok(Err(why));
     }
     let ends = [leaves.with(from), to.with(commit)];
-    taken_there(asking, at, store, ends, &Otherwise::default())
+    taken_there(asking, at, store, ends, otherwise)
 }
 
 /// What takes the checkout from the one end to the other, where nothing in it is
