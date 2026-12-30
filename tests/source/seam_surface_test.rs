@@ -65,6 +65,13 @@ const SEAM: &[Trait] = &[
         "Untouched",
         "vcs/untouched.rs",
         &[
+            (
+                "stands",
+                Extra(
+                    "what `checkout_state` tells first, by the files alone: a verb that only looks \
+                     for the store of each member starts no process for it",
+                ),
+            ),
             ("checkout_state", Designed),
             ("every_difference", Designed),
             ("recorded", Designed),
