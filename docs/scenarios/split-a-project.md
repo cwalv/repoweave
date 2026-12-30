@@ -22,8 +22,8 @@ Next steps:
 $ rwv member move github/acme/util --to tools --project app
 [skipped] core: the weave-root links were not refreshed (`tools` is not the project this weave root presents); `rwv activate tools` refreshes them
 [skipped] core: the install hooks did not run (`tools` is not the project this weave root presents); `rwv activate tools` runs them
-Committed rwv.toml, rwv.lock
-Committed rwv.toml, rwv.lock, app.code-workspace
+Committed rwv.lock, rwv.toml
+Committed app.code-workspace, rwv.lock, rwv.toml
 Moved 'github/acme/util' from project `app` to project `tools`
 $ rwv status --project app
 github/acme/lib  main    <sha>  lock: <sha>  [ok]
