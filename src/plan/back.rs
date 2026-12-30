@@ -3,8 +3,7 @@
 
 use super::snapshot::{self, Snapshot};
 use super::{
-    bits, clones, folder_of, linked, not_led_there, Between, Change, Content, LeadsTo, Left,
-    OfCheckout, OfFile, OfPart,
+    clones, folder_of, linked, Between, Change, Content, LeadsTo, Left, OfCheckout, OfFile, OfPart,
 };
 use crate::tree_path::TreePath;
 use crate::vcs::{CommitId, OnCommit, Place, Places, Stages};
@@ -13,7 +12,6 @@ use crate::whose::facts::Unread;
 use crate::writer::Reached;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::path::PathBuf;
 
 /// A change that can't be taken back.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,212 +117,172 @@ impl From<Unread> for WhyNotBack {
     }
 }
 
-/// What it takes, `None` where the thing stands already as it did before.
-pub(super) type Judged<T> = Result<Option<T>, WhyNotBack>;
+/// What takes a change back, with what else is to be said of it, or `None` where the
+/// thing stands already as it did before.
+pub(super) type Judged<C> = Result<Option<(Change<C>, Vec<Left>)>, WhyNotBack>;
 
-/// All that is taken back in one plan, beside what else is in that.
+/// What takes changes back in one plan, those of write bits last.
 #[derive(Debug)]
 pub(super) struct Back<C> {
     pub(super) changes: Vec<Change<C>>,
-    pub(super) bits: Vec<bits::OfBits>,
     pub(super) left: Vec<Left>,
     pub(super) not_back: Vec<NotBack>,
 }
 
-impl<C> Back<C> {
-    /// Whether it goes.
-    fn takes<T>(
-        &mut self,
-        of: Reached,
-        judged: Judged<T>,
-        change: impl FnOnce(T) -> (Change<C>, Vec<Left>),
-    ) -> bool {
-        match judged {
-            Ok(None) => false,
-            Ok(Some(it)) => {
-                let (change, left) = change(it);
-                self.changes.push(change);
-                self.left.extend(left);
-                true
-            }
-            Err(why) => {
-                self.has_to_leave(of, why);
-                false
-            }
-        }
-    }
-
-    fn has_to_leave(&mut self, of: Reached, why: WhyNotBack) {
-        let change = of.into_change();
-        self.not_back.push(NotBack { change, why });
-    }
+fn submodules_of<C>(it: &OfCheckout<C>) -> impl Iterator<Item = CheckoutAt> + '_ {
+    let paths = it.paths.iter();
+    let paths = paths.filter(|(_, sides)| sides.iter().all(Place::is_a_submodules));
+    paths.filter_map(|(path, _)| folder_of(it, path))
 }
 
-fn recorded_in<'c, C: 'c>(
-    checkouts: impl Iterator<Item = &'c OfCheckout<C>>,
-) -> BTreeSet<CheckoutAt> {
-    let recorded = checkouts.flat_map(|it| {
-        let paths = it.paths.iter();
-        let paths = paths.filter(|(_, sides)| sides.iter().all(Place::is_a_submodules));
-        paths.filter_map(|(path, _)| folder_of(it, path))
-    });
-    recorded.collect()
+/// A checkout that is left has its branch stay, what comes from a clone goes before it,
+/// and what a checkout is a submodule of brings it along.
+fn turn(change: &Change) -> (usize, Option<&CheckoutAt>) {
+    match change {
+        Change::Linked(_) => (0, None),
+        Change::Clone(_) => (1, None),
+        Change::Checkout(it) => (2, Some(&it.at)),
+        Change::Ref(_) => (3, None),
+        Change::File(_) | Change::Part(_) | Change::Record(_) => (4, None),
+        Change::Bits(_) => (5, None),
+    }
 }
 
 /// `beside` is what the plan changes by its other leads.
 pub(super) fn all<C: LeadsTo>(
     asking: &Snapshot<'_>,
-    taken: Vec<Reached>,
+    mut taken: Vec<Reached>,
     beside: &[Change<C>],
 ) -> Back<C> {
+    taken.sort_by(|one, other| turn(one.change()).cmp(&turn(other.change())));
+    let moves = taken.iter().filter_map(|of| match of.change() {
+        Change::Ref(it) => Some(it.clone().reversed()),
+        _ => None,
+    });
+    let mut moves: Vec<_> = moves.collect();
+    moves.retain(|it| asking.tip_as::<CommitId>(&it.at).ok().as_ref() != Some(&it.to));
+
+    let brought = beside.iter().filter_map(|change| match change {
+        Change::Checkout(it) => Some(submodules_of(it)),
+        _ => None,
+    });
+    let mut come: BTreeSet<CheckoutAt> = brought.flatten().collect();
+    let mut stay = BTreeMap::new();
     let mut back = Back {
         changes: Vec::new(),
-        bits: Vec::new(),
         left: Vec::new(),
         not_back: Vec::new(),
     };
-    let (mut linkeds, mut clones, mut checkouts) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut refs, mut others) = (Vec::new(), Vec::new());
-    for reached in taken {
-        match reached.change() {
-            Change::Linked(it) => linkeds.push((it.clone(), reached)),
-            Change::Clone(it) => clones.push((it.clone(), reached)),
-            Change::Checkout(it) => checkouts.push((it.clone(), reached)),
-            Change::Ref(it) => refs.push((it.clone(), reached)),
-            Change::File(_) | Change::Part(_) | Change::Record(_) | Change::Bits(_) => {
-                others.push(reached);
-            }
-        }
-    }
-    // What is asked can't be told of one is said of it further down.
-    refs.retain(|(it, _)| asking.tip(&it.at).ok() != Some(it.from.clone().map(Into::into)));
-    let moves: Vec<_> = refs.iter().map(|(it, _)| it.clone().reversed()).collect();
-
-    let mut stay = BTreeMap::new();
-    for (it, of) in linkeds {
-        let judged = linked::back(asking, &it, &moves);
-        if judged.is_err() {
-            let branch = it.branch().map(RefAt::Branch);
-            stay.extend(branch.map(|branch| (branch, it.sides.at.clone())));
-        }
-        back.takes(of, judged, |(it, named)| (Change::Linked(it), named));
-    }
-    let comes_or_goes = |change: &Change<C>| match change {
-        Change::Linked(it) => Some(it.sides.at.0.clone()),
-        _ => None,
-    };
-    let linked = beside.iter().chain(&back.changes);
-    let linked: BTreeSet<PathBuf> = linked.filter_map(comes_or_goes).collect();
-    for (it, of) in clones {
-        let judged = clones::back(asking, &it, &linked);
-        back.takes(of, judged, |(it, missing)| {
-            let missing = missing.into_iter().map(not_led_there);
-            (Change::Clone(it), missing.collect())
-        });
-    }
-
-    // What a checkout is a submodule of comes before it, and brings it along.
-    checkouts.sort_by(|(one, _), (other, _)| one.at.cmp(&other.at));
-    let brought = beside.iter().filter_map(|change| match change {
-        Change::Checkout(it) => Some(it),
-        _ => None,
-    });
-    let mut come = recorded_in(brought);
-    for (it, of) in checkouts {
-        let is_alone = !it.switches() && it.head.to.branch.is_none();
-        let comes_along = is_alone && come.contains(&it.at);
-        let goes = comes_along
-            || back.takes(of, checkout(asking, &it, &moves), |it| {
-                (Change::Checkout(it), Vec::new())
-            });
-        if goes {
-            come.extend(recorded_in(std::iter::once(&it)));
-        }
-    }
-
-    let leaves = beside.iter().chain(&back.changes);
-    let leaves = leaves.filter_map(|change| match change {
-        Change::Linked(it) if it.is_taken_away() => Some(it.sides.at.clone()),
-        Change::Checkout(it) if it.switches() => Some(it.at.clone()),
-        _ => None,
-    });
-    let leaves: BTreeSet<CheckoutAt> = leaves.collect();
-    for (it, of) in refs {
-        let judged = of_ref(asking, &it, &leaves, &stay);
-        back.takes(of, judged, |it| (Change::Ref(it), Vec::new()));
-    }
-    for of in others {
-        match of.change().clone() {
-            Change::File(it) => {
-                let judged = file(asking, it);
-                back.takes(of, judged, |it| (Change::File(it), Vec::new()));
-            }
-            Change::Part(it) => {
-                let judged = part(asking, it);
-                back.takes(of, judged, |it| (Change::Part(it), Vec::new()));
-            }
-            Change::Record(_) => back.has_to_leave(of, WhyNotBack::NotKept),
-            Change::Bits(it) => {
-                let bits = asking.bits(&it.sides.at, &it.store);
-                match bits.map(|bits| bits.closed) {
-                    Ok(None) => back.bits.push(it.reversed()),
-                    Ok(Some(why)) => back.has_to_leave(of, WhyNotBack::Stays(why)),
-                    Err(unread) => back.has_to_leave(of, unread.into()),
+    for of in taken {
+        let others = beside.iter().chain(&back.changes);
+        let judged = match of.change() {
+            Change::Linked(it) => {
+                let judged = linked::back(asking, it, &moves);
+                if let (Err(_), Some(branch)) = (&judged, it.branch()) {
+                    stay.insert(RefAt::Branch(branch), it.sides.at.clone());
                 }
+                judged
             }
-            _ => unreachable!("each of these has its own turn"),
+            Change::Clone(it) => {
+                let linked = others.filter_map(|change| match change {
+                    Change::Linked(it) => Some(it.sides.at.0.clone()),
+                    _ => None,
+                });
+                clones::back(asking, it, &linked.collect())
+            }
+            Change::Checkout(it) => {
+                let is_alone = !it.switches() && it.head.to.branch.is_none();
+                let comes_along = is_alone && come.contains(&it.at);
+                let judged = match comes_along {
+                    true => Ok(None),
+                    false => checkout(asking, it, &moves),
+                };
+                if comes_along || matches!(judged, Ok(Some(_))) {
+                    come.extend(submodules_of(it));
+                }
+                judged
+            }
+            Change::Ref(it) => match stay.get(&it.at).filter(|_| it.from.is_none()) {
+                Some(at) => Err(WhyNotBack::StillOn(at.clone())),
+                None => of_ref(asking, it, others),
+            },
+            Change::File(it) => file(asking, it),
+            Change::Part(it) => part(asking, it),
+            Change::Record(_) => Err(WhyNotBack::NotKept),
+            Change::Bits(it) => match asking.bits(&it.sides.at, &it.store) {
+                Ok(bits) => match bits.closed {
+                    Some(why) => Err(WhyNotBack::Stays(why)),
+                    None => goes(Change::Bits(it.clone().reversed())),
+                },
+                Err(unread) => Err(unread.into()),
+            },
+        };
+        match judged {
+            Ok(None) => {}
+            Ok(Some((change, left))) => {
+                back.changes.push(change);
+                back.left.extend(left);
+            }
+            Err(why) => {
+                let change = of.into_change();
+                back.not_back.push(NotBack { change, why });
+            }
         }
     }
     back
 }
 
-fn of_ref<C: LeadsTo>(
+fn goes<C>(change: Change<C>) -> Judged<C> {
+    Ok(Some((change, Vec::new())))
+}
+
+fn of_ref<'c, C: LeadsTo + 'c>(
     asking: &Snapshot<'_>,
     was: &Between<RefAt, Option<CommitId>>,
-    leaves: &BTreeSet<CheckoutAt>,
-    stay: &BTreeMap<RefAt, CheckoutAt>,
-) -> Judged<Between<RefAt, Option<C>>> {
-    if let (None, Some(at)) = (&was.from, stay.get(&was.at)) {
-        return Err(WhyNotBack::StillOn(at.clone()));
-    }
+    others: impl Iterator<Item = &'c Change<C>> + Clone,
+) -> Judged<C> {
     let tip = asking.tip_as::<CommitId>(&was.at)?;
+    if tip == was.from {
+        return Ok(None);
+    }
     if tip != was.to {
         return Err(WhyNotBack::Moved(was.at.clone(), tip));
     }
+    let leaves = |by: &CheckoutAt| {
+        others.clone().any(|change| match change {
+            Change::Linked(it) => it.is_taken_away() && it.sides.at == *by,
+            Change::Checkout(it) => it.switches() && it.at == *by,
+            _ => false,
+        })
+    };
     let on_it = asking.in_use(&was.at)?.into_iter();
     let mut on_it = on_it.map(|at| snapshot::checkout_named(&at));
-    if let Some(by) = on_it.find(|at| !leaves.contains(at)) {
+    if let Some(by) = on_it.find(|by| !leaves(by)) {
         return Err(WhyNotBack::InUse(was.at.clone(), by));
     }
-    Ok(Some(Between {
+    goes(Change::Ref(Between {
         at: was.at.clone(),
         from: was.to.clone().map(C::there),
         to: was.from.clone().map(C::there),
     }))
 }
 
-fn file(asking: &Snapshot<'_>, was: OfFile) -> Judged<OfFile> {
+fn file<C>(asking: &Snapshot<'_>, was: &OfFile) -> Judged<C> {
     let stands = asking.content_of(&was.sides.at)?;
-    if stands == was.sides.from {
-        return Ok(None);
-    }
-    if was.sides.from.as_ref().is_some_and(Content::is_by_digest) {
-        return Err(WhyNotBack::NotKept);
-    }
-    match stands == was.sides.to {
-        true => Ok(Some(was.reversed())),
-        false => Err(WhyNotBack::Changed),
+    match &was.sides {
+        sides if stands == sides.from => Ok(None),
+        sides if sides.from.as_ref().is_some_and(Content::is_by_digest) => Err(WhyNotBack::NotKept),
+        sides if stands == sides.to => goes(Change::File(was.clone().reversed())),
+        _ => Err(WhyNotBack::Changed),
     }
 }
 
-fn part(asking: &Snapshot<'_>, was: OfPart) -> Judged<OfPart> {
+fn part<C>(asking: &Snapshot<'_>, was: &OfPart) -> Judged<C> {
     let stands = asking.part_of(&was.sides.at)?;
-    if stands == was.sides.from {
-        return Ok(None);
-    }
-    match stands == was.sides.to {
-        true => Ok(Some(was.reversed())),
-        false => Err(WhyNotBack::Changed),
+    match &was.sides {
+        sides if stands == sides.from => Ok(None),
+        sides if stands == sides.to => goes(Change::Part(was.clone().reversed())),
+        _ => Err(WhyNotBack::Changed),
     }
 }
 
@@ -333,7 +291,7 @@ fn checkout<C: LeadsTo>(
     asking: &Snapshot<'_>,
     was: &OfCheckout,
     moves: &[Between<RefAt, Option<CommitId>>],
-) -> Judged<OfCheckout<C>> {
+) -> Judged<C> {
     if matches!(was.at.0.try_exists(), Ok(false)) {
         return Err(WhyNotBack::Gone);
     }
@@ -376,7 +334,7 @@ fn checkout<C: LeadsTo>(
         branch: on.branch.clone(),
         commit: C::there(on.commit.clone()),
     };
-    Ok(Some(OfCheckout {
+    goes(Change::Checkout(OfCheckout {
         at: was.at.clone(),
         head: Between {
             at: was.store().clone(),
@@ -469,6 +427,7 @@ mod tests {
     use crate::writer::on_disk::sample::{below, git, made, text, that_go_back, Kind, Weave};
     use crate::writer::{Ended, Writer};
     use std::path::Path;
+    use std::path::PathBuf;
 
     fn last(writer: &Writer<'_>, weave: &Weave) -> Vec<Reached> {
         let kept = writer.finished(&weave.store("a")).unwrap();

@@ -1646,6 +1646,19 @@ fn worked_out<C: LeadsTo>(
     });
     ends.made_for.extend(refs);
     for change in back.changes {
+        if let Change::Bits(OfBits { sides, store }) = change {
+            let Between { at, to, .. } = sides;
+            for change in &mut changes {
+                match change {
+                    Change::Checkout(brings) if brings.at == at => brings.bit = to,
+                    _ => {}
+                }
+            }
+            if bits.insert(at.clone(), (store, to)).is_some() {
+                return Ok(Planned::Refused(format!("{at} was given two ends")));
+            }
+            continue;
+        }
         if !ends.is_the_first(&change) {
             let thing = change.thing();
             return Ok(Planned::Refused(format!("{thing} was given two ends")));
@@ -1658,18 +1671,6 @@ fn worked_out<C: LeadsTo>(
         }
         led.insert(change.thing());
         changes.push(change);
-    }
-    for it in back.bits {
-        let Between { at, to, .. } = it.sides;
-        for change in &mut changes {
-            match change {
-                Change::Checkout(brings) if brings.at == at => brings.bit = to,
-                _ => {}
-            }
-        }
-        if bits.insert(at.clone(), (it.store, to)).is_some() {
-            return Ok(Planned::Refused(format!("{at} was given two ends")));
-        }
     }
     keep_out_what_the_person_does(asking, &mut changes);
     with_submodules(asking, &mut changes)?;

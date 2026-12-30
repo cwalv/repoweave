@@ -4,7 +4,7 @@
 use super::back::{Judged, WhyNotBack};
 use super::clones::{missing_above, Goes};
 use super::snapshot::{checkout_named, folder_named, place_of, Snapshot};
-use super::{Between, Commit, HeadAt, Left};
+use super::{Between, Change, Commit, HeadAt, Left};
 use crate::git::store_path_in;
 use crate::vcs::{
     AllInIt, AtCheckout, CheckoutSeen, CommitId, OnCommit, ToKeep, Untouched, VcsError, Which,
@@ -318,11 +318,11 @@ fn taken(at: &CheckoutAt, store: &StoreAt, seen: CheckoutSeen) -> OfLinked {
 
 /// What takes `was` back, by how all of it stands now. `moves` are where the refs go
 /// that are taken back with it.
-pub(super) fn back(
+pub(super) fn back<C>(
     weave: &Snapshot<'_>,
     was: &OfLinked,
     moves: &[Between<RefAt, Option<CommitId>>],
-) -> Judged<(OfLinked, Vec<Left>)> {
+) -> Judged<C> {
     let at = &was.sides.at;
     if was.is_taken_away() {
         let on = was.on();
@@ -344,7 +344,8 @@ pub(super) fn back(
             submodules: was.submodules,
         };
         let made = made(weave, &Linking::Makes(new), &[])?;
-        return made.map(Some).map_err(WhyNotBack::Stays);
+        let (comes, named) = made.map_err(WhyNotBack::Stays)?;
+        return Ok(Some((Change::Linked(comes), named)));
     }
     let seen = match weave.checkout_at(at, &was.store, &BTreeSet::new())? {
         AtCheckout::Linked(seen) => seen,
@@ -362,7 +363,7 @@ pub(super) fn back(
                 folders: was.folders,
                 ..taken(at, &was.store, seen)
             };
-            Ok(Some((goes, Vec::new())))
+            Ok(Some((Change::Linked(goes), Vec::new())))
         }
         Ok(Some(why)) => Err(WhyNotBack::Stays(why)),
         Err(why) => Err(WhyNotBack::Unread(format!(

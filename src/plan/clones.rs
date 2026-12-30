@@ -6,7 +6,7 @@
 use super::back::{Judged, WhyNotBack};
 use super::linked::Going;
 use super::snapshot::{folder_named, is_in, meet, place_of, LookedAt, Snapshot};
-use super::Between;
+use super::{not_led_there, Between, Change};
 use crate::vcs::{AllInIt, AtPlace, CommitId, HeldBy, Linked, Look, StoreSeen};
 use crate::whose::change::{CheckoutAt, EntryAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
@@ -354,11 +354,11 @@ fn is_back(
 }
 
 /// What takes `was` back, by how all of it stands now.
-pub(super) fn back(
+pub(super) fn back<C>(
     weave: &Snapshot<'_>,
     was: &OfClone,
     beside: &BTreeSet<PathBuf>,
-) -> Judged<(OfClone, Vec<CheckoutAt>)> {
+) -> Judged<C> {
     let Some(stands) = &was.sides.to else {
         return Err(WhyNotBack::NotKept);
     };
@@ -384,7 +384,8 @@ pub(super) fn back(
         leaves: was.folders.unwrap_or(0),
         ..now
     };
-    Ok(Some((now, missing)))
+    let missing = missing.into_iter().map(not_led_there);
+    Ok(Some((Change::Clone(now), missing.collect())))
 }
 
 impl fmt::Display for LookedAt {

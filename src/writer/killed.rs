@@ -46,11 +46,11 @@ mod tests {
     mod turned;
     mod with_bits;
 
-    use crate::plan::back::WhyNotBack;
+    use crate::plan::back::{NotBack, WhyNotBack};
     use crate::plan::part::{OfPart, PartAt};
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{
-        planned, Change, Draft, FileAt, ForThePerson, Lack, Otherwise, Plan, Planned,
+        planned, Change, Draft, FileAt, ForThePerson, Lack, NoneBack, Otherwise, Plan, Planned,
     };
     use crate::vcs::CommitId;
     use crate::whose::change::Thing;
@@ -2766,23 +2766,40 @@ mod tests {
             copy_whole(&weave.dir, &copy.dir);
             let writer = copy.writer();
             let kept = writer.finished(&copy.store("a")).unwrap();
-            let undo = writer
-                .taking_back(kept[0].as_ref().unwrap())
-                .unwrap()
-                .unwrap();
-            let is_gone = |left: &&crate::plan::Left| {
-                matches!(&left.thing, Thing::Checkout(at) if at.0.ends_with(Weave::BY_HAND))
-                    || matches!(left.thing, Thing::Store(_) | Thing::Entry(_))
+            let entry = kept[0].as_ref().unwrap();
+            let (reached, mut stay) = writer.within_reach(entry);
+            let takes = |draft: &mut Draft| {
+                for change in &reached {
+                    draft.takes_back(change.clone());
+                }
             };
-            let left = undo.left().len() - undo.left().iter().filter(is_gone).count();
+            // Git in the copy's checkout is that of the first until it's mended.
+            let not_back = writer.snapshot().why_not_back(&takes).unwrap();
+            stay.extend(not_back.into_iter().filter(|it| it.lets_the_rest_go()));
+            stay.retain(|it| match it.change.thing() {
+                Thing::Checkout(at) => !at.0.ends_with(Weave::BY_HAND),
+                Thing::Store(_) | Thing::Entry(_) => false,
+                _ => true,
+            });
             let expected = match outside {
                 true => IN_B + MOVED,
                 false => LED_TO_THE_FIRST,
             };
-            assert_eq!(left, expected, "{:?}", undo.left());
-            // Git in the copy's checkout is that of the first until it's mended.
-            let why = writer.write(&undo, &copy.typed("undo")).this.unwrap_err();
-            assert!(matches!(why, NotWritten::Refused(_)), "{why}");
+            assert_eq!(stay.len(), expected, "{stay:?}");
+            let undo = writer.taking_back(entry).unwrap();
+            let Err(NoneBack::For(not_back)) = undo else {
+                panic!("{undo:?}");
+            };
+            assert!(
+                matches!(
+                    not_back[..],
+                    [NotBack {
+                        why: WhyNotBack::NotOn(_),
+                        ..
+                    }]
+                ),
+                "{not_back:?}"
+            );
             copy.link_member();
             if !outside {
                 lead_checkouts(&weave, &copy);
