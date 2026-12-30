@@ -13,13 +13,7 @@ pub(super) mod tests {
     const SECRET: &str = "made-up-secret";
     /// One that git ignores and one that it doesn't know.
     const REPLACED: [&str; 2] = ["replaced.env", "lines"];
-    const THEIRS: [&str; 5] = [
-        "source.env",
-        "copied.env",
-        "made.env",
-        "goes.env",
-        "at-root",
-    ];
+    const THEIRS: [&str; 3] = ["made.env", "goes.env", "at-root"];
 
     fn at_root(weave: &Weave) -> FileAt {
         FileAt::AtRoot(EntryAt {
@@ -31,15 +25,14 @@ pub(super) mod tests {
     pub(in super::super) fn make(weave: &Weave) {
         std::fs::write(weave.note(".gitignore"), "*.env\n").unwrap();
         weave.has_git_track_the_notes();
-        for name in REPLACED.into_iter().chain(["source.env", "goes.env"]) {
+        for name in REPLACED.into_iter().chain(["goes.env"]) {
             std::fs::write(weave.note(name), format!("{SECRET} was in {name}")).unwrap();
         }
         let only_theirs = std::fs::Permissions::from_mode(0o600);
-        std::fs::set_permissions(weave.note("source.env"), only_theirs).unwrap();
+        std::fs::set_permissions(weave.note("replaced.env"), only_theirs).unwrap();
     }
 
     pub(in super::super) fn writes(weave: &Weave, draft: &mut Draft<CommitId>) {
-        draft.copies(weave.file("source.env"), weave.file("copied.env"));
         for name in REPLACED.into_iter().chain(["made.env"]) {
             draft.writes(weave.file(name), text(&format!("{SECRET} is in {name}")));
         }
@@ -82,8 +75,8 @@ pub(super) mod tests {
             .collect();
         has.retain(|file| !theirs.contains(file));
         assert_eq!(has, Vec::<PathBuf>::new(), "{at}");
-        if let Ok(copy) = weave.note("copied.env").metadata() {
-            assert_eq!(copy.permissions().mode() & 0o777, 0o600, "{at}");
+        if let Ok(replaced) = weave.note("replaced.env").metadata() {
+            assert_eq!(replaced.permissions().mode() & 0o777, 0o600, "{at}");
         }
     }
 
@@ -120,7 +113,7 @@ pub(super) mod tests {
                                  stood there can't be brought back";
 
     #[test]
-    fn a_secret_is_in_no_plan_no_store_and_no_entry_and_the_copy_has_its_mode() {
+    fn a_secret_is_in_no_plan_no_store_and_no_entry_and_its_file_has_the_mode_it_had() {
         let (_dir, weave) = made();
         let plan = weave.plan(|draft| writes(&weave, draft));
         let said = plan.to_string();
@@ -130,7 +123,6 @@ pub(super) mod tests {
         assert!(goes.is_some_and(|line| line.ends_with(says)), "{said}");
         let writer = weave.writer();
         writer.write(&plan, &weave.typed("write")).this.unwrap();
-        assert!(weave.note("copied.env").exists());
         is_nowhere_else(&weave, "written");
 
         let undo = taking_back(&weave);
@@ -140,9 +132,7 @@ pub(super) mod tests {
             lost.map(|at| format!("{at}: {GONE_FOR_GOOD}"))
         );
         writer.write(&undo, &weave.typed("undo")).this.unwrap();
-        for name in ["copied.env", "made.env"] {
-            assert!(!weave.note(name).exists(), "{name}");
-        }
+        assert!(!weave.note("made.env").exists());
         assert!(!at_root(&weave).path().exists());
         let lines = std::fs::read_to_string(weave.note("lines")).unwrap();
         assert_eq!(lines, format!("{SECRET} is in lines"));
@@ -160,12 +150,12 @@ pub(super) mod tests {
         let writer = weave.writer();
         writer.write(&plan, &weave.typed("write")).this.unwrap();
         std::fs::write(weave.note("made.env"), "theirs").unwrap();
-        std::fs::remove_file(weave.note("copied.env")).unwrap();
+        std::fs::remove_file(at_root(&weave).path()).unwrap();
         let undo = taking_back(&weave);
         let named = named(&undo);
         let says = "made.env: it was changed since".to_owned();
         assert!(named.contains(&says), "{named:?}");
-        assert!(!named.iter().any(|named| named.contains("copied.env")));
+        assert!(!named.iter().any(|named| named.contains("at-root")));
         writer.write(&undo, &weave.typed("undo")).this.unwrap();
         let made = std::fs::read_to_string(weave.note("made.env")).unwrap();
         assert_eq!(made, "theirs");
@@ -249,7 +239,7 @@ pub(super) mod tests {
         let why = ended.why.join("; ");
         let says = ": what was to stand there lay at ";
         assert!(
-            why.starts_with("copied.env in ") && why.contains(says),
+            why.starts_with("replaced.env in ") && why.contains(says),
             "{why}"
         );
         case.all_are(&Side::From, "went back");
