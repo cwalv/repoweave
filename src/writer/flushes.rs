@@ -291,6 +291,7 @@ pub(super) mod tests {
     use crate::writer::effects::Watch;
     use crate::writer::entry::DIR;
     use crate::writer::heads::tests::{Stage, Way as Turn};
+    use crate::writer::lays::LAYS;
     use crate::writer::making::tests::Project;
     use crate::writer::on_disk::sample::{git, made, text, Kind, Side, Weave};
     use crate::writer::{Way, CLAIM};
@@ -499,7 +500,9 @@ pub(super) mod tests {
                     .iter()
                     .any(|names| names.get(*name) != Some(inode))
             });
-            differ.all(|(name, _)| is_passing(Path::new(name)))
+            // A note that a power cut brings back leads to nothing, and goes again.
+            let is_note = |name: &Path| name.extension().is_some_and(|of| of == LAYS);
+            differ.all(|(name, _)| is_passing(Path::new(name)) || is_note(Path::new(name)))
         }
 
         /// The copy of an index is on the disk with its name once the new one comes.

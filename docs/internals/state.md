@@ -99,8 +99,8 @@ among the entries names the weave's root, the folders its folders aside lie in a
 the stores that get a record of what is laid there, and the run holds a lock on
 `<id>.rwv-writing` beside it for as long as it lives (`src/writer/lays.rs`). A
 workweave stands beside its primary, so after a kill no command would come upon
-either by itself. Every command that writes looks for such notes where it looks for
-entries. Where that lock is free and no entry `<id>` stands, it deletes each
+either by itself. Every command that writes looks for such notes before it plans.
+Where that lock is free and no entry `<id>` stands, it deletes each
 checkout that lies in a folder aside of that run which nobody has claimed, with the
 store's record of it, then the folders, and the note last. While an entry `<id>`
 stands, that alone says what becomes of it all. A note that can't be read is named

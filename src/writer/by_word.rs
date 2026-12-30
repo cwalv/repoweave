@@ -183,10 +183,10 @@ impl Run<'_, '_> {
             ..entry
         };
         let file = self.entries.file_of(entry.id());
-        let kept = self.keep(&entry).and_then(|kept| {
-            self.forget_what_was_laid(entry.id());
-            self.put_away(&file, kept)
-        });
+        self.forget_what_was_laid(entry.id());
+        let kept = self
+            .keep(&entry)
+            .and_then(|kept| self.put_away(&file, kept));
         let kept = kept.map_err(|e| stuck(&entry, vec![e], told.clone()))?;
         let still_aside = self.empty_asides(&entry, &became, true);
         Ok(Stays {

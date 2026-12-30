@@ -2305,11 +2305,11 @@ impl Run<'_, '_> {
             }),
             ..doing.entry.clone()
         };
+        self.forget_what_was_laid(entry.id());
         let kept = self
             .keep(&entry)
             .map_err(|why| self.stuck(&doing.entry, vec![why]))?;
         let first_stays = self.forget_the_first_of(&entry).err();
-        self.forget_what_was_laid(entry.id());
         let comes_more = !entry.afterwards.is_empty() || self.has_a_rest(&entry);
         let ended = match way == Way::On && comes_more {
             true => self.stays(entry, kept, &to_do),
