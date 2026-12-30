@@ -152,7 +152,7 @@ pub(super) mod tests {
         is_nowhere_else(&weave, "undone");
     }
 
-    /// One the person changed since, or took away, stays so, and the rest goes back.
+    /// One that they took away is back already.
     #[test]
     fn an_undo_leaves_a_made_file_that_was_changed_and_takes_the_others_back() {
         let (_dir, weave) = made();
@@ -163,12 +163,9 @@ pub(super) mod tests {
         std::fs::remove_file(weave.note("copied.env")).unwrap();
         let undo = taking_back(&weave);
         let named = named(&undo);
-        for says in [
-            "copied.env: it's gone already",
-            "made.env: it was changed since",
-        ] {
-            assert!(named.iter().any(|named| named == says), "{named:?}");
-        }
+        let says = "made.env: it was changed since".to_owned();
+        assert!(named.contains(&says), "{named:?}");
+        assert!(!named.iter().any(|named| named.contains("copied.env")));
         writer.write(&undo, &weave.typed("undo")).this.unwrap();
         let made = std::fs::read_to_string(weave.note("made.env")).unwrap();
         assert_eq!(made, "theirs");
