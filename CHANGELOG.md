@@ -318,6 +318,9 @@ taken are looked at before anything is written.
   one only where every member stands.
 - A command that waits for another one that is changing the project's workweaves says so
   after a moment, and who holds it up.
+- Where a create of an earlier release was cut short before it recorded where the new branch
+  lands, the same line typed again no longer writes that record: `rwv land` refuses there, and
+  `rwv doctor --migrate`, which it names, writes it.
 
 ### Changed: `rwv workweave create` under its old name brings a deleted workweave back
 

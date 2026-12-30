@@ -6,7 +6,7 @@
 //! What must hold, each pinned below by the test that names it:
 //!
 //! - the verbs that align, lock, land or publish refuse a checked-out branch
-//!   with no record, naming `rwv fetch` and `rwv branch set-mode`, and change
+//!   with no record, naming `rwv doctor --migrate`, and change
 //!   nothing; the verbs that only look, or that record, run;
 //! - a branch whose record is conflicted, unreadable or on a cycle is refused
 //!   the same way, by its own state;
@@ -504,37 +504,6 @@ fn a_workweave_create_from_a_detached_project_repo_refuses() {
         State::AlignmentProjectDetached,
     );
     assert!(!weave.tmp.path().join(".workweaves/demo--ww").exists());
-}
-
-#[test]
-fn creating_a_workweave_again_records_a_branch_an_earlier_create_left_without_one() {
-    let weave = Weave::new();
-    succeed(
-        &["workweave", "create", "--project", "demo", "ww"],
-        &weave.ws,
-    );
-    common::records::edit_by_hand(
-        &weave.project(),
-        &[],
-        &["demo--ww"],
-        "an earlier create stopped before recording",
-    );
-    assert!(common::git()
-        .args(["show", &format!("{RECORDS}:demo--ww")])
-        .current_dir(weave.project())
-        .output()
-        .unwrap()
-        .stdout
-        .is_empty());
-
-    succeed(
-        &["workweave", "create", "--project", "demo", "ww"],
-        &weave.ws,
-    );
-    assert_eq!(
-        weave.entry("demo--ww"),
-        "mode = \"feature\"\ntarget = \"main\"\nas = \"declared\""
-    );
 }
 
 #[test]

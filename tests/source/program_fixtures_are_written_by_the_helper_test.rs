@@ -114,31 +114,6 @@ const NOT_A_PROGRAM: &[(&str, &str, &str)] = &[
         "closes the directory of a branch's restore points, or opens it again",
     ),
     (
-        "tests/weave/workweave_create_rollback_test.rs",
-        "chmod 500 '{}'",
-        "a hook makes a directory unwritable",
-    ),
-    (
-        "tests/weave/workweave_create_rollback_test.rs",
-        "chmod 500 ro",
-        "a hook makes a directory unwritable",
-    ),
-    (
-        "tests/weave/workweave_create_rollback_test.rs",
-        "set_permissions(dir, std::fs::Permissions::from_mode(0o755))",
-        "gives that directory back its mode",
-    ),
-    (
-        "tests/weave/workweave_test.rs",
-        "chmod 500",
-        "a hook git runs makes a directory unwritable",
-    ),
-    (
-        "tests/weave/workweave_test.rs",
-        "set_permissions(&refs_heads, std::fs::Permissions::from_mode(0o755))",
-        "restores a directory's mode so the temp directory can be removed",
-    ),
-    (
         "tests/integrations/read_only_reference_test.rs",
         "set_permissions(&file, std::fs::Permissions::from_mode(0o755))",
         "the mode a seed repository records for its script; the repository's \
