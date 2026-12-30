@@ -30,6 +30,8 @@ mod making;
 mod moved;
 #[cfg(test)]
 pub(crate) mod on_disk;
+#[cfg(test)]
+mod outputs;
 mod part;
 mod starts;
 pub(crate) mod stopped;

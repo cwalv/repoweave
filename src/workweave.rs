@@ -602,7 +602,10 @@ pub(crate) fn outlasting_child_handles(
     for _ in 0..10 {
         match remove() {
             Ok(()) => return Ok(()),
-            Err(e) if cfg!(windows) && e.raw_os_error() == Some(32) => {
+            Err(e)
+                if cfg!(windows) && e.raw_os_error() == Some(32)
+                    || e.kind() == std::io::ErrorKind::DirectoryNotEmpty =>
+            {
                 last = Some(e);
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }

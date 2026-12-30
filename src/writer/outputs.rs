@@ -1,0 +1,322 @@
+//! What tools write in a checkout or a clone, and what git writes there for itself,
+//! changes all the while somebody works in it. Neither keeps one from going.
+
+#[cfg(test)]
+mod tests {
+    use crate::plan::snapshot::Snapshot;
+    use crate::plan::{Change, Draft, Planned};
+    use crate::vcs::CommitId;
+    use crate::whose::change::CheckoutAt;
+    use crate::writer::effects::Watch;
+    use crate::writer::on_disk::sample::{below, git, made, Weave};
+    use crate::writer::{Became, Ended, NotWritten, Outcome};
+    use std::cell::Cell;
+    use std::path::{Path, PathBuf};
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Goes {
+        Checkout,
+        Clone,
+    }
+
+    const BOTH: [Goes; 2] = [Goes::Checkout, Goes::Clone];
+
+    impl Goes {
+        fn place(self) -> &'static str {
+            match self {
+                Self::Checkout => "leaves",
+                Self::Clone => "goes",
+            }
+        }
+
+        /// The clone it's of, or is.
+        fn clone(self) -> &'static str {
+            match self {
+                Self::Checkout => "b",
+                Self::Clone => "goes",
+            }
+        }
+
+        /// What git keeps for it alone.
+        fn own(self, weave: &Weave) -> PathBuf {
+            match self {
+                Self::Checkout => weave.store("b").0.join("worktrees/leaves"),
+                Self::Clone => lies(weave, self).join(".git"),
+            }
+        }
+
+        /// What is done right before each look at it once it was moved: one turns the
+        /// run back, one puts it back alone, and by the last it stays aside.
+        fn before_the_looks(self) -> [&'static str; 3] {
+            let moves = match self {
+                Self::Checkout => "move the checkout aside",
+                Self::Clone => "move the clone",
+            };
+            [moves, "move the refs", "say that it goes on"]
+        }
+    }
+
+    /// With something in the output, of which a tool is the author.
+    fn ready(goes: Goes) -> (tempfile::TempDir, Weave) {
+        let (dir, weave) = made();
+        let info = weave.store(goes.clone()).0.join("info");
+        std::fs::create_dir_all(&info).unwrap();
+        std::fs::write(info.join("exclude"), "target\nkept-out\n").unwrap();
+        let at = weave.dir.join(goes.place());
+        if goes == Goes::Clone {
+            std::fs::write(at.join("f"), "f").unwrap();
+            git(&at, &["add", "f"]);
+            git(&at, &["commit", "-q", "-m", "f"]);
+        }
+        std::fs::create_dir_all(at.join("target/debug")).unwrap();
+        std::fs::write(at.join(OUT), "first").unwrap();
+        (dir, weave)
+    }
+
+    const OUT: &str = "target/debug/out";
+
+    /// Where it is now, on its way or not.
+    fn lies(weave: &Weave, goes: Goes) -> PathBuf {
+        let at = weave.dir.join(goes.place());
+        let aside = weave.asides().into_iter();
+        let mut aside = aside.map(|aside| aside.join("old").join(goes.place()));
+        aside.find(|at| at.exists()).unwrap_or(at)
+    }
+
+    struct Before<F: Fn(&str)>(F);
+
+    impl<F: Fn(&str)> Watch for Before<F> {
+        fn before(&self, _: usize, what: &str, _: &[u32]) {
+            (self.0)(what);
+        }
+
+        fn after(&self, _: usize) {}
+    }
+
+    /// Plan as a verb does, and again if need be, that it goes with a branch, and do
+    /// `deed` before each effect.
+    fn takes(weave: &Weave, goes: Goes, deed: impl Fn(&str)) -> Outcome<Planned<Option<Ended>>> {
+        let planner = |now: &Snapshot<'_>, mut draft: Draft<CommitId>| {
+            has_it_go(weave, goes, now, &mut draft);
+            draft.moves(weave.branch("a", "goes"), None);
+            Ok(Planned::Plan(draft))
+        };
+        let watch = Before(deed);
+        let writer = weave.watched(&watch);
+        writer.write_planned(&planner, &weave.typed("write")).this
+    }
+
+    fn has_it_go(weave: &Weave, goes: Goes, now: &Snapshot<'_>, draft: &mut Draft<CommitId>) {
+        let at = CheckoutAt(weave.dir.join(goes.place()));
+        let outputs = ["target".to_owned()].into();
+        match goes {
+            Goes::Clone => draft.takes_clone_away(at, outputs),
+            Goes::Checkout => {
+                let going = now.checkout_that_goes(&at, &weave.store("b"), &outputs);
+                draft.takes_checkout_away(going.unwrap());
+            }
+        }
+    }
+
+    fn went(weave: &Weave, goes: Goes, ended: Outcome<Planned<Option<Ended>>>) {
+        let Ok(Planned::Plan(Some(ended))) = ended else {
+            panic!("{goes:?}: {ended:?}");
+        };
+        let all_are = |told: &Became| *told == Became::Written;
+        assert!(ended.told.iter().all(|it| all_are(&it.became)), "{ended:?}");
+        assert_eq!(ended.still_aside, Vec::<PathBuf>::new(), "{goes:?}");
+        assert_eq!(ended.file_stays, None, "{goes:?}");
+        assert!(!weave.dir.join(goes.place()).exists(), "{goes:?}");
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{goes:?}");
+    }
+
+    #[test]
+    fn what_a_tool_writes_all_the_while_holds_neither_a_checkout_nor_a_clone() {
+        for goes in BOTH {
+            let (_dir, weave) = ready(goes);
+            let written = Cell::new(0);
+            let ended = takes(&weave, goes, |_| {
+                let out = lies(&weave, goes).join(OUT);
+                if std::fs::write(&out, "x".repeat(written.get())).is_ok() {
+                    let new = out.with_file_name(format!("new-{}", written.get()));
+                    std::fs::write(new, "new").unwrap();
+                    written.set(written.get() + 1);
+                }
+            });
+            went(&weave, goes, ended);
+            assert!(written.get() > 10, "{goes:?}: {}", written.get());
+        }
+    }
+
+    /// Its folder goes with it, so that the tool writes on where it lies aside, and
+    /// while it's deleted.
+    #[cfg(unix)]
+    #[test]
+    fn a_server_that_runs_in_its_output_holds_neither_a_checkout_nor_a_clone() {
+        for goes in BOTH {
+            let (_dir, weave) = ready(goes);
+            let writes = "n=0; while [ $n -lt 20000 ] && : > out-$n; do n=$((n+1)); done";
+            let mut server = std::process::Command::new("sh");
+            server
+                .args(["-c", writes])
+                .stderr(std::process::Stdio::null());
+            server.current_dir(lies(&weave, goes).join("target/debug"));
+            let mut server = server.spawn().unwrap();
+            let first = lies(&weave, goes).join("target/debug/out-0");
+            while !first.exists() {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            let ended = takes(&weave, goes, |_| {});
+            server.kill().unwrap();
+            server.wait().unwrap();
+            went(&weave, goes, ended);
+        }
+    }
+
+    #[test]
+    fn an_index_that_git_writes_anew_as_it_was_holds_neither() {
+        for goes in BOTH {
+            let (_dir, weave) = ready(goes);
+            let written = Cell::new(0);
+            let stands = || std::fs::metadata(goes.own(&weave).join("index"));
+            let ended = takes(&weave, goes, |_| {
+                let at = lies(&weave, goes);
+                let Ok(before) = stands().and_then(|meta| meta.modified()) else {
+                    return;
+                };
+                if !at.join("f").exists() {
+                    return;
+                }
+                // Only of a file that seems written since does git write what it finds.
+                let args = ["update-index", "--really-refresh", "--force-write-index"];
+                let mut refresh = crate::git::git_command_in_test();
+                refresh.args(args).current_dir(at).output().unwrap();
+                let _ = std::fs::write(
+                    goes.own(&weave).join("FETCH_HEAD"),
+                    written.get().to_string(),
+                );
+                let now = stands().unwrap().modified().unwrap();
+                written.set(written.get() + usize::from(now != before));
+            });
+            went(&weave, goes, ended);
+            assert!(written.get() > 5, "{goes:?}: {}", written.get());
+        }
+    }
+
+    #[test]
+    fn a_lock_that_git_has_on_the_index_for_a_moment_is_waited_for_and_one_that_stays_is_named() {
+        for goes in BOTH {
+            for stays in [false, true] {
+                let (_dir, weave) = ready(goes);
+                let lock = goes.own(&weave).join("index.lock");
+                std::fs::write(&lock, "").unwrap();
+                let ended = std::thread::scope(|scope| {
+                    if !stays {
+                        scope.spawn(|| {
+                            std::thread::sleep(std::time::Duration::from_millis(200));
+                            std::fs::remove_file(&lock).unwrap();
+                        });
+                    }
+                    takes(&weave, goes, |_| {})
+                });
+                if !stays {
+                    went(&weave, goes, ended);
+                    continue;
+                }
+                let Ok(Planned::Refused(why)) = ended else {
+                    panic!("{goes:?}: {ended:?}");
+                };
+                assert!(why.contains("git is at work in it"), "{why}");
+                assert!(why.contains("index.lock"), "{why}");
+            }
+        }
+    }
+
+    type Deed = fn(&Path);
+
+    /// What a person does, and where it's told by.
+    const THEIRS: [(&str, &str, Deed); 5] = [
+        ("a tracked file", "f", |at| {
+            std::fs::write(at.join("f"), "theirs").unwrap();
+        }),
+        ("a new file", "own", |at| {
+            std::fs::write(at.join("own"), "theirs").unwrap();
+        }),
+        ("an ignored file that nobody declares", "kept-out", |at| {
+            std::fs::write(at.join("kept-out"), "theirs").unwrap();
+        }),
+        ("a text that is ready to commit", "own", |at| {
+            std::fs::write(at.join("own"), "theirs").unwrap();
+            git(at, &["add", "own"]);
+        }),
+        ("a repository in the output", "target/of-theirs/own", |at| {
+            let own = at.join("target/of-theirs");
+            std::fs::create_dir(&own).unwrap();
+            git(&own, &["init", "-q"]);
+            std::fs::write(own.join("own"), "theirs").unwrap();
+        }),
+    ];
+
+    #[test]
+    fn what_a_person_saves_as_it_goes_has_it_stay_and_is_named() {
+        for goes in BOTH {
+            for when in goes.before_the_looks() {
+                for (what, file, deed) in THEIRS {
+                    let case = format!("{goes:?}, {what}, before `{when}`");
+                    let (_dir, weave) = ready(goes);
+                    let is_done = Cell::new(false);
+                    let ended = takes(&weave, goes, |at| {
+                        if at == when && !is_done.replace(true) {
+                            deed(&lies(&weave, goes));
+                        }
+                    });
+                    assert!(is_done.get(), "{case}");
+                    let files = below(&weave.dir).into_iter();
+                    let mut theirs = files.filter(|at| at.ends_with(file));
+                    let stands = |at: PathBuf| std::fs::read(at).unwrap() == b"theirs";
+                    assert!(theirs.any(stands), "{case}: {ended:?}");
+                    let place = lies(&weave, goes);
+                    assert!(place.join("f").exists(), "{case}: {ended:?}");
+                    let is_named = match &ended {
+                        Err(NotWritten::WentBack(ended)) => !ended.why.is_empty(),
+                        Ok(Planned::Plan(Some(ended))) => {
+                            let left = |became: &Became| matches!(became, Became::Left(_));
+                            ended.told.iter().any(|it| left(&it.became))
+                                || ended.still_aside == [place]
+                        }
+                        _ => false,
+                    };
+                    assert!(is_named, "{case}: {ended:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_what_git_ignores_whole_under_a_declared_name_is_output() {
+        for goes in BOTH {
+            let (_dir, weave) = ready(goes);
+            let at = weave.dir.join(goes.place());
+            let info = weave.store(goes.clone()).0.join("info/exclude");
+            std::fs::write(info, "target\nkept-out\n").unwrap();
+            for file in ["web/target/x", "has/target/tracked", "kept-out/target/x"] {
+                let file = at.join(file);
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, "x").unwrap();
+            }
+            git(&at, &["add", "-f", "has/target/tracked"]);
+            git(&at, &["commit", "-q", "-m", "has one"]);
+            std::fs::write(at.join("has/target/beside"), "x").unwrap();
+            let now = weave.writer().snapshot();
+            let plan = weave.plan(|draft| has_it_go(&weave, goes, &now, draft));
+            let holds = match &plan.changes()[0] {
+                Change::Linked(it) => it.holds.clone(),
+                Change::Clone(it) => it.holds.clone(),
+                other => panic!("{other:?}"),
+            };
+            let outputs = holds.unwrap().outputs;
+            let outputs: Vec<_> = outputs.iter().map(|path| path.to_string()).collect();
+            assert_eq!(outputs, ["target", "web/target"], "{goes:?}");
+        }
+    }
+}

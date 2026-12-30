@@ -330,8 +330,18 @@ next = 0
                     &["worktree", "add", "-q", "-b", name, &to, "refs/x/two"],
                 );
             }
+            self.make_output("leaves", Self::OUTPUTS[0]);
             std::fs::remove_dir_all(self.dir.join("seat/deep")).unwrap();
             git(clone, &["branch", "joins", "refs/x/three"]);
+        }
+
+        /// What tools write in the checkout and in the clone that go.
+        const OUTPUTS: [&'static str; 2] = ["stays", "in"];
+
+        fn make_output(&self, of: &str, name: &str) {
+            let folder = self.dir.join(of).join(name).join("deep");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("out"), "a tool's").unwrap();
         }
 
         fn lead_linked(&self) {
@@ -539,6 +549,7 @@ next = 0
                 git(&at, &["add", ".gitignore"]);
                 git(&at, &["commit", "-q", "-m", name]);
             }
+            self.make_output("goes", Self::OUTPUTS[1]);
             let moves = self.dir.join("moves");
             for (branch, to) in [("side", "in/side"), ("out", "../out"), ("rel", "../rel")] {
                 git(&moves, &["worktree", "add", "-q", "-b", branch, to]);
@@ -971,7 +982,7 @@ next = 0
                         draft.moves_clone(at("moves"), at("new/owner/moves"));
                         draft.moves_checkout(at("walks"), self.store("keeps"), at("new/walks"));
                         draft.puts_clone(self.dir.join("brought/new"), at("made"));
-                        draft.takes_clone_away(at("goes"), Default::default());
+                        draft.takes_clone_away(at("goes"), [Self::OUTPUTS[1].to_owned()].into());
                     }
                     Kind::Linked => {
                         let in_b = |name: &str| BranchAt {
@@ -997,8 +1008,11 @@ next = 0
                         }
                         let leaves = CheckoutAt(self.dir.join("leaves"));
                         let now = self.writer().snapshot();
-                        let goes =
-                            now.checkout_that_goes(&leaves, &self.store("b"), &Default::default());
+                        let goes = now.checkout_that_goes(
+                            &leaves,
+                            &self.store("b"),
+                            &[Self::OUTPUTS[0].to_owned()].into(),
+                        );
                         draft.takes_checkout_away(goes.unwrap());
                     }
                     Kind::Bits => {
@@ -1279,8 +1293,12 @@ next = 0
             let beside = says(at, &["status", "--porcelain=v2", "--ignored"]);
             let is_only_staged =
                 |line: &str| matches!(line.as_bytes(), [b'1' | b'2', b' ', _, b'.', ..]);
+            let is_output = |line: &str| line == format!("! {}/", Self::OUTPUTS[0]);
             let is_clean = staged.as_deref() == Some("")
-                && beside.is_some_and(|all| all.lines().all(is_only_staged));
+                && beside.is_some_and(|all| {
+                    all.lines()
+                        .all(|line| is_only_staged(line) || is_output(line))
+                });
             let records = below(&it.store.0.join("worktrees"));
             let of_it = records.iter().filter(|file| {
                 let of = std::fs::read_to_string(file).unwrap_or_default();
