@@ -69,7 +69,8 @@ other, one that git ignores or doesn't know or at the weave's root, stands in it
 its SHA-256 (`Content::Digest` in `src/plan.rs`), for an ended entry may be kept in a
 store. Its new text lies in the folder aside alone. Where somebody cleaned that away
 after a kill, the run goes back or leaves the file, and an undo can't bring back what
-such a file said before.
+such a file said before; and it leaves the folders, empty, that came above a clone it
+moves back.
 
 `.rwv-<entry>/` beside a file a run changes or a clone or folder it takes away
 (`src/writer/aside.rs`) is its folder aside: `new/` holds what is to stand
