@@ -5,6 +5,7 @@ use super::checkout::ProjectAt;
 use super::lock::Written;
 use crate::integration::OwnedPath;
 use crate::owned_state::{ledger_at, ledger_to_be, LedgerClaim, OwnTexts, LEDGER_FILES};
+use crate::path_spelling::CanonicalPath;
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Bytes, Commit, Content, Draft};
 use crate::whose::change::LineAt;
@@ -16,25 +17,38 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// The ledger's claim, held as the writer works but not while it waits for
-/// hooks, one of which may run a verb that takes the claim, nor from the first of
-/// the tools on. The writer has none of its own claims either then, and compares
-/// the ledger with what was planned from it after the hooks.
+/// The claim of each project's ledger, held as the writer works but not while it
+/// waits for hooks, one of which may run a verb that takes the claim, nor from the
+/// first of the tools on. The writer has none of its own claims either then, and
+/// compares the ledger with what was planned from it after the hooks. Whoever takes
+/// several waits for one as it holds another, so everybody takes them in the order
+/// of the folders' own paths.
 pub(super) struct LedgerHeld<'a> {
-    dir: &'a Path,
-    claim: RefCell<Option<LedgerClaim>>,
-    /// Why the claim couldn't be taken again: another rwv may write the ledger
+    dirs: BTreeMap<CanonicalPath, &'a Path>,
+    claims: RefCell<Vec<LedgerClaim>>,
+    /// Why one couldn't be taken again: another rwv may write the ledger
     /// from then on, and what it notes would be written over.
     lost: RefCell<Option<anyhow::Error>>,
 }
 
 impl<'a> LedgerHeld<'a> {
-    pub(super) fn from_now(dir: &'a Path) -> anyhow::Result<Self> {
-        Ok(Self {
-            dir,
-            claim: RefCell::new(Some(LedgerClaim::acquire(dir)?)),
+    pub(super) fn from_now(dirs: impl IntoIterator<Item = &'a Path>) -> anyhow::Result<Self> {
+        let dirs = dirs.into_iter().map(|dir| (CanonicalPath::of(dir), dir));
+        let held = Self {
+            dirs: dirs.collect(),
+            claims: RefCell::default(),
             lost: RefCell::default(),
-        })
+        };
+        held.claims.replace(held.claimed()?);
+        Ok(held)
+    }
+
+    /// All of them, or none.
+    fn claimed(&self) -> anyhow::Result<Vec<LedgerClaim>> {
+        self.dirs
+            .values()
+            .map(|dir| LedgerClaim::acquire(dir))
+            .collect()
     }
 
     pub(super) fn is_lost(&self) -> bool {
@@ -56,18 +70,18 @@ impl Watch for LedgerHeld<'_> {
     fn after(&self, _: usize) {}
 
     fn before_hooks(&self) {
-        self.claim.take();
+        self.claims.take();
     }
 
     fn after_hooks(&self) {
-        match LedgerClaim::acquire(self.dir) {
-            Ok(claim) => drop(self.claim.replace(Some(claim))),
+        match self.claimed() {
+            Ok(claims) => drop(self.claims.replace(claims)),
             Err(why) => drop(self.lost.replace(Some(why))),
         }
     }
 
     fn let_go(&self) {
-        self.claim.take();
+        self.claims.take();
     }
 }
 

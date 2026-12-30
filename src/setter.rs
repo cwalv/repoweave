@@ -23,7 +23,7 @@ use crate::plan::{Commit, Draft, HeadAt, Planned};
 use crate::skipped::{SkipReason, SkippedEffect};
 use crate::tree_path::TreePath;
 use crate::uncommitted::DriftReading;
-use crate::vcs::{KeepsTexts, Vcs};
+use crate::vcs::{KeepsTexts, Recorded, Vcs};
 use crate::views::Views;
 use crate::whose::change::CheckoutAt;
 use crate::whose::change::StoreAt;
@@ -35,7 +35,7 @@ use crate::writer::effects::Unwatched;
 use crate::writer::{Ended, NotWritten, Typed, Writer};
 use anyhow::Context;
 use authored::Authored;
-use checkout::{Comes, InEach, ProjectAt, Turn};
+use checkout::{Comes, InEach, ProjectAt, Texts, Turn};
 use ledger::LedgerHeld;
 pub(crate) use member::settles_files;
 use std::cell::RefCell;
@@ -79,9 +79,13 @@ impl Default for Edit<'_> {
 
 pub(crate) type Setter<'v> = dyn Fn(&Declared) -> anyhow::Result<Edit<'v>> + 'v;
 
+/// A setter of several projects, which answers an edit for each of them.
+pub(crate) type SetterOfEach<'s, 'v> =
+    dyn Fn(&[Listed<'_, '_>]) -> anyhow::Result<Vec<Edit<'v>>> + 's;
+
 /// What a look at the project came to.
 struct Look<'v> {
-    /// The change, where a tool is to run before it is committed.
+    /// The change, where a tool is to run before anything is committed.
     edit: Option<Edit<'v>>,
     says: String,
     comes: Comes,
@@ -137,7 +141,20 @@ pub(crate) fn set_with_tools(
     opts: ActivateOptions,
     setter: &Setter<'_>,
 ) -> anyhow::Result<bool> {
-    let project = Project::of(ctx, crate::git::kept_texts())?;
+    set_each_with_tools(&[ctx], typed, opts, &of_one(setter))
+}
+
+/// [`set_with_tools`] in several projects of one workspace, all of them or none.
+/// The command is typed for the last: its store keeps what was done, and what its
+/// edit says is said last.
+pub(crate) fn set_each_with_tools(
+    each: &[&WorkspaceContext],
+    typed: (&str, &[&str]),
+    opts: ActivateOptions,
+    setter: &SetterOfEach<'_, '_>,
+) -> anyhow::Result<bool> {
+    let projects = Projects::of(each, crate::git::kept_texts())?;
+    let ctx = projects.last().ctx;
     let not_run = match &ctx.checkout {
         Checkout::Workweave { .. } => Some(SkipReason::InsideWorkweave),
         Checkout::Primary { .. } => opts.no_materialize.then_some(SkipReason::NoMaterialize),
@@ -150,27 +167,31 @@ pub(crate) fn set_with_tools(
         came: mut first,
         ended,
         goes_on,
-    } = project.writes(typed, &Step::BeforeTools(&tools), None, setter)?;
-    if let Some(reason) = not_run.filter(|_| first.beside.presents_whole()) {
-        let has_work = crate::activate::hooks_have_work(ctx.active_path(), &project.name);
-        let skipped = has_work.then(|| SkippedEffect::install_hooks(reason));
-        first.beside.authored.skipped.extend(skipped);
+    } = projects.writes(typed, &|_| Step::BeforeTools(&tools), None, setter)?;
+    let mut all_ran = Vec::new();
+    for (first, project) in first.iter_mut().zip(&projects.0) {
+        let not_run = not_run.clone();
+        if let Some(reason) = not_run.filter(|_| first.beside.presents_whole()) {
+            let has_work = crate::activate::hooks_have_work(ctx.active_path(), &project.name);
+            let skipped = has_work.then(|| SkippedEffect::install_hooks(reason));
+            first.beside.authored.skipped.extend(skipped);
+        }
+        if first.beside.root_shows_another {
+            let [_, tools] = SkippedEffect::not_presented(&project.name);
+            first.beside.authored.skipped.push(tools);
+        }
+        let ran = ran(std::mem::take(&mut first.beside.to_run), ended.as_ref());
+        let failed = ran.iter().filter_map(Ran::failure);
+        first.beside.authored.failed.extend(failed);
+        all_ran.push(ran);
     }
-    if first.beside.root_shows_another {
-        let [_, tools] = SkippedEffect::not_presented(&project.name);
-        first.beside.authored.skipped.push(tools);
-    }
-    let ran = ran(std::mem::take(&mut first.beside.to_run), ended.as_ref());
-    if ran.is_empty() {
-        first.tell(&project);
+    if all_ran.iter().all(Vec::is_empty) {
+        projects.tell(first);
         return Ok(true);
     }
-    let failed = ran.iter().filter_map(Ran::failure);
-    first.beside.authored.failed.extend(failed);
-    let edit = first
-        .edit
-        .take()
-        .expect("a look with tools to run keeps it");
+    let edits = first.iter_mut().map(|first| first.edit.take());
+    let edits: Option<Vec<Edit<'_>>> = edits.collect();
+    let edits = edits.expect("a look with tools to run keeps it");
     let is_not_committed = |why: anyhow::Error| {
         why.context(format!(
             "the change stands in the files and is not committed; once this is out of the way, \
@@ -178,7 +199,7 @@ pub(crate) fn set_with_tools(
         ))
     };
     let Some(goes_on) = goes_on else {
-        first.tell_beside(&project);
+        projects.tell_beside(first);
         let owed = ended.iter().flat_map(Ended::owed);
         let owed: Vec<String> = owed.map(ToString::to_string).collect();
         return Err(is_not_committed(crate::untokened!(
@@ -188,31 +209,48 @@ pub(crate) fn set_with_tools(
         )));
     };
     let from = Some(&goes_on);
-    let second = project.writes(typed, &Step::AfterTools(&ran, &edit), from, setter);
+    let after = |n: usize| Step::AfterTools(&all_ran[n], &edits[n]);
+    let second = projects.writes(typed, &after, from, setter);
     match second.map(|second| second.came) {
-        Ok(second) if second.is_overtaken => {
-            first.tell_beside(&project);
-            eprintln!(
-                "[warning] core: {} was changed while the tools ran and no longer has what this \
-                 command set, so it stays as it is and nothing is committed; to set it again:\n    \
-                 {again}",
-                Manifest::FILE_NAME
-            );
+        Ok(second) if second.iter().any(|second| second.is_overtaken) => {
+            projects.tell_beside(first);
+            for (project, _) in projects
+                .0
+                .iter()
+                .zip(&second)
+                .filter(|it| it.1.is_overtaken)
+            {
+                let file = match projects.0.len() {
+                    1 => Manifest::FILE_NAME.to_owned(),
+                    _ => format!(
+                        "{}/{}",
+                        crate::workspace::project_rel_path(&project.name),
+                        Manifest::FILE_NAME
+                    ),
+                };
+                eprintln!(
+                    "[warning] core: {file} was changed while the tools ran and no longer has what \
+                     this command set, so it stays as it is and nothing is committed; to set it \
+                     again:\n    {again}"
+                );
+            }
             crate::exit_status::something_stays();
-            project.is_through(goes_on);
+            projects.is_through(goes_on);
             Ok(false)
         }
         Ok(second) => {
-            second.after(first).tell(&project);
-            project.is_through(goes_on);
+            let both = second.into_iter().zip(first);
+            projects.tell(both.map(|(second, first)| second.after(first)).collect());
+            projects.is_through(goes_on);
             Ok(true)
         }
         Err(why) => {
-            let noted = project.writes(typed, &Step::NotCommitted(&ran, &edit), from, setter);
-            first.tell_beside(&project);
+            let not_committed = |n: usize| Step::NotCommitted(&all_ran[n], &edits[n]);
+            let noted = projects.writes(typed, &not_committed, from, setter);
+            projects.tell_beside(first);
             // Where that can't be written either, the next command names it too.
             if noted.is_ok() {
-                project.is_through(goes_on);
+                projects.is_through(goes_on);
             }
             Err(is_not_committed(why))
         }
@@ -243,12 +281,22 @@ fn set_keeping(
     keeps: &dyn KeepsTexts,
     setter: &Setter<'_>,
 ) -> anyhow::Result<bool> {
-    let project = Project::of(ctx, keeps)?;
-    let look = project.writes(typed, &Step::Alone, None, setter)?.came;
-    let committed = matches!(look.comes, Comes::ACommit(_));
-    look.tell(&project);
+    let projects = Projects::of(&[ctx], keeps)?;
+    let looks = projects.writes(typed, &|_| Step::Alone, None, &of_one(setter))?;
+    let looks = looks.came;
+    let committed = looks.iter().any(|it| matches!(it.comes, Comes::ACommit(_)));
+    projects.tell(looks);
     Ok(committed)
 }
+
+fn of_one<'s, 'v>(
+    setter: &'s Setter<'v>,
+) -> impl Fn(&[Listed<'_, '_>]) -> anyhow::Result<Vec<Edit<'v>>> + use<'s, 'v> {
+    |each| each.iter().map(|one| setter(&one.declared)).collect()
+}
+
+/// The projects whose settings change together.
+struct Projects<'a>(Vec<Project<'a>>);
 
 /// The project whose setting changes, in the workspace of `ctx`.
 struct Project<'a> {
@@ -280,49 +328,79 @@ impl<'a> Project<'a> {
         })
     }
 
-    /// Write one plan, which may be the rest of the run that goes on in `from`.
-    /// The ledger is claimed for it alone, and no longer once tools run.
-    fn writes<'v>(
+    fn open(&self, asking: &Snapshot<'_>) -> anyhow::Result<ProjectAt<'_>> {
+        ProjectAt::open(
+            (self.vcs.as_ref(), self.keeps),
+            asking,
+            (self.ctx.active_path(), &self.name),
+            &self.at,
+            &self.store,
+        )
+    }
+}
+
+impl<'a> Projects<'a> {
+    fn of(each: &[&'a WorkspaceContext], keeps: &'a dyn KeepsTexts) -> anyhow::Result<Self> {
+        let each = each.iter().map(|ctx| Project::of(ctx, keeps));
+        each.collect::<anyhow::Result<_>>().map(Self)
+    }
+
+    fn last(&self) -> &Project<'a> {
+        self.0.last().expect("a command is typed for a project")
+    }
+
+    /// Write one plan for all, each at its own `step`, which may be the rest of the
+    /// run that goes on in `from`. The ledgers are claimed for it alone, and no
+    /// longer once tools run.
+    fn writes<'s, 'v>(
         &self,
         (verb, args): (&str, &[&str]),
-        step: &Step<'_>,
+        step: &dyn Fn(usize) -> Step<'s>,
         from: Option<&GoesOn>,
-        setter: &Setter<'v>,
-    ) -> anyhow::Result<Written<Look<'v>>> {
-        let vcs = self.vcs.as_ref();
+        setter: &SetterOfEach<'_, 'v>,
+    ) -> anyhow::Result<Written<Vec<Look<'v>>>> {
+        let steps: Vec<Step<'_>> = (0..self.0.len()).map(step).collect();
         let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
-            let project = ProjectAt::open(
-                (vcs, self.keeps),
-                asking,
-                (self.ctx.active_path(), &self.name),
-                &self.at,
-                &self.store,
-            )?;
-            project.sets(asking, draft, setter, step)
+            let each = self.0.iter().map(|project| project.open(asking));
+            let each: Vec<ProjectAt<'_>> = each.collect::<anyhow::Result<_>>()?;
+            set_each(&each, asking, draft, setter, &steps)
         };
-        let ledger = LedgerHeld::from_now(&self.at.0)?;
-        let is_lost = || ledger.is_lost();
+        let ledgers = LedgerHeld::from_now(self.0.iter().map(|project| &*project.at.0))?;
+        let is_lost = || ledgers.is_lost();
+        let Project { ctx, vcs, .. } = self.last();
         let writer = Writer {
             stopped: &is_lost,
-            ..crate::open_entries::writer(self.ctx.weave_root(), vcs, &ledger)
+            ..crate::open_entries::writer(ctx.weave_root(), vcs.as_ref(), &ledgers)
         };
         let typed = Typed {
             verb: verb.to_owned(),
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
-            workspace: self.ctx.active_path().to_path_buf(),
-            kept_in: self.store.clone(),
+            workspace: ctx.active_path().to_path_buf(),
+            kept_in: self.last().store.clone(),
             takes_back: None,
             goes_on_from: from.map(|first| first.id().to_owned()),
         };
-        written(&writer, &typed, &look).map_err(|why| ledger.why_stopped(why))
+        written(&writer, &typed, &look).map_err(|why| ledgers.why_stopped(why))
     }
 
     /// All is told, and nothing more is written of the run that `goes_on`.
     fn is_through(&self, goes_on: GoesOn) {
-        let vcs = self.vcs.as_ref();
-        let writer = crate::open_entries::writer(self.ctx.weave_root(), vcs, &Unwatched);
+        let Project { ctx, vcs, .. } = self.last();
+        let writer = crate::open_entries::writer(ctx.weave_root(), vcs.as_ref(), &Unwatched);
         // Where its file can't go, the next command names it once more.
         let _ = writer.through(goes_on);
+    }
+
+    fn tell(&self, looks: Vec<Look<'_>>) {
+        for (look, project) in looks.into_iter().zip(&self.0) {
+            look.tell(project);
+        }
+    }
+
+    fn tell_beside(&self, looks: Vec<Look<'_>>) {
+        for (look, project) in looks.into_iter().zip(&self.0) {
+            look.tell_beside(project);
+        }
     }
 }
 
@@ -371,7 +449,9 @@ impl Look<'_> {
             (true, false) => "; nothing to change",
             _ => "",
         };
-        eprintln!("{says}{nothing}");
+        if !says.is_empty() {
+            eprintln!("{says}{nothing}");
+        }
     }
 
     fn tell_beside(self, project: &Project<'_>) {
@@ -501,14 +581,108 @@ pub(crate) fn written<T>(
     }
 }
 
+/// What a project declares, as a setter is asked of it.
+pub(crate) struct Listed<'a, 's> {
+    pub(crate) declared: Declared,
+    project: &'a ProjectAt<'a>,
+    asking: &'a Snapshot<'s>,
+    from: Texts,
+    recorded: BTreeMap<String, Recorded>,
+}
+
+impl Listed<'_, '_> {
+    fn lock_texts(&self) -> anyhow::Result<Texts> {
+        let recorded = &self.recorded[LockFile::FILE_NAME];
+        (self.project).texts_with(self.asking, LockFile::FILE_NAME, recorded)
+    }
+
+    fn file(&self) -> &Vec<u8> {
+        self.from.file.as_ref().expect("a manifest was read of it")
+    }
+
+    /// Whether the file no longer has what `edit` made of it.
+    fn is_overtaken(&self, edit: &Edit<'_>) -> anyhow::Result<bool> {
+        let (_, then) = edit.of(self.file())?;
+        Ok(!then.declares_same(&self.declared.file))
+    }
+}
+
+impl Edit<'_> {
+    fn of(&self, text: &[u8]) -> anyhow::Result<(Vec<u8>, Manifest)> {
+        let (text, then) = Manifest::edit_text(as_text(text)?, |it| (self.makes)(it))?;
+        Ok((text.into_bytes(), then))
+    }
+}
+
+/// A project's part of a plan, up to whether it is committed in it.
+struct Turning {
+    beside: Beside,
+    message: String,
+    file: Manifest,
+    carries_more: bool,
+}
+
+/// Ask `setter` once of all the projects, and put into the draft what comes of
+/// it. Where one of them waits for a tool none is committed, and where one was
+/// overtaken as its tools ran none is touched.
+fn set_each<'v>(
+    each: &[ProjectAt<'_>],
+    asking: &Snapshot<'_>,
+    draft: &mut Draft<Commit>,
+    setter: &SetterOfEach<'_, 'v>,
+    steps: &[Step<'_>],
+) -> anyhow::Result<Vec<Look<'v>>> {
+    let listed = each.iter().map(|project| project.listed(asking));
+    let listed: Vec<Listed<'_, '_>> = listed.collect::<anyhow::Result<_>>()?;
+    let made: Option<Vec<&Edit<'_>>> = steps
+        .iter()
+        .map(|step| step.after_tools().map(|(_, edit)| edit))
+        .collect();
+    let mut asked = match &made {
+        Some(_) => Vec::new(),
+        None => setter(&listed)?,
+    };
+    let edits = made.unwrap_or_else(|| asked.iter().collect());
+    let says: Vec<String> = edits.iter().map(|edit| edit.says.clone()).collect();
+    if steps[0].after_tools().is_some() {
+        let overtaken = listed.iter().zip(&edits);
+        let overtaken = overtaken.map(|(listed, edit)| listed.is_overtaken(edit));
+        let overtaken: Vec<bool> = overtaken.collect::<anyhow::Result<_>>()?;
+        if overtaken.contains(&true) {
+            let looks = listed.into_iter().zip(says).zip(overtaken);
+            let looks = looks.map(|((listed, says), is_overtaken)| Look {
+                edit: None,
+                says,
+                comes: Comes::Nothing,
+                behind: listed.project.behind.clone(),
+                on_no_branch: false,
+                file: listed.declared.file,
+                beside: Beside::default(),
+                is_overtaken,
+                carries_more: false,
+            });
+            return Ok(looks.collect());
+        }
+    }
+    let mut turning = Vec::new();
+    for ((listed, edit), step) in listed.iter().zip(&edits).zip(steps) {
+        turning.push(listed.project.turning(draft, listed, edit, step)?);
+    }
+    let waits = turning.iter().any(|it| !it.beside.to_run.is_empty());
+    let files_alone = waits || matches!(steps[0], Step::NotCommitted(..));
+    let mut looks = Vec::new();
+    for ((turning, project), says) in turning.into_iter().zip(each).zip(says) {
+        looks.push(project.turned(draft, turning, says, files_alone)?);
+    }
+    if waits {
+        let edits = asked.drain(..);
+        (looks.iter_mut().zip(edits)).for_each(|(look, edit)| look.edit = Some(edit));
+    }
+    Ok(looks)
+}
+
 impl ProjectAt<'_> {
-    fn sets<'v>(
-        &self,
-        asking: &Snapshot<'_>,
-        draft: &mut Draft<Commit>,
-        setter: &Setter<'v>,
-        step: &Step<'_>,
-    ) -> anyhow::Result<Look<'v>> {
+    fn listed<'a, 's>(&'a self, asking: &'a Snapshot<'s>) -> anyhow::Result<Listed<'a, 's>> {
         let both = [Manifest::FILE_NAME, LockFile::FILE_NAME].map(str::to_owned);
         let recorded = self.recorded(&both)?;
         let from = self.texts_with(asking, Manifest::FILE_NAME, &recorded[Manifest::FILE_NAME])?;
@@ -535,35 +709,31 @@ impl ProjectAt<'_> {
             committed: committed.transpose()?,
             file: read,
         };
+        Ok(Listed {
+            declared,
+            project: self,
+            asking,
+            from,
+            recorded,
+        })
+    }
+
+    fn turning(
+        &self,
+        draft: &mut Draft<Commit>,
+        listed: &Listed<'_, '_>,
+        edit: &Edit<'_>,
+        step: &Step<'_>,
+    ) -> anyhow::Result<Turning> {
+        let Listed {
+            declared,
+            asking,
+            from,
+            ..
+        } = listed;
         let after_tools = step.after_tools();
-        let asked = match after_tools {
-            Some(_) => None,
-            None => Some(setter(&declared)?),
-        };
-        let edit = match (after_tools, &asked) {
-            (Some((_, edit)), _) => edit,
-            (None, asked) => asked.as_ref().expect("it was asked"),
-        };
-        let says = edit.says.clone();
-        let edited = |text: &Vec<u8>| -> anyhow::Result<(Vec<u8>, Manifest)> {
-            let (text, then) = Manifest::edit_text(as_text(text)?, |it| (edit.makes)(it))?;
-            Ok((text.into_bytes(), then))
-        };
-        let (new, committed_then) = edited(from.committed.as_ref().unwrap_or(text))?;
-        let (file_then, on_disk_then) = edited(text)?;
-        if after_tools.is_some() && !on_disk_then.declares_same(&declared.file) {
-            return Ok(Look {
-                edit: None,
-                says,
-                comes: Comes::Nothing,
-                behind: self.behind.clone(),
-                on_no_branch: false,
-                file: declared.file,
-                beside: Beside::default(),
-                is_overtaken: true,
-                carries_more: false,
-            });
-        }
+        let (new, committed_then) = edit.of(from.committed.as_ref().unwrap_or(listed.file()))?;
+        let (file_then, on_disk_then) = edit.of(listed.file())?;
         if after_tools.is_none() {
             if let Some(carries) = &edit.carries {
                 carries(draft, &on_disk_then)?;
@@ -575,7 +745,7 @@ impl ProjectAt<'_> {
         let mut marked_unread = Vec::new();
         let staged = match &from.staged {
             staged if *staged == from.committed => Some(new.clone()),
-            Some(staged) => Some(edited(staged).map_or_else(
+            Some(staged) => Some(edit.of(staged).map_or_else(
                 |_| {
                     marked_unread.push(self.marked_unread(Manifest::FILE_NAME));
                     staged.clone()
@@ -592,10 +762,7 @@ impl ProjectAt<'_> {
         let was = declared.committed.as_ref().unwrap_or(&declared.file);
         let then = [&committed_then, &on_disk_then];
         let lock = edit.locks.as_ref();
-        let lock = lock.map(|edit| {
-            let from = self.texts_with(asking, LockFile::FILE_NAME, &recorded[LockFile::FILE_NAME]);
-            self.relocked(from?, edit)
-        });
+        let lock = lock.map(|edit| self.relocked(listed.lock_texts()?, edit));
         let lock = lock.transpose()?;
         let (lock, written) = match lock {
             Some(it) => {
@@ -609,9 +776,33 @@ impl ProjectAt<'_> {
         let mut beside = self.beside(asking, draft, was, then, step, written)?;
         beside.authored.left.extend(marked_unread);
         let turns = &mut beside.authored.turns;
-        turns.insert(0, Turn::new(Manifest::FILE_NAME.to_owned(), from, to));
+        turns.insert(
+            0,
+            Turn::new(Manifest::FILE_NAME.to_owned(), from.clone(), to),
+        );
         turns.extend(lock.filter(|lock| lock.from != lock.to));
-        if !beside.to_run.is_empty() || matches!(step, Step::NotCommitted(..)) {
+        Ok(Turning {
+            beside,
+            message: edit.message.clone(),
+            file: on_disk_then,
+            carries_more: edit.carries.is_some() && after_tools.is_none(),
+        })
+    }
+
+    fn turned<'v>(
+        &self,
+        draft: &mut Draft<Commit>,
+        turning: Turning,
+        says: String,
+        files_alone: bool,
+    ) -> anyhow::Result<Look<'v>> {
+        let Turning {
+            mut beside,
+            message,
+            file,
+            carries_more,
+        } = turning;
+        if files_alone {
             let all = std::mem::take(&mut beside.authored.turns).into_iter();
             beside.authored.turns = all.map(Turn::of_the_file).collect();
             beside.authored.below = BTreeMap::new();
@@ -619,16 +810,15 @@ impl ProjectAt<'_> {
         let turns = &beside.authored.turns;
         let untracked = beside.authored.untracked.iter();
         let untracked = untracked.map(|path| format!("\n  - {path}: untracked, each weave's own"));
-        let message = edit.message.clone() + &untracked.collect::<String>();
+        let message = message + &untracked.collect::<String>();
         let comes = self.turns(draft, turns, &beside.authored.below, message)?;
-        let carries_more = edit.carries.is_some() && after_tools.is_none();
         Ok(Look {
-            edit: asked.filter(|_| !beside.to_run.is_empty()),
+            edit: None,
             says,
             comes,
             behind: self.behind.clone(),
             on_no_branch: matches!(self.head, HeadAt::Lone(_)),
-            file: on_disk_then,
+            file,
             beside,
             is_overtaken: false,
             carries_more,
@@ -1474,7 +1664,7 @@ mod tests {
         let is = Manifest::from_path(&weave.project.join(Manifest::FILE_NAME)).unwrap();
         let files = ProjectFiles::new(vcs.as_ref(), &session, &project, &is, &is);
         crate::whose::notes::authored(&files, &[]).unwrap();
-        let ledger = LedgerHeld::from_now(&weave.project).unwrap();
+        let ledger = LedgerHeld::from_now([&*weave.project]).unwrap();
         let ctx = WorkspaceContext::resolve_invocation(&weave.root, None).unwrap();
         let writer = crate::open_entries::writer(ctx.weave_root(), vcs.as_ref(), &ledger);
         let asking = writer.snapshot();
