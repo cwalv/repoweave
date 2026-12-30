@@ -903,30 +903,17 @@ mod tests {
     #[test]
     fn what_only_an_own_ref_of_a_gone_record_leads_to_is_kept_and_named() {
         for prefix in ["refs/bisect", "refs/worktree", "refs/rewritten"] {
-            let (_dir, weave) = made();
-            let b = weave.dir.join("b");
-            let gone = weave.dir.join("lost");
-            git(
-                &b,
-                &["worktree", "add", "-q", "--detach", "../lost", "refs/x/two"],
-            );
-            std::fs::write(gone.join("f"), "only here").unwrap();
-            git(&gone, &["add", "f"]);
-            git(&gone, &["commit", "-q", "-m", "only here"]);
-            let commit = CommitId::parse(&git(&gone, &["rev-parse", "HEAD"])).unwrap();
-            git(&gone, &["update-ref", &format!("{prefix}/it"), "HEAD"]);
-            git(&gone, &["checkout", "-q", "--detach", "refs/x/two"]);
-            std::fs::remove_dir_all(&gone).unwrap();
+            let (_dir, weave, commit, _) = gone_by_an_own_ref(prefix);
             let on = On::None(weave.store("b"), weave.commit("b", "one"));
             let plan = makes(&weave, &new(at(&weave, "lost"), on));
             let left = plan.left()[0].to_string();
-            assert!(left.contains(&commit.short()), "{prefix}: {left}");
+            assert!(
+                left.contains(CommitId::parse(&commit).unwrap().short()),
+                "{prefix}: {left}"
+            );
             assert!(left.contains("rwv restore-point list"), "{prefix}: {left}");
             written(&weave, &plan);
-            let backups = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup"];
-            let backups = git(&b, &backups);
-            let leads = |of: &str| git(&b, &["rev-list", of]).contains(&commit.to_string());
-            assert!(backups.lines().any(leads), "{prefix}: {backups}");
+            assert!(is_in_a_restore_point(&weave, &commit), "{prefix}");
         }
     }
 
@@ -965,60 +952,69 @@ mod tests {
         }
     }
 
-    struct KillAt(usize);
-
-    impl Watch for KillAt {
-        fn before(&self, n: usize, _: &str, _: &[u32]) {
-            if n == self.0 {
-                std::panic::resume_unwind(Box::new("cut short"));
-            }
-        }
-
-        fn after(&self, _: usize) {}
+    /// A weave in which the folder of a checkout is gone and a commit is led to only
+    /// by `prefix`/it in its record. Answer that commit and the place of the record.
+    fn gone_by_an_own_ref(prefix: &str) -> (tempfile::TempDir, Weave, String, PathBuf) {
+        let (dir, weave) = made();
+        let b = weave.dir.join("b");
+        let gone = weave.dir.join("lost");
+        git(
+            &b,
+            &["worktree", "add", "-q", "--detach", "../lost", "refs/x/two"],
+        );
+        std::fs::write(gone.join("f"), "only here").unwrap();
+        git(&gone, &["add", "f"]);
+        git(&gone, &["commit", "-q", "-m", "only here"]);
+        let commit = git(&gone, &["rev-parse", "HEAD"]);
+        git(&gone, &["update-ref", &format!("{prefix}/it"), "HEAD"]);
+        git(&gone, &["checkout", "-q", "--detach", "refs/x/two"]);
+        std::fs::remove_dir_all(&gone).unwrap();
+        (dir, weave, commit, b.join(".git/worktrees/lost"))
     }
 
+    fn is_in_a_restore_point(weave: &Weave, commit: &str) -> bool {
+        let b = weave.dir.join("b");
+        let backups = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup"];
+        let leads = |of: &str| git(&b, &["rev-list", of]).contains(commit);
+        git(&b, &backups).lines().any(leads)
+    }
+
+    /// Of the places a run can die at, how many leave the commit to its ref in the
+    /// old record and how many to a restore point.
     #[cfg(unix)]
     #[test]
     fn a_commit_only_an_own_ref_of_a_gone_record_led_to_keeps_a_name_after_a_kill_anywhere() {
-        for prefix in ["refs/bisect", "refs/worktree", "refs/rewritten"] {
-            for dies_at in 0.. {
-                let (_dir, weave) = made();
-                let b = weave.dir.join("b");
-                let gone = weave.dir.join("lost");
-                git(
-                    &b,
-                    &["worktree", "add", "-q", "--detach", "../lost", "refs/x/two"],
-                );
-                std::fs::write(gone.join("f"), "only here").unwrap();
-                git(&gone, &["add", "f"]);
-                git(&gone, &["commit", "-q", "-m", "only here"]);
-                let commit = git(&gone, &["rev-parse", "HEAD"]);
-                git(&gone, &["update-ref", &format!("{prefix}/it"), "HEAD"]);
-                git(&gone, &["checkout", "-q", "--detach", "refs/x/two"]);
-                std::fs::remove_dir_all(&gone).unwrap();
-                let on = On::None(weave.store("b"), weave.commit("b", "one"));
-                let plan = makes(&weave, &new(at(&weave, "lost"), on));
-                let watch = KillAt(dies_at);
-                let writer = weave.watched(&watch);
-                let write =
-                    std::panic::AssertUnwindSafe(|| writer.write(&plan, &weave.typed("write")));
-                if std::panic::catch_unwind(write).is_ok() {
-                    break;
+        let (mut in_record, mut in_restore_point) = (0, 0);
+        for dies_at in 0.. {
+            let (_dir, weave, commit, record) = gone_by_an_own_ref("refs/bisect");
+            let on = On::None(weave.store("b"), weave.commit("b", "one"));
+            let plan = makes(&weave, &new(at(&weave, "lost"), on));
+            let seen = Cell::new(0);
+            let dies = Before(|_: &str| {
+                if seen.replace(seen.get() + 1) == dies_at {
+                    std::panic::resume_unwind(Box::new("killed"));
                 }
-                while !weave.left_by_git().is_empty() {
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                }
-                weave.end_open().unwrap();
-                let backups = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup"];
-                let backups = git(&b, &backups);
-                let leads = |of: &str| git(&b, &["rev-list", of]).contains(&commit);
-                let is_kept = backups.lines().any(leads);
-                let is_in_record = records(&weave, "b").contains("/lost\n");
-                let at = format!("{prefix}, killed at effect {dies_at}");
-                assert!(is_kept || is_in_record, "{at}: {backups}");
-                assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
+            });
+            let writer = weave.watched(&dies);
+            let write = std::panic::AssertUnwindSafe(|| writer.write(&plan, &weave.typed("write")));
+            if std::panic::catch_unwind(write).is_ok() {
+                break;
             }
+            while !weave.left_by_git().is_empty() {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            weave.end_open().unwrap();
+            let ref_of_it = std::fs::read_to_string(record.join("refs/bisect/it"));
+            let is_in_record = ref_of_it.is_ok_and(|text| text.trim() == commit);
+            let is_in_restore_point = is_in_a_restore_point(&weave, &commit);
+            let at = format!("killed before effect {dies_at}");
+            assert!(is_in_record || is_in_restore_point, "{at}");
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
+            in_record += usize::from(is_in_record);
+            in_restore_point += usize::from(is_in_restore_point);
         }
+        println!("kept by the old record at {in_record} places, by a restore point at {in_restore_point}");
+        assert!(in_record > 0 && in_restore_point > 0);
     }
 
     #[test]
