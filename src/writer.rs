@@ -1259,6 +1259,7 @@ impl Run<'_, '_> {
         let done = self.end_all(open, before).and_then(|()| work());
         self.release(self.held.take());
         self.delete_left(before);
+        self.clear_after_the_killed(before.iter().map(|it| it.id.clone()).collect());
         done
     }
 
