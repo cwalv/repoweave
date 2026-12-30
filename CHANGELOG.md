@@ -27,6 +27,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv materialize`: 0 over a `Cargo.lock` that you or cargo changed; it was 1, and asked for a flag.
 - `rwv land --retire`: 3 where the landing is done and the workweave stays; it was 1, and the operation waited for `rwv land --continue`.
 - `rwv workweave delete`: 3 where a branch stays because others land into it or another checkout is on it, and the rest is gone; it was 1, and nothing was.
+- `rwv member place`: 3 where a `git worktree` of the clone isn't there to be told of the move; it was 0.
 - `rwv workweave delete`: 3 where a `git bisect` in another checkout goes back to the branch, or another checkout's `HEAD` can't be read, and the branch stays; it was 0, and the branch was deleted.
 - `rwv member remove --delete`: 3 where the member is off the list and its clone stays; it was 1, and the list was untouched.
 - `rwv sync`, `rwv land` and `rwv pull`: 3 where a dropped member's checkout stays; it was 1.
@@ -63,6 +64,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv lock --commit`: over a member's `branch` changed by hand in `rwv.toml`; `rwv member set-branch` changes it.
 - `rwv lock` and `rwv update --remote`, where the pin would move: over a full clone, a link or another clone's checkout in a member's place, and over a checkout with a stopped operation.
 - `rwv lock --commit`: during a `git bisect` in the project repo.
+- `rwv member place`: over a clone that is a link or that git is at work in, one that borrows objects from a relative path, and one with a `git worktree` that has a submodule.
 - `rwv workweave delete`, and `rwv land --retire` before or after it lands: over an edit hidden from git, a checkout locked with `git worktree lock`, a member's folder without its `.git`, something that can't be read, and a clone or submodule whose commits may be the last copy.
 - `rwv workweave create --dir`: over a workweave that lost its marker and lacks a member too.
 - `rwv workweave create` on another branch than before: where the clone's record of a deleted checkout in its place holds a stopped operation or does not read.
@@ -250,6 +252,30 @@ It reads the two together, and the next command that writes a record puts them i
 When git moved the project's branch from another checkout, `rwv update` went by the `rwv.toml` that still stood in the folder and said it was done, and
 a member the move had added was never made. Now it takes the project's files along first, as
 `rwv switch` and `rwv pull` do.
+
+### Changed: `rwv member place` moves the clone and its entry together or not at all
+
+The clone moved first, and `rwv.toml`, `rwv.lock` and the commit came after it. A commit hook that
+refused, or a kill, left the clone at its new path and the change uncommitted. Now a hook that
+refuses leaves everything where it was, and a place that is killed is ended by the next `rwv`
+command that writes there. If it's killed while an install hook runs, the next `rwv` command names
+the line that makes the commit, which is the same command again.
+
+- A clone that is a link, one that borrows objects from a path written relative to it, and one with
+  a `git worktree` that has a submodule are refused before anything changes, for they would not work
+  after the move. They were moved. Move such a clone yourself, and the same line changes the entry.
+- A clone with a `*.lock` file of git's in it is refused too: git is at work there, or was cut
+  short.
+- The commit says `member place <path>`; it said `member move <path>`.
+- The folders above the old path stay, empty as they may be.
+- In a project repo on no branch the change is committed there, and the output says that no branch
+  leads to that commit; it was refused.
+
+### Fixed: a `git worktree` of a clone works on after `rwv member place`
+
+`rwv member place` moved the clone and left every `git worktree` of it behind: git said `fatal: not
+a git repository` in each, whether it stood inside the clone or elsewhere. Now each is led to the
+new path, and what was edited in it is as it was. One whose folder isn't there is named, exit 3.
 
 ### Changed: `rwv integration` makes one commit, after its tools have run
 

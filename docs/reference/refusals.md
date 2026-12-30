@@ -268,6 +268,7 @@ The others follow.
 | `taken`, for `rwv workweave create` | name another directory with `--dir` | — | here | nothing changes |
 | `taken`, for `rwv workweave create` | C9: delete what is landed | `rwv workweave delete <ww> --project <project>` | the primary | deletes only what is landed elsewhere; local only |
 | `taken`, for `rwv member set-url` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
+| `taken`, for `rwv member place` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
 | `taken`, for `rwv fetch` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
 | `taken`, for `rwv pull` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
 | `taken`, for `rwv restore-point prune` | add a remote for `<url>`, under a name no remote has | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
@@ -1023,6 +1024,7 @@ there.
 | name another directory with `--dir` (for `rwv workweave create`) | — | here | nothing changes |
 | C9: delete what is landed (for `rwv workweave create`) | `rwv workweave delete <ww> --project <project>` | the primary | deletes only what is landed elsewhere; local only |
 | add a remote for `<url>`, under a name no remote has (for `rwv member set-url`) | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
+| add a remote for `<url>`, under a name no remote has (for `rwv member place`) | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
 | add a remote for `<url>`, under a name no remote has (for `rwv fetch`) | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
 | add a remote for `<url>`, under a name no remote has (for `rwv pull`) | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |
 | add a remote for `<url>`, under a name no remote has (for `rwv restore-point prune`) | VCS action (git: `git -C <checkout> remote add <r> <url>`) | any workspace | config only |

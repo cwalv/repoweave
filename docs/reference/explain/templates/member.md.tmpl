@@ -91,8 +91,8 @@ the entry's url, added beside the old one when it has none, so `member set-url`
 then `member place` is a whole rename. It runs in the primary weave and refuses a path
 another entry or clone holds, a url that places nowhere, and a clone workweaves
 hold worktrees of, or an entry another project lists too (`shared-clone-referenced`:
-move it there first or remove it from that project). It commits as `member move
-<repo>`.
+move it there first or remove it from that project). The clone, the entry and the
+pin change together or not at all, and it commits as `member place <repo>`.
 `member split-branch <repo>...` keeps commits only the checked-out declared
 branch holds off a member branch other live weave branches declare too, such
 as `main`, where a commit made while this branch is checked out lands. It acts
@@ -885,6 +885,8 @@ rwv member pin github/myorg/lib v1.4.0
 
 - `0` — the clone and the entry stand at the path the url places them at, or
   already did.
+- `3` — they do, and something stays as it is, named: a checkout linked to
+  the clone whose folder isn't there, or a file you changed.
 - non-zero — a refusal, with nothing changed.
 
 ### Common errors
@@ -893,6 +895,9 @@ rwv member pin github/myorg/lib v1.4.0
   entry another project lists too: move it there first or remove it from that
   project.
 - a path another entry or clone holds, or a url that places nowhere, refuses.
+- a clone that is a link, that borrows objects by a relative path, that the VCS is
+  at work in, or that has a linked checkout with a submodule, refuses: move it to
+  its place yourself, and the same line then changes the entry alone.
 - it runs in the primary weave only.
 
 ## `rwv member move`

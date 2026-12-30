@@ -129,7 +129,7 @@ A member recorded at a path other than the one its URL places it at, such as a c
 rwv member place github/acme/util
 ```
 
-The destination comes from the entry's URL, never from what you type. The entry keeps its URL, role, branch and settings, the lock's pin moves to the new path unchanged, and the entry and the pin are committed together. A member already at its placement changes nothing. Run it in the primary weave; a clone that workweaves hold checkouts of is refused, naming each, until they are landed and retired. See [`placement-disagreement`](../reference/doctor-findings.md#placement-disagreement) and [`rwv member place`](../reference/cli.md#rwv-member-place-path).
+The destination comes from the entry's URL, never from what you type. The entry keeps its URL, role, branch and settings, the lock's pin moves to the new path unchanged, and the entry and the pin are committed together. Your edits, untracked and ignored files and what you set aside go along with the clone, and a checkout linked to it works on. A member already at its placement changes nothing. Run it in the primary weave; a clone that workweaves hold checkouts of is refused, naming each, until they are landed and retired. See [`placement-disagreement`](../reference/doctor-findings.md#placement-disagreement) and [`rwv member place`](../reference/cli.md#rwv-member-place-path).
 
 ## Remove a repo
 
