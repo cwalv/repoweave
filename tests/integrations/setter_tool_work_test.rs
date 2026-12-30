@@ -125,7 +125,6 @@ impl Weave {
         let kept: Vec<String> = ids
             .map(|id| self.git(&["show", "-s", "--format=%B", id]))
             .collect();
-        eprintln!("KEPT {kept:#?}");
         kept.iter().filter(|text| text.contains("\"verb\"")).count()
     }
 

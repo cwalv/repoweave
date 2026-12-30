@@ -654,7 +654,10 @@ nothing is changed. If the verb is killed in the middle, the next `rwv`
 command that writes there finishes it or takes it back, and says which; one
 that only reads tells you. The install hooks run after the files are written
 and have no undo: one that fails is named, with what the commit has of its
-file, and the commit is made all the same. A file of the repo that you edit
+file, and the commit is made all the same. `cargo` is not started where the
+change leaves all it reads as it is, such as `owned` to `dependency`; a
+`Cargo.lock` that was out of date before then stays so, and `rwv doctor` names
+it. A file of the repo that you edit
 while a hook runs stays writable and is named. If somebody sets the role to
 something else while a hook runs, theirs stays and nothing is committed, exit
 3.

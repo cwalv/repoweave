@@ -103,6 +103,15 @@ generated files anew; it no longer says how many files it settled. A file you ed
 member while an install hook runs stays writable and is named; the commit is made. If somebody
 sets the role to something else meanwhile, theirs stays and nothing is committed, exit 3.
 
+### Changed: a new role starts `cargo` only where it changes what `cargo` reads
+
+`rwv member set-role` ran `cargo fetch` for every role, also from `owned` to `dependency`,
+which changes nothing for `cargo`. Now it doesn't, and nor do `rwv member remove`, `move` and
+the `rwv integration` commands, where the change leaves all that `cargo` reads as it is and
+the commit has `Cargo.lock` as it stands. If your `Cargo.lock` was out of date before, such a
+command no longer brings it up to date by the way: `rwv doctor` names it, and `rwv
+materialize` does it.
+
 ### Changed: `rwv member set-recurse-submodules` writes all of its change or none
 
 The setting, `rwv`'s part of `Cargo.toml` and the like, and the end of tracking for what

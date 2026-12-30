@@ -2548,8 +2548,8 @@ the observation and stops.
 
 The standing form of the note `rwv sync` prints once.
 Beside the digest of each lock file, rwv records digests of what it was made
-from: of `rwv.toml`, the members with their roles and the settings of the
-integration that makes the file; of `rwv.lock`, the pins. A comment, a
+from: of `rwv.toml`, the members, whether each is a `reference`, and the settings
+of the integration that makes the file; of `rwv.lock`, the pins. A comment, a
 `history`, or any other key that no lock file is made from leaves it current.
 So whether a lock file still follows from this checkout is answerable at any
 later moment from present state alone: nothing is regenerated to compare
