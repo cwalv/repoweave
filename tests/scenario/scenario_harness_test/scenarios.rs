@@ -35026,7 +35026,7 @@ pub fn a_change_made_after_a_delete_judged_keeps_it(what: MadeMeanwhile) -> Scen
     steps.push(Step::rwv_paused(
         &at,
         &["member", "remove", DOCS, "--delete"],
-        "commit-made",
+        "member-remove-written",
         "held",
     ));
     if matches!(what, M::AnEditThatNoLongerReads) {
@@ -35088,7 +35088,7 @@ pub fn a_commit_made_after_a_delete_judged_the_clone_keeps_it() -> Scenario {
             Step::rwv_paused(
                 &a(),
                 &["member", "remove", DOCS, "--delete"],
-                "commit-made",
+                "member-remove-written",
                 "held",
             ),
             Step::commit(&a(), Repo::Docs, "made-meanwhile"),

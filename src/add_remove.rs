@@ -1655,6 +1655,7 @@ pub fn run_remove(
     };
     let unlocks = judged.unlocks(vcs.as_ref(), ctx, repo_path);
     let is_there = at.symlink_metadata().is_ok();
+    crate::test_pause::point("member-remove-written");
     let taken = match judged.holds.is_empty() {
         true => judged.take(vcs.as_ref(), views, ctx, repo_path, None)?,
         false => Taken::Stays(judged.holds.join("\n  ")),

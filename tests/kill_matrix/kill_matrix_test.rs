@@ -4015,6 +4015,13 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "only the drop of a starting-state ref nothing claims passes it: `rwv doctor --migrate`, and `rwv doctor --fix --drop-unrecognized-refs`, held by tests/doctor/state_hygiene_test.rs.",
     },
     Row {
+        point: "member-remove-written",
+        cells: &[("member_remove_deleting", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "only the removal of a named member takes its clone after its own list is written.",
+    },
+    Row {
         point: "tree-trashed",
         cells: &[
             ("member_remove_deleting", Start),
