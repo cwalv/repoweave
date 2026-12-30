@@ -36,7 +36,7 @@ use crate::whose::change::{BranchAt, CheckoutAt, PathAt, StoreAt};
 use crate::whose::parts::ProjectFiles;
 use crate::whose::Kept;
 use crate::workspace::WorkspaceContext;
-use planned::{Came, Lacking, Moves, Onto};
+use planned::{Came, Moves, Onto, Owed};
 
 /// How an opening spells the branch's use, where the record does not say.
 #[derive(Debug, Clone)]
@@ -746,9 +746,9 @@ pub fn run_create(
         verb: CREATE,
     };
     let first = RefCell::new(Some(first));
-    let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>, lacks: &mut Lacking| {
+    let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>, owed: &mut Owed| {
         let views = first.take().unwrap_or_default();
-        creates(&moving, &request, (asking, &views), draft, lacks)
+        creates(&moving, &request, (asking, &views), draft, owed)
     };
     let (created, ended) = moving.written(request.args(), &look)?;
     let Created {
@@ -796,7 +796,7 @@ fn creates(
     request: &Create,
     (asking, views): (&Snapshot<'_>, &Views),
     draft: &mut Draft<Commit>,
-    lacks: &mut Lacking,
+    owed: &mut Owed,
 ) -> anyhow::Result<Created> {
     let &Moves {
         ctx,
@@ -811,6 +811,7 @@ fn creates(
     let mut report = Report::default();
     report.extend(drifted.map(|judging| judging.project_repo().judge(vcs)));
     report.into_result()?;
+    owed.finishes(vcs, views, dir)?;
 
     let mut report = Report::default();
     let records = RecordsAt::asked(asking, vcs, views, dir, &moving.store)?;
@@ -864,7 +865,7 @@ fn creates(
         manifest: &manifest,
         lock: lock.as_ref(),
     };
-    let members = moving.judges(views, &onto, &mut report, lacks)?;
+    let members = moving.judges(views, &onto, &mut report, owed)?;
     let steps = match request.entries.is_empty() {
         true => Vec::new(),
         false => crate::member_branch::judge_entries(

@@ -17,7 +17,10 @@ use crate::refusal::RefusalKind;
 use crate::setter::Written;
 use crate::state_file::StatePath;
 use crate::uncommitted::JudgedCheckout;
-use crate::vcs::{vcs_for, BackupSource, CommitId, On, Upstream, Vcs, WriteBit};
+use crate::vcs::{
+    recovers_keyless, refuse_interrupted, vcs_for, BackupSource, CommitId, On, Operation, Upstream,
+    Vcs, WriteBit,
+};
 use crate::views::Views;
 use crate::whose::change::{BranchAt, CheckoutAt, ConfigAt, PathAt, RefAt, StoreAt, Thing};
 use crate::workspace::{Checkout, WorkspaceContext};
@@ -25,11 +28,38 @@ use crate::writer::effects::Unwatched;
 use crate::writer::{Ended, Typed};
 use std::path::{Path, PathBuf};
 
-/// Members whose clone has no commit that the lock pins them at.
-pub(super) type Lacking = Vec<(RepoPath, RepoEntry, CommitId)>;
+/// What is to be done before there can be a plan.
+#[derive(Default)]
+pub(super) struct Owed {
+    /// Members whose clone has no commit that the lock pins them at.
+    pins: Vec<(RepoPath, RepoEntry, CommitId)>,
+    /// Checkouts where an earlier command of rwv's was killed in its move.
+    cut_short: Vec<PathBuf>,
+}
+
+impl Owed {
+    /// Note the move that was cut short in the checkout at `dir`; one that no
+    /// other move may finish is refused.
+    pub(super) fn finishes(
+        &mut self,
+        vcs: &dyn Vcs,
+        views: &Views,
+        dir: &Path,
+    ) -> anyhow::Result<()> {
+        let seen = views.checkout(vcs, dir)?;
+        let Some(met) = &seen.interrupted else {
+            return Ok(());
+        };
+        if met.key.is_some() || !recovers_keyless(met.operation, Operation::Switch) {
+            refuse_interrupted(dir, (*seen).clone())?;
+        }
+        self.cut_short.push(dir.to_path_buf());
+        Ok(())
+    }
+}
 
 pub(super) type Look<'l, T> =
-    dyn Fn(&Snapshot<'_>, &mut Draft<Commit>, &mut Lacking) -> anyhow::Result<T> + 'l;
+    dyn Fn(&Snapshot<'_>, &mut Draft<Commit>, &mut Owed) -> anyhow::Result<T> + 'l;
 
 /// The workspace whose project repo comes to be on another branch.
 pub(super) struct Moves<'a> {
@@ -111,21 +141,26 @@ impl Moves<'_> {
             takes_back: None,
             goes_on_from: None,
         };
-        let lacks = std::cell::RefCell::new(Lacking::new());
+        let first = std::cell::RefCell::new(Owed::default());
         let asks = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
-            let mut lacking = Lacking::new();
-            let came = look(asking, draft, &mut lacking);
-            if came.is_err() || lacking.is_empty() {
+            let mut owed = Owed::default();
+            let came = look(asking, draft, &mut owed);
+            if came.is_err() || owed.pins.is_empty() && owed.cut_short.is_empty() {
                 return came;
             }
-            lacks.replace(lacking);
-            Err(crate::untokened!(Owed, "a pin is to be fetched first"))
+            first.replace(owed);
+            Err(crate::untokened!(Owed, "something is to be done first"))
         };
         let mut written = crate::setter::written(&writer, &typed, &asks);
-        let lacking = lacks.take();
-        if written.is_err() && !lacking.is_empty() {
-            let primary = self.ctx.primary_path();
-            crate::update::brings_pins(&Views::new(), self.verb, primary, &lacking)?;
+        let Owed { pins, cut_short } = first.take();
+        if !(pins.is_empty() && cut_short.is_empty()) {
+            let views = &Views::new();
+            if !pins.is_empty() {
+                crate::update::brings_pins(views, self.verb, self.ctx.primary_path(), &pins)?;
+            }
+            for dir in cut_short {
+                views.finish_keyless(self.vcs, &dir, Operation::Switch)?;
+            }
             written = crate::setter::written(&writer, &typed, &asks);
         }
         let Written { came, ended, .. } = written?;
@@ -157,7 +192,7 @@ impl Moves<'_> {
         views: &Views,
         onto: &Onto<'m>,
         report: &mut Report,
-        lacks: &mut Lacking,
+        owed: &mut Owed,
     ) -> anyhow::Result<Members<'m>> {
         let (root, primary) = (self.ctx.active_path(), self.ctx.primary_path());
         let accounting = Accounting::scan_sharing(views, primary, root, self.project)?;
@@ -175,7 +210,8 @@ impl Moves<'_> {
             let pin = || onto.lock.and_then(|lock| lock.get_entry(path));
             let mut lacks_its_pin = |pinned: &Pin| {
                 if let (Pin::Unreachable, false, Some(pin)) = (pinned, is_primary, pin()) {
-                    lacks.push((path.clone(), entry.clone(), pin.version.clone()));
+                    owed.pins
+                        .push((path.clone(), entry.clone(), pin.version.clone()));
                 }
             };
             let member = Member {
@@ -206,7 +242,8 @@ impl Moves<'_> {
             lacks_its_pin(&plan.pin);
             aligner.refuse_claimed(views, &member, &plan)?;
             let is_shared = shared.contains(path);
-            for line in held(views, &aligner, &member, (&plan, onto.lock), is_shared)? {
+            let to = (&plan, onto.lock);
+            for line in held(views, &aligner, &member, to, is_shared, owed)? {
                 report.add(line);
             }
             stand.push(Stands {
@@ -448,6 +485,7 @@ fn held(
     member: &Member<'_>,
     (plan, lock): (&Plan, Option<&LockFile>),
     is_shared: bool,
+    owed: &mut Owed,
 ) -> anyhow::Result<Vec<Judged>> {
     let is_aligned = aligner.is_aligned(views, member, plan)?;
     let goes_forward = matches!(
@@ -468,6 +506,7 @@ fn held(
     if let Some(drifted) = at.standing_drift(member.vcs, views)? {
         return Ok(vec![drifted.judge(member.vcs)]);
     }
+    owed.finishes(member.vcs, views, member.dir)?;
     aligner.blocked(views, member, plan, member.path)
 }
 
