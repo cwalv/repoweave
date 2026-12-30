@@ -5,7 +5,8 @@ use super::records::failed;
 use super::{listed_fields, GitVcs, Scratch};
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    BackupName, CheckoutView, CommitId, KeepsTexts, OnDisk, Paths, Stands, TreeId, VcsError,
+    Annotation, BackupName, CheckoutView, CommitId, KeepsTexts, OnDisk, Paths, Stands, TreeId,
+    VcsError,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,6 +17,10 @@ pub fn kept_texts() -> &'static dyn KeepsTexts {
 }
 
 impl KeepsTexts for GitVcs {
+    fn annotated(&self, message: &str, notes: &[Annotation]) -> String {
+        super::with_trailers(message, notes)
+    }
+
     fn keep(&self, at: &CheckoutAt, text: &[u8]) -> Result<String, VcsError> {
         let args = ["hash-object", "-w", "--stdin", "--no-filters"];
         Ok(GitVcs::run_with_stdin(args, &at.0, text)?.trim().to_owned())

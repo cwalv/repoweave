@@ -274,7 +274,7 @@ fn a_branch_whose_record_is_unreadable_conflicted_or_on_a_cycle_is_refused_by_it
 }
 
 #[test]
-fn the_gate_commits_the_merge_of_the_remotes_records_before_it_reads() {
+fn lock_reads_the_merge_of_the_remotes_records_and_update_commits_it() {
     let weave = Weave::new();
     weave.raw_branch("raw");
     refused(&run(&["lock"], &weave.ws), RefusalKind::Unmigrated);
@@ -296,6 +296,8 @@ fn the_gate_commits_the_merge_of_the_remotes_records_before_it_reads() {
         ],
     );
     succeed(&["lock"], &weave.ws);
+    assert_eq!(weave.records_tip().unwrap(), tip);
+    succeed(&["update"], &weave.ws);
     assert_eq!(
         weave.records_tip().unwrap(),
         theirs,

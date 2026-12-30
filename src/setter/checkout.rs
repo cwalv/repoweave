@@ -22,6 +22,7 @@ use anyhow::Context;
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// A text in each place that has one of its own.
@@ -78,6 +79,7 @@ pub(crate) struct ProjectAt<'a> {
     pub(crate) vcs: &'a dyn Vcs,
     pub(crate) files: &'a dyn ReadsCheckouts,
     pub(crate) keeps: &'a dyn KeepsTexts,
+    pub(crate) views: Rc<Views>,
     pub(crate) at: CheckoutAt,
     pub(crate) store: StoreAt,
     pub(crate) head: HeadAt,
@@ -115,11 +117,11 @@ impl<'a> ProjectAt<'a> {
     pub(crate) fn open(
         (vcs, keeps): (&'a dyn Vcs, &'a dyn KeepsTexts),
         asking: &Snapshot<'_>,
+        views: Rc<Views>,
         (root, project): (&'a Path, &'a ProjectName),
-        at: &CheckoutAt,
-        store: &StoreAt,
+        (at, store): (&CheckoutAt, &StoreAt),
+        commits: bool,
     ) -> anyhow::Result<Self> {
-        let views = &Views::new();
         let seen = views.checkout(vcs, &at.0)?;
         let (head, of) = match &seen.on {
             On::Branch { name, tip: Some(_) } => {
@@ -143,9 +145,12 @@ impl<'a> ProjectAt<'a> {
             }
         };
         let label = &crate::workspace::project_rel_path(project);
-        crate::lock_driver::refuse_unresolved(vcs, views, label, &at.0, Some(root))?;
-        crate::commit_guard::refuse_commit_mid_operation(vcs, views, label, &at.0, Some(root))?;
-        let behind = JudgedCheckout::here(label, &at.0).left_by_a_move(vcs, views)?;
+        crate::lock_driver::refuse_unresolved(vcs, &views, label, &at.0, Some(root))?;
+        if commits {
+            let workspace = Some(root);
+            crate::commit_guard::refuse_commit_mid_operation(vcs, &views, label, &at.0, workspace)?;
+        }
+        let behind = JudgedCheckout::here(label, &at.0).left_by_a_move(vcs, &views)?;
         let behind = behind.map_err(|held| held.project_repo().judge(vcs).refused())?;
         let tip = asking.tip(&of).map_err(unread)?;
         let files = crate::git::checkouts();
@@ -157,6 +162,7 @@ impl<'a> ProjectAt<'a> {
                 files,
                 in_tip: files.all(store, &Files::Of(tip.clone()))?,
                 keeps,
+                views,
                 at: at.clone(),
                 store: store.clone(),
                 head,

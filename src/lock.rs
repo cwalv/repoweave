@@ -571,25 +571,6 @@ pub fn lock(
     dirty: bool,
     commit: Option<CommitMessage>,
 ) -> anyhow::Result<()> {
-    let views = &crate::views::Views::new();
-    crate::branch::require_record(views, ctx)?;
-    let (project, _) = scope(ctx)?;
-    let project_dir = crate::workspace::project_dir(ctx.active_path(), &project);
-    crate::uncommitted::settle_project_drift(views, &project, &project_dir)?;
-    if commit.is_some() {
-        let vcs = crate::vcs::project_vcs();
-        let seen =
-            views.finish_own_in(vcs.as_ref(), &project_dir, crate::vcs::Operation::Commit)?;
-        crate::vcs::refuse_interrupted(&project_dir, (*seen).clone())?;
-        crate::commit_guard::refuse_commit_mid_operation(
-            vcs.as_ref(),
-            views,
-            crate::workspace::project_rel_path(&project),
-            &project_dir,
-            Some(ctx.active_path()),
-        )?;
-    }
-    crate::member_split_branch::note(ctx, acting, commit.is_some());
     let relocking = Relocking {
         verb: "lock",
         acting,
@@ -600,17 +581,7 @@ pub fn lock(
         by_name: None,
         moved_as_refs: None,
     };
-    if commit.is_some() {
-        if let Some(whole) = crate::lock_commit::plan(views, ctx, &relocking)? {
-            let left = crate::lock_commit::run(views, ctx, &relocking, whole, commit)?;
-            return remainder(&left);
-        }
-    }
-    let relocked = relock(views, ctx, &relocking, commit)?;
-    if let Some(pending) = &relocked.pending {
-        commit_project_lock(views, pending, None)?;
-    }
-    remainder(&relocked.left)
+    remainder(&crate::setter::lock(ctx, &relocking, commit.as_ref())?)
 }
 
 /// A pin a relock left as it was, and why.
@@ -663,8 +634,6 @@ pub(crate) fn remainder(left: &[PinLeft]) -> anyhow::Result<()> {
 pub(crate) struct Relocked {
     pub(crate) pending: Option<PendingLockCommit>,
     pub(crate) left: Vec<PinLeft>,
-    /// Whose the pins are that were there before.
-    pub(crate) whose: BTreeMap<RepoPath, Whose>,
 }
 
 /// Whether a member with no pin is given one.
@@ -710,10 +679,6 @@ pub(crate) struct WholeFile<'a> {
     /// Members the relock leaves alone, each with its pin as it was: a setter's
     /// step records them, or the verb left them where they stand.
     pub(crate) skipping: Option<&'a BTreeSet<RepoPath>>,
-    /// Whose a pin is, where the verb asked before a write of its own.
-    pub(crate) whose: Option<&'a BTreeMap<RepoPath, Whose>>,
-    /// Judge, write nothing.
-    pub(crate) judge_only: bool,
 }
 
 /// How a member's new pin stands to its old one.
@@ -1233,44 +1198,119 @@ pub(crate) fn refuse_detached(
         .refused())
 }
 
-/// Record the members `relocking` selects in `rwv.lock`, every other pin as it
-/// was. Every member is judged first, and the relock refuses with all that it
-/// found before anything is written.
-///
-/// Returns the pending commit when `commit` is set; the caller finishes with
-/// [`commit_project_lock`], after any authoring pass of its own.
-pub(crate) fn relock(
+/// A project's `rwv.toml` and `rwv.lock` as a relock finds them.
+pub(crate) struct ToRelock<'a> {
+    pub(crate) project: &'a crate::manifest::ProjectName,
+    pub(crate) manifest: &'a Manifest,
+    pub(crate) old: Option<LockFile>,
+    pub(crate) committed: Option<LockFile>,
+    pub(crate) commits: bool,
+    /// Members the commit before doesn't list: each is given its first pin,
+    /// but where a person typed one.
+    pub(crate) added: &'a [RepoPath],
+}
+
+/// What the members were found to be at, before anything is written.
+pub(crate) struct Judging {
+    pub(crate) aligner: Aligner,
+    pub(crate) refusals: Report,
+    pub(crate) left: Vec<PinLeft>,
+    /// Whose the pins are that were there before.
+    pub(crate) whose: BTreeMap<RepoPath, Whose>,
+    old: Option<LockFile>,
+    failures: Vec<String>,
+    recorded: Vec<Recorded>,
+    lines: Vec<Judged>,
+}
+
+impl Judging {
+    /// Refused with all that was found.
+    pub(crate) fn settled(&mut self) -> anyhow::Result<()> {
+        let mut refusals = std::mem::take(&mut self.refusals);
+        if !self.failures.is_empty() {
+            if refusals.is_empty() {
+                return Err(crate::untokened!(Tally, "{}", self.failures.join("\n")));
+            }
+            for failure in &self.failures {
+                refusals.note(failure);
+            }
+        }
+        refusals.into_result()
+    }
+
+    /// Have the run refused, with this line among the others.
+    pub(crate) fn lacks(&mut self, line: String) {
+        self.failures.push(line);
+    }
+
+    /// The lock as it is to be, for the members of `manifest`.
+    pub(crate) fn lock(&self, manifest: &Manifest) -> LockFile {
+        let recorded = self.recorded.iter().map(|one| (&one.path, &one.to));
+        with_pins(manifest, self.old.as_ref(), recorded)
+    }
+
+    /// What a commit of the lock says of its pins.
+    pub(crate) fn naming(&self) -> Naming {
+        let recorded = self.recorded.iter();
+        let followed = recorded.filter(|one| matches!(one.how, How::Follows(_)));
+        let followed = followed.map(|one| one.path.clone());
+        Naming::of_those_left(&self.whose).and_by_name(crate::remap::REBASE_VERB, followed)
+    }
+
+    /// Say what the lock at `path` doesn't show, once it is written.
+    pub(crate) fn tell(
+        &mut self,
+        views: &crate::views::Views,
+        ctx: &WorkspaceContext,
+        verb: &'static str,
+        (project, manifest): (&crate::manifest::ProjectName, &Manifest),
+        is_written: bool,
+    ) {
+        let dir = project_dir(ctx.active_path(), project);
+        let path = LockFile::path_in(&dir);
+        match is_written {
+            true => eprintln!("Wrote {path}"),
+            false => eprintln!("{path} is unchanged"),
+        }
+        report_recorded(views, verb, ctx, project, &self.recorded);
+        self.left.iter().for_each(|left| left.report(verb));
+        crate::entry_report::report(views, verb, ctx, &self.aligner, &dir, manifest, false);
+        let mut report = Report::default();
+        let lines = std::mem::take(&mut self.lines);
+        if !lines.is_empty() {
+            lines.into_iter().for_each(|line| report.add(line));
+            eprint!("{}", report.render(verb));
+        }
+    }
+}
+
+/// Judge every member `relocking` selects, and write nothing.
+pub(crate) fn judged(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
     relocking: &Relocking<'_>,
-    commit: Option<CommitMessage>,
-) -> anyhow::Result<Relocked> {
-    let (project_name, workweave_dir) = scope(ctx)?;
-
-    let project_dir = project_dir(ctx.active_path(), &project_name);
-    let project = Project::from_dir_skip_lock(&project_dir, project_name.clone())
-        .with_context(|| format!("failed to load project '{}'", project_name))?;
-    let lock_path = LockFile::path_in(&project_dir);
-    let before = lock_path.read_to_string().ok();
-    let old = read_old_lock(&project_dir)?;
-
+    of: ToRelock<'_>,
+) -> anyhow::Result<Judging> {
+    let ToRelock {
+        project,
+        manifest,
+        mut old,
+        committed,
+        commits,
+        added,
+    } = of;
+    let (_, workweave_dir) = scope(ctx)?;
     let aligner = Aligner::open(
         views,
         ctx.active_path(),
-        &project_name,
-        Accounting::scan_sharing(views, ctx.primary_path(), ctx.active_path(), &project_name)?,
+        project,
+        Accounting::scan_sharing(views, ctx.primary_path(), ctx.active_path(), project)?,
     )?;
-    refuse_detached(views, &aligner, &project_name)?;
+    refuse_detached(views, &aligner, project)?;
 
     let session = crate::workspace::WorkspaceSession::new(ctx.active_path());
-    let (projects, manifest) = (project_vcs(), &project.manifest);
-    let files = ProjectFiles::new(
-        projects.as_ref(),
-        &session,
-        &project_name,
-        manifest,
-        manifest,
-    );
+    let projects = project_vcs();
+    let files = ProjectFiles::new(projects.as_ref(), &session, project, manifest, manifest);
     let mut pins = Pins::of(
         projects.as_ref(),
         files,
@@ -1278,48 +1318,62 @@ pub(crate) fn relock(
         workweave_dir.is_some().then(|| ctx.primary_path()),
         relocking.by_name.into_iter().flatten(),
     );
-    let following = Following::of(views, ctx, &project_name, None);
-    let committed = committed_lock(projects.as_ref(), views, &project_dir);
+    let following = Following::of(views, ctx, project, None);
     let uncommitted = uncommitted_pins(old.as_ref(), committed.as_ref());
     let acting = manifest.iter_entries().filter_map(|(path, entry)| {
         let has_pin = old.as_ref()?.get_entry(path).is_some();
         (has_pin && relocking.acting.matches(path, entry.role)).then_some(path)
     });
-    let taken_in = uncommitted.iter().filter(|_| commit.is_some());
-    let whose = match relocking.whole.whose {
-        Some(asked) => asked.clone(),
-        None => pins.each(acting.chain(taken_in))?,
+    let taken_in = uncommitted.iter().filter(|_| commits);
+    let mut whose = pins.each(acting.chain(taken_in))?;
+    let checkout_of = |path: &RepoPath| {
+        let (primary, workweave) = (ctx.primary_path(), workweave_dir.as_deref());
+        crate::workspace::member_checkout_dir(path, primary, workweave)
     };
+    let missing = |path: &RepoPath| {
+        format!(
+            "{path}: clone missing on disk; run `rwv update` to re-materialize it, then re-run \
+             `rwv {}`",
+            relocking.verb
+        )
+    };
+    let mut failures: Vec<String> = Vec::new();
+    for path in added {
+        let entry = manifest.get_entry(path).expect("the manifest lists it");
+        let checkout = checkout_of(path);
+        if !checkout.path().exists() {
+            let is_judged = relocking.acting.matches(path, entry.role);
+            failures.extend((!is_judged).then(|| missing(path)));
+            continue;
+        }
+        if whose.get(path).is_some_and(|whose| *whose != Whose::Rwvs) {
+            continue;
+        }
+        let vcs = vcs_for(entry.vcs_type);
+        let first = crate::add_remove::first_pin(vcs.as_ref(), views, checkout.path(), entry)?;
+        if let Some(pin) = first {
+            old = Some(with_pins(manifest, old.as_ref(), [(path, &pin)]));
+            whose.insert(path.clone(), Whose::Rwvs);
+        }
+    }
 
     let mut refusals = Report::default();
-    let mut failures: Vec<String> = Vec::new();
     let mut left: Vec<PinLeft> = Vec::new();
     let mut recorded: Vec<Recorded> = Vec::new();
     let mut lines: Vec<Judged> = Vec::new();
     let mut acted = 0usize;
-    for (path, entry) in project.manifest.iter_entries() {
+    for (path, entry) in manifest.iter_entries() {
         if !relocking.acting.matches(path, entry.role) {
             continue;
         }
         acted += 1;
-        if relocking
-            .whole
-            .skipping
-            .is_some_and(|skipping| skipping.contains(path))
-        {
+        let skipping = relocking.whole.skipping;
+        if skipping.is_some_and(|skipping| skipping.contains(path)) {
             continue;
         }
-        let checkout = crate::workspace::member_checkout_dir(
-            path,
-            ctx.primary_path(),
-            workweave_dir.as_deref(),
-        );
+        let checkout = checkout_of(path);
         if !checkout.path().exists() {
-            failures.push(format!(
-                "{path}: clone missing on disk; run `rwv update` to re-materialize it, then \
-                 re-run `rwv {}`",
-                relocking.verb
-            ));
+            failures.push(missing(path));
             continue;
         }
         let aligns = workweave_dir.is_none() || checkout.is_workweave_slot();
@@ -1330,7 +1384,7 @@ pub(crate) fn relock(
             &following,
             &mut pins,
             whose.get(path),
-            &project.manifest,
+            manifest,
             old.as_ref(),
             path,
             entry,
@@ -1352,72 +1406,67 @@ pub(crate) fn relock(
             "--repo selects no member of the manifest"
         );
     }
-    if !failures.is_empty() {
-        if refusals.is_empty() {
-            return Err(crate::untokened!(Tally, "{}", failures.join("\n")));
-        }
-        for failure in &failures {
-            refusals.note(failure);
-        }
-    }
-    refusals.into_result()?;
-    if relocking.whole.judge_only {
-        return Ok(Relocked {
-            pending: None,
-            left,
-            whose,
-        });
-    }
+    Ok(Judging {
+        aligner,
+        refusals,
+        left,
+        whose,
+        old,
+        failures,
+        recorded,
+        lines,
+    })
+}
 
-    let new = with_pins(
-        &project.manifest,
-        old.as_ref(),
-        recorded.iter().map(|one| (&one.path, &one.to)),
-    );
+/// Record the members `relocking` selects in `rwv.lock`, every other pin as it
+/// was. Every member is judged first, and the relock refuses with all that it
+/// found before anything is written.
+///
+/// Returns the pending commit when `commit` is set; the caller finishes with
+/// [`commit_project_lock`], after any authoring pass of its own.
+pub(crate) fn relock(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    relocking: &Relocking<'_>,
+    commit: Option<CommitMessage>,
+) -> anyhow::Result<Relocked> {
+    let (project_name, _) = scope(ctx)?;
+    let project_dir = project_dir(ctx.active_path(), &project_name);
+    let project = Project::from_dir_skip_lock(&project_dir, project_name.clone())
+        .with_context(|| format!("failed to load project '{}'", project_name))?;
+    let before = LockFile::path_in(&project_dir).read_to_string().ok();
+    let to_relock = ToRelock {
+        project: &project_name,
+        manifest: &project.manifest,
+        old: read_old_lock(&project_dir)?,
+        committed: committed_lock(project_vcs().as_ref(), views, &project_dir),
+        commits: commit.is_some(),
+        added: &[],
+    };
+    let mut judging = judged(views, ctx, relocking, to_relock)?;
+    judging.settled()?;
+
+    let new = judging.lock(&project.manifest);
     if commit.is_some() && commit_pending(views, &project_dir, &new)? {
         let vcs = project_vcs();
         crate::commit_identity::require(relocking.verb, [(vcs.as_ref(), project_dir.as_path())])?;
     }
-    match write_lock_in(views, &new, &project_dir)? {
-        true => eprintln!("Wrote {lock_path}"),
-        false => eprintln!("{lock_path} is unchanged"),
-    }
-    report_recorded(views, relocking, ctx, &project_name, &recorded);
-    left.iter().for_each(|left| left.report(relocking.verb));
-    crate::entry_report::report(
-        views,
-        relocking.verb,
-        ctx,
-        &aligner,
-        &project_dir,
-        &project.manifest,
-        false,
-    );
-    if !lines.is_empty() {
-        let mut report = Report::default();
-        for line in lines {
-            report.add(line);
-        }
-        eprint!("{}", report.render(relocking.verb));
-    }
+    let is_written = write_lock_in(views, &new, &project_dir)?;
+    let of = (&project_name, &project.manifest);
+    judging.tell(views, ctx, relocking.verb, of, is_written);
 
-    let followed = recorded
-        .into_iter()
-        .filter(|one| matches!(one.how, How::Follows(_)))
-        .map(|one| one.path);
     let pending = commit.map(|message| PendingLockCommit {
         root: ctx.active_path().to_path_buf(),
-        project_name,
         project_dir,
         before,
         new_lock: new,
         message,
-        naming: Naming::of_those_left(&whose).and_by_name(crate::remap::REBASE_VERB, followed),
+        naming: judging.naming(),
+        project_name,
     });
     Ok(Relocked {
         pending,
-        left,
-        whose,
+        left: judging.left,
     })
 }
 
@@ -1508,12 +1557,11 @@ pub(crate) fn report_backward_repin(
 /// project's lock does not pin.
 fn report_recorded(
     views: &crate::views::Views,
-    relocking: &Relocking<'_>,
+    verb: &str,
     ctx: &WorkspaceContext,
     project: &crate::manifest::ProjectName,
     recorded: &[Recorded],
 ) {
-    let verb = relocking.verb;
     let mut live = None;
     for one in recorded {
         let path = &one.path;

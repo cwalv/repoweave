@@ -431,7 +431,7 @@ struct Binding {
 /// is refused at the start.
 fn is_setter(command: Option<&Commands>) -> bool {
     match command {
-        Some(Commands::Integration { .. }) => true,
+        Some(Commands::Integration { .. } | Commands::Lock { .. }) => true,
         Some(Commands::Member { action }) => matches!(
             action,
             MemberAction::SetRole { .. }
@@ -787,9 +787,7 @@ fn commits_project(command: Option<&Commands>) -> bool {
 /// away or have done was not.
 fn leaves_work_where_something_stays(command: Option<&Commands>) -> bool {
     match command {
-        Some(Commands::Member { .. })
-        | Some(Commands::Lock { .. })
-        | Some(Commands::Materialize { .. }) => true,
+        Some(Commands::Member { .. }) | Some(Commands::Materialize { .. }) => true,
         Some(Commands::Update { remote, .. }) => *remote,
         // Whoever starts it as a hook takes any other status for no workweave.
         Some(Commands::Workweave {

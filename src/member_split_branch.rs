@@ -3,7 +3,7 @@
 //! carries on a branch other configurations declare.
 
 use crate::alignment::{Aligner, Mode};
-use crate::manifest::{LockFile, RepoEntry, RepoPath, Role};
+use crate::manifest::{LockFile, Manifest, RepoEntry, RepoPath, Role};
 use crate::pins::{LivePin, Standing};
 use crate::refusal::RefusalKind;
 use crate::selector::RepoFilter;
@@ -39,6 +39,28 @@ pub(crate) enum Splitting {
     Withheld(String),
 }
 
+/// The checked-out declared branch, and the other one that `entry` has `member`
+/// on where other live weave branches declare that too.
+fn shares<'a>(
+    aligner: &'a Aligner,
+    member: &RepoPath,
+    entry: &RepoEntry,
+) -> Option<(&'a str, RawRefName)> {
+    let own = aligner.checked_out()?;
+    let shared = entry.branch.local_counterpart().as_str().to_owned();
+    let may_split = aligner.mode == Mode::Declared
+        && matches!(entry.role, Role::Owned | Role::Fork)
+        && shared != own;
+    if !may_split {
+        return None;
+    }
+    let declarers = aligner.accounting.declarations().declarers(member, &shared);
+    let is_elsewhere = declarers.iter().any(|declarer| {
+        declarer.project != aligner.project || declarer.branch.name().as_str() != own
+    });
+    is_elsewhere.then(|| (own, RawRefName::new(shared)))
+}
+
 /// Whether `member`, checked out at `dir` at `head`, carries on a branch
 /// other live weave branches declare unpushed commits beyond `pin` that no
 /// live lock holds, while `aligner`'s workspace has a declared branch checked
@@ -54,28 +76,9 @@ pub(crate) fn judge(
     pin: &ResolvedRevisionId,
     live: &[LivePin],
 ) -> anyhow::Result<Splitting> {
-    let (Mode::Declared, Some(own)) = (&aligner.mode, aligner.checked_out()) else {
+    let Some((own, shared)) = shares(aligner, member, entry) else {
         return Ok(Splitting::Nothing);
     };
-    if !matches!(entry.role, Role::Owned | Role::Fork) {
-        return Ok(Splitting::Nothing);
-    }
-    let shared = entry.branch.local_counterpart().as_str().to_owned();
-    if shared == own {
-        return Ok(Splitting::Nothing);
-    }
-    let shared_elsewhere = aligner
-        .accounting
-        .declarations()
-        .declarers(member, &shared)
-        .iter()
-        .any(|declarer| {
-            declarer.project != aligner.project || declarer.branch.name().as_str() != own
-        });
-    if !shared_elsewhere {
-        return Ok(Splitting::Nothing);
-    }
-    let shared = RawRefName::new(shared);
     if views.on(vcs, dir)?.attached() != Some(&shared) {
         return Ok(Splitting::Nothing);
     }
@@ -178,46 +181,46 @@ pub(crate) fn judge(
     }))
 }
 
-/// How [`judge`] found each member `selects` admits in `loaded`'s workspace,
-/// with its VCS. A member with no pin to judge against is left out.
+/// How [`judge`] found each member `selects` admits in the workspace of
+/// `aligner`, with its VCS, by the pins of `lock`. A member with no pin to judge
+/// against is left out.
 fn survey(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
-    loaded: &crate::member_branch::Loaded,
+    aligner: &Aligner,
+    (manifest, lock): (&Manifest, Option<&LockFile>),
     selects: &dyn Fn(&RepoPath, Role) -> bool,
 ) -> anyhow::Result<Vec<(RepoPath, crate::manifest::VcsType, Splitting)>> {
-    let project_vcs = crate::vcs::project_vcs();
-    let committed = committed_lock(project_vcs.as_ref(), views, &loaded.project_dir);
-    let pins_from = committed.as_ref().or(loaded.old.as_ref());
+    let entries = manifest.iter_entries();
+    let selected = entries.filter(|(member, entry)| selects(member, entry.role));
+    let (sharing, alone): (Vec<_>, Vec<_>) =
+        selected.partition(|(member, entry)| shares(aligner, member, entry).is_some());
+    let alone = alone.into_iter();
+    let mut found: Vec<_> = alone
+        .map(|(member, entry)| (member.clone(), entry.vcs_type, Splitting::Nothing))
+        .collect();
+    if sharing.is_empty() {
+        return Ok(found);
+    }
+    let (_, workweave_dir) = crate::lock::scope(ctx)?;
     let live = crate::pins::live_pins_sharing(
         views,
         ctx.primary_path(),
         ctx.active_path(),
-        &loaded.project,
+        &aligner.project,
     )?;
-    let mut found = Vec::new();
-    for (member, entry) in &loaded.manifest.repositories {
-        if !selects(member, entry.role) {
-            continue;
-        }
-        let located = loaded.checkout(ctx, member);
+    for (member, entry) in sharing {
+        let (primary, workweave) = (ctx.primary_path(), workweave_dir.as_deref());
+        let checkout = crate::workspace::member_checkout_dir(member, primary, workweave);
+        let dir = checkout.path();
         let vcs = vcs_for(entry.vcs_type);
         let crate::alignment::Pin::At(pin) =
-            crate::alignment::pin_of(vcs.as_ref(), views, &located.dir, pins_from, member)?
+            crate::alignment::pin_of(vcs.as_ref(), views, dir, lock, member)?
         else {
             continue;
         };
         let held = live.get(member).map(Vec::as_slice).unwrap_or_default();
-        let splitting = judge(
-            vcs.as_ref(),
-            views,
-            &loaded.aligner,
-            member,
-            entry,
-            &located.dir,
-            &pin,
-            held,
-        )?;
+        let splitting = judge(vcs.as_ref(), views, aligner, member, entry, dir, &pin, held)?;
         found.push((member.clone(), entry.vcs_type, splitting));
     }
     Ok(found)
@@ -233,18 +236,28 @@ pub(crate) fn command<'a>(members: impl IntoIterator<Item = &'a RepoPath>) -> St
     line
 }
 
-/// The line `rwv lock` prints for each member it records whose commits
-/// `rwv member split-branch` would keep on the checked-out branch instead.
-pub(crate) fn note(ctx: &WorkspaceContext, acting: &RepoFilter, committing: bool) {
-    let views = &crate::views::Views::new();
-    let Ok(loaded) = crate::member_branch::Loaded::open(views, ctx) else {
-        return;
+/// What `rwv lock` says of each member it records whose commits `rwv member
+/// split-branch` would keep on the checked-out branch instead, or of why nobody
+/// can say. `lock` is the one before.
+pub(crate) fn told(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    aligner: &Aligner,
+    of: (&Manifest, Option<&LockFile>),
+    acting: &RepoFilter,
+    committing: bool,
+) -> Vec<String> {
+    let selects = |member: &RepoPath, role| acting.matches(member, role);
+    let found = match survey(views, ctx, aligner, of, &selects) {
+        Ok(found) => found,
+        Err(why) => {
+            return vec![format!(
+                "rwv lock: whether a branch that others declare too holds commits of this one \
+                 alone can't be said: {why:#}"
+            )]
+        }
     };
-    let Ok(found) = survey(views, ctx, &loaded, &|member, role| {
-        acting.matches(member, role)
-    }) else {
-        return;
-    };
+    let mut told = Vec::new();
     for (_, _, splitting) in &found {
         let Splitting::Splittable(one) = splitting else {
             continue;
@@ -254,14 +267,13 @@ pub(crate) fn note(ctx: &WorkspaceContext, acting: &RepoFilter, committing: bool
         } else {
             format!("{} commits", one.carried)
         };
-        if committing {
-            eprintln!(
+        told.push(match committing {
+            true => format!(
                 "rwv lock: {}: {commits} only {} holds are recorded on '{}', which other weave \
                  branches declare too",
                 one.member, one.own, one.shared
-            );
-        } else {
-            eprintln!(
+            ),
+            false => format!(
                 "rwv lock: {}: {commits} only {} holds sit on '{}', which other weave branches \
                  declare too; `{}` keeps them on a branch '{}' of the member's own",
                 one.member,
@@ -269,9 +281,10 @@ pub(crate) fn note(ctx: &WorkspaceContext, acting: &RepoFilter, committing: bool
                 one.shared,
                 command([&one.member]),
                 one.own
-            );
-        }
+            ),
+        });
     }
+    told
 }
 
 /// Execute `rwv member split-branch <repo>...`: judge every named member,
@@ -296,7 +309,12 @@ pub fn run(
             );
         }
     }
-    let found = survey(views, ctx, &loaded, &|member, _| named.contains(member))?;
+    let project_vcs = crate::vcs::project_vcs();
+    let committed = committed_lock(project_vcs.as_ref(), views, &loaded.project_dir);
+    let lock = committed.as_ref().or(loaded.old.as_ref());
+    let of = (&loaded.manifest, lock);
+    let selects = |member: &RepoPath, _| named.contains(member);
+    let found = survey(views, ctx, &loaded.aligner, of, &selects)?;
     let own = loaded
         .aligner
         .checked_out()

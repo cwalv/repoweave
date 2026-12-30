@@ -58,6 +58,7 @@ pub use config_file::config_file;
 pub use ref_writes::ref_writes;
 mod remote_writes;
 pub use remote_writes::{has_it_elsewhere, remote_writes};
+pub(crate) use store_view::upstream_settings;
 mod replay;
 mod restore;
 mod restore_backup;

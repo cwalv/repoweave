@@ -1,6 +1,6 @@
 //! Texts and trees a plan names before anything of it is written.
 
-use super::{BackupName, CheckoutView, CommitId, Paths, Stands, TreeId, VcsError};
+use super::{Annotation, BackupName, CheckoutView, CommitId, Paths, Stands, TreeId, VcsError};
 use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,4 +47,7 @@ pub trait KeepsTexts {
     /// Whether the VCS is told to pass over a file at `path` that it doesn't
     /// track, be one there or not.
     fn passes_over(&self, at: &CheckoutAt, path: &str) -> Result<bool, VcsError>;
+
+    /// `message` as the message of a commit that carries `notes`.
+    fn annotated(&self, message: &str, notes: &[Annotation]) -> String;
 }

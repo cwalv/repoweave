@@ -54,7 +54,8 @@ fn init_git_repo(path: &Path) -> String {
     run(&["rev-parse", "HEAD"], path)
 }
 
-/// Write an `rwv.toml` manifest into a **primary** root's project directory.
+/// Write an `rwv.toml` manifest into a **primary** root's project directory,
+/// and commit it there.
 ///
 /// Also writes `.rwv-active` at that root pointing at the project, so
 /// lock-test scenarios that run `rwv lock` (an action verb) resolve the
@@ -63,6 +64,7 @@ fn init_git_repo(path: &Path) -> String {
 /// marker is the state resolution refuses.
 fn write_manifest(project_dir: &Path, repos: &[(&str, &str)]) {
     write_workweave_manifest(project_dir, repos);
+    common::make_project_repo(project_dir);
 
     // Derive (workspace_root, project_name) and set .rwv-active. The
     // project_dir is `<root>/projects/<name>/`, so the root is two

@@ -100,21 +100,10 @@ impl Loaded {
         views: &crate::views::Views,
         ctx: &WorkspaceContext,
     ) -> anyhow::Result<Self> {
-        let (project, _) = crate::lock::scope(ctx)?;
-        let project_dir = project_dir(ctx.active_path(), &project);
-        crate::lock::refuse_unreadable_committed_lock(views, &project_dir)?;
-        Self::open_over_the_committed(views, ctx)
-    }
-
-    /// [`Self::open`] for a verb that commits the whole working lock, which
-    /// puts right a committed one that does not parse.
-    pub(crate) fn open_over_the_committed(
-        views: &crate::views::Views,
-        ctx: &WorkspaceContext,
-    ) -> anyhow::Result<Self> {
-        crate::branch::require_recorded(views, ctx)?;
         let (project, workweave_dir) = crate::lock::scope(ctx)?;
         let project_dir = project_dir(ctx.active_path(), &project);
+        crate::lock::refuse_unreadable_committed_lock(views, &project_dir)?;
+        crate::branch::require_recorded(views, ctx)?;
         crate::uncommitted::settle_project_drift(views, &project, &project_dir)?;
         let Project { manifest, .. } =
             Project::from_dir_skip_lock(&project_dir, project.clone())

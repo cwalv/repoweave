@@ -245,6 +245,7 @@ fn lock_does_not_write_ecosystem_files() {
         "[repositories.\"github/acme/server\"]\ntype = \"git\"\nurl = \"https://github.com/acme/server.git\"\nbranch = \"main\"\nrole = \"owned\"\n",
     )
     .unwrap();
+    common::make_project_repo(&project_dir);
     std::fs::write(workspace.join(".rwv-active"), "app\n").unwrap();
 
     rwv()

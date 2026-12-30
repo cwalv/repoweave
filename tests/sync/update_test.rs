@@ -497,6 +497,7 @@ fn lock_refuses_a_member_holding_stray_commits_naming_where_to_keep_them() {
     common::git_in(&dest_a, &["checkout", "-b", "wip"]);
     std::fs::write(dest_a.join("README"), "wip\n").unwrap();
     common::git_in(&dest_a, &["commit", "-am", "wip work"]);
+    common::make_project_repo(s.workspace.join("projects/my-app"));
 
     let out = rwv()
         .arg("lock")

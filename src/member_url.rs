@@ -73,6 +73,27 @@ impl Relinking {
         }
     }
 
+    /// Have a plan do what [`Self::apply`] does for the clone at `dir`.
+    pub(crate) fn planned(
+        &self,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        draft: &mut crate::plan::Draft<crate::plan::Commit>,
+    ) -> anyhow::Result<()> {
+        let Relinking::To(relink) = self else {
+            return Ok(());
+        };
+        let Some(store) = crate::whose::removal::store_at(vcs, dir)? else {
+            return Ok(());
+        };
+        for (key, value) in crate::git::upstream_settings(&relink.branch, &relink.upstream) {
+            let store = store.clone();
+            let at = crate::whose::change::ConfigAt { store, key };
+            draft.sets(at, vec![crate::plan::Bytes(value.into_bytes())]);
+        }
+        Ok(())
+    }
+
     /// The lines saying what the change did to the branch, each beginning
     /// with `member`; nothing where it leaves the branch as it was for good.
     pub(crate) fn describe(&self, vcs: &dyn Vcs, member: &RepoPath) -> Option<String> {

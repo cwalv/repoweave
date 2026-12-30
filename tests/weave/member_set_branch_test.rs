@@ -509,7 +509,7 @@ fn head_of(dir: &Path) -> String {
 }
 
 #[test]
-fn update_remote_refuses_a_declared_branch_that_exists_nowhere_as_lock_does_and_moves_nothing() {
+fn update_remote_refuses_a_declared_branch_that_exists_nowhere_and_moves_nothing() {
     let w = two_members();
     let app = member(&w, APP);
     commit_in(&app, "app-ahead");
@@ -523,10 +523,8 @@ fn update_remote_refuses_a_declared_branch_that_exists_nowhere_as_lock_does_and_
     );
 
     let update = refused(&run(&w, &["update", "--remote"]));
-    let lock = refused(&run(&w, &["lock", "--commit"]));
 
     let state = format!("{LIB}: name no-such-branch (nowhere)");
-    assert!(lock.contains(&state), "{lock}");
     assert!(update.contains(&state), "{update}");
     assert!(update.contains("rwv fetch"), "{update}");
     assert!(update.contains("rwv explain name"), "{update}");
@@ -602,31 +600,5 @@ fn set_url_with_no_remote_at_the_new_url_reports_the_relink_waiting_for_a_fetch_
         git_in(&lib, &["config", "branch.main.remote"]),
         "origin",
         "{relinked}"
-    );
-}
-
-#[test]
-fn lock_commit_over_a_hand_declared_branch_behind_the_pin_reports_the_re_pin_as_member_pin_does() {
-    let w = two_members();
-    let lib = member(&w, LIB);
-    git_in(&lib, &["branch", "dev"]);
-    publish_branch(&lib, "dev");
-    commit_in(&lib, "main-ahead");
-    publish_branch(&lib, "main");
-    succeeded(&run(&w, &["lock", "--commit"]));
-    let was = pin_of(&w, LIB).unwrap();
-    let dev = git_in(&lib, &["rev-parse", "dev"]);
-    declare_by_hand(&w, LIB, "dev");
-
-    let text = succeeded(&run(&w, &["lock", "--commit"]));
-
-    assert_eq!(pin_of(&w, LIB).as_deref(), Some(dev.as_str()), "{text}");
-    assert!(
-        text.contains(&format!(
-            "rwv lock: {LIB}: re-pinned {} to {}, by name",
-            &was[..12],
-            &dev[..12]
-        )),
-        "{text}"
     );
 }

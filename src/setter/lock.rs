@@ -17,10 +17,10 @@ pub(super) struct Relocked {
 
 /// The lock in the file as rwv writes it, and what stood there.
 pub(super) struct Written {
-    text: Vec<u8>,
+    pub(super) text: Vec<u8>,
     pub(super) then: LockFile,
-    was: Option<LockFile>,
-    committed: Option<LockFile>,
+    pub(super) was: Option<LockFile>,
+    pub(super) committed: Option<LockFile>,
 }
 
 impl Written {
@@ -48,12 +48,16 @@ fn edited(
     if new == render(&was)? {
         return Ok((text.cloned(), then));
     }
+    let new = with_line_ends_of(text.map(Vec::as_slice), new);
+    Ok((Some(new.into_bytes()), then))
+}
+
+pub(super) fn with_line_ends_of(text: Option<&[u8]>, new: String) -> String {
     let has_crlf = text.is_some_and(|text| text.windows(2).any(|two| two == b"\r\n"));
-    let new = match has_crlf {
+    match has_crlf {
         true => new.replace('\n', "\r\n"),
         false => new,
-    };
-    Ok((Some(new.into_bytes()), then))
+    }
 }
 
 impl ProjectAt<'_> {

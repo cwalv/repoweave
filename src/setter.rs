@@ -9,12 +9,13 @@ mod lock;
 mod member;
 mod off;
 pub(crate) mod tools;
+mod whole;
 
 use crate::activate::ActivateOptions;
 use crate::integration_runner::{left_without, missing_active_members};
 use crate::lock::LockSite;
 use crate::manifest::{LockFile, Manifest, ProjectName};
-use crate::manifest_commit;
+use crate::manifest_commit::{self, OldLocks};
 use crate::member_files::InOneLook;
 use crate::open_entries::{not_written, tell_all_ended, tell_hooks, tell_left};
 use crate::path_spelling::shell_word;
@@ -24,7 +25,7 @@ use crate::plan::{Commit, Draft, HeadAt, Planned};
 use crate::skipped::{SkipReason, SkippedEffect};
 use crate::tree_path::TreePath;
 use crate::uncommitted::DriftReading;
-use crate::vcs::{KeepsTexts, Recorded, Vcs};
+use crate::vcs::{Annotation, KeepsTexts, Recorded, Vcs};
 use crate::views::Views;
 use crate::whose::change::CheckoutAt;
 use crate::whose::change::StoreAt;
@@ -41,7 +42,9 @@ use ledger::LedgerHeld;
 pub(crate) use member::settles_files;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use tools::{Failed, Ran, Step, ToRun, Tools};
+pub(crate) use whole::lock;
 
 /// `rwv.toml` as a setter finds it.
 pub(crate) struct Declared {
@@ -108,6 +111,8 @@ struct Beside {
     /// Whether a member's folder is missing, so that no link was looked at.
     lacks_a_member: bool,
     root_shows_another: bool,
+    /// Only a few files were looked at, and nothing else that is declared.
+    is_partial: bool,
     to_run: Vec<ToRun>,
 }
 
@@ -329,13 +334,19 @@ impl<'a> Project<'a> {
         })
     }
 
-    fn open(&self, asking: &Snapshot<'_>) -> anyhow::Result<ProjectAt<'_>> {
+    fn open(
+        &self,
+        asking: &Snapshot<'_>,
+        views: Rc<Views>,
+        commits: bool,
+    ) -> anyhow::Result<ProjectAt<'_>> {
         ProjectAt::open(
             (self.vcs.as_ref(), self.keeps),
             asking,
+            views,
             (self.ctx.active_path(), &self.name),
-            &self.at,
-            &self.store,
+            (&self.at, &self.store),
+            commits,
         )
     }
 }
@@ -351,21 +362,32 @@ impl<'a> Projects<'a> {
     }
 
     /// Write one plan for all, each at its own `step`, which may be the rest of the
-    /// run that goes on in `from`. The ledgers are claimed for it alone, and no
-    /// longer once tools run.
+    /// run that goes on in `from`.
     fn writes<'s, 'v>(
         &self,
-        (verb, args): (&str, &[&str]),
+        typed: (&str, &[&str]),
         step: &dyn Fn(usize) -> Step<'s>,
         from: Option<&GoesOn>,
         setter: &SetterOfEach<'_, 'v>,
     ) -> anyhow::Result<Written<Vec<Look<'v>>>> {
         let steps: Vec<Step<'_>> = (0..self.0.len()).map(step).collect();
         let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
-            let each = self.0.iter().map(|project| project.open(asking));
+            let each = self.0.iter();
+            let each = each.map(|project| project.open(asking, Rc::default(), true));
             let each: Vec<ProjectAt<'_>> = each.collect::<anyhow::Result<_>>()?;
             set_each(&each, asking, draft, setter, &steps)
         };
+        self.writes_what(typed, from, &look)
+    }
+
+    /// Write what `look` plans. The ledgers are claimed for it alone, and no
+    /// longer once tools run.
+    fn writes_what<T>(
+        &self,
+        (verb, args): (&str, &[&str]),
+        from: Option<&GoesOn>,
+        look: &dyn Fn(&Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T>,
+    ) -> anyhow::Result<Written<T>> {
         let ledgers = LedgerHeld::from_now(self.0.iter().map(|project| &*project.at.0))?;
         let is_lost = || ledgers.is_lost();
         let Project { ctx, vcs, .. } = self.last();
@@ -381,7 +403,7 @@ impl<'a> Projects<'a> {
             takes_back: None,
             goes_on_from: from.map(|first| first.id().to_owned()),
         };
-        written(&writer, &typed, &look).map_err(|why| ledgers.why_stopped(why))
+        written(&writer, &typed, look).map_err(|why| ledgers.why_stopped(why))
     }
 
     /// All is told, and nothing more is written of the run that `goes_on`.
@@ -455,13 +477,21 @@ impl Look<'_> {
         }
     }
 
+    fn brought(&self, project: &Project<'_>) -> Option<String> {
+        let label = crate::workspace::project_rel_path(&project.name);
+        let brought = self.behind.brought()?;
+        Some(format!("rwv: {label}: {}", brought.describe()))
+    }
+
     fn tell_beside(self, project: &Project<'_>) {
         let (vcs, root) = (project.vcs.as_ref(), project.ctx.active_path());
         let (name, dir) = (&project.name, &project.at.0);
+        let brought = self.brought(project);
         let Beside {
             authored,
             lacks_a_member,
             root_shows_another,
+            is_partial,
             ..
         } = self.beside;
         if root_shows_another {
@@ -469,10 +499,7 @@ impl Look<'_> {
             links.report();
         }
         authored.skipped.iter().for_each(SkippedEffect::report);
-        if let Some(brought) = self.behind.brought() {
-            let label = crate::workspace::project_rel_path(name);
-            eprintln!("rwv: {label}: {}", brought.describe());
-        }
+        brought.iter().for_each(|line| eprintln!("{line}"));
         if let Comes::ACommit(paths) = &self.comes {
             let on = match self.on_no_branch {
                 true => ", on no branch: nothing but this checkout leads to that commit",
@@ -497,7 +524,7 @@ impl Look<'_> {
             eprintln!("[warning] {left}");
             crate::exit_status::something_stays();
         }
-        if !lacks_a_member {
+        if !lacks_a_member && !is_partial {
             use crate::activate::{member_incompatibilities, static_files_missing};
             let missing = static_files_missing(root, name, &self.file);
             for issue in member_incompatibilities(root, name, &self.file)
@@ -633,6 +660,7 @@ impl Edit<'_> {
 struct Turning {
     beside: Beside,
     message: String,
+    notes: Vec<Annotation>,
     file: Manifest,
     carries_more: bool,
 }
@@ -647,7 +675,7 @@ fn set_each<'v>(
     setter: &SetterOfEach<'_, 'v>,
     steps: &[Step<'_>],
 ) -> anyhow::Result<Vec<Look<'v>>> {
-    let listed = each.iter().map(|project| project.listed(asking));
+    let listed = each.iter().map(|project| project.listed(asking, true));
     let listed: Vec<Listed<'_, '_>> = listed.collect::<anyhow::Result<_>>()?;
     let made: Option<Vec<&Edit<'_>>> = steps
         .iter()
@@ -697,7 +725,12 @@ fn set_each<'v>(
 }
 
 impl ProjectAt<'_> {
-    fn listed<'a, 's>(&'a self, asking: &'a Snapshot<'s>) -> anyhow::Result<Listed<'a, 's>> {
+    /// The committed manifest is read only where the run `commits`.
+    fn listed<'a, 's>(
+        &'a self,
+        asking: &'a Snapshot<'s>,
+        commits: bool,
+    ) -> anyhow::Result<Listed<'a, 's>> {
         let both = [Manifest::FILE_NAME, LockFile::FILE_NAME].map(str::to_owned);
         let recorded = self.recorded(&both)?;
         let from = self.texts_with(asking, Manifest::FILE_NAME, &recorded[Manifest::FILE_NAME])?;
@@ -710,7 +743,8 @@ impl ProjectAt<'_> {
                 .context(load()));
         };
         let read = Manifest::read_at(&file, as_text(text)?).with_context(load)?;
-        let committed = from.committed.as_deref().map(|text| {
+        let committed = from.committed.as_deref().filter(|_| commits);
+        let committed = committed.map(|text| {
             let read = Manifest::at_commit(as_text(text)?, &self.at.0, &self.tip);
             read.with_context(|| {
                 format!(
@@ -799,6 +833,7 @@ impl ProjectAt<'_> {
         Ok(Turning {
             beside,
             message: edit.message.clone(),
+            notes: Vec::new(),
             file: on_disk_then,
             carries_more: edit.carries.is_some() && after_tools.is_none(),
         })
@@ -814,6 +849,7 @@ impl ProjectAt<'_> {
         let Turning {
             mut beside,
             message,
+            notes,
             file,
             carries_more,
         } = turning;
@@ -826,6 +862,7 @@ impl ProjectAt<'_> {
         let untracked = beside.authored.untracked.iter();
         let untracked = untracked.map(|path| format!("\n  - {path}: untracked, each weave's own"));
         let message = message + &untracked.collect::<String>();
+        let message = self.keeps.annotated(&message, &notes);
         let comes = self.turns(draft, turns, &beside.authored.below, message)?;
         Ok(Look {
             edit: None,
@@ -868,8 +905,15 @@ impl ProjectAt<'_> {
         let missing = missing_active_members(self.root, file.iter_entries());
         let lacks_a_member = !missing.is_empty();
         let files = [&in_commit, &on_disk];
-        let mut authored =
-            self.authored(asking, draft, session, files, [was, file], lacks_a_member)?;
+        let mut authored = self.authored(
+            asking,
+            draft,
+            session,
+            files,
+            [was, file],
+            lacks_a_member,
+            None,
+        )?;
         authored.lock = lock;
         if let Some((ran, _)) = step.after_tools() {
             self.takes_locks(asking, files, ran, &mut authored)?;
@@ -877,10 +921,7 @@ impl ProjectAt<'_> {
         if !matches!(step, Step::Alone) {
             self.newly_shown(asking, [was, committed], &mut authored)?;
         }
-        let new = [&authored.parts, &authored.go_in];
-        let is_committed = |lock: &str| self.in_tip.contains_key(&TreePath::of_text(lock));
-        let (vcs, root) = (self.vcs, self.root);
-        authored.old_locks = manifest_commit::old_locks(vcs, &in_commit, root, new, &is_committed)?;
+        authored.old_locks = self.old_locks(&in_commit, &authored)?;
         self.tells_to_commit(&mut authored);
         if lacks_a_member {
             let stays = left_without(self.root, &missing);
@@ -920,7 +961,18 @@ impl ProjectAt<'_> {
             lacks_a_member,
             root_shows_another,
             to_run,
+            ..Beside::default()
         })
+    }
+
+    fn old_locks(
+        &self,
+        in_commit: &ProjectFiles<'_>,
+        authored: &Authored,
+    ) -> anyhow::Result<OldLocks> {
+        let new = [&authored.parts, &authored.go_in];
+        let is_committed = |lock: &str| self.in_tip.contains_key(&TreePath::of_text(lock));
+        manifest_commit::old_locks(self.vcs, in_commit, self.root, new, &is_committed)
     }
 }
 
@@ -1570,6 +1622,10 @@ mod tests {
 
         fn passes_over(&self, at: &CheckoutAt, path: &str) -> Result<bool, VcsError> {
             self.asked("passes_over").passes_over(at, path)
+        }
+
+        fn annotated(&self, message: &str, notes: &[Annotation]) -> String {
+            crate::git::kept_texts().annotated(message, notes)
         }
     }
 

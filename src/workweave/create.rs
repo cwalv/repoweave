@@ -50,6 +50,7 @@ use crate::writer::{Ended, Typed};
 use anyhow::Context;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// A workweave that nothing stands in the way of, as it was judged.
 pub(super) struct Making<'a> {
@@ -854,7 +855,14 @@ impl<'a> Making<'a> {
         let tools = Tools::new(not_run, &again);
         let second = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
             let keeps = crate::git::kept_texts();
-            let at = ProjectAt::open((vcs, keeps), asking, (&self.root, self.project), &at, store)?;
+            let at = ProjectAt::open(
+                (vcs, keeps),
+                asking,
+                Rc::default(),
+                (&self.root, self.project),
+                (&at, store),
+                true,
+            )?;
             let session = WorkspaceSession::new(&self.root);
             let members = &InOneLook::new(asking);
             let files =
@@ -969,7 +977,14 @@ impl<'a> Making<'a> {
     ) -> anyhow::Result<()> {
         let third = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
             let keeps = crate::git::kept_texts();
-            let at = ProjectAt::open((vcs, keeps), asking, (&self.root, self.project), at, store)?;
+            let at = ProjectAt::open(
+                (vcs, keeps),
+                asking,
+                Rc::default(),
+                (&self.root, self.project),
+                (at, store),
+                true,
+            )?;
             let session = WorkspaceSession::new(&self.root);
             let members = &InOneLook::new(asking);
             let files =

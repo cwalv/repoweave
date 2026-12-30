@@ -176,35 +176,6 @@ fn set_branch_records_the_re_pin_it_makes() {
 }
 
 #[test]
-fn a_hand_edited_entry_lock_commit_converges_records_each_member_it_re_pins() {
-    let w = weave();
-    let app = member(&w, APP);
-    let app_first = git_in(&app, &["rev-parse", "HEAD"]);
-    git_in(&app, &["branch", "dev"]);
-    git_in(&app, &["push", "-q", "origin", "dev"]);
-    commit_in(&app, "app-ahead");
-    let app_ahead = git_in(&app, &["rev-parse", "HEAD"]);
-    let (lib_first, lib_ahead) = lib_ahead_of_dev(&w);
-    let manifest = project(&w).join("rwv.toml");
-    let text = std::fs::read_to_string(&manifest).unwrap();
-    std::fs::write(
-        &manifest,
-        text.replace("branch = \"main\"", "branch = \"dev\""),
-    )
-    .unwrap();
-
-    succeed(&w, &["lock", "--commit"]);
-
-    assert_eq!(
-        records(&w),
-        [
-            record(APP, &app_ahead, &app_first, "lock --commit"),
-            record(LIB, &lib_ahead, &lib_first, "lock --commit"),
-        ]
-    );
-}
-
-#[test]
 fn branch_create_and_workweave_create_record_the_set_branch_re_pin() {
     let w = weave();
     let (first, ahead) = lib_ahead_of_dev(&w);

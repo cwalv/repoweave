@@ -161,7 +161,7 @@ impl<'a> ProjectFiles<'a> {
         Ok(Parts::Split { rwvs, rest })
     }
 
-    pub(super) fn on_disk(&self, path: &str) -> anyhow::Result<Option<Vec<u8>>> {
+    pub(crate) fn on_disk(&self, path: &str) -> anyhow::Result<Option<Vec<u8>>> {
         read_in(&self.at.0, path)
     }
 
@@ -551,18 +551,34 @@ impl<'a> ProjectFiles<'a> {
         for (path, &n) in self.shared_files() {
             let committed = self.vcs.untouched().recorded(&self.at, path, None)?;
             let stands = self.on_disk(path)?;
-            let parts = (
-                self.pieces(path, committed.committed.as_deref())?,
-                self.pieces(path, stands.as_deref())?,
-            );
-            if let (Some(committed), Some(stands)) = parts {
-                let has_both = !committed.rwvs.is_empty() && !stands.rwvs.is_empty();
-                if has_both && committed.rwvs != stands.rwvs {
-                    differing.insert(path.clone(), self.integrations[n].name());
-                }
+            if self.have_other_parts(path, committed.committed.as_deref(), stands.as_deref())? {
+                differing.insert(path.clone(), self.integrations[n].name());
             }
         }
         Ok(differing)
+    }
+
+    /// The files that rwv and a person share.
+    pub(crate) fn shared(&self) -> impl Iterator<Item = &str> {
+        self.shared_files().keys().map(String::as_str)
+    }
+
+    /// Whether both texts of `path` have a part of rwv's, and not the same.
+    pub(crate) fn have_other_parts(
+        &self,
+        path: &str,
+        one: Option<&[u8]>,
+        other: Option<&[u8]>,
+    ) -> anyhow::Result<bool> {
+        if one == other {
+            return Ok(false);
+        }
+        let parts = (self.pieces(path, one)?, self.pieces(path, other)?);
+        let (Some(one), Some(other)) = parts else {
+            return Ok(false);
+        };
+        let have_both = !one.rwvs.is_empty() && !other.rwvs.is_empty();
+        Ok(have_both && one.rwvs != other.rwvs)
     }
 
     /// What is left of `content` once the integration takes its own marked part

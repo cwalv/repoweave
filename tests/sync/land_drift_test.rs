@@ -1769,9 +1769,10 @@ fn a_killed_verbs_scratch_is_swept_by_the_next_call_and_a_running_ones_is_left()
     std::fs::create_dir_all(&f.scratch).unwrap();
     commit_file(&f.ww_lib, "extra.txt", "extra\n", "extra");
     let held_lock = |name: &str| {
-        let mut lock = common::rwv_std();
-        lock.args(["lock", "--commit"]).current_dir(&f.ww);
-        common::pause::Paused::spawn(lock, "scratch-taken", &f.scratch.join(name))
+        let mut pin = common::rwv_std();
+        pin.args(["member", "pin", LIB, "HEAD", "--commit"])
+            .current_dir(&f.ww);
+        common::pause::Paused::spawn(pin, "scratch-taken", &f.scratch.join(name))
             .expect("the verb reaches its scratch")
     };
     held_lock("killed").kill();
@@ -1786,7 +1787,7 @@ fn a_killed_verbs_scratch_is_swept_by_the_next_call_and_a_running_ones_is_left()
     );
     let seen = left;
     assert!(!seen.is_empty(), "the second verb holds its own owner file");
-    let beside = common::cli::run(&["lock", "--commit"], &f.ww);
+    let beside = common::cli::run(&["member", "pin", LIB, "HEAD", "--commit"], &f.ww);
     assert!(
         !beside.status.success(),
         "{}",
@@ -3548,8 +3549,12 @@ fn a_member_added_by_a_move_of_the_project_branch_is_not_removed_by_lock_commit(
     let project = f.ww_project();
 
     let out = common::cli::run(&["lock", "--commit"], &f.ww);
+    let refused = common::cli::describe(&out);
+    assert!(refused.contains("rwv update"), "{refused}");
+    let updated = common::cli::describe(&common::cli::run(&["update"], &f.ww));
+    let out = common::cli::run(&["lock", "--commit"], &f.ww);
 
-    let said = common::cli::describe(&out);
+    let said = format!("{updated}\n{}", common::cli::describe(&out));
     assert!(committed_manifest(&project).contains(added), "{said}");
     assert!(
         read(&project.join("rwv.toml")).unwrap().contains(added),

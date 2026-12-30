@@ -83,7 +83,8 @@ impl ProjectAt<'_> {
     /// What the integrations write where the manifest that is committed comes to
     /// that of `in_commit`, and the one in the file to that of `on_disk`. No part
     /// of a file is written while a member's folder is missing, so none is named
-    /// then either.
+    /// then either. Where `only` names files, no other is looked at.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn authored(
         &self,
         asking: &Snapshot<'_>,
@@ -92,12 +93,16 @@ impl ProjectAt<'_> {
         [in_commit, on_disk]: [&ProjectFiles<'_>; 2],
         manifests: [&Manifest; 2],
         lacks_a_member: bool,
+        only: Option<&BTreeSet<String>>,
     ) -> anyhow::Result<Authored> {
         let mut authored = Authored::default();
-        let per_weave = self.per_weave(asking, on_disk)?;
+        let is_asked = |path: &String| only.is_none_or(|only| only.contains(path));
+        let mut per_weave = self.per_weave(asking, on_disk)?;
+        per_weave.retain(is_asked);
         let mut paths = per_weave.clone();
         paths.extend(in_commit.by_rwv());
         paths.extend(on_disk.by_rwv());
+        paths.retain(is_asked);
         let links = self.links_among(&paths)?;
         let mut by_tools = in_commit.by_tools();
         by_tools.extend(on_disk.by_tools());
@@ -164,6 +169,9 @@ impl ProjectAt<'_> {
         let is_stale =
             |path: &TreePath| self.behind.left_behind(&path.to_lossy()) == Some(PathDrift::Stale);
         // What goes with its integration is asked about by itself.
+        let is_asked = |path: &TreePath| is_asked(&path.to_lossy());
+        left.retain(|part| is_asked(part.path()));
+        handed_over.retain(|part| is_asked(&part.file.path));
         left.retain(|part| !is_stale(part.path()) && !on_disk.goes_off(part.integration()));
         let goes = |of: &Region| matches!(of, Region::Managed(of) if on_disk.goes_off(of));
         handed_over.retain(|part| !is_stale(&part.file.path) && !goes(&part.region));

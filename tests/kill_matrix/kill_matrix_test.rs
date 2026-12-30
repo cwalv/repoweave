@@ -4994,9 +4994,9 @@ fn a_landing_beside_a_held_checkout(withheld: bool) {
     steps.push(Step::commit(&a(), Repo::Lib, "main-lib"));
     steps.push(env(Step::rwv_paused(
         &a(),
-        &["lock", "--commit"],
+        &["member", "pin", LIB, "HEAD", "--commit"],
         "commit-marked",
-        "lock",
+        "pin",
     )));
     steps.push(Step::capture("held"));
     steps.push(settled(
@@ -5006,7 +5006,7 @@ fn a_landing_beside_a_held_checkout(withheld: bool) {
             .claim(Claim::OutputContains("is running in"))
             .claim(Claim::TipsAsCaptured("held")),
     ));
-    steps.push(Step::release("lock").expect(Exit::Succeeds));
+    steps.push(Step::release("pin").expect(Exit::Succeeds));
     steps.push(settled(
         shape,
         env(Step::rwv(&seat_w1(), LAND)).expect(Exit::Succeeds),

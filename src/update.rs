@@ -503,6 +503,8 @@ fn update_members_for(
     };
     let name = ctx.require_active_project_on_disk()?.clone();
     crate::branch::require_recorded(views, ctx)?;
+    let dir = crate::workspace::project_dir(ctx.active_path(), &name);
+    crate::uncommitted::settle_project_drift(views, &name, &dir)?;
     let aligner = Aligner::open(
         views,
         ctx.active_path(),

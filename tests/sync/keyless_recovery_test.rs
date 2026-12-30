@@ -143,13 +143,14 @@ fn refused(out: &std::process::Output) -> String {
     said
 }
 
-/// A lock commit killed at `point` is finished by `rwv lock --commit` run
-/// again: one commit, the pin moved, nothing left marked. Before that,
+/// A commit of the lock that `rwv member pin` makes, killed at `point`, is
+/// finished by `rwv lock --commit`: one commit, the pin moved, nothing left
+/// marked. Before that,
 /// `rwv switch`, a verb of another row, refuses there naming
 /// `rwv lock --commit`, and moves nothing.
 fn a_lock_commit_killed_at(point: &str) {
     let f = fixture();
-    f.killed_at(&["lock", "--commit"], point);
+    f.killed_at(&["member", "pin", LIB, "HEAD", "--commit"], point);
     let before = head(&f.project);
 
     let said = refused(&f.run(&["switch", "--detach", "HEAD"]));

@@ -372,8 +372,8 @@ pub fn require_recorded(views: &crate::views::Views, ctx: &WorkspaceContext) -> 
     )
 }
 
-/// [`require_recorded`] without the Names rule, for a verb that records pins
-/// and neither aligns nor publishes.
+/// [`require_recorded`] without the Names rule and with nothing written, for a
+/// verb that records pins and neither aligns nor publishes.
 pub fn require_record(views: &crate::views::Views, ctx: &WorkspaceContext) -> anyhow::Result<()> {
     let (project, dir) = find_project(ctx)?;
     let vcs = project_vcs();
@@ -384,7 +384,7 @@ pub fn require_record(views: &crate::views::Views, ctx: &WorkspaceContext) -> an
         return Ok(());
     };
     let branch = named(vcs.as_ref(), &project, &dir, &text)?;
-    recorded_value(vcs.as_ref(), views, &project, &dir, &branch).map(|_| ())
+    recorded_value_unwritten(vcs.as_ref(), views, &project, &dir, &branch).map(|_| ())
 }
 
 /// `branch`'s record, the records remotes' tips merged into the local records

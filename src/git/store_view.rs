@@ -40,6 +40,15 @@ pub(super) enum Dropped {
     Branch(RawRefName),
 }
 
+/// The settings by which `branch` takes in from `upstream`, each with its value.
+pub(crate) fn upstream_settings(branch: &RawRefName, upstream: &Upstream) -> [(String, String); 2] {
+    [
+        ("remote", upstream.remote.name().to_owned()),
+        ("merge", local_branch(upstream.branch.as_str())),
+    ]
+    .map(|(key, value)| (format!("branch.{branch}.{key}"), value))
+}
+
 impl GitVcs {
     pub(super) fn store_view(run_in: &Path) -> Result<StoreView, VcsError> {
         let mut settings = Self::settings(run_in)?;
@@ -509,21 +518,15 @@ impl GitVcs {
                 ),
             ));
         }
-        let (remote, merge) = (
-            format!("branch.{branch}.remote"),
-            format!("branch.{branch}.merge"),
-        );
         match to {
             Some(upstream) => {
-                Self::run(["config", &remote, upstream.remote.name()], run_in)?;
-                Self::run(
-                    ["config", &merge, &local_branch(upstream.branch.as_str())],
-                    run_in,
-                )?;
+                for (key, value) in upstream_settings(branch, upstream) {
+                    Self::run(["config", &key, &value], run_in)?;
+                }
             }
             None => {
-                for key in [&remote, &merge] {
-                    Self::run_or_absent(["config", "--unset", key], run_in, Absent::ConfigKey)?;
+                for key in ["remote", "merge"].map(|key| format!("branch.{branch}.{key}")) {
+                    Self::run_or_absent(["config", "--unset", &key], run_in, Absent::ConfigKey)?;
                 }
             }
         }
