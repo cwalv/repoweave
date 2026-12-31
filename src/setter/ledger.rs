@@ -129,7 +129,7 @@ impl Site<'_> {
     }
 
     /// Note the lock where no integration writes anything.
-    pub(crate) fn notes_lock_alone(
+    pub(super) fn notes_lock_alone(
         &self,
         asking: &Snapshot<'_>,
         draft: &mut Draft<Commit>,
@@ -150,7 +150,7 @@ impl Site<'_> {
         Ok(())
     }
 
-    pub(crate) fn writes_ledger(&self, draft: &mut Draft<Commit>, text: Option<Vec<u8>>) {
+    pub(super) fn writes_ledger(&self, draft: &mut Draft<Commit>, text: Option<Vec<u8>>) {
         for line in LEDGER_FILES {
             let (store, line) = (self.store.clone(), line.to_owned());
             draft.excludes(LineAt { store, line }, true);

@@ -78,11 +78,11 @@ impl<'a> Tools<'a> {
 pub(crate) struct ToRun {
     pub(crate) integration: String,
     pub(crate) tool: Tool,
-    pub(crate) run: InstallRun,
+    pub(super) run: InstallRun,
     name: crate::integration::Tool,
-    pub(crate) inputs: BTreeMap<String, String>,
+    pub(super) inputs: BTreeMap<String, String>,
     /// Somebody changed the lock before.
-    pub(crate) was_changed: bool,
+    pub(super) was_changed: bool,
     /// The root shows the lock by a link of rwv's.
     is_linked: bool,
 }
@@ -110,7 +110,7 @@ pub(crate) struct Failed {
     pub(crate) why: IssueMessage,
 }
 
-pub(crate) type Leaves<'a> = dyn Fn(&str, &InstallRun, &Authored) -> bool + 'a;
+pub(super) type Leaves<'a> = dyn Fn(&str, &InstallRun, &Authored) -> bool + 'a;
 
 enum Asked {
     IsOff,
@@ -279,7 +279,7 @@ impl Site<'_> {
 
     /// What the tool that writes `lock` reads, once the files stand as they do in
     /// `authored`.
-    pub(crate) fn inputs(
+    pub(super) fn inputs(
         &self,
         on_disk: &ProjectFiles<'_>,
         lock: &str,
@@ -304,7 +304,7 @@ impl ProjectAt<'_> {
     /// is in the commit as it stands, and so is all that the tool reads once the
     /// plan is written. It is the commit that is compared, and not the files as they
     /// stand now, for a run cut short before its tool left its files behind.
-    pub(crate) fn leaves_as_it_is(
+    pub(super) fn leaves_as_it_is(
         &self,
         [as_committed, on_disk]: [&ProjectFiles<'_>; 2],
         integration: &str,

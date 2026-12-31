@@ -300,7 +300,7 @@ impl<'a> ProjectAt<'a> {
     }
 
     /// `text` as the VCS commits it at `path`.
-    pub(crate) fn taken_in(&self, path: &str, text: &[u8]) -> anyhow::Result<Vec<u8>> {
+    pub(super) fn taken_in(&self, path: &str, text: &[u8]) -> anyhow::Result<Vec<u8>> {
         let (id, text) = self.keeps.taken_in(&self.at, path, text)?;
         self.ids.borrow_mut().insert(text.clone(), id);
         Ok(text)

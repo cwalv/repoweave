@@ -45,7 +45,7 @@ impl ProjectAt<'_> {
 }
 
 impl Site<'_> {
-    pub(crate) fn links_shown(
+    pub(super) fn links_shown(
         &self,
         asking: &Snapshot<'_>,
         draft: &mut Draft<Commit>,
