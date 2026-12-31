@@ -1733,6 +1733,7 @@ next = 0
             RefAt::Branch(at) => format!("refs/heads/{}", at.branch),
             RefAt::RemoteCopy(at) => format!("refs/remotes/{}/{}", at.remote.name(), at.branch),
             RefAt::Other { spelled, .. } => spelled.clone(),
+            RefAt::RestorePoint { name, .. } => format!("refs/rwv/backup/{name}"),
             other => panic!("no sample moves {other}"),
         }
     }

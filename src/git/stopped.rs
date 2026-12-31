@@ -104,7 +104,7 @@ pub(super) fn midst(dir: &Path, looks: &Looks) -> Result<Midst, VcsError> {
         if let Some(at) = text.strip_prefix("# branch.oid ") {
             midst.at = CommitId::parse(at).ok();
         } else if let Some(on) = text.strip_prefix("# branch.head ") {
-            midst.on = Some(RawRefName::new(on)).filter(|_| on != "(detached)");
+            midst.on = (on != "(detached)").then(|| RawRefName::new(on));
         } else if let [kind @ (b'1' | b'u' | b'?'), b' ', ..] = told {
             let fields = match kind {
                 b'1' => 8,

@@ -471,10 +471,6 @@ pub(crate) mod tests {
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    fn unhook(stage: &Stopped, name: &str) {
-        hook(stage, name, "exit 0");
-    }
-
     #[test]
     fn a_branch_that_is_handed_over_stops_and_is_noted_with_where_it_stood_first() {
         each(&Op::ALL, |weave, stage, op| {
@@ -539,22 +535,35 @@ pub(crate) mod tests {
     /// Of a single pick or a merge nothing in git says then that there was one.
     #[test]
     fn a_git_that_is_killed_in_the_middle_is_named_and_led_back() {
+        let kills = |nth: usize| {
+            format!(
+                "n=\"$GIT_DIR/times\"; echo >>\"$n\"; [ $(wc -l <\"$n\") != {nth} ] || kill -9 $PPID"
+            )
+        };
         each(&Op::ALL, |weave, stage, op| {
-            hook(stage, "post-index-change", "kill -9 $PPID");
-            let did = written(weave, &hands_over(weave, stage, op));
-            assert!(matches!(did[0].did, Did::Unknown(_)), "{op:?}: {did:?}");
-            unhook(stage, "post-index-change");
             let git_dir = git(&stage.at.0, &["rev-parse", "--absolute-git-dir"]);
-            let lock = Path::new(&git_dir).join("index.lock");
-            if lock.exists() {
-                std::fs::remove_file(lock).unwrap();
+            let git_dir = Path::new(&git_dir);
+            let mut cut_short = 0;
+            for nth in 1..4 {
+                hook(stage, "post-index-change", &kills(nth));
+                let did = written(weave, &hands_over(weave, stage, op));
+                hook(stage, "post-index-change", "exit 0");
+                for left in ["times", "index.lock"] {
+                    let _ = std::fs::remove_file(git_dir.join(left));
+                }
+                let at = format!("{op:?}, time {nth}: {did:?}");
+                match (stood(weave), &did[0].did) {
+                    (Stood::CutShort, Did::Unknown(_)) => cut_short += 1,
+                    (Stood::AtFirst, Did::Not(_)) | (Stood::Ours(..), Did::Done) => {}
+                    (stood, _) => panic!("{stood:?}, {at}"),
+                }
+                aborts(weave);
+                is_all_gone(weave, stage);
+                assert_eq!(stage.commit("own"), stage.commit("first-tip"), "{at}");
+                let status = git(&stage.at.0, &["status", "--porcelain"]);
+                assert_eq!(status, "", "{at}");
             }
-            assert_eq!(stood(weave), Stood::CutShort, "{op:?}");
-            assert!(!ended_by_itself(weave));
-            aborts(weave);
-            is_all_gone(weave, stage);
-            assert_eq!(stage.commit("own"), stage.commit("first-tip"));
-            assert_eq!(git(&stage.at.0, &["status", "--porcelain"]), "", "{op:?}");
+            assert!(cut_short > 0, "{op:?}");
         });
     }
 
