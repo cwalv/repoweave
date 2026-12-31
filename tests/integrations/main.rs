@@ -48,6 +48,7 @@ mod materialize_verb_test;
 mod member_slot_holding_a_link_test;
 mod multi_segment_project_resurfacing_test;
 mod no_materialize_parity_test;
+mod presented_plan_test;
 mod primary_sourced_surfacing_test;
 mod read_only_reference_test;
 mod reshare_after_move_test;
