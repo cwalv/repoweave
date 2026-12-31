@@ -328,7 +328,7 @@ pub(crate) mod tests {
     use crate::writer::afterwards::{After, Did};
     use crate::writer::on_disk::sample::{git, Weave};
     use crate::writer::stopped::tests::{git_ends, write, Op, Stopped};
-    use crate::writer::Watch;
+    use crate::writer::{Ended, Watch};
     use std::path::Path;
 
     struct Before<F: Fn(&str)>(F);
@@ -388,6 +388,10 @@ pub(crate) mod tests {
     }
 
     fn written(weave: &Weave, plan: &Plan) -> Vec<After> {
+        ended(weave, plan).afterwards
+    }
+
+    fn ended(weave: &Weave, plan: &Plan) -> Ended {
         assert_eq!(plan.left(), []);
         let writer = weave.writer();
         let ended = writer
@@ -396,7 +400,7 @@ pub(crate) mod tests {
             .unwrap()
             .unwrap();
         writer.told(&ended).unwrap();
-        ended.afterwards
+        ended
     }
 
     /// The way back whole, and the end of the operation with it.
@@ -480,8 +484,9 @@ pub(crate) mod tests {
     #[test]
     fn a_branch_that_is_handed_over_stops_and_is_noted_with_where_it_stood_first() {
         each(&Op::ALL, |weave, stage, op| {
-            let plan = hands_over(weave, stage, op);
-            let did = written(weave, &plan);
+            let ended = ended(weave, &hands_over(weave, stage, op));
+            assert!(!ended.began_nothing());
+            let did = ended.afterwards;
             assert_eq!(did.len(), 1);
             assert_eq!(did[0].did, Did::Done, "{op:?}");
             let operation = open(weave).unwrap();
@@ -523,7 +528,9 @@ pub(crate) mod tests {
     fn one_that_git_does_not_begin_is_named_with_gits_words_and_ends_by_itself() {
         each(&[Op::Rebase], |weave, stage, op| {
             hook(stage, "pre-rebase", "echo not today >&2; exit 1");
-            let did = written(weave, &hands_over(weave, stage, op));
+            let ended = ended(weave, &hands_over(weave, stage, op));
+            assert!(ended.began_nothing());
+            let did = ended.afterwards;
             let [After {
                 act,
                 did: Did::Not(why),
@@ -535,6 +542,8 @@ pub(crate) mod tests {
             assert!(act.by_hand.ends_with("sync --continue"), "{act:?}");
             assert_eq!(stood(weave), Stood::AtFirst);
             assert!(ended_by_itself(weave));
+            aborts(weave);
+            is_all_gone(weave, stage);
         });
     }
 

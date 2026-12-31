@@ -75,6 +75,14 @@ impl Ended {
         let owed = |after: &&After| after.did != Did::Done;
         self.afterwards.iter().filter(owed)
     }
+
+    /// Whether the VCS was to begin something and has begun none of it, so that the
+    /// operation it was noted for is to end.
+    pub fn began_nothing(&self) -> bool {
+        let is_start = |after: &&After| matches!(after.act.does, Does::Start(_));
+        let mut starts = self.afterwards.iter().filter(is_start).peekable();
+        starts.peek().is_some() && starts.all(|after| matches!(after.did, Did::Not(_)))
+    }
 }
 
 impl Act {

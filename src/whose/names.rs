@@ -585,6 +585,24 @@ mod tests {
     }
 
     #[test]
+    fn what_held_a_first_tip_goes_with_the_note_of_its_operation_and_not_without() {
+        let held_by_it = RefAt::Other {
+            store: store(),
+            spelled: "refs/rwv/pre-op/1/ref/feat".to_owned(),
+        };
+        let facts = only_held_by(&held_by_it, HeldKind::Unclaimed);
+        let note = PathBuf::from("/weave/.rwv-op");
+        let goes = change(&held_by_it, RefDeed::GoesWithItsNote(note.clone()));
+        assert_eq!(
+            one(&facts, goes.clone(), &no_word()),
+            held([Hold::NotRwvs(held_by_it)])
+        );
+        let note = Change::Record(RecordAt::Note(note), RecordDeed::Goes);
+        let both = super::super::judge(&facts, &[goes, note], &no_word());
+        assert_eq!(both, [Verdict::Free, Verdict::Free]);
+    }
+
+    #[test]
     fn a_ref_that_is_not_rwvs_goes_only_by_the_word_and_what_it_held_is_kept() {
         let foreign = RefAt::Other {
             store: store(),

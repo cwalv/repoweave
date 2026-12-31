@@ -1571,7 +1571,30 @@ mod tests {
                 call,
             })
         });
-        let others = std::iter::once(tool).chain(sent).chain([Does::GoesOn]);
+        let works = [
+            Work::Rebase {
+                onto: a(),
+                base: b(),
+            },
+            Work::Merge {
+                with: a(),
+                message: "both".to_owned(),
+            },
+            Work::Pick {
+                commits: vec![a(), b()],
+            },
+        ];
+        let starts = works.map(|does| {
+            Does::Start(Start {
+                at: CheckoutAt(PathBuf::from("/weave/web")),
+                store: StoreAt(PathBuf::from("/weave/a/.git")),
+                branch: RawRefName::new("topic/x"),
+                from: a(),
+                does,
+            })
+        });
+        let others = std::iter::once(tool).chain(sent).chain(starts);
+        let others = others.chain([Does::GoesOn]);
         let others = others.map(|does| Act {
             does,
             by_hand: by_hand(),
