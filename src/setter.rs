@@ -1,6 +1,7 @@
 //! What every verb shares that changes a setting of a project and commits that
 //! change alone: a person's own edits stay where they are, staged or not.
 
+mod adopted;
 pub(crate) mod authored;
 pub(crate) mod checkout;
 pub(crate) mod ledger;
@@ -38,6 +39,7 @@ use crate::workspace::{Checkout, WeaveRoot};
 use crate::workspace::{WorkspaceContext, WorkspaceSession};
 use crate::writer::afterwards::{Did, GoesOn};
 use crate::writer::{Ended, NotWritten, Typed, Writer};
+pub(crate) use adopted::adopts;
 use anyhow::Context;
 use authored::Authored;
 pub(crate) use checkout::{leads_to, restore_point_of, takes_in_from, unread};

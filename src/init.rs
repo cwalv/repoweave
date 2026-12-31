@@ -291,15 +291,7 @@ fn adopt(
     activate: bool,
     project_dir: &Path,
 ) -> anyhow::Result<()> {
-    if project_dir.join(Manifest::FILE_NAME).exists() {
-        crate::refuse!(
-            RefusalKind::InapplicableFlag,
-            "`--adopt-project-repo` writes the rwv.toml a repository lacks, and {} has one: \
-             it is the project already",
-            project_dir.display()
-        );
-    }
-    if !holds_a_repo_without_manifest(vcs, project_dir) {
+    if vcs.open(project_dir).is_err() {
         crate::refuse!(
             RefusalKind::InapplicableFlag,
             "`--adopt-project-repo` makes the repository at {} the project, and there is no \
@@ -309,28 +301,12 @@ fn adopt(
     }
     refuse_newer_lock(name, project_dir)?;
     judge_commit_identity(vcs, crate::vcs::CommitIn::Repo(project_dir))?;
-    let committed = make_repo_a_project(
-        vcs,
-        views,
-        history,
-        ctx.primary_path(),
-        name,
-        project_dir,
-        &format!("init {name} --adopt-project-repo"),
-    )?;
-    tell_committed(&committed);
-    record_trunk(vcs, views, name, project_dir)?;
-    crate::lock_driver::install(vcs, project_dir).with_context(|| {
-        format!(
-            "failed to define the lock merge driver in {}",
-            project_dir.display()
-        )
-    })?;
+    let mut args = typed_args(name, history, None, activate);
+    args.push("--adopt-project-repo".to_owned());
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let of_project = WorkspaceContext::resolve_for_project(ctx.primary_path(), name)?;
+    crate::setter::adopts(&of_project, ("init", &args), history)?;
     crate::alignment::record(views, ctx.primary_path(), name)?;
-    eprintln!(
-        "Made the repository at {} project '{name}'",
-        project_dir.display()
-    );
     if activate {
         crate::activate::activate_unless_active(
             views,
@@ -344,13 +320,11 @@ fn adopt(
     Ok(())
 }
 
-/// Write the manifest a project starts life with, recording `history`.
-fn write_skeleton(project_dir: &Path, history: crate::manifest::History) -> anyhow::Result<()> {
-    let (text, _) = Manifest::edit_text(Manifest::SKELETON, |manifest| {
+/// The manifest a project starts life with, recording `history`.
+pub(crate) fn skeleton(history: crate::manifest::History) -> anyhow::Result<(String, Manifest)> {
+    Manifest::edit_text(Manifest::SKELETON, |manifest| {
         manifest.history = Some(history);
-    })?;
-    std::fs::write(project_dir.join(Manifest::FILE_NAME), text)
-        .with_context(|| format!("failed to write {}", Manifest::FILE_NAME))
+    })
 }
 
 /// Refuse before anything is written when a commit made `at` would have
@@ -386,7 +360,9 @@ pub(crate) fn make_repo_a_project(
     project_dir: &Path,
     message: &str,
 ) -> anyhow::Result<Vec<String>> {
-    write_skeleton(project_dir, history)?;
+    let (text, manifest) = skeleton(history)?;
+    std::fs::write(project_dir.join(Manifest::FILE_NAME), text)
+        .with_context(|| format!("failed to write {}", Manifest::FILE_NAME))?;
     let mut written = BTreeSet::from([PathBuf::from(Manifest::FILE_NAME)]);
     if let Some(driver) = vcs.project(project_dir)?.merge_driver() {
         if let Some(declared) = driver.declare(
@@ -397,7 +373,6 @@ pub(crate) fn make_repo_a_project(
         }
     }
     crate::activate::author_integration_files(root, name)?;
-    let manifest = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
     written.insert(write_first_lock(views, root, project_dir, &manifest)?);
     written.extend(
         crate::activate::owned_paths(root, name, &manifest)
@@ -486,23 +461,6 @@ pub(crate) fn tell_committed(paths: &[String]) {
     if !paths.is_empty() {
         eprintln!("Committed {}", paths.join(", "));
     }
-}
-
-/// Record the branch the new project repo is on as `declared`, unless a record
-/// already says how it is used.
-fn record_trunk(
-    vcs: &dyn crate::vcs::Vcs,
-    views: &crate::views::Views,
-    name: &crate::manifest::ProjectName,
-    project_dir: &Path,
-) -> anyhow::Result<()> {
-    crate::branch::record_trunk(vcs, views, name, project_dir).with_context(|| {
-        format!(
-            "could not record the branch {} is on; once the cause is fixed, run \
-             `rwv branch set-mode <branch> declared` in it",
-            project_dir.display()
-        )
-    })
 }
 
 /// The remote URL `--provider <registry>/<owner>` names for project `name`.

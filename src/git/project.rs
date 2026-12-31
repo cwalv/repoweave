@@ -2,11 +2,10 @@
 //! lock's merge driver.
 
 use super::{
-    declare_lock_driver_in, lock_attribute_line, lock_driver_config_part, merging_heads,
-    nul_terminated_fields, records, Absent, GitVcs, ATTRIBUTES_FILE, PROJECT_URL_REMOTE_KEY,
-    RWV_MERGE_DRIVER_COMMAND, RWV_MERGE_DRIVER_CONFIG_KEY, RWV_MERGE_DRIVER_NAME,
-    RWV_MERGE_DRIVER_NAME_DESC, RWV_MERGE_DRIVER_NAME_KEY, SUPERSEDED_DRIVER_KEYS,
-    SUPERSEDED_LOCK_DRIVERS,
+    declare_lock_driver_in, lock_driver_config_part, merging_heads, nul_terminated_fields, records,
+    Absent, GitVcs, ATTRIBUTES_FILE, PROJECT_URL_REMOTE_KEY, RWV_MERGE_DRIVER_COMMAND,
+    RWV_MERGE_DRIVER_CONFIG_KEY, RWV_MERGE_DRIVER_NAME, RWV_MERGE_DRIVER_NAME_DESC,
+    RWV_MERGE_DRIVER_NAME_KEY, SUPERSEDED_DRIVER_KEYS, SUPERSEDED_LOCK_DRIVERS,
 };
 use crate::vcs::{
     Checkout, CommitId, Declaration, DeclareIn, Effect, FileChange, LockDriverPart,
@@ -107,29 +106,24 @@ impl MergeDriver for GitVcs {
 
     fn install(&self, c: &Checkout) -> Result<(), VcsError> {
         let repo = c.dir();
-        Self::run(
-            [
-                "config",
-                RWV_MERGE_DRIVER_CONFIG_KEY,
-                RWV_MERGE_DRIVER_COMMAND,
-            ],
-            repo,
-        )?;
-        Self::run(
-            [
-                "config",
-                RWV_MERGE_DRIVER_NAME_KEY,
-                RWV_MERGE_DRIVER_NAME_DESC,
-            ],
-            repo,
-        )?;
-        for key in SUPERSEDED_DRIVER_KEYS {
-            let args = ["config", "--local", "--get", key];
-            if Self::run_or_absent(args, repo, Absent::ConfigKey)?.is_some() {
+        for (key, value) in self.definition() {
+            let held = ["config", "--local", "--get", key];
+            if let Some(value) = value {
+                Self::run(["config", key, value], repo)?;
+            } else if Self::run_or_absent(held, repo, Absent::ConfigKey)?.is_some() {
                 Self::run(["config", "--local", "--unset-all", key], repo)?;
             }
         }
         Ok(())
+    }
+
+    fn definition(&self) -> Vec<(&'static str, Option<&'static str>)> {
+        let mut all = vec![
+            (RWV_MERGE_DRIVER_CONFIG_KEY, Some(RWV_MERGE_DRIVER_COMMAND)),
+            (RWV_MERGE_DRIVER_NAME_KEY, Some(RWV_MERGE_DRIVER_NAME_DESC)),
+        ];
+        all.extend(SUPERSEDED_DRIVER_KEYS.map(|key| (key, None)));
+        all
     }
 
     fn declare(&self, c: &Checkout, at: DeclareIn<'_>) -> Result<Option<Declaration>, VcsError> {
@@ -147,28 +141,23 @@ impl MergeDriver for GitVcs {
                 }
             },
         };
-        let Some(text) = declare_lock_driver_in(current.as_deref()) else {
+        let Some(declared) = self.declared_in(current.as_deref()) else {
             return Ok(None);
         };
         if let DeclareIn::WorkingCopy = at {
-            crate::durable_file::replace(&path, text.as_bytes()).map_err(|e| {
+            crate::durable_file::replace(&path, declared.text.as_bytes()).map_err(|e| {
                 VcsError::io(
                     format!("failed to write {}", path.display()),
                     std::io::Error::other(format!("{e:#}")),
                 )
             })?;
         }
-        Ok(Some(Declaration {
-            file: PathBuf::from(ATTRIBUTES_FILE),
-            text,
-        }))
+        Ok(Some(declared))
     }
 
-    fn declaration(&self) -> Declaration {
-        Declaration {
-            file: PathBuf::from(ATTRIBUTES_FILE),
-            text: lock_attribute_line(RWV_MERGE_DRIVER_NAME) + "\n",
-        }
+    fn declared_in(&self, text: Option<&str>) -> Option<Declaration> {
+        let file = PathBuf::from(ATTRIBUTES_FILE);
+        declare_lock_driver_in(text).map(|text| Declaration { file, text })
     }
 
     fn merging_commits(&self, c: &Checkout) -> Option<(CommitId, CommitId)> {

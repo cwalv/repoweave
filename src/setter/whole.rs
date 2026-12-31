@@ -515,7 +515,7 @@ fn lock_text(text: Option<&[u8]>, is_edited: bool, then: &LockFile) -> anyhow::R
 impl ProjectAt<'_> {
     /// `path`, whose file comes from what it is in `from` to the text `file`,
     /// committed as it stands then.
-    fn goes_whole(&self, path: &str, from: Texts, file: Vec<u8>) -> anyhow::Result<Turn> {
+    pub(super) fn goes_whole(&self, path: &str, from: Texts, file: Vec<u8>) -> anyhow::Result<Turn> {
         let committed = match from.committed.as_ref() == Some(&file) {
             true => file.clone(),
             false => self.taken_in(path, &file)?,

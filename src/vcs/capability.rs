@@ -113,8 +113,12 @@ pub trait MergeDriver: Send + Sync {
     /// declaration at that commit becomes, for the caller to commit.
     fn declare(&self, c: &Checkout, at: DeclareIn<'_>) -> Result<Option<Declaration>, VcsError>;
 
-    /// What [`Self::declare`] writes where the file has nothing else.
-    fn declaration(&self) -> Declaration;
+    /// What [`Self::declare`] makes of a file that holds `text`; `None` where it
+    /// says exactly that already, which one that isn't there never does.
+    fn declared_in(&self, text: Option<&str>) -> Option<Declaration>;
+
+    /// Each setting that [`Self::install`] writes, `None` for one that goes.
+    fn definition(&self) -> Vec<(&'static str, Option<&'static str>)>;
 
     /// The two commits a merge in progress in `c` joins, checked-out side
     /// first, when the VCS names both to a merge driver it runs; `None` for a

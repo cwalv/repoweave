@@ -482,6 +482,34 @@ pub fn record_trunk(
     Ok(())
 }
 
+/// [`record_trunk`] as part of a plan, for a checkout that is on `trunk`.
+pub(crate) fn leads_trunk(
+    asking: &Snapshot<'_>,
+    draft: &mut Draft<Commit>,
+    (vcs, views): (&dyn Vcs, &crate::views::Views),
+    project: &ProjectName,
+    (dir, at): (&Path, &StoreAt),
+    trunk: &RawRefName,
+) -> anyhow::Result<()> {
+    let trunk = named(vcs, project, dir, trunk.as_str())?;
+    let records = RecordsAt::asked(asking, vcs, views, dir, at)?;
+    let write = Write {
+        branch: trunk.clone(),
+        record: Record::Declared,
+    };
+    let is_new = matches!(records.view().lookup(&trunk), Lookup::Unrecorded);
+    let to = RecordsTo {
+        writes: is_new.then_some(write).into_iter().collect(),
+        drops: Vec::new(),
+        unchanged: Unchanged::Skip,
+    };
+    if let Err(why) = records.leads(draft, &to) {
+        let store = Store::open(vcs, views, dir)?;
+        return Err(write_refusal(vcs, views, &store, project, dir, &trunk, why));
+    }
+    Ok(())
+}
+
 /// The record of `branch` as a feature onto `target`, which must have a
 /// record that reads and must not lead back to `branch`; `target`'s mode as it
 /// stands is stored as `as`.
