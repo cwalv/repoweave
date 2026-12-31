@@ -613,8 +613,6 @@ pub enum CheckViolation {
         /// The VCS's own account of the step that failed, where one failed
         /// without a kill.
         failed: Option<String>,
-        /// The restore point an interrupted restore-point restore was putting back.
-        restoring: Option<crate::vcs::BackupName>,
     },
 
     /// A landing claim, or a takeover guard beside one, that this rwv cannot
@@ -1789,7 +1787,6 @@ impl CheckoutInterruptedKind {
 pub(crate) fn finishing_verbs(
     operation: crate::vcs::Operation,
     op: Option<&OpOfWrite>,
-    restore: Option<&str>,
     checkout: &Path,
 ) -> String {
     use crate::vcs::Operation as O;
@@ -1838,13 +1835,7 @@ pub(crate) fn finishing_verbs(
             "`{}` finishes it",
             crate::consent_lines::set_aside_edited_drift(checkout)
         ),
-        O::RestoreBackup => match restore {
-            Some(command) => format!("`{command}` finishes it"),
-            None => format!(
-                "the same `{}`, run again, finishes it",
-                rwv("restore-point restore")
-            ),
-        },
+        O::RestoreBackup => "an earlier rwv began it, and this one can't finish it".to_owned(),
         _ => "the verb that began it, run again, finishes it".to_owned(),
     };
     with_abandon(&by, checkout)
@@ -1930,24 +1921,12 @@ fn busy_parts(
     }
 }
 
-/// The restore-point restore an interrupted one names, as the operands of the
-/// `rwv restore-point restore` that finishes it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, JsonSchema)]
-pub struct RestoringRestorePoint {
-    /// The repo, by its workspace-relative path, as `rwv restore-point restore`
-    /// takes it.
-    pub path: String,
-    /// The restore point, as `rwv restore-point list` names it.
-    pub restore_point: String,
-}
-
 /// What a checkout an rwv write was cut short in reads as, and the verbs
 /// that end it.
 pub(crate) fn interrupted_text(
     operation: crate::vcs::Operation,
     op: Option<&OpOfWrite>,
     failed: Option<&str>,
-    restore: Option<&str>,
     checkout: &Path,
 ) -> String {
     let failed = failed
@@ -1956,18 +1935,7 @@ pub(crate) fn interrupted_text(
     format!(
         "a {} write was cut short there{failed}; {}",
         crate::wire_token::wire_token(&operation),
-        finishing_verbs(operation, op, restore, checkout)
-    )
-}
-
-/// The command that finishes an interrupted restore of restore point `name` in the
-/// checkout at `dir`, the repo `repo` of the workspace `dir` is in.
-pub(crate) fn restore_command(dir: &Path, repo: &str, name: &crate::vcs::BackupName) -> String {
-    let depth = repo.split('/').filter(|c| !c.is_empty()).count();
-    let root = dir.ancestors().nth(depth).unwrap_or(dir);
-    format!(
-        "rwv -C {} restore-point restore {repo} {name}",
-        crate::workspace::quoted(&crate::path_spelling::plain_path(root))
+        finishing_verbs(operation, op, checkout)
     )
 }
 
@@ -1985,29 +1953,12 @@ pub(crate) enum Hold {
         operation: crate::vcs::Operation,
         op: Option<OpOfWrite>,
         failed: Option<String>,
-        restoring: Option<crate::vcs::BackupName>,
     },
 }
 
 impl Hold {
-    /// The restore-point restore an interrupted one was putting back, in the repo
-    /// `repo`.
-    pub(crate) fn restoring(&self, repo: &str) -> Option<RestoringRestorePoint> {
-        match self {
-            Hold::Interrupted {
-                restoring: Some(name),
-                ..
-            } => Some(RestoringRestorePoint {
-                path: repo.to_owned(),
-                restore_point: name.to_string(),
-            }),
-            _ => None,
-        }
-    }
-
-    /// The state's name and what it says of the checkout at `dir`, the repo
-    /// `repo` of its workspace.
-    pub(crate) fn text(&self, dir: &Path, repo: &str) -> (&'static str, String) {
+    /// The state's name and what it says of the checkout at `dir`.
+    pub(crate) fn text(&self, dir: &Path) -> (&'static str, String) {
         match self {
             Hold::Busy {
                 sub_kind,
@@ -2022,20 +1973,10 @@ impl Hold {
                 operation,
                 op,
                 failed,
-                restoring,
                 ..
             } => (
                 "interrupted",
-                interrupted_text(
-                    *operation,
-                    op.as_ref(),
-                    failed.as_deref(),
-                    restoring
-                        .as_ref()
-                        .map(|name| restore_command(dir, repo, name))
-                        .as_deref(),
-                    dir,
-                ),
+                interrupted_text(*operation, op.as_ref(), failed.as_deref(), dir),
             ),
         }
     }
@@ -2075,7 +2016,6 @@ pub(crate) fn read_hold(
         operation: interrupted.operation,
         op,
         failed: interrupted.failed.map(|failed| failed.vcs_said),
-        restoring: interrupted.restoring,
     })
 }
 
@@ -2109,7 +2049,6 @@ pub(crate) fn checkout_hold_finding(
             operation,
             op,
             failed,
-            restoring,
         } => CheckViolation::CheckoutInterrupted {
             workweave,
             repo,
@@ -2118,7 +2057,6 @@ pub(crate) fn checkout_hold_finding(
             operation,
             op,
             failed,
-            restoring,
         },
     })
 }
@@ -3192,10 +3130,6 @@ pub enum ViolationOutput {
         /// without a kill.
         #[serde(skip_serializing_if = "Option::is_none")]
         failed: Option<String>,
-        /// The restore point an interrupted restore-point restore was putting back, which
-        /// `rwv restore-point restore <path> <restore-point>` finishes.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        restoring: Option<RestoringRestorePoint>,
     },
     OrphanedStartingState {
         path: String,
@@ -3805,7 +3739,6 @@ impl ViolationOutput {
                 operation,
                 op,
                 failed,
-                restoring,
             } => Self::CheckoutInterrupted {
                 path: repo.to_string(),
                 absolute_path: WirePath::of(&dir),
@@ -3814,10 +3747,6 @@ impl ViolationOutput {
                 operation,
                 op,
                 failed,
-                restoring: restoring.map(|name| RestoringRestorePoint {
-                    path: repo.to_string(),
-                    restore_point: name.to_string(),
-                }),
             },
             CheckViolation::OrphanedStartingState {
                 workweave,
@@ -10286,28 +10215,17 @@ impl CheckViolation {
                 busy_text(&dir, sub_kind, operation, process, host.as_deref())
             ),
             CheckViolation::CheckoutInterrupted {
-                repo,
                 dir,
                 sub_kind,
                 operation,
                 op,
                 failed,
-                restoring,
                 ..
             } => format!(
                 "{}: checkout-interrupted {} — {}",
                 dir.display(),
                 crate::wire_token::wire_token(&sub_kind),
-                interrupted_text(
-                    operation,
-                    op.as_ref(),
-                    failed.as_deref(),
-                    restoring
-                        .as_ref()
-                        .map(|name| restore_command(&dir, &repo.to_string(), name))
-                        .as_deref(),
-                    &dir,
-                )
+                interrupted_text(operation, op.as_ref(), failed.as_deref(), &dir)
             ),
             CheckViolation::ClaimUnopenable { file, error } => format!(
                 "{}: claim-unopenable — it cannot be read ({error}), so whose it is cannot be \
@@ -15176,10 +15094,10 @@ mod finishing_verb_tests {
                 O::SetAside,
                 "`rwv doctor --fix --set-aside-edited-drift /ws/github/o/r`",
             ),
-            (O::RestoreBackup, "`rwv restore-point restore`, run again"),
+            (O::RestoreBackup, "an earlier rwv began it"),
         ] {
             let checkout = std::path::Path::new("/ws/github/o/r");
-            let said = finishing_verbs(operation, None, None, checkout);
+            let said = finishing_verbs(operation, None, checkout);
             assert!(said.contains(verb), "{operation:?}: {said}");
             assert!(
                 said.contains("`rwv doctor --fix --abandon-interrupted`"),

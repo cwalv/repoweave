@@ -140,10 +140,6 @@ pub struct CheckoutHold {
     pub state: String,
     /// What it reads as, naming the verb that ends it.
     pub says: String,
-    /// The restore point an interrupted restore-point restore was putting back, which
-    /// `rwv restore-point restore <path> <restore-point>` finishes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub restoring: Option<crate::check::RestoringRestorePoint>,
 }
 
 /// What a project's workspace last aligned its members for.
@@ -966,19 +962,11 @@ pub fn run_status(
                 ctx.primary_path(),
                 dir,
             )?;
-            let repo = dir
-                .strip_prefix(&workspace_dir)
-                .unwrap_or(dir)
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/");
-            let (state, says) = hold.text(dir, &repo);
+            let (state, says) = hold.text(dir);
             Some(CheckoutHold {
                 absolute_path: WirePath::of(dir),
                 state: state.to_owned(),
                 says,
-                restoring: hold.restoring(&repo),
             })
         })
         .chain(held_dirs.iter().filter_map(|dir| {
@@ -998,7 +986,6 @@ pub fn run_status(
                     dir.display(),
                     names.join(", ")
                 ),
-                restoring: None,
             })
         }))
         .collect();

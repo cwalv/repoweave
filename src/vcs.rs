@@ -43,7 +43,7 @@ mod whole_checkout;
 pub use advice::{resolving, spelled, spelled_in, Action, Arg, Args, Including, Spelling, Unseen};
 pub use backup_read::{
     BackupGuard, BackupHeld, BackupHistoryEntry, BackupPath, BackupRead, BackupReading,
-    BackupRestore, BackupVersion, Differs, HeldState, LeftWhy, NamedPath, RestoredBackup,
+    BackupRestore, BackupVersion, Differs, HeldState, LeftWhy, NamedPath,
 };
 pub use bring::{
     BringPlan, BringTo, Brought, Carried, CommitWhat, Committed, Conflict, EditsOutcome,
@@ -73,7 +73,7 @@ pub use integrate::{
     Authorship, Conclude, Integrated, Integration, MergeOrder, Merged, MessageFrom, NewCommit,
     Resumed, Rewrites, TreeFrom, VcsStop,
 };
-pub use kept_texts::{InTheMiddle, Keeps, KeepsTexts, ToRestore};
+pub use kept_texts::{InTheMiddle, Keeps, KeepsTexts, ToRestore, WholeAt};
 pub use nested::{
     counted, first_few, nested_lines, nested_name, read_each, refuse_over_nested,
     refuse_over_nested_since, several, NestedEdit, NestedHolds, RemotesLeft, RunRemoves,
@@ -171,13 +171,6 @@ pub fn refuse_interrupted(dir: &Path, seen: CheckoutView) -> Result<(), VcsError
 /// The verb that finishes `interrupted`: its own operation's for a keyed
 /// write, and for a keyless one the verb that makes writes of its row.
 pub fn recovering_verb(interrupted: &Interrupted, checkout: &std::path::Path) -> String {
-    if let (None, Operation::RestoreBackup, Some(name)) = (
-        &interrupted.key,
-        interrupted.operation,
-        &interrupted.restoring,
-    ) {
-        return format!("the `rwv restore-point restore` of restore point {name}, run again,");
-    }
     match (&interrupted.key, interrupted.operation) {
         (Some(_), _) => "the operation's own `--continue` or `rwv abort`",
         (None, Operation::BringUp) => "`rwv doctor --fix`",
@@ -3542,28 +3535,6 @@ pub enum SubmoduleBirth {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_keyless_backup_restore_is_finished_by_that_restore_run_again() {
-        let interrupted = Interrupted {
-            operation: Operation::RestoreBackup,
-            key: None,
-            since: None,
-            progress: None,
-            failed: None,
-            restoring: Some(BackupName::new("main/kept-before-restore-0123")),
-        };
-
-        let said = recovering_verb(&interrupted, std::path::Path::new("/ws/r"));
-
-        assert!(
-            said.contains(
-                "`rwv restore-point restore` of restore point main/kept-before-restore-0123"
-            ),
-            "{said}"
-        );
-        assert!(!said.contains("abandon"), "{said}");
-    }
 
     #[test]
     fn a_commit_id_deserializes_only_through_parse() {

@@ -9,9 +9,9 @@ use super::{
     VcsError,
 };
 use super::{
-    Annotation, BackupGuard, BackupName, BackupRead, BackupReading, BackupRestore, BringPlan,
-    BringTo, Brought, CommitWhat, Committed, Conflict, DestroyProof, OnTheWay, OpRecord, RecordKey,
-    RecoverHow, Recovered, RestoredBackup,
+    Annotation, BackupGuard, BackupName, BackupRead, BackupReading, BringPlan, BringTo, Brought,
+    CommitWhat, Committed, Conflict, DestroyProof, OnTheWay, OpRecord, RecordKey, RecoverHow,
+    Recovered,
 };
 use crate::op_state::SavepointKey;
 use crate::path_spelling::CanonicalPath;
@@ -433,17 +433,6 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// commit its stop or interrupted write recorded, where no restore point of
     /// that name stands; nothing else is written.
     fn anchor_backups(&self, seen: &CheckoutView) -> Result<(CheckoutView, Effect), VcsError>;
-
-    /// Put back what `what` names from restore point `name`, first keeping what
-    /// stands as a restore point, never writing a path changed since that keep.
-    /// `Whole` of the restore point an interrupted or stopped operation took is
-    /// that operation's walk-away.
-    fn restore_backup(
-        &self,
-        seen: &CheckoutView,
-        name: &BackupName,
-        what: BackupRestore,
-    ) -> Result<RestoredBackup, VcsError>;
 
     /// Take `how` into the branch the checkout `seen` shows is on, under
     /// the kill bracket. What it rewrote goes into the record under its key.

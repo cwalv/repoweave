@@ -1674,14 +1674,15 @@ fn takes_in_what_is_passed_over<C>(
         let Change::Checkout(it) = change else {
             continue;
         };
-        let beside = it.paths.iter().filter(|(_, [from, _])| {
-            matches!(
+        let beside = it.paths.iter().filter(|(_, [from, to])| {
+            let is_untracked = matches!(
                 from,
                 Place::Named(Stands {
                     index: None,
                     file: Some(_)
                 })
-            )
+            );
+            is_untracked && to.index().is_some()
         });
         let beside: BTreeSet<TreePath> = beside.map(|(path, _)| path.clone()).collect();
         if let Some(path) = asking.passed_over(&it.at, &beside)?.first() {

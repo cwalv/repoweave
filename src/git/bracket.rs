@@ -102,19 +102,15 @@ pub(super) enum Intent {
         #[serde(default)]
         nested_judged_at: Option<std::time::SystemTime>,
     },
+    /// No verb writes this. rwv 0.28 and earlier leave one where a restore is cut short,
+    /// and what it names is kept until a person gives that up.
     RestoreBackup {
         backup: super::backup::BackupRef,
         keep_first: String,
-        /// The keep-first restore point's commit: what stood, the compare of every
-        /// write.
         kept: CommitId,
-        /// What the restore writes, as a whole state; the keep-first
-        /// restore point's third parent.
-        target: CommitId,
-        whole: Option<WholeEnd>,
-        /// The name `backup` takes once the restore has written, where the
-        /// restore takes back every edit a set-aside holds.
-        taken_back: Option<String>,
+        target: serde_json::Value,
+        whole: serde_json::Value,
+        taken_back: serde_json::Value,
     },
     Replay {
         branch: Option<RawRefName>,
@@ -149,15 +145,6 @@ pub(super) enum Intent {
         kept: Option<KeptFirst>,
     },
     Carry(super::carry_plan::write::CarryIntent),
-}
-
-/// Where a `Whole` restore leaves HEAD, and the branch its set-back record
-/// names (none for a restore point taken detached).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct WholeEnd {
-    pub(super) detach_at: CommitId,
-    pub(super) set_back: Option<RawRefName>,
 }
 
 /// rwv's record, in a checkout's private state, of its own write in progress
@@ -251,12 +238,6 @@ impl Marker {
             since: Some(self.since),
             progress: self.progress,
             failed: self.failed.clone(),
-            restoring: match &self.intent {
-                Intent::RestoreBackup { backup, .. } => {
-                    Some(crate::vcs::BackupName::new(&backup.name))
-                }
-                _ => None,
-            },
         }
     }
 }

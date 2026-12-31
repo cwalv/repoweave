@@ -8,6 +8,8 @@
 
 mod restore;
 
+pub use restore::run_restore;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -114,13 +116,24 @@ pub struct RestorePointShowJsonOutput {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum LeftWhyOutput {
-    /// It changed after the restore kept what stood; both versions are kept.
-    ChangedSince,
     /// The VCS does not compare the file with its entry, so its contents are
     /// not known to be kept.
     NotCompared,
+    /// It is a submodule, which a restore moves to no other commit.
+    Submodule,
     /// A repository of its own stands in the file's place.
     RepositoryThere,
+}
+
+impl From<crate::vcs::LeftWhy> for LeftWhyOutput {
+    fn from(why: crate::vcs::LeftWhy) -> Self {
+        use crate::vcs::LeftWhy;
+        match why {
+            LeftWhy::NotCompared => Self::NotCompared,
+            LeftWhy::Submodule => Self::Submodule,
+            LeftWhy::RepositoryThere => Self::RepositoryThere,
+        }
+    }
 }
 
 /// A path a restore left as it stands.
@@ -141,8 +154,10 @@ pub struct RestorePointRestoreJsonOutput {
     /// The restore point restored from.
     #[serde(rename = "restore_point")]
     pub backup: String,
-    /// The restore point that keeps what stood before the restore.
-    pub kept: String,
+    /// The restore point that keeps what stood before the restore; absent where
+    /// nothing was to be written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kept: Option<String>,
     /// The paths the restore wrote.
     pub wrote: Vec<String>,
     /// The paths it left as they stand, each with why.
@@ -496,8 +511,8 @@ fn held_by(operand: &RepoOperand, name: &str, held: &BackupHeld) -> String {
     let at = held.by.display();
     match &held.state {
         HeldState::Interrupted(Operation::RestoreBackup) => format!(
-            "a restore of restore point {name} was cut short in {at}; `rwv restore-point restore {operand} \
-             {name}` there finishes it"
+            "a restore of restore point {name} by an earlier rwv was cut short in {at}; `{}` ends it",
+            crate::workspace::rwv_line_for(&held.by, "doctor --fix --abandon-interrupted")
         ),
         HeldState::Interrupted(op) => format!(
             "{} was cut short in {at} and names restore point {name}; finish it, or walk away \
@@ -757,129 +772,11 @@ fn show_version(
     Ok(())
 }
 
-/// `rwv restore-point restore <repo> <name> ...`.
-pub fn run_restore(
-    ctx: &WorkspaceContext,
-    origin_dir: &std::path::Path,
-    operand: &RepoOperand,
-    name: &str,
-    mut what: crate::vcs::BackupRestore,
-    output: OutputMode,
-) -> anyhow::Result<()> {
-    let (checkout, seen) = checkout_here(&crate::views::Views::new(), ctx, operand)?;
-    let seen = if seen.unanchored.is_empty() {
-        seen
-    } else {
-        checkout.anchor_backups(&seen)?.0
-    };
-    let backup = crate::vcs::BackupName::new(name);
-    let whole = matches!(what, crate::vcs::BackupRestore::Whole);
-    let mut named = Vec::new();
-    if let crate::vcs::BackupRestore::Paths {
-        paths, typed_in, ..
-    } = &mut what
-    {
-        named = paths.clone().unwrap_or_default();
-        let [top, here] = [checkout.dir(), origin_dir].map(crate::path_spelling::CanonicalPath::of);
-        let below = here.as_path().strip_prefix(top.as_path());
-        let below = below.map(crate::path_spelling::weave_relative);
-        *typed_in = below.ok().filter(|below| !below.is_empty());
-    }
-    if matches!(what, crate::vcs::BackupRestore::Paths { merge: false, .. }) {
-        return restore::restore(ctx, operand, (&backup, &named), &what);
-    }
-    let restored = match checkout.restore_backup(&seen, &backup, what) {
-        Ok(restored) => restored,
-        Err(VcsError::Refused { refusal, .. }) => {
-            return Err(restore_refused(
-                operand,
-                checkout.dir(),
-                name,
-                &refusal.why,
-                seen.interrupted.as_ref(),
-            ))
-        }
-        Err(e) => return Err(e.into()),
-    };
-    if output.is_json() {
-        let envelope = RestorePointRestoreJsonOutput {
-            schema_url: BACKUP_RESTORE_SCHEMA_URL.to_owned(),
-            path: operand.to_string(),
-            backup: name.to_owned(),
-            kept: restored.kept.backup().name.to_string(),
-            wrote: restored.wrote.clone(),
-            left: restored
-                .left
-                .iter()
-                .map(|(path, why)| LeftPathOutput {
-                    path: path.clone(),
-                    why: match why {
-                        crate::vcs::LeftWhy::ChangedSince => LeftWhyOutput::ChangedSince,
-                        crate::vcs::LeftWhy::NotCompared => LeftWhyOutput::NotCompared,
-                        crate::vcs::LeftWhy::RepositoryThere => LeftWhyOutput::RepositoryThere,
-                    },
-                })
-                .collect(),
-            detached_at: whole.then(|| restored.view.on.commit().cloned()).flatten(),
-        };
-        outln!("{}", serde_json::to_string_pretty(&envelope)?);
-        return Ok(());
-    }
-    outln!(
-        "{operand}: what stood is kept as restore point {} (`rwv restore-point show {operand} {}`)",
-        restored.kept.backup().name,
-        restored.kept.backup().name
-    );
-    for path in &restored.wrote {
-        outln!("restored {path}");
-    }
-    for (path, why) in &restored.left {
-        match why {
-            crate::vcs::LeftWhy::ChangedSince => outln!(
-                "left {path}: it changed after the restore kept what stood; both versions are \
-                 kept"
-            ),
-            crate::vcs::LeftWhy::NotCompared => outln!(
-                "left {path}: the VCS does not compare this file with its entry, so its \
-                 contents are not known to be kept"
-            ),
-            crate::vcs::LeftWhy::RepositoryThere => outln!(
-                "left {path}: a repository of its own stands there; move it out of the way to \
-                 have the file back"
-            ),
-        }
-    }
-    let left = restored.left.iter().map(|(path, _)| path);
-    let told: Vec<&String> = restored.wrote.iter().chain(left).collect();
-    for name in named {
-        if !told.iter().any(|path| name.covers(path)) {
-            outln!("nothing to restore at {name}: it stands as this restore would leave it");
-        }
-    }
-    if let Some(renamed) = &restored.taken_back {
-        outln!(
-            "{operand}: every edit restore point {name} set aside is back in the checkout; the \
-             restore point stays, renamed {renamed}, and no longer counts as the only home of \
-             what it holds"
-        );
-    }
-    if whole {
-        if let Some(at) = restored.view.on.commit() {
-            outln!(
-                "{operand}: stands detached at {}, where restore point {name} was taken",
-                at.short()
-            );
-        }
-    }
-    Ok(())
-}
-
 fn restore_refused(
     operand: &RepoOperand,
     dir: &std::path::Path,
     name: &str,
     why: &crate::vcs::Why,
-    interrupted: Option<&crate::vcs::Interrupted>,
 ) -> anyhow::Error {
     use crate::vcs::Why;
     match why {
@@ -897,21 +794,15 @@ fn restore_refused(
             )
         }
         Why::Interrupted => {
-            let finish = match interrupted.and_then(|i| i.restoring.as_ref()) {
-                Some(restoring) => format!(
-                    "a restore of restore point {restoring} was cut short in this checkout; \
-                     `rwv restore-point restore {operand} {restoring}` finishes it, before any other \
-                     restore point is restored here"
-                ),
-                None => format!(
-                    "an operation was cut short in this checkout; finish it first, or walk away \
-                     from it with `{}`",
-                    crate::workspace::spelled_here(format!(
-                        "rwv restore-point restore {operand} <its restore point> --whole"
-                    ))
-                ),
-            };
-            crate::untokened!(Owed, "{operand}: {finish}")
+            crate::untokened!(
+                Owed,
+                "{operand}: an operation was cut short in this checkout; finish it first, or walk \
+                 away from it: `{}` where it's a carry, else `{}`",
+                crate::workspace::spelled_here(format!(
+                    "rwv restore-point restore {operand} <its restore point> --whole"
+                )),
+                crate::workspace::rwv_line_for(dir, "doctor --fix --abandon-interrupted")
+            )
         }
         Why::Stopped => crate::untokened!(
             Owed,

@@ -1699,10 +1699,9 @@ pub(super) fn recover(
                 tree,
                 message,
             } => resolve_commit(at, bracket, &marker, &parent, &tree, &message),
-            Intent::CreateCheckout { .. } | Intent::RemoveCheckout { .. } => {
-                Err(refused(dir, Why::Unsupported, None))
-            }
-            Intent::RestoreBackup { .. } => super::restore_backup::resolve(at, bracket, &marker),
+            Intent::CreateCheckout { .. }
+            | Intent::RemoveCheckout { .. }
+            | Intent::RestoreBackup { .. } => Err(refused(dir, Why::Unsupported, None)),
             Intent::Carry(intent) => recover_carry(at, bracket, &marker, intent),
             Intent::Replay { .. }
             | Intent::Merge { .. }

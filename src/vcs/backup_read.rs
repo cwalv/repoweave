@@ -1,7 +1,7 @@
 //! Reading and restoring a restore point in a checkout, and the guards on dropping
 //! one.
 
-use super::{BackupName, BackupWitness, CheckoutView, Effect, Hold, Operation, Version};
+use super::{BackupName, Hold, Operation, Version};
 use std::path::{Component, Path, PathBuf};
 
 /// What [`super::CheckoutOps::read_backup`] reads.
@@ -137,27 +137,13 @@ impl std::fmt::Display for NamedPath {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RestoredBackup {
-    pub view: CheckoutView,
-    pub effect: Effect,
-    pub wrote: Vec<String>,
-    pub left: Vec<(String, LeftWhy)>,
-    pub kept: BackupWitness,
-    /// The name the restored set-aside took, where the restore took back
-    /// every edit it holds.
-    pub taken_back: Option<BackupName>,
-}
-
 /// Why a restore left a path as it stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeftWhy {
-    /// Changed since the restore kept what stood: the change is the
-    /// operator's, and is never overwritten.
-    ChangedSince,
-    /// The VCS does not compare the file with its entry, so what the disk
-    /// holds is not known to be kept.
+    /// The VCS is told to skip the file, so nothing is written at it.
     NotCompared,
+    /// A submodule, whose commit is to be another.
+    Submodule,
     /// A repository of its own stands in the file's place.
     RepositoryThere,
 }

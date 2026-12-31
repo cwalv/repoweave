@@ -1,8 +1,8 @@
 //! Texts and trees a plan names before anything of it is written.
 
 use super::{
-    Annotation, BackupName, BackupRestore, CheckoutView, CommitId, Paths, Stages, Stands, Tracked,
-    TreeId, VcsError,
+    Annotation, BackupName, BackupRestore, CheckoutView, CommitId, LeftWhy, Paths, Stages, Stands,
+    Tracked, TreeId, VcsError,
 };
 use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, StoreAt};
@@ -32,13 +32,25 @@ pub enum Keeps<'k> {
 /// What a restore point brings to a checkout.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToRestore {
-    /// Each path that is to change, as it stands and as it comes to stand.
+    /// Each path that may be to change, as it stands and as it comes to stand.
     pub paths: BTreeMap<TreePath, [Stands; 2]>,
     /// The commit that holds all that stands, and the name it's to be kept by.
     /// `None` where nothing is to change.
     pub kept: Option<(BackupName, CommitId)>,
     /// The name of a set-aside once every edit it holds is back.
     pub renamed: Option<BackupName>,
+    /// The paths that stay as they are, though the restore was asked for them.
+    pub left: BTreeMap<TreePath, LeftWhy>,
+    /// Where all of the checkout is to be as it was.
+    pub whole: Option<WholeAt>,
+}
+
+/// Where a checkout stands, on no branch, once it is back whole.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WholeAt {
+    pub commit: CommitId,
+    /// What the checkout's record is to say of the branch it was on, if on one.
+    pub record: Option<Vec<u8>>,
 }
 
 /// Puts objects into a store that nothing leads to, so that no one sees them

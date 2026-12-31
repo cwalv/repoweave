@@ -619,6 +619,15 @@ pub(crate) fn written<T>(
     typed: &Typed,
     look: &dyn Fn(&Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T>,
 ) -> anyhow::Result<Written<T>> {
+    tried(writer, typed, look).map_err(not_written)?
+}
+
+/// As [`written`], for a caller that has its own words for what the writer refuses.
+pub(crate) fn tried<T>(
+    writer: &Writer<'_>,
+    typed: &Typed,
+    look: &dyn Fn(&Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T>,
+) -> Result<anyhow::Result<Written<T>>, NotWritten> {
     let last = RefCell::new(None);
     let went = writer.write_planned(
         &|asking, mut draft| {
@@ -634,8 +643,8 @@ pub(crate) fn written<T>(
     );
     tell_all_ended(writer, &went.before);
     let last = last.into_inner();
-    match (went.this, last) {
-        (Err(why), _) => Err(not_written(why)),
+    Ok(match (went.this, last) {
+        (Err(why), _) => return Err(why),
         (Ok(Planned::Refused(_)), Some(Err(why))) => Err(why),
         (Ok(Planned::Refused(why)), _) => Err(not_written(NotWritten::Refused(why))),
         (Ok(Planned::Plan(mut ended)), Some(Ok(came))) => {
@@ -656,7 +665,7 @@ pub(crate) fn written<T>(
             InternalInvariant,
             "internal: a setter answers with a plan or a refusal"
         )),
-    }
+    })
 }
 
 /// [`written`] with the ledgers of the projects at `dirs` claimed for this plan

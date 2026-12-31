@@ -1,38 +1,133 @@
 //! `rwv restore-point restore`: what a restore point holds comes back in one
 //! change, together with a restore point of what stood there.
 
-use super::{repo_named, BackupRepo};
+use super::{
+    checkout_here, repo_named, restore_refused, BackupRepo, LeftPathOutput,
+    RestorePointRestoreJsonOutput, BACKUP_RESTORE_SCHEMA_URL,
+};
 use crate::add_remove::find_project;
 use crate::manifest::{Manifest, RepoOperand, Role};
+use crate::open_entries::not_written;
+use crate::parallel::OutputMode;
+use crate::path_spelling::{weave_relative, CanonicalPath};
+use crate::plan::linked::On;
 use crate::plan::snapshot::Snapshot;
-use crate::plan::{Commit, Draft, HeadAt, Otherwise};
-use crate::setter::written;
+use crate::plan::{Bytes, Commit, Content, Draft, FileAt, HeadAt, LeadsTo, Otherwise};
+use crate::setter::tried;
+use crate::state_file::StateFile;
 use crate::vcs::{
-    BackupName, BackupRestore, CheckoutView, NamedPath, On, RestorePointMark, ToRestore, WriteBit,
+    BackupName, BackupRestore, CheckoutView, CommitId, LeftWhy, NamedPath, RestorePointMark,
+    ToRestore, VcsError, Version, WriteBit,
 };
 use crate::views::Views;
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt};
-use crate::workspace::{project_dir, WorkspaceContext};
+use crate::workspace::{quoted, spelled_here, WorkspaceContext};
 use crate::writer::effects::Unwatched;
-use crate::writer::Typed;
+use crate::writer::{NotWritten, Typed};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 
 /// The checkout that a restore point is restored in.
+pub(crate) struct Place {
+    pub(crate) at: CheckoutAt,
+    pub(crate) private_dir: PathBuf,
+    pub(crate) store: StoreAt,
+    pub(crate) bit: WriteBit,
+}
+
+impl Place {
+    fn restore_point(&self, name: &BackupName, mark: Option<RestorePointMark>) -> RefAt {
+        RefAt::RestorePoint {
+            store: self.store.clone(),
+            name: name.clone(),
+            mark,
+        }
+    }
+
+    /// Where `seen` has it, and the commit; `None` where it has none yet.
+    fn head(&self, seen: &CheckoutView) -> Option<(HeadAt, CommitId)> {
+        let store = self.store.clone();
+        let head = match seen.on.branch() {
+            None => HeadAt::Lone(store),
+            Some(branch) => {
+                let branch = branch.clone();
+                BranchAt { store, branch }.into()
+            }
+        };
+        Some((head, seen.on.commit()?.clone()))
+    }
+
+    /// Has `draft` restore from the restore point `name`, which stands at `tip`, in the
+    /// checkout that is at `head`.
+    pub(crate) fn plans<C: LeadsTo>(
+        &self,
+        draft: &mut Draft<C>,
+        (head, on): (HeadAt, CommitId),
+        (name, tip): (&BackupName, &CommitId),
+        restores: &ToRestore,
+    ) {
+        let there = |commit: &CommitId| C::of(Commit::There(commit.clone()));
+        if let Some((name, kept)) = &restores.kept {
+            let mark = Some(RestorePointMark::KeptBeforeRestore);
+            draft.moves(self.restore_point(name, mark), there(kept));
+        }
+        let mut otherwise = Otherwise::default();
+        for (path, [stands, comes]) in &restores.paths {
+            otherwise.taken_up.insert(path.clone(), stands.clone());
+            otherwise.comes_to.insert(path.clone(), comes.clone());
+        }
+        let (at, bit) = (self.at.clone(), self.bit);
+        if let Some(whole) = &restores.whole {
+            let on = On::None(self.store.clone(), whole.commit.clone());
+            draft.switches_otherwise(at, head, on, bit, otherwise);
+            let record = whole.record.clone();
+            let record = record.map(|text| Content::Text(Bytes(text)));
+            self.keeps_in_private(draft, StateFile::CheckoutRecord, record);
+            // Only of what the restore walks away from.
+            self.keeps_in_private(draft, StateFile::CheckoutMarker, None);
+        } else if let (false, Some(on)) = (restores.paths.is_empty(), there(&on)) {
+            draft.brings_otherwise(at, head, on, bit, &[], otherwise);
+        }
+        if let Some(renamed) = &restores.renamed {
+            draft.moves(self.restore_point(name, None), None);
+            let mark = Some(RestorePointMark::SetAsideTakenBack);
+            draft.moves(self.restore_point(renamed, mark), there(tip));
+        }
+    }
+
+    fn keeps_in_private<C: LeadsTo>(
+        &self,
+        draft: &mut Draft<C>,
+        file: StateFile,
+        to: Option<Content>,
+    ) {
+        let own = file.in_dir(&self.private_dir).only_rwv_writes();
+        draft.writes(FileAt::Own(own.expect("rwv alone writes it")), to);
+    }
+}
+
 struct RestoredIn<'a> {
     operand: &'a RepoOperand,
     repo: BackupRepo,
-    at: CheckoutAt,
-    store: StoreAt,
-    bit: WriteBit,
+    place: Place,
+    /// How it was seen before anything was planned, for the first plan alone.
+    seen: RefCell<Option<CheckoutView>>,
 }
 
 impl<'a> RestoredIn<'a> {
-    fn of(ctx: &WorkspaceContext, operand: &'a RepoOperand) -> anyhow::Result<Self> {
+    fn of(
+        ctx: &WorkspaceContext,
+        operand: &'a RepoOperand,
+        name: &BackupName,
+    ) -> anyhow::Result<Self> {
+        let views = Views::new();
+        let (checkout, mut seen) = checkout_here(&views, ctx, operand)?;
+        if seen.unanchored.contains(name) {
+            seen = checkout.anchor_backups(&seen)?.0;
+        }
         let (project, own) = find_project(ctx)?;
-        let repo = repo_named(&Views::new(), ctx, &project, operand)?;
-        let dir = match operand {
-            RepoOperand::Project(project) => project_dir(ctx.active_path(), project),
-            RepoOperand::Member(path) => ctx.active_path().join(path.as_path()),
-        };
+        let repo = repo_named(&views, ctx, &project, operand)?;
+        let dir = checkout.dir().to_path_buf();
         let store = crate::whose::removal::store_at(repo.vcs.as_ref(), &dir)?;
         let store = store.ok_or_else(|| {
             crate::untokened!(
@@ -55,40 +150,14 @@ impl<'a> RestoredIn<'a> {
         Ok(Self {
             operand,
             repo,
-            at: CheckoutAt(dir),
-            store,
-            bit,
+            place: Place {
+                private_dir: checkout.private_dir()?.to_path_buf(),
+                at: CheckoutAt(dir),
+                store,
+                bit,
+            },
+            seen: RefCell::new(Some(seen)),
         })
-    }
-
-    fn restore_point(&self, name: &BackupName, mark: Option<RestorePointMark>) -> RefAt {
-        RefAt::RestorePoint {
-            store: self.store.clone(),
-            name: name.clone(),
-            mark,
-        }
-    }
-
-    fn head(&self, seen: &CheckoutView) -> anyhow::Result<(HeadAt, Commit)> {
-        let store = self.store.clone();
-        let (head, stands) = match &seen.on {
-            On::Branch {
-                name,
-                tip: Some(tip),
-            } => {
-                let branch = name.clone();
-                (BranchAt { store, branch }.into(), tip)
-            }
-            On::Detached { at } => (HeadAt::Lone(store), at),
-            On::Branch { tip: None, .. } => {
-                return Err(crate::untokened!(
-                    Owed,
-                    "{}: it has no commit yet, and rwv can't restore anything there before it has",
-                    self.operand
-                ))
-            }
-        };
-        Ok((head, Commit::There(stands.clone())))
     }
 
     fn look(
@@ -98,7 +167,8 @@ impl<'a> RestoredIn<'a> {
         name: &BackupName,
         what: &BackupRestore,
     ) -> anyhow::Result<ToRestore> {
-        let from = self.restore_point(name, None);
+        let place = &self.place;
+        let from = place.restore_point(name, None);
         let Some(Commit::There(tip)) = asking.tip(&from).map_err(unread)? else {
             return Err(crate::untokened!(
                 Owed,
@@ -106,70 +176,191 @@ impl<'a> RestoredIn<'a> {
                 self.operand
             ));
         };
-        let seen = Views::new().checkout(self.repo.vcs.as_ref(), &self.at.0)?;
+        let seen = match self.seen.take() {
+            Some(seen) => seen,
+            None => (*Views::new().checkout(self.repo.vcs.as_ref(), &place.at.0)?).clone(),
+        };
         let keeps = crate::git::kept_texts();
-        let restores = keeps.to_restore(&self.at, &seen, (name, &tip), what)?;
-        if let Some((name, kept)) = &restores.kept {
-            let kept = Commit::There(kept.clone());
-            let mark = Some(RestorePointMark::KeptBeforeRestore);
-            draft.moves(self.restore_point(name, mark), Some(kept));
-            let mut otherwise = Otherwise::default();
-            for (path, [stands, comes]) in &restores.paths {
-                otherwise.taken_up.insert(path.clone(), stands.clone());
-                otherwise.comes_to.insert(path.clone(), comes.clone());
+        let restores = match keeps.to_restore(&place.at, &seen, (name, &tip), what) {
+            Err(VcsError::Refused { refusal, .. }) => {
+                return Err(restore_refused(
+                    self.operand,
+                    &place.at.0,
+                    name.as_str(),
+                    &refusal.why,
+                ))
             }
-            let (head, on) = self.head(&seen)?;
-            draft.brings_otherwise(self.at.clone(), head, on, self.bit, &[], otherwise);
-        }
-        if let Some(renamed) = &restores.renamed {
-            draft.moves(from, None);
-            let mark = Some(RestorePointMark::SetAsideTakenBack);
-            draft.moves(self.restore_point(renamed, mark), Some(Commit::There(tip)));
-        }
+            restores => restores?,
+        };
+        let head = place.head(&seen).ok_or_else(|| {
+            crate::untokened!(
+                Owed,
+                "{}: it has no commit yet, and rwv can't restore anything there before it has",
+                self.operand
+            )
+        })?;
+        place.plans(draft, head, (name, &tip), &restores);
         Ok(restores)
     }
 }
 
-pub(super) fn restore(
+/// `rwv restore-point restore <repo> <name> ...`.
+pub fn run_restore(
     ctx: &WorkspaceContext,
+    origin_dir: &Path,
     operand: &RepoOperand,
-    (name, named): (&BackupName, &[NamedPath]),
-    what: &BackupRestore,
+    name: &str,
+    mut what: BackupRestore,
+    output: OutputMode,
 ) -> anyhow::Result<()> {
-    let here = RestoredIn::of(ctx, operand)?;
+    let name = &BackupName::new(name);
+    let here = RestoredIn::of(ctx, operand, name)?;
+    if let BackupRestore::Paths { typed_in, .. } = &mut what {
+        let [top, origin] = [&here.place.at.0, origin_dir].map(CanonicalPath::of);
+        let below = origin.as_path().strip_prefix(top.as_path());
+        *typed_in = below.ok().map(weave_relative).filter(|it| !it.is_empty());
+    }
     let writer = crate::open_entries::writer(ctx.weave_root(), here.repo.vcs.as_ref(), &Unwatched);
     let typed = Typed {
         verb: "restore-point restore".to_owned(),
-        args: vec![operand.to_string(), name.to_string()],
+        args: words(operand, name, &what),
         workspace: ctx.active_path().to_path_buf(),
-        kept_in: here.store.clone(),
+        kept_in: here.place.store.clone(),
         takes_back: None,
         goes_on_from: None,
     };
-    let restored = written(&writer, &typed, &|asking, draft| {
-        here.look(asking, draft, name, what)
-    })?
-    .came;
+    let look =
+        |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| here.look(asking, draft, name, &what);
+    let restored = match tried(&writer, &typed, &look) {
+        Ok(written) => written?.came,
+        Err(NotWritten::Moved(moved)) => return Err(moved_twice(operand, &typed, &moved)),
+        Err(why) => return Err(not_written(why)),
+    };
+    tell(operand, name, &what, &restored, output)
+}
+
+fn moved_twice(operand: &RepoOperand, typed: &Typed, moved: &[String]) -> anyhow::Error {
+    let line = format!("rwv {} {}", typed.verb, typed.args.join(" "));
+    crate::untokened!(
+        Owed,
+        "{operand}: something else wrote there each time the restore was about to, so nothing \
+         was written: {}. Once that has ended, type it again: {}",
+        moved.join("; "),
+        spelled_here(line)
+    )
+}
+
+/// The restore as a person types it, after the verb.
+fn words(operand: &RepoOperand, name: &BackupName, what: &BackupRestore) -> Vec<String> {
+    let mut words = vec![operand.to_string(), name.to_string()];
+    match what {
+        BackupRestore::Whole => words.push("--whole".to_owned()),
+        BackupRestore::Paths {
+            paths,
+            version,
+            merge,
+            resolve,
+            ..
+        } => {
+            let flags = [
+                (*version == Version::NextCommit, "--next-commit"),
+                (*merge, "--merge"),
+                (*resolve, "--resolve"),
+            ];
+            let given = flags.iter().filter(|(is_given, _)| *is_given);
+            words.extend(given.map(|(_, flag)| (*flag).to_owned()));
+            if let Some(paths) = paths {
+                words.push("--".to_owned());
+                words.extend(paths.iter().map(|it| quoted(Path::new(&it.to_string()))));
+            }
+        }
+    }
+    words
+}
+
+fn tell(
+    operand: &RepoOperand,
+    name: &BackupName,
+    what: &BackupRestore,
+    restored: &ToRestore,
+    output: OutputMode,
+) -> anyhow::Result<()> {
+    let wrote = restored.paths.iter();
+    let wrote = wrote.filter(|(_, [stood, came])| stood != came);
+    let wrote: Vec<String> = wrote.map(|(path, _)| path.to_string()).collect();
+    let detached_at = restored.whole.as_ref().map(|whole| &whole.commit);
+    if output.is_json() {
+        let left = restored.left.iter().map(|(path, why)| LeftPathOutput {
+            path: path.to_string(),
+            why: (*why).into(),
+        });
+        let envelope = RestorePointRestoreJsonOutput {
+            schema_url: BACKUP_RESTORE_SCHEMA_URL.to_owned(),
+            path: operand.to_string(),
+            backup: name.to_string(),
+            kept: restored.kept.as_ref().map(|(kept, _)| kept.to_string()),
+            wrote,
+            left: left.collect(),
+            detached_at: detached_at.cloned(),
+        };
+        outln!("{}", serde_json::to_string_pretty(&envelope)?);
+        return Ok(());
+    }
     if let Some((kept, _)) = &restored.kept {
         outln!(
             "{operand}: what stood is kept as restore point {kept} (`rwv restore-point show \
              {operand} {kept}`)"
         );
     }
-    let wrote: Vec<String> = restored.paths.keys().map(ToString::to_string).collect();
     for path in &wrote {
         outln!("restored {path}");
     }
-    for name in named {
-        if !wrote.iter().any(|path| name.covers(path)) {
-            outln!("nothing to restore at {name}: it stands as this restore would leave it");
+    for (path, why) in &restored.left {
+        match why {
+            LeftWhy::NotCompared => outln!(
+                "left {path}: the VCS does not compare this file with its entry, so its \
+                 contents are not known to be kept"
+            ),
+            LeftWhy::Submodule => outln!(
+                "left {path}: it's a submodule, and a restore moves none to another commit; to \
+                 do it by hand, check that commit out in it"
+            ),
+            LeftWhy::RepositoryThere => outln!(
+                "left {path}: a repository of its own stands there; move it out of the way to \
+                 have the file back"
+            ),
         }
+    }
+    let named: &[NamedPath] = match what {
+        BackupRestore::Paths {
+            paths: Some(paths), ..
+        } => paths,
+        _ => &[],
+    };
+    let told = |name: &NamedPath| {
+        wrote.iter().any(|path| name.covers(path))
+            || restored
+                .left
+                .keys()
+                .any(|path| name.covers(&path.to_lossy()))
+    };
+    for name in named.iter().filter(|name| !told(name)) {
+        outln!("nothing to restore at {name}: it stands as this restore would leave it");
+    }
+    if named.is_empty() && detached_at.is_none() && wrote.is_empty() && restored.left.is_empty() {
+        outln!("{operand}: nothing to restore: it stands as this restore would leave it");
     }
     if let Some(renamed) = &restored.renamed {
         outln!(
             "{operand}: every edit restore point {name} set aside is back in the checkout; the \
              restore point stays, renamed {renamed}, and no longer counts as the only home of \
              what it holds"
+        );
+    }
+    if let Some(at) = detached_at {
+        outln!(
+            "{operand}: stands detached at {}, where restore point {name} was taken",
+            at.short()
         );
     }
     Ok(())

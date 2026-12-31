@@ -6,19 +6,11 @@
 //! file as unchanged; a repository inside, with or without a commit, not at
 //! all, unless it took the place of a tracked path). Its parents, by position: the commit the files
 //! stand on (absent before the first commit, which the message says), the next-commit record, and a carry's
-//! plan or a restore's target where one is given (the target named in the
-//! message). The next-commit record's tree is the index's
+//! plan where one is given, or what a restore wrote, which the message names
+//! and no verb writes any more. The next-commit record's tree is the index's
 //! stage-0 entries; each of its parents is named by its message: one per
 //! conflict stage present, and one whose tree holds the intent-to-add
 //! entries, which a tree written from the index omits.
-
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "keep_edits, the set-aside, the carry and restore_backup are its callers"
-    )
-)]
 
 use super::nested::is_repository_folder;
 use super::records::FALLBACK_IDENTITY;
@@ -50,7 +42,6 @@ pub(super) struct Held {
     pub(super) stages: [Option<String>; 3],
     pub(super) intent_to_add: Option<String>,
     pub(super) plan: Option<CommitId>,
-    pub(super) restore_target: Option<CommitId>,
 }
 
 struct Entry {
@@ -354,13 +345,11 @@ pub(super) fn snapshot_of(
 }
 
 /// What a whole state keeps beside the checkout's own state, as its third
-/// parent: a carry's plan, or what a restore writes (named in the message,
-/// so the one parent never means two things).
+/// parent: a carry's plan.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Beside<'a> {
     Nothing,
     Plan(&'a CommitId),
-    RestoreTarget(&'a CommitId),
 }
 
 /// `snapshot` as a commit no ref names: `files_at` is the commit the files
@@ -395,10 +384,6 @@ pub(super) fn commit(
     match beside {
         Beside::Nothing => {}
         Beside::Plan(plan) => parents.push(plan.as_str().to_owned()),
-        Beside::RestoreTarget(target) => {
-            parents.push(target.as_str().to_owned());
-            trailers.push(format!("{RESTORE_TARGET}{}", target.as_str()));
-        }
     }
     let message = if trailers.is_empty() {
         WHOLE_STATE.to_owned()
@@ -549,7 +534,6 @@ pub(super) fn read(store: &Path, commit: &CommitId) -> Result<Held, VcsError> {
             stages: [None, None, None],
             intent_to_add: None,
             plan: None,
-            restore_target: None,
         });
     }
     let unborn = k.message.lines().any(|l| l == UNBORN);
@@ -572,8 +556,8 @@ pub(super) fn read(store: &Path, commit: &CommitId) -> Result<Held, VcsError> {
         .lines()
         .find_map(|l| l.strip_prefix(RESTORE_TARGET))
         .map(str::to_owned);
-    let (plan, restore_target) = match named_target {
-        Some(named) if third.as_ref().is_some_and(|t| t.as_str() == named) => (None, third),
+    let plan = match named_target {
+        Some(named) if third.as_ref().is_some_and(|t| t.as_str() == named) => None,
         Some(_) => {
             return Err(VcsError::command_failed(
                 vec![
@@ -585,7 +569,7 @@ pub(super) fn read(store: &Path, commit: &CommitId) -> Result<Held, VcsError> {
                 "a whole-state restore point names a restore target it does not hold",
             ))
         }
-        None => (third, None),
+        None => third,
     };
     let record = raw(store, &record_id)?;
     let mut stages = [None, None, None];
@@ -605,7 +589,6 @@ pub(super) fn read(store: &Path, commit: &CommitId) -> Result<Held, VcsError> {
         stages,
         intent_to_add,
         plan,
-        restore_target,
     })
 }
 
@@ -914,28 +897,21 @@ mod tests {
         let plan = CommitId::parse(&git(p, &["commit-tree", "HEAD^{tree}", "-m", "plan"])).unwrap();
         let held = read(p, &keep(p, Some(&plan)).commit).unwrap();
         assert_eq!(held.plan, Some(plan));
-        assert_eq!(held.restore_target, None);
     }
 
-    /// Writing a restore's target as a plain third parent, unnamed in the
-    /// message, reddens the first assertion.
+    /// rwv 0.28 and earlier made such restore points.
     #[test]
-    fn a_restore_target_is_named_and_never_reads_as_a_plan() {
+    fn a_restore_target_never_reads_as_a_plan() {
         let d = repo();
         let p = d.path();
         std::fs::write(p.join("a"), "edit\n").unwrap();
         let target = CommitId::parse(&git(p, &["commit-tree", "HEAD^{tree}", "-m", "t"])).unwrap();
-        let head = GitVcs::ref_tip(p, "HEAD").unwrap().map(|h| h.id().clone());
-        let kept = commit(
-            p,
-            head.as_ref(),
-            &snapshot(p, &[]).unwrap(),
-            Beside::RestoreTarget(&target),
-        )
-        .unwrap();
-        let held = read(p, &kept.commit).unwrap();
+        let record = git(p, &["commit-tree", "HEAD^{tree}", "-m", NEXT_COMMIT]);
+        let named = format!("{WHOLE_STATE}\n\n{RESTORE_TARGET}{target}");
+        let parents = ["-p", "HEAD", "-p", &record, "-p", target.as_str()];
+        let kept = [&["commit-tree", "HEAD^{tree}", "-m", &named][..], &parents].concat();
+        let held = read(p, &CommitId::parse(&git(p, &kept)).unwrap()).unwrap();
         assert_eq!(held.plan, None);
-        assert_eq!(held.restore_target, Some(target));
         assert_eq!(blob(p, &held.working, "a"), "edit");
     }
 }

@@ -649,33 +649,6 @@ fn a_restore_ends_beside_a_tracked_file_whose_name_is_not_utf8() {
     assert_eq!(read(&app, "README"), "kept\n");
 }
 
-#[cfg(feature = "test-pause")]
-#[test]
-fn a_killed_restore_run_again_stops_over_a_repository_made_since() {
-    for point in ["restorebackup-kept", "restorebackup-marked"] {
-        for file in ["fresh", "README"] {
-            for has_commit in [false, true] {
-                let weave = Weave::new();
-                let kept = weave.kept_in_a_point(file);
-                let restore = ["restore-point", "restore", APP, &kept];
-                weave.killed_at(point, &weave.seat, &restore);
-                let nest = weave.at(APP).join(file);
-                let _ = std::fs::remove_file(&nest);
-                weave.init(&nest, has_commit);
-
-                let told = weave.told(&weave.seat, &restore);
-
-                weave.names(&told, &nest, has_commit);
-                weave.move_out(&nest);
-                weave.told(&weave.seat, &restore);
-                weave.ends(&weave.seat, &restore);
-                let after = read(&weave.at(APP), file);
-                assert_eq!(after, "kept\n", "{point}, {file}");
-            }
-        }
-    }
-}
-
 #[test]
 fn abort_stops_over_a_clone_staged_in_its_way_and_ends_once_that_has_moved() {
     for (repo, place) in [(APP, "gone"), (LIB, "later"), (LIB, "README")] {

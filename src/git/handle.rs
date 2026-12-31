@@ -745,15 +745,6 @@ impl CheckoutOps for GitCheckout {
         Ok((self.view()?, effect))
     }
 
-    fn restore_backup(
-        &self,
-        seen: &CheckoutView,
-        name: &crate::vcs::BackupName,
-        what: crate::vcs::BackupRestore,
-    ) -> Result<crate::vcs::RestoredBackup, VcsError> {
-        super::restore_backup::restore_backup(self.at()?, seen, name, what)
-    }
-
     fn integrate(
         &self,
         seen: &CheckoutView,

@@ -1,32 +1,31 @@
 //! Reading and restoring a restore point in a git checkout, and the guards on
 //! dropping one.
 //!
-//! A restore compares, for each path it writes, what stands with what its
-//! keep-first restore point recorded: a file or next-commit record changed since is
-//! left, never overwritten. What it writes is a whole state of its own, the
-//! keep-first restore point's third parent, so a rerun after a kill finishes from
-//! the marker by the same compares.
+//! A restore writes nothing here: it's worked out what stands at each path and what
+//! is to, and the texts of both are in the store. A plan is made of that.
 
 use super::backup::BackupRef;
-use super::bracket::{Bracket, Intent, Marker, Standpoint, WholeEnd};
-use super::bring::{bracket_failed, effect_between, At};
+use super::bracket::Intent;
+use super::bring::At;
 use super::checkout_record::{self, CheckoutRecord, RecordBody, StoredHold};
 use super::nested::{is_repository_folder, repository_in_the_way, writes_a_file};
 use super::whole_state::{self, Snapshot};
-use super::{GitVcs, Scratch, GITLINK};
+use super::{GitVcs, GITLINK};
 use crate::tree_path::TreePath;
 use crate::vcs::{
     BackupGuard, BackupHeld, BackupHistoryEntry, BackupName, BackupPath, BackupRead, BackupReading,
     BackupRestore, BackupSource, BackupVersion, BackupWitness, CheckoutView, CommitId, Conflict,
-    ConflictKind, DestroyProof, Differs, Effect, Held, HeldState, HeldWhy, LeftWhy, NamedPath,
-    OnDisk, Operation, Recovered, Refusal, RestorePointMark, RestoredBackup, Stands, StoreId,
-    ToRestore, Tracked, VcsError, Version, Why,
+    ConflictKind, DestroyProof, Differs, Edit, EditKind, Effect, Held, HeldState, HeldWhy, Hold,
+    LeftWhy, NamedPath, NotCompared, OnDisk, Refusal, RestorePointMark, Stands, StoreId, ToRestore,
+    Tracked, VcsError, Version, WholeAt, Why,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// A file or a next-commit entry: mode and object.
 type Blob = (String, String);
+
+type Files = BTreeMap<TreePath, Blob>;
 
 /// What the next-commit record holds at a path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,8 +39,8 @@ enum Rec {
 /// path's next-commit record.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct State {
-    files: BTreeMap<String, Blob>,
-    recs: BTreeMap<String, Rec>,
+    files: Files,
+    recs: BTreeMap<TreePath, Rec>,
 }
 
 fn refused(dir: &Path, why: Why, now: Option<CheckoutView>) -> VcsError {
@@ -56,20 +55,16 @@ fn refused(dir: &Path, why: Why, now: Option<CheckoutView>) -> VcsError {
 }
 
 /// Each file a tree holds, by path.
-fn tree_entries(dir: &Path, tree: &str) -> Result<BTreeMap<String, Blob>, VcsError> {
-    Ok(
-        super::text_fields(&["ls-tree", "-r", "-z", "--full-tree", tree], dir)?
-            .into_iter()
-            .filter_map(|record| {
-                let (meta, path) = record.split_once('\t')?;
-                let mut words = meta.split(' ');
-                let mode = words.next()?.to_owned();
-                let _kind = words.next()?;
-                let oid = words.next()?.to_owned();
-                Some((path.to_owned(), (mode, oid)))
-            })
-            .collect(),
-    )
+fn tree_entries(dir: &Path, tree: &str) -> Result<Files, VcsError> {
+    let records = super::listed_fields(&["ls-tree", "-r", "-z", "--full-tree", tree], dir)?;
+    let entry = |record: Vec<u8>| {
+        let tab = record.iter().position(|b| *b == b'\t')?;
+        let mut words = std::str::from_utf8(&record[..tab]).ok()?.split(' ');
+        let (mode, _kind, id) = (words.next()?, words.next()?, words.next()?);
+        let path = TreePath::of_bytes(&record[tab + 1..]);
+        Some((path, (mode.to_owned(), id.to_owned())))
+    };
+    Ok(records.into_iter().filter_map(entry).collect())
 }
 
 fn state_of(
@@ -80,7 +75,7 @@ fn state_of(
     intent_to_add: &Option<String>,
 ) -> Result<State, VcsError> {
     let files = tree_entries(dir, working)?;
-    let mut recs: BTreeMap<String, Rec> = tree_entries(dir, next_commit)?
+    let mut recs: BTreeMap<TreePath, Rec> = tree_entries(dir, next_commit)?
         .into_iter()
         .map(|(p, b)| (p, Rec::Entry(b)))
         .collect();
@@ -118,73 +113,6 @@ fn state_now(dir: &Path) -> Result<State, VcsError> {
     state_of_snapshot(dir, &whole_state::snapshot(dir, &[])?)
 }
 
-/// A tree of exactly `entries`, through a fresh index at `index`.
-fn tree_from<'a>(
-    dir: &Path,
-    index: &str,
-    entries: impl Iterator<Item = (&'a String, &'a Blob)>,
-) -> Result<String, VcsError> {
-    let mut info = Vec::new();
-    for (path, (mode, oid)) in entries {
-        info.extend_from_slice(format!("{mode} {oid} 0\t{path}\0").as_bytes());
-    }
-    let env = [("GIT_INDEX_FILE", index)];
-    let _ = std::fs::remove_file(index);
-    GitVcs::run_bytes_in(&["update-index", "-z", "--index-info"], dir, &info, &env)?;
-    let tree = GitVcs::run_bytes_in(&["write-tree"], dir, &[], &env)?;
-    Ok(String::from_utf8_lossy(&tree).trim().to_owned())
-}
-
-fn entries_of(state: &State) -> impl Iterator<Item = (&String, &Blob)> {
-    state.recs.iter().filter_map(|(p, r)| match r {
-        Rec::Entry(b) => Some((p, b)),
-        Rec::IntentToAdd(_) | Rec::Stages(_) => None,
-    })
-}
-
-/// `state` as the trees of a whole state.
-fn snapshot_of(dir: &Path, scratch: &Scratch, state: &State) -> Result<Snapshot, VcsError> {
-    let working = tree_from(dir, &scratch.path("t-working"), state.files.iter())?;
-    let next_commit = tree_from(dir, &scratch.path("t-next"), entries_of(state))?;
-    let ita: Vec<(&String, &Blob)> = state
-        .recs
-        .iter()
-        .filter_map(|(p, r)| match r {
-            Rec::IntentToAdd(b) => Some((p, b)),
-            Rec::Entry(_) | Rec::Stages(_) => None,
-        })
-        .collect();
-    let intent_to_add = if ita.is_empty() {
-        None
-    } else {
-        Some(tree_from(dir, &scratch.path("t-ita"), ita.into_iter())?)
-    };
-    let mut stages = [None, None, None];
-    for (n, stage) in stages.iter_mut().enumerate() {
-        let of: Vec<(&String, &Blob)> = state
-            .recs
-            .iter()
-            .filter_map(|(p, r)| match r {
-                Rec::Stages(s) => s[n].as_ref().map(|b| (p, b)),
-                Rec::Entry(_) | Rec::IntentToAdd(_) => None,
-            })
-            .collect();
-        if !of.is_empty() {
-            *stage = Some(tree_from(
-                dir,
-                &scratch.path(&format!("t-stage{}", n + 1)),
-                of.into_iter(),
-            )?);
-        }
-    }
-    Ok(Snapshot {
-        working,
-        next_commit,
-        stages,
-        intent_to_add,
-    })
-}
-
 fn backup_commit(dir: &Path, name: &BackupName) -> Result<CommitId, VcsError> {
     GitVcs::ref_tip(dir, &super::backup::backup_ref(name))?
         .map(|t| t.id().clone())
@@ -196,7 +124,7 @@ fn backup_commit(dir: &Path, name: &BackupName) -> Result<CommitId, VcsError> {
 }
 
 /// The files of the commit the restore point's files stood on.
-fn base_files(dir: &Path, held: &whole_state::Held) -> Result<BTreeMap<String, Blob>, VcsError> {
+fn base_files(dir: &Path, held: &whole_state::Held) -> Result<Files, VcsError> {
     match &held.files_at {
         Some(at) => tree_entries(dir, &format!("{}^{{tree}}", at.as_str())),
         None => Ok(BTreeMap::new()),
@@ -205,7 +133,7 @@ fn base_files(dir: &Path, held: &whole_state::Held) -> Result<BTreeMap<String, B
 
 /// The paths a restore point knows: those it holds, and those its base held and it
 /// removed.
-fn known_paths(b: &State, base: &BTreeMap<String, Blob>) -> BTreeSet<String> {
+fn known_paths(b: &State, base: &Files) -> BTreeSet<TreePath> {
     b.files
         .keys()
         .chain(b.recs.keys())
@@ -415,11 +343,11 @@ pub(super) fn read_backup(
         BackupRead::List => {
             let base = base_files(dir, &held)?;
             let now = state_now(dir)?;
-            let planned: BTreeSet<String> = match &held.plan {
+            let planned: BTreeSet<TreePath> = match &held.plan {
                 Some(plan) => super::carry_plan::read_plan(dir, plan)?
                     .paths
                     .into_iter()
-                    .map(|planned| planned.path)
+                    .map(|planned| TreePath::of_text(&planned.path))
                     .collect(),
                 None => BTreeSet::new(),
             };
@@ -440,13 +368,14 @@ pub(super) fn read_backup(
                 };
                 out.push(BackupPath {
                     planned_by_carry: planned.contains(&path),
-                    path,
+                    path: path.to_string(),
                     differs,
                 });
             }
             Ok(BackupReading::Paths(out))
         }
         BackupRead::Version { path, version } => {
+            let path = TreePath::of_text(&path);
             let blob = match version {
                 BackupVersion::Working => b.files.get(&path).cloned(),
                 BackupVersion::NextCommit => match b.recs.get(&path) {
@@ -476,10 +405,10 @@ fn chosen_paths(
     named: Option<&[NamedPath]>,
     version: Version,
     b: &State,
-    base: &BTreeMap<String, Blob>,
+    base: &Files,
     now: &State,
-) -> BTreeSet<String> {
-    let mut every: BTreeSet<String> = match version {
+) -> BTreeSet<TreePath> {
+    let mut every: BTreeSet<TreePath> = match version {
         Version::Working => b
             .files
             .iter()
@@ -504,8 +433,8 @@ fn chosen_paths(
             .collect(),
     };
     if let Some(named) = named {
-        every.retain(|path| named.iter().any(|name| name.covers(path)));
-        every.extend(named.iter().filter_map(NamedPath::as_file).cloned());
+        every.retain(|path| is_named(named, path));
+        every.extend(files_among(named));
     }
     every
 }
@@ -514,9 +443,9 @@ fn chosen_paths(
 fn refuse_unknown(
     backup: &BackupName,
     (named, typed_in): (&[NamedPath], Option<&str>),
-    known: &BTreeSet<String>,
+    known: &BTreeSet<TreePath>,
 ) -> Result<(), VcsError> {
-    let is_known = |name: &NamedPath| known.iter().any(|path| name.covers(path));
+    let is_known = |name: &NamedPath| known.iter().any(|path| name.covers(&path.to_lossy()));
     let unknown = named.iter().filter(|name| !is_known(name)).map(|name| {
         let meant = typed_in.map(|folder| name.within(folder)).filter(is_known);
         let meant = meant.map(|meant| format!("; did you mean {meant}?"));
@@ -535,10 +464,19 @@ fn refuse_unknown(
     }
 }
 
-fn put<V: Clone>(map: &mut BTreeMap<String, V>, k: &str, v: Option<&V>) {
+fn is_named(named: &[NamedPath], path: &TreePath) -> bool {
+    named.iter().any(|name| name.covers(&path.to_lossy()))
+}
+
+fn files_among(named: &[NamedPath]) -> impl Iterator<Item = TreePath> + '_ {
+    let files = named.iter().filter_map(NamedPath::as_file);
+    files.map(|path| TreePath::of_text(path))
+}
+
+fn put<V: Clone>(map: &mut BTreeMap<TreePath, V>, k: &TreePath, v: Option<&V>) {
     match v {
         Some(v) => {
-            map.insert(k.to_owned(), v.clone());
+            map.insert(k.clone(), v.clone());
         }
         None => {
             map.remove(k);
@@ -564,7 +502,7 @@ fn commit_of_tree(dir: &Path, tree: &str, parent: &CommitId) -> Result<CommitId,
     super::records::commit_id(&String::from_utf8_lossy(&out), &["commit-tree"], dir)
 }
 
-type Merge = (BTreeMap<String, Blob>, BTreeMap<String, [Option<Blob>; 3]>);
+type Merge = (Files, BTreeMap<TreePath, [Option<Blob>; 3]>);
 
 /// `restore_point`'s tree merged onto `standing`'s with `base` the base, by the
 /// carry's engine: for each path, the merged file and, where it conflicts,
@@ -584,7 +522,7 @@ fn merged(dir: &Path, base: &CommitId, standing: &str, backup: &str) -> Result<M
                     s[st.stage as usize - 1] = Some((st.entry.mode, st.entry.oid));
                 }
             }
-            (p, s)
+            (TreePath::of_text(&p), s)
         })
         .collect();
     Ok((files, stages))
@@ -597,7 +535,7 @@ fn created_by_plan(
     dir: &Path,
     held: &whole_state::Held,
     b: &State,
-) -> Result<BTreeSet<String>, VcsError> {
+) -> Result<BTreeSet<TreePath>, VcsError> {
     let Some(plan) = &held.plan else {
         return Ok(BTreeSet::new());
     };
@@ -608,12 +546,12 @@ fn created_by_plan(
         .files
         .keys()
         .chain(b.recs.keys())
-        .map(|p| p.to_lowercase())
+        .map(|p| p.to_lossy().to_lowercase())
         .collect();
     Ok(written
         .into_keys()
         .filter(|p| !b.files.contains_key(p) && !b.recs.contains_key(p))
-        .filter(|p| !folds || !held_folded.contains(&p.to_lowercase()))
+        .filter(|p| !folds || !held_folded.contains(&p.to_lossy().to_lowercase()))
         .collect())
 }
 
@@ -623,24 +561,24 @@ fn target(
     dir: &Path,
     what: &BackupRestore,
     held: &whole_state::Held,
-    b: &State,
-    base: &BTreeMap<String, Blob>,
-    now: &State,
+    [b, now]: [&State; 2],
+    [base, tip]: [&Files; 2],
+    standing: &Snapshot,
 ) -> Result<State, VcsError> {
     let mut t = now.clone();
     let (paths, version, merge) = match what {
         BackupRestore::Whole => {
-            for p in known_paths(b, base) {
-                put(&mut t.files, &p, b.files.get(&p));
+            let known = known_paths(b, base);
+            for p in &known {
+                put(&mut t.files, p, b.files.get(p));
             }
+            // As in a switch: what a commit brought since goes with it, unedited.
+            t.files
+                .retain(|p, is| known.contains(p) || tip.get(p) != Some(is));
             for p in created_by_plan(dir, held, b)? {
                 t.files.remove(&p);
-                t.recs.remove(&p);
             }
-            let every: BTreeSet<String> = b.recs.keys().chain(now.recs.keys()).cloned().collect();
-            for p in every {
-                put(&mut t.recs, &p, b.recs.get(&p));
-            }
+            t.recs = b.recs.clone();
             return Ok(t);
         }
         BackupRestore::Paths {
@@ -663,33 +601,21 @@ fn target(
     let Some(from) = &held.files_at else {
         return Err(refused(dir, Why::Unsupported, None));
     };
-    let scratch = Scratch::take(dir)?;
-    match version {
-        Version::Working => {
-            let standing = tree_from(dir, &scratch.path("m-now"), now.files.iter())?;
-            let (files, stages) = merged(dir, from, &standing, &held.working)?;
-            for p in &chosen {
-                put(&mut t.files, p, files.get(p));
-                if let Some(s) = stages.get(p) {
-                    t.recs.insert(p.clone(), Rec::Stages(s.clone()));
-                }
-            }
+    let (stands, edits) = match version {
+        Version::Working => (&standing.working, &held.working),
+        Version::NextCommit => (&standing.next_commit, &held.next_commit),
+    };
+    let (files, stages) = merged(dir, from, stands, edits)?;
+    for p in &chosen {
+        if let Some(stages) = stages.get(p) {
+            t.recs.insert(p.clone(), Rec::Stages(stages.clone()));
         }
-        Version::NextCommit => {
-            let standing = tree_from(dir, &scratch.path("m-now"), entries_of(now))?;
-            let (files, stages) = merged(dir, from, &standing, &held.next_commit)?;
-            for p in &chosen {
-                match (stages.get(p), files.get(p)) {
-                    (Some(s), _) => {
-                        t.recs.insert(p.clone(), Rec::Stages(s.clone()));
-                    }
-                    (None, Some(blob)) => {
-                        t.recs.insert(p.clone(), Rec::Entry(blob.clone()));
-                    }
-                    (None, None) => {
-                        t.recs.remove(p);
-                    }
-                }
+        match version {
+            Version::Working => put(&mut t.files, p, files.get(p)),
+            Version::NextCommit if stages.contains_key(p) => {}
+            Version::NextCommit => {
+                let entry = files.get(p).cloned().map(Rec::Entry);
+                put(&mut t.recs, p, entry.as_ref());
             }
         }
     }
@@ -705,7 +631,7 @@ fn takes_back_every_edit(
     name: &BackupName,
     what: &BackupRestore,
     b: &State,
-    base: &BTreeMap<String, Blob>,
+    base: &Files,
     t: &State,
 ) -> Result<Option<BackupName>, VcsError> {
     let BackupRestore::Paths {
@@ -748,100 +674,21 @@ fn conflicted_refused(what: &BackupRestore, now: &State, t: &State) -> Vec<Held>
                 && (t.recs.get(*p) != Some(*r) || t.files.get(*p) != now.files.get(*p))
         })
         .map(|(p, _)| Held {
-            path: p.clone(),
+            path: p.to_string(),
             why: HeldWhy::Unresolved,
         })
         .collect()
 }
 
-fn not_compared(dir: &Path, paths: &BTreeSet<String>) -> Result<BTreeSet<String>, VcsError> {
-    if paths.is_empty() {
-        return Ok(BTreeSet::new());
-    }
-    let list: Vec<String> = paths.iter().cloned().collect();
-    let u = super::carry_edits::uncompared(dir, &list)?;
-    Ok(u.assumed.into_iter().chain(u.skipped).collect())
-}
-
-/// What one restore's writes did: each path written, each left with why,
-/// and the restored backup's name before and after, where it took a new one.
-#[derive(Default)]
-struct Wrote {
-    wrote: BTreeSet<String>,
-    left: BTreeMap<String, LeftWhy>,
-    renamed: Option<(BackupName, BackupName)>,
-}
-
-/// The backup `from` renamed `to` in one ref transaction, from the tip it
-/// holds; a rename a kill cut short after its transaction stands as done.
-fn rename_taken_back(bracket: &mut Bracket, from: &BackupRef, to: &str) -> Result<(), VcsError> {
-    let dir = bracket.dir().to_path_buf();
-    let (old, new) = (
-        super::backup::backup_ref(&BackupName::new(from.name.as_str())),
-        super::backup::backup_ref(&BackupName::new(to)),
-    );
-    if GitVcs::ref_tip(&dir, &old)?.is_none() {
-        return match GitVcs::ref_tip(&dir, &new)? {
-            Some(_) => Ok(()),
-            None => Err(bracket_failed(
-                bracket,
-                Vec::new(),
-                format!(
-                    "restore point {} is gone, and {to} does not stand",
-                    from.name
-                ),
-            )),
-        };
-    }
-    let tip = &from.commit;
-    let transaction = format!("start\ncreate {new} {tip}\ndelete {old} {tip}\ncommit\n");
-    let done = bracket.git_with_input(["update-ref", "--stdin"], transaction.as_bytes())?;
-    if let Err(said) = ran(&done) {
-        return Err(bracket_failed(bracket, Vec::new(), said));
-    }
-    Ok(())
-}
-
-fn differing<V: PartialEq>(a: &BTreeMap<String, V>, b: &BTreeMap<String, V>) -> BTreeSet<String> {
+fn differing<V: PartialEq>(
+    a: &BTreeMap<TreePath, V>,
+    b: &BTreeMap<TreePath, V>,
+) -> BTreeSet<TreePath> {
     a.keys()
         .chain(b.keys())
         .filter(|p| a.get(*p) != b.get(*p))
         .cloned()
         .collect()
-}
-
-/// For each path, whether to write it: at the target it is done, at the
-/// keep-first restore point's version it is written, anything else is left.
-fn classify<V: PartialEq>(
-    paths: &BTreeSet<String>,
-    uncompared: &BTreeSet<String>,
-    now: &BTreeMap<String, V>,
-    kf: &BTreeMap<String, V>,
-    t: &BTreeMap<String, V>,
-    out: &mut Wrote,
-) -> Vec<String> {
-    let mut write = Vec::new();
-    for p in paths {
-        if uncompared.contains(p) {
-            out.left.insert(p.clone(), LeftWhy::NotCompared);
-        } else if now.get(p) == t.get(p) {
-            out.wrote.insert(p.clone());
-        } else if now.get(p) == kf.get(p) {
-            out.wrote.insert(p.clone());
-            write.push(p.clone());
-        } else {
-            out.left.insert(p.clone(), LeftWhy::ChangedSince);
-        }
-    }
-    write
-}
-
-fn ran(out: &std::process::Output) -> Result<(), String> {
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).into_owned())
-    }
 }
 
 /// Refuse a restore that takes the files `from` to `to`, those of `named` that
@@ -853,11 +700,11 @@ fn out_of_its_way(
     named: &[NamedPath],
 ) -> Result<(), VcsError> {
     let mut written = differing(&from.files, &to.files);
-    let named = named.iter().filter_map(NamedPath::as_file);
-    written.extend(named.filter(|p| to.files.contains_key(*p)).cloned());
-    let mode = |at: &State, path: &String| at.files.get(path).map(|(mode, _)| mode.clone());
+    written.extend(files_among(named).filter(|p| to.files.contains_key(p)));
+    let mode = |at: &State, path: &TreePath| at.files.get(path).map(|(mode, _)| mode.clone());
     written.retain(|path| writes_a_file(mode(from, path).as_deref(), mode(to, path).as_deref()));
-    match repository_in_the_way(dir, &written)? {
+    let written = written.iter().filter_map(TreePath::as_text);
+    match repository_in_the_way(dir, &written.map(str::to_owned).collect())? {
         Some(repository) => Err(repository.into()),
         None => Ok(()),
     }
@@ -865,556 +712,100 @@ fn out_of_its_way(
 
 /// Each file of `to` that `from` has alike, though a repository stands in its
 /// place: a snapshot reads past it, to the file last committed there.
-fn covered_by_repositories(dir: &Path, from: &State, to: &State) -> Vec<String> {
+fn covered_by_repositories(dir: &Path, from: &State, to: &State) -> Vec<TreePath> {
     let alike = to.files.iter().filter(|(path, blob)| {
         blob.0 != GITLINK
             && from.files.get(*path) == Some(*blob)
-            && is_repository_folder(&dir.join(path))
+            && path
+                .on_disk()
+                .is_ok_and(|path| is_repository_folder(&dir.join(path)))
     });
     alike.map(|(path, _)| path.clone()).collect()
 }
 
-/// W1: each file the restore writes, written only where it still holds what
-/// the keep-first restore point recorded.
-fn write_files(
-    bracket: &mut Bracket,
-    kf: &State,
-    t: &State,
-    out: &mut Wrote,
-) -> Result<(), VcsError> {
-    let dir = bracket.dir().to_path_buf();
-    let paths = differing(&kf.files, &t.files);
-    if paths.is_empty() {
-        return Ok(());
-    }
-    let uncompared = not_compared(&dir, &paths)?;
-    let now = state_now(&dir)?;
-    let write = classify(&paths, &uncompared, &now.files, &kf.files, &t.files, out);
-    let (present, absent): (Vec<String>, Vec<String>) =
-        write.into_iter().partition(|p| t.files.contains_key(p));
-    let is_deleted = |p: &String| writes_a_file(kf.files.get(p).map(|(mode, _)| &mode[..]), None);
-    for p in absent.into_iter().filter(is_deleted) {
-        match std::fs::remove_file(dir.join(&p)) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(bracket_failed(bracket, vec![p], format!("{e:#}"))),
-        }
-        let mut parent = Path::new(&p).parent();
-        while let Some(at) = parent.filter(|a| !a.as_os_str().is_empty()) {
-            if std::fs::remove_dir(dir.join(at)).is_err() {
-                break;
-            }
-            parent = at.parent();
-        }
-    }
-    if !present.is_empty() {
-        let scratch = Scratch::take(&dir)?;
-        let index = scratch.path("restore-files");
-        let mut info = Vec::new();
-        let mut names = Vec::new();
-        for p in &present {
-            let (mode, oid) = &t.files[p];
-            info.extend_from_slice(format!("{mode} {oid} 0\t{p}\0").as_bytes());
-            names.extend_from_slice(p.as_bytes());
-            names.push(0);
-        }
-        let mut fill = super::git_command();
-        fill.args(["update-index", "-z", "--index-info"])
-            .env("GIT_INDEX_FILE", &index)
-            .current_dir(&dir);
-        let mut write = super::git_command();
-        write
-            .args(["checkout-index", "-f", "-z", "--stdin"])
-            .env("GIT_INDEX_FILE", &index)
-            .current_dir(&dir);
-        for (command, input) in [(fill, &info), (write, &names)] {
-            let done = bracket.run(command, Some(input))?;
-            if let Err(said) = ran(&done) {
-                return Err(bracket_failed(bracket, present.clone(), said));
-            }
-        }
-    }
-    Ok(())
-}
-
-/// W2: the next-commit records the restore writes, in one locked write of
-/// the index, each written only where it still holds what the keep-first
-/// restore point recorded, compared inside the lock.
-fn write_records(
-    bracket: &mut Bracket,
-    kf: &State,
-    t: &State,
-    out: &mut Wrote,
-) -> Result<(), VcsError> {
-    let dir = bracket.dir().to_path_buf();
-    let paths = differing(&kf.recs, &t.recs);
-    if paths.is_empty() {
-        return Ok(());
-    }
-    let uncompared = not_compared(&dir, &paths)?;
-    let git_path = |what: &str| -> Result<PathBuf, VcsError> {
-        Ok(crate::path_spelling::printed_path(GitVcs::run_trimmed(
-            ["rev-parse", "--path-format=absolute", "--git-path", what],
-            &dir,
-        )?))
-    };
-    let (index, lock) = (git_path("index")?, git_path("index.lock")?);
-    let mut held = match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&lock)
-    {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            return Err(bracket_failed(
-                bracket,
-                paths.into_iter().collect(),
-                format!("{} exists", lock.display()),
-            ));
-        }
-        Err(source) => {
-            return Err(VcsError::io(
-                format!("failed to create {}", lock.display()),
-                source,
-            ))
-        }
-    };
-    let written = locked_write(
-        bracket,
-        &dir,
-        &index,
-        &lock,
-        &mut held,
-        &paths,
-        &uncompared,
-        kf,
-        t,
-        out,
-    );
-    if lock.exists() {
-        let _ = std::fs::remove_file(&lock);
-    }
-    written
-}
-
-#[allow(clippy::too_many_arguments)]
-fn locked_write(
-    bracket: &mut Bracket,
+/// Refuse a restore of `what` over a checkout that something else holds.
+fn refuse_where_held(
     dir: &Path,
-    index: &Path,
-    lock: &Path,
-    held: &mut std::fs::File,
-    paths: &BTreeSet<String>,
-    uncompared: &BTreeSet<String>,
-    kf: &State,
-    t: &State,
-    out: &mut Wrote,
-) -> Result<(), VcsError> {
-    let now = state_now(dir)?;
-    let apply = classify(paths, uncompared, &now.recs, &kf.recs, &t.recs, out);
-    if apply.is_empty() {
-        return Ok(());
-    }
-    let scratch = Scratch::take(dir)?;
-    let copy = scratch.path("restore-index");
-    if index.exists() {
-        super::scratch::copy_index(index, Path::new(&copy)).map_err(|source| {
-            VcsError::io(format!("failed to copy {}", index.display()), source)
-        })?;
-    }
-    let mut names = Vec::new();
-    let mut info = Vec::new();
-    let mut intent = Vec::new();
-    for p in &apply {
-        names.extend_from_slice(p.as_bytes());
-        names.push(0);
-        match t.recs.get(p) {
-            Some(Rec::Entry((m, o))) => {
-                info.extend_from_slice(format!("{m} {o} 0\t{p}\0").as_bytes())
-            }
-            Some(Rec::IntentToAdd(_)) => intent.push(p.clone()),
-            Some(Rec::Stages(s)) => {
-                for (n, b) in s.iter().enumerate() {
-                    if let Some((m, o)) = b {
-                        info.extend_from_slice(format!("{m} {o} {}\t{p}\0", n + 1).as_bytes());
-                    }
-                }
-            }
-            None => {}
-        }
-    }
-    let mut steps: Vec<(Vec<String>, Vec<u8>)> = vec![(
-        ["update-index", "--force-remove", "-z", "--stdin"]
-            .map(str::to_owned)
-            .to_vec(),
-        names,
-    )];
-    if !info.is_empty() {
-        steps.push((
-            ["update-index", "-z", "--index-info"]
-                .map(str::to_owned)
-                .to_vec(),
-            info,
-        ));
-    }
-    for p in intent.iter().filter(|p| dir.join(p).exists()) {
-        steps.push((
-            vec![
-                "add".to_owned(),
-                "-N".to_owned(),
-                "--".to_owned(),
-                p.clone(),
-            ],
-            Vec::new(),
-        ));
-    }
-    for (args, input) in steps {
-        let mut c = super::git_command();
-        c.args(args).env("GIT_INDEX_FILE", &copy).current_dir(dir);
-        let done = bracket.run(c, Some(&input))?;
-        if let Err(said) = ran(&done) {
-            return Err(bracket_failed(bracket, apply.clone(), said));
-        }
-    }
-    let bytes = std::fs::read(&copy)
-        .map_err(|source| VcsError::io(format!("failed to read {copy}"), source))?;
-    use std::io::Write;
-    held.write_all(&bytes)
-        .and_then(|()| crate::durable_file::sync_file(held))
-        .map_err(|source| VcsError::io(format!("failed to write {}", lock.display()), source))?;
-    std::fs::rename(lock, index)
-        .map_err(|source| VcsError::io(format!("failed to replace {}", index.display()), source))
-}
-
-fn head_now(dir: &Path) -> (Option<crate::vcs::RawRefName>, Option<CommitId>) {
-    let on = GitVcs::run_trimmed(["symbolic-ref", "-q", "HEAD"], dir)
-        .ok()
-        .and_then(|r| {
-            r.strip_prefix("refs/heads/")
-                .map(crate::vcs::RawRefName::new)
-        });
-    let tip = GitVcs::run_trimmed(["rev-parse", "--verify", "-q", "HEAD"], dir)
-        .ok()
-        .and_then(|h| CommitId::parse(&h).ok());
-    (on, tip)
-}
-
-/// W3: HEAD detached where the restore point was taken, only from where the
-/// restore found it.
-fn detach(bracket: &mut Bracket, from: &Standpoint, at: &CommitId) -> Result<(), VcsError> {
-    let dir = bracket.dir().to_path_buf();
-    let (on, tip) = head_now(&dir);
-    if on.is_none() && tip.as_ref() == Some(at) {
-        return Ok(());
-    }
-    if on != from.on || tip != from.tip {
-        return Err(refused(&dir, Why::Moved, None));
-    }
-    let old = tip.map(|t| t.as_str().to_owned()).unwrap_or_default();
-    let done = bracket.git([
-        "update-ref",
-        "--no-deref",
-        "-m",
-        "rwv: restored a restore point whole",
-        "HEAD",
-        at.as_str(),
-        old.as_str(),
-    ])?;
-    if let Err(said) = ran(&done) {
-        return Err(bracket_failed(bracket, Vec::new(), said));
-    }
-    Ok(())
-}
-
-/// W1 to R, then U: run by the restore and by its rerun after a kill alike,
-/// every write classified against the marker's keep-first restore point.
-fn steps(at: At<'_>, mut bracket: Bracket, marker: &Marker) -> Result<Wrote, VcsError> {
-    let Intent::RestoreBackup {
-        backup,
-        kept,
-        target,
-        whole,
-        taken_back,
-        ..
-    } = &marker.intent
-    else {
-        unreachable!("a restore's marker");
-    };
-    let dir = at.dir;
-    let kf = state_of_held(dir, &whole_state::read(dir, kept)?)?;
-    let t = state_of_held(dir, &whole_state::read(dir, target)?)?;
-    out_of_its_way(dir, &kf, &t, &[])?;
-    let mut out = Wrote::default();
-    write_files(&mut bracket, &kf, &t, &mut out)?;
-    bracket.reached(1)?;
-    crate::test_pause::point("restorebackup-files");
-    write_records(&mut bracket, &kf, &t, &mut out)?;
-    bracket.reached(2)?;
-    crate::test_pause::point("restorebackup-index");
-    if let (Some(renamed), true) = (taken_back, out.left.is_empty()) {
-        rename_taken_back(&mut bracket, backup, renamed)?;
-        bracket.reached(3)?;
-        crate::test_pause::point("restorebackup-renamed");
-        out.renamed = Some((
-            BackupName::new(backup.name.as_str()),
-            BackupName::new(renamed.as_str()),
-        ));
-    }
-    if let Some(end) = whole {
-        detach(&mut bracket, &marker.start, &end.detach_at)?;
-        bracket.reached(3)?;
-        crate::test_pause::point("restorebackup-head");
-        match &end.set_back {
-            Some(branch) => checkout_record::write(
-                at.private_dir,
-                &CheckoutRecord {
-                    id: checkout_record::fresh_id(),
-                    stop: Some(StoredHold::SetBack {
-                        branch: branch.clone(),
-                    }),
-                    body: RecordBody::RestoredBackup {
-                        backup: backup.clone(),
-                        at: end.detach_at.clone(),
-                        branch: branch.clone(),
-                    },
-                },
-            )?,
-            None => {
-                if let Some(standing) = checkout_record::read(at.private_dir)? {
-                    checkout_record::release(at.private_dir, standing.id)?;
-                }
-            }
-        }
-        bracket.reached(4)?;
-        crate::test_pause::point("restorebackup-recorded");
-    }
-    bracket.unmark()?;
-    Ok(out)
-}
-
-fn kept_witness(at: At<'_>, marker: &Marker) -> Result<BackupWitness, VcsError> {
-    let Intent::RestoreBackup {
-        keep_first, kept, ..
-    } = &marker.intent
-    else {
-        unreachable!("a restore's marker");
-    };
-    Ok(BackupWitness::written(
-        StoreId::of(at.common_dir)?,
-        GitVcs::backup_named(keep_first, kept.clone()),
-    ))
-}
-
-/// `recover(Resolve)` of an interrupted restore: the same restore again,
-/// from the marker.
-pub(super) fn resolve(
-    at: At<'_>,
-    bracket: Bracket,
-    marker: &Marker,
-) -> Result<Recovered, VcsError> {
-    let kept = kept_witness(at, marker)?;
-    steps(at, bracket, marker)?;
-    Ok(Recovered::Finished {
-        view: at.view()?,
-        effect: Effect::Many(Vec::new()),
-        outcome: None,
-        kept: vec![kept],
-    })
-}
-
-fn restored(
-    at: At<'_>,
-    seen: &CheckoutView,
-    out: Wrote,
-    kept: BackupWitness,
-) -> Result<RestoredBackup, VcsError> {
-    let view = at.view()?;
-    let mut effects = vec![
-        Effect::Backup {
-            entry: kept.backup().clone(),
-            kept: true,
-        },
-        effect_between(at.dir, seen, &view),
-    ];
-    let mut taken_back = None;
-    if let Some((was, renamed)) = &out.renamed {
-        let tip = backup_commit(at.dir, renamed)?;
-        effects.push(Effect::Backup {
-            entry: GitVcs::backup_named(was.as_str(), tip.clone()),
-            kept: false,
-        });
-        let entry = GitVcs::backup_named(renamed.as_str(), tip);
-        effects.push(Effect::Backup {
-            entry: entry.clone(),
-            kept: true,
-        });
-        taken_back = Some(entry.name);
-    }
-    Ok(RestoredBackup {
-        view,
-        effect: Effect::Many(effects),
-        wrote: out.wrote.into_iter().collect(),
-        left: out.left.into_iter().collect(),
-        kept,
-        taken_back,
-    })
-}
-
-pub(super) fn restore_backup(
-    at: At<'_>,
     seen: &CheckoutView,
     name: &BackupName,
-    what: BackupRestore,
-) -> Result<RestoredBackup, VcsError> {
-    let dir = at.dir;
-    if let Some(interrupted) = seen
-        .interrupted
-        .as_ref()
-        .filter(|i| i.operation == Operation::RestoreBackup)
-    {
-        if interrupted.restoring.as_ref() != Some(name) {
-            return Err(refused(dir, Why::Interrupted, Some(seen.clone())));
+    what: &BackupRestore,
+) -> Result<(), VcsError> {
+    let refuse = |why| Err(refused(dir, why, None));
+    if let Some(busy) = &seen.busy {
+        return refuse(Why::Busy(busy.by.clone()));
+    }
+    let is_whole = matches!(what, BackupRestore::Whole);
+    if seen.interrupted.is_some() && !(is_whole && is_of_a_carry_that_kept(dir, name)?) {
+        return refuse(Why::Interrupted);
+    }
+    match seen.stopped.as_ref().map(|stopped| &stopped.hold) {
+        Some(None) => refuse(Why::Stopped),
+        Some(Some(hold)) if is_whole && *hold != Hold::SetBack => refuse(Why::Stopped),
+        _ => Ok(()),
+    }
+}
+
+/// Whether what was cut short in the checkout is a carry that kept what stood as
+/// `name`.
+fn is_of_a_carry_that_kept(dir: &Path, name: &BackupName) -> Result<bool, VcsError> {
+    let own = super::topology::of(dir)?;
+    let marker = super::bracket::read_marker(&own.git_dir)?;
+    let intent = marker.map(|marker| marker.intent);
+    Ok(matches!(intent, Some(Intent::Carry(carry)) if carry.backup.name == name.as_str()))
+}
+
+/// Of the paths that `comes` has otherwise than `now`, those that a restore passes by.
+/// Refuses where it could neither bring one nor pass it by.
+fn passed_by(
+    seen: &CheckoutView,
+    name: &BackupName,
+    [now, comes]: [&State; 2],
+) -> Result<BTreeMap<TreePath, LeftWhy>, VcsError> {
+    let refuse = |path: &TreePath, why: &str| {
+        Err(VcsError::Failed {
+            what: format!("restore from {name}"),
+            detail: format!("{path}: {why}; -- <paths> restores the others without it"),
+            ran: false,
+        })
+    };
+    let skipped = |edit: &&Edit| edit.kind == EditKind::NotCompared(NotCompared::Skipped);
+    let skipped = seen.edits.iter().filter(skipped).map(|edit| &edit.path);
+    let skipped: BTreeSet<&String> = skipped.collect();
+    let mut left = BTreeMap::new();
+    for path in changed_between(now, comes) {
+        let files = [now, comes].map(|of| of.files.get(&path));
+        let recs = [now, comes].map(|of| of.recs.get(&path));
+        let noted = recs.into_iter().flatten().filter_map(|rec| match rec {
+            Rec::Entry(blob) => Some(blob),
+            Rec::IntentToAdd(_) | Rec::Stages(_) => None,
+        });
+        let is_submodule = |(mode, _): &Blob| mode == GITLINK;
+        if files.into_iter().flatten().chain(noted).any(is_submodule) {
+            if files.into_iter().flatten().any(|file| !is_submodule(file)) {
+                let why =
+                    "a submodule and a file change places there, and rwv can't restore that yet";
+                return refuse(&path, why);
+            }
+            left.insert(path, LeftWhy::Submodule);
+        } else if skipped.contains(&path.to_lossy()) {
+            left.insert(path, LeftWhy::NotCompared);
+        } else if recs
+            .iter()
+            .flatten()
+            .any(|rec| matches!(rec, Rec::IntentToAdd(_)))
+        {
+            let why = "it's marked by git add -N, there or in the restore point, and rwv can't \
+                       restore that yet";
+            return refuse(&path, why);
         }
-        let Some((bracket, marker)) =
-            Bracket::take_over(dir, at.private_dir, crate::vcs::RecoverHow::Resolve)?
-        else {
-            return Err(refused(dir, Why::Moved, Some(at.view()?)));
-        };
-        let kept = kept_witness(at, &marker)?;
-        let out = steps(at, bracket, &marker)?;
-        return restored(at, seen, out, kept);
     }
-    if seen.stopped.as_ref().is_some_and(|s| s.hold.is_none()) {
-        return Err(refused(dir, Why::Stopped, Some(seen.clone())));
-    }
-    let commit = backup_commit(dir, name)?;
-    let held = whole_state::read(dir, &commit)?;
-    let whole = matches!(what, BackupRestore::Whole);
-    if whole && held.files_at.is_none() {
-        return Err(refused(dir, Why::Unsupported, None));
-    }
-    let walks_away_from_a_carry = whole
-        && seen
-            .interrupted
-            .as_ref()
-            .is_some_and(|i| i.operation == Operation::Carry);
-    let (mut bracket, now_view) = if walks_away_from_a_carry {
-        let Some((bracket, marker)) =
-            Bracket::take_over(dir, at.private_dir, crate::vcs::RecoverHow::Abandon)?
-        else {
-            return Err(refused(dir, Why::Moved, Some(at.view()?)));
-        };
-        let ours = matches!(&marker.intent, Intent::Carry(c) if c.backup.name == name.as_str());
-        let now = at.view()?;
-        if !ours {
-            drop(bracket);
-            return Err(refused(dir, Why::Interrupted, Some(now)));
-        }
-        (bracket, now)
-    } else {
-        Bracket::open(
-            dir,
-            at.private_dir,
-            seen,
-            || at.view(),
-            |seen, now| seen.on == now.on,
-        )?
-    };
-    if now_view.stopped.as_ref().is_some_and(|s| s.hold.is_some()) && whole {
-        let over_a_set_back = checkout_record::read(at.private_dir)?
-            .is_some_and(|r| matches!(r.stop, Some(StoredHold::SetBack { .. })));
-        if !over_a_set_back {
-            return Err(bracket.refuse(Why::Stopped, now_view));
-        }
-    }
-    let snap = whole_state::snapshot(dir, &[])?;
-    let now = state_of_snapshot(dir, &snap)?;
-    let b = state_of_held(dir, &held)?;
-    let base = base_files(dir, &held)?;
-    let mut named = &[][..];
-    if let BackupRestore::Paths {
-        paths: Some(paths),
-        typed_in,
-        ..
-    } = &what
-    {
-        let stands = now.files.keys().chain(now.recs.keys()).cloned();
-        let known = known_paths(&b, &base).into_iter().chain(stands).collect();
-        refuse_unknown(name, (paths, typed_in.as_deref()), &known)?;
-        named = paths;
-    }
-    let t = target(dir, &what, &held, &b, &base, &now)?;
-    let taken_back = takes_back_every_edit(dir, name, &what, &b, &base, &t)?;
-    let unresolved = conflicted_refused(&what, &now, &t);
-    if !unresolved.is_empty() {
-        return Err(bracket.refuse(Why::EditsHeld(unresolved), now_view));
-    }
-    let files_at = now_view.on.commit().cloned();
-    let t_trees = {
-        let scratch = Scratch::take(dir)?;
-        snapshot_of(dir, &scratch, &t)?
-    };
-    let t_commit = whole_state::commit(
-        dir,
-        files_at.as_ref(),
-        &t_trees,
-        whole_state::Beside::Nothing,
-    )?
-    .commit;
-    let writes_files =
-        !matches!(&what, BackupRestore::Paths { version, .. } if *version != Version::Working);
-    out_of_its_way(dir, &now, &t, if writes_files { named } else { &[] })?;
-    let mut covered = match writes_files {
-        true => covered_by_repositories(dir, &now, &t),
-        false => Vec::new(),
-    };
-    covered.retain(|path| named.is_empty() || named.iter().any(|name| name.covers(path)));
-    let source = match now_view.on.branch() {
-        Some(b) => BackupSource::Branch(b.clone()),
-        None => BackupSource::DetachedHead,
-    };
-    let (kf, kf_kept) = whole_state::keep_whole_state(
-        dir,
-        &source,
-        Some(RestorePointMark::KeptBeforeRestore),
-        files_at.as_ref(),
-        &snap,
-        whole_state::Beside::RestoreTarget(&t_commit),
-    )?;
-    crate::test_pause::point("restorebackup-kept");
-    let kept = BackupWitness::written(StoreId::of(at.common_dir)?, kf.clone());
-    let end = match (&what, &held.files_at) {
-        (BackupRestore::Whole, Some(detach_at)) => Some(WholeEnd {
-            detach_at: detach_at.clone(),
-            set_back: match GitVcs::backup_named(name.as_str(), commit.clone()).source {
-                BackupSource::Branch(b) => Some(b),
-                BackupSource::DetachedHead => None,
-            },
-        }),
-        _ => None,
-    };
-    let marker = Marker::new(
-        Operation::RestoreBackup,
-        None,
-        Standpoint::of(&now_view),
-        Intent::RestoreBackup {
-            backup: super::backup::BackupRef {
-                name: name.as_str().to_owned(),
-                commit: commit.as_str().to_owned(),
-            },
-            keep_first: kf.name.as_str().to_owned(),
-            kept: kf_kept.commit,
-            target: t_commit,
-            whole: end,
-            taken_back: taken_back.map(|n| n.as_str().to_owned()),
-        },
-    );
-    bracket.mark(marker.clone())?;
-    crate::test_pause::point("restorebackup-marked");
-    let mut out = steps(at, bracket, &marker)?;
-    let covered = covered.into_iter().map(|p| (p, LeftWhy::RepositoryThere));
-    out.left.extend(covered);
-    restored(at, seen, out, kept)
+    Ok(left)
+}
+
+fn changed_between(from: &State, to: &State) -> BTreeSet<TreePath> {
+    let mut changed = differing(&from.files, &to.files);
+    changed.extend(differing(&from.recs, &to.recs));
+    changed
 }
 
 /// What a restore of `what` brings where the checkout is as `seen`: what stands is
@@ -1425,37 +816,72 @@ pub(super) fn to_restore(
     (name, tip): (&BackupName, &CommitId),
     what: &BackupRestore,
 ) -> Result<ToRestore, VcsError> {
+    refuse_where_held(dir, seen, name, what)?;
     let held = whole_state::read(dir, tip)?;
+    let goes_to = match (what, &held.files_at) {
+        (BackupRestore::Paths { .. }, _) => None,
+        (BackupRestore::Whole, Some(at)) => Some(at),
+        (BackupRestore::Whole, None) => return Err(refused(dir, Why::Unsupported, None)),
+    };
     let standing = whole_state::snapshot(dir, &[])?;
     let now = state_of_snapshot(dir, &standing)?;
     let b = state_of_held(dir, &held)?;
     let base = base_files(dir, &held)?;
+    let mut named = &[][..];
+    let mut writes_files = true;
     if let BackupRestore::Paths {
-        paths: Some(paths),
+        paths,
         typed_in,
+        version,
         ..
     } = what
     {
-        let stands = now.files.keys().chain(now.recs.keys()).cloned();
-        let known = known_paths(&b, &base).into_iter().chain(stands).collect();
-        refuse_unknown(name, (paths, typed_in.as_deref()), &known)?;
+        writes_files = *version == Version::Working;
+        if let Some(paths) = paths {
+            let stands = now.files.keys().chain(now.recs.keys()).cloned();
+            let known = known_paths(&b, &base).into_iter().chain(stands).collect();
+            refuse_unknown(name, (paths, typed_in.as_deref()), &known)?;
+            named = paths;
+        }
     }
-    let comes = target(dir, what, &held, &b, &base, &now)?;
+    let committed = match (goes_to, seen.on.commit()) {
+        (Some(_), Some(on)) => tree_entries(dir, on.as_str())?,
+        _ => Files::new(),
+    };
+    let mut comes = target(dir, what, &held, [&b, &now], [&base, &committed], &standing)?;
     let unresolved = conflicted_refused(what, &now, &comes);
     if !unresolved.is_empty() {
         return Err(refused(dir, Why::EditsHeld(unresolved), None));
     }
-    let renamed = takes_back_every_edit(dir, name, what, &b, &base, &comes)?;
-    let mut changed = differing(&now.files, &comes.files);
-    changed.extend(differing(&now.recs, &comes.recs));
-    let paths = changed.into_iter().map(|path| {
+    out_of_its_way(dir, &now, &comes, if writes_files { named } else { &[] })?;
+    let mut left = passed_by(seen, name, [&now, &comes])?;
+    for path in left.keys() {
+        put(&mut comes.files, path, now.files.get(path));
+        put(&mut comes.recs, path, now.recs.get(path));
+    }
+    let renamed = match left.is_empty() {
+        true => takes_back_every_edit(dir, name, what, &b, &base, &comes)?,
+        false => None,
+    };
+    let mut paths = changed_between(&now, &comes);
+    let changes = !paths.is_empty();
+    if goes_to.is_some() {
+        paths.extend(differing(&committed, &base));
+        paths.retain(|path| !left.contains_key(path));
+        paths.retain(|path| !is_a_submodule_of_either(path, [&committed, &base]));
+    }
+    let ends = |path: TreePath| {
         let ends = [stands_at(dir, &now, &path)?, stands_at(dir, &comes, &path)?];
-        Ok((TreePath::of_text(&path), ends))
-    });
-    let paths: BTreeMap<_, _> = paths.collect::<Result<_, VcsError>>()?;
-    let kept = match paths.is_empty() {
-        true => None,
-        false => {
+        Ok((path, ends))
+    };
+    let paths = paths
+        .into_iter()
+        .map(ends)
+        .collect::<Result<_, VcsError>>()?;
+    let moves = goes_to.is_some_and(|at| seen.on.commit() != Some(at));
+    let kept = match changes || moves {
+        false => None,
+        true => {
             let files_at = files_at(seen);
             let beside = whole_state::Beside::Nothing;
             let kept = whole_state::commit(dir, files_at.as_ref(), &standing, beside)?.commit;
@@ -1464,14 +890,53 @@ pub(super) fn to_restore(
             Some((name, kept))
         }
     };
+    if writes_files {
+        let covered = covered_by_repositories(dir, &now, &comes).into_iter();
+        let covered = covered.filter(|path| named.is_empty() || is_named(named, path));
+        left.extend(covered.map(|path| (path, LeftWhy::RepositoryThere)));
+    }
     Ok(ToRestore {
         paths,
         kept,
         renamed,
+        left,
+        whole: goes_to.map(|at| WholeAt {
+            commit: at.clone(),
+            record: set_back(name, tip, at),
+        }),
     })
 }
 
-fn stands_at(dir: &Path, state: &State, path: &str) -> Result<Stands, VcsError> {
+fn is_a_submodule_of_either(path: &TreePath, commits: [&Files; 2]) -> bool {
+    let of = |commit: &&Files| commit.get(path).is_some_and(|(mode, _)| mode == GITLINK);
+    commits.iter().any(of)
+}
+
+/// The record of a checkout that a restore set back to `at`, off the branch that the
+/// restore point was taken on, if it was on one.
+fn set_back(name: &BackupName, tip: &CommitId, at: &CommitId) -> Option<Vec<u8>> {
+    let BackupSource::Branch(branch) = GitVcs::backup_named(name.as_str(), tip.clone()).source
+    else {
+        return None;
+    };
+    let record = CheckoutRecord {
+        id: checkout_record::fresh_id(),
+        stop: Some(StoredHold::SetBack {
+            branch: branch.clone(),
+        }),
+        body: RecordBody::RestoredBackup {
+            backup: BackupRef {
+                name: name.as_str().to_owned(),
+                commit: tip.as_str().to_owned(),
+            },
+            at: at.clone(),
+            branch,
+        },
+    };
+    Some(serde_json::to_vec(&record).expect("a record serializes"))
+}
+
+fn stands_at(dir: &Path, state: &State, path: &TreePath) -> Result<Stands, VcsError> {
     let tracked = |(mode, id): &Blob| Tracked {
         mode: mode.clone(),
         id: id.clone(),
@@ -1496,18 +961,14 @@ fn named_by_intent(intent: &Intent) -> Vec<BackupRef> {
             backup,
             keep_first,
             kept,
-            taken_back,
             ..
-        } => std::iter::once(backup.clone())
-            .chain(taken_back.iter().map(|name| BackupRef {
-                name: name.clone(),
-                commit: backup.commit.clone(),
-            }))
-            .chain(std::iter::once(BackupRef {
+        } => vec![
+            backup.clone(),
+            BackupRef {
                 name: keep_first.clone(),
                 commit: kept.as_str().to_owned(),
-            }))
-            .collect(),
+            },
+        ],
         Intent::Carry(carry) => std::iter::once(carry.backup.clone())
             .chain(carry.finish_backup.clone())
             .collect(),
@@ -1542,17 +1003,8 @@ fn named_by_record(body: &RecordBody) -> Vec<BackupRef> {
 /// ref is gone while the commit it held is still in the store.
 pub(super) fn unanchored(dir: &Path, private_dir: &Path) -> Result<Vec<BackupRef>, VcsError> {
     let mut named = Vec::new();
-    let mut renaming = None;
     if let Ok(Some(marker)) = super::bracket::read_marker(private_dir) {
         named.extend(named_by_intent(&marker.intent));
-        if let Intent::RestoreBackup {
-            backup,
-            taken_back: Some(renamed),
-            ..
-        } = &marker.intent
-        {
-            renaming = Some((backup.name.clone(), renamed.clone()));
-        }
     }
     if let Some(record) = checkout_record::read(private_dir)? {
         named.extend(named_by_record(&record.body));
@@ -1568,12 +1020,6 @@ pub(super) fn unanchored(dir: &Path, private_dir: &Path) -> Result<Vec<BackupRef
     for backup in named {
         if gone.contains(&backup) || stands(&backup.name)? {
             continue;
-        }
-        if let Some((from, to)) = &renaming {
-            let made_only_by_the_rename = backup.name == *to;
-            if made_only_by_the_rename || backup.name == *from && stands(to)? {
-                continue;
-            }
         }
         let commit = format!("{}^{{commit}}", backup.commit);
         if GitVcs::run(["cat-file", "-e", commit.as_str()], dir).is_ok() {
@@ -1758,9 +1204,10 @@ pub(super) fn drop_backup(
 
 #[cfg(test)]
 mod tests {
+    use super::super::bracket::{Marker, Standpoint};
     use super::*;
     use crate::cli::consent::DroppingKeptVersionsConsent;
-    use crate::vcs::{BackupKept, RawRefName, Vcs};
+    use crate::vcs::{BackupKept, Operation, RawRefName, Vcs};
 
     fn git(dir: &Path, args: &[&str]) -> String {
         let out = super::super::git_command_in_test()
@@ -1857,9 +1304,9 @@ mod tests {
                 backup: BackupRef::of(w.backup()),
                 keep_first: "main/none".to_owned(),
                 kept: head.clone(),
-                target: head,
-                whole: None,
-                taken_back: None,
+                target: head.as_str().into(),
+                whole: serde_json::Value::Null,
+                taken_back: serde_json::Value::Null,
             },
         );
         std::fs::write(
@@ -1880,6 +1327,12 @@ mod tests {
             matches!(&refused, VcsError::Refused { refusal, .. } if matches!(refusal.why, Why::HeldBy(_))),
             "{refused:?}"
         );
+    }
+
+    fn whole_of(dir: &Path, point: &crate::vcs::Backup) -> ToRestore {
+        let seen = GitVcs.open(dir).unwrap().view().unwrap();
+        let point = (&point.name, point.tip.id());
+        to_restore(dir, &seen, point, &BackupRestore::Whole).unwrap()
     }
 
     /// A whole restore of a carry's restore point removes what the carry's plan
@@ -1928,13 +1381,10 @@ mod tests {
             whole_state::Beside::Plan(&plan),
         )
         .unwrap();
-        let checkout = GitVcs.open(p).unwrap();
-        checkout
-            .restore_backup(&checkout.view().unwrap(), &k.name, BackupRestore::Whole)
-            .unwrap();
-        assert!(!p.join("new").exists());
-        assert_eq!(git(p, &["ls-files", "new"]), "");
-        assert_eq!(std::fs::read_to_string(p.join("a")).unwrap(), "edited\n");
+        let comes = whole_of(p, &k).paths;
+        let [_, new] = &comes[&TreePath::of_text("new")];
+        assert_eq!((&new.index, &new.file), (&None, &None));
+        assert!(!comes.contains_key(&TreePath::of_text("a")));
     }
 
     #[test]
@@ -1967,12 +1417,11 @@ mod tests {
         git(p, &["reset", "-q", "--hard"]);
         assert!(nest.join("z").exists());
 
-        let checkout = GitVcs.open(p).unwrap();
-        checkout
-            .restore_backup(&checkout.view().unwrap(), &k.name, BackupRestore::Whole)
-            .unwrap();
-        assert_eq!(std::fs::read_to_string(p.join("a")).unwrap(), "edited\n");
-        assert_eq!(std::fs::read_to_string(nest.join("z")).unwrap(), "mine\n");
+        let restores = whole_of(p, &k);
+        let paths: Vec<&TreePath> = restores.paths.keys().collect();
+        assert_eq!(paths, [&TreePath::of_text("a")]);
+        let nest = TreePath::of_text("nest");
+        assert_eq!(restores.left, BTreeMap::from([(nest, LeftWhy::Submodule)]));
     }
 
     /// Where the checkout folds case, a path the carry's plan wrote whose
@@ -2016,16 +1465,19 @@ mod tests {
                 stages: [None, None, None],
                 intent_to_add: None,
                 plan: Some(plan),
-                restore_target: None,
             };
             let backup = State {
-                files: BTreeMap::from([("a".to_owned(), ("100644".to_owned(), "0".repeat(40)))]),
+                files: Files::from([("a".into(), ("100644".to_owned(), "0".repeat(40)))]),
                 recs: BTreeMap::new(),
             };
 
             let created = super::created_by_plan(p, &held, &backup).unwrap();
 
-            assert_eq!(created.contains("A"), !folds, "folds: {folds}");
+            assert_eq!(
+                created.contains(&TreePath::of_text("A")),
+                !folds,
+                "folds: {folds}"
+            );
         }
     }
 }

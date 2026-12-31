@@ -371,12 +371,12 @@ fn backup_restore_corpus() -> Vec<(&'static str, Value)> {
                 schema_url: BACKUP_RESTORE_SCHEMA_URL.to_owned(),
                 path: REPO.to_owned(),
                 backup: "main/set-aside-ffffffffffff".to_owned(),
-                kept: "main/kept-before-restore-999999999999".to_owned(),
+                kept: Some("main/kept-before-restore-999999999999".to_owned()),
                 wrote: vec!["a.txt".to_owned()],
                 left: vec![
                     LeftPathOutput {
                         path: "b.txt".to_owned(),
-                        why: LeftWhyOutput::ChangedSince,
+                        why: LeftWhyOutput::Submodule,
                     },
                     LeftPathOutput {
                         path: "c.txt".to_owned(),
@@ -396,7 +396,7 @@ fn backup_restore_corpus() -> Vec<(&'static str, Value)> {
                 schema_url: BACKUP_RESTORE_SCHEMA_URL.to_owned(),
                 path: REPO.to_owned(),
                 backup: "proj--anon/aborted".to_owned(),
-                kept: "main/kept-before-restore-999999999999".to_owned(),
+                kept: None,
                 wrote: vec!["a.txt".to_owned(), "b.txt".to_owned()],
                 left: Vec::new(),
                 detached_at: Some(
@@ -838,8 +838,6 @@ fn doctor_corpus_supplement() -> (Vec<CheckViolation>, Vec<Issue>) {
             op: None,
             failed: (operation == repoweave::vcs::Operation::BringUp)
                 .then(|| "error: unable to unlink old 'a.txt'".into()),
-            restoring: (operation == repoweave::vcs::Operation::RestoreBackup)
-                .then(|| repoweave::vcs::BackupName::new("main/kept-before-restore-0123")),
         }
     }));
     violations.extend(
@@ -1739,16 +1737,11 @@ fn status_corpus() -> Vec<(&'static str, Value)> {
                     says: "a commit write by process 4242 is running in /w/github/owner/repo; \
                                run this again when it ends"
                         .into(),
-                    restoring: None,
                 },
                 repoweave::status::CheckoutHold {
                     absolute_path: WirePath::of(Path::new("/w/github/owner/repo")),
                     state: "interrupted".into(),
                     says: "a restore-backup write was cut short there".into(),
-                    restoring: Some(repoweave::check::RestoringRestorePoint {
-                        path: "github/owner/repo".into(),
-                        restore_point: "main/kept-before-restore-0123".into(),
-                    }),
                 }],
                     unread: [
                         repoweave::status::Reading::BranchRecords,
