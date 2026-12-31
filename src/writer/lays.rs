@@ -202,7 +202,8 @@ impl Run<'_, '_> {
         for aside in free {
             if !matches!(disk::exists(&aside.dir), Ok(false)) {
                 self.clear_aside(&aside);
-                is_all &= matches!(disk::exists(&aside.new_texts()), Ok(false));
+                let mut laid = [aside.new_texts(), aside.going()].into_iter();
+                is_all &= laid.all(|laid| matches!(disk::exists(&laid), Ok(false)));
             }
         }
         is_all
@@ -350,6 +351,39 @@ mod tests {
             assert_eq!(beside, Vec::<PathBuf>::new(), "{at}");
             assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
         }
+    }
+
+    /// The first try has the store forget the checkout, and nothing leads to it then.
+    #[cfg(unix)]
+    #[test]
+    fn what_could_not_be_deleted_of_a_killed_run_keeps_its_note_until_it_can() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |at: &Path, mode| {
+            std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let (_dir, weave) = made();
+        let plan = makes(&weave, "../beside", &["b"]);
+        cut_short(&weave, &plan, "have it whole", 1);
+        let aside = asides_in(weave.dir.parent().unwrap()).remove(0);
+        let going = aside.join("going");
+        let closes = Before(|of: &str| {
+            if of == "delete the checkout" {
+                mode(&going, 0o500);
+            }
+        });
+        let next = only_a_file(&weave);
+        let writer = weave.watched(&closes);
+        writer.write(&next, &weave.typed("write")).this.unwrap();
+        if !going.exists() {
+            return crate::report_skip("this user deletes in a folder closed to writing");
+        }
+        assert_eq!(waiting(&weave), 0);
+        write(&weave, &makes(&weave, "else/where", &["keeps"]));
+        assert_eq!(notes(&weave).len(), 1);
+        mode(&going, 0o700);
+        write(&weave, &makes(&weave, "else/there", &["keeps"]));
+        assert_eq!(notes(&weave), Vec::<PathBuf>::new());
+        assert!(!aside.exists());
     }
 
     #[test]
