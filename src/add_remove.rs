@@ -22,7 +22,7 @@ use crate::registry::{
 use crate::setter::{has_its_role, Carries, Declared, Edit, Listed, Relocks};
 use crate::vcs::{
     vcs_for, CloneCheckout, CommitId, EphemeralRefName, On, RemoteHandle, TrackingRef, UrlRemote,
-    Vcs, WriteBit,
+    Vcs,
 };
 use crate::views::Views;
 use crate::whose::change::{BranchAt, CheckoutAt, Leaving, RefAt, StoreAt};
@@ -699,10 +699,7 @@ impl<'a> Adding<'a> {
         Ok(NewCheckout {
             at: CheckoutAt(self.ctx.active_path().join(self.member.as_path())),
             on,
-            bit: match role {
-                Role::Reference => WriteBit::ReadOnly,
-                _ => WriteBit::Writable,
-            },
+            bit: crate::settle::bit_of(role),
             submodules: self.recurses() == SubmoduleRecursion::Recurse,
         })
     }

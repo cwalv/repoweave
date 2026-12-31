@@ -21,7 +21,7 @@ use crate::open_entries::{not_written, tell_all_ended, tell_hooks, tell_left, te
 use crate::path_spelling::shell_word;
 use crate::plan::afterwards::Does;
 use crate::plan::snapshot::Snapshot;
-use crate::plan::{Commit, Draft, HeadAt, Left, Planned};
+use crate::plan::{Commit, Draft, HeadAt, Planned};
 use crate::skipped::{SkipReason, SkippedEffect};
 use crate::tree_path::TreePath;
 use crate::uncommitted::DriftReading;
@@ -129,8 +129,6 @@ pub(crate) struct Written<T> {
     pub(crate) came: T,
     pub(crate) ended: Option<Ended>,
     pub(crate) goes_on: Option<GoesOn>,
-    /// What the plan did without.
-    pub(crate) left: Vec<Left>,
 }
 
 /// Make the change that `setter` answers in the project of `ctx`, whole or not
@@ -197,7 +195,6 @@ pub(crate) fn set_each_with_tools(
         came: mut first,
         ended,
         goes_on,
-        ..
     } = projects.writes(typed, &|_| Step::BeforeTools(&tools), None, setter)?;
     let mut all_ran = Vec::new();
     for (first, project) in first.iter_mut().zip(&projects.0) {
@@ -443,10 +440,12 @@ impl<'a> Projects<'a> {
         };
         let written = written(&writer, &typed, look);
         let written = written.map_err(|why| ledgers.why_stopped(why))?;
-        for (at, files) in written.ended.iter().flat_map(|ended| &ended.placed) {
-            eprintln!("Created the checkout at {at} ({files})");
+        if let Some(ended) = &written.ended {
+            for (at, files) in &ended.placed {
+                eprintln!("Created the checkout at {at} ({files})");
+            }
+            ended.left.iter().for_each(tell_stays);
         }
-        written.left.iter().for_each(tell_stays);
         Ok(written)
     }
 
@@ -645,7 +644,6 @@ pub(crate) fn written<T>(
                 came,
                 ended,
                 goes_on: went.goes_on,
-                left: went.left,
             })
         }
         (Ok(_), _) => Err(crate::untokened!(

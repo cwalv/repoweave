@@ -2192,12 +2192,7 @@ fn compute_owned_set(
     project: &ProjectName,
     manifest: &Manifest,
 ) -> std::collections::BTreeMap<String, SurfacedEntry> {
-    compute_owned_set_in(
-        &WorkspaceSession::new(root),
-        project,
-        manifest,
-        &|_| false,
-    )
+    compute_owned_set_in(&WorkspaceSession::new(root), project, manifest, &|_| false)
 }
 
 /// `is_written` says whether a file that isn't there yet comes with this.
@@ -2320,7 +2315,7 @@ pub(crate) fn surfaced_by(
     project: &ProjectName,
     manifest: &Manifest,
 ) -> std::collections::BTreeMap<String, SurfacedAuthor> {
-    let owned = compute_owned_set_in(session, project, manifest).into_iter();
+    let owned = compute_owned_set_in(session, project, manifest, &|_| false).into_iter();
     owned.map(|(name, entry)| (name, entry.author)).collect()
 }
 
