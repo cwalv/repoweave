@@ -339,7 +339,7 @@ pub(crate) fn told_from_a_persons(
 /// contract pinned by `doctor_workweave_content_fix_isolation_test`.
 ///
 /// **Install hooks run**, unlike the workweave-flavored
-/// [`activate_workweave_intent`]. A `generated_files()` lockfile has no other
+/// [`workweave_intent`]. A `generated_files()` lockfile has no other
 /// author — only `cargo generate-lockfile` / `npm install` / `uv sync`
 /// produce one, so a hook-suppressed `--fix` reports the lock as regenerable
 /// and then leaves it missing. Hooks only fire when doctor already found
@@ -1035,7 +1035,7 @@ impl ActivationFailure {
 }
 
 /// Intent-mode activation for the checkout `ctx` resolved —
-/// [`activate_workweave_intent`] inside a workweave, [`activate_intent`] at
+/// [`workweave_intent`] inside a workweave, [`activate_intent`] at
 /// primary — reporting how far it got when it fails.
 pub(crate) fn activate_intent_for(
     project: &ProjectName,
@@ -3292,7 +3292,7 @@ impl ForeignLink {
 /// the same per-integration predicate, so the two surfacings cannot diverge.
 ///
 /// `root` is the weave the caller operated on (primary or a workweave), matching
-/// [`activate_intent`] / [`activate_workweave_intent`]. Reports only — nothing
+/// [`activate_intent`]. Reports only — nothing
 /// here refuses or repairs.
 pub fn member_incompatibilities(
     root: &Path,
