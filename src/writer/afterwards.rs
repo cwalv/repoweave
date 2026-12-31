@@ -490,8 +490,9 @@ impl Run<'_, '_> {
         let asides = self.asides_with_more(entry);
         self.do_the_rest(entry, ended)?;
         self.delete_clones(entry, &mut ended.still_aside)?;
-        let has_theirs =
-            |aside: &&Aside| (ended.still_aside.iter()).any(|at| at.starts_with(&aside.dir));
+        let has_theirs = |aside: &&Aside| {
+            (ended.still_aside.iter()).any(|at| at.strip_prefix(&aside.dir).is_ok())
+        };
         for aside in asides.iter().filter(|aside| !has_theirs(aside)) {
             self.remove_if_ours(aside);
         }

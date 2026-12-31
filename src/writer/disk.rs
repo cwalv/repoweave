@@ -288,8 +288,9 @@ pub(super) fn clear_above(_: &Numbered, at: &Path, count: usize) {
 
 fn remove_empty<'p>(folders: impl Iterator<Item = &'p Path>) {
     for folder in folders {
-        if std::fs::remove_dir(folder).is_err() {
-            break;
+        match std::fs::remove_dir(folder) {
+            Err(e) if e.kind() != ErrorKind::NotFound => break,
+            _ => {}
         }
     }
 }

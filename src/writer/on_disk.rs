@@ -1623,6 +1623,7 @@ next = 0
                     "goes",
                     "keeps",
                     "c",
+                    "seat-of-its-own/github/two/own",
                 ] {
                     if self.store(clone).0.exists() {
                         now.tip(&self.branch(clone, "next"))?;

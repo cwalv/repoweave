@@ -2,8 +2,8 @@
 //! each that takes something away in it has the folders above go along, the root the
 //! last of them, as far as nothing is left in them.
 
+use super::snapshot::place_of;
 use super::Change;
-use crate::path_spelling::CanonicalPath;
 use std::path::{Path, PathBuf};
 
 /// Every place in the weave's folders that `change` leaves or comes to.
@@ -50,6 +50,7 @@ pub(super) fn goes_along<C>(root: &Path, changes: &mut [Change<C>]) -> Result<()
     let said = root.display();
     let disk = |at: &Path| match crate::liveness::identity_at(at) {
         Ok(it) => Ok(it.map(|(disk, _)| disk)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("{}: {e:#}", at.display())),
     };
     let above = root
@@ -61,12 +62,11 @@ pub(super) fn goes_along<C>(root: &Path, changes: &mut [Change<C>]) -> Result<()
             "{said} is on another disk than the folder it's in, and none of it can be put aside there"
         ));
     }
-    let own = CanonicalPath::of(root);
     let mut takes_any = false;
     for change in changes {
-        let is_in_it = |at: &PathBuf| own.contains(&CanonicalPath::of(at));
-        let places = places(change);
-        let Some(at) = places.iter().find(|at| is_in_it(at)) else {
+        // A link in it is in it, wherever that leads.
+        let mut places = places(change).into_iter().map(|at| place_of(&at));
+        let Some(at) = places.find(|at| at.strip_prefix(root).is_ok()) else {
             continue;
         };
         let above = at.ancestors().skip(1);
