@@ -129,8 +129,8 @@ pub(super) mod tests {
     fn a_root_goes_with_the_last_thing_in_it() {
         let (_dir, weave) = ready();
         let ended = written(&weave, &plan(&weave), |_| {});
-        assert!(!root(&weave).exists());
         assert_eq!(names(&ended), Vec::<String>::new());
+        assert!(!root(&weave).exists());
     }
 
     #[test]
