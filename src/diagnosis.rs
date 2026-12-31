@@ -1451,6 +1451,7 @@ impl State {
                 refused_by: &[
                     By("push"),
                     When("update", "for a member it would align"),
+                    When("switch", "for a member it would move onto that branch"),
                     Meets(&["status"], "reports it"),
                 ],
                 offers: &[Form::StopTakingIn],
@@ -1528,7 +1529,7 @@ impl State {
                          naming `rwv fetch`",
                     ),
                     Meets(
-                        &["clone", "update", "pull"],
+                        &["clone", "update", "pull", "switch"],
                         "does not refuse: it completes, lists the member and exits with status 3",
                     ),
                     When("cherry-pick", "for a pin the ported commit or its parent holds"),

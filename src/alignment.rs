@@ -2192,6 +2192,17 @@ impl Aligner {
         Ok(())
     }
 
+    /// [`Self::report_record_change`] for a run that stores the new record:
+    /// the change as a fact, then that it is accepted.
+    pub fn report_accepted_record_change(
+        &self,
+        views: &crate::views::Views,
+        verb: &'static str,
+    ) -> anyhow::Result<()> {
+        eprint!("{}", self.record_change(views, verb, true)?);
+        Ok(())
+    }
+
     /// The `record changed` line for the checked-out branch as `verb` reports it,
     /// which refuses nothing; empty where there is none. A run that stores the new
     /// record has the change as a fact, and then that it is accepted.

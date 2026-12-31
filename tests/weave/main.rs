@@ -69,6 +69,7 @@ mod submodule_recurse_setting_test;
 mod submodule_standing_test;
 mod submodule_update_test;
 mod swapped_checkout_removal_test;
+mod switch_whole_test;
 mod symlinked_root_identity_test;
 mod trash_test;
 mod weave_moved_test;

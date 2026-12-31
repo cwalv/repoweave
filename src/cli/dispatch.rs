@@ -791,6 +791,7 @@ fn leaves_work_where_something_stays(command: Option<&Commands>) -> bool {
     match command {
         Some(Commands::Member { .. })
         | Some(Commands::Materialize { .. })
+        | Some(Commands::Switch { .. })
         | Some(Commands::Branch {
             action: BranchAction::Create { .. } | BranchAction::SetMode { .. },
         }) => true,

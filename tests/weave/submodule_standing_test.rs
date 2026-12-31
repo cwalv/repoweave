@@ -654,6 +654,18 @@ fn an_ignored_file_the_recorded_commit_lacks_does_not_hold_a_submodule() {
 }
 
 #[test]
+fn a_switch_fills_the_submodule_of_a_member_that_stands_and_lacks_its_files() {
+    let seat = seat();
+    let one = seat.app.join(ONE);
+    git(&seat.app, &["submodule", "deinit", ONE]);
+    assert!(!one.join("lib.txt").exists());
+
+    let said = rwv(&seat.workweave(), &["switch", "--detach", "HEAD"]);
+
+    assert!(one.join("lib.txt").exists(), "{said}");
+}
+
+#[test]
 fn a_landing_leaves_the_targets_submodule_whose_ignored_file_it_would_overwrite() {
     let seat = seat();
     let lib = upstream_lib(&seat.weave);

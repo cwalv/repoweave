@@ -6,45 +6,45 @@ use std::path::{Path, PathBuf};
 use crate::common;
 use common::{cli::describe, git_in};
 
-const PROJECT: &str = "p";
-const APP: &str = "github/o/app";
-const LIB: &str = "github/o/lib";
+pub(super) const PROJECT: &str = "p";
+pub(super) const APP: &str = "github/o/app";
+pub(super) const LIB: &str = "github/o/lib";
 const OWN: &str = "what a person keeps out of git\n";
 
-struct Weave {
+pub(super) struct Weave {
     _of: common::PushWorkspace,
-    at: PathBuf,
+    pub(super) at: PathBuf,
 }
 
 impl Weave {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let of = common::build_workspace(PROJECT, &[(APP, "owned"), (LIB, "owned")]);
         let at = of.workspace.clone();
         Self { _of: of, at }
     }
 
-    fn project(&self) -> PathBuf {
+    pub(super) fn project(&self) -> PathBuf {
         self.at.join("projects").join(PROJECT)
     }
 
-    fn lib(&self) -> PathBuf {
+    pub(super) fn lib(&self) -> PathBuf {
         self.at.join(LIB)
     }
 
-    fn run(&self, args: &[&str]) -> std::process::Output {
+    pub(super) fn run(&self, args: &[&str]) -> std::process::Output {
         let mut rwv = common::rwv();
         rwv.args(args).current_dir(&self.at).output().unwrap()
     }
 
     #[track_caller]
-    fn done(&self, args: &[&str]) -> String {
+    pub(super) fn done(&self, args: &[&str]) -> String {
         let out = self.run(args);
         assert!(out.status.success(), "rwv {args:?}: {}", describe(&out));
         describe(&out)
     }
 
     /// The branch that each checkout is on.
-    fn on(&self) -> [String; 3] {
+    pub(super) fn on(&self) -> [String; 3] {
         [self.project(), self.at.join(APP), self.lib()]
             .map(|dir| git_in(dir, &["branch", "--show-current"]))
     }
@@ -100,18 +100,33 @@ impl Weave {
         pin
     }
 
-    fn goes_into(&mut self, workweave: &str) {
+    pub(super) fn goes_into(&mut self, workweave: &str) {
         let container = self.at.with_file_name(".workweaves");
         self.at = container.join(format!("{PROJECT}--{workweave}"));
     }
 
-    fn has_lib_with(&self, was: &str, is: &str) {
+    pub(super) fn has_lib_with(&self, was: &str, is: &str) {
         let at = self.project().join("rwv.toml");
         let text = std::fs::read_to_string(&at).unwrap();
         let (before, of_lib) = text.split_once(LIB).unwrap();
         let of_lib = of_lib.replacen(was, is, 1);
         std::fs::write(&at, format!("{before}{LIB}{of_lib}")).unwrap();
         git_in(self.project(), &["commit", "-qam", is]);
+    }
+
+    /// The branch checked out pins the second member at a commit that no repository
+    /// has, which is answered.
+    pub(super) fn pins_lib_at_nobodys_commit(&self) -> String {
+        let lock = self.project().join("rwv.lock");
+        let text = std::fs::read_to_string(&lock).unwrap();
+        let pin = git_in(self.lib(), &["rev-parse", "HEAD"]);
+        let nobodys = "5".repeat(pin.len());
+        let (before, of_lib) = text.split_once(LIB).unwrap();
+        let of_lib = of_lib.replacen(&pin, &nobodys, 1);
+        // raw lock bytes: one pin of a lock that rwv wrote is another, and all else stays.
+        std::fs::write(&lock, format!("{before}{LIB}{of_lib}")).unwrap();
+        git_in(self.project(), &["commit", "-qam", "a pin of nobody's"]);
+        nobodys
     }
 
     /// The second member declares `dev`.
@@ -124,7 +139,7 @@ fn git_out(dir: &Path, args: &[&str]) -> std::process::Output {
     common::git().args(args).current_dir(dir).output().unwrap()
 }
 
-fn write(dir: &Path, file: &str, text: &str) {
+pub(super) fn write(dir: &Path, file: &str, text: &str) {
     std::fs::write(dir.join(file), text).unwrap();
 }
 
@@ -146,7 +161,7 @@ fn holds(dir: &Path, text: &str) -> bool {
 }
 
 #[cfg(unix)]
-fn killed_once_a_branch_moved_in(weave: &Weave, dir: &Path, args: &[&str]) {
+pub(super) fn killed_once_a_branch_moved_in(weave: &Weave, dir: &Path, args: &[&str]) {
     use std::os::unix::process::ExitStatusExt;
     let gits_parent = "\"$(ps -o ppid= -p $PPID | tr -d ' ')\"";
     let kills = common::ends_its_own::ends_its_own(gits_parent, "rwv");
@@ -295,15 +310,7 @@ fn a_pin_that_nobody_has_refuses_before_anything_is_made() {
     let mut weave = Weave::new();
     weave.done(&["workweave", "create", "w"]);
     weave.goes_into("w");
-    let lock = weave.project().join("rwv.lock");
-    let text = std::fs::read_to_string(&lock).unwrap();
-    let pin = git_in(weave.lib(), &["rev-parse", "HEAD"]);
-    let nobodys = "5".repeat(pin.len());
-    let (before, of_lib) = text.split_once(LIB).unwrap();
-    let of_lib = of_lib.replacen(&pin, &nobodys, 1);
-    // raw lock bytes: one pin of a lock that rwv wrote is another, and all else stays.
-    std::fs::write(&lock, format!("{before}{LIB}{of_lib}")).unwrap();
-    git_in(weave.project(), &["commit", "-qam", "a pin of nobody's"]);
+    let nobodys = weave.pins_lib_at_nobodys_commit();
 
     let out = weave.run(&["branch", "create", "feat"]);
 

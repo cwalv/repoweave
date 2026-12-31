@@ -703,10 +703,10 @@ fn update_members_for(
     }
     let accepting =
         aligned.failures.is_empty() && created.is_ok() && !left && selection.stores_state();
-    eprint!(
-        "{}",
-        aligner.record_change(views, flavor.verb, accepting)?
-    );
+    match accepting {
+        true => aligner.report_accepted_record_change(views, flavor.verb)?,
+        false => aligner.report_record_change(views, flavor.verb)?,
+    }
     if accepting {
         let manifest = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
         let standing = crate::entry_report::report(

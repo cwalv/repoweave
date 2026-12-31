@@ -282,8 +282,9 @@ one unit.
 Puts the project repo on a weave branch, or detaches it at a revision, and
 aligns every member to it.
 
-- *Cross-repo ordering?* Yes — the project branch first, since its lock and
-  manifest decide where each member goes.
+- *Cross-repo ordering?* Yes — the lock and manifest of the branch it goes to
+  decide where each member goes, and the project repo and the members move
+  together or not at all.
 - *rwv-owned state?* The record and the workspace state are read and written.
 
 Pass.

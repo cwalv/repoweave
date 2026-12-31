@@ -2,9 +2,7 @@
 //! checkout, each member's, and what the workspace notes of them.
 
 use crate::alignment::planned::{keeps_alone, Came as MembersCame, Room, Stands};
-use crate::alignment::{
-    pin_of, Accounting, Aligner, Member, Pin, SeenRecord, WorkspaceState,
-};
+use crate::alignment::{pin_of, Accounting, Aligner, Member, Pin, SeenRecord, WorkspaceState};
 use crate::diagnosis::Report;
 use crate::entry_report::{self, Standing};
 use crate::git::kept_texts;
@@ -299,10 +297,14 @@ impl Moves<'_> {
         members: Members,
     ) -> anyhow::Result<Came> {
         let Members {
-            aligner,
+            mut aligner,
             stand,
             mut came,
         } = members;
+        let is_new = onto.writes_record && matches!(onto.of_project.on, Some(PutOn::New(..)));
+        if let (true, Some((branch, _))) = (is_new, onto.branch) {
+            aligner.state.stored.remove(branch.as_str());
+        }
         came.members.brought = self.leads_the_project(views, (asking, draft), &onto.of_project)?;
         let of = (&aligner, self.project);
         for stands in &stand {
@@ -452,11 +454,7 @@ fn stays(path: &RepoPath, why: String) -> String {
 
 /// The state of the workspace once it is there, `None` where the one it has can't be
 /// read and not every member comes along.
-fn next_state(mut aligner: Aligner, onto: &Onto<'_>, came: &Came) -> Option<WorkspaceState> {
-    let is_new = onto.writes_record && matches!(onto.of_project.on, Some(PutOn::New(..)));
-    if let (true, Some((branch, _))) = (is_new, onto.branch) {
-        aligner.state.stored.remove(branch.as_str());
-    }
+fn next_state(aligner: Aligner, onto: &Onto<'_>, came: &Came) -> Option<WorkspaceState> {
     if came.is_whole() || onto.branch.is_none() {
         return Some(aligner.next_state_storing(onto.manifest, came.entries.store));
     }

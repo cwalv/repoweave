@@ -35,9 +35,13 @@ Every repo it would move is judged before anything moves, and every refusal is
 reported together. The project repo moves as the VCS moves it, carrying edits
 the move does not overwrite; a member that holds edits moves the same way.
 
-A switch, detach or advance that an earlier `rwv switch` or `rwv update` left
-cut short by a kill is finished first, in each repo this run moves. Any other
-interrupted write there refuses, naming the verb that finishes it.
+The project repo, every member and what the workspace records of them move
+together: a switch that is killed or fails on the way is finished or taken back
+whole by the next command, which says so. Members with no checkout yet, and a
+submodule whose files or commit have to be fetched, follow once the rest is done.
+
+An interrupted write of another kind in the project repo or a member refuses,
+naming the verb that finishes it.
 
 - a branch checked out in another workspace is refused (`checkout`), naming the
   workspace and `rwv switch` there, or `rwv workweave delete`; `--detach <rev>`
@@ -56,6 +60,14 @@ interrupted write there refuses, naming the verb that finishes it.
 - a member that cannot move is refused as `alignment` reports it: commits it
   would leave on no other branch (`on branch with stray commits`), a detached
   HEAD holding unpushed commits
+- a member that would have to go to a branch that takes in from a branch of
+  another name is refused (`push-branch` `foreign upstream`). One that is on that
+  branch already stays there and is named, and the exit is 3
+- in a primary that presents another project, a member both list is refused where
+  it would have to move
+- in a workweave, a pin that the member's clone lacks is fetched first; where no
+  remote has it, the switch refuses. A primary fetches nothing: the member stays
+  where it is and is named with the line that fetches the pin, and the exit is 3
 - a project `rwv.lock`, in the project repo or on the branch it switches to,
   that does not parse is refused (`unparseable-project` `malformed`), naming the
   file and what mends it; nothing moves
@@ -91,15 +103,20 @@ Run `rwv switch --help` for the full clap surface.
 
 ## Output
 
-`switched to <W>` after the project repo moved, then the alignment `update` reports, under the
-`rwv switch` prefix: `moved from <branch>`, `checkout` facts, and each member
-left where it was with its choices. `--detach` prints `detached at <rev>`.
+`switched to <W>` once the project repo and the members have moved, then the alignment
+`update` reports, under the `rwv switch` prefix: `moved from <branch>`, `checkout` facts, and
+each member left where it was with its choices. `--detach` prints `detached at <rev>`. A record
+of `<W>` that changed since this workspace last had it checked out is told, and so is each
+`rwv.toml` entry whose change is not yet published.
 
 ## Exit codes
 
 - `0` — the workspace is on the branch (or detached) and the members are aligned.
-- `3` — the same, in a workweave, but for a member with something else in the place of
-  its checkout, as `rwv explain update` lists; the output names it and what to do.
+- `3` — the same, but for a member that stays as it is, which the output names with what
+  to do: one with something else in the place of its checkout in a workweave, as
+  `rwv explain update` lists, one at another commit than a pin its clone lacks, one on a
+  branch that takes in from another name, a submodule that can't follow, or a
+  `post-checkout` hook that failed.
 - non-zero — a refusal, listing every repo judged, or a branch whose `rwv.toml`
   needs `rwv doctor --migrate` before its members can move.
 

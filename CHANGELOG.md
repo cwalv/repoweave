@@ -43,6 +43,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv branch create`: 3 where a member stays because the branch it declares takes in from one of another name; it was 1, with the new branch made all the same.
 - `rwv branch set-mode`: 3 where a member stays, for an edit or a commit of its own; the record is written and the output names the member. It was 0.
 - `rwv member pin` and `rwv member set-branch`: 3 where the member stays because its branch takes in from one of another name; the pin is written. It was 0.
+- `rwv switch`: 3 where a member is on a branch that takes in from one of another name; it was 1, with the project and the other members moved all the same. 3 where a pin isn't in a member's clone in the primary; it was 0. 3 where a `post-checkout` hook fails, with everything moved; it was 1, with the rest left where it was.
 - `rwv doctor --fix`: 1 while a link stands in the place of a member's checkout; it was 0 after taking the link away.
 - `rwv workweave create`, with the name of a workweave whose folder was deleted by hand: 0, with the workweave back; it was 1.
 - `rwv workweave create`: 3 where a `post-checkout` hook fails; the workweave stands. It was 1, with no workweave.
@@ -161,6 +162,23 @@ In a workweave, a commit that `rwv.lock` pins and no clone here has is fetched f
 where nobody gives it, nothing is made; the branch stood there before the error came. A
 project that the weave doesn't present, and that shares a member with the one it does, is
 refused before anything is made too.
+
+### Changed: `rwv switch` moves the project and every member together or not at all
+
+The project repo went to the branch first and each member after it, so a kill or a failure in
+between left the project on the new branch with members on the old one. Now they come together
+or not at all, `--detach` too. If it's killed in the middle, the next `rwv` command that writes
+there finishes it or takes it back, and says so. "switched to" is printed once everything has
+moved.
+
+In a workweave, a commit that `rwv.lock` pins and no clone here has is fetched before anything
+moves, and where nobody gives it, the switch refuses; the project had moved by then. The switch
+also refuses before anything moves, where the project had moved already, over a member that the
+project the weave presents lists too, and over one that would have to go to a branch that takes
+in from a branch of another name.
+
+`rwv branch create --at` onto a commit where a member is a `reference`, or no longer one, left
+the write permissions of that member's files as they were. They follow the role now.
 
 ### Changed: `rwv branch set-history`, `rwv workweave set-link`, `set-copy`, `set-disposable` and `set-default-create-basedir` write all of their change or none
 
