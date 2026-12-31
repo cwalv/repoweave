@@ -276,10 +276,15 @@ fn create_under_autocrlf_leaves_the_seat_clean() {
     );
     assert_eq!(status, "", "{report}");
 
-    let lf = String::from_utf8(lock).unwrap().replace("\r\n", "\n");
-    std::fs::write(&lock_path, lf).unwrap();
+    common::write_executable(
+        &weave.tmp.path().join("bin/cargo"),
+        "#!/bin/sh\n[ \"$1\" = fetch ] || exit 0\nlf=$(tr -d '\\r' < Cargo.lock)\nprintf '%s\\n' \
+         \"$lf\" > Cargo.lock\n",
+    );
     let report = weave.rwv(&["-C", &weave.seat_project().to_string_lossy(), "materialize"]);
 
+    let lf = std::fs::read_to_string(&lock_path).unwrap();
+    assert_eq!(lf, String::from_utf8(lock).unwrap().replace("\r\n", "\n"));
     assert_eq!(
         common::git_in(weave.seat_project(), &["status", "--porcelain"]),
         "",

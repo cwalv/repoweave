@@ -631,16 +631,15 @@ impl<'a> Presenting<'a> {
     /// Say how a changed lock comes back where its tool made another of it, and have
     /// the index take one along that is another by nothing but its line ends.
     fn compares_locks(&self, look: &mut Look) {
-        if look.before_tools.is_empty() {
-            return;
-        }
         let dir = &self.project.at.0;
-        let mut changed = look.before_tools.iter().filter(|stood| stood.was_changed);
-        let is_another = changed.any(|stood| {
+        look.before_tools.retain(|stood| {
             let now = std::fs::read(dir.join(native_relative(stood.lock)));
             now.ok() != stood.text
         });
-        if is_another {
+        if look.before_tools.is_empty() {
+            return;
+        }
+        if look.before_tools.iter().any(|stood| stood.was_changed) {
             let kept = look.authored.kept_before_tools.take();
             look.authored.told.extend(kept);
         }
