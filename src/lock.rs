@@ -11,7 +11,7 @@ use crate::pins::{Following, OffPin};
 use crate::repin::{pins_of, Naming};
 use crate::selector::RepoFilter;
 use crate::uncommitted::{Counting, JudgedCheckout};
-use crate::vcs::{project_vcs, vcs_for, CommitId, On, Relation, ResolvedRevisionId, Spelled, Vcs};
+use crate::vcs::{project_vcs, vcs_for, CommitId, On, Relation, ResolvedRevisionId, Vcs};
 use crate::whose::facts::Digest;
 use crate::whose::parts::ProjectFiles;
 use crate::whose::pins::{doubts, Pins, Whose};
@@ -1326,10 +1326,6 @@ pub(crate) fn judged(
     });
     let taken_in = uncommitted.iter().filter(|_| commits);
     let mut whose = pins.each(acting.chain(taken_in))?;
-    let checkout_of = |path: &RepoPath| {
-        let (primary, workweave) = (ctx.primary_path(), workweave_dir.as_deref());
-        crate::workspace::member_checkout_dir(path, primary, workweave)
-    };
     let missing = |path: &RepoPath| {
         format!(
             "{path}: clone missing on disk; run `rwv update` to re-materialize it, then re-run \
@@ -1340,7 +1336,7 @@ pub(crate) fn judged(
     let mut failures: Vec<String> = Vec::new();
     for path in added {
         let entry = manifest.get_entry(path).expect("the manifest lists it");
-        let checkout = checkout_of(path);
+        let checkout = ctx.checkout_of(path);
         if !checkout.path().exists() {
             let is_judged = relocking.acting.matches(path, entry.role);
             failures.extend((!is_judged).then(|| missing(path)));
@@ -1371,7 +1367,7 @@ pub(crate) fn judged(
         if skipping.is_some_and(|skipping| skipping.contains(path)) {
             continue;
         }
-        let checkout = checkout_of(path);
+        let checkout = ctx.checkout_of(path);
         if !checkout.path().exists() {
             failures.push(missing(path));
             continue;
@@ -1581,19 +1577,13 @@ fn report_recorded(
             ),
             How::Forward => {
                 let vcs = vcs_for(one.vcs_type);
-                let Some(was) = one.was.as_ref().and_then(|was| {
-                    views
-                        .handle(&*vcs, &one.dir)
-                        .ok()?
-                        .resolve_spelled(&Spelled::in_lock(was.as_str()))
-                        .ok()?
-                }) else {
+                let Some(was) = &one.was else {
                     continue;
                 };
                 let Ok(unpushed) = views.store_handle(&*vcs, &one.dir).and_then(|store| {
                     let range = views
                         .store(&*vcs, &one.dir)?
-                        .unpushed_beyond(one.to.id(), was.id());
+                        .unpushed_beyond(one.to.id(), was);
                     store.history().commits(&range)
                 }) else {
                     continue;
@@ -1602,21 +1592,17 @@ fn report_recorded(
                     continue;
                 }
                 let live = live.get_or_insert_with(|| {
-                    crate::pins::live_pins_sharing(
-                        views,
-                        ctx.primary_path(),
+                    let primary = ctx.primary_path();
+                    let mut others = crate::shared_members::projects_sharing(
+                        primary,
                         ctx.active_path(),
                         project,
-                    )
-                    .unwrap_or_default()
+                    );
+                    others.retain(|other| other != project);
+                    crate::pins::live_pins_of(views, primary, &others).unwrap_or_default()
                 });
-                let others: BTreeSet<String> = live
-                    .get(path)
-                    .into_iter()
-                    .flatten()
-                    .filter(|pin| &pin.project != project)
-                    .map(|pin| pin.project.to_string())
-                    .collect();
+                let others = live.get(path).into_iter().flatten();
+                let others: BTreeSet<String> = others.map(|pin| pin.project.to_string()).collect();
                 if others.is_empty() {
                     continue;
                 }
@@ -1624,7 +1610,7 @@ fn report_recorded(
                     "rwv {verb}: {path}: pins {} unpushed commit(s) beyond {}, which the lock \
                      of project {} does not pin: {}",
                     unpushed.len(),
-                    was.id().short(),
+                    was.short(),
                     others.into_iter().collect::<Vec<_>>().join(", "),
                     unpushed
                         .iter()

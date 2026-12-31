@@ -617,11 +617,17 @@ impl History for GitHistory {
         if a == b {
             return Ok(Relation::Same);
         }
-        self.remembered(
+        let is_turned = b < a;
+        let (one, other) = if is_turned { (b, a) } else { (a, b) };
+        let relation = self.remembered(
             |m| &mut m.relations,
-            (a.clone(), b.clone()),
-            || self.read_relation(a, b),
-        )
+            (one.clone(), other.clone()),
+            || self.read_relation(one, other),
+        )?;
+        Ok(match is_turned {
+            true => relation.from_the_other(),
+            false => relation,
+        })
     }
 
     fn merge_bases(&self, a: &CommitId, b: &CommitId) -> Result<Vec<CommitId>, VcsError> {
@@ -1139,7 +1145,8 @@ mod tests {
         let base = commit(&dir, "f", "1", "base");
         let tip = commit(&dir, "f", "2", "tip");
         let history = GitHistory::new(&dir, &dir.join(".git"));
-        history.relation(&tip, &base).unwrap();
+        assert_eq!(history.relation(&tip, &base).unwrap(), Relation::Ahead(1));
+        assert_eq!(history.relation(&base, &tip).unwrap(), Relation::Behind(1));
         assert_eq!(history.memo.lock().unwrap().relations.len(), 1);
         let shallow = tmp.path().join("shallow");
         git(

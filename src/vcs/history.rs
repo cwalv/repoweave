@@ -124,6 +124,19 @@ pub enum Relation {
 }
 
 impl Relation {
+    /// How the other stands to this one.
+    pub fn from_the_other(self) -> Self {
+        match self {
+            Self::Ahead(by) => Self::Behind(by),
+            Self::Behind(by) => Self::Ahead(by),
+            Self::Diverged { ahead, behind } => Self::Diverged {
+                ahead: behind,
+                behind: ahead,
+            },
+            Self::Same | Self::Unrelated => self,
+        }
+    }
+
     /// Whether every commit of the other is in this one's history.
     pub fn contains_other(self) -> bool {
         matches!(self, Relation::Same | Relation::Ahead(_))

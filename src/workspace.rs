@@ -2050,6 +2050,15 @@ impl WorkspaceContext {
         self.primary_root.as_path()
     }
 
+    /// Where this workspace has `member`, be a checkout there or not.
+    pub(crate) fn checkout_of(&self, member: &RepoPath) -> MemberCheckout {
+        let workweave = match &self.checkout {
+            Checkout::Workweave { dir, .. } => Some(dir.as_path()),
+            Checkout::Primary { .. } => None,
+        };
+        member_checkout_dir(member, self.primary_path(), workweave)
+    }
+
     /// The root of the weave this workspace is of.
     pub fn weave_root(&self) -> WeaveRoot {
         WeaveRoot(self.primary_root.clone())

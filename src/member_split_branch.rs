@@ -202,7 +202,6 @@ fn survey(
     if sharing.is_empty() {
         return Ok(found);
     }
-    let (_, workweave_dir) = crate::lock::scope(ctx)?;
     let live = crate::pins::live_pins_sharing(
         views,
         ctx.primary_path(),
@@ -210,8 +209,7 @@ fn survey(
         &aligner.project,
     )?;
     for (member, entry) in sharing {
-        let (primary, workweave) = (ctx.primary_path(), workweave_dir.as_deref());
-        let checkout = crate::workspace::member_checkout_dir(member, primary, workweave);
+        let checkout = ctx.checkout_of(member);
         let dir = checkout.path();
         let vcs = vcs_for(entry.vcs_type);
         let crate::alignment::Pin::At(pin) =
@@ -310,7 +308,7 @@ pub fn run(
         }
     }
     let project_vcs = crate::vcs::project_vcs();
-    let committed = committed_lock(project_vcs.as_ref(), views, &loaded.project_dir);
+    let committed = crate::lock::committed_lock(project_vcs.as_ref(), views, &loaded.project_dir);
     let lock = committed.as_ref().or(loaded.old.as_ref());
     let of = (&loaded.manifest, lock);
     let selects = |member: &RepoPath, _| named.contains(member);
@@ -443,20 +441,4 @@ fn split(
         back_to.short()
     );
     Ok(())
-}
-
-/// The lock HEAD of the project repo holds.
-fn committed_lock(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    project_dir: &Path,
-) -> Option<LockFile> {
-    let head = views.head(vcs, project_dir).ok()?;
-    let text = views
-        .store_handle(vcs, project_dir)
-        .ok()?
-        .history()
-        .text(head.id(), LockFile::FILE_NAME)
-        .ok()??;
-    LockFile::from_json_str(&text).ok()
 }

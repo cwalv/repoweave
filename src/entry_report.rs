@@ -180,13 +180,7 @@ pub(crate) fn standing(
 }
 
 fn member_dir(ctx: &WorkspaceContext, path: &RepoPath) -> std::path::PathBuf {
-    let workweave_dir = match &ctx.checkout {
-        crate::workspace::Checkout::Workweave { dir, .. } => Some(dir.as_path().to_path_buf()),
-        crate::workspace::Checkout::Primary { .. } => None,
-    };
-    crate::workspace::member_checkout_dir(path, ctx.primary_path(), workweave_dir.as_deref())
-        .path()
-        .to_path_buf()
+    ctx.checkout_of(path).path().to_path_buf()
 }
 
 /// The commits unpushed on the branch a declared-branch change leaves, less

@@ -171,14 +171,23 @@ fn repins(
     lock: &LockFile,
     naming: &Naming,
 ) -> Vec<Annotation> {
+    if matches!(naming, Naming::Unnamed) {
+        return Vec::new();
+    }
+    let before = parent.and_then(|parent| lock_at(vcs, views, dir, &parent));
+    repins_between(before.as_ref(), lock, naming)
+}
+
+/// The re-pins `naming` makes, from the pins of `before` to those of `lock`.
+pub(crate) fn repins_between(
+    before: Option<&LockFile>,
+    lock: &LockFile,
+    naming: &Naming,
+) -> Vec<Annotation> {
     let Naming::Each(each) = naming else {
         return Vec::new();
     };
-    let before = pins_of(
-        parent
-            .and_then(|parent| lock_at(vcs, views, dir, &parent))
-            .as_ref(),
-    );
+    let before = pins_of(before);
     let after = pins_of(Some(lock));
     each.iter()
         .filter_map(|(member, verb)| {

@@ -21,10 +21,9 @@ use crate::views::Views;
 use crate::whose::change::PathAt;
 use crate::whose::parts::ProjectFiles;
 use crate::whose::{Kept, Persons};
-use crate::workspace::{member_checkout_dir, Checkout, WorkspaceContext, WorkspaceSession};
+use crate::workspace::{WorkspaceContext, WorkspaceSession};
 use std::cell::Cell;
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 /// What a look at the members and the project came to.
@@ -289,7 +288,7 @@ impl Project<'_> {
                     CommitMessage::Given(message) => message.clone(),
                 };
                 let naming = judging.naming();
-                notes = crate::repin::lock_notes(vcs, views, dir, Some(&then), &naming, Vec::new());
+                notes = crate::repin::repins_between(committed.as_ref(), &then, &naming);
                 beside.authored.turns.insert(0, toml);
                 beside.authored.turns.push(lock);
             }
@@ -341,21 +340,23 @@ impl Project<'_> {
             ));
         }
         for change in changes.of("url") {
-            let Some(dir) = self.stands(&change.path) else {
+            let checkout = self.ctx.checkout_of(&change.path);
+            let dir = checkout.path();
+            if !dir.exists() {
                 continue;
-            };
+            }
             let vcs = vcs_for(change.now.vcs_type);
             let relinking = crate::member_url::judge_relink(
                 vcs.as_ref(),
                 views,
                 &change.path,
-                &dir,
+                dir,
                 &change.was.url,
                 &change.now.url,
                 verb,
                 &mut judging.refusals,
             )?;
-            relinking.planned(vcs.as_ref(), &dir, draft)?;
+            relinking.planned(vcs.as_ref(), dir, draft)?;
             let line = relinking.describe(vcs.as_ref(), &change.path);
             told.extend(line.map(|line| format!("rwv {verb}: {line}")));
         }
@@ -367,17 +368,6 @@ impl Project<'_> {
             }
         }
         Ok(told)
-    }
-
-    /// The checkout of `member`, where one is there.
-    fn stands(&self, member: &RepoPath) -> Option<PathBuf> {
-        let workweave = match &self.ctx.checkout {
-            Checkout::Primary { .. } => None,
-            Checkout::Workweave { dir, .. } => Some(dir.as_path()),
-        };
-        let checkout = member_checkout_dir(member, self.ctx.primary_path(), workweave);
-        let dir = checkout.path().to_path_buf();
-        dir.exists().then_some(dir)
     }
 }
 

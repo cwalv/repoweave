@@ -60,7 +60,7 @@ pub(crate) fn live_pins_sharing(
     )
 }
 
-fn live_pins_of(
+pub(crate) fn live_pins_of(
     views: &crate::views::Views,
     primary: &Path,
     projects: &[ProjectName],
