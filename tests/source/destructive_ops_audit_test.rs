@@ -145,10 +145,11 @@ const ALLOWLIST: &[Allowed] = &[
         justification: "sweep_aside: `new/` in a folder .rwv-<entry>, which \
             holds what a run that died before it wrote its entry was going to \
             put somewhere, and `old/`, where a person's text or clone would \
-            lie. Its one caller holds that folder's claim, so its maker is \
-            dead, has found no entry of that name while it holds it, and has \
-            found in `old/` no file and no folder with one, but for those \
-            whose store delete_clone (below, at workweave.rs) had renamed.",
+            lie, and `going/`, where only what is to be deleted is moved \
+            (delete_tree, below, at workweave.rs). Its one caller holds that \
+            folder's claim, so its maker is dead, has found no entry of that \
+            name while it holds it, and has found in `old/` no file and no \
+            folder with one.",
     },
     Allowed {
         file: "writer/disk.rs",
@@ -349,13 +350,15 @@ const ALLOWLIST: &[Allowed] = &[
             Both list what is lost first. The branch deletions inside \
             the same verb each additionally hold their own DestroyProof (R3); \
             this entry covers the directory removal only. \
-            (2) delete_tree, whose one caller is the writer's delete_clone: \
-            a clone in `old/` of a folder .rwv-<entry>. The plan names it to \
-            be taken away, which its verb asks judge about first; the digest \
-            of every path, size and time in it was the same when it was \
-            planned, under the claims, once it lay aside, and right before \
-            its store lost its name here; and its store or the entry's file \
-            says that the run has ended, so nothing leads back to it.",
+            (2) delete_tree, whose callers are the writer's delete_gone and \
+            delete_record: a clone, a checkout or a folder in `going/` of a \
+            folder .rwv-<entry>, and what a store has of such a checkout. \
+            put_to_go moves it there from `old/`, whole. The plan names it to \
+            be taken away, which its verb asks judge about first; what counts \
+            in it (AllInIt) was the same when it was planned, under the \
+            claims, once it lay aside, and right before that move; and its \
+            store or the entry's file says that the run has ended, so nothing \
+            leads back to it.",
     },
     Allowed {
         file: "whose/parts.rs",

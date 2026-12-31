@@ -71,9 +71,9 @@ store. Its new text lies in the folder aside alone. Where somebody cleaned that 
 after a kill, the run goes back or leaves the file, and an undo can't bring back what
 such a file said before.
 
-`.rwv-<entry>/` beside a file a run changes or a clone it takes away
+`.rwv-<entry>/` beside a file a run changes or a clone or folder it takes away
 (`src/writer/aside.rs`) is its folder aside: `new/` holds what is to stand
-there, `old/` what stood. `<entry>` is an entry's name, thirteen digits or more,
+there, `old/` what stood, `going/` what is being deleted. `<entry>` is an entry's name, thirteen digits or more,
 a hyphen and eight hex digits, which no other name of rwv's has. A run makes it
 before it takes any claim, holds `rwv-writing` in it, and removes it before its
 entry. The next run that writes in the same folder sweeps one whose maker is
@@ -82,14 +82,21 @@ workweaves in one folder, so outside its own root a weave does so only where the
 folder's `.gitignore` names that root, which it does from the first moment on. A kill
 just before that leaves an empty folder, which the run's own note has the next
 command remove; without one it stays. What lies in `old/`
-without an entry is somebody's: it is named and never removed. A clone that is
-taken away lies in `old/` too, in a folder that is made once the entry stands.
-Once its store or the entry's file says that the run has gone through, and
-nothing in the clone has changed since it was planned, its store is given another
-name (`.rwv-was-a-store`), by which nothing opens it as a clone, and it's
-deleted. A folder with that in it is rwv's to delete whenever it's found, with
-an entry or without. A clone that somebody worked in stays and is named, and so
-does one whose end neither could note. A file that only rwv writes (`OwnFile` in
+without an entry is somebody's: it is named and never removed. A clone, a checkout or
+a folder at a root (`Is` in `src/plan/clones.rs`) that is taken away lies in `old/`
+too, in a folder that is made once the entry stands. Once its store or the entry's
+file says that the run has gone through, and nothing that counts in it has changed
+since it was planned, it's moved on to `going/`, whole, and deleted there. What lies in
+`going/` is rwv's to delete whenever it's found, with an entry or without, and nobody
+looks at it again. One that somebody worked in stays in `old/` and is named, and so
+does one whose end neither could note.
+
+A root that goes (`src/plan/roots.rs`) is no change of its own. What the run takes
+away in it lies in a folder aside beside the root, as deep in `old/` as it lay in the
+root. Once all of that is deleted, the folders it lay in go one by one, up to the root,
+each only while it's empty. A root with something in it stays and is named.
+
+A file that only rwv writes (`OwnFile` in
 `src/state_file.rs`) is replaced by one move over it, so it never goes for a
 moment; any other changes by two moves, and between them its name is empty.
 
@@ -98,7 +105,8 @@ and time, and what the index lists (`AllInIt` in `src/vcs/clone_at.rs`). Three t
 don't count: when the index was written, for whoever asks git how the files stand has
 it written anew; `FETCH_HEAD`, for a fetch in the background writes it; and what git
 ignores under a name that an enabled integration declares as its tool's output, but
-for a repository in it. A git that has a lock there is waited for up to a second.
+for a repository in it. Of a folder at a root either everything in it counts or only
+the repositories in it (`HeldBy` in `src/vcs/clone_at.rs`), as its verb says. A git that has a lock there is waited for up to a second.
 
 A run that makes a checkout, or a root that isn't there yet, says so before its first
 folder aside: `<id>.lays`
