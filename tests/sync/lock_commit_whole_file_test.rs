@@ -183,6 +183,7 @@ fn a_whole_file_commit_leaves_other_project_edits_out_of_its_commit() {
 }
 
 /// Everything `rwv lock --commit` may change of the project.
+#[cfg(unix)]
 fn stands(w: &PushWorkspace) -> [String; 5] {
     let shown = |of: &str| git_in(project(w), &["show", of]);
     let file = |name: &str| std::fs::read_to_string(project(w).join(name)).unwrap();
