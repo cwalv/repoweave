@@ -187,14 +187,15 @@ pub(crate) fn as_settled(
     (record, format!("{commit} {held}\n").into_bytes())
 }
 
-/// Whether the record of the checkout says that its files hold `role`, now that it
-/// stands at `commit`. Where they were writable they stay so, whoever moved it since.
+/// Whether the files of the checkout hold `role` by its record, now that it stands at
+/// `commit`. They are writable until they are made read-only, whoever moved it since.
 pub(crate) fn is_noted(private_dir: &Path, commit: &crate::vcs::CommitId, role: Role) -> bool {
     let (record, text) = as_settled(private_dir, commit, role);
-    record.read().is_ok_and(|held| match bit_of(role) {
+    let held = record.read().unwrap_or_default();
+    match bit_of(role) {
         WriteBit::ReadOnly => held == text,
-        WriteBit::Writable => held.ends_with(b" writable\n"),
-    })
+        WriteBit::Writable => !held.ends_with(b" read-only\n"),
+    }
 }
 
 fn already_settled(checkout: &Checkout, member: &Path, role: Role) -> bool {

@@ -10,7 +10,7 @@ use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath};
 use crate::member_selection::MemberSelection;
 use crate::plan::linked::On as PutOn;
 use crate::plan::snapshot::Snapshot;
-use crate::plan::{Commit, Draft, FileAt};
+use crate::plan::{Commit, Draft, FileAt, HeadAt};
 use crate::records::{BranchName, Record};
 use crate::setter::{leads_to, restore_point_of, Written};
 use crate::vcs::{refuse_interrupted, vcs_for, CommitId, Operation, Vcs, WriteBit};
@@ -356,13 +356,12 @@ impl Moves<'_> {
         let goes = |draft: &mut Draft<Commit>| {
             let (at, leaves, otherwise) = (at.clone(), leaves.clone(), otherwise.clone());
             let bit = WriteBit::Writable;
-            match onto.on.clone() {
-                Some(on) => draft.switches_otherwise(at, leaves, on, bit, otherwise),
-                None => {
-                    let to = Commit::There(head.clone());
-                    draft.brings_otherwise(at, leaves, to, bit, &[], otherwise);
-                }
-            }
+            let to = match onto.on.clone() {
+                Some(PutOn::None(_, to)) if matches!(leaves, HeadAt::Lone(_)) => to,
+                Some(on) => return draft.switches_otherwise(at, leaves, on, bit, otherwise),
+                None => head.clone(),
+            };
+            draft.brings_otherwise(at, leaves, Commit::There(to), bit, &[], otherwise);
         };
         keeps_alone(views, (asking, draft), self.vcs, &at, &leaves, &goes)?;
         goes(draft);

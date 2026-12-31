@@ -1153,9 +1153,7 @@ fn switches(
     let stays = to.is_some() && current.as_ref() == to;
     if !stays {
         let moved = current.iter().chain(to);
-        let moved: Vec<_> = moved
-            .map(|name| (RepoKey::Project, name.clone()))
-            .collect();
+        let moved: Vec<_> = moved.map(|name| (RepoKey::Project, name.clone())).collect();
         crate::landing_claim::refuse_moving_claimed(vcs, views, dir, project, &moved, None)?;
     }
     let mut report = Report::default();
@@ -1225,13 +1223,17 @@ fn switches(
         }
     };
     let of_project = OfProject { on, kept, room };
-    let (manifest, lock) = project_files(vcs, views, dir, &at)?;
-    let manifest = match at_head {
-        true => manifest,
-        false => {
-            crate::cherry_pick::refuse_unparseable_at(vcs, label(project), dir, at.id(), manifest)?
+    let (mut manifest, lock) = project_files(vcs, views, dir, &at)?;
+    if !at_head {
+        let read = manifest;
+        manifest =
+            crate::cherry_pick::refuse_unparseable_at(vcs, label(project), dir, at.id(), read)?;
+        // As a commit's it reads with an earlier release's keys, and as a file it doesn't.
+        let store = views.store_handle(vcs, dir)?;
+        if let Some(text) = store.history().text(at.id(), Manifest::FILE_NAME)? {
+            manifest = manifest.and_then(|_| Manifest::in_checkout(&text, dir));
         }
-    };
+    }
     let mut said = Vec::new();
     let members = match manifest {
         Ok(manifest) => {

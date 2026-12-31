@@ -202,7 +202,7 @@ The others follow.
 | `behind` | the branch is an ancestor of its push branch, as last fetched: the remote holds commits the branch lacks | `rwv sync`, for a branch it would move; `rwv push` skips it and reports it; `rwv status` reports it |
 | `ahead` | its push branch is an ancestor of the branch, as last fetched: the branch holds commits the remote lacks | nothing refuses; `rwv status` reports it; `rwv land` reports it for the branch it landed into; `rwv push` publishes it |
 | `gone` | the branch takes in from a branch its remote no longer has, as last fetched, and holds commits no remote-tracking branch reaches, listed | `rwv push`, where `--repo` names it; it skips it otherwise; `rwv status` reports it |
-| `foreign upstream` | the branch takes in from a branch of another name, which the subject names; a branch publishes to the branch of its own name | `rwv push`; `rwv update`, for a member it would align; `rwv status` reports it |
+| `foreign upstream` | the branch takes in from a branch of another name, which the subject names; a branch publishes to the branch of its own name | `rwv push`; `rwv update`, for a member it would align; `rwv switch`, for a member it would move onto that branch; `rwv status` reports it |
 | `foreign tip` | the branch has diverged from its push branch, and the push branch is at a commit the branch never stood at or above, by its log here and the restore points of its rebases, what an abort took back not counted, or not at the commit `--overwrite` named; the commits only the push branch has had are listed, each with its author. A branch whose log is off or expired has no such record | `rwv push --overwrite` |
 | `no push target` | no remote is configured for the branch to push to, and the repo has no url remote to fall back on | `rwv push`; `rwv status` reports it |
 | `unconfirmed` | the last pruning fetch of the remote the branch publishes to could not complete, the cause listed; the verb needs the remote's answer and judges nothing from refs as last fetched | `rwv push` |
@@ -812,7 +812,7 @@ there.
 
 **Means.** the branch takes in from a branch of another name, which the subject names; a branch publishes to the branch of its own name
 
-**Refused by.** `rwv push`; `rwv update`, for a member it would align; `rwv status` reports it
+**Refused by.** `rwv push`; `rwv update`, for a member it would align; `rwv switch`, for a member it would move onto that branch; `rwv status` reports it
 
 **Choices.**
 

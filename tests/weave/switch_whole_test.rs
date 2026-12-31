@@ -264,10 +264,7 @@ fn a_record_that_another_workspace_changed_is_told_once_by_the_switch_onto_its_b
     let said = weave.done(&["switch", "feat"]);
 
     assert!(said.contains("record changed"), "{said}");
-    assert!(
-        said.contains("accepted the new record of 'feat'"),
-        "{said}"
-    );
+    assert!(said.contains("accepted the new record of 'feat'"), "{said}");
     weave.done(&["switch", &own]);
     let said = weave.done(&["switch", "feat"]);
     assert!(!said.contains("record changed"), "{said}");

@@ -658,6 +658,8 @@ fn a_switch_fills_the_submodule_of_a_member_that_stands_and_lacks_its_files() {
     let seat = seat();
     let one = seat.app.join(ONE);
     git(&seat.app, &["submodule", "deinit", ONE]);
+    let modules = git(&seat.app, &["rev-parse", "--absolute-git-dir"]);
+    std::fs::remove_dir_all(Path::new(&modules).join("modules").join(ONE)).unwrap();
     assert!(!one.join("lib.txt").exists());
 
     let said = rwv(&seat.workweave(), &["switch", "--detach", "HEAD"]);

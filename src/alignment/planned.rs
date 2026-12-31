@@ -247,8 +247,8 @@ impl Stands {
         let private_dir = views.handle(vcs, dir)?.private_dir()?.to_path_buf();
         let is_at = is_on.commit();
         let is_noted = |at| crate::settle::is_noted(&private_dir, at, role);
-        let turns = !is_at.is_none_or(is_noted)
-            && views.checkout(vcs, dir)?.mid_operation().is_none();
+        let turns =
+            !is_at.is_none_or(is_noted) && views.checkout(vcs, dir)?.mid_operation().is_none();
         if turns {
             draft.has_files(at.clone(), store.clone(), bit);
             came.turned.push(checkout_named(&at));
@@ -263,7 +263,10 @@ impl Stands {
         let is_aligned = aligner.is_aligned(views, member, plan)?;
         let stays = is_aligned && !goes_forward(plan);
         let (Some(to), Some(on), false) = (to, on, stays) else {
-            is_at.filter(|_| turns).iter().for_each(|at| notes(draft, at));
+            is_at
+                .filter(|_| turns)
+                .iter()
+                .for_each(|at| notes(draft, at));
             return Ok(());
         };
         if let (On::Branch { name, .. }, false) = (&is_on, is_aligned) {
