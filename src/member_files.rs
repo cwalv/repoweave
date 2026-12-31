@@ -12,7 +12,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Who reads a member's file for an integration.
 pub trait ReadsFiles {
@@ -166,6 +166,11 @@ impl<'a> MemberFiles<'a> {
         let Some(coming) = self.coming.filter(|it| it.may_have(at)) else {
             return Cow::Borrowed(at);
         };
+        let has_no_way_up =
+            |below: &&Path| !below.components().any(|it| it == Component::ParentDir);
+        if let Some(below) = coming.below(at).filter(has_no_way_up) {
+            return Cow::Owned(coming.stands.join(below));
+        }
         match coming.below(self.leads_to(at).as_path()) {
             Some(below) => Cow::Owned(coming.stands.join(below)),
             None => Cow::Borrowed(at),
