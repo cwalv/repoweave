@@ -324,7 +324,8 @@ mod tests {
                     let place = lies(&weave, goes);
                     let theirs = match *file {
                         "index" => git(&place, &["show", ":f"]),
-                        file => std::fs::read_to_string(place.join(file)).unwrap(),
+                        file => std::fs::read_to_string(place.join(file))
+                            .unwrap_or_else(|e| panic!("{case}: {e}: {ended:?}")),
                     };
                     assert_eq!(theirs, "theirs", "{case}: {ended:?}");
                     assert!(place.join("f").exists(), "{case}: {ended:?}");

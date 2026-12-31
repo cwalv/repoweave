@@ -138,15 +138,16 @@ mod tests {
         let undo = weave.writer().taking_back(kept[0].as_ref().unwrap());
         let undo = undo.unwrap();
         let left: Vec<_> = undo.left().iter().map(|left| &left.why).collect();
-        assert_eq!(left.len(), 3, "{left:?}");
-        assert!(left.iter().all(|why| why.contains("for good")), "{left:?}");
+        let for_good = left.iter().filter(|why| why.contains("for good"));
+        assert_eq!((left.len(), for_good.count()), (4, 3), "{left:?}");
+        assert!(left.iter().any(|why| why.contains("git doesn't have")));
         let went = weave.writer().write(&undo, &weave.typed("undo"));
         went.this.unwrap().unwrap();
         let root = root(&weave);
-        assert_eq!(std::fs::read(root.join("marker")).unwrap(), b"ours");
         let on = git(&root.join(SIDE), &["symbolic-ref", "--short", "HEAD"]);
         assert_eq!(on, "in-root");
-        assert!(!root.join(CLONE).exists() && !root.join("scratch").exists());
+        let gone = [CLONE, "scratch", "copied", "marker"];
+        assert!(!gone.into_iter().any(|name| root.join(name).exists()));
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
     }
 

@@ -323,7 +323,9 @@ impl Run<'_, '_> {
     /// Whole, and with something in it that nobody had when it was taken away. It's the
     /// last look, so what tools wrote is gone through too.
     pub(super) fn is_a_changed_clone(&self, it: &OfClone, lies: &Path) -> bool {
-        disk::is_clone(lies) && self.is_as_read(it, lies, Outputs::Searched) != Ok(true)
+        // Nothing tells a folder half deleted from one that somebody took files out of.
+        let is_whole = matches!(it.is, Is::Folder(_)) || disk::is_clone(lies);
+        is_whole && self.is_as_read(it, lies, Outputs::Searched) != Ok(true)
     }
 
     /// Delete them, each store's name first, so that nothing takes for a clone
