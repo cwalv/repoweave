@@ -178,7 +178,8 @@ impl Run<'_, '_> {
             None => self.head_now(at)?.as_ref() == Some(from),
             branch => {
                 let on = self.writer.untouched.branch_on(&at.0);
-                on.map_err(|e| format!("{e:#}"))? == *branch
+                let on = on.map_err(|e| format!("{e:#}"))?;
+                on == *branch
             }
         };
         if !is_on_it {
