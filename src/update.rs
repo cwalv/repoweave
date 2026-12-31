@@ -281,17 +281,8 @@ pub(crate) fn align_after_switch(
     align_carrying(views, ctx, verb, &selection)
 }
 
-/// [`align_after_switch`] for `members` alone.
-pub(crate) fn align_alone(
-    views: &crate::views::Views,
-    ctx: &WorkspaceContext,
-    verb: &'static str,
-    members: &[RepoPath],
-) -> anyhow::Result<()> {
-    align_carrying(views, ctx, verb, &MemberSelection::only(members))
-}
-
-fn align_carrying(
+/// [`align_after_switch`] for the members of `selection` alone.
+pub(crate) fn align_carrying(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
     verb: &'static str,

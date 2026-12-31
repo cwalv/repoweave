@@ -414,7 +414,8 @@ impl Moves<'_> {
         }
         self.follows(views, &came, ended)?;
         if !came.missing.is_empty() {
-            crate::update::align_alone(views, self.ctx, verb, &came.missing)?;
+            let missing = MemberSelection::only(&came.missing);
+            crate::update::align_carrying(views, self.ctx, verb, &missing)?;
         }
         let ready = came.ready + came.missing.len();
         outln!("rwv {verb}: done ({ready} repo(s) ready)");

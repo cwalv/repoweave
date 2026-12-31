@@ -100,10 +100,10 @@ pub(crate) fn project_files(
     dir: &Path,
     at: &ResolvedRevisionId,
 ) -> anyhow::Result<(anyhow::Result<Manifest>, Option<LockFile>)> {
-    let behind = || crate::uncommitted::read_drift(vcs, views, dir);
-    let is_behind = |name| behind().is_ok_and(|behind| behind.refreshes(name));
     if &views.head(vcs, dir)? == at {
-        if is_behind(Manifest::FILE_NAME) || is_behind(LockFile::FILE_NAME) {
+        let behind = crate::uncommitted::read_drift(vcs, views, dir).unwrap_or_default();
+        let is_behind = [Manifest::FILE_NAME, LockFile::FILE_NAME].map(|n| behind.refreshes(n));
+        if is_behind == [true, true] {
             return committed_files(vcs, views, dir, at);
         }
         let text = match LockFile::path_in(dir).read_to_string() {
@@ -112,7 +112,17 @@ pub(crate) fn project_files(
             Err(e) => return Err(e.into()),
         };
         let lock = crate::lock::lock_held(text.as_deref(), dir, crate::lock::LockSite::Checkout)?;
-        return Ok((Manifest::from_path(&dir.join(Manifest::FILE_NAME)), lock));
+        let here = (Manifest::from_path(&dir.join(Manifest::FILE_NAME)), lock);
+        return Ok(match is_behind {
+            [false, false] => here,
+            [is_behind, _] => {
+                let committed = committed_files(vcs, views, dir, at)?;
+                match is_behind {
+                    true => (committed.0, here.1),
+                    false => (here.0, committed.1),
+                }
+            }
+        });
     }
     committed_files(vcs, views, dir, at)
 }
@@ -184,6 +194,8 @@ pub(crate) struct JudgedMove {
     generated: Vec<String>,
     /// With the bytes rwv left them with.
     rwvs: Vec<(String, Vec<u8>)>,
+    /// New files with the very bytes the move brings.
+    same: Vec<String>,
 }
 
 fn bytes_of(dir: &Path, paths: &[String]) -> anyhow::Result<Vec<(String, Vec<u8>)>> {
@@ -232,6 +244,13 @@ impl JudgedMove {
             .collect()
     }
 
+    /// Every file that makes room for what the move brings.
+    fn makes_room(self) -> Vec<String> {
+        let rwvs = self.rwvs.into_iter().map(|(path, _)| path);
+        let changed = self.generated.into_iter().chain(rwvs);
+        changed.chain(self.same).collect()
+    }
+
     /// The files [`JudgedMove::clear`] removes, for a caller that journals
     /// them first.
     pub(crate) fn regenerable_paths(&self) -> Vec<String> {
@@ -270,18 +289,18 @@ impl ProjectMove<'_> {
         views: &crate::views::Views,
         report: &mut Report,
     ) -> anyhow::Result<JudgedMove> {
-        Ok(self.judge_beside(vcs, views, &[], report)?.0)
+        self.judge_beside(vcs, views, &[], report)
     }
 
     /// [`ProjectMove::judge`] for a plan that brings the paths `behind` along by
-    /// itself, with what else was found where the project's files are written.
+    /// itself.
     fn judge_beside(
         &self,
         vcs: &dyn Vcs,
         views: &crate::views::Views,
         behind: &[String],
         report: &mut Report,
-    ) -> anyhow::Result<(JudgedMove, Vec<String>)> {
+    ) -> anyhow::Result<JudgedMove> {
         let regenerable = match self.destination {
             Some(to) => crate::activate::regenerable_in_the_way(
                 vcs,
@@ -328,13 +347,13 @@ impl ProjectMove<'_> {
                     .judge(vcs),
             );
         }
-        let judged = JudgedMove {
+        Ok(JudgedMove {
             dir: self.dir.to_path_buf(),
             regenerable,
             generated: found.generated,
             rwvs: bytes_of(self.dir, &found.rwvs)?,
-        };
-        Ok((judged, found.same))
+            same: found.same,
+        })
     }
 }
 
@@ -844,7 +863,7 @@ fn creates(
         },
         destination: (!at_head).then_some(&start),
     };
-    let (way, same) = way.judge_beside(vcs, views, &behind.stale(), &mut report)?;
+    let way = way.judge_beside(vcs, views, &behind.stale(), &mut report)?;
     let Some(record) = record else {
         return Err(refused(report));
     };
@@ -854,15 +873,13 @@ fn creates(
         store: moving.store.clone(),
         branch: RawRefName::new(new.as_str()),
     };
-    let rwvs = way.rwvs.iter().map(|(path, _)| path.clone());
-    let beside = way.generated.iter().cloned().chain(rwvs).chain(same);
     let onto = Onto {
         on: PutOn::New(branch, start.id().clone()),
         branch: Some((&new, &record)),
         manifest: &manifest,
         lock: lock.as_ref(),
-        room: Room::of(&label(project), &behind, beside.collect()),
         kept: way.kept(),
+        room: Room::of(&label(project), &behind, way.makes_room()),
     };
     let members = moving.judges(views, &onto, &mut report, lacks)?;
     let steps = match request.entries.is_empty() {
