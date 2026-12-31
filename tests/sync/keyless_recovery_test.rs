@@ -119,7 +119,12 @@ fn branch(repo: &Path) -> Option<String> {
 }
 
 fn marker(repo: &Path) -> PathBuf {
-    let args = ["rev-parse", "--path-format=absolute", "--git-path", "rwv-marker"];
+    let args = [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "rwv-marker",
+    ];
     common::git_in(repo, &args).into()
 }
 
@@ -200,7 +205,9 @@ fn a_detach_of_the_project_left_at(f: &Fixture, point: &str) {
         common::git_in(&f.project, &["switch", "-q", "main"]);
     }
     let of_project = head(&f.project);
-    let left = left.replace(&three, &of_project).replace(&f.two, &of_project);
+    let left = left
+        .replace(&three, &of_project)
+        .replace(&f.two, &of_project);
     std::fs::write(marker(&f.project), left).unwrap();
 }
 
