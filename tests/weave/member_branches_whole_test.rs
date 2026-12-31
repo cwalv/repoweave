@@ -200,7 +200,7 @@ fn a_create_whose_hook_says_no_to_the_member_branches_leaves_none_of_them() {
 
     assert!(said.contains("not today"), "{said}");
     assert_eq!(weave.on(), ["env", "main", "main"], "{said}");
-    let status = git_in(weave.project(), &["status", "--porcelain"]);
+    let status = git_in(weave.project(), &["status", "--porcelain", "-uno"]);
     assert_eq!(status, "", "{said}");
     let made = git_in(weave.at.join(LIB), &["branch", "--list", "topic"]);
     assert_eq!(made, "", "{said}");

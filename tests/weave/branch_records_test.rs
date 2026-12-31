@@ -666,13 +666,11 @@ fn a_lost_compare_and_swap_rereads_and_applies_the_write_to_what_the_winner_wrot
         return;
     }
     let weave = Weave::new();
-    weave.branch("first");
     weave.branch("second");
-    succeed(&["branch", "set-mode", "first", "declared"], &weave.ws);
-    let first = weave.entry("first");
+    let main = weave.entry("main");
     let mut command = common::rwv_std();
     command
-        .args(["branch", "rename", "first", "third"])
+        .args(["branch", "rename", "third"])
         .current_dir(&weave.ws);
     let held =
         common::pause::Paused::spawn(command, "records-write", &weave.tmp.path().join("pause"))
@@ -683,7 +681,7 @@ fn a_lost_compare_and_swap_rereads_and_applies_the_write_to_what_the_winner_wrot
 
     let out = held.release();
     assert!(out.status.success(), "{}", describe(&out));
-    assert_eq!(weave.entry("third"), first);
+    assert_eq!(weave.entry("third"), main);
     assert_eq!(
         weave.entry("second"),
         DECLARED.trim_end(),
