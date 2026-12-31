@@ -919,7 +919,9 @@ impl<'a> Private<'a> {
             &["ls-files", "-s", "-v", "-z"],
             &[("GIT_INDEX_FILE", work_copy.as_str())],
         )?;
-        self.run(&work_copy, &["add", "-u", "--sparse"], None)?;
+        // An edit outside a sparse checkout's part is left out on purpose: `read-tree -u`
+        // then refuses over its file, and would take it off the disk otherwise.
+        self.run(&work_copy, &["add", "-u"], None)?;
         let gitlinks: Vec<u8> = recorded
             .entries
             .iter()

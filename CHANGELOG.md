@@ -949,8 +949,18 @@ the restore point held the second only: what it had kept first was written over.
 did an ignored file you had taken out of what git tracks: it was in none. Abort now keeps
 everything once, before it writes in that repo.
 
-A file in a folder outside a sparse checkout no longer stops abort and the other commands
-that keep your edits.
+### Fixed: an edit outside a sparse checkout's folders was lost, though `rwv` said it was kept
+
+In a checkout made sparse with `git sparse-checkout`, a file can stand outside the folders
+you chose, for example one you wrote there by hand. If git tracked it and you had edited it,
+`rwv workweave delete --discard-uncommitted` said that your edits were kept, and deleted the
+checkout. The restore point had that file as it was committed, so **your edit was lost for
+good**. What `rwv restore-point restore` and `rwv doctor --fix --set-aside-edited-drift` and
+`--merge-edited-drift` keep first lacked it as well, without a word. Where the file was new to
+git, `rwv abort` and the other commands that keep edits stopped with git's error instead.
+
+Restore points now hold such files, edited or new. One that an earlier release made still
+lacks them.
 
 ### Fixed: `rwv restore-point restore -- <path>` no longer passes over a name in silence
 

@@ -139,3 +139,28 @@ fn a_deleted_workweaves_edit_outside_the_cone_is_kept() {
     let kept = holding(&weave, &clone, "out/tracked", TRACKED);
     assert_eq!(kept.len(), 1, "{kept:?}");
 }
+
+/// Git writes no file there, so the carry stops, and names the way back.
+#[test]
+fn a_carry_over_an_edit_outside_the_sparse_part_leaves_it_and_so_does_the_way_back() {
+    let weave = Weave::new();
+    let at = weave.drifted();
+    let tracked = "both";
+    let edited = Edited { at, tracked };
+    edits_outside(&weave, &edited);
+    let at = &edited.at;
+
+    let told = weave.told(&weave.root, &MERGE);
+
+    assert_eq!(read(at, tracked), TRACKED, "{}", told.said);
+    let kept = holding(&weave, at, tracked, TRACKED);
+    let [point] = &kept[..] else {
+        panic!("{kept:?}: {}", told.said);
+    };
+    let point = point.trim_start_matches("refs/rwv/backup/");
+    let back = ["restore-point", "restore", APP, point, "--whole"];
+    assert!(told.said.contains(&back.join(" ")), "{}", told.said);
+    weave.ends(&weave.root, &back);
+    assert_eq!(read(at, tracked), TRACKED);
+    assert_eq!(read(at, "out/new"), UNTRACKED);
+}
