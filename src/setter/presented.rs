@@ -1159,7 +1159,8 @@ mod tests {
                 ] {
                     state.insert(format!("{name}: {asked:?}"), git(&at, asked));
                 }
-                let excludes = std::fs::read_to_string(at.join(".git/info/exclude"));
+                let store = crate::git::store_on_disk(&at).unwrap();
+                let excludes = std::fs::read_to_string(store.join("info/exclude"));
                 state.insert(format!("{name}: excluded"), excludes.unwrap());
             }
             state
