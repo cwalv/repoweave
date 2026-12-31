@@ -55,7 +55,6 @@ with, and anywhere else is `Moved`.
 | `Attaching`, before the attach | detached at O (or N, resuming a held stop) | none | busy / interrupted |
 | `Attaching`, after the attach | attached to B at N | none | busy / interrupted |
 | `MovingOn { stands, to }` | detached at N | the carries done | busy / interrupted |
-| `PuttingBack` | anywhere: it is the walk-away | as before | busy / interrupted (operation `RestoreBackup`) |
 | ended attached | attached to B | `done`: the carries | `Current`; the report pending until printed |
 | ended held | detached at N | `stop: Hold`, and the carries done | `stopped: Carry { hold }` |
 | set back | detached at O | `stop: SetBack` (the branch B), and any carries done | `stopped: Carry { hold: SetBack }` |
@@ -195,23 +194,16 @@ checkout has.
 ## Walking away
 
 `rwv restore-point restore <repo> <K> --whole` is the walk-away from a carry in every state, and the only
-one. Core makes one call, `restore_backup(seen, K, Whole)`, and the backend reads the checkout and
-decides:
+one. It is accepted where a marker names K, where a stop with a hold's record does, over a
+set-back, and where nothing stands; the carry is not finished first.
 
-| State of the carry K belongs to | What it does first |
-|---|---|
-| interrupted (a marker names K) | takes the hold and the marker over (phase `PuttingBack`, operation `RestoreBackup`); the carry is not finished |
-| stopped with a hold (the record names K) | publishes its own marker |
-| set back, ended, or none | publishes its own marker; a standing set-back record is replaced at the end |
-
-Then: keep what stands as a new backup (`KeptBeforeRestore`, reported); put back every file and
-next-commit entry as K holds them, `--resolve` implied, removing every file and entry at a path K's
-plan created and K lacks (by exact name, never one whose name folds to a path K holds); stand HEAD
-detached at K's first parent O; publish the checkout record `stop: SetBack` naming B (from J; for a
-backup with no plan, from the branch in its name; for one taken detached, no set-back record); release
-the carry's own record if one stood; unmark. The marker stands from the first write to the last, so a
-kill anywhere inside leaves `interrupted` with operation `RestoreBackup`, and `rwv restore-point restore` run
-again finishes it.
+It is one change of the writer's, made whole or not at all: what stands is kept as a new backup
+(`KeptBeforeRestore`, reported); every file and next-commit entry is as K holds it, whatever is in
+conflict there, and none is left at a path K's plan created and K lacks (by exact name, never one
+whose name folds to a path K holds); HEAD is detached at K's first parent O; the checkout record says
+`stop: SetBack` naming B, from the branch in K's name (for one taken detached there is none); and the
+carry's marker is gone. A kill anywhere inside leaves the writer's entry, which the next command that
+writes there ends.
 
 After the walk-away the checkout is set back: detached at O with the edits it held before the carry.
 `rwv doctor --fix --merge-edited-drift <checkout>` carries again, and `--set-aside-edited-drift` sets the held

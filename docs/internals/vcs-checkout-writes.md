@@ -23,7 +23,7 @@ than one VCS write is **bracketed**: it takes the checkout's hold, publishes a
 marker, runs its steps and removes the marker. The bracketed operations are the
 variants of `Operation` (`src/vcs/view.rs`) that write a checkout: `BringUp`,
 `Advance`, `Switch`, `Detach`, `Carry`, `SetAside`, `Commit`, `Replay`, `Merge`,
-`Copy`, `Resume`, `Restore`, `RestoreBackup`, `CreateCheckout` and
+`Copy`, `Resume`, `Restore`, `CreateCheckout` and
 `RemoveCheckout`. `CreateCheckout` and `RemoveCheckout` keep their marker and
 hold in the store's shared state, beside the registration they write
 (`src/git/linked.rs`).
@@ -106,8 +106,8 @@ killed by a signal (`ended_cut_short` in `src/git/integrate.rs`).
 
 ### While a write is interrupted
 
-Every write on that checkout except `recover` (and `restore_backup(Whole)` of
-the interrupted operation's own whole-state backup, its walk-away) refuses with
+Every write on that checkout except `recover` (and `rwv restore-point restore
+--whole` of a carry's own whole-state backup, its walk-away) refuses with
 `Why::Interrupted`, whatever else the view shows, `stopped` included. So do
 restore lines and store writes on a branch the checkout holds: the branch an
 interrupted marker names counts as held.
@@ -199,8 +199,8 @@ writes only what is still at its start.
   verb's `--continue` or cancels it. A carry is finished forward; a carry killed
   before any file write is `Recovered::NothingWritten`, and the verb plans again.
 - **Putting the whole checkout back** from an operation's whole-state backup is
-  not a `recover` mode. It is `restore_backup(Whole)` of that backup, which the
-  backend accepts in every state of the operation that took it.
+  not a `recover` mode. It is `rwv restore-point restore <repo> <backup> --whole`,
+  a change of the writer's that takes the marker away with it.
 
 Core reads one view and calls one operation. It never sequences a backend's
 steps or reads its marker.
@@ -242,7 +242,7 @@ verb that recovers it. `recovering_verb` (`src/vcs.rs`) is that naming:
 | `Carry`, keyless | `rwv doctor --fix --merge-edited-drift <checkout>`; its walk-away is `rwv restore-point restore <repo> <backup> --whole` |
 | `SetAside`, keyless | `rwv doctor --fix --set-aside-edited-drift <checkout>`; its walk-away as above |
 | `CreateCheckout`, `RemoveCheckout`, keyless | `rwv doctor --fix` |
-| `Replay`, `Merge`, `Copy`, `Resume`, `Restore`, `RestoreBackup`, `Rewritten`, keyless | `rwv doctor --fix --abandon-interrupted` |
+| `Replay`, `Merge`, `Copy`, `Resume`, `Restore`, `Rewritten`, keyless, and `RestoreBackup`, which rwv 0.28 and earlier leave | `rwv doctor --fix --abandon-interrupted` |
 
 So a verb in another seat that meets a carry interrupted in a checkout refuses
 at its guard, naming the carry's verb and walk-away. It never finishes the carry,

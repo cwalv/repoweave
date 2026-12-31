@@ -257,7 +257,6 @@ const SEAM: &[Trait] = &[
             ),
             ("recover", Designed),
             ("read_backup", Designed),
-            ("restore_backup", Designed),
             (
                 "picks",
                 Extra("a version of a conflicted path read region by region as the VCS marks them"),

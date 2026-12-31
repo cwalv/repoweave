@@ -145,9 +145,8 @@ key, is in [`vcs-checkout-writes.md`](./vcs-checkout-writes.md).
   set-aside edits back is `rwv restore-point restore <repo> <name> --merge`. A restore of
   every path of one version that leaves none and leaves nothing of the other
   version still to take back renames the restore point's mark to
-  `RestorePointMark::SetAsideTakenBack`, in one ref transaction inside the restore's
-  bracket after its writes, so a rerun after a kill finishes the rename; no other
-  checkout's marker or record may name it.
+  `RestorePointMark::SetAsideTakenBack`, in the one change that brings the edits
+  back; no checkout's marker or record may name it.
 - **`guard_backups`** says, for the named backups, which a checkout's marker or
   record names (`held`) and which is the only home of a typed version (`sole_home`:
   a set-aside, or a carry's backup holding a version its plan names or a standing

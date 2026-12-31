@@ -79,6 +79,8 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv workweave create` on another branch than before: where the clone's record of a deleted checkout in its place holds a stopped operation or does not read.
 - `rwv doctor --fix --forget-gone-workspace`: over a record locked with `git worktree lock`, one that does not read, and one with commits only a submodule of it has.
 - `rwv abort`, `rwv restore-point restore` and `rwv doctor --fix --set-aside-edited-drift`: over a repository of yours that stands where a file has to go.
+- `rwv restore-point restore`: in a sparse checkout and in a partial clone. It worked there for the files that are checked out. For one file, `rwv restore-point show <repo> <name> -- <path>` prints the version it holds.
+- `rwv restore-point restore`: over a path marked by `git add -N`, a submodule where the restore point has a file, an empty folder or one with ignored files where a file comes back, and in a repo without a commit. The other files come back by name, after `--`.
 - `rwv switch` and `rwv branch create`: before anything moves, where a new or ignored file is in a member's way. They stopped half-way, exit 1 too, with the project on the new branch and that member on the old one.
 - `rwv branch create`: over a member that is a sparse checkout or a partial clone and would get another file. One where no file changes comes along.
 
@@ -90,7 +92,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv update --remote`: over an edit in a file the move doesn't write, and over a submodule that stays where it stands. The lock is written, exit 0; it was 1, with the member moved and no lock.
 - `rwv pull --reset-to-upstream` and `rwv update --remote --reset-to-upstream`: over an edit in a file the move doesn't write. The edit stays.
 
-**In `--json`:** `placements` of `rwv workweave create` has no record for a submodule any more, only one for each member. `rwv update --remote` has `left_pins`, and a member it left where it stands has the `kind` `failed`, with exit 3 and the others' lock written. `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`, and each has `site`, `local` or `remote <name>`, as those in `deleted` have. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart. In `rwv sync` and `rwv land`, `prune-refused` has `holds`, `listed_by`, `remove` and, where removing it failed, `failed` in place of `refusal`, `refused` and `message`, and `pruned` has `went`, what went with the checkout and is kept nowhere. The finding `stale-checkout-registration` can have the `sub_kind` `record-held`, with `held_by`, and `workweave-drift` can have `link-in-place`, where it said `missing` or `missing-unfetched`.
+**In `--json`:** `rwv restore-point restore` has no `kept` where nothing was to be written, and `left` gives `submodule` as a reason and `changed-since` no more. `rwv doctor` and `rwv status` have no `restoring` any more. `placements` of `rwv workweave create` has no record for a submodule any more, only one for each member. `rwv update --remote` has `left_pins`, and a member it left where it stands has the `kind` `failed`, with exit 3 and the others' lock written. `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`, and each has `site`, `local` or `remote <name>`, as those in `deleted` have. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart. In `rwv sync` and `rwv land`, `prune-refused` has `holds`, `listed_by`, `remove` and, where removing it failed, `failed` in place of `refusal`, `refused` and `message`, and `pruned` has `went`, what went with the checkout and is kept nowhere. The finding `stale-checkout-registration` can have the `sub_kind` `record-held`, with `held_by`, and `workweave-drift` can have `link-in-place`, where it said `missing` or `missing-unfetched`.
 
 ### Added: `rwv doctor --end-where-it-stands <id>` ends a cut-short run that goes neither on nor back
 
@@ -298,6 +300,30 @@ It reads the two together, and the next command that writes a record puts them i
 When git moved the project's branch from another checkout, `rwv update` went by the `rwv.toml` that still stood in the folder and said it was done, and
 a member the move had added was never made. Now it takes the project's files along first, as
 `rwv switch` and `rwv pull` do.
+
+### Changed: `rwv restore-point restore` writes all of it or nothing
+
+The restore point of what stood, the files, what is staged and, with `--whole`, the move of
+`HEAD` come in one change now. A restore that was killed in the middle had to be typed again,
+and until then every other command stopped there. The next command that writes there ends it
+now, and says so. A filter that failed, such as Git LFS without its server, left some files
+restored and some not; now nothing is written.
+
+- A file you save while the restore runs was left as it is and named. The restore reads it
+  again now, so your text is in the restore point and the file comes back. If something
+  writes there each time, nothing is written, and the line to type again is printed.
+- An ignored file in a folder that stood where a file comes back was deleted, and no restore
+  point had it. The restore is refused now and names the folder.
+- Where nothing differs, no restore point is made; there was one each time.
+- `--whole` does what `git switch --detach` does: a file committed since the restore point goes,
+  unless you edited it, where it stayed behind as a new file; and git's `post-checkout` hook runs.
+- A submodule comes back with what was staged for it, if it has no edits, and is named where only
+  its own `HEAD` differs.
+- Restores are quicker, by about a third where few files change.
+
+**If an earlier release was killed in a restore**, `rwv status` names it, and
+`rwv doctor --fix --abandon-interrupted` ends it: the files stay as they are and are kept in a
+restore point. Then type the restore again.
 
 ### Changed: `rwv member place` moves the clone and its entry together or not at all
 

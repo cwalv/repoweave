@@ -75,18 +75,15 @@ A violation prints the shortest trace from an initial state, and for
   C10 with the write rule, the backup K and the finish backup K2 taken inside
   C6 after its locked read, the marker's phases, `recover(Resolve)` by phase,
   the attach and its verify, moving on to a branch that moved again inside
-  the same call, the checkout record and its stops, the walk-away
-  `restore_backup(Whole)` under one marker with its keep-first backup and its
-  per-path compares, `--abandon-interrupted`, plain `rwv doctor --fix`, and
+  the same call, the checkout record and its stops, the walk-away as one step
+  (the writer makes it whole or not at all, which its own kill tests hold),
+  `--abandon-interrupted`, plain `rwv doctor --fix`, and
   the git process a kill of rwv alone leaves writing files. With `--unanchors`, the operator deletes the backup ref of a backup a
-  marker or record names (a carry's K and K2, an interrupted restore's
-  backup and its keep-first) while no verb runs, leaving it readable and
+  marker or record names (a carry's K and K2) while no verb runs, leaving it readable and
   kept from a gc by nothing; every marker and record names its backups'
   commits beside their names, so every verb that meets one re-creates the
   ref before anything else, and one that ends with a backup still
-  unanchored is `WRONG-WRITE` (`--mut-recover-skips-reanchor`;
-  `--mut-restore-names-k-only`, a restore marker naming its backups by name
-  alone). The bracket explorer does the same for a set-aside's backup
+  unanchored is `WRONG-WRITE` (`--mut-recover-skips-reanchor`). The bracket explorer does the same for a set-aside's backup
   (`bracket set-aside --unanchors`).
   A carry stopped on a hold (its branch moved again with conflicts
   standing, gone, or checked out elsewhere, by another seat with `--seat`
@@ -319,27 +316,6 @@ A violation prints the shortest trace from an initial state, and for
   WRONG-READ (`--mut-busy-read-idle`, a verb judging a checkout without the
   busy test, reads idle under another's hold); a write while another may
   still write is RACE.
-- `restore.rs`: `restore_backup` of a backup no carry names: a `Paths`
-  restore of the working or the next-commit versions, with and without
-  `merge` and `resolve`, and `Whole` of a backup taken on a branch or
-  detached. Every starting pair of a backup's versions and what stands
-  (staged, conflicted, not compared by the VCS, deleted), the keep-first
-  backup, the per-component compare with it before each file and
-  next-commit write (a component changed since is left), HEAD put back by
-  compare-and-swap, the set-back record last, and the same restore run
-  again as the recovery. `MARKERS-UNSEEN` is its own kind: a conflicted
-  path's next-commit entry replaced by stage 0 without `--resolve`. With
-  `--set-aside` the restore point is a set-aside: a `Paths` restore of every path
-  that leaves nothing of its other version to take back journals
-  in its marker that it renames it taken back, and does so after
-  its writes (step `N`) only where it left no path. A rename while a
-  version it holds is not in the checkout, the operator having
-  changed nothing since the restore read it, is `WRONG-WRITE`; such a
-  restore ending with the restore point still marked a set-aside is
-  `RECORD-UNTRUTHFUL`. Mutants: the rename before the writes
-  (`--mut-rename-first`), the rename despite a path left
-  (`--mut-rename-despite-left`), and the decision held by the call and not
-  journaled, which the rerun after a kill forgets (`--mut-rename-unjournaled`).
 - `recovers.rs`: who finishes an interrupted bring or commit. A write keyed
   to an operation is finished only by that operation's own steps; a keyless
   one by a verb outside any operation that makes writes of its row
@@ -566,7 +542,7 @@ The reductions in use:
 | `seats` | operator moves left | the two seats swapped into fingerprint order, the hold's index with them: the seats run one program |
 | `threaded` | operator moves left | none |
 | `integrate` | kills, hand commands, moves | typed-version tokens renamed by first appearance; `kept` trimmed to tokens still owed (it is read only to decide whether an owed token is lost) |
-| `carry`, `bracket`, `restore` | kills, edits, moves, resets, carries, walk-aways as the explorer has them | the same token renaming and trimming over every content the state holds |
+| `carry`, `bracket` | kills, edits, moves, resets, carries, walk-aways as the explorer has them | the same token renaming and trimming over every content the state holds |
 | `checkouts` | kills, edits, commits | typed-version tokens renamed by first appearance in the directory's files, the compare's, the keep-first's and the marker's; a token no file holds is named by which of the commits only HEAD reaches, the backups of files, the backups of those commits and what is owed hold it. Backups of files and of commits are two sets, so renaming the one renames the other alike |
 
 Token renaming is sound because tokens are compared only for equality and
@@ -650,9 +626,7 @@ state reached, which is how to find which part of a space is large.
 seconds. The release set holds every explored operation at bounds that
 exhaust inside the cap, and one mutant per property: a copy of the model
 with one decision reverted (K2 decided before C6's read; no process-group
-rule; the walk-away marking `Planned` first; a finish that overwrites; the
-walk-away writing next-commit entries without comparing them with its
-keep-first backup; a recover that ignores `Moved`; a seat with no compare;
+rule; a finish that overwrites; a recover that ignores `Moved`; a seat with no compare;
 a call finishing a write whatever key it holds; an operation finishing a
 keyless write; a verb finishing a keyless write of another row; the moving
 verbs, or `rwv lock --commit`, leaving one of their own row;
@@ -704,7 +678,6 @@ The bounds each explorer reaches there:
 |---|---|---|
 | `carry` | each starting pair; edits 1 and kills 2; or seat 1, resets 1 and kills 1; or edits 1, concurrent and kills 1; created and deleted paths at kills 1 to 2 | 141M states over 49 pairs, 5.7 GB at `--jobs 4` |
 | `bracket` | bring-up, advance (also off a tip only the branch reaches, under a backup warrant), switch, detach, commit: 15 edits, 15 moves, 15 kills, concurrent; set-aside: edits 1, moves 1, kills 3, a rerun, concurrent | set-aside 15.7M states, 3.9 GB |
-| `restore` | each target at edits 1, moves 1, kills 1; working, next-commit, merge and whole at edits 2, moves 1, kills 2, concurrent; each `Paths` target of a set-aside at edits 1, moves 1, kills 1 and at edits 1, kills 1, concurrent | set-aside merge concurrent 3.2M states |
 | `integrate` | replay over 2 repos at kills 2, hand 1, moves 1; copy and merge over 2 repos at kills 3, hand 2, moves 1; replay over 1 repo at kills 4, hand 3, moves 2; replay and copy concurrent at kills 2, hand 2, moves 1 | copy 12.0M states, 673 MB |
 | `update` | 3 repos, 6 kills | |
 | `birth` | 6 kills, pinned and unpinned | |
@@ -777,6 +750,3 @@ GB) and kills 2, hand 2 (33.9M states, 1.4 GB).
   or unwritten and its race is the hold's, which `hold.rs` explores; and a
   set-aside over a checkout whose standing reads `Unknown`. The code's
   tests cover both.
-- A rerun of `restore_backup` with other arguments over a `RestoreBackup`
-  marker a kill left standing: the restore explorer reruns with the same
-  arguments only.

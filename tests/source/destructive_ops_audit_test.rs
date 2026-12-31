@@ -618,35 +618,11 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "git/restore_backup.rs",
         pattern: "\"update-ref\"",
-        count: 3,
+        count: 1,
         callers: &[],
-        justification: "(1) A whole restore's W3: HEAD detached at the commit the restore point's \
-            files stood on, by a compare-and-swap naming the tip the restore found \
-            (its marker's start), so a HEAD moved since refuses. It runs after the \
-            restore kept what stood as a kept-before-restore restore point, which holds \
-            the files, the next-commit record and the commit HEAD left; the \
-            operator asked for it by name with --whole. (2) anchor: a restore point ref \
-            made again at the commit a marker or record names, with an empty old \
-            value, so it is created only where no ref of that name stands and \
-            replaces nothing. \
-            (3) rename_taken_back(): a set-aside's ref renamed taken back, its \
-            create and delete in one `update-ref --stdin` transaction, each \
-            naming the tip the backup holds, so the commit is never unnamed and \
-            a moved ref refuses. It runs only after the restore's writes took \
-            every edit the backup holds back into the checkout and left no path, \
-            and only where no checkout's marker or record names the backup.",
-    },
-    Allowed {
-        file: "git/restore_backup.rs",
-        pattern: "remove_file",
-        count: 3,
-        callers: &[],
-        justification: "(1) tree_from: rwv's own scratch index, in the call's scratch, \
-            before it is filled. (2) write_files: a file the restore point holds as absent, \
-            removed only where it still holds what the keep-first restore point recorded \
-            (classify), so it is in that restore point; a file changed since is left. \
-            (3) write_records: the index.lock this call created exclusively, removed \
-            when the locked write ends without renaming it over the index.",
+        justification: "anchor: a restore point ref made again at the commit a marker or \
+            record names, with an empty old value, so it is created only where no ref of \
+            that name stands and replaces nothing.",
     },
     Allowed {
         file: "git/remote_writes.rs",

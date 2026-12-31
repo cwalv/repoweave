@@ -2258,7 +2258,7 @@ owns. The verb that makes writes of its kind finishes it:
 | a commit | `rwv lock --commit` |
 | carrying edits over a move | `rwv doctor --fix --merge-edited-drift <checkout>` |
 | setting edits aside | `rwv doctor --fix --set-aside-edited-drift <checkout>` |
-| restoring a restore point | `rwv restore-point restore <repo> <restore-point>` of the restore point it was restoring, which the finding names and `--json` carries as `restoring` (`path`, `restore_point`); a restore of any other restore point refuses while it stands |
+| restoring a restore point, begun by rwv 0.28 or earlier | nothing: `rwv doctor --fix --abandon-interrupted` ends it, and the restore is typed again |
 
 **What to do:** run the verb the finding names. Where it cannot finish the
 write, because the checkout has moved on since, `rwv doctor --fix

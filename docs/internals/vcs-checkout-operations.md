@@ -147,7 +147,7 @@ rewrote in the record under its key.
   `Unresolved` returns `Stopped` again, naming the paths. There is no seam call that
   cancels a stop: the way back from a VCS stop is `rwv abort`'s restore (its cancel
   line), which keeps the operation's tip and edits first; the way back from a carry is
-  `restore_backup(Whole)`. `resume` refuses `Moved` unless the checkout is in the stopped
+  `rwv restore-point restore --whole`. `resume` refuses `Moved` unless the checkout is in the stopped
   state `seen` shows.
 - **Finished or canceled outside rwv.** The operator may end a stopped replay with the
   VCS directly. Because the `--exec` lines are in the VCS's own plan, a hand continue or
@@ -178,26 +178,26 @@ differs from what stands, or one version printed as this checkout would write it
 writes nothing and needs a checkout, not only a store, because what "differs" and "as
 written" mean depend on the checkout.
 
-`restore_backup` serves `rwv restore-point restore`: a checkout write under the bracket that
-first keeps what stands as a new backup (marked `KeptBeforeRestore`), then writes the
-named versions. With `merge`, each is merged onto what stands with the backup's first
-parent as base, by the carry's own engine. A path whose current entry the VCS does not
-compare is never written and is returned in `left`; a path standing conflicted refuses
-unless named with `resolve`. `Whole` puts back every path, removes what the backup's
-next-commit record lacks, and stands the checkout detached at the backup's first parent;
-when the backup was taken on a branch it then writes a set-back record naming that
-branch, and when it was taken on a detached checkout it writes none: the checkout is a
-plain detached one, as it was.
+`rwv restore-point restore` writes nothing here. `KeepsTexts::to_restore`
+(`src/vcs/kept_texts.rs`) reads the backup and what stands, puts a backup of what stands
+(marked `KeptBeforeRestore`) into the store under no name, and answers how each path
+stands and comes to stand; `src/backup/restore.rs` makes one plan of that, with the
+backup's name, and the writer carries it out whole or not at all. With `merge`, each
+version is merged onto what stands with the backup's first parent as base, by the carry's
+own engine. A path the VCS is told to skip is never written and is returned in `left`, as
+is one a repository stands at; a path standing conflicted refuses unless named with
+`resolve`. `Whole` puts back every path, removes what the backup's next-commit record
+lacks and what was committed since, and stands the checkout detached at the backup's first
+parent; when the backup was taken on a branch the plan writes a set-back record naming
+that branch, and when it was taken on a detached checkout it writes none: the checkout is
+a plain detached one, as it was. Where nothing is to change, no backup is made.
 
-`restore_backup` refuses an interrupted checkout and one stopped in the VCS's own
-operation, like every write, with one exception decided inside the backend: **`Whole` of
-the very backup a standing carry's marker or record names is that carry's walk-away**,
-accepted in every state of the carry and carried out under one marker. Core calls the
-one operation for `rwv restore-point restore <repo> <backup> --whole` whatever the state. A
-carry's stop that waits on a hold is not an operation in progress, so `Paths` restores
-are accepted under it. `Whole` of any other backup while a held carry stop stands refuses
-`Stopped`, naming the carry's finish and its walk-away. Over a set-back, `Whole` of any
-backup replaces the set-back record inside its bracket.
+It refuses over an interrupted checkout and one stopped in the VCS's own operation, with
+one exception: **`Whole` of the very backup a standing carry's marker or record names is
+that carry's walk-away**, accepted in every state of the carry. A carry's stop that waits
+on a hold is not an operation in progress, so `Paths` restores are accepted under it.
+`Whole` of any backup while a held carry stop stands refuses `Stopped`. Over a set-back,
+`Whole` of any backup replaces the set-back record.
 
 ## Making and removing linked checkouts
 
