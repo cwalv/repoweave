@@ -1472,6 +1472,7 @@ mod tests {
             ],
             generated: Vec::new(),
             rwvs: Vec::new(),
+            same: Vec::new(),
         };
 
         judged.clear(&crate::views::Views::new()).unwrap();

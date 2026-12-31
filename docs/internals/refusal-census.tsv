@@ -63,7 +63,7 @@ src/branch.rs	(untokened:environment-passthrough)	-	1
 src/branch.rs	(untokened:internal-invariant)	-	1
 src/branch.rs	head-not-on-branch	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/branch.rs	invalid-ref-name	-	1
-src/branch.rs	name exists	tests/scenario/scenario_harness_test/scenarios.rs	3
+src/branch.rs	name exists	tests/weave/refusal_repair_test.rs	3
 src/branch.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	3
 src/branch.rs	name reserved	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/branch.rs	push-branch diverged	tests/scenario/scenario_harness_test/scenarios.rs	1
@@ -209,7 +209,7 @@ src/manifest_conflict.rs	op-parked	tests/kill_matrix/kill_matrix_test.rs	3
 src/member_branch.rs	(untokened:owed)	-	2
 src/member_branch.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	5
 src/member_branch.rs	name a revision	-	2
-src/member_branch.rs	name exists	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/member_branch.rs	name exists	tests/weave/refusal_repair_test.rs	1
 src/member_branch.rs	name feature	tests/weave/refusal_repair_test.rs	1
 src/member_branch.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/member_branch.rs	name reserved	tests/scenario/scenario_harness_test/scenarios.rs	1
@@ -355,6 +355,8 @@ src/switch.rs	invalid-ref-name	-	1
 src/switch.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/switch.rs	name reserved	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/switch.rs	push-branch diverged	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/switch/planned.rs	(untokened:internal-invariant)	-	1
+src/switch/planned.rs	(untokened:owed)	-	1
 src/symlink.rs	(untokened:environment-passthrough)	-	1
 src/sync.rs	(untokened:environment-passthrough)	-	8
 src/sync.rs	(untokened:internal-invariant)	-	16
@@ -391,7 +393,7 @@ src/uncommitted.rs	edits submodule at another commit	tests/scenario/scenario_har
 src/uncommitted.rs	edits submodule behind	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/uncommitted.rs	edits unresolved	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/update.rs	(untokened:environment-passthrough)	-	1
-src/update.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	3
+src/update.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	4
 src/update.rs	pin unreachable	tests/doctor/benign_staleness_test.rs	1
 src/update_remote.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	3
 src/update_remote.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	2

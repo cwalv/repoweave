@@ -68,9 +68,21 @@ edits, and the members are aligned.
   both list (`name` `feature`). A record whose branch exists nowhere is
   replaced, reported.
 - A feature's record prints where it lands (`target-recorded`), as `set-mode`
-  does. Every repo is judged before anything is written, and the writes are
-  ordered (record, project branch, members) so that a run which stopped partway
-  is completed by running it again.
+  does.
+- Every repo is judged before anything is written. The record, the project's
+  branch and the members' then come together: all of them or none. If it's
+  killed in the middle, the next `rwv` command that writes there finishes it or
+  takes it back, and says so. In a workweave, a pin that no clone here has is
+  fetched before that, and refuses the create where nobody gives it.
+- A generated file with a change in it that the new branch has otherwise is kept
+  in a restore point first, which the output names. A new file of yours that git
+  ignores and `<W>` tracks refuses the create, as does a file in the way in a
+  sparse checkout or a partial clone.
+- A member whose declared branch takes in from a branch of another name stays
+  where it is and is named; the rest is done, and the exit is 3.
+- The entries that `--set-branch`, `--set-new-branch` and `--pin` give, and a
+  member with no checkout yet, follow once the branch is there: what stopped
+  then is completed by `rwv member set-branch` and `rwv update`.
 
 ### `set-mode`
 
