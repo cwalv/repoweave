@@ -174,33 +174,41 @@ mod tests {
     #[test]
     fn the_writer_asks_for_no_flush_whatever_it_writes_fills_or_takes_back() {
         let sees = Flushes::default();
-        let before = SYNCS.with(|n| n.get());
-        let there_and_back = |weave: &Weave| {
-            let writer = weave.watched(&sees);
-            let plan = weave.plan_of_all(Kind::ALL);
-            let went = writer.write(&plan, &weave.typed("write"));
-            went.this.unwrap().unwrap();
-            let kept = writer.finished(&weave.store("a")).unwrap();
-            let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
-            let went = writer.write(&undo, &weave.typed("undo"));
-            went.this.unwrap().unwrap();
+        // What a sample is made with may ask for some.
+        let asks_for_none = |deed: &dyn Fn()| {
+            let before = SYNCS.with(|n| n.get());
+            deed();
+            assert_eq!(*sees.asked.borrow(), Vec::<String>::new());
+            assert_eq!(SYNCS.with(|n| n.get()), before, "outside of any effect");
         };
         let (_dir, weave) = made();
-        there_and_back(&weave);
+        let writer = weave.watched(&sees);
+        let plan = weave.plan_of_all(Kind::ALL);
+        asks_for_none(&|| {
+            let went = writer.write(&plan, &weave.typed("write"));
+            went.this.unwrap().unwrap();
+        });
+        let kept = writer.finished(&weave.store("a")).unwrap();
+        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        asks_for_none(&|| {
+            let went = writer.write(&undo, &weave.typed("undo"));
+            went.this.unwrap().unwrap();
+        });
 
         let (_dir, weave) = made();
         let project = Project::made(&weave);
-        let went = project.write_with(&weave.watched(&sees), &weave, &Default::default());
-        assert!(went.this.is_ok(), "{went:?}");
+        asks_for_none(&|| {
+            let went = project.write_with(&weave.watched(&sees), &weave, &Default::default());
+            assert!(went.this.is_ok(), "{went:?}");
+        });
 
-        for is_linked in [false, true] {
+        for (is_linked, clone) in [(false, "b"), (true, "a")] {
             let (_dir, weave) = made();
             with_an_empty_head(&weave, is_linked);
-            let clone = if is_linked { "a" } else { "b" };
             empty(&log_of_entries(&weave, clone));
             let writer = weave.watched(&sees);
             let needs = writer.open().unwrap().entries.remove(0).head.needs;
-            assert_eq!(writer.end_open_in(&needs).unwrap().len(), 1);
+            asks_for_none(&|| assert_eq!(writer.end_open_in(&needs).unwrap().len(), 1));
         }
 
         let made = sees.made.borrow();
@@ -210,7 +218,5 @@ mod tests {
         ] {
             assert!(made.iter().any(|it| it == filler), "{filler}: {made:?}");
         }
-        assert_eq!(*sees.asked.borrow(), Vec::<String>::new());
-        assert_eq!(SYNCS.with(|n| n.get()), before);
     }
 }
