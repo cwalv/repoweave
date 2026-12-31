@@ -103,9 +103,12 @@ pub(crate) fn project_files(
 ) -> anyhow::Result<(anyhow::Result<Manifest>, Option<LockFile>)> {
     if &views.head(vcs, dir)? == at {
         let behind = crate::uncommitted::read_drift(vcs, views, dir).unwrap_or_default();
-        let is_behind = [Manifest::FILE_NAME, LockFile::FILE_NAME].map(|n| behind.refreshes(n));
-        if is_behind == [true, true] {
-            return committed_files(vcs, views, dir, at);
+        let manifest = match behind.refreshes(Manifest::FILE_NAME) {
+            true => committed_files(vcs, views, dir, at)?.0,
+            false => Manifest::from_path(&dir.join(Manifest::FILE_NAME)),
+        };
+        if behind.refreshes(LockFile::FILE_NAME) {
+            return Ok((manifest, committed_files(vcs, views, dir, at)?.1));
         }
         let text = match LockFile::path_in(dir).read_to_string() {
             Ok(text) => Some(text),
@@ -113,17 +116,7 @@ pub(crate) fn project_files(
             Err(e) => return Err(e.into()),
         };
         let lock = crate::lock::lock_held(text.as_deref(), dir, crate::lock::LockSite::Checkout)?;
-        let here = (Manifest::from_path(&dir.join(Manifest::FILE_NAME)), lock);
-        return Ok(match is_behind {
-            [false, false] => here,
-            [is_behind, _] => {
-                let committed = committed_files(vcs, views, dir, at)?;
-                match is_behind {
-                    true => (committed.0, here.1),
-                    false => (here.0, committed.1),
-                }
-            }
-        });
+        return Ok((manifest, lock));
     }
     committed_files(vcs, views, dir, at)
 }
