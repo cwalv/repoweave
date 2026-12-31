@@ -51,7 +51,7 @@ mkdir -p ~/weave && cd ~/weave
 rwv clone https://github.com/chatly/web-app.git
 ```
 
-A missing ecosystem tool does not fail the clone: the install hook that needs it is skipped with a `tool-missing` warning, and `rwv clone` exits 0 when every member sits at its pin. A member the lock does not pin, or pins at an unreachable commit, makes it exit 3 instead. A CI job that needs every install hook to have run gates on it next:
+A missing ecosystem tool does not fail the clone: the install hook that needs it is skipped with a `tool-missing` warning, and `rwv clone` exits 0 when every member sits at its pin. A member the lock does not pin, or pins at an unreachable commit, or that could not be cloned, makes it exit 3 instead. A CI job that needs every install hook to have run gates on it next:
 
 ```bash
 rwv doctor --kind tool-missing

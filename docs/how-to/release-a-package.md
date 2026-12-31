@@ -13,7 +13,7 @@ rwv push
 rwv clone github/chatly/web-app
 ```
 
-The exit status is the reproducibility check: `0` means every member repository sits at the commit `rwv.lock` pins, and `3` means a member is unpinned (the lock has no entry for it) or its pinned commit is unreachable. `rwv clone` lists each such member and clones it at the tip of its declared branch, so a CI job that fails on a non-zero status rejects a lock that does not reproduce the tree.
+The exit status is the reproducibility check: `0` means every member repository sits at the commit `rwv.lock` pins, and `3` means a member is unpinned (the lock has no entry for it) its pinned commit is unreachable, or it could not be cloned. `rwv clone` lists each such member and, where it can, clones it at the tip of its declared branch, so a CI job that fails on a non-zero status rejects a lock that does not reproduce the tree.
 
 ## Publish to external registries
 

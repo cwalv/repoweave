@@ -40,6 +40,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv restore-point restore -- <path>`: 1 over a name that neither the restore point nor the repo has; it was 0, and nothing came back.
 - `rwv update` and `rwv member add` in a workweave: 3 where a member stays without its checkout because the clone's record of a deleted one is locked, holds a stopped operation or does not read; it was 1 over a lock, and 0 with the record gone otherwise.
 - `rwv doctor --fix`: 1 while a clone stands in a checkout's place; it was 0 after renaming one that held nothing of its own.
+- `rwv clone`: 3 where a member could not be cloned; the others and the project stand, and the output names what brings the rest. It was 1.
 - `rwv pull` and `rwv update`: 3 where a commit the lock pins doesn't come for a member; it was 0 in the primary, and 1 in a workweave.
 - `rwv update`, `rwv switch`, `rwv branch create` and `rwv member add` in a workweave: 3 where a link, a clone or a checkout of another clone stands in the place of a member's checkout; it was 0, after the link was taken away, or a branch made in that clone.
 - `rwv branch create`: 3 where a member stays because the branch it declares takes in from one of another name; it was 1, with the new branch made all the same. 3 where a pin isn't in a member's clone in the primary; it was 0.
@@ -454,6 +455,25 @@ place and moved there once it is whole. Where something fails or a hook refuses,
 it is left, and the same line makes it. A kill leaves the hidden folder. A commit hook of
 yours runs in that folder, so one that prints or checks its path sees another than
 `projects/<name>/`.
+
+### Changed: `rwv clone` puts the project and each member in its place whole or not at all
+
+`rwv clone` cloned each repo straight into its place. Ctrl-C or a kill in the middle left part
+of a clone there, which every later command took for the whole one. Now each is brought to a
+hidden folder first and moved once it is whole, the project before its members and each member
+as it has come. A clone that is cut short keeps those, and `rwv update --project <name>`
+brings the rest. A kill leaves the hidden folder.
+
+A member that could not be cloned, whatever its role, made the clone end with exit 1 and no
+way on. Now it is named with why, everything else stands, and the output ends with two lines:
+`rwv update --project <name>` clones it once it can be reached, and `rwv activate <name>` works
+without it. The project isn't activated until then, as before, and the exit status is 3. In
+`--json` the member's outcome is `failed`, as it was.
+
+A clone that is refused, that fails to get the project, or whose first commit with
+`--init-manifest` a hook refuses, leaves nothing on disk, the folder it made included. A
+password in an address is no longer printed. A `post-checkout` hook of yours, from a git
+template or `core.hooksPath`, no longer runs for the project or a member.
 
 ### Fixed: `rwv init --adopt-project-repo` commits none of your own uncommitted lines
 

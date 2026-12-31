@@ -34,8 +34,9 @@ function `rwv lock`, `rwv update --remote` and the relock phase of `rwv sync`
 and `rwv land` share: it is a function of the manifest and the checkouts.
 
 Every verb that takes a project in and is not in that list reads the lock and writes nothing.
-`rwv clone` and `rwv update` (`bring_members` in `src/update.rs`) place each
-member at the commit its entry pins. When `bring_members` creates a member the
+`rwv clone` (`Clones` in `src/member_clone.rs`) and `rwv update` (`bring_members`
+in `src/update.rs`) place each
+member at the commit its entry pins. When either creates a member the
 lock has no entry for, or whose entry no ref in the clone reaches, it checks the
 member out on its declared branch at the remote tip and records nothing;
 `rwv clone` lists it as `pin` `none` or `pin` `unreachable` and exits with
