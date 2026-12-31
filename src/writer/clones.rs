@@ -146,6 +146,9 @@ impl Run<'_, '_> {
             }
             _ => {}
         }
+        if it.is_taken_away() {
+            self.make_folder_above(&to)?;
+        }
         if let Some(aside) = aside_of_folders(it, id) {
             self.bring_folders(&to, &aside, it.folders)?;
         }
@@ -256,6 +259,19 @@ impl Run<'_, '_> {
         Ok(())
     }
 
+    /// With a root that goes along it lies as deep aside as it stood.
+    pub(super) fn make_folder_above(&self, lies: &Path) -> Result<(), String> {
+        match lies.parent().filter(|above| !above.is_dir()) {
+            Some(above) => self
+                .effects
+                .make("make the folder it goes to", |by| {
+                    disk::make_folder(by, above)
+                })
+                .map_err(failed),
+            None => Ok(()),
+        }
+    }
+
     pub(super) fn move_folder(&self, what: &str, from: &Path, to: &Path) -> Result<(), String> {
         self.effects
             .make(what, |by| disk::move_folder(by, from, to))
@@ -323,15 +339,16 @@ impl Run<'_, '_> {
                 still_aside.push(lies);
                 continue;
             }
+            let deletes = match it.is {
+                Is::Folder(_) => "delete the folder",
+                Is::Clone | Is::CheckoutOf(_) => "delete the clone",
+            };
             self.effects
-                .make("delete the clone", |by| disk::delete_clone(by, &lies))
+                .make(deletes, |by| disk::delete_clone(by, &lies))
                 .map_err(|e| {
                     let (thing, lies) = (it.thing(), lies.display());
                     format!("what is left of {thing} lies at {lies}: {e:#}")
                 })?;
-            if let Some(aside) = aside_of(&it, entry.id()) {
-                self.remove_if_ours(&aside);
-            }
         }
         Ok(())
     }

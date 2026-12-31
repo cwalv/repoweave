@@ -5,7 +5,7 @@
 mod tests {
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{Change, Draft, Planned};
-    use crate::vcs::CommitId;
+    use crate::vcs::{CommitId, HeldBy};
     use crate::whose::change::CheckoutAt;
     use crate::writer::effects::Watch;
     use crate::writer::on_disk::sample::{git, made, Weave};
@@ -17,15 +17,43 @@ mod tests {
     enum Goes {
         Checkout,
         Clone,
+        Declared,
+        AsItStands,
     }
 
     const BOTH: [Goes; 2] = [Goes::Checkout, Goes::Clone];
+    const WITH_OUTPUT: [Goes; 3] = [Goes::Checkout, Goes::Clone, Goes::Declared];
+    const ALL: [Goes; 4] = [
+        Goes::Checkout,
+        Goes::Clone,
+        Goes::Declared,
+        Goes::AsItStands,
+    ];
 
     impl Goes {
         fn place(self) -> &'static str {
             match self {
                 Self::Checkout => "leaves",
                 Self::Clone => "goes",
+                Self::Declared => "scratch",
+                Self::AsItStands => "copied",
+            }
+        }
+
+        fn held_by(self) -> Option<HeldBy> {
+            match self {
+                Self::Checkout | Self::Clone => None,
+                Self::Declared => Some(HeldBy::Repositories),
+                Self::AsItStands => Some(HeldBy::AnythingInIt),
+            }
+        }
+
+        /// Whether what somebody does in `file` keeps it.
+        fn is_held_by(self, file: &str) -> bool {
+            match self {
+                Self::Checkout | Self::Clone => true,
+                Self::Declared => file == REPOSITORY,
+                Self::AsItStands => file != "index",
             }
         }
 
@@ -34,6 +62,7 @@ mod tests {
             match self {
                 Self::Checkout => "b",
                 Self::Clone => "goes",
+                Self::Declared | Self::AsItStands => unreachable!("it's of none"),
             }
         }
 
@@ -42,6 +71,7 @@ mod tests {
             match self {
                 Self::Checkout => weave.store("b").0.join("worktrees/leaves"),
                 Self::Clone => lies(weave, self).join(".git"),
+                Self::Declared | Self::AsItStands => unreachable!("git keeps nothing for it"),
             }
         }
 
@@ -51,6 +81,7 @@ mod tests {
             let moves = match self {
                 Self::Checkout => "move the checkout aside",
                 Self::Clone => "move the clone",
+                Self::Declared | Self::AsItStands => "move the folder",
             };
             [moves, "move the refs", "say that it goes on"]
         }
@@ -59,12 +90,16 @@ mod tests {
     /// With something in the output, of which a tool is the author.
     fn ready(goes: Goes) -> (tempfile::TempDir, Weave) {
         let (dir, weave) = made();
-        let info = weave.store(goes.clone()).0.join("info");
-        std::fs::create_dir_all(&info).unwrap();
-        std::fs::write(info.join("exclude"), "target\nkept-out\n").unwrap();
         let at = weave.dir.join(goes.place());
-        if goes == Goes::Clone {
+        if goes.held_by().is_none() {
+            let info = weave.store(goes.clone()).0.join("info");
+            std::fs::create_dir_all(&info).unwrap();
+            std::fs::write(info.join("exclude"), "target\nkept-out\n").unwrap();
+        }
+        if goes != Goes::Checkout {
             std::fs::write(at.join("f"), "f").unwrap();
+        }
+        if goes == Goes::Clone {
             git(&at, &["add", "f"]);
             git(&at, &["commit", "-q", "-m", "f"]);
         }
@@ -115,6 +150,11 @@ mod tests {
                 let going = now.checkout_that_goes(&at, &weave.store("b"), &outputs);
                 draft.takes_checkout_away(going.unwrap());
             }
+            Goes::Declared | Goes::AsItStands => {
+                let held_by = goes.held_by().unwrap();
+                let going = now.folder_that_goes(&weave.at_root(goes.place()), held_by);
+                draft.takes_folder_away(going.unwrap());
+            }
         }
     }
 
@@ -131,8 +171,8 @@ mod tests {
     }
 
     #[test]
-    fn what_a_tool_writes_all_the_while_holds_neither_a_checkout_nor_a_clone() {
-        for goes in BOTH {
+    fn what_a_tool_writes_all_the_while_holds_no_checkout_no_clone_and_no_declared_folder() {
+        for goes in WITH_OUTPUT {
             let (_dir, weave) = ready(goes);
             let written = Cell::new(0);
             let ended = takes(&weave, goes, |_| {
@@ -152,8 +192,8 @@ mod tests {
     /// while it's deleted.
     #[cfg(unix)]
     #[test]
-    fn a_server_that_runs_in_its_output_holds_neither_a_checkout_nor_a_clone() {
-        for goes in BOTH {
+    fn a_server_that_runs_in_its_output_holds_no_checkout_no_clone_and_no_declared_folder() {
+        for goes in WITH_OUTPUT {
             let (_dir, weave) = ready(goes);
             let writes = "n=0; while [ $n -lt 20000 ] && : > out-$n; do n=$((n+1)); done";
             let mut server = crate::test_env::command("sh");
@@ -235,6 +275,8 @@ mod tests {
 
     type Deed = fn(&Path);
 
+    const REPOSITORY: &str = "target/of-theirs/own";
+
     /// What a person does, and the file that has it.
     const THEIRS: [(&str, &str, Deed); 5] = [
         ("a tracked file", "f", |at| {
@@ -257,7 +299,7 @@ mod tests {
                 .current_dir(at)
                 .output();
         }),
-        ("a repository in the output", "target/of-theirs/own", |at| {
+        ("a repository in the output", REPOSITORY, |at| {
             let own = at.join("target/of-theirs");
             std::fs::create_dir(&own).unwrap();
             git(&own, &["init", "-q"]);
@@ -267,9 +309,9 @@ mod tests {
 
     #[test]
     fn what_a_person_saves_as_it_goes_has_it_stay_and_is_named() {
-        for goes in BOTH {
+        for goes in ALL {
             for when in goes.before_the_looks() {
-                for (what, file, deed) in THEIRS {
+                for (what, file, deed) in THEIRS.iter().filter(|it| goes.is_held_by(it.1)) {
                     let case = format!("{goes:?}, {what}, before `{when}`");
                     let (_dir, weave) = ready(goes);
                     let is_done = Cell::new(false);
@@ -280,7 +322,7 @@ mod tests {
                     });
                     assert!(is_done.get(), "{case}");
                     let place = lies(&weave, goes);
-                    let theirs = match file {
+                    let theirs = match *file {
                         "index" => git(&place, &["show", ":f"]),
                         file => std::fs::read_to_string(place.join(file)).unwrap(),
                     };

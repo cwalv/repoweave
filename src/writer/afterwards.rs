@@ -5,6 +5,7 @@
 //! finds it after a kill can name it with what does it. Nobody but the run
 //! itself ever does an act.
 
+use super::aside::Aside;
 use super::entry::{Entry, How, Needs};
 use super::linked::Rest;
 use super::{checkout_of, disk, Became, Ended, Outcome, Run, Told, Typed, Way, Writer};
@@ -13,6 +14,7 @@ use crate::plan::afterwards::{Act, Afterwards, AtRemote, Does, Ground, Hook, Hoo
 use crate::plan::Plan;
 use crate::vcs::{Answered, CommitId, VcsError};
 use crate::whose::change::{CheckoutAt, StoreAt, Thing};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -485,8 +487,28 @@ impl Run<'_, '_> {
     }
 
     fn delete_what_went(&self, entry: &Entry, ended: &mut Ended) -> Result<(), String> {
+        let asides = self.asides_with_more(entry);
         self.do_the_rest(entry, ended)?;
-        self.delete_clones(entry, &mut ended.still_aside)
+        self.delete_clones(entry, &mut ended.still_aside)?;
+        let has_theirs =
+            |aside: &&Aside| (ended.still_aside.iter()).any(|at| at.starts_with(&aside.dir));
+        for aside in asides.iter().filter(|aside| !has_theirs(aside)) {
+            self.remove_if_ours(aside);
+        }
+        Ok(())
+    }
+
+    /// The folders aside that something of `entry` lies in which is still to be deleted.
+    /// To clear one of what is empty would change that before the last look at it.
+    pub(super) fn asides_with_more(&self, entry: &Entry) -> BTreeSet<Aside> {
+        let clones = self.to_delete(entry).into_iter().map(|(_, lies)| lies);
+        let linked = self.rest_of(entry).into_iter();
+        let linked = linked.filter_map(|rest| match rest {
+            Rest::Delete(_, lies) => Some(lies),
+            Rest::Forget(_) | Rest::Fill(_) => None,
+        });
+        let lie = clones.chain(linked);
+        lie.filter_map(|lies| Aside::around(&lies)).collect()
     }
 
     /// Whether the deleting stopped at something. What somebody changed was told of

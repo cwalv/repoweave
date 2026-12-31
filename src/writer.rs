@@ -33,6 +33,8 @@ pub(crate) mod on_disk;
 #[cfg(test)]
 mod outputs;
 mod part;
+#[cfg(test)]
+mod root_goes;
 mod starts;
 pub(crate) mod stopped;
 
@@ -1251,8 +1253,8 @@ impl Run<'_, '_> {
             stay.extend(self.empty_parts_aside(&whole, keeps_old));
             asides.insert(whole.aside(entry.id()));
         }
-        for aside in asides {
-            self.remove_if_ours(&aside);
+        for aside in asides.difference(&self.asides_with_more(entry)) {
+            self.remove_if_ours(aside);
         }
         stay
     }

@@ -503,13 +503,7 @@ impl Run<'_, '_> {
                 e => format!("{}: {}", lock.display(), disk::said(&e)),
             })?;
         }
-        if let Some(above) = lies.parent().filter(|above| !above.is_dir()) {
-            self.effects
-                .make("make the folder it goes to", |by| {
-                    disk::make_folder(by, above)
-                })
-                .map_err(failed)?;
-        }
+        self.make_folder_above(&lies)?;
         self.move_folder("move the checkout aside", at, &lies)?;
         self.lead(&store, which, &lies)?;
         if it.is_taken_away() && self.is_as_seen(it, &lies, id, Outputs::PassedOver) != Ok(true) {
@@ -634,7 +628,6 @@ impl Run<'_, '_> {
                             let lies = lies.display();
                             format!("what is left of {} lies at {lies}: {why}", it.sides.at)
                         })?;
-                    self.remove_if_ours(&aside_of(&it, entry.id()));
                 }
                 Rest::Forget(record) => self
                     .effects
