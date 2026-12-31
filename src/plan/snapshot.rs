@@ -217,6 +217,9 @@ type SubmoduleSides = [Option<Tracked>; 2];
 
 type OnBranches = Result<Vec<(CheckoutAt, Result<Vec<RawRefName>, String>)>, String>;
 
+/// What is done with an answer that was read beside others.
+type Keeps<'r> = Box<dyn FnOnce(&mut Read) + Send + 'r>;
+
 #[derive(Clone, Default)]
 struct Read {
     tips: Answers<Tip>,
@@ -1137,6 +1140,46 @@ impl<'w> Snapshot<'w> {
             Relied::Part(at, _) => !self.by_plan.contains(&at.thing()),
         };
         self.asked.borrow().iter().cloned().partition(of_the_weave)
+    }
+
+    /// Read side by side what [`again`](Self::again) asks a store or a checkout for all
+    /// of `asked`, each once.
+    pub(crate) fn read_ahead<'r>(&'r self, asked: &'r [Relied]) {
+        let Sources { refs, files, .. } = self.sources;
+        let mut stores = BTreeSet::new();
+        let mut reads: Vec<Box<dyn Fn() -> Keeps<'r> + Sync + 'r>> = Vec::new();
+        for relied in asked {
+            match relied {
+                Relied::Tip(at, _) if !matches!(at, RefAt::Head { .. }) => {
+                    let store = at.store();
+                    if stores.insert(store) {
+                        reads.push(Box::new(move || {
+                            let listed = refs.listed(store).ok();
+                            Box::new(move |kept| {
+                                kept.refs.insert(store.clone(), listed.map(Rc::new));
+                            })
+                        }));
+                    }
+                }
+                Relied::Paths(at, _, paths, _) => reads.push(Box::new(move || {
+                    let stand = files.stand(at, paths).map_err(|e| format!("{e:#}"));
+                    Box::new(move |kept| {
+                        kept.stood
+                            .insert(at.clone(), Rc::new((paths.clone(), stand)));
+                    })
+                })),
+                Relied::Kept(at, ..) => reads.push(Box::new(move || {
+                    let keeps = files.keeps_from_switching(at);
+                    let keeps = keeps.map_err(|e| format!("{e:#}"));
+                    Box::new(move |kept| drop(kept.kept.insert(at.clone(), keeps)))
+                })),
+                _ => {}
+            }
+        }
+        let jobs = crate::parallel::resolve_jobs(None);
+        let keeps = crate::parallel::run_in_parallel(&reads, jobs, |_, read| read());
+        let mut kept = self.read.borrow_mut();
+        keeps.into_iter().for_each(|keeps| keeps(&mut kept));
     }
 
     /// The answer this gives to what was asked before.

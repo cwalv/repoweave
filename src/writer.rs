@@ -1491,6 +1491,7 @@ impl Run<'_, '_> {
     /// Whether everything is as it was when it was asked.
     fn look_again(&self, asked: &[Relied]) -> Result<(), Vec<String>> {
         let now = self.writer.snapshot();
+        now.read_ahead(asked);
         let mut moved = Vec::new();
         for relied in asked {
             let again = now.again(relied);
