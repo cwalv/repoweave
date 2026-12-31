@@ -1665,8 +1665,9 @@ fn keep_out_what_the_person_does<C>(asking: &Snapshot<'_>, changes: &mut [Change
 }
 
 /// Why `changes` can't be made: one of them would have the VCS take in a file that a
-/// person told it to pass over.
-fn takes_in_what_is_passed_over<C>(
+/// person told it to pass over. One that has it already, to the byte, takes nothing in,
+/// and the file stays as it stands.
+fn takes_in_what_is_passed_over<C: LeadsTo>(
     asking: &Snapshot<'_>,
     changes: &[Change<C>],
 ) -> Result<Option<String>, Unread> {
@@ -1685,7 +1686,17 @@ fn takes_in_what_is_passed_over<C>(
             is_untracked && to.index().is_some()
         });
         let beside: BTreeSet<TreePath> = beside.map(|(path, _)| path.clone()).collect();
-        if let Some(path) = asking.passed_over(&it.at, &beside)?.first() {
+        let to: Commit = it.head.to.commit.clone().into();
+        let has_it = |path: &TreePath| match (&to, &it.paths[path]) {
+            (Commit::There(to), [from, Place::Committed(Some(text))]) => {
+                it.bit == WriteBit::Writable
+                    && from.on_disk() == Some(OnDisk::Recorded(text.clone()))
+                    && asking.is_as_written(&it.at, path, text, to)
+            }
+            _ => false,
+        };
+        let passed_over = asking.passed_over(&it.at, &beside)?;
+        if let Some(path) = passed_over.iter().find(|path| !has_it(path)) {
             return Ok(Some(format!(
                 "{}: git is told to ignore {path}, so rwv puts it into no commit. Take it out \
                  of what git ignores, or commit it yourself (git add -f)",

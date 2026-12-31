@@ -24,6 +24,7 @@ mod tests {
     mod goes_on;
     mod handed_over;
     mod hooks;
+    mod ignored;
     mod in_no_store;
     mod in_part;
     mod index_alone;
@@ -74,6 +75,7 @@ mod tests {
     const FOLLOWS: &str = "follows";
     const BESIDE: &str = "beside";
     const UNTRACKED: &str = "untracked";
+    const IGNORED: &str = "ignored";
     const GOES_WITH_THEIRS: &str = "goes to a branch with theirs";
     const FOLDERS: &str = "folders";
     const ROOT_GOES: &str = "a root goes";
@@ -348,6 +350,9 @@ mod tests {
         }
         if name == UNTRACKED {
             return weave.plan(|draft| beside::tests::untracks(weave, draft));
+        }
+        if name == IGNORED {
+            return weave.plan(|draft| ignored::tests::switches(weave, draft));
         }
         if name == GOES_WITH_THEIRS {
             return weave.plan(|draft| beside::tests::switches(weave, draft));
@@ -632,6 +637,7 @@ mod tests {
                     FOLLOWS,
                     BESIDE,
                     UNTRACKED,
+                    IGNORED,
                     GOES_WITH_THEIRS,
                     INDEX_ALONE,
                     FILE_ALONE,
@@ -654,6 +660,7 @@ mod tests {
                             goes(["committed", "ours"])
                         }
                         UNTRACKED => goes(["committed", "untracked"]),
+                        IGNORED => goes(["ignores", "tracks"]),
                         GOES_WITH_THEIRS => goes(["committed", "start"]),
                         FOLLOWS => goes(["straight", FOLLOWS]),
                         plan if plan.starts_with(SWITCHED) => {
@@ -750,6 +757,9 @@ mod tests {
             }
             if self.plan.starts_with(LED_BACK) {
                 led_back::tests::is_at(&self.weave, &self.plan, side, at);
+            }
+            if self.plan == IGNORED {
+                ignored::tests::stand(&self.weave, at);
             }
             if self.plan == FOLDERS {
                 folders::tests::are_at(&self.weave, side, at);

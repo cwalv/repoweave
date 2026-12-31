@@ -237,6 +237,28 @@ impl ReadsCheckouts for GitVcs {
         }
     }
 
+    fn is_as_written(
+        &self,
+        at: &CheckoutAt,
+        path: &TreePath,
+        text: &Tracked,
+        to: &CommitId,
+    ) -> Result<bool, VcsError> {
+        if text.mode == LINK {
+            return Ok(true);
+        }
+        let io = |e| VcsError::io(format!("failed to read {path}"), e);
+        let file = at.0.join(path.on_disk().map_err(|why| io(why.into()))?);
+        let stands = std::fs::read(file).map_err(io)?;
+        let attributes = format!("--attr-source={to}");
+        let args = [&attributes, "cat-file", "--batch", "--filters", "-z"];
+        let asked = [text.id.as_bytes(), b" ", path.as_bytes(), b"\0"].concat();
+        let printed = git(&args, &at.0, &asked)?;
+        let mut told = printed.splitn(2, |b| *b == b'\n').skip(1);
+        let written = told.next().and_then(|text| text.strip_suffix(b"\n"));
+        Ok(written == Some(&stands[..]))
+    }
+
     fn stand(&self, at: &CheckoutAt, paths: &Places) -> Result<Stand, VcsError> {
         let mut stand = Stand {
             closed: is_stopped(&at.0),

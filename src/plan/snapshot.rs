@@ -661,6 +661,18 @@ impl<'w> Snapshot<'w> {
         Ok(passed_over)
     }
 
+    /// Whether that is so, as far as it can be told.
+    pub(super) fn is_as_written(
+        &self,
+        at: &CheckoutAt,
+        path: &TreePath,
+        text: &Tracked,
+        to: &CommitId,
+    ) -> bool {
+        let files = self.sources.files;
+        files.is_as_written(at, path, text, to).unwrap_or(false)
+    }
+
     /// Those of `texts` that `store` hasn't.
     pub(super) fn lacks(
         &self,
