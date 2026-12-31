@@ -301,17 +301,6 @@
         "absolute_path": {
           "$ref": "#/definitions/WirePath"
         },
-        "restoring": {
-          "description": "The restore point an interrupted restore-point restore was putting back, which `rwv restore-point restore <path> <restore-point>` finishes.",
-          "anyOf": [
-            {
-              "$ref": "#/definitions/RestoringRestorePoint"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "says": {
           "description": "What it reads as, naming the verb that ends it.",
           "type": "string"
@@ -1302,24 +1291,6 @@
               "$ref": "#/definitions/CommitId"
             }
           ]
-        }
-      }
-    },
-    "RestoringRestorePoint": {
-      "description": "The restore-point restore an interrupted one names, as the operands of the `rwv restore-point restore` that finishes it.",
-      "type": "object",
-      "required": [
-        "path",
-        "restore_point"
-      ],
-      "properties": {
-        "path": {
-          "description": "The repo, by its workspace-relative path, as `rwv restore-point restore` takes it.",
-          "type": "string"
-        },
-        "restore_point": {
-          "description": "The restore point, as `rwv restore-point list` names it.",
-          "type": "string"
         }
       }
     },

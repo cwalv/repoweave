@@ -5,7 +5,6 @@
   "type": "object",
   "required": [
     "$schema",
-    "kept",
     "left",
     "path",
     "restore_point",
@@ -27,8 +26,11 @@
       ]
     },
     "kept": {
-      "description": "The restore point that keeps what stood before the restore.",
-      "type": "string"
+      "description": "The restore point that keeps what stood before the restore; absent where nothing was to be written.",
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "left": {
       "description": "The paths it left as they stand, each with why.",
@@ -79,17 +81,17 @@
       "description": "Why a restore left a path as it stands.",
       "oneOf": [
         {
-          "description": "It changed after the restore kept what stood; both versions are kept.",
-          "type": "string",
-          "enum": [
-            "changed-since"
-          ]
-        },
-        {
           "description": "The VCS does not compare the file with its entry, so its contents are not known to be kept.",
           "type": "string",
           "enum": [
             "not-compared"
+          ]
+        },
+        {
+          "description": "It is a submodule, which a restore moves to no other commit.",
+          "type": "string",
+          "enum": [
+            "submodule"
           ]
         },
         {

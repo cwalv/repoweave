@@ -1253,24 +1253,6 @@
         }
       }
     },
-    "RestoringRestorePoint": {
-      "description": "The restore-point restore an interrupted one names, as the operands of the `rwv restore-point restore` that finishes it.",
-      "type": "object",
-      "required": [
-        "path",
-        "restore_point"
-      ],
-      "properties": {
-        "path": {
-          "description": "The repo, by its workspace-relative path, as `rwv restore-point restore` takes it.",
-          "type": "string"
-        },
-        "restore_point": {
-          "description": "The restore point, as `rwv restore-point list` names it.",
-          "type": "string"
-        }
-      }
-    },
     "Role": {
       "description": "How freely code in this repo may be modified within the owning project.\n\n**Naming.** The variant is spelled `owned` everywhere on the wire (the manifest, `--role` CLI arguments, `--json` output). The legacy `primary` spelling — used before the rename — is **not** accepted by the parser.",
       "oneOf": [
@@ -2985,17 +2967,6 @@
             },
             "path": {
               "type": "string"
-            },
-            "restoring": {
-              "description": "The restore point an interrupted restore-point restore was putting back, which `rwv restore-point restore <path> <restore-point>` finishes.",
-              "anyOf": [
-                {
-                  "$ref": "#/definitions/RestoringRestorePoint"
-                },
-                {
-                  "type": "null"
-                }
-              ]
             },
             "sub_kind": {
               "$ref": "#/definitions/CheckoutInterruptedKind"

@@ -90,9 +90,10 @@ it holds that no branch reaches. With `-- <path>` it prints that version as
 the checkout would write it; `--next-commit` prints the version recorded for the
 next commit, and `--carried` the version a carry planned for the path.
 
-`restore <repo> <name>` puts those versions back, first keeping what stands as
-a new restore point. A path changed since the restore point was taken is left
-and named, never overwritten. `-- <paths>` narrows it to those paths, read from
+`restore <repo> <name>` puts those versions back, and keeps what stands as a new
+restore point, in one change: all of it is done, or none. Where nothing differs
+it makes no restore point. What it can't bring back is left and named, or
+refused by name before anything is written. `-- <paths>` narrows it to those paths, read from
 the repo's top wherever you stand: a file, or a folder for all in it. A name that
 neither the restore point nor the repo has refuses, exit 1, before anything is
 kept or written; one where nothing differs is said to have nothing to restore.
