@@ -437,7 +437,7 @@ src/workweave.rs	unregistered-workweave	-	1
 src/workweave.rs	unremovable-entries	tests/weave/refusal_repair_test.rs	1
 src/workweave.rs	workweave-drift	tests/doctor/stopped_op_savepoints_test.rs	1
 src/workweave/create.rs	(untokened:tally)	-	1
-src/workweave/create.rs	name exists	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/workweave/create.rs	name exists	tests/weave/refusal_repair_test.rs	1
 src/workweave/create.rs	target-dir-occupied	tests/weave/workweave_idempotent_test.rs	1
 src/workweave/removal.rs	(untokened:tally)	-	1
 src/workweave/removal.rs	changed-since-judged	tests/scenario/scenario_harness_test/scenarios.rs	1
