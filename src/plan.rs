@@ -1519,7 +1519,6 @@ fn following<C: LeadsTo>(
             Change::Checkout(it) if it.switches() => {
                 let [leaves, to] = [&it.head.from, &it.head.to].map(|on| it.led_by(on));
                 has_a_checkout.insert(leaves)
-                    && has_a_checkout.insert(to.clone())
                     // The one it comes with is a change of its own.
                     && (made_for.contains(&to) || refs.insert(to))
             }
@@ -1532,9 +1531,7 @@ fn following<C: LeadsTo>(
                 let branch = it.branch().filter(|_| !it.is_taken_away());
                 let branch = branch.map(RefAt::Branch);
                 // The one it comes with is a change of its own.
-                let is_free = branch.is_none_or(|at| {
-                    has_a_checkout.insert(at.clone()) && (made_for.contains(&at) || refs.insert(at))
-                });
+                let is_free = branch.is_none_or(|at| made_for.contains(&at) || refs.insert(at));
                 files.insert(it.sides.at.0.clone()) && is_free
             }
             Change::Record(it) => files.insert(it.at.0.clone()),
