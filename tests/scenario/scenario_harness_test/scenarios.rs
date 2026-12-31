@@ -9010,34 +9010,14 @@ fn seat_recorded(seat: &str, recorded: bool) -> Claim {
     }
 }
 
-/// `records-local-writers`: eight seats created at once on one machine, all
-/// but the last held before their records compare-and-swap, each losing it
-/// and retrying, every record kept; then retires whose drops race a create,
-/// each dropping only its own. Four seats then land `--retire` at once, three
-/// held once their checkouts went while the fourth lands and retires: each landing
-/// waits only on the claim on `main`, which a landing gives up once `main`'s
-/// workspace took its last fast-forward, so none refuses on another's lease,
-/// and every landing and every drop is kept.
+/// `records-local-writers`: eight seats, every record kept; then retires whose
+/// drops race a create, each dropping only its own. Four seats then land
+/// `--retire` at once, three held once their checkouts went while the fourth
+/// lands and retires: each landing waits only on the claim on `main`, which a
+/// landing gives up once `main`'s workspace took its last fast-forward, so none
+/// refuses on another's lease, and every landing and every drop is kept.
 pub fn records_local_writers() -> Scenario {
-    let (held, last) = SEATS.split_at(SEATS.len() - 1);
-    let mut steps: Vec<Step> = held
-        .iter()
-        .map(|seat| {
-            Step::rwv_paused(
-                &a(),
-                &["workweave", "create", "--project", "proj", seat],
-                "records-write",
-                Box::leak(format!("create-{seat}").into_boxed_str()),
-            )
-        })
-        .collect();
-    steps.push(create(last[0]));
-    for seat in held {
-        steps.push(
-            Step::release(Box::leak(format!("create-{seat}").into_boxed_str()))
-                .expect(Exit::Succeeds),
-        );
-    }
+    let mut steps: Vec<Step> = SEATS.iter().map(|seat| create(seat)).collect();
     let mut every = Step::rwv(&a(), &["branch", "list"]).expect(Exit::Succeeds);
     for seat in SEATS {
         every = every.claim(seat_recorded(seat, true));

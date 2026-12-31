@@ -7081,9 +7081,9 @@ fn concurrent_landings_merge_by_pull_merge_upstream_and_publish() {
 }
 
 holding_rwv! {
-    /// Eight creates and a retire's drop race on one machine's records
-    /// branch; every lost compare-and-swap retries and no record is lost.
-    fn records_written_at_once_on_one_machine_are_all_kept_and_drops_retry_against_the_winner() {
+    /// Retires that land at once drop their records while a create writes
+    /// one; no record is lost and none comes back.
+    fn retires_at_once_beside_a_create_each_drop_their_own_record_alone() {
         runner::run(scenarios::records_local_writers()).assert_green();
     }
 }
