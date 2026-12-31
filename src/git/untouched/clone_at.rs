@@ -153,11 +153,11 @@ impl WholeClones for GitVcs {
         is_still(at, &store_path_in(at), files, was)
     }
 
-    fn folder_at(&self, at: &Path, held_by: HeldBy) -> Result<AtPlace, VcsError> {
+    fn entry_at(&self, at: &Path, held_by: HeldBy) -> Result<AtPlace, VcsError> {
         folder::at(at, held_by)
     }
 
-    fn folder_still_holds(
+    fn entry_still_holds(
         &self,
         at: &Path,
         was: &AllInIt,

@@ -1,7 +1,7 @@
 //! A clone made, moved or taken away: one folder with a store in it that goes
 //! from where it stands to where nothing does. A linked checkout moves the same
-//! way, and its store stays where it is. A folder at a root that is no repository
-//! is taken away so too.
+//! way, and its store stays where it is. A folder or a file at a root that is no
+//! repository is taken away so too.
 
 use super::linked::Going;
 use super::snapshot::{folder_named, place_of, LookedAt, Snapshot};
@@ -20,7 +20,8 @@ pub enum Is {
     Clone,
     /// A checkout of a store that stays where it is.
     CheckoutOf(StoreAt),
-    Folder(HeldBy),
+    /// A folder or a single file that stands at a root and is no repository.
+    AtRoot(HeldBy),
 }
 
 impl Is {
@@ -28,7 +29,7 @@ impl Is {
     pub(crate) fn store(&self) -> Option<&StoreAt> {
         match self {
             Self::CheckoutOf(store) => Some(store),
-            Self::Clone | Self::Folder(_) => None,
+            Self::Clone | Self::AtRoot(_) => None,
         }
     }
 
@@ -43,7 +44,7 @@ impl Is {
         match self {
             Self::Clone => "the clone",
             Self::CheckoutOf(_) => "the checkout",
-            Self::Folder(_) => "the folder",
+            Self::AtRoot(_) => "what stands at",
         }
     }
 }
@@ -67,7 +68,7 @@ impl Goes {
     }
 }
 
-/// A clone or a folder as it stood when it was asked for, so that whatever is judged
+/// A clone, or what stands at a root, as it stood when it was asked for, so that whatever is judged
 /// of it after that is judged of no older one.
 #[derive(Debug, Clone)]
 pub struct GoingWhole(pub(super) Goes);
@@ -87,12 +88,13 @@ impl Snapshot<'_> {
         self.goes_whole(at.0.clone(), Is::Clone, outputs, &beside)
     }
 
-    /// The folder `at`, which is no repository, in the same way.
-    pub fn folder_that_goes(&self, at: &EntryAt, held_by: HeldBy) -> Result<GoingWhole, Unread> {
+    /// The folder or the single file `at`, which is no repository, in the same way. No
+    /// file is read. A link goes as a file with [`Draft::writes`](super::Draft).
+    pub fn entry_that_goes(&self, at: &EntryAt, held_by: HeldBy) -> Result<GoingWhole, Unread> {
         let none = (&BTreeSet::new(), &BTreeSet::new());
         self.goes_whole(
             at.root.0.join(&at.name),
-            Is::Folder(held_by),
+            Is::AtRoot(held_by),
             none.0,
             none.1,
         )
@@ -171,7 +173,7 @@ impl OfClone {
         match &self.is {
             Is::Clone => Thing::Store(StoreAt(crate::git::store_path_in(place))),
             Is::CheckoutOf(_) => Thing::Checkout(CheckoutAt(place.to_path_buf())),
-            Is::Folder(_) => Thing::Entry(EntryAt {
+            Is::AtRoot(_) => Thing::Entry(EntryAt {
                 root: RootAt(place.parent().unwrap_or(Path::new("")).to_path_buf()),
                 name: place
                     .file_name()
@@ -253,8 +255,12 @@ pub(super) fn made(
     let seen = match weave.clone_at(&goes.looked_at(look, beside))? {
         AtPlace::Clone(seen) => seen,
         AtPlace::Nothing => {
-            let none = is.word().replacen("the", "no", 1);
-            return Ok(Err(format!("{none} stands at {}", stands.display())));
+            let nothing = match is {
+                Is::Clone => "no clone",
+                Is::CheckoutOf(_) => "no checkout",
+                Is::AtRoot(_) => "nothing",
+            };
+            return Ok(Err(format!("{nothing} stands at {}", stands.display())));
         }
         AtPlace::Stays(why) => return Ok(Err(format!("{}: {why}", stands.display()))),
     };

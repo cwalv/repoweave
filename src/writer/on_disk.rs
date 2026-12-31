@@ -63,7 +63,7 @@ pub(crate) mod sample {
         Config: Change::Part(OfPart { sides: Between { at: PartAt::Config(_), .. }, .. }),
         Excluded: Change::Part(OfPart { sides: Between { at: PartAt::Excluded(_), .. }, .. }),
         Region: Change::Part(OfPart { sides: Between { at: PartAt::Region(_), .. }, .. }),
-        Folder: Change::Clone(OfClone { is: Is::Folder(_), .. }),
+        Folder: Change::Clone(OfClone { is: Is::AtRoot(_), .. }),
         Clone: Change::Clone(_),
         Linked: Change::Linked(_),
         Record: Change::Record(_),
@@ -385,16 +385,18 @@ next = 0
             }
         }
 
-        /// The folders at the root that go, one of which has a repository in it.
-        pub(crate) const FOLDERS: [(&'static str, HeldBy); 2] = [
+        /// What goes from the root: a folder, a file, and a folder with a repository in it.
+        pub(crate) const AT_ROOT: [(&'static str, HeldBy); 3] = [
             ("copied", HeldBy::AnythingInIt),
+            ("dump", HeldBy::AnythingInIt),
             ("scratch", HeldBy::Repositories),
         ];
 
         fn make_folders(&self) {
-            for (name, _) in Self::FOLDERS {
+            for name in ["copied", "scratch"] {
                 self.make_output(name, "in");
             }
+            std::fs::write(self.dir.join("dump"), "as it stood").unwrap();
             let own = self.dir.join("scratch/own");
             std::fs::create_dir(&own).unwrap();
             git(&own, &["init", "-q", "--template="]);
@@ -1034,8 +1036,8 @@ next = 0
                     }
                     Kind::Folder => {
                         let now = self.writer().snapshot();
-                        for (name, held_by) in Self::FOLDERS {
-                            let goes = now.folder_that_goes(&self.at_root(name), held_by);
+                        for (name, held_by) in Self::AT_ROOT {
+                            let goes = now.entry_that_goes(&self.at_root(name), held_by);
                             draft.takes_whole_away(goes.unwrap());
                         }
                     }
@@ -1454,7 +1456,7 @@ next = 0
             let from = from.or(it.waits.clone()).unwrap();
             let to = it.sides.to.as_ref().map(|at| at.0.clone());
             let lies = |at: &Path| match it.is {
-                Is::Folder(_) => at.join("in/deep/out").is_file(),
+                Is::AtRoot(_) => at.is_file() || at.join("in/deep/out").is_file(),
                 Is::Clone | Is::CheckoutOf(_) => {
                     at.join(".git/HEAD").exists() && at.join("ignored").is_file()
                 }

@@ -115,7 +115,7 @@ impl LookedAt {
         };
         let beside = match &is {
             Is::Clone | Is::CheckoutOf(_) => beside.clone(),
-            Is::Folder(_) => BTreeSet::new(),
+            Is::AtRoot(_) => BTreeSet::new(),
         };
         Self {
             is,
@@ -706,7 +706,7 @@ impl<'w> Snapshot<'w> {
             let read = match &at.is {
                 Is::Clone => untouched.clone_at(&at.at.0, at.look, &at.outputs, &at.beside),
                 Is::CheckoutOf(store) => untouched.moving_checkout_at(&at.at, store, &at.beside),
-                Is::Folder(held_by) => untouched.folder_at(&at.at.0, *held_by),
+                Is::AtRoot(held_by) => untouched.entry_at(&at.at.0, *held_by),
             };
             let read = read.map_err(|e| format!("{e:#}"));
             kept.clones.take(at.clone(), read.map(Whole));

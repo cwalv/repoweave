@@ -82,14 +82,19 @@ workweaves in one folder, so outside its own root a weave does so only where the
 folder's `.gitignore` names that root, which it does from the first moment on. A kill
 just before that leaves an empty folder, which the run's own note has the next
 command remove; without one it stays. What lies in `old/`
-without an entry is somebody's: it is named and never removed. A clone, a checkout or
-a folder at a root (`Is` in `src/plan/clones.rs`) that is taken away lies in `old/`
-too, in a folder that is made once the entry stands. Once its store or the entry's
+without an entry is somebody's: it is named and never removed. A clone, a checkout, or
+a folder or file at a root (`Is` in `src/plan/clones.rs`) that is taken away lies in
+`old/` too, in a folder that is made once the entry stands. Once its store or the entry's
 file says that the run has gone through, and nothing that counts in it has changed
 since it was planned, it's moved on to `going/`, whole, and deleted there. What lies in
 `going/` is rwv's to delete whenever it's found, with an entry or without, and nobody
 looks at it again. One that somebody worked in stays in `old/` and is named, and so
 does one whose end neither could note.
+
+A checkout whose folder somebody removed by hand leaves a record in its store. That is
+taken away by itself (`src/plan/records.rs`): what nothing else leads to goes into a
+restore point before the entry stands, and the record goes once the entry has ended.
+Nothing of it lies aside, and an undo doesn't bring it back.
 
 A root that goes (`src/plan/roots.rs`) is no change of its own. What the run takes
 away in it lies in a folder aside beside the root, as deep in `old/` as it lay in the

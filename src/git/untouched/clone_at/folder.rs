@@ -1,8 +1,8 @@
-//! A folder at a root read as a whole. A repository in it is told as one that goes by
+//! What stands at a root and is no repository, a folder or a single file, read as a whole. A repository in it is told as one that goes by
 //! itself is, so that a git at work there changes nothing.
 
 use super::{
-    clone_files, digest, listed_in, metadata_of, once_git_is_through, plain, read_failed,
+    clone_files, digest, line_of, listed_in, metadata_of, once_git_is_through, plain, read_failed,
     store_path_in, walk, whole_checkout::checkout_files, Files, Part, Tells,
 };
 use crate::git::nested::{repositories_in, Place};
@@ -19,14 +19,14 @@ pub(super) fn at(at: &Path, held_by: HeldBy) -> Result<AtPlace, VcsError> {
     let Some(meta) = metadata_of(at)? else {
         return Ok(AtPlace::Nothing);
     };
-    if !meta.is_dir() {
-        return stays("it's no folder");
+    if meta.is_symlink() {
+        return stays("it's a link, which goes as a file");
     }
-    if metadata_of(&store_path_in(at))?.is_some() || is_a_store(at) {
+    if meta.is_dir() && (metadata_of(&store_path_in(at))?.is_some() || is_a_store(at)) {
         return stays("it's a repository, and no mere folder");
     }
-    let Some(seen) = StoreSeen::at(at).map_err(read_failed(at))? else {
-        return stays("nothing here tells its folder from another");
+    let Some(seen) = StoreSeen::at_root(at).map_err(read_failed(at))? else {
+        return stays("nothing here tells it from another");
     };
     Ok(match files_in(at, held_by)? {
         Err(why) => AtPlace::Stays(why),
@@ -43,9 +43,16 @@ pub(super) fn at(at: &Path, held_by: HeldBy) -> Result<AtPlace, VcsError> {
     })
 }
 
-/// What tells the folder at `root` from any other state of it that matters.
+/// What tells the folder or the file at `root` from any other state of it that matters.
 pub(super) fn files_in(root: &Path, held_by: HeldBy) -> Result<Files, VcsError> {
     let mut all = Sha256::new();
+    let meta = root.symlink_metadata().map_err(read_failed(root))?;
+    if !meta.is_dir() {
+        if held_by == HeldBy::AnythingInIt {
+            line_of(&mut all, root, Path::new(""), &meta)?;
+        }
+        return Ok(Ok(format!("{:x}", all.finalize())));
+    }
     let mut inside = BTreeSet::new();
     for place in repositories_in(root, false)? {
         let (Place::Git(within) | Place::Jj(within)) = &place;
@@ -226,7 +233,11 @@ mod tests {
                 "{repository}"
             );
         }
-        assert!(why("deep/own").contains("it's no folder"));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("deep", at.join("link")).unwrap();
+            assert!(why("link").contains("it's a link"));
+        }
         let none = super::at(&at.join("none"), HeldBy::AnythingInIt).unwrap();
         assert_eq!(none, AtPlace::Nothing);
     }

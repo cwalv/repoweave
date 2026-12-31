@@ -701,21 +701,21 @@ impl crate::vcs::WholeClones for FakeVcs {
         unsupported("holds")
     }
 
-    fn folder_at(
+    fn entry_at(
         &self,
         _at: &Path,
         _held_by: crate::vcs::HeldBy,
     ) -> Result<crate::vcs::AtPlace, VcsError> {
-        unsupported("folder_at")
+        unsupported("entry_at")
     }
 
-    fn folder_still_holds(
+    fn entry_still_holds(
         &self,
         _at: &Path,
         _was: &crate::vcs::AllInIt,
         _held_by: crate::vcs::HeldBy,
     ) -> Result<bool, VcsError> {
-        unsupported("folder_still_holds")
+        unsupported("entry_still_holds")
     }
 
     fn still_holds(

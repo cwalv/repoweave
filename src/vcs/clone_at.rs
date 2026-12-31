@@ -6,6 +6,7 @@ use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::fs::Metadata;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -23,10 +24,19 @@ impl StoreSeen {
     /// The folder at `at`, `None` where none stands or nothing here tells it from
     /// another.
     pub(crate) fn at(at: &Path) -> std::io::Result<Option<Self>> {
+        Self::of(at, Metadata::is_dir)
+    }
+
+    /// The folder or the file at `at`, and of a link none.
+    pub(crate) fn at_root(at: &Path) -> std::io::Result<Option<Self>> {
+        Self::of(at, |meta| !meta.is_symlink())
+    }
+
+    fn of(at: &Path, is_one: impl Fn(&Metadata) -> bool) -> std::io::Result<Option<Self>> {
         let is_absent =
             |e: &std::io::Error| matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory);
         let meta = match at.symlink_metadata() {
-            Ok(meta) if meta.is_dir() => meta,
+            Ok(meta) if is_one(&meta) => meta,
             Ok(_) => return Ok(None),
             Err(e) if is_absent(&e) => return Ok(None),
             Err(e) => return Err(e),
@@ -178,10 +188,10 @@ pub trait WholeClones {
     fn still_holds(&self, at: &Path, was: &AllInIt, outputs: Outputs) -> Result<bool, VcsError>;
 
     /// The folder at `at`, which isn't a repository itself.
-    fn folder_at(&self, at: &Path, held_by: HeldBy) -> Result<AtPlace, VcsError>;
+    fn entry_at(&self, at: &Path, held_by: HeldBy) -> Result<AtPlace, VcsError>;
 
     /// Whether the folder, which is at `at` now, has in it what it had.
-    fn folder_still_holds(
+    fn entry_still_holds(
         &self,
         at: &Path,
         was: &AllInIt,

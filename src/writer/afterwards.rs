@@ -1197,7 +1197,7 @@ mod tests {
     fn takes_away(kind: Kind) -> (&'static str, &'static str) {
         match kind {
             Kind::Clone => ("delete the clone", "old/goes"),
-            Kind::Folder => ("delete the folder", "old/copied"),
+            Kind::Folder => ("delete what stood at a root", "old/copied"),
             Kind::Linked => ("delete the checkout", "old/leaves"),
             other => panic!("{other:?}"),
         }

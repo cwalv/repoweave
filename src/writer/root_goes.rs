@@ -48,7 +48,7 @@ pub(super) mod tests {
         for folder in ["scratch/in/deep", "copied/in/deep", "copied/empty"] {
             std::fs::create_dir_all(root.join(folder)).unwrap();
         }
-        for file in ["scratch/in/deep/out", "copied/in/deep/out", "plain"] {
+        for file in ["scratch/in/deep/out", "copied/in/deep/out", "plain", "dump"] {
             std::fs::write(root.join(file), "ours").unwrap();
         }
         #[cfg(unix)]
@@ -85,8 +85,9 @@ pub(super) mod tests {
         for (name, held_by) in [
             ("scratch", HeldBy::Repositories),
             ("copied", HeldBy::AnythingInIt),
+            ("dump", HeldBy::AnythingInIt),
         ] {
-            let goes = now.folder_that_goes(&named(weave, name), held_by);
+            let goes = now.entry_that_goes(&named(weave, name), held_by);
             draft.takes_whole_away(goes.unwrap());
         }
         draft.takes_root_away(RootAt(root(weave)));
@@ -139,7 +140,7 @@ pub(super) mod tests {
             let (_dir, weave) = ready();
             let theirs = root(&weave).join(theirs);
             let ended = written(&weave, &plan(&weave), |what| {
-                if what == "move the folder" {
+                if what == "move what stands at a root" {
                     std::fs::write(&theirs, "theirs").unwrap();
                 }
             });
@@ -151,7 +152,7 @@ pub(super) mod tests {
             assert!(root_stays.contains("seat-of-its-own at"), "{root_stays}");
             assert!(root_stays.contains("is in it"), "{root_stays}");
             let stands = |name: &str| root(&weave).join(name).exists();
-            assert!(!["scratch", "copied", "plain", "link", SIDE, CLONE]
+            assert!(!["scratch", "copied", "dump", "plain", "link", SIDE, CLONE]
                 .into_iter()
                 .any(stands));
         }
@@ -177,7 +178,7 @@ pub(super) mod tests {
         assert!(marker(&weave).path().is_file());
         #[cfg(unix)]
         assert!(root.join("link").is_symlink());
-        let gone = [CLONE, "scratch", "copied", "plain"];
+        let gone = [CLONE, "scratch", "copied", "dump", "plain"];
         assert!(!gone.into_iter().any(|name| root.join(name).exists()));
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
     }

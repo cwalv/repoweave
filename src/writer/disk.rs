@@ -540,8 +540,10 @@ pub(super) fn delete_gone(
     record: Option<&Path>,
 ) -> std::io::Result<()> {
     for at in record.into_iter().chain([going]) {
-        if exists(at)? {
-            crate::workweave::delete_tree(at)?;
+        match at.symlink_metadata() {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Ok(meta) if !meta.is_dir() => std::fs::remove_file(at)?,
+            _ => crate::workweave::delete_tree(at)?,
         }
     }
     Ok(())

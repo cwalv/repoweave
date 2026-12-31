@@ -98,7 +98,8 @@ impl Run<'_, '_> {
             Is::Clone => self.writer.untouched.store_at(at).map_err(failed)?,
             // In a copy of a weave no number tells it from any other folder.
             Is::CheckoutOf(_) if !disk::is_clone(at) => None,
-            Is::CheckoutOf(_) | Is::Folder(_) => StoreSeen::at(at).map_err(failed)?,
+            Is::CheckoutOf(_) => StoreSeen::at(at).map_err(failed)?,
+            Is::AtRoot(_) => StoreSeen::at_root(at).map_err(failed)?,
         };
         let is_it = |seen| it.sides.at.as_ref().is_none_or(|which| *which == seen);
         Ok(seen.is_some_and(is_it))
@@ -111,8 +112,8 @@ impl Run<'_, '_> {
         let untouched = self.writer.untouched;
         let still = match (&it.is, outputs) {
             // Nothing that is written there tells one from another.
-            (Is::Folder(HeldBy::Repositories), Outputs::PassedOver) => Ok(true),
-            (Is::Folder(held_by), _) => untouched.folder_still_holds(at, holds, *held_by),
+            (Is::AtRoot(HeldBy::Repositories), Outputs::PassedOver) => Ok(true),
+            (Is::AtRoot(held_by), _) => untouched.entry_still_holds(at, holds, *held_by),
             (Is::Clone | Is::CheckoutOf(_), _) => untouched.still_holds(at, holds, outputs),
         };
         still.map_err(failed)
@@ -175,7 +176,7 @@ impl Run<'_, '_> {
             let what = match it.is {
                 Is::Clone => "move the clone",
                 Is::CheckoutOf(_) => "move the checkout",
-                Is::Folder(_) => "move the folder",
+                Is::AtRoot(_) => "move what stands at a root",
             };
             if let Err(why) = self.move_folder(what, from, to) {
                 let Way::Back = way else { return Err(why) };
@@ -347,7 +348,7 @@ impl Run<'_, '_> {
                 continue;
             }
             let deletes = match it.is {
-                Is::Folder(_) => "delete the folder",
+                Is::AtRoot(_) => "delete what stood at a root",
                 Is::Clone | Is::CheckoutOf(_) => "delete the clone",
             };
             self.delete_lying(deletes, &lies, None)

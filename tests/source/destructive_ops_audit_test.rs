@@ -130,9 +130,12 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "writer/disk.rs",
         pattern: "remove_file",
-        count: 1,
+        count: 2,
         callers: &[],
-        justification: "remove_aside: the .gitignore rwv itself put in the \
+        justification: "(1) delete_gone: a single file in `going/` of a folder \
+            .rwv-<entry>, under the same conditions as a clone or a folder \
+            there (delete_tree, below, at workweave.rs). \
+            (2) remove_aside: the .gitignore rwv itself put in the \
             folder .rwv-<entry> beside a file it changes, once both `new/` \
             and `old/` in it are gone, which remove_dir does only to an \
             empty folder.",

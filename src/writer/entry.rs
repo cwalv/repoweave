@@ -402,7 +402,7 @@ impl From<Change> for Spelled {
                 let (store, held_by) = match is {
                     Is::Clone => (None, None),
                     Is::CheckoutOf(store) => (Some(store.0), None),
-                    Is::Folder(held_by) => (None, Some(held_by)),
+                    Is::AtRoot(held_by) => (None, Some(held_by)),
                 };
                 return Self::Clone {
                     which: sides.at,
@@ -655,7 +655,7 @@ impl From<Spelled> for Change {
                     sides,
                     is: match (store, held_by) {
                         (Some(store), _) => Is::CheckoutOf(StoreAt(store)),
-                        (None, Some(held_by)) => Is::Folder(held_by),
+                        (None, Some(held_by)) => Is::AtRoot(held_by),
                         (None, None) => Is::Clone,
                     },
                     waits,
@@ -1510,8 +1510,8 @@ mod tests {
                 Some(PathBuf::from("/weave/brought")),
             ),
             (at("d"), None, Is::Clone, None),
-            (at("g"), None, Is::Folder(HeldBy::AnythingInIt), None),
-            (at("h"), None, Is::Folder(HeldBy::Repositories), None),
+            (at("g"), None, Is::AtRoot(HeldBy::AnythingInIt), None),
+            (at("h"), None, Is::AtRoot(HeldBy::Repositories), None),
         ] {
             let which = StoreSeen {
                 inode: "7".to_owned(),

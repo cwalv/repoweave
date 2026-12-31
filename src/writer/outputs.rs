@@ -19,15 +19,17 @@ mod tests {
         Clone,
         Declared,
         AsItStands,
+        File,
     }
 
     const BOTH: [Goes; 2] = [Goes::Checkout, Goes::Clone];
     const WITH_OUTPUT: [Goes; 3] = [Goes::Checkout, Goes::Clone, Goes::Declared];
-    const ALL: [Goes; 4] = [
+    const ALL: [Goes; 5] = [
         Goes::Checkout,
         Goes::Clone,
         Goes::Declared,
         Goes::AsItStands,
+        Goes::File,
     ];
 
     impl Goes {
@@ -37,6 +39,7 @@ mod tests {
                 Self::Clone => "goes",
                 Self::Declared => "scratch",
                 Self::AsItStands => "copied",
+                Self::File => "dump",
             }
         }
 
@@ -44,16 +47,17 @@ mod tests {
             match self {
                 Self::Checkout | Self::Clone => None,
                 Self::Declared => Some(HeldBy::Repositories),
-                Self::AsItStands => Some(HeldBy::AnythingInIt),
+                Self::AsItStands | Self::File => Some(HeldBy::AnythingInIt),
             }
         }
 
         /// Whether what somebody does in `file` keeps it.
         fn is_held_by(self, file: &str) -> bool {
             match self {
-                Self::Checkout | Self::Clone => true,
+                Self::Checkout | Self::Clone => file != ITSELF,
                 Self::Declared => file == REPOSITORY,
-                Self::AsItStands => file != "index",
+                Self::AsItStands => !["index", ITSELF].contains(&file),
+                Self::File => file == ITSELF,
             }
         }
 
@@ -62,7 +66,7 @@ mod tests {
             match self {
                 Self::Checkout => "b",
                 Self::Clone => "goes",
-                Self::Declared | Self::AsItStands => unreachable!("it's of none"),
+                Self::Declared | Self::AsItStands | Self::File => unreachable!("it's of none"),
             }
         }
 
@@ -71,7 +75,9 @@ mod tests {
             match self {
                 Self::Checkout => weave.store("b").0.join("worktrees/leaves"),
                 Self::Clone => lies(weave, self).join(".git"),
-                Self::Declared | Self::AsItStands => unreachable!("git keeps nothing for it"),
+                Self::Declared | Self::AsItStands | Self::File => {
+                    unreachable!("git keeps nothing for it")
+                }
             }
         }
 
@@ -81,7 +87,7 @@ mod tests {
             let moves = match self {
                 Self::Checkout => "move the checkout aside",
                 Self::Clone => "move the clone",
-                Self::Declared | Self::AsItStands => "move the folder",
+                Self::Declared | Self::AsItStands | Self::File => "move what stands at a root",
             };
             [moves, "move the refs", "say that it goes on"]
         }
@@ -91,6 +97,9 @@ mod tests {
     fn ready(goes: Goes) -> (tempfile::TempDir, Weave) {
         let (dir, weave) = made();
         let at = weave.dir.join(goes.place());
+        if goes == Goes::File {
+            return (dir, weave);
+        }
         if goes.held_by().is_none() {
             let info = weave.store(goes.clone()).0.join("info");
             std::fs::create_dir_all(&info).unwrap();
@@ -153,9 +162,9 @@ mod tests {
                 let going = now.checkout_that_goes(&at, &weave.store("b"), &outputs);
                 draft.takes_checkout_away(going.unwrap());
             }
-            Goes::Declared | Goes::AsItStands => {
+            Goes::Declared | Goes::AsItStands | Goes::File => {
                 let held_by = goes.held_by().unwrap();
-                let going = now.folder_that_goes(&weave.at_root(goes.place()), held_by);
+                let going = now.entry_that_goes(&weave.at_root(goes.place()), held_by);
                 draft.takes_whole_away(going.unwrap());
             }
         }
@@ -278,10 +287,12 @@ mod tests {
 
     type Deed = fn(&Path);
 
+    /// The file that goes, and none in it.
+    const ITSELF: &str = "itself";
     const REPOSITORY: &str = "target/of-theirs/own";
 
     /// What a person does, and the file that has it.
-    const THEIRS: [(&str, &str, Deed); 5] = [
+    const THEIRS: [(&str, &str, Deed); 6] = [
         ("a tracked file", "f", |at| {
             std::fs::write(at.join("f"), "theirs").unwrap();
         }),
@@ -302,6 +313,9 @@ mod tests {
                 .current_dir(at)
                 .output();
         }),
+        ("another text in it", ITSELF, |at| {
+            std::fs::write(at, "theirs").unwrap();
+        }),
         ("a repository in the output", REPOSITORY, |at| {
             let own = at.join("target/of-theirs");
             std::fs::create_dir(&own).unwrap();
@@ -309,6 +323,47 @@ mod tests {
             std::fs::write(own.join("own"), "theirs").unwrap();
         }),
     ];
+
+    fn at_or_in(place: &Path, file: &str) -> PathBuf {
+        match file {
+            ITSELF => place.to_path_buf(),
+            file => place.join(file),
+        }
+    }
+
+    /// Nobody can read the first, and whoever opened the second would wait for ever.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_a_pipe_and_a_socket_at_a_root_go_and_none_is_opened() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, weave) = made();
+        let [file, pipe, socket] = ["file", "pipe", "s"].map(|name| weave.dir.join(name));
+        std::fs::write(&file, "closed").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0)).unwrap();
+        nix::unistd::mkfifo(&pipe, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
+        // Its path may be longer than a socket's can be.
+        let short = crate::tempdir().unwrap();
+        let _listens = std::os::unix::net::UnixListener::bind(short.path().join("s")).unwrap();
+        std::fs::rename(short.path().join("s"), &socket).unwrap();
+        let now = weave.writer().snapshot();
+        let plan = weave.plan(|draft| {
+            for (name, held_by) in [
+                ("file", HeldBy::AnythingInIt),
+                ("pipe", HeldBy::AnythingInIt),
+                ("s", HeldBy::Repositories),
+            ] {
+                let goes = now.entry_that_goes(&weave.at_root(name), held_by);
+                draft.takes_whole_away(goes.unwrap());
+            }
+        });
+        let went = weave.writer().write(&plan, &weave.typed("write")).this;
+        let ended = went.unwrap().unwrap();
+        assert!(ended.told.iter().all(|it| it.became == Became::Written));
+        for at in [file, pipe, socket] {
+            assert!(at.symlink_metadata().is_err(), "{}", at.display());
+        }
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
 
     #[test]
     fn what_a_person_saves_as_it_goes_has_it_stay_and_is_named() {
@@ -327,11 +382,12 @@ mod tests {
                     let place = lies(&weave, goes);
                     let theirs = match *file {
                         "index" => git(&place, &["show", ":f"]),
-                        file => std::fs::read_to_string(place.join(file))
+                        file => std::fs::read_to_string(at_or_in(&place, file))
                             .unwrap_or_else(|e| panic!("{case}: {e}: {ended:?}")),
                     };
                     assert_eq!(theirs, "theirs", "{case}: {ended:?}");
-                    assert!(place.join("f").exists(), "{case}: {ended:?}");
+                    let is_whole = goes == Goes::File || place.join("f").exists();
+                    assert!(is_whole, "{case}: {ended:?}");
                     let is_named = match &ended {
                         Err(NotWritten::WentBack(ended)) => !ended.why.is_empty(),
                         Ok(Planned::Plan(Some(ended))) => {
@@ -352,10 +408,10 @@ mod tests {
     fn what_a_person_saves_once_it_was_asked_for_and_before_it_is_planned_keeps_it() {
         for goes in ALL {
             let (_dir, weave) = ready(goes);
-            let file = if goes == Goes::Declared {
-                REPOSITORY
-            } else {
-                "own"
+            let file = match goes {
+                Goes::Declared => REPOSITORY,
+                Goes::File => ITSELF,
+                _ => "own",
             };
             let (_, _, deed) = THEIRS.iter().find(|it| it.1 == file).unwrap();
             let now = weave.writer().snapshot();
@@ -372,7 +428,7 @@ mod tests {
                 matches!(went, Err(NotWritten::Moved(_))),
                 "{goes:?}: {went:?}"
             );
-            let theirs = weave.dir.join(goes.place()).join(file);
+            let theirs = at_or_in(&weave.dir.join(goes.place()), file);
             assert_eq!(std::fs::read(theirs).unwrap(), b"theirs", "{goes:?}");
         }
     }
