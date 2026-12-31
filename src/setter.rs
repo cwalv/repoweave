@@ -434,7 +434,7 @@ impl<'a> Projects<'a> {
             verb: verb.to_owned(),
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
             workspace: ctx.active_path().to_path_buf(),
-            kept_in: self.last().store.clone(),
+            kept_in: Some(self.last().store.clone()),
             takes_back: None,
             goes_on_from: from.map(|first| first.id().to_owned()),
         };
@@ -2539,7 +2539,7 @@ mod tests {
             verb: "undo".to_owned(),
             args: Vec::new(),
             workspace: weave.root.clone(),
-            kept_in: store,
+            kept_in: Some(store),
             takes_back: None,
             goes_on_from: None,
         };

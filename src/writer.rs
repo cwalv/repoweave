@@ -103,8 +103,9 @@ pub struct Typed {
     pub verb: String,
     pub args: Vec<String>,
     pub workspace: PathBuf,
-    /// The store that keeps the entry once it has ended.
-    pub kept_in: StoreAt,
+    /// The store that keeps the entry once it has ended, where the plan changes
+    /// anything in one: `None` for a project in no repository.
+    pub kept_in: Option<StoreAt>,
     pub takes_back: Option<String>,
     /// The run this command [goes on](GoesOn) from, which the one that writes this
     /// is the rest of.
@@ -150,9 +151,10 @@ pub struct Ended {
     pub told: Vec<Told>,
     /// Branches of others that stand on a commit this took a ref back from.
     pub others_on_it: Vec<String>,
-    /// The store that keeps the entry with every text and commit in it, or why
-    /// none does: then it can't be taken back later.
-    pub kept: Result<StoreAt, String>,
+    /// The store that keeps the entry with every text and commit in it, `None`
+    /// where nothing in a store changed, or why none does. Without one it can't be
+    /// taken back later.
+    pub kept: Result<Option<StoreAt>, String>,
     /// Why the entry's file still stands, which keeps nobody from anything.
     pub file_stays: Option<String>,
     /// Texts of somebody's that lie in a folder aside and nowhere else.
@@ -170,7 +172,7 @@ pub struct Ended {
     pub moved: BTreeMap<CheckoutAt, Vec<TreePath>>,
 }
 
-/// `T` is `None` for a plan that changes nothing.
+/// `T` is `None` for a plan that does nothing.
 #[derive(Debug)]
 pub struct Went<T = Option<Ended>> {
     /// The entries of earlier runs that were ended on the way, whatever became
@@ -708,10 +710,7 @@ impl<'a> Writer<'a> {
             writes.needs(store_of(change));
         }
         afterwards::places(plan.afterwards(), &mut writes);
-        if !plan.does_nothing() {
-            let kept_in = crate::path_spelling::resolve(&typed.kept_in.0);
-            let unread = |e| refused(format!("{}: {e:#}", typed.kept_in.0.display()));
-            let kept_in = kept_in.map_err(unread)?;
+        if let Some(kept_in) = kept_in(plan, typed).map_err(refused)? {
             let mut clones = plan.changes().iter().filter_map(clone_of);
             if let Some(it) = clones.find(|it| it.stores().any(|store| store == kept_in)) {
                 let why = "that store is to keep what this did, and so it can't go itself";
@@ -721,6 +720,8 @@ impl<'a> Writer<'a> {
                 )));
             }
             writes.stores.insert(kept_in);
+        }
+        if !plan.does_nothing() {
             // Whoever comes upon the first then comes upon this one too. A clone that
             // the first moved or took away has no store there any more.
             if let Some(first) = &typed.goes_on_from {
@@ -765,10 +766,9 @@ impl<'a> Writer<'a> {
         mut needs: Needs,
         typed: &Typed,
         id: &str,
-    ) -> std::io::Result<Entry> {
+    ) -> Result<Entry, String> {
         let clones = plan.changes().iter().filter_map(clone_of);
         needs.stores.extend(clones.flat_map(OfClone::stores));
-        let kept_in = crate::path_spelling::resolve(&typed.kept_in.0)?;
         Ok(Entry {
             head: Head {
                 version: entry::VERSION,
@@ -786,7 +786,7 @@ impl<'a> Writer<'a> {
                 },
             },
             args: typed.args.clone(),
-            kept_in,
+            kept_in: kept_in(plan, typed)?,
             changes: plan.changes().to_vec(),
             on_disk: Vec::new(),
             left: plan
@@ -805,6 +805,24 @@ impl<'a> Writer<'a> {
 
 fn refused(why: impl fmt::Display) -> NotWritten {
     NotWritten::Refused(format!("{why:#}"))
+}
+
+/// Where the entry of `plan` is kept once it has ended: nowhere, where it changes
+/// nothing in a store.
+fn kept_in(plan: &Plan, typed: &Typed) -> Result<Option<PathBuf>, String> {
+    if !plan.changes_a_store() {
+        return Ok(None);
+    }
+    let Some(store) = &typed.kept_in else {
+        let verb = &typed.verb;
+        return Err(format!(
+            "internal: `rwv {verb}` changes something in a store and names none to keep its entry"
+        ));
+    };
+    let resolved = crate::path_spelling::resolve(&store.0);
+    resolved
+        .map(Some)
+        .map_err(|e| format!("{}: {e:#}", store.0.display()))
 }
 
 fn looked_at(asked: &[Relied]) -> Needs {
@@ -1452,6 +1470,10 @@ impl Run<'_, '_> {
             .map_err(NotWritten::Moved)?;
         if plan.does_nothing() {
             return Ok(None);
+        }
+        if plan.writes_no_entry() {
+            let ended = self.has_run_under_no_entry(plan, needs, typed, &laid.id);
+            return ended.map(Some).map_err(refused);
         }
         let moves = |at: &CheckoutAt| {
             let is_at = |change: &Change| matches!(change, Change::Checkout(it) if it.at == *at);
@@ -2248,8 +2270,9 @@ impl Run<'_, '_> {
     }
 
     /// The run has ended once its store keeps the entry, with every text it
-    /// went from and to. A store that doesn't take it costs the way back later
-    /// and no more.
+    /// went from and to, or where nothing in a store changed once the entry's own
+    /// file says so. A store that doesn't take it costs the way back later and no
+    /// more.
     fn close(
         &self,
         doing: &Doing,
@@ -2329,15 +2352,19 @@ impl Run<'_, '_> {
     }
 
     /// What stays aside of `entry`, which has ended, once all else there is gone.
-    fn asides_left_by(&self, entry: &Entry, keeps: bool) -> Vec<PathBuf> {
+    fn asides_left_by(
+        &self,
+        entry: &Entry,
+        kept: &Result<Option<StoreAt>, String>,
+    ) -> Vec<PathBuf> {
         let became = entry.ended.as_ref().map_or(&[][..], |how| &how.became);
-        let mut still = self.empty_asides(entry, became, keeps);
+        let mut still = self.empty_asides(entry, became, matches!(kept, Ok(Some(_))));
         still.append(&mut self.still_aside.borrow_mut());
         still
     }
 
-    fn remove_entry(&self, entry: Entry, kept: Result<StoreAt, String>) -> Outcome<Ended> {
-        let still_aside = self.asides_left_by(&entry, kept.is_ok());
+    fn remove_entry(&self, entry: Entry, kept: Result<Option<StoreAt>, String>) -> Outcome<Ended> {
+        let still_aside = self.asides_left_by(&entry, &kept);
         let file = self.entries.file_of(entry.id());
         let removed = self
             .effects
@@ -2367,11 +2394,14 @@ impl Run<'_, '_> {
             let why = format!("whether it has ended can't be read: {e:#}");
             self.stuck(entry, vec![why])
         };
-        let gone = self.writer.store_out_of_reach(entry, &entry.kept_in);
+        let Some(store) = &entry.kept_in else {
+            return Ok(None);
+        };
+        let gone = self.writer.store_out_of_reach(entry, store);
         if gone.map_err(unread)?.is_some() {
             return Ok(None);
         }
-        let ended = self.writer.ended(&StoreAt(entry.kept_in.clone()));
+        let ended = self.writer.ended(&StoreAt(store.clone()));
         let ended = ended.map_err(|e| unread(format!("{e:#}")))?;
         Ok(ended
             .into_iter()
@@ -2383,23 +2413,27 @@ impl Run<'_, '_> {
         stuck(entry, why, self.told_where_it_stands(entry))
     }
 
-    /// Have the store of `entry`, which has ended, keep it.
-    fn keep(&self, entry: &Entry) -> Result<StoreAt, String> {
-        let ready = self.ready_to_keep(entry)?;
+    /// Have the store of `entry`, which has ended, keep it, and its own file say that
+    /// it has where no store is to.
+    fn keep(&self, entry: &Entry) -> Result<Option<StoreAt>, String> {
+        let Some(store) = &entry.kept_in else {
+            return self.write_over(entry).map(|()| None);
+        };
+        let ready = self.ready_to_keep(entry, store)?;
         let kept = self.commit("hold them", ready);
         kept.map_err(|e| format!("{e:#}"))?;
-        Ok(StoreAt(entry.kept_in.clone()))
+        Ok(Some(StoreAt(store.clone())))
     }
 
-    fn ready_to_keep(&self, entry: &Entry) -> Result<Box<dyn PreparedRefs>, String> {
-        if let Some(why) = self.writer.store_out_of_reach(entry, &entry.kept_in)? {
-            return Err(format!("{}: {why}", entry.kept_in.display()));
+    fn ready_to_keep(&self, entry: &Entry, store: &Path) -> Result<Box<dyn PreparedRefs>, String> {
+        if let Some(why) = self.writer.store_out_of_reach(entry, store)? {
+            return Err(format!("{}: {why}", store.display()));
         }
         let text = entry.text(&self.entries.root);
         let text = text.map_err(|e| format!("{e:#}"))?;
-        let (commits, beside) = self.to_hold(&entry.kept_in, entry);
+        let (commits, beside) = self.to_hold(store, entry);
         let text = String::from_utf8_lossy(&text);
-        self.ready_to_hold(&entry.kept_in, &commits, &beside, &text)
+        self.ready_to_hold(store, &commits, &beside, &text)
             .map_err(|e| format!("{e:#}"))
     }
 }
@@ -2413,7 +2447,7 @@ fn claim_failed(e: ClaimError) -> String {
 }
 
 /// What an entry that has ended says of itself.
-fn ended(entry: &Entry, kept: Result<StoreAt, String>) -> Ended {
+fn ended(entry: &Entry, kept: Result<Option<StoreAt>, String>) -> Ended {
     let how = entry.ended.clone().expect("only of one that has ended");
     let pieces = entry.pieces();
     let told = pieces.iter().map(Piece::thing).zip(how.became);
@@ -2487,7 +2521,7 @@ impl fmt::Display for NotWritten {
                     write!(f, "; {other}")?;
                 }
                 match &ended.kept {
-                    Ok(store) if any => {
+                    Ok(Some(store)) if any => {
                         write!(f, "; {store} keeps what stood there, in entry {}", ended.id)?
                     }
                     Err(why) => write!(f, "; what stood there is kept nowhere: {why}")?,
@@ -2534,7 +2568,7 @@ mod tests {
     use super::on_disk::sample::{
         below, git, one_of_each_kind, text, that_go_back, ActKind, Kind, Side, Weave,
     };
-    use super::{NotWritten, Way, Writer};
+    use super::{NotWritten, Typed, Way, Writer};
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{Change, Draft, FileAt, Planned};
     use crate::vcs::CommitId;
@@ -2979,7 +3013,7 @@ mod tests {
                 let by_rwv = weave.branch("b", "by-rwv").in_store(store.clone());
                 let plan = weave.plan(|draft| draft.moves(by_rwv.clone(), Some(one.clone())));
                 let mut typed = weave.typed("write");
-                typed.kept_in = store;
+                typed.kept_in = Some(store);
                 weave.writer().write(&plan, &typed).this.unwrap();
                 let asked = std::fs::read_to_string(&asked).unwrap_or_default();
                 let of = |name: &str| {
@@ -3065,6 +3099,41 @@ mod tests {
     #[test]
     fn a_text_that_could_not_be_put_back_is_in_the_entry_its_store_keeps() {
         let (_dir, weave) = made(&[]);
+        let plan = weave.plan_of_all(&[Kind::File, Kind::Ref]);
+        let notes = weave.dir.join("notes");
+        let puts = Cell::new(0);
+        let watch = Before(|_, what: &str| {
+            puts.set(puts.get() + usize::from(what == "put it in its place"));
+            if puts.get() == 2 {
+                mode_of(&notes, 0o555);
+            }
+        });
+        let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
+        mode_of(&notes, 0o755);
+        let why = went.this.unwrap_err();
+        let NotWritten::WentBack(ended) = &why else {
+            panic!("{why:?}");
+        };
+        let store = ended.kept.as_ref().unwrap().as_ref().unwrap();
+        for said in [&ended.id, &store.to_string(), &"left: ".to_owned()] {
+            assert!(why.to_string().contains(said), "{why}");
+        }
+        let kept = weave.writer().ended(store).unwrap();
+        let kept = kept[0].as_ref().unwrap();
+        assert_eq!(kept.id(), ended.id);
+        let Change::File(changes) = &kept.changes()[0] else {
+            panic!("{kept:?}");
+        };
+        let ends = [&changes.sides.from, &changes.sides.to];
+        assert_eq!(ends, [&text("old"), &text("new")]);
+        assert!(ends.into_iter().flatten().all(|end| !end.is_by_digest()));
+        assert!(weave.writer().finished(store).unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_text_that_could_not_be_put_back_lies_aside_where_no_store_keeps_it() {
+        let (_dir, weave) = made(&[]);
         let plan = weave.plan_of_all(&[Kind::File]);
         let notes = weave.dir.join("notes");
         let puts = Cell::new(0);
@@ -3080,20 +3149,49 @@ mod tests {
         let NotWritten::WentBack(ended) = &why else {
             panic!("{why:?}");
         };
-        let store = ended.kept.as_ref().unwrap();
-        for said in [&ended.id, &store.to_string(), &"left: ".to_owned()] {
-            assert!(why.to_string().contains(said), "{why}");
-        }
-        let kept = weave.writer().ended(store).unwrap();
-        let kept = kept[0].as_ref().unwrap();
-        assert_eq!(kept.id(), ended.id);
-        let Change::File(changes) = &kept.changes()[0] else {
-            panic!("{kept:?}");
+        assert_eq!(ended.kept, Ok(None));
+        let lies = ended.still_aside.iter().map(std::fs::read_to_string);
+        let lies: Vec<_> = lies.map(Result::unwrap).collect();
+        assert_eq!(lies, ["old"], "{why}");
+        let named = ended.still_aside[0].display().to_string();
+        assert!(why.to_string().contains(&named), "{why}");
+        assert_eq!(weave.entry_files(), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_run_of_files_alone_needs_no_store_and_is_kept_in_none() {
+        let named = |weave: &Weave| weave.typed("write");
+        let of_no_repository = |weave: &Weave| Typed {
+            kept_in: None,
+            ..named(weave)
         };
-        let ends = [&changes.sides.from, &changes.sides.to];
-        assert_eq!(ends, [&text("old"), &text("new")]);
-        assert!(ends.into_iter().flatten().all(|end| !end.is_by_digest()));
-        assert!(weave.writer().finished(store).unwrap().is_empty());
+        let typed: [&dyn Fn(&Weave) -> Typed; 2] = [&of_no_repository, &named];
+        for typed in typed {
+            let (_dir, weave) = made(&[]);
+            let plan = weave.plan_of_all(&[Kind::File, Kind::Region]);
+            let went = weave.writer().write(&plan, &typed(&weave)).this;
+            assert_eq!(went.unwrap().unwrap().kept, Ok(None));
+            all_are(&weave, plan.changes(), &Side::To);
+            assert!(weave.writer().ended(&weave.store("a")).unwrap().is_empty());
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        }
+    }
+
+    #[test]
+    fn a_change_in_a_store_that_no_store_is_named_for_is_refused_before_anything_is_written() {
+        let (_dir, weave) = made(&[]);
+        for kind in [Kind::Ref, Kind::Config, Kind::Excluded, Kind::Clone] {
+            let plan = weave.plan_of_all(&[Kind::File, kind]);
+            let typed = Typed {
+                kept_in: None,
+                ..weave.typed("write")
+            };
+            let why = weave.writer().write(&plan, &typed).this.unwrap_err();
+            assert!(matches!(why, NotWritten::Refused(_)), "{kind:?}: {why:?}");
+            assert!(why.to_string().contains("names none to keep"), "{why}");
+            all_are(&weave, plan.changes(), &Side::From);
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        }
     }
 
     /// Whether the store takes the entry, and whether its file can go.
@@ -3378,7 +3476,7 @@ mod tests {
         let at = weave.note("changes");
         mode_of(&at, 0o600);
         let mode = |at: &Path| at.metadata().unwrap().permissions().mode() & 0o777;
-        let plan = weave.plan_of_all(&[Kind::File]);
+        let plan = weave.plan_of_all(&[Kind::File, Kind::Ref]);
         let waiting = RefCell::new(Vec::new());
         let watch = Before(|_, what: &str| {
             if what == "take what stands aside" {
@@ -3394,7 +3492,10 @@ mod tests {
         assert_eq!(ended.unwrap().way, Way::On);
         assert_eq!(mode(&at), 0o600);
         mode_of(&at, 0o640);
-        let next = weave.plan(|draft| draft.writes(weave.file("changes"), text("next")));
+        let next = weave.plan(|draft| {
+            draft.writes(weave.file("changes"), text("next"));
+            draft.excludes(weave.line("a", "next/"), true);
+        });
         writer.write(&next, &weave.typed("next")).this.unwrap();
         assert_eq!(mode(&at), 0o640);
         mode_of(&at, 0o600);
@@ -3781,7 +3882,7 @@ mod tests {
                 draft.moves(weave.branch(clone, "goes"), None);
             });
             let mut typed = weave.typed("write");
-            typed.kept_in = weave.store(clone);
+            typed.kept_in = Some(weave.store(clone));
             (
                 plan.changes()[0].clone(),
                 weave.writer().write(&plan, &typed).this,

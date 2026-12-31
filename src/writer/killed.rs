@@ -23,6 +23,7 @@ mod tests {
     mod folders;
     mod goes_on;
     mod hooks;
+    mod in_no_store;
     mod index_alone;
     mod kept_out;
     mod laid;
@@ -1546,7 +1547,7 @@ mod tests {
                 draft.moves(weave.branch("c", "moves"), Some(weave.commit("c", "two")));
             });
             let mut typed = weave.typed("elsewhere");
-            typed.kept_in = weave.store("c");
+            typed.kept_in = Some(weave.store("c"));
             let went = weave.writer().write(&elsewhere, &typed);
             assert_eq!(
                 (went.before.len(), went.this.unwrap().unwrap().way),
@@ -2216,7 +2217,7 @@ mod tests {
 
     fn typed_in(weave: &Weave, clone: &str) -> Typed {
         Typed {
-            kept_in: weave.store(clone),
+            kept_in: Some(weave.store(clone)),
             ..weave.typed("relies")
         }
     }

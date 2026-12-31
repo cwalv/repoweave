@@ -487,7 +487,7 @@ mod tests {
     #[test]
     fn a_file_of_rwvs_own_that_is_replaced_never_goes_for_a_moment() {
         let (_dir, weave) = made();
-        let plan = weave.plan_of_all(&[Kind::File]);
+        let plan = weave.plan_of_all(&[Kind::File, Kind::Ref]);
         let marker = weave.marker_file().path();
         let texts = RefCell::new(Vec::new());
         struct Looks<F: Fn()>(F);
@@ -557,7 +557,7 @@ mod tests {
         let at = weave.note("goes");
         std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o600)).unwrap();
         let writer = weave.writer();
-        let plan = weave.plan_of_all(&[Kind::File]);
+        let plan = weave.plan_of_all(&[Kind::File, Kind::Ref]);
         writer.write(&plan, &weave.typed("write")).this.unwrap();
         assert!(!at.exists());
         let kept = writer.finished(&weave.store("a")).unwrap();

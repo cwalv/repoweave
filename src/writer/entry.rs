@@ -40,8 +40,9 @@ pub(crate) const DIR: &str = ".rwv-entries";
 pub struct Entry {
     pub(crate) head: Head,
     pub(crate) args: Vec<String>,
-    /// The store that keeps the entry once it has ended.
-    pub(crate) kept_in: PathBuf,
+    /// The store that keeps the entry once it has ended, `None` where the run
+    /// changes nothing in one. Then this file alone says that it has.
+    pub(crate) kept_in: Option<PathBuf>,
     #[serde(with = "spelled")]
     pub(crate) changes: Vec<Change>,
     /// Of each checkout among them, in their order.
@@ -57,9 +58,9 @@ pub struct Entry {
     pub(super) git: Vec<HeldByGit>,
     /// The person stopped it, so whoever finds it goes back first.
     pub(super) called_off: bool,
-    /// In the text its store keeps, and in the file of one that has something to
-    /// do afterwards: a run whose entry is kept has ended, whatever became of
-    /// the file.
+    /// In the text its store keeps, and in the file of one that no store is to keep
+    /// or that has something to do afterwards: a run whose entry is kept has ended,
+    /// whatever became of the file.
     pub(super) ended: Option<How>,
 }
 
@@ -944,7 +945,7 @@ impl Entry {
         Self {
             head: self.head.with_paths(spelled),
             on_disk: self.on_disk.into_iter().map(on_disk).collect(),
-            kept_in: spelled(self.kept_in),
+            kept_in: self.kept_in.map(spelled),
             changes: self.changes.into_iter().map(change).collect(),
             afterwards: self
                 .afterwards
@@ -1468,7 +1469,7 @@ mod tests {
                 },
             },
             args: vec!["--retire".to_owned()],
-            kept_in: store().0,
+            kept_in: Some(store().0),
             on_disk: Vec::new(),
             changes,
             left: Vec::new(),
@@ -1584,8 +1585,8 @@ mod tests {
         let there = moved.join("a/.git");
         assert_eq!(read.head.needs.stores, BTreeSet::from([there.clone()]));
         assert_eq!(
-            (&read.kept_in, &read.head.who.workspace),
-            (&there, &moved.join(""))
+            (read.kept_in.as_ref(), &read.head.who.workspace),
+            (Some(&there), &moved.join(""))
         );
         assert!(read.changes.iter().all(|change| match change {
             Change::Ref(it) => it.at.store().0 == there,

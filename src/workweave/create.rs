@@ -347,7 +347,7 @@ impl<'a> Making<'a> {
             verb: CREATE.to_owned(),
             args: self.args.clone(),
             workspace: self.source_root.to_path_buf(),
-            kept_in: kept_in.clone(),
+            kept_in: Some(kept_in.clone()),
             takes_back: None,
             goes_on_from: goes_on_from.map(|it| it.id().to_owned()),
         }
@@ -1161,12 +1161,11 @@ pub(super) fn takes_up(
 ) -> anyhow::Result<()> {
     let (vcs, project) = (project_vcs(), marker.project());
     let home = project_dir(primary_root, project);
-    let kept_in = crate::whose::removal::store_at(vcs.as_ref(), &home)?;
     let typed = Typed {
         verb: CREATE.to_owned(),
         args,
         workspace: source_root.to_path_buf(),
-        kept_in: kept_in.with_context(|| format!("{} is no clone", home.display()))?,
+        kept_in: crate::whose::removal::store_at(vcs.as_ref(), &home)?,
         takes_back: None,
         goes_on_from: None,
     };

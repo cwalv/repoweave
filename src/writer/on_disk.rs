@@ -1510,7 +1510,7 @@ next = 0
                 verb: verb.to_owned(),
                 args: vec!["--flag".to_owned()],
                 workspace: self.dir.clone(),
-                kept_in: self.store("a"),
+                kept_in: Some(self.store("a")),
                 takes_back: None,
                 goes_on_from: None,
             }

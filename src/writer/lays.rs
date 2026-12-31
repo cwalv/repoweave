@@ -857,7 +857,7 @@ mod tests {
             draft.moves(weave.branch("c", "moves"), Some(weave.commit("c", "two")));
         });
         let mut typed = weave.typed("elsewhere");
-        typed.kept_in = weave.store("c");
+        typed.kept_in = Some(weave.store("c"));
         let went = weave.writer().write(&elsewhere, &typed);
         std::fs::remove_file(&store).unwrap();
         std::fs::rename(&away, &store).unwrap();

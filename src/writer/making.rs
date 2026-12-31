@@ -646,7 +646,7 @@ pub(super) mod tests {
                 Ok(Planned::Plan(draft))
             };
             let mut typed = weave.typed("write");
-            typed.kept_in = store.clone();
+            typed.kept_in = Some(store.clone());
             let went = weave.writer().write_planned(&planner, &typed).this;
             assert!(matches!(went, Ok(Planned::Plan(Some(_)))), "{went:?}");
             for answer in &answers {

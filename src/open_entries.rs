@@ -230,9 +230,9 @@ pub(crate) fn tell_stays(Left { thing, why }: &Left) {
 mod tests {
     use super::*;
     use crate::plan::afterwards::Tool;
-    use crate::plan::{Commit, Planned};
+    use crate::plan::{Bytes, Commit, Content, FileAt, Planned};
     use crate::vcs::RawRefName;
-    use crate::whose::change::{BranchAt, RefAt, StoreAt};
+    use crate::whose::change::{BranchAt, EntryAt, RefAt, RootAt, StoreAt};
     use crate::writer::on_disk::sample::git;
     use crate::writer::Typed;
 
@@ -278,7 +278,7 @@ mod tests {
                 verb: "a verb".to_owned(),
                 args: Vec::new(),
                 workspace: weave.root.clone(),
-                kept_in: store.clone(),
+                kept_in: Some(store.clone()),
                 takes_back: None,
                 goes_on_from: None,
             };
@@ -337,10 +337,14 @@ mod tests {
             verb: "a verb".to_owned(),
             args: Vec::new(),
             workspace: weave.root.clone(),
-            kept_in: store,
+            kept_in: Some(store),
             takes_back: None,
             goes_on_from: None,
         };
+        let made = FileAt::AtRoot(EntryAt {
+            root: RootAt(weave.root.clone()),
+            name: "made".to_owned(),
+        });
         let tool = Tool {
             program: "a-tool".to_owned(),
             args: Vec::new(),
@@ -352,6 +356,7 @@ mod tests {
             let writer = writer(WeaveRoot::of(&weave.root), vcs.as_ref(), &watch);
             writer.write_planned::<Commit>(
                 &|_, mut draft| {
+                    draft.writes(made.clone(), Some(Content::Text(Bytes(b"made".to_vec()))));
                     draft.runs(tool.clone(), "rwv a verb", Vec::new());
                     Ok(Planned::Plan(draft))
                 },

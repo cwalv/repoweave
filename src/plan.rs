@@ -2428,6 +2428,29 @@ impl<C: LeadsTo> Plan<C> {
         self.changes.is_empty() && self.afterwards.is_empty()
     }
 
+    /// Whether at most tools run for it, and the command goes on. What none of them
+    /// did is told by the run itself, and by nobody after a kill.
+    pub fn writes_no_entry(&self) -> bool {
+        let mut acts = self.afterwards.iter().map(|it| &it.act.does);
+        self.changes.is_empty() && acts.all(|does| matches!(does, Does::Tool(_) | Does::GoesOn))
+    }
+
+    /// Whether anything in a store stands otherwise after it, the store's copy of
+    /// a remote's branch too.
+    pub(crate) fn changes_a_store(&self) -> bool {
+        let is_in_one = |change: &Change<C>| match change {
+            Change::File(_) => false,
+            Change::Part(it) => it.sides.at.store().is_some(),
+            Change::Ref(_)
+            | Change::Checkout(_)
+            | Change::Bits(_)
+            | Change::Clone(_)
+            | Change::Linked(_) => true,
+        };
+        let mut acts = self.afterwards.iter().map(|it| &it.act.does);
+        self.changes.iter().any(is_in_one) || acts.any(|does| matches!(does, Does::Remote(_)))
+    }
+
     /// Every commit to be made, those of the plans before it first.
     pub fn to_make(&self) -> &[NewCommit] {
         C::listed(&self.to_make)

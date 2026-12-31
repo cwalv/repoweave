@@ -66,7 +66,7 @@ in that folder and in every store it looked at.
 Of a file outside commits an entry has both texts only where git has the path, in the
 index or in the commit the checkout is on, or where only rwv writes the file. Any
 other, one that git ignores or doesn't know or at the weave's root, stands in it by
-its SHA-256 (`Content::Digest` in `src/plan.rs`), for an ended entry is kept in a
+its SHA-256 (`Content::Digest` in `src/plan.rs`), for an ended entry may be kept in a
 store. Its new text lies in the folder aside alone. Where somebody cleaned that away
 after a kill, the run goes back or leaves the file, and an undo can't bring back what
 such a file said before.
@@ -107,9 +107,18 @@ stands, that alone says what becomes of it all. A note that can't be read is nam
 and left, and one of another root, as a copy of a weave has it, is removed and
 nothing with it.
 
+A run has ended once a store keeps its entry (`refs/rwv/entries/log`, below), on or
+back. One whose plan changes nothing in a store, such as a run that writes links and
+generated files alone, is kept in none, so a project in no repository needs none for
+it: there the entry's own file says that the run has ended, before anything that lies
+aside goes, and then it's removed. Whoever finds it after a kill in between removes it
+and touches nothing it wrote. A plan that changes nothing and only has tools run writes
+no entry at all (`Plan::writes_no_entry`), and after a kill nobody names a tool that
+didn't run.
+
 A `<id>.ended` in that folder is an entry that a person ended with everything
-where it stood and whose text no store could keep: its store is gone, or not
-even its head could be read. No release reads it or takes it for open, since an
+where it stood and whose text no store could keep: its store is gone, it changed
+nothing in one, or not even its head could be read. No release reads it or takes it for open, since an
 open entry is a `.json`. rwv never removes one; the person may, once nothing in
 it is wanted any more.
 

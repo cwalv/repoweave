@@ -6,7 +6,7 @@ pub(super) mod tests {
     use super::super::*;
     use crate::plan::afterwards::{Act, Does, HookCall, Sent, Tool};
     use crate::writer::afterwards::{After, Did};
-    use crate::writer::on_disk::sample::until;
+    use crate::writer::on_disk::sample::{text, until};
     use crate::writer::ByWord;
 
     fn acts(case: &Case) -> Vec<Act> {
@@ -52,11 +52,18 @@ pub(super) mod tests {
         acts.iter().map(|act| weave.is_done(act)).collect()
     }
 
-    /// Every kind by itself, with nothing else in the plan, and all of them in one
-    /// that changes everything.
+    /// Every kind by itself, beside files, which no store keeps the entry of, or with
+    /// nothing else in the plan, and all of them in one that changes everything.
     fn plans_with_acts() -> Vec<String> {
-        let each = ActKind::ALL.iter().map(|kind| name_of(&[*kind]));
+        let each = ActKind::ALL.iter().map(|kind| match kind {
+            ActKind::Tool => tools_after_files(),
+            ActKind::Remote => name_of(&[*kind]),
+        });
         each.chain([all_and_acts()]).collect()
+    }
+
+    pub(in super::super) fn tools_after_files() -> String {
+        format!("{:?},{:?}", Kind::File, ActKind::Tool)
     }
 
     fn all_and_acts() -> String {
@@ -247,6 +254,29 @@ pub(super) mod tests {
         }
     }
 
+    #[test]
+    fn tools_alone_killed_anywhere_leave_nothing_and_nobody_names_them() {
+        let (_dir, template) = with_remotes(&[]);
+        let plan = name_of(&[ActKind::Tool]);
+        let stopped = until_through(|n| {
+            let dir = crate::tempdir().unwrap();
+            let case = Case::of(&template, dir.path(), &plan, Dies::Rwv);
+            if !case.killed(Deed::Write, n) {
+                assert_eq!(case.weave.ran(), ["first", "second"]);
+                return false;
+            }
+            let ran = case.weave.ran();
+            assert_eq!(case.weave.entry_files(), Vec::<PathBuf>::new(), "{n}");
+            let went = case.weave.next(&case.weave.writer());
+            went.this.unwrap();
+            assert!(went.before.is_empty(), "{n}: {:?}", went.before);
+            assert_eq!(case.weave.ran(), ran, "{n}");
+            assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new(), "{n}");
+            true
+        });
+        assert!(stopped > 1, "{stopped}");
+    }
+
     fn some_are_done(case: &Case) -> bool {
         let kept = kept_and_not_removed(case, Way::On);
         let ran = case.weave.ran();
@@ -261,7 +291,7 @@ pub(super) mod tests {
     #[test]
     fn a_command_killed_as_it_finds_them_leaves_them_to_the_next() {
         let (_dir, template) = with_remotes(&[]);
-        let plan = format!("{:?},{:?}", Kind::File, ActKind::Tool);
+        let plan = format!("{:?},{}", Kind::Ref, tools_after_files());
         let states: [fn(&Case) -> bool; 3] = [
             entered_and_nothing_moved,
             kept_and_its_file_does_not_say_so,
@@ -358,7 +388,10 @@ pub(super) mod tests {
             }
             let two = weave.commit("a", "two");
             let plan = weave.plan(|draft| match slow {
-                "tool" => draft.runs(in_a_shell(&weave, &script), "type it", Vec::new()),
+                "tool" => {
+                    draft.writes(weave.file("made"), text("made"));
+                    draft.runs(in_a_shell(&weave, &script), "type it", Vec::new());
+                }
                 _ => {
                     let at = weave.at_origin("a", "on");
                     draft.sends(at, Sent::OnTop(two.clone()), "type it", Vec::new());
@@ -428,7 +461,7 @@ pub(super) mod tests {
     #[test]
     fn what_nobody_can_tell_the_end_of_is_named_by_every_command_and_stays() {
         let (_dir, template) = with_remotes(&[]);
-        let (_dir, case) = killed_where(&template, "Tool", Dies::Rwv, |case| {
+        let (_dir, case) = killed_where(&template, &tools_after_files(), Dies::Rwv, |case| {
             let all = case.weave.writer().entries().open().unwrap().entries;
             began_and_did_nothing(case) && all[0].ended.is_some()
         });
@@ -501,7 +534,8 @@ pub(super) mod tests {
             (Some((here, this_host.as_str())), false),
             (None, true),
         ] {
-            let (_dir, case) = killed_where(&template, "Tool", Dies::Rwv, began_and_did_nothing);
+            let plan = tools_after_files();
+            let (_dir, case) = killed_where(&template, &plan, Dies::Rwv, began_and_did_nothing);
             let goes_on = crate::liveness::beside(&case.weave.entry_files()[0]);
             if let Some((pid, host)) = who {
                 std::fs::write(&goes_on, crate::liveness::body_of(pid, host)).unwrap();

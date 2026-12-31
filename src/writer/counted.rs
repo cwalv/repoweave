@@ -93,7 +93,7 @@ mod tests {
             Ok(Planned::Plan(draft))
         };
         let mut typed = weave.typed(&deed);
-        typed.kept_in = store(&weave, 0);
+        typed.kept_in = Some(store(&weave, 0));
         match deed.as_str() {
             "makes" => {
                 let project = Project::of(&weave);
@@ -140,8 +140,12 @@ mod tests {
                 let plan = weave.plan_of_all(&[Kind::Linked]);
                 writer.write(&plan, &typed).this.unwrap().unwrap();
             }
+            "files" => {
+                let plan = weave.plan_of_all(&[Kind::File]);
+                writer.write(&plan, &typed).this.unwrap().unwrap();
+            }
             "undo" => {
-                let last = writer.finished(&typed.kept_in).unwrap().swap_remove(0);
+                let last = writer.finished(&store(&weave, 0)).unwrap().swap_remove(0);
                 let plan = writer.taking_back(&last.unwrap()).unwrap();
                 writer.write(&plan, &typed).this.unwrap().unwrap();
             }
@@ -282,6 +286,15 @@ mod tests {
             (5, 2 * 4),
             "{gits:#?}"
         );
+    }
+
+    #[test]
+    fn files_alone_are_written_and_their_entry_ended_without_a_git_for_it() {
+        let counted = Counted::new(Size { stores: 1, refs: 1 }, &[]);
+        let gits = counted.gits("files");
+        let in_effects = gits.iter().filter(|(doing, _)| doing != LOOKS);
+        assert_eq!(in_effects.count(), 0, "{gits:#?}");
+        assert_eq!(gits.len(), 0, "{gits:#?}");
     }
 
     #[test]

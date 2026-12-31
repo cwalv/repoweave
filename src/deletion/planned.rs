@@ -742,7 +742,7 @@ fn written<T>(
         verb: "branch delete".to_owned(),
         args,
         workspace: primary.to_path_buf(),
-        kept_in: kept_in.clone(),
+        kept_in: Some(kept_in.clone()),
         takes_back: None,
         goes_on_from: None,
     };

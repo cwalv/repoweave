@@ -208,10 +208,28 @@ mod tests {
         });
     }
 
+    /// Right after its own file says so, and before that file goes.
+    #[test]
+    fn a_link_changed_since_a_run_of_files_had_ended_stays_with_all_it_wrote() {
+        in_files(|template| {
+            let names = effects_of(template, &name_of(&[Kind::File])).0.into_inner();
+            let last = |what: &str| names.iter().rposition(|one| one == what).unwrap() + 1;
+            let says_so = last("write the entry again");
+            for (n, has_ended) in [
+                (says_so, false),
+                (says_so + 1, true),
+                (last("remove the entry"), true),
+            ] {
+                let left = in_no_store::tests::left_alone_after_a_kill_at(template, 0, n);
+                assert_eq!(left, Some(has_ended), "{n}: {names:?}");
+            }
+        });
+    }
+
     #[test]
     fn what_a_kill_at_a_few_effects_leaves_undone_is_named() {
         let (_dir, template) = afterwards::tests::with_remotes(&[]);
-        let plan = name_of(&[ActKind::Tool]);
+        let plan = afterwards::tests::tools_after_files();
         for n in run_to_its_end(&template, &plan) {
             afterwards::tests::named_after_a_kill_at(&template, &plan, n);
         }

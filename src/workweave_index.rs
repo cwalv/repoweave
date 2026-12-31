@@ -745,13 +745,11 @@ pub fn set_basedir(
 ) -> anyhow::Result<CanonicalPath> {
     let vcs = project_vcs();
     let home = project_dir(primary_root, project);
-    let kept_in = crate::whose::removal::store_at(vcs.as_ref(), &home)?;
-    let doing = "record the default workweave directory";
     let typed = Typed {
         verb: "workweave set-default-create-basedir".to_owned(),
         args: vec![basedir.as_path().display().to_string()],
         workspace: primary_root.to_path_buf(),
-        kept_in: kept_in.ok_or_else(|| no_store(primary_root, project, doing))?,
+        kept_in: crate::whose::removal::store_at(vcs.as_ref(), &home)?,
         takes_back: None,
         goes_on_from: None,
     };

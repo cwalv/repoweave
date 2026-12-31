@@ -5,11 +5,12 @@
 //! finds it after a kill can name it with what does it. Nobody but the run
 //! itself ever does an act.
 
-use super::entry::{Entry, Needs};
+use super::entry::{Entry, How, Needs};
 use super::linked::Rest;
-use super::{checkout_of, disk, Became, Ended, Outcome, Run, Told, Way, Writer};
+use super::{checkout_of, disk, Became, Ended, Outcome, Run, Told, Typed, Way, Writer};
 use crate::liveness::{Running, Runs};
 use crate::plan::afterwards::{Act, Afterwards, AtRemote, Does, Ground, Hook, HookCall};
+use crate::plan::Plan;
 use crate::vcs::{Answered, CommitId, VcsError};
 use crate::whose::change::{CheckoutAt, StoreAt, Thing};
 use std::fmt;
@@ -61,7 +62,9 @@ impl GoesOn {
 
 /// What this run has to do once it has let go of its claims.
 pub(super) struct ToDo {
-    entry: Entry,
+    id: String,
+    /// `None` where none was written.
+    entry: Option<Entry>,
     afterwards: Vec<Afterwards>,
     running: Option<Running>,
 }
@@ -295,16 +298,48 @@ impl Run<'_, '_> {
         owed
     }
 
+    /// What `plan` has run, which changes nothing. Whatever it goes on from is through
+    /// with it, as with one that has an entry.
+    pub(super) fn has_run_under_no_entry(
+        &self,
+        plan: &Plan,
+        needs: Needs,
+        typed: &Typed,
+        id: &str,
+    ) -> Result<Ended, String> {
+        let acts = plan.afterwards().iter().map(|it| it.act.clone());
+        let entry = Entry {
+            afterwards: acts.collect(),
+            ended: Some(How {
+                way: Way::On,
+                why: Vec::new(),
+                became: Vec::new(),
+                others_on_it: Vec::new(),
+            }),
+            ..self.writer.entry_of(plan, needs, typed, id)?
+        };
+        self.to_do.borrow_mut().push(ToDo {
+            id: id.to_owned(),
+            entry: None,
+            afterwards: plan.afterwards().to_vec(),
+            running: None,
+        });
+        Ok(Ended {
+            afterwards: entry.owed(CUT_SHORT, Did::Not),
+            file_stays: self.forget_the_first_of(&entry).err(),
+            ..super::ended(&entry, Ok(None))
+        })
+    }
+
     /// The entry, which has ended, stays for what comes after it. This run does
     /// that where it's given `to_do`, and only once a kill can leave none of it
     /// unnamed.
     pub(super) fn stays(
         &self,
         entry: Entry,
-        kept: Result<StoreAt, String>,
+        kept: Result<Option<StoreAt>, String>,
         to_do: &[Afterwards],
     ) -> Outcome<Ended> {
-        let mut still_aside = self.asides_left_by(&entry, kept.is_ok());
         let file = self.entries.file_of(entry.id());
         let deletes = self.has_a_rest(&entry);
         let does_nothing = to_do.is_empty() && !deletes;
@@ -314,7 +349,11 @@ impl Run<'_, '_> {
                 .effects
                 .make("say that it goes on", |by| disk::hold_beside(by, &file)),
         };
-        let noted = self.write_over(&entry);
+        let mut still_aside = self.asides_left_by(&entry, &kept);
+        let noted = match &entry.kept_in {
+            Some(_) => self.write_over(&entry),
+            None => kept.clone().map(drop),
+        };
         let why = match (&running, &noted) {
             (Err(e), _) => Some(format!("that it goes on can't be noted: {e:#}")),
             (Ok(_), Err(e)) if kept.is_err() => {
@@ -353,7 +392,8 @@ impl Run<'_, '_> {
         };
         if let (Ok(running), None, false) = (running, why, does_nothing) {
             self.to_do.borrow_mut().push(ToDo {
-                entry,
+                id: entry.id().to_owned(),
+                entry: Some(entry),
                 afterwards: to_do.to_vec(),
                 running,
             });
@@ -369,6 +409,7 @@ impl Run<'_, '_> {
             entry: mut owed,
             afterwards,
             running,
+            ..
         } = self.to_do_of(&ended.id)?;
         if !afterwards.is_empty() {
             self.effects.let_go();
@@ -376,9 +417,10 @@ impl Run<'_, '_> {
         for (n, it) in afterwards.iter().enumerate() {
             let Some(did) = self.does(it, &ended.told) else {
                 ended.afterwards.truncate(n);
-                let deleted = self.delete_what_went(&owed, ended);
-                let why = deleted.err();
-                ended.file_stays = why.or_else(|| Some("the command goes on".to_owned()));
+                if let Some(owed) = &owed {
+                    let why = self.delete_what_went(owed, ended).err();
+                    ended.file_stays = why.or_else(|| Some("the command goes on".to_owned()));
+                }
                 return Some(GoesOn {
                     id: ended.id.clone(),
                     _running: running,
@@ -386,8 +428,10 @@ impl Run<'_, '_> {
             };
             ended.afterwards[n].did = did;
             if ended.afterwards[n].did == Did::Done {
-                owed.afterwards = ended.owed().map(|after| after.act.clone()).collect();
-                let _ = self.write_over(&owed);
+                if let Some(owed) = &mut owed {
+                    owed.afterwards = ended.owed().map(|after| after.act.clone()).collect();
+                    let _ = self.write_over(owed);
+                }
                 let read = match &it.act.does {
                     Does::Hook(hook) => hook.call.reads(),
                     _ => None,
@@ -397,7 +441,9 @@ impl Run<'_, '_> {
                 }
             }
         }
-        self.delete_for(&owed, running, ended);
+        if let Some(owed) = owed {
+            self.delete_for(&owed, running, ended);
+        }
         None
     }
 
@@ -447,13 +493,15 @@ impl Run<'_, '_> {
             let Some(to_do) = self.to_do_of(&ended.id) else {
                 continue;
             };
-            self.delete_for(&to_do.entry, to_do.running, ended);
+            if let Some(entry) = &to_do.entry {
+                self.delete_for(entry, to_do.running, ended);
+            }
         }
     }
 
     fn to_do_of(&self, id: &str) -> Option<ToDo> {
         let mut all = self.to_do.borrow_mut();
-        let n = all.iter().position(|it| it.entry.id() == id)?;
+        let n = all.iter().position(|it| it.id == id)?;
         Some(all.swap_remove(n))
     }
 
@@ -553,10 +601,10 @@ impl Run<'_, '_> {
         let Some(through) = through else {
             return Ok(false);
         };
-        let store = StoreAt(entry.kept_in.clone());
-        let is_kept = match kept {
-            Some(_) => Ok(store),
-            None => Err(format!("{store} doesn't show it")),
+        let store = entry.kept_in.clone().map(StoreAt);
+        let is_kept = match (store, &kept) {
+            (Some(store), None) => Err(format!("{store} doesn't show it")),
+            (store, _) => Ok(store),
         };
         before.extend(self.passed(through, is_kept, !its_file_says));
         Ok(true)
@@ -565,7 +613,7 @@ impl Run<'_, '_> {
     fn passed(
         &self,
         entry: &Entry,
-        kept: Result<StoreAt, String>,
+        kept: Result<Option<StoreAt>, String>,
         never_began: bool,
     ) -> Option<Ended> {
         let at_work = self.writer.at_work(entry);
@@ -573,7 +621,7 @@ impl Run<'_, '_> {
             return None;
         }
         let first_stays = self.forget_the_first_of(entry).err();
-        let still_aside = self.asides_left_by(entry, kept.is_ok());
+        let still_aside = self.asides_left_by(entry, &kept);
         let by_word = matches!(&entry.ended, Some(how) if how.way == Way::Neither);
         let deletes = self.has_a_rest(entry);
         let mut not_deleted = None;
@@ -584,7 +632,8 @@ impl Run<'_, '_> {
                 .make("say that it goes on", |by| disk::hold_beside(by, &file));
             match running {
                 Ok(running) => self.to_do.borrow_mut().push(ToDo {
-                    entry: entry.clone(),
+                    id: entry.id().to_owned(),
+                    entry: Some(entry.clone()),
                     afterwards: Vec::new(),
                     running,
                 }),
@@ -1290,18 +1339,103 @@ mod tests {
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
     }
 
+    #[test]
+    fn tools_alone_run_under_no_entry_and_the_answer_says_how_each_ended() {
+        let (_dir, weave) = made(&[]);
+        let mut missing = weave.tool("missing");
+        missing.program = "no-such-tool".to_owned();
+        let plan = weave.plan(|draft| {
+            draft.goes_on(AGAIN);
+            draft.runs(missing.clone(), AGAIN, Vec::new());
+            draft.runs(weave.tool("first"), AGAIN, Vec::new());
+        });
+        let effects = RefCell::new(Vec::new());
+        let watch = Before(|what: &str| {
+            effects.borrow_mut().push(what.to_owned());
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{what}");
+        });
+        let writer = weave.watched(&watch);
+        let went = writer.write(&plan, &weave.typed("write"));
+        let ended = went.this.unwrap().unwrap();
+        assert_eq!((&ended.kept, &ended.file_stays), (&Ok(None), &None));
+        assert_eq!(why(&ended), ["no-such-tool isn't on PATH"]);
+        assert_eq!(ended.afterwards.len(), 2);
+        assert_eq!(weave.ran(), ["first"]);
+        writer.told(&ended).unwrap();
+        let effects = effects.into_inner();
+        assert!(!effects.contains(&"claim".to_owned()), "{effects:?}");
+        assert!(
+            !effects.contains(&"write the entry".to_owned()),
+            "{effects:?}"
+        );
+
+        goes_on_with(&weave, &went.goes_on.unwrap());
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        assert_eq!(named_next(&weave), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_rest_that_only_runs_tools_ends_the_first_step_before_they_run() {
+        let (_dir, weave) = made(&[]);
+        let goes_on = between(&weave);
+        let stood = RefCell::new(Vec::new());
+        let watch = Before(|what: &str| {
+            if what == "run a tool" {
+                stood.borrow_mut().push(weave.entry_files().len());
+            }
+        });
+        let plan = weave.plan(|draft| draft.runs(weave.tool("rest"), AGAIN, Vec::new()));
+        let typed = goes_on_from(&weave, &goes_on);
+        let went = weave.watched(&watch).write(&plan, &typed);
+        assert!(went.before.is_empty(), "{:?}", went.before);
+        assert_eq!(went.this.unwrap().unwrap().owed().count(), 0);
+        assert_eq!(stood.into_inner(), [0]);
+        drop(goes_on);
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        assert_eq!(named_next(&weave), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_tool_does_not_run_where_what_the_plan_looked_at_has_moved() {
+        let (_dir, weave) = made(&[]);
+        let moves = weave.branch("a", "moves");
+        let plan = planned(&weave.writer().snapshot(), &|now, mut draft| {
+            now.tip(&moves)?;
+            draft.runs(weave.tool("first"), AGAIN, Vec::new());
+            Ok(Planned::<Draft<CommitId>>::Plan(draft))
+        });
+        let Planned::Plan(plan) = plan.unwrap() else {
+            panic!("it's a plan");
+        };
+        git(
+            &weave.dir.join("a"),
+            &["update-ref", "refs/heads/moves", "refs/x/apart"],
+        );
+        let went = weave.writer().write(&plan, &weave.typed("write"));
+        assert!(
+            matches!(went.this, Err(NotWritten::Moved(_))),
+            "{:?}",
+            went.this
+        );
+        assert_eq!(weave.ran(), Vec::<String>::new());
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
     /// As a caller holds what is its own while the writer works.
     struct Holds<'w> {
         weave: &'w Weave,
+        /// Whether what runs then stands in an entry.
+        entered: bool,
         claim: RefCell<Option<LedgerClaim>>,
         let_go: Cell<usize>,
         came: RefCell<Vec<String>>,
     }
 
     impl<'w> Holds<'w> {
-        fn of(weave: &'w Weave) -> Self {
+        fn of(weave: &'w Weave, plan: &Plan) -> Self {
             Self {
                 weave,
+                entered: !plan.writes_no_entry(),
                 claim: RefCell::new(Some(LedgerClaim::acquire(&weave.dir).unwrap())),
                 let_go: Cell::new(0),
                 came: RefCell::default(),
@@ -1326,8 +1460,12 @@ mod tests {
             let left = self.weave.left_by_rwv();
             let is_claim = |file: &&PathBuf| file.ends_with(crate::writer::CLAIM);
             assert_eq!(left.iter().find(is_claim), None);
-            let entry = std::fs::read_to_string(&self.weave.entry_files()[0]).unwrap();
-            assert!(entry.contains("\"way\": \"on\""), "{entry}");
+            let entries = self.weave.entry_files().into_iter();
+            let entries = entries.map(|file| std::fs::read_to_string(file).unwrap());
+            let entries: Vec<_> = entries.collect();
+            assert_eq!(entries.len(), usize::from(self.entered));
+            let says_so = |entry: &String| entry.contains("\"way\": \"on\"");
+            assert!(entries.iter().all(says_so), "{entries:?}");
             assert_eq!(self.weave.ran(), Vec::<String>::new());
             self.claim.take();
         }
@@ -1343,7 +1481,7 @@ mod tests {
         for (n, plan) in plans.into_iter().enumerate() {
             let (_dir, weave) = made(&[]);
             let plan = plan(&weave);
-            let holds = Holds::of(&weave);
+            let holds = Holds::of(&weave, &plan);
             let went = weave.watched(&holds).write(&plan, &weave.typed("write"));
             assert_eq!(went.this.unwrap().unwrap().owed().count(), 0, "{n}");
             assert_eq!(holds.let_go.get(), 1, "{n}");
@@ -1356,7 +1494,7 @@ mod tests {
         for kinds in [&[Kind::File][..], &[Kind::Clone], &[]] {
             let (_dir, weave) = made(&[]);
             let plan = weave.plan_of_all(kinds);
-            let holds = Holds::of(&weave);
+            let holds = Holds::of(&weave, &plan);
             let went = weave.watched(&holds).write(&plan, &weave.typed("write"));
             assert_eq!(went.this.unwrap().is_some(), !kinds.is_empty());
             assert_eq!(holds.let_go.get(), 0, "{kinds:?}");

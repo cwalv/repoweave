@@ -996,7 +996,7 @@ mod tests {
         }
         let (_dir, weave) = made();
         let mut typed = weave.typed("write");
-        typed.kept_in = crate::whose::change::StoreAt(weave.dir.join("goes/.git"));
+        typed.kept_in = Some(weave.store("goes"));
         let went = weave.writer().write(&takes(&weave), &typed).this;
         assert!(matches!(went, Err(NotWritten::Refused(_))), "{went:?}");
     }
