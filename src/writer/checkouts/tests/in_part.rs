@@ -219,6 +219,30 @@ mod tests {
     }
 
     #[test]
+    fn what_says_how_git_writes_a_file_is_asked_for_though_it_does_not_change() {
+        for path in [".gitattributes", "in/.gitattributes"] {
+            let (_dir, weave) = made();
+            let says: [(&str, &[u8]); 2] = [
+                (".gitattributes", b"* text\n"),
+                ("in/.gitattributes", b"* eol=crlf\n"),
+            ];
+            let from = [&FROM[..], &says].concat();
+            let (at, to) = between(&weave, &from, |b| write(b, &[("in/a", b"two\n")]));
+            let told = promised_from_itself(&weave, &at.0);
+            lose(&at.0, &git(&at.0, &["rev-parse", &format!("HEAD:{path}")]));
+            let said = refused(&weave, &at, &to);
+            let named = format!("{at}: {path}: its text isn't in this partial clone");
+            assert!(said.starts_with(&named), "{said}");
+            assert!(!told.exists(), "{said}");
+            let (_, line) = said.split_once(": git -C ").unwrap();
+            typed_by_a_person(&format!("git -C {line}"));
+            brought(&weave, &at, &to);
+            assert_eq!(std::fs::read(at.0.join("in/a")).unwrap(), b"two\r\n");
+            assert_eq!(status(&at.0), "");
+        }
+    }
+
+    #[test]
     fn a_text_gone_since_it_was_planned_keeps_all_as_it_is_and_is_not_fetched() {
         for (text, path) in LACKING {
             let (_dir, weave) = made();

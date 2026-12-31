@@ -603,8 +603,8 @@ impl<'w> Snapshot<'w> {
         sides: [Files; 2],
         paths: &BTreeMap<TreePath, [Place; 2]>,
     ) -> Result<Option<String>, Unread> {
-        let paths = paths.keys().cloned().collect();
-        let lacks = self.lacking(store, &sides, &paths)?;
+        let of_plan = paths.keys().cloned().collect();
+        let lacks = self.lacking(store, &sides, &of_plan)?;
         let Some(first) = lacks.first() else {
             return Ok(None);
         };
@@ -613,9 +613,17 @@ impl<'w> Snapshot<'w> {
             more => format!(", nor {more} more"),
         };
         let [from, to] = sides.each_ref().map(Files::as_str);
+        let fetches = match paths.contains_key(first) {
+            true => format!("diff --stat {from} {to}"),
+            // One that doesn't change is in no diff.
+            false => {
+                let text = format!("{to}:{}", first.to_lossy());
+                format!("cat-file -e {}", quoted(Path::new(&text)))
+            }
+        };
         Ok(Some(format!(
             "{first}: its text isn't in this partial clone{more}, and rwv doesn't fetch it yet. \
-             This has git fetch what changes: git -C {} diff --stat {from} {to}",
+             This has git fetch it: git -C {} {fetches}",
             quoted(&at.0)
         )))
     }
