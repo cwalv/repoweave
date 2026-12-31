@@ -164,3 +164,31 @@ fn a_carry_over_an_edit_outside_the_sparse_part_leaves_it_and_so_does_the_way_ba
     assert_eq!(read(at, tracked), TRACKED);
     assert_eq!(read(at, "out/new"), UNTRACKED);
 }
+
+#[test]
+fn an_edit_set_aside_outside_the_sparse_part_comes_back_by_the_line_its_restore_names() {
+    let weave = Weave::new();
+    let at = weave.drifted();
+    let tracked = "both";
+    let edited = Edited { at, tracked };
+    edits_outside(&weave, &edited);
+    let at = &edited.at;
+
+    let told = weave.told(&weave.root, &SET_ASIDE);
+
+    let kept = holding(&weave, at, tracked, TRACKED);
+    let [point] = &kept[..] else {
+        panic!("{kept:?}: {}", told.said);
+    };
+    assert_eq!(read(at, tracked), "(gone)", "{}", told.said);
+    let point = point.trim_start_matches("refs/rwv/backup/");
+    let back = ["restore-point", "restore", APP, point, "--merge"];
+    assert!(told.said.contains(&back.join(" ")), "{}", told.said);
+    let refused = weave.told(&weave.root, &back);
+    assert_eq!(refused.exit, 1, "{}", refused.said);
+    let mut lines = refused.said.split('`');
+    let line = lines.find_map(|line| line.strip_prefix("git "));
+    let line: Vec<&str> = line.expect("a line of git's").split(' ').collect();
+    weave.sb.git_ok(at, &line);
+    assert_eq!(read(at, tracked), TRACKED);
+}
