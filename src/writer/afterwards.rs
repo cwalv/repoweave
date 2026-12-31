@@ -490,11 +490,15 @@ impl Run<'_, '_> {
         let asides = self.asides_with_more(entry);
         self.do_the_rest(entry, ended)?;
         self.delete_clones(entry, &mut ended.still_aside)?;
-        let has_theirs = |aside: &&Aside| {
+        let has_theirs = |aside: &Aside| {
             (ended.still_aside.iter()).any(|at| at.strip_prefix(&aside.dir).is_ok())
         };
-        for aside in asides.iter().filter(|aside| !has_theirs(aside)) {
-            self.remove_if_ours(aside);
+        for aside in &asides {
+            match has_theirs(aside) {
+                true if self.has_claimed(aside) => self.release_aside(aside),
+                true => {}
+                false => self.remove_if_ours(aside),
+            }
         }
         Ok(())
     }
