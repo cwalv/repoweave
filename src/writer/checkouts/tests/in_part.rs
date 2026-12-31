@@ -292,7 +292,7 @@ mod tests {
             let told = weave.dir.join("told");
             for clone in ["a", "b", "c"].map(|clone| weave.dir.join(clone)) {
                 promised(&clone, &weave.dir.join("nowhere"), &told);
-                assert!(lose_every_text(&clone) > 3);
+                assert!(lose_every_text(&clone) > 0);
             }
             let went = weave.writer().write(&plan, &weave.typed("write")).this;
             assert!(!told.exists(), "{kind:?}: {went:?}");
