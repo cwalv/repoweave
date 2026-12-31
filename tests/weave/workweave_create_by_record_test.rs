@@ -787,3 +787,31 @@ fn a_pin_with_no_flag_naming_its_member_or_two_for_one_member_refuse_before_anyt
         }
     }
 }
+
+/// A branch that is no feature has each member on the branch its entry declares, so
+/// that what is committed there is on it and can be locked. One that is checked out
+/// elsewhere stays there, and the member is at its pin.
+#[test]
+fn a_branch_that_is_no_feature_opens_with_each_member_on_its_declared_branch() {
+    let fixture = weave(&[LIB, APP]);
+    let ws = fixture.workspace.as_path();
+    for repo in [project_dir(ws), ws.join(LIB)] {
+        common::git_in(&repo, &["switch", "-q", "--detach"]);
+    }
+
+    let said = succeed(&["workweave", "create", "seat", "--branch", "main"], ws);
+
+    let seat = workweave_of(ws, "seat");
+    assert_eq!(
+        head_branch(&seat.join(LIB)).as_deref(),
+        Some("main"),
+        "{said}"
+    );
+    assert_eq!(head_branch(&seat.join(APP)), None, "{said}");
+    common::git_in(
+        &seat.join(LIB),
+        &["commit", "-q", "--allow-empty", "-m", "on main"],
+    );
+    succeed(&["lock", "--commit"], &seat);
+    assert_eq!(tip(&ws.join(LIB), "main"), tip(&seat.join(LIB), "HEAD"));
+}

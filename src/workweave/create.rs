@@ -105,6 +105,11 @@ impl<'a> Its<'a> {
     fn is_feature(self) -> bool {
         matches!(self.record(), Some(Record::Feature { .. }))
     }
+
+    /// Whether each member belongs on the branch that its own entry declares.
+    fn has_members_elsewhere(self) -> bool {
+        self.name().is_some() && !self.is_feature()
+    }
 }
 
 /// How a checkout comes to be on its branch, or on none.
@@ -174,7 +179,7 @@ impl<'a> Making<'a> {
         let not_started = self.settles(vcs, views, &standing, Some(goes_on))?;
         if !self.steps.is_empty() {
             self.sets_entries()?;
-        } else if comes.iter().any(|it| it.is_unaligned) {
+        } else if self.branch.has_members_elsewhere() || comes.iter().any(|it| it.is_unaligned) {
             self.aligns(&Views::new())?;
         }
         Ok(Made {
@@ -200,6 +205,8 @@ impl<'a> Making<'a> {
         let not_started = self.settles(vcs, views, &standing, None)?;
         if !self.steps.is_empty() {
             self.sets_entries()?;
+        } else if self.branch.has_members_elsewhere() {
+            self.aligns(&Views::new())?;
         }
         Ok(not_started)
     }
@@ -940,16 +947,17 @@ impl<'a> Making<'a> {
         crate::alignment::record_took_in(vcs.as_ref(), views, &dir, &branch, &tips)
     }
 
-    /// Put the members that belong on the feature's branch where `rwv update` would,
-    /// and note the workspace as aligned.
+    /// Put the members that belong on a branch where `rwv update` would, and note the
+    /// workspace as aligned.
     fn aligns(&self, views: &Views) -> anyhow::Result<()> {
         let (root, project, dir) = (self.root.as_path(), self.project, self.dir());
         let manifest = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
         let lock = LockFile::from_state(&LockFile::path_in(&dir)).ok();
         let accounting = Accounting::scan_sharing(views, self.primary_root, root, project)?;
         let aligner = Aligner::open(views, root, project, accounting)?;
-        let on_it = manifest.iter_entries();
-        for (path, entry) in on_it.filter(|(_, entry)| has_the_branch(self.branch, entry.role)) {
+        let is_on_one =
+            |role| self.branch.has_members_elsewhere() || has_the_branch(self.branch, role);
+        for (path, entry) in manifest.iter_entries().filter(|(_, it)| is_on_one(it.role)) {
             let (dir, vcs) = (root.join(path.as_path()), vcs_for(entry.vcs_type));
             let member = Member {
                 path,
