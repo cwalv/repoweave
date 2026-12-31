@@ -360,41 +360,6 @@ impl ProjectMove<'_> {
 
 /// Each member the workspace has on disk that moving the project repo to the
 /// branch would move, judged as alignment would judge it.
-fn judge_members(
-    views: &crate::views::Views,
-    ctx: &WorkspaceContext,
-    aligner: &Aligner,
-    manifest: &Manifest,
-    lock: Option<&LockFile>,
-    report: &mut Report,
-) -> anyhow::Result<()> {
-    for (path, entry) in manifest.iter_entries() {
-        let dir = ctx.active_path().join(path.as_path());
-        if !dir.exists() || crate::workweave::is_dangling_link(&dir) {
-            continue;
-        }
-        let vcs = vcs_for(entry.vcs_type);
-        let member = Member {
-            path,
-            entry,
-            dir: &dir,
-            vcs: vcs.as_ref(),
-        };
-        if !views.handle(vcs.as_ref(), &dir).is_ok() {
-            continue;
-        }
-        if aligner.stand_in(views, &member).is_some() {
-            continue;
-        }
-        let plan = aligner.plan(views, &member, lock)?;
-        aligner.refuse_claimed(views, &member, &plan)?;
-        for judged in aligner.blocked(views, &member, &plan, path)? {
-            report.add(judged);
-        }
-    }
-    Ok(())
-}
-
 #[allow(clippy::too_many_arguments)]
 fn judge_members_at(
     ctx: &WorkspaceContext,
@@ -423,7 +388,31 @@ fn judge_members_at(
         Accounting::scan_sharing(views, ctx.primary_path(), ctx.active_path(), project)?,
         branch,
     )?;
-    judge_members(views, ctx, &aligner, &manifest, lock.as_ref(), report)
+    for (path, entry) in manifest.iter_entries() {
+        let dir = ctx.active_path().join(path.as_path());
+        if !dir.exists() || crate::workweave::is_dangling_link(&dir) {
+            continue;
+        }
+        let vcs = vcs_for(entry.vcs_type);
+        let member = Member {
+            path,
+            entry,
+            dir: &dir,
+            vcs: vcs.as_ref(),
+        };
+        if !views.handle(vcs.as_ref(), &dir).is_ok() {
+            continue;
+        }
+        if aligner.stand_in(views, &member).is_some() {
+            continue;
+        }
+        let plan = aligner.plan(views, &member, lock.as_ref())?;
+        aligner.refuse_claimed(views, &member, &plan)?;
+        for judged in aligner.blocked(views, &member, &plan, path)? {
+            report.add(judged);
+        }
+    }
+    Ok(())
 }
 
 /// The copy of `branch` a remote holds that this clone takes it from: the
@@ -464,19 +453,6 @@ pub(crate) fn no_such_branch(
         .by_verb(verb)
         .only(&[ChoiceId::C33])
         .judge(vcs)
-}
-
-fn after_project_move(
-    views: &crate::views::Views,
-    ctx: &WorkspaceContext,
-    project: &ProjectName,
-    dir: &Path,
-    verb: &'static str,
-) -> anyhow::Result<()> {
-    Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
-    let aligned = crate::update::align_after_switch(views, ctx, verb);
-    crate::activate::author_what_the_branch_lacks(views, ctx.active_path(), project)?;
-    aligned
 }
 
 /// A failed record computation as the judged line of the state it is: the
@@ -1294,7 +1270,10 @@ pub fn run_switch(ctx: &WorkspaceContext, request: Switch) -> anyhow::Result<()>
             .map(drop)?;
     }
     outln!("switched to {branch}");
-    after_project_move(views, ctx, &project, &dir, SWITCH)
+    Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
+    let aligned = crate::update::align_after_switch(views, ctx, SWITCH);
+    crate::activate::author_what_the_branch_lacks(views, ctx.active_path(), &project)?;
+    aligned
 }
 
 fn no_branch_here(
