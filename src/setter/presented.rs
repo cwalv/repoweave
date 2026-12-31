@@ -3,10 +3,9 @@
 
 use super::authored::Authored;
 use super::checkout::{Comes, ProjectAt, Site};
-use super::ledger::LedgerHeld;
 use super::off::Off;
 use super::tools::{Failed, Ran, ToRun, Tools};
-use super::{ran, written, Written};
+use super::{ran, written_holding, Written};
 use crate::activate::{
     manifest_at, presented_asked, refuse_what_no_tool_reads, report_and_check_activate_hook_issues,
     warn_of_findings, written_through_names, LinksToBe, RebuiltLedger, SurfacingMode,
@@ -16,7 +15,6 @@ use crate::integration::{Issue, IssueKind, IssueMessage, IssueSource, Severity};
 use crate::manifest::{Manifest, ProjectName};
 use crate::owned_state::{
     attested_asked, ledger_anew, ledger_at, ledger_to_be, moved_inputs, not_recorded, owned_digest,
-    Generation, LedgerEntry,
 };
 use crate::path_spelling::native_relative;
 use crate::plan::snapshot::{Asked, Seen, Snapshot};
@@ -27,14 +25,13 @@ use crate::skipped::{SkipReason, SkippedEffect};
 use crate::uncommitted::DriftReading;
 use crate::vcs::{Staging, Vcs};
 use crate::views::Views;
-use crate::whose::change::{CheckoutAt, LineAt, StoreAt};
+use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::parts::ProjectFiles;
 use crate::whose::{regions, turned_off};
 use crate::workspace::{
     active_project_at, active_project_text, project_dir, rwv_line, WeaveRoot, WorkspaceSession,
 };
-use crate::writer::effects::Unwatched;
-use crate::writer::{Typed, Writer};
+use crate::writer::Typed;
 use anyhow::Context;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -78,21 +75,12 @@ struct Look {
     manifest: Manifest,
     /// The locks that go so that their tools make new ones, as they stood.
     made_anew: BTreeMap<String, Vec<u8>>,
-    before_tools: Vec<Stood>,
     comes: Comes,
     /// What a move of the branch from elsewhere had left behind, where it is
     /// brought along.
     behind: DriftReading,
     /// Said on standard output.
     removed: Vec<String>,
-}
-
-/// A lock whose tool runs, as it stands before that.
-struct Stood {
-    lock: &'static str,
-    text: Option<Vec<u8>>,
-    /// Somebody changed it since it was committed or made.
-    was_changed: bool,
 }
 
 /// What a person asks of `rwv materialize` beside the tools.
@@ -105,7 +93,7 @@ struct Asks {
 #[derive(Default)]
 struct Home {
     /// The texts that go to the project.
-    comes: BTreeMap<String, Vec<u8>>,
+    comes: BTreeMap<String, Option<Vec<u8>>>,
     /// Those of them that take nobody's change away, each by its digest.
     rwvs: BTreeMap<String, String>,
     /// Each over a copy in the project that can't be kept.
@@ -228,27 +216,19 @@ impl<'a> Presenting<'a> {
             };
             match self.writes(&typed, &after) {
                 Ok(second) => {
-                    let Authored {
-                        left, told, failed, ..
-                    } = second.came;
-                    let first = &mut look.authored;
-                    first.failed.extend(failed);
-                    for (all, more) in [(&mut first.left, left), (&mut first.told, told)] {
-                        let more = more.into_iter().filter(|said| !all.contains(said));
-                        let more: Vec<String> = more.collect();
-                        all.extend(more);
-                    }
+                    let mut all = second.came;
+                    all.untracked = std::mem::take(&mut look.authored.untracked);
+                    all.kept_before_tools = look.authored.kept_before_tools.take();
+                    all.says_after(look.authored);
+                    look.authored = all;
                 }
                 Err(why) => noted = Err(why),
             }
         }
         if let Some(goes_on) = goes_on.filter(|_| noted.is_ok()) {
-            let root = WeaveRoot::of(self.root);
-            let writer = crate::open_entries::writer(root, self.vcs.as_ref(), &Unwatched);
-            // Where its file can't go, the next command names it once more.
-            let _ = writer.through(goes_on);
+            crate::open_entries::is_through(WeaveRoot::of(self.root), self.vcs.as_ref(), goes_on);
         }
-        self.compares_locks(&mut look);
+        self.compares_locks(&ran, &mut look.authored);
         let told = self.tell(look, mode);
         noted.context("all else is done, but what the tools made is not noted as rwv's")?;
         rebuilt.report_recorded()?;
@@ -299,14 +279,11 @@ impl<'a> Presenting<'a> {
         look: &dyn Fn(&Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T>,
     ) -> anyhow::Result<Written<T>> {
         let both = [Some(&self.project), self.leaves.as_ref()];
-        let ledgers = LedgerHeld::from_now(both.into_iter().flatten().map(|it| &*it.at.0))?;
-        let is_lost = || ledgers.is_lost();
-        let root = WeaveRoot::of(self.root);
-        let writer = Writer {
-            stopped: &is_lost,
-            ..crate::open_entries::writer(root, self.vcs.as_ref(), &ledgers)
-        };
-        written(&writer, typed, look).map_err(|why| ledgers.why_stopped(why))
+        let ledgers = both.into_iter().flatten().map(|it| &*it.at.0);
+        let of = (WeaveRoot::of(self.root), self.vcs.as_ref());
+        let written = written_holding(of, ledgers, typed, look)?;
+        super::tell_left_by_the_plan(written.ended.as_ref(), []);
+        Ok(written)
     }
 
     fn site(&self) -> Site<'_> {
@@ -333,7 +310,8 @@ impl<'a> Presenting<'a> {
             let fits = site.fits_to_host(asking, files, &each_weaves, &mut authored)?;
             site.writes_each(draft, fits);
         }
-        for path in site.keeps_out(draft, &each_weaves)? {
+        site.keeps_out(draft, &each_weaves);
+        for path in site.tracked_of(&each_weaves)? {
             authored.left.push(format!(
                 "core: `{path}` is tracked in {}, though each weave makes its own: `{}` takes it \
                  out of the commits, and the file stays",
@@ -354,7 +332,6 @@ impl<'a> Presenting<'a> {
         let to_run = site.runs_tools(asking, draft, files, runs, &links, &mut authored)?;
         site.notes(asking, draft, files, &authored, Some(&links.recorded))?;
         Ok(Look {
-            before_tools: site.stand(asking, &to_run),
             authored,
             to_run,
             manifest,
@@ -380,7 +357,8 @@ impl<'a> Presenting<'a> {
         let files = &ProjectFiles::new(vcs, session, name, &manifest, &manifest);
         let mut authored = Authored::default();
         let each_weaves = site.per_weave(asking, files)?;
-        let is_tracked = !site.keeps_out(draft, &each_weaves)?.is_empty();
+        site.keeps_out(draft, &each_weaves);
+        let is_tracked = !site.tracked_of(&each_weaves)?.is_empty();
         authored.off = self.goes_off(asking, draft, session, &manifest, &mut authored)?;
         let has_a_commit = is_tracked || !authored.off.goes.is_empty();
         let project = has_a_commit.then(|| {
@@ -408,15 +386,8 @@ impl<'a> Presenting<'a> {
             behind = project.behind.clone();
         }
         site.writes_each(draft, fits);
-        let mut home = site.home(asking, draft, &|_| true)?;
-        authored.told.extend(home.told.take());
-        for (path, text) in &home.comes {
-            authored.then.insert(path.clone(), Some(text.clone()));
-        }
-        let shows = (&manifest, SurfacingMode::Repair);
-        let takes_in = |path: &str| home.comes.contains_key(path);
-        let links = site.links_come(asking, draft, session, shows, &takes_in, &mut authored)?;
-        self.tells_conflicts(&home, &mut authored);
+        let (links, mut home) =
+            site.takes_home(asking, draft, session, &manifest, &mut authored)?;
         let removed = match asks.takes_undeclared {
             true => self.takes_undeclared(draft, &links, &mut authored),
             false => Vec::new(),
@@ -436,31 +407,25 @@ impl<'a> Presenting<'a> {
             }
         }
         let runs = (tools, None);
-        let mut to_run = site.runs_tools(asking, draft, files, runs, &links, &mut authored)?;
-        let before_tools = site.stand(asking, &to_run);
+        let to_run = site.runs_tools(asking, draft, files, runs, &links, &mut authored)?;
         made_anew.retain(|path, text| {
-            let its = to_run.iter_mut().find(|it| it.run.lock == path);
-            let Some(its) = its else {
+            let Some(its) = to_run.iter().find(|it| it.run.lock == path) else {
                 authored.then.insert(path.clone(), Some(text.clone()));
                 return false;
             };
-            its.was_changed = false;
             if its.run.seed.is_none() {
                 draft.writes(site.file_at(path), None);
             }
-            home.comes.remove(path);
+            home.remove(path);
             true
         });
-        let comes_home = std::mem::take(&mut home.comes).into_iter();
-        site.writes_each(draft, comes_home.map(|(path, text)| (path, Some(text))));
-        authored.by_tools.extend(home.rwvs);
+        site.writes_each(draft, home);
         site.notes(asking, draft, files, &authored, Some(&links.recorded))?;
         Ok(Look {
             authored,
             to_run,
             manifest,
             made_anew,
-            before_tools,
             comes,
             behind,
             removed,
@@ -522,17 +487,6 @@ impl<'a> Presenting<'a> {
         }
     }
 
-    /// Say of each file that can't go home why, in the place of how it would.
-    fn tells_conflicts(&self, home: &Home, authored: &mut Authored) {
-        for write in &home.conflicts {
-            let otherwise = unadopted(self.root, &self.project.name, &write.name, "materialize");
-            let otherwise = format!("core: surfacing: {otherwise}");
-            authored.left.retain(|said| *said != otherwise);
-            let why = write.conflict_message(self.root);
-            authored.left.push(format!("core: surfacing: {why}"));
-        }
-    }
-
     /// Have each file that the tools of the project shown until now left in the
     /// place of its link go home to that project, and name them. Where the copy
     /// there was changed it is kept first, and where it can't be the project stays.
@@ -564,8 +518,7 @@ impl<'a> Presenting<'a> {
         }
         authored.told.extend(home.told);
         let names = home.comes.keys().cloned().collect();
-        let texts = home.comes.into_iter();
-        site.writes_each(draft, texts.map(|(path, text)| (path, Some(text))));
+        site.writes_each(draft, home.comes);
         let text = asking.judged(&|asked| {
             let rwvs = home.rwvs.clone();
             let edit = |own: &mut crate::owned_state::OwnTexts| own.files.extend(rwvs);
@@ -593,53 +546,44 @@ impl<'a> Presenting<'a> {
         let mut authored = Authored::default();
         let mut surfaced = None;
         if mode == SurfacingMode::Repair {
-            let home = site.home(asking, draft, &|_| true)?;
+            let (links, mut home) =
+                site.takes_home(asking, draft, session, manifest, &mut authored)?;
             let failed = ran.iter().filter(|ran| ran.failed.is_some());
             let failed: BTreeSet<&str> = failed.map(|ran| ran.it.run.lock).collect();
             for (path, text) in &look.made_anew {
-                let is_there = home.comes.contains_key(path)
-                    || (site.text_of(asking, path).is_some() && !failed.contains(path.as_str()));
-                if !is_there {
-                    site.writes_each(draft, [(path.clone(), Some(text.clone()))]);
+                if failed.contains(path.as_str()) || site.text_of(asking, path).is_none() {
+                    let text = || Some(text.clone());
+                    home.entry(path.clone()).or_insert_with(text);
                 }
             }
-            for (path, text) in &home.comes {
-                authored.then.insert(path.clone(), Some(text.clone()));
-            }
-            let takes_in = |path: &str| home.comes.contains_key(path);
-            let links = (manifest, mode);
-            let links = site.links_come(asking, draft, session, links, &takes_in, &mut authored)?;
-            self.tells_conflicts(&home, &mut authored);
-            authored.told.extend(home.told);
-            authored.by_tools.extend(home.rwvs);
-            let texts = home.comes.into_iter();
-            site.writes_each(draft, texts.map(|(path, text)| (path, Some(text))));
+            site.writes_each(draft, home);
             surfaced = Some(links.recorded);
         }
-        site.notes_locks(asking, files, ran, &mut authored)?;
+        site.notes_locks(asking, files, ran, &look.made_anew, &mut authored)?;
         site.notes(asking, draft, files, &authored, surfaced.as_ref())?;
         Ok(authored)
     }
 
     /// Say how a changed lock comes back where its tool made another of it, and have
     /// the index take one along that is another by nothing but its line ends.
-    fn compares_locks(&self, look: &mut Look) {
+    fn compares_locks(&self, ran: &[Ran], authored: &mut Authored) {
         let dir = &self.project.at.0;
-        look.before_tools.retain(|stood| {
-            let now = std::fs::read(dir.join(native_relative(stood.lock)));
-            now.ok() != stood.text
-        });
-        if look.before_tools.is_empty() {
+        let is_another = |it: &&ToRun| {
+            let now = std::fs::read(dir.join(native_relative(it.run.lock)));
+            now.ok() != it.stood
+        };
+        let others = ran.iter().map(|ran| &ran.it).filter(is_another);
+        let others: Vec<&ToRun> = others.collect();
+        if others.is_empty() {
             return;
         }
-        if look.before_tools.iter().any(|stood| stood.was_changed) {
-            let kept = look.authored.kept_before_tools.take();
-            look.authored.told.extend(kept);
+        if others.iter().any(|it| it.was_changed) {
+            authored.told.extend(authored.kept_before_tools.take());
         }
         let checkout = self.vcs.open(dir);
         let refreshed = checkout.and_then(|checkout| checkout.stage(Staging::Unchanged));
         if let Err(why) = refreshed {
-            look.authored.told.push(format!(
+            authored.told.push(format!(
                 "[warning] core: {}: files the install hooks rewrote without changing may read \
                  as edited: {why:#}",
                 dir.display()
@@ -662,17 +606,6 @@ impl<'a> Presenting<'a> {
         for removed in removed {
             outln!("{removed}");
         }
-        if let Some(brought) = behind.brought() {
-            let label = crate::workspace::project_rel_path(name);
-            eprintln!("rwv: {label}: {}", brought.describe());
-        }
-        if let Comes::ACommit(paths) = &comes {
-            eprintln!("Committed {}", authored.named(paths).join(", "));
-            if !authored.untracked.is_empty() {
-                let untracked = authored.untracked.join(", ");
-                eprintln!("{untracked}: untracked, since each weave generates its own");
-            }
-        }
         let failed = std::mem::take(&mut authored.failed).into_iter();
         let ended = match mode {
             SurfacingMode::Select => {
@@ -692,14 +625,8 @@ impl<'a> Presenting<'a> {
                 report_and_check_activate_hook_issues(&issues.collect::<Vec<_>>())
             }
         };
-        authored.skipped.iter().for_each(SkippedEffect::report);
-        for told in &authored.told {
-            eprintln!("{told}");
-        }
-        for left in &authored.left {
-            eprintln!("[warning] {left}");
-            crate::exit_status::something_stays();
-        }
+        let says_commit = || authored.tells_commit(name, &behind, &comes, "");
+        authored.tells(says_commit, &|_| {});
         warn_of_findings(self.root, name, &manifest);
         ended.map(|()| authored.skipped)
     }
@@ -713,9 +640,7 @@ fn message(authored: &Authored) -> String {
         false => "materialize: strip what disabled integrations authored\n",
     };
     let stripped = stripped.iter().map(|path| format!("\n  - {path}"));
-    let untracked = authored.untracked.iter();
-    let untracked = untracked.map(|path| format!("\n  - {path}: untracked, each weave's own"));
-    subject.to_owned() + &stripped.chain(untracked).collect::<String>()
+    subject.to_owned() + &stripped.collect::<String>() + &authored.untracked_lines()
 }
 
 /// The files that the tools of `project`, which `root` shows, left there in the
@@ -739,27 +664,7 @@ impl Site<'_> {
         }
     }
 
-    fn stand(&self, asking: &Snapshot<'_>, to_run: &[ToRun]) -> Vec<Stood> {
-        let stand = to_run.iter().map(|it| Stood {
-            lock: it.run.lock,
-            text: self.text_of(asking, it.run.lock),
-            was_changed: it.was_changed,
-        });
-        stand.collect()
-    }
-
-    fn text_of(&self, asking: &Snapshot<'_>, path: &str) -> Option<Vec<u8>> {
-        match asking.content_of(&self.file_at(path)) {
-            Ok(Some(Content::Text(Bytes(text)))) => Some(text),
-            _ => None,
-        }
-    }
-
-    fn writes_each(
-        &self,
-        draft: &mut Draft<Commit>,
-        texts: impl IntoIterator<Item = (String, Option<Vec<u8>>)>,
-    ) {
+    fn writes_each(&self, draft: &mut Draft<Commit>, texts: BTreeMap<String, Option<Vec<u8>>>) {
         for (path, text) in texts {
             let text = text.map(|text| Content::Text(Bytes(text)));
             draft.writes(self.file_at(&path), text);
@@ -814,19 +719,10 @@ impl Site<'_> {
         Ok(fits)
     }
 
-    /// Have what each weave makes for itself stay out of the commits to come, and
-    /// answer what is in them already.
-    fn keeps_out(
-        &self,
-        draft: &mut Draft<Commit>,
-        each_weaves: &BTreeSet<String>,
-    ) -> anyhow::Result<Vec<String>> {
+    /// Those of `each_weaves` that a commit has or is to have.
+    fn tracked_of(&self, each_weaves: &BTreeSet<String>) -> anyhow::Result<Vec<String>> {
         if each_weaves.is_empty() {
             return Ok(Vec::new());
-        }
-        for path in each_weaves {
-            let (store, line) = (self.store.clone(), format!("/{path}"));
-            draft.excludes(LineAt { store, line }, true);
         }
         let tracked = Views::new().tracked(self.vcs, &self.at.0)?;
         let paths = each_weaves.iter().filter(|path| tracked.holds(path));
@@ -844,13 +740,9 @@ impl Site<'_> {
         takes_in: &dyn Fn(&str) -> bool,
         authored: &mut Authored,
     ) -> anyhow::Result<LinksToBe> {
-        let is_there = |path: &str| match authored.then.get(path) {
-            Some(text) => text.is_some(),
-            None => self.at.0.join(native_relative(path)).exists(),
-        };
-        let is_written = |file: &str| authored.then.get(file).is_some_and(Option::is_some);
-        let asks: [&dyn Fn(&str) -> bool; 3] = [&is_there, &is_written, takes_in];
-        let links = self.links_shown(asking, draft, session, shows, asks)?;
+        let stands = |path: &str| self.at.0.join(native_relative(path)).exists();
+        let asks = [&stands, takes_in];
+        let links = self.links_shown(asking, draft, session, shows, authored, asks)?;
         let links = links.ok_or_else(|| {
             crate::untokened!(
                 EnvironmentPassthrough,
@@ -859,11 +751,35 @@ impl Site<'_> {
                 self.project
             )
         })?;
-        let left = links.left.iter();
-        let left = left.map(|said| format!("core: surfacing: {said}"));
-        authored.left.extend(left);
-        authored.told.extend(links.told.iter().cloned());
+        authored.takes_said(&links);
         Ok(links)
+    }
+
+    /// Have the links come, and take in what the tools left in the place of one:
+    /// answered are the texts that then go to the project.
+    fn takes_home(
+        &self,
+        asking: &Snapshot<'_>,
+        draft: &mut Draft<Commit>,
+        session: &WorkspaceSession,
+        manifest: &Manifest,
+        authored: &mut Authored,
+    ) -> anyhow::Result<(LinksToBe, BTreeMap<String, Option<Vec<u8>>>)> {
+        let home = self.home(asking, draft, &|_| true)?;
+        authored.told.extend(home.told);
+        authored.by_tools.extend(home.rwvs);
+        authored.then.extend(home.comes.clone());
+        let shows = (manifest, SurfacingMode::Repair);
+        let takes_in = |path: &str| home.comes.contains_key(path);
+        let links = self.links_come(asking, draft, session, shows, &takes_in, authored)?;
+        for write in &home.conflicts {
+            let otherwise = unadopted(self.root, self.project, &write.name, "materialize");
+            let otherwise = format!("core: surfacing: {otherwise}");
+            authored.left.retain(|said| *said != otherwise);
+            let why = write.conflict_message(self.root);
+            authored.left.push(format!("core: surfacing: {why}"));
+        }
+        Ok((links, home.comes))
     }
 
     /// What the tools of the project left in the place of its links, where the root
@@ -903,7 +819,7 @@ impl Site<'_> {
                 home.rwvs.insert(write.name.clone(), digest);
             }
             kept.extend(first);
-            home.comes.insert(write.name, write.bytes);
+            home.comes.insert(write.name, Some(write.bytes));
         }
         if home.conflicts.is_empty() && !kept.is_empty() {
             let what = crate::whose::said::kept(&self.at.0, &kept);
@@ -941,6 +857,7 @@ impl Site<'_> {
         asking: &Snapshot<'_>,
         files: &ProjectFiles<'_>,
         ran: &[Ran],
+        made_anew: &BTreeMap<String, Vec<u8>>,
         authored: &mut Authored,
     ) -> anyhow::Result<()> {
         for Ran { it, .. } in ran.iter().filter(|ran| ran.failed.is_none()) {
@@ -971,15 +888,13 @@ impl Site<'_> {
                 });
                 continue;
             }
-            let digest = owned_digest(&text);
-            if !it.was_changed {
-                authored.by_tools.insert(lock.to_owned(), digest.clone());
+            if !it.was_changed || made_anew.contains_key(lock) {
+                let digest = owned_digest(&text);
+                authored.by_tools.insert(lock.to_owned(), digest);
             }
-            let made = Generation {
-                entry: LedgerEntry::Generated { digest, inputs },
-                is_noted_anew: it.run.notes_inputs,
-            };
-            authored.made.insert(lock.to_owned(), made);
+            authored
+                .made
+                .insert(lock.to_owned(), it.made(&text, inputs));
         }
         Ok(())
     }
@@ -1186,7 +1101,9 @@ mod tests {
                 SWITCH => presenting.shown(asking, draft, &tools),
                 _ => presenting.made_real(asking, draft, &tools, &asks),
             };
-            written(&writer, &typed, &look).map(drop).unwrap();
+            crate::setter::written(&writer, &typed, &look)
+                .map(drop)
+                .unwrap();
             watch.met.get()
         }
 

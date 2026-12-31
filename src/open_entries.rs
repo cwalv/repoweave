@@ -5,7 +5,7 @@ use crate::plan::afterwards::Does;
 use crate::plan::Left;
 use crate::vcs::Vcs;
 use crate::workspace::{every_manifest, project_dir, scan_projects, WeaveRoot};
-use crate::writer::afterwards::{After, Did};
+use crate::writer::afterwards::{After, Did, GoesOn};
 use crate::writer::effects::{Unwatched, Watch};
 use crate::writer::entry::Needs;
 use crate::writer::{Became, ByWord, Ended, NotWritten, Way, Writer};
@@ -24,6 +24,12 @@ pub(crate) fn writer<'a>(root: WeaveRoot, vcs: &'a dyn Vcs, watch: &'a dyn Watch
         watch,
         stopped: &|| false,
     }
+}
+
+/// All is told of the run that `goes_on`, and nothing more is written of it.
+pub(crate) fn is_through(root: WeaveRoot, vcs: &dyn Vcs, goes_on: GoesOn) {
+    // Where its file can't go, the next command names it once more.
+    let _ = writer(root, vcs, &Unwatched).through(goes_on);
 }
 
 /// End what stands open in the way of the workspace at `workspace`, for a

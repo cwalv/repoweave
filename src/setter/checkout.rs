@@ -15,7 +15,7 @@ use crate::vcs::{
     ReadsCheckouts, Recorded, Stands, Tracked, Upstream, Vcs, WriteBit,
 };
 use crate::views::Views;
-use crate::whose::change::{BranchAt, CheckoutAt, ConfigAt, PathAt, RefAt, StoreAt};
+use crate::whose::change::{BranchAt, CheckoutAt, ConfigAt, LineAt, PathAt, RefAt, StoreAt};
 use crate::whose::facts::Unread;
 use crate::whose::Kept;
 use anyhow::Context;
@@ -165,6 +165,29 @@ impl<'a> Site<'a> {
             Some(_) => kept,
             None => self.kept.get_or_init(|| kept).clone(),
         })
+    }
+
+    /// Have each of `paths` stay out of the commits to come.
+    pub(crate) fn keeps_out<'p>(
+        &self,
+        draft: &mut Draft<Commit>,
+        paths: impl IntoIterator<Item = &'p String>,
+    ) {
+        for path in paths {
+            self.excludes(draft, format!("/{path}"));
+        }
+    }
+
+    pub(super) fn excludes(&self, draft: &mut Draft<Commit>, line: String) {
+        let store = self.store.clone();
+        draft.excludes(LineAt { store, line }, true);
+    }
+
+    pub(super) fn text_of(&self, asking: &Snapshot<'_>, path: &str) -> Option<Vec<u8>> {
+        match asking.content_of(&self.file_at(path)) {
+            Ok(Some(Content::Text(Bytes(text)))) => Some(text),
+            _ => None,
+        }
     }
 
     /// What is said of `what`, kept as the restore point `name`.

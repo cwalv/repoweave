@@ -1,6 +1,7 @@
 //! `rwv lock`: what is checked out as the pins of `rwv.lock`, and where it
 //! commits, `rwv.toml` as the file has it, with rwv's parts of the other files.
 
+use super::authored::brought;
 use super::checkout::{InEach, ProjectAt, Texts, Turn};
 use super::lock::Written as LockWritten;
 use super::{Beside, Comes, Look, Project, Projects, Step, Turning};
@@ -646,7 +647,7 @@ impl ProjectAt<'_> {
 impl Locked {
     /// Say what was written. The pins that were left as they were are given back.
     fn tell(mut self, project: &Project<'_>, verb: &'static str, commits: bool) -> Vec<PinLeft> {
-        let brought = self.look.brought(project).filter(|_| !commits);
+        let brought = brought(&project.name, &self.look.behind).filter(|_| !commits);
         brought.iter().for_each(|line| eprintln!("{line}"));
         let of = (&project.name, &self.look.file);
         let (views, wrote) = (&*self.views, self.writes_lock);

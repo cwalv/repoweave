@@ -21,40 +21,45 @@ impl ProjectAt<'_> {
         manifest: &Manifest,
         authored: &Authored,
     ) -> anyhow::Result<Option<LinksToBe>> {
-        let is_there = |path: &str| match (authored.then.get(path), self.behind.left_behind(path)) {
-            (Some(text), _) => text.is_some(),
-            (None, Some(PathDrift::Stale)) => {
+        let stands = |path: &str| match self.behind.left_behind(path) {
+            Some(PathDrift::Stale) => {
                 let recorded = self
                     .vcs
                     .untouched()
                     .recorded(&self.at, path, Some(&self.tip));
                 recorded.is_ok_and(|recorded| recorded.committed.is_some())
             }
-            (None, _) => self.at.0.join(native_relative(path)).exists(),
+            _ => self.at.0.join(native_relative(path)).exists(),
         };
         let takes_in = |file: &str| authored.from_root.contains(file);
-        let is_written = |file: &str| authored.then.get(file).is_some_and(Option::is_some);
-        let mode = SurfacingMode::Repair;
+        let shows = (manifest, SurfacingMode::Repair);
         self.links_shown(
             asking,
             draft,
             session,
-            (manifest, mode),
-            [&is_there, &is_written, &takes_in],
+            shows,
+            authored,
+            [&stands, &takes_in],
         )
     }
 }
 
 impl Site<'_> {
+    /// `stands` is asked of a file that `authored` has nothing of.
     pub(super) fn links_shown(
         &self,
         asking: &Snapshot<'_>,
         draft: &mut Draft<Commit>,
         session: &WorkspaceSession,
         (manifest, mode): (&Manifest, SurfacingMode),
-        asks: [&dyn Fn(&str) -> bool; 3],
+        authored: &Authored,
+        [stands, takes_in]: [&dyn Fn(&str) -> bool; 2],
     ) -> anyhow::Result<Option<LinksToBe>> {
         let project = self.project;
+        let written = |path: &str| authored.then.get(path).map(Option::is_some);
+        let is_there = |path: &str| written(path).unwrap_or_else(|| stands(path));
+        let is_written = |path: &str| written(path).unwrap_or(false);
+        let asks: [&dyn Fn(&str) -> bool; 3] = [&is_there, &is_written, takes_in];
         let links =
             asking.judged(&|asked| links_to_be(asked, session, project, manifest, mode, asks))?;
         for (name, leads) in links.iter().flat_map(|links| &links.turns) {

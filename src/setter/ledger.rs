@@ -8,7 +8,6 @@ use crate::owned_state::{ledger_at, ledger_to_be, LedgerClaim, OwnTexts, LEDGER_
 use crate::path_spelling::CanonicalPath;
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Bytes, Commit, Content, Draft};
-use crate::whose::change::LineAt;
 use crate::whose::notes;
 use crate::whose::parts::ProjectFiles;
 use crate::whose::turned_off;
@@ -152,8 +151,7 @@ impl Site<'_> {
 
     pub(super) fn writes_ledger(&self, draft: &mut Draft<Commit>, text: Option<Vec<u8>>) {
         for line in LEDGER_FILES {
-            let (store, line) = (self.store.clone(), line.to_owned());
-            draft.excludes(LineAt { store, line }, true);
+            self.excludes(draft, line.to_owned());
         }
         if let Some(text) = text {
             draft.writes(ledger_at(&self.at.0), Some(Content::Text(Bytes(text))));

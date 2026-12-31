@@ -1,12 +1,13 @@
 //! What the integrations write beside a change to `rwv.toml`: a part of a file,
 //! or the whole of one, for the text of `rwv.toml` that stands where it does.
 
-use super::checkout::{InEach, ProjectAt, Site, Texts, Turn};
+use super::checkout::{Comes, InEach, ProjectAt, Site, Texts, Turn};
 use super::lock;
 use super::off::Off;
 use super::tools::Failed;
+use crate::activate::LinksToBe;
 use crate::integration::SurfacedAuthor;
-use crate::manifest::Manifest;
+use crate::manifest::{Manifest, ProjectName};
 use crate::manifest_commit::OldLocks;
 use crate::owned_state::Generation;
 use crate::path_spelling::native_relative;
@@ -14,9 +15,9 @@ use crate::plan::snapshot::{Seen, Snapshot};
 use crate::plan::{Commit, Draft};
 use crate::skipped::SkippedEffect;
 use crate::tree_path::TreePath;
-use crate::uncommitted::PathDrift;
+use crate::uncommitted::{DriftReading, PathDrift};
 use crate::vcs::{Recorded, Stands};
-use crate::whose::change::{LineAt, Region, RegionAt};
+use crate::whose::change::{Region, RegionAt};
 use crate::whose::parts::ProjectFiles;
 use crate::whose::regions::{self, PartLeft};
 use crate::whose::Kept;
@@ -83,6 +84,73 @@ impl Authored {
         named.dedup();
         named
     }
+
+    /// What a commit's message says of the files that it no longer has.
+    pub(super) fn untracked_lines(&self) -> String {
+        let untracked = self.untracked.iter();
+        let lines = untracked.map(|path| format!("\n  - {path}: untracked, each weave's own"));
+        lines.collect()
+    }
+
+    pub(super) fn takes_said(&mut self, links: &LinksToBe) {
+        let left = links.left.iter();
+        self.left
+            .extend(left.map(|said| format!("core: surfacing: {said}")));
+        self.told.extend(links.told.iter().cloned());
+    }
+
+    /// Have what an earlier plan of the same run said come before what this says.
+    pub(super) fn says_after(&mut self, first: Self) {
+        fn added<T: PartialEq>(first: Vec<T>, more: &mut Vec<T>) {
+            for it in std::mem::replace(more, first) {
+                if !more.contains(&it) {
+                    more.push(it);
+                }
+            }
+        }
+        added(first.told, &mut self.told);
+        added(first.left, &mut self.left);
+        added(first.failed, &mut self.failed);
+        added(first.skipped, &mut self.skipped);
+    }
+
+    /// Say it all, what `says_commit` says after what was skipped.
+    pub(crate) fn tells(&self, says_commit: impl FnOnce(), tells_failed: &dyn Fn(&Failed)) {
+        self.skipped.iter().for_each(SkippedEffect::report);
+        says_commit();
+        self.told.iter().for_each(|told| eprintln!("{told}"));
+        self.failed.iter().for_each(tells_failed);
+        for left in &self.left {
+            eprintln!("[warning] {left}");
+            crate::exit_status::something_stays();
+        }
+    }
+
+    /// Say what came along of a move of the branch, and what was committed `on` it.
+    pub(super) fn tells_commit(
+        &self,
+        project: &ProjectName,
+        behind: &DriftReading,
+        comes: &Comes,
+        on: &str,
+    ) {
+        let brought = brought(project, behind);
+        brought.iter().for_each(|line| eprintln!("{line}"));
+        if let Comes::ACommit(paths) = comes {
+            eprintln!("Committed {}{on}", self.named(paths).join(", "));
+            if !self.untracked.is_empty() {
+                let untracked = self.untracked.join(", ");
+                eprintln!("{untracked}: untracked, since each weave generates its own");
+            }
+        }
+    }
+}
+
+/// What came along of a move of the branch from elsewhere.
+pub(super) fn brought(project: &ProjectName, behind: &DriftReading) -> Option<String> {
+    let label = crate::workspace::project_rel_path(project);
+    let brought = behind.brought()?;
+    Some(format!("rwv: {label}: {}", brought.describe()))
 }
 
 impl Site<'_> {
@@ -136,10 +204,7 @@ impl ProjectAt<'_> {
         by_tools.extend(on_disk.by_tools());
         by_tools.retain(|_, integration| on_disk.goes_off(integration));
         let recorded = self.recorded(paths.iter().chain(by_tools.keys()))?;
-        for path in &per_weave {
-            let (store, line) = (self.store.clone(), format!("/{path}"));
-            draft.excludes(LineAt { store, line }, true);
-        }
+        self.keeps_out(draft, &per_weave);
         let sets = (&per_weave, &links, &recorded);
         let mut from = self.own_of_each(asking, on_disk, sets, &mut authored)?;
         for path in paths.difference(&per_weave) {

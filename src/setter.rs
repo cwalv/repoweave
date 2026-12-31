@@ -34,10 +34,9 @@ use crate::views::Views;
 use crate::whose::change::CheckoutAt;
 use crate::whose::change::StoreAt;
 use crate::whose::parts::ProjectFiles;
-use crate::workspace::Checkout;
+use crate::workspace::{Checkout, WeaveRoot};
 use crate::workspace::{WorkspaceContext, WorkspaceSession};
 use crate::writer::afterwards::{Did, GoesOn};
-use crate::writer::effects::Unwatched;
 use crate::writer::{Ended, NotWritten, Typed, Writer};
 use anyhow::Context;
 use authored::Authored;
@@ -49,6 +48,7 @@ pub(crate) use member::{has_its_role, settles_files};
 pub(crate) use pin::pin;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::rc::Rc;
 use tools::{Failed, Leaves, Ran, Step, ToRun, Tools};
 pub(crate) use whole::lock;
@@ -445,21 +445,14 @@ impl<'a> Projects<'a> {
         self.writes_what(typed, from, &look)
     }
 
-    /// Write what `look` plans, and say which checkouts it made. The ledgers are
-    /// claimed for it alone, and no longer once tools run.
+    /// Write what `look` plans, and say which checkouts it made.
     fn writes_what<T>(
         &self,
         (verb, args): (&str, &[&str]),
         from: Option<&GoesOn>,
         look: &dyn Fn(&Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T>,
     ) -> anyhow::Result<Written<T>> {
-        let ledgers = LedgerHeld::from_now(self.0.iter().map(|project| &*project.at.0))?;
-        let is_lost = || ledgers.is_lost();
         let Project { ctx, vcs, .. } = self.last();
-        let writer = Writer {
-            stopped: &is_lost,
-            ..crate::open_entries::writer(ctx.weave_root(), vcs.as_ref(), &ledgers)
-        };
         let typed = Typed {
             verb: verb.to_owned(),
             args: args.iter().map(|arg| (*arg).to_owned()).collect(),
@@ -468,8 +461,9 @@ impl<'a> Projects<'a> {
             takes_back: None,
             goes_on_from: from.map(|first| first.id().to_owned()),
         };
-        let written = written(&writer, &typed, look);
-        let written = written.map_err(|why| ledgers.why_stopped(why))?;
+        let ledgers = self.0.iter().map(|project| &*project.at.0);
+        let of = (ctx.weave_root(), vcs.as_ref());
+        let written = written_holding(of, ledgers, &typed, look)?;
         if let Some(ended) = &written.ended {
             for (at, files) in &ended.placed {
                 eprintln!("Created the checkout at {at} ({files})");
@@ -478,12 +472,9 @@ impl<'a> Projects<'a> {
         Ok(written)
     }
 
-    /// All is told, and nothing more is written of the run that `goes_on`.
     fn is_through(&self, goes_on: GoesOn) {
         let Project { ctx, vcs, .. } = self.last();
-        let writer = crate::open_entries::writer(ctx.weave_root(), vcs.as_ref(), &Unwatched);
-        // Where its file can't go, the next command names it once more.
-        let _ = writer.through(goes_on);
+        crate::open_entries::is_through(ctx.weave_root(), vcs.as_ref(), goes_on);
     }
 
     /// Say what came of the members' checkouts, and do what is to be done after the
@@ -526,19 +517,7 @@ impl Beside {
 impl Look<'_> {
     /// This look, which came after the tools that `first` had run.
     fn after(mut self, first: Self) -> Self {
-        fn added<T: PartialEq>(first: Vec<T>, more: Vec<T>) -> Vec<T> {
-            more.into_iter().fold(first, |mut all, it| {
-                if !all.contains(&it) {
-                    all.push(it);
-                }
-                all
-            })
-        }
-        let (mine, its) = (&mut self.beside.authored, first.beside.authored);
-        mine.told = added(its.told, std::mem::take(&mut mine.told));
-        mine.left = added(its.left, std::mem::take(&mut mine.left));
-        mine.failed = added(its.failed, std::mem::take(&mut mine.failed));
-        mine.skipped = added(its.skipped, std::mem::take(&mut mine.skipped));
+        self.beside.authored.says_after(first.beside.authored);
         let comes = match self.comes {
             Comes::Nothing => first.comes,
             comes => comes,
@@ -566,16 +545,9 @@ impl Look<'_> {
         }
     }
 
-    fn brought(&self, project: &Project<'_>) -> Option<String> {
-        let label = crate::workspace::project_rel_path(&project.name);
-        let brought = self.behind.brought()?;
-        Some(format!("rwv: {label}: {}", brought.describe()))
-    }
-
     fn tell_beside(self, project: &Project<'_>) {
         let (vcs, root) = (project.vcs.as_ref(), project.ctx.active_path());
         let (name, dir) = (&project.name, &project.at.0);
-        let brought = self.brought(project);
         let Beside {
             authored,
             lacks_a_member,
@@ -587,32 +559,20 @@ impl Look<'_> {
             let [links, _] = SkippedEffect::not_presented(name);
             links.report();
         }
-        authored.skipped.iter().for_each(SkippedEffect::report);
-        brought.iter().for_each(|line| eprintln!("{line}"));
-        if let Comes::ACommit(paths) = &self.comes {
-            let on = match self.on_no_branch {
-                true => ", on no branch: nothing but this checkout leads to that commit",
-                false => "",
-            };
-            let paths = authored.named(paths);
-            eprintln!("Committed {}{on}", paths.join(", "));
-            if !authored.untracked.is_empty() {
-                let untracked = authored.untracked.join(", ");
-                eprintln!("{untracked}: untracked, since each weave generates its own");
-            }
-            authored.old_locks.report(vcs, root, dir);
-        }
-        for told in &authored.told {
-            eprintln!("{told}");
-        }
+        let on = match self.on_no_branch {
+            true => ", on no branch: nothing but this checkout leads to that commit",
+            false => "",
+        };
         let has_a_commit = matches!(self.comes, Comes::ACommit(_));
-        for failed in &authored.failed {
+        let says_commit = || {
+            authored.tells_commit(name, &self.behind, &self.comes, on);
+            if has_a_commit {
+                authored.old_locks.report(vcs, root, dir);
+            }
+        };
+        authored.tells(says_commit, &|failed| {
             project.tell_failed(failed, has_a_commit, &self.file);
-        }
-        for left in &authored.left {
-            eprintln!("[warning] {left}");
-            crate::exit_status::something_stays();
-        }
+        });
         if !lacks_a_member && !is_partial {
             use crate::activate::{member_incompatibilities, static_files_missing};
             let missing = static_files_missing(root, name, &self.file);
@@ -697,6 +657,23 @@ pub(crate) fn written<T>(
             "internal: a setter answers with a plan or a refusal"
         )),
     }
+}
+
+/// [`written`] with the ledgers of the projects at `dirs` claimed for this plan
+/// alone, and no longer once tools run.
+pub(crate) fn written_holding<'d, T>(
+    (root, vcs): (WeaveRoot, &dyn Vcs),
+    dirs: impl IntoIterator<Item = &'d Path>,
+    typed: &Typed,
+    look: &dyn Fn(&Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T>,
+) -> anyhow::Result<Written<T>> {
+    let ledgers = LedgerHeld::from_now(dirs)?;
+    let is_lost = || ledgers.is_lost();
+    let writer = Writer {
+        stopped: &is_lost,
+        ..crate::open_entries::writer(root, vcs, &ledgers)
+    };
+    written(&writer, typed, look).map_err(|why| ledgers.why_stopped(why))
 }
 
 /// What a project declares, as a setter is asked of it.
@@ -959,9 +936,7 @@ impl ProjectAt<'_> {
             beside.authored.below = BTreeMap::new();
         }
         let turns = &beside.authored.turns;
-        let untracked = beside.authored.untracked.iter();
-        let untracked = untracked.map(|path| format!("\n  - {path}: untracked, each weave's own"));
-        let message = message + &untracked.collect::<String>();
+        let message = message + &beside.authored.untracked_lines();
         let message = self.keeps.annotated(&message, &notes);
         let comes = self.turns(draft, turns, &beside.authored.below, message)?;
         Ok(Look {
@@ -1056,10 +1031,7 @@ impl ProjectAt<'_> {
         let kept = authored.kept_before_tools.take();
         authored.told.extend(kept);
         let surfaced = links.map(|links| {
-            let stays = links.left.into_iter();
-            let stays = stays.map(|said| format!("core: surfacing: {said}"));
-            authored.left.extend(stays);
-            authored.told.extend(links.told);
+            authored.takes_said(&links);
             links.recorded
         });
         self.notes(asking, draft, &on_disk, &authored, surfaced.as_ref())?;
@@ -1097,10 +1069,10 @@ mod tests {
     use crate::vcs::{BackupName, CommitId, InTheMiddle, Keeps, Paths, Stands, TreeId, VcsError};
     use crate::whose::change::{PathAt, StoreAt};
     use crate::whose::regions;
+    use crate::writer::effects::Unwatched;
     use crate::writer::on_disk::sample::git;
     use std::cell::Cell;
     use std::collections::{BTreeMap, BTreeSet};
-    use std::path::Path;
     use std::path::PathBuf;
 
     const LIB: &str = "github/acme/lib";

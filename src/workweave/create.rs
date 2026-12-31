@@ -25,7 +25,6 @@ use crate::records::{BranchName, Record, Store};
 use crate::refusal::RefusalKind;
 use crate::setter::authored::Authored;
 use crate::setter::checkout::{unread, ProjectAt};
-use crate::setter::ledger::LedgerHeld;
 use crate::setter::tools::{Ran, ToRun, Tools};
 use crate::setter::Written;
 use crate::share::FilePlacement;
@@ -37,14 +36,13 @@ use crate::vcs::{
     project_vcs, vcs_for, CommitId, EphemeralRefName, RawRefName, ResolvedRevisionId, Upstream, Vcs,
 };
 use crate::views::Views;
-use crate::whose::change::{BranchAt, CheckoutAt, LineAt, PathAt, RefAt, StoreAt, Thing};
+use crate::whose::change::{BranchAt, CheckoutAt, PathAt, RefAt, StoreAt, Thing};
 use crate::whose::parts::ProjectFiles;
 use crate::workspace::{
     project_dir, project_rel_dir, WeaveRoot, WorkspaceContext, WorkspaceSession, WorkweaveMarker,
 };
 use crate::workweave_index::IndexHeld;
 use crate::writer::afterwards::GoesOn;
-use crate::writer::effects::Unwatched;
 use crate::writer::{Ended, Typed};
 use anyhow::Context;
 use std::collections::{BTreeMap, BTreeSet};
@@ -882,10 +880,7 @@ impl<'a> Making<'a> {
         let typed = self.typed(store, goes_on.as_ref());
         let (settled, ended) = self.written(vcs, &typed, &second)?;
         if let Some(goes_on) = goes_on {
-            let root = WeaveRoot::of(self.primary_root);
-            let writer = crate::open_entries::writer(root, vcs, &Unwatched);
-            // Where its file can't go, the next command names it once more.
-            let _ = writer.through(goes_on);
+            crate::open_entries::is_through(WeaveRoot::of(self.primary_root), vcs, goes_on);
         }
         let Settled {
             mut authored,
@@ -1011,15 +1006,9 @@ impl<'a> Making<'a> {
         look: &dyn Fn(&Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T>,
     ) -> anyhow::Result<(T, Option<Ended>)> {
         let dir = self.dir();
-        let ledger = LedgerHeld::from_now([dir.as_path()])?;
-        let is_lost = || ledger.is_lost();
-        let writer = crate::writer::Writer {
-            stopped: &is_lost,
-            ..crate::open_entries::writer(WeaveRoot::of(self.primary_root), vcs, &ledger)
-        };
-        crate::setter::written(&writer, typed, look)
+        let of = (WeaveRoot::of(self.primary_root), vcs);
+        crate::setter::written_holding(of, [dir.as_path()], typed, look)
             .map(|written| (written.came, written.ended))
-            .map_err(|why| ledger.why_stopped(why))
     }
 
     /// The files that no commit has: those the source had made, and those each weave
@@ -1043,9 +1032,8 @@ impl<'a> Making<'a> {
         let per_weave: BTreeSet<String> = files.per_weave();
         let recorded = at.recorded(&per_weave)?;
         let (mut own, mut committed) = (BTreeMap::new(), Vec::new());
+        at.keeps_out(draft, &per_weave);
         for path in &per_weave {
-            let (store, line) = (at.store.clone(), format!("/{path}"));
-            draft.excludes(LineAt { store, line }, true);
             match recorded[path].committed.is_some() {
                 true => committed.push(path.as_str()),
                 false => {
@@ -1084,17 +1072,9 @@ impl<'a> Making<'a> {
     }
 
     fn tells(&self, authored: Authored) {
-        authored.skipped.iter().for_each(SkippedEffect::report);
-        for told in &authored.told {
-            eprintln!("{told}");
-        }
-        for failed in &authored.failed {
+        authored.tells(|| {}, &|failed| {
             SkippedEffect::hook_failed(&failed.integration, failed.why.to_string()).report();
-        }
-        for left in &authored.left {
-            eprintln!("[warning] {left}");
-            crate::exit_status::something_stays();
-        }
+        });
         if self.activation.no_materialize
             && crate::activate::hooks_have_work(&self.root, self.project)
         {

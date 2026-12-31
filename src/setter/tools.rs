@@ -83,8 +83,21 @@ pub(crate) struct ToRun {
     pub(super) inputs: BTreeMap<String, String>,
     /// Somebody changed the lock before.
     pub(super) was_changed: bool,
+    /// The lock as it stands in the project before the plan.
+    pub(super) stood: Option<Vec<u8>>,
     /// The root shows the lock by a link of rwv's.
     is_linked: bool,
+}
+
+impl ToRun {
+    /// `text` as the tool made it of `inputs`.
+    pub(super) fn made(&self, text: &[u8], inputs: BTreeMap<String, String>) -> Generation {
+        let digest = owned_digest(text);
+        Generation {
+            entry: LedgerEntry::Generated { digest, inputs },
+            is_noted_anew: self.run.notes_inputs,
+        }
+    }
 }
 
 /// A tool that ran, and how it ended.
@@ -214,6 +227,7 @@ impl Site<'_> {
             to_run.push(ToRun {
                 inputs: self.inputs(on_disk, &lock, authored),
                 was_changed: before.changed.contains(&lock),
+                stood: self.text_of(asking, &lock),
                 is_linked: links.recorded.contains(&lock),
                 integration,
                 tool,
@@ -376,16 +390,8 @@ impl ProjectAt<'_> {
             authored
                 .by_tools
                 .insert(lock.to_owned(), owned_digest(&text));
-            authored.made.insert(
-                lock.to_owned(),
-                Generation {
-                    entry: LedgerEntry::Generated {
-                        digest: owned_digest(&text),
-                        inputs,
-                    },
-                    is_noted_anew: it.run.notes_inputs,
-                },
-            );
+            let made = it.made(&text, inputs);
+            authored.made.insert(lock.to_owned(), made);
             authored.then.insert(lock.to_owned(), Some(text.clone()));
             let (is_of_the_part, edited) =
                 self.is_made_from_the_commits_part([in_commit, on_disk], integration, authored)?;
