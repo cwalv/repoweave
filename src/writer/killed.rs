@@ -83,6 +83,7 @@ mod tests {
     const INDEX_ALONE: &str = "index alone";
     const FILE_ALONE: &str = "file alone";
     const LONE: &str = "lone";
+    const SEVERAL_SWITCH: &str = "several switch";
     const BESIDE_THE_WEAVE: &str = "beside the weave";
     const TO_THE_BYTE: &str = "to the byte";
     const BYTES: &str = "bytes";
@@ -388,6 +389,9 @@ mod tests {
         if name.starts_with(LED_BACK) {
             return led_back::tests::plan(weave, name);
         }
+        if name == SEVERAL_SWITCH {
+            return side_by_side::tests::switches(weave);
+        }
         if name == LONE {
             return weave.plan(|draft| {
                 weave.sample(&[Kind::Checkout], draft);
@@ -642,6 +646,7 @@ mod tests {
                     INDEX_ALONE,
                     FILE_ALONE,
                     LONE,
+                    SEVERAL_SWITCH,
                     TO_THE_BYTE,
                     BYTES,
                 ]

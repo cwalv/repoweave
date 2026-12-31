@@ -2,8 +2,11 @@
 //! Where it is then is a state that the test holds, and no number of an effect.
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::*;
+    use crate::plan::linked::On;
+    use crate::vcs::{RawRefName, WriteBit};
+    use crate::whose::change::{BranchAt, CheckoutAt};
     use nix::sys::signal::{kill, killpg, Signal};
     use nix::unistd::Pid;
     use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -11,8 +14,28 @@ mod tests {
     const WRITES: &str = "RWV_TEST_WRITER_WRITES";
     /// Of the plan that is laid, in its order.
     const CLONES: [&str; 3] = ["a", "b", "keeps"];
-    /// Those that the plan of lone checkouts brings.
-    const LONE_ONES: [&str; 3] = ["a", "b", "member"];
+    const SWITCH: [&str; 3] = ["a", "b", "member"];
+
+    /// Each of [`SWITCH`] to a new branch at another commit.
+    pub(in super::super) fn switches(weave: &Weave) -> Plan {
+        let clones = ["a", "b"].map(|clone| (CheckoutAt(weave.dir.join(clone)), clone, "two"));
+        let all = clones.into_iter().chain([(weave.member(), "a", "after")]);
+        weave.plan(|draft| {
+            for ((at, clone, to), name) in all.clone().zip(SWITCH) {
+                let branch = BranchAt {
+                    store: weave.store(clone),
+                    branch: RawRefName::new(format!("new-{name}")),
+                };
+                let on = On::New(branch, weave.commit(clone, to));
+                draft.switches(
+                    at.clone(),
+                    weave.head_of(&at, clone),
+                    on,
+                    WriteBit::Writable,
+                );
+            }
+        })
+    }
 
     /// Stands before git, and waits before it has a store keep a checkout, before it
     /// writes the files of one, before it notes them in a new index or refreshes that,
@@ -145,20 +168,16 @@ exit $went
 
     #[test]
     fn a_run_killed_with_several_indexes_under_way_ends_on_one_side() {
-        if crate::parallel::resolve_jobs(None) < LONE_ONES.len() {
+        if crate::parallel::resolve_jobs(None) < SWITCH.len() {
             return crate::report_skip("this machine makes fewer indexes at once");
         }
         in_files(|template| {
-            let clones = ["a", "b"].map(|clone| template.dir.join(clone));
-            for clone in clones.iter().chain([&template.member().0]) {
-                git(clone, &["checkout", "-q", "--detach"]);
-            }
             for dies in [Dies::Rwv, Dies::GitToo] {
                 for (does, side) in [("note", Side::From), ("refresh", Side::To)] {
                     let at = format!("each git is to {does}, {dies:?} dies");
                     let dir = crate::tempdir().unwrap();
-                    let case = Case::of(template, dir.path(), LONE, dies);
-                    let waits = LONE_ONES.map(|name| format!("{does}-{name}"));
+                    let case = Case::of(template, dir.path(), SEVERAL_SWITCH, dies);
+                    let waits = SWITCH.map(|name| format!("{does}-{name}"));
                     killed_while(&case, &waits, &at, || {
                         let has_entry = !case.weave.entry_files().is_empty();
                         assert_eq!(has_entry, side == Side::To, "{at}");
