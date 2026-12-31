@@ -133,9 +133,6 @@ struct Comes<'a> {
 /// What stands once all checkouts do.
 struct Standing {
     store: StoreAt,
-    /// Each member with its commit, where its own note of that is still to be
-    /// written.
-    members: Vec<(PathBuf, CommitId, Role)>,
     state: State,
 }
 
@@ -169,12 +166,8 @@ impl<'a> Making<'a> {
         let vcs = vcs.as_ref();
         let comes = self.checkouts(vcs, views)?;
         let (goes_on, placements) = self.stands(vcs, views, &comes)?;
-        let members = comes.iter().filter(|it| it.member.is_some());
         let standing = Standing {
             store: store_of(&comes),
-            members: members
-                .map(|it| (it.place.clone(), it.commit.clone(), it.role))
-                .collect(),
             state: self.state_after(self.took_in(&comes)?),
         };
         let not_started = self.settles(vcs, views, &standing, Some(goes_on))?;
@@ -194,13 +187,6 @@ impl<'a> Making<'a> {
     pub(super) fn finishes(&self, views: &Views) -> anyhow::Result<Option<anyhow::Error>> {
         let vcs = project_vcs();
         let vcs = vcs.as_ref();
-        let mut members = Vec::new();
-        for (path, entry) in self.manifest.iter_entries() {
-            let checkout = self.root.join(path.as_path());
-            let stands_at = views.head(vcs_for(entry.vcs_type).as_ref(), &checkout)?;
-            let place = path.as_path().to_path_buf();
-            members.push((place, stands_at.id().clone(), entry.role));
-        }
         let took_in = match self.branch {
             Its::New(..) => self.pins(views)?,
             Its::None | Its::Opened(_) => self.took_in(&[])?,
@@ -208,7 +194,6 @@ impl<'a> Making<'a> {
         let store = views.store_handle(vcs, &self.dir())?;
         let standing = Standing {
             store: StoreAt(store.shared_dir().to_path_buf()),
-            members,
             state: self.state_after(took_in),
         };
         let not_started = self.settles(vcs, views, &standing, None)?;
@@ -281,7 +266,6 @@ impl<'a> Making<'a> {
         let store = views.store_handle(vcs, &dir)?;
         let standing = Standing {
             store: StoreAt(store.shared_dir().to_path_buf()),
-            members: Vec::new(),
             state: State::AsKept,
         };
         Ok(Made {
@@ -858,13 +842,7 @@ impl<'a> Making<'a> {
     ) -> anyhow::Result<Option<anyhow::Error>> {
         let dir = self.dir();
         let source = self.sources(vcs, views, goes_on.is_some())?;
-        let mut own: Vec<Own> = Vec::from_iter(self.state(vcs, views, &standing.state)?);
-        for (place, commit, role) in &standing.members {
-            let checkout = self.root.join(place);
-            let private = crate::git::git_dir_link(&checkout)
-                .with_context(|| format!("{} is no checkout", checkout.display()))?;
-            own.push(crate::settle::as_settled(private.git_dir(), commit, *role));
-        }
+        let state = self.state(vcs, views, &standing.state)?;
         let (at, store) = (CheckoutAt(dir), &standing.store);
         let not_started =
             crate::activate::refuse_what_no_tool_reads(&self.root, self.project, self.manifest)
@@ -884,7 +862,7 @@ impl<'a> Making<'a> {
                     .reading(members);
             let mut authored = self.brings(asking, &at, draft, &files, &source)?;
             self.links(draft, true);
-            own.iter().for_each(|own| writes_own(draft, own));
+            state.iter().for_each(|state| writes_own(draft, state));
             let links = at.links(asking, draft, &session, self.manifest, &authored)?;
             let links = links.context("its marker names another project")?;
             let to_run = at.runs_tools(asking, draft, &files, &tools, &links, &mut authored)?;
@@ -1019,7 +997,7 @@ impl<'a> Making<'a> {
         look: &dyn Fn(&Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T>,
     ) -> anyhow::Result<(T, Option<Ended>)> {
         let dir = self.dir();
-        let ledger = LedgerHeld::from_now(&dir)?;
+        let ledger = LedgerHeld::from_now([dir.as_path()])?;
         let is_lost = || ledger.is_lost();
         let writer = crate::writer::Writer {
             stopped: &is_lost,
@@ -1049,12 +1027,12 @@ impl<'a> Making<'a> {
             .map(|(path, text)| (path.clone(), Some(text.clone())))
             .collect();
         let per_weave: BTreeSet<String> = files.per_weave();
+        let recorded = at.recorded(&per_weave)?;
         let (mut own, mut committed) = (BTreeMap::new(), Vec::new());
         for path in &per_weave {
             let (store, line) = (at.store.clone(), format!("/{path}"));
             draft.excludes(LineAt { store, line }, true);
-            let recorded = at.vcs.untouched().recorded(&at.at, path, Some(&at.tip))?;
-            match recorded.committed.is_some() {
+            match recorded[path].committed.is_some() {
                 true => committed.push(path.as_str()),
                 false => {
                     let text = texts.remove(path).flatten();
