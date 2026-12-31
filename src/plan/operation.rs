@@ -752,6 +752,24 @@ pub(crate) mod tests {
         });
     }
 
+    /// A person may have told git to take such branches along.
+    #[test]
+    fn a_branch_that_was_not_handed_over_stays_where_it_is_on_the_way_there_and_back() {
+        each(&[Op::Rebase], |weave, stage, op| {
+            let at = &stage.at.0;
+            git(at, &["config", "rebase.updateRefs", "true"]);
+            git(at, &["branch", "-q", "between", "first-tip~2"]);
+            written(weave, &hands_over(weave, stage, op));
+            write(at, &[("both", "answer\n")]);
+            git(at, &["add", "both"]);
+            git(at, &["-c", "core.editor=true", "rebase", "--continue"]);
+            assert_eq!(stood(weave), Stood::MovedOn);
+            assert_eq!(stage.commit("between"), stage.commit("first-tip~2"));
+            aborts(weave);
+            assert_eq!(stage.commit("between"), stage.commit("first-tip~2"));
+        });
+    }
+
     #[test]
     fn a_branch_deleted_at_the_stop_is_there_again_after_it() {
         each(&[Op::Rebase], |weave, stage, op| {
