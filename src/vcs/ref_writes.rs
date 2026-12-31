@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-pub trait StandingRefs {
+pub trait StandingRefs: Sync {
     /// What `at` names, itself and not through a tag, `None` where there is no
     /// such ref.
     fn stands(&self, at: &RefAt) -> Result<Option<CommitId>, VcsError>;

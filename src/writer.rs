@@ -53,8 +53,8 @@ use crate::plan::{
 use crate::share::FilePlacement;
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    Bits, CommitId, ConfigFile, Logged, OnCommit, PreparedRefs, RefMove, RefWrites, RemoteWrites,
-    Untouched, VcsError, Which, WritesCheckouts,
+    Bits, CommitId, ConfigFile, Logged, MadeHold, OnCommit, PreparedRefs, RefMove, RefWrites,
+    RemoteWrites, Untouched, VcsError, Which, WritesCheckouts,
 };
 use crate::whose::change::{CheckoutAt, PathAt, RefAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
@@ -1038,9 +1038,7 @@ impl Run<'_, '_> {
             }
             self.lay(it, &laid.id)?;
         }
-        for it in &laid.checkouts {
-            self.lay_checkout(it, &laid.id)?;
-        }
+        self.lay_checkouts(&laid.checkouts, &laid.id)?;
         wholes.iter().try_for_each(|whole| self.try_parts(whole))?;
         if !laid.linked.is_empty() {
             for (it, (which, came)) in laid.linked.iter().zip(self.lay_linked(laid)?) {
@@ -1050,6 +1048,27 @@ impl Run<'_, '_> {
             }
         }
         asides.iter().try_for_each(|aside| self.finish(aside))
+    }
+
+    /// `deed` for each of `all`: each an effect of its own, in their order, for whoever
+    /// sees each, else side by side as one. Of several that fail the first is told.
+    fn make_each<T: Sync, R: Send>(
+        &self,
+        what: &str,
+        all: &[T],
+        deed: impl Fn(&Numbered, &T) -> Result<R, String> + Send + Sync,
+    ) -> Result<Vec<R>, String> {
+        if self.effects.sees_each() {
+            let one_by_one = all.iter();
+            return one_by_one
+                .map(|one| self.effects.make(what, |by| deed(by, one)))
+                .collect();
+        }
+        let jobs = crate::parallel::resolve_jobs(None);
+        let made = self.effects.make(what, |by| {
+            crate::parallel::run_in_parallel(all, jobs, |_, one| deed(by, one))
+        });
+        made.into_iter().collect()
     }
 
     fn claim_aside(&self, aside: &Aside) -> Result<(), String> {
@@ -1594,16 +1613,28 @@ impl Run<'_, '_> {
     /// What the entry needs and nothing else would keep is held where it is, so that
     /// it can go on, go back, and be taken back later, and so is what a remote loses
     /// afterwards. A store that it needs nothing of is left alone.
-    fn hold(&self, entry: &Entry) -> Result<(), VcsError> {
+    fn hold(&self, entry: &Entry) -> Result<(), String> {
         let clones = entry.changes.iter().filter_map(clone_of);
         let go: BTreeSet<PathBuf> = clones.flat_map(OfClone::stores).collect();
-        for store in entry.head.needs.stores.difference(&go) {
-            let (commits, beside) = self.to_hold(store, entry);
-            if !commits.is_empty() || !beside.is_empty() {
-                let text = format!("rwv holds what {} needs", entry.id());
-                let ready = self.ready_to_hold(store, &commits, &beside, &text)?;
-                self.commit("hold them", ready)?;
-            }
+        let stores = entry.head.needs.stores.difference(&go);
+        let to_hold = stores.map(|store| (StoreAt(store.clone()), self.to_hold(store, entry)));
+        let to_hold: Vec<_> = to_hold
+            .filter(|(_, (commits, beside))| !commits.is_empty() || !beside.is_empty())
+            .collect();
+        let refs = self.writer.refs;
+        let text = format!("rwv holds what {} needs", entry.id());
+        let holds = self.make_each(
+            "make what holds the commits",
+            &to_hold,
+            |by, (store, (commits, beside))| {
+                let made = refs.make_hold(by, store, commits, beside, &text);
+                made.map_err(|e| format!("{e:#}"))
+            },
+        )?;
+        for ((store, _), holds) in to_hold.iter().zip(&holds) {
+            let ready = self.ready_with(store, holds);
+            let held = ready.and_then(|ready| self.commit("hold them", ready));
+            held.map_err(|e| format!("{e:#}"))?;
         }
         Ok(())
     }
@@ -1667,9 +1698,18 @@ impl Run<'_, '_> {
         let holds = self.effects.make("make what holds the commits", |by| {
             refs.make_hold(by, &store, commits, beside, text)
         })?;
+        self.ready_with(&store, &holds)
+    }
+
+    fn ready_with(
+        &self,
+        store: &StoreAt,
+        holds: &MadeHold,
+    ) -> Result<Box<dyn PreparedRefs>, VcsError> {
+        let refs = self.writer.refs;
         let ready = |id: &CommitId| {
             self.prepared("lock what holds them", |by| {
-                refs.prepare_to_hold(by, &store, id)
+                refs.prepare_to_hold(by, store, id)
             })
         };
         for id in &holds.first {
@@ -2257,7 +2297,7 @@ impl Run<'_, '_> {
                 })
                 .map_err(|e| format!("{}: {e:#}", aside.dir.display()))?;
             self.fill(&aside)?;
-            self.lay_checkout(it, id)?;
+            self.lay_checkouts(std::slice::from_ref(it), id)?;
             asides.insert(aside);
         }
         for aside in &asides {

@@ -219,7 +219,7 @@ impl Files {
     }
 }
 
-pub trait ReadsCheckouts {
+pub trait ReadsCheckouts: Sync {
     /// Each path that `from` and `to` have otherwise, as the first and as the
     /// second has it.
     fn brings(
@@ -474,9 +474,7 @@ pub struct Stand {
 }
 
 /// Several checkouts are written side by side.
-pub trait WritesCheckouts:
-    ReadsCheckouts + MakesCommits + super::WritesWholeCheckouts + Sync
-{
+pub trait WritesCheckouts: ReadsCheckouts + MakesCommits + super::WritesWholeCheckouts {
     /// Have `store` hold `commit` and all it's made of, as `from` on this disk does:
     /// the objects alone, by no ref and with no note of it. No remote is asked.
     fn bring_over(

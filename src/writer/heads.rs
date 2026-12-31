@@ -132,8 +132,10 @@ impl Run<'_, '_> {
         why: &str,
         told: &mut [Became],
     ) -> Result<(), String> {
-        if turns.is_empty() {
-            return Ok(());
+        if way == Way::On {
+            let indexes = turns.iter().filter_map(|turn| turn.index.as_ref());
+            let indexes: Vec<OfIndex> = indexes.map(|(_, it)| it.clone()).collect();
+            self.ready_indexes(&indexes, id, |it, why| format!("{}: {why}", it.checkout()))?;
         }
         for turn in turns {
             let named = |why| format!("{}: {why}", turn.at);
@@ -147,7 +149,7 @@ impl Run<'_, '_> {
                 self.may_turn(&turn.at, &it.at, ends, way).map_err(named)?;
             }
             if let (Way::On, Some((n, index))) = (way, index) {
-                self.index_on(index, id).map_err(named)?;
+                self.put_index(index, id).map_err(named)?;
                 told[n] = Became::Written;
             }
             if let (Some((n, it)), Some(ends)) = (head, ends) {

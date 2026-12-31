@@ -150,16 +150,21 @@ impl Run<'_, '_> {
         Ok([Aside::within(&it.at.0, id), Aside::beside(&index, id)])
     }
 
-    /// Lay the new texts of `it` aside, each as it's to stand.
-    pub(super) fn lay_checkout(&self, it: &OfCheckout, id: &str) -> Result<(), String> {
+    /// Lay the new texts of `all` aside, each as it's to stand.
+    pub(super) fn lay_checkouts(&self, all: &[OfCheckout], id: &str) -> Result<(), String> {
+        let files = self.writer.files;
+        let said = self.make_each("lay the texts of a checkout aside", all, |by, it| {
+            let new = Aside::within(&it.at.0, id).new_texts();
+            let said = files.lay(by, &it.at, &it.head.to.commit, &it.files(), &new);
+            said.map_err(|e| format!("{}: {e:#}", it.at))
+        })?;
+        let mut laid = all.iter().zip(said);
+        laid.try_for_each(|(it, said)| self.is_laid(it, &said, id))
+    }
+
+    /// Have what was laid of `it` read-only where it's to be, and tell what git `said`.
+    fn is_laid(&self, it: &OfCheckout, said: &str, id: &str) -> Result<(), String> {
         let new = Aside::within(&it.at.0, id).new_texts();
-        let (files, to) = (self.writer.files, &it.head.to.commit);
-        let said = self
-            .effects
-            .make("lay the texts of a checkout aside", |by| {
-                files.lay(by, &it.at, to, &it.files(), &new)
-            })
-            .map_err(|e| format!("{}: {e:#}", it.at))?;
         if !said.trim().is_empty() {
             eprintln!("{}: {}", it.at, said.trim());
         }
@@ -241,33 +246,35 @@ impl Run<'_, '_> {
 
     /// The new indexes, each made of the one that stands and is held.
     pub(super) fn make_indexes(&self, laid: &Laid, on_disk: &[OnDisk]) -> Result<(), String> {
-        for (it, on_disk) in laid.checkouts.iter().zip(on_disk) {
-            self.make_index(&pieces_of(it, on_disk).1, &laid.id)?;
-        }
-        Ok(())
+        let indexes = laid.checkouts.iter().zip(on_disk);
+        let indexes = indexes.map(|(it, on_disk)| pieces_of(it, on_disk).1);
+        self.make_those(&indexes.collect::<Vec<_>>(), &laid.id)
     }
 
-    /// It comes to its name once it's whole, by which a run knows it for made.
-    fn make_index(&self, it: &OfIndex, id: &str) -> Result<(), String> {
-        let folders = [it.aside(id).new_texts(), it.aside(id).texts_before()];
-        let [new, made] = folders.map(|of| it.lies(of));
-        let said = |why: String| format!("the index of {}: {why}", it.of.at);
-        self.clear_if_there(&disk::with_end(&made, ".lock"))
-            .map_err(|e| said(format!("{e:#}")))?;
-        self.effects
-            .make("copy the index", |by| disk::keep(by, &it.index, &made))
-            .map_err(|e| said(format!("{e:#}")))?;
+    /// Each comes to its name once it's whole, by which a run knows it for made.
+    fn make_those(&self, all: &[OfIndex], id: &str) -> Result<(), String> {
+        let made = |it: &OfIndex| it.lies(it.aside(id).texts_before());
+        let said = |it: &OfIndex, why: String| format!("the index of {}: {why}", it.of.at);
+        for it in all {
+            self.clear_if_there(&disk::with_end(&made(it), ".lock"))
+                .map_err(|e| said(it, format!("{e:#}")))?;
+            self.effects
+                .make("copy the index", |by| disk::keep(by, &it.index, &made(it)))
+                .map_err(|e| said(it, format!("{e:#}")))?;
+        }
         let files = self.writer.files;
-        self.effects
-            .make("note the new files in it", |by| {
-                files.note_in(by, &it.of.at, &it.of.side(1), &made)
-            })
-            .map_err(|e| said(format!("{e:#}")))?;
-        self.effects
-            .make("have the new index whole", |by| {
-                disk::put_into(by, &made, &new)
-            })
-            .map_err(said)
+        self.make_each("note the new files in it", all, |by, it| {
+            let noted = files.note_in(by, &it.of.at, &it.of.side(1), &made(it));
+            noted.map_err(|e| said(it, format!("{e:#}")))
+        })?;
+        all.iter().try_for_each(|it| {
+            let new = it.lies(it.aside(id).new_texts());
+            self.effects
+                .make("have the new index whole", |by| {
+                    disk::put_into(by, &made(it), &new)
+                })
+                .map_err(|why| said(it, why))
+        })
     }
 
     /// Without an entry all that lies aside is new, and the lock holds nothing.
@@ -307,18 +314,39 @@ impl Run<'_, '_> {
     }
 
     pub(super) fn index_on(&self, it: &OfIndex, id: &str) -> Result<(), String> {
-        let file = it.file(id);
-        self.lock(&file)?;
-        let new = it.lies(it.aside(id).new_texts());
-        if !disk::exists(&new).map_err(|e| format!("{e:#}"))? {
-            self.make_index(it, id)?;
+        self.ready_indexes(std::slice::from_ref(it), id, |_, why| why)?;
+        self.put_index(it, id)
+    }
+
+    /// Have the new indexes know the files that stand now. Why one can't is told as
+    /// `named` says.
+    pub(super) fn ready_indexes(
+        &self,
+        all: &[OfIndex],
+        id: &str,
+        named: impl Fn(&OfIndex, String) -> String + Send + Sync,
+    ) -> Result<(), String> {
+        let new = |it: &OfIndex| it.lies(it.aside(id).new_texts());
+        let made = |it: &OfIndex| {
+            self.lock(&it.file(id))?;
+            match disk::exists(&new(it)).map_err(|e| format!("{e:#}"))? {
+                true => Ok(()),
+                false => self.make_those(std::slice::from_ref(it), id),
+            }
+        };
+        for it in all {
+            made(it).map_err(|why| named(it, why))?;
         }
         let files = self.writer.files;
-        self.effects
-            .make("have it know the new files", |by| {
-                files.refresh(by, &it.of.at, &new)
-            })
-            .map_err(|e| format!("{e:#}"))?;
+        let refreshed = self.make_each("have it know the new files", all, |by, it| {
+            let refreshed = files.refresh(by, &it.of.at, &new(it));
+            refreshed.map_err(|e| named(it, format!("{e:#}")))
+        });
+        refreshed.map(drop)
+    }
+
+    pub(super) fn put_index(&self, it: &OfIndex, id: &str) -> Result<(), String> {
+        let (file, new) = (it.file(id), it.lies(it.aside(id).new_texts()));
         let [old, was] =
             [it.aside(id).old_texts(), it.aside(id).texts_before()].map(|of| it.lies(of));
         let is_still = || Ok(Seen::at(&it.index)? == it.was);
