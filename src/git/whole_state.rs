@@ -169,15 +169,15 @@ fn but_repositories(checkout: &Path, indexed: &[Entry]) -> Result<Vec<u8>, VcsEr
 /// writing nothing the checkout reads: each from its own byte copy of the
 /// index. `forced` names ignored paths to take as well.
 pub(super) fn snapshot(checkout: &Path, forced: &[String]) -> Result<Snapshot, VcsError> {
-    snapshot_with(checkout, forced, &[])
+    snapshot_with(checkout, forced, &[] as &[String])
 }
 
 /// [`snapshot`] with each of `hidden`, paths git is told not to look at, as its
 /// file stands.
 pub(super) fn snapshot_with(
     checkout: &Path,
-    forced: &[String],
-    hidden: &[String],
+    forced: &[impl AsRef<[u8]>],
+    hidden: &[impl AsRef<[u8]>],
 ) -> Result<Snapshot, VcsError> {
     let scratch = Scratch::take(checkout)?;
     let real = index_of(checkout)?;
@@ -198,7 +198,8 @@ pub(super) fn snapshot_with(
     if !forced.is_empty() {
         let add = "--literal-pathspecs add -f --sparse --pathspec-from-file=- --pathspec-file-nul";
         let add: Vec<&str> = add.split(' ').collect();
-        GitVcs::run_bytes_in(&add, checkout, forced.join("\0").as_bytes(), &in_work)?;
+        let forced: Vec<&[u8]> = forced.iter().map(AsRef::as_ref).collect();
+        GitVcs::run_bytes_in(&add, checkout, &forced.join(&0), &in_work)?;
     }
     let working = GitVcs::run_bytes_in(&["write-tree"], checkout, &[], &in_work).map(text)?;
     Ok(Snapshot { working, ..record })

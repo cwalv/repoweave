@@ -1217,10 +1217,14 @@ fn exec_bit_matches(repo: &Path, path: &str, mode: &str, file_mode: &mut Option<
 }
 
 /// Have git look again at each of `paths` it was told not to look at.
-fn watch_again(repo: &Path, paths: &[String], env: &[(&str, &str)]) -> Result<(), VcsError> {
+fn watch_again(
+    repo: &Path,
+    paths: &[impl AsRef<[u8]>],
+    env: &[(&str, &str)],
+) -> Result<(), VcsError> {
     let named = paths
         .iter()
-        .flat_map(|path| [path.as_bytes(), b"\0"].concat());
+        .flat_map(|path| [path.as_ref(), b"\0"].concat());
     let named: Vec<u8> = named.collect();
     for look in ["--no-assume-unchanged", "--no-skip-worktree"] {
         if !paths.is_empty() {

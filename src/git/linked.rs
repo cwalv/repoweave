@@ -410,7 +410,7 @@ pub(super) fn remove(
         let is_hidden = |edit: &&Edit| matches!(edit.kind, EditKind::NotCompared(_));
         let hidden = now.edits.iter().filter(is_hidden);
         let hidden: Vec<String> = hidden.map(|edit| edit.path.clone()).collect();
-        let snapshot = whole_state::snapshot_with(&dir, &[], &hidden)?;
+        let snapshot = whole_state::snapshot_with(&dir, &[] as &[String], &hidden)?;
         let moved = crate::vcs::Untouched::branch_moved(
             &GitVcs,
             &crate::whose::change::CheckoutAt(dir.clone()),

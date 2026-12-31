@@ -234,10 +234,20 @@ pub(super) fn state_aside(
         None => whole_state::snapshot(dir, &[])?,
     };
     let mark = generated_only.map(|_| RestorePointMark::Generated);
+    snapshot_aside(dir, seen, &now, mark)
+}
+
+pub(super) fn snapshot_aside(
+    dir: &Path,
+    seen: &CheckoutView,
+    now: &whole_state::Snapshot,
+    mark: Option<RestorePointMark>,
+) -> Result<Option<(BackupName, CommitId)>, VcsError> {
+    let files_at = files_at(seen);
     if now.is_clean(dir, files_at.as_ref())? {
         return Ok(None);
     }
-    let kept = whole_state::commit(dir, files_at.as_ref(), &now, whole_state::Beside::Nothing)?;
+    let kept = whole_state::commit(dir, files_at.as_ref(), now, whole_state::Beside::Nothing)?;
     let (name, _) = GitVcs::name_for(dir, &source_of(seen), &kept.commit.clone().into(), mark)?;
     Ok(Some((name, kept.commit)))
 }

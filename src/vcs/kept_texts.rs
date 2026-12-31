@@ -20,8 +20,13 @@ pub enum Keeps<'k> {
     Edits(&'k CheckoutView),
     /// Generated files alone, in one that is marked as one that may be pruned.
     Generated(&'k CheckoutView, &'k [String]),
-    /// The edits, and where there are none the commits that none of these has.
-    Beyond(&'k [&'k CommitId]),
+    /// All that writing at these paths would take, edits the VCS is told not to look at
+    /// and files it ignores among it, and where there is no edit the commits that none
+    /// of `had` has.
+    Before {
+        writing: &'k BTreeSet<TreePath>,
+        had: &'k [&'k CommitId],
+    },
 }
 
 /// Puts objects into a store that nothing leads to, so that no one sees them

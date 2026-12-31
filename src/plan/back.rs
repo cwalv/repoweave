@@ -64,15 +64,6 @@ impl<C: LeadsTo> Draft<C> {
             (None, Some(tip)) if tip != first => (tip.clone(), Back::OnItsBranch),
             _ => (first.clone(), Back::Whole),
         };
-        let kept = keeps.keep_state(&at, Keeps::Beyond(&[first, target]));
-        let kept =
-            kept.map_err(|e| unread_checkout(&at, WhyUnread::CouldNotRead(format!("{e:#}"))))?;
-        let there = |commit| C::of(Commit::There(commit)).expect("it's there in every plan");
-        if let Some((name, commit)) = kept {
-            let (store, mark) = (store.clone(), None);
-            let restore_point = RefAt::RestorePoint { store, name, mark };
-            self.moves(restore_point, Some(there(commit)));
-        }
         let mut written = asking.written_by(store, first, target)?;
         let stop = midst.stop.as_ref();
         for commit in stop
@@ -82,9 +73,26 @@ impl<C: LeadsTo> Draft<C> {
         {
             written.extend(asking.changed_by(store, commit)?);
         }
+        let [from, to] = [&stands_on, &goes_to].map(|end| Files::Of(end.clone()));
+        let moves = asking.brings(store, &from, &to)?.into_keys().collect();
+        written.extend(BTreeSet::clone(&moves));
+        let had = &[first, target][..];
+        let what = Keeps::Before {
+            writing: &written,
+            had,
+        };
+        let kept = keeps.keep_state(&at, what);
+        let kept =
+            kept.map_err(|e| unread_checkout(&at, WhyUnread::CouldNotRead(format!("{e:#}"))))?;
+        let there = |commit| C::of(Commit::There(commit)).expect("it's there in every plan");
+        if let Some((name, commit)) = kept {
+            let (store, mark) = (store.clone(), None);
+            let restore_point = RefAt::RestorePoint { store, name, mark };
+            self.moves(restore_point, Some(there(commit)));
+        }
         let otherwise = Otherwise {
             ends: midst.stop,
-            ..asking.as_it_was_left(keeps, &at, store, [&stands_on, &goes_to], written)?
+            ..asking.as_it_was_left(keeps, &at, store, &from, &moves, &written)?
         };
         let bit = WriteBit::Writable;
         if midst.on.is_some() {
@@ -106,30 +114,27 @@ fn unread_checkout(at: &CheckoutAt, why: WhyUnread) -> Unread {
 }
 
 impl Snapshot<'_> {
-    /// Every path of a checkout that isn't as the first of `ends` has it and that is to
-    /// be as the second has it, as it stands: what is in conflict, and what is staged or
-    /// goes with the move of the paths that differ or that are in `written`. A file that a
-    /// person has edited and that is as it was in both ends and in the index stays.
+    /// Every path among `written` of a checkout whose commit has `from`, as it stands,
+    /// where that is otherwise: what is in conflict, what is staged, and of `moves` also
+    /// what is edited. An edit elsewhere stays.
     fn as_it_was_left(
         &self,
         keeps: &dyn KeepsTexts,
         at: &CheckoutAt,
         store: &StoreAt,
-        ends: [&CommitId; 2],
-        mut written: BTreeSet<TreePath>,
+        from: &Files,
+        moves: &BTreeSet<TreePath>,
+        written: &BTreeSet<TreePath>,
     ) -> Result<Otherwise, Unread> {
-        let [from, to] = ends.map(|end| Files::Of(end.clone()));
-        let moves = self.brings(store, &from, &to)?;
-        written.extend(moves.keys().cloned());
-        let (stand, in_conflict) = self.kept_as_it_stands(keeps, at, &written)?;
-        let committed = self.has(store, &from, &stand.keys().collect())?;
+        let (stand, in_conflict) = self.kept_as_it_stands(keeps, at, written)?;
+        let committed = self.has(store, from, &stand.keys().collect())?;
         let is_a_submodule = |of: &Option<Tracked>| of.as_ref().is_some_and(Tracked::is_submodule);
         let mut taken_up = stand;
         taken_up.retain(|path, is| {
             let was = &committed[path];
             let is_edited =
                 || !is_a_submodule(was) && is.file.as_ref().map(|of| of.text()) != was.as_ref();
-            is.index != *was || moves.contains_key(path) && is_edited()
+            is.index != *was || moves.contains(path) && is_edited()
         });
         Ok(Otherwise {
             taken_up,
