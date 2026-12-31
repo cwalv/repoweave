@@ -179,7 +179,7 @@ impl ReadsCheckouts for GitVcs {
                 .is_ok_and(|path| at.0.join(path).symlink_metadata().is_ok());
             let side = placed.on_disk();
             let noted = noted.remove(path);
-            let is_skipped = noted.as_ref().is_some_and(|noted| noted.skipped);
+            let is_skipped = noted.as_ref().is_some_and(|noted| noted.skipped.is_some());
             let (is_noted, conflict) = match (noted, placed) {
                 (None, Place::InConflict { .. }) => (false, None),
                 (None, _) => (placed.index().is_none(), None),
@@ -555,12 +555,12 @@ fn outside(dir: &Path, path: &TreePath) -> String {
 }
 
 /// What an index has of a path. `entry` is `None` where it is in conflict, or
-/// a sparse checkout leaves it out.
+/// `skipped`, as a sparse checkout has it.
 pub(super) struct Noted {
     pub(super) entry: Option<Tracked>,
     pub(super) stages: Option<Stages>,
+    pub(super) skipped: Option<Tracked>,
     assumed: bool,
-    skipped: bool,
 }
 
 pub(super) fn entries_in(
@@ -586,11 +586,12 @@ pub(super) fn entries_in(
         let noted = entries.entry(path).or_insert_with(|| Noted {
             entry: None,
             stages: None,
+            skipped: None,
             assumed: tag.chars().all(char::is_lowercase),
-            skipped: tag.eq_ignore_ascii_case("s"),
         });
         match stage {
-            "0" => noted.entry = (!noted.skipped).then_some(tracked),
+            "0" if tag.eq_ignore_ascii_case("s") => noted.skipped = Some(tracked),
+            "0" => noted.entry = Some(tracked),
             _ => {
                 let stage: usize = stage.parse().map_err(|_| unread())?;
                 let stages = noted.stages.get_or_insert_default();
