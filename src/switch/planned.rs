@@ -15,14 +15,14 @@ use crate::plan::linked::On as PutOn;
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Bytes, Commit, Content, Draft, FileAt, HeadAt, Left, Otherwise, WhyNot};
 use crate::records::{BranchName, Record};
-use crate::setter::{leads_to, restore_point_of, Written};
+use crate::setter::{leads_to, restore_point_of, takes_in_from, Written};
 use crate::tree_path::TreePath;
 use crate::uncommitted::{DriftReading, JudgedCheckout};
 use crate::vcs::{
-    refuse_interrupted, vcs_for, BackupSource, CommitId, On, Operation, Upstream, Vcs, WriteBit,
+    refuse_interrupted, vcs_for, BackupSource, CommitId, On, Operation, Vcs, WriteBit,
 };
 use crate::views::Views;
-use crate::whose::change::{BranchAt, CheckoutAt, ConfigAt, PathAt, RefAt, StoreAt, Thing};
+use crate::whose::change::{BranchAt, CheckoutAt, PathAt, RefAt, StoreAt, Thing};
 use crate::whose::Kept;
 use crate::workspace::{Checkout, WorkspaceContext};
 use crate::writer::effects::Unwatched;
@@ -579,16 +579,5 @@ fn put_on(draft: &mut Draft<Commit>, store: &StoreAt, plan: &Plan, to: &CommitId
         Found::Local { .. } | Found::LocalGivenUpstream { .. } => Some(PutOn::Standing(branch)),
         Found::OnRemote { .. } | Found::Nowhere => Some(PutOn::New(branch, to.clone())),
         Found::Foreign { .. } => None,
-    }
-}
-
-fn takes_in_from(draft: &mut Draft<Commit>, at: &BranchAt, of: &Upstream) {
-    let is = [
-        ("remote", of.remote.to_string()),
-        ("merge", format!("refs/heads/{}", of.branch)),
-    ];
-    for (key, value) in is {
-        let (store, key) = (at.store.clone(), format!("branch.{}.{key}", at.branch));
-        draft.sets(ConfigAt { store, key }, vec![Bytes(value.into_bytes())]);
     }
 }

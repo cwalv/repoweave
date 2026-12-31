@@ -42,7 +42,7 @@
 use crate::manifest::{ProjectName, WorkweaveName};
 use crate::path_spelling::CanonicalPath;
 use crate::plan::snapshot::{Seen, Snapshot};
-use crate::plan::{Bytes, Commit, Content, Draft, FileAt};
+use crate::plan::{Bytes, Commit, Content, Draft};
 use crate::refusal::RefusalKind;
 use crate::setter::Written;
 use crate::state_file::{StateFile, StatePath};
@@ -634,8 +634,7 @@ impl IndexHeld {
         let claim = self.0.borrow();
         let claim = claim.as_ref().expect("it is held while the writer looks");
         let path = StateFile::WorkweaveIndex.in_dir(&claim.store);
-        let own = path.clone().only_rwv_writes();
-        let at = FileAt::Own(own.expect("nobody but rwv writes the workweave index"));
+        let at = path.clone().for_a_plan();
         let text = asking.judged(&|asked| match asked.text(&at) {
             Seen::Is(text) => Ok(text.map(<[u8]>::to_vec)),
             Seen::Cannot(why) => {

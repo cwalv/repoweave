@@ -21,7 +21,7 @@ use crate::plan::linked::{NewCheckout, On};
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Bytes, Commit, Content, Draft, FileAt};
 use crate::records::planned::RecordsAt;
-use crate::records::{BranchName, Record, RecordsTo, Store, Unchanged, Write};
+use crate::records::{BranchName, Record, Store};
 use crate::refusal::RefusalKind;
 use crate::setter::authored::Authored;
 use crate::setter::checkout::{unread, ProjectAt};
@@ -34,11 +34,10 @@ use crate::state_file::StatePath;
 use crate::switch::{Opening, Spelling};
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    project_vcs, vcs_for, CommitId, EphemeralRefName, RawRefName, ResolvedRevisionId, Upstream,
-    Vcs, WriteBit,
+    project_vcs, vcs_for, CommitId, EphemeralRefName, RawRefName, ResolvedRevisionId, Upstream, Vcs,
 };
 use crate::views::Views;
-use crate::whose::change::{BranchAt, CheckoutAt, ConfigAt, LineAt, PathAt, RefAt, StoreAt, Thing};
+use crate::whose::change::{BranchAt, CheckoutAt, LineAt, PathAt, RefAt, StoreAt, Thing};
 use crate::whose::parts::ProjectFiles;
 use crate::workspace::{
     project_dir, project_rel_dir, WeaveRoot, WorkspaceContext, WorkspaceSession, WorkweaveMarker,
@@ -586,19 +585,12 @@ impl<'a> Making<'a> {
                 draft.makes_checkout(NewCheckout {
                     at: CheckoutAt(self.root.join(&it.place)),
                     on: self.on(vcs, asking, it)?,
-                    bit: bit_of(it.role),
+                    bit: crate::settle::bit_of(it.role),
                     submodules: it.submodules,
                 });
                 if let Some((branch, upstream)) = self.branch.name().zip(it.upstream.as_ref()) {
-                    let is = [
-                        ("remote", upstream.remote.to_string()),
-                        ("merge", format!("refs/heads/{}", upstream.branch)),
-                    ];
-                    for (key, value) in is {
-                        let (store, key) = (it.store.clone(), format!("branch.{branch}.{key}"));
-                        let value = vec![Bytes(value.into_bytes())];
-                        draft.sets(ConfigAt { store, key }, value);
-                    }
+                    let (store, branch) = (it.store.clone(), raw_of(branch));
+                    crate::setter::takes_in_from(draft, &BranchAt { store, branch }, upstream);
                 }
             }
             self.links(draft, false);
@@ -735,19 +727,8 @@ impl<'a> Making<'a> {
         let records = RecordsAt::asked(asking, vcs, views, project, store)?;
         let record =
             crate::switch::as_it_stands(records.view(), branch, record).map_err(refused)?;
-        let had = records.view().entry(branch);
-        let write = Write {
-            branch: branch.clone(),
-            record,
-        };
-        let to = RecordsTo {
-            writes: vec![write],
-            drops: Vec::new(),
-            unchanged: Unchanged::Commit,
-        };
-        let written = records.leads(draft, &to).map_err(refused)?;
-        let began = written.began.map(|began| began.to_string());
-        let replaced = had.map(|had| crate::switch::replaced_line(branch, &had));
+        let said = crate::switch::leads_record(draft, records, branch, record);
+        let [began, replaced] = said.map_err(refused)?;
         let replaced = replaced.map(|line| format!("rwv {CREATE}: {line}"));
         Ok(began.into_iter().chain(replaced).collect())
     }
@@ -1340,18 +1321,10 @@ fn is_same_text(here: &Path, there: &Path) -> bool {
 type Own = (StatePath, Vec<u8>);
 
 fn writes_own(draft: &mut Draft<Commit>, (path, text): &Own) {
-    let own = path.clone().only_rwv_writes();
-    let at = FileAt::Own(own.expect("nobody but rwv writes it"));
-    draft.writes(at, Some(Content::Text(Bytes(text.clone()))));
+    let text = Content::Text(Bytes(text.clone()));
+    draft.writes(path.clone().for_a_plan(), Some(text));
 }
 
 fn raw_of(branch: &BranchName) -> RawRefName {
     RawRefName::new(branch.as_str())
-}
-
-fn bit_of(role: Role) -> WriteBit {
-    match role {
-        Role::Reference => WriteBit::ReadOnly,
-        Role::Owned | Role::Fork | Role::Dependency => WriteBit::Writable,
-    }
 }

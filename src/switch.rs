@@ -660,28 +660,27 @@ pub(crate) fn judge_creation(
     }))
 }
 
-/// Write `record` as the record of `new`, a branch that now exists,
-/// reporting a record it replaced because its branch existed nowhere.
-pub(crate) fn write_created_record(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    project: &ProjectName,
-    dir: &Path,
+/// Have `draft` give the `new` branch its `record`, and answer what is said once it is
+/// written: how the records branch came to be, where it wasn't there, and which record
+/// of a branch that is gone this one replaces.
+pub(crate) fn leads_record(
+    draft: &mut Draft<Commit>,
+    records: RecordsAt<'_>,
     new: &BranchName,
-    record: &Record,
-) -> anyhow::Result<Option<String>> {
-    let store = Store::open(vcs, views, dir)?;
-    let replaced = store.settle().ok().and_then(|view| view.entry(new));
-    let written = store
-        .write_created(|view| {
-            Ok(vec![Write {
-                branch: new.clone(),
-                record: as_it_stands(view, new, record)?,
-            }])
-        })
-        .map_err(|e| write_refusal(vcs, views, &store, project, dir, new, e));
-    written?;
-    Ok(replaced.map(|old| replaced_line(new, &old)))
+    record: Record,
+) -> Result<[Option<String>; 2], crate::records::WriteError> {
+    let had = records.view().entry(new);
+    let to = RecordsTo {
+        writes: vec![Write {
+            branch: new.clone(),
+            record,
+        }],
+        drops: Vec::new(),
+        unchanged: Unchanged::Commit,
+    };
+    let written = records.leads(draft, &to)?;
+    let began = written.began.map(|began| began.to_string());
+    Ok([began, had.map(|had| replaced_line(new, &had))])
 }
 
 /// `record` with the mode that its target has in `view`.
@@ -696,7 +695,7 @@ pub(crate) fn as_it_stands(
     }
 }
 
-pub(crate) fn replaced_line(new: &BranchName, old: &Entry) -> String {
+fn replaced_line(new: &BranchName, old: &Entry) -> String {
     let was = match old {
         Entry::Value(old) => old.to_string(),
         Entry::Conflict(..) => "conflict".to_owned(),
@@ -868,29 +867,20 @@ fn creates(
     report.into_result()?;
 
     let members = moving.leads(views, (asking, draft), &onto, members)?;
-    let had = records.view().entry(&new);
-    let to = RecordsTo {
-        writes: vec![Write {
-            branch: new.clone(),
-            record: record.clone(),
-        }],
-        drops: Vec::new(),
-        unchanged: Unchanged::Commit,
-    };
-    let written = match records.leads(draft, &to) {
-        Ok(written) => written,
+    let [began, replaced] = match leads_record(draft, records, &new, record.clone()) {
+        Ok(said) => said,
         Err(why) => {
             let store = Store::open(vcs, views, dir)?;
             return Err(write_refusal(vcs, views, &store, project, dir, &new, why));
         }
     };
     Ok(Created {
-        replaced: had.map(|had| replaced_line(&new, &had)),
+        began,
+        replaced,
         new,
         record,
         start,
         steps,
-        began: written.began.map(|began| began.to_string()),
         members,
     })
 }

@@ -879,28 +879,7 @@ impl<'a> Store<'a> {
         &self,
         decide: impl Fn(&View) -> Result<Vec<Write>, WriteError>,
     ) -> Result<Written, WriteError> {
-        self.write_folding(
-            &|| self.remote_tips(),
-            decide,
-            &none_droppable,
-            Unchanged::Skip,
-        )
-    }
-
-    /// [`Store::write`] for a branch that now exists: the write commits even
-    /// where the entry already holds its value, so the compare-and-swap of a
-    /// drop judged before the branch existed loses, and its retry sees the
-    /// branch. The branch must exist before this is called.
-    pub fn write_created(
-        &self,
-        decide: impl Fn(&View) -> Result<Vec<Write>, WriteError>,
-    ) -> Result<Written, WriteError> {
-        self.write_folding(
-            &|| self.remote_tips(),
-            decide,
-            &none_droppable,
-            Unchanged::Commit,
-        )
+        self.write_folding(&|| self.remote_tips(), decide, &none_droppable)
     }
 
     /// [`Store::write`], and in the same commit the drop rule: every entry the
@@ -912,7 +891,7 @@ impl<'a> Store<'a> {
         decide: impl Fn(&View) -> Result<Vec<Write>, WriteError>,
         droppable: Droppable<'_>,
     ) -> Result<Written, WriteError> {
-        self.write_folding(&|| self.remote_tips(), decide, droppable, Unchanged::Skip)
+        self.write_folding(&|| self.remote_tips(), decide, droppable)
     }
 
     /// [`Store::write_dropping`], folding in the remotes' tips `remotes`
@@ -922,7 +901,6 @@ impl<'a> Store<'a> {
         remotes: &dyn Fn() -> Result<RemoteTips, VcsError>,
         decide: impl Fn(&View) -> Result<Vec<Write>, WriteError>,
         droppable: Droppable<'_>,
-        unchanged: Unchanged,
     ) -> Result<Written, WriteError> {
         for _ in 0..WRITE_ATTEMPTS {
             let fold = self.fold_here(remotes()?)?;
@@ -935,7 +913,7 @@ impl<'a> Store<'a> {
             let to = RecordsTo {
                 writes,
                 drops: gone.into_iter().map(BranchName).collect(),
-                unchanged,
+                unchanged: Unchanged::Skip,
             };
             let local = fold.tip.clone();
             let (tip, written) = self.led(fold, &to)?;
@@ -1156,12 +1134,7 @@ impl<'a> Store<'a> {
         for _ in 0..WRITE_ATTEMPTS {
             let tips = self.remote_tips()?;
             let settled = self
-                .write_folding(
-                    &|| Ok(tips.clone()),
-                    |_| Ok(Vec::new()),
-                    &none_droppable,
-                    Unchanged::Skip,
-                )
+                .write_folding(&|| Ok(tips.clone()), |_| Ok(Vec::new()), &none_droppable)
                 .map_err(anyhow::Error::new)?
                 .view;
             let settled = SettledView { view: settled };
@@ -1535,17 +1508,6 @@ mod tests {
         };
         assert!(!store.write(again).unwrap().committed);
         assert_eq!(
-            vcs.project(&dir)
-                .unwrap()
-                .records_tip(
-                    &vcs.open_store(&dir).unwrap().view().unwrap(),
-                    RecordsSite::Local
-                )
-                .unwrap(),
-            tip
-        );
-        assert!(store.write_created(again).unwrap().committed);
-        assert_ne!(
             vcs.project(&dir)
                 .unwrap()
                 .records_tip(

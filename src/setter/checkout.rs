@@ -12,10 +12,10 @@ use crate::tree_path::TreePath;
 use crate::uncommitted::{DriftReading, JudgedCheckout, PathDrift};
 use crate::vcs::{
     BackupName, CheckoutView, CommitId, Files, KeepsTexts, On, OnDisk, Paths, ReadsCheckouts,
-    Recorded, Stands, Tracked, Vcs, WriteBit,
+    Recorded, Stands, Tracked, Upstream, Vcs, WriteBit,
 };
 use crate::views::Views;
-use crate::whose::change::{BranchAt, CheckoutAt, PathAt, RefAt, StoreAt};
+use crate::whose::change::{BranchAt, CheckoutAt, ConfigAt, PathAt, RefAt, StoreAt};
 use crate::whose::facts::Unread;
 use crate::whose::Kept;
 use anyhow::Context;
@@ -428,6 +428,18 @@ pub(crate) fn leads_to(on: &On, at: &CheckoutAt, store: &StoreAt) -> anyhow::Res
             "{at} has no commit yet, so there is none to change: commit what is there, \
              and run this again"
         ),
+    }
+}
+
+/// Have `draft` set the branch at `at` to take in from `of`.
+pub(crate) fn takes_in_from(draft: &mut Draft<Commit>, at: &BranchAt, of: &Upstream) {
+    let is = [
+        ("remote", of.remote.to_string()),
+        ("merge", format!("refs/heads/{}", of.branch)),
+    ];
+    for (key, value) in is {
+        let (store, key) = (at.store.clone(), format!("branch.{}.{key}", at.branch));
+        draft.sets(ConfigAt { store, key }, vec![Bytes(value.into_bytes())]);
     }
 }
 

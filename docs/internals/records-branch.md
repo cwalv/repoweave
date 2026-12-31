@@ -91,9 +91,7 @@ and as one of the changes of a plan (below). Both make their commits in
 1. reads the local tip and the remotes' tips, and folds them;
 2. runs `decide` on the folded `View`, which returns the `Write`s to apply; a
    write that would leave the entry as it already is is skipped
-   (`Unchanged::Skip`), except `write_created`, which always commits, because
-   a drop judged before its branch existed must lose its compare-and-swap and
-   judge again;
+   (`Unchanged::Skip`);
 3. applies the drop rule in the same commit (below);
 4. writes the commit through `ProjectStore::write_records`, with no working
    tree, and moves the local branch with `ProjectStore::advance_records`, a
@@ -132,8 +130,8 @@ in `src/records/planned.rs`:
   branch, which a plan moves once, so a verb hands over every write and drop in
   one `RecordsTo`. Where nothing changes, the plan has no such move.
 
-A verb that makes a branch passes `Unchanged::Commit`, for the reason
-`write_created` has. The restored or started records branch (`Written::began`)
+A verb that makes a branch passes `Unchanged::Commit`, so that a drop judged
+before its branch existed loses its compare-and-swap and judges again. The restored or started records branch (`Written::began`)
 is told by the verb once the plan is written, since a planner prints nothing,
 and `Views` read before then no longer hold where the records stand.
 
@@ -152,9 +150,8 @@ guards keep a record from being lost in a gap:
 - an entry a merge brought in is not among the candidates of the merge that
   brought it, because candidates are the entries the local branch held before
   the fold;
-- a writer that creates a branch creates it before it writes its record, or in
-  the plan that has both, and
-  `write_created` always commits, so a drop judged before the branch existed
+- a verb that makes a branch has it and its record in one plan, which always
+  commits (`Unchanged::Commit`), so a drop judged before the branch existed
   loses its compare-and-swap.
 
 ## Publishing
