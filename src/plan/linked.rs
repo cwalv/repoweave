@@ -120,6 +120,12 @@ pub struct Going {
     outputs: BTreeSet<String>,
 }
 
+impl Going {
+    pub(super) fn place(&self) -> PathBuf {
+        self.at.0.clone()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(super) enum Linking {
     Makes(NewCheckout),

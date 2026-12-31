@@ -52,14 +52,15 @@ mod tests {
         let none = BTreeSet::new();
         let side = now.checkout_that_goes(&at(SIDE), &weave.store("b"), &none);
         draft.takes_checkout_away(side.unwrap());
-        draft.takes_clone_away(at(CLONE), none);
+        let own = now.clone_that_goes(&at(CLONE), &none, &[]);
+        draft.takes_whole_away(own.unwrap());
         draft.writes(crate::plan::FileAt::AtRoot(named(weave, "marker")), None);
         for (name, held_by) in [
             ("scratch", HeldBy::Repositories),
             ("copied", HeldBy::AnythingInIt),
         ] {
             let goes = now.folder_that_goes(&named(weave, name), held_by);
-            draft.takes_folder_away(goes.unwrap());
+            draft.takes_whole_away(goes.unwrap());
         }
         draft.takes_root_away(RootAt(root(weave)));
     }

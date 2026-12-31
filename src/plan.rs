@@ -26,7 +26,7 @@ use crate::whose::change::{
 use crate::whose::facts::Unread;
 use afterwards::{Act, Afterwards, AtRemote, By, Does, Ground, Sent, Tool};
 use bits::OfBits;
-use clones::{Goes, GoingFolder, Is, OfClone};
+use clones::{Goes, GoingWhole, Is, OfClone};
 use linked::{Going, Linking, NewCheckout, OfLinked, On};
 use part::{OfPart, PartAt};
 use region::EitherOf;
@@ -1275,21 +1275,9 @@ impl<C: LeadsTo> Draft<C> {
         }));
     }
 
-    /// Have the clone at `from` deleted, once [`judge`](crate::whose::judge) has
-    /// said that it may go: nothing here asks whose anything in it is. What the VCS
-    /// ignores in it under one of the names in `outputs` may change as it goes.
-    pub fn takes_clone_away(&mut self, from: CheckoutAt, outputs: BTreeSet<String>) {
-        self.leads.push(Leads::Clone(Goes {
-            stands: from.0,
-            is: Is::Clone,
-            is_new: false,
-            outputs,
-            to: None,
-        }));
-    }
-
-    /// Have the folder go, once [`judge`](crate::whose::judge) has said that it may.
-    pub fn takes_folder_away(&mut self, GoingFolder(goes): GoingFolder) {
+    /// Have the clone or the folder deleted, once [`judge`](crate::whose::judge) has
+    /// said that it may go: nothing here asks whose anything in it is.
+    pub fn takes_whole_away(&mut self, GoingWhole(goes): GoingWhole) {
         self.leads.push(Leads::Clone(goes));
     }
 

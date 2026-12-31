@@ -145,7 +145,10 @@ mod tests {
         let at = CheckoutAt(weave.dir.join(goes.place()));
         let outputs = ["target".to_owned()].into();
         match goes {
-            Goes::Clone => draft.takes_clone_away(at, outputs),
+            Goes::Clone => {
+                let going = now.clone_that_goes(&at, &outputs, &[]);
+                draft.takes_whole_away(going.unwrap());
+            }
             Goes::Checkout => {
                 let going = now.checkout_that_goes(&at, &weave.store("b"), &outputs);
                 draft.takes_checkout_away(going.unwrap());
@@ -153,7 +156,7 @@ mod tests {
             Goes::Declared | Goes::AsItStands => {
                 let held_by = goes.held_by().unwrap();
                 let going = now.folder_that_goes(&weave.at_root(goes.place()), held_by);
-                draft.takes_folder_away(going.unwrap());
+                draft.takes_whole_away(going.unwrap());
             }
         }
     }
@@ -341,6 +344,36 @@ mod tests {
                     assert!(is_named, "{case}: {ended:?}");
                 }
             }
+        }
+    }
+
+    /// A verb judges in between, and what it judged is older than the file.
+    #[test]
+    fn what_a_person_saves_once_it_was_asked_for_and_before_it_is_planned_keeps_it() {
+        for goes in ALL {
+            let (_dir, weave) = ready(goes);
+            let file = if goes == Goes::Declared {
+                REPOSITORY
+            } else {
+                "own"
+            };
+            let (_, _, deed) = THEIRS.iter().find(|it| it.1 == file).unwrap();
+            let now = weave.writer().snapshot();
+            let plan = crate::plan::planned(&now, &|now, mut draft| {
+                has_it_go(&weave, goes, now, &mut draft);
+                deed(&weave.dir.join(goes.place()));
+                Ok(Planned::Plan(draft))
+            });
+            let Ok(Planned::Plan(plan)) = plan else {
+                panic!("{goes:?}: {plan:?}");
+            };
+            let went = weave.writer().write(&plan, &weave.typed("write")).this;
+            assert!(
+                matches!(went, Err(NotWritten::Moved(_))),
+                "{goes:?}: {went:?}"
+            );
+            let theirs = weave.dir.join(goes.place()).join(file);
+            assert_eq!(std::fs::read(theirs).unwrap(), b"theirs", "{goes:?}");
         }
     }
 

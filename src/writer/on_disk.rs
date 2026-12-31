@@ -378,6 +378,13 @@ next = 0
             git(&own, &["init", "-q", "--template="]);
         }
 
+        /// Have the clone at `at` go, which has no output.
+        pub(crate) fn takes_clone(&self, draft: &mut Draft<CommitId>, at: &CheckoutAt) {
+            let now = self.writer().snapshot();
+            let goes = now.clone_that_goes(at, &Default::default(), &[]);
+            draft.takes_whole_away(goes.unwrap());
+        }
+
         pub(crate) fn at_root(&self, name: &str) -> EntryAt {
             EntryAt {
                 root: RootAt(self.dir.clone()),
@@ -1007,7 +1014,7 @@ next = 0
                         let now = self.writer().snapshot();
                         for (name, held_by) in Self::FOLDERS {
                             let goes = now.folder_that_goes(&self.at_root(name), held_by);
-                            draft.takes_folder_away(goes.unwrap());
+                            draft.takes_whole_away(goes.unwrap());
                         }
                     }
                     Kind::Clone => {
@@ -1015,7 +1022,10 @@ next = 0
                         draft.moves_clone(at("moves"), at("new/owner/moves"));
                         draft.moves_checkout(at("walks"), self.store("keeps"), at("new/walks"));
                         draft.puts_clone(self.dir.join("brought/new"), at("made"));
-                        draft.takes_clone_away(at("goes"), [Self::OUTPUTS[1].to_owned()].into());
+                        let outputs = [Self::OUTPUTS[1].to_owned()].into();
+                        let now = self.writer().snapshot();
+                        let goes = now.clone_that_goes(&at("goes"), &outputs, &[]);
+                        draft.takes_whole_away(goes.unwrap());
                     }
                     Kind::Linked => {
                         let in_b = |name: &str| BranchAt {

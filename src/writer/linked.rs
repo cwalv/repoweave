@@ -1324,12 +1324,10 @@ mod tests {
         let goes = weave.dir.join("goes");
         git(&goes, &["worktree", "add", "-q", "-b", "out", "../of-goes"]);
         let clone = at(&weave, "goes");
-        let why = why_not(&weave, |draft| {
-            draft.takes_clone_away(clone.clone(), BTreeSet::new())
-        });
+        let why = why_not(&weave, |draft| weave.takes_clone(draft, &clone));
         assert!(why.contains("of-goes is linked to it"), "{why}");
         let plan = weave.plan(|draft| {
-            draft.takes_clone_away(clone.clone(), BTreeSet::new());
+            weave.takes_clone(draft, &clone);
             takes_in(&weave, draft, "of-goes", "goes");
         });
         written(&weave, &plan);

@@ -381,7 +381,7 @@ mod tests {
     use crate::writer::on_disk::sample::{git, text, Kind, Weave};
     use crate::writer::{Ended, NotWritten, Writer};
     use std::cell::Cell;
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
 
     fn made() -> (tempfile::TempDir, Weave) {
         let dir = crate::tempdir().unwrap();
@@ -414,7 +414,7 @@ mod tests {
     }
 
     fn takes(weave: &Weave) -> Plan {
-        weave.plan(|draft| draft.takes_clone_away(at(weave, "goes"), BTreeSet::new()))
+        weave.plan(|draft| weave.takes_clone(draft, &at(weave, "goes")))
     }
 
     /// Every file of every whole clone, with when it was written.
@@ -512,7 +512,7 @@ mod tests {
         });
         let plan = weave.plan(|draft| {
             draft.writes(weave.file("changes"), text("new"));
-            draft.takes_clone_away(at(&weave, "goes"), BTreeSet::new());
+            weave.takes_clone(draft, &at(&weave, "goes"));
         });
         let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
         let why = went.this.unwrap_err();
@@ -563,7 +563,7 @@ mod tests {
         });
         let plan = weave.plan(|draft| {
             draft.moves(weave.branch("b", "goes"), None);
-            draft.takes_clone_away(at(&weave, "goes"), BTreeSet::new());
+            weave.takes_clone(draft, &at(&weave, "goes"));
         });
         let ended = write(&weave, &weave.watched(&watch), &plan);
         let became: Vec<_> = ended.told.iter().map(|told| &told.became).collect();
@@ -665,8 +665,8 @@ mod tests {
                 }
             });
             let plan = weave.plan(|draft| {
-                draft.takes_clone_away(at(&weave, "c"), BTreeSet::new());
-                draft.takes_clone_away(at(&weave, "goes"), BTreeSet::new());
+                weave.takes_clone(draft, &at(&weave, "c"));
+                weave.takes_clone(draft, &at(&weave, "goes"));
             });
             let ended = write(&weave, &weave.watched(&watch), &plan);
             assert!(ended.told.iter().all(|it| it.became == Became::Written));
@@ -899,7 +899,7 @@ mod tests {
             |weave, draft| draft.moves(weave.branch("c", "goes"), None),
             |weave, draft| draft.sets(weave.key("c", "made"), vec![Bytes(b"new".to_vec())]),
             |weave, draft| draft.excludes(weave.line("c", "made/"), true),
-            |weave, draft| draft.takes_clone_away(at(weave, "c"), BTreeSet::new()),
+            |weave, draft| weave.takes_clone(draft, &at(weave, "c")),
         ];
         for (n, leads) in leads.into_iter().enumerate() {
             let now = weave.writer().snapshot();
@@ -920,8 +920,7 @@ mod tests {
 
     #[test]
     fn what_is_not_moved_or_taken_is_refused_by_name_before_anything_is_written() {
-        let taken: Leads =
-            |weave, draft| draft.takes_clone_away(at(weave, "goes"), BTreeSet::new());
+        let taken: Leads = |weave, draft| weave.takes_clone(draft, &at(weave, "goes"));
         let moved: Leads = |weave, draft| draft.moves_clone(at(weave, "moves"), at(weave, "to"));
         let to_moves: Leads = |weave, draft| draft.moves_clone(at(weave, "goes"), at(weave, "a"));
         let inside: Leads = |weave, draft| {
@@ -929,7 +928,7 @@ mod tests {
         };
         let with_a_ref: Leads = |weave, draft| {
             draft.moves(weave.branch("c", "goes"), None);
-            draft.takes_clone_away(at(weave, "c"), BTreeSet::new());
+            weave.takes_clone(draft, &at(weave, "c"));
         };
         let with_a_checkout: Leads = |weave, draft| {
             draft.moves_clone(at(weave, "a"), at(weave, "to"));
@@ -944,14 +943,13 @@ mod tests {
         };
         let with_a_value: Leads = |weave, draft| {
             draft.sets(weave.key("c", "made"), vec![Bytes(b"new".to_vec())]);
-            draft.takes_clone_away(at(weave, "c"), BTreeSet::new());
+            weave.takes_clone(draft, &at(weave, "c"));
         };
         let with_a_line: Leads = |weave, draft| {
             draft.moves_clone(at(weave, "c"), at(weave, "to"));
             draft.excludes(weave.line("c", "made/"), true);
         };
-        let linked: Leads =
-            |weave, draft| draft.takes_clone_away(at(weave, "moves"), BTreeSet::new());
+        let linked: Leads = |weave, draft| weave.takes_clone(draft, &at(weave, "moves"));
         let nothing: fn(&Path) = |_| {};
         let cases: Vec<Refused> = vec![
             (nothing, linked, "linked to it"),
@@ -1009,7 +1007,7 @@ mod tests {
                     std::fs::rename(dir.join("goes"), dir.join("there")).unwrap();
                     std::os::unix::fs::symlink("there", dir.join("goes")).unwrap();
                 },
-                |weave, draft| draft.takes_clone_away(at(weave, "goes"), BTreeSet::new()),
+                |weave, draft| weave.takes_clone(draft, &at(weave, "goes")),
                 "link",
             ),
         ];

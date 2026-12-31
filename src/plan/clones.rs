@@ -3,6 +3,7 @@
 //! way, and its store stays where it is. A folder at a root that is no repository
 //! is taken away so too.
 
+use super::linked::Going;
 use super::snapshot::{folder_named, place_of, LookedAt, Snapshot};
 use super::Between;
 use crate::path_spelling::CanonicalPath;
@@ -66,24 +67,53 @@ impl Goes {
     }
 }
 
-/// A folder as it stood when [`Snapshot::folder_that_goes`] was asked, so that
-/// whatever is judged of it after that is judged of no older one.
+/// A clone or a folder as it stood when it was asked for, so that whatever is judged
+/// of it after that is judged of no older one.
 #[derive(Debug, Clone)]
-pub struct GoingFolder(pub(super) Goes);
+pub struct GoingWhole(pub(super) Goes);
 
 impl Snapshot<'_> {
-    /// The folder `at` as it is now, to be asked before anything in it is judged.
-    /// [`Draft::takes_folder_away`](super::Draft) wants it.
-    pub fn folder_that_goes(&self, at: &EntryAt, held_by: HeldBy) -> Result<GoingFolder, Unread> {
+    /// The clone at `at` as it is now, to be asked before anything in it is judged.
+    /// [`Draft::takes_whole_away`](super::Draft) wants it. What the VCS ignores in it
+    /// under one of the names in `outputs` may change as it goes. `beside` are the
+    /// checkouts linked to it that the same plan takes away.
+    pub fn clone_that_goes(
+        &self,
+        at: &CheckoutAt,
+        outputs: &BTreeSet<String>,
+        beside: &[&Going],
+    ) -> Result<GoingWhole, Unread> {
+        let beside = beside.iter().map(|goes| goes.place()).collect();
+        self.goes_whole(at.0.clone(), Is::Clone, outputs, &beside)
+    }
+
+    /// The folder `at`, which is no repository, in the same way.
+    pub fn folder_that_goes(&self, at: &EntryAt, held_by: HeldBy) -> Result<GoingWhole, Unread> {
+        let none = (&BTreeSet::new(), &BTreeSet::new());
+        self.goes_whole(
+            at.root.0.join(&at.name),
+            Is::Folder(held_by),
+            none.0,
+            none.1,
+        )
+    }
+
+    fn goes_whole(
+        &self,
+        stands: PathBuf,
+        is: Is,
+        outputs: &BTreeSet<String>,
+        beside: &BTreeSet<PathBuf>,
+    ) -> Result<GoingWhole, Unread> {
         let goes = Goes {
-            stands: at.root.0.join(&at.name),
-            is: Is::Folder(held_by),
+            stands,
+            is,
             is_new: false,
-            outputs: BTreeSet::new(),
+            outputs: outputs.clone(),
             to: None,
         };
-        self.clone_at(&goes.looked_at(Look::TakesAway, &BTreeSet::new()))?;
-        Ok(GoingFolder(goes))
+        self.clone_at(&goes.looked_at(Look::TakesAway, beside))?;
+        Ok(GoingWhole(goes))
     }
 }
 
