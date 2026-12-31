@@ -794,13 +794,17 @@ fn is_free(dir: &Path, path: &TreePath) -> bool {
 fn passed_by(
     dir: &Path,
     seen: &CheckoutView,
-    name: &BackupName,
+    (name, what): (&BackupName, &BackupRestore),
     [now, comes]: [&State; 2],
 ) -> Result<BTreeMap<TreePath, LeftWhy>, VcsError> {
+    let but_whole = match what {
+        BackupRestore::Whole => "without --whole, ",
+        BackupRestore::Paths { .. } => "",
+    };
     let refuse = |path: &TreePath, why: &str| {
         Err(VcsError::Failed {
             what: format!("restore from {name}"),
-            detail: format!("{path}: {why}; -- <paths> restores the others without it"),
+            detail: format!("{path}: {why}; {but_whole}-- <paths> restores the others"),
             ran: false,
         })
     };
@@ -935,7 +939,7 @@ pub(super) fn to_restore(
             return Err(refused(dir, Why::LeftOut { path, by_hand }, None));
         }
     }
-    let mut left = passed_by(dir, seen, name, [&now, &comes])?;
+    let mut left = passed_by(dir, seen, (name, what), [&now, &comes])?;
     let is_asked = !named.is_empty()
         || matches!(what, BackupRestore::Paths { .. })
             && super::backup::taken_back_name(name).is_some();

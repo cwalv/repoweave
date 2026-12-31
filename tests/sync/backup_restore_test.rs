@@ -735,6 +735,7 @@ fn a_restore_names_what_it_cannot_write_yet_and_brings_the_rest_by_name() {
     weave.write("a.txt", "new\n");
     weave.git(&["add", "-N", "a.txt"]);
     refuses_and_writes_nothing(&weave, &[&kept], "a.txt: it's marked by git add -N");
+    refuses_and_writes_nothing(&weave, &[&kept, "--whole"], "; without --whole, -- <paths>");
     weave.restore(&[&kept, "--", "b.txt"]);
     assert_eq!(weave.read("b.txt"), "one edited\ntwo\nthree\nfour\nfive\n");
     assert_eq!(weave.read("a.txt"), "new\n");
