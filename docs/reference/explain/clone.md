@@ -147,14 +147,13 @@ https://raw.githubusercontent.com/cwalv/repoweave/v0.28.4/docs/reference/schemas
 
 ## Exit codes
 
-- `0` — the project repo and every non-reference member repo cloned, and every
-  member sits at its pin. Reference repos that failed are warnings, not
-  errors.
+- `0` — the project repo and every member repo cloned, and every member sits at
+  its pin.
 - `3` — the clone completed, and left at least one member without a commit to
   place it at (`pin` `none` or `pin` `unreachable`). Everything else was done;
   `rwv explain pin` serves the page for the state. Under `--json` the envelope
   is complete and `left` names the members.
-- `1` — the project repo failed to clone, at least one non-reference repo
+- `1` — the project repo failed to clone, at least one member repo
   failed, or the current directory is not a workspace and
   `--allow-non-empty-dir` was not passed. Under `--json` the envelope is
   emitted before exit even on failure, so consumers always get parseable

@@ -158,7 +158,7 @@ src/fetch.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	1
 src/fetch_claim.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/gone_record.rs	workweave-drift	tests/doctor/stopped_op_savepoints_test.rs	2
 src/init.rs	(untokened:owed)	-	1
-src/init.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	2
+src/init.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	1
 src/init.rs	init-inside-weave	tests/weave/init_test.rs	2
 src/init.rs	malformed-provider	-	1
 src/init.rs	nested-project-name	-	1
@@ -221,6 +221,7 @@ src/member_branch.rs	pin none	tests/doctor/benign_staleness_test.rs	2
 src/member_branch.rs	pin not on declared branch	tests/scenario/land_behind_test.rs	1
 src/member_branch.rs	push-branch diverged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/member_branch.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
+src/member_clone.rs	(untokened:environment-passthrough)	-	1
 src/member_move.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	1
 src/member_move.rs	member-entry-uncommitted	-	1
 src/member_move.rs	repo-already-in-project	-	1
@@ -333,6 +334,7 @@ src/set_history.rs	history contradicted	tests/scenario/scenario_harness_test/sce
 src/set_history.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
 src/setter.rs	(untokened:environment-passthrough)	-	2
 src/setter.rs	(untokened:internal-invariant)	-	1
+src/setter/adopted.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	1
 src/setter/checkout.rs	(untokened:environment-passthrough)	-	2
 src/setter/checkout.rs	(untokened:owed)	-	1
 src/setter/checkout.rs	repo-without-commits	tests/weave/refusal_repair_test.rs	1
@@ -438,7 +440,7 @@ src/workweave.rs	name taken	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave.rs	no-active-project	tests/weave/project_and_source_spelling_test.rs	1
 src/workweave.rs	no-such-workweave	-	1
 src/workweave.rs	registry-path-disagreement	tests/weave/workweave_registry_test.rs	2
-src/workweave.rs	repo-without-commits	tests/weave/refusal_repair_test.rs	1
+src/workweave.rs	repo-without-commits	tests/weave/init_test.rs	1
 src/workweave.rs	stale-registry-entry	tests/doctor/state_hygiene_test.rs	7
 src/workweave.rs	target-dir-occupied	tests/weave/workweave_idempotent_test.rs	2
 src/workweave.rs	unreadable-marker	tests/weave/weave_root_identity_test.rs	1

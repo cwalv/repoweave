@@ -2734,15 +2734,16 @@ that entry, then run the move again. Nothing was written by this refusal.
 ### `repo-without-commits`
 
 **Condition.** A repo the create would fork has no resolvable HEAD, or the
-project's repo has none and the verb commits a change to its `rwv.toml`.
+project's repo has none and the verb commits a change to its `rwv.toml` or its
+first one.
 
 **Why.** A workweave forks each repo at a commit. A repo with no commits has
 no point to fork from, and creating an empty checkout would produce a
 workweave whose repos are not comparable to the source's. A change is committed
 alone, and without a commit before it there is nothing to tell it from.
 
-**Exits.** Make an initial commit in the named repo, or remove it from the
-manifest if it does not belong.
+**Exits.** Make an initial commit in the named repo, by the line that the
+refusal prints, or remove it from the manifest if it does not belong.
 
 ### `reserved-repo-path`
 
