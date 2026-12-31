@@ -30677,6 +30677,11 @@ pub fn stack_remote_dependent() -> Scenario {
     ];
     steps.extend(main_moves_app("main-app"));
     steps.extend([
+        // It takes in the records that the fetch brought, and the next moves nothing.
+        Step::rwv(&ww("w1"), &["sync"]).expect(Exit::refuses(
+            Repo::Proj,
+            State::TargetDependentOnAnotherMachine,
+        )),
         Step::rwv(&ww("w1"), &["sync"])
             .expect(Exit::refuses(
                 Repo::Proj,
