@@ -902,7 +902,7 @@ impl ProjectAt<'_> {
         let root_shows_another = links.is_none();
         let to_run = match (step, &links) {
             (Step::BeforeTools(tools), Some(links)) => {
-                let files = [&to(was), &on_disk];
+                let files = (Some(&to(was)), &on_disk);
                 self.runs_tools(asking, draft, files, tools, links, &mut authored)?
             }
             _ => Vec::new(),

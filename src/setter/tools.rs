@@ -117,12 +117,13 @@ enum Asked {
 
 impl ProjectAt<'_> {
     /// Plan the tools that `on_disk` asks for, and answer them. Whatever keeps one
-    /// from running is noted in `authored`.
+    /// from running is noted in `authored`. One that has nothing to do since the
+    /// files `as_committed` isn't run, and without those each is.
     pub(crate) fn runs_tools(
         &self,
         asking: &Snapshot<'_>,
         draft: &mut Draft<Commit>,
-        [as_committed, on_disk]: [&ProjectFiles<'_>; 2],
+        (as_committed, on_disk): (Option<&ProjectFiles<'_>>, &ProjectFiles<'_>),
         tools: &Tools<'_>,
         links: &LinksToBe,
         authored: &mut Authored,
@@ -141,10 +142,9 @@ impl ProjectAt<'_> {
             (own.name().to_owned(), asked)
         })?;
         answers.retain(|(integration, asked)| match asked {
-            Asked::Asked(Ok(Install::Runs(run))) => {
-                let files = [as_committed, on_disk];
-                !self.leaves_as_it_is(files, integration, run, links, authored)
-            }
+            Asked::Asked(Ok(Install::Runs(run))) => as_committed.is_none_or(|was| {
+                !self.leaves_as_it_is([was, on_disk], integration, run, links, authored)
+            }),
             _ => true,
         });
         let runs = |(_, asked): &_| matches!(asked, Asked::Asked(Ok(Install::Runs(_))));

@@ -661,7 +661,7 @@ impl Accounting {
         primary: &Path,
         projects: &[ProjectName],
     ) -> anyhow::Result<Self> {
-        let mut read = Self::default();
+        let mut recorded = BTreeSet::new();
         let vcs = project_vcs();
         for project in projects {
             let dir = crate::workspace::project_dir(primary, project);
@@ -669,11 +669,14 @@ impl Accounting {
                 continue;
             }
             let view = Store::open(vcs.as_ref(), views, &dir)?.view()?;
-            read.recorded.extend(view.names().map(ToOwned::to_owned));
-            let (store, seen) = (views.store_handle(&*vcs, &dir)?, views.store(&*vcs, &dir)?);
-            read.declarations.take(project, &store, &seen)?;
+            recorded.extend(view.names().map(ToOwned::to_owned));
         }
-        Ok(read)
+        Ok(Self {
+            declarations: crate::declarations::LiveDeclarations::scan_projects(
+                views, primary, projects,
+            )?,
+            recorded,
+        })
     }
 
     /// Each member for which two projects' live weave branches record
