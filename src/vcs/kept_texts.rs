@@ -1,8 +1,8 @@
 //! Texts and trees a plan names before anything of it is written.
 
 use super::{
-    Annotation, BackupName, CheckoutView, CommitId, Paths, Stages, Stands, Tracked, TreeId,
-    VcsError,
+    Annotation, BackupName, BackupRestore, CheckoutView, CommitId, Paths, Stages, Stands, Tracked,
+    TreeId, VcsError,
 };
 use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, StoreAt};
@@ -27,6 +27,18 @@ pub enum Keeps<'k> {
         writing: &'k BTreeSet<TreePath>,
         had: &'k [&'k CommitId],
     },
+}
+
+/// What a restore point brings to a checkout.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ToRestore {
+    /// Each path that is to change, as it stands and as it comes to stand.
+    pub paths: BTreeMap<TreePath, [Stands; 2]>,
+    /// The commit that holds all that stands, and the name it's to be kept by.
+    /// `None` where nothing is to change.
+    pub kept: Option<(BackupName, CommitId)>,
+    /// The name of a set-aside once every edit it holds is back.
+    pub renamed: Option<BackupName>,
 }
 
 /// Puts objects into a store that nothing leads to, so that no one sees them
@@ -80,6 +92,16 @@ pub trait KeepsTexts {
         at: &CheckoutAt,
         what: Keeps<'_>,
     ) -> Result<Option<(BackupName, CommitId)>, VcsError>;
+
+    /// What the restore point of that name, which stands at the commit, brings to the
+    /// checkout where that is as `seen`.
+    fn to_restore(
+        &self,
+        at: &CheckoutAt,
+        seen: &CheckoutView,
+        of: (&BackupName, &CommitId),
+        what: &BackupRestore,
+    ) -> Result<ToRestore, VcsError>;
 
     /// Whether the VCS is told to pass over a file at `path` that it doesn't
     /// track, be one there or not.

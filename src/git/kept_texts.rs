@@ -6,8 +6,8 @@ use super::restore_backup::{snapshot_aside, source_of, state_aside};
 use super::{listed_fields, whole_state, GitVcs, Scratch};
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    Annotation, BackupName, CommitId, InTheMiddle, Keeps, KeepsTexts, OnDisk, Paths, Stands,
-    Tracked, TreeId, VcsError,
+    Annotation, BackupName, BackupRestore, CheckoutView, CommitId, InTheMiddle, Keeps, KeepsTexts,
+    OnDisk, Paths, Stands, ToRestore, Tracked, TreeId, VcsError,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use std::collections::{BTreeMap, BTreeSet};
@@ -158,6 +158,16 @@ impl KeepsTexts for GitVcs {
         }
         let (name, _) = GitVcs::name_for(&at.0, &source_of(&seen), &tip.clone().into(), None)?;
         Ok(Some((name, tip.clone())))
+    }
+
+    fn to_restore(
+        &self,
+        at: &CheckoutAt,
+        seen: &CheckoutView,
+        of: (&BackupName, &CommitId),
+        what: &BackupRestore,
+    ) -> Result<ToRestore, VcsError> {
+        super::restore_backup::to_restore(&at.0, seen, of, what)
     }
 
     fn passes_over(&self, at: &CheckoutAt, path: &str) -> Result<bool, VcsError> {

@@ -14,12 +14,13 @@ use super::checkout_record::{self, CheckoutRecord, RecordBody, StoredHold};
 use super::nested::{is_repository_folder, repository_in_the_way, writes_a_file};
 use super::whole_state::{self, Snapshot};
 use super::{GitVcs, Scratch, GITLINK};
+use crate::tree_path::TreePath;
 use crate::vcs::{
     BackupGuard, BackupHeld, BackupHistoryEntry, BackupName, BackupPath, BackupRead, BackupReading,
     BackupRestore, BackupSource, BackupVersion, BackupWitness, CheckoutView, CommitId, Conflict,
     ConflictKind, DestroyProof, Differs, Effect, Held, HeldState, HeldWhy, LeftWhy, NamedPath,
-    Operation, Recovered, Refusal, RestorePointMark, RestoredBackup, StoreId, VcsError, Version,
-    Why,
+    OnDisk, Operation, Recovered, Refusal, RestorePointMark, RestoredBackup, Stands, StoreId,
+    ToRestore, Tracked, VcsError, Version, Why,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -1414,6 +1415,76 @@ pub(super) fn restore_backup(
     let covered = covered.into_iter().map(|p| (p, LeftWhy::RepositoryThere));
     out.left.extend(covered);
     restored(at, seen, out, kept)
+}
+
+/// What a restore of `what` brings where the checkout is as `seen`: what stands is
+/// put into the store, and nothing leads to it yet.
+pub(super) fn to_restore(
+    dir: &Path,
+    seen: &CheckoutView,
+    (name, tip): (&BackupName, &CommitId),
+    what: &BackupRestore,
+) -> Result<ToRestore, VcsError> {
+    let held = whole_state::read(dir, tip)?;
+    let standing = whole_state::snapshot(dir, &[])?;
+    let now = state_of_snapshot(dir, &standing)?;
+    let b = state_of_held(dir, &held)?;
+    let base = base_files(dir, &held)?;
+    if let BackupRestore::Paths {
+        paths: Some(paths),
+        typed_in,
+        ..
+    } = what
+    {
+        let stands = now.files.keys().chain(now.recs.keys()).cloned();
+        let known = known_paths(&b, &base).into_iter().chain(stands).collect();
+        refuse_unknown(name, (paths, typed_in.as_deref()), &known)?;
+    }
+    let comes = target(dir, what, &held, &b, &base, &now)?;
+    let unresolved = conflicted_refused(what, &now, &comes);
+    if !unresolved.is_empty() {
+        return Err(refused(dir, Why::EditsHeld(unresolved), None));
+    }
+    let renamed = takes_back_every_edit(dir, name, what, &b, &base, &comes)?;
+    let mut changed = differing(&now.files, &comes.files);
+    changed.extend(differing(&now.recs, &comes.recs));
+    let paths = changed.into_iter().map(|path| {
+        let ends = [stands_at(dir, &now, &path)?, stands_at(dir, &comes, &path)?];
+        Ok((TreePath::of_text(&path), ends))
+    });
+    let paths: BTreeMap<_, _> = paths.collect::<Result<_, VcsError>>()?;
+    let kept = match paths.is_empty() {
+        true => None,
+        false => {
+            let files_at = files_at(seen);
+            let beside = whole_state::Beside::Nothing;
+            let kept = whole_state::commit(dir, files_at.as_ref(), &standing, beside)?.commit;
+            let mark = Some(RestorePointMark::KeptBeforeRestore);
+            let (name, _) = GitVcs::name_for(dir, &source_of(seen), &kept.clone().into(), mark)?;
+            Some((name, kept))
+        }
+    };
+    Ok(ToRestore {
+        paths,
+        kept,
+        renamed,
+    })
+}
+
+fn stands_at(dir: &Path, state: &State, path: &str) -> Result<Stands, VcsError> {
+    let tracked = |(mode, id): &Blob| Tracked {
+        mode: mode.clone(),
+        id: id.clone(),
+    };
+    let index = match state.recs.get(path) {
+        None => None,
+        Some(Rec::Entry(blob)) => Some(tracked(blob)),
+        Some(Rec::IntentToAdd(_) | Rec::Stages(_)) => {
+            return Err(refused(dir, Why::Unsupported, None))
+        }
+    };
+    let file = state.files.get(path).map(tracked).map(OnDisk::Recorded);
+    Ok(Stands { index, file })
 }
 
 /// The restore points a marker's intent names.

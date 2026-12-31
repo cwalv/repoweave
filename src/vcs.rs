@@ -73,7 +73,7 @@ pub use integrate::{
     Authorship, Conclude, Integrated, Integration, MergeOrder, Merged, MessageFrom, NewCommit,
     Resumed, Rewrites, TreeFrom, VcsStop,
 };
-pub use kept_texts::{InTheMiddle, Keeps, KeepsTexts};
+pub use kept_texts::{InTheMiddle, Keeps, KeepsTexts, ToRestore};
 pub use nested::{
     counted, first_few, nested_lines, nested_name, read_each, refuse_over_nested,
     refuse_over_nested_since, several, NestedEdit, NestedHolds, RemotesLeft, RunRemoves,

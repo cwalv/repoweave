@@ -6,6 +6,8 @@
 //! reached by no branch, remote-tracking branch or restore point, and a pin is live
 //! in every project of the weave, not only the one the verb runs in.
 
+mod restore;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -782,6 +784,9 @@ pub fn run_restore(
         let below = here.as_path().strip_prefix(top.as_path());
         let below = below.map(crate::path_spelling::weave_relative);
         *typed_in = below.ok().filter(|below| !below.is_empty());
+    }
+    if matches!(what, crate::vcs::BackupRestore::Paths { merge: false, .. }) {
+        return restore::restore(ctx, operand, (&backup, &named), &what);
     }
     let restored = match checkout.restore_backup(&seen, &backup, what) {
         Ok(restored) => restored,

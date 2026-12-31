@@ -1066,7 +1066,10 @@ mod tests {
     use crate::owned_state::LedgerClaim;
     use crate::plan::{Bytes, Content, FileAt};
     use crate::refusal::RefusalKind;
-    use crate::vcs::{BackupName, CommitId, InTheMiddle, Keeps, Paths, Stands, TreeId, VcsError};
+    use crate::vcs::{
+        BackupName, BackupRestore, CheckoutView, CommitId, InTheMiddle, Keeps, Paths, Stands,
+        ToRestore, TreeId, VcsError,
+    };
     use crate::whose::change::{PathAt, StoreAt};
     use crate::whose::regions;
     use crate::writer::effects::Unwatched;
@@ -1711,6 +1714,16 @@ mod tests {
             what: Keeps<'_>,
         ) -> Result<Option<(BackupName, CommitId)>, VcsError> {
             self.asked("keep_state").keep_state(at, what)
+        }
+
+        fn to_restore(
+            &self,
+            at: &CheckoutAt,
+            seen: &CheckoutView,
+            of: (&BackupName, &CommitId),
+            what: &BackupRestore,
+        ) -> Result<ToRestore, VcsError> {
+            self.asked("to_restore").to_restore(at, seen, of, what)
         }
 
         fn passes_over(&self, at: &CheckoutAt, path: &str) -> Result<bool, VcsError> {
