@@ -4,7 +4,6 @@ use crate::brought::Brought;
 use crate::manifest::{LockEntry, RepoEntry, RepoPath};
 use crate::registry::{resolve_to_clone_info, without_secret};
 use crate::settle::{role_held, settle};
-use crate::share::FilePlacement;
 use crate::update::{birth_point, born_line};
 use crate::vcs::{vcs_for, CloneCheckout, PinOutcome, RawRefName, Upstream, Vcs};
 use crate::whose::change::CheckoutAt;
@@ -20,12 +19,6 @@ pub(crate) struct Clones {
     typed: Typed,
     /// Clones come side by side, and are put in their places one after the other.
     turn: Mutex<()>,
-}
-
-/// What became of the pin, and of the files that the clone shares with others.
-pub(crate) struct Came {
-    pub(crate) pin: PinOutcome,
-    pub(crate) files: Option<FilePlacement>,
 }
 
 impl Clones {
@@ -56,8 +49,8 @@ impl Clones {
     }
 
     /// Clone `member` to `place`, where nothing stands: on its declared branch, at
-    /// the pin of `birth` where the clone has that, else at the branch's tip. After
-    /// an error nothing of the clone is left.
+    /// the pin of `birth` where the clone has that, else at the branch's tip. What
+    /// became of the pin is given back. After an error nothing of the clone is left.
     pub(crate) fn brings(
         &self,
         member: &RepoPath,
@@ -65,7 +58,7 @@ impl Clones {
         birth: Option<&LockEntry>,
         place: &Path,
         says: &dyn Fn(&str),
-    ) -> anyhow::Result<Came> {
+    ) -> anyhow::Result<PinOutcome> {
         let vcs = vcs_for(entry.vcs_type);
         let vcs = vcs.as_ref();
         let url = resolve_to_clone_info(&entry.url);
@@ -108,7 +101,7 @@ impl Clones {
             url.unsaid_in(why).context(failed)
         })?;
         says(&born_line(verb, member, entry, pin, birth));
-        Ok(Came { pin, files: None })
+        Ok(pin)
     }
 
     fn puts(&self, vcs: &dyn Vcs, aside: &Brought, place: &Path) -> anyhow::Result<()> {
@@ -205,10 +198,8 @@ mod tests {
             let says = |line: &str| Vec::push(&mut said.borrow_mut(), line.to_owned());
             let member = RepoPath::new(format!("local/acme/{name}")).unwrap();
             let place = self.place(name);
-            let came = self
-                .clones()
-                .brings(&member, entry, birth, &place, &says)
-                .map(|came| came.pin);
+            let clones = self.clones();
+            let came = clones.brings(&member, entry, birth, &place, &says);
             (said.into_inner(), came)
         }
 
