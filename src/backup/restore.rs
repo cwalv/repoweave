@@ -401,7 +401,7 @@ mod tests {
         for saves in [1, 9] {
             let (_dir, weave) = made();
             let b = weave.dir.join("b");
-            let text = || std::fs::read_to_string(b.join("changes")).unwrap();
+            let text = || std::fs::read_to_string(b.join("f")).unwrap();
             let seen = || {
                 (*Views::new()
                     .checkout(crate::vcs::project_vcs().as_ref(), &b)
@@ -409,13 +409,13 @@ mod tests {
                 .clone()
             };
             let had = text();
-            std::fs::write(b.join("changes"), "kept\n").unwrap();
+            std::fs::write(b.join("f"), "kept\n").unwrap();
             let at = CheckoutAt(b.clone());
             let kept = crate::git::kept_texts().keep_state(&at, &seen(), None);
             let (_, kept) = kept.unwrap().unwrap();
             let point = format!("refs/rwv/backup/{POINT}");
             git(&b, &["update-ref", &point, kept.as_str()]);
-            std::fs::write(b.join("changes"), had).unwrap();
+            std::fs::write(b.join("f"), had).unwrap();
 
             let operand = RepoOperand::Member(crate::manifest::RepoPath::new("b").unwrap());
             let here = RestoredIn {
@@ -443,7 +443,7 @@ mod tests {
                 let restores = here.look(asking, draft, &name, &what);
                 if saved.get() < saves {
                     saved.set(saved.get() + 1);
-                    std::fs::write(b.join("changes"), format!("mine {}\n", saved.get())).unwrap();
+                    std::fs::write(b.join("f"), format!("mine {}\n", saved.get())).unwrap();
                 }
                 restores
             };
@@ -452,14 +452,14 @@ mod tests {
                     assert_eq!(saves, 1);
                     let (made, _) = written.unwrap().came.kept.unwrap();
                     assert_eq!(text(), "kept\n");
-                    let mine = format!("refs/rwv/backup/{made}:changes");
+                    let mine = format!("refs/rwv/backup/{made}:f");
                     assert_eq!(git(&b, &["show", &mine]), "mine 1");
                 }
                 Err(NotWritten::Moved(moved)) => {
                     assert_eq!(saves, 9);
                     let said = moved_twice(&operand, &typed, &moved).to_string();
                     let line = "rwv restore-point restore b main/0123";
-                    assert!(said.contains(line) && said.contains("changes"), "{said}");
+                    assert!(said.contains(line) && said.contains(": f"), "{said}");
                     assert_eq!(text(), "mine 2\n");
                     let all = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup"];
                     assert_eq!(git(&b, &all), point);
@@ -483,7 +483,10 @@ mod tests {
         let typed = |what: &BackupRestore| words(&operand, &name, what).join(" ");
         assert_eq!(typed(&BackupRestore::Whole), "b main/0123 --whole");
         assert_eq!(typed(&paths(false)), "b main/0123");
-        let all = "b main/0123 --next-commit --resolve -- . 'a b'";
+        let all = format!(
+            "b main/0123 --next-commit --resolve -- . {}",
+            quoted(Path::new("a b"))
+        );
         assert_eq!(typed(&named), all);
     }
 }

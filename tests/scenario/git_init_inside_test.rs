@@ -550,6 +550,13 @@ fn a_restore_onto_a_repository_inside_is_refused_and_deletes_nothing() {
 
             std::fs::remove_dir_all(&nest).unwrap();
             let _ = std::fs::remove_dir(app.join(file));
+            if staged && nest == app.join(file) {
+                let told = weave.told(&weave.seat, &one_path);
+                assert_eq!(told.exit, 1, "{}", told.said);
+                let line = format!("rm --cached -- {file}`");
+                assert!(told.said.contains(&line), "{}", told.said);
+                weave.sb.git_ok(&app, &["rm", "-q", "--cached", "--", file]);
+            }
             weave.ends(&weave.seat, &one_path);
             assert_eq!(read(&app, file), "kept\n");
         }

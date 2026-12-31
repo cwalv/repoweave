@@ -501,6 +501,8 @@ fn a_file_the_vcs_does_not_compare_is_left_and_named() {
     weave.write("b.txt", "only on disk\n");
     let out = weave.restore(&[&kept]);
     assert!(out.contains("left b.txt"), "{out}");
+    let named = [&kept[..], "--", "b.txt"];
+    refuses_and_writes_nothing(&weave, &named, "What stands there stays as it is");
     assert_eq!(weave.read("b.txt"), "only on disk\n");
     assert_eq!(weave.read("a.txt"), "working\n");
 }
@@ -688,10 +690,8 @@ fn a_whole_restore_takes_what_was_committed_since_away_as_a_switch_does_and_no_e
 #[test]
 fn a_whole_restore_keeps_the_commit_that_only_a_detached_head_has() {
     let weave = Weave::new();
-    weave.write("a.txt", "one\n");
     let base = weave.git(&["rev-parse", "HEAD"]);
-    let point = format!("main/{}", &base[..12]);
-    weave.git(&["update-ref", &format!("refs/rwv/backup/{point}"), &base]);
+    let point = weave.backup_of_edits();
     weave.git(&["checkout", "-q", "--detach"]);
     weave.git(&["commit", "-qam", "on no branch"]);
     let lone = weave.git(&["rev-parse", "HEAD"]);
@@ -739,6 +739,41 @@ fn a_restore_names_what_it_cannot_write_yet_and_brings_the_rest_by_name() {
     weave.restore(&[&kept, "--", "b.txt"]);
     assert_eq!(weave.read("b.txt"), "one edited\ntwo\nthree\nfour\nfive\n");
     assert_eq!(weave.read("a.txt"), "new\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_restore_of_what_a_sparse_checkout_leaves_out_is_refused_with_lines_that_bring_it() {
+    for sets_aside in [false, true] {
+        let weave = Weave::new();
+        let kept = match sets_aside {
+            true => weave.set_aside(),
+            false => weave.backup_of_edits(),
+        };
+        weave.git(&["reset", "-q", "--hard"]);
+        let edited = "one edited\ntwo\nthree\nfour\nfive\n";
+        weave.git(&["sparse-checkout", "set", "--no-cone", "/*", "!/b.txt"]);
+        assert!(!weave.alpha().join("b.txt").exists());
+
+        for how in [&["--merge"][..], &[], &["--", "b.txt"]] {
+            let args = [&[&kept[..]], how].concat();
+            refuses_and_writes_nothing(&weave, &args, "b.txt: git is told to leave it out");
+        }
+        let restore = ["restore-point", "restore", ALPHA, &kept, "--merge"];
+        let said = refused(&restore, &weave.ws);
+        let line = |begins: &str| {
+            let mut lines = said.split('`').filter(|part| part.starts_with(begins));
+            lines.next().unwrap().to_owned()
+        };
+        let show = line("rwv restore-point show");
+        let show: Vec<&str> = show.split(' ').skip(1).collect();
+        assert_eq!(succeed(&show, &weave.ws), edited);
+        let brings = line("git -C");
+        let brings = brings.strip_prefix("git ").unwrap();
+        let brings: Vec<&str> = brings.split(' ').collect();
+        weave.git(&brings);
+        assert_eq!(weave.read("b.txt"), edited);
+    }
 }
 
 #[test]

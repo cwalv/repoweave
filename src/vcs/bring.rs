@@ -310,6 +310,12 @@ pub enum Why {
     },
     Replaced,
     Unsupported,
+    /// The VCS is told to leave this path out of the checkout.
+    LeftOut {
+        path: crate::tree_path::TreePath,
+        /// Whether the VCS itself can put the asked version there.
+        is_free: bool,
+    },
     /// The write is done, and a step after it failed: what the VCS said. The
     /// refusal's effect is what the write did.
     Unfinished(String),
@@ -356,6 +362,7 @@ impl std::fmt::Display for Why {
                 )
             }
             Self::NotFastForward => f.write_str("the move is not a fast-forward"),
+            Self::LeftOut { path, .. } => write!(f, "the VCS is told to leave {path} out"),
             Self::HookRefused { said } => write!(f, "a hook refused it: {}", said.trim()),
             Self::StandingUnknown(_) => {
                 f.write_str("edits there cannot be told from a past move's residue")

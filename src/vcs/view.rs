@@ -558,7 +558,7 @@ mod model_link {
             Operation::Copy => ModelOperation::Copy,
             Operation::Resume => ModelOperation::Resume,
             Operation::Restore => ModelOperation::Restore,
-            // No verb writes it any more, so no model explores it.
+            // No verb writes it.
             Operation::RestoreBackup => return None,
             Operation::CreateCheckout => ModelOperation::CreateCheckout,
             Operation::RemoveCheckout => ModelOperation::RemoveCheckout,

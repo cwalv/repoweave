@@ -19,7 +19,9 @@ use crate::vcs::{
     LeftWhy, NamedPath, NotCompared, OnDisk, Refusal, RestorePointMark, Stands, StoreId, ToRestore,
     Tracked, VcsError, Version, WholeAt, Why,
 };
+use crate::workspace::quoted;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 /// A file or a next-commit entry: mode and object.
@@ -754,9 +756,43 @@ fn is_of_a_carry_that_kept(dir: &Path, name: &BackupName) -> Result<bool, VcsErr
     Ok(matches!(intent, Some(Intent::Carry(carry)) if carry.backup.name == name.as_str()))
 }
 
+/// Those of `paths` that a sparse checkout at `dir` leaves out, and where nothing stands.
+fn left_out(dir: &Path, paths: &BTreeSet<TreePath>) -> Result<Vec<TreePath>, VcsError> {
+    let rules = super::topology::of(dir)?.git_dir.clone();
+    if paths.is_empty() || !rules.join("info").join("sparse-checkout").exists() {
+        return Ok(Vec::new());
+    }
+    let sparse = [
+        "config",
+        "--type=bool",
+        "--default=false",
+        "--get",
+        "core.sparseCheckout",
+    ];
+    if GitVcs::run_bytes_in(&sparse, dir, &[], &[])?.trim_ascii() != b"true" {
+        return Ok(Vec::new());
+    }
+    let mut asked = Vec::new();
+    for path in paths {
+        asked.extend_from_slice(path.as_bytes());
+        asked.push(0);
+    }
+    let rules = ["sparse-checkout", "check-rules", "-z"];
+    let inside = GitVcs::run_bytes_in(&rules, dir, &asked, &[])?;
+    let inside: BTreeSet<TreePath> = inside.split(|b| *b == 0).map(TreePath::of_bytes).collect();
+    let out = paths.difference(&inside).filter(|path| is_free(dir, path));
+    Ok(out.cloned().collect())
+}
+
+fn is_free(dir: &Path, path: &TreePath) -> bool {
+    let on_disk = path.on_disk();
+    on_disk.is_ok_and(|path| dir.join(path).symlink_metadata().is_err())
+}
+
 /// Of the paths that `comes` has otherwise than `now`, those that a restore passes by.
 /// Refuses where it could neither bring one nor pass it by.
 fn passed_by(
+    dir: &Path,
     seen: &CheckoutView,
     name: &BackupName,
     [now, comes]: [&State; 2],
@@ -782,9 +818,20 @@ fn passed_by(
         let is_submodule = |(mode, _): &Blob| mode == GITLINK;
         if files.into_iter().flatten().chain(noted).any(is_submodule) {
             if files.into_iter().flatten().any(|file| !is_submodule(file)) {
-                let why =
-                    "a submodule and a file change places there, and rwv can't restore that yet";
-                return refuse(&path, why);
+                let mut why =
+                    "a submodule and a file change places there, and rwv can't restore that yet"
+                        .to_owned();
+                let is_noted = matches!(recs[0], Some(Rec::Entry(blob)) if is_submodule(blob));
+                if is_noted && is_free(dir, &path) {
+                    let at = quoted(Path::new(&path.to_lossy()));
+                    let _ = write!(
+                        why,
+                        ". The folder is gone, and this takes its entry out of what is staged: \
+                         `git -C {} rm --cached -- {at}`",
+                        quoted(dir)
+                    );
+                }
+                return refuse(&path, &why);
             }
             if recs[0] == recs[1] {
                 left.insert(path, LeftWhy::Submodule);
@@ -870,7 +917,27 @@ pub(super) fn to_restore(
         return Err(refused(dir, Why::EditsHeld(unresolved), None));
     }
     out_of_its_way(dir, &now, &comes, if writes_files { named } else { &[] })?;
-    let mut left = passed_by(seen, name, [&now, &comes])?;
+    if let BackupRestore::Paths { .. } = what {
+        for path in left_out(dir, &changed_between(&now, &comes))? {
+            if writes_files && !comes.files.contains_key(&path) {
+                put(&mut comes.files, &path, now.files.get(&path));
+                put(&mut comes.recs, &path, now.recs.get(&path));
+                continue;
+            }
+            let is_free = writes_files;
+            return Err(refused(dir, Why::LeftOut { path, is_free }, None));
+        }
+    }
+    let mut left = passed_by(dir, seen, name, [&now, &comes])?;
+    let is_asked = !named.is_empty()
+        || matches!(what, BackupRestore::Paths { .. })
+            && super::backup::taken_back_name(name).is_some();
+    let not_compared =
+        |(path, why): (&TreePath, &LeftWhy)| (*why == LeftWhy::NotCompared).then(|| path.clone());
+    if let Some(path) = left.iter().find_map(not_compared).filter(|_| is_asked) {
+        let is_free = false;
+        return Err(refused(dir, Why::LeftOut { path, is_free }, None));
+    }
     for path in left.keys() {
         put(&mut comes.files, path, now.files.get(path));
         put(&mut comes.recs, path, now.recs.get(path));
