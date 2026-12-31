@@ -989,15 +989,12 @@ mod tests {
         };
         let linked: Leads = |weave, draft| weave.takes_clone(draft, &at(weave, "moves"));
         let nothing: fn(&Path) = |_| {};
+        let alone: fn(&Path) = |dir| std::fs::remove_dir_all(dir.join("goes/tooled")).unwrap();
         let cases: Vec<Refused> = vec![
             (nothing, linked, "linked to it"),
             (nothing, to_moves, "another repository is in it"),
-            (
-                |dir| std::fs::remove_dir_all(dir.join("goes/tooled")).unwrap(),
-                to_moves,
-                "something stands at",
-            ),
-            (nothing, inside, "lies in"),
+            (alone, to_moves, "something stands at"),
+            (alone, inside, "lies in"),
             (nothing, with_a_ref, "in one go"),
             (nothing, with_a_checkout, "in one go"),
             (nothing, with_a_value, "in one go"),
