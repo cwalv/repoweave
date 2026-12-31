@@ -51,14 +51,11 @@ struct Placed {
 
 impl Placed {
     /// `None` where it is in no repository.
-    fn of(vcs: &dyn Vcs, root: &Path, name: &ProjectName) -> anyhow::Result<Option<Self>> {
+    fn of(root: &Path, name: &ProjectName) -> Option<Self> {
         let at = CheckoutAt(project_dir(root, name));
-        let store = crate::whose::removal::store_at(vcs, &at.0)?;
-        Ok(store.map(|store| Self {
-            name: name.clone(),
-            at,
-            store,
-        }))
+        let store = StoreAt(crate::git::store_on_disk(&at.0)?);
+        let name = name.clone();
+        Some(Self { name, at, store })
     }
 
     fn site<'a>(&'a self, vcs: &'a dyn Vcs, root: &'a Path) -> Site<'a> {
@@ -78,14 +75,13 @@ struct Look {
 impl<'a> Presenting<'a> {
     /// `None` where one of the two projects is in no repository.
     pub(crate) fn of(root: &'a Path, project: &ProjectName) -> anyhow::Result<Option<Self>> {
-        let vcs = crate::vcs::project_vcs();
-        let Some(project) = Placed::of(vcs.as_ref(), root, project)? else {
+        let Some(project) = Placed::of(root, project) else {
             return Ok(None);
         };
         let mut leaves = None;
         if let Some(shown) = crate::shared_members::outgoing(root, &project.name) {
             if !left_by_tools(root, &shown)?.is_empty() {
-                leaves = Placed::of(vcs.as_ref(), root, &shown)?;
+                leaves = Placed::of(root, &shown);
                 if leaves.is_none() {
                     return Ok(None);
                 }
@@ -93,7 +89,7 @@ impl<'a> Presenting<'a> {
         }
         Ok(Some(Self {
             root,
-            vcs,
+            vcs: crate::vcs::project_vcs(),
             project,
             leaves,
         }))

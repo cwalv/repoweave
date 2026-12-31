@@ -908,16 +908,8 @@ pub(crate) fn ensure_ignored_in_dir(dir: &Path, filename: &str) -> anyhow::Resul
 /// Returns `None` when `dir` itself is not the root of a git-managed
 /// checkout — no upward walk is attempted.
 fn git_info_dir(dir: &Path) -> Option<PathBuf> {
-    let store = match crate::git::git_dir_link(dir)? {
-        crate::git::GitDirLink::Owned(git_dir) => git_dir,
-        // A linked worktree has an `info/` of its own, but the exclude file
-        // worth writing is the one every worktree of the store shares. Absent
-        // a `commondir` the git dir is a store in its own right
-        // (`--separate-git-dir`) and already is the shared one.
-        crate::git::GitDirLink::Linked(git_dir) => {
-            crate::git::commondir_target(&git_dir).unwrap_or(git_dir)
-        }
-    };
+    // Of a linked worktree it is the exclude file that every worktree shares.
+    let store = crate::git::store_on_disk(dir)?;
     let info = store.join("info");
     std::fs::create_dir_all(&info).ok()?;
     Some(info)

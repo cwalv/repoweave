@@ -829,6 +829,16 @@ pub fn commondir_target(git_dir: &Path) -> Option<PathBuf> {
     })
 }
 
+/// The store of the checkout at `dir`, read from the disk alone; `None` where
+/// `dir` itself is the root of none.
+pub(crate) fn store_on_disk(dir: &Path) -> Option<PathBuf> {
+    Some(match git_dir_link(dir)? {
+        GitDirLink::Owned(git_dir) => git_dir,
+        // With no `commondir` it is a store in its own right (`--separate-git-dir`).
+        GitDirLink::Linked(git_dir) => commondir_target(&git_dir).unwrap_or(git_dir),
+    })
+}
+
 /// The clone directory a linked worktree at `repo` names through its link,
 /// read from the filesystem alone, so it answers when that clone is gone;
 /// `None` for a checkout that owns its store, or one with no readable link.
