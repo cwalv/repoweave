@@ -59,7 +59,7 @@ its answer from the others.
 | Savepoints and backups | `StoreOps::file_savepoints`, `drop_savepoints`, `StoreView.kept`, `StoreOps::plan_restore`, `restore`, `keep`, `drop_backup`, `guard_backups`; `CheckoutOps::keep_edits`, `keep_generated`, `read_backup`, `anchor_backups`; the `CheckoutView`'s `unanchored` | refs rwv owns, one per ref an operation may move; a slot is a backup with a fixed name whose earlier values stay readable |
 | Checkouts and stores | `Vcs::open`, `Vcs::open_store`, `CheckoutOps::private_dir`, the `StoreView`'s `checkouts` (`holders`, `gone_holders`, `home`, `registration`), the `CheckoutView`'s `recorded_elsewhere` and `left`, `StoreOps::nested` (`NestedCheckouts::removed_with`, gitlinks and repositories made in its files included, each nested store with what of it goes: `NestedGoes`); `StoreOps::linked` (`LinkedCheckouts::create_checkout`, `remove_checkout`, `remove_checkout_letting_go`, `repair_registrations`, `recover`, `recover_letting_go`) | the relation between a workspace and the store whose refs it shares; a per-workspace private directory where workspace state lives; for a checkout that no longer stands, the branch the record has checked out |
 | Working copy | `CheckoutOps::bring` (`BringTo::BranchTip` with an `EditsPolicy`: `Refuse`, `Carry`, `SetAside`; `TakeFilesAsEdits`), `stage` (`Staging`: the next-commit record written apart from a commit), `commit` (`CommitWhat`; a commit of paths takes their next-commit versions), `ignored` (the files the ignore rules hide, which the view does not list), `Vcs::has_commit_identity` | edits are observed and carried or set aside by the backend |
-| Lock driver (optional: `ProjectStore::merge_driver`) | `MergeDriver::state`, `install`, `declare`, `declaration`, `merging_commits` | the VCS runs `rwv lock --merge-driver` when it merges `rwv.lock`; where it cannot run, the command merges the text as the VCS would, so a conflict is marked, never a silent side. Without one, `rwv.lock` merges as text and a conflict stops for the operator |
+| Lock driver (optional: `ProjectStore::merge_driver`) | `MergeDriver::state`, `install`, `declare`, `declared_in`, `definition`, `merging_commits` | the VCS runs `rwv lock --merge-driver` when it merges `rwv.lock`; where it cannot run, the command merges the text as the VCS would, so a conflict is marked, never a silent side. Without one, `rwv.lock` merges as text and a conflict stops for the operator |
 
 ## The methods of each trait
 
@@ -72,6 +72,7 @@ Designed: `identity`, `open`, `open_store`, `project_store`, `untouched`, `advic
 - `init_repo`: the designed init, for a repository with a checkout of its own.
 - `init_bare_repo`: the designed init, for a repository with no checkout of its own.
 - `clone_repo`: the designed clone, by the name it was built under.
+- `checks_out_aside`: the first checkout of a clone brought aside, which no hook may see.
 - `mend_marked_bare`: the repair of a clone `open` refuses as marked bare, which no handle exists to make.
 - `has_commit_identity`: the VCS's settings, read before the repository a verb commits in exists, where no view can hold them.
 
@@ -152,7 +153,7 @@ Designed: `records_branch`, `records_tip`, `write_records`, `advance_records`, `
 
 ### `MergeDriver` (`src/vcs/capability.rs`)
 
-Designed: `state`, `install`, `declare`, `declaration`, `merging_commits`.
+Designed: `state`, `install`, `declare`, `declared_in`, `definition`, `merging_commits`.
 
 ### `NestedCheckouts` (`src/vcs/capability.rs`)
 

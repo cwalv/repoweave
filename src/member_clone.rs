@@ -265,7 +265,10 @@ mod tests {
         weave.origin("docs");
         weave.origin("lib");
         for (name, role) in [("docs", Role::Reference), ("lib", Role::Owned)] {
-            weave.brings(name, &weave.entry(name, role), None).1.unwrap();
+            weave
+                .brings(name, &weave.entry(name, role), None)
+                .1
+                .unwrap();
         }
         let is_read_only = |name: &str| {
             let file = weave.place(name).join("file");

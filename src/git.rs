@@ -2945,9 +2945,7 @@ impl Vcs for GitVcs {
         let dest_arg = GitArg::from_path(dest, "destination path")?;
         let clone = match checkout {
             crate::vcs::CloneCheckout::RemoteDefault => Argv::from(["clone"]),
-            crate::vcs::CloneCheckout::BroughtAside => {
-                Argv::from(["-c", NO_HOOKS, "clone"])
-            }
+            crate::vcs::CloneCheckout::BroughtAside => Argv::from(["-c", NO_HOOKS, "clone"]),
             crate::vcs::CloneCheckout::Unborn => Argv::from(["clone", "--no-checkout"]),
         };
         Self::run(clone.text(url.as_str()).path(&dest_arg), Path::new("."))?;

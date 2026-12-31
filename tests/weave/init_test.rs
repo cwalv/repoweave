@@ -1003,12 +1003,9 @@ fn a_rerun_init_refuses_and_makes_no_second_commit() {
 /// A `core.hooksPath` whose one hook is `name`, running `script`.
 #[cfg(unix)]
 fn hooks_with(tmp: &Path, name: &str, script: &str) -> String {
-    use std::os::unix::fs::PermissionsExt;
     let hooks = tmp.join("hooks");
     std::fs::create_dir_all(&hooks).unwrap();
-    let hook = hooks.join(name);
-    std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::write_executable(&hooks.join(name), format!("#!/bin/sh\n{script}\n"));
     hooks.display().to_string()
 }
 

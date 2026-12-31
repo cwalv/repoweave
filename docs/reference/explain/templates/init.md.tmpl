@@ -92,8 +92,8 @@ rwv init <name> --history <linear|merge|ff-only> [--provider <registry/owner>] [
   `rwv.toml`, the first `rwv.lock`, the lock merge driver's attribute line and
   the integration files into it and commit them, all of it or nothing. What you
   have not committed stays so: of `.gitattributes` and `<name>.code-workspace`
-  the commit takes rwv's part alone, and your lines stay staged or unstaged as
-  they were. It prints
+  the commit takes rwv's part alone, and each line of yours stays as it was,
+  marked for the next commit or not. It prints
   `Made the repository at <dir> project '<name>'` in place of the
   `Initialized project` line. It refuses a repository without a commit
   (`repo-without-commits`), printing the line that makes one, also where there

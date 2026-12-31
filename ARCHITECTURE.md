@@ -600,7 +600,7 @@ states what each requires of a second backend):
 | `History` | Facts about commit ids, memoized: `relation`, `merge_bases`, `commits` over a `Range`, `file`, `files`, `changed_paths`, `merge` (a tree merge written into no checkout), `patch_equivalents`; and `diff`, text for the operator |
 | `LinkedCheckouts` | Checkouts sharing one store: `create_checkout`, `remove_checkout`, `remove_checkout_letting_go`, `repair_registrations`, `recover`, `recover_letting_go` |
 | `ProjectStore` | The records branch and the project's url remote: `records_branch`, `records_tip`, `write_records`, `advance_records`, `publish_records`, `record_url_remote`, `merge_driver` |
-| `MergeDriver` | The lock merge driver: `state`, `install`, `declare`, `merging_commits` |
+| `MergeDriver` | The lock merge driver: `state`, `install`, `declare`, `declared_in`, `definition`, `merging_commits` |
 
 `VcsError` carries a `kind()` of stable kebab-case tags and a
 serializable mirror, `VcsErrorOutput`, for `--json`.
