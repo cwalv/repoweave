@@ -601,10 +601,9 @@ pub(crate) mod tests {
             write(at, &[("both", "later\n")]);
             git(at, &["commit", "-q", "-am", "later"]);
             git(at, &["switch", "-q", "own"]);
-            assert_eq!(
-                written(weave, &hands_over(weave, stage, op))[0].did,
-                Did::Done
-            );
+            let again = ended(weave, &hands_over(weave, stage, op));
+            assert_eq!(again.afterwards[0].did, Did::Done);
+            assert!(matches!(again.kept, Ok(Some(_))), "{:?}", again.kept);
             let handed = open(weave).unwrap().handed_over;
             assert_eq!(handed[0].first, stage.commit("first-tip"));
             assert_eq!(handed[0].began, answered);

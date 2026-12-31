@@ -2506,7 +2506,7 @@ impl<C: LeadsTo> Plan<C> {
     }
 
     /// Whether anything in a store stands otherwise after it, the store's copy of
-    /// a remote's branch too.
+    /// a remote's branch and what the VCS begins too.
     pub(crate) fn changes_a_store(&self) -> bool {
         let is_in_one = |change: &Change<C>| match change {
             Change::File(_) => false,
@@ -2518,7 +2518,8 @@ impl<C: LeadsTo> Plan<C> {
             | Change::Linked(_) => true,
         };
         let mut acts = self.afterwards.iter().map(|it| &it.act.does);
-        self.changes.iter().any(is_in_one) || acts.any(|does| matches!(does, Does::Remote(_)))
+        self.changes.iter().any(is_in_one)
+            || acts.any(|does| matches!(does, Does::Remote(_) | Does::Start(_)))
     }
 
     /// Every commit to be made, those of the plans before it first.
