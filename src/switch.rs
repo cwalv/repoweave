@@ -3,7 +3,7 @@
 //! record and every checkout in one plan; a switch puts the project repo on the
 //! branch, and then aligns the members.
 
-mod planned;
+pub(crate) mod planned;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 
 use crate::add_remove::find_project;
+use crate::alignment::planned::Room;
 use crate::alignment::{Accounting, Aligned, Aligner, Departure, Member};
 use crate::branch::{
     checked_out, feature_record, judge_lookup, judge_name_taken, label, target_recorded_lines,
@@ -38,7 +39,7 @@ use crate::whose::change::{BranchAt, CheckoutAt, PathAt, StoreAt};
 use crate::whose::parts::ProjectFiles;
 use crate::whose::Kept;
 use crate::workspace::WorkspaceContext;
-use planned::{Came, LackedPins, Moves, Onto, Room};
+use planned::{Came, LackedPins, Moves, Onto};
 
 /// How an opening spells the branch's use, where the record does not say.
 #[derive(Debug, Clone)]
@@ -726,6 +727,7 @@ pub fn run_create(
         vcs,
         store: StoreAt(first.store_handle(vcs, &dir)?.shared_dir().to_path_buf()),
         verb: CREATE,
+        leaves_behind: false,
     };
     let first = RefCell::new(Some(first));
     let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>, lacks: &mut LackedPins| {
@@ -752,7 +754,9 @@ pub fn run_create(
             outln!("{line}");
         }
     }
-    moving.finishes(views, members, &ended)?;
+    if let Some(ended) = &ended {
+        moving.finishes(views, members, ended)?;
+    }
     crate::activate::author_what_the_branch_lacks(views, ctx.active_path(), &project)?;
     let opts = crate::activate::ActivateOptions::default();
     crate::member_branch::apply_entries(views, ctx, CREATE, &steps, opts)?;
@@ -843,7 +847,7 @@ fn creates(
         branch: RawRefName::new(new.as_str()),
     };
     let onto = Onto {
-        on: PutOn::New(branch, start.id().clone()),
+        on: Some(PutOn::New(branch, start.id().clone())),
         branch: Some((&new, &record)),
         manifest: &manifest,
         lock: lock.as_ref(),

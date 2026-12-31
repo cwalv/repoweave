@@ -5,6 +5,8 @@
 //! lock say. The engine reads the refs and the workspace's own pointer state
 //! and nothing else; uncommitted edits only stop it from moving a checkout.
 
+pub(crate) mod planned;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -13,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::diagnosis::{Fact, FactKind, Form, Judged, Judging, State};
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role};
+use crate::plan::{Bytes, Commit, Content, Draft};
 use crate::records::{BranchName, Lookup, Record, Store};
 use crate::state_file::StateFile;
 use crate::uncommitted::{Counting, JudgedCheckout};
@@ -472,6 +475,20 @@ pub(crate) fn store_record(
         .records
         .insert(branch.to_string(), SeenRecord::from(record));
     store_state(vcs, views, project_dir, &state)?;
+    Ok(())
+}
+
+/// Have `draft` make `next` the state of the workspace of `project_dir`.
+pub(crate) fn leads_state(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+    draft: &mut Draft<Commit>,
+    next: &WorkspaceState,
+) -> anyhow::Result<()> {
+    if let Some((path, text)) = state_to_be(vcs, views, project_dir, next)? {
+        draft.writes(path.for_a_plan(), Some(Content::Text(Bytes(text))));
+    }
     Ok(())
 }
 
