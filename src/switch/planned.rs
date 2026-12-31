@@ -107,8 +107,8 @@ pub(super) struct Came {
     ready: usize,
     /// The members whose submodules come along.
     recurses: Vec<(RepoPath, PathBuf, Role)>,
-    /// Whether a member comes to another commit.
-    brings: bool,
+    /// The members that come to another commit, by the role their files hold.
+    brings: Vec<(RepoPath, PathBuf, Role)>,
 }
 
 impl Came {
@@ -389,7 +389,10 @@ impl Moves<'_> {
             false => draft.switches_otherwise(at, leaves, on, bit, otherwise),
         }
         came.brought.extend(of.room.brought.clone());
-        came.brings |= views.head(vcs, dir)?.id() != to;
+        if views.head(vcs, dir)?.id() != to {
+            let (path, dir) = (of.path.clone(), of.dir.clone());
+            came.brings.push((path, dir, role));
+        }
         let checkout = views.handle(vcs, dir)?;
         let (note, text) = crate::settle::as_settled(checkout.private_dir()?, to, role);
         draft.writes(note.for_a_plan(), Some(Content::Text(Bytes(text))));
@@ -416,6 +419,7 @@ impl Moves<'_> {
         if !came.stay.is_empty() || came.foreign {
             crate::exit_status::something_stays();
         }
+        self.shares(views, &came, ended);
         self.follows(views, &came, ended)?;
         if !came.missing.is_empty() {
             let missing = MemberSelection::only(&came.missing);
@@ -423,10 +427,31 @@ impl Moves<'_> {
         }
         let ready = came.ready + came.missing.len();
         outln!("rwv {verb}: done ({ready} repo(s) ready)");
-        if came.brings {
+        if !came.brings.is_empty() {
             crate::update::says_no_hook_ran(self.ctx, self.project);
         }
         Ok(())
+    }
+
+    /// Share what came with the other checkouts that have the same. Where that can't be,
+    /// each file stands there all the same.
+    fn shares(&self, views: &Views, came: &Came, ended: &Ended) {
+        for (path, dir, role) in &came.brings {
+            let Some(rewrote) = ended.moved.get(&CheckoutAt(dir.clone())) else {
+                continue;
+            };
+            let rewrote: Vec<String> = rewrote.iter().map(TreePath::to_lossy).collect();
+            let fs = &crate::share::Filesystem;
+            match crate::share::reshare(self.vcs, views, dir, *role, &rewrote, fs) {
+                Ok(Some(files)) => outln!("rwv {}: {path}: files {files}", self.verb),
+                Ok(None) => {}
+                Err(why) => eprintln!(
+                    "rwv {}: {path}: failed to share files in {}: {why:#}",
+                    self.verb,
+                    dir.display()
+                ),
+            }
+        }
     }
 
     fn follows(&self, views: &Views, came: &Came, ended: &Ended) -> anyhow::Result<()> {

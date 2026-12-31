@@ -286,6 +286,7 @@ fn a_member_that_stays_on_its_branch_comes_forward_with_it() {
     let said = weave.done(&["branch", "create", "feat", "--at", "ahead"]);
 
     assert_eq!(weave.on(), ["feat", "feat", "main"], "{said}");
+    assert!(said.contains(&format!("{LIB}: files ")), "{said}");
     assert_eq!(git_in(weave.lib(), &["rev-parse", "HEAD"]), pin, "{said}");
 }
 
