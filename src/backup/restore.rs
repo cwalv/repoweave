@@ -10,6 +10,7 @@ use crate::manifest::{Manifest, RepoOperand, Role};
 use crate::open_entries::not_written;
 use crate::parallel::OutputMode;
 use crate::path_spelling::{weave_relative, CanonicalPath};
+use crate::plan::afterwards::By;
 use crate::plan::linked::On;
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Bytes, Commit, Content, Draft, FileAt, HeadAt, LeadsTo, Otherwise};
@@ -77,13 +78,24 @@ impl Place {
             otherwise.comes_to.insert(path.clone(), comes.clone());
         }
         let (at, bit) = (self.at.clone(), self.bit);
-        let is_there = |commit: &CommitId| matches!(head, HeadAt::Lone(_)) && *commit == on;
         let goes_to = restores.whole.as_ref().map(|whole| &whole.commit);
-        if let Some(commit) = goes_to.filter(|commit| !is_there(commit)) {
-            let on = On::None(self.store.clone(), commit.clone());
-            draft.switches_otherwise(at, head, on, bit, otherwise);
-        } else if let (false, Some(on)) = (restores.paths.is_empty(), there(&on)) {
-            draft.brings_otherwise(at, head, on, bit, &[], otherwise);
+        let goes_to = goes_to.filter(|commit| !matches!(head, HeadAt::Lone(_)) || **commit != on);
+        match (goes_to, &head) {
+            // A lone HEAD that stays one isn't left.
+            (Some(commit), HeadAt::Lone(_)) => {
+                if let Some(to) = there(commit) {
+                    draft.brings_otherwise(at, head, to, bit, &[By::Checkout], otherwise);
+                }
+            }
+            (Some(commit), _) => {
+                let on = On::None(self.store.clone(), commit.clone());
+                draft.switches_otherwise(at, head, on, bit, otherwise);
+            }
+            (None, _) => {
+                if let (false, Some(on)) = (restores.paths.is_empty(), there(&on)) {
+                    draft.brings_otherwise(at, head, on, bit, &[], otherwise);
+                }
+            }
         }
         if let Some(whole) = &restores.whole {
             let record = whole.record.clone();
