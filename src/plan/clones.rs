@@ -68,8 +68,8 @@ impl Goes {
     }
 }
 
-/// A clone, or what stands at a root, as it stood when it was asked for, so that whatever is judged
-/// of it after that is judged of no older one.
+/// A clone, or what stands at a root, as it stood when it was asked for, so that
+/// whatever is judged of it after that is judged of no older one.
 #[derive(Debug, Clone)]
 pub struct GoingWhole(pub(super) Goes);
 

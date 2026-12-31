@@ -1,5 +1,6 @@
-//! What stands at a root and is no repository, a folder or a single file, read as a whole. A repository in it is told as one that goes by
-//! itself is, so that a git at work there changes nothing.
+//! What stands at a root and is no repository, a folder or a single file, read as a
+//! whole. A repository in it is told as one that goes by itself is, so that a git at
+//! work there changes nothing.
 
 use super::{
     clone_files, digest, line_of, listed_in, metadata_of, once_git_is_through, plain, read_failed,
