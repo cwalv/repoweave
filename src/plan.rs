@@ -1133,14 +1133,14 @@ impl<C: LeadsTo> Draft<C> {
         self.acts.push((asked, by_hand.to_owned(), only_if));
     }
 
-    /// Have the command go on once the tools have run, with a plan it makes then
-    /// and [names](crate::writer::Typed::goes_on_from) this one in. Where it's cut
-    /// short before that is written, `by_hand` is what a person types.
     fn starts(&mut self, it: Start, by_hand: &str, only_if: Vec<Ground<C>>) {
         self.acts
             .push((Asked::Start(it), by_hand.to_owned(), only_if));
     }
 
+    /// Have the command go on once the tools have run, with a plan it makes then
+    /// and [names](crate::writer::Typed::goes_on_from) this one in. Where it's cut
+    /// short before that is written, `by_hand` is what a person types.
     pub fn goes_on(&mut self, by_hand: &str) {
         let act = (Asked::GoesOn, by_hand.to_owned(), Vec::new());
         self.acts.push(act);

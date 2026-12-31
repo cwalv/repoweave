@@ -77,13 +77,17 @@ fn stop_in(dir: &Path) -> Result<Option<Stop>, VcsError> {
 }
 
 pub(super) fn midst(dir: &Path, looks: &Looks) -> Result<Midst, VcsError> {
+    let untracked = match &looks.untracked {
+        Some(among) if among.is_empty() => "--untracked-files=no",
+        _ => "--untracked-files=all",
+    };
     let args = [
         "status",
         "--porcelain=v2",
         "--branch",
         "-z",
         "--no-renames",
-        "--untracked-files=all",
+        untracked,
         "--ignore-submodules=dirty",
     ];
     let mut midst = Midst {
