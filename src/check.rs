@@ -1835,7 +1835,7 @@ pub(crate) fn finishing_verbs(
             "`{}` finishes it",
             crate::consent_lines::set_aside_edited_drift(checkout)
         ),
-        O::RestoreBackup => "an earlier rwv began it, and this one can't finish it".to_owned(),
+        O::RestoreBackup => "no verb of this rwv finishes it".to_owned(),
         _ => "the verb that began it, run again, finishes it".to_owned(),
     };
     with_abandon(&by, checkout)
@@ -15094,7 +15094,7 @@ mod finishing_verb_tests {
                 O::SetAside,
                 "`rwv doctor --fix --set-aside-edited-drift /ws/github/o/r`",
             ),
-            (O::RestoreBackup, "an earlier rwv began it"),
+            (O::RestoreBackup, "no verb of this rwv finishes it"),
         ] {
             let checkout = std::path::Path::new("/ws/github/o/r");
             let said = finishing_verbs(operation, None, checkout);

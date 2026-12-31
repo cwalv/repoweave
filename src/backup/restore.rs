@@ -220,8 +220,8 @@ pub fn run_restore(
     let name = &BackupName::new(name);
     let here = RestoredIn::of(ctx, operand, name)?;
     if let BackupRestore::Paths { typed_in, .. } = &mut what {
-        let [top, origin] = [&here.place.at.0, origin_dir].map(CanonicalPath::of);
-        let below = origin.as_path().strip_prefix(top.as_path());
+        let [top, typed_at] = [&here.place.at.0, origin_dir].map(CanonicalPath::of);
+        let below = typed_at.as_path().strip_prefix(top.as_path());
         *typed_in = below.ok().map(weave_relative).filter(|it| !it.is_empty());
     }
     let writer = crate::open_entries::writer(ctx.weave_root(), here.repo.vcs.as_ref(), &Unwatched);
@@ -411,7 +411,8 @@ fn unread(it: crate::whose::facts::Unread) -> anyhow::Error {
     )
 }
 
-#[cfg(all(test, unix))]
+#[cfg(unix)]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::writer::on_disk::sample::{git, made};

@@ -62,7 +62,7 @@ const SCOPES: &[Scope] = &[
         file: "check.rs",
         item: Item::TopLevelFn("finishing_verbs"),
         builders: &["rwv("],
-        floor: 11,
+        floor: 10,
     },
     Scope {
         file: "check.rs",

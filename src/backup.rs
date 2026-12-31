@@ -511,7 +511,7 @@ fn held_by(operand: &RepoOperand, name: &str, held: &BackupHeld) -> String {
     let at = held.by.display();
     match &held.state {
         HeldState::Interrupted(Operation::RestoreBackup) => format!(
-            "a restore of restore point {name} by an earlier rwv was cut short in {at}; `{}` ends it",
+            "a restore of restore point {name} was cut short in {at}; `{}` ends it",
             crate::workspace::rwv_line_for(&held.by, "doctor --fix --abandon-interrupted")
         ),
         HeldState::Interrupted(op) => format!(

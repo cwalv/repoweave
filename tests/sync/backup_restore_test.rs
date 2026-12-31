@@ -710,7 +710,6 @@ fn a_whole_restore_keeps_the_commit_that_only_a_detached_head_has() {
 #[cfg(unix)]
 #[test]
 fn a_whole_restore_starts_the_hook_that_a_switch_starts() {
-    use std::os::unix::fs::PermissionsExt;
     let weave = Weave::new();
     let kept = weave.backup_of_edits();
     weave.git(&["reset", "-q", "--hard"]);
@@ -718,8 +717,7 @@ fn a_whole_restore_starts_the_hook_that_a_switch_starts() {
     let hooks = weave.alpha().join(".git/hooks");
     std::fs::create_dir_all(&hooks).unwrap();
     let hook = hooks.join("post-checkout");
-    std::fs::write(&hook, "#!/bin/sh\necho \"$3\" >> .git/hook-ran\n").unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::write_executable(&hook, "#!/bin/sh\necho \"$3\" >> .git/hook-ran\n");
 
     weave.restore(&[&kept]);
     assert_eq!(weave.read(".git/hook-ran"), "");
