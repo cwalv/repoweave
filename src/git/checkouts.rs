@@ -99,6 +99,27 @@ impl ReadsCheckouts for GitVcs {
         Ok(paths.difference(&inside).cloned().collect())
     }
 
+    fn stand_outside(&self, at: &CheckoutAt) -> Result<BTreeMap<TreePath, Tracked>, VcsError> {
+        if !is_sparse(&at.0, &topology::of(&at.0)?.git_dir)? {
+            return Ok(BTreeMap::new());
+        }
+        let is_there = |(path, noted): (TreePath, Noted)| {
+            let entry = noted.entry.filter(|entry| !entry.is_submodule());
+            // What git was told to take for unchanged may be edited all the same.
+            entry.filter(|_| !noted.assumed).map(|entry| (path, entry))
+        };
+        let entries = entries_in(&at.0, None)?.into_iter();
+        let mut stand: BTreeMap<_, _> = entries.filter_map(is_there).collect();
+        let outside = self.left_out(at, &stand.keys().cloned().collect())?;
+        stand.retain(|path, _| outside.contains(path));
+        if !stand.is_empty() {
+            for edited in edited_in(&at.0)? {
+                stand.remove(&edited);
+            }
+        }
+        Ok(stand)
+    }
+
     fn is_partial(&self, store: &StoreAt) -> Result<bool, VcsError> {
         let config = store.0.join("config");
         let text = std::fs::read(&config);
@@ -112,20 +133,40 @@ impl ReadsCheckouts for GitVcs {
         sides: &[Files; 2],
         paths: &BTreeSet<TreePath>,
     ) -> Result<BTreeSet<TreePath>, VcsError> {
-        let [from, to] = sides.each_ref().map(Files::as_str);
+        let mut wanted = paths.clone();
+        wanted.insert(ATTRIBUTES.into());
+        let above = paths.iter().flat_map(TreePath::above);
+        wanted.extend(above.map(|folder| folder.join(ATTRIBUTES.as_bytes())));
+        let mut asked = sides.each_ref().map(Files::as_str).join("\n").into_bytes();
+        asked.extend(b"\n--\n");
+        let ends_a_line = |b: &u8| matches!(b, b'\n' | b'\r');
+        // Git takes one name a line here. By none it looks through all there is.
+        if !wanted
+            .iter()
+            .any(|path| path.as_bytes().iter().any(ends_a_line))
+        {
+            asked.extend(
+                wanted
+                    .iter()
+                    .flat_map(|path| [path.as_bytes(), b"\n"].concat()),
+            );
+        }
         // Asked for a text by its id, git before 2.45 ends at the first it lacks.
-        let args = ["rev-list", "--objects", "--no-walk", "--missing=print"];
-        let told = git(&[&args[..], &[from, to]].concat(), &store.0, &[])?;
+        let args = [
+            "--literal-pathspecs",
+            "rev-list",
+            "--objects",
+            "--no-walk",
+            "--missing=print",
+            "--stdin",
+        ];
+        let told = git(&args, &store.0, &asked)?;
         let lines = told.split(|b| *b == b'\n');
         let missing: BTreeSet<&[u8]> = lines.filter_map(|line| line.strip_prefix(b"?")).collect();
         let mut lacks = BTreeSet::new();
         if missing.is_empty() {
             return Ok(lacks);
         }
-        let mut wanted = paths.clone();
-        wanted.insert(ATTRIBUTES.into());
-        let above = paths.iter().flat_map(TreePath::above);
-        wanted.extend(above.map(|folder| folder.join(ATTRIBUTES.as_bytes())));
         for side in sides {
             let has = files_of(store, side, |path| wanted.contains(path))?;
             let is_missing = |of: &Tracked| missing.contains(of.id.as_bytes());

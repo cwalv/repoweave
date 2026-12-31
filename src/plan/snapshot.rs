@@ -596,6 +596,17 @@ impl<'w> Snapshot<'w> {
         left_out
     }
 
+    /// The files that stand unchanged in the checkout at `at` though its rules leave
+    /// them out. It isn't noted as asked: those that a plan takes are looked at with
+    /// its other paths.
+    pub(super) fn stand_outside(
+        &self,
+        at: &CheckoutAt,
+    ) -> Result<BTreeMap<TreePath, Tracked>, Unread> {
+        let stand = self.sources.files.stand_outside(at);
+        stand.map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(format!("{e:#}"))))
+    }
+
     /// Those of `paths` that the VCS has in the checkout at `at`, as far as that can be
     /// told. It isn't noted as asked.
     pub(super) fn tracked(
@@ -658,7 +669,8 @@ impl<'w> Snapshot<'w> {
             more => format!(", nor {more} more"),
         };
         let [from, to] = sides.each_ref().map(Files::as_str);
-        let fetches = match paths.contains_key(first) {
+        let changes = |[from, to]: &[Place; 2]| from.index() != to.index();
+        let fetches = match paths.get(first).is_some_and(changes) {
             true => format!("diff --stat {from} {to}"),
             // One that doesn't change is in no diff.
             false => {

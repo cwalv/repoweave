@@ -255,6 +255,10 @@ pub trait ReadsCheckouts {
         paths: &BTreeSet<TreePath>,
     ) -> Result<BTreeSet<TreePath>, VcsError>;
 
+    /// The files that stand in the checkout at `at` as its commit has them, though its
+    /// rules leave them out.
+    fn stand_outside(&self, at: &CheckoutAt) -> Result<BTreeMap<TreePath, Tracked>, VcsError>;
+
     /// Whether `store` was cloned without some of the texts.
     fn is_partial(&self, store: &StoreAt) -> Result<bool, VcsError>;
 

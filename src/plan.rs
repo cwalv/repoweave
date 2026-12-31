@@ -1877,13 +1877,22 @@ fn taken_there<C: LeadsTo>(
     otherwise: &Otherwise,
 ) -> Result<Result<OfCheckout<C>, String>, Unread> {
     let ends: [Commit; 2] = [&from, &to].map(|on| on.commit.clone().into());
-    let paths = match asking.places(store, ends.each_ref().map(Commit::files), otherwise)? {
+    let mut paths = match asking.places(store, ends.each_ref().map(Commit::files), otherwise)? {
         Ok(places) => places,
         Err(why) => return Ok(Err(why)),
     };
     let leads_back = otherwise.leads_back();
     if leads_back && asking.midst(&at, &Looks::AT_NONE)?.stop != otherwise.ends {
         return Ok(Err("what is stopped in it isn't what it was".to_owned()));
+    }
+    // Git goes by the rules at every path as it comes to another commit, but not as
+    // it makes one or writes a file by its name. A way back puts there what stood.
+    let comes_on = matches!(&ends, [from, to @ Commit::There(_)] if from != to);
+    if comes_on && !leads_back {
+        for (path, is) in asking.stand_outside(&at)? {
+            let is = Place::Committed(Some(is));
+            paths.entry(path).or_insert_with(|| [is.clone(), is]);
+        }
     }
     let paths = match as_they_stand(asking, &at, store, paths, leads_back)? {
         Ok(paths) => paths,

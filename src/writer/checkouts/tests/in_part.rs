@@ -4,8 +4,9 @@
 mod tests {
     use super::super::*;
     use crate::plan::linked::{NewCheckout, On};
-    use crate::vcs::OnDisk;
+    use crate::vcs::{Files, OnDisk};
     use crate::writer::on_disk::sample::copy;
+    use std::collections::BTreeSet;
 
     const FROM: [(&str, &[u8]); 3] = [("in/a", b"one\n"), ("out/x", b"x\n"), ("top", b"top\n")];
 
@@ -166,30 +167,93 @@ mod tests {
         }
     }
 
+    /// Held against what git makes of the same, at paths that change and at others.
     #[test]
-    fn an_unchanged_file_outside_goes_where_its_path_changes_and_an_undo_brings_it_back() {
+    fn unchanged_files_outside_go_as_with_git_and_an_undo_brings_them_back() {
         for rules in RULES {
-            let (_dir, weave) = made();
-            let (at, to) = between_all(&weave);
-            sparse(&at.0, rules);
-            has_every_file(&at.0);
-            let before = (files(&at.0), entries(&at.0));
-            brought(&weave, &at, &to);
-            assert_eq!(status(&at.0), "", "{rules:?}");
-            let has = files(&at.0);
-            for gone in ["out/x", "out/goes", "out/deep/new"] {
-                assert!(!has.contains_key(Path::new(gone)), "{rules:?}: {gone}");
+            for is_edited in [false, true] {
+                let (_dir, weave) = made();
+                let (at, to) = between_all(&weave);
+                sparse(&at.0, rules);
+                has_every_file(&at.0);
+                write(&at.0, &[("out/theirs", b"theirs\n")]);
+                if is_edited {
+                    write(&at.0, &[("out/stays", b"mine\n")]);
+                }
+                let by_git = weave.dir.join("by-git");
+                copy(&at.0, &by_git);
+                git(&by_git, &["merge", "-q", "--ff-only", to.as_str()]);
+
+                let before = (files(&at.0), entries(&at.0), status(&at.0));
+                brought(&weave, &at, &to);
+                let of = format!("{rules:?}, {is_edited}");
+                assert_eq!(files(&at.0), files(&by_git), "{of}");
+                assert_eq!(entries(&at.0), entries(&by_git), "{of}");
+                assert_eq!(status(&at.0), status(&by_git), "{of}");
+                let left = below(&at.0.join("out")).len();
+                assert_eq!(left, 1 + usize::from(is_edited), "{of}");
+
+                undo(&weave);
+                let is = (files(&at.0), entries(&at.0), status(&at.0));
+                assert_eq!(is, before, "{of}");
             }
-            for stays in ["out/stays", "far/deep/stays"] {
-                assert_eq!(has[Path::new(stays)], "stays\n", "{rules:?}");
-            }
-            let marked = marks(&at.0);
-            assert!(marked.contains("S out/deep/new\n"), "{marked}");
-            assert!(marked.contains("S out/x"), "{marked}");
-            undo(&weave);
-            assert_eq!((files(&at.0), entries(&at.0)), before, "{rules:?}");
-            assert_eq!(status(&at.0), "", "{rules:?}");
         }
+    }
+
+    #[test]
+    fn a_text_written_by_its_name_leaves_the_files_outside_where_they_are() {
+        let (_dir, weave) = made();
+        let (at, _) = between_all(&weave);
+        sparse(&at.0, RULES[0]);
+        has_every_file(&at.0);
+        let own = CommitId::parse(&git(&at.0, &["rev-parse", "HEAD"])).unwrap();
+        let text = Tracked {
+            mode: "100644".to_owned(),
+            id: git(&at.0, &["rev-parse", "HEAD:top"]),
+        };
+        let stands = crate::vcs::Stands::alike(Some(text));
+        let otherwise = Otherwise {
+            comes_to: [("in/named".into(), stands)].into(),
+            ..Otherwise::default()
+        };
+        let mut before = files(&at.0);
+        let Planned::Plan(plan) = plan_otherwise(&weave, &at, &own, &otherwise) else {
+            panic!("no plan");
+        };
+        let went = weave.writer().write(&plan, &weave.typed("write")).this;
+        went.unwrap();
+        before.insert("in/named".into(), "top\n".to_owned());
+        assert_eq!(files(&at.0), before);
+        assert!(!marks(&at.0).contains("S "));
+    }
+
+    #[test]
+    fn what_a_clone_lacks_is_told_of_a_commit_a_tree_and_any_name() {
+        let (_dir, weave) = made();
+        let names = ["in/a", "-- out"];
+        #[cfg(unix)]
+        let names = [&names[..], &["in/[a]*", "a\"b", "two\nlines"]].concat();
+        let from: Vec<_> = names.iter().map(|name| (*name, name.as_bytes())).collect();
+        let b = weave.dir.join("b");
+        write(&b, &from);
+        git(&b, &["add", "-A"]);
+        git(&b, &["commit", "-q", "-m", "all"]);
+        let of = |what: &str| git(&b, &["rev-parse", what]);
+        let commit = Files::Of(CommitId::parse(&of("HEAD")).unwrap());
+        let tree = Files::Planned(crate::vcs::TreeId::from_object_name(&of("HEAD^{tree}")));
+        promised(&b, &weave.dir.join("nowhere"), &weave.dir.join("told"));
+        for name in &names {
+            lose(&b, &of(&format!("HEAD:{name}")));
+        }
+        for side in [commit, tree] {
+            for name in &names {
+                let paths: BTreeSet<TreePath> = [TreePath::from(*name)].into();
+                let sides = [side.clone(), side.clone()];
+                let lacks = crate::git::checkouts().lacks_for(&weave.store("b"), &sides, &paths);
+                assert_eq!(lacks.unwrap(), paths, "{side:?}");
+            }
+        }
+        assert!(!weave.dir.join("told").exists());
     }
 
     #[test]
