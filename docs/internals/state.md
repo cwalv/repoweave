@@ -107,8 +107,7 @@ stands, that alone says what becomes of it all. A note that can't be read is nam
 and left, and one of another root, as a copy of a weave has it, is removed and
 nothing with it.
 
-A run has ended once a store keeps its entry (`refs/rwv/entries/log`, below), on or
-back. One whose plan changes nothing in a store, such as a run that writes links and
+A run has ended once a store keeps its entry, on or back. One whose plan changes nothing in a store, such as a run that writes links and
 generated files alone, is kept in none, so a project in no repository needs none for
 it: there the entry's own file says that the run has ended, before anything that lies
 aside goes, and then it's removed. Whoever finds it after a kill in between removes it
