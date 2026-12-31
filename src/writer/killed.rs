@@ -512,6 +512,7 @@ mod tests {
                     | Change::Checkout(_)
                     | Change::Clone(_)
                     | Change::Linked(_)
+                    | Change::Record(_)
                     | Change::Bits(_) => None,
                 };
                 let lies = |of: &str| {
@@ -1137,7 +1138,7 @@ mod tests {
             Change::Linked(_) => was_put,
             Change::File(_) | Change::Part(_) => moved || sides[theirs] == Side::To,
             // What stands in none of its places closes no way.
-            Change::Clone(_) | Change::Bits(_) => true,
+            Change::Clone(_) | Change::Record(_) | Change::Bits(_) => true,
         }
     }
 
@@ -1211,7 +1212,7 @@ mod tests {
         each_by_itself!(
             Ref in refs, File in files, Checkout in checkouts, Config in configs,
             Region in regions, Folder in folders_at_a_root, Clone in clones, Linked in linked,
-            Bits in write_bits
+            Record in records, Bits in write_bits
         );
 
         #[test]
@@ -1449,7 +1450,7 @@ mod tests {
             Config in configs: (a b c d), Excluded in excluded_lines: (a b c),
             Region in regions: (a), Folder in folders_at_a_root: (a b),
             Clone in clones: (a b c d e f),
-            Linked in linked: (a b c d), Bits in write_bits: (a b)
+            Linked in linked: (a b c d), Record in records: (a), Bits in write_bits: (a b)
         );
 
         #[test]
@@ -2483,6 +2484,7 @@ mod tests {
                     Change::Checkout(it) => it.store().0 == b,
                     Change::Bits(it) => it.store.0 == b,
                     Change::Linked(it) => it.store.0 == b,
+                    Change::Record(it) => it.store.0 == b,
                     Change::File(_) | Change::Clone(_) => false,
                 };
                 let rest: Vec<Change> = case

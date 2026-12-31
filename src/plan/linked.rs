@@ -270,16 +270,10 @@ pub(super) fn made(
     };
     let mut left = Vec::new();
     if let Some(gone) = &gone {
-        if let Some(why) = &gone.stays {
-            return Ok(Err(format!("its folder is gone, and of {at}: {why}")));
+        match super::records::said_of(&at, gone) {
+            Ok(said) => left.extend(said),
+            Err(why) => return Ok(Err(why)),
         }
-        left.extend(gone.keeps.as_ref().map(|keeps| Left {
-            thing: Thing::Checkout(at.clone()),
-            why: format!(
-                "its folder was gone, and only its old record led to {keeps}; that is in a restore \
-                 point now, which `rwv restore-point list` shows"
-            ),
-        }));
     }
     let to = OnCommit {
         branch: new.on.branch().map(|at| at.branch.clone()),

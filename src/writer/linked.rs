@@ -15,9 +15,7 @@ use crate::plan::snapshot::checkout_named;
 use crate::plan::{Change, Left};
 use crate::share::FilePlacement;
 use crate::tree_path::TreePath;
-use crate::vcs::{
-    AtCheckout, OnCommit, Outputs, RefMove, StoreSeen, VcsError, Which, WritesCheckouts,
-};
+use crate::vcs::{OnCommit, Outputs, RefMove, StoreSeen, VcsError, Which, WritesCheckouts};
 use crate::whose::change::{CheckoutAt, PathAt, RefAt, StoreAt, Thing};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -38,6 +36,7 @@ pub(super) fn linked_of(change: &Change) -> Option<&OfLinked> {
         | Change::Checkout(_)
         | Change::Part(_)
         | Change::Clone(_)
+        | Change::Record(_)
         | Change::Bits(_) => None,
     }
 }
@@ -259,25 +258,6 @@ impl Run<'_, '_> {
             if let Some(waits) = waits {
                 let holds = self.writer.untouched.holds(waits);
                 it.holds = Some(holds.map_err(failed)?);
-            }
-        }
-        Ok(())
-    }
-
-    /// Have a restore point keep what only the records of checkouts that are gone
-    /// lead to, which new ones take the place of.
-    pub(super) fn keep_what_is_gone(&self, entry: &Entry) -> Result<(), String> {
-        let (files, untouched) = (self.writer.files, self.writer.untouched);
-        let linked = entry.changes.iter().filter_map(linked_of);
-        for it in linked.filter(|it| it.gone.is_some()) {
-            let found = untouched.checkout_at(&it.sides.at, &it.store, &BTreeSet::new());
-            let found = found.map_err(failed)?;
-            if matches!(found, AtCheckout::Nothing(Some(gone)) if gone.keeps.is_some()) {
-                self.effects
-                    .make("keep what a checkout that is gone left", |by| {
-                        files.keep_of_gone(by, &it.store, &it.sides.at)
-                    })
-                    .map_err(failed)?;
             }
         }
         Ok(())
@@ -590,20 +570,16 @@ impl Run<'_, '_> {
                 rest.push(Rest::Fill(it));
             }
         }
+        rest.extend(self.records_that_go(entry).into_iter().map(Rest::Forget));
         rest
     }
 
     /// The record of the one that stood there before, as long as it isn't that of
     /// the one that stands there.
     fn record_left(&self, it: &OfLinked) -> Option<PathBuf> {
-        let gone = it.gone.as_ref()?;
-        let lock = self.writer.untouched.lock_of(&it.store, gone);
-        let record = lock.parent()?.to_path_buf();
+        let record = self.record_at(&it.store, it.gone.as_ref()?, &it.sides.at)?;
         let own = self.writer.untouched.record_of(&it.sides.at.0).ok()??;
-        let is_another = CanonicalPath::of(&own) != CanonicalPath::of(&record);
-        let leads = self.writer.untouched.recorded_at(&it.store, gone).ok()??;
-        let leads_here = CanonicalPath::of(&leads) == CanonicalPath::of(&it.sides.at.0);
-        (is_another && leads_here).then_some(record)
+        (CanonicalPath::of(&own) != CanonicalPath::of(&record)).then_some(record)
     }
 
     /// Whole, and with something in it that nobody had when it was taken away. It's the

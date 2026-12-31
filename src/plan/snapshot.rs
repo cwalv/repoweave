@@ -1013,6 +1013,7 @@ impl<'w> Snapshot<'w> {
                 }
                 Change::Clone(it) => after.clones_by_plan.push(it.clone()),
                 Change::Linked(it) => after.linked_by_plan.push(CanonicalPath::of(&it.sides.at.0)),
+                Change::Record(it) => after.linked_by_plan.push(CanonicalPath::of(&it.at.0)),
                 Change::Bits(_) => {}
             }
             after.by_plan.insert(change.thing());
@@ -1185,7 +1186,9 @@ impl Relied {
     /// checkout, which are looked at as they stand then.
     pub(super) fn where_it_leads(change: &Change) -> Vec<Self> {
         match change {
-            Change::Clone(_) | Change::Linked(_) | Change::Bits(_) => Vec::new(),
+            Change::Clone(_) | Change::Linked(_) | Change::Record(_) | Change::Bits(_) => {
+                Vec::new()
+            }
             Change::Ref(it) => {
                 let tip = it.to.clone().map(Commit::There);
                 vec![Self::Tip(it.at.clone(), Answer(Ok(tip)))]

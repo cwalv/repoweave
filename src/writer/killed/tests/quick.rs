@@ -121,6 +121,11 @@ mod tests {
     }
 
     #[test]
+    fn a_record_of_a_gone_checkout_killed_at_a_few_effects_ends_on_one_side() {
+        of_the_kind(Kind::Record);
+    }
+
+    #[test]
     fn a_linked_checkout_killed_at_a_few_effects_ends_on_one_side() {
         of_the_kind(Kind::Linked);
     }

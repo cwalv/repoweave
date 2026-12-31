@@ -14,6 +14,7 @@ pub(crate) mod sample {
     use crate::plan::clones::{Is, OfClone};
     use crate::plan::linked::{NewCheckout, OfLinked, On};
     use crate::plan::part::{OfPart, PartAt};
+    use crate::plan::records::OfRecord;
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{
         planned, Between, Bytes, Change, Content, Draft, FileAt, HeadAt, LeadsTo, OfCheckout, Plan,
@@ -65,6 +66,7 @@ pub(crate) mod sample {
         Folder: Change::Clone(OfClone { is: Is::Folder(_), .. }),
         Clone: Change::Clone(_),
         Linked: Change::Linked(_),
+        Record: Change::Record(_),
         Bits: Change::Bits(_),
     );
     kinds!(
@@ -321,15 +323,23 @@ next = 0
         }
 
         /// Branches of clone "b", each with the place of its checkout.
-        const LINKED: [(&'static str, &'static str); 2] =
-            [("leaves", "leaves"), ("again", "seat/deep/again")];
+        const LINKED: [(&'static str, &'static str); 3] = [
+            ("leaves", "leaves"),
+            ("again", "seat/deep/again"),
+            ("by-hand", Self::BY_HAND),
+        ];
+
+        /// Where a checkout stood whose folder somebody removed, with what only the
+        /// record leads to.
+        const BY_HAND: &'static str = "by-hand";
+        const ONLY_THERE: &'static str = "only in the record";
 
         /// One that only some tests make, in a root that goes. Its record has the name of
         /// its folder.
         pub(crate) const IN_A_ROOT: (&'static str, &'static str) =
             ("in-root", "seat-of-its-own/github/one/in-root");
 
-        /// A checkout that goes, one whose folder is gone, and a branch no checkout
+        /// A checkout that goes, two whose folder is gone, and a branch no checkout
         /// is on.
         fn make_linked(&self, clone: &Path) {
             for (name, at) in Self::LINKED {
@@ -341,6 +351,10 @@ next = 0
             }
             self.make_output("leaves", Self::OUTPUTS[0]);
             std::fs::remove_dir_all(self.dir.join("seat/deep")).unwrap();
+            let by_hand = self.dir.join(Self::BY_HAND);
+            std::fs::write(by_hand.join("staged"), Self::ONLY_THERE).unwrap();
+            git(&by_hand, &["add", "staged"]);
+            std::fs::remove_dir_all(by_hand).unwrap();
             git(clone, &["branch", "joins", "refs/x/three"]);
         }
 
@@ -1066,6 +1080,12 @@ next = 0
                         );
                         draft.takes_checkout_away(goes.unwrap());
                     }
+                    Kind::Record => {
+                        let at = CheckoutAt(self.dir.join(Self::BY_HAND));
+                        let now = self.writer().snapshot();
+                        let goes = now.record_that_goes(&at, &self.store("b"));
+                        draft.takes_record_away(goes.unwrap());
+                    }
                     Kind::Bits => {
                         let at = CheckoutAt(self.dir.join("c"));
                         draft.has_files(at, self.store("c"), WriteBit::ReadOnly);
@@ -1290,10 +1310,13 @@ next = 0
                     std::fs::rename(saved, it.sides.at.0.join("f")).unwrap();
                     true
                 }
-                Change::Linked(it) => {
-                    let at = &it.sides.at.0;
-                    std::fs::create_dir_all(at).unwrap();
-                    std::fs::write(at.join("theirs"), "a person's").unwrap();
+                Change::Linked(OfLinked {
+                    sides: Between { at, .. },
+                    ..
+                })
+                | Change::Record(OfRecord { at, .. }) => {
+                    std::fs::create_dir_all(&at.0).unwrap();
+                    std::fs::write(at.0.join("theirs"), "a person's").unwrap();
                     true
                 }
                 Change::Clone(it) => {
@@ -1307,6 +1330,26 @@ next = 0
                     std::fs::write(at.join("theirs"), "a person's").unwrap();
                     true
                 }
+            }
+        }
+
+        /// Gone only where a restore point has what nothing else led to.
+        fn side_of_record(&self, it: &OfRecord) -> Side {
+            if let Ok(theirs) = std::fs::read_to_string(it.at.0.join("theirs")) {
+                return Side::Neither(Some(theirs));
+            }
+            if it.store.0.join("worktrees").join(&it.id).is_dir() {
+                return Side::From;
+            }
+            let points = ["rev-list", "--objects", "--glob=refs/rwv/backup"];
+            let points = git(&it.store.0, &points);
+            let mut names = points.lines().filter_map(|line| line.split_once(' '));
+            let is_kept = |(id, name): (&str, &str)| {
+                name == "staged" && git(&it.store.0, &["cat-file", "blob", id]) == Self::ONLY_THERE
+            };
+            match names.any(is_kept) {
+                true => Side::To,
+                false => Side::Neither(None),
             }
         }
 
@@ -1476,6 +1519,7 @@ next = 0
                     Change::Clone(it) if it.is.store().is_some() => return self.side_of_walks(it),
                     Change::Clone(it) => return self.side_of_clone(it),
                     Change::Linked(it) => return self.side_of_linked(it, None),
+                    Change::Record(it) => return self.side_of_record(it),
                     Change::Bits(it) => {
                         let name = if it.sides.at == self.member() {
                             "stays"
@@ -1859,6 +1903,7 @@ next = 0
         let is_for_good = |change: &Change| match change {
             Change::Clone(it) => it.is_taken_away(),
             Change::File(it) => it.sides.from.as_ref().is_some_and(Content::is_by_digest),
+            Change::Record(_) => true,
             _ => false,
         };
         let back = changes.iter().filter(|change| !is_for_good(change));

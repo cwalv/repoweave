@@ -33,6 +33,7 @@ pub(crate) mod on_disk;
 #[cfg(test)]
 mod outputs;
 mod part;
+mod records;
 #[cfg(test)]
 mod root_goes;
 mod starts;
@@ -418,6 +419,8 @@ impl Entry {
                 Change::Part(it) => pieces.push(Piece::Part(it.clone())),
                 Change::Clone(it) => pieces.push(Piece::Clone(it.clone())),
                 Change::Linked(it) => pieces.push(Piece::Linked(it.clone())),
+                // Nothing of it goes before the entry has ended.
+                Change::Record(_) => {}
                 Change::Bits(it) => {
                     pieces.push(Piece::Bits(OfRest::beside(it, &self.changes)));
                 }
@@ -532,6 +535,7 @@ impl<'a> Writer<'a> {
                 },
                 Change::Bits(it) => self.store_out_of_reach(entry, &it.store.0),
                 Change::Linked(it) => self.store_out_of_reach(entry, &it.store.0),
+                Change::Record(it) => self.store_out_of_reach(entry, &it.store.0),
                 Change::Clone(it) => self.clone_out_of_reach(entry, it),
             };
             match why {
@@ -875,6 +879,7 @@ fn store_of(change: &Change) -> Option<&StoreAt> {
         // One that comes is held with its clone.
         Change::Linked(it) => it.waits_in.is_none().then_some(&it.store),
         Change::Clone(it) => it.is.store(),
+        Change::Record(it) => Some(&it.store),
         Change::File(_) => None,
     }
 }
@@ -887,6 +892,7 @@ fn file_of(change: &Change) -> Option<&OfFile> {
         | Change::Part(_)
         | Change::Clone(_)
         | Change::Linked(_)
+        | Change::Record(_)
         | Change::Bits(_) => None,
     }
 }
@@ -899,6 +905,7 @@ fn checkout_of(change: &Change) -> Option<&OfCheckout> {
         | Change::Part(_)
         | Change::Clone(_)
         | Change::Linked(_)
+        | Change::Record(_)
         | Change::Bits(_) => None,
     }
 }
@@ -911,6 +918,7 @@ fn part_of(change: &Change) -> Option<&OfPart> {
         | Change::Checkout(_)
         | Change::Clone(_)
         | Change::Linked(_)
+        | Change::Record(_)
         | Change::Bits(_) => None,
     }
 }
@@ -1240,6 +1248,7 @@ impl Run<'_, '_> {
                 _ => {}
             }
         }
+        self.clear_folders_of_records(entry);
         let pieces = entry.pieces();
         let parts = pieces.iter().enumerate();
         let parts = parts.filter_map(|(n, piece)| match piece {
@@ -2515,7 +2524,9 @@ fn ended(entry: &Entry, kept: Result<Option<StoreAt>, String>) -> Ended {
         kept,
         file_stays: None,
         still_aside: Vec::new(),
-        left: folders::roots_that_stay(entry),
+        left: (folders::roots_that_stay(entry).into_iter())
+            .chain(records::that_stay(entry))
+            .collect(),
         afterwards: Vec::new(),
         placed: BTreeMap::new(),
         moved: BTreeMap::new(),

@@ -27,6 +27,7 @@ pub(super) fn clone_of(change: &Change) -> Option<&OfClone> {
         | Change::Checkout(_)
         | Change::Part(_)
         | Change::Linked(_)
+        | Change::Record(_)
         | Change::Bits(_) => None,
     }
 }

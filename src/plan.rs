@@ -9,6 +9,7 @@ pub mod clones;
 pub mod linked;
 pub mod operation;
 pub mod part;
+pub mod records;
 pub mod region;
 mod roots;
 pub mod snapshot;
@@ -181,6 +182,8 @@ pub enum Change<C = CommitId> {
     Clone(OfClone),
     /// A checkout linked to a store that is made or taken away.
     Linked(OfLinked),
+    /// What a store has of a checkout whose folder is gone, which goes.
+    Record(records::OfRecord),
     Bits(OfBits),
 }
 
@@ -917,6 +920,7 @@ impl<C> Change<C> {
             Self::Part(it) => it.sides.at.thing(),
             Self::Clone(it) => it.thing(),
             Self::Linked(it) => it.thing(),
+            Self::Record(it) => it.thing(),
             Self::Bits(it) => it.thing(),
         }
     }
@@ -981,6 +985,7 @@ impl Change {
             }),
             Self::Clone(it) => Self::Clone(it.reversed()),
             Self::Linked(it) => Self::Linked(it.reversed()),
+            Self::Record(it) => Self::Record(it),
             Self::Bits(it) => Self::Bits(it.reversed()),
         }
     }
@@ -1102,6 +1107,7 @@ enum Leads<C> {
     Linked(Linking),
     Bits(CheckoutAt, StoreAt, WriteBit),
     Root(RootAt),
+    Record(records::GoingRecord),
 }
 
 /// An act without where the branch it is of stands.
@@ -1273,6 +1279,11 @@ impl<C: LeadsTo> Draft<C> {
             outputs: BTreeSet::new(),
             to: Some(to.0),
         }));
+    }
+
+    /// Have a store forget a checkout whose folder is gone.
+    pub fn takes_record_away(&mut self, goes: records::GoingRecord) {
+        self.leads.push(Leads::Record(goes));
     }
 
     /// Have the clone or the folder deleted, once [`judge`](crate::whose::judge) has
@@ -1490,6 +1501,13 @@ fn following<C: LeadsTo>(
                 }
                 Err(why) => return Ok(Planned::Refused(why)),
             },
+            Leads::Record(goes) => match records::made(asking, goes)? {
+                Ok((it, named)) => {
+                    left.extend(named);
+                    (Change::Record(it), false)
+                }
+                Err(why) => return Ok(Planned::Refused(why)),
+            },
             Leads::Linked(linking) => match linked::made(asking, &linking, &clones)? {
                 Ok((it, named)) => {
                     left.extend(named);
@@ -1519,6 +1537,7 @@ fn following<C: LeadsTo>(
                 let is_free = branch.is_none_or(|at| made_for.contains(&at) || refs.insert(at));
                 files.insert(it.sides.at.0.clone()) && is_free
             }
+            Change::Record(it) => files.insert(it.at.0.clone()),
             Change::Bits(_) => unreachable!("it's made once all else is known"),
             Change::Clone(it) => {
                 let mut places = it.places().map(snapshot::place_of);
@@ -2136,6 +2155,7 @@ fn clash<C: LeadsTo>(
             }
             Change::Checkout(other) => it.has(&other.at.0) || it.has(&other.store().0),
             Change::Bits(other) => it.has(&other.sides.at.0) || it.has(&other.store.0),
+            Change::Record(other) => it.meets(&other.at.0) || it.has(&other.store.0),
         });
         if let Some((_, other)) = meets.next() {
             let (one, other) = (change.thing(), other.thing());
@@ -2145,15 +2165,20 @@ fn clash<C: LeadsTo>(
         }
     }
     for (n, change) in changes.iter().enumerate() {
-        let Change::Linked(it) = change else { continue };
+        let meets_it = |at: &Path| match change {
+            Change::Linked(it) => it.meets(at),
+            Change::Record(it) => it.meets(at),
+            _ => false,
+        };
         let others = changes.iter().enumerate().filter(|(other, _)| *other != n);
         let mut meets = others.filter(|(_, other)| match other {
             Change::Ref(_) | Change::Clone(_) => false,
-            Change::File(other) => it.meets(&other.sides.at.path()),
-            Change::Part(other) => it.meets(&other.sides.at.file()),
-            Change::Checkout(other) => it.meets(&other.at.0),
-            Change::Bits(other) => it.meets(&other.sides.at.0),
-            Change::Linked(other) => it.meets(&other.sides.at.0),
+            Change::File(other) => meets_it(&other.sides.at.path()),
+            Change::Part(other) => meets_it(&other.sides.at.file()),
+            Change::Checkout(other) => meets_it(&other.at.0),
+            Change::Bits(other) => meets_it(&other.sides.at.0),
+            Change::Linked(other) => meets_it(&other.sides.at.0),
+            Change::Record(other) => meets_it(&other.at.0),
         });
         if let Some((_, other)) = meets.next() {
             let (one, other) = (change.thing(), other.thing());
@@ -2178,6 +2203,7 @@ fn clash<C: LeadsTo>(
             | Change::Part(_)
             | Change::Clone(_)
             | Change::Linked(_)
+            | Change::Record(_)
             | Change::Bits(_) => {}
         }
     }
@@ -2221,6 +2247,7 @@ fn beside_what_is_brought<C>(changes: &[Change<C>]) -> Option<String> {
             | Change::Checkout(_)
             | Change::Clone(_)
             | Change::Linked(_)
+            | Change::Record(_)
             | Change::Bits(_) => {
                 return None;
             }
@@ -2254,7 +2281,11 @@ fn beside_bits<C>(changes: &[Change<C>]) -> Option<String> {
             Change::File(it) => is_in(it.sides.at.path()),
             Change::Part(it) => is_in(it.sides.at.file()),
             Change::Checkout(other) => other.at.0 == *at && other.bit != it.sides.to,
-            Change::Ref(_) | Change::Clone(_) | Change::Linked(_) | Change::Bits(_) => false,
+            Change::Ref(_)
+            | Change::Clone(_)
+            | Change::Linked(_)
+            | Change::Record(_)
+            | Change::Bits(_) => false,
         };
         let other = changes.iter().find(meets)?.thing();
         Some(format!(
@@ -2371,6 +2402,14 @@ pub fn taking_back(
                         why,
                     }),
                 }
+                continue;
+            }
+            Change::Record(_) => {
+                left.push(Left {
+                    thing: change.thing(),
+                    why: "its folder was gone already, so there is nothing to bring back"
+                        .to_owned(),
+                });
                 continue;
             }
             Change::Linked(it) => {
@@ -2634,6 +2673,7 @@ impl Plan<Commit> {
                 Change::Part(it) => Change::Part(it),
                 Change::Clone(it) => Change::Clone(it),
                 Change::Linked(it) => Change::Linked(it),
+                Change::Record(it) => Change::Record(it),
                 Change::Bits(it) => Change::Bits(it),
             });
         }
@@ -2804,6 +2844,7 @@ impl<C: LeadsTo> Change<C> {
             }
             Self::Part(it) => (texts(&it.sides.from), texts(&it.sides.to)),
             Self::Clone(it) => it.said(),
+            Self::Record(it) => it.said(),
             Self::Linked(it) => it.said(),
             Self::Bits(it) => it.said(),
         }

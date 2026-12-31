@@ -16,6 +16,7 @@ fn places<C>(change: &Change<C>) -> Vec<PathBuf> {
         Change::Clone(it) => it.places().map(Path::to_path_buf).collect(),
         Change::Linked(it) => vec![it.sides.at.0.clone()],
         Change::Bits(it) => vec![it.sides.at.0.clone()],
+        Change::Record(it) => vec![it.at.0.clone()],
     }
 }
 
@@ -25,6 +26,7 @@ fn takes_along<C>(change: &mut Change<C>) -> Option<&mut Vec<PathBuf>> {
         Change::File(it) if it.sides.to.is_none() => Some(&mut it.makes),
         Change::Clone(it) if it.is_taken_away() => Some(&mut it.makes),
         Change::Linked(it) if it.is_taken_away() => Some(&mut it.makes),
+        Change::Record(it) => Some(&mut it.makes),
         _ => None,
     }
 }
@@ -36,6 +38,7 @@ impl<C> Change<C> {
             Self::File(it) if it.sides.to.is_none() => (&it.makes, it.folders),
             Self::Clone(it) if it.is_taken_away() => (&it.makes, it.folders),
             Self::Linked(it) if it.is_taken_away() => (&it.makes, it.folders),
+            Self::Record(it) => (&it.makes, None),
             _ => return None,
         };
         // Of a made one that is taken back those that came with it go, and no root.

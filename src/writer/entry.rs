@@ -11,6 +11,7 @@ use crate::plan::bits::OfBits;
 use crate::plan::clones::{Is, OfClone};
 use crate::plan::linked::OfLinked;
 use crate::plan::part::{FileThen, OfPart, PartAt};
+use crate::plan::records::OfRecord;
 use crate::plan::region::EitherOf;
 use crate::plan::{Between, Bytes, Change, Content, FileAt, OfCheckout, OfFile};
 use crate::state_file::OwnFile;
@@ -274,6 +275,12 @@ enum Spelled {
         holds: Option<AllInIt>,
         gone: Option<String>,
     },
+    GoneRecord {
+        checkout: PathBuf,
+        store: PathBuf,
+        record: String,
+        makes: Vec<PathBuf>,
+    },
     WriteBits {
         checkout: PathBuf,
         store: PathBuf,
@@ -439,6 +446,14 @@ impl From<Change> for Spelled {
                     gone,
                 };
             }
+            Change::Record(it) => {
+                return Self::GoneRecord {
+                    checkout: it.at.0,
+                    store: it.store.0,
+                    record: it.id,
+                    makes: it.makes,
+                };
+            }
             Change::Bits(it) => {
                 return Self::WriteBits {
                     checkout: it.sides.at.0,
@@ -575,6 +590,19 @@ impl From<Spelled> for Change {
                 return Self::Bits(OfBits {
                     sides: Between { at, from, to },
                     store: StoreAt(store),
+                });
+            }
+            Spelled::GoneRecord {
+                checkout,
+                store,
+                record,
+                makes,
+            } => {
+                return Self::Record(OfRecord {
+                    at: CheckoutAt(checkout),
+                    store: StoreAt(store),
+                    id: record,
+                    makes,
                 });
             }
             Spelled::LinkedCheckout {
@@ -942,6 +970,12 @@ impl Entry {
                 it.sides.at.0 = spelled(it.sides.at.0);
                 it.store.0 = spelled(it.store.0);
                 Change::Bits(it)
+            }
+            Change::Record(mut it) => {
+                it.at.0 = spelled(it.at.0);
+                it.store.0 = spelled(it.store.0);
+                it.makes = it.makes.into_iter().map(spelled).collect();
+                Change::Record(it)
             }
             Change::Linked(mut it) => {
                 it.sides.at.0 = spelled(it.sides.at.0);
@@ -1529,6 +1563,12 @@ mod tests {
                 gone: is_made.then(|| "linked1".to_owned()),
             }));
         }
+        changes.push(Change::Record(OfRecord {
+            at: CheckoutAt(PathBuf::from("/weave/above/gone")),
+            store: store(),
+            id: "gone1".to_owned(),
+            makes: vec![PathBuf::from("/weave/above")],
+        }));
         Entry {
             head: Head {
                 version: VERSION,
@@ -1700,6 +1740,10 @@ mod tests {
             }
             Change::Checkout(it) => it.store().0 == there,
             Change::Bits(it) => it.store.0 == there && it.sides.at.0.parent() == Some(moved),
+            Change::Record(it) => {
+                let mut all = it.makes.iter().chain([&it.at.0]);
+                it.store.0 == there && all.all(|at| at.strip_prefix(moved).is_ok())
+            }
             Change::Part(it) => it.sides.at.file().strip_prefix(moved).is_ok(),
             Change::Linked(it) => {
                 let waits = it.waits_in.iter().map(|store| store.0.as_path());
