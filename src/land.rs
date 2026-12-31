@@ -1560,10 +1560,15 @@ fn judge_behind(
     let took = |repo: &RepoKey| took_in.get(&crate::alignment::took_in_key(repo, &landing.project));
     let taken = took(&RepoKey::Project).and_then(|at| lock_at(vcs, &project_dir, at).ok()?);
     let own = Range::beyond(views.head(vcs, &project_dir)?.id(), &landing.target_tip);
-    let store = views.store_handle(vcs, &project_dir)?;
-    let own = store.history().commits(&own)?;
-    let named = own.iter().flat_map(|it| it.annotation_values(repin::KEY));
-    let named: Vec<_> = named.filter_map(repin::Repin::parse).collect();
+    let is_named = |path: &RepoPath, pin: &CommitId| -> anyhow::Result<bool> {
+        let own = views
+            .store_handle(vcs, &project_dir)?
+            .history()
+            .commits(&own)?;
+        let named = own.iter().flat_map(|it| it.annotation_values(repin::KEY));
+        let mut named = named.filter_map(repin::Repin::parse);
+        Ok(named.any(|it| it.member == *path && it.to == *pin))
+    };
     let into = (landing.target.as_str(), landing.target_mode);
     for (path, entry) in sides.ours.iter_entries() {
         let (Role::Owned | Role::Fork, Some(theirs), Some(mine)) =
@@ -1586,13 +1591,12 @@ fn judge_behind(
         let was_left = took.is_some_and(|(took, pin)| {
             ![took, head.id(), &mine].iter().any(|of| holds(of, &pin)) && is_on_branch(&pin)
         });
-        let is_named = named.iter().any(|it| it.member == *path && it.to == mine);
         let goes_back = || {
             holds(&theirs, &mine)
                 && is_on_branch(&theirs)
                 && backward_pin(views, Some(into), sides, path, entry, source_root).is_some()
         };
-        if was_left || !is_named && goes_back() {
+        if was_left || goes_back() && !is_named(path, &mine)? {
             let (target, pin) = (&landing.target, theirs.short());
             let lacks = format!("'{target}' pins {pin} for it, which its branch here lacks");
             let judging = State::TargetNotTakenIn.of(path).member().subject(lacks);

@@ -148,6 +148,28 @@ fn a_member_that_nothing_took_in_is_landed_past() {
 }
 
 #[test]
+fn a_member_that_took_its_branch_in_is_not_sent_to_the_sync_for_a_pin_off_that_branch() {
+    let back = ["branch", "-q", "-f", "main", "HEAD~1"];
+    let mut steps = main_goes_on();
+    steps.extend([
+        Step::git(&a(), Repo::Lib, &["switch", "-q", "--detach"]),
+        Step::git(&a(), Repo::Lib, &back)
+            .may_rewind(&[Repo::Lib])
+            .may_rewrite(&[Repo::Lib]),
+        Step::commit(&ww("w"), Repo::Lib, "w-lib"),
+        in_seat(&["sync"]).may_rewrite(&[Repo::App, Repo::Lib, Repo::Proj]),
+        in_seat(&["member", "pin", &Repo::Lib.rel_path(), "HEAD", "--commit"])
+            .may_rewind(&[Repo::Lib]),
+    ]);
+    let seat = Seat::after(steps);
+
+    let said = common::cli::refused(&seat.rwv(&["land"]), State::PinNotOnDeclaredBranch);
+
+    assert!(!said.contains("not taken in"), "{said}");
+    assert_eq!(pin_in(&seat.sb, "main"), seat.lib);
+}
+
+#[test]
 fn a_member_that_somebody_put_back_is_offered_what_it_was() {
     let lib = Repo::Lib.rel_path();
     let reset = ["reset", "-q", "--hard", "HEAD~1"];
