@@ -115,6 +115,32 @@ pub(super) mod tests {
         }
     }
 
+    /// Nothing is to be kept there, and no ref moves.
+    #[test]
+    fn a_stop_that_a_person_answered_with_what_the_branch_has_stays_gone_after_a_kill() {
+        for (op, is_linked, name) in all() {
+            if !matches!(op, Op::Merge | Op::Pick) {
+                continue;
+            }
+            in_files(|template| {
+                let stage = Stopped::of(template, is_linked);
+                stage.set(op);
+                git(&stage.at.0, &["read-tree", "--reset", "-u", "HEAD"]);
+                assert!(stage.stop(template).is_some(), "{name}");
+                let is_gone = |case: &Case| {
+                    let stage = Stopped::of(&case.weave, is_linked);
+                    stage.stop(&case.weave).is_none() && !case.weave.entry_files().is_empty()
+                };
+                let (_dir, case) = killed_where(template, &name, Dies::Rwv, is_gone);
+                case.weave.next(&case.weave.writer()).this.unwrap();
+                assert!(case.weave.entry_files().is_empty(), "{name}");
+                let stage = Stopped::of(&case.weave, is_linked);
+                stage.goes_and_comes(&case.weave, op).unwrap();
+                assert_eq!(stage.commit("own"), stage.commit("first-tip"), "{name}");
+            });
+        }
+    }
+
     /// The index is as it was, so only the commit tells the two apart.
     #[test]
     fn an_empty_pick_that_a_person_begins_after_the_kill_stays_stopped() {

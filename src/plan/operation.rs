@@ -294,7 +294,7 @@ impl<C: LeadsTo> Draft<C> {
         }
         let written = match serde_json::to_string_pretty(&operation) {
             Ok(written) => written,
-            Err(e) => return Ok(Err(format!("the operation can't be noted: {e}"))),
+            Err(e) => return Ok(Err(format!("the operation can't be noted: {e:#}"))),
         };
         let written = Content::Text(Bytes((written + "\n").into_bytes()));
         let by_hand = operation.continues();
@@ -658,10 +658,10 @@ pub(crate) mod tests {
             let file = weave.dir.join("stages");
             std::fs::write(&file, stages).unwrap();
             git(at, &["update-index", "--force-remove", "stays"]);
-            let info = format!("git update-index --index-info < {}", file.display());
-            let mut ran = std::process::Command::new("sh");
-            ran.args(["-c", &info]).current_dir(at);
-            assert!(ran.status().unwrap().success());
+            let mut ran = crate::git::git_command_in_test();
+            ran.args(["update-index", "--index-info"]).current_dir(at);
+            ran.stdin(std::fs::File::open(&file).unwrap());
+            assert!(ran.output().unwrap().status.success());
             assert_eq!(stood(weave), Stood::CutShort);
             assert!(!ended_by_itself(weave));
         });
