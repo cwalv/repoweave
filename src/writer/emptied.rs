@@ -112,8 +112,8 @@ mod tests {
         stage
     }
 
-    fn log_of_entries(weave: &Weave) -> PathBuf {
-        weave.store("a").0.join("refs/rwv/entries/log")
+    fn log_of_entries(weave: &Weave, clone: &str) -> PathBuf {
+        weave.store(clone).0.join("refs/rwv/entries/log")
     }
 
     #[test]
@@ -135,14 +135,14 @@ mod tests {
             let (_dir, weave) = made();
             weave.next(&weave.writer()).this.unwrap();
             let store = weave.store("a").0;
-            let held = std::fs::read(log_of_entries(&weave)).unwrap();
-            empty(&log_of_entries(&weave));
+            let held = std::fs::read(log_of_entries(&weave, "a")).unwrap();
+            empty(&log_of_entries(&weave, "a"));
             if !has_its_log {
                 std::fs::remove_file(store.join("logs/refs/rwv/entries/log")).unwrap();
             }
             let went = weave.next(&weave.writer()).this.unwrap().unwrap();
             assert!(went.kept.is_ok(), "{went:?}");
-            assert_ne!(std::fs::read(log_of_entries(&weave)).unwrap(), held);
+            assert_ne!(std::fs::read(log_of_entries(&weave, "a")).unwrap(), held);
             let kept = weave.writer().finished(&weave.store("a")).unwrap();
             assert_eq!(kept.len(), if has_its_log { 2 } else { 1 });
             git(&store, &["fsck", "--strict"]);
@@ -196,7 +196,8 @@ mod tests {
         for is_linked in [false, true] {
             let (_dir, weave) = made();
             with_an_empty_head(&weave, is_linked);
-            empty(&log_of_entries(&weave));
+            let clone = if is_linked { "a" } else { "b" };
+            empty(&log_of_entries(&weave, clone));
             let writer = weave.watched(&sees);
             let needs = writer.open().unwrap().entries.remove(0).head.needs;
             assert_eq!(writer.end_open_in(&needs).unwrap().len(), 1);
