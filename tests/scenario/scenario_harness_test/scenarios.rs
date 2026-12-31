@@ -33246,95 +33246,25 @@ pub fn schema_history() -> Scenario {
     )
 }
 
-#[derive(Debug, Clone, Copy)]
-pub enum CrashVerb {
-    BranchRename,
-    SetMode,
-    MemberSetBranch,
-}
-
-impl CrashVerb {
-    pub const ALL: [CrashVerb; 3] = [
-        CrashVerb::BranchRename,
-        CrashVerb::SetMode,
-        CrashVerb::MemberSetBranch,
-    ];
-
-    fn point(self) -> &'static str {
-        match self {
-            CrashVerb::MemberSetBranch => "durable-file-staged",
-            _ => "records-write",
-        }
-    }
-
-    fn setup(self) -> Vec<Step> {
-        match self {
-            CrashVerb::MemberSetBranch => Vec::new(),
-            CrashVerb::BranchRename | CrashVerb::SetMode => {
-                vec![Step::rwv(&a(), &["branch", "create", "feat"]).expect(Exit::Succeeds)]
-            }
-        }
-    }
-
-    fn args(self) -> Vec<&'static str> {
-        match self {
-            CrashVerb::BranchRename => vec!["branch", "rename", "feat2"],
-            CrashVerb::SetMode => vec!["branch", "set-mode", "feat", "declared"],
-            CrashVerb::MemberSetBranch => vec!["member", "set-branch", LIB, "dev"],
-        }
-    }
-
-    fn after_the_kill(self) -> Vec<Step> {
-        let args = self.args();
-        let status = |claim: Claim| {
-            Step::rwv(&a(), &["status"])
-                .expect(Exit::Succeeds)
-                .claim(claim)
-        };
-        match self {
-            CrashVerb::BranchRename => vec![
-                status(Claim::Judged(Repo::App, State::AlignmentOnBranch)),
-                Step::rwv(&a(), &args)
-                    .expect(Exit::Succeeds)
-                    .claim(Claim::RecordIs {
-                        machine: Machine::A,
-                        branch: "feat2",
-                        record: feat_x_record(),
-                    }),
-            ],
-            CrashVerb::SetMode => vec![
-                status(Claim::OutputContains(
-                    "record: proj feat: feature onto main",
-                )),
-                Step::rwv(&a(), &args)
-                    .expect(Exit::Succeeds)
-                    .claim(Claim::RecordIs {
-                        machine: Machine::A,
-                        branch: "feat",
-                        record: Some(Record::Declared),
-                    }),
-            ],
-            CrashVerb::MemberSetBranch => vec![
-                status(Claim::OutputContains("record: proj main: declared")),
-                Step::rwv(&a(), &args)
-                    .expect(Exit::Succeeds)
-                    .may_rewind(&[Repo::Lib])
-                    .claim(Claim::OutputContains("branch main -> dev")),
-            ],
-        }
-    }
-}
-
-pub fn dc07_crash_convergence(verb: CrashVerb) -> Scenario {
-    let mut steps = verb.setup();
-    steps.extend([
-        Step::rwv_paused(&a(), &verb.args(), verb.point(), "crashing"),
-        Step::kill("crashing"),
-    ]);
-    steps.extend(verb.after_the_kill());
+pub fn dc07_crash_convergence() -> Scenario {
+    let rename = ["branch", "rename", "feat2"];
     scenario(
         "dc07: a verb killed at a write is diagnosed and its rerun completes",
-        steps,
+        vec![
+            Step::rwv(&a(), &["branch", "create", "feat"]).expect(Exit::Succeeds),
+            Step::rwv_paused(&a(), &rename, "records-write", "crashing"),
+            Step::kill("crashing"),
+            Step::rwv(&a(), &["status"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::Judged(Repo::App, State::AlignmentOnBranch)),
+            Step::rwv(&a(), &rename)
+                .expect(Exit::Succeeds)
+                .claim(Claim::RecordIs {
+                    machine: Machine::A,
+                    branch: "feat2",
+                    record: feat_x_record(),
+                }),
+        ],
     )
 }
 

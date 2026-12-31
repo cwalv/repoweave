@@ -478,6 +478,23 @@ pub(crate) fn store_record(
     Ok(())
 }
 
+/// Have `draft` do what [`store_record`] does.
+pub(crate) fn leads_record(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+    draft: &mut Draft<Commit>,
+    (branch, record): (&BranchName, &Record),
+) -> anyhow::Result<()> {
+    let StateReading { mut state, corrupt } = read_state(vcs, views, project_dir)?;
+    if corrupt.is_some() {
+        return Ok(());
+    }
+    let seen = SeenRecord::from(record);
+    state.records.insert(branch.to_string(), seen);
+    leads_state(vcs, views, project_dir, draft, &state)
+}
+
 /// Have `draft` make `next` the state of the workspace of `project_dir`.
 pub(crate) fn leads_state(
     vcs: &dyn Vcs,

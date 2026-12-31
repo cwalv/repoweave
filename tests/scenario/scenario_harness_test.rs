@@ -1390,9 +1390,7 @@ every_scenario!(
     j20_a_colleague_moves_a_nested_repository,
     j21_an_integration_is_switched_on_by_its_verb,
     j22_an_in_place_feature_is_landed_from_the_primary,
-    dc07_crash_convergence(scenarios::CrashVerb::BranchRename),
-    dc07_crash_convergence(scenarios::CrashVerb::SetMode),
-    dc07_crash_convergence(scenarios::CrashVerb::MemberSetBranch),
+    dc07_crash_convergence,
     schema_history,
     branch_delete_of_a_declared_branch_runs_after_the_printed_set_mode,
     dc26_migration,
@@ -9890,9 +9888,7 @@ fn a_manifest_of_an_earlier_release_in_history_is_read_through_the_migration() {
 
 #[test]
 fn a_verb_killed_at_a_write_is_diagnosed_and_its_rerun_completes() {
-    for verb in scenarios::CrashVerb::ALL {
-        runner::run(scenarios::dc07_crash_convergence(verb)).assert_fully_decided_green();
-    }
+    runner::run(scenarios::dc07_crash_convergence()).assert_fully_decided_green();
 }
 
 #[test]

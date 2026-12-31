@@ -792,7 +792,7 @@ fn leaves_work_where_something_stays(command: Option<&Commands>) -> bool {
         Some(Commands::Member { .. })
         | Some(Commands::Materialize { .. })
         | Some(Commands::Branch {
-            action: BranchAction::Create { .. },
+            action: BranchAction::Create { .. } | BranchAction::SetMode { .. },
         }) => true,
         Some(Commands::Update { remote, .. }) => *remote,
         // Whoever starts it as a hook takes any other status for no workweave.

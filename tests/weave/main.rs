@@ -30,6 +30,7 @@ mod manifest_test;
 mod manifest_verbs_test;
 mod member_add_test;
 mod member_and_workweave_surface_test;
+mod member_branches_whole_test;
 mod member_incompatibility_test;
 mod member_move_test;
 mod member_place_test;

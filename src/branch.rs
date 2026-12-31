@@ -1,26 +1,34 @@
 //! `rwv branch`: how each weave branch is used, and the gate that refuses the
 //! verbs which align, lock, land or publish on a branch that has no record.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::add_remove::find_project;
+use crate::alignment::planned::Room;
 use crate::diagnosis::{Form, Judged, Judging, Report, State};
 use crate::manifest::{Manifest, ProjectName, RepoPath, Role};
 use crate::names::{judge_feature_names, require_feature_names, NameScan};
 use crate::parallel::OutputMode;
 use crate::path_spelling::CanonicalPath;
+use crate::plan::snapshot::Snapshot;
+use crate::plan::{Commit, Draft};
+use crate::records::planned::RecordsAt;
 use crate::records::{
-    chain_text, BranchName, Entry, Lookup, Mode, NameError, Record, Store, View, Write, WriteError,
+    chain_text, BranchName, Entry, Lookup, Mode, NameError, Record, RecordsTo, Store, Unchanged,
+    View, Write, WriteError,
 };
 use crate::refusal::{refusal, RefusalKind};
+use crate::switch::planned::{Came, LackedPins, Moves, Onto};
 use crate::uncommitted::JudgedCheckout;
 use crate::vcs::{
     project_vcs, short_revision, vcs_for, RawRefName, RemoteHandle, ResolvedRevisionId, Upstream,
     Vcs,
 };
+use crate::whose::change::StoreAt;
 use crate::workspace::{project_rel_path, WorkspaceContext};
 
 pub const BRANCH_SCHEMA_URL: &str = crate::schema_url::schema_url!("branch");
@@ -528,7 +536,35 @@ pub fn record_workweave(
     }
 }
 
-/// `rwv branch set-mode [<W>] <feature|declared> [--target <T>]`.
+const SET_MODE: &str = "branch set-mode";
+
+impl SetMode {
+    /// The arguments as a person types them.
+    fn args(&self) -> Vec<String> {
+        let mut args: Vec<String> = self.branch.iter().cloned().collect();
+        args.push(match self.mode {
+            Mode::Feature => "feature".to_owned(),
+            Mode::Declared => "declared".to_owned(),
+        });
+        let target = self.target.iter();
+        args.extend(target.flat_map(|target| ["--target".to_owned(), target.clone()]));
+        args
+    }
+
+    fn record(&self, view: &View, of: &BranchName, to: Option<&BranchName>) -> Asked {
+        match (&self.mode, to) {
+            (Mode::Declared, _) => Ok(Record::Declared),
+            (Mode::Feature, Some(target)) => feature_record(view, of, target),
+            (Mode::Feature, None) => unreachable!("dispatch requires --target with feature"),
+        }
+    }
+}
+
+type Asked = Result<Record, WriteError>;
+
+/// `rwv branch set-mode [<W>] <feature|declared> [--target <T>]`: the record, and
+/// where the branch is checked out here its members where the record has them, in one
+/// plan. A member that can't go there stays, and is named.
 pub fn run_set_mode(
     ctx: &WorkspaceContext,
     request: SetMode,
@@ -537,135 +573,54 @@ pub fn run_set_mode(
     let diverted = output.is_json().then(crate::stdout::Diverted::begin);
     let (project, dir) = find_project(ctx)?;
     let vcs = project_vcs();
-    let views = &crate::views::Views::new();
-    let text = match request.branch {
-        Some(text) => text,
-        None => checked_out(vcs.as_ref(), views, &dir)?.ok_or_else(|| {
-            refusal(
-                RefusalKind::HeadNotOnBranch,
-                "rwv branch set-mode: the project repo stands on no branch, which has no \
-                 branch to record; name the branch: `rwv branch set-mode <W> <mode>`",
-            )
-        })?,
+    let vcs = vcs.as_ref();
+    let first = crate::views::Views::new();
+    let moving = Moves {
+        ctx,
+        project: &project,
+        dir: &dir,
+        vcs,
+        store: StoreAt(first.store_handle(vcs, &dir)?.shared_dir().to_path_buf()),
+        verb: SET_MODE,
+        leaves_behind: true,
     };
-    let branch = named(vcs.as_ref(), &project, &dir, &text)?;
-    let target = request
-        .target
-        .as_deref()
-        .map(|t| named(vcs.as_ref(), &project, &dir, t))
-        .transpose()?;
-    crate::landing_claim::refuse_moving_claimed(
-        vcs.as_ref(),
-        views,
-        &dir,
-        &project,
-        &[(crate::manifest::RepoKey::Project, branch.to_string())],
-        None,
-    )?;
-    let known = views
-        .store(vcs.as_ref(), &dir)
-        .map(|view| view.named_branches())?;
-    let Some(known) = known.iter().find(|b| b.name == branch.as_str()) else {
-        return Err(State::NameNoSuchBranch
-            .of(label(&project))
-            .project_repo()
-            .subject(&branch)
-            .judge(vcs.as_ref())
-            .refused());
+    let first = RefCell::new(Some(first));
+    let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>, lacks: &mut LackedPins| {
+        let views = first.take().unwrap_or_default();
+        sets_mode(&moving, &request, &views, (asking, draft), lacks)
     };
-    let store = Store::open(vcs.as_ref(), views, &dir)?;
-    let before = view_of(&store)?;
-    let standing = match (&request.mode, &target) {
-        (Mode::Declared, _) => Some(Record::Declared),
-        (Mode::Feature, Some(target)) => feature_record(&before, &branch, target).ok(),
-        (Mode::Feature, None) => unreachable!("dispatch requires --target with feature"),
-    }
-    .filter(|wanted| matches!(before.lookup(&branch), Lookup::Value(now) if now == *wanted));
-    if standing.is_none() && request.mode == Mode::Feature {
-        let tip = ResolvedRevisionId::from(known.tip.clone());
-        let manifest = views
-            .store_handle(vcs.as_ref(), &dir)?
-            .history()
-            .text(tip.id(), Manifest::FILE_NAME)?
-            .and_then(|text| Manifest::reads_at_commit(&text));
-        if let Some(manifest) = manifest {
-            let mut report = Report::default();
-            for judged in judge_feature_names(
-                views,
-                ctx.active_path(),
-                &NameScan::of(views, ctx.primary_path(), ctx.active_path(), &project)?,
-                &branch,
-                &manifest,
-                Some("branch set-mode"),
-            )? {
-                report.add(judged);
-            }
-            report.into_result()?;
-        }
-    }
-    if let Some(judged) = judge_leaving_target(
-        vcs.as_ref(),
-        views,
-        &project,
-        &dir,
-        &before,
-        &branch,
-        target.as_ref(),
-    )? {
-        return Err(judged.refused());
-    }
-    if request.mode == Mode::Declared {
-        judge_declaring_over_dependents(vcs.as_ref(), views, &project, &dir, &before, &branch)?
-            .into_result()?;
-    }
-    let written = store
-        .write(|view| {
-            let record = match (&request.mode, &target) {
-                (Mode::Declared, _) => Record::Declared,
-                (Mode::Feature, Some(target)) => feature_record(view, &branch, target)?,
-                (Mode::Feature, None) => unreachable!("dispatch requires --target with feature"),
-            };
-            Ok(vec![Write {
-                branch: branch.clone(),
-                record,
-            }])
-        })
-        .map_err(|e| write_refusal(vcs.as_ref(), views, &store, &project, &dir, &branch, e))?;
-    let Lookup::Value(record) = written.view.lookup(&branch) else {
-        unreachable!("the record just written reads as one value");
-    };
-    crate::alignment::store_record(vcs.as_ref(), views, &dir, &branch, &record)?;
-    let view = written.view;
+    let (set, ended) = moving.written(request.args(), &look)?;
+    let ModeSet {
+        branch,
+        record,
+        before,
+        after,
+        began,
+        members,
+    } = set;
+    began.iter().for_each(|line| eprintln!("{line}"));
     let was = match before.lookup(&branch) {
         Lookup::Value(was) => Some(was),
         _ => None,
     };
     match &was {
         Some(was) if *was == record => {
-            outln!("rwv branch set-mode: {branch} is already {record}; nothing to change");
+            outln!("rwv {SET_MODE}: {branch} is already {record}; nothing to change");
         }
-        Some(was) => outln!("rwv branch set-mode: {branch}: {was} -> {record}"),
-        None => outln!("rwv branch set-mode: {branch} is {record}"),
+        Some(was) => outln!("rwv {SET_MODE}: {branch}: {was} -> {record}"),
+        None => outln!("rwv {SET_MODE}: {branch} is {record}"),
     }
-    let changed = was.as_ref() != Some(&record);
-    if let (true, Record::Feature { target, as_mode }) = (changed, &record) {
-        for line in target_recorded_lines(vcs.as_ref(), views, &dir, &branch, target, *as_mode)? {
+    let views = &crate::views::Views::new();
+    if let (true, Record::Feature { target, as_mode }) = (was.as_ref() != Some(&record), &record) {
+        for line in target_recorded_lines(vcs, views, &dir, &branch, target, *as_mode)? {
             outln!("{line}");
         }
     }
-    report_dependents(
-        &before,
-        &view,
-        &branch,
-        &ExistingBranches::of_checkout(
-            vcs.as_ref(),
-            views,
-            &dir,
-            &dependent_names(&view, &branch),
-        )?,
-    );
-    if changed && checked_out(vcs.as_ref(), views, &dir)?.as_deref() == Some(branch.as_str()) {
-        crate::update::align_after_switch(views, ctx, "branch set-mode")?;
+    let names = dependent_names(&after, &branch);
+    let existing = ExistingBranches::of_checkout(vcs, views, &dir, &names)?;
+    report_dependents(&before, &after, &branch, &existing);
+    if let (Some(members), Some(ended)) = (members, &ended) {
+        moving.finishes(views, members, ended)?;
     }
     if diverted.is_some() {
         drop(diverted);
@@ -677,6 +632,158 @@ pub fn run_set_mode(
         })?;
     }
     Ok(())
+}
+
+/// A record as it is planned, with what is said once it is there.
+struct ModeSet {
+    branch: BranchName,
+    record: Record,
+    before: View,
+    after: View,
+    /// How the records branch came to be, where it wasn't there.
+    began: Option<String>,
+    /// `None` where no member moves for it.
+    members: Option<Came>,
+}
+
+fn sets_mode(
+    moving: &Moves<'_>,
+    request: &SetMode,
+    views: &crate::views::Views,
+    (asking, draft): (&Snapshot<'_>, &mut Draft<Commit>),
+    lacks: &mut LackedPins,
+) -> anyhow::Result<ModeSet> {
+    let &Moves {
+        ctx,
+        project,
+        dir,
+        vcs,
+        ..
+    } = moving;
+    moving.asks(asking, views)?;
+    let checked_out = checked_out(vcs, views, dir)?;
+    let text = request.branch.clone().or_else(|| checked_out.clone());
+    let text = text.ok_or_else(|| {
+        refusal(
+            RefusalKind::HeadNotOnBranch,
+            "rwv branch set-mode: the project repo stands on no branch, which has no branch to \
+             record; name the branch: `rwv branch set-mode <W> <mode>`",
+        )
+    })?;
+    let branch = named(vcs, project, dir, &text)?;
+    let target = request.target.as_deref();
+    let target = target.map(|target| named(vcs, project, dir, target));
+    let target = target.transpose()?;
+    crate::landing_claim::refuse_moving_claimed(
+        vcs,
+        views,
+        dir,
+        project,
+        &[(crate::manifest::RepoKey::Project, branch.to_string())],
+        None,
+    )?;
+    let known = views.store(vcs, dir).map(|view| view.named_branches())?;
+    let Some(known) = known.iter().find(|b| b.name == branch.as_str()) else {
+        return Err(State::NameNoSuchBranch
+            .of(label(project))
+            .project_repo()
+            .subject(&branch)
+            .judge(vcs)
+            .refused());
+    };
+    let records = RecordsAt::asked(asking, vcs, views, dir, &moving.store)?;
+    let before = records.view().clone();
+    let asked = request.record(&before, &branch, target.as_ref());
+    let stood = before.lookup(&branch);
+    let is_new = !matches!((&stood, &asked), (Lookup::Value(now), Ok(asked)) if now == asked);
+    if is_new && request.mode == Mode::Feature {
+        let text = views.store_handle(vcs, dir)?;
+        let text = text.history().text(&known.tip, Manifest::FILE_NAME)?;
+        if let Some(manifest) = text.and_then(|text| Manifest::reads_at_commit(&text)) {
+            let names = NameScan::of(views, ctx.primary_path(), ctx.active_path(), project)?;
+            let root = ctx.active_path();
+            let mut report = Report::default();
+            judge_feature_names(views, root, &names, &branch, &manifest, Some(SET_MODE))?
+                .into_iter()
+                .for_each(|judged| report.add(judged));
+            report.into_result()?;
+        }
+    }
+    let to = target.as_ref();
+    if let Some(judged) = judge_leaving_target(vcs, views, project, dir, &before, &branch, to)? {
+        return Err(judged.refused());
+    }
+    if request.mode == Mode::Declared {
+        judge_declaring_over_dependents(vcs, views, project, dir, &before, &branch)?
+            .into_result()?;
+    }
+    let refused = |why| -> anyhow::Error {
+        match Store::open(vcs, views, dir) {
+            Ok(store) => write_refusal(vcs, views, &store, project, dir, &branch, why),
+            Err(why) => why.into(),
+        }
+    };
+    let record = asked.map_err(refused)?;
+
+    let members = match is_new && checked_out.as_deref() == Some(branch.as_str()) {
+        true => Some(leads_members(
+            moving,
+            views,
+            (asking, draft),
+            (&branch, &record),
+            lacks,
+        )?),
+        false => {
+            crate::alignment::leads_record(vcs, views, dir, draft, (&branch, &record))?;
+            None
+        }
+    };
+    let to = RecordsTo {
+        writes: vec![Write {
+            branch: branch.clone(),
+            record: record.clone(),
+        }],
+        drops: Vec::new(),
+        unchanged: Unchanged::Skip,
+    };
+    let written = records.leads(draft, &to).map_err(refused)?;
+    Ok(ModeSet {
+        branch,
+        record,
+        before,
+        after: written.view,
+        began: written.began.map(|began| began.to_string()),
+        members,
+    })
+}
+
+/// Have `draft` put each member that can go where it belongs once the branch that is
+/// checked out has its new record.
+fn leads_members(
+    moving: &Moves<'_>,
+    views: &crate::views::Views,
+    (asking, draft): (&Snapshot<'_>, &mut Draft<Commit>),
+    branch: (&BranchName, &Record),
+    lacks: &mut LackedPins,
+) -> anyhow::Result<Came> {
+    let (vcs, dir, label) = (moving.vcs, moving.dir, label(moving.project));
+    let behind = JudgedCheckout::here(&label, dir).left_by_a_move(vcs, views)?;
+    let behind = behind.map_err(|held| held.project_repo().judge(vcs).refused())?;
+    let head = views.head(vcs, dir)?;
+    let (manifest, lock) = crate::switch::project_files(vcs, views, dir, &head)?;
+    let manifest = manifest?;
+    let onto = Onto {
+        on: None,
+        branch: Some(branch),
+        manifest: &manifest,
+        lock: lock.as_ref(),
+        room: Room::of(&label, &behind, Vec::new()),
+        kept: Vec::new(),
+    };
+    let mut report = Report::default();
+    let members = moving.judges(views, &onto, &mut report, lacks)?;
+    report.into_result()?;
+    moving.leads(views, (asking, draft), &onto, members)
 }
 
 /// Refuse a record change that moves `branch` off the feature it lands into
