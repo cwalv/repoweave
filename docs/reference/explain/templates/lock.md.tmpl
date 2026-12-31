@@ -209,8 +209,11 @@ commit.` if nothing changed).
 ## Exit codes
 
 - `0` — lock written successfully.
-- `3` — the lock is written, and committed where asked, and a pin a person set
-  was left at another commit than its checkout's.
+- `3` — the lock is written, and committed where asked, and something stays as it
+  is, named with why: a pin a person set, at another commit than its checkout's; a
+  file of yours that a command cut short earlier had moved aside; with `--commit`
+  also a part of `rwv`'s that you changed, or a file or link of yours where one of
+  `rwv`'s belongs.
 - any other — workspace could not be resolved, a manifest or lock that does not
   parse, a repo has uncommitted changes (without `--dirty`), a pin would move
   backward or be taken from what is not the member's checkout, a member is not
