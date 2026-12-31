@@ -1325,8 +1325,8 @@ impl fmt::Display for Relied {
                 let stop = midst.stop.as_ref();
                 let stop =
                     stop.map_or_else(|| "nothing".to_owned(), |it| format!("a {}", it.name()));
-                let (unresolved, staged) = (midst.unresolved.len(), midst.staged.len());
-                format!("{stop} stopped in it, {unresolved} in conflict and {staged} marked for the next commit")
+                let (unresolved, marked) = (midst.unresolved.len(), midst.staged.len());
+                format!("{stop} stopped in it, {unresolved} in conflict and {marked} marked for the next commit")
             }),
             Self::Clone(at, found) => say(f, at, found, |found| match found {
                 AtPlace::Nothing => "not there".to_owned(),
