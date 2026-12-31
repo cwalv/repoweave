@@ -451,7 +451,7 @@ pub fn materialize(
 /// A ledger the run replaced with an empty one because it did not parse, so
 /// that what the run then records can be named as recorded without a record
 /// to judge it against.
-struct RebuiltLedger(Option<std::path::PathBuf>);
+pub(crate) struct RebuiltLedger(pub(crate) Option<std::path::PathBuf>);
 
 /// Replace `project`'s ledger under `root` with an empty one when it does not
 /// parse, saying so. The verbs that rebuild the record run this before
@@ -467,19 +467,23 @@ fn rebuild_unreadable_ledger(root: &Path, project: &ProjectName) -> anyhow::Resu
     let Some(error) = reset_unreadable_ledger(&dir, made_anew)? else {
         return Ok(RebuiltLedger(None));
     };
-    eprintln!(
-        "[reset] core: {} did not parse ({error}); it is now an empty record, and each \
-         generated file is recorded afresh as it is generated",
-        ledger_path(&dir)
-    );
-    Ok(RebuiltLedger(Some(dir)))
+    Ok(RebuiltLedger::told(dir, &error))
 }
 
 impl RebuiltLedger {
+    pub(crate) fn told(dir: std::path::PathBuf, error: &crate::owned_state::LedgerFault) -> Self {
+        eprintln!(
+            "[reset] core: {} did not parse ({error}); it is now an empty record, and each \
+             generated file is recorded afresh as it is generated",
+            ledger_path(&dir)
+        );
+        Self(Some(dir))
+    }
+
     /// Name each generated file the run recorded into the rebuilt ledger:
     /// the record that did not parse is what would have told an edit of the
     /// operator's from rwv's own generation.
-    fn report_recorded(&self) -> anyhow::Result<()> {
+    pub(crate) fn report_recorded(&self) -> anyhow::Result<()> {
         let Some(dir) = &self.0 else {
             return Ok(());
         };

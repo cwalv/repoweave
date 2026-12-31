@@ -1306,6 +1306,27 @@ pub fn forget_owned_digest(dir: &Path, file_name: &str) -> anyhow::Result<()> {
     })
 }
 
+/// What `dir`'s ledger is to be where it doesn't read, and why it doesn't:
+/// nothing but what `own` says of rwv's own writes. `None` where it reads. One
+/// that another release wrote is refused.
+pub(crate) fn ledger_anew(
+    dir: &Path,
+    own: impl FnOnce() -> anyhow::Result<OwnTexts>,
+) -> anyhow::Result<Option<(LedgerFault, Vec<u8>)>> {
+    let Some(fault) = unreadable_ledger(dir) else {
+        return Ok(None);
+    };
+    if fault.newer || fault.earlier.is_some() {
+        return Err(unreadable_refusal(dir, &fault));
+    }
+    let ledger = Ledger {
+        last_wrote: own()?,
+        ..Ledger::default()
+    };
+    let text = text_of(&ledger, dir)?;
+    Ok(Some((fault, text)))
+}
+
 /// Replace `dir`'s ledger with an empty one when what is there cannot be read
 /// as a ledger, returning the fault that made it unreadable — or `None` when it
 /// reads and nothing was written.

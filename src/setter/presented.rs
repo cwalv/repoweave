@@ -8,12 +8,14 @@ use super::tools::{Leaves, Ran, ToRun, Tools};
 use super::{ran, written, Written};
 use crate::activate::{
     manifest_at, presented_asked, refuse_what_no_tool_reads, warn_integration_findings,
-    written_through_names, LinksToBe, SurfacingMode,
+    written_through_names, LinksToBe, RebuiltLedger, SurfacingMode,
 };
 use crate::integration::{Integration, IntegrationContextBase};
 use crate::integration_runner::build_detection_cache;
 use crate::manifest::{Manifest, ProjectName};
-use crate::owned_state::{ledger_to_be, moved_inputs, owned_digest, Generation, LedgerEntry};
+use crate::owned_state::{
+    ledger_anew, ledger_at, ledger_to_be, moved_inputs, owned_digest, Generation, LedgerEntry,
+};
 use crate::path_spelling::native_relative;
 use crate::plan::snapshot::{Seen, Snapshot};
 use crate::plan::{Bytes, Commit, Content, Draft};
@@ -103,16 +105,10 @@ impl<'a> Presenting<'a> {
         if not_run.is_some() {
             args.push("--no-materialize".to_owned());
         }
+        let rebuilt = self.ledger_reads("activate", &args)?;
         let again = crate::workspace::spelled_here(format!("rwv activate {name}"));
         let tools = Tools::new(not_run, &again);
-        let typed = Typed {
-            verb: "activate".to_owned(),
-            args,
-            workspace: self.root.to_path_buf(),
-            kept_in: Some(self.project.store.clone()),
-            takes_back: None,
-            goes_on_from: None,
-        };
+        let typed = self.typed("activate", args);
         let Written {
             came: mut look,
             ended,
@@ -143,7 +139,46 @@ impl<'a> Presenting<'a> {
         }
         let skipped = self.tell(look, &tools)?;
         noted.context("the project is shown, but what its tools made is not noted")?;
+        rebuilt.report_recorded()?;
         Ok(skipped)
+    }
+
+    fn typed(&self, verb: &str, args: Vec<String>) -> Typed {
+        Typed {
+            verb: verb.to_owned(),
+            args,
+            workspace: self.root.to_path_buf(),
+            kept_in: Some(self.project.store.clone()),
+            takes_back: None,
+            goes_on_from: None,
+        }
+    }
+
+    /// Have the project's ledger made anew where it doesn't read, ahead of the plan
+    /// that is judged by it: whoever judges reads it from the disk.
+    fn ledger_reads(&self, verb: &str, args: &[String]) -> anyhow::Result<RebuiltLedger> {
+        let dir = &self.project.at.0;
+        if crate::owned_state::unreadable_ledger(dir).is_none() {
+            return Ok(RebuiltLedger(None));
+        }
+        let site = &self.site();
+        let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
+            // What is judged here comes after the asking.
+            let _ = asking.content_of(&ledger_at(dir));
+            let manifest = site.manifest(asking)?;
+            let session = WorkspaceSession::new(self.root);
+            let files = ProjectFiles::new(site.vcs, &session, site.project, &manifest, &manifest);
+            let anew = ledger_anew(dir, || crate::whose::notes::made_anew(&files))?;
+            let (fault, text) = anew.unzip();
+            site.writes_ledger(draft, text);
+            Ok(fault)
+        };
+        let typed = self.typed(verb, args.to_vec());
+        let fault = self.writes(&typed, &look)?.came;
+        Ok(match fault {
+            Some(fault) => RebuiltLedger::told(dir.clone(), &fault),
+            None => RebuiltLedger(None),
+        })
     }
 
     fn writes<T>(
