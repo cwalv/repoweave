@@ -1768,18 +1768,19 @@ fn a_killed_verbs_scratch_is_swept_by_the_next_call_and_a_running_ones_is_left()
     let project = f.ww.join("projects").join(PROJECT);
     std::fs::create_dir_all(&f.scratch).unwrap();
     commit_file(&f.ww_lib, "extra.txt", "extra\n", "extra");
-    let held_lock = |name: &str| {
-        let mut pin = common::rwv_std();
-        pin.args(["member", "pin", LIB, "HEAD", "--commit"])
+    let url = |name: &str| common::file_url(f.scratch.join("urls").join(name));
+    let held_commit = |name: &str| {
+        let mut rwv = common::rwv_std();
+        rwv.args(["member", "set-url", LIB, &url(name)])
             .current_dir(&f.ww);
-        common::pause::Paused::spawn(pin, "scratch-taken", &f.scratch.join(name))
+        common::pause::Paused::spawn(rwv, "scratch-taken", &f.scratch.join(name))
             .expect("the verb reaches its scratch")
     };
-    held_lock("killed").kill();
+    held_commit("killed").kill();
     let killed = drift_scratch(&project);
     assert!(!killed.is_empty(), "the kill leaves its owner file");
 
-    let running = held_lock("running");
+    let running = held_commit("running");
     let left = drift_scratch(&project);
     assert!(
         killed.iter().all(|name| !left.contains(name)),
@@ -1787,7 +1788,7 @@ fn a_killed_verbs_scratch_is_swept_by_the_next_call_and_a_running_ones_is_left()
     );
     let seen = left;
     assert!(!seen.is_empty(), "the second verb holds its own owner file");
-    let beside = common::cli::run(&["member", "pin", LIB, "HEAD", "--commit"], &f.ww);
+    let beside = common::cli::run(&["member", "set-url", LIB, &url("beside")], &f.ww);
     assert!(
         !beside.status.success(),
         "{}",
