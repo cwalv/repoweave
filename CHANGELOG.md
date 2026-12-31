@@ -28,6 +28,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv land --retire`: 3 where the landing is done and the workweave stays; it was 1, and the operation waited for `rwv land --continue`.
 - `rwv workweave delete`: 3 where a branch stays because others land into it or another checkout is on it, and the rest is gone; it was 1, and nothing was.
 - `rwv member place`: 3 where a `git worktree` of the clone isn't there to be told of the move; it was 0.
+- `rwv member add --role reference` over a clone in which you have edited a file: 3, and the file stays writable; it was 0, and it became read-only.
 - `rwv workweave delete`: 3 where a `git bisect` in another checkout goes back to the branch, or another checkout's `HEAD` can't be read, and the branch stays; it was 0, and the branch was deleted.
 - `rwv member remove --delete`: 3 where the member is off the list and its clone stays; it was 1, and the list was untouched.
 - `rwv sync`, `rwv land` and `rwv pull`: 3 where a dropped member's checkout stays; it was 1.
@@ -64,6 +65,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv lock --commit`: over a member's `branch` changed by hand in `rwv.toml`; `rwv member set-branch` changes it.
 - `rwv lock` and `rwv update --remote`, where the pin would move: over a full clone, a link or another clone's checkout in a member's place, and over a checkout with a stopped operation.
 - `rwv lock --commit`: during a `git bisect` in the project repo.
+- `rwv member add --new`: where a clone of another remote stands in the new member's place.
 - `rwv member place`: over a clone that is a link or that git is at work in, one that borrows objects from a relative path, and one with a `git worktree` that has a submodule.
 - `rwv workweave delete`, and `rwv land --retire` before or after it lands: over an edit hidden from git, a checkout locked with `git worktree lock`, a member's folder without its `.git`, something that can't be read, and a clone or submodule whose commits may be the last copy.
 - `rwv workweave create --dir`: over a workweave that lost its marker and lacks a member too.
@@ -270,6 +272,27 @@ the line that makes the commit, which is the same command again.
 - The folders above the old path stay, empty as they may be.
 - In a project repo on no branch the change is committed there, and the output says that no branch
   leads to that commit; it was refused.
+
+### Changed: `rwv member add` adds all of a member or nothing
+
+The clone, a workweave's checkout, the entry in `rwv.toml`, the first pin and the files
+that follow from it now come in one step and one commit. If `rwv` is killed meanwhile,
+the next `rwv` command that writes there finishes it and says so. What else is different:
+
+- `Ctrl-C` while it clones leaves nothing in the member's place. It left part of a clone
+  there, and the same command then refused.
+- What a killed or stopped run had written and not committed, the same command commits.
+  It left it uncommitted.
+- In a workweave, an add that is refused leaves no checkout behind. It leaves the clone
+  it fetched, as before, and names it.
+- `--new` refuses over a clone of another remote in the new member's place, as `<url>`
+  does. It took that clone for the new one.
+- `--role reference` leaves a file you had edited in the clone writable, names it and
+  ends with 3. It made the file read-only and said nothing.
+- A user name or password in the URL is printed as `***`. It was printed whole. In
+  `rwv.toml` it stands as you typed it.
+- A member that is listed already is told as `Repository already exists in manifest at
+  '<path>'`, and no longer with `; re-running its activation`.
 
 ### Fixed: a `git worktree` of a clone works on after `rwv member place`
 

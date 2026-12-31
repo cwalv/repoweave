@@ -389,6 +389,10 @@ go on without that member and end with 3; `Aligner` refuses for a verb that has 
 it. An empty slot of a member the workweave's
 `rwv.lock` does not pin has no finding.
 
+`rwv member add` makes a checkout by its plan, together with the clone and the entry
+(`Adding` in `src/add_remove.rs`). `materialize_member` comes before that plan only where
+the clone still has a registration of the slot.
+
 - **Relink.** `materialize_member` is also the repair for a member whose
   checkout is gone or whose worktree link dangles (`workweave-drift`
   `missing` and `dangling-link`, and `rwv update` in the workweave). It acts on
