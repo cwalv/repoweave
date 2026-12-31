@@ -120,6 +120,8 @@ fn killed_at(ws: &Path, tmp: &Path, args: &[&str], point: &str) {
 /// The checkout of the member that `rwv update` was making in a workweave as it was
 /// killed at `point`.
 fn killed_as_it_makes_the_member(ws: &Path, point: &str) -> PathBuf {
+    let pin = ["member", "pin", "github/org/repo", "main", "--commit"];
+    common::cli::succeed(&[&pin[..], &["--project", "web-app"]].concat(), ws);
     let create = ["workweave", "create", "--project", "web-app", "w"];
     common::cli::succeed(&create, ws);
     let beside = ws.parent().unwrap();
