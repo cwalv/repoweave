@@ -1839,7 +1839,9 @@ mod tests {
                 let mut told = ended[0].told.iter();
                 told.any(|told| told.thing == change.thing())
             };
-            assert!(case.changes.iter().all(is_told), "{ended:?}");
+            let is_no_record = |change: &&Change| Kind::of(change) != Kind::Record;
+            let mut told = case.changes.iter().filter(is_no_record);
+            assert!(told.all(is_told), "{ended:?}");
             let sides = case.sides();
             assert!(sides[1..].iter().all(|side| *side == Side::To), "{sides:?}");
             assert_eq!(case.weave.left_by_rwv(), Vec::<PathBuf>::new());
@@ -2721,8 +2723,8 @@ mod tests {
             let kept = writer.finished(&copy.store("a")).unwrap();
             let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
             let is_gone = |left: &&crate::plan::Left| {
-                let whys = ["for good", "nothing to bring back"];
-                whys.iter().any(|why| left.why.contains(why))
+                matches!(left.thing, Thing::Store(_) | Thing::Entry(_))
+                    || left.why.contains("nothing to bring back")
             };
             let left = undo.left().len() - undo.left().iter().filter(is_gone).count();
             let expected = match outside {

@@ -270,6 +270,7 @@ mod tests {
                 dir: dir.path().join("moved"),
             };
             std::fs::rename(&weave.dir, &moved.dir).unwrap();
+            moved.link_member();
             let went = moved.next(&moved.writer());
             went.this.unwrap();
             assert!(!has_a_record(&moved), "{what}");
