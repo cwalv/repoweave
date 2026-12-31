@@ -95,12 +95,8 @@ impl Operation {
         let at = StateFile::OpRecord.in_dir(&folder_named(&root.0));
         let stands = asking.content_of(&FileAt::Own(note));
         let text = match stands.map_err(|it| {
-            crate::untokened!(
-                EnvironmentPassthrough,
-                "{} can't be read: {:?}",
-                it.of,
-                it.why
-            )
+            let why = crate::writer::why_unread(&it);
+            crate::untokened!(EnvironmentPassthrough, "{why}")
         })? {
             None => return Ok(None),
             Some(Content::Text(Bytes(text))) => String::from_utf8_lossy(&text).into_owned(),

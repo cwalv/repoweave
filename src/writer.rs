@@ -2535,7 +2535,7 @@ fn listed_paths(paths: &[PathBuf]) -> String {
     paths.join(", ")
 }
 
-fn why_unread(unread: &Unread) -> String {
+pub(crate) fn why_unread(unread: &Unread) -> String {
     let why = match &unread.why {
         crate::whose::facts::WhyUnread::CouldNotRead(why) => why.as_str(),
         _ => "it wasn't asked",
