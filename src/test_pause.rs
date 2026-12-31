@@ -42,6 +42,14 @@ pub(crate) fn point(name: &str) {
     let _ = name;
 }
 
+/// The point `effect-<n>`, before the `n`th thing that a run of the writer does.
+pub(crate) fn before_effect(n: usize) {
+    #[cfg(feature = "test-pause")]
+    point(&format!("effect-{n}"));
+    #[cfg(not(feature = "test-pause"))]
+    let _ = n;
+}
+
 pub(crate) fn git_started(command: &std::process::Command) {
     #[cfg(feature = "test-pause")]
     if let Some(file) = std::env::var_os("RWV_TEST_GIT_TRACE") {

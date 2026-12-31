@@ -65,7 +65,9 @@ impl<'a> LedgerHeld<'a> {
 }
 
 impl Watch for LedgerHeld<'_> {
-    fn before(&self, _: usize, _: &str, _: &[u32]) {}
+    fn before(&self, n: usize, _: &str, _: &[u32]) {
+        crate::test_pause::before_effect(n);
+    }
 
     fn after(&self, _: usize) {}
 

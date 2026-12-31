@@ -683,59 +683,88 @@ fn a_hook_that_refuses_the_commit_leaves_the_clone_and_the_lists_as_they_were() 
     assert_eq!(stands(), stood);
 }
 
-/// Killed wherever git moves a ref of the project, the next command ends it: the
-/// clone, the entry and the pin are all at one path, and the same line does the rest.
-#[cfg(unix)]
+/// Where the clone, the entry in the file and the two committed files stand, for the
+/// old path and for the new one.
+#[cfg(all(unix, feature = "test-pause"))]
+fn stands_at_each_path(ws: &Path) -> [[bool; 4]; 2] {
+    let project = ws.join(PROJECT);
+    let head = |file: &str| common::git_in(&project, &["show", &format!("HEAD:{file}")]);
+    // No file stands in the moment between the old text and the new one.
+    let file = std::fs::read_to_string(project.join("rwv.toml")).unwrap_or_default();
+    [OLD, NEW].map(|at| {
+        [
+            common::under(ws, at).join("mine.txt").exists(),
+            file.contains(at),
+            head("rwv.toml").contains(at),
+            head("rwv.lock").contains(at),
+        ]
+    })
+}
+
+/// Killed before each thing that it does, the next command ends it: the clone, the
+/// entry and the pin are all at one path, and the same line does the rest.
+#[cfg(all(unix, feature = "test-pause"))]
 #[test]
-fn a_place_that_is_killed_is_ended_by_the_next_command() {
-    use std::os::unix::process::ExitStatusExt;
-    let gits_parent = "\"$(ps -o ppid= -p $PPID | tr -d ' ')\"";
-    let kills = common::ends_its_own::ends_its_own(gits_parent, "rwv");
-    let mut ended = 0;
-    for nth in 1.. {
-        let tmp = common::tempdir().unwrap();
-        let (ws, _) = weave(tmp.path());
-        let project = ws.join(PROJECT);
-        write(common::under(&ws, OLD).join("mine.txt"), "mine");
-        let count = "echo >> .git/calls\n[ $(wc -l < .git/calls) -eq";
-        let kill = format!(
-            "cd '{}'\n{count} {nth} ] || exit 0\n{kills}",
-            project.display()
-        );
-        hook(&project, "reference-transaction", &kill);
-        let stands = || {
-            [OLD, NEW].map(|at| {
-                let head =
-                    |file: &str| common::git_in(&project, &["show", &format!("HEAD:{file}")]);
-                [
-                    common::under(&ws, at).join("mine.txt").exists(),
-                    manifest(&ws).contains(at),
-                    head("rwv.toml").contains(at),
-                    head("rwv.lock").contains(at),
-                ]
-            })
-        };
-        let whole = [[[true; 4], [false; 4]], [[false; 4], [true; 4]]];
+fn a_place_killed_before_any_of_its_effects_is_ended_by_the_next_command() {
+    const AT_ONCE: usize = 4;
+    const AT_THE_OLD: [[bool; 4]; 2] = [[true; 4], [false; 4]];
+    const AT_THE_NEW: [[bool; 4]; 2] = [[false; 4], [true; 4]];
+    let tmp = common::tempdir().unwrap();
+    let (template, _) = weave(tmp.path());
+    write(common::under(&template, OLD).join("mine.txt"), "mine");
+    let args = ["member", "place", OLD, "--no-materialize"];
+    let killed_before = |nth: usize| {
+        let dir = tmp.path().join(nth.to_string());
+        std::fs::create_dir(&dir).unwrap();
+        let ws = dir.join("ws");
+        let mut copy = std::process::Command::new("cp");
+        assert!(copy
+            .arg("-Rp")
+            .args([&template, &ws])
+            .status()
+            .unwrap()
+            .success());
+        let mut cmd = common::rwv_std();
+        cmd.args(args).current_dir(&ws);
+        let point = format!("effect-{nth}");
+        let held = common::pause::Paused::spawn(cmd, &point, &dir.join("pause")).ok()?;
+        held.kill();
+        let left = stands_at_each_path(&ws);
 
-        let out = place(&ws, OLD);
-
-        if out.status.success() {
-            break;
-        }
-        assert_eq!(
-            out.status.signal(),
-            Some(9),
-            "{nth}: {}",
-            cli::describe(&out)
-        );
         let said = cli::describe(&cli::succeed(&["lock"], &ws));
-        ended += usize::from(said.contains("was cut short and"));
-        assert!(whole.contains(&stands()), "{nth}: {:?}\n{said}", stands());
-        cli::run(&["member", "place", OLD], &ws);
-        assert_eq!(stands(), whole[1], "{nth}");
+
+        let ended = stands_at_each_path(&ws);
+        let is_whole = [AT_THE_OLD, AT_THE_NEW].contains(&ended);
+        assert!(is_whole, "{nth}: {left:?}, then {ended:?}\n{said}");
+        cli::run(&args, &ws);
+        assert_eq!(stands_at_each_path(&ws), AT_THE_NEW, "{nth}");
+        let project = ws.join(PROJECT);
         assert_eq!(common::git_in(&project, &["status", "--porcelain"]), "");
-    }
-    assert!(ended > 0, "no kill came once anything was written");
+        let gone = common::under(&ws, OLD);
+        assert!(!gone.exists(), "{nth}: {}", gone.display());
+        Some(left)
+    };
+    let left: Vec<[[bool; 4]; 2]> = std::thread::scope(|scope| {
+        let each = |first| {
+            move || {
+                (first..)
+                    .step_by(AT_ONCE)
+                    .map_while(killed_before)
+                    .collect()
+            }
+        };
+        let runs = (1..=AT_ONCE).map(|first| scope.spawn(each(first)));
+        let runs: Vec<std::thread::ScopedJoinHandle<'_, Vec<_>>> = runs.collect();
+        runs.into_iter()
+            .flat_map(|run| run.join().unwrap())
+            .collect()
+    });
+    let is_between = |[old, new]: &&[[bool; 4]; 2]| new[0] && old[2] && !new[2];
+    let between = left.iter().filter(is_between).count();
+    assert!(
+        between > 0,
+        "no kill came between the move and the commit: {left:?}"
+    );
 }
 
 /// A crate that takes another by its path beside it is patched to the other as a
