@@ -324,22 +324,62 @@ mod tests {
     }
 
     #[test]
-    fn rules_that_came_to_leave_a_path_out_since_it_was_planned_keep_all_as_it_is() {
-        let (_dir, weave) = made();
-        let (at, to) = between(&weave, &FROM, |b| write(b, &[("in/new", b"new\n")]));
-        let Planned::Plan(plan) = plan_to(&weave, &at, &to) else {
-            panic!("no plan");
-        };
-        sparse(&at.0, &["--cone", "out"]);
-        let before = state(&at);
-        let went = weave.writer().write(&plan, &weave.typed("write")).this;
-        let Err(NotWritten::Moved(said)) = went else {
-            panic!("{went:?}");
-        };
-        let said = said.concat();
-        assert!(said.contains("leaves out in/new"), "{said}");
-        assert_eq!(state(&at), before);
-        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    fn rules_that_a_person_changed_since_it_was_planned_keep_all_as_it_is() {
+        for (since, said_of) in [
+            (
+                &["add", "out"][..],
+                "now the checkout {at}: it leaves out none of",
+            ),
+            (
+                &["set", "--cone", "far"],
+                "now the checkout {at}: it leaves out in/a",
+            ),
+            (&["disable"], "now the checkout {at}: it leaves out none of"),
+        ] {
+            let (_dir, weave) = made();
+            let (at, to) = between_all(&weave);
+            sparse(&at.0, RULES[0]);
+            let Planned::Plan(plan) = plan_to(&weave, &at, &to) else {
+                panic!("no plan");
+            };
+            git(&at.0, &[&["sparse-checkout"], since].concat());
+            let before = (state(&at), marks(&at.0));
+            let went = weave.writer().write(&plan, &weave.typed("write")).this;
+            let Err(NotWritten::Moved(said)) = went else {
+                panic!("{went:?}");
+            };
+            let said = said.join("\n");
+            let said_of = said_of.replace("{at}", &at.to_string());
+            assert!(said.contains(&said_of), "{since:?}: {said}");
+            assert_eq!((state(&at), marks(&at.0)), before, "{since:?}");
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        }
+    }
+
+    /// Whether the file went with the move, or none stood there before it.
+    #[test]
+    fn a_persons_file_that_came_since_where_it_is_left_out_keeps_the_way_back_from_it() {
+        for has_every in [false, true] {
+            for path in ["out/x", "out/goes", "out/deep/new"] {
+                let (_dir, weave) = made();
+                let (at, to) = between_all(&weave);
+                sparse(&at.0, RULES[0]);
+                if has_every {
+                    has_every_file(&at.0);
+                }
+                brought(&weave, &at, &to);
+                write(&at.0, &[(path, b"mine\n")]);
+                let before = (files(&at.0), entries(&at.0));
+                let writer = weave.writer();
+                let kept = writer.finished(&weave.store("a")).unwrap();
+                let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+                let went = writer.write(&undo, &weave.typed("undo")).this;
+                let said = format!("{:?}", went.unwrap_err());
+                assert!(said.contains(path), "{has_every}: {said}");
+                let is = (files(&at.0), entries(&at.0));
+                assert_eq!(is, before, "{has_every}: {path}");
+            }
+        }
     }
 
     #[test]
