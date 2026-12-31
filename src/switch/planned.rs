@@ -296,6 +296,7 @@ impl Moves<'_> {
         onto: &Onto<'_>,
         members: Members,
     ) -> anyhow::Result<Came> {
+        crate::test_pause::point("move-judged");
         let Members {
             mut aligner,
             stand,

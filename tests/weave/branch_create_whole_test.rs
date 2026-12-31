@@ -321,6 +321,21 @@ fn a_pin_that_nobody_has_refuses_before_anything_is_made() {
 }
 
 #[test]
+fn a_pin_the_primarys_clone_lacks_is_named_and_the_create_ends_in_3() {
+    let weave = Weave::new();
+    let stood = git_in(weave.lib(), &["rev-parse", "HEAD"]);
+    weave.pins_lib_at_nobodys_commit();
+
+    let out = weave.run(&["branch", "create", "feat"]);
+
+    let said = describe(&out);
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    assert!(said.contains("rwv fetch"), "{said}");
+    assert_eq!(weave.on()[..2], ["feat", "feat"], "{said}");
+    assert_eq!(git_in(weave.lib(), &["rev-parse", "HEAD"]), stood);
+}
+
+#[test]
 fn a_member_whose_clone_is_gone_is_cloned_and_comes_onto_the_new_branch() {
     let weave = Weave::new();
     std::fs::remove_dir_all(weave.lib()).unwrap();

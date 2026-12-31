@@ -25,9 +25,24 @@ impl Weave {
         weave
     }
 
-    /// [`Weave::with_feat`], where only the remotes have the branch.
+    #[cfg(unix)]
+    fn generated(&self) -> PathBuf {
+        self.project().join(format!("{PROJECT}.code-workspace"))
+    }
+
+    /// [`Weave::with_feat`], where only the remotes have the branch, and a generated
+    /// file is tracked on it that stands untracked on `main`.
+    #[cfg(unix)]
     fn with_feat_at_the_remotes() -> Self {
         let weave = Self::with_feat();
+        weave.done(&["switch", "feat"]);
+        weave.done(&["doctor", "--fix"]);
+        let generated = weave.generated();
+        let file = generated.file_name().unwrap().to_str().unwrap();
+        git_in(weave.project(), &["add", "-f", file]);
+        git_in(weave.project(), &["commit", "-qm", "the generated file"]);
+        weave.done(&["switch", "main"]);
+        assert!(generated.exists());
         for dir in weave.stores() {
             git_in(&dir, &["push", "-q", "origin", "feat"]);
             git_in(&dir, &["branch", "-q", "-D", "feat"]);
@@ -107,12 +122,15 @@ fn a_switch_killed_midway_is_whole_or_not_done_with_the_next_command() {
         let is_done = on[0] == "feat";
         weave.is_on(if is_done { "feat" } else { "main" }, &said);
         assert_eq!(weave.lib().join("new.txt").exists(), is_done, "{said}");
+        assert!(weave.generated().exists(), "{said}");
         let stands = git_in(weave.lib(), &["status", "--porcelain"]);
         assert_eq!(stands, "?? mine.txt", "{said}");
 
         let said = weave.done(&["switch", "feat"]);
 
         weave.is_on("feat", &said);
+        let stands = git_in(weave.project(), &["status", "--porcelain"]);
+        assert_eq!(stands, "", "{said}");
         for dir in weave.stores() {
             let upstream = ["rev-parse", "--abbrev-ref", "feat@{upstream}"];
             assert_eq!(git_in(dir, &upstream), "origin/feat", "{said}");

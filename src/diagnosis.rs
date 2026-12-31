@@ -1529,7 +1529,7 @@ impl State {
                          naming `rwv fetch`",
                     ),
                     Meets(
-                        &["clone", "update", "pull", "switch"],
+                        &["clone", "update", "pull", "switch", "branch create"],
                         "does not refuse: it completes, lists the member and exits with status 3",
                     ),
                     When("cherry-pick", "for a pin the ported commit or its parent holds"),

@@ -3222,14 +3222,14 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "switch-marked",
-        cells: &[("land_linear_carrying", Start), ("pull_merge_upstream_adding", Start), ("switch_to_stable", Start), ("sync_linear_carrying", Start), ("land_following_a_declared_branch", Start), ("update_from_an_unborn_branch", Start)],
+        cells: &[("land_linear_carrying", Start), ("pull_merge_upstream_adding", Start), ("sync_linear_carrying", Start), ("land_following_a_declared_branch", Start), ("update_from_an_unborn_branch", Start)],
         same_as: &[],
         timing_dependent: false,
-        elsewhere: "reached by a checkout moved onto another branch: `rwv switch` and `rwv branch create` do it without recording an operation, which switch_to_stable reruns, a carry puts the checkout it replayed in back on its branch, and a member a pull adds is born by a clone with no branch brought onto its own.",
+        elsewhere: "reached by a checkout moved onto another branch: an update does it without recording an operation, held by tests/sync/keyless_recovery_test.rs, a carry puts the checkout it replayed in back on its branch, and a member a pull adds is born by a clone with no branch brought onto its own.",
     },
     Row {
         point: "switch-moved",
-        cells: &[("land_linear_carrying", Start), ("pull_merge_upstream_adding", Start), ("switch_to_stable", Start), ("sync_linear_carrying", Start), ("land_following_a_declared_branch", Start), ("update_from_an_unborn_branch", Start)],
+        cells: &[("land_linear_carrying", Start), ("pull_merge_upstream_adding", Start), ("sync_linear_carrying", Start), ("land_following_a_declared_branch", Start), ("update_from_an_unborn_branch", Start)],
         same_as: &[],
         timing_dependent: false,
         elsewhere: "as switch-marked.",
@@ -3771,7 +3771,14 @@ pub(super) const POINTS: &[Row] = &[
         cells: &[("land_linear_clearing", Start), ("sync_linear_clearing", Start)],
         same_as: &[],
         timing_dependent: false,
-        elsewhere: "passed only where a move of the project repo finds a generated file the checkout holds untracked and the destination tracks byte for byte; a switch, branch create or pull does so outside an operation, held by tests/weave/branch_create_switch_test.rs, which edits the file there and kills a switch just after it.",
+        elsewhere: "passed only where a move of the project repo finds a generated file the checkout holds untracked and the destination tracks byte for byte; a pull does so outside an operation.",
+    },
+    Row {
+        point: "move-judged",
+        cells: &[("switch_to_stable", Start)],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "reached by a verb that has a branch and its members' checkouts written in one plan, before anything is; tests/weave/branch_create_switch_test.rs edits a file there that was judged to make room.",
     },
     Row {
         point: "op-savepoint-taken",

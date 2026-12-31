@@ -40,8 +40,8 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv doctor --fix`: 1 while a clone stands in a checkout's place; it was 0 after renaming one that held nothing of its own.
 - `rwv pull` and `rwv update`: 3 where a commit the lock pins doesn't come for a member; it was 0 in the primary, and 1 in a workweave.
 - `rwv update`, `rwv switch`, `rwv branch create` and `rwv member add` in a workweave: 3 where a link, a clone or a checkout of another clone stands in the place of a member's checkout; it was 0, after the link was taken away, or a branch made in that clone.
-- `rwv branch create`: 3 where a member stays because the branch it declares takes in from one of another name; it was 1, with the new branch made all the same.
-- `rwv branch set-mode`: 3 where a member stays, for an edit or a commit of its own; the record is written and the output names the member. It was 0.
+- `rwv branch create`: 3 where a member stays because the branch it declares takes in from one of another name; it was 1, with the new branch made all the same. 3 where a pin isn't in a member's clone in the primary; it was 0.
+- `rwv branch set-mode`: 3 where a member stays, for an edit or a commit of its own; the record is written and the output names the member. 3 where a pin isn't in a member's clone in the primary. It was 0 for both.
 - `rwv member pin` and `rwv member set-branch`: 3 where the member stays because its branch takes in from one of another name; the pin is written. It was 0.
 - `rwv switch`: 3 where a member is on a branch that takes in from one of another name; it was 1, with the project and the other members moved all the same. 3 where a pin isn't in a member's clone in the primary; it was 0. 3 where a `post-checkout` hook fails, with everything moved; it was 1, with the rest left where it was.
 - `rwv doctor --fix`: 1 while a link stands in the place of a member's checkout; it was 0 after taking the link away.
