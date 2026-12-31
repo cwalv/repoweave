@@ -35,18 +35,18 @@ pub(super) mod tests {
         (dir, weave)
     }
 
-    fn case_of(template: &Weave, dir: &Path, place: &str, asked: usize) -> Case {
-        let weave = Weave {
-            dir: dir.join("weave"),
-        };
-        copy(&template.dir, &weave.dir);
-        Case {
+    pub(in super::super) fn copied(template: &Weave, dir: &Path) -> Weave {
+        copy(&template.dir, dir);
+        Weave {
             dir: dir.to_path_buf(),
-            changes: puts(&weave, place).changes().to_vec(),
-            plan: format!("{COMES_ALONE}{place}"),
-            weave,
-            dies: Dies::Rwv,
+        }
+    }
+
+    fn case_of(template: &Weave, dir: &Path, place: &str, asked: usize) -> Case {
+        let plan = format!("{COMES_ALONE}{place}");
+        Case {
             asked,
+            ..Case::of(template, dir, &plan, Dies::Rwv)
         }
     }
 

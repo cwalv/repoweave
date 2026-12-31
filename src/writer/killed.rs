@@ -451,7 +451,11 @@ mod tests {
         }
 
         fn of(template: &Weave, dir: &Path, plan: &str, dies: Dies) -> Self {
-            let weave = template.copied(&dir.join("weave"));
+            let at = dir.join("weave");
+            let weave = match plan.starts_with(COMES_ALONE) {
+                true => comes_alone::tests::copied(template, &at),
+                false => template.copied(&at),
+            };
             let mut changes = plan_named(&weave, plan).changes().to_vec();
             // Its commit has the second it was made in, which is another for the child.
             changes.retain(|change| {
