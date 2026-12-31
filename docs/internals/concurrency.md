@@ -444,6 +444,19 @@ What a deletion of branches (`src/deletion/planned.rs`) reads the same way:
 | which locks pin a commit only the branch holds | asked only where it holds one, so only over a branch given up by word, whose tip a restore point keeps |
 | what a remote said | the remote compares the tip itself as it deletes |
 
+What `branch create` (`src/switch/planned.rs`) reads the same way:
+
+| Read | If it changes in between |
+|---|---|
+| each member's branches, and what it stands on | the plan asks for the tip of each branch it leaves, makes or moves, and whether a checkout is on it |
+| what is in the way of a file, by `held_on_the_way` | the plan's own question about each path it changes covers index and file |
+| what a move of a branch left behind, and the files that make room: `left_by_a_move`, `keep_each` | each is in the plan as it stood, so the same question covers it |
+| what the members of other projects declare, and a landing's claim on a branch | the member is on a branch another wants, which `rwv status` shows; no commit is lost by it |
+| the names the workspace's repos have | a branch that came meanwhile is one the plan was to make, which refuses it |
+
+`rwv.toml`, `rwv.lock`, the workspace's state and the records are asked for through the
+plan's `Snapshot`.
+
 ## Advisory refusals
 
 Where an in-flight-operation marker exists, a verb that would interleave with

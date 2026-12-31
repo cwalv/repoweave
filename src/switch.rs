@@ -1,6 +1,7 @@
 //! `rwv switch` and `rwv branch create`: open a weave branch in place. Both
-//! judge every repo they would move before anything moves, write the branch's
-//! record, put the project repo on the branch, and align the members.
+//! judge every repo they would move before anything moves. A create has the
+//! record and every checkout in one plan; a switch puts the project repo on the
+//! branch, and then aligns the members.
 
 mod planned;
 

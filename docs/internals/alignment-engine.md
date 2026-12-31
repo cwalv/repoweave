@@ -125,6 +125,13 @@ no branch backward: the engine fast-forwards or detaches, never resets.
    `Departure::of_move` backs a detached HEAD up first when the destination
    does not reach it; `Departure` has no other constructor outside `cfg(test)`.
 
+`branch create` applies nothing this way. `Moves` in `src/switch/planned.rs` asks the
+`Aligner` for each member's `Plan`, judges it by `Aligner::blocked_beside`, and has
+`Aligner::destination` led there in the one plan that also makes the branch: `put_on`
+turns a `Target` into what the checkout is on then. It is given where the project goes
+and the manifest and lock of that commit, and knows nothing of a branch being new but
+that.
+
 `Aligner::refuse_claimed` refuses a plan that would put a member on a branch
 another operation's landing claim names (`landing_claim::refuse_moving_claimed`);
 an operation's own alignment under its claim does not call it.

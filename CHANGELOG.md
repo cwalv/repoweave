@@ -37,6 +37,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv doctor --fix`: 1 while a clone stands in a checkout's place; it was 0 after renaming one that held nothing of its own.
 - `rwv pull` and `rwv update`: 3 where a commit the lock pins doesn't come for a member; it was 0 in the primary, and 1 in a workweave.
 - `rwv update`, `rwv switch`, `rwv branch create` and `rwv member add` in a workweave: 3 where a link, a clone or a checkout of another clone stands in the place of a member's checkout; it was 0, after the link was taken away, or a branch made in that clone.
+- `rwv branch create`: 3 where a member stays because the branch it declares takes in from one of another name; it was 1, with the new branch made all the same.
 - `rwv doctor --fix`: 1 while a link stands in the place of a member's checkout; it was 0 after taking the link away.
 - `rwv workweave create`, with the name of a workweave whose folder was deleted by hand: 0, with the workweave back; it was 1.
 - `rwv workweave create`: 3 where a `post-checkout` hook fails; the workweave stands. It was 1, with no workweave.
@@ -68,6 +69,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv doctor --fix --forget-gone-workspace`: over a record locked with `git worktree lock`, one that does not read, and one with commits only a submodule of it has.
 - `rwv abort`, `rwv restore-point restore` and `rwv doctor --fix --set-aside-edited-drift`: over a repository of yours that stands where a file has to go.
 - `rwv switch` and `rwv branch create`: before anything moves, where a new or ignored file is in a member's way. They stopped half-way, exit 1 too, with the project on the new branch and that member on the old one.
+- `rwv branch create`: over a member that is a sparse checkout or a partial clone and would get another file. One where no file changes comes along.
 
 **A command goes on where it stopped:**
 
@@ -139,6 +141,18 @@ was refused. A project repo without a first commit is refused, where it went on 
 As before, every file keeps the line endings you gave it, whatever `core.autocrlf` says. But
 where git would write other ones and a hook of yours changes the same file as the commit is
 made, the command now refuses and writes nothing; it went through before.
+
+### Changed: `rwv branch create` makes the branch everywhere or nowhere
+
+The project's branch, its record and each member's branch were made one after another, and a
+kill or a failure in between left the project on the new branch with members on the old one,
+or a branch without a record. Now they come together or not at all. If it's killed in the
+middle, the next `rwv` command that writes there finishes it or takes it back, and says so.
+
+In a workweave, a commit that `rwv.lock` pins and no clone here has is fetched first, and
+where nobody gives it, nothing is made; the branch stood there before the error came. A
+project that the weave doesn't present, and that shares a member with the one it does, is
+refused before anything is made too.
 
 ### Changed: `rwv branch set-history`, `rwv workweave set-link`, `set-copy`, `set-disposable` and `set-default-create-basedir` write all of their change or none
 

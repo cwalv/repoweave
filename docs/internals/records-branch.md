@@ -152,7 +152,8 @@ guards keep a record from being lost in a gap:
 - an entry a merge brought in is not among the candidates of the merge that
   brought it, because candidates are the entries the local branch held before
   the fold;
-- a writer that creates a branch creates it before it writes its record, and
+- a writer that creates a branch creates it before it writes its record, or in
+  the plan that has both, and
   `write_created` always commits, so a drop judged before the branch existed
   loses its compare-and-swap.
 

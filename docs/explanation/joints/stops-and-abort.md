@@ -22,11 +22,13 @@ the setters included, refuses until the operation ends.
 
 Every refusal a verb can judge up front is reported, all together, before the record is
 written and before anything changes; a refusal there leaves no trace. Every other verb
-that acts on several repos or refs (`rwv branch create`, `rename`, `delete`,
+that acts on several repos or refs (`rwv branch rename`, `delete`,
 `set-mode`, `set-history`, the `member` verbs, `rwv lock --commit`, `rwv restore-point drop`,
 `rwv workweave create` and `delete`, `rwv activate --update`) orders its writes so that
 every crash point is a state the same verb, run again, completes, accepting its own
-partial result. Those verbs need no record; they converge.
+partial result. Those verbs need no record; they converge. `rwv branch create` has no
+crash point of its own: its record and every branch come together, and the next `rwv`
+command that writes there finishes a killed one or takes it back.
 
 ## Starting states
 

@@ -102,7 +102,7 @@ them; every other verb that refuses on a checkout's edits or writes to it
 `rwv workweave delete` and the rest), which refreshes that checkout's drift
 before judging what is left, and every verb that renames, creates or
 switches a checkout's branch (`rwv branch rename`, `rwv branch create`,
-`rwv switch`), which does so before the branch moves; and the end of `rwv sync`, for each checkout
+`rwv switch`), which does so before the branch moves or along with it; and the end of `rwv sync`, for each checkout
 the sync took in. `rwv doctor` without `--fix` and `rwv status` only report it. The interesting question is *what counts as drift*.
 
 The project repo is judged the same way. Every verb that writes or commits
