@@ -14,12 +14,12 @@ pub(super) mod tests {
 
     /// Each with what stands there, which is what git writes of it.
     const FILES: [(&str, &str); 3] = [
-        ("in/crlf", "one\r\ntwo\r\n"),
-        ("lock", "one\ntwo\n"),
-        ("unknown", "one\n"),
+        ("in/crlf", "one\r\ntwo"),
+        ("lock", "one\ntwo"),
+        ("unknown", "one"),
     ];
-    const IGNORES: &str = "in/\nlock\n";
-    const ATTRIBUTES: &str = "* -text\nin/crlf text eol=crlf\n";
+    const IGNORES: &str = "in/\nlock";
+    const ATTRIBUTES: &str = "* -text\nin/crlf text eol=crlf";
     const MODE: u32 = 0o600;
 
     /// The clone "b" on "ignores", which has git ignore what `ignores` says, beside a
@@ -156,7 +156,7 @@ pub(super) mod tests {
         let puts = |b: &Path, path: &str, text: &str| std::fs::write(b.join(path), text).unwrap();
         let cases: [(&str, Does<'_>); 4] = [
             ("lock", &|b| puts(b, "lock", "a person's\n")),
-            ("in/crlf", &|b| puts(b, "in/crlf", "one\ntwo\n")),
+            ("in/crlf", &|b| puts(b, "in/crlf", "one\ntwo")),
             ("lock", &|b| {
                 let mode = PermissionsExt::from_mode(0o700);
                 std::fs::set_permissions(b.join("lock"), mode).unwrap();
@@ -192,8 +192,9 @@ pub(super) mod tests {
         std::fs::write(b.join("lock"), "a person's\n").unwrap();
         why_refused(&weave);
         assert_eq!(read(), "a person's\n");
+        std::fs::remove_file(b.join("unknown")).unwrap();
         git(&b, &["switch", "-q", "tracks"]);
-        assert_eq!(read(), "one\ntwo\n");
+        assert_eq!(read(), "one\ntwo");
     }
 
     #[test]
