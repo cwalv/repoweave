@@ -937,7 +937,8 @@ impl Integration for CargoWorkspace {
         // discarded. Where nothing stands there, its link is still to come and
         // leads to the project's.
         let at_root = ctx.workspace_root().join("Cargo.lock");
-        let read = match at_root.exists() {
+        // A rehearsal's folder holds the lock that cargo will find.
+        let read = match !ctx.is_rehearsal() && at_root.exists() {
             true => at_root,
             false => ctx.output_dir().join("Cargo.lock"),
         };
