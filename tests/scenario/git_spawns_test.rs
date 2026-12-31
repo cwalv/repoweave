@@ -254,8 +254,8 @@ fn a_create_asks_each_thing_once_before_its_first_plan_and_once_after_it() {
     );
 }
 
-const GIT_PER_MEMBER_IN_THE_PARENT: usize = 15;
-const GIT_PER_MEMBER_IN_THE_NEW_SEAT: usize = 29;
+const GIT_PER_MEMBER_IN_THE_PARENT: usize = 12;
+const GIT_PER_MEMBER_IN_THE_NEW_SEAT: usize = 3;
 
 #[test]
 fn creating_a_seat_starts_a_fixed_number_of_git_per_member_and_none_in_a_sibling_seat() {
@@ -265,7 +265,7 @@ fn creating_a_seat_starts_a_fixed_number_of_git_per_member_and_none_in_a_sibling
     let sb = project_with_two_workweaves();
     let mut siblings = vec![ww("w1"), ww("w2")];
     // A filesystem that clones files adds one hash of the source's files in
-    // the parent and one verification of the placed files in the seat.
+    // the parent. What is placed is verified before it comes to the seat.
     for (withheld, name, extra) in [(Some("reflink,hard-link"), "w3", 0), (None, "w4", 1)] {
         sb.withhold(withheld);
         let started = started_by(
@@ -292,10 +292,10 @@ fn creating_a_seat_starts_a_fixed_number_of_git_per_member_and_none_in_a_sibling
             );
             let in_seat = started.touching(&sb.checkout(&ww(name), member));
             assert!(
-                in_seat.len() <= GIT_PER_MEMBER_IN_THE_NEW_SEAT + extra,
+                in_seat.len() <= GIT_PER_MEMBER_IN_THE_NEW_SEAT,
                 "{} git in {name}'s {member:?}, at most {}:\n{}",
                 in_seat.len(),
-                GIT_PER_MEMBER_IN_THE_NEW_SEAT + extra,
+                GIT_PER_MEMBER_IN_THE_NEW_SEAT,
                 in_seat.join("\n")
             );
         }

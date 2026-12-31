@@ -234,9 +234,10 @@ fn an_update_that_moves_no_member_lists_no_files_and_resolves_no_pin_in_any_of_t
     }
 }
 
-/// The one listing shows a record of a checkout that is gone, if there is one.
+/// The listing it judges by shows a record of a checkout that is gone, if there is
+/// one. The other two are for the files to share, and once more under the claims.
 #[test]
-fn a_create_over_no_gone_checkout_lists_each_members_checkouts_once() {
+fn a_create_over_no_gone_checkout_lists_no_members_checkouts_for_one() {
     let w = weave();
     let ws = &w.workspace;
     let all = traced(
@@ -254,6 +255,10 @@ fn a_create_over_no_gone_checkout_lists_each_members_checkouts_once() {
             .iter()
             .filter(|args| args.windows(2).any(|two| two == ["worktree", "list"]))
             .count();
-        assert_eq!(lists, 1, "in {member}: {started:#?}");
+        let judges_places_and_is_sure = 3;
+        assert_eq!(
+            lists, judges_places_and_is_sure,
+            "in {member}: {started:#?}"
+        );
     }
 }
