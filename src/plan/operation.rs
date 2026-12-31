@@ -108,7 +108,7 @@ impl Operation {
         };
         op_state::refuse_other_schema(&at, &text, SCHEMA)?;
         let read: Self = serde_json::from_str(&text)
-            .map_err(|e| op_state::unreadable_record(&at, &format!("it doesn't read: {e}")))?;
+            .map_err(|e| op_state::unreadable_record(&at, &format!("it doesn't read: {e:#}")))?;
         let root = root.clone();
         Ok(Some(Self { root, ..read }))
     }
@@ -323,7 +323,8 @@ impl<C: LeadsTo> Draft<C> {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 pub(crate) mod tests {
     use super::*;
     use crate::plan::back::Back;
@@ -780,14 +781,15 @@ pub(crate) mod tests {
             let at = &stage.at.0;
             git(at, &["config", "rebase.updateRefs", "true"]);
             git(at, &["branch", "-q", "between", "first-tip~2"]);
+            let stood_at = stage.commit("between");
             written(weave, &hands_over(weave, stage, op));
             write(at, &[("both", "answer\n")]);
             git(at, &["add", "both"]);
             git(at, &["-c", "core.editor=true", "rebase", "--continue"]);
             assert_eq!(stood(weave), Stood::MovedOn);
-            assert_eq!(stage.commit("between"), stage.commit("first-tip~2"));
+            assert_eq!(stage.commit("between"), stood_at);
             aborts(weave);
-            assert_eq!(stage.commit("between"), stage.commit("first-tip~2"));
+            assert_eq!(stage.commit("between"), stood_at);
         });
     }
 
