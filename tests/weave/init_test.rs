@@ -1193,6 +1193,172 @@ fn adopting_a_repo_with_no_author_anywhere_refuses_before_writing_anything() {
     );
 }
 
+const ADOPT: [&str; 5] = [
+    "init",
+    "adoptee",
+    "--history",
+    "linear",
+    "--adopt-project-repo",
+];
+const LOCK_LINE: &str = "rwv.lock merge=rwv-lock\n";
+const CODE_WORKSPACE: &str = "adoptee.code-workspace";
+
+/// `path` as the commit, the index and the file have it.
+fn in_each_place(repo: &Path, path: &str) -> [String; 3] {
+    let recorded = |of: &str| common::git_in(repo, &["show", &format!("{of}:{path}")]) + "\n";
+    let file = std::fs::read_to_string(repo.join(path)).unwrap();
+    [recorded("HEAD"), recorded(""), file]
+}
+
+fn code_workspace(settings: &[&str]) -> String {
+    let settings: Vec<String> = settings
+        .iter()
+        .map(|name| format!("    \"mine.{name}\": true"))
+        .collect();
+    format!("{{\n  \"settings\": {{\n{}\n  }}\n}}\n", settings.join(",\n"))
+}
+
+/// Whether each text has rwv's part, and which of a person's settings.
+fn read_code_workspace(text: &str) -> (bool, Vec<String>) {
+    let read: serde_json::Value = serde_json::from_str(text).unwrap();
+    let settings = read["settings"].as_object().unwrap().keys();
+    let mine = settings.filter_map(|key| key.strip_prefix("mine."));
+    (
+        read.get("rwv.generated").is_some(),
+        mine.map(str::to_owned).collect(),
+    )
+}
+
+/// A person's lines stay in the place where they had them: what they had not
+/// committed is in no commit of rwv's, and what they had staged stays staged.
+#[test]
+fn adopting_commits_rwvs_part_of_a_file_and_none_of_a_persons_uncommitted_lines() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_empty_workspace(tmp.path());
+    let repo = repo_to_adopt(&ws, "adoptee");
+    let has = |attributes: &str, settings: &[&str]| {
+        std::fs::write(repo.join(".gitattributes"), attributes).unwrap();
+        std::fs::write(repo.join(CODE_WORKSPACE), code_workspace(settings)).unwrap();
+    };
+    has("*.png binary\n", &["a"]);
+    common::git_in(&repo, &["add", "-A"]);
+    common::git_in(&repo, &["commit", "-q", "-m", "mine"]);
+    has("*.png binary\n*.jpg binary\n", &["a", "b"]);
+    common::git_in(&repo, &["add", "-A"]);
+    has(
+        "*.png binary\n*.jpg binary\n*.gif binary\n",
+        &["a", "b", "c"],
+    );
+
+    let out = common::cli::succeed(&ADOPT, &ws);
+
+    assert_eq!(
+        in_each_place(&repo, ".gitattributes"),
+        [
+            format!("*.png binary\n{LOCK_LINE}"),
+            format!("*.png binary\n*.jpg binary\n{LOCK_LINE}"),
+            format!("*.png binary\n*.jpg binary\n*.gif binary\n{LOCK_LINE}"),
+        ]
+    );
+    let settings = in_each_place(&repo, CODE_WORKSPACE).map(|text| read_code_workspace(&text));
+    let mine = |names: &[&str]| (true, names.iter().map(|name| (*name).to_owned()).collect());
+    assert_eq!(
+        settings,
+        [mine(&["a"]), mine(&["a", "b"]), mine(&["a", "b", "c"])]
+    );
+    let stderr = stderr_of(&out);
+    assert!(
+        stderr.contains("Made the repository at") && stderr.contains("project 'adoptee'"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn adopting_leaves_a_persons_untracked_files_uncommitted_but_for_rwvs_part() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_empty_workspace(tmp.path());
+    let repo = repo_to_adopt(&ws, "adoptee");
+    std::fs::write(repo.join(".gitattributes"), "*.gif binary\n").unwrap();
+    std::fs::write(repo.join(CODE_WORKSPACE), code_workspace(&["c"])).unwrap();
+    std::fs::write(repo.join("notes.txt"), "mine\n").unwrap();
+
+    common::cli::succeed(&ADOPT, &ws);
+
+    let both = format!("*.gif binary\n{LOCK_LINE}");
+    assert_eq!(
+        in_each_place(&repo, ".gitattributes"),
+        [LOCK_LINE.to_owned(), LOCK_LINE.to_owned(), both]
+    );
+    let [committed, staged, file] = in_each_place(&repo, CODE_WORKSPACE);
+    assert!(!committed.contains("mine.c"), "{committed}");
+    assert_eq!(staged, committed);
+    assert_eq!(read_code_workspace(&file), (true, vec!["c".to_owned()]));
+    assert_eq!(
+        common::git_in(&repo, &["status", "--porcelain", "--", "notes.txt"]),
+        "?? notes.txt"
+    );
+    assert_eq!(
+        common::git_in(&repo, &["show", "--name-only", "--format=", "HEAD"]),
+        format!(".gitattributes\n{CODE_WORKSPACE}\nrwv.lock\nrwv.toml")
+    );
+}
+
+/// The line that the refusal prints makes the first commit of a repository that
+/// has nothing to commit.
+#[test]
+fn an_empty_repository_is_adopted_after_the_commit_that_the_refusal_prints() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_empty_workspace(tmp.path());
+    let repo = ws.join("projects/adoptee");
+    std::fs::create_dir_all(&repo).unwrap();
+    common::git_in(&repo, &["init", "-q", "-b", "main"]);
+
+    let out = common::cli::run(&ADOPT, &ws);
+    let stderr = common::cli::refused(
+        &out,
+        repoweave::refusal::RefusalKind::RepoWithoutCommits,
+    );
+    assert_eq!(
+        common::git_in(&repo, &["status", "--porcelain", "--untracked-files=all"]),
+        ""
+    );
+
+    let advised = common::advised_command(&stderr, "git -C ");
+    let made = common::run_advised(&advised, tmp.path());
+    assert!(made.status.success(), "{}", common::cli::describe(&made));
+    common::cli::succeed(&ADOPT, &ws);
+    assert_eq!(commit_count(&repo), "2");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_hook_that_refuses_the_adoption_leaves_the_repository_as_it_was() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_empty_workspace(tmp.path());
+    let repo = repo_to_adopt(&ws, "adoptee");
+    let refs = || common::git_in(&repo, &["for-each-ref"]);
+    let config = || std::fs::read_to_string(repo.join(".git/config")).unwrap();
+    let before = (refs(), config());
+    let hooks = hooks_with(tmp.path(), "pre-commit", "echo not today >&2; exit 1");
+
+    let out = rwv()
+        .args(ADOPT)
+        .current_dir(&ws)
+        .envs(common::git_config_env(&[("core.hooksPath", &hooks)]))
+        .output()
+        .unwrap();
+
+    let stderr = stderr_of(&out);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(stderr.contains("not today"), "{stderr}");
+    assert_eq!((refs(), config()), before);
+    assert_eq!(
+        common::git_in(&repo, &["status", "--porcelain", "--untracked-files=all"]),
+        ""
+    );
+    common::cli::succeed(&ADOPT, &ws);
+}
+
 #[test]
 fn init_takes_no_adopt_flag() {
     let tmp = common::tempdir().unwrap();
