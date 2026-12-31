@@ -116,6 +116,13 @@ impl Stands {
         }
     }
 
+    /// Its branch is nowhere yet, and is made at the commit that it was judged for.
+    pub(crate) fn makes_its_branch(&mut self) {
+        if let Target::Branch { found, .. } = &mut self.plan.target {
+            *found = Found::Nowhere;
+        }
+    }
+
     /// What keeps the member from going there: also that it's the presented
     /// project's, where it `is_shared` with that.
     pub(crate) fn held(
@@ -274,6 +281,23 @@ pub(crate) fn keeps_alone(
 }
 
 impl Came {
+    /// Say what came of the members, for a verb whose lines go to standard error.
+    pub(crate) fn tell(&self, verb: &str) {
+        self.brought.iter().for_each(|line| eprintln!("{line}"));
+        for line in &self.says {
+            eprintln!("rwv {verb}: {line}");
+        }
+        if !self.notes.is_empty() {
+            eprint!("{}", self.notes.render_completed(verb));
+        }
+    }
+
+    /// Whether `left` is in a member whose submodules follow in a step of their own,
+    /// which says what stays there.
+    pub(crate) fn has_follow(&self, left: &Left) -> bool {
+        self.recurses.iter().any(|(_, dir, _)| is_in(dir, left))
+    }
+
     /// Share what came, and have submodules follow whose commit has to be fetched.
     /// What stays as it was is named.
     pub(crate) fn settles(
@@ -321,20 +345,6 @@ impl Came {
         ended: &Ended,
     ) -> anyhow::Result<()> {
         let prefix = format!("rwv {verb}: ");
-        let is_in = |dir: &Path, left: &Left| {
-            let at = match &left.thing {
-                Thing::Path(at) => at.as_told(),
-                Thing::Checkout(at) => at.0.clone(),
-                _ => return false,
-            };
-            CanonicalPath::of(dir).contains(&CanonicalPath::of(&at))
-        };
-        for left in &ended.left {
-            if !self.recurses.iter().any(|(_, dir, _)| is_in(dir, left)) {
-                eprintln!("{prefix}{left}");
-                crate::exit_status::something_stays();
-            }
-        }
         let mut behind = Vec::new();
         for (path, dir, role) in &self.recurses {
             if ended.left.iter().any(|left| is_in(dir, left)) {
@@ -352,6 +362,15 @@ impl Came {
         }
         Ok(())
     }
+}
+
+fn is_in(dir: &Path, left: &Left) -> bool {
+    let at = match &left.thing {
+        Thing::Path(at) => at.as_told(),
+        Thing::Checkout(at) => at.0.clone(),
+        _ => return false,
+    };
+    CanonicalPath::of(dir).contains(&CanonicalPath::of(&at))
 }
 
 fn goes_forward(plan: &Plan) -> bool {

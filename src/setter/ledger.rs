@@ -134,10 +134,17 @@ impl ProjectAt<'_> {
         draft: &mut Draft<Commit>,
         lock: &Written,
     ) -> anyhow::Result<()> {
-        let text = asking.judged(&|asked| {
-            let edit = |own: &mut OwnTexts| lock.note(own);
-            ledger_to_be(asked, &self.at.0, edit, BTreeMap::new(), None)
-        })?;
+        self.notes_alone(asking, draft, &|own| lock.note(own))
+    }
+
+    pub(super) fn notes_alone(
+        &self,
+        asking: &Snapshot<'_>,
+        draft: &mut Draft<Commit>,
+        edit: &dyn Fn(&mut OwnTexts),
+    ) -> anyhow::Result<()> {
+        let text =
+            asking.judged(&|asked| ledger_to_be(asked, &self.at.0, edit, BTreeMap::new(), None))?;
         self.writes_ledger(draft, text);
         Ok(())
     }

@@ -2,16 +2,27 @@
 //! for `--set-branch` and `--set-new-branch`: declare a branch for a member,
 //! pin the member on it, and switch the member onto it.
 
+use crate::alignment::planned::{Came, Stands};
 use crate::alignment::{Accounting, Aligner, Applied, Found, Member, Mode, Pin, Plan, Target};
 use crate::diagnosis::{ChoiceId, Report, State};
-use crate::manifest::{LockFile, Manifest, Project, ProjectName, RepoEntry, RepoPath, Role};
+use crate::manifest::{
+    LockEntry, LockFile, Manifest, Project, ProjectName, RepoEntry, RepoPath, RepoUrl, Role,
+};
+use crate::member_url::Relinking;
+use crate::plan::snapshot::Snapshot;
+use crate::plan::{Commit, Draft};
 use crate::refusal::RefusalKind;
+use crate::repin::Naming;
+use crate::setter::{Edit, Listed};
 use crate::vcs::{
     project_vcs, vcs_for, RawRefName, Relation, ResolvedRevisionId, TrackingRef, Vcs,
 };
+use crate::whose::change::{BranchAt, RefAt, StoreAt};
 use crate::workspace::{project_dir, WorkspaceContext};
 use anyhow::Context;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 pub(crate) const VERB: &str = "member set-branch";
 
@@ -100,7 +111,7 @@ impl Loaded {
         views: &crate::views::Views,
         ctx: &WorkspaceContext,
     ) -> anyhow::Result<Self> {
-        let (project, workweave_dir) = crate::lock::scope(ctx)?;
+        let (project, _) = crate::lock::scope(ctx)?;
         let project_dir = project_dir(ctx.active_path(), &project);
         crate::lock::refuse_unreadable_committed_lock(views, &project_dir)?;
         crate::branch::require_recorded(views, ctx)?;
@@ -109,6 +120,18 @@ impl Loaded {
             Project::from_dir_skip_lock(&project_dir, project.clone())
                 .with_context(|| format!("failed to load project '{project}'"))?;
         let old = crate::lock::read_old_lock(&project_dir)?;
+        Self::of(views, ctx, manifest, old)
+    }
+
+    /// The workspace whose manifest and lock have been read.
+    pub(crate) fn of(
+        views: &crate::views::Views,
+        ctx: &WorkspaceContext,
+        manifest: Manifest,
+        old: Option<LockFile>,
+    ) -> anyhow::Result<Self> {
+        let (project, workweave_dir) = crate::lock::scope(ctx)?;
+        let project_dir = project_dir(ctx.active_path(), &project);
         let aligner = Aligner::open(
             views,
             ctx.active_path(),
@@ -931,7 +954,7 @@ pub(crate) fn apply_entries(
             project: &loaded.project,
             root: ctx.active_path(),
             project_dir: &loaded.project_dir,
-            edit_manifest: Some(&edit_manifest),
+            edit_manifest: &edit_manifest,
             edit_lock: touches_lock.then_some(&edit_lock as &dyn Fn(&mut LockFile)),
             made: Some(&made),
             message: &format!("{verb}: set member branches\n{listing}"),
@@ -963,20 +986,12 @@ fn candidate_plan(
     step: &EntryStep,
     lock: &LockFile,
 ) -> anyhow::Result<Plan> {
-    let raw = RawRefName::new(step.branch.local_counterpart().as_str());
-    let seen = views.store(member.vcs, member.dir)?;
-    let exists = seen.resolved_tip(&raw).is_some() || !seen.copies_of(&raw).is_empty();
-    if exists {
+    let Some((name, at)) = step.creates.clone() else {
         return aligner.plan(views, member, Some(lock));
-    }
-    let at = step
-        .creates
-        .as_ref()
-        .map(|(_, at)| at.clone())
-        .expect("a branch that exists nowhere is created by the step");
+    };
     Ok(Plan {
         target: Target::Branch {
-            name: raw,
+            name,
             found: Found::Local { tip: at.clone() },
             fast_forward_to: None,
         },
@@ -986,13 +1001,232 @@ fn candidate_plan(
     })
 }
 
+/// A member as it is to follow another branch, judged for a plan that may have
+/// more in it.
+pub(crate) struct Follows {
+    pub(crate) step: EntryStep,
+    was: RepoEntry,
+    after: RepoEntry,
+    /// The entry gets another one.
+    has_new_url: bool,
+    dir: PathBuf,
+    /// `None` where its checkout stays where it is.
+    stands: Option<Stands>,
+    relink: Relinking,
+}
+
+impl Follows {
+    /// Judge what `request` and a new `url` come to, adding every refusal to
+    /// `refusals`. `None` where the branch itself refused.
+    pub(crate) fn judged(
+        views: &crate::views::Views,
+        ctx: &WorkspaceContext,
+        loaded: &Loaded,
+        verb: &'static str,
+        (request, url): (&BranchEntry, Option<&RepoUrl>),
+        refusals: &mut Report,
+    ) -> anyhow::Result<Option<Self>> {
+        let Some(step) = judge_entry(views, ctx, loaded, verb, request, refusals)? else {
+            return Ok(None);
+        };
+        let member = &request.member;
+        let was = loaded.manifest.get_entry(member);
+        let was = was.expect("a judged member is in the manifest").clone();
+        let mut after = was.clone();
+        after.branch = step.branch.clone();
+        let vcs = vcs_for(was.vcs_type);
+        let located = loaded.checkout(ctx, member);
+        let mut relink = Relinking::Stays;
+        if let Some(url) = url {
+            after.url = url.clone();
+            relink = crate::member_url::judge_relink_of(
+                vcs.as_ref(),
+                views,
+                member,
+                &located.dir,
+                &RawRefName::new(step.branch.local_counterpart().as_str()),
+                &was.url,
+                url,
+                verb,
+                refusals,
+            )?;
+        }
+        let mut follows = Self {
+            step,
+            was,
+            after,
+            has_new_url: url.is_some(),
+            dir: located.dir,
+            stands: None,
+            relink,
+        };
+        let owned_in_feature =
+            loaded.in_feature() && matches!(follows.was.role, Role::Owned | Role::Fork);
+        if located.aligns && !owned_in_feature {
+            let mut lock = loaded.old.clone().unwrap_or(LockFile {
+                repositories: Default::default(),
+            });
+            follows.pins(&mut lock);
+            let (step, of) = (&follows.step, (member, &follows.after));
+            let mut stands = Stands::planned(views, of, follows.dir.clone(), |member| {
+                candidate_plan(views, &loaded.aligner, member, step, &lock)
+            })?;
+            let held = stands.held(views, &loaded.aligner, Some(&lock), false)?;
+            held.into_iter().for_each(|line| refusals.add(line));
+            if step.creates.is_some() {
+                stands.makes_its_branch();
+            }
+            follows.stands = Some(stands);
+        }
+        Ok(Some(follows))
+    }
+
+    /// Whether the branch has the commit that the member was pinned at.
+    pub(crate) fn has_the_old_pin(&self, views: &crate::views::Views) -> bool {
+        let (Some(pin), Some(was)) = (&self.step.pin, &self.step.was_pin) else {
+            return false;
+        };
+        let vcs = vcs_for(self.after.vcs_type);
+        let store = views.store_handle(vcs.as_ref(), &self.dir);
+        store.is_ok_and(|it| {
+            it.history()
+                .is_ancestor(was.id(), pin.id())
+                .unwrap_or(false)
+        })
+    }
+
+    /// Set the member's entry in `manifest`.
+    pub(crate) fn declares(&self, manifest: &mut Manifest) {
+        if let Some(mut held) = manifest.get_entry(&self.step.member).cloned() {
+            held.branch = self.after.branch.clone();
+            if self.has_new_url {
+                held.url = self.after.url.clone();
+            }
+            manifest.insert_repo(self.step.member.clone(), held);
+        }
+    }
+
+    /// Set the member's pin in `lock`, where it moves.
+    pub(crate) fn pins(&self, lock: &mut LockFile) {
+        let held = lock.get_entry(&self.step.member).cloned();
+        let entry = match (&self.step.pin, held) {
+            (Some(pin), _) => LockEntry {
+                vcs_type: self.after.vcs_type,
+                url: self.after.url.clone(),
+                version: pin.id().clone(),
+            },
+            (None, Some(held)) if self.has_new_url => LockEntry {
+                url: self.after.url.clone(),
+                ..held
+            },
+            _ => return,
+        };
+        lock.insert_entry(self.step.member.clone(), entry);
+    }
+
+    /// Have `draft` make the branch where it isn't there yet, put the checkout on it
+    /// and have the branch take in from where its url is.
+    pub(crate) fn leads(
+        &self,
+        views: &crate::views::Views,
+        (asking, draft): (&Snapshot<'_>, &mut Draft<Commit>),
+        loaded: &Loaded,
+        came: &mut Came,
+    ) -> anyhow::Result<()> {
+        let vcs = vcs_for(self.after.vcs_type);
+        match (&self.stands, &self.step.creates) {
+            (Some(stands), _) => {
+                let of = (&loaded.aligner, &loaded.project);
+                stands.leads(views, (asking, draft), of, came)?;
+            }
+            (None, Some((name, at))) => {
+                let store = views.store_handle(vcs.as_ref(), &self.dir)?;
+                let store = StoreAt(store.shared_dir().to_path_buf());
+                let branch = BranchAt {
+                    store,
+                    branch: name.clone(),
+                };
+                draft.moves(RefAt::Branch(branch), Some(Commit::There(at.id().clone())));
+            }
+            (None, None) => {}
+        }
+        self.relink.planned(vcs.as_ref(), &self.dir, draft)
+    }
+
+    /// Say where the member is pinned then.
+    pub(crate) fn tell_pin(&self, views: &crate::views::Views, verb: &str) -> anyhow::Result<()> {
+        if let Some(pin) = &self.step.pin {
+            let (member, now) = (&self.step.member, &self.after.branch);
+            let pin = pin.id().short();
+            eprintln!("rwv {verb}: {member}: pinned at {pin} on {now}");
+        }
+        self.tell_repin(views, verb)
+    }
+
+    /// Say that the pin moved otherwise than forward.
+    fn tell_repin(&self, views: &crate::views::Views, verb: &str) -> anyhow::Result<()> {
+        let (Some(pin), Some(was)) = (&self.step.pin, &self.step.was_pin) else {
+            return Ok(());
+        };
+        let (vcs, member) = (vcs_for(self.after.vcs_type), &self.step.member);
+        crate::lock::report_backward_repin(vcs.as_ref(), views, &self.dir, verb, member, was, pin)
+    }
+
+    /// Say what the files don't show, once all is written.
+    fn tell(
+        &self,
+        views: &crate::views::Views,
+        verb: &'static str,
+        loaded: &Loaded,
+    ) -> anyhow::Result<()> {
+        let (step, member) = (&self.step, &self.step.member);
+        let (was, now) = (&self.was.branch, &step.branch);
+        eprintln!("rwv {verb}: {member}: branch {was} -> {now}");
+        if let Some((name, at)) = &step.creates {
+            let at = at.id().short();
+            eprintln!("rwv {verb}: {member}: created {name} at {at}");
+        }
+        let vcs = vcs_for(self.after.vcs_type);
+        let vcs = vcs.as_ref();
+        if let Some(lines) = self.relink.describe(vcs, member) {
+            eprintln!("rwv {verb}: {lines}");
+        }
+        self.tell_repin(views, verb)?;
+        let aligner = &loaded.aligner;
+        let own = aligner.checked_out().map(|branch| {
+            let project = crate::workspace::project_rel_path(&loaded.project);
+            format!("{branch} ({project})")
+        });
+        let mut others = (aligner.accounting).declarers(member, now.local_counterpart().as_str());
+        others.retain(|declarer| Some(declarer) != own.as_ref());
+        if !others.is_empty() {
+            let shared = crate::diagnosis::fact_text(&crate::diagnosis::Fact {
+                kind: crate::diagnosis::FactKind::Shared,
+                about: Some(format!(
+                    "{} is also declared by {}; a landing into any of them moves it",
+                    now.local_counterpart().as_str(),
+                    others.join(", ")
+                )),
+            });
+            eprintln!("rwv {verb}: {member}: {shared}");
+        }
+        if step.ahead_of_rev {
+            eprintln!(
+                "rwv {verb}: {member}: {now} is ahead of the pin: a landing merges into its tip, \
+                 so a member whose pin must stay put needs a branch of its own (`rwv member \
+                 set-branch {member} <b> --new --at <rev>`)"
+            );
+        }
+        Ok(())
+    }
+}
+
 /// Execute `rwv member set-branch <repo> <branch> [--new] [--at <rev>]
 /// [--url <url>]`.
 ///
-/// Every refusal is reported before anything changes. The entry and the lock
-/// then change together, the member is switched onto the branch, and one
-/// commit carries the entry and the pin and nothing else the project repo
-/// holds uncommitted.
+/// Every refusal is reported before anything changes. The branch, the member's
+/// checkout, the entry and the pin then change together, and one commit carries the
+/// entry and the pin and nothing else the project repo holds uncommitted.
 pub fn run_set_branch(
     request: SetBranch<'_>,
     ctx: &WorkspaceContext,
@@ -1001,266 +1235,95 @@ pub fn run_set_branch(
     set_branch_as(VERB, request, ctx, opts)
 }
 
+/// `verb` is the one whose lines are said; what is typed to go on is set-branch's.
 pub(crate) fn set_branch_as(
     verb: &'static str,
     request: SetBranch<'_>,
     ctx: &WorkspaceContext,
     opts: crate::activate::ActivateOptions,
 ) -> anyhow::Result<()> {
-    let views = &crate::views::Views::new();
-    let loaded = Loaded::open(views, ctx)?;
-    let entry_request = BranchEntry {
+    let url: Option<RepoUrl> = request.url.map(str::parse).transpose()?;
+    let entry = BranchEntry {
         member: RepoPath::new(request.repo)?,
         branch: request.branch.to_owned(),
         rev: request.at.map(str::to_owned),
-        creation: if request.new {
-            Creation::New
-        } else {
-            Creation::Existing
+        creation: match request.new {
+            true => Creation::New,
+            false => Creation::Existing,
         },
     };
-    let member = entry_request.member.clone();
-    let project_vcs = crate::vcs::project_vcs();
-    let moved: Vec<_> =
-        crate::branch::checked_out(project_vcs.as_ref(), views, &loaded.project_dir)?
-            .map(|on| (crate::manifest::RepoKey::Project, on))
-            .into_iter()
-            .chain([(
-                crate::manifest::RepoKey::Member(member.clone()),
-                request.branch.to_owned(),
-            )])
-            .collect();
+    let member = &entry.member;
+    let mut typed = vec![request.repo, request.branch];
+    typed.extend(request.new.then_some("--new"));
+    typed.extend(request.at.iter().flat_map(|at| ["--at", at]));
+    typed.extend(request.url.iter().flat_map(|url| ["--url", url]));
+    let last = RefCell::new(None);
+    let setter = |listed: &[Listed<'_, '_>]| {
+        let [listed] = listed else {
+            unreachable!("one project is asked of");
+        };
+        let views = Rc::clone(listed.views());
+        crate::branch::require_recorded_unwritten(&views, ctx)?;
+        let loaded = Loaded::of(&views, ctx, listed.declared.file.clone(), listed.lock()?)?;
+        refuse_claimed(&views, &loaded, &entry)?;
+        let mut refusals = Report::default();
+        let of = (&entry, url.as_ref());
+        let follows = Follows::judged(&views, ctx, &loaded, verb, of, &mut refusals)?;
+        refusals.into_result()?;
+        let mut follows = follows.expect("an unrefused judgment has a step");
+        let committed = listed.declared.committed.as_ref();
+        if let Some(committed) = committed.and_then(|it| it.get_entry(member)) {
+            follows.was.branch = committed.branch.clone();
+        }
+        let (was, now) = (&follows.was.branch, &follows.after.branch);
+        let message = format!("{verb} {member} {now}\n\n  - {member}: branch {was} -> {now}");
+        let of = Rc::new((loaded, follows));
+        last.replace(Some(Rc::clone(&of)));
+        let [declares, pins, leads] = [(); 3].map(|()| Rc::clone(&of));
+        Ok(vec![Edit {
+            makes: Box::new(move |manifest| declares.1.declares(manifest)),
+            locks: Some(Box::new(move |lock| pins.1.pins(lock))),
+            message,
+            naming: Naming::by_name(verb, [member.clone()]),
+            carries: Some(Box::new(move |asking, draft, _| {
+                let (loaded, follows) = &*leads;
+                let mut came = Came::default();
+                follows.leads(&views, (asking, draft), loaded, &mut came)?;
+                Ok(Some(came))
+            })),
+            ..Edit::default()
+        }])
+    };
+    let stands = crate::setter::set_each_with_tools(&[ctx], (VERB, &typed), opts, &setter)?;
+    let of = last.take().filter(|_| stands);
+    let Some((loaded, follows)) = of.as_deref() else {
+        return Ok(());
+    };
+    follows.tell(&crate::views::Views::new(), verb, loaded)
+}
+
+/// Refuse where a landing of another run is to move the project's branch, or the one
+/// that `entry` names.
+fn refuse_claimed(
+    views: &crate::views::Views,
+    loaded: &Loaded,
+    entry: &BranchEntry,
+) -> anyhow::Result<()> {
+    use crate::manifest::RepoKey;
+    let vcs = project_vcs();
+    let on = crate::branch::checked_out(vcs.as_ref(), views, &loaded.project_dir)?;
+    let member = RepoKey::Member(entry.member.clone());
+    let moved: Vec<_> = on
+        .map(|on| (RepoKey::Project, on))
+        .into_iter()
+        .chain([(member, entry.branch.clone())])
+        .collect();
     crate::landing_claim::refuse_moving_claimed(
-        project_vcs.as_ref(),
+        vcs.as_ref(),
         views,
         &loaded.project_dir,
         &loaded.project,
         &moved,
         None,
-    )?;
-    let new_url: Option<crate::manifest::RepoUrl> = request.url.map(str::parse).transpose()?;
-    let mut refusals = Report::default();
-    let step = judge_entry(views, ctx, &loaded, verb, &entry_request, &mut refusals)?;
-    let located = loaded.checkout(ctx, &member);
-    let dir = located.dir.clone();
-    let entry = loaded
-        .manifest
-        .get_entry(&member)
-        .expect("a judged member is in the manifest")
-        .clone();
-    let vcs = vcs_for(entry.vcs_type);
-    let vcs = vcs.as_ref();
-
-    if let Err(e) = crate::manifest_commit::judge(views, &loaded.project_dir) {
-        crate::member_url::merge_refusal(&mut refusals, e)?;
-    }
-
-    let mut relink = crate::member_url::Relinking::Stays;
-    if let (Some(step), Some(new_url)) = (&step, &new_url) {
-        relink = crate::member_url::judge_relink_of(
-            vcs,
-            views,
-            &member,
-            &dir,
-            &RawRefName::new(step.branch.local_counterpart().as_str()),
-            &entry.url,
-            new_url,
-            verb,
-            &mut refusals,
-        )?;
-    }
-
-    let mut after = entry.clone();
-    if let Some(step) = &step {
-        after.branch = step.branch.clone();
-    }
-    if let Some(new_url) = &new_url {
-        after.url = new_url.clone();
-    }
-    let owned_in_feature = loaded.in_feature() && matches!(entry.role, Role::Owned | Role::Fork);
-    let mut new_lock = loaded.old.clone().unwrap_or(LockFile {
-        repositories: Default::default(),
-    });
-    if let Some(step) = &step {
-        if let Some(pin) = &step.pin {
-            new_lock.insert_entry(
-                member.clone(),
-                crate::manifest::LockEntry {
-                    vcs_type: after.vcs_type,
-                    url: after.url.clone(),
-                    version: pin.id().clone(),
-                },
-            );
-        }
-        if located.aligns && !owned_in_feature {
-            judge_move(
-                &loaded,
-                vcs,
-                views,
-                &member,
-                &dir,
-                &after,
-                step,
-                &new_lock,
-                &mut refusals,
-            )?;
-        }
-    }
-    refusals.into_result()?;
-    let step = step.expect("an unrefused judgment has a step");
-
-    let witness = (located.aligns && !owned_in_feature)
-        .then(|| views.keep_unpreserved_head(vcs, &dir))
-        .transpose()?
-        .flatten();
-
-    let mut manifest = loaded.manifest.clone();
-    step.apply(vcs, views, &dir, &mut manifest, &mut new_lock)?;
-    if let Some(new_url) = &new_url {
-        let mut held = manifest
-            .get_entry(&member)
-            .cloned()
-            .expect("a judged member is in the manifest");
-        held.url = new_url.clone();
-        manifest.insert_repo(member.clone(), held);
-    }
-    let writes_lock = step.pin.is_some() || new_url.is_some();
-    if let Some(url) = new_url.as_ref().filter(|_| writes_lock) {
-        if let Some(held) = new_lock.get_entry(&member).cloned() {
-            new_lock.insert_entry(
-                member.clone(),
-                crate::manifest::LockEntry {
-                    url: url.clone(),
-                    ..held
-                },
-            );
-        }
-    }
-    let made = crate::add_remove::settle_manifest_and_lock(
-        ctx,
-        &loaded.project,
-        Some(&manifest),
-        writes_lock.then_some((views, &new_lock)),
-        opts,
-    )?;
-
-    let mut notes: Vec<String> = Vec::new();
-    if let Some((name, at)) = &step.creates {
-        notes.push(format!("created {name} at {}", at.id().short()));
-    }
-    if let Some(witness) = &witness {
-        notes.push(format!(
-            "the commits its checkout held on no branch are kept as {}",
-            witness.backup().name
-        ));
-    }
-    if located.aligns && !owned_in_feature {
-        notes.extend(align_member(
-            &loaded, vcs, views, &member, &dir, &after, &new_lock, verb,
-        )?);
-    }
-    relink.apply(vcs, views, &dir)?;
-    if let Some(lines) = relink.describe(vcs, &member) {
-        notes.push(lines.replacen(&format!("{member}: "), "", 1));
-    }
-
-    let branch_was = entry.branch.clone();
-    let branch_now = step.branch.clone();
-    let pin_now = step.pin.clone();
-    let url_now = new_url.clone();
-    let member_for_manifest = member.clone();
-    let edit_manifest = {
-        let branch_now = branch_now.clone();
-        let url_now = url_now.clone();
-        move |m: &mut Manifest| {
-            if let Some(mut held) = m.get_entry(&member_for_manifest).cloned() {
-                held.branch = branch_now.clone();
-                if let Some(url) = &url_now {
-                    held.url = url.clone();
-                }
-                m.insert_repo(member_for_manifest.clone(), held);
-            }
-        }
-    };
-    let member_for_lock = member.clone();
-    let vcs_type = after.vcs_type;
-    let lock_url = after.url.clone();
-    let edit_lock = move |l: &mut LockFile| {
-        if let Some(pin) = &pin_now {
-            l.insert_entry(
-                member_for_lock.clone(),
-                crate::manifest::LockEntry {
-                    vcs_type,
-                    url: lock_url.clone(),
-                    version: pin.id().clone(),
-                },
-            );
-        } else if let (Some(url), Some(held)) = (&url_now, l.get_entry(&member_for_lock).cloned()) {
-            l.insert_entry(
-                member_for_lock.clone(),
-                crate::manifest::LockEntry {
-                    url: url.clone(),
-                    ..held
-                },
-            );
-        }
-    };
-    let touches_lock = step.pin.is_some() || new_url.is_some();
-    crate::manifest_commit::commit(
-        views,
-        &crate::manifest_commit::MemberCommit {
-            project: &loaded.project,
-            root: ctx.active_path(),
-            project_dir: &loaded.project_dir,
-            edit_manifest: Some(&edit_manifest),
-            edit_lock: touches_lock.then_some(&edit_lock as &dyn Fn(&mut LockFile)),
-            made: Some(&made),
-            message: &format!(
-                "{verb} {member} {branch_now}\n\n  - {member}: branch {branch_was} -> {branch_now}"
-            ),
-            naming: crate::repin::Naming::by_name(verb, [member.clone()]),
-        },
-    )?;
-
-    eprintln!("rwv {verb}: {member}: branch {branch_was} -> {branch_now}");
-    for note in notes {
-        eprintln!("rwv {verb}: {member}: {note}");
-    }
-    if let (Some(pin), Some(was)) = (&step.pin, &step.was_pin) {
-        crate::lock::report_backward_repin(vcs, views, &dir, verb, &member, was, pin)?;
-    }
-    let own = loaded.aligner.checked_out().map(|branch| {
-        format!(
-            "{branch} ({})",
-            crate::workspace::project_rel_path(&loaded.project)
-        )
-    });
-    let others: Vec<String> = loaded
-        .aligner
-        .accounting
-        .declarers(&member, branch_now.local_counterpart().as_str())
-        .into_iter()
-        .filter(|declarer| Some(declarer) != own.as_ref())
-        .collect();
-    if !others.is_empty() {
-        eprintln!(
-            "rwv {verb}: {member}: {}",
-            crate::diagnosis::fact_text(&crate::diagnosis::Fact {
-                kind: crate::diagnosis::FactKind::Shared,
-                about: Some(format!(
-                    "{} is also declared by {}; a landing into any of them moves it",
-                    branch_now.local_counterpart().as_str(),
-                    others.join(", ")
-                )),
-            })
-        );
-    }
-    if step.ahead_of_rev {
-        eprintln!(
-            "rwv {verb}: {member}: {branch_now} is ahead of the pin: a landing merges into its \
-             tip, so a member whose pin must stay put needs a branch of its own \
-             (`rwv member set-branch {member} <b> --new --at <rev>`)"
-        );
-    }
-    Ok(())
+    )
 }

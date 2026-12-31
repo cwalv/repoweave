@@ -19,8 +19,7 @@ pub(crate) struct MemberCommit<'a> {
     pub(crate) project: &'a ProjectName,
     pub(crate) root: &'a Path,
     pub(crate) project_dir: &'a Path,
-    /// `None` where it takes the pins alone.
-    pub(crate) edit_manifest: Option<&'a dyn Fn(&mut Manifest)>,
+    pub(crate) edit_manifest: &'a dyn Fn(&mut Manifest),
     pub(crate) edit_lock: Option<&'a dyn Fn(&mut LockFile)>,
     /// What [`crate::activate::Activated::made`] names, where the tools ran.
     pub(crate) made: Option<&'a BTreeSet<String>>,
@@ -315,30 +314,22 @@ pub(crate) fn commit(
     };
     let edited = |text: &[u8]| {
         let text = std::str::from_utf8(text).context("it is no text")?;
-        let edit = change.edit_manifest.unwrap_or(&|_| {});
-        Manifest::edit_text(text, edit).map(|(text, manifest)| (text.into_bytes(), manifest))
+        let edited = Manifest::edit_text(text, change.edit_manifest);
+        edited.map(|(text, manifest)| (text.into_bytes(), manifest))
     };
     let (text, manifest) = edited(&base)
         .with_context(|| format!("the committed {} does not parse", Manifest::FILE_NAME))?;
-    if change.edit_manifest.is_some() || was.committed.is_none() {
-        let marked = was.next.as_deref().map(|text| Ok(edited(text)?.0));
-        taken.push(whole(Manifest::FILE_NAME, was, text, marked));
-    }
+    let marked = was.next.as_deref().map(|text| Ok(edited(text)?.0));
+    taken.push(whole(Manifest::FILE_NAME, was, text, marked));
 
     let mut lock = None;
-    let mut old_locks = OldLocks::default();
     if let Some(edit_lock) = change.edit_lock {
         let edited = |mut lock: LockFile| {
             edit_lock(&mut lock);
             Ok::<_, anyhow::Error>((lock_bytes(&lock)?, lock))
         };
         let was = vcs.untouched().recorded(&at, LockFile::FILE_NAME, None)?;
-        let base = match committed_lock(vcs, views, dir) {
-            // A pin set over a lock that doesn't read is how one comes back.
-            Err(_) if change.edit_manifest.is_none() => None,
-            read => read?,
-        };
-        let base = base.unwrap_or(LockFile {
+        let base = committed_lock(vcs, views, dir)?.unwrap_or(LockFile {
             repositories: Default::default(),
         });
         let (text, now) = edited(base)?;
@@ -352,18 +343,15 @@ pub(crate) fn commit(
     let label = crate::workspace::project_rel_path(change.project);
     crate::lock::keep_marked(vcs, views, label, dir, &unread)?;
 
-    if change.edit_manifest.is_some() {
-        let session = WorkspaceSession::new(change.root);
-        let before = committed_manifest(vcs, views, dir)?;
-        let before = before.as_ref().unwrap_or(&manifest);
-        let files = ProjectFiles::new(vcs, &session, change.project, before, &manifest);
-        let own = own_parts(vcs, views, dir, &files)?;
-        let made = change.made.cloned().unwrap_or_default();
-        let (made, old) = of_tools(vcs, views, change.root, &files, &own, &made)?;
-        taken.extend(made);
-        old_locks = old;
-        taken.extend(own);
-    }
+    let session = WorkspaceSession::new(change.root);
+    let before = committed_manifest(vcs, views, dir)?;
+    let before = before.as_ref().unwrap_or(&manifest);
+    let files = ProjectFiles::new(vcs, &session, change.project, before, &manifest);
+    let own = own_parts(vcs, views, dir, &files)?;
+    let made = change.made.cloned().unwrap_or_default();
+    let (made, old_locks) = of_tools(vcs, views, change.root, &files, &own, &made)?;
+    taken.extend(made);
+    taken.extend(own);
 
     let committed = commit_taken(
         vcs,

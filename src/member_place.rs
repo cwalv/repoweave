@@ -81,12 +81,13 @@ pub fn run_place(repo: &str, ctx: &WorkspaceContext, opts: ActivateOptions) -> a
                 }
             })),
             carries: moves.map(|stands| -> Carries<'_> {
-                Box::new(move |draft, _| {
+                Box::new(move |_, draft, _| {
                     draft.moves_clone(CheckoutAt(stands.clone()), CheckoutAt(place.clone()));
-                    Ok(())
+                    Ok(None)
                 })
             }),
             coming,
+            ..Edit::default()
         })
     });
     if let (Err(_), Some(placing)) = (&placed, last.into_inner()) {

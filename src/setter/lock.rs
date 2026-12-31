@@ -5,14 +5,34 @@ use super::checkout::{InEach, ProjectAt, Texts, Turn};
 use crate::lock::{lock_held, render, LockSite};
 use crate::manifest::LockFile;
 use crate::owned_state::OwnTexts;
+use crate::repin::Naming;
+use crate::vcs::Annotation;
+
+/// What a lock in the commit that does not read does to the change.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum BrokenLock {
+    Refuses,
+    /// A pin set over it is how one comes back.
+    GivesWay,
+}
 
 /// What the change makes of the lock.
 pub(super) struct Relocked {
     pub(super) turn: Turn,
     /// Where the file comes to another text.
     pub(super) written: Option<Written>,
+    /// The lock in the commit, as it was and as the change makes it.
+    pub(super) committed: Option<LockFile>,
+    pub(super) committed_then: LockFile,
     /// What is marked for commit does not read, and stays.
     pub(super) is_marked_unread: bool,
+}
+
+impl Relocked {
+    /// The trailers of a commit that moves pins so.
+    pub(super) fn repins(&self, naming: &Naming) -> Vec<Annotation> {
+        crate::repin::repins_between(self.committed.as_ref(), &self.committed_then, naming)
+    }
 }
 
 /// The lock in the file as rwv writes it, and what stood there.
@@ -61,11 +81,12 @@ pub(super) fn with_line_ends_of(text: Option<&[u8]>, new: String) -> String {
 }
 
 impl ProjectAt<'_> {
-    /// `rwv.lock`, which stands as `from`, with `edit` in each text that it has. One in the file or in the
-    /// commit that does not read is refused.
+    /// `rwv.lock`, which stands as `from`, with `edit` in each text that it has. One in
+    /// the file that does not read is refused.
     pub(super) fn relocked(
         &self,
         from: Texts,
+        broken: BrokenLock,
         edit: &dyn Fn(&mut LockFile),
     ) -> anyhow::Result<Relocked> {
         let read = |text: &Option<Vec<u8>>, site| {
@@ -73,9 +94,12 @@ impl ProjectAt<'_> {
             lock_held(text, &self.at.0, site)
         };
         let was = read(&from.file, LockSite::Checkout)?;
-        let committed = read(&from.committed, LockSite::Head)?;
+        let committed = match read(&from.committed, LockSite::Head) {
+            Err(_) if broken == BrokenLock::GivesWay => None,
+            read => read?,
+        };
         let (file, then) = edited(from.file.as_ref(), was.clone(), edit)?;
-        let (new, _) = edited(from.committed.as_ref(), committed.clone(), edit)?;
+        let (new, committed_then) = edited(from.committed.as_ref(), committed.clone(), edit)?;
         let mut is_marked_unread = false;
         let staged = match &from.staged {
             staged if *staged == from.committed => new.clone(),
@@ -94,7 +118,7 @@ impl ProjectAt<'_> {
             text,
             then,
             was,
-            committed,
+            committed: committed.clone(),
         });
         let to = InEach {
             committed: new,
@@ -104,6 +128,8 @@ impl ProjectAt<'_> {
         Ok(Relocked {
             turn: Turn::new(LockFile::FILE_NAME.to_owned(), from, to),
             written,
+            committed,
+            committed_then,
             is_marked_unread,
         })
     }

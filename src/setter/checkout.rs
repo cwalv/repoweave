@@ -128,6 +128,7 @@ impl<'a> ProjectAt<'a> {
         let label = &crate::workspace::project_rel_path(project);
         crate::lock_driver::refuse_unresolved(vcs, &views, label, &at.0, Some(root))?;
         if commits {
+            crate::vcs::refuse_interrupted(&at.0, (*seen).clone())?;
             let workspace = Some(root);
             crate::commit_guard::refuse_commit_mid_operation(vcs, &views, label, &at.0, workspace)?;
         }

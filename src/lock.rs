@@ -1207,6 +1207,8 @@ pub(crate) struct Judging {
     old: Option<LockFile>,
     failures: Vec<String>,
     recorded: Vec<Recorded>,
+    /// What the caller pins elsewhere than where the checkout stands.
+    pinned: Vec<(RepoPath, ResolvedRevisionId)>,
     lines: Vec<Judged>,
 }
 
@@ -1230,10 +1232,32 @@ impl Judging {
         self.failures.push(line);
     }
 
+    /// Have the lock pin `member`, which `skipping` left out, at `pin`.
+    pub(crate) fn records(&mut self, member: &RepoPath, pin: ResolvedRevisionId) {
+        self.whose.insert(member.clone(), Whose::Rwvs);
+        self.pinned.push((member.clone(), pin));
+    }
+
+    /// Have the lock leave `member` at `pin`, which rwv didn't set, though its checkout
+    /// comes to `stands`.
+    pub(crate) fn leaves(&mut self, member: &RepoPath, pin: &CommitId, stands: &CommitId) {
+        let unknown = match self.whose.get(member) {
+            Some(Whose::NobodyCanSay(why)) => Some(why.clone()),
+            _ => None,
+        };
+        self.left.push(PinLeft {
+            member: member.clone(),
+            pin: pin.clone(),
+            stands: stands.clone(),
+            unknown,
+        });
+    }
+
     /// The lock as it is to be, for the members of `manifest`.
     pub(crate) fn lock(&self, manifest: &Manifest) -> LockFile {
         let recorded = self.recorded.iter().map(|one| (&one.path, &one.to));
-        with_pins(manifest, self.old.as_ref(), recorded)
+        let pinned = self.pinned.iter().map(|(path, pin)| (path, pin));
+        with_pins(manifest, self.old.as_ref(), recorded.chain(pinned))
     }
 
     /// What a commit of the lock says of its pins.
@@ -1312,7 +1336,12 @@ pub(crate) fn judged(
         (has_pin && relocking.acting.matches(path, entry.role)).then_some(path)
     });
     let taken_in = uncommitted.iter().filter(|_| commits);
-    let mut whose = pins.each(acting.chain(taken_in))?;
+    let has_pin = |path: &&RepoPath| {
+        old.as_ref()
+            .is_some_and(|old| old.get_entry(path).is_some())
+    };
+    let left_out = relocking.skipping.into_iter().flatten().filter(has_pin);
+    let mut whose = pins.each(acting.chain(taken_in).chain(left_out))?;
     let missing = |path: &RepoPath| {
         format!(
             "{path}: clone missing on disk; run `rwv update` to re-materialize it, then re-run \
@@ -1399,6 +1428,7 @@ pub(crate) fn judged(
         old,
         failures,
         recorded,
+        pinned: Vec::new(),
         lines,
     })
 }

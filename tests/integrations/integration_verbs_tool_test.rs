@@ -1,5 +1,5 @@
-//! `rwv integration set-enabled`, `swap` and `set`, and `rwv member remove` and
-//! `move`, where an integration's tool has work: the files first, then the tool,
+//! `rwv integration set-enabled`, `swap` and `set`, and `rwv member remove`, `move`
+//! and `set-branch`, where an integration's tool has work: the files first, then the tool,
 //! then the one commit, a move's in each of its projects. A stand-in on `PATH` is
 //! the tool.
 #![cfg(unix)]
@@ -631,6 +631,29 @@ fn the_one_commit_of_a_removal_has_the_lock_without_the_pin_and_what_the_tool_ma
     assert_eq!(weave.committed(LOCK), "without\n", "{said}");
     assert_eq!(weave.status(), "", "{said}");
     assert!(weave.library().exists());
+}
+
+#[test]
+fn a_pin_that_moves_starts_the_tool_though_no_file_that_it_reads_changed() {
+    let weave = Weave::with_a_library();
+    let lib = weave.library();
+    git_in(&lib, &["branch", "-q", "dev"]);
+    git_in(&lib, &["switch", "-q", "dev"]);
+    std::fs::write(lib.join("index.js"), "another\n").unwrap();
+    git_in(&lib, &["add", "-A"]);
+    git_in(&lib, &["commit", "-q", "-m", "of dev"]);
+    git_in(&lib, &["switch", "-q", "main"]);
+    weave.done(ON);
+    weave.npm("echo of dev > package-lock.json");
+    let before = weave.commits();
+
+    let said = weave.done(&["member", "set-branch", LIB, "dev"]);
+
+    assert_eq!(weave.commits(), before + 1, "{said}");
+    assert_eq!(weave.committed(LOCK), "of dev\n", "{said}");
+    let dev = git_in(&lib, &["rev-parse", "dev"]);
+    assert!(weave.committed("rwv.lock").contains(&dev), "{said}");
+    assert_eq!(weave.status(), "", "{said}");
 }
 
 #[test]

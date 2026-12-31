@@ -819,6 +819,7 @@ impl OwnTexts {
 }
 
 /// Record how the pin of `member` in `dir`'s lock was set.
+#[cfg(test)]
 pub(crate) fn note_pin(dir: &Path, member: &RepoPath, noted: PinWritten) -> anyhow::Result<()> {
     edit_own_texts_where_it_reads(dir, |own| {
         own.pins.insert(member.clone(), noted);

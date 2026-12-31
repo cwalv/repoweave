@@ -111,7 +111,7 @@ fn every_refusal_is_named_at_once_and_nothing_is_written() {
 }
 
 #[test]
-fn the_line_that_a_hand_declared_branch_is_refused_with_takes_it_up() {
+fn a_hand_declared_branch_goes_in_with_every_other_change_to_the_file() {
     let w = two_members();
     let tip = lib_with_dev(&w);
     hand_declare_lib_on(&w, "dev");
@@ -120,13 +120,11 @@ fn the_line_that_a_hand_declared_branch_is_refused_with_takes_it_up() {
         manifest(&w)
     );
     std::fs::write(project(&w).join("rwv.toml"), hand).unwrap();
-    refused(&run(&w, &["lock", "--commit"]));
-
-    succeeded(&run(&w, &["member", "set-branch", LIB, "dev"]));
     let before = commits(&w);
-    succeeded(&run(&w, &["lock", "--commit"]));
 
-    assert_eq!(commits(&w), before + 1);
+    let text = succeeded(&run(&w, &["lock", "--commit"]));
+
+    assert_eq!(commits(&w), before + 1, "{text}");
     assert_eq!(pin_of(&w, LIB).as_deref(), Some(tip.as_str()));
     common::assert_on_branch(&member(&w, LIB), "dev");
     let committed = git_in(project(&w), &["show", "HEAD:rwv.toml"]);

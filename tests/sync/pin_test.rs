@@ -472,6 +472,64 @@ fn member_pin_refuses_before_it_writes_or_moves_anything() {
     );
 }
 
+/// All that a pin writes: both texts of the lock, the project's commit, what rwv
+/// notes of the pins, and the member's checkout.
+fn all_a_pin_writes(w: &PushWorkspace) -> [String; 5] {
+    let (project, app) = (project(w), member(w, APP));
+    let noted = std::fs::read_to_string(project.join(".rwv-owned-digests"));
+    [
+        lock_text(&project),
+        noted.unwrap_or_default(),
+        git_in(&project, &["status", "--porcelain"]),
+        git_in(&project, &["rev-parse", "HEAD"]),
+        git_in(&app, &["log", "-1", "--format=%H %D"]),
+    ]
+}
+
+#[test]
+fn a_pin_that_the_commit_hook_says_no_to_changes_nothing() {
+    let w = two_members();
+    let app = member(&w, APP);
+    let first = git_in(&app, &["rev-parse", "HEAD"]);
+    commit_in(&app, "app-one");
+    publish(&app);
+    let follow = ["member", "pin", APP, "HEAD", "--commit"];
+    succeeded(&run(&w, &follow));
+    git_in(&app, &["switch", "-q", "--detach", &first]);
+    let hook = project(&w).join(".git/hooks/pre-commit");
+    common::write_executable(&hook, "#!/bin/sh\necho not today >&2\nexit 1\n");
+    let before = all_a_pin_writes(&w);
+
+    let by_name = ["member", "pin", APP, &first, "--commit"];
+    let text = refused(&run(&w, &by_name));
+    assert!(text.contains("not today"), "{text}");
+    assert_eq!(all_a_pin_writes(&w), before);
+
+    std::fs::remove_file(&hook).unwrap();
+    succeeded(&run(&w, &by_name));
+    assert_eq!(pin_of(&project(&w), APP), Some(first));
+    assert_eq!(git_in(&app, &["branch", "--show-current"]), "main");
+}
+
+#[test]
+fn a_member_whose_branch_takes_in_from_another_name_is_pinned_and_left_with_3() {
+    let w = two_members();
+    let app = member(&w, APP);
+    let first = git_in(&app, &["rev-parse", "HEAD"]);
+    commit_in(&app, "app-one");
+    publish(&app);
+    git_in(&app, &["push", "-q", "origin", "main:other"]);
+    git_in(&app, &["branch", "-q", "--set-upstream-to=origin/other"]);
+    git_in(&app, &["switch", "-q", "--detach"]);
+
+    let out = run(&w, &["member", "pin", APP, &first, "--commit"]);
+    let text = stderr_of(&out);
+    assert_eq!(out.status.code(), Some(3), "{text}");
+    assert!(text.contains(APP) && text.contains("other"), "{text}");
+    assert_eq!(pin_of(&project(&w), APP), Some(first));
+    assert_eq!(git_in(&app, &["branch", "--show-current"]), "");
+}
+
 /// `rwv member pin` at a commit `main` does not reach refuses, and the copy it
 /// offers names the commits it would copy, oldest first.
 #[test]

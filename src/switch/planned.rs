@@ -333,6 +333,7 @@ impl Moves<'_> {
                 crate::workspace::spelled_here("rwv update".to_owned())
             );
         }
+        crate::setter::tell_left_by_the_plan(Some(ended), [members]);
         members.settles(views, self.ctx, self.dir, verb, ended)?;
         if !came.missing.is_empty() {
             let missing = MemberSelection::only(&came.missing);

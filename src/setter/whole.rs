@@ -4,10 +4,13 @@
 use super::checkout::{InEach, ProjectAt, Texts, Turn};
 use super::lock::Written as LockWritten;
 use super::{Beside, Comes, Look, Project, Projects, Step, Turning};
+use crate::alignment::planned::Came;
+use crate::diagnosis::Report;
 use crate::entry_report::{between, entries_of, MemberChange};
 use crate::integration_runner::missing_active_members;
 use crate::lock::{build_commit_message, CommitMessage, Judging, PinLeft, Relocking, ToRelock};
 use crate::manifest::{History, LockFile, Manifest, RepoPath};
+use crate::member_branch::{BranchEntry, Creation, Follows, Loaded};
 use crate::member_files::InOneLook;
 use crate::path_spelling::shell_word;
 use crate::plan::snapshot::Snapshot;
@@ -18,6 +21,7 @@ use crate::vcs::{vcs_for, Operation};
 use crate::views::Views;
 use crate::whose::change::PathAt;
 use crate::whose::parts::ProjectFiles;
+use crate::whose::pins::Whose;
 use crate::whose::{Kept, Persons};
 use crate::workspace::{WorkspaceContext, WorkspaceSession};
 use std::cell::Cell;
@@ -31,6 +35,110 @@ struct Locked {
     judging: Judging,
     writes_lock: bool,
     told: Vec<String>,
+    follow: Option<Rebranched>,
+}
+
+/// The members whose branch somebody changed in `rwv.toml`, onto it.
+struct Rebranched {
+    loaded: Loaded,
+    each: Vec<Follows>,
+    /// Those whose pin is on the branch then, refused ones too.
+    moves_pins: Vec<RepoPath>,
+    refusals: Report,
+}
+
+impl Rebranched {
+    fn judged(
+        views: &Views,
+        ctx: &WorkspaceContext,
+        verb: &'static str,
+        loaded: Loaded,
+        changes: &[&MemberChange],
+    ) -> anyhow::Result<Self> {
+        let (mut each, mut moves_pins) = (Vec::new(), Vec::new());
+        let mut refusals = Report::default();
+        for change in changes {
+            let request = BranchEntry {
+                member: change.path.clone(),
+                branch: change.now.branch.local_counterpart().as_str().to_owned(),
+                rev: None,
+                creation: Creation::Existing,
+            };
+            let of = (&request, None);
+            let follows = Follows::judged(views, ctx, &loaded, verb, of, &mut refusals)?;
+            if follows.as_ref().is_none_or(|it| it.step.pin.is_some()) {
+                moves_pins.push(change.path.clone());
+            }
+            each.extend(follows);
+        }
+        Ok(Self {
+            loaded,
+            each,
+            moves_pins,
+            refusals,
+        })
+    }
+
+    /// Have the lock pin each on its branch. A pin that somebody set by name stays
+    /// where the branch has it, and is moved by nobody but who names the member.
+    fn takes_the_pins(
+        &mut self,
+        views: &Views,
+        verb: &str,
+        judging: &mut Judging,
+    ) -> anyhow::Result<()> {
+        if let Err(why) = std::mem::take(&mut self.refusals).into_result() {
+            crate::member_url::merge_refusal(&mut judging.refusals, why)?;
+        }
+        for follows in &self.each {
+            let step = &follows.step;
+            let Some(pin) = &step.pin else { continue };
+            let member = &step.member;
+            let whose = judging.whose.get(member);
+            let is_named = whose.is_some_and(|whose| *whose != Whose::Rwvs);
+            let was = step.was_pin.as_ref().filter(|was| is_named && *was != pin);
+            if let Some(was) = was.filter(|_| follows.has_the_old_pin(views)) {
+                judging.leaves(member, was.id(), pin.id());
+                self.moves_pins.retain(|moves| moves != member);
+                continue;
+            }
+            if was.is_some() {
+                let now = step.branch.local_counterpart();
+                let line = format!(
+                    "rwv member set-branch {} {}",
+                    shell_word(member.as_str()),
+                    shell_word(now.as_str())
+                );
+                judging.lacks(format!(
+                    "{member}: rwv.toml was changed by hand to branch `{now}`, and `rwv {verb}` \
+                     doesn't move this member's pin there, for it isn't one that rwv set. This \
+                     moves both:\n    {}",
+                    crate::workspace::spelled_here(line)
+                ));
+                continue;
+            }
+            judging.records(member, pin.clone());
+        }
+        Ok(())
+    }
+
+    fn leads(
+        &self,
+        views: &Views,
+        (asking, draft): (&Snapshot<'_>, &mut Draft<Commit>),
+    ) -> anyhow::Result<Came> {
+        let mut came = Came::default();
+        for follows in &self.each {
+            follows.leads(views, (asking, draft), &self.loaded, &mut came)?;
+        }
+        Ok(came)
+    }
+
+    fn tell(&self, views: &Views, verb: &str) -> anyhow::Result<()> {
+        let moves = |follows: &&Follows| self.moves_pins.contains(&follows.step.member);
+        let mut each = self.each.iter().filter(moves);
+        each.try_for_each(|follows| follows.tell_pin(views, verb))
+    }
 }
 
 /// Pin each member that `relocking` selects where its checkout stands, and
@@ -58,14 +166,17 @@ pub(crate) fn lock(
             project.locked(&project_at, asking, draft, relocking, commit)
         })
     };
-    let mut written = write();
+    let mut written: anyhow::Result<super::Written<Locked>> = write();
     if is_cut_short.get() {
         Views::new().finish_own_in(project.vcs.as_ref(), &project.at.0, Operation::Commit)?;
         written = write();
     }
-    Ok(written?
-        .came
-        .tell(project, relocking.verb, commit.is_some()))
+    let mut written = written?;
+    let look = std::slice::from_mut(&mut written.came.look);
+    super::tell_left_by_the_plan(written.ended.as_ref(), &look[0].came);
+    projects.settle(relocking.verb, look, written.ended.as_ref());
+    let commits = commit.is_some();
+    Ok(written.came.tell(project, relocking.verb, commits))
 }
 
 /// The arguments as they were typed.
@@ -185,7 +296,7 @@ impl Project<'_> {
         crate::branch::require_record(views, self.ctx)?;
         let listed = at.listed(asking, commit.is_some())?;
         let manifest = &listed.declared.file;
-        let was = listed.declared.committed.as_ref();
+        let (was, lock_alone) = (listed.declared.committed.as_ref(), commit.is_none());
         let changes = was.and_then(|was| Changes::between(was, manifest));
         let lock_from = listed.lock_texts()?;
         let old = listed.lock()?;
@@ -195,8 +306,34 @@ impl Project<'_> {
             LockFile::from_json_str(text).ok()
         });
 
-        let switched = changes.iter().flat_map(|changes| changes.of("branch"));
-        let switched: BTreeSet<RepoPath> = switched.map(|it| it.path.clone()).collect();
+        // A lock that commits nothing carries the branches alone.
+        let before = lock_alone
+            .then(|| listed.from.committed.as_deref())
+            .flatten();
+        let before = before.and_then(|text| std::str::from_utf8(text).ok());
+        let before = before.and_then(Manifest::reads_at_commit);
+        let entries = before.map(|before| between(&entries_of(&before), &entries_of(manifest)));
+        let entries = changes
+            .iter()
+            .flat_map(|it| &it.entries)
+            .chain(entries.iter().flatten());
+        let switched = entries.filter(|it| it.changed("branch"));
+        let switched: Vec<&MemberChange> = switched.collect();
+        let mut follow = match switched.is_empty() {
+            true => None,
+            false => {
+                let loaded = Loaded::of(views, self.ctx, manifest.clone(), old.clone())?;
+                Some(Rebranched::judged(
+                    views,
+                    self.ctx,
+                    relocking.verb,
+                    loaded,
+                    &switched,
+                )?)
+            }
+        };
+        let switched = follow.iter().flat_map(|it| &it.moves_pins).cloned();
+        let switched: BTreeSet<RepoPath> = switched.collect();
         let relocking = Relocking {
             skipping: Some(&switched),
             ..*relocking
@@ -223,7 +360,14 @@ impl Project<'_> {
             told = changes.told(relocking.verb, self);
             told.extend(more?);
         }
+        if let Some(follow) = &mut follow {
+            follow.takes_the_pins(views, relocking.verb, &mut judging)?;
+        }
         judging.settled()?;
+        let came = match &follow {
+            Some(follow) => Some(follow.leads(views, (asking, draft))?),
+            None => None,
+        };
         let shared = crate::member_split_branch::told(
             views,
             self.ctx,
@@ -286,6 +430,10 @@ impl Project<'_> {
                     CommitMessage::Given(message) => message.clone(),
                 };
                 let naming = judging.naming();
+                let naming = naming.and_by_name(
+                    "lock --commit",
+                    follow.iter().flat_map(|it| &it.moves_pins).cloned(),
+                );
                 notes = crate::repin::repins_between(committed.as_ref(), &then, &naming);
                 beside.authored.turns.insert(0, toml);
                 beside.authored.turns.push(lock);
@@ -297,6 +445,7 @@ impl Project<'_> {
             notes,
             file: manifest.clone(),
             carries_more: false,
+            came,
         };
         let look = at.turned(draft, turning, String::new(), false)?;
         if matches!(look.comes, Comes::ACommit(_)) {
@@ -308,6 +457,7 @@ impl Project<'_> {
             judging,
             writes_lock,
             told,
+            follow,
         })
     }
 
@@ -323,20 +473,6 @@ impl Project<'_> {
         judging: &mut Judging,
     ) -> anyhow::Result<Vec<String>> {
         let mut told = Vec::new();
-        for change in changes.of("branch") {
-            let (member, now) = (&change.path, change.now.branch.local_counterpart());
-            let line = format!(
-                "rwv member set-branch {} {}",
-                shell_word(member.as_str()),
-                shell_word(now.as_str())
-            );
-            judging.lacks(format!(
-                "{member}: rwv.toml was changed by hand from branch `{}` to `{now}`, and `rwv \
-                 {verb}` takes no member to another branch. This does:\n    {}",
-                change.was.branch.local_counterpart(),
-                crate::workspace::spelled_here(line)
-            ));
-        }
         for change in changes.of("url") {
             let checkout = self.ctx.checkout_of(&change.path);
             let dir = checkout.path();
@@ -518,6 +654,9 @@ impl Locked {
         let (views, wrote) = (&*self.views, self.writes_lock);
         self.judging.tell(views, project.ctx, verb, of, wrote);
         self.told.iter().for_each(|line| eprintln!("{line}"));
+        if let Some(why) = (self.follow.as_ref()).and_then(|it| it.tell(views, verb).err()) {
+            eprintln!("[warning] core: {why:#}");
+        }
         if commits {
             if !matches!(self.look.comes, Comes::ACommit(_)) {
                 eprintln!("Lock unchanged, nothing to commit.");

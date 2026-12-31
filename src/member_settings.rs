@@ -60,9 +60,10 @@ pub fn run_set_role(
             } else {
                 format!("Changed the role of '{repo_path}' from {was} to {role}")
             },
-            carries: Some(Box::new(|draft, manifest| {
+            carries: Some(Box::new(|_, draft, manifest| {
                 let root = ctx.active_path();
-                crate::setter::settles_files(draft, (root, &project), repo_path, manifest)
+                crate::setter::settles_files(draft, (root, &project), repo_path, manifest)?;
+                Ok(None)
             })),
             ..Default::default()
         })

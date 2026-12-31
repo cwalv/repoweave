@@ -8,10 +8,12 @@ mod links;
 mod lock;
 mod member;
 mod off;
+mod pin;
 pub(crate) mod tools;
 mod whole;
 
 use crate::activate::ActivateOptions;
+use crate::alignment::planned::Came;
 use crate::integration_runner::{left_without, missing_members};
 use crate::lock::LockSite;
 use crate::manifest::{LockFile, Manifest, ProjectName};
@@ -22,6 +24,7 @@ use crate::path_spelling::shell_word;
 use crate::plan::afterwards::Does;
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Commit, Draft, HeadAt, Planned};
+use crate::repin::Naming;
 use crate::skipped::{SkipReason, SkippedEffect};
 use crate::tree_path::TreePath;
 use crate::uncommitted::DriftReading;
@@ -40,7 +43,9 @@ use authored::Authored;
 pub(crate) use checkout::{leads_to, restore_point_of, takes_in_from, unread};
 use checkout::{Comes, InEach, ProjectAt, Texts, Turn};
 use ledger::LedgerHeld;
+use lock::BrokenLock;
 pub(crate) use member::{has_its_role, settles_files};
+pub(crate) use pin::pin;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -61,6 +66,8 @@ pub(crate) struct Edit<'v> {
     pub(crate) says: String,
     /// The same change to `rwv.lock`, in each place where it stands.
     pub(crate) locks: Option<Relocks<'v>>,
+    /// Whose word moves the pins that `locks` moves.
+    pub(crate) naming: Naming,
     pub(crate) carries: Option<Carries<'v>>,
     /// The member whose clone `carries` puts in its place.
     pub(crate) coming: Option<Coming>,
@@ -69,8 +76,9 @@ pub(crate) struct Edit<'v> {
 pub(crate) type Relocks<'v> = Box<dyn Fn(&mut LockFile) + 'v>;
 
 /// What else goes into the plan that writes the files, for the manifest as the
-/// file has it then.
-pub(crate) type Carries<'v> = Box<dyn Fn(&mut Draft<Commit>, &Manifest) -> anyhow::Result<()> + 'v>;
+/// file has it then. What comes of members' checkouts is given back.
+pub(crate) type Carries<'v> =
+    Box<dyn Fn(&Snapshot<'_>, &mut Draft<Commit>, &Manifest) -> anyhow::Result<Option<Came>> + 'v>;
 
 impl Default for Edit<'_> {
     fn default() -> Self {
@@ -79,6 +87,7 @@ impl Default for Edit<'_> {
             message: String::new(),
             says: String::new(),
             locks: None,
+            naming: Naming::Unnamed,
             carries: None,
             coming: None,
         }
@@ -109,6 +118,8 @@ struct Look<'v> {
     is_overtaken: bool,
     /// More than texts is in the plan, so something changes though no text does.
     carries_more: bool,
+    /// What there is to say and to do of the members' checkouts.
+    came: Option<Came>,
 }
 
 /// What comes with a change to `rwv.toml`.
@@ -169,7 +180,9 @@ pub(crate) fn first(
         drafts(draft);
         Ok(())
     };
-    projects.planned(typed, None, &look).map(drop)
+    let written = projects.planned(typed, None, &look)?;
+    tell_left_by_the_plan(written.ended.as_ref(), []);
+    Ok(())
 }
 
 /// [`set_with_tools`] in several projects of one workspace, all of them or none.
@@ -196,6 +209,7 @@ pub(crate) fn set_each_with_tools(
         ended,
         goes_on,
     } = projects.writes(typed, &|_| Step::BeforeTools(&tools), None, setter)?;
+    projects.settle(typed.0, &mut first, ended.as_ref());
     let mut all_ran = Vec::new();
     for (first, project) in first.iter_mut().zip(&projects.0) {
         let not_run = not_run.clone();
@@ -285,6 +299,17 @@ pub(crate) fn set_each_with_tools(
     }
 }
 
+/// Say what the plan did without, but for what follows with a member that `came`.
+pub(crate) fn tell_left_by_the_plan<'c>(
+    ended: Option<&Ended>,
+    came: impl IntoIterator<Item = &'c Came>,
+) {
+    let came: Vec<&Came> = came.into_iter().collect();
+    let left = ended.iter().flat_map(|ended| &ended.left);
+    left.filter(|left| !came.iter().any(|came| came.has_follow(left)))
+        .for_each(tell_stays);
+}
+
 /// How each tool ended that was `to_run`.
 pub(crate) fn ran(to_run: Vec<ToRun>, ended: Option<&Ended>) -> Vec<Ran> {
     let how = |it: &ToRun| {
@@ -310,8 +335,9 @@ fn set_keeping(
     setter: &Setter<'_>,
 ) -> anyhow::Result<bool> {
     let projects = Projects::of(&[ctx], keeps)?;
-    let looks = projects.writes(typed, &|_| Step::Alone, None, &of_one(setter))?;
-    let looks = looks.came;
+    let written = projects.writes(typed, &|_| Step::Alone, None, &of_one(setter))?;
+    let mut looks = written.came;
+    projects.settle(typed.0, &mut looks, written.ended.as_ref());
     let committed = looks.iter().any(|it| matches!(it.comes, Comes::ACommit(_)));
     projects.tell(looks);
     Ok(committed)
@@ -396,7 +422,10 @@ impl<'a> Projects<'a> {
         let look = |each: &[ProjectAt<'_>], asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
             set_each(each, asking, draft, setter, &steps)
         };
-        self.planned(typed, from, &look)
+        let written = self.planned(typed, from, &look)?;
+        let came = written.came.iter().filter_map(|look| look.came.as_ref());
+        tell_left_by_the_plan(written.ended.as_ref(), came);
+        Ok(written)
     }
 
     /// Write what `look` plans once each project was found fit to be changed.
@@ -415,7 +444,7 @@ impl<'a> Projects<'a> {
         self.writes_what(typed, from, &look)
     }
 
-    /// Write what `look` plans, and say what the plan does without. The ledgers are
+    /// Write what `look` plans, and say which checkouts it made. The ledgers are
     /// claimed for it alone, and no longer once tools run.
     fn writes_what<T>(
         &self,
@@ -444,7 +473,6 @@ impl<'a> Projects<'a> {
             for (at, files) in &ended.placed {
                 eprintln!("Created the checkout at {at} ({files})");
             }
-            ended.left.iter().for_each(tell_stays);
         }
         Ok(written)
     }
@@ -455,6 +483,22 @@ impl<'a> Projects<'a> {
         let writer = crate::open_entries::writer(ctx.weave_root(), vcs.as_ref(), &Unwatched);
         // Where its file can't go, the next command names it once more.
         let _ = writer.through(goes_on);
+    }
+
+    /// Say what came of the members' checkouts, and do what is to be done after the
+    /// plan. By now all is written, so what fails of it is named.
+    fn settle(&self, verb: &str, looks: &mut [Look<'_>], ended: Option<&Ended>) {
+        for (look, project) in looks.iter_mut().zip(&self.0) {
+            let (Some(came), Some(ended)) = (look.came.take(), ended) else {
+                continue;
+            };
+            came.tell(verb);
+            let dir = &project.at.0;
+            if let Err(why) = came.settles(&Views::new(), project.ctx, dir, verb, ended) {
+                eprintln!("[warning] core: {why:#}");
+                crate::exit_status::something_stays();
+            }
+        }
     }
 
     fn tell(&self, looks: Vec<Look<'_>>) {
@@ -663,6 +707,11 @@ pub(crate) struct Listed<'a, 's> {
 }
 
 impl Listed<'_, '_> {
+    /// What this look has read beside the snapshot.
+    pub(crate) fn views(&self) -> &Rc<Views> {
+        &self.project.views
+    }
+
     fn lock_texts(&self) -> anyhow::Result<Texts> {
         let recorded = &self.recorded[LockFile::FILE_NAME];
         (self.project).texts_with(self.asking, LockFile::FILE_NAME, recorded)
@@ -706,6 +755,7 @@ struct Turning {
     notes: Vec<Annotation>,
     file: Manifest,
     carries_more: bool,
+    came: Option<Came>,
 }
 
 /// Ask `setter` once of all the projects, and put into the draft what comes of
@@ -746,6 +796,7 @@ fn set_each<'v>(
                 beside: Beside::default(),
                 is_overtaken,
                 carries_more: false,
+                came: None,
             });
             return Ok(looks.collect());
         }
@@ -826,11 +877,10 @@ impl ProjectAt<'_> {
         let after_tools = step.after_tools();
         let (new, committed_then) = edit.of(from.committed.as_ref().unwrap_or(listed.file()))?;
         let (file_then, on_disk_then) = edit.of(listed.file())?;
-        if after_tools.is_none() {
-            if let Some(carries) = &edit.carries {
-                carries(draft, &on_disk_then)?;
-            }
-        }
+        let carries = edit.carries.as_ref().filter(|_| after_tools.is_none());
+        let carries_more = carries.is_some();
+        let came = carries.map(|carries| carries(asking, draft, &on_disk_then));
+        let came = came.transpose()?.flatten();
         if !matches!(step, Step::Alone) {
             crate::activate::refuse_what_no_tool_reads(self.root, self.project, &on_disk_then)?;
         }
@@ -853,8 +903,9 @@ impl ProjectAt<'_> {
         };
         let was = declared.committed.as_ref().unwrap_or(&declared.file);
         let lock = edit.locks.as_ref();
-        let lock = lock.map(|edit| self.relocked(listed.lock_texts()?, edit));
+        let lock = lock.map(|edit| self.relocked(listed.lock_texts()?, BrokenLock::Refuses, edit));
         let lock = lock.transpose()?;
+        let notes = lock.as_ref().map(|lock| lock.repins(&edit.naming));
         let (lock, written) = match lock {
             Some(it) => {
                 let unread = it.is_marked_unread;
@@ -878,9 +929,10 @@ impl ProjectAt<'_> {
         Ok(Turning {
             beside,
             message: edit.message.clone(),
-            notes: Vec::new(),
+            notes: notes.unwrap_or_default(),
             file: on_disk_then,
-            carries_more: edit.carries.is_some() && after_tools.is_none(),
+            carries_more,
+            came,
         })
     }
 
@@ -897,6 +949,7 @@ impl ProjectAt<'_> {
             notes,
             file,
             carries_more,
+            came,
         } = turning;
         if files_alone {
             let all = std::mem::take(&mut beside.authored.turns).into_iter();
@@ -919,6 +972,7 @@ impl ProjectAt<'_> {
             beside,
             is_overtaken: false,
             carries_more,
+            came,
         })
     }
 
@@ -2196,9 +2250,10 @@ mod tests {
                         }
                     }),
                     message: format!("role {role}"),
-                    carries: Some(Box::new(move |draft, manifest| {
+                    carries: Some(Box::new(move |_, draft, manifest| {
                         let project = ProjectName::new("demo")?;
-                        settles_files(draft, (&self.root, &project), &lib, manifest)
+                        settles_files(draft, (&self.root, &project), &lib, manifest)?;
+                        Ok(None)
                     })),
                     ..Edit::default()
                 })

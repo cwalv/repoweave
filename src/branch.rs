@@ -348,6 +348,32 @@ pub(crate) fn view_of(store: &Store<'_>) -> anyhow::Result<View> {
 /// A project repo that is not on a branch has no record to read; what that
 /// state refuses is the alignment axis's.
 pub fn require_recorded(views: &crate::views::Views, ctx: &WorkspaceContext) -> anyhow::Result<()> {
+    require(views, ctx, recorded_value, true)
+}
+
+/// [`require_recorded`] with nothing written, for a verb that asks before it plans.
+pub(crate) fn require_recorded_unwritten(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+) -> anyhow::Result<()> {
+    require(views, ctx, recorded_value_unwritten, true)
+}
+
+/// [`require_recorded`] without the Names rule and with nothing written, for a
+/// verb that records pins and neither aligns nor publishes.
+pub fn require_record(views: &crate::views::Views, ctx: &WorkspaceContext) -> anyhow::Result<()> {
+    require(views, ctx, recorded_value_unwritten, false)
+}
+
+type ReadsRecord =
+    fn(&dyn Vcs, &crate::views::Views, &ProjectName, &Path, &BranchName) -> anyhow::Result<Record>;
+
+fn require(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    reads: ReadsRecord,
+    holds_names: bool,
+) -> anyhow::Result<()> {
     let (project, dir) = find_project(ctx)?;
     let vcs = project_vcs();
     if !views.handle(vcs.as_ref(), &dir).is_ok() {
@@ -357,7 +383,10 @@ pub fn require_recorded(views: &crate::views::Views, ctx: &WorkspaceContext) -> 
         return Ok(());
     };
     let branch = named(vcs.as_ref(), &project, &dir, &text)?;
-    let record = recorded_value(vcs.as_ref(), views, &project, &dir, &branch)?;
+    let record = reads(vcs.as_ref(), views, &project, &dir, &branch)?;
+    if !holds_names {
+        return Ok(());
+    }
     let Ok(manifest) = Manifest::from_path(&dir.join(Manifest::FILE_NAME)) else {
         return Ok(());
     };
@@ -370,21 +399,6 @@ pub fn require_recorded(views: &crate::views::Views, ctx: &WorkspaceContext) -> 
         &manifest,
         None,
     )
-}
-
-/// [`require_recorded`] without the Names rule and with nothing written, for a
-/// verb that records pins and neither aligns nor publishes.
-pub fn require_record(views: &crate::views::Views, ctx: &WorkspaceContext) -> anyhow::Result<()> {
-    let (project, dir) = find_project(ctx)?;
-    let vcs = project_vcs();
-    if !views.handle(vcs.as_ref(), &dir).is_ok() {
-        return Ok(());
-    }
-    let Some(text) = checked_out(vcs.as_ref(), views, &dir)? else {
-        return Ok(());
-    };
-    let branch = named(vcs.as_ref(), &project, &dir, &text)?;
-    recorded_value_unwritten(vcs.as_ref(), views, &project, &dir, &branch).map(|_| ())
 }
 
 /// `branch`'s record, the records remotes' tips merged into the local records

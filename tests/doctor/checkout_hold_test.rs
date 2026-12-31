@@ -13,7 +13,6 @@ use crate::common;
 
 const PROJECT: &str = "app";
 const LIB: &str = "local/owner/lib";
-const PINS: [&str; 5] = ["member", "pin", LIB, "HEAD", "--commit"];
 
 struct Weave {
     _tmp: tempfile::TempDir,
@@ -50,12 +49,23 @@ impl Weave {
         common::git_in(&lib, &["commit", "-q", "-m", "more"]);
     }
 
-    /// A commit of `rwv member pin`, held once its marker is written.
+    /// `rwv member set-url`, which commits.
+    fn sets_the_url(&self) -> std::process::Command {
+        let url = common::file_url(self.scratch.join("elsewhere"));
+        let mut rwv = common::rwv_std();
+        rwv.args(["member", "set-url", LIB, url.as_str()])
+            .current_dir(&self.root);
+        rwv
+    }
+
+    /// A commit of `rwv member set-url`, held once its marker is written.
     fn held_lock_commit(&self) -> common::pause::Paused {
-        let mut pin = common::rwv_std();
-        pin.args(PINS).current_dir(&self.root);
-        common::pause::Paused::spawn(pin, "commit-marked", &self.scratch.join("pause"))
-            .unwrap_or_else(|e| panic!("the commit of the pin reaches its marker: {e}"))
+        self.held_as_it_commits(self.sets_the_url())
+    }
+
+    fn held_as_it_commits(&self, rwv: std::process::Command) -> common::pause::Paused {
+        common::pause::Paused::spawn(rwv, "commit-marked", &self.scratch.join("pause"))
+            .unwrap_or_else(|e| panic!("the commit of the url reaches its marker: {e}"))
     }
 }
 
@@ -235,7 +245,7 @@ fn an_unfinishable_keyless_commit_is_named_by_doctor_and_ended_by_abandon_interr
     assert_eq!(common::git_in(w.project(), &["status", "--porcelain"]), "");
 }
 
-/// `rwv member pin --commit` killed while the git it leads runs a pre-commit hook.
+/// `rwv member set-url` killed while the git it leads runs a pre-commit hook.
 /// The hook then writes to its standard output and error, as hooks do, and
 /// waits on the FIFO this returns; writing a line to it lets git end.
 #[cfg(unix)]
@@ -261,9 +271,8 @@ fn kill_while_git_runs(w: &Weave) -> PathBuf {
             go.display()
         ),
     );
-    let mut pin = common::rwv_std()
-        .args(PINS)
-        .current_dir(&w.root)
+    let mut rwv = w
+        .sets_the_url()
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -271,14 +280,14 @@ fn kill_while_git_runs(w: &Weave) -> PathBuf {
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(60);
     common::waiting::wait_until_ready(
-        &mut pin,
+        &mut rwv,
         Duration::from_secs(60),
         "the hook ran",
         || started.exists(),
         common::waiting::piped_output,
     );
-    pin.kill().unwrap();
-    pin.wait().unwrap();
+    rwv.kill().unwrap();
+    rwv.wait().unwrap();
     std::fs::write(&say, "say\n").unwrap();
     while !said.exists() {
         assert!(
@@ -398,12 +407,9 @@ impl Weave {
     }
 
     fn held_lock_commit_lockless(&self) -> common::pause::Paused {
-        let mut pin = common::rwv_std();
-        pin.args(PINS)
-            .current_dir(&self.root)
-            .env(WITHHOLD.0, WITHHOLD.1);
-        common::pause::Paused::spawn(pin, "commit-marked", &self.scratch.join("pause"))
-            .unwrap_or_else(|e| panic!("the commit of the pin reaches its marker: {e}"))
+        let mut rwv = self.sets_the_url();
+        rwv.env(WITHHOLD.0, WITHHOLD.1);
+        self.held_as_it_commits(rwv)
     }
 
     fn marker(&self) -> PathBuf {

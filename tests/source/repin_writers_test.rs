@@ -74,7 +74,7 @@ fn every_file_reporting_a_backward_re_pin_by_name_commits_it_by_name() {
         .map(|line| line.file)
         .collect();
     assert!(
-        reporting.contains("member_pin.rs"),
+        reporting.contains("setter/pin.rs"),
         "the scan no longer sees member pin's report: {reporting:?}"
     );
     let naming: BTreeSet<String> = sites("by_name(")

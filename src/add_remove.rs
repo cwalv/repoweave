@@ -583,6 +583,7 @@ impl<'a> Adding<'a> {
             }),
             carries: self.carries(comes),
             coming,
+            ..Edit::default()
         };
         Ok((edit, told))
     }
@@ -602,22 +603,18 @@ impl<'a> Adding<'a> {
             self.member.clone(),
         );
         let root = self.ctx.active_path().to_path_buf();
-        Some(Box::new(move |draft, manifest| {
+        Some(Box::new(move |_, draft, manifest| {
             if let Some(waits) = &clone {
                 draft.puts_clone(waits.clone(), place.clone());
             }
             if let Some(checkout) = &checkout {
                 draft.makes_checkout(checkout.clone());
             }
-            match manifest.get_entry(&member).filter(|_| settles) {
-                Some(entry) => has_its_role(
-                    draft,
-                    &Views::new(),
-                    (&root.join(member.as_path()), &project),
-                    entry,
-                ),
-                None => Ok(()),
+            if let Some(entry) = manifest.get_entry(&member).filter(|_| settles) {
+                let of = (&*root.join(member.as_path()), &project);
+                has_its_role(draft, &Views::new(), of, entry)?;
             }
+            Ok(None)
         }))
     }
 

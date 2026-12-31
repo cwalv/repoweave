@@ -143,28 +143,40 @@ fn refused(out: &std::process::Output) -> String {
     said
 }
 
-/// A commit of the lock that `rwv member pin` makes, killed at `point`, is
-/// finished by `rwv lock --commit`: one commit, the pin moved, nothing left
-/// marked. Before that,
-/// `rwv switch`, a verb of another row, refuses there naming
-/// `rwv lock --commit`, and moves nothing.
+/// A commit of the lock that `rwv member set-url` makes, killed at `point`, is
+/// finished by `rwv lock --commit`: the url in the commit, nothing left marked.
+/// Before that `rwv switch`, a verb of another row, and a verb that commits a
+/// setting refuse there, naming `rwv lock --commit`, and move nothing.
 fn a_lock_commit_killed_at(point: &str) {
     let f = fixture();
-    f.killed_at(&["member", "pin", LIB, "HEAD", "--commit"], point);
+    let url = common::file_url(f.scratch.join("elsewhere"));
+    ok(&f.run(&["member", "pin", LIB, "HEAD", "--commit"]));
+    f.killed_at(&["member", "set-url", LIB, &url], point);
     let before = head(&f.project);
+    let manifest = std::fs::read_to_string(f.project.join("rwv.toml")).unwrap();
 
-    let said = refused(&f.run(&["switch", "--detach", "HEAD"]));
-    assert!(said.contains("rwv lock --commit"), "{said}");
-    assert_eq!(head(&f.project), before, "{said}");
-    assert_eq!(branch(&f.project).as_deref(), Some("main"), "{said}");
-    assert!(marked(&f.project), "{said}");
+    for args in [
+        &["switch", "--detach", "HEAD"][..],
+        &["member", "set-role", LIB, "dependency"],
+        &["member", "pin", LIB, "HEAD", "--commit"],
+    ] {
+        let said = refused(&f.run(args));
+        assert!(said.contains("rwv lock --commit"), "{said}");
+        assert_eq!(head(&f.project), before, "{said}");
+        assert_eq!(branch(&f.project).as_deref(), Some("main"), "{said}");
+        assert!(marked(&f.project), "{said}");
+    }
+    let stands = std::fs::read_to_string(f.project.join("rwv.toml")).unwrap();
+    assert_eq!(stands, manifest);
 
     let said = ok(&f.run(&["lock", "--commit"]));
     assert!(!marked(&f.project), "{said}");
-    assert_eq!(f.lock_commits().len(), 1, "{said}");
     assert_eq!(branch(&f.project).as_deref(), Some("main"), "{said}");
-    let pinned = common::git_in(&f.project, &["show", "HEAD:rwv.lock"]);
-    assert!(pinned.contains(&head(&f.lib)), "{pinned}");
+    for file in ["rwv.toml", "rwv.lock"] {
+        let has = common::git_in(&f.project, &["show", &format!("HEAD:{file}")]);
+        assert!(has.contains(&url), "{has}");
+    }
+    ok(&f.run(&["member", "set-role", LIB, "dependency"]));
     ok(&f.run(&["switch", "--detach", "HEAD"]));
 }
 
