@@ -89,10 +89,15 @@ rwv init <name> --history <linear|merge|ff-only> [--provider <registry/owner>] [
   `.rwv-active` and the weave-root links with the project they present.
 - `--adopt-project-repo` — make the repository already at
   `projects/<name>`, which holds no `rwv.toml`, the project: write the skeleton
-  `rwv.toml` and the lock merge driver's attribute line into it and commit
-  them, as `rwv clone --init-manifest` does for a cloned one. It prints
+  `rwv.toml`, the first `rwv.lock`, the lock merge driver's attribute line and
+  the integration files into it and commit them, all of it or nothing. What you
+  have not committed stays so: of `.gitattributes` and `<name>.code-workspace`
+  the commit takes rwv's part alone, and your lines stay staged or unstaged as
+  they were. It prints
   `Made the repository at <dir> project '<name>'` in place of the
-  `Initialized project` line. It refuses (`inapplicable-flag`) a directory that
+  `Initialized project` line. It refuses a repository without a commit
+  (`repo-without-commits`), printing the line that makes one, also where there
+  is nothing in it. It refuses (`inapplicable-flag`) a directory that
   holds no repository and one whose repository already has an `rwv.toml`, and a
   repository whose `rwv.lock` a newer rwv wrote (`unparseable-project`).
 - `--provider <registry/owner>` — configure a git remote for the new project

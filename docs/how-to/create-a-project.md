@@ -67,7 +67,7 @@ A repository already at `projects/<name>/` that holds no `rwv.toml` is not overw
 rwv init web-app --history linear --adopt-project-repo
 ```
 
-It writes the skeleton `rwv.toml` and the `.gitattributes` line for the lock merge driver into the repository, commits them with the integration files on top of the repository's own history, records the branch it is on, and activates the project. Then declare each member with `rwv member add --adopt <path> --role <role>` ([Adopt an existing clone or project](./add-a-repo.md#adopt-an-existing-clone-or-project)). A repository that already holds an `rwv.toml` is a project already, and the flag refuses it (`inapplicable-flag`).
+It writes the skeleton `rwv.toml` and the `.gitattributes` line for the lock merge driver into the repository, commits them with the integration files on top of the repository's own history, leaves what you have not committed as it was, records the branch it is on, and activates the project. Then declare each member with `rwv member add --adopt <path> --role <role>` ([Adopt an existing clone or project](./add-a-repo.md#adopt-an-existing-clone-or-project)). A repository that already holds an `rwv.toml` is a project already, and the flag refuses it (`inapplicable-flag`). One without a commit is refused too (`repo-without-commits`): run the line that the refusal prints, which makes the first commit, and then the command again.
 
 ## Create a second project in the same weave
 

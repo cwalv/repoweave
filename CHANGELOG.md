@@ -74,6 +74,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv lock --commit`: during a `git bisect` in the project repo.
 - `rwv member add --new`: where a clone of another remote stands in the new member's place.
 - `rwv member place`: over a clone that is a link or that git is at work in, one that borrows objects from a relative path, and one with a `git worktree` that has a submodule.
+- `rwv init --adopt-project-repo`: over a repository without a commit; the output prints the line that makes one.
 - `rwv workweave delete`, and `rwv land --retire` before or after it lands: over an edit hidden from git, a checkout locked with `git worktree lock`, a member's folder without its `.git`, something that can't be read, and a clone or submodule whose commits may be the last copy.
 - `rwv workweave create --dir`: over a workweave that lost its marker and lacks a member too.
 - `rwv workweave create` on another branch than before: where the clone's record of a deleted checkout in its place holds a stopped operation or does not read.
@@ -453,6 +454,17 @@ place and moved there once it is whole. Where something fails or a hook refuses,
 it is left, and the same line makes it. A kill leaves the hidden folder. A commit hook of
 yours runs in that folder, so one that prints or checks its path sees another than
 `projects/<name>/`.
+
+### Fixed: `rwv init --adopt-project-repo` commits none of your own uncommitted lines
+
+It commits `rwv`'s line in `.gitattributes` and its part of `<name>.code-workspace`, and lines
+of your own there that you had not committed went into the same commit. Now the commit takes
+`rwv`'s part alone, and yours stay staged or unstaged as they were; the output names what is
+still uncommitted. The files, the commit, the branch's record and the lock's merge driver are
+written together or not at all, so a commit hook that refuses leaves the repository as it was;
+it left the files behind. A repository without a commit is refused, where it went on before.
+The refusal prints the line that makes one, which works in an empty repository too, and the
+same line now stands wherever `rwv` refuses a project repo for having no commit.
 
 ### Changed: a `post-commit` hook of the project repo runs once a setting is written whole
 
