@@ -921,6 +921,16 @@ pub fn clear_active_project(root: &Path) -> anyhow::Result<()> {
     }
 }
 
+/// `root`'s `.rwv-active` as a place that a plan can ask for.
+pub(crate) fn active_project_at(root: &Path) -> crate::plan::FileAt {
+    let active = active_project_path(root).only_rwv_writes();
+    crate::plan::FileAt::Own(active.expect("nobody but rwv writes the pointer"))
+}
+
+pub(crate) fn active_project_text(project: &ProjectName) -> Vec<u8> {
+    format!("{project}\n").into_bytes()
+}
+
 fn active_project_path(root: &Path) -> StatePath {
     StateFile::ActiveProject.in_dir(root)
 }

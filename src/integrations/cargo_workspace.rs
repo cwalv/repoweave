@@ -936,8 +936,9 @@ impl Integration for CargoWorkspace {
         // real file there, it is that file whose resolve would otherwise be
         // discarded. Where nothing stands there, its link is still to come and
         // leads to the project's.
+        // A rehearsal's folder holds the lock that cargo will find.
         let at_root = ctx.workspace_root().join("Cargo.lock");
-        let read = match at_root.exists() {
+        let read = match !ctx.is_rehearsal() && at_root.exists() {
             true => at_root,
             false => ctx.output_dir().join("Cargo.lock"),
         };
@@ -2466,7 +2467,7 @@ impl CargoWorkspace {
                      host: {} holds keys of your own, and a key only some hosts can run must \
                      not ride in a file the project may track; set RUSTC_WRAPPER in the \
                      environment instead",
-                path.display()
+                ctx.in_project(".cargo/config.toml").display()
             ));
         }
         match fitted {

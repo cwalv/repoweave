@@ -2,7 +2,7 @@
 //! of theirs the commit then takes in.
 
 use super::authored::Authored;
-use super::checkout::{ProjectAt, Turn};
+use super::checkout::{ProjectAt, Site, Turn};
 use super::Edit;
 use crate::activate::LinksToBe;
 use crate::integration::{Install, InstallRun, Integration, MissingTool};
@@ -78,11 +78,11 @@ impl<'a> Tools<'a> {
 pub(crate) struct ToRun {
     pub(crate) integration: String,
     pub(crate) tool: Tool,
-    run: InstallRun,
+    pub(crate) run: InstallRun,
     name: crate::integration::Tool,
-    inputs: BTreeMap<String, String>,
+    pub(crate) inputs: BTreeMap<String, String>,
     /// Somebody changed the lock before.
-    was_changed: bool,
+    pub(crate) was_changed: bool,
     /// The root shows the lock by a link of rwv's.
     is_linked: bool,
 }
@@ -110,28 +110,30 @@ pub(crate) struct Failed {
     pub(crate) why: String,
 }
 
+pub(crate) type Leaves<'a> = dyn Fn(&str, &InstallRun, &Authored) -> bool + 'a;
+
 enum Asked {
     IsOff,
     Asked(anyhow::Result<Install>),
 }
 
-impl ProjectAt<'_> {
-    /// Plan the tools that `on_disk` asks for, and answer them. Whatever keeps one
-    /// from running is noted in `authored`. One that has nothing to do since the
-    /// files `as_committed` isn't run, and without those each is.
+impl Site<'_> {
+    /// Plan the tools that `on_disk` asks for, but for each that `leaves` says has
+    /// nothing to do, and answer them. Whatever keeps one from running is noted in
+    /// `authored`.
     pub(crate) fn runs_tools(
         &self,
         asking: &Snapshot<'_>,
         draft: &mut Draft<Commit>,
-        (as_committed, on_disk): (Option<&ProjectFiles<'_>>, &ProjectFiles<'_>),
-        tools: &Tools<'_>,
+        on_disk: &ProjectFiles<'_>,
+        (tools, leaves): (&Tools<'_>, &Leaves<'_>),
         links: &LinksToBe,
         authored: &mut Authored,
     ) -> anyhow::Result<Vec<ToRun>> {
         if tools.not_run.is_some() {
             return Ok(Vec::new());
         }
-        let texts = self.files_then(asking, on_disk, authored)?;
+        let texts = self.files_then(asking, on_disk, links, authored)?;
         let mut answers = on_disk.asked_where_files_hold(&texts, &|own, ctx| {
             let is_off = !ctx.config().installs() && own.has_install_hook();
             let asked = match is_off {
@@ -142,9 +144,7 @@ impl ProjectAt<'_> {
             (own.name().to_owned(), asked)
         })?;
         answers.retain(|(integration, asked)| match asked {
-            Asked::Asked(Ok(Install::Runs(run))) => as_committed.is_none_or(|was| {
-                !self.leaves_as_it_is([was, on_disk], integration, run, links, authored)
-            }),
+            Asked::Asked(Ok(Install::Runs(run))) => !leaves(integration, run, authored),
             _ => true,
         });
         let runs = |(_, asked): &_| matches!(asked, Asked::Asked(Ok(Install::Runs(_))));
@@ -241,11 +241,70 @@ impl ProjectAt<'_> {
         Ok(to_run)
     }
 
+    /// The files of the integrations as they stand once the plan is written.
+    fn files_then(
+        &self,
+        asking: &Snapshot<'_>,
+        on_disk: &ProjectFiles<'_>,
+        links: &LinksToBe,
+        authored: &Authored,
+    ) -> anyhow::Result<BTreeMap<String, Option<Vec<u8>>>> {
+        let mut texts = BTreeMap::new();
+        let files = on_disk.authored().into_keys();
+        for path in files.chain(on_disk.by_tools().into_keys()) {
+            let text = match authored.then.get(&path) {
+                Some(text) => text.clone(),
+                None => match asking.content_of(&self.file_at(&path)) {
+                    Ok(Some(Content::Text(Bytes(text)))) => Some(text),
+                    Ok(None) => None,
+                    Ok(Some(Content::Link(_) | Content::Digest(_))) | Err(_) => {
+                        std::fs::read(self.at.0.join(native_relative(&path))).ok()
+                    }
+                },
+            };
+            texts.insert(path, text);
+        }
+        // A tool reads the root's, where a file stays in the place of its link.
+        for path in on_disk.by_tools().into_keys() {
+            let at_root = LinksToBe::place(self.root, &path);
+            if links.recorded.contains(&path) {
+                continue;
+            }
+            if let Ok(Some(Content::Text(Bytes(text)))) = asking.content_of(&at_root) {
+                texts.insert(path, Some(text));
+            }
+        }
+        Ok(texts)
+    }
+
+    /// What the tool that writes `lock` reads, once the files stand as they do in
+    /// `authored`.
+    pub(crate) fn inputs(
+        &self,
+        on_disk: &ProjectFiles<'_>,
+        lock: &str,
+        authored: &Authored,
+    ) -> BTreeMap<String, String> {
+        const CARGO: &str = "Cargo.toml";
+        let text = match authored.then.get(CARGO) {
+            Some(text) => text.clone(),
+            None => std::fs::read(self.root.join(CARGO)).ok(),
+        };
+        let text = text.and_then(|text| String::from_utf8(text).ok());
+        let pins = match &authored.lock {
+            Some(lock) => Some(lock.then.clone()),
+            None => LockFile::from_state(&LockFile::path_in(&self.at.0)).ok(),
+        };
+        generation_inputs_to_be(on_disk, lock, text, pins)
+    }
+}
+
+impl ProjectAt<'_> {
     /// Whether this change gives the tool of `integration` nothing to do: its lock
     /// is in the commit as it stands, and so is all that the tool reads once the
     /// plan is written. It is the commit that is compared, and not the files as they
     /// stand now, for a run cut short before its tool left its files behind.
-    fn leaves_as_it_is(
+    pub(crate) fn leaves_as_it_is(
         &self,
         [as_committed, on_disk]: [&ProjectFiles<'_>; 2],
         integration: &str,
@@ -270,52 +329,6 @@ impl ProjectAt<'_> {
             && read.all(|(path, is_each_weaves)| {
                 !is_written(&path) && (is_each_weaves || is_as_committed(&path))
             })
-    }
-
-    /// The files of the integrations as they stand once the plan is written.
-    fn files_then(
-        &self,
-        asking: &Snapshot<'_>,
-        on_disk: &ProjectFiles<'_>,
-        authored: &Authored,
-    ) -> anyhow::Result<BTreeMap<String, Option<Vec<u8>>>> {
-        let mut texts = BTreeMap::new();
-        let files = on_disk.authored().into_keys();
-        for path in files.chain(on_disk.by_tools().into_keys()) {
-            let text = match authored.then.get(&path) {
-                Some(text) => text.clone(),
-                None => match asking.content_of(&self.file_at(&path)) {
-                    Ok(Some(Content::Text(Bytes(text)))) => Some(text),
-                    Ok(None) => None,
-                    Ok(Some(Content::Link(_) | Content::Digest(_))) | Err(_) => {
-                        std::fs::read(self.at.0.join(native_relative(&path))).ok()
-                    }
-                },
-            };
-            texts.insert(path, text);
-        }
-        Ok(texts)
-    }
-
-    /// What the tool that writes `lock` reads, once the files stand as they do in
-    /// `authored`.
-    fn inputs(
-        &self,
-        on_disk: &ProjectFiles<'_>,
-        lock: &str,
-        authored: &Authored,
-    ) -> BTreeMap<String, String> {
-        const CARGO: &str = "Cargo.toml";
-        let text = match authored.then.get(CARGO) {
-            Some(text) => text.clone(),
-            None => std::fs::read(self.root.join(CARGO)).ok(),
-        };
-        let text = text.and_then(|text| String::from_utf8(text).ok());
-        let pins = match &authored.lock {
-            Some(lock) => Some(lock.then.clone()),
-            None => LockFile::from_state(&LockFile::path_in(&self.at.0)).ok(),
-        };
-        generation_inputs_to_be(on_disk, lock, text, pins)
     }
 
     /// Take in what the tools that `ran` wrote: each lock that nobody had changed

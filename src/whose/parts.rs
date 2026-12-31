@@ -43,6 +43,15 @@ pub struct ProjectFiles<'a> {
     lock_in_history: OnceCell<Result<(Recorded, SetBy), String>>,
 }
 
+/// What the settings of this host make of the project's files.
+#[derive(Default)]
+pub(crate) struct Fitted {
+    pub(crate) texts: BTreeMap<String, Option<Vec<u8>>>,
+    pub(crate) told: Vec<String>,
+    /// Each integration that could not, and why.
+    pub(crate) failed: Vec<(String, anyhow::Error)>,
+}
+
 /// A text with rwv's parts taken out of it.
 struct Pieces {
     rwvs: BTreeMap<Region, Vec<u8>>,
@@ -214,6 +223,18 @@ impl<'a> ProjectFiles<'a> {
         instead: Option<&Path>,
         f: impl FnOnce(&IntegrationContext) -> T,
     ) -> T {
+        self.in_context_telling(integration, manifest, instead, &RefCell::default(), f)
+    }
+
+    /// [`Self::in_context`], with what is to be said put into `told`.
+    fn in_context_telling<T>(
+        &self,
+        integration: usize,
+        manifest: &Manifest,
+        instead: Option<&Path>,
+        told: &RefCell<Vec<String>>,
+        f: impl FnOnce(&IntegrationContext) -> T,
+    ) -> T {
         let looked_up_as_asked = HashMap::new();
         let base = IntegrationContextBase::new(
             self.session,
@@ -222,7 +243,7 @@ impl<'a> ProjectFiles<'a> {
             manifest.workweave.as_ref(),
         );
         let base = base.rehearsed_in(instead.unwrap_or(&self.at.0));
-        let base = base.reading(self.members);
+        let base = base.telling(told).reading(self.members);
         let config = config_of(manifest, self.integrations[integration].as_ref());
         f(&base.build_context(&config, manifest))
     }
@@ -276,6 +297,37 @@ impl<'a> ProjectFiles<'a> {
         written
             .map(|path| Ok((path.clone(), read_in(folder.path(), path)?)))
             .collect()
+    }
+
+    /// `texts` as [`Self::written_into`] has them, brought to this host's answer
+    /// alone, and what is to be said of it.
+    pub(crate) fn fitted_to_host(
+        &self,
+        texts: &BTreeMap<String, Option<Vec<u8>>>,
+    ) -> anyhow::Result<Fitted> {
+        let standing = texts.iter().map(|(path, text)| (path, text.as_deref()));
+        let folder = folder_of(standing)?;
+        let told = RefCell::default();
+        let mut fitted = Fitted::default();
+        for (n, integration) in self.integrations.iter().enumerate() {
+            if !self.is_on(integration.name()) {
+                continue;
+            }
+            let instead = Some(folder.path());
+            let fits = self.in_context_telling(n, self.will_be, instead, &told, |ctx| {
+                integration.fit_to_host(ctx)
+            });
+            if let Err(why) = fits {
+                let why = why.context("fitting to this host failed");
+                fitted.failed.push((integration.name().to_owned(), why));
+            }
+        }
+        for path in texts.keys() {
+            let text = read_in(folder.path(), path)?;
+            fitted.texts.insert(path.clone(), text);
+        }
+        fitted.told = told.into_inner();
+        Ok(fitted)
     }
 
     /// The files the integrations write before the run or after it, whole or a

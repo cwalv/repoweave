@@ -56,11 +56,12 @@ use crate::path_spelling::native_relative;
 use crate::plan::snapshot::{Asked, Seen};
 use crate::plan::FileAt;
 use crate::refusal::RefusalKind;
+use crate::setter::presented::Presenting;
 use crate::skipped::{SkipReason, SkippedEffect};
 use crate::state_file::StatePath;
 use crate::symlink::LinkTarget;
 use crate::vcs::Vcs;
-use crate::whose::change::{EntryAt, Region, RegionAt, RootAt};
+use crate::whose::change::{EntryAt, PathAt, Region, RegionAt, RootAt};
 use crate::whose::notes;
 use crate::whose::parts::ProjectFiles;
 use crate::whose::regions::{self, PartLeft};
@@ -1154,6 +1155,9 @@ fn present(
     primary: &crate::workspace::PrimaryIdentity,
     opts: ActivateOptions,
 ) -> anyhow::Result<Vec<SkippedEffect>> {
+    if let Some(presenting) = Presenting::of(ctx.primary_path(), project)? {
+        return presenting.select(opts.no_materialize.then_some(SkipReason::NoMaterialize));
+    }
     let rebuilt = rebuild_unreadable_ledger(ctx.primary_path(), project)?;
     let skipped = activate_at(
         ctx.primary_path(),
@@ -1316,7 +1320,7 @@ fn activate_in_phases(
 ///
 /// After the hooks, because they are what write a generated lock: ahead of
 /// them this reports missing the lock they are about to write.
-fn warn_integration_findings(
+pub(crate) fn warn_integration_findings(
     integrations: &[&dyn Integration],
     manifest: &Manifest,
     ctx_base: &IntegrationContextBase,
@@ -2901,7 +2905,10 @@ fn surfaces_into(root: &Path, sites: &SurfacingSites, project: &ProjectName, nam
 
 /// The names `project` declares as written through their link, from its own
 /// manifest.
-fn written_through_names(root: &Path, project: &ProjectName) -> anyhow::Result<BTreeSet<String>> {
+pub(crate) fn written_through_names(
+    root: &Path,
+    project: &ProjectName,
+) -> anyhow::Result<BTreeSet<String>> {
     let manifest_path = project_dir(root, project).join(Manifest::FILE_NAME);
     if !manifest_path.exists() {
         return Ok(BTreeSet::new());
@@ -2954,28 +2961,31 @@ impl LinksToBe {
     }
 }
 
-/// `is_there` says whether a file of the project will stand, `is_written` whether it
-/// comes with this, and `takes_in` whether a file that a tool wrote in a link's
-/// place is taken in with this: any other stays. So does what would be made or
-/// removed through a person's own link, or in a repository of theirs.
+/// `is_there` says whether a file of the project will stand, and `takes_in`
+/// whether a file that a tool wrote in a link's place goes home with this, to its
+/// project: any other stays. So does what would be made or removed through a person's own link,
+/// or in a repository of theirs.
 pub(crate) fn links_to_be(
     asked: &Asked,
     session: &WorkspaceSession,
     project: &ProjectName,
     manifest: &Manifest,
-    [is_there, is_written, takes_in]: [&dyn Fn(&str) -> bool; 3],
+    mode: SurfacingMode,
+    [is_there, takes_in]: [&dyn Fn(&str) -> bool; 2],
 ) -> anyhow::Result<Option<LinksToBe>> {
     let root = session.root();
-    let observed = observe_root(root);
-    let presented = observed
-        .as_ref()
-        .and_then(RootObservation::presented_project);
-    if presented != Some(project) {
-        return Ok(None);
+    let presented = match mode {
+        SurfacingMode::Select => presented_asked(asked, root),
+        SurfacingMode::Repair => presented_at(root),
+    };
+    match (mode, presented) {
+        (SurfacingMode::Repair, Some(presented)) if presented == *project => {}
+        (SurfacingMode::Repair, _) => return Ok(None),
+        (SurfacingMode::Select, _) => {}
     }
     let mut recorded = surfaced_links_asked(asked, &project_dir(root, project))?;
     let links = RootLinks::of(root, Some(project));
-    let owned = compute_owned_set_in(session, project, manifest, is_written);
+    let owned = compute_owned_set_in(session, project, manifest, is_there);
     let mut then = LinksToBe::default();
     let is_there = |file: &str, planned: &PlannedLink| match planned.own_copy {
         true => is_there(file),
@@ -3046,6 +3056,32 @@ pub(crate) fn links_to_be(
     }
     then.recorded = recorded;
     Ok(Some(then))
+}
+
+fn presented_at(root: &Path) -> Option<ProjectName> {
+    let observed = observe_root(root);
+    let presented = observed.as_ref();
+    presented
+        .and_then(RootObservation::presented_project)
+        .cloned()
+}
+
+/// The project that `root` presents before another is selected, once all was
+/// asked for by which its links are told from a person's.
+pub(crate) fn presented_asked(asked: &Asked, root: &Path) -> Option<ProjectName> {
+    let _ = asked.place(&crate::workspace::active_project_at(root));
+    let presented = presented_at(root)?;
+    let dir = project_dir(root, &presented);
+    let _ = asked.place(&crate::owned_state::ledger_at(&dir));
+    let _ = asked.place(&manifest_at(&dir));
+    Some(presented)
+}
+
+/// `rwv.toml` in the project's folder `dir`, as a place that a plan can ask for.
+pub(crate) fn manifest_at(dir: &Path) -> FileAt {
+    let path = crate::tree_path::TreePath::of_text(Manifest::FILE_NAME);
+    let checkout = crate::whose::change::CheckoutAt(dir.to_path_buf());
+    FileAt::InCheckout(PathAt::new(&checkout, path))
 }
 
 fn wanted_links(

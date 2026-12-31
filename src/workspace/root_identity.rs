@@ -1,7 +1,9 @@
 //! The identity payloads' fields are private to this module, so
 //! [`RootObservation::require_exclusive`] is their one producer.
 
-use super::{active_project_path, ActivePointer, RootObservation, WorkweaveMarker};
+use super::{
+    active_project_path, active_project_text, ActivePointer, RootObservation, WorkweaveMarker,
+};
 use crate::manifest::ProjectName;
 use crate::refusal::RefusalKind;
 use anyhow::Context;
@@ -98,7 +100,7 @@ impl PrimaryIdentity {
     /// [`CheckViolation::WeaveRootIdentityConflict`]: crate::check::CheckViolation::WeaveRootIdentityConflict
     pub fn select_project(&self, project: &ProjectName) -> anyhow::Result<()> {
         let path = active_project_path(&self.root);
-        path.publish(format!("{}\n", project.as_str()).as_bytes())
+        path.publish(&active_project_text(project))
             .with_context(|| format!("failed to write {path}"))
     }
 }

@@ -72,24 +72,31 @@ impl Turn {
     }
 }
 
-/// The project's checkout, and the commit that `head` leads to.
-pub(crate) struct ProjectAt<'a> {
+/// A project's folder in a workspace, and the store of its repository, whatever
+/// is committed there.
+pub(crate) struct Site<'a> {
     pub(crate) root: &'a Path,
     pub(crate) project: &'a ProjectName,
     pub(crate) vcs: &'a dyn Vcs,
-    pub(crate) files: &'a dyn ReadsCheckouts,
     pub(crate) keeps: &'a dyn KeepsTexts,
-    pub(crate) views: Rc<Views>,
     pub(crate) at: CheckoutAt,
     pub(crate) store: StoreAt,
+    seen: OnceCell<Arc<CheckoutView>>,
+    /// The restore point of all that stands here, once the draft makes one.
+    kept: OnceCell<Option<BackupName>>,
+}
+
+/// The project's checkout, and the commit that `head` leads to.
+pub(crate) struct ProjectAt<'a> {
+    site: Site<'a>,
+    pub(crate) files: &'a dyn ReadsCheckouts,
+    pub(crate) views: Rc<Views>,
     pub(crate) head: HeadAt,
     pub(crate) tip: CommitId,
     pub(crate) in_tip: Paths,
     pub(crate) seen: Arc<CheckoutView>,
     /// What a move of the branch from elsewhere left behind here.
     pub(crate) behind: DriftReading,
-    /// The restore point of all that stands here, once the draft makes one.
-    kept: OnceCell<Option<BackupName>>,
     /// The id of each text that the store has, by the commit or since the plan
     /// put it there.
     ids: RefCell<BTreeMap<Vec<u8>, String>>,
@@ -110,6 +117,72 @@ pub(crate) enum Comes {
 impl Comes {
     pub(crate) fn is_nothing(&self) -> bool {
         *self == Self::Nothing
+    }
+}
+
+impl<'a> Site<'a> {
+    pub(crate) fn new(
+        (vcs, keeps): (&'a dyn Vcs, &'a dyn KeepsTexts),
+        (root, project): (&'a Path, &'a ProjectName),
+        at: CheckoutAt,
+        store: StoreAt,
+    ) -> Self {
+        Self {
+            root,
+            project,
+            vcs,
+            keeps,
+            at,
+            store,
+            seen: OnceCell::new(),
+            kept: OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn label(&self) -> impl std::fmt::Display {
+        crate::workspace::project_rel_path(self.project)
+    }
+
+    /// Have the draft make a restore point that holds `what`: of all that stands
+    /// here, once, or of the generated files alone where it is nothing else.
+    /// `None` where nothing differs from the commit.
+    pub(crate) fn restore_point(
+        &self,
+        draft: &mut Draft<Commit>,
+        what: &[Kept],
+    ) -> anyhow::Result<Option<BackupName>> {
+        if let Some(kept) = self.kept.get() {
+            return Ok(kept.clone());
+        }
+        let seen = match self.seen.get() {
+            Some(seen) => Arc::clone(seen),
+            None => Views::new().checkout(self.vcs, &self.at.0)?,
+        };
+        let seen = self.seen.get_or_init(|| seen);
+        let at = (&self.at, &self.store);
+        let kept = restore_point_of(draft, self.keeps, at, seen, what)?;
+        Ok(match generated_alone(what) {
+            Some(_) => kept,
+            None => self.kept.get_or_init(|| kept).clone(),
+        })
+    }
+
+    /// What is said of `what`, kept as the restore point `name`.
+    pub(crate) fn kept_as(&self, name: &BackupName, what: Vec<String>) -> String {
+        let label = self.label().to_string();
+        crate::activate::KeptBefore::new(name.to_string(), label, what).line()
+    }
+
+    pub(crate) fn file_at(&self, path: &str) -> FileAt {
+        FileAt::InCheckout(PathAt::new(&self.at, TreePath::of_text(path)))
+    }
+}
+
+impl<'a> std::ops::Deref for ProjectAt<'a> {
+    type Target = Site<'a>;
+
+    fn deref(&self) -> &Site<'a> {
+        &self.site
     }
 }
 
@@ -138,20 +211,17 @@ impl<'a> ProjectAt<'a> {
         let files = crate::git::checkouts();
         match (tip, seen.on.commit()) {
             (Some(Commit::There(tip)), Some(stands)) if tip == *stands => Ok(Self {
-                root,
-                project,
-                vcs,
+                site: Site {
+                    seen: Arc::clone(&seen).into(),
+                    ..Site::new((vcs, keeps), (root, project), at.clone(), store.clone())
+                },
                 files,
                 in_tip: files.all(store, &Files::Of(tip.clone()))?,
-                keeps,
                 views,
-                at: at.clone(),
-                store: store.clone(),
                 head,
                 tip,
                 seen: Arc::clone(&seen),
                 behind,
-                kept: OnceCell::new(),
                 ids: RefCell::default(),
             }),
             _ => Err(crate::untokened!(
@@ -159,35 +229,6 @@ impl<'a> ProjectAt<'a> {
                 "{of} was moved while rwv looked at it; run this again"
             )),
         }
-    }
-
-    pub(crate) fn label(&self) -> impl std::fmt::Display {
-        crate::workspace::project_rel_path(self.project)
-    }
-
-    /// Have the draft make a restore point that holds `what`: of all that stands
-    /// here, once, or of the generated files alone where it is nothing else.
-    /// `None` where nothing differs from the commit.
-    pub(crate) fn restore_point(
-        &self,
-        draft: &mut Draft<Commit>,
-        what: &[Kept],
-    ) -> anyhow::Result<Option<BackupName>> {
-        if let Some(kept) = self.kept.get() {
-            return Ok(kept.clone());
-        }
-        let at = (&self.at, &self.store);
-        let kept = restore_point_of(draft, self.keeps, at, &self.seen, what)?;
-        Ok(match generated_alone(what) {
-            Some(_) => kept,
-            None => self.kept.get_or_init(|| kept).clone(),
-        })
-    }
-
-    /// What is said of `what`, kept as the restore point `name`.
-    pub(crate) fn kept_as(&self, name: &BackupName, what: Vec<String>) -> String {
-        let label = self.label().to_string();
-        crate::activate::KeptBefore::new(name.to_string(), label, what).line()
     }
 
     /// What the commit and the index have of each of `paths`.
@@ -247,10 +288,6 @@ impl<'a> ProjectAt<'a> {
         edits.any(|edit| edit.path == path && edit.intended_only())
     }
 
-    pub(crate) fn file_at(&self, path: &str) -> FileAt {
-        FileAt::InCheckout(PathAt::new(&self.at, TreePath::of_text(path)))
-    }
-
     /// The one place where a planner puts a text into the store.
     fn kept(&self, mode: &str, text: Option<&[u8]>) -> anyhow::Result<Option<Tracked>> {
         let Some(text) = text else { return Ok(None) };
@@ -263,7 +300,7 @@ impl<'a> ProjectAt<'a> {
     }
 
     /// `text` as the VCS commits it at `path`.
-    pub(super) fn taken_in(&self, path: &str, text: &[u8]) -> anyhow::Result<Vec<u8>> {
+    pub(crate) fn taken_in(&self, path: &str, text: &[u8]) -> anyhow::Result<Vec<u8>> {
         let (id, text) = self.keeps.taken_in(&self.at, path, text)?;
         self.ids.borrow_mut().insert(text.clone(), id);
         Ok(text)

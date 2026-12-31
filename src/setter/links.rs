@@ -1,8 +1,8 @@
 //! The links at the weave root into the project, as a setter leaves them.
 
 use super::authored::Authored;
-use super::checkout::ProjectAt;
-use crate::activate::{links_to_be, LinksToBe};
+use super::checkout::{ProjectAt, Site};
+use crate::activate::{links_to_be, LinksToBe, SurfacingMode};
 use crate::manifest::Manifest;
 use crate::path_spelling::native_relative;
 use crate::plan::snapshot::Snapshot;
@@ -33,10 +33,29 @@ impl ProjectAt<'_> {
             (None, _) => self.at.0.join(native_relative(path)).exists(),
         };
         let takes_in = |file: &str| authored.from_root.contains(file);
-        let is_written = |file: &str| authored.then.get(file).is_some_and(Option::is_some);
-        let asks: [&dyn Fn(&str) -> bool; 3] = [&is_there, &is_written, &takes_in];
+        let mode = SurfacingMode::Repair;
+        self.links_shown(
+            asking,
+            draft,
+            session,
+            (manifest, mode),
+            [&is_there, &takes_in],
+        )
+    }
+}
+
+impl Site<'_> {
+    pub(crate) fn links_shown(
+        &self,
+        asking: &Snapshot<'_>,
+        draft: &mut Draft<Commit>,
+        session: &WorkspaceSession,
+        (manifest, mode): (&Manifest, SurfacingMode),
+        asks: [&dyn Fn(&str) -> bool; 2],
+    ) -> anyhow::Result<Option<LinksToBe>> {
+        let project = self.project;
         let links =
-            asking.judged(&|asked| links_to_be(asked, session, self.project, manifest, asks))?;
+            asking.judged(&|asked| links_to_be(asked, session, project, manifest, mode, asks))?;
         for (name, leads) in links.iter().flat_map(|links| &links.turns) {
             let at = LinksToBe::place(self.root, name);
             draft.writes(at, leads.clone().map(Content::Link));

@@ -9,6 +9,7 @@ mod lock;
 mod member;
 mod off;
 mod pin;
+pub(crate) mod presented;
 pub(crate) mod tools;
 mod whole;
 
@@ -49,7 +50,7 @@ pub(crate) use pin::pin;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use tools::{Failed, Ran, Step, ToRun, Tools};
+use tools::{Failed, Leaves, Ran, Step, ToRun, Tools};
 pub(crate) use whole::lock;
 
 /// `rwv.toml` as a setter finds it.
@@ -1042,8 +1043,13 @@ impl ProjectAt<'_> {
         let root_shows_another = links.is_none();
         let to_run = match (step, &links) {
             (Step::BeforeTools(tools), Some(links)) => {
-                let files = (Some(&to(was)), &on_disk);
-                self.runs_tools(asking, draft, files, tools, links, &mut authored)?
+                let as_committed = to(was);
+                let leaves = |integration: &str, run: &_, authored: &_| {
+                    let files = [&as_committed, &on_disk];
+                    self.leaves_as_it_is(files, integration, run, links, authored)
+                };
+                let tools = (*tools, &leaves as &Leaves<'_>);
+                self.runs_tools(asking, draft, &on_disk, tools, links, &mut authored)?
             }
             _ => Vec::new(),
         };

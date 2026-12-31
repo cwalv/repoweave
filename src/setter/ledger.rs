@@ -1,7 +1,7 @@
 //! What rwv writes down of its own files in the project, as a setter leaves it.
 
 use super::authored::Authored;
-use super::checkout::ProjectAt;
+use super::checkout::Site;
 use super::lock::Written;
 use crate::integration::OwnedPath;
 use crate::owned_state::{ledger_at, ledger_to_be, LedgerClaim, OwnTexts, LEDGER_FILES};
@@ -87,7 +87,7 @@ impl Watch for LedgerHeld<'_> {
     }
 }
 
-impl ProjectAt<'_> {
+impl Site<'_> {
     /// Note what the integrations wrote in `authored`, and the links that are
     /// `surfaced` then.
     pub(crate) fn notes(
@@ -128,7 +128,7 @@ impl ProjectAt<'_> {
     }
 
     /// Note the lock where no integration writes anything.
-    pub(super) fn notes_lock_alone(
+    pub(crate) fn notes_lock_alone(
         &self,
         asking: &Snapshot<'_>,
         draft: &mut Draft<Commit>,
@@ -149,7 +149,7 @@ impl ProjectAt<'_> {
         Ok(())
     }
 
-    fn writes_ledger(&self, draft: &mut Draft<Commit>, text: Option<Vec<u8>>) {
+    pub(crate) fn writes_ledger(&self, draft: &mut Draft<Commit>, text: Option<Vec<u8>>) {
         for line in LEDGER_FILES {
             let (store, line) = (self.store.clone(), line.to_owned());
             draft.excludes(LineAt { store, line }, true);

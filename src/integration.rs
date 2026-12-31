@@ -7,6 +7,7 @@
 use crate::manifest::{IntegrationConfig, Manifest, ProjectName, RepoPath, Role, WorkweaveConfig};
 use crate::member_files::{MemberFiles, OnDisk, ReadsFiles};
 use crate::workspace::{project_dir, ContainerKind, WorkspaceSession};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,8 @@ pub struct IntegrationContextBase<'a> {
     detection_cache: &'a HashMap<String, Vec<String>>,
     workweave: Option<&'a WorkweaveConfig>,
     is_rehearsal: bool,
+    /// Where a rehearsal's warnings go, which nobody is told otherwise.
+    told: Option<&'a RefCell<Vec<String>>>,
     reads: &'a dyn ReadsFiles,
 }
 
@@ -64,6 +67,7 @@ impl<'a> IntegrationContextBase<'a> {
             detection_cache,
             workweave,
             is_rehearsal: false,
+            told: None,
             reads: &OnDisk,
         }
     }
@@ -77,6 +81,12 @@ impl<'a> IntegrationContextBase<'a> {
             is_rehearsal: true,
             ..self
         }
+    }
+
+    /// The same, with what a rehearsal would warn of put into `told`.
+    pub(crate) fn telling(self, told: &'a RefCell<Vec<String>>) -> Self {
+        let told = Some(told);
+        Self { told, ..self }
     }
 
     /// The same, with the members' files as `reads` has them.
@@ -154,11 +164,19 @@ impl<'a> IntegrationContext<'a> {
         self.base.is_rehearsal
     }
 
-    /// Tell the operator, unless this is a rehearsal.
+    /// Tell the operator, or in a rehearsal whoever asked to be told.
     pub(crate) fn warn(&self, message: fmt::Arguments<'_>) {
-        if !self.is_rehearsal() {
-            eprintln!("[warning] {message}");
+        match self.base.told {
+            Some(told) => told.borrow_mut().push(format!("[warning] {message}")),
+            None if !self.is_rehearsal() => eprintln!("[warning] {message}"),
+            None => {}
         }
+    }
+
+    /// Where the project itself has `name`, also in a rehearsal.
+    pub(crate) fn in_project(&self, name: &str) -> PathBuf {
+        let dir = project_dir(self.workspace_root(), self.project());
+        dir.join(crate::path_spelling::native_relative(name))
     }
 
     /// The weave root: the directory holding `projects/` and the registry

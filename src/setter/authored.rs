@@ -1,7 +1,7 @@
 //! What the integrations write beside a change to `rwv.toml`: a part of a file,
 //! or the whole of one, for the text of `rwv.toml` that stands where it does.
 
-use super::checkout::{InEach, ProjectAt, Texts, Turn};
+use super::checkout::{InEach, ProjectAt, Site, Texts, Turn};
 use super::lock;
 use super::off::Off;
 use super::tools::Failed;
@@ -77,6 +77,28 @@ impl Authored {
         let mut named: Vec<String> = named.collect();
         named.dedup();
         named
+    }
+}
+
+impl Site<'_> {
+    /// The files that each weave makes for itself, but for one that a person put
+    /// settings of their own into.
+    pub(super) fn per_weave(
+        &self,
+        asking: &Snapshot<'_>,
+        on_disk: &ProjectFiles<'_>,
+    ) -> anyhow::Result<BTreeSet<String>> {
+        asking.judged(&|asked| {
+            let mut per_weave = on_disk.per_weave();
+            for path in per_weave.clone() {
+                if let Seen::Is(Some(text)) = asked.text(&self.file_at(&path)) {
+                    if !on_disk.is_per_weave_with(&path, text)? {
+                        per_weave.remove(&path);
+                    }
+                }
+            }
+            Ok(per_weave)
+        })
     }
 }
 
@@ -252,26 +274,6 @@ impl ProjectAt<'_> {
         Self::tells_of(&off, &mut authored);
         (authored.parts, authored.off, authored.changed) = (parts, off, left);
         Ok(authored)
-    }
-
-    /// The files that each weave makes for itself, but for one that a person put
-    /// settings of their own into.
-    fn per_weave(
-        &self,
-        asking: &Snapshot<'_>,
-        on_disk: &ProjectFiles<'_>,
-    ) -> anyhow::Result<BTreeSet<String>> {
-        asking.judged(&|asked| {
-            let mut per_weave = on_disk.per_weave();
-            for path in per_weave.clone() {
-                if let Seen::Is(Some(text)) = asked.text(&self.file_at(&path)) {
-                    if !on_disk.is_per_weave_with(&path, text)? {
-                        per_weave.remove(&path);
-                    }
-                }
-            }
-            Ok(per_weave)
-        })
     }
 
     /// The restore point of what stands where a part is marked as rwv's that
