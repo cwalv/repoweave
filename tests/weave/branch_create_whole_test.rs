@@ -82,14 +82,41 @@ impl Weave {
         weave
     }
 
-    /// The second member declares `dev`.
-    fn with_dev_declared(&self) {
+    /// The second member a dependency, and on the project's branch `ahead` its pin is
+    /// a commit further, which is answered.
+    fn pins_a_dependency_ahead(&self) -> String {
+        let (project, lib) = (self.project(), self.lib());
+        self.has_lib_with("role = \"owned\"", "role = \"dependency\"");
+        let old = git_in(&project, &["rev-parse", "HEAD"]);
+        write(&lib, "new.txt", "brought\n");
+        git_in(&lib, &["add", "-A"]);
+        git_in(&lib, &["commit", "-qm", "a new file"]);
+        git_in(&lib, &["push", "-q", "origin", "main"]);
+        self.done(&["lock", "--commit"]);
+        git_in(&project, &["branch", "-q", "ahead"]);
+        git_in(&project, &["reset", "-q", "--hard", &old]);
+        let pin = git_in(&lib, &["rev-parse", "HEAD"]);
+        git_in(&lib, &["reset", "-q", "--hard", "HEAD~1"]);
+        pin
+    }
+
+    fn goes_into(&mut self, workweave: &str) {
+        let container = self.at.with_file_name(".workweaves");
+        self.at = container.join(format!("{PROJECT}--{workweave}"));
+    }
+
+    fn has_lib_with(&self, was: &str, is: &str) {
         let at = self.project().join("rwv.toml");
         let text = std::fs::read_to_string(&at).unwrap();
         let (before, of_lib) = text.split_once(LIB).unwrap();
-        let of_lib = of_lib.replacen("branch = \"main\"", "branch = \"dev\"", 1);
+        let of_lib = of_lib.replacen(was, is, 1);
         std::fs::write(&at, format!("{before}{LIB}{of_lib}")).unwrap();
-        git_in(self.project(), &["commit", "-qam", "lib on dev"]);
+        git_in(self.project(), &["commit", "-qam", is]);
+    }
+
+    /// The second member declares `dev`.
+    fn with_dev_declared(&self) {
+        self.has_lib_with("branch = \"main\"", "branch = \"dev\"");
     }
 }
 
@@ -236,38 +263,37 @@ fn an_untracked_file_with_the_text_that_a_member_comes_to_is_in_nobodys_way() {
 
 #[test]
 fn a_member_on_no_branch_comes_to_the_pin_of_where_the_new_branch_starts() {
-    let weave = Weave::new();
-    let (project, lib) = (weave.project(), weave.lib());
-    let at = project.join("rwv.toml");
-    let text = std::fs::read_to_string(&at).unwrap();
-    let (before, of_lib) = text.split_once(LIB).unwrap();
-    let of_lib = of_lib.replacen("role = \"owned\"", "role = \"dependency\"", 1);
-    std::fs::write(&at, format!("{before}{LIB}{of_lib}")).unwrap();
-    git_in(&project, &["commit", "-qam", "lib is a dependency"]);
-    let old = git_in(&project, &["rev-parse", "HEAD"]);
-    write(&lib, "new.txt", "brought\n");
-    git_in(&lib, &["add", "-A"]);
-    git_in(&lib, &["commit", "-qm", "a new file"]);
-    git_in(&lib, &["push", "-q", "origin", "main"]);
-    weave.done(&["lock", "--commit"]);
-    let pin = git_in(&lib, &["rev-parse", "HEAD"]);
-    git_in(&project, &["branch", "-q", "ahead"]);
-    git_in(&project, &["reset", "-q", "--hard", &old]);
-    git_in(&lib, &["checkout", "-q", "--detach", "HEAD~1"]);
-    git_in(&lib, &["branch", "-qD", "main"]);
+    let mut weave = Weave::new();
+    let pin = weave.pins_a_dependency_ahead();
+    weave.done(&["workweave", "create", "w"]);
+    weave.goes_into("w");
+    let on = |dir: PathBuf| git_in(dir, &["branch", "--show-current"]);
+    assert_eq!(on(weave.lib()), "", "its branch is the primary's");
+    assert_ne!(git_in(weave.lib(), &["rev-parse", "HEAD"]), pin);
 
     let said = weave.done(&["branch", "create", "feat", "--at", "ahead"]);
 
-    assert_eq!(git_in(&lib, &["rev-parse", "HEAD"]), pin, "{said}");
-    assert_eq!(weave.on()[0], "feat", "{said}");
+    assert_eq!(on(weave.lib()), "", "{said}");
+    assert_eq!(git_in(weave.lib(), &["rev-parse", "HEAD"]), pin, "{said}");
+    assert_eq!(on(weave.project()), "feat", "{said}");
+}
+
+#[test]
+fn a_member_that_stays_on_its_branch_comes_forward_with_it() {
+    let weave = Weave::new();
+    let pin = weave.pins_a_dependency_ahead();
+
+    let said = weave.done(&["branch", "create", "feat", "--at", "ahead"]);
+
+    assert_eq!(weave.on(), ["feat", "feat", "main"], "{said}");
+    assert_eq!(git_in(weave.lib(), &["rev-parse", "HEAD"]), pin, "{said}");
 }
 
 #[test]
 fn a_pin_that_nobody_has_refuses_before_anything_is_made() {
     let mut weave = Weave::new();
     weave.done(&["workweave", "create", "w"]);
-    let container = weave.at.with_file_name(".workweaves");
-    weave.at = container.join(format!("{PROJECT}--w"));
+    weave.goes_into("w");
     let lock = weave.project().join("rwv.lock");
     let text = std::fs::read_to_string(&lock).unwrap();
     let pin = git_in(weave.lib(), &["rev-parse", "HEAD"]);
@@ -346,8 +372,11 @@ fn a_create_from_a_commit_on_no_branch_keeps_it_as_a_restore_point() {
     ]);
 
     assert_eq!(weave.on()[0], "feat", "{said}");
-    let keeps = git_in(&project, &["for-each-ref", "--contains", &lone]);
-    assert!(!keeps.is_empty(), "{said}");
+    let kept = git_in(
+        &project,
+        &["for-each-ref", "refs/rwv/backup", "--contains", &lone],
+    );
+    assert!(!kept.is_empty(), "{said}");
 }
 
 #[test]
