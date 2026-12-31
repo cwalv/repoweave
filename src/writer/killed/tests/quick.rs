@@ -39,7 +39,10 @@ mod tests {
         let case = Case::of(template, dir.path(), plan, Dies::Rwv);
         let effects = Names::default();
         let writer = case.weave.watched(&effects);
-        let went = writer.write(&plan_named(&case.weave, plan), &case.weave.typed("write"));
+        let went = writer.write(
+            &plan_named(&case.weave, plan),
+            &typed_for(&case.weave, plan),
+        );
         assert!(went.this.is_ok(), "{plan}: {went:?}");
         effects
     }
@@ -246,6 +249,29 @@ mod tests {
                 assert_eq!(left, Some(has_ended), "{n}: {names:?}");
             }
         });
+    }
+
+    #[test]
+    fn a_clone_that_comes_to_a_weave_without_a_store_comes_whole_or_not_at_all() {
+        use comes_alone::tests::{ended_after_a_kill_at, without_a_store, Left, PLACES};
+        let (_dir, template) = without_a_store();
+        for place in PLACES {
+            let names = effects_of(&template, &format!("{COMES_ALONE}{place}"));
+            let names = names.0.into_inner();
+            let last = |what: &str| names.iter().rposition(|one| one == what).unwrap() + 1;
+            let says_so = last("write the entry again");
+            for (n, left) in [
+                (last("make a folder aside") + 1, Left::NoEntry),
+                (last("move the clone"), Left::Open),
+                (last("move the clone") + 1, Left::Open),
+                (says_so, Left::Open),
+                (says_so + 1, Left::Ended),
+                (last("remove the entry"), Left::Ended),
+            ] {
+                let now = ended_after_a_kill_at(&template, place, 0, n);
+                assert_eq!(now, Some(left), "{place}, {n}: {names:?}");
+            }
+        }
     }
 
     #[test]

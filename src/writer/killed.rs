@@ -18,6 +18,7 @@ mod tests {
     #[cfg(not(target_vendor = "apple"))]
     mod bytes;
     mod clones;
+    mod comes_alone;
     mod drifted;
     mod filters;
     mod folders;
@@ -95,6 +96,7 @@ mod tests {
     const RESTORED: &str = "restored ";
     const LOCKED: &str = "locked";
     const MOVES: &str = "a clone and a checkout move";
+    const COMES_ALONE: &str = "alone comes ";
     const TOLD: &str = "told";
     const STOP: &str = "RWV_TEST_WRITER_STOP";
     const DIES: &str = "RWV_TEST_WRITER_DIES";
@@ -204,7 +206,10 @@ mod tests {
         };
         let writer = weave.watched(&watch);
         let went = match deed.as_str() {
-            "write" => writer.write(&plan_named(&weave, &var(PLAN)), &weave.typed("write")),
+            "write" => {
+                let name = var(PLAN);
+                writer.write(&plan_named(&weave, &name), &typed_for(&weave, &name))
+            }
             "makes" => {
                 let went = Project::of(&weave).write_with(&writer, &weave, &Otherwise::default());
                 Went {
@@ -261,7 +266,7 @@ mod tests {
                     ..writer
                 };
                 let plan = plan_named(&weave, &var(PLAN));
-                let went = writer.write(&plan, &weave.typed("write"));
+                let went = writer.write(&plan, &typed_for(&weave, &var(PLAN)));
                 let stopped = matches!(
                     went.this,
                     Err(NotWritten::WentBack(_) | NotWritten::Refused(_)) | Ok(_)
@@ -306,6 +311,14 @@ mod tests {
         std::fs::write(dir.join(OUTCOME), went).unwrap();
     }
 
+    fn typed_for(weave: &Weave, plan: &str) -> Typed {
+        let mut typed = weave.typed("write");
+        if let Some(place) = plan.strip_prefix(COMES_ALONE) {
+            typed.kept_in = Some(weave.store(place));
+        }
+        typed
+    }
+
     /// The plan of a case, by the name its child is given.
     fn plan_named(weave: &Weave, name: &str) -> Plan {
         if name == TOLD {
@@ -328,6 +341,9 @@ mod tests {
         }
         if name == MOVES {
             return clones::tests::moves(weave);
+        }
+        if let Some(place) = name.strip_prefix(COMES_ALONE) {
+            return comes_alone::tests::puts(weave, place);
         }
         if name == STORES {
             return weave.plan(|draft| weave.sample_of_stores(draft));

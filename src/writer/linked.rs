@@ -1360,6 +1360,18 @@ mod tests {
         assert!(!there.exists() && !weave.dir.join("comes").exists());
     }
 
+    #[test]
+    fn the_store_that_comes_with_its_first_checkout_keeps_no_entry() {
+        let (_dir, weave) = made();
+        let mut typed = weave.typed("write");
+        typed.kept_in = Some(weave.store("comes"));
+        let went = weave.writer().write(&brings_both(&weave), &typed).this;
+        assert_eq!(went.unwrap().unwrap().kept, Ok(None));
+        let there = weave.dir.join("seat/comes");
+        assert_eq!(git(&there, &["for-each-ref", "refs/rwv"]), "");
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
     /// Do `then` for each thing somebody may do in a checkout that a run made, with
     /// its clone and without: the checkout, and what does it.
     fn for_each_deed(then: impl Fn(&Weave, &Path, &dyn Fn())) {

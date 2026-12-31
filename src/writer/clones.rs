@@ -416,7 +416,7 @@ mod tests {
     use crate::vcs::{CommitId, WriteBit};
     use crate::whose::change::CheckoutAt;
     use crate::writer::effects::SeesEach;
-    use crate::writer::on_disk::sample::{git, text, Kind, Weave};
+    use crate::writer::on_disk::sample::{git, text, Kind, Side, Weave};
     use crate::writer::{Ended, NotWritten, Writer};
     use std::cell::Cell;
     use std::collections::BTreeMap;
@@ -1058,11 +1058,37 @@ mod tests {
             };
             assert!(why.contains(says), "{says}: {why}");
         }
-        let (_dir, weave) = made();
-        let mut typed = weave.typed("write");
-        typed.kept_in = Some(weave.store("goes"));
-        let went = weave.writer().write(&takes(&weave), &typed).this;
-        assert!(matches!(went, Err(NotWritten::Refused(_))), "{went:?}");
+    }
+
+    #[test]
+    fn a_store_that_goes_or_comes_with_the_plan_keeps_no_entry_of_what_else_changes() {
+        let puts_and_moves_a_branch: fn(&Weave) -> Plan = |weave| {
+            let one = weave.commit("b", "one");
+            weave.plan(|draft| {
+                draft.puts_clone(weave.dir.join("brought/new"), at(weave, "made"));
+                draft.moves(weave.branch("b", "back"), Some(one.clone()));
+            })
+        };
+        let cases = [
+            (takes as fn(&Weave) -> Plan, "goes", "can't go itself"),
+            (moves, "moves", "can't go itself"),
+            (moves, "new/owner/moves", "can't go itself"),
+            (puts_and_moves_a_branch, "made", "only comes with it"),
+        ];
+        for (plan, named, says) in cases {
+            let (_dir, weave) = made();
+            let plan = plan(&weave);
+            let mut typed = weave.typed("write");
+            typed.kept_in = Some(weave.store(named));
+            let went = weave.writer().write(&plan, &typed).this;
+            let Err(NotWritten::Refused(why)) = went else {
+                panic!("{named}: {went:?}");
+            };
+            assert!(why.contains(says), "{named}: {why}");
+            let sides = weave.sides_of(plan.changes());
+            assert!(sides.iter().all(|side| *side == Side::From), "{named}");
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{named}");
+        }
     }
 
     /// Whoever makes a folder where one is to come keeps it, with what is in it,

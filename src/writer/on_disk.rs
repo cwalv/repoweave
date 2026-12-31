@@ -1821,6 +1821,7 @@ next = 0
                 self.member().0,
                 record,
                 self.dir.clone(),
+                self.dir.join("projects"),
             ];
             for clone in ["a", "b"] {
                 let store = self.store(clone).0;
