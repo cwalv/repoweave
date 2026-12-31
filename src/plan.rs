@@ -1689,8 +1689,7 @@ fn takes_in_what_is_passed_over<C: LeadsTo>(
         let to: Commit = it.head.to.commit.clone().into();
         let has_it = |path: &TreePath| match (&to, &it.paths[path]) {
             (Commit::There(to), [from, Place::Committed(Some(text))]) => {
-                it.bit == WriteBit::Writable
-                    && from.on_disk() == Some(OnDisk::Recorded(text.clone()))
+                from.on_disk() == Some(OnDisk::Recorded(text.clone()))
                     && asking.is_as_written(&it.at, path, text, to)
             }
             _ => false,

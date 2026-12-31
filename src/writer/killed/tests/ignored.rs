@@ -1,5 +1,6 @@
-//! A file that git ignores in one commit and has in the other, with the very text that
-//! has: it stands where it is while its checkout goes there and back.
+//! A file that git doesn't track in one commit, ignored there or not, and has in the
+//! other, with the very text that has: it stands where it is while its checkout goes there
+//! and back.
 
 #[cfg(test)]
 pub(super) mod tests {
@@ -10,15 +11,20 @@ pub(super) mod tests {
     use crate::vcs::{OnDisk, RawRefName, Stands, Tracked, TreeId, WriteBit};
     use crate::whose::change::{BranchAt, CheckoutAt};
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    use WriteBit::{ReadOnly, Writable};
 
     /// Each with what stands there, which is what git writes of it.
-    const FILES: [(&str, &str); 2] = [("in/crlf", "one\r\ntwo\r\n"), ("lock", "one\ntwo\n")];
+    const FILES: [(&str, &str); 3] = [
+        ("in/crlf", "one\r\ntwo\r\n"),
+        ("lock", "one\ntwo\n"),
+        ("unknown", "one\n"),
+    ];
+    const IGNORES: &str = "in/\nlock\n";
     const ATTRIBUTES: &str = "* -text\nin/crlf text eol=crlf\n";
     const MODE: u32 = 0o600;
 
-    /// The clone "b" on "ignores", beside a branch "tracks" that has [`FILES`].
-    fn make(weave: &Weave) -> PathBuf {
+    /// The clone "b" on "ignores", which has git ignore what `ignores` says, beside a
+    /// branch "tracks" that has [`FILES`].
+    fn make(weave: &Weave, ignores: &str) -> PathBuf {
         let b = weave.dir.join("b");
         let commits = |name: &str| {
             git(&b, &["add", "."]);
@@ -27,7 +33,7 @@ pub(super) mod tests {
             make_swept(&b, name);
         };
         std::fs::write(b.join(".gitattributes"), ATTRIBUTES).unwrap();
-        std::fs::write(b.join(".gitignore"), "in/\nlock\n").unwrap();
+        std::fs::write(b.join(".gitignore"), ignores).unwrap();
         commits("ignores");
         git(&b, &["switch", "-q", "-c", "tracks"]);
         std::fs::remove_file(b.join(".gitignore")).unwrap();
@@ -47,9 +53,13 @@ pub(super) mod tests {
     }
 
     fn made() -> (tempfile::TempDir, Weave, PathBuf) {
+        made_with(IGNORES)
+    }
+
+    fn made_with(ignores: &str) -> (tempfile::TempDir, Weave, PathBuf) {
         let dir = crate::tempdir().unwrap();
         let weave = Weave::make(&dir.path().join("weave"), &[]);
-        let b = make(&weave);
+        let b = make(&weave, ignores);
         (dir, weave, b)
     }
 
@@ -72,16 +82,12 @@ pub(super) mod tests {
         otherwise
     }
 
-    fn switched(weave: &Weave, draft: &mut Draft<CommitId>, bit: WriteBit) {
+    pub(in super::super) fn switches(weave: &Weave, draft: &mut Draft<CommitId>) {
         let at = CheckoutAt(weave.dir.join("b"));
         let (store, branch) = (weave.store("b"), RawRefName::new("tracks"));
         let on = On::Standing(BranchAt { store, branch });
         let (leaves, otherwise) = (weave.head_of(&at, "b"), as_they_stand(&at.0));
-        draft.switches_otherwise(at, leaves, on, bit, otherwise);
-    }
-
-    pub(in super::super) fn switches(weave: &Weave, draft: &mut Draft<CommitId>) {
-        switched(weave, draft, Writable);
+        draft.switches_otherwise(at, leaves, on, WriteBit::Writable, otherwise);
     }
 
     pub(in super::super) fn stand(weave: &Weave, at: &str) {
@@ -98,18 +104,20 @@ pub(super) mod tests {
         git(b, &["status", "--porcelain", "--ignored"])
     }
 
-    #[test]
-    fn an_ignored_file_with_the_new_commits_text_is_tracked_there_and_ignored_again_after() {
-        let (_dir, weave, b) = made();
+    fn goes_there_and_back(ignores: &str, stands: &str) {
+        let (_dir, weave, b) = made_with(ignores);
         let files = || FILES.map(|(path, _)| b.join(path).metadata().unwrap().ino());
         let (before, were) = (status(&b), files());
-        assert_eq!(before, "!! in/\n!! lock");
+        assert_eq!(before, stands);
         let plan = weave.plan(|draft| switches(&weave, draft));
         let writer = weave.writer();
         writer.write(&plan, &weave.typed("write")).this.unwrap();
         assert_eq!(git(&b, &["rev-parse", "--abbrev-ref", "HEAD"]), "tracks");
         assert_eq!(status(&b), "");
-        assert_eq!(git(&b, &["ls-files", "in", "lock"]), "in/crlf\nlock");
+        assert_eq!(
+            git(&b, &["ls-files", "in", "lock", "unknown"]),
+            "in/crlf\nlock\nunknown"
+        );
         stand(&weave, "there");
 
         let kept = writer.finished(&weave.store("a")).unwrap();
@@ -120,9 +128,19 @@ pub(super) mod tests {
         stand(&weave, "back");
     }
 
-    fn why_refused(weave: &Weave, bit: WriteBit) -> String {
+    #[test]
+    fn a_file_with_the_new_commits_text_is_tracked_there_and_untracked_again_after() {
+        goes_there_and_back("", "?? in/\n?? lock\n?? unknown");
+    }
+
+    #[test]
+    fn an_ignored_file_with_the_new_commits_text_is_tracked_there_and_ignored_again_after() {
+        goes_there_and_back(IGNORES, "?? unknown\n!! in/\n!! lock");
+    }
+
+    fn why_refused(weave: &Weave) -> String {
         let planner = |_: &Snapshot<'_>, mut draft: Draft<CommitId>| {
-            switched(weave, &mut draft, bit);
+            switches(weave, &mut draft);
             Ok(Planned::Plan(draft))
         };
         match planned(&weave.writer().snapshot(), &planner).unwrap() {
@@ -136,29 +154,27 @@ pub(super) mod tests {
     #[test]
     fn an_ignored_file_that_is_not_as_git_would_write_it_is_refused_by_name_and_stays() {
         let puts = |b: &Path, path: &str, text: &str| std::fs::write(b.join(path), text).unwrap();
-        let nothing: Does<'_> = &|_| ();
-        let cases: [(&str, WriteBit, Does<'_>); 5] = [
-            ("lock", Writable, &|b| puts(b, "lock", "a person's\n")),
-            ("in/crlf", Writable, &|b| puts(b, "in/crlf", "one\ntwo\n")),
-            ("lock", Writable, &|b| {
+        let cases: [(&str, Does<'_>); 4] = [
+            ("lock", &|b| puts(b, "lock", "a person's\n")),
+            ("in/crlf", &|b| puts(b, "in/crlf", "one\ntwo\n")),
+            ("lock", &|b| {
                 let mode = PermissionsExt::from_mode(0o700);
                 std::fs::set_permissions(b.join("lock"), mode).unwrap();
             }),
-            ("lock", Writable, &|b| {
+            ("lock", &|b| {
                 std::fs::create_dir_all(b.join(".git/info")).unwrap();
                 puts(b, ".git/info/attributes", "lock filter=fails\n");
                 git(b, &["config", "filter.fails.smudge", "false"]);
                 git(b, &["config", "filter.fails.required", "true"]);
                 git(b, &["config", "filter.fails.clean", "cat"]);
             }),
-            ("in/crlf", ReadOnly, nothing),
         ];
-        for (n, (path, bit, does)) in cases.into_iter().enumerate() {
+        for (n, (path, does)) in cases.into_iter().enumerate() {
             let (_dir, weave, b) = made();
             does(&b);
             let texts = || FILES.map(|(path, _)| std::fs::read(b.join(path)).unwrap());
             let before = (status(&b), texts());
-            let why = why_refused(&weave, bit);
+            let why = why_refused(&weave);
             assert!(
                 why.contains(&format!("git is told to ignore {path},")),
                 "{n}: {why}"
@@ -174,7 +190,7 @@ pub(super) mod tests {
         let (_dir, weave, b) = made();
         let read = || std::fs::read_to_string(b.join("lock")).unwrap();
         std::fs::write(b.join("lock"), "a person's\n").unwrap();
-        why_refused(&weave, Writable);
+        why_refused(&weave);
         assert_eq!(read(), "a person's\n");
         git(&b, &["switch", "-q", "tracks"]);
         assert_eq!(read(), "one\ntwo\n");
@@ -196,7 +212,7 @@ pub(super) mod tests {
             });
             let at = CheckoutAt(b.clone());
             let head = weave.head_of(&at, "b");
-            draft.brings_otherwise(at, head, new, Writable, &[], as_they_stand(&b));
+            draft.brings_otherwise(at, head, new, WriteBit::Writable, &[], as_they_stand(&b));
             Ok(Planned::Plan(draft))
         };
         let went = planned(&weave.writer().snapshot(), &planner).unwrap();
@@ -224,9 +240,9 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn an_ignored_file_killed_anywhere_on_and_back_stands_as_it_stood() {
+    fn an_untracked_file_killed_anywhere_on_and_back_stands_as_it_stood() {
         in_files(|template| {
-            make(template);
+            make(template, IGNORES);
             for dies in [Dies::Rwv, Dies::GitToo] {
                 let stopped = killed_everywhere(template, IGNORED, dies);
                 assert!(stopped > 10, "{stopped} effects");
