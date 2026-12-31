@@ -296,7 +296,10 @@ impl<C: LeadsTo> Draft<C> {
         if goes.is_empty() {
             return Ok(Ok(()));
         }
-        let written = serde_json::to_string_pretty(&operation).expect("it has no odd keys");
+        let written = match serde_json::to_string_pretty(&operation) {
+            Ok(written) => written,
+            Err(e) => return Ok(Err(format!("the operation can't be noted: {e}"))),
+        };
         let written = Content::Text(Bytes((written + "\n").into_bytes()));
         let by_hand = operation.continues();
         for it in goes {
