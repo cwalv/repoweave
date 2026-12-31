@@ -11,13 +11,21 @@ use crate::durable_file::CreateNewError;
 use crate::path_spelling::CanonicalPath;
 use crate::plan::clones::{Is, OfClone};
 use crate::plan::Change;
-use crate::vcs::{HeldBy, LinkText, Outputs, StoreSeen};
+use crate::vcs::{HeldBy, LinkText, Outputs, Still, StoreSeen};
 use crate::whose::change::StoreAt;
 use std::path::{Path, PathBuf};
 
-const CHANGED: &str =
-    "something in it changed in between, which the look of another program at it \
-                       can do; the same command again finds it as it is now";
+/// What to say of what is `still` not as it was.
+pub(super) fn changed(still: Result<Still, String>) -> String {
+    let what = match still {
+        Ok(Still::Changed(Some(repository))) => format!("the repository {repository}"),
+        _ => "something".to_owned(),
+    };
+    format!(
+        "{what} in it changed in between, which the look of another program at it can do; the \
+         same command again finds it as it is now"
+    )
+}
 
 pub(super) fn clone_of(change: &Change) -> Option<&OfClone> {
     match change {
@@ -106,13 +114,17 @@ impl Run<'_, '_> {
     }
 
     fn is_as_read(&self, it: &OfClone, at: &Path, outputs: Outputs) -> Result<bool, String> {
+        Ok(self.still_read(it, at, outputs)? == Still::AsItWas)
+    }
+
+    fn still_read(&self, it: &OfClone, at: &Path, outputs: Outputs) -> Result<Still, String> {
         let Some(holds) = &it.holds else {
-            return Ok(true);
+            return Ok(Still::AsItWas);
         };
         let untouched = self.writer.untouched;
         let still = match (&it.is, outputs) {
             // Nothing that is written there tells one from another.
-            (Is::AtRoot(HeldBy::Repositories), Outputs::PassedOver) => Ok(true),
+            (Is::AtRoot(HeldBy::Repositories), Outputs::PassedOver) => Ok(Still::AsItWas),
             (Is::AtRoot(held_by), _) => untouched.entry_still_holds(at, holds, *held_by),
             (Is::Clone | Is::CheckoutOf(_), _) => untouched.still_holds(at, holds, outputs),
         };
@@ -192,7 +204,7 @@ impl Run<'_, '_> {
                     && self.is_as_read(it, to, Outputs::PassedOver) == Ok(true)
             };
             if way == Way::On && !is_ours() {
-                return Err(self.put_clone_back(to, from));
+                return Err(self.put_clone_back(it, to, from));
             }
         }
         self.lead_to(it, from, to)
@@ -289,10 +301,11 @@ impl Run<'_, '_> {
             .make(what, |by| disk::move_folder(by, from, to))
     }
 
-    fn put_clone_back(&self, lies: &Path, at: &Path) -> String {
+    fn put_clone_back(&self, it: &OfClone, lies: &Path, at: &Path) -> String {
+        let changed = changed(self.still_read(it, lies, Outputs::PassedOver));
         match self.move_folder("put the clone back", lies, at) {
-            Ok(()) => CHANGED.to_owned(),
-            Err(why) => format!("{CHANGED}. It lies at {}: {why}", lies.display()),
+            Ok(()) => changed,
+            Err(why) => format!("{changed}. It lies at {}: {why}", lies.display()),
         }
     }
 
@@ -304,7 +317,7 @@ impl Run<'_, '_> {
             let [from, lies] = ends(it, entry.id());
             let is_aside = it.is_taken_away() && self.stands_there(it, &lies) == Ok(true);
             if is_aside && self.is_as_read(it, &lies, Outputs::PassedOver) != Ok(true) {
-                *became = Became::Left(self.put_clone_back(&lies, &from));
+                *became = Became::Left(self.put_clone_back(it, &lies, &from));
             }
         }
     }
@@ -984,11 +997,6 @@ mod tests {
             (nothing, with_a_checkout, "in one go"),
             (nothing, with_a_value, "in one go"),
             (nothing, with_a_line, "in one go"),
-            (
-                |dir| drop(git(&dir.join("goes"), &["init", "-q", "ignored-one"])),
-                taken,
-                "another repository is in it",
-            ),
             (
                 |dir| std::fs::write(dir.join("goes/.git/index.lock"), "").unwrap(),
                 taken,

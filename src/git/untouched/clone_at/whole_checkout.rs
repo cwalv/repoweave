@@ -3,7 +3,7 @@
 use super::{
     entries_of, index_holds, is_absent, is_still, is_written_anew, leads_from, metadata_of,
     named_in, once_git_is_through, outputs_in, plain, read_failed, record_in, same, spelled,
-    store_path_in, told_as, walk, Files, GitVcs, Part, Tells, Walked, LEADS,
+    store_path_in, told_as, walk, Files, GitVcs, Others, Part, Telling, Tells, Walked, LEADS,
 };
 use crate::git::untouched::{branch_in, checkout_state, output, record_of, stores, tips_of};
 use crate::git::{commondir_target, module_stores, VcsError};
@@ -12,11 +12,10 @@ use crate::path_spelling::CanonicalPath;
 use crate::tree_path::TreePath;
 use crate::vcs::{
     AllInIt, AtCheckout, Bit, CheckoutSeen, CommitId, GoneRecord, LinkText, OnCommit, Outputs,
-    RawRefName, StoreSeen, Which, WholeCheckouts, WriteBit,
+    RawRefName, Still, StoreSeen, Which, WholeCheckouts, WriteBit,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::workspace::quoted;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -111,8 +110,9 @@ impl WholeCheckouts for GitVcs {
         let bit = bit_of(&at.0, &listed)?;
         let submodules = !module_stores(&record.join("modules")).is_empty();
         let outputs = outputs_in(&at.0, outputs)?;
-        let files = match checkout_files(&at.0, &record, &outputs, Outputs::Searched)? {
-            Ok(files) => files,
+        let others = Others::Told(&at.0);
+        let told = match checkout_files(&at.0, &record, &outputs, Outputs::Searched, others)? {
+            Ok(told) => told,
             Err(why) => return Ok(AtCheckout::Stays(why)),
         };
         Ok(AtCheckout::Linked(CheckoutSeen {
@@ -121,7 +121,8 @@ impl WholeCheckouts for GitVcs {
             bit,
             submodules,
             holds: AllInIt {
-                files,
+                files: told.files,
+                inside: told.inside,
                 index: Some(index),
                 outputs,
             },
@@ -135,10 +136,11 @@ impl WholeCheckouts for GitVcs {
         id: &str,
         was: &AllInIt,
         outputs: Outputs,
-    ) -> Result<bool, VcsError> {
+    ) -> Result<Still, VcsError> {
         let record = record(store, id);
-        let files = checkout_files(lies, &record, &was.outputs, outputs)?;
-        is_still(lies, &record, files, was)
+        let others = Others::Told(lies);
+        let files = checkout_files(lies, &record, &was.outputs, outputs, others)?;
+        is_still(lies, &record, files, was, outputs)
     }
 
     fn head_in(&self, folder: &Path) -> Result<(Option<RawRefName>, Option<CommitId>), VcsError> {
@@ -299,6 +301,7 @@ pub(super) fn checkout_files(
     record: &Path,
     outputs: &BTreeSet<TreePath>,
     how: Outputs,
+    others: Others<'_>,
 ) -> Result<Files, VcsError> {
     let link = store_path_in(folder);
     let mut outputs = told_as(folder, outputs, how);
@@ -317,23 +320,25 @@ pub(super) fn checkout_files(
             store: &link,
             own: own(),
             told: &of_folder,
+            others,
         },
         Part {
             root: record,
             store: record,
             own: own(),
             told: &of_record,
+            others,
         },
     ];
     once_git_is_through(|| {
-        let mut all = Sha256::new();
+        let mut telling = Telling::default();
         for part in &parts {
-            match walk(&mut all, part)? {
+            match walk(&mut telling, part)? {
                 Walked::All(_) => {}
                 why => return Ok(why),
             }
         }
-        Ok(Walked::All(format!("{:x}", all.finalize())))
+        Ok(Walked::All(telling.told()))
     })
 }
 

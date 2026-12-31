@@ -61,8 +61,11 @@ impl StoreSeen {
 #[derive(Debug, Clone, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AllInIt {
-    /// Of every file but the index, what a fetch notes, and what is in `outputs`.
+    /// Of every file but the index, what a fetch notes, and what is in `outputs` or in
+    /// another repository.
     pub(crate) files: String,
+    /// Each other repository in it with all that is in that, in `outputs` too.
+    pub(crate) inside: BTreeSet<(TreePath, String)>,
     /// `None` of a folder that is neither.
     pub(crate) index: Option<IndexAsRead>,
     /// What tools write there again, each told by its name alone.
@@ -72,7 +75,10 @@ pub struct AllInIt {
 impl PartialEq for AllInIt {
     fn eq(&self, other: &Self) -> bool {
         let lists = |it: &Self| it.index.as_ref().map(|index| index.lists.clone());
-        self.files == other.files && lists(self) == lists(other) && self.outputs == other.outputs
+        self.files == other.files
+            && self.inside == other.inside
+            && lists(self) == lists(other)
+            && self.outputs == other.outputs
     }
 }
 
@@ -101,6 +107,14 @@ pub enum HeldBy {
 pub enum Outputs {
     PassedOver,
     Searched,
+}
+
+/// How a clone, a checkout or what stands at a root is to what was seen of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Still {
+    AsItWas,
+    /// With the repository in it that changed, where it's that.
+    Changed(Option<TreePath>),
 }
 
 /// What is to be done with a clone, which decides what has to be known of it.
@@ -185,7 +199,7 @@ pub trait WholeClones {
     fn holds(&self, at: &Path) -> Result<AllInIt, VcsError>;
 
     /// Whether the clone, which is at `at` now, has in it what it had.
-    fn still_holds(&self, at: &Path, was: &AllInIt, outputs: Outputs) -> Result<bool, VcsError>;
+    fn still_holds(&self, at: &Path, was: &AllInIt, outputs: Outputs) -> Result<Still, VcsError>;
 
     /// The folder at `at`, which isn't a repository itself.
     fn entry_at(&self, at: &Path, held_by: HeldBy) -> Result<AtPlace, VcsError>;
@@ -196,7 +210,7 @@ pub trait WholeClones {
         at: &Path,
         was: &AllInIt,
         held_by: HeldBy,
-    ) -> Result<bool, VcsError>;
+    ) -> Result<Still, VcsError>;
 
     /// What is still to be written once a folder that stood at `stood` stands at
     /// `stands`: that of a clone, or, where the `store` stays elsewhere, that of a

@@ -1356,6 +1356,7 @@ mod tests {
     fn holds() -> AllInIt {
         AllInIt {
             files: "all".to_owned(),
+            inside: [("modules/one".into(), "its".to_owned())].into(),
             index: Some(IndexAsRead {
                 stood: Some("then".to_owned()),
                 lists: "these".to_owned(),

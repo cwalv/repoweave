@@ -189,7 +189,7 @@ pub(super) mod tests {
                 for (name, file) in [
                     ("goes", "ignored"),
                     ("copied", "in/deep/out"),
-                    ("scratch", "own/.git/HEAD"),
+                    ("scratch", "in/own/.git/HEAD"),
                 ] {
                     std::fs::rename(old.join(name), going.join(name)).unwrap();
                     std::fs::remove_file(going.join(name).join(file)).unwrap();

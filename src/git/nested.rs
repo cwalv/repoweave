@@ -479,7 +479,7 @@ pub(super) fn is_repository_folder(at: &Path) -> bool {
     at.symlink_metadata().is_ok_and(|there| there.is_dir()) && holds_a_repository(at)
 }
 
-fn holds_a_repository(files: &Path) -> bool {
+pub(super) fn holds_a_repository(files: &Path) -> bool {
     let link = store_path_in(files);
     let is_link = link.metadata().is_ok_and(|m| m.is_dir() || m.len() > 0);
     is_link && is_repository(&link) || files.join(JJ).join("repo").exists()

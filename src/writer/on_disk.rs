@@ -358,13 +358,18 @@ next = 0
             git(clone, &["branch", "joins", "refs/x/three"]);
         }
 
-        /// What tools write in the checkout and in the clone that go.
+        /// What tools write in the checkout and in the clone that go, a repository too.
         pub(crate) const OUTPUTS: [&'static str; 2] = ["stays", "tooled"];
 
         fn make_output(&self, of: &str, name: &str) {
             let folder = self.dir.join(of).join(name).join("deep");
             std::fs::create_dir_all(&folder).unwrap();
             std::fs::write(folder.join("out"), "a tool's").unwrap();
+            let own = folder.with_file_name("own");
+            git(
+                &folder,
+                &["init", "-q", "--template=", own.to_str().unwrap()],
+            );
         }
 
         fn lead_linked(&self) {
@@ -385,7 +390,7 @@ next = 0
             }
         }
 
-        /// What goes from the root: a folder, a file, and a folder with a repository in it.
+        /// What goes from the root.
         pub(crate) const AT_ROOT: [(&'static str, HeldBy); 3] = [
             ("copied", HeldBy::AnythingInIt),
             ("dump", HeldBy::AnythingInIt),
@@ -397,9 +402,6 @@ next = 0
                 self.make_output(name, "in");
             }
             std::fs::write(self.dir.join("dump"), "as it stood").unwrap();
-            let own = self.dir.join("scratch/own");
-            std::fs::create_dir(&own).unwrap();
-            git(&own, &["init", "-q", "--template="]);
         }
 
         /// Have the clone at `at` go, which has no output.

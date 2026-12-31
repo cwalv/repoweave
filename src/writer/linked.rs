@@ -4,7 +4,7 @@
 //! back, and is deleted once nothing leads back.
 
 use super::aside::Aside;
-use super::clones::{is_left, is_whole, name_in};
+use super::clones::{changed, is_left, is_whole, name_in};
 use super::effects::Numbered;
 use super::entry::Entry;
 use super::{disk, Became, Ended, Laid, Piece, Run, Stands, Way};
@@ -15,14 +15,11 @@ use crate::plan::snapshot::checkout_named;
 use crate::plan::{Change, Left};
 use crate::share::FilePlacement;
 use crate::tree_path::TreePath;
-use crate::vcs::{OnCommit, Outputs, RefMove, StoreSeen, VcsError, Which, WritesCheckouts};
+use crate::vcs::{OnCommit, Outputs, RefMove, Still, StoreSeen, VcsError, Which, WritesCheckouts};
 use crate::whose::change::{CheckoutAt, PathAt, RefAt, StoreAt, Thing};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-const CHANGED: &str =
-    "something in it changed in between, which the look of another program at it \
-                       can do; the same command again finds it as it is now";
 const LOCKED: &str =
     "rwv is making, moving or taking away this checkout, and removes this lock itself, \
                       at the latest with its next command here";
@@ -441,8 +438,18 @@ impl Run<'_, '_> {
         id: &str,
         outputs: Outputs,
     ) -> Result<bool, String> {
+        Ok(self.still_seen(it, folder, id, outputs)? == Still::AsItWas)
+    }
+
+    fn still_seen(
+        &self,
+        it: &OfLinked,
+        folder: &Path,
+        id: &str,
+        outputs: Outputs,
+    ) -> Result<Still, String> {
         let (Some(holds), which) = (&it.holds, self.which(it)?) else {
-            return Ok(true);
+            return Ok(Still::AsItWas);
         };
         let store = self.store_now(it, id);
         let untouched = self.writer.untouched;
@@ -513,11 +520,12 @@ impl Run<'_, '_> {
     }
 
     fn put_checkout_back(&self, it: &OfLinked, id: &str) -> String {
+        let changed = changed(self.still_seen(it, &lies(it, id), id, Outputs::PassedOver));
         let back = self.bring_checkout(it, id);
         let back = back.and_then(|()| self.put_on_its_commit(it, id));
         match back {
-            Ok(_) => CHANGED.to_owned(),
-            Err(why) => format!("{CHANGED}. {why}"),
+            Ok(_) => changed,
+            Err(why) => format!("{changed}. {why}"),
         }
     }
 

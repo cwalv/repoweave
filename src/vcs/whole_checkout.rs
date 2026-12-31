@@ -1,7 +1,9 @@
 //! A checkout linked to a store as a whole: its folder with the record the store
 //! keeps of it, which lead to each other by path.
 
-use super::{AllInIt, CommitId, LinkText, Outputs, RawRefName, StoreSeen, VcsError, WriteBit};
+use super::{
+    AllInIt, CommitId, LinkText, Outputs, RawRefName, Still, StoreSeen, VcsError, WriteBit,
+};
 use crate::share::FilePlacement;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::writer::effects::Numbered;
@@ -76,7 +78,7 @@ pub trait WholeCheckouts {
         id: &str,
         was: &AllInIt,
         outputs: Outputs,
-    ) -> Result<bool, VcsError>;
+    ) -> Result<Still, VcsError>;
 
     /// What the checkout whose folder is `folder` is on; of a branch that isn't
     /// there yet no commit.

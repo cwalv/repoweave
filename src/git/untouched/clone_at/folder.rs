@@ -3,9 +3,8 @@
 
 use super::{
     clone_files, digest, line_of, listed_in, metadata_of, once_git_is_through, plain, read_failed,
-    store_path_in, walk, whole_checkout::checkout_files, Files, Part, Tells,
+    store_path_in, walk, whole_checkout::checkout_files, Files, Others, Part, Telling, Tells, Told,
 };
-use crate::git::nested::{repositories_in, Place};
 use crate::git::untouched::is_a_store;
 use crate::git::{git_dir_link, GitDirLink, VcsError};
 use crate::path_spelling::CanonicalPath;
@@ -30,10 +29,11 @@ pub(super) fn at(at: &Path, held_by: HeldBy) -> Result<AtPlace, VcsError> {
     };
     Ok(match files_in(at, held_by)? {
         Err(why) => AtPlace::Stays(why),
-        Ok(files) => AtPlace::Clone(CloneSeen {
+        Ok(told) => AtPlace::Clone(CloneSeen {
             store: seen,
             holds: Some(AllInIt {
-                files,
+                files: told.files,
+                inside: told.inside,
                 index: None,
                 outputs: BTreeSet::new(),
             }),
@@ -45,79 +45,79 @@ pub(super) fn at(at: &Path, held_by: HeldBy) -> Result<AtPlace, VcsError> {
 
 /// What tells the folder or the file at `root` from any other state of it that matters.
 pub(super) fn files_in(root: &Path, held_by: HeldBy) -> Result<Files, VcsError> {
-    let mut all = Sha256::new();
     let meta = root.symlink_metadata().map_err(read_failed(root))?;
     if !meta.is_dir() {
+        let mut telling = Telling::default();
         if held_by == HeldBy::AnythingInIt {
-            line_of(&mut all, root, Path::new(""), &meta)?;
+            line_of(&mut telling.files, root, Path::new(""), &meta)?;
         }
-        return Ok(Ok(format!("{:x}", all.finalize())));
+        return Ok(Ok(telling.told()));
     }
-    let mut inside = BTreeSet::new();
-    for place in repositories_in(root, false)? {
-        let (Place::Git(within) | Place::Jj(within)) = &place;
-        let at = root.join(within);
-        // It was read with the one around it.
-        if at.ancestors().skip(1).any(|above| inside.contains(above)) {
-            continue;
-        }
-        match whole(&at)? {
-            Ok(files) => {
-                let name = within.as_os_str().as_encoded_bytes();
-                all.update((name.len() as u64).to_le_bytes());
-                all.update(name);
-                all.update(files);
-            }
-            Err(why) => return Ok(Err(why)),
-        }
-        inside.insert(at);
-    }
-    let rest = part_of(root, &|at| match (inside.contains(at), held_by) {
-        (true, _) => Tells::Nothing,
-        (false, HeldBy::AnythingInIt) => Tells::All,
-        (false, HeldBy::Repositories) => Tells::Repositories,
-    })?;
-    Ok(rest.map(|rest| {
-        all.update(rest);
-        format!("{:x}", all.finalize())
-    }))
+    let tells = match held_by {
+        HeldBy::AnythingInIt => Tells::All,
+        HeldBy::Repositories => Tells::Repositories,
+    };
+    part_of(root, tells, root)
 }
 
-/// All that is in the repository whose files are at `at`.
-fn whole(at: &Path) -> Result<Files, VcsError> {
+/// All that is in the repository whose files are at `at`, which goes with all that is
+/// in the folder `goes`.
+pub(super) fn whole(at: &Path, goes: &Path) -> Result<Result<String, String>, VcsError> {
     let none = BTreeSet::new();
-    let link = git_dir_link(at);
-    let record = link.as_ref().map(|link| plain(&at.join(link.git_dir())));
-    let files = match (link, record) {
-        (Some(GitDirLink::Owned(_)), _) => {
-            clone_files(at, &none, Outputs::PassedOver, &BTreeSet::new())
+    let others = Others::Told(goes);
+    let files = match git_dir_link(at) {
+        Some(GitDirLink::Owned(_)) => {
+            clone_files(at, &none, Outputs::PassedOver, &BTreeSet::new(), others)
         }
-        (Some(GitDirLink::Linked(_)), Some(record)) if record.is_dir() => {
-            checkout_files(at, &record, &none, Outputs::PassedOver)
+        Some(GitDirLink::Linked(to)) if is_elsewhere(&plain(&at.join(&to)), goes) => {
+            let record = plain(&at.join(to));
+            checkout_files(at, &record, &none, Outputs::PassedOver, others)
         }
         // Bare, or jj's: there is no index, and nobody only asks how its files stand.
-        _ => return part_of(at, &|_| Tells::All),
+        _ => {
+            let files = part_of(at, Tells::All, goes)?;
+            return Ok(files.map(|told| in_one(&told)));
+        }
     }?;
-    match files {
-        Ok(files) => Ok(Ok(files + &digest(&listed_in(at, None)?))),
-        Err(why) => Ok(Err(why)),
-    }
+    Ok(match files {
+        Ok(told) => Ok(in_one(&told) + &digest(&listed_in(at, None)?)),
+        Err(why) => Err(why),
+    })
 }
 
-fn part_of(root: &Path, told: &dyn Fn(&Path) -> Tells) -> Result<Files, VcsError> {
+/// One that goes along leads nowhere once it lies aside.
+fn is_elsewhere(record: &Path, goes: &Path) -> bool {
+    record.is_dir() && !CanonicalPath::of(goes).contains(&CanonicalPath::of(record))
+}
+
+fn in_one(told: &Told) -> String {
+    let mut all = Sha256::new();
+    all.update(&told.files);
+    for (at, holds) in &told.inside {
+        all.update((at.as_bytes().len() as u64).to_le_bytes());
+        all.update(at.as_bytes());
+        all.update(holds);
+    }
+    format!("{:x}", all.finalize())
+}
+
+fn part_of(root: &Path, tells: Tells, goes: &Path) -> Result<Files, VcsError> {
     let part = Part {
         root,
         store: &store_path_in(root),
         own: CanonicalPath::of(root),
-        told,
+        told: &|_| tells,
+        others: Others::Told(goes),
     };
-    once_git_is_through(|| walk(&mut Sha256::new(), &part))
+    once_git_is_through(|| walk(&mut Telling::default(), &part))
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::compared;
     use super::*;
     use crate::git::git_command_in_test;
+    use crate::vcs::Still;
     use std::path::PathBuf;
 
     fn git(at: &Path, args: &[&str]) {
@@ -156,7 +156,7 @@ mod tests {
     }
 
     fn still_holds(at: &Path, was: &AllInIt, held_by: HeldBy) -> bool {
-        files_in(at, held_by).unwrap().as_ref() == Ok(&was.files)
+        compared(&files_in(at, held_by).unwrap(), was, Outputs::Searched) == Still::AsItWas
     }
 
     type Deed = fn(&Path);

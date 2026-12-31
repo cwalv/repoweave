@@ -714,7 +714,7 @@ impl crate::vcs::WholeClones for FakeVcs {
         _at: &Path,
         _was: &crate::vcs::AllInIt,
         _held_by: crate::vcs::HeldBy,
-    ) -> Result<bool, VcsError> {
+    ) -> Result<Still, VcsError> {
         unsupported("entry_still_holds")
     }
 
@@ -723,7 +723,7 @@ impl crate::vcs::WholeClones for FakeVcs {
         _at: &Path,
         _was: &crate::vcs::AllInIt,
         _outputs: crate::vcs::Outputs,
-    ) -> Result<bool, VcsError> {
+    ) -> Result<Still, VcsError> {
         unsupported("still_holds")
     }
 
@@ -755,7 +755,7 @@ impl crate::vcs::WholeCheckouts for FakeVcs {
         _id: &str,
         _was: &crate::vcs::AllInIt,
         _outputs: crate::vcs::Outputs,
-    ) -> Result<bool, VcsError> {
+    ) -> Result<Still, VcsError> {
         unsupported("checkout_still_holds")
     }
 

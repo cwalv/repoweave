@@ -403,6 +403,89 @@ mod tests {
         }
     }
 
+    /// Where tools clone, and a person too: what git knows nothing of, what it ignores,
+    /// and what is a tool's output.
+    const OTHERS: [&str; 3] = ["modules/one", "kept-out", "target/_deps/one"];
+
+    /// With a commit, a repository in it and a checkout linked to it.
+    fn make_another(at: &Path) {
+        std::fs::create_dir_all(at).unwrap();
+        git(at, &["init", "-q", "--template="]);
+        std::fs::write(at.join("f"), "f").unwrap();
+        git(at, &["add", "f"]);
+        git(at, &["commit", "-q", "-m", "f"]);
+        git(at, &["worktree", "add", "-q", "linked"]);
+        git(at, &["init", "-q", "--template=", "deep/in-it"]);
+    }
+
+    #[test]
+    fn another_repository_in_a_checkout_or_a_clone_goes_along_while_nobody_works_there() {
+        for goes in BOTH {
+            for other in OTHERS {
+                let (_dir, weave) = ready(goes);
+                make_another(&weave.dir.join(goes.place()).join(other));
+                let ended = takes(&weave, goes, |_| {
+                    let anew = ["update-index", "--index-version", "4"];
+                    let mut index = crate::git::git_command_in_test();
+                    let _ = index.args(anew).current_dir(lies(&weave, goes)).output();
+                });
+                went(&weave, goes, ended);
+            }
+        }
+    }
+
+    #[test]
+    fn what_somebody_does_in_another_repository_there_keeps_it_all_and_is_named() {
+        let deeds: [(&str, Deed); 3] = [
+            ("theirs", |at| {
+                std::fs::write(at.join("theirs"), "").unwrap()
+            }),
+            (".git/refs/heads/theirs", |at| {
+                let _ = crate::git::git_command_in_test()
+                    .args(["branch", "theirs"])
+                    .current_dir(at)
+                    .output();
+            }),
+            ("deep/in-it/theirs", |at| {
+                std::fs::write(at.join("deep/in-it/theirs"), "").unwrap();
+            }),
+        ];
+        for goes in BOTH {
+            for other in OTHERS {
+                for when in goes.before_the_looks() {
+                    for (file, deed) in &deeds {
+                        let case = format!("{goes:?}, {file} in {other}, before `{when}`");
+                        let (_dir, weave) = ready(goes);
+                        make_another(&weave.dir.join(goes.place()).join(other));
+                        let is_done = Cell::new(false);
+                        let ended = takes(&weave, goes, |at| {
+                            if at == when && !is_done.replace(true) {
+                                deed(&lies(&weave, goes).join(other));
+                            }
+                        });
+                        assert!(is_done.get(), "{case}");
+                        let place = lies(&weave, goes);
+                        assert!(place.join(other).join(file).exists(), "{case}: {ended:?}");
+                        assert!(place.join("f").exists(), "{case}: {ended:?}");
+                        let named = format!("the repository {other} in it changed");
+                        let is_named = match &ended {
+                            Err(NotWritten::WentBack(ended)) => {
+                                ended.why.iter().any(|why| why.contains(&named))
+                            }
+                            Ok(Planned::Plan(Some(ended))) => {
+                                let left = |became: &Became| matches!(became, Became::Left(why) if why.contains(&named));
+                                ended.told.iter().any(|it| left(&it.became))
+                                    || ended.still_aside == [place]
+                            }
+                            _ => false,
+                        };
+                        assert!(is_named, "{case}: {ended:?}");
+                    }
+                }
+            }
+        }
+    }
+
     /// A verb judges in between, and what it judged is older than the file.
     #[test]
     fn what_a_person_saves_once_it_was_asked_for_and_before_it_is_planned_keeps_it() {
