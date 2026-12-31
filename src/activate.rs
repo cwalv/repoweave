@@ -1324,7 +1324,7 @@ fn activate_in_phases(
 ///
 /// After the hooks, because they are what write a generated lock: ahead of
 /// them this reports missing the lock they are about to write.
-pub(crate) fn warn_integration_findings(
+fn warn_integration_findings(
     integrations: &[&dyn Integration],
     manifest: &Manifest,
     ctx_base: &IntegrationContextBase,

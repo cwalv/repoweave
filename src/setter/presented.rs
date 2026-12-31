@@ -5,17 +5,14 @@ use super::authored::Authored;
 use super::checkout::{Comes, ProjectAt, Site};
 use super::ledger::LedgerHeld;
 use super::off::Off;
-use super::tools::{Failed, Leaves, Ran, ToRun, Tools};
+use super::tools::{Failed, Ran, ToRun, Tools};
 use super::{ran, written, Written};
 use crate::activate::{
     manifest_at, presented_asked, refuse_what_no_tool_reads, report_and_check_activate_hook_issues,
-    warn_integration_findings, written_through_names, LinksToBe, RebuiltLedger, SurfacingMode,
+    warn_of_findings, written_through_names, LinksToBe, RebuiltLedger, SurfacingMode,
 };
 use crate::cli::consent::{RegenerateConsent, RemoveUndeclaredLinksConsent};
-use crate::integration::{
-    Integration, IntegrationContextBase, Issue, IssueKind, IssueMessage, IssueSource, Severity,
-};
-use crate::integration_runner::build_detection_cache;
+use crate::integration::{Issue, IssueKind, IssueMessage, IssueSource, Severity};
 use crate::manifest::{Manifest, ProjectName};
 use crate::owned_state::{
     attested_asked, ledger_anew, ledger_at, ledger_to_be, moved_inputs, not_recorded, owned_digest,
@@ -42,10 +39,6 @@ use anyhow::Context;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::rc::Rc;
-
-/// Both verbs have every tool run: that a lock follows from its inputs doesn't
-/// say that what the tool installs from it is there.
-const NONE_LEFT_OUT: &Leaves<'static> = &|_, _, _| false;
 
 /// A project that a weave root shows, or is to show in the place of another.
 pub(crate) struct Presenting<'a> {
@@ -357,7 +350,7 @@ impl<'a> Presenting<'a> {
         }
         let shown = Content::Text(Bytes(active_project_text(&self.project.name)));
         draft.writes(active_project_at(self.root), Some(shown));
-        let runs = (tools, NONE_LEFT_OUT);
+        let runs = (tools, None);
         let to_run = site.runs_tools(asking, draft, files, runs, &links, &mut authored)?;
         site.notes(asking, draft, files, &authored, Some(&links.recorded))?;
         Ok(Look {
@@ -442,7 +435,7 @@ impl<'a> Presenting<'a> {
                 }
             }
         }
-        let runs = (tools, NONE_LEFT_OUT);
+        let runs = (tools, None);
         let mut to_run = site.runs_tools(asking, draft, files, runs, &links, &mut authored)?;
         let before_tools = site.stand(asking, &to_run);
         made_anew.retain(|path, text| {
@@ -707,13 +700,7 @@ impl<'a> Presenting<'a> {
             eprintln!("[warning] {left}");
             crate::exit_status::something_stays();
         }
-        let session = WorkspaceSession::new(self.root);
-        let builtin = crate::integrations::builtin_integrations();
-        let integrations: Vec<&dyn Integration> = builtin.iter().map(|own| own.as_ref()).collect();
-        let detected = build_detection_cache(&integrations, self.root, manifest.iter_entries());
-        let workweave = manifest.workweave.as_ref();
-        let base = IntegrationContextBase::new(&session, name, &detected, workweave);
-        warn_integration_findings(&integrations, &manifest, &base);
+        warn_of_findings(self.root, name, &manifest);
         ended.map(|()| authored.skipped)
     }
 }

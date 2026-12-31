@@ -1048,7 +1048,7 @@ impl ProjectAt<'_> {
                     let files = [&as_committed, &on_disk];
                     self.leaves_as_it_is(files, integration, run, links, authored)
                 };
-                let tools = (*tools, &leaves as &Leaves<'_>);
+                let tools = (*tools, Some(&leaves as &Leaves<'_>));
                 self.runs_tools(asking, draft, &on_disk, tools, links, &mut authored)?
             }
             _ => Vec::new(),

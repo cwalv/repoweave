@@ -868,14 +868,10 @@ impl<'a> Making<'a> {
             state.iter().for_each(|state| writes_own(draft, state));
             let links = at.links(asking, draft, &session, self.manifest, &authored)?;
             let links = links.context("its marker names another project")?;
-            let to_run = at.runs_tools(
-                asking,
-                draft,
-                &files,
-                (&tools, &|_, _, _| false),
-                &links,
-                &mut authored,
-            )?;
+            let to_run =
+                at.runs_tools(asking, draft, &files, (&tools, None), &links, &mut authored)?;
+            let kept = authored.kept_before_tools.take();
+            authored.told.extend(kept);
             at.notes(asking, draft, &files, &authored, Some(&links.recorded))?;
             Ok(Settled {
                 authored,

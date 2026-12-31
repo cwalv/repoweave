@@ -2466,7 +2466,7 @@ impl CargoWorkspace {
                      host: {} holds keys of your own, and a key only some hosts can run must \
                      not ride in a file the project may track; set RUSTC_WRAPPER in the \
                      environment instead",
-                path.display()
+                ctx.place_of(".cargo/config.toml").display()
             ));
         }
         match fitted {

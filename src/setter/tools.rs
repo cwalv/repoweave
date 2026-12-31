@@ -126,7 +126,7 @@ impl Site<'_> {
         asking: &Snapshot<'_>,
         draft: &mut Draft<Commit>,
         on_disk: &ProjectFiles<'_>,
-        (tools, leaves): (&Tools<'_>, &Leaves<'_>),
+        (tools, leaves): (&Tools<'_>, Option<&Leaves<'_>>),
         links: &LinksToBe,
         authored: &mut Authored,
     ) -> anyhow::Result<Vec<ToRun>> {
@@ -144,7 +144,9 @@ impl Site<'_> {
             (own.name().to_owned(), asked)
         })?;
         answers.retain(|(integration, asked)| match asked {
-            Asked::Asked(Ok(Install::Runs(run))) => !leaves(integration, run, authored),
+            Asked::Asked(Ok(Install::Runs(run))) => {
+                leaves.is_none_or(|leaves| !leaves(integration, run, authored))
+            }
             _ => true,
         });
         let runs = |(_, asked): &_| matches!(asked, Asked::Asked(Ok(Install::Runs(_))));

@@ -173,12 +173,6 @@ impl<'a> IntegrationContext<'a> {
         }
     }
 
-    /// Where the project itself has `name`, also in a rehearsal.
-    pub(crate) fn in_project(&self, name: &str) -> PathBuf {
-        let dir = project_dir(self.workspace_root(), self.project());
-        dir.join(crate::path_spelling::native_relative(name))
-    }
-
     /// The weave root: the directory holding `projects/` and the registry
     /// dirs the repos live under, which is where manifest files inside repos
     /// are detected. The primary root at primary, the workweave directory
