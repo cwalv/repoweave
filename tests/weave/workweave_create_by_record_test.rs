@@ -809,7 +809,7 @@ fn a_branch_that_is_no_feature_opens_with_each_member_on_its_declared_branch() {
     );
     assert_eq!(head_branch(&seat.join(APP)), None, "{said}");
     common::git_in(
-        &seat.join(LIB),
+        seat.join(LIB),
         &["commit", "-q", "--allow-empty", "-m", "on main"],
     );
     succeed(&["lock", "--commit"], &seat);
