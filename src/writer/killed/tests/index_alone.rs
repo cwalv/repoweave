@@ -117,6 +117,59 @@ pub(super) mod tests {
         });
     }
 
+    /// Every index in a folder aside of the first clone's checkouts.
+    fn indexes_aside(weave: &Weave) -> Vec<PathBuf> {
+        let mut files = below(&weave.store("a").0.join("worktrees"));
+        files.retain(|at| at.ends_with("index") && crate::writer::is_aside(at));
+        files
+    }
+
+    /// Somebody cleaned the folder aside, and the next command, which makes the index
+    /// anew, is killed as well: once it's copied, in the middle of that, and later.
+    #[test]
+    fn an_index_that_a_second_kill_leaves_half_made_is_made_once_more() {
+        in_files(|template| {
+            let member = |weave: &Weave| weave.member().0;
+            std::fs::write(member(template).join("marked"), "marked").unwrap();
+            git(&member(template), &["add", "marked"]);
+            let plan = name_of(&[Kind::Checkout]);
+            let has_entry = |case: &Case| !case.weave.entry_files().is_empty();
+            let cleaned = |stop: usize| {
+                let (dir, case) = killed_at(template, &plan, Dies::Rwv, stop);
+                let mut aside = indexes_aside(&case.weave);
+                aside.retain(|at| at.ends_with("new/index"));
+                assert_eq!(aside.len(), 1, "{aside:?}");
+                std::fs::remove_file(&aside[0]).unwrap();
+                (dir, case)
+            };
+            let (stop, _) = first_killed_where(template, &plan, Dies::Rwv, has_entry);
+            let (_dir, case) = cleaned(stop);
+            let effects = RefCell::new(Vec::new());
+            let names = Before(|what: &str| effects.borrow_mut().push(what.to_owned()));
+            let went = case.weave.next(&case.weave.watched(&names));
+            assert!(went.this.is_ok(), "{went:?}");
+            let copied = effects
+                .borrow()
+                .iter()
+                .position(|it| it == "copy the index");
+            let copied = copied.unwrap() + 1;
+
+            for (after, is_half) in [(1, false), (1, true), (2, false), (3, false)] {
+                let at = format!("{after} after the copy, half of it: {is_half}");
+                let (_dir, case) = cleaned(stop);
+                assert!(case.killed(Deed::Next, copied + after), "{at}");
+                for half in indexes_aside(&case.weave).iter().filter(|_| is_half) {
+                    let text = std::fs::read(half).unwrap();
+                    std::fs::write(half, &text[..text.len() / 2]).unwrap();
+                }
+                case.the_next_command_ends_it(&at);
+                case.all_are(&Side::To, &at);
+                let staged = ["diff", "--cached", "--name-only"];
+                assert_eq!(git(&member(&case.weave), &staged), "marked", "{at}");
+            }
+        });
+    }
+
     #[test]
     fn a_text_a_person_stages_or_saves_at_any_moment_stands_or_is_named() {
         let dir = crate::tempdir().unwrap();
