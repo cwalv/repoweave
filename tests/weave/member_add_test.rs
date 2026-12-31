@@ -42,6 +42,7 @@ impl Weave {
     }
 
     /// Have the remote's branch hold `files` too.
+    #[cfg(unix)]
     fn remote_holds(&self, files: &[(&str, &str)]) {
         let at = self.tmp.path().join("fills");
         common::git_in(
@@ -58,6 +59,7 @@ impl Weave {
     }
 }
 
+#[cfg(unix)]
 fn said(out: &std::process::Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout)
 }
