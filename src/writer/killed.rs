@@ -415,8 +415,13 @@ mod tests {
 
         fn of(template: &Weave, dir: &Path, plan: &str, dies: Dies) -> Self {
             let weave = template.copied(&dir.join("weave"));
+            let mut changes = plan_named(&weave, plan).changes().to_vec();
+            // Its commit has the second it was made in, which is another for the child.
+            changes.retain(|change| {
+                !matches!(change, Change::Ref(it) if matches!(it.at, RefAt::RestorePoint { .. }))
+            });
             Self {
-                changes: plan_named(&weave, plan).changes().to_vec(),
+                changes,
                 dir: dir.to_path_buf(),
                 plan: plan.to_owned(),
                 weave,
@@ -587,10 +592,6 @@ mod tests {
         }
 
         fn ended_at(&self, side: Option<Side>, at: &str) {
-            if side.is_none() && self.plan.starts_with(LED_BACK) {
-                // The next command had to lead it back itself, to do anything there.
-                return led_back::tests::is_at(&self.weave, &self.plan, &Side::To, at);
-            }
             let side = side.unwrap_or_else(|| self.sides().swap_remove(0));
             self.all_are(&side, at);
         }

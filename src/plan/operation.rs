@@ -693,19 +693,37 @@ pub(crate) mod tests {
     fn an_edit_that_git_is_told_not_to_look_at_is_kept_before_it_is_written_over() {
         each(&[Op::Rebase, Op::Merge], |weave, stage, op| {
             let at = &stage.at.0;
-            for mark in ["assume-unchanged", "skip-worktree"] {
-                written(weave, &hands_over(weave, stage, op));
-                git(at, &["update-index", &format!("--{mark}"), "comes"]);
-                write(at, &[("comes", mark)]);
-                aborts(weave);
-                assert!(!at.join("comes").exists(), "{op:?} {mark}");
-                let kept = git(
-                    at,
-                    &["for-each-ref", "--format=%(refname)", "refs/rwv/backup"],
-                );
-                let has = |of: &str| git(at, &["show", &format!("{of}:comes")]) == mark;
-                assert!(kept.lines().any(has), "{op:?} {mark}: {kept}");
-            }
+            written(weave, &hands_over(weave, stage, op));
+            git(at, &["update-index", "--assume-unchanged", "comes"]);
+            write(at, &[("comes", "hidden")]);
+            aborts(weave);
+            assert!(!at.join("comes").exists(), "{op:?}");
+            let kept = git(
+                at,
+                &["for-each-ref", "--format=%(refname)", "refs/rwv/backup"],
+            );
+            let text = git(at, &["show", &format!("{kept}:comes")]);
+            assert_eq!(text, "hidden", "{op:?}");
+        });
+    }
+
+    #[test]
+    fn a_path_that_git_is_told_to_skip_is_named_and_nothing_goes_back_over_it() {
+        each(&[Op::Rebase, Op::Merge], |weave, stage, op| {
+            let at = &stage.at.0;
+            written(weave, &hands_over(weave, stage, op));
+            git(at, &["update-index", "--skip-worktree", "comes"]);
+            write(at, &[("comes", "hidden")]);
+            let Planned::Refused(why) = stage.asks(weave, op).unwrap().0 else {
+                panic!("it leads back over it");
+            };
+            assert!(
+                why.contains("comes: git is told that it's left out here"),
+                "{why}"
+            );
+            git(at, &["update-index", "--no-skip-worktree", "comes"]);
+            aborts(weave);
+            is_all_gone(weave, stage);
         });
     }
 

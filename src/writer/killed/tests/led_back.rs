@@ -39,7 +39,13 @@ pub(super) mod tests {
         let (op, stage) = of(weave, named);
         match side {
             Side::From => assert!(stage.stop(weave).is_some(), "{at}"),
-            _ => stage.is_as_before_the_start(weave, op, at),
+            _ => {
+                stage.is_as_before_the_start(weave, op, at);
+                let git = |args: &[&str]| git(&stage.at.0, args);
+                let kept = git(&["for-each-ref", "--format=%(refname)", "refs/rwv/backup"]);
+                let has = |of: &str| git(&["show", &format!("{of}:both")]) == "half";
+                assert!(kept.lines().any(has), "{at}: {kept}");
+            }
         }
     }
 
