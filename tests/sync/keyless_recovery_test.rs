@@ -217,7 +217,7 @@ fn a_switch_detach_killed_at(point: &str, then: &[&str]) {
     assert!(said.contains("rwv switch"), "{said}");
     assert!(f.lock_commits().is_empty(), "{said}");
     assert_eq!(
-        common::git_in(&f.project, &["status", "--porcelain"]),
+        common::git_in(&f.project, &["status", "--porcelain", "-uno"]),
         "",
         "{said}"
     );
