@@ -2,13 +2,11 @@
 //! and move its clone there, carrying its pin and every other field of the entry.
 
 use crate::activate::ActivateOptions;
-use crate::diagnosis::Report;
 use crate::manifest::{Manifest, RepoEntry, RepoPath, RepoUrl};
 use crate::member_files::Coming;
 use crate::refusal::RefusalKind;
 use crate::registry::{recorded_remotes, resolve_to_clone_info, RecordedRemote};
 use crate::setter::{Carries, Declared, Edit};
-use crate::url_remote::Found;
 use crate::vcs::{vcs_for, AbsentRemote, AtPlace, Look, Vcs};
 use crate::views::Views;
 use crate::whose::change::CheckoutAt;
@@ -68,10 +66,9 @@ pub fn run_place(repo: &str, ctx: &WorkspaceContext, opts: ActivateOptions) -> a
         };
         let (to, moves) = (placing.to.clone(), placing.moves.clone());
         last.replace(Some(placing));
-        let lock_to = to.clone();
-        let place = ctx.primary_path().join(to.as_path());
-        let coming = moves.clone();
-        let coming = coming.map(|stands| Coming::new(ctx.primary_path(), &to, stands));
+        let (root, lock_to) = (ctx.primary_path(), to.clone());
+        let place = root.join(to.as_path());
+        let coming = moves.clone().map(|stands| Coming::new(root, &to, stands));
         Ok(Edit {
             message: format!("{VERB} {from}\n\n  - {from}: moved to {to}"),
             says: format!("rwv {VERB}: {from} -> {to}"),
@@ -137,18 +134,13 @@ impl Placing {
         let vcs = vcs.as_ref();
         let (from_dir, to_dir) = (root.join(from.as_path()), root.join(to.as_path()));
         if *from == to {
-            let lacks = match to_dir.exists() {
-                true => {
-                    views.handle(vcs, &to_dir)?;
-                    lacks(vcs, views, from, &to_dir, &entry.url)?
-                }
-                false => None,
-            };
+            let has_clone = to_dir.exists();
+            let lacks = has_clone.then(|| lacks(vcs, views, from, &to_dir, &entry.url));
             return Ok(Self {
+                lacks: lacks.transpose()?.flatten(),
                 entry,
                 to,
                 moves: None,
-                lacks,
             });
         }
         let (project, _) = crate::add_remove::find_project(ctx)?;
@@ -274,16 +266,9 @@ fn lacks(
     url: &RepoUrl,
 ) -> anyhow::Result<Option<(PathBuf, AbsentRemote)>> {
     let url = resolve_to_clone_info(url)?.url;
-    match crate::url_remote::find(vcs, views, member, VERB, dir, &url)? {
-        Found::Present(_) => Ok(None),
-        Found::Missing(absent) => Ok(Some((dir.to_path_buf(), absent))),
-        Found::Taken(judged) => {
-            let mut refusals = Report::default();
-            refusals.add(judged);
-            refusals.into_result()?;
-            Ok(None)
-        }
-    }
+    let found = crate::url_remote::find(vcs, views, member, VERB, dir, &url)?;
+    let absent = found.plan_or_refuse()?.add;
+    Ok(absent.map(|absent| (dir.to_path_buf(), absent)))
 }
 
 fn refuse_foreign(

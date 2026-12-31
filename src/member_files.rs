@@ -135,22 +135,22 @@ pub struct MemberFiles<'a> {
 }
 
 impl<'a> MemberFiles<'a> {
-    pub fn new(root: &'a Path, reads: &'a dyn ReadsFiles) -> Self {
+    /// The files of the member that is `coming` are read where it stands until then,
+    /// and are named and told apart by its place all the same.
+    pub(crate) fn new(
+        root: &'a Path,
+        reads: &'a dyn ReadsFiles,
+        coming: Option<&'a Coming>,
+    ) -> Self {
         Self {
             root,
             reads,
-            coming: None,
+            coming,
         }
     }
 
-    /// The same, with the files of the member that is `coming` read where it stands
-    /// until then. They are named and told apart by its place all the same.
-    pub(crate) fn once_come(self, coming: Option<&'a Coming>) -> Self {
-        Self { coming, ..self }
-    }
-
     pub fn on_disk(root: &'a Path) -> Self {
-        Self::new(root, &OnDisk)
+        Self::new(root, &OnDisk, None)
     }
 
     fn at(&self, path: &str) -> PathBuf {

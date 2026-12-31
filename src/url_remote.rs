@@ -36,6 +36,16 @@ impl Found {
             Found::Taken(judged) => Err(Box::new(judged)),
         }
     }
+
+    /// The plan this finding leaves, where a taken name refuses at once.
+    pub(crate) fn plan_or_refuse(self) -> anyhow::Result<Planned> {
+        self.plan().map_err(|judged| {
+            let mut report = Report::default();
+            report.add(*judged);
+            let refused = report.into_result();
+            refused.expect_err("a report holding a line refuses")
+        })
+    }
 }
 
 impl AbsentRemote {
@@ -111,18 +121,10 @@ pub(crate) fn ensure(
     dir: &Path,
     url: &CloneUrl,
 ) -> anyhow::Result<RemoteHandle> {
-    match find(vcs, views, repo, verb, dir, url)? {
-        Found::Present(remote) => Ok(remote),
-        Found::Missing(absent) => {
-            Ok(views.store_write(vcs, dir, |store, _| store.add_remote(&absent))?)
-        }
-        Found::Taken(judged) => {
-            let mut report = Report::default();
-            report.add(judged);
-            Err(report
-                .into_result()
-                .expect_err("a report holding a line refuses"))
-        }
+    let found = find(vcs, views, repo, verb, dir, url)?.plan_or_refuse()?;
+    match found.add {
+        None => Ok(found.remote),
+        Some(absent) => Ok(views.store_write(vcs, dir, |store, _| store.add_remote(&absent))?),
     }
 }
 

@@ -1348,7 +1348,7 @@ impl WorkspaceSession {
     }
 
     pub(crate) fn member_files<'a>(&'a self, reads: &'a dyn ReadsFiles) -> MemberFiles<'a> {
-        MemberFiles::new(&self.root, reads).once_come(self.coming.as_ref())
+        MemberFiles::new(&self.root, reads, self.coming.as_ref())
     }
 
     /// The root this session observed.
