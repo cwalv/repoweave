@@ -109,6 +109,9 @@ pub(super) mod tests {
             killed_before_the_stop_goes(op, is_linked, &name, |case| {
                 let stage = Stopped::of(&case.weave, is_linked);
                 let at = &stage.at.0;
+                // Git tells them to remove it.
+                let own = git(at, &["rev-parse", "--absolute-git-dir"]);
+                let _ = std::fs::remove_file(Path::new(&own).join("index.lock"));
                 git(at, &["cherry-pick", "--quit"]);
                 if op == Op::Rebase {
                     git(at, &["rebase", "--quit"]);

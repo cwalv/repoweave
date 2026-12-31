@@ -587,6 +587,10 @@ mod tests {
         }
 
         fn ended_at(&self, side: Option<Side>, at: &str) {
+            if side.is_none() && self.plan.starts_with(LED_BACK) {
+                // The next command had to lead it back itself, to do anything there.
+                return led_back::tests::is_at(&self.weave, &self.plan, &Side::To, at);
+            }
             let side = side.unwrap_or_else(|| self.sides().swap_remove(0));
             self.all_are(&side, at);
         }
@@ -983,11 +987,10 @@ mod tests {
                     through.fetch_add(usize::from(went_on == "true"), Ordering::SeqCst);
                     return false;
                 }
-                // What clears an entry-less rest out of a stopped checkout leads it back.
                 let is_led = plan.starts_with(LED_BACK) && case.weave.entry_files().is_empty();
                 case.the_next_command_ends_it(&at);
                 match n {
-                    _ if is_led => case.all_are(&case.sides()[0], &at),
+                    _ if is_led => case.ended_at(None, &at),
                     1 => case.all_are(&case.sides()[0], &at),
                     _ => case.all_are(&Side::From, &at),
                 }

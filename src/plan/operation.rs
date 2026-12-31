@@ -552,7 +552,8 @@ pub(crate) mod tests {
     fn a_git_that_is_killed_in_the_middle_is_named_and_led_back() {
         let kills = |nth: usize| {
             format!(
-                "n=\"$GIT_DIR/times\"; echo >>\"$n\"; [ $(wc -l <\"$n\") != {nth} ] || kill -9 $PPID"
+                "n=$(git rev-parse --absolute-git-dir)/times; echo >>\"$n\"; \
+                 [ $(wc -l <\"$n\") != {nth} ] || kill -9 $PPID"
             )
         };
         each(&Op::ALL, |weave, stage, op| {
