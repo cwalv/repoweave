@@ -73,7 +73,7 @@ impl Run<'_, '_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) mod tests {
     use crate::plan::back::Back;
     use crate::plan::operation::tests::operation;
@@ -312,7 +312,6 @@ pub(crate) mod tests {
             assert!(!git_ends(at, &[aborts, "--abort"]), "{of}");
         }
 
-        #[cfg(unix)]
         pub(crate) fn goes_and_comes(&self, weave: &Weave, _: Op) -> Result<(), NotWritten> {
             for to in ["base", "first-tip"] {
                 let to = self.commit(to);

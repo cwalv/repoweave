@@ -852,25 +852,30 @@ pub(crate) mod tests {
 
     #[test]
     fn nothing_begins_where_the_checkout_has_moved_since_it_was_noted() {
-        each(&[Op::Merge], |weave, stage, op| {
-            let plan = hands_over(weave, stage, op);
-            let moves = |what: &str| {
-                if what == "say that it goes on" {
-                    git_ends(&stage.at.0, &["switch", "-q", "target"]);
-                }
-            };
-            let watch = Before(moves);
-            let ended = weave
-                .watched(&watch)
-                .write(&plan, &weave.typed("sync"))
-                .this;
-            let did = ended.unwrap().unwrap().afterwards;
-            assert!(
-                matches!(&did[0].did, Did::Not(why) if why.contains("isn't on own")),
-                "{did:?}"
-            );
-            assert_eq!(stage.stop(weave), None);
-        });
+        for moved in [
+            &["switch", "-q", "-c", "other"][..],
+            &["commit", "-q", "--allow-empty", "-m", "more"],
+        ] {
+            each(&[Op::Merge], |weave, stage, op| {
+                let plan = hands_over(weave, stage, op);
+                let moves = |what: &str| {
+                    if what == "say that it goes on" {
+                        git(&stage.at.0, moved);
+                    }
+                };
+                let watch = Before(moves);
+                let ended = weave
+                    .watched(&watch)
+                    .write(&plan, &weave.typed("sync"))
+                    .this;
+                let did = ended.unwrap().unwrap().afterwards;
+                assert!(
+                    matches!(&did[0].did, Did::Not(why) if why.contains("isn't on own at")),
+                    "{moved:?}: {did:?}"
+                );
+                assert_eq!(stage.stop(weave), None);
+            });
+        }
     }
 
     #[test]

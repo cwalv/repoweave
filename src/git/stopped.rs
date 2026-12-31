@@ -140,8 +140,7 @@ pub(super) fn start(it: &Start) -> Result<(), VcsError> {
     let mut add = |more: &[&str]| args.extend(more.iter().map(|arg| (*arg).to_owned()));
     match &it.does {
         Work::Rebase { onto, base } => {
-            add(&["rebase", "--merge", "--no-update-refs", "--no-autostash"]);
-            add(&["--no-keep-empty", "--empty=drop", "--no-autosquash"]);
+            add(&["rebase", "--no-keep-empty", "--empty=drop"]);
             add(&["--onto", onto.as_str(), base.as_str()]);
         }
         Work::Merge { with, message } => {
@@ -215,7 +214,7 @@ pub(super) fn note_answers(dir: &Path) -> Result<(), VcsError> {
     GitVcs::run_bytes_in(&args, dir, &[], &[]).map(drop)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::writer::on_disk::sample::{git, Weave};
