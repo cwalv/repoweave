@@ -215,30 +215,35 @@ mod tests {
 
         std::fs::rename(&side, &away).unwrap();
         let went = write(&weave, &plan(&weave, "side"), |what| {
-            if what == "write the entry" {
+            if what == "keep what a checkout that is gone left" {
                 comes_back(&side);
             }
         });
         let why = went.unwrap_err().to_string();
         assert!(why.contains("is in use in"), "{why}");
         assert!(has_a_record(&weave) && weave.stands("b", "refs/heads/side").is_some());
+    }
 
-        std::fs::rename(&side, &away).unwrap();
-        let ended = write(&weave, &plan(&weave, "side"), |what| {
-            if what == "move the refs" {
-                comes_back(&side);
-            }
-        });
-        let ended = ended.unwrap().unwrap();
-        let [stays] = &ended.left[..] else {
-            panic!("{ended:?}");
-        };
-        assert!(stays.why.contains("is there again"), "{stays}");
-        assert_eq!(std::fs::read(side.join("staged")).unwrap(), b"only there");
-        assert_eq!(
-            git(&side, &["diff", "--cached", "--name-only", "refs/x/two"]),
-            "staged"
-        );
+    #[test]
+    fn a_checkout_whose_folder_comes_back_after_the_last_look_is_named_and_has_all_it_had() {
+        for when in ["write the entry", "move the refs"] {
+            let (_dir, weave) = made();
+            let away = removed(&weave, "side", true);
+            let side = weave.dir.join("side");
+            let ended = write(&weave, &plan(&weave, "side"), |what| {
+                if what == when {
+                    std::fs::rename(&away, &side).unwrap();
+                }
+            });
+            let ended = ended.unwrap().unwrap();
+            let [stays] = &ended.left[..] else {
+                panic!("{when}: {ended:?}");
+            };
+            assert!(stays.why.contains("is there again"), "{when}: {stays}");
+            assert_eq!(std::fs::read(side.join("staged")).unwrap(), b"only there");
+            let staged = ["diff", "--cached", "--name-only", "refs/x/two"];
+            assert_eq!(git(&side, &staged), "staged", "{when}");
+        }
     }
 
     #[test]
