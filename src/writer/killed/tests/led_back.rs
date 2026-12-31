@@ -4,6 +4,8 @@
 pub(super) mod tests {
     use super::super::*;
     use crate::plan::back::Back;
+    use crate::plan::operation::tests::operation;
+    use crate::plan::Planned;
     use crate::writer::stopped::tests::{git_ends, Op, Stopped};
 
     fn all() -> impl Iterator<Item = (Op, bool, String)> {
@@ -17,7 +19,30 @@ pub(super) mod tests {
         (op, Stopped::of(weave, is_linked))
     }
 
+    const TWO: &str = "led back two";
+
+    fn both(weave: &Weave) -> [Stopped; 2] {
+        [false, true].map(|is_linked| Stopped::of(weave, is_linked))
+    }
+
     pub(in super::super) fn plan(weave: &Weave, named: &str) -> Plan {
+        if named == TWO {
+            let writer = weave.writer();
+            let planned = crate::plan::planned(&writer.snapshot(), &|asking, mut draft| {
+                for stage in both(weave) {
+                    let keeps = crate::git::kept_texts();
+                    let operation = operation(weave, stage.target(Op::Pick));
+                    let handed = stage.handed_over(weave);
+                    let back = draft.takes_back(asking, keeps, &operation, &handed)?;
+                    assert_eq!(back, Back::Whole);
+                }
+                Ok(Planned::Plan(draft))
+            });
+            let Ok(Planned::Plan(plan)) = planned else {
+                panic!("{planned:?}");
+            };
+            return plan;
+        }
         let (op, stage) = of(weave, named);
         let (plan, back) = stage.led_back(weave, op);
         assert_eq!(back, Back::Whole);
@@ -139,6 +164,33 @@ pub(super) mod tests {
                 assert_eq!(stage.commit("own"), stage.commit("first-tip"), "{name}");
             });
         }
+    }
+
+    #[test]
+    fn what_a_person_begins_after_a_kill_between_two_stops_stays_and_the_run_ends() {
+        in_files(|template| {
+            for stage in both(template) {
+                stage.set(Op::Pick);
+                git(&stage.at.0, &["read-tree", "--reset", "-u", "HEAD"]);
+            }
+            let left = |case: &Case| {
+                let stages = both(&case.weave).into_iter();
+                stages
+                    .filter(|stage| stage.stop(&case.weave).is_some())
+                    .collect::<Vec<_>>()
+            };
+            let (_dir, case) = killed_where(template, TWO, Dies::Rwv, |case| left(case).len() == 1);
+            let stage = left(&case).remove(0);
+            let at = &stage.at.0;
+            let own = git(at, &["rev-parse", "--absolute-git-dir"]);
+            let _ = std::fs::remove_file(Path::new(&own).join("index.lock"));
+            git(at, &["cherry-pick", "--quit"]);
+            assert!(!git_ends(at, &["cherry-pick", "first-tip"]));
+            let theirs = stage.stop(&case.weave);
+            case.weave.next(&case.weave.writer()).this.unwrap();
+            assert_eq!(stage.stop(&case.weave), theirs);
+            assert!(case.weave.entry_files().is_empty());
+        });
     }
 
     /// The index is as it was, so only the commit tells the two apart.

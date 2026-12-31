@@ -207,7 +207,7 @@ fn in_the_way(it: &Start, midst: &Midst) -> Option<String> {
     let stop = midst.stop.as_ref();
     stop.map(|stop| format!("a {} is stopped in it", stop.name()))
         .or_else(|| first(&midst.unresolved, "in conflict"))
-        .or_else(|| first(&midst.staged, "staged and not committed"))
+        .or_else(|| first(&midst.staged, "marked for the next commit"))
         .or_else(|| first(&midst.edited, "edited and not committed"))
         .or_else(|| first(&midst.untracked, "not tracked, and git would write there"))
 }
@@ -319,8 +319,8 @@ impl<C: LeadsTo> Draft<C> {
     }
 }
 
-#[cfg(test)]
 #[cfg(unix)]
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::plan::back::Back;
@@ -835,7 +835,11 @@ pub(crate) mod tests {
             write(at, &[("both", "edited\n")]);
             assert!(why().contains("both edited"), "{}", why());
             git(at, &["add", "both"]);
-            assert!(why().contains("both staged"), "{}", why());
+            assert!(
+                why().contains("both marked for the next commit"),
+                "{}",
+                why()
+            );
             git(at, &["reset", "-q", "--hard"]);
             write(at, &[("stays", "edited\n")]);
             match op {

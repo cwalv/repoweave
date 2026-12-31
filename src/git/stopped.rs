@@ -214,8 +214,8 @@ pub(super) fn note_answers(dir: &Path) -> Result<(), VcsError> {
     GitVcs::run_bytes_in(&args, dir, &[], &[]).map(drop)
 }
 
-#[cfg(test)]
 #[cfg(unix)]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::writer::on_disk::sample::{git, Weave};

@@ -73,8 +73,8 @@ impl Run<'_, '_> {
     }
 }
 
-#[cfg(test)]
 #[cfg(unix)]
+#[cfg(test)]
 pub(crate) mod tests {
     use crate::plan::back::Back;
     use crate::plan::operation::tests::operation;
