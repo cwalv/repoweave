@@ -120,7 +120,6 @@ fn holds(dir: &Path, text: &str) -> bool {
 
 #[cfg(unix)]
 fn killed_once_a_branch_moved_in(weave: &Weave, dir: &Path, args: &[&str]) {
-    use std::os::unix::fs::PermissionsExt;
     use std::os::unix::process::ExitStatusExt;
     let gits_parent = "\"$(ps -o ppid= -p $PPID | tr -d ' ')\"";
     let kills = common::ends_its_own::ends_its_own(gits_parent, "rwv");
@@ -130,8 +129,7 @@ fn killed_once_a_branch_moved_in(weave: &Weave, dir: &Path, args: &[&str]) {
         "#!/bin/sh\n[ \"$1\" = committed ] || exit 0\ngrep -q refs/heads/ || exit 0\n\
          rm -f \"$0\"\n{kills}\n"
     );
-    std::fs::write(&hook, does).unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::write_executable(&hook, does);
     let out = weave.run(args);
     assert_eq!(out.status.signal(), Some(9), "{}", describe(&out));
 }
@@ -276,6 +274,7 @@ fn a_pin_that_nobody_has_refuses_before_anything_is_made() {
     let nobodys = "5".repeat(pin.len());
     let (before, of_lib) = text.split_once(LIB).unwrap();
     let of_lib = of_lib.replacen(&pin, &nobodys, 1);
+    // raw lock bytes: one pin of a lock that rwv wrote is another, and all else stays.
     std::fs::write(&lock, format!("{before}{LIB}{of_lib}")).unwrap();
     git_in(weave.project(), &["commit", "-qam", "a pin of nobody's"]);
 

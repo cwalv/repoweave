@@ -142,7 +142,10 @@ impl Moves<'_> {
                 true => Ok(came),
                 false => {
                     lacks.replace(pins);
-                    Err(crate::untokened!(Owed, "a pin is to be fetched first"))
+                    Err(crate::untokened!(
+                        InternalInvariant,
+                        "internal: a pin is to be fetched before there is a plan"
+                    ))
                 }
             }
         };
