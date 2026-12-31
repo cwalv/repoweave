@@ -184,7 +184,10 @@ written" mean depend on the checkout.
 stands and comes to stand; `src/backup/restore.rs` makes one plan of that, with the
 backup's name, and the writer carries it out whole or not at all. With `merge`, each
 version is merged onto what stands with the backup's first parent as base, by the carry's
-own engine. A path the VCS is told to skip is never written and is returned in `left`, as
+own engine. What stands is taken in at each path the backup knows, whatever the VCS is told
+about it: an ignored file, and an edit it is told not to look at. An ignored file the backup
+lacks stays, for a backup holds none and so can't say that one is to go. A path the VCS is
+told to skip is never written and is returned in `left`, as
 is one a repository stands at; a path standing conflicted refuses unless named with
 `resolve`. `Whole` puts back every path, removes what the backup's next-commit record
 lacks and what was committed since, and stands the checkout detached at the backup's first

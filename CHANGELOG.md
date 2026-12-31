@@ -315,6 +315,10 @@ restored and some not; now nothing is written.
   writes there each time, nothing is written, and the line to type again is printed.
 - An ignored file in a folder that stood where a file comes back was deleted, and no restore
   point had it. The restore is refused now and names the folder.
+- An ignored file that stood where a file comes back was written over, and no restore point
+  had it. It is in the restore point now.
+- A file with an edit that git was told not to look at (`git update-index --assume-unchanged`)
+  was left as it was and named. It comes back now, and your edit is in the restore point.
 - Where nothing differs, no restore point is made; there was one each time.
 - `--whole` does what `git switch --detach` does: a file committed since the restore point goes,
   unless you edited it, where it stayed behind as a new file; and git's `post-checkout` hook runs.
