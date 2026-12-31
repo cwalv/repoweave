@@ -389,8 +389,14 @@ pub(crate) mod tests {
 
     fn written(weave: &Weave, plan: &Plan) -> Vec<After> {
         assert_eq!(plan.left(), []);
-        let ended = weave.writer().write(plan, &weave.typed("sync")).this;
-        ended.unwrap().unwrap().afterwards
+        let writer = weave.writer();
+        let ended = writer
+            .write(plan, &weave.typed("sync"))
+            .this
+            .unwrap()
+            .unwrap();
+        writer.told(&ended).unwrap();
+        ended.afterwards
     }
 
     /// The way back whole, and the end of the operation with it.

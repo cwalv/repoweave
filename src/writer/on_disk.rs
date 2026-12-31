@@ -376,10 +376,22 @@ next = 0
             }
         }
 
+        /// Whether it's the sample's change of the member, and not one of a branch that
+        /// was laid there since.
+        fn is_the_members_own(&self, it: &OfCheckout) -> bool {
+            let laid = it
+                .head
+                .to
+                .branch
+                .as_ref()
+                .is_some_and(|on| on.as_str() == "own");
+            it.at == self.member() && !it.switches() && !laid
+        }
+
         /// Whether the text at `path` in the checkout of `it` is that of the side
         /// `n`.
         pub(crate) fn file_is(&self, it: &OfCheckout, path: &TreePath, n: usize) -> bool {
-            match it.at == self.member() && !it.switches() {
+            match self.is_the_members_own(it) {
                 true => self.members_file_is(path, n),
                 false => {
                     let place = &it.paths[path][n];
@@ -424,7 +436,7 @@ next = 0
         }
 
         fn checkout_stands(&self, it: &OfCheckout) -> Side {
-            if it.at == self.member() && !it.switches() {
+            if self.is_the_members_own(it) {
                 return self.member_stands(it);
             }
             let tip = git(&it.at.0, &["rev-parse", "HEAD"]);

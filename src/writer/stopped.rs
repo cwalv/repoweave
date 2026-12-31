@@ -131,7 +131,8 @@ pub(crate) mod tests {
     }
 
     /// A clone's own checkout, or one linked to a clone, on "own", which has "both"
-    /// otherwise than "target" does.
+    /// otherwise than "target" does. No text ends in a line's end, for a sample's side is
+    /// told without.
     #[derive(Debug, Clone)]
     pub(crate) struct Stopped {
         pub(crate) at: CheckoutAt,
@@ -162,17 +163,17 @@ pub(crate) mod tests {
         pub(crate) fn branches(&self) {
             let at = &self.at.0;
             git(at, &["switch", "-q", "--orphan", "base"]);
-            let base = [("both", "1\n"), ("goes", "goes\n"), ("stays", "stays\n")];
+            let base = [("both", "1"), ("goes", "goes"), ("stays", "stays")];
             self.commits("base", &base);
             git(at, &["switch", "-q", "-c", "own"]);
-            self.commits("first", &[("first", "first\n")]);
-            self.commits("second", &[("both", "own\n"), ("second", "second\n")]);
-            self.commits("third", &[("third", "third\n")]);
+            self.commits("first", &[("first", "first")]);
+            self.commits("second", &[("both", "own"), ("second", "second")]);
+            self.commits("third", &[("third", "third")]);
             git(at, &["switch", "-q", "-c", "target", "base"]);
-            self.commits("before", &[("before", "before\n")]);
+            self.commits("before", &[("before", "before")]);
             git(at, &["rm", "-q", "goes"]);
-            self.commits("conflicts", &[("both", "target\n"), ("comes", "comes\n")]);
-            self.commits("after", &[("after", "after\n")]);
+            self.commits("conflicts", &[("both", "target"), ("comes", "comes")]);
+            self.commits("after", &[("after", "after")]);
             git(at, &["switch", "-q", "own"]);
             git(at, &["branch", "-q", "first-tip"]);
             git(at, &["pack-refs", "--all"]);
@@ -190,13 +191,13 @@ pub(crate) mod tests {
         /// What a person does at the stop, there and beside it.
         pub(crate) fn half_answered(&self, op: Op) {
             let at = &self.at.0;
-            write(at, &[("both", "half\n"), ("stays", "edited\n")]);
-            write(at, &[("theirs", "untracked\n")]);
+            write(at, &[("both", "half"), ("stays", "edited")]);
+            write(at, &[("theirs", "untracked")]);
             let taken_in = match op {
                 Op::Rebase => "second",
                 _ => "comes",
             };
-            write(at, &[(taken_in, "edited\n")]);
+            write(at, &[(taken_in, "edited")]);
         }
 
         pub(crate) fn commit(&self, name: &str) -> CommitId {
