@@ -371,7 +371,7 @@ mod tests {
                 mode(&going, 0o500);
             }
         });
-        let next = only_a_file(&weave);
+        let next = a_file_and_a_line(&weave);
         let writer = weave.watched(&closes);
         writer.write(&next, &weave.typed("write")).this.unwrap();
         if !going.exists() {

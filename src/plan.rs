@@ -2569,6 +2569,7 @@ impl<C: LeadsTo> Plan<C> {
             | Change::Checkout(_)
             | Change::Bits(_)
             | Change::Clone(_)
+            | Change::Record(_)
             | Change::Linked(_) => true,
         };
         let mut acts = self.afterwards.iter().map(|it| &it.act.does);
