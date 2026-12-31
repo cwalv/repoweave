@@ -355,8 +355,7 @@ src/switch.rs	invalid-ref-name	-	1
 src/switch.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/switch.rs	name reserved	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/switch.rs	push-branch diverged	tests/scenario/scenario_harness_test/scenarios.rs	1
-src/switch/planned.rs	(untokened:internal-invariant)	-	1
-src/switch/planned.rs	(untokened:owed)	-	1
+src/switch/planned.rs	(untokened:internal-invariant)	-	2
 src/symlink.rs	(untokened:environment-passthrough)	-	1
 src/sync.rs	(untokened:environment-passthrough)	-	8
 src/sync.rs	(untokened:internal-invariant)	-	16
