@@ -41,6 +41,8 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv pull` and `rwv update`: 3 where a commit the lock pins doesn't come for a member; it was 0 in the primary, and 1 in a workweave.
 - `rwv update`, `rwv switch`, `rwv branch create` and `rwv member add` in a workweave: 3 where a link, a clone or a checkout of another clone stands in the place of a member's checkout; it was 0, after the link was taken away, or a branch made in that clone.
 - `rwv branch create`: 3 where a member stays because the branch it declares takes in from one of another name; it was 1, with the new branch made all the same.
+- `rwv branch set-mode`: 3 where a member stays, for an edit or a commit of its own; the record is written and the output names the member. It was 0.
+- `rwv member pin` and `rwv member set-branch`: 3 where the member stays because its branch takes in from one of another name; the pin is written. It was 0.
 - `rwv doctor --fix`: 1 while a link stands in the place of a member's checkout; it was 0 after taking the link away.
 - `rwv workweave create`, with the name of a workweave whose folder was deleted by hand: 0, with the workweave back; it was 1.
 - `rwv workweave create`: 3 where a `post-checkout` hook fails; the workweave stands. It was 1, with no workweave.
@@ -63,7 +65,8 @@ What a script or a colleague notices, one line each. The entries below say more.
 **A command refuses, exit 1, where it went on:**
 
 - `rwv lock`: over an `rwv.lock` that does not parse, and in a project folder that is no repository.
-- `rwv lock --commit`: over a member's `branch` changed by hand in `rwv.toml`; `rwv member set-branch` changes it.
+- `rwv lock --commit`: over a member's `branch` changed by hand in `rwv.toml` where you set the member's pin by name and the new branch doesn't have that commit; the `rwv member set-branch` line it prints moves both.
+- `rwv member pin`: in a project repository that has no commit yet.
 - `rwv lock` and `rwv update --remote`, where the pin would move: over a full clone, a link or another clone's checkout in a member's place, and over a checkout with a stopped operation.
 - `rwv lock --commit`: during a `git bisect` in the project repo.
 - `rwv member add --new`: where a clone of another remote stands in the new member's place.
@@ -239,9 +242,24 @@ and all that goes with it are there together or not at all: after a refusing hoo
 is as it was. If it's killed in the middle, the next `rwv` command that writes finishes it or
 takes it back, and says so.
 
-If you change a member's `branch` in `rwv.toml` by hand, `rwv lock --commit` refuses and
-prints the `rwv member set-branch` line that takes the member there. It used to switch the
-member and move its pin itself.
+If you change a member's `branch` in `rwv.toml` by hand, plain `rwv lock` too takes the member
+there and pins it at the branch's tip; it refused and named `rwv update`. A pin you set by name
+stays where the new branch has its commit, exit 3; where it hasn't, `rwv lock` refuses and prints
+the `rwv member set-branch` line that moves both. It used to move such a pin with the branch and
+say nothing.
+
+### Changed: `rwv member pin`, `rwv member set-branch` and `rwv branch set-mode` do all of their work or none
+
+`rwv member pin --commit` and `rwv member set-branch` wrote the files, moved the member and
+committed last, so a commit hook that said no left the lock changed, or the member on its new
+branch, with nothing committed. Now after such a hook everything is as it was. A
+`rwv member set-branch` with an install hook to run writes the files first, runs it and then
+commits; where that commit is refused, the output has the line that makes it.
+
+`rwv branch set-mode` wrote the record and moved the members afterwards, and a kill in between
+left them where the old record had them, which nothing named. Now the record and the members go
+together. If any of the three is killed in the middle, the next `rwv` command that writes there
+finishes it or takes it back, and says so.
 
 A project folder that is no repository is refused by plain `rwv lock` too, as by the commands
 that commit: rwv keeps what it is about to do in the project's store. Type `git init` in that

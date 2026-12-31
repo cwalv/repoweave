@@ -221,10 +221,7 @@ src/member_move.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	1
 src/member_move.rs	member-entry-uncommitted	-	1
 src/member_move.rs	repo-already-in-project	-	1
 src/member_move.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
-src/member_pin.rs	(untokened:owed)	-	1
 src/member_pin.rs	alignment detached with unpushed commits	tests/doctor/benign_staleness_test.rs	1
-src/member_pin.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
-src/member_pin.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
 src/member_place.rs	(untokened:environment-passthrough)	-	1
 src/member_place.rs	clone-topology	tests/doctor/provenance_test.rs	2
 src/member_place.rs	foreign-clone-at-placement	tests/weave/add_remove_test.rs	1
@@ -335,6 +332,9 @@ src/setter.rs	(untokened:internal-invariant)	-	1
 src/setter/checkout.rs	(untokened:environment-passthrough)	-	2
 src/setter/checkout.rs	(untokened:owed)	-	1
 src/setter/checkout.rs	repo-without-commits	tests/weave/refusal_repair_test.rs	1
+src/setter/pin.rs	(untokened:owed)	-	1
+src/setter/pin.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/setter/pin.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
 src/setup.rs	claude-settings-missing	-	1
 src/stack.rs	(untokened:environment-passthrough)	-	1
 src/stack.rs	(untokened:internal-invariant)	-	1
@@ -357,7 +357,7 @@ src/switch.rs	invalid-ref-name	-	1
 src/switch.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/switch.rs	name reserved	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/switch.rs	push-branch diverged	tests/scenario/scenario_harness_test/scenarios.rs	1
-src/switch/planned.rs	(untokened:internal-invariant)	-	2
+src/switch/planned.rs	(untokened:internal-invariant)	-	1
 src/symlink.rs	(untokened:environment-passthrough)	-	1
 src/sync.rs	(untokened:environment-passthrough)	-	8
 src/sync.rs	(untokened:internal-invariant)	-	16

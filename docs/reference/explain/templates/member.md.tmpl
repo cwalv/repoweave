@@ -761,16 +761,17 @@ the member to it. It is the verb that gives a member its first pin when
   its upstream must reach the commit, or the verb refuses with `pin` `not on
   declared branch`. A name the clone does not resolve refuses with `name`
   `no-such-branch`.
-- `--commit` — commit `rwv.lock` after writing it, together with `rwv.toml`
-  when it has uncommitted changes. Other uncommitted changes in the project
-  repo refuse.
+- `--commit` — commit the pin. Every other uncommitted change in the project
+  repo, one in `rwv.toml` or another pin in `rwv.lock` included, stays as it is.
 
 ### What it does
 
-Every refusal is reported before the lock is written or the member moves.
-Then, in order:
+Every refusal is reported before the lock is written or the member moves. What
+follows is then done all together or not at all, the commit included: where a
+hook refuses the commit, nothing is changed.
 
-1. A member left detached with commits no branch holds is backed up first.
+1. A member left detached with commits no branch holds has them kept as a restore
+   point.
 2. `rwv.lock` takes the pin; the verb says what it replaced, and reports
    `re-pinned` when the new commit does not descend from the old pin.
 3. The member is aligned to the pin as `rwv update` aligns it. A `<rev>` behind
@@ -794,7 +795,9 @@ refuses, naming `rwv update`. A detached workspace refuses.
 ### Exit codes
 
 - `0` — the pin was written (and committed with `--commit`).
-- non-zero — the member is not in the manifest, `<rev>` does not resolve or is
+- `3` — the same, and the member stays where it is: the branch it declares takes in
+  from one of another name. The output says what ends that.
+- other non-zero — nothing is changed: the member is not in the manifest, `<rev>` does not resolve or is
   not on the declared branch, the member cannot move (uncommitted changes, an
   operation in progress), or the commit refused.
 
@@ -829,7 +832,16 @@ rwv member pin github/myorg/lib v1.4.0
 ### Exit codes
 
 - `0` — the entry declares the branch and the lock pins the member on it.
-- non-zero — a refusal, with nothing changed.
+- `3` — the same, and something stays as it is, named with why: the member, where the
+  branch takes in from one of another name, or what `rwv member set-role` lists.
+- other non-zero — a refusal, or a hook of the project's refused the commit, with
+  nothing changed. Where an install hook had run by then, the change stands in the
+  files, and the output has the line that commits it.
+
+The branch, the member's checkout, `rwv.toml`, `rwv.lock`, the generated files and
+the commit come all together or not at all. If the verb is killed in the middle,
+the next `rwv` command that writes there finishes it or takes it back, and says
+which.
 
 ### Common errors
 

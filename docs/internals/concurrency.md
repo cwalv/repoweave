@@ -428,7 +428,7 @@ What `src/setter/` reads without either, and why that may stay so:
 
 A read that fits no row goes through `Asked`.
 
-What `rwv lock` (`src/setter/whole.rs`) reads the same way:
+What `rwv lock` (`src/setter/whole.rs`) and `rwv member pin` (`src/setter/pin.rs`) read the same way:
 
 | Read | If it changes in between |
 |---|---|
@@ -444,7 +444,8 @@ What a deletion of branches (`src/deletion/planned.rs`) reads the same way:
 | which locks pin a commit only the branch holds | asked only where it holds one, so only over a branch given up by word, whose tip a restore point keeps |
 | what a remote said | the remote compares the tip itself as it deletes |
 
-What `branch create` (`src/switch/planned.rs`) reads the same way:
+What a plan that moves members (`src/alignment/planned.rs`) reads the same way, whichever verb
+makes it:
 
 | Read | If it changes in between |
 |---|---|

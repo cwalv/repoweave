@@ -126,8 +126,11 @@ single repo) to record the new cross-repo state. Common patterns:
   or is reported waiting for a fetch, naming `rwv fetch`; a changed `role` sets
   the write bits of the member's files; a hand-added member gets its first pin,
   and refuses where its clone isn't there yet, naming `rwv update`. A changed
-  `branch` refuses, naming the `rwv member set-branch` line that takes the member
-  there: `lock` moves no checkout. Every refusal is judged before anything is
+  `branch` takes the member there and pins it at the branch's tip, as `rwv member
+  set-branch` does; it refuses where the branch exists nowhere, naming `rwv
+  fetch`. A pin a person set stays where the new branch has its commit; where it
+  hasn't, the run refuses, naming the `rwv member set-branch` line that moves both.
+  Every refusal is judged before anything is
   written. The `member` verbs commit their own change.
 
 Do **not** run `rwv lock` in place of `rwv update --remote`. `lock` records
@@ -185,7 +188,7 @@ rwv lock --merge-driver <BASE> <OURS> <THEIRS>
   named in one line; of a file `rwv` writes a part of, such as `Cargo.toml`, that
   part is written anew where it is not the committed one, and goes in; yours stays. What is marked for commit of `rwv.toml` or `rwv.lock`,
   and is neither in the last commit nor in the file, is kept as a restore point
-  first. A lock commit that a kill of `rwv member pin --commit`, `rwv update
+  first. A lock commit that a kill of `rwv member set-url`, `rwv update
   --remote --commit` or the like cut short is finished first; any other
   interrupted write in the project repo refuses before `rwv.lock` is written,
   naming the verb that finishes it.
@@ -211,13 +214,15 @@ commit.` if nothing changed).
 - `0` — lock written successfully.
 - `3` — the lock is written, and committed where asked, and something stays as it
   is, named with why: a pin a person set, at another commit than its checkout's; a
+  member whose `branch` was changed by hand to one that takes in from a branch of
+  another name; a
   file of yours that a command cut short earlier had moved aside; with `--commit`
   also a part of `rwv`'s that you changed, or a file or link of yours where one of
   `rwv`'s belongs.
 - any other — workspace could not be resolved, a manifest or lock that does not
   parse, a repo has uncommitted changes (without `--dirty`), a pin would move
   backward or be taken from what is not the member's checkout, a member is not
-  aligned, a `branch` was changed by hand, a hook refused the commit, or a git
+  aligned, a `branch` changed by hand can't be followed, a hook refused the commit, or a git
   operation failed. Nothing is written.
 
 ## Examples
