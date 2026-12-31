@@ -124,6 +124,14 @@ impl Head {
     pub(super) fn is_elsewhere(&self, at: &Path, root: &Path) -> bool {
         self.root != root && at.strip_prefix(root).is_err()
     }
+
+    /// Where `at` was when the entry was written, of the weave that is at `root` now.
+    pub(super) fn stood_at(&self, at: &Path, root: &Path) -> PathBuf {
+        match at.strip_prefix(root) {
+            Ok(below) => self.root.join(below),
+            Err(_) => at.to_path_buf(),
+        }
+    }
 }
 
 /// What nobody else may write in until the entry has ended.

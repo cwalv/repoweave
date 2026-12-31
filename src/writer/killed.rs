@@ -1824,7 +1824,13 @@ mod tests {
             let (_dir, case) = killed_where(template, &all, Dies::Rwv, |case| {
                 kept_and_not_removed(case, Way::On)
             });
-            case.all_are(&Side::To, "through");
+            // A record goes once the rest is through.
+            let is_through = |(change, side): (&Change, Side)| {
+                let is_to_go = matches!(change, Change::Record(_)) && side == Side::From;
+                side == Side::To || is_to_go
+            };
+            let sides = case.changes.iter().zip(case.sides());
+            assert!(sides.into_iter().all(is_through), "{:?}", case.sides());
             let a = case.weave.dir.join("a");
             git(&a, &["update-ref", "refs/heads/moves", "refs/x/apart"]);
             let ended = case.weave.end_open().unwrap();
@@ -2714,8 +2720,11 @@ mod tests {
             let writer = copy.writer();
             let kept = writer.finished(&copy.store("a")).unwrap();
             let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
-            let clone = |left: &&crate::plan::Left| matches!(left.thing, Thing::Store(_));
-            let left = undo.left().len() - undo.left().iter().filter(clone).count();
+            let is_gone = |left: &&crate::plan::Left| {
+                let whys = ["for good", "nothing to bring back"];
+                whys.iter().any(|why| left.why.contains(why))
+            };
+            let left = undo.left().len() - undo.left().iter().filter(is_gone).count();
             let expected = match outside {
                 true => IN_B + MOVED,
                 false => LED_TO_THE_FIRST,

@@ -10,7 +10,7 @@ use crate::plan::{Change, Left};
 use crate::vcs::AtCheckout;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn records(entry: &Entry) -> impl Iterator<Item = &OfRecord> {
     entry.changes.iter().filter_map(|change| match change {
@@ -25,11 +25,19 @@ fn that_go(entry: &Entry) -> impl Iterator<Item = &OfRecord> {
     records(entry).filter(move |_| went_on)
 }
 
-/// Where the checkouts of `entry`'s records stood, as long as nothing is there again:
-/// nobody works on the branch that such a record still has.
-pub(super) fn still_gone(entry: &Entry) -> impl Iterator<Item = CheckoutAt> + '_ {
+/// Where the checkouts of `entry`'s records stood by what their stores say, as long as
+/// nothing is there again: nobody works on the branch that such a record still has.
+pub(super) fn still_gone<'e>(
+    entry: &'e Entry,
+    root: &'e Path,
+) -> impl Iterator<Item = CheckoutAt> + 'e {
     let gone = records(entry).filter(|it| !is_back(it));
-    gone.map(|it| it.at.clone())
+    gone.map(|it| stood(it, entry, root))
+}
+
+/// No git writes a record anew where the weave was moved since.
+fn stood(it: &OfRecord, entry: &Entry, root: &Path) -> CheckoutAt {
+    CheckoutAt(entry.head.stood_at(&it.at.0, root))
 }
 
 fn is_back(it: &OfRecord) -> bool {
@@ -82,8 +90,10 @@ impl Run<'_, '_> {
             places.all(|at| !entry.head.is_elsewhere(at, root))
         };
         let gone = that_go(entry).filter(is_here).filter(|it| !is_back(it));
-        gone.filter_map(|it| self.record_at(&it.store, &it.id, &it.at))
-            .collect()
+        gone.filter_map(|it| {
+            self.record_at(&it.store, &it.id, &stood(it, entry, &self.entries.root))
+        })
+        .collect()
     }
 
     /// The folder that `store` has as the record `id`, if that is of a checkout at `at`.
@@ -243,6 +253,28 @@ mod tests {
             assert_eq!(std::fs::read(side.join("staged")).unwrap(), b"only there");
             let staged = ["diff", "--cached", "--name-only", "refs/x/two"];
             assert_eq!(git(&side, &staged), "staged", "{when}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_weave_that_was_moved_after_a_kill_still_has_the_record_go_with_its_branch() {
+        for what in [
+            "move the refs",
+            "remove the record of a checkout that was gone",
+        ] {
+            let (dir, weave) = made();
+            removed(&weave, "side", true);
+            weave.cut_short_before(&plan(&weave, "side"), what, 1);
+            let moved = Weave {
+                dir: dir.path().join("moved"),
+            };
+            std::fs::rename(&weave.dir, &moved.dir).unwrap();
+            let went = moved.next(&moved.writer());
+            went.this.unwrap();
+            assert!(!has_a_record(&moved), "{what}");
+            assert_eq!(moved.stands("b", "refs/heads/side"), None, "{what}");
+            assert_eq!(moved.left_by_rwv(), Vec::<PathBuf>::new(), "{what}");
         }
     }
 

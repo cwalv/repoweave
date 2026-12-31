@@ -1946,7 +1946,9 @@ impl Run<'_, '_> {
                 steps.linked.extend(self.recorded_elsewhere(it));
             }
         }
-        steps.linked.extend(records::still_gone(entry));
+        steps
+            .linked
+            .extend(records::still_gone(entry, &self.entries.root));
         let turning = steps.turns.iter().map(|turn| turn.at.clone());
         steps.linked.extend(turning);
         // One that is made has no other name yet that a checkout could be on.
