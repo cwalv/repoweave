@@ -2619,19 +2619,38 @@ impl<C: LeadsTo> Plan<C> {
     /// Whether anything in a store stands otherwise after it, the store's copy of
     /// a remote's branch and what the VCS begins too.
     pub(crate) fn changes_a_store(&self) -> bool {
-        let is_in_one = |change: &Change<C>| match change {
-            Change::File(_) => false,
-            Change::Part(it) => it.sides.at.store().is_some(),
-            Change::Ref(_)
-            | Change::Checkout(_)
-            | Change::Bits(_)
-            | Change::Clone(_)
-            | Change::Record(_)
-            | Change::Linked(_) => true,
-        };
-        let mut acts = self.afterwards.iter().map(|it| &it.act.does);
-        self.changes.iter().any(is_in_one)
-            || acts.any(|does| matches!(does, Does::Remote(_) | Does::Start(_)))
+        self.in_stores().next().is_some()
+    }
+
+    /// Whether every store that it changes comes with it, in a clone that it puts.
+    pub(crate) fn brings_the_stores_it_changes(&self) -> bool {
+        let clones = self.changes.iter().filter_map(|change| match change {
+            Change::Clone(it) if it.comes() => Some(it),
+            _ => None,
+        });
+        let clones: Vec<_> = clones.collect();
+        self.in_stores()
+            .all(|at| clones.iter().any(|clone| clone.has(at)))
+    }
+
+    /// For each thing that changes in a store, that store or the checkout of it.
+    fn in_stores(&self) -> impl Iterator<Item = &Path> {
+        let changes = self.changes.iter().filter_map(|change| match change {
+            Change::File(_) => None,
+            Change::Part(it) => it.sides.at.store().map(|store| store.0.as_path()),
+            Change::Ref(it) => Some(it.at.store().0.as_path()),
+            Change::Checkout(it) => Some(it.at.0.as_path()),
+            Change::Bits(it) => Some(it.store.0.as_path()),
+            Change::Clone(it) => Some(it.place()),
+            Change::Record(it) => Some(it.store.0.as_path()),
+            Change::Linked(it) => Some(it.store.0.as_path()),
+        });
+        let acts = self.afterwards.iter().filter_map(|it| match &it.act.does {
+            Does::Remote(it) => Some(it.at.store.0.as_path()),
+            Does::Start(it) => Some(it.at.0.as_path()),
+            Does::Hook(_) | Does::Tool(_) | Does::GoesOn => None,
+        });
+        changes.chain(acts)
     }
 
     /// Every commit to be made, those of the plans before it first.

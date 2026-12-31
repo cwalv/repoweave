@@ -41,6 +41,7 @@ pub(crate) mod stopped;
 
 use crate::durable_file::{ClaimError, ClaimFile};
 use crate::liveness;
+use crate::path_spelling::CanonicalPath;
 use crate::plan::afterwards::Afterwards;
 use crate::plan::clones::OfClone;
 use crate::plan::linked::OfLinked;
@@ -748,14 +749,6 @@ impl<'a> Writer<'a> {
         }
         afterwards::places(plan.afterwards(), &mut writes);
         if let Some(kept_in) = kept_in(plan, typed).map_err(refused)? {
-            let mut clones = plan.changes().iter().filter_map(clone_of);
-            if let Some(it) = clones.find(|it| it.stores().any(|store| store == kept_in)) {
-                let why = "that store is to keep what this did, and so it can't go itself";
-                return Err(refused(format!(
-                    "{}: {why}",
-                    Change::<CommitId>::Clone(it.clone()).thing()
-                )));
-            }
             writes.stores.insert(kept_in);
         }
         if !plan.does_nothing() {
@@ -845,21 +838,36 @@ fn refused(why: impl fmt::Display) -> NotWritten {
 }
 
 /// Where the entry of `plan` is kept once it has ended: nowhere, where it changes
-/// nothing in a store.
+/// nothing in a store or only in those that come with it. The one that is named may
+/// not be there yet.
 fn kept_in(plan: &Plan, typed: &Typed) -> Result<Option<PathBuf>, String> {
     if !plan.changes_a_store() {
         return Ok(None);
     }
+    let verb = &typed.verb;
     let Some(store) = &typed.kept_in else {
-        let verb = &typed.verb;
         return Err(format!(
             "internal: `rwv {verb}` changes something in a store and names none to keep its entry"
         ));
     };
-    let resolved = crate::path_spelling::resolve(&store.0);
-    resolved
-        .map(Some)
-        .map_err(|e| format!("{}: {e:#}", store.0.display()))
+    let named = CanonicalPath::of(&store.0);
+    let is_named = |store: PathBuf| CanonicalPath::of(&store) == named;
+    let mut clones = plan.changes().iter().filter_map(clone_of);
+    match clones.find(|it| it.stores().any(is_named)) {
+        Some(it) if !it.comes() => Err(format!(
+            "{}: that store is to keep what this did, and so it can't go itself",
+            it.thing()
+        )),
+        Some(_) if plan.brings_the_stores_it_changes() => Ok(None),
+        Some(it) => Err(format!(
+            "internal: `rwv {verb}` changes something in a store that was there, and names one \
+             to keep its entry that only comes with it: {}",
+            it.thing()
+        )),
+        None => crate::path_spelling::resolve(&store.0)
+            .map(Some)
+            .map_err(|e| format!("{}: {e:#}", store.0.display())),
+    }
 }
 
 fn looked_at(asked: &[Relied]) -> Needs {
@@ -1020,8 +1028,7 @@ impl Run<'_, '_> {
             let mut ends = [&it.sides.from, &it.sides.to].into_iter().flatten();
             ends.any(Content::is_by_digest) || !it.makes.is_empty()
         };
-        let any_is_told =
-            laid.files.iter().any(is_told) || laid.clones.iter().any(|it| !it.makes.is_empty());
+        let any_is_told = laid.files.iter().any(is_told) || !laid.clones.is_empty();
         if any_is_told || !laid.linked.is_empty() {
             let stores = laid.linked.iter().map(|it| self.store_now(it, &laid.id));
             self.say_it_lays(&laid.id, &asides, stores.collect())?;

@@ -152,6 +152,11 @@ impl OfClone {
         self.sides.to.is_none()
     }
 
+    /// Whether the weave has it only from this change on.
+    pub(crate) fn comes(&self) -> bool {
+        self.sides.from.is_none()
+    }
+
     /// How many of the folders above the place it leaves go once it does, if nothing
     /// else is in them.
     pub(crate) fn clears(&self) -> usize {
@@ -162,7 +167,7 @@ impl OfClone {
     }
 
     /// Where a person finds it, before or after.
-    fn place(&self) -> &Path {
+    pub(super) fn place(&self) -> &Path {
         let either = self.sides.to.as_ref().or(self.sides.from.as_ref());
         either.map_or(Path::new(""), |at| &at.0)
     }

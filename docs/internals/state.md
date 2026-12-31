@@ -116,8 +116,8 @@ repository in any of them that is none of its own is looked at whole, and told b
 itself, so that one that changed is named. A git that has a lock there is waited for up
 to a second.
 
-A run that makes a checkout, or a root that isn't there yet, says so before its first
-folder aside: `<id>.lays`
+A run that makes a checkout, puts or moves a clone, or makes a root that isn't there
+yet, says so before its first folder aside: `<id>.lays`
 among the entries names the weave's root, the folders its folders aside lie in and
 the stores that get a record of what is laid there, and the run holds a lock on
 `<id>.rwv-writing` beside it for as long as it lives (`src/writer/lays.rs`). A
@@ -132,8 +132,10 @@ nothing with it.
 
 A run has ended once a store keeps its entry, on or back. One whose plan changes
 nothing in a store, such as a run that writes links and generated files alone, is kept
-in none, so a project in no repository needs none for it: there the entry's own file
-says that the run has ended, before anything that lies aside goes, and then it's
+in none, so a project in no repository needs none for it. Nor is one that names, to keep
+it, the store of a clone that the plan itself puts, as for the first repository of a
+weave: every store it changes has to come with the plan then. In both the entry's own
+file says that the run has ended, before anything that lies aside goes, and then it's
 removed. Whoever finds it after a kill in between removes it and touches nothing it
 wrote. A plan that changes nothing and only has tools run writes no entry at all
 (`Plan::writes_no_entry`), and after a kill nobody names a tool that didn't run.

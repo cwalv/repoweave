@@ -1,4 +1,4 @@
-//! What a run says of itself before it lays a checkout or a root, for whoever comes
+//! What a run says of itself before it lays a checkout, a clone or a root, for whoever comes
 //! after a kill: a note among the entries with where its folders aside lie and which
 //! stores get a record of what is in them, claimed for as long as the run lives.
 //! It's believed only for where to look. An entry of that run rules over it.
