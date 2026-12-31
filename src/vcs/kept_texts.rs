@@ -33,6 +33,14 @@ pub trait KeepsTexts {
         folders: &BTreeSet<TreePath>,
     ) -> Result<BTreeMap<TreePath, Stands>, VcsError>;
 
+    /// Each of `paths` as it stands in the checkout at `at`, with the text of its
+    /// file kept.
+    fn keep_each(
+        &self,
+        at: &CheckoutAt,
+        paths: &BTreeSet<TreePath>,
+    ) -> Result<BTreeMap<TreePath, Stands>, VcsError>;
+
     /// The commit a restore point of all that stands in the checkout leads to,
     /// and the name it is to have; `None` where nothing differs from the commit
     /// `seen` has the files at. Where only generated files are of any worth to

@@ -37,6 +37,7 @@ use crate::writer::effects::Unwatched;
 use crate::writer::{Ended, NotWritten, Typed, Writer};
 use anyhow::Context;
 use authored::Authored;
+pub(crate) use checkout::{leads_to, restore_point_of};
 use checkout::{Comes, InEach, ProjectAt, Texts, Turn};
 use ledger::LedgerHeld;
 pub(crate) use member::settles_files;
@@ -1608,6 +1609,14 @@ mod tests {
             folders: &BTreeSet<TreePath>,
         ) -> Result<BTreeMap<TreePath, Stands>, VcsError> {
             self.asked("keep_below").keep_below(at, of, folders)
+        }
+
+        fn keep_each(
+            &self,
+            at: &CheckoutAt,
+            paths: &BTreeSet<TreePath>,
+        ) -> Result<BTreeMap<TreePath, Stands>, VcsError> {
+            self.asked("keep_each").keep_each(at, paths)
         }
 
         fn keep_state(

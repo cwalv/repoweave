@@ -219,7 +219,7 @@ impl HeadAt {
         OnCommit { branch, commit }
     }
 
-    fn of(&self, at: &CheckoutAt) -> RefAt {
+    pub(crate) fn of(&self, at: &CheckoutAt) -> RefAt {
         match self.clone() {
             Self::Branch(branch) => RefAt::Branch(branch),
             Self::Lone(store) => RefAt::Head {

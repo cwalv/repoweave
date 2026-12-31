@@ -180,6 +180,7 @@ fn a_create_killed_midway_is_whole_or_not_there_with_the_next_command() {
 #[test]
 fn a_create_leaves_every_edit_as_it_stands() {
     let weave = Weave::new();
+    weave.done(&["doctor", "--fix"]);
     let dirs = [weave.project(), weave.lib()];
     for dir in &dirs {
         write(dir, "staged.txt", "staged\n");
@@ -218,6 +219,49 @@ fn an_ignored_file_in_a_members_way_refuses_the_whole_create_and_is_put_in_no_st
     weave.made_nothing(&said);
     assert_eq!(common::read_normalized(lib.join("new.txt")), OWN);
     assert!(!holds(&lib, OWN) && !holds(&weave.project(), OWN));
+}
+
+#[test]
+fn an_untracked_file_with_the_text_that_a_member_comes_to_is_in_nobodys_way() {
+    let weave = Weave::behind();
+    write(&weave.lib(), "new.txt", "brought\n");
+
+    let said = weave.done(&["branch", "create", "feat"]);
+
+    assert_eq!(weave.has_feat(), [true; 4], "{said}");
+    assert_eq!(
+        git_in(weave.lib(), &["status", "--porcelain"]),
+        "",
+        "{said}"
+    );
+}
+
+#[test]
+fn a_member_on_no_branch_comes_to_the_pin_of_where_the_new_branch_starts() {
+    let weave = Weave::new();
+    let (project, lib) = (weave.project(), weave.lib());
+    let at = project.join("rwv.toml");
+    let text = std::fs::read_to_string(&at).unwrap();
+    let (before, of_lib) = text.split_once(LIB).unwrap();
+    let of_lib = of_lib.replacen("role = \"owned\"", "role = \"dependency\"", 1);
+    std::fs::write(&at, format!("{before}{LIB}{of_lib}")).unwrap();
+    git_in(&project, &["commit", "-qam", "lib is a dependency"]);
+    let old = git_in(&project, &["rev-parse", "HEAD"]);
+    write(&lib, "new.txt", "brought\n");
+    git_in(&lib, &["add", "-A"]);
+    git_in(&lib, &["commit", "-qm", "a new file"]);
+    git_in(&lib, &["push", "-q", "origin", "main"]);
+    weave.done(&["lock", "--commit"]);
+    let pin = git_in(&lib, &["rev-parse", "HEAD"]);
+    git_in(&project, &["branch", "-q", "ahead"]);
+    git_in(&project, &["reset", "-q", "--hard", &old]);
+    git_in(&lib, &["checkout", "-q", "--detach", "HEAD~1"]);
+    git_in(&lib, &["branch", "-qD", "main"]);
+
+    let said = weave.done(&["branch", "create", "feat", "--at", "ahead"]);
+
+    assert_eq!(git_in(&lib, &["rev-parse", "HEAD"]), pin, "{said}");
+    assert_eq!(weave.on()[0], "feat", "{said}");
 }
 
 #[test]

@@ -16,7 +16,9 @@ use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role
 use crate::records::{BranchName, Lookup, Record, Store};
 use crate::state_file::StateFile;
 use crate::uncommitted::{Counting, JudgedCheckout};
-use crate::vcs::{project_vcs, CommitSummary, On, RawRefName, ResolvedRevisionId, Upstream, Vcs};
+use crate::vcs::{
+    project_vcs, CommitSummary, On, OnTheWay, RawRefName, ResolvedRevisionId, Upstream, Vcs,
+};
 
 pub const WORKSPACE_STATE_FILE: &str = "rwv-workspace-state";
 
@@ -1694,13 +1696,25 @@ impl Aligner {
         plan: &Plan,
         repo: &dyn std::fmt::Display,
     ) -> anyhow::Result<Vec<Judged>> {
+        let blocked = self.blocked_beside(views, m, plan, repo, &[])?;
+        Ok(blocked.0)
+    }
+
+    /// [`Aligner::blocked`] for a plan that brings the paths `behind` along by
+    /// itself, with what else was found where the member's files are written.
+    pub(crate) fn blocked_beside(
+        &self,
+        views: &crate::views::Views,
+        m: &Member<'_>,
+        plan: &Plan,
+        repo: &dyn std::fmt::Display,
+        behind: &[String],
+    ) -> anyhow::Result<(Vec<Judged>, OnTheWay)> {
         self.refuse_stand_in(views, m, repo)?;
         let at = JudgedCheckout::here(repo, m.dir);
         let to = Self::destination(views, m, plan)?;
-        let on_the_way = |to: &ResolvedRevisionId| {
-            at.held_on_the_way(m.vcs, views, to.id(), None, &[])
-                .map(|(held, _)| held)
-        };
+        let on_the_way =
+            |to: &ResolvedRevisionId| at.held_on_the_way(m.vcs, views, to.id(), None, behind);
         if self.is_aligned(views, m, plan)? {
             let held = match (&plan.target, &to) {
                 (
@@ -1710,9 +1724,11 @@ impl Aligner {
                     },
                     Some(to),
                 ) => on_the_way(to)?,
-                _ => None,
+                _ => (None, OnTheWay::default()),
             };
-            return Ok(held.map(|held| held.judge(m.vcs)).into_iter().collect());
+            let (held, found) = held;
+            let held = held.map(|held| held.judge(m.vcs));
+            return Ok((held.into_iter().collect(), found));
         }
         let facts: Vec<Fact> = match &plan.target {
             Target::Detached { why, .. } => why.fact().into_iter().collect(),
@@ -1720,18 +1736,21 @@ impl Aligner {
         };
         let off = self.standing_of(views, m, plan)?;
         if let Some(stopped) = at.held_by_operation(m.vcs, views)? {
-            return Ok(vec![stopped.judge(m.vcs)]);
+            return Ok((vec![stopped.judge(m.vcs)], OnTheWay::default()));
         }
-        let edits = match &to {
+        let (edits, found) = match &to {
             Some(to) if self.carry_edits => on_the_way(to)?,
-            _ => at.held_by_edits(m.vcs, views, Counting::Tracked)?,
+            _ => {
+                let edits = at.held_by_edits(m.vcs, views, Counting::Tracked)?;
+                (edits, OnTheWay::default())
+            }
         };
         if edits.is_none() && self.may_leave(m, &off) {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), found));
         }
         let mut judged = vec![self.judge_off(views, m, &off, repo, &facts)];
         judged.extend(edits.map(|edits| edits.judge(m.vcs)));
-        Ok(judged)
+        Ok((judged, found))
     }
 
     /// The commit the plan leaves the member's checkout at, where it has one.

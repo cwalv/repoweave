@@ -1,6 +1,6 @@
 //! Objects written for a plan, which no ref and no index names.
 
-use super::checkouts::{entries_in, in_index, listed};
+use super::checkouts::{entries_in, in_index, listed, Noted};
 use super::records::failed;
 use super::{listed_fields, GitVcs, Scratch};
 use crate::tree_path::TreePath;
@@ -85,25 +85,18 @@ impl KeepsTexts for GitVcs {
         let mut paths: BTreeSet<_> = of_the_commit.map(TreePath::of_bytes).collect();
         paths.extend(noted.keys().cloned());
         paths.retain(is_below);
-        if paths.is_empty() {
-            return Ok(BTreeMap::new());
+        each_kept(at, &paths, &noted)
+    }
+
+    fn keep_each(
+        &self,
+        at: &CheckoutAt,
+        paths: &BTreeSet<TreePath>,
+    ) -> Result<BTreeMap<TreePath, Stands>, VcsError> {
+        match paths.is_empty() {
+            true => Ok(BTreeMap::new()),
+            false => each_kept(at, paths, &entries_in(&at.0, None)?),
         }
-        let scratch = Scratch::take(&at.0)?;
-        let index = scratch.path("files-below");
-        let index = Path::new(&index);
-        let named = listed(paths.iter());
-        let args = ["update-index", "--add", "--remove", "-z", "--stdin"];
-        in_index(&args, &at.0, &named, index)?;
-        let files = entries_in(&at.0, Some(index))?;
-        let entry = |of: &BTreeMap<_, super::checkouts::Noted>, path: &TreePath| {
-            of.get(path).and_then(|noted| noted.entry.clone())
-        };
-        let stands = |path: TreePath| {
-            let file = entry(&files, &path).map(OnDisk::Recorded);
-            let index = entry(&noted, &path);
-            (path, Stands { index, file })
-        };
-        Ok(paths.into_iter().map(stands).collect())
     }
 
     fn keep_state(
@@ -131,6 +124,33 @@ impl KeepsTexts for GitVcs {
             }
         }
     }
+}
+
+/// Each of `paths` as it stands, where the index has what is `noted`.
+fn each_kept(
+    at: &CheckoutAt,
+    paths: &BTreeSet<TreePath>,
+    noted: &BTreeMap<TreePath, Noted>,
+) -> Result<BTreeMap<TreePath, Stands>, VcsError> {
+    if paths.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let scratch = Scratch::take(&at.0)?;
+    let index = scratch.path("files-below");
+    let index = Path::new(&index);
+    let named = listed(paths.iter());
+    let args = ["update-index", "--add", "--remove", "-z", "--stdin"];
+    in_index(&args, &at.0, &named, index)?;
+    let files = entries_in(&at.0, Some(index))?;
+    let entry = |of: &BTreeMap<_, Noted>, path: &TreePath| {
+        of.get(path).and_then(|noted| noted.entry.clone())
+    };
+    let stands = |path: &TreePath| {
+        let file = entry(&files, path).map(OnDisk::Recorded);
+        let index = entry(noted, path);
+        (path.clone(), Stands { index, file })
+    };
+    Ok(paths.iter().map(stands).collect())
 }
 
 #[cfg(all(test, unix))]

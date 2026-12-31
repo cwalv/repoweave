@@ -1478,31 +1478,6 @@ pub(crate) fn target_recorded_lines(
     target: &BranchName,
     as_mode: Mode,
 ) -> anyhow::Result<Vec<String>> {
-    let tip = tip_anywhere(vcs, views, dir, branch)?;
-    target_lines_at(vcs, views, dir, (branch, tip), target, as_mode)
-}
-
-/// Where `branch` is here, or else at a remote as last fetched.
-fn tip_anywhere(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dir: &Path,
-    branch: &BranchName,
-) -> anyhow::Result<Option<ResolvedRevisionId>> {
-    let mut known = views.store(vcs, dir)?.named_branches().into_iter();
-    let found = known.find(|known| known.name == branch.as_str());
-    Ok(found.map(|found| ResolvedRevisionId::from(found.tip)))
-}
-
-/// [`target_recorded_lines`] for a branch that is, or is to be, at `tip`.
-pub(crate) fn target_lines_at(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dir: &Path,
-    (branch, tip): (&BranchName, Option<ResolvedRevisionId>),
-    target: &BranchName,
-    as_mode: Mode,
-) -> anyhow::Result<Vec<String>> {
     let mut lines = vec![format!("target-recorded: {branch} lands into {target}")];
     if as_mode == Mode::Feature {
         lines.extend(crate::set_history::unset_history_advisory(
@@ -1510,7 +1485,14 @@ pub(crate) fn target_lines_at(
         ));
         return Ok(lines);
     }
-    let (Some(own), Some(theirs)) = (tip, tip_anywhere(vcs, views, dir, target)?) else {
+    let known = views.store(vcs, dir).map(|view| view.named_branches())?;
+    let tip = |name: &BranchName| {
+        known
+            .iter()
+            .find(|b| b.name == name.as_str())
+            .map(|b| ResolvedRevisionId::from(b.tip.clone()))
+    };
+    let (Some(own), Some(theirs)) = (tip(branch), tip(target)) else {
         return Ok(lines);
     };
     match (

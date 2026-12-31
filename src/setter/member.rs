@@ -1,9 +1,9 @@
 //! A member's files in the plan of a change to its role.
 
 use crate::manifest::{Manifest, ProjectName, RepoPath, Role};
-use crate::plan::{Bytes, Commit, Content, Draft, FileAt};
+use crate::plan::{Bytes, Commit, Content, Draft};
 use crate::uncommitted::{Counting, JudgedCheckout};
-use crate::vcs::{vcs_for, WriteBit};
+use crate::vcs::vcs_for;
 use crate::views::Views;
 use crate::whose::change::CheckoutAt;
 use anyhow::Context;
@@ -40,15 +40,11 @@ pub(crate) fn settles_files(
         return Ok(());
     };
     let held = crate::settle::role_held_beside(&dir, entry.role, Some(project));
-    let to = match held {
-        Role::Reference => WriteBit::ReadOnly,
-        _ => WriteBit::Writable,
-    };
-    draft.has_files(CheckoutAt(dir.clone()), store, to);
+    draft.has_files(CheckoutAt(dir.clone()), store, crate::settle::bit_of(held));
     let checkout = views.handle(vcs.as_ref(), &dir)?;
     if let Some((record, text)) = crate::settle::settled_record(&checkout, &dir, held) {
-        let record = FileAt::Own(record.only_rwv_writes().expect("only rwv writes it"));
-        draft.writes(record, Some(Content::Text(Bytes(text.into_bytes()))));
+        let text = Content::Text(Bytes(text.into_bytes()));
+        draft.writes(record.for_a_plan(), Some(text));
     }
     Ok(())
 }

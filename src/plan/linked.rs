@@ -41,7 +41,7 @@ impl On {
         }
     }
 
-    pub(super) fn head(&self) -> HeadAt {
+    pub(crate) fn head(&self) -> HeadAt {
         match self.branch() {
             Some(branch) => HeadAt::Branch(branch.clone()),
             None => HeadAt::Lone(self.store().clone()),

@@ -12,7 +12,8 @@ use anyhow::Context;
 use crate::add_remove::find_project;
 use crate::alignment::{Accounting, Aligned, Aligner, Departure, Member};
 use crate::branch::{
-    checked_out, feature_record, judge_lookup, judge_name_taken, label, write_refusal, Moving,
+    checked_out, feature_record, judge_lookup, judge_name_taken, label, target_recorded_lines,
+    write_refusal, Moving,
 };
 use crate::diagnosis::{ChoiceId, Judged, Report, State};
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoKey};
@@ -36,7 +37,7 @@ use crate::whose::change::{BranchAt, CheckoutAt, PathAt, StoreAt};
 use crate::whose::parts::ProjectFiles;
 use crate::whose::Kept;
 use crate::workspace::WorkspaceContext;
-use planned::{Came, Moves, Onto, Owed};
+use planned::{Came, LackedPins, Moves, Onto, Room};
 
 /// How an opening spells the branch's use, where the record does not say.
 #[derive(Debug, Clone)]
@@ -89,7 +90,8 @@ pub(crate) fn named(
 }
 
 /// The project repo's files as the workspace will read them at `at`: the
-/// working tree's where `at` is the commit checked out, else the commit's.
+/// working tree's where `at` is the commit checked out, else the commit's. One
+/// that only a move of the branch left behind reads as that commit has it.
 /// The manifest is its own result, since a pre-schema one moves the project
 /// repo alone; a lock that is there and does not read is an error.
 pub(crate) fn project_files(
@@ -98,7 +100,12 @@ pub(crate) fn project_files(
     dir: &Path,
     at: &ResolvedRevisionId,
 ) -> anyhow::Result<(anyhow::Result<Manifest>, Option<LockFile>)> {
+    let behind = || crate::uncommitted::read_drift(vcs, views, dir);
+    let is_behind = |name| behind().is_ok_and(|behind| behind.refreshes(name));
     if &views.head(vcs, dir)? == at {
+        if is_behind(Manifest::FILE_NAME) || is_behind(LockFile::FILE_NAME) {
+            return committed_files(vcs, views, dir, at);
+        }
         let text = match LockFile::path_in(dir).read_to_string() {
             Ok(text) => Some(text),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -199,14 +206,8 @@ impl JudgedMove {
         views: &crate::views::Views,
         project: &ProjectName,
     ) -> anyhow::Result<()> {
-        let at = CheckoutAt(self.dir.clone());
         let changed = bytes_of(&self.dir, &self.generated)?;
-        let kept = self.generated.iter();
-        let kept: Vec<Kept> = kept
-            .map(|path| {
-                Kept::GeneratedFile(PathAt::new(&at, crate::tree_path::TreePath::of_text(path)))
-            })
-            .collect();
+        let kept = self.kept();
         let name = label(project).to_string();
         let of = (self.dir.as_path(), name.as_str());
         let point = crate::activate::keep_before_it_goes(vcs, views, of, &kept)?;
@@ -219,6 +220,16 @@ impl JudgedMove {
             point.say();
         }
         Ok(())
+    }
+
+    /// What is kept in a restore point before it goes.
+    fn kept(&self) -> Vec<Kept> {
+        let at = CheckoutAt(self.dir.clone());
+        let of = |path: &String| PathAt::new(&at, crate::tree_path::TreePath::of_text(path));
+        let generated = self.generated.iter();
+        generated
+            .map(|path| Kept::GeneratedFile(of(path)))
+            .collect()
     }
 
     /// The files [`JudgedMove::clear`] removes, for a caller that journals
@@ -259,6 +270,18 @@ impl ProjectMove<'_> {
         views: &crate::views::Views,
         report: &mut Report,
     ) -> anyhow::Result<JudgedMove> {
+        Ok(self.judge_beside(vcs, views, &[], report)?.0)
+    }
+
+    /// [`ProjectMove::judge`] for a plan that brings the paths `behind` along by
+    /// itself, with what else was found where the project's files are written.
+    fn judge_beside(
+        &self,
+        vcs: &dyn Vcs,
+        views: &crate::views::Views,
+        behind: &[String],
+        report: &mut Report,
+    ) -> anyhow::Result<(JudgedMove, Vec<String>)> {
         let regenerable = match self.destination {
             Some(to) => crate::activate::regenerable_in_the_way(
                 vcs,
@@ -271,8 +294,9 @@ impl ProjectMove<'_> {
         };
         let files: Vec<String> = uncommitted_names(vcs, views, self.dir)?
             .into_iter()
-            .filter(|name| self.refused_files.contains(&name.as_str()))
+            .filter(|name| self.refused_files.contains(&name.as_str()) && !behind.contains(name))
             .collect();
+        let apart = [&files, behind].concat();
         let at = JudgedCheckout::here(label(self.project), self.dir);
         let (held, found) = match self.destination {
             Some(to) => {
@@ -281,7 +305,7 @@ impl ProjectMove<'_> {
                 let own = manifest.as_ref().map(|manifest| {
                     ProjectFiles::new(vcs, &session, self.project, manifest, manifest)
                 });
-                at.held_on_the_way(vcs, views, to.id(), own.as_ref(), &files)?
+                at.held_on_the_way(vcs, views, to.id(), own.as_ref(), &apart)?
             }
             None => (at.held_by_operation(vcs, views)?, OnTheWay::default()),
         };
@@ -304,12 +328,13 @@ impl ProjectMove<'_> {
                     .judge(vcs),
             );
         }
-        Ok(JudgedMove {
+        let judged = JudgedMove {
             dir: self.dir.to_path_buf(),
             regenerable,
             generated: found.generated,
             rwvs: bytes_of(self.dir, &found.rwvs)?,
-        })
+        };
+        Ok((judged, found.same))
     }
 }
 
@@ -524,42 +549,10 @@ pub(crate) struct Planned {
 
 /// The rules `branch create` and `workweave create` share for a new branch:
 /// its name, the spelling that records it, where it starts, and whether any
-/// repo of the workspace already has it. Everything it finds goes into
-/// `report`; nothing is written.
+/// repo of the workspace already has it, by the records in `view`. Everything it
+/// finds goes into `report`; nothing is written.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn judge_creation(
-    ctx: &WorkspaceContext,
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    project: &ProjectName,
-    dir: &Path,
-    branch: &str,
-    spelling: Option<&Spelling>,
-    at: Option<&str>,
-    verb: &'static str,
-    from_commits: bool,
-    report: &mut Report,
-) -> anyhow::Result<Option<Planned>> {
-    let view = Store::open(vcs, views, dir)?.view()?;
-    judge_creation_by(
-        &view,
-        ctx,
-        vcs,
-        views,
-        project,
-        dir,
-        branch,
-        spelling,
-        at,
-        verb,
-        from_commits,
-        report,
-    )
-}
-
-/// [`judge_creation`] by the records in `view`.
-#[allow(clippy::too_many_arguments)]
-fn judge_creation_by(
     view: &View,
     ctx: &WorkspaceContext,
     vcs: &dyn Vcs,
@@ -736,19 +729,20 @@ pub fn run_create(
     let vcs = project_vcs();
     let vcs = vcs.as_ref();
     let first = Views::new();
-    let store = StoreAt(first.store_handle(vcs, &dir)?.shared_dir().to_path_buf());
+    let seen = first.finish_keyless(vcs, &dir, crate::vcs::Operation::Switch)?;
+    crate::vcs::refuse_interrupted(&dir, (*seen).clone())?;
     let moving = Moves {
         ctx,
         project: &project,
         dir: &dir,
         vcs,
-        store,
+        store: StoreAt(first.store_handle(vcs, &dir)?.shared_dir().to_path_buf()),
         verb: CREATE,
     };
     let first = RefCell::new(Some(first));
-    let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>, owed: &mut Owed| {
+    let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>, lacks: &mut LackedPins| {
         let views = first.take().unwrap_or_default();
-        creates(&moving, &request, (asking, &views), draft, owed)
+        creates(&moving, &request, &views, (asking, draft), lacks)
     };
     let (created, ended) = moving.written(request.args(), &look)?;
     let Created {
@@ -757,12 +751,19 @@ pub fn run_create(
         start,
         steps,
         began,
-        says,
+        replaced,
         members,
     } = created;
     began.iter().for_each(|line| eprintln!("{line}"));
-    says.iter().for_each(|line| outln!("{line}"));
+    replaced.iter().for_each(|line| outln!("{line}"));
+    let at = start.id().as_str();
+    outln!("created {new} at {}: {record}", short_revision(at));
     let views = &Views::new();
+    if let Record::Feature { target, as_mode } = &record {
+        for line in target_recorded_lines(vcs, views, &dir, &new, target, *as_mode)? {
+            outln!("{line}");
+        }
+    }
     moving.finishes(views, members, &ended)?;
     crate::activate::author_what_the_branch_lacks(views, ctx.active_path(), &project)?;
     let opts = crate::activate::ActivateOptions::default();
@@ -773,7 +774,7 @@ pub fn run_create(
             schema_url: crate::branch::BRANCH_CREATE_SCHEMA_URL.to_owned(),
             branch: new.to_string(),
             record: crate::branch::value_output(&record),
-            at: start.id().as_str().to_owned(),
+            at: at.to_owned(),
         })?;
     }
     Ok(())
@@ -787,16 +788,16 @@ struct Created {
     steps: Vec<EntryStep>,
     /// How the records branch came to be, where it wasn't there.
     began: Option<String>,
-    says: Vec<String>,
+    replaced: Option<String>,
     members: Came,
 }
 
 fn creates(
     moving: &Moves<'_>,
     request: &Create,
-    (asking, views): (&Snapshot<'_>, &Views),
-    draft: &mut Draft<Commit>,
-    owed: &mut Owed,
+    views: &Views,
+    (asking, draft): (&Snapshot<'_>, &mut Draft<Commit>),
+    lacks: &mut LackedPins,
 ) -> anyhow::Result<Created> {
     let &Moves {
         ctx,
@@ -806,16 +807,11 @@ fn creates(
         ..
     } = moving;
     moving.asks(asking, views)?;
-    let drifted = JudgedCheckout::here(crate::workspace::project_rel_path(project), dir)
-        .standing_drift(vcs, views)?;
-    let mut report = Report::default();
-    report.extend(drifted.map(|judging| judging.project_repo().judge(vcs)));
-    report.into_result()?;
-    owed.finishes(vcs, views, dir)?;
-
+    let behind = JudgedCheckout::here(label(project), dir).left_by_a_move(vcs, views)?;
+    let behind = behind.map_err(|held| held.project_repo().judge(vcs).refused())?;
     let mut report = Report::default();
     let records = RecordsAt::asked(asking, vcs, views, dir, &moving.store)?;
-    let planned = judge_creation_by(
+    let planned = judge_creation(
         records.view(),
         ctx,
         vcs,
@@ -848,8 +844,7 @@ fn creates(
         },
         destination: (!at_head).then_some(&start),
     };
-    // What is in the way of its files the writer refuses for now.
-    let _ = way.judge(vcs, views, &mut report)?;
+    let (way, same) = way.judge_beside(vcs, views, &behind.stale(), &mut report)?;
     let Some(record) = record else {
         return Err(refused(report));
     };
@@ -859,13 +854,17 @@ fn creates(
         store: moving.store.clone(),
         branch: RawRefName::new(new.as_str()),
     };
+    let rwvs = way.rwvs.iter().map(|(path, _)| path.clone());
+    let beside = way.generated.iter().cloned().chain(rwvs).chain(same);
     let onto = Onto {
         on: PutOn::New(branch, start.id().clone()),
         branch: Some((&new, &record)),
         manifest: &manifest,
         lock: lock.as_ref(),
+        room: Room::of(&label(project), &behind, beside.collect()),
+        kept: way.kept(),
     };
-    let members = moving.judges(views, &onto, &mut report, owed)?;
+    let members = moving.judges(views, &onto, &mut report, lacks)?;
     let steps = match request.entries.is_empty() {
         true => Vec::new(),
         false => crate::member_branch::judge_entries(
@@ -881,7 +880,7 @@ fn creates(
     };
     report.into_result()?;
 
-    let members = moving.leads(views, draft, &onto, members)?;
+    let members = moving.leads(views, (asking, draft), &onto, members)?;
     let had = records.view().entry(&new);
     let to = RecordsTo {
         writes: vec![Write {
@@ -898,27 +897,13 @@ fn creates(
             return Err(write_refusal(vcs, views, &store, project, dir, &new, why));
         }
     };
-    let mut says: Vec<String> = had
-        .map(|had| replaced_line(&new, &had))
-        .into_iter()
-        .collect();
-    says.push(format!(
-        "created {new} at {}: {record}",
-        short_revision(start.id().as_str())
-    ));
-    if let Record::Feature { target, as_mode } = &record {
-        let at = (&new, Some(start.clone()));
-        says.extend(crate::branch::target_lines_at(
-            vcs, views, dir, at, target, *as_mode,
-        )?);
-    }
     Ok(Created {
+        replaced: had.map(|had| replaced_line(&new, &had)),
         new,
         record,
         start,
         steps,
         began: written.began.map(|began| began.to_string()),
-        says,
         members,
     })
 }
@@ -933,27 +918,26 @@ impl Create {
     /// The arguments as a person types them.
     fn args(&self) -> Vec<String> {
         let mut args = vec![self.branch.clone()];
-        let mut flag = |flag: &str, value: &str| args.extend([flag.to_owned(), value.to_owned()]);
-        if let Some(Spelling::Target(target)) = &self.spelling {
-            flag("--target", target);
+        let mut flag = |flag: &str, value: String| args.extend([flag.to_owned(), value]);
+        match &self.spelling {
+            Some(Spelling::Target(target)) => flag("--target", target.clone()),
+            Some(Spelling::Declared) => flag("--declared", String::new()),
+            None => {}
         }
         if let Some(at) = &self.at {
-            flag("--at", at);
+            flag("--at", at.clone());
         }
         for entry in &self.entries {
-            let of = |value: &str| format!("{}={value}", entry.member);
             let sets = match entry.creation {
                 Creation::Existing => "--set-branch",
                 Creation::New => "--set-new-branch",
             };
-            flag(sets, &of(&entry.branch));
+            flag(sets, format!("{}={}", entry.member, entry.branch));
             if let Some(rev) = &entry.rev {
-                flag("--pin", &of(rev));
+                flag("--pin", format!("{}={rev}", entry.member));
             }
         }
-        if let Some(Spelling::Declared) = self.spelling {
-            args.push("--declared".to_owned());
-        }
+        args.retain(|arg| !arg.is_empty());
         args
     }
 }

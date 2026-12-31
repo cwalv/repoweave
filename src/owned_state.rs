@@ -547,8 +547,7 @@ pub fn surfaced_links(dir: &Path) -> anyhow::Result<BTreeSet<String>> {
 
 /// `dir`'s ledger as a place that a plan can ask for.
 pub(crate) fn ledger_at(dir: &Path) -> FileAt {
-    let ledger = ledger_path(dir).only_rwv_writes();
-    FileAt::Own(ledger.expect("nobody but rwv writes the ledger"))
+    ledger_path(dir).for_a_plan()
 }
 
 /// `dir`'s ledger for a plan that is made from it: it was asked for before.

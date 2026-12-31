@@ -1529,7 +1529,9 @@ fn judge_intent(
                 BranchChoice::New(text) => text.clone(),
                 _ => EphemeralRefName::mint(flat).to_string(),
             };
+            let records = crate::records::Store::open(vcs, views, source_project)?;
             let Some(planned) = crate::switch::judge_creation(
+                &records.view()?,
                 ctx,
                 vcs,
                 views,

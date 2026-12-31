@@ -13,6 +13,7 @@
 
 use crate::durable_file::{ClaimError, ClaimFile, CreateNewError};
 use crate::path_spelling::WirePath;
+use crate::plan::FileAt;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -246,6 +247,11 @@ impl StatePath {
         self.file
             .is_replaced_by_rwv_alone()
             .then_some(OwnFile(self))
+    }
+
+    /// The place that a plan can ask for, of a file that only rwv writes.
+    pub(crate) fn for_a_plan(self) -> FileAt {
+        FileAt::Own(self.only_rwv_writes().expect("only rwv writes it"))
     }
 
     fn located(&self) -> PathBuf {

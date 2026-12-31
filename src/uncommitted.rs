@@ -91,7 +91,7 @@ impl DriftReading {
     }
 
     /// The paths a refresh replaces, sorted.
-    fn stale(&self) -> Vec<String> {
+    pub(crate) fn stale(&self) -> Vec<String> {
         self.stale_files()
             .into_iter()
             .chain(self.stale_records())

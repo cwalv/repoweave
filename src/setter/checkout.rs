@@ -123,27 +123,8 @@ impl<'a> ProjectAt<'a> {
         commits: bool,
     ) -> anyhow::Result<Self> {
         let seen = views.checkout(vcs, &at.0)?;
-        let (head, of) = match &seen.on {
-            On::Branch { name, tip: Some(_) } => {
-                let branch = BranchAt {
-                    store: store.clone(),
-                    branch: name.clone(),
-                };
-                (branch.clone().into(), RefAt::Branch(branch))
-            }
-            On::Detached { .. } => {
-                let (store, checkout) = (store.clone(), at.clone());
-                let head = HeadAt::Lone(store.clone());
-                (head, RefAt::Head { store, checkout })
-            }
-            On::Branch { tip: None, .. } => {
-                crate::refuse!(
-                    RefusalKind::RepoWithoutCommits,
-                    "{at} has no commit yet, so there is none to change: commit what is there, \
-                     and run this again"
-                )
-            }
-        };
+        let head = leads_to(&seen.on, at, store)?;
+        let of = head.of(at);
         let label = &crate::workspace::project_rel_path(project);
         crate::lock_driver::refuse_unresolved(vcs, &views, label, &at.0, Some(root))?;
         if commits {
@@ -194,24 +175,9 @@ impl<'a> ProjectAt<'a> {
         if let Some(kept) = self.kept.get() {
             return Ok(kept.clone());
         }
-        let generated: Option<Vec<String>> = what
-            .iter()
-            .map(|kept| match kept {
-                Kept::GeneratedFile(at) => Some(at.path.to_lossy()),
-                Kept::Region(_) | Kept::Persons(_) => None,
-            })
-            .collect();
-        let state = self
-            .keeps
-            .keep_state(&self.at, &self.seen, generated.as_deref())?;
-        let kept = state.map(|(name, commit)| {
-            let (store, mark) = (self.store.clone(), None);
-            let name_there = name.clone();
-            let restore_point = RefAt::RestorePoint { store, name, mark };
-            draft.moves(restore_point, Some(Commit::There(commit)));
-            name_there
-        });
-        Ok(match generated {
+        let at = (&self.at, &self.store);
+        let kept = restore_point_of(draft, self.keeps, at, &self.seen, what)?;
+        Ok(match generated_alone(what) {
             Some(_) => kept,
             None => self.kept.get_or_init(|| kept).clone(),
         })
@@ -446,6 +412,53 @@ impl<'a> ProjectAt<'a> {
         }
         Ok(otherwise)
     }
+}
+
+/// What leads the checkout at `at` to its commit, where it is `on` that.
+pub(crate) fn leads_to(on: &On, at: &CheckoutAt, store: &StoreAt) -> anyhow::Result<HeadAt> {
+    let store = store.clone();
+    match on {
+        On::Branch { name, tip: Some(_) } => {
+            let branch = name.clone();
+            Ok(BranchAt { store, branch }.into())
+        }
+        On::Detached { .. } => Ok(HeadAt::Lone(store)),
+        On::Branch { tip: None, .. } => crate::refuse!(
+            RefusalKind::RepoWithoutCommits,
+            "{at} has no commit yet, so there is none to change: commit what is there, \
+             and run this again"
+        ),
+    }
+}
+
+fn generated_alone(what: &[Kept]) -> Option<Vec<String>> {
+    let generated = what.iter().map(|kept| match kept {
+        Kept::GeneratedFile(at) => Some(at.path.to_lossy()),
+        Kept::Region(_) | Kept::Persons(_) => None,
+    });
+    generated.collect()
+}
+
+/// Have the draft make a restore point of all that stands in the checkout at `at`,
+/// or of `what` alone where that is generated files. `None` where nothing differs
+/// from the commit.
+pub(crate) fn restore_point_of(
+    draft: &mut Draft<Commit>,
+    keeps: &dyn KeepsTexts,
+    (at, store): (&CheckoutAt, &StoreAt),
+    seen: &CheckoutView,
+    what: &[Kept],
+) -> anyhow::Result<Option<BackupName>> {
+    let state = keeps.keep_state(at, seen, generated_alone(what).as_deref())?;
+    Ok(state.map(|(name, commit)| {
+        let restore_point = RefAt::RestorePoint {
+            store: store.clone(),
+            name: name.clone(),
+            mark: None,
+        };
+        draft.moves(restore_point, Some(Commit::There(commit)));
+        name
+    }))
 }
 
 pub(crate) fn unread(it: Unread) -> anyhow::Error {

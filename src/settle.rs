@@ -19,7 +19,7 @@ pub(crate) const SETTLED_FILE: &str = "rwv-settled";
 use crate::manifest::{Manifest, ProjectName, RepoPath, Role};
 use crate::share::FilePlacement;
 use crate::state_file::{StateFile, StatePath};
-use crate::vcs::{vcs_for, Checkout, ResolvedRevisionId, TrackedFileKind, Vcs};
+use crate::vcs::{vcs_for, Checkout, ResolvedRevisionId, TrackedFileKind, Vcs, WriteBit};
 use anyhow::Context;
 use std::fs::Metadata;
 use std::path::Path;
@@ -165,15 +165,23 @@ pub(crate) fn settled_record(
     Some((record, String::from_utf8(text).ok()?))
 }
 
+/// How the files are that hold `role`.
+pub(crate) fn bit_of(role: Role) -> WriteBit {
+    match role {
+        Role::Reference => WriteBit::ReadOnly,
+        Role::Owned | Role::Fork | Role::Dependency => WriteBit::Writable,
+    }
+}
+
 /// The record of a checkout whose files hold `role` at `commit`, and its text.
 pub(crate) fn as_settled(
     private_dir: &Path,
     commit: &crate::vcs::CommitId,
     role: Role,
 ) -> (StatePath, Vec<u8>) {
-    let held = match role {
-        Role::Reference => "read-only",
-        Role::Owned | Role::Fork | Role::Dependency => "writable",
+    let held = match bit_of(role) {
+        WriteBit::ReadOnly => "read-only",
+        WriteBit::Writable => "writable",
     };
     let record = StateFile::Settled.in_dir(private_dir);
     (record, format!("{commit} {held}\n").into_bytes())
