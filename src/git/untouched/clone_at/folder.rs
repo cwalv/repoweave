@@ -171,17 +171,9 @@ mod tests {
                 let empty = ["commit", "-q", "--allow-empty", "-m", "theirs"];
                 git(&at.join("deep/clone"), &empty);
             }),
-            (
-                "a text that only the index of the checkout has",
-                true,
-                |at| {
-                    let linked = at.join("linked");
-                    let was = std::fs::read(linked.join("f")).unwrap();
-                    write(&linked, "f");
-                    git(&linked, &["add", "f"]);
-                    std::fs::write(linked.join("f"), was).unwrap();
-                },
-            ),
+            ("only the index of the checkout lists another", true, |at| {
+                git(&at.join("linked"), &["update-index", "--chmod=+x", "f"]);
+            }),
             ("a ref in the bare one", true, |at| {
                 let head = ["symbolic-ref", "HEAD", "refs/heads/theirs-now"];
                 git(&at.join("bare"), &head);
