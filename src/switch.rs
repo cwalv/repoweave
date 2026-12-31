@@ -1245,7 +1245,7 @@ fn switches(
                 lock: lock.as_ref(),
             };
             let members = moving.judges(views, &onto, &mut report, lacks)?;
-            members.go_or_refuse(views, &mut report)?;
+            members.go_or_refuse(&mut report)?;
             report.into_result()?;
             Ok(moving.leads(views, (asking, draft), &onto, members)?)
         }

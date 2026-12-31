@@ -307,29 +307,26 @@ pub(crate) fn align_carrying(
 }
 
 /// Bring each commit in `lacking`, which the lock pins the member at, into the clone
-/// that `primary` has of the member.
+/// that `primary` has of the member, several at a time. What each says comes in the
+/// order of `lacking`.
 pub(crate) fn brings_pins(
-    views: &crate::views::Views,
     verb: &'static str,
     primary: &Path,
     lacking: &[(RepoPath, RepoEntry, CommitId)],
 ) -> anyhow::Result<()> {
+    let jobs = crate::parallel::resolve_jobs(None);
+    let brought = run_in_parallel(lacking, jobs, |_, (path, entry, pin)| {
+        let (vcs, clone) = (vcs_for(entry.vcs_type), primary.join(path.as_path()));
+        let lines = std::cell::RefCell::new(Vec::new());
+        let says = |line: &str| lines.borrow_mut().push(line.to_owned());
+        let (vcs, missing) = (vcs.as_ref(), MissingPin::Fails);
+        let views = &crate::views::Views::new();
+        let brought = make_pin_local(verb, vcs, views, path, entry, &clone, pin, missing, &says);
+        (lines.into_inner(), brought)
+    });
     let mut failed = 0;
-    for (path, entry, pin) in lacking {
-        let vcs = vcs_for(entry.vcs_type);
-        let clone = primary.join(path.as_path());
-        let (missing, says) = (MissingPin::Fails, |line: &str| outln!("{line}"));
-        let brought = make_pin_local(
-            verb,
-            vcs.as_ref(),
-            views,
-            path,
-            entry,
-            &clone,
-            pin,
-            missing,
-            &says,
-        );
+    for (lines, brought) in brought {
+        lines.iter().for_each(|line| outln!("{line}"));
         if let MemberStep::Failed(why) = brought {
             eprintln!("rwv {verb}: error: {why:#}");
             failed += 1;

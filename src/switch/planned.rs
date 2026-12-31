@@ -3,7 +3,7 @@
 
 use crate::alignment::planned::{keeps_alone, Came as MembersCame, Room, Stands};
 use crate::alignment::{pin_of, Accounting, Aligner, Member, Pin, SeenRecord, WorkspaceState};
-use crate::diagnosis::Report;
+use crate::diagnosis::{Judged, Report};
 use crate::entry_report::{self, Standing};
 use crate::git::kept_texts;
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath};
@@ -69,6 +69,23 @@ pub(crate) struct Members {
     came: Came,
 }
 
+/// One member as it was judged.
+struct One {
+    is: Is,
+    lacks: Option<(RepoPath, RepoEntry, CommitId)>,
+    is_unfilled: bool,
+}
+
+enum Is {
+    /// It has no checkout yet.
+    Missing,
+    /// It stays, for what the line says.
+    Staying(String),
+    /// It stays, for what holds it.
+    Held(Vec<Judged>),
+    There(Box<Stands>, Vec<Judged>),
+}
+
 /// What there is to say and to do once the plan is written.
 #[derive(Default)]
 pub(crate) struct Came {
@@ -100,10 +117,10 @@ impl Came {
 impl Members {
     /// Report each that would have to go to a branch it can't be put on, for a verb
     /// that leaves nobody on the branch it goes away from.
-    pub(crate) fn go_or_refuse(&self, views: &Views, report: &mut Report) -> anyhow::Result<()> {
+    pub(crate) fn go_or_refuse(&self, report: &mut Report) -> anyhow::Result<()> {
         for stands in &self.stand {
             let (member, plan) = (stands.member(), &stands.plan);
-            if !self.aligner.is_aligned(views, &member, plan)? {
+            if !self.aligner.is_aligned(&stands.views, &member, plan)? {
                 report.extend(Aligner::takes_in_from_another(&member, plan, member.path));
             }
         }
@@ -175,7 +192,7 @@ impl Moves<'_> {
         let pins = lacks.take();
         if !pins.is_empty() {
             let primary = self.ctx.primary_path();
-            let brought = crate::update::brings_pins(&Views::new(), self.verb, primary, &pins);
+            let brought = crate::update::brings_pins(self.verb, primary, &pins);
             match self.leaves_behind {
                 true => goes_without.set(brought.is_err()),
                 false => brought?,
@@ -218,66 +235,94 @@ impl Moves<'_> {
             }
             false => Default::default(),
         };
+        let entries: Vec<_> = onto.manifest.iter_entries().collect();
+        let jobs = crate::parallel::resolve_jobs(None);
+        let each = crate::parallel::run_in_parallel(&entries, jobs, |_, (path, entry)| {
+            let is_shared = shared.contains(*path);
+            self.judges_one(&aligner, onto.lock, (path, entry), is_shared)
+        });
         let (mut stand, mut came) = (Vec::new(), Came::default());
-        for (path, entry) in onto.manifest.iter_entries() {
-            let dir = root.join(path.as_path());
-            let boxed = vcs_for(entry.vcs_type);
-            let vcs = boxed.as_ref();
-            let pin = || onto.lock.and_then(|lock| lock.get_entry(path));
-            let mut lacks_its_pin = |pinned: &Pin| {
-                if let (Pin::Unreachable, false, Some(pin)) = (pinned, is_primary, pin()) {
-                    lacks.push((path.clone(), entry.clone(), pin.version.clone()));
-                }
-            };
-            let member = Member {
-                path,
-                entry,
-                dir: &dir,
-                vcs,
-            };
-            if let Some(why) = aligner.stand_in(views, &member) {
-                let why = format!("left without a checkout: {path}: {why}");
-                came.stay.push(why);
-                continue;
-            }
-            if !dir.exists() || crate::workweave::is_dangling_link(&dir) {
-                let clone = primary.join(path.as_path());
-                if clone.exists() {
-                    lacks_its_pin(&pin_of(vcs, views, &clone, onto.lock, path)?);
-                }
-                came.missing.push(path.clone());
-                continue;
-            }
-            if let Err(why) = views.handle(vcs, &dir) {
-                came.stay.push(stays(path, format!("{why:#}")));
-                continue;
-            }
-            if !is_primary && !crate::workweave::scan_uninitialized_submodules(&dir).is_empty() {
+        for ((path, _), one) in entries.into_iter().zip(each) {
+            let one = one?;
+            lacks.extend(one.lacks);
+            if one.is_unfilled {
                 came.unfilled.push(path.clone());
             }
-            let plan = |member: &Member<'_>| aligner.plan(views, member, onto.lock);
-            let mut stands = Stands::planned(views, (path, entry), dir, plan)?;
-            lacks_its_pin(&stands.plan.pin);
-            let lines = match stands.held(views, &aligner, onto.lock, shared.contains(path)) {
-                Err(why) if self.leaves_behind => {
-                    came.stay.push(stays(path, format!("{why:#}")));
-                    continue;
+            match one.is {
+                Is::Missing => came.missing.push(path.clone()),
+                Is::Staying(why) => came.stay.push(why),
+                Is::Held(lines) => {
+                    came.members.stays = true;
+                    (lines.into_iter()).for_each(|line| came.members.notes.add(line));
                 }
-                lines => lines?,
-            };
-            if self.leaves_behind && !lines.is_empty() {
-                came.members.stays = true;
-                (lines.into_iter()).for_each(|line| came.members.notes.add(line));
-                continue;
+                Is::There(stands, lines) => {
+                    lines.into_iter().for_each(|line| report.add(line));
+                    stand.push(*stands);
+                }
             }
-            lines.into_iter().for_each(|line| report.add(line));
-            stand.push(stands);
         }
         Ok(Members {
             aligner,
             stand,
             came,
         })
+    }
+
+    /// Judge the move of one member, beside the others: with views of its own, for
+    /// those of one [`Views`] wait for each other.
+    fn judges_one(
+        &self,
+        aligner: &Aligner,
+        lock: Option<&LockFile>,
+        (path, entry): (&RepoPath, &RepoEntry),
+        is_shared: bool,
+    ) -> anyhow::Result<One> {
+        let (views, primary) = (Views::new(), self.ctx.primary_path());
+        let is_primary = matches!(self.ctx.checkout, Checkout::Primary { .. });
+        let dir = self.ctx.active_path().join(path.as_path());
+        let boxed = vcs_for(entry.vcs_type);
+        let vcs = boxed.as_ref();
+        let mut one = One {
+            is: Is::Missing,
+            lacks: None,
+            is_unfilled: false,
+        };
+        let lacked = |pinned: &Pin| {
+            let pin = lock.and_then(|lock| lock.get_entry(path))?;
+            let is_fetched = matches!(pinned, Pin::Unreachable) && !is_primary;
+            is_fetched.then(|| (path.clone(), entry.clone(), pin.version.clone()))
+        };
+        let member = Member {
+            path,
+            entry,
+            dir: &dir,
+            vcs,
+        };
+        if let Some(why) = aligner.stand_in(&views, &member) {
+            one.is = Is::Staying(format!("left without a checkout: {path}: {why}"));
+            return Ok(one);
+        }
+        if !dir.exists() || crate::workweave::is_dangling_link(&dir) {
+            let clone = primary.join(path.as_path());
+            if clone.exists() {
+                one.lacks = lacked(&pin_of(vcs, &views, &clone, lock, path)?);
+            }
+            return Ok(one);
+        }
+        if let Err(why) = views.handle(vcs, &dir) {
+            one.is = Is::Staying(stays(path, format!("{why:#}")));
+            return Ok(one);
+        }
+        one.is_unfilled =
+            !is_primary && !crate::workweave::scan_uninitialized_submodules(&dir).is_empty();
+        let mut stands = Stands::planned(views, (path, entry), dir, aligner, lock)?;
+        one.lacks = lacked(&stands.plan.pin);
+        one.is = match stands.held(aligner, lock, is_shared) {
+            Err(why) if self.leaves_behind => Is::Staying(stays(path, format!("{why:#}"))),
+            Ok(lines) if self.leaves_behind && !lines.is_empty() => Is::Held(lines),
+            lines => Is::There(Box::new(stands), lines?),
+        };
+        Ok(one)
     }
 
     /// Have `draft` put every checkout where it goes, and note it.
@@ -301,13 +346,13 @@ impl Moves<'_> {
         let of = (&aligner, self.project);
         for stands in &stand {
             if self.leaves_behind {
-                if let Some(why) = stands.cannot_go(views, asking, of) {
+                if let Some(why) = stands.cannot_go(asking, of) {
                     came.stay.push(stays(stands.member().path, why));
                     continue;
                 }
             }
             came.ready += 1;
-            stands.leads(views, (asking, draft), of, &mut came.members)?;
+            stands.leads((asking, draft), of, &mut came.members)?;
         }
         if let Some(why) = &aligner.corrupt {
             came.members.brought.push(format!(

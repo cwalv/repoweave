@@ -364,6 +364,46 @@ fn a_pin_the_primarys_clone_lacks_is_named_and_the_switch_ends_in_3() {
 }
 
 #[test]
+fn pins_that_only_the_remotes_have_are_fetched_together_and_told_in_the_members_order() {
+    let mut weave = Weave::new();
+    weave.done(&["workweave", "create", "w"]);
+    let primary = weave.stores();
+    weave.goes_into("w");
+    let lock = weave.project().join("rwv.lock");
+    let mut text = std::fs::read_to_string(&lock).unwrap();
+    let pins = [&primary[1], &primary[2]].map(|clone| {
+        let elsewhere = weave.at.with_file_name("elsewhere");
+        let url = git_in(clone, &["remote", "get-url", "origin"]);
+        let to = elsewhere.to_str().unwrap();
+        git_in(weave.project(), &["clone", "-q", &url, to]);
+        write(&elsewhere, "new.txt", "brought\n");
+        git_in(&elsewhere, &["add", "-A"]);
+        git_in(&elsewhere, &["commit", "-qm", "made elsewhere"]);
+        git_in(&elsewhere, &["push", "-q", "origin", "HEAD:main"]);
+        let pin = git_in(&elsewhere, &["rev-parse", "HEAD"]);
+        std::fs::remove_dir_all(&elsewhere).unwrap();
+        let path = if clone.ends_with("app") { APP } else { LIB };
+        let was = git_in(clone, &["rev-parse", "HEAD"]);
+        let (before, of_it) = text.split_once(path).unwrap();
+        // raw lock bytes: one pin of a lock that rwv wrote is another, and all else stays.
+        text = format!("{before}{path}{}", of_it.replacen(&was, &pin, 1));
+        pin
+    });
+    let own = weave.on()[0].clone();
+    git_in(weave.project(), &["switch", "-q", "-c", "ahead"]);
+    std::fs::write(&lock, text).unwrap();
+    git_in(weave.project(), &["commit", "-qam", "pins from elsewhere"]);
+    git_in(weave.project(), &["switch", "-q", &own]);
+
+    let said = weave.done(&["switch", "--detach", "ahead"]);
+
+    let at = [weave.at.join(APP), weave.lib()].map(|dir| git_in(dir, &["rev-parse", "HEAD"]));
+    assert_eq!(at, pins, "{said}");
+    let told = pins.map(|pin| said.find(&format!("fetching {pin}")));
+    assert!(told[0].is_some() && told[0] < told[1], "{said}");
+}
+
+#[test]
 fn a_branch_that_is_checked_out_has_its_members_come_along() {
     let weave = Weave::with_feat();
     git_in(weave.project(), &["switch", "-q", "feat"]);

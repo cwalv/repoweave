@@ -87,6 +87,8 @@ pub(crate) struct Stands {
     vcs: Box<dyn Vcs>,
     pub(crate) plan: Plan,
     room: Room,
+    /// What it was judged by.
+    pub(crate) views: Views,
 }
 
 /// What there is to say and to do once the plan is written.
@@ -110,24 +112,26 @@ pub(crate) struct Came {
 }
 
 impl Stands {
-    /// The member at `dir`, where `plan` says it belongs. A move that an older route
+    /// The member at `dir`, where `aligner` has it belong. A move that an older route
     /// left cut short is ended first.
     pub(crate) fn planned(
-        views: &Views,
+        views: Views,
         (path, entry): (&RepoPath, &RepoEntry),
         dir: PathBuf,
-        plan: impl FnOnce(&Member<'_>) -> anyhow::Result<Plan>,
+        aligner: &Aligner,
+        lock: Option<&LockFile>,
     ) -> anyhow::Result<Self> {
         let vcs = vcs_for(entry.vcs_type);
         if views.at_rest(vcs.as_ref(), &dir)?.is_none() {
             views.finish_keyless(vcs.as_ref(), &dir, Operation::Switch)?;
         }
-        let plan = plan(&Member {
+        let member = Member {
             path,
             entry,
             dir: &dir,
             vcs: vcs.as_ref(),
-        })?;
+        };
+        let plan = aligner.plan(&views, &member, lock)?;
         Ok(Self {
             path: path.clone(),
             entry: entry.clone(),
@@ -135,6 +139,7 @@ impl Stands {
             vcs,
             plan,
             room: Room::default(),
+            views,
         })
     }
 
@@ -158,12 +163,11 @@ impl Stands {
     /// project's, where it `is_shared` with that.
     pub(crate) fn held(
         &mut self,
-        views: &Views,
         aligner: &Aligner,
         lock: Option<&LockFile>,
         is_shared: bool,
     ) -> anyhow::Result<Vec<Judged>> {
-        let (member, plan) = (self.member(), &self.plan);
+        let (views, member, plan) = (&self.views, self.member(), &self.plan);
         aligner.refuse_claimed(views, &member, plan)?;
         let is_aligned = aligner.is_aligned(views, &member, plan)?;
         if is_aligned && !goes_forward(plan) {
@@ -199,13 +203,12 @@ impl Stands {
     /// Why no plan can put the member there, where only that keeps it.
     pub(crate) fn cannot_go(
         &self,
-        views: &Views,
         asking: &Snapshot<'_>,
         of: (&Aligner, &ProjectName),
     ) -> Option<String> {
         let leads = |draft: &mut Draft<Commit>| {
             // What fails here fails once more where it is planned.
-            let _ = self.leads(views, (asking, draft), of, &mut Came::default());
+            let _ = self.leads((asking, draft), of, &mut Came::default());
         };
         match asking.why_not(&CheckoutAt(self.dir.clone()), &leads) {
             Some(WhyNot::Refused(why)) => Some(why),
@@ -216,13 +219,12 @@ impl Stands {
     /// Have `draft` put the member there, which nothing keeps from it, and note it.
     pub(crate) fn leads(
         &self,
-        views: &Views,
         (asking, draft): (&Snapshot<'_>, &mut Draft<Commit>),
         (aligner, project): (&Aligner, &ProjectName),
         came: &mut Came,
     ) -> anyhow::Result<()> {
         let (plan, vcs, dir) = (&self.plan, self.vcs.as_ref(), self.dir.as_path());
-        let member = &self.member();
+        let (views, member) = (&self.views, &self.member());
         if self.entry.recurse_submodules != SubmoduleRecursion::Skip {
             let (path, dir) = (self.path.clone(), self.dir.clone());
             came.recurses.push((path, dir, self.entry.role));
