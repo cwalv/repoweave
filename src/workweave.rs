@@ -1345,7 +1345,7 @@ fn is_replaced(at: &Path) -> bool {
 /// git cannot hold both `refs/heads/p--ww` and `refs/heads/p--ww/x`, so a
 /// branch of the shape an earlier release gave a workweave blocks the flat
 /// one; it is refused before git answers `fatal: cannot lock ref`.
-fn refuse_names_below(
+pub(crate) fn refuse_names_below(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     store: &Path,

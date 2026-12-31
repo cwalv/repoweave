@@ -37,10 +37,10 @@ use crate::writer::effects::Unwatched;
 use crate::writer::{Ended, NotWritten, Typed, Writer};
 use anyhow::Context;
 use authored::Authored;
-pub(crate) use checkout::{leads_to, restore_point_of, takes_in_from};
+pub(crate) use checkout::{leads_to, restore_point_of, takes_in_from, unread};
 use checkout::{Comes, InEach, ProjectAt, Texts, Turn};
 use ledger::LedgerHeld;
-pub(crate) use member::settles_files;
+pub(crate) use member::{has_its_role, settles_files};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -443,6 +443,9 @@ impl<'a> Projects<'a> {
         };
         let written = written(&writer, &typed, look);
         let written = written.map_err(|why| ledgers.why_stopped(why))?;
+        for (at, files) in written.ended.iter().flat_map(|ended| &ended.placed) {
+            eprintln!("Created the checkout at {at} ({files})");
+        }
         written.left.iter().for_each(tell_stays);
         Ok(written)
     }
@@ -656,7 +659,7 @@ pub(crate) fn written<T>(
 pub(crate) struct Listed<'a, 's> {
     pub(crate) declared: Declared,
     project: &'a ProjectAt<'a>,
-    asking: &'a Snapshot<'s>,
+    pub(crate) asking: &'a Snapshot<'s>,
     from: Texts,
     recorded: BTreeMap<String, Recorded>,
 }
@@ -962,7 +965,7 @@ impl ProjectAt<'_> {
             self.takes_locks(asking, files, ran, &mut authored)?;
         }
         if !matches!(step, Step::Alone) {
-            self.newly_shown(asking, [was, committed], &mut authored)?;
+            self.newly_shown(asking, session, [was, committed], &mut authored)?;
         }
         authored.old_locks = self.old_locks(&in_commit, &authored)?;
         self.tells_to_commit(&mut authored);

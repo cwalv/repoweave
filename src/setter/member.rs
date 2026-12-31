@@ -1,6 +1,6 @@
 //! A member's files in the plan of a change to its role.
 
-use crate::manifest::{Manifest, ProjectName, RepoPath, Role};
+use crate::manifest::{Manifest, ProjectName, RepoEntry, RepoPath, Role};
 use crate::plan::{Bytes, Commit, Content, Draft};
 use crate::uncommitted::{Counting, JudgedCheckout};
 use crate::vcs::vcs_for;
@@ -36,13 +36,27 @@ pub(crate) fn settles_files(
         report.extend(held.map(|held| held.judge(vcs.as_ref())));
         report.into_result()?;
     }
-    let Some(store) = crate::whose::removal::store_at(vcs.as_ref(), &dir)? else {
+    has_its_role(draft, views, (&dir, project), entry)
+}
+
+/// [`settles_files`] of the checkout at `dir`, whatever is edited there: that stays
+/// writable.
+pub(crate) fn has_its_role(
+    draft: &mut Draft<Commit>,
+    views: &Views,
+    (dir, project): (&Path, &ProjectName),
+    entry: &RepoEntry,
+) -> anyhow::Result<()> {
+    let vcs = vcs_for(entry.vcs_type);
+    let store = crate::whose::removal::store_at(vcs.as_ref(), dir)?;
+    let Some(store) = store.filter(|_| !dir.is_symlink()) else {
         return Ok(());
     };
-    let held = crate::settle::role_held_beside(&dir, entry.role, Some(project));
-    draft.has_files(CheckoutAt(dir.clone()), store, crate::settle::bit_of(held));
-    let checkout = views.handle(vcs.as_ref(), &dir)?;
-    if let Some((record, text)) = crate::settle::settled_record(&checkout, &dir, held) {
+    let held = crate::settle::role_held_beside(dir, entry.role, Some(project));
+    let bit = crate::settle::bit_of(held);
+    draft.has_files(CheckoutAt(dir.to_path_buf()), store, bit);
+    let checkout = views.handle(vcs.as_ref(), dir)?;
+    if let Some((record, text)) = crate::settle::settled_record(&checkout, dir, held) {
         let text = Content::Text(Bytes(text.into_bytes()));
         draft.writes(record.for_a_plan(), Some(text));
     }

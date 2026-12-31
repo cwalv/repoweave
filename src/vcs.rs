@@ -2257,6 +2257,9 @@ pub enum CloneCheckout {
     /// The branch the remote names as its default, made from the remote's
     /// copy, with its files written.
     RemoteDefault,
+    /// The same, for a clone that is brought aside: no hook of the person's runs
+    /// after it, for it isn't in its place yet.
+    BroughtAside,
     /// A branch with no commit, and no file: the clone makes no local branch,
     /// so nothing stands to be moved when core brings the checkout onto the
     /// branch it belongs on.

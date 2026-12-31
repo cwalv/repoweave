@@ -5,6 +5,7 @@ use super::checkout::{InEach, ProjectAt, Texts, Turn};
 use super::lock;
 use super::off::Off;
 use super::tools::Failed;
+use crate::integration::SurfacedAuthor;
 use crate::manifest::Manifest;
 use crate::manifest_commit::OldLocks;
 use crate::owned_state::Generation;
@@ -294,15 +295,15 @@ impl ProjectAt<'_> {
     pub(crate) fn newly_shown(
         &self,
         asking: &Snapshot<'_>,
+        session: &WorkspaceSession,
         [was, committed]: [&Manifest; 2],
         authored: &mut Authored,
     ) -> anyhow::Result<()> {
-        use crate::activate::{authored_paths, owned_paths};
-        let before = owned_paths(self.root, self.project, was);
-        let written = authored_paths(self.root, self.project, committed);
-        let mut new = owned_paths(self.root, self.project, committed);
-        authored.shows_others = new != before;
-        new.retain(|path| !before.contains(path) && !written.contains(path));
+        let surfaced = |by| crate::activate::surfaced_by(session, self.project, by);
+        let (before, mut new) = (surfaced(was), surfaced(committed));
+        authored.shows_others = !new.keys().eq(before.keys());
+        new.retain(|path, by| *by != SurfacedAuthor::Integration && !before.contains_key(path));
+        let new: BTreeSet<String> = new.into_keys().collect();
         let links = self.links_among(&new)?;
         for path in new.difference(&links) {
             let file = self.at.0.join(native_relative(path));

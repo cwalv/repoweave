@@ -646,7 +646,7 @@ fn a_url_add_refused_over_a_malformed_setting_names_the_fix_before_the_remove() 
 }
 
 #[test]
-fn a_refused_url_add_in_a_workweave_names_its_worktree_and_its_clone() {
+fn a_refused_url_add_in_a_workweave_makes_no_checkout_and_names_its_clone() {
     let weave = Weave::new();
     let workweave = weave.workweave("feat");
     let beta_url = weave.origin("beta");
@@ -657,29 +657,18 @@ fn a_refused_url_add_in_a_workweave_names_its_worktree_and_its_clone() {
 
     let worktree = common::under(&workweave, &beta);
     let clone = common::under(&weave.ws, &beta);
-    assert!(worktree.join(".git").is_file() && clone.join(".git").is_dir());
+    assert!(!worktree.exists() && clone.join(".git").is_dir());
     assert!(
-        stderr.contains(&format!(
-            "kept the checkout it made at {}: once the cause below is fixed",
-            worktree.display()
-        )) && stderr.contains(&format!(
-            "`rwv member remove {beta} --delete` in this workweave"
-        )) && stderr.contains(&format!("kept the clone it made at {}", clone.display()))
+        stderr.contains(&format!("kept the clone it made at {}", clone.display()))
             && stderr.contains(&format!(
-                "`rwv member remove {beta} --delete` in the primary weave removes it once that \
-                 checkout is removed"
+                "`rwv member remove {beta} --delete` in the primary weave removes it"
             )),
         "{stderr}"
     );
 
     mend_cargo_toml(&workweave);
-    succeed(&["member", "remove", &beta, "--delete"], &workweave);
-    assert!(!worktree.exists());
     succeed(&["member", "remove", &beta, "--delete"], &weave.ws);
-    assert!(
-        !clone.exists(),
-        "the command named for the clone removes it once the worktree is gone"
-    );
+    assert!(!clone.exists(), "the named command removes what was named");
 }
 
 /// The branch a workweave's `remove --delete` deletes is one holding nothing
@@ -720,7 +709,7 @@ fn remove_delete_in_a_workweave_keeps_its_branch_when_it_holds_commits() {
 }
 
 #[test]
-fn a_refused_adopt_in_a_workweave_names_only_the_worktree_it_made() {
+fn a_refused_adopt_in_a_workweave_makes_no_checkout_and_names_nothing() {
     let weave = Weave::new();
     let workweave = weave.workweave("feat");
     let beta_url = weave.origin("beta");
@@ -736,13 +725,7 @@ fn a_refused_adopt_in_a_workweave_names_only_the_worktree_it_made() {
     let stderr = refused(&["member", "add", "--adopt", &beta], &workweave);
 
     let worktree = common::under(&workweave, &beta);
-    assert!(
-        stderr.contains(&format!(
-            "kept the checkout it made at {}",
-            worktree.display()
-        )),
-        "{stderr}"
-    );
+    assert!(!worktree.exists(), "{stderr}");
     assert!(
         !stderr.contains("kept the clone"),
         "the clone was there before the add; {stderr}"

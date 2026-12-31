@@ -143,6 +143,7 @@ pub mod alignment;
 pub mod backup;
 pub mod branch;
 pub mod branch_ref;
+pub(crate) mod brought;
 pub mod cause;
 pub mod check;
 pub mod cherry_pick;

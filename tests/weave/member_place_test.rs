@@ -12,7 +12,7 @@ use crate::common::cli::{self, refused};
 const OLD: &str = "local/acme/old";
 const NEW: &str = "local/acme/new";
 
-fn origin(tmp: &Path, name: &str) -> String {
+pub(super) fn origin(tmp: &Path, name: &str) -> String {
     let origin = common::under(tmp, &format!("origins/{name}.git"));
     std::fs::create_dir_all(origin.parent().unwrap()).unwrap();
     common::init_bare_repo_with_commit(&origin);
@@ -436,7 +436,7 @@ fn a_taken_remote_name_refuses_before_the_clone_moves() {
 const PROJECT: &str = "projects/demo";
 
 /// Each file below `dir` but what is in a `.git`, with its text.
-fn files_below(dir: &Path) -> Vec<(PathBuf, String)> {
+pub(super) fn files_below(dir: &Path) -> Vec<(PathBuf, String)> {
     let mut files = Vec::new();
     let mut folders = vec![dir.to_path_buf()];
     while let Some(folder) = folders.pop() {
@@ -456,19 +456,19 @@ fn files_below(dir: &Path) -> Vec<(PathBuf, String)> {
     files
 }
 
-fn write(at: PathBuf, text: &str) {
+pub(super) fn write(at: PathBuf, text: &str) {
     std::fs::create_dir_all(at.parent().unwrap()).unwrap();
     std::fs::write(at, text).unwrap();
 }
 
-fn commits_file(clone: &Path, text: &str) {
+pub(super) fn commits_file(clone: &Path, text: &str) {
     write(clone.join("both.txt"), text);
     common::git_in(clone, &["add", "both.txt"]);
     common::git_in(clone, &["commit", "-qm", text]);
 }
 
 /// Every object of the store of `repo`, as text.
-fn objects_of(repo: &Path) -> String {
+pub(super) fn objects_of(repo: &Path) -> String {
     let all = ["cat-file", "--batch-all-objects", "--batch"];
     let out = common::git().args(all).current_dir(repo).output().unwrap();
     assert!(out.status.success());
@@ -654,7 +654,7 @@ fn a_clone_that_no_move_leaves_whole_is_refused_by_name() {
 }
 
 #[cfg(unix)]
-fn hook(repo: &Path, name: &str, script: &str) {
+pub(super) fn hook(repo: &Path, name: &str, script: &str) {
     let hook = repo.join(".git/hooks").join(name);
     std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
     common::write_executable(&hook, format!("#!/bin/sh\n{script}\n"));

@@ -10,6 +10,7 @@ use crate::manifest::{RepoPath, RepoUrl, VcsType};
 use crate::path_spelling::{file_url_suggestion, is_absolute_spelling, mint_file_url};
 use crate::refusal::RefusalKind;
 use crate::vcs::{RemoteHandle, Vcs, VcsError};
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 /// A short name for a code host or directory that serves as the first path
@@ -444,6 +445,20 @@ impl CloneUrl {
         self.remote_key() == other.remote_key()
     }
 
+    /// `why` a command that was given the url failed, without its secret part.
+    pub(crate) fn unsaid_in(&self, why: anyhow::Error) -> anyhow::Error {
+        let shown = without_secret(&self.0);
+        if shown == self.0 {
+            return why;
+        }
+        let said = format!("{why:#}").replace(&self.0, &shown);
+        let hidden = shown
+            .split_once("***")
+            .and_then(|(before, after)| self.0.strip_prefix(before)?.strip_suffix(after));
+        let said = said.replace(hidden.unwrap_or(&self.0), "***");
+        crate::untokened!(EnvironmentPassthrough, "{said}")
+    }
+
     fn remote_key(&self) -> String {
         let s = self.0.trim().trim_end_matches('/');
         let body = if let Some(rest) = s.strip_prefix("git@") {
@@ -462,6 +477,24 @@ impl CloneUrl {
         body.trim_end_matches('/')
             .trim_end_matches(".git")
             .to_ascii_lowercase()
+    }
+}
+
+/// `url` with `***` for the part that may be a secret: the password of an ssh
+/// address, and all that stands before the `@` of any other.
+pub(crate) fn without_secret(url: &str) -> Cow<'_, str> {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.into();
+    };
+    let host = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let Some((user, _)) = host.rsplit_once('@') else {
+        return url.into();
+    };
+    let rest = &rest[user.len()..];
+    match (scheme.contains("ssh"), user.split_once(':')) {
+        (true, None) => url.into(),
+        (true, Some((name, _))) => format!("{scheme}://{name}:***{rest}").into(),
+        (false, _) => format!("{scheme}://***{rest}").into(),
     }
 }
 

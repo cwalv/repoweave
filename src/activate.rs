@@ -2314,6 +2314,16 @@ pub(crate) fn authored_paths(
         .collect()
 }
 
+/// What the integrations surface for `manifest`, and whose each of it is.
+pub(crate) fn surfaced_by(
+    session: &WorkspaceSession,
+    project: &ProjectName,
+    manifest: &Manifest,
+) -> std::collections::BTreeMap<String, SurfacedAuthor> {
+    let owned = compute_owned_set_in(session, project, manifest).into_iter();
+    owned.map(|(name, entry)| (name, entry.author)).collect()
+}
+
 /// The uncommitted versions of authored files a move of the project branch
 /// discarded, to be regenerated after it, and the restore point holding them.
 pub(crate) struct SetAside {

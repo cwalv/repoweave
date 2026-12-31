@@ -288,14 +288,11 @@ const ALLOWLIST: &[Allowed] = &[
         pattern: "remove_dir_all",
         count: 1,
         callers: &[],
-        justification: "AddLeftovers::refused, taking back a repository \
-            `rwv member add --new` created before it was refused: the bare upstream \
-            or the new member. Only a path recorded as Made::Repo, and \
-            recorded only after the add saw nothing there, so it holds \
-            nothing but what this add put in it: an empty bare repository, \
-            or a clone of one, or a fresh `git init`. Never reached once \
-            rwv.toml lists the member (a failed install hook leaves the \
-            member standing). Directories made to hold them are removed \
+        justification: "Created::taken_back, taking back the bare upstream \
+            that `rwv member add --new` made before it was refused. It is \
+            recorded only after the add saw no directory there, so it is an \
+            empty bare repository. Never reached once the member's clone \
+            stands in its place. Directories made to hold it are removed \
             with remove_dir, which refuses a non-empty one.",
     },
     Allowed {
