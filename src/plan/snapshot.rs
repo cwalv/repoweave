@@ -629,8 +629,7 @@ impl<'w> Snapshot<'w> {
         }
     }
 
-    /// Of a clone that is to have every text it's noted as asked only where one lacks
-    /// some.
+    /// It's noted as asked of a partial clone alone, for no other is to lack any.
     fn lacking(
         &self,
         store: &StoreAt,
