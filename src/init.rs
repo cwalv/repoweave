@@ -1,9 +1,9 @@
 //! Project initialization: `rwv init`.
 //!
-//! Creates a new project directory under `projects/`, runs `git init`,
-//! writes an empty `rwv.toml`, authors the integration files it implies,
-//! commits exactly those files as the project's first commit, and
-//! auto-activates the project. Optionally configures a git remote when
+//! Makes the project in a small weave of its own beside its place: `git init`,
+//! an empty `rwv.toml`, the integration files it implies, and the first commit,
+//! of exactly those files. A plan then puts it at `projects/<name>/`, whole, and
+//! the project is activated. Optionally configures a git remote when
 //! `--provider` is given.
 //!
 //! ## Empty-directory bootstrap
@@ -21,14 +21,18 @@
 //! Running `rwv init` in a non-empty, non-workspace directory is refused with
 //! a clear actionable error.
 
+use crate::brought::Brought;
 use crate::manifest::Manifest;
 use crate::refusal::{refusal, RefusalKind};
 use crate::registry::{builtin_registries, CloneUrl, RepoId};
 use crate::vcs::project_vcs;
+use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::workspace::{
-    create_identity_dir, enclosing_project, project_dir, projects_dir, require_workspace_or_empty,
-    warn_confusable_project_siblings, MintedDir, WorkspaceContext,
+    enclosing_project, project_dir, projects_dir, require_workspace_or_empty,
+    warn_confusable_project_siblings, WorkspaceContext,
 };
+use crate::writer::effects::Unwatched;
+use crate::writer::Typed;
 use anyhow::Context;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -107,13 +111,9 @@ fn refuse_inside_a_weave(cwd: &Path, operands: &str) -> anyhow::Result<()> {
 ///
 /// - Bootstraps a workspace skeleton if `cwd` is an empty directory.
 /// - Resolves the workspace root from `cwd`.
-/// - Creates `projects/{name}/`.
-/// - Runs `git init` in the new directory.
-/// - Writes an empty `rwv.toml` (`repositories: {}`).
-/// - If `provider` is given (e.g., `"github/owner"`), configures a git remote.
-/// - Authors the integration files the empty manifest implies, commits what
-///   it wrote, then activates the project (writes `.rwv-active` and surfaces
-///   them).
+/// - Makes the project aside, with a git remote if `provider` is given (e.g.,
+///   `"github/owner"`), and puts it at `projects/{name}/` once it is whole.
+/// - Activates the project (writes `.rwv-active` and surfaces its files).
 pub fn init(
     name: &crate::manifest::ProjectName,
     history: crate::manifest::History,
@@ -162,100 +162,50 @@ pub fn init(
             &project_dir,
         );
     }
-    // The collision check IS the creation: asking the filesystem to make the
-    // directory is what consults it about its own equivalence. A prior
-    // `exists()` test answers the same question one call earlier and then has
-    // to guess at the occupant, which is how git ends up naming the spelling
-    // that was asked for rather than the one that is there.
-    if let MintedDir::Occupied(occupant) = create_identity_dir(&project_dir)? {
+    if project_dir.symlink_metadata().is_ok() {
+        let stands = crate::workspace::describe_existing(&project_dir);
         if holds_a_repo_without_manifest(vcs.as_ref(), &project_dir) {
             crate::refuse!(
                 RefusalKind::ProjectDirOccupied,
-                "cannot create project '{name}': {}, a repository holding no rwv.toml. To \
+                "cannot create project '{name}': {stands}, a repository holding no rwv.toml. To \
                  make that repository the project, run `rwv init {name} --history {history} \
-                 --adopt-project-repo`; else choose another name.",
-                occupant.describe()
+                 --adopt-project-repo`; else choose another name."
             );
         }
         crate::refuse!(
             RefusalKind::ProjectDirOccupied,
-            "cannot create project '{name}': {}. Choose another name, or work \
-             in the project that is already there.",
-            occupant.describe()
+            "cannot create project '{name}': {stands}. Choose another name, or work \
+             in the project that is already there."
         );
     }
-    warn_confusable_project_siblings(ctx.primary_path(), name);
 
-    vcs.init_repo(&project_dir)
-        .with_context(|| format!("failed to create a repo in {}", project_dir.display()))?;
-
-    write_skeleton(&project_dir, history)?;
-
-    let declaration_file = match vcs.project(&project_dir)?.merge_driver() {
-        Some(driver) => driver
-            .declare(
-                &views.handle(vcs.as_ref(), &project_dir)?,
-                crate::vcs::DeclareIn::WorkingCopy,
-            )?
-            .map(|declared| declared.file),
-        None => None,
+    let aside = Brought::beside(&project_dir)
+        .with_context(|| format!("failed to make a folder beside {}", project_dir.display()))?;
+    let committed = made(vcs.as_ref(), &aside, name, history, remote_url.as_ref())
+        .with_context(|| format!("project '{name}' is not created, and nothing of it is left"))?;
+    let typed = Typed {
+        verb: "init".to_owned(),
+        args: typed_args(name, history, provider, activate),
+        workspace: ctx.primary_path().to_path_buf(),
+        kept_in: StoreAt(crate::git::store_path_in(&project_dir)),
+        takes_back: None,
+        goes_on_from: None,
     };
-    views.wrote_files(&project_dir);
-    crate::lock_driver::install(vcs.as_ref(), &project_dir).with_context(|| {
-        format!(
-            "failed to define the lock merge driver in {}",
-            project_dir.display()
-        )
+    let writer = crate::open_entries::writer(ctx.weave_root(), vcs.as_ref(), &Unwatched);
+    crate::setter::written(&writer, &typed, &|_, draft| {
+        let waits = crate::workspace::project_dir(aside.at(), name);
+        draft.puts_clone(waits, CheckoutAt(project_dir.clone()));
+        Ok(())
     })?;
+    drop(aside);
 
-    if let Some(url) = remote_url {
-        let remote =
-            crate::url_remote::ensure(vcs.as_ref(), views, name, "init", &project_dir, &url)
-                .with_context(|| {
-                    format!("failed to add the remote in {}", project_dir.display())
-                })?;
-        vcs.project(&project_dir)
-            .and_then(|project| project.record_url_remote(&vcs.open_store(&project_dir)?, &remote))
-            .with_context(|| {
-                format!(
-                    "failed to record the url remote in {}",
-                    project_dir.display()
-                )
-            })?;
-    }
-
-    record_trunk(vcs.as_ref(), views, name, &project_dir)?;
-    crate::alignment::record(views, ctx.primary_path(), name)?;
-
+    warn_confusable_project_siblings(ctx.primary_path(), name);
     eprintln!(
         "Initialized project '{}' at {}",
         name,
         project_dir.display()
     );
-
-    crate::activate::author_integration_files(ctx.primary_path(), name)?;
-    let manifest = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
-    let mut written: BTreeSet<PathBuf> =
-        crate::activate::owned_paths(ctx.primary_path(), name, &manifest)
-            .into_iter()
-            .map(PathBuf::from)
-            .collect();
-    written.insert(PathBuf::from(Manifest::FILE_NAME));
-    written.insert(write_first_lock(
-        views,
-        ctx.primary_path(),
-        &project_dir,
-        &manifest,
-    )?);
-    written.extend(declaration_file);
-    views.wrote_files(&project_dir);
-    commit_written(
-        vcs.as_ref(),
-        views,
-        &project_dir,
-        &written,
-        &format!("init {name}"),
-    )?;
+    tell_committed(&committed);
     let select = if activate {
         let skipped = crate::activate::activate_unless_active(
             views,
@@ -280,6 +230,48 @@ pub fn init(
     );
 
     Ok(())
+}
+
+fn typed_args(
+    name: &crate::manifest::ProjectName,
+    history: crate::manifest::History,
+    provider: Option<&str>,
+    activate: bool,
+) -> Vec<String> {
+    let mut args = vec![
+        name.to_string(),
+        "--history".to_owned(),
+        history.to_string(),
+    ];
+    args.extend(provider.map(|provider| format!("--provider={provider}")));
+    args.extend((!activate).then(|| "--no-activate".to_owned()));
+    args
+}
+
+/// Make the project in the weave at `aside`, up to its first commit, and answer
+/// the paths in that.
+fn made(
+    vcs: &dyn crate::vcs::Vcs,
+    aside: &Brought,
+    name: &crate::manifest::ProjectName,
+    history: crate::manifest::History,
+    remote: Option<&CloneUrl>,
+) -> anyhow::Result<Vec<String>> {
+    let (root, views) = (aside.at(), aside.views());
+    let dir = &project_dir(root, name);
+    std::fs::create_dir_all(dir)?;
+    vcs.init_repo(dir)?;
+    if let Some(url) = remote {
+        let remote = crate::url_remote::ensure(vcs, views, name, "init", dir, url)?;
+        let store = vcs.open_store(dir)?;
+        vcs.project(dir)?.record_url_remote(&store, &remote)?;
+    }
+    let message = format!("init {name}");
+    let committed = make_repo_a_project(vcs, views, history, root, name, dir, &message)?;
+    crate::branch::record_trunk(vcs, views, name, dir)?;
+    crate::lock_driver::install(vcs, dir)?;
+    crate::alignment::record(views, root, name)?;
+    Ok(committed)
 }
 
 /// Whether `dir` is a repository that holds no `rwv.toml`: one
@@ -317,7 +309,7 @@ fn adopt(
     }
     refuse_newer_lock(name, project_dir)?;
     judge_commit_identity(vcs, crate::vcs::CommitIn::Repo(project_dir))?;
-    make_repo_a_project(
+    let committed = make_repo_a_project(
         vcs,
         views,
         history,
@@ -326,6 +318,7 @@ fn adopt(
         project_dir,
         &format!("init {name} --adopt-project-repo"),
     )?;
+    tell_committed(&committed);
     record_trunk(vcs, views, name, project_dir)?;
     crate::lock_driver::install(vcs, project_dir).with_context(|| {
         format!(
@@ -383,7 +376,7 @@ pub(crate) fn judge_commit_identity(
 /// Make the repo at `project_dir`, which holds no `rwv.toml`, a project:
 /// write the skeleton `rwv.toml` and the lock driver's attribute line, author
 /// the integration files the empty manifest implies as `rwv init` does, and
-/// commit those and nothing else.
+/// commit those and nothing else. The paths in the commit are given back.
 pub(crate) fn make_repo_a_project(
     vcs: &dyn crate::vcs::Vcs,
     views: &crate::views::Views,
@@ -392,7 +385,7 @@ pub(crate) fn make_repo_a_project(
     name: &crate::manifest::ProjectName,
     project_dir: &Path,
     message: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<String>> {
     write_skeleton(project_dir, history)?;
     let mut written = BTreeSet::from([PathBuf::from(Manifest::FILE_NAME)]);
     if let Some(driver) = vcs.project(project_dir)?.merge_driver() {
@@ -446,14 +439,14 @@ fn write_first_lock(
 }
 
 /// Commit `written` (relative to `project_dir`) and nothing else, as far as
-/// each still differs from the committed tree.
+/// each still differs from the committed tree, and answer those that did.
 fn commit_written(
     vcs: &dyn crate::vcs::Vcs,
     views: &crate::views::Views,
     project_dir: &Path,
     written: &BTreeSet<PathBuf>,
     message: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<String>> {
     let dirty: BTreeSet<PathBuf> = views
         .checkout(vcs, project_dir)
         .map(|view| view.reported_paths())
@@ -466,7 +459,7 @@ fn commit_written(
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
     if paths.is_empty() {
-        return Ok(());
+        return Ok(paths);
     }
     let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
     let committed = views
@@ -483,19 +476,15 @@ fn commit_written(
                 &crate::repin::Naming::Unnamed,
             )
         });
-    match committed {
-        Ok(true) => {
-            eprintln!("Committed {}", paths.join(", "));
-            Ok(())
-        }
-        Ok(false) => Ok(()),
-        Err(refused) => Err(refused.context(format!(
-            "the commit was refused: {} {} written in {} and not committed, and the project \
-             is not activated",
-            paths.join(", "),
-            if paths.len() == 1 { "is" } else { "are" },
-            project_dir.display()
-        ))),
+    match committed.context("the commit was refused")? {
+        true => Ok(paths),
+        false => Ok(Vec::new()),
+    }
+}
+
+pub(crate) fn tell_committed(paths: &[String]) {
+    if !paths.is_empty() {
+        eprintln!("Committed {}", paths.join(", "));
     }
 }
 

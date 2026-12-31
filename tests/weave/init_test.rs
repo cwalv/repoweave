@@ -1000,6 +1000,81 @@ fn a_rerun_init_refuses_and_makes_no_second_commit() {
     assert_eq!(commit_count(&project), "1");
 }
 
+/// A `core.hooksPath` whose one hook is `name`, running `script`.
+#[cfg(unix)]
+fn hooks_with(tmp: &Path, name: &str, script: &str) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let hooks = tmp.join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join(name);
+    std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    hooks.display().to_string()
+}
+
+#[cfg(unix)]
+#[test]
+fn an_init_whose_commit_a_hook_refuses_leaves_nothing_of_the_project() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_empty_workspace(tmp.path());
+    let before = tree(&ws);
+    let hooks = hooks_with(tmp.path(), "pre-commit", "echo not today >&2; exit 1");
+
+    let out = rwv()
+        .args(["init", "refused", "--history", "linear"])
+        .current_dir(&ws)
+        .envs(common::git_config_env(&[("core.hooksPath", &hooks)]))
+        .output()
+        .unwrap();
+
+    let stderr = stderr_of(&out);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(stderr.contains("not today"), "{stderr}");
+    assert!(stderr.contains("nothing of it is left"), "{stderr}");
+    assert_eq!(tree(&ws), before);
+    common::cli::succeed(&["init", "refused", "--history", "linear"], &ws);
+}
+
+/// The project is made in another folder than the one it stands in then.
+#[test]
+fn nothing_in_a_new_project_names_the_folder_it_was_made_in() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_empty_workspace(tmp.path());
+
+    common::cli::succeed(&["init", "org/app", "--history", "linear"], &ws);
+
+    let project = ws.join("projects/org/app");
+    let all = tree(&ws);
+    let aside = |path: &std::path::PathBuf| path.to_string_lossy().contains(".rwv-brought-");
+    assert!(!all.iter().any(aside), "{all:?}");
+    let files = tree(&project);
+    let files = files.iter().map(|path| project.join(path));
+    let files: Vec<_> = files.filter(|path| path.is_file()).collect();
+    assert!(files.contains(&project.join(".git/config")), "{files:?}");
+    for file in files {
+        let text = std::fs::read(&file).unwrap();
+        let text = String::from_utf8_lossy(&text);
+        assert!(!text.contains("rwv-brought"), "{}: {text}", file.display());
+    }
+}
+
+#[cfg(feature = "test-pause")]
+#[test]
+fn an_init_killed_before_its_project_is_whole_leaves_no_project_and_the_same_line_makes_it() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_empty_workspace(tmp.path());
+    let line = ["init", "cut", "--history", "linear"];
+    let mut cmd = common::rwv_std();
+    cmd.args(line).current_dir(&ws);
+
+    let held = common::pause::Paused::spawn(cmd, "records-write", &tmp.path().join("pause"));
+    held.unwrap_or_else(|e| panic!("{e}")).kill();
+
+    assert!(!ws.join("projects/cut").exists());
+    common::cli::succeed(&line, &ws);
+    assert_eq!(commit_count(&ws.join("projects/cut")), "1");
+}
+
 #[test]
 fn init_without_a_commit_identity_refuses_before_writing_anything() {
     let tmp = common::tempdir().unwrap();

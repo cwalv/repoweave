@@ -444,6 +444,16 @@ edits stay out of the commit either way.
   the output says so. In a project repo on no branch the change is committed there, and
   the output says that no branch leads to that commit.
 
+### Changed: `rwv init` makes a project whole or not at all
+
+`rwv init` wrote its files into `projects/<name>/` one after another, and a commit hook that
+refused, or a kill in the middle, left a project without its commit there. The same line was
+then refused, for the folder stood. Now the project is made in a hidden folder beside its
+place and moved there once it is whole. Where something fails or a hook refuses, nothing of
+it is left, and the same line makes it. A kill leaves the hidden folder. A commit hook of
+yours runs in that folder, so one that prints or checks its path sees another than
+`projects/<name>/`.
+
 ### Changed: a `post-commit` hook of the project repo runs once a setting is written whole
 
 `rwv branch set-history`, `rwv integration`, `rwv member set-recurse-submodules` and `rwv

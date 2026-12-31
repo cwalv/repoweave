@@ -43,8 +43,9 @@ a new one. A name inside an existing project's directory refuses
    disk.
 2. Bootstraps the workspace skeleton if CWD is empty.
 3. Resolves the weave root from CWD.
-4. Creates `projects/<name>/`.
-5. Initializes a repository in the new directory (for git, `git init`).
+4. Makes a hidden folder beside `projects/<name>/` and does steps 5 to 10 in
+   it, the commit hooks of step 10 included.
+5. Initializes a repository there (for git, `git init`).
 6. Writes a skeletal `rwv.toml`: a bare `[repositories]` table and the
    top-level `history` `--history` names.
 7. Sets up the lock merge driver: `rwv.lock merge=rwv-lock` in
@@ -54,13 +55,13 @@ a new one. A name inside an existing project's directory refuses
 8. If `--provider` is given, adds a git remote using the registry's clone URL
    pattern and records it as the project repo's url remote, the remote `rwv
    push` publishes the project repo to.
-9. Authors the integration files the empty manifest implies into
-   `projects/<name>/`, and writes the `rwv.lock` of a project with no
+9. Authors the integration files the empty manifest implies, and writes the `rwv.lock` of a project with no
    members, so the project is never without one.
 10. Commits `rwv.toml`, `rwv.lock`, `.gitattributes` and the authored
     integration files as the project repo's first commit, and nothing else. It
     does not push.
-11. Activates the project (writes `.rwv-active`, surfaces symlinks) when no
+11. Puts the project at `projects/<name>/`, whole.
+12. Activates the project (writes `.rwv-active`, surfaces symlinks) when no
     project is active. Where one is, it prints `rwv init: skipping
     auto-activate (project '<active>' already active)` with `rwv activate
     <name>` as the command that selects the new one, and leaves `.rwv-active`
@@ -68,9 +69,10 @@ a new one. A name inside an existing project's directory refuses
     next step instead.
 
 Before anything is written, `init` refuses when no commit author is
-configured, naming the setting. A commit refused after the files are written
-(a commit hook that declines it) names the files left uncommitted, and the
-project is not activated.
+configured, naming the setting. Where a step before the 11th fails, a commit
+hook that declines the commit included, nothing of the project is left. An
+`init` that is killed there leaves no project either, and the same line makes
+it.
 
 ## Invocation
 

@@ -247,7 +247,7 @@ pub fn run_clone(
             );
         }
         (false, Some(history)) => {
-            crate::init::make_repo_a_project(
+            let committed = crate::init::make_repo_a_project(
                 project_vcs.as_ref(),
                 views,
                 history,
@@ -255,7 +255,13 @@ pub fn run_clone(
                 &name,
                 &project_dir,
                 &format!("clone --init-manifest {source}"),
-            )?;
+            );
+            crate::init::tell_committed(&committed.with_context(|| {
+                format!(
+                    "what rwv wrote in {} is not committed, and the project is not activated",
+                    project_dir.display()
+                )
+            })?);
         }
     }
 
