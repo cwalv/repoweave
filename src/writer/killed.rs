@@ -418,7 +418,7 @@ mod tests {
             let mut changes = plan_named(&weave, plan).changes().to_vec();
             // Its commit has the second it was made in, which is another for the child.
             changes.retain(|change| {
-                !matches!(change, Change::Ref(it) if matches!(it.at, RefAt::RestorePoint { .. }))
+                !matches!(change, Change::Ref(it) if matches!(it.at, crate::whose::change::RefAt::RestorePoint { .. }))
             });
             Self {
                 changes,
