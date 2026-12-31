@@ -455,7 +455,10 @@ impl CloneUrl {
         let hidden = shown
             .split_once("***")
             .and_then(|(before, after)| self.0.strip_prefix(before)?.strip_suffix(after));
-        let said = said.replace(hidden.unwrap_or(&self.0), "***");
+        let hidden = hidden.unwrap_or(&self.0);
+        let user = hidden.split(':').next().unwrap_or(hidden);
+        let said = said.replace(hidden, "***");
+        let said = said.replace(&format!("//{user}@"), "//***@");
         crate::untokened!(EnvironmentPassthrough, "{said}")
     }
 
@@ -842,6 +845,43 @@ mod tests {
     // -----------------------------------------------------------------------
     // DomainRegistry::matches edge cases
     // -----------------------------------------------------------------------
+
+    #[test]
+    fn an_address_is_shown_without_what_is_secret_in_it() {
+        for (url, shown) in [
+            ("https://me:pw@host/a/b.git", "https://***@host/a/b.git"),
+            ("https://token@host/a", "https://***@host/a"),
+            ("https://me:p@w@host/a", "https://***@host/a"),
+            ("ssh://me:pw@host/a", "ssh://me:***@host/a"),
+            ("ssh://git@host/a", "ssh://git@host/a"),
+            ("git@host:a/b.git", "git@host:a/b.git"),
+            ("https://host/a@b", "https://host/a@b"),
+            ("https://host?x=a@b", "https://host?x=a@b"),
+            ("a/b", "a/b"),
+        ] {
+            assert_eq!(without_secret(url), shown, "{url}");
+        }
+    }
+
+    #[test]
+    fn what_git_says_of_an_address_is_told_without_its_secret() {
+        let url: RepoUrl = "https://me:pw@host/a/b.git".parse().unwrap();
+        let url = resolve_to_clone_info(&url).unwrap().url;
+        for (said, told) in [
+            (
+                "no 'https://me:pw@host/a/b.git/'",
+                "no 'https://***@host/a/b.git/'",
+            ),
+            (
+                "no password for 'https://me@host'",
+                "no password for 'https://***@host'",
+            ),
+            ("no me at all", "no me at all"),
+        ] {
+            let why = url.unsaid_in(anyhow::anyhow!("{said}"));
+            assert_eq!(why.to_string(), told);
+        }
+    }
 
     #[test]
     fn domain_matches_https_trailing_slash() {

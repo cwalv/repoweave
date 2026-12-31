@@ -455,6 +455,12 @@ impl<'a> Adding<'a> {
         crate::settle::settle(self.vcs.as_ref(), brought.at(), held).map(drop)
     }
 
+    fn is_listed_now(&self) -> bool {
+        let dir = project_dir(self.ctx.active_path(), &self.project);
+        Manifest::from_path(&dir.join(Manifest::FILE_NAME))
+            .is_ok_and(|manifest| manifest.contains_repo(&self.member))
+    }
+
     /// Where the clone stands now, `None` where there is none.
     fn stands(&self, brought: Option<&Brought>) -> Option<PathBuf> {
         match brought {
@@ -1958,10 +1964,12 @@ pub fn run_add_new(
         };
         adding.adds(brought.as_ref(), Some(&new))
     });
-    added.map_err(|why| match !stands && place.exists() {
-        true => why,
-        false => created.taken_back(why),
-    })
+    added.map_err(
+        |why| match !stands && place.exists() || adding.is_listed_now() {
+            true => why,
+            false => created.taken_back(vcs, why),
+        },
+    )
 }
 
 fn refuse_root_of_upstream(ctx: &WorkspaceContext, bare: &Path) -> anyhow::Result<()> {
@@ -1993,7 +2001,7 @@ fn refuse_root_of_upstream(ctx: &WorkspaceContext, bare: &Path) -> anyhow::Resul
 }
 
 /// The upstream that a creation made outside the weave, with the folders made for
-/// it, the outermost first. Nothing was pushed to it before the member stands.
+/// it, the outermost first.
 #[derive(Default)]
 struct Created {
     folders: Vec<PathBuf>,
@@ -2013,13 +2021,19 @@ impl Created {
             .with_context(|| format!("failed to init bare upstream at {}", bare.display()))
     }
 
-    /// `why` nothing was added, once what was made for it is gone again.
-    fn taken_back(self, why: anyhow::Error) -> anyhow::Error {
+    /// `why` nothing was added, once what was made for it is gone again, but for an
+    /// upstream that somebody pushed to meanwhile.
+    fn taken_back(self, vcs: &dyn Vcs, why: anyhow::Error) -> anyhow::Error {
         let gone = self.bare.filter(|bare| bare.exists()).map(|bare| {
             let said = bare.display().to_string();
-            match std::fs::remove_dir_all(&bare) {
-                Ok(()) => format!("it removed {said}, which it had created"),
-                Err(e) => format!("{said} was created by it and could not be removed ({e:#})"),
+            let is_empty = Views::new().store(vcs, &bare);
+            match is_empty.map(|store| store.branch_tips().is_empty()) {
+                Ok(true) => match std::fs::remove_dir_all(&bare) {
+                    Ok(()) => format!("it removed {said}, which it had created"),
+                    Err(e) => format!("{said} was created by it and could not be removed ({e:#})"),
+                },
+                Ok(false) => format!("{said}, which it had created, stays: it has commits by now"),
+                Err(e) => format!("{said}, which it had created, stays: it can't be read ({e:#})"),
             }
         });
         for folder in self.folders.iter().rev() {

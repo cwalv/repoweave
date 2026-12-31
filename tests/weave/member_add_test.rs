@@ -361,6 +361,38 @@ fn new_leaves_no_upstream_and_no_clone_where_it_is_refused() {
     assert!(!common::under(&weave.ws, "local/acme").exists());
 }
 
+/// What somebody pushed to the upstream before it was refused stays.
+#[cfg(unix)]
+#[test]
+fn new_leaves_an_upstream_that_has_commits_by_the_time_it_is_refused() {
+    let weave = Weave::new();
+    let upstreams = weave.tmp.path().join("upstreams");
+    std::fs::create_dir(&upstreams).unwrap();
+    let theirs = weave.clones_by_hand();
+    let moved = weave.tmp.path().join("theirs");
+    std::fs::rename(&theirs, &moved).unwrap();
+    let bare = upstreams.join("acme/lib");
+    let path = stands_in_for(
+        &weave.tmp.path().join("bin"),
+        "git",
+        &format!(
+            "case \" $* \" in *\" clone \"*)\n  cd '{}' && PATH=\"${{PATH#*:}}\" git push -q '{}' \
+             HEAD:main\n  exit 1;;\nesac",
+            moved.display(),
+            bare.display()
+        ),
+    );
+    let root = format!("root={}", upstreams.display());
+    let args = ["member", "add", LIB, "--new", "--param", &root];
+
+    let out = run_with_path(&args, &weave.ws, &path);
+
+    assert_eq!(out.status.code(), Some(1), "{}", cli::describe(&out));
+    assert!(said(&out).contains("has commits by now"), "{}", said(&out));
+    let there = common::git_in(&bare, &["rev-parse", "main"]);
+    assert_eq!(there, common::git_in(&moved, &["rev-parse", "HEAD"]));
+}
+
 /// Until the clone is in its place no hook of the person's runs after its checkout.
 #[cfg(unix)]
 #[test]
