@@ -66,6 +66,7 @@ mod restore_backup;
 mod restore_plan_tests;
 mod rwv_ref;
 mod scratch;
+mod stopped;
 mod store_view;
 mod submodules;
 mod topology;

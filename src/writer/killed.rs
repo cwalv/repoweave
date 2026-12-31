@@ -28,6 +28,7 @@ mod tests {
     mod index_alone;
     mod kept_out;
     mod laid;
+    mod led_back;
     mod line_endings;
     mod locks;
     mod lone;
@@ -80,6 +81,7 @@ mod tests {
     const BYTES: &str = "bytes";
     const WITH_BITS: &str = "with bits";
     const SWITCHED: &str = "switched ";
+    const LED_BACK: &str = "led back ";
     const DRIFTED: &str = "drifted to ";
     const LOCKED: &str = "locked";
     const MOVES: &str = "a clone and a checkout move";
@@ -361,6 +363,9 @@ mod tests {
         if let Some(way) = name.strip_prefix(SWITCHED) {
             return switched::tests::plan(weave, way);
         }
+        if name.starts_with(LED_BACK) {
+            return led_back::tests::plan(weave, name);
+        }
         if name == LONE {
             return weave.plan(|draft| {
                 weave.sample(&[Kind::Checkout], draft);
@@ -612,7 +617,7 @@ mod tests {
                     BYTES,
                 ]
                 .contains(&self.plan.as_str())
-                    || [DRIFTED, SWITCHED]
+                    || [DRIFTED, SWITCHED, LED_BACK]
                         .iter()
                         .any(|of| self.plan.starts_with(of));
                 let has = |kind| self.changes.iter().any(|it| Kind::of(it) == kind);
@@ -630,6 +635,9 @@ mod tests {
                         FOLLOWS => goes(["straight", FOLLOWS]),
                         plan if plan.starts_with(SWITCHED) => {
                             switched::tests::goes_and_comes(&self.weave, plan)
+                        }
+                        plan if plan.starts_with(LED_BACK) => {
+                            led_back::tests::goes_and_comes(&self.weave, plan)
                         }
                         plan if plan.starts_with(DRIFTED) => goes(["moved", "new"]),
                         _ if has_bits => self.weave.turns_write_bits(),
@@ -715,6 +723,9 @@ mod tests {
             }
             if self.plan == SUBMODULES {
                 submodules::tests::are_untouched(&self.weave, at);
+            }
+            if self.plan.starts_with(LED_BACK) {
+                led_back::tests::is_at(&self.weave, &self.plan, side, at);
             }
             if self.plan == FOLDERS {
                 folders::tests::are_at(&self.weave, side, at);
@@ -949,17 +960,17 @@ mod tests {
 
     #[test]
     fn what_a_person_stopped_goes_back_though_it_is_killed_on_the_way() {
-        in_files(|template| stopped_everywhere(template, Kind::ALL));
+        in_files(|template| stopped_everywhere(template, &name_of(Kind::ALL)));
     }
 
     /// The first effect after the stop is the one that has the entry say so.
-    fn stopped_everywhere(template: &Weave, kinds: &[Kind]) {
+    fn stopped_everywhere(template: &Weave, plan: &str) {
         let mut most = 0;
         for asked in 1.. {
             let through = AtomicUsize::new(0);
             let stopped = until_through(|n| {
                 let dir = crate::tempdir().unwrap();
-                let mut case = Case::new(template, dir.path(), kinds, Dies::Rwv);
+                let mut case = Case::of(template, dir.path(), plan, Dies::Rwv);
                 case.asked = asked;
                 let at = format!("stopped at question {asked}, effect {n} since");
                 if !case.killed(Deed::Stopped, n) {
@@ -967,8 +978,11 @@ mod tests {
                     through.fetch_add(usize::from(went_on == "true"), Ordering::SeqCst);
                     return false;
                 }
+                // What clears an entry-less rest out of a stopped checkout leads it back.
+                let is_led = plan.starts_with(LED_BACK) && case.weave.entry_files().is_empty();
                 case.the_next_command_ends_it(&at);
                 match n {
+                    _ if is_led => case.all_are(&case.sides()[0], &at),
                     1 => case.all_are(&case.sides()[0], &at),
                     _ => case.all_are(&Side::From, &at),
                 }

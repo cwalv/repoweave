@@ -309,7 +309,7 @@ fn is_absent(e: &std::io::Error) -> bool {
 }
 
 /// The text of a file, `None` only where no such file stands.
-fn text_of(path: &Path) -> Result<Option<String>, VcsError> {
+pub(super) fn text_of(path: &Path) -> Result<Option<String>, VcsError> {
     let unread = |e| std::io::Error::new(ErrorKind::InvalidData, e);
     let text = bytes_of(path)?.map(String::from_utf8).transpose();
     text.map_err(|e| read_failed(path)(unread(e)))

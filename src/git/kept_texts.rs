@@ -5,8 +5,8 @@ use super::records::failed;
 use super::{listed_fields, GitVcs, Scratch};
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    Annotation, BackupName, CheckoutView, CommitId, KeepsTexts, OnDisk, Paths, Stands, TreeId,
-    VcsError,
+    Annotation, BackupName, CheckoutView, CommitId, InTheMiddle, KeepsTexts, OnDisk, Paths, Stands,
+    Tracked, TreeId, VcsError,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use std::collections::{BTreeMap, BTreeSet};
@@ -99,6 +99,37 @@ impl KeepsTexts for GitVcs {
         }
     }
 
+    fn keep_as_it_stands(
+        &self,
+        at: &CheckoutAt,
+        paths: &BTreeSet<TreePath>,
+    ) -> Result<InTheMiddle, VcsError> {
+        let noted = entries_in(&at.0, None)?;
+        let in_conflict = noted.iter().filter(|(_, noted)| noted.stages.is_some());
+        let mut paths = paths.clone();
+        paths.extend(in_conflict.map(|(path, _)| path.clone()));
+        let is_a_file = |path: &TreePath| {
+            let at = path.on_disk().map(|path| at.0.join(path));
+            at.is_ok_and(|at| at.symlink_metadata().is_ok_and(|there| !there.is_dir()))
+        };
+        let there = paths.iter().filter(|path| is_a_file(path)).cloned();
+        let mut files = files_kept(at, &there.collect())?;
+        let (mut stand, mut in_conflict) = InTheMiddle::default();
+        for path in paths {
+            let file = files.remove(&path);
+            let noted = noted.get(&path);
+            match noted.and_then(|noted| noted.stages.clone()) {
+                Some(stages) => drop(in_conflict.insert(path, (stages, file))),
+                None => {
+                    let index = noted.and_then(|noted| noted.entry.clone());
+                    let file = file.map(OnDisk::Recorded);
+                    stand.insert(path, Stands { index, file });
+                }
+            }
+        }
+        Ok((stand, in_conflict))
+    }
+
     fn keep_state(
         &self,
         at: &CheckoutAt,
@@ -132,25 +163,32 @@ fn each_kept(
     paths: &BTreeSet<TreePath>,
     noted: &BTreeMap<TreePath, Noted>,
 ) -> Result<BTreeMap<TreePath, Stands>, VcsError> {
+    let files = files_kept(at, paths)?;
+    let stands = |path: &TreePath| {
+        let file = files.get(path).cloned().map(OnDisk::Recorded);
+        let index = noted.get(path).and_then(|noted| noted.entry.clone());
+        (path.clone(), Stands { index, file })
+    };
+    Ok(paths.iter().map(stands).collect())
+}
+
+/// The files at `paths` that are there, with their texts kept.
+fn files_kept(
+    at: &CheckoutAt,
+    paths: &BTreeSet<TreePath>,
+) -> Result<BTreeMap<TreePath, Tracked>, VcsError> {
     if paths.is_empty() {
         return Ok(BTreeMap::new());
     }
     let scratch = Scratch::take(&at.0)?;
-    let index = scratch.path("files-below");
+    let index = scratch.path("files-of-a-checkout");
     let index = Path::new(&index);
-    let named = listed(paths.iter());
     let args = ["update-index", "--add", "--remove", "-z", "--stdin"];
-    in_index(&args, &at.0, &named, index)?;
-    let files = entries_in(&at.0, Some(index))?;
-    let entry = |of: &BTreeMap<_, Noted>, path: &TreePath| {
-        of.get(path).and_then(|noted| noted.entry.clone())
-    };
-    let stands = |path: &TreePath| {
-        let file = entry(&files, path).map(OnDisk::Recorded);
-        let index = entry(noted, path);
-        (path.clone(), Stands { index, file })
-    };
-    Ok(paths.iter().map(stands).collect())
+    in_index(&args, &at.0, &listed(paths.iter()), index)?;
+    let files = entries_in(&at.0, Some(index))?.into_iter();
+    Ok(files
+        .filter_map(|(path, noted)| Some((path, noted.entry?)))
+        .collect())
 }
 
 #[cfg(all(test, unix))]

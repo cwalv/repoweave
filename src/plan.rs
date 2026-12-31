@@ -3,6 +3,7 @@
 //! prints and compares, and one in which nothing is open reverses.
 
 pub mod afterwards;
+pub mod back;
 pub mod bits;
 pub mod clones;
 pub mod linked;
@@ -13,8 +14,8 @@ pub mod snapshot;
 use crate::state_file::OwnFile;
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    CommitId, Files, FilesOnDisk, OnCommit, OnDisk, Place, Places, Stages, Stands, SubmoduleAt,
-    Tracked, TreeId, WriteBit,
+    CommitId, Files, FilesOnDisk, OnCommit, OnDisk, Place, Places, Stages, Stands, Stop,
+    SubmoduleAt, Tracked, TreeId, WriteBit,
 };
 use crate::whose::change::{
     BranchAt, CheckoutAt, ConfigAt, EntryAt, LineAt, PathAt, RecordAt, RefAt, RegionAt,
@@ -243,6 +244,9 @@ pub struct OfCheckout<C = CommitId> {
     /// How the files are that it brings. One that comes back from aside in the
     /// same run is as it was.
     pub(crate) bit: WriteBit,
+    /// What the VCS has stopped in it, which is gone once all else is written. No plan
+    /// brings that back.
+    pub(crate) ends: Option<Stop>,
 }
 
 impl<C> OfCheckout<C> {
@@ -253,6 +257,7 @@ impl<C> OfCheckout<C> {
             head: self.head.reversed(),
             paths: self.paths.into_iter().map(turned).collect(),
             bit: self.bit,
+            ends: None,
         }
     }
 
@@ -378,6 +383,11 @@ pub struct Otherwise {
     /// is in the file, and in the index too where it's staged. Both texts are
     /// whole, and nothing is merged into them.
     pub comes_to: BTreeMap<TreePath, Stands>,
+    /// What stands there now and is in conflict in the index, with the text of its
+    /// file.
+    pub in_conflict: BTreeMap<TreePath, (Stages, Option<Tracked>)>,
+    /// What the VCS has stopped in the checkout, which is to be gone in the end.
+    pub ends: Option<Stop>,
 }
 
 impl Otherwise {
@@ -400,6 +410,13 @@ impl Otherwise {
                 false => Ok(sides.map(|index| Place::Named(Stands { index, file: None }))),
             };
         }
+        // Of one that git took in and that isn't committed the folder stays as it is.
+        let staged = self.taken_up.get(path).and_then(|is| is.index.as_ref());
+        let is_staged = !self.comes_to.contains_key(path) && staged.is_some_and(is_submodule);
+        let (sides, is_named) = match is_staged {
+            true => ([staged.cloned(), sides[1].clone()], false),
+            false => (sides, is_named),
+        };
         if sides.iter().flatten().any(is_submodule) && !is_named {
             let placed = |side| match side {
                 Some(file) if !is_submodule(&file) => Place::Committed(Some(file)),
@@ -412,13 +429,17 @@ impl Otherwise {
             Some(is) => Place::Named(is),
             None => Place::Committed(committed),
         };
-        let comes_to_be_in_conflict_alone = !self.taken_up.contains_key(path);
-        let from = named(self.taken_up.get(path).cloned(), from);
+        let comes_to_be_in_conflict_alone =
+            !self.taken_up.contains_key(path) && !self.in_conflict.contains_key(path);
+        let from = match self.in_conflict.get(path).cloned() {
+            Some((stages, file)) => Place::InConflict { file, stages },
+            None => named(self.taken_up.get(path).cloned(), from),
+        };
         let stages = self.conflicts.get(path);
         let to = match (stages, to) {
             (None, to) => named(self.comes_to.get(path).cloned(), to),
             (Some(stages), Some(file)) => Place::InConflict {
-                file,
+                file: Some(file),
                 stages: stages.clone(),
             },
             (Some(_), None) => {
@@ -442,10 +463,17 @@ impl Otherwise {
         Ok(places)
     }
 
+    /// Whether it's for a checkout that a person is led back from the middle of
+    /// something in.
+    fn leads_back(&self) -> bool {
+        self.ends.is_some() || !self.in_conflict.is_empty()
+    }
+
     fn names(&self, path: &TreePath) -> bool {
         self.conflicts.contains_key(path)
             || self.taken_up.contains_key(path)
             || self.comes_to.contains_key(path)
+            || self.in_conflict.contains_key(path)
     }
 
     /// Every text it names.
@@ -453,7 +481,10 @@ impl Otherwise {
         let named = self.taken_up.values().chain(self.comes_to.values());
         let named = named.flat_map(|is| [is.index.as_ref(), is.file.as_ref().map(OnDisk::text)]);
         let stages = self.conflicts.values().flatten().map(Option::as_ref);
-        named.chain(stages).flatten()
+        let in_conflict = self.in_conflict.values();
+        let in_conflict = in_conflict.flat_map(|(stages, file)| stages.iter().chain([file]));
+        let in_conflict = in_conflict.map(Option::as_ref);
+        named.chain(stages).chain(in_conflict).flatten()
     }
 
     /// Every path it names, or why no checkout can stand so.
@@ -471,7 +502,8 @@ impl Otherwise {
             }
         }
         let named = self.conflicts.keys().chain(self.taken_up.keys());
-        Ok(named.chain(self.comes_to.keys()).collect())
+        let named = named.chain(self.comes_to.keys());
+        Ok(named.chain(self.in_conflict.keys()).collect())
     }
 }
 
@@ -912,11 +944,14 @@ impl<C: LeadsTo> Change<C> {
                     to: next.head.to,
                     ..one.head
                 };
-                let stays = head.from == head.to && paths.is_empty();
+                let ends = one.ends.or(next.ends);
+                let stays = head.from == head.to && paths.is_empty() && ends.is_none();
                 (!stays).then_some(Self::Checkout(OfCheckout {
+                    at: next.at,
                     head,
                     paths,
-                    ..next
+                    bit: next.bit,
+                    ends,
                 }))
             }
             (Self::Part(OfPart { sides, file }), Self::Part(next)) => {
@@ -1403,7 +1438,7 @@ fn following<C: LeadsTo>(
                     Ok(it) => OfCheckout { bit, ..it },
                     Err(why) => return Ok(Planned::Refused(why)),
                 };
-                let stays = it.head.from == it.head.to && it.paths.is_empty();
+                let stays = it.head.from == it.head.to && it.paths.is_empty() && it.ends.is_none();
                 said.insert(it.at.clone(), by);
                 (Change::Checkout(it), stays)
             }
@@ -1780,8 +1815,10 @@ fn switched<C: LeadsTo>(
     let Some(commit) = C::of(Commit::There(commit)) else {
         unreachable!("a commit that is there is one in every plan");
     };
-    if let Some(why) = asking.keeps_from_switching(&at, store)? {
-        return Ok(Err(why));
+    if !otherwise.leads_back() {
+        if let Some(why) = asking.keeps_from_switching(&at, store)? {
+            return Ok(Err(why));
+        }
     }
     let ends = [leaves.with(from), to.with(commit)];
     taken_there(asking, at, store, ends, otherwise)
@@ -1801,7 +1838,11 @@ fn taken_there<C: LeadsTo>(
         Ok(places) => places,
         Err(why) => return Ok(Err(why)),
     };
-    let paths = match as_they_stand(asking, &at, store, paths)? {
+    let leads_back = otherwise.leads_back();
+    if leads_back && asking.stop_in(&at, store)? != otherwise.ends {
+        return Ok(Err("what is stopped in it isn't what it was".to_owned()));
+    }
+    let paths = match as_they_stand(asking, &at, store, paths, leads_back)? {
         Ok(paths) => paths,
         Err(why) => return Ok(Err(why)),
     };
@@ -1819,6 +1860,7 @@ fn taken_there<C: LeadsTo>(
         head,
         paths,
         bit: WriteBit::Writable,
+        ends: otherwise.ends.clone(),
     };
     Ok(match it.conflicts_alone() {
         Some(why) => Err(why),
@@ -1827,24 +1869,29 @@ fn taken_there<C: LeadsTo>(
 }
 
 /// `paths` as the checkout at `at` has them now, where nothing is in the way of
-/// bringing them on.
+/// bringing them on. What is stopped in it is in none that `leads_back` from that.
 fn as_they_stand(
     asking: &Snapshot<'_>,
     at: &CheckoutAt,
     store: &StoreAt,
     mut paths: BTreeMap<TreePath, [Place; 2]>,
+    leads_back: bool,
 ) -> Result<Result<BTreeMap<TreePath, [Place; 2]>, String>, Unread> {
     let from_there = |(path, [from, _]): (&TreePath, &[Place; 2])| (path.clone(), from.clone());
     let stand = asking.stand(at, store, &paths.iter().map(from_there).collect())?;
     for (path, stages) in stand.conflicts {
         if let Some([from, _]) = paths.get_mut(&path) {
             if let Some(file) = from.file().cloned() {
-                *from = Place::InConflict { file, stages };
+                *from = Place::InConflict {
+                    file: Some(file),
+                    stages,
+                };
             }
         }
     }
     paths.retain(|_, [from, to]| !from.is_as(to));
-    let in_the_way = stand.closed.or_else(|| {
+    let closed = stand.closed.filter(|_| !leads_back);
+    let in_the_way = closed.or_else(|| {
         let (path, why) = stand.differ.into_iter().next()?;
         Some(format!("{path}: {why}"))
     });
@@ -1859,7 +1906,7 @@ impl OfCheckout<Commit> {
         asking: &Snapshot<'_>,
         made: &[CommitId],
     ) -> Result<Result<OfCheckout, String>, Unread> {
-        let (at, mut paths, bit) = (self.at, self.paths, self.bit);
+        let (at, mut paths, bit, ends) = (self.at, self.paths, self.bit, self.ends);
         let store = &self.head.at;
         let mut news = BTreeMap::new();
         for (n, side) in [&self.head.from.commit, &self.head.to.commit]
@@ -1891,7 +1938,7 @@ impl OfCheckout<Commit> {
             }
         }
         if !news.is_empty() {
-            match as_they_stand(asking, &at, store, news)? {
+            match as_they_stand(asking, &at, store, news, ends.is_some())? {
                 Ok(news) => paths.extend(news),
                 Err(why) => return Ok(Err(format!("{at}: {why}"))),
             }
@@ -1915,6 +1962,7 @@ impl OfCheckout<Commit> {
             head,
             paths,
             bit,
+            ends,
         }))
     }
 }
@@ -2262,6 +2310,14 @@ pub fn taking_back(
                     continue;
                 }
                 asking.in_use(&it.at)?;
+            }
+            Change::Checkout(it) if it.ends.is_some() => {
+                let why = "what git had stopped in it is gone, and no undo brings that back";
+                left.push(Left {
+                    thing: change.thing(),
+                    why: why.to_owned(),
+                });
+                continue;
             }
             Change::Checkout(it) if it.switches() => {
                 as_it_led.extend(asking.is_still_on(it)?);
@@ -2708,6 +2764,9 @@ impl<C: LeadsTo> Change<C> {
                     tip + &otherwise.collect::<String>()
                 };
                 let mut from = side(&it.head.from.commit, it.side(0));
+                if let Some(stop) = &it.ends {
+                    from += &format!(", in a stopped {}", stop.name());
+                }
                 let to = side(&it.head.to.commit, it.side(1));
                 let on = |of: &OnCommit<C>| match &of.branch {
                     Some(branch) => format!(", on {branch}"),

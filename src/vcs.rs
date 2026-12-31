@@ -32,6 +32,7 @@ mod reach;
 mod ref_writes;
 mod remote_writes;
 mod restore;
+mod stopped;
 mod store_view;
 #[cfg(test)]
 pub(crate) mod testing;
@@ -69,7 +70,7 @@ pub use integrate::{
     Authorship, Conclude, Integrated, Integration, MergeOrder, Merged, MessageFrom, NewCommit,
     Resumed, Rewrites, TreeFrom, VcsStop,
 };
-pub use kept_texts::KeepsTexts;
+pub use kept_texts::{InTheMiddle, KeepsTexts};
 pub use nested::{
     counted, first_few, nested_lines, nested_name, read_each, refuse_over_nested,
     refuse_over_nested_since, several, NestedEdit, NestedHolds, RemotesLeft, RunRemoves,
@@ -88,6 +89,7 @@ pub use restore::{
     Attached, LineOutcome, LostWithIt, RepositoryInTheWay, RestoreConsent, RestoreLine,
     RestorePlan, RestoreTarget, RestoreWhat, Restored,
 };
+pub use stopped::{Forget, Stop};
 pub use store_view::{
     create_branch, destroy, BranchAtRemote, BranchFacts, BranchMove, Effect, Expect, Kept,
     LinkedWrite, MoveWarrant, Named, OtherKind, OtherRef, Publish, Pushed, RecordRelease,

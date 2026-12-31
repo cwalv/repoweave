@@ -1,9 +1,18 @@
 //! Texts and trees a plan names before anything of it is written.
 
-use super::{Annotation, BackupName, CheckoutView, CommitId, Paths, Stands, TreeId, VcsError};
+use super::{
+    Annotation, BackupName, CheckoutView, CommitId, Paths, Stages, Stands, Tracked, TreeId,
+    VcsError,
+};
 use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// How paths stand, and apart from them those in conflict, with what their files hold.
+pub type InTheMiddle = (
+    BTreeMap<TreePath, Stands>,
+    BTreeMap<TreePath, (Stages, Option<Tracked>)>,
+);
 
 /// Puts objects into a store that nothing leads to, so that no one sees them
 /// and the VCS lets them go by itself where no plan is written.
@@ -40,6 +49,14 @@ pub trait KeepsTexts {
         at: &CheckoutAt,
         paths: &BTreeSet<TreePath>,
     ) -> Result<BTreeMap<TreePath, Stands>, VcsError>;
+
+    /// How each of `paths` stands in the checkout at `at`, and whatever is in conflict
+    /// there, with the texts of their files kept. A folder is no file.
+    fn keep_as_it_stands(
+        &self,
+        at: &CheckoutAt,
+        paths: &BTreeSet<TreePath>,
+    ) -> Result<InTheMiddle, VcsError>;
 
     /// The commit a restore point of all that stands in the checkout leads to,
     /// and the name it is to have; `None` where nothing differs from the commit

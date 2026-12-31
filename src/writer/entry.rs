@@ -17,7 +17,7 @@ use crate::state_file::OwnFile;
 use crate::tree_path::TreePath;
 use crate::vcs::{
     BackupName, CommitId, Linked, LinkedAt, OnCommit, Place, Process, RawRefName, RemoteHandle,
-    RestorePointMark, StoreSeen, Which, WriteBit,
+    RestorePointMark, Stop, StoreSeen, Which, WriteBit,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, EntryAt, PathAt, RefAt};
 use crate::whose::change::{ConfigAt, LineAt, Region, RegionAt, RemoteBranchAt, RootAt, StoreAt};
@@ -221,6 +221,8 @@ enum Spelled {
         to: OnCommit,
         paths: BTreeMap<TreePath, [Place; 2]>,
         bit: WriteBit,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ends: Option<Stop>,
     },
     Config {
         store: PathBuf,
@@ -338,6 +340,7 @@ impl From<Change> for Spelled {
                 head,
                 paths,
                 bit,
+                ends,
             }) => {
                 return Self::Checkout {
                     checkout: at.0,
@@ -346,6 +349,7 @@ impl From<Change> for Spelled {
                     to: head.to,
                     paths,
                     bit,
+                    ends,
                 };
             }
             Change::Part(OfPart { sides, file }) => {
@@ -503,6 +507,7 @@ impl From<Spelled> for Change {
                 to,
                 paths,
                 bit,
+                ends,
             } => {
                 let at = StoreAt(store);
                 return Self::Checkout(OfCheckout {
@@ -510,6 +515,7 @@ impl From<Spelled> for Change {
                     head: Between { at, from, to },
                     paths,
                     bit,
+                    ends,
                 });
             }
             Spelled::Config {
@@ -1375,6 +1381,9 @@ mod tests {
                 .map(|path| (TreePath::of_bytes(path), comes.clone()))
                 .into(),
             bit: WriteBit::Writable,
+            ends: Some(Stop::Merge {
+                with: vec![id('a').unwrap()],
+            }),
         }));
         let at = |name: &str| Some(CheckoutAt(Path::new("/weave").join(name)));
         let linked = [

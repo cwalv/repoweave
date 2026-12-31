@@ -3,13 +3,14 @@
 
 use super::argv::{Argv, GitArg, FETCHES_NOTHING};
 use super::nested::is_repository_folder;
+use super::stopped;
 use super::submodules;
 use super::untouched::{changed_between, objects, raw_changes, whole_status, Entry};
 use super::{topology, GitVcs};
 use crate::tree_path::{NoSuchName, TreePath};
 use crate::vcs::{
-    Bit, Bits, CommitId, Files, FilesOnDisk, OnDisk, Paths, Place, Places, ReadsCheckouts, Stages,
-    Stand, SubmoduleAt, Tracked, VcsError, WritesCheckouts,
+    Bit, Bits, CommitId, Files, FilesOnDisk, Forget, OnDisk, Paths, Place, Places, ReadsCheckouts,
+    Stages, Stand, Stop, SubmoduleAt, Tracked, VcsError, WritesCheckouts,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::workspace::quoted;
@@ -42,6 +43,28 @@ impl ReadsCheckouts for GitVcs {
         Ok(changed
             .map(|(path, sides)| (path, sides.map(|side| side.map(tracked))))
             .collect())
+    }
+
+    fn changed_by(
+        &self,
+        store: &StoreAt,
+        commit: &CommitId,
+    ) -> Result<BTreeSet<TreePath>, VcsError> {
+        let args = [
+            "diff-tree",
+            "-r",
+            "-z",
+            "--root",
+            "--name-only",
+            "--no-commit-id",
+            "--no-renames",
+            "--diff-merges=first-parent",
+            "--ignore-submodules=none",
+            commit.as_str(),
+        ];
+        let changed = git(&args, &store.0, &[])?;
+        let changed = changed.split(|b| *b == 0).filter(|path| !path.is_empty());
+        Ok(changed.map(TreePath::of_bytes).collect())
     }
 
     fn has(
@@ -144,7 +167,7 @@ impl ReadsCheckouts for GitVcs {
 
     fn stand(&self, at: &CheckoutAt, paths: &Places) -> Result<Stand, VcsError> {
         let mut stand = Stand {
-            closed: stopped(&at.0),
+            closed: is_stopped(&at.0),
             ..Stand::default()
         };
         let left_out = left_out(&at.0, paths)?;
@@ -233,9 +256,13 @@ impl ReadsCheckouts for GitVcs {
         Ok(conflict.map(|(path, _)| format!("{path} is in conflict in it")))
     }
 
+    fn stop_in(&self, at: &CheckoutAt) -> Result<Option<Stop>, VcsError> {
+        stopped::stop_in(&at.0)
+    }
+
     fn bits(&self, at: &CheckoutAt) -> Result<Bits, VcsError> {
         let mut bits = Bits {
-            closed: stopped(&at.0),
+            closed: is_stopped(&at.0),
             ..Bits::default()
         };
         let mut hidden = BTreeSet::new();
@@ -432,6 +459,14 @@ impl WritesCheckouts for GitVcs {
             refreshed => refreshed,
         }
     }
+
+    fn note_answers(&self, _: &Numbered, at: &CheckoutAt) -> Result<(), VcsError> {
+        stopped::note_answers(&at.0)
+    }
+
+    fn forget(&self, _: &Numbered, at: &CheckoutAt, part: Forget) -> Result<(), VcsError> {
+        stopped::forget(&at.0, part)
+    }
 }
 
 /// Whether all that stands where a file comes to `path` goes with the same plan,
@@ -462,7 +497,7 @@ fn has_only(at: &Path, named: &TreePath, goes: &impl Fn(&TreePath) -> bool) -> b
 }
 
 /// What a person is in the middle of there.
-fn stopped(dir: &Path) -> Option<String> {
+fn is_stopped(dir: &Path) -> Option<String> {
     let mid_op = GitVcs.mid_op(dir);
     mid_op.map(|_| "a git operation is stopped there".to_owned())
 }
@@ -515,7 +550,7 @@ fn outside(dir: &Path, path: &TreePath) -> String {
 /// a sparse checkout leaves it out.
 pub(super) struct Noted {
     pub(super) entry: Option<Tracked>,
-    stages: Option<Stages>,
+    pub(super) stages: Option<Stages>,
     assumed: bool,
     skipped: bool,
 }

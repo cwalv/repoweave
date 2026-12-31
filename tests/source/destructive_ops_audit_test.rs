@@ -96,6 +96,15 @@ const ALLOWLIST: &[Allowed] = &[
             as after git's own merge and rebase; no branch and no commit goes.",
     },
     Allowed {
+        file: "git/stopped.rs",
+        pattern: "\"update-ref\"",
+        count: 1,
+        callers: &[],
+        justification: "forget: git's own REBASE_HEAD of one checkout, which \
+            `rebase --quit` leaves, once the writer has led that checkout back \
+            from the rebase. It names a commit that the branch has.",
+    },
+    Allowed {
         file: "git/whole_checkout.rs",
         pattern: "\"update-ref\"",
         count: 1,

@@ -7,8 +7,9 @@ use super::{Bytes, Change, Commit, Content, FileAt, HeadAt, LeadsTo, NewCommit, 
 use crate::path_spelling::CanonicalPath;
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    AtCheckout, AtPlace, Bits, CommitId, ConfigFile, Files, ListedRefs, Look, Paths, Place, Places,
-    RawRefName, ReadsCheckouts, Stand, StandingRefs, SubmoduleAt, Tracked, Untouched, WriteBit,
+    AtCheckout, AtPlace, Bits, CommitId, ConfigFile, Files, InTheMiddle, KeepsTexts, ListedRefs,
+    Look, Paths, Place, Places, RawRefName, ReadsCheckouts, Stand, StandingRefs, Stop, SubmoduleAt,
+    Tracked, Untouched, WriteBit,
 };
 use crate::whose::change::{CheckoutAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::{unread, Answers, Fact, Question, Unread, WhyUnread};
@@ -169,6 +170,8 @@ pub enum Relied {
     Linked(CheckoutAt, StoreAt, Answer<AtCheckout>),
     /// What keeps a checkout of the store on what it's on.
     Kept(CheckoutAt, StoreAt, Answer<Option<String>>),
+    /// What the VCS has stopped in a checkout of the store.
+    Stopped(CheckoutAt, StoreAt, Answer<Option<Stop>>),
 }
 
 #[derive(Clone)]
@@ -205,6 +208,7 @@ struct Read {
     bits: BTreeMap<CheckoutAt, Result<Bits, String>>,
     linked: BTreeMap<(CheckoutAt, StoreAt), Result<AtCheckout, String>>,
     kept: BTreeMap<CheckoutAt, Result<Option<String>, String>>,
+    stopped: BTreeMap<CheckoutAt, Result<Option<Stop>, String>>,
     submodules: BTreeMap<(CheckoutAt, TreePath), (SubmoduleSides, SubmoduleAt)>,
     /// What the plans before bring paths to.
     brought: BTreeMap<CheckoutAt, Places>,
@@ -525,7 +529,7 @@ impl<'w> Snapshot<'w> {
             match (brought.and_then(|brought| brought.get(path)), side) {
                 (Some(is), side) if is.is_as(side) => {}
                 (Some(Place::InConflict { file, stages }), Place::Committed(Some(is)))
-                    if file == is =>
+                    if file.as_ref() == Some(is) =>
                 {
                     by_plan.conflicts.insert(path.clone(), stages.clone());
                 }
@@ -761,6 +765,54 @@ impl<'w> Snapshot<'w> {
         keeps.map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(e)))
     }
 
+    /// The branch the checkout at `at` is on, and the commit. It isn't noted as asked.
+    pub(super) fn on_now(&self, at: &CheckoutAt) -> Result<(Option<RawRefName>, CommitId), Unread> {
+        let unread = |why| unread::<Stood>(at, WhyUnread::CouldNotRead(why));
+        let head = self.sources.untouched.head_in(&at.0);
+        let (branch, commit) = head.map_err(|e| unread(format!("{e:#}")))?;
+        let commit = commit.ok_or_else(|| unread("the branch it's on isn't there".to_owned()))?;
+        Ok((branch, commit))
+    }
+
+    /// The paths that `commit` changes. No one can change those.
+    pub(super) fn changed_by(
+        &self,
+        store: &StoreAt,
+        commit: &CommitId,
+    ) -> Result<BTreeSet<TreePath>, Unread> {
+        let changed = self.sources.files.changed_by(store, commit);
+        changed.map_err(|e| unread::<Brings>(store, WhyUnread::CouldNotRead(format!("{e:#}"))))
+    }
+
+    /// `paths`, and what is in conflict, as [`KeepsTexts::keep_as_it_stands`] has
+    /// them. A plan that names one relies on it.
+    pub(super) fn kept_as_it_stands(
+        &self,
+        keeps: &dyn KeepsTexts,
+        at: &CheckoutAt,
+        paths: &BTreeSet<TreePath>,
+    ) -> Result<InTheMiddle, Unread> {
+        let kept = keeps.keep_as_it_stands(at, paths);
+        kept.map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(format!("{e:#}"))))
+    }
+
+    /// What the VCS has stopped in the checkout at `at` until a person answers.
+    pub fn stop_in(&self, at: &CheckoutAt, store: &StoreAt) -> Result<Option<Stop>, Unread> {
+        let at = &checkout_named(at);
+        let known = self.read.borrow().stopped.get(at).cloned();
+        let read = || {
+            let read = self.sources.files.stop_in(at);
+            read.map_err(|e| format!("{e:#}"))
+        };
+        let stop = known.unwrap_or_else(read);
+        let mut kept = self.read.borrow_mut();
+        kept.stopped.insert(at.clone(), stop.clone());
+        drop(kept);
+        let answer = Answer(stop.clone());
+        self.note(Relied::Stopped(at.clone(), store.clone(), answer));
+        stop.map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(e)))
+    }
+
     /// Whether a branch, a tag or a remote's branch has `commit`. It isn't noted as
     /// asked.
     pub(super) fn is_named(&self, store: &StoreAt, commit: &CommitId) -> Result<bool, String> {
@@ -986,7 +1038,7 @@ impl<'w> Snapshot<'w> {
             Relied::File(at, _) => !self.by_plan.contains(&at.thing()),
             Relied::InUse(..) | Relied::Paths(..) | Relied::Clone(..) => true,
             Relied::Texts(..) => true,
-            Relied::Bits(..) | Relied::Linked(..) | Relied::Kept(..) => true,
+            Relied::Bits(..) | Relied::Linked(..) | Relied::Kept(..) | Relied::Stopped(..) => true,
             Relied::Part(at, _) => !self.by_plan.contains(&at.thing()),
         };
         self.asked.borrow().iter().cloned().partition(of_the_weave)
@@ -1018,6 +1070,10 @@ impl<'w> Snapshot<'w> {
             Relied::Kept(at, store, _) => {
                 let keeps = noted(&self.keeps_from_switching(at, store));
                 Relied::Kept(at.clone(), store.clone(), keeps)
+            }
+            Relied::Stopped(at, store, _) => {
+                let stop = noted(&self.stop_in(at, store));
+                Relied::Stopped(at.clone(), store.clone(), stop)
             }
         }
     }
@@ -1161,7 +1217,8 @@ impl Relied {
             | Self::Texts(store, ..)
             | Self::Bits(_, store, _)
             | Self::Linked(_, store, _)
-            | Self::Kept(_, store, _) => Some(store),
+            | Self::Kept(_, store, _)
+            | Self::Stopped(_, store, _) => Some(store),
             Self::Clone(at, _) => Some(&at.store),
             Self::File(..) => None,
             Self::Part(at, _) => at.store(),
@@ -1182,7 +1239,8 @@ impl Relied {
             | Self::Clone(..)
             | Self::Bits(..)
             | Self::Linked(..)
-            | Self::Kept(..) => self,
+            | Self::Kept(..)
+            | Self::Stopped(..) => self,
         }
     }
 }
@@ -1269,6 +1327,12 @@ impl fmt::Display for Relied {
                         Some(why) => why.clone(),
                     },
                 )
+            }
+            Self::Stopped(at, _, stop) => {
+                say(f, &Thing::Checkout(at.clone()), stop, |stop| match stop {
+                    None => "nothing stopped in it".to_owned(),
+                    Some(stop) => format!("a {} is stopped in it", stop.name()),
+                })
             }
             Self::Clone(at, found) => say(f, at, found, |found| match found {
                 AtPlace::Nothing => "not there".to_owned(),

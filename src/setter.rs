@@ -1031,7 +1031,9 @@ mod tests {
     use crate::owned_state::LedgerClaim;
     use crate::plan::{Bytes, Content, FileAt};
     use crate::refusal::RefusalKind;
-    use crate::vcs::{BackupName, CheckoutView, CommitId, Paths, Stands, TreeId, VcsError};
+    use crate::vcs::{
+        BackupName, CheckoutView, CommitId, InTheMiddle, Paths, Stands, TreeId, VcsError,
+    };
     use crate::whose::change::{PathAt, StoreAt};
     use crate::whose::regions;
     use crate::writer::on_disk::sample::git;
@@ -1660,6 +1662,14 @@ mod tests {
             paths: &BTreeSet<TreePath>,
         ) -> Result<BTreeMap<TreePath, Stands>, VcsError> {
             self.asked("keep_each").keep_each(at, paths)
+        }
+
+        fn keep_as_it_stands(
+            &self,
+            at: &CheckoutAt,
+            paths: &BTreeSet<TreePath>,
+        ) -> Result<InTheMiddle, VcsError> {
+            self.asked("keep_as_it_stands").keep_as_it_stands(at, paths)
         }
 
         fn keep_state(

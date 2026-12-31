@@ -1135,6 +1135,7 @@ next = 0
                 conflicts: [("f".into(), stages)].into(),
                 taken_up: [(own.clone(), stands)].into(),
                 comes_to: [(own, crate::vcs::Stands::alike(text("refs/x/mended")))].into(),
+                ..Default::default()
             };
             self.brings_clone(draft, "a", "two", crate::plan::Otherwise::default());
             self.brings_clone(draft, "b", "two", otherwise);

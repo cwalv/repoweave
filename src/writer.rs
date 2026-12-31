@@ -31,6 +31,7 @@ mod moved;
 #[cfg(test)]
 pub(crate) mod on_disk;
 mod part;
+pub(crate) mod stopped;
 
 use crate::durable_file::{ClaimError, ClaimFile};
 use crate::liveness;
@@ -75,6 +76,7 @@ use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+use stopped::OfStop;
 
 pub(crate) const CLAIM: &str = "rwv-writing";
 
@@ -286,6 +288,7 @@ struct Steps {
     parts: Vec<(usize, OfPart)>,
     refs: Vec<Together>,
     turns: Vec<Turn>,
+    stops: Vec<(usize, OfStop)>,
     /// The checkouts these make, take away or have on something else. Before and
     /// after its move a ref may be in use there.
     linked: BTreeSet<CheckoutAt>,
@@ -335,6 +338,7 @@ enum Piece {
     Clone(OfClone),
     Linked(OfLinked),
     Bits(OfRest),
+    Stop(OfStop),
 }
 
 impl Piece {
@@ -349,6 +353,7 @@ impl Piece {
             Self::Clone(it) => it.thing(),
             Self::Linked(it) => it.thing(),
             Self::Bits(it) => it.of.thing(),
+            Self::Stop(it) => Thing::Checkout(it.at.clone()),
         }
     }
 
@@ -364,7 +369,14 @@ impl Piece {
             Self::Clone(it) => it.said(),
             Self::Linked(it) => it.said(),
             Self::Bits(it) => it.of.said(),
+            Self::Stop(it) => it.said(),
         }
+    }
+
+    /// Whether the run is on its way once this is, and not to be led back by its files
+    /// alone.
+    fn decides(&self) -> bool {
+        self.leads().is_some() || matches!(self, Self::Stop(_))
     }
 
     fn as_ref(&self) -> Option<&Between<RefAt, Option<CommitId>>> {
@@ -419,7 +431,13 @@ impl Entry {
                     };
                     let (paths, index) = checkouts::pieces_of(it, on_disk);
                     pieces.extend(paths.into_iter().map(Piece::Path));
-                    pieces.push(Piece::Index(index));
+                    pieces.push(Piece::Index(index.clone()));
+                    let stop = it.ends.clone().map(|stop| OfStop {
+                        at: it.at.clone(),
+                        stop,
+                        index,
+                    });
+                    pieces.extend(stop.map(Piece::Stop));
                 }
             }
         }
@@ -527,6 +545,10 @@ impl<'a> Writer<'a> {
                 let gone = is_gone(&it.at.checkout).then(|| "its checkout is gone".to_owned());
                 Ok(of_another.or(gone))
             }
+            Piece::Stop(it) => match self.store_out_of_reach(entry, &it.index.store().0)? {
+                None if is_gone(&it.at) => Ok(Some("its folder is gone".to_owned())),
+                why => Ok(why),
+            },
             Piece::Head(it, at) => match self.store_out_of_reach(entry, &it.at.store().0)? {
                 None if is_gone(at) => Ok(Some("its folder is gone".to_owned())),
                 why => Ok(why),
@@ -1465,6 +1487,7 @@ impl Run<'_, '_> {
         typed: &Typed,
         laid: &Laid,
     ) -> Outcome<Option<Ended>> {
+        self.note_answers(&laid.checkouts);
         let on_disk = self.hold_checkouts(laid).map_err(refused)?;
         self.look_again(plan.relies_on())
             .map_err(NotWritten::Moved)?;
@@ -1535,7 +1558,7 @@ impl Run<'_, '_> {
         let standing = self.standing(&doing.entry).into_iter();
         let pieces = doing.entry.pieces();
         let moved = pieces.iter().zip(standing).any(|(piece, stands)| {
-            piece.leads().is_some() && stands.is_ok_and(|stands| stands.moved_by_us())
+            piece.decides() && stands.is_ok_and(|stands| stands.moved_by_us())
         });
         let ways: &[Way] = match moved {
             true => &[Way::On, Way::Back],
@@ -1777,6 +1800,7 @@ impl Run<'_, '_> {
             Piece::Clone(it) => return self.clone_stands(it, entry.id()),
             Piece::Linked(it) => return named(self.linked_stands(it, entry.id())),
             Piece::Bits(it) => return self.bits_stand(it, entry.id()),
+            Piece::Stop(it) => return named(self.stop_stands(it, entry.id())),
             Piece::Head(it, at) => return named(self.head_stands(it, at, logged(&it.at)?)),
             Piece::Ref(it, _) => it,
         };
@@ -1825,7 +1849,7 @@ impl Run<'_, '_> {
         let moved = pieces
             .iter()
             .zip(&standing)
-            .any(|(piece, stands)| piece.leads().is_some() && stands.moved_by_us());
+            .any(|(piece, stands)| piece.decides() && stands.moved_by_us());
         let to_turn = heads::to_turn(pieces, &standing);
         let mut steps = Steps {
             refs_moved: moved,
@@ -1837,6 +1861,12 @@ impl Run<'_, '_> {
             let waits = matches!(piece, Piece::Index(it) if to_turn.contains(it.checkout()));
             match (way, stands) {
                 (Way::Neither, _) => continue,
+                (Way::Back, Stands::To { ours: true } | Stands::Between)
+                    if matches!(piece, Piece::Stop(_)) =>
+                {
+                    let (from, _) = piece.sides();
+                    return Err(format!("{from} in {} was taken away", piece.thing()));
+                }
                 (Way::On, Stands::From)
                 | (Way::Back, Stands::To { ours: true })
                 | (_, Stands::Between) => {}
@@ -1862,6 +1892,7 @@ impl Run<'_, '_> {
             };
             match piece.clone() {
                 Piece::Part(it) => steps.parts.push((n, it)),
+                Piece::Stop(it) => steps.stops.push((n, it)),
                 Piece::Head(it, at) => heads::turn_of(&mut steps.turns, at).head = Some((n, it)),
                 Piece::Index(it) if it.is_of_a_switch() => {
                     let turn = heads::turn_of(&mut steps.turns, it.checkout().clone());
@@ -1929,7 +1960,7 @@ impl Run<'_, '_> {
         &self,
         doing: &mut Doing,
         way: Way,
-        steps: Steps,
+        mut steps: Steps,
         prepared: &mut Vec<Box<dyn PreparedRefs>>,
         told: &mut [Became],
     ) -> Result<(), String> {
@@ -1943,6 +1974,7 @@ impl Run<'_, '_> {
                 )
             }
         };
+        let stops = std::mem::take(&mut steps.stops);
         let (moving, linked) = (steps.moving(|_| true), steps.linked.clone());
         if way == Way::On && !doing.published {
             self.keep_old_tips(&doing.entry)?;
@@ -1977,7 +2009,8 @@ impl Run<'_, '_> {
                 }
                 self.in_their_checkouts(&moving, &linked)?;
                 self.move_refs(prepared, of_store, told)?;
-                self.turn_all(after, way, doing.entry.id(), &why, told)
+                self.turn_all(after, way, doing.entry.id(), &why, told)?;
+                self.end_stops(&stops, told)
             }
             Way::Neither => Ok(()),
             Way::Back => {
@@ -2103,6 +2136,7 @@ impl Run<'_, '_> {
             Piece::Linked(it) => self.carry_linked(it, id, Way::Back),
             Piece::Ref(..) => unreachable!("the VCS moves the refs"),
             Piece::Head(..) => unreachable!("it turns with its index"),
+            Piece::Stop(_) => unreachable!("it goes after all else"),
             Piece::Part(_) => unreachable!("all parts of a file are one writing of it"),
         }
     }

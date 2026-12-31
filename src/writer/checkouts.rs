@@ -1021,6 +1021,7 @@ mod tests {
                 ("staged", alike("answer\nother\n")),
             ]),
             comes_to: named(&[("goes", Stands::alike(None)), ("staged", alike("mended\n"))]),
+            ..Otherwise::default()
         };
         Sorts {
             at,

@@ -1,7 +1,7 @@
 //! The files of a checkout and what its VCS notes of them, read and made for a
 //! writer that puts both in place by itself.
 
-use super::{CommitId, FileChange, TreeId, VcsError};
+use super::{CommitId, FileChange, Forget, Stop, TreeId, VcsError};
 use crate::plan::afterwards::Hook;
 use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, StoreAt};
@@ -77,8 +77,12 @@ pub enum Place {
     Committed(Option<Tracked>),
     /// As it's named, whatever the commit has.
     Named(Stands),
-    /// In the file as the commit has it, and in conflict in the index.
-    InConflict { file: Tracked, stages: Stages },
+    /// In conflict in the index, and in the file as the commit has it, or as a
+    /// person has left it, who may have removed it.
+    InConflict {
+        file: Option<Tracked>,
+        stages: Stages,
+    },
     /// A submodule's commit in the index, or that there is none. What stands in
     /// its folder is the submodule's own.
     Submodule(Option<Tracked>),
@@ -92,7 +96,7 @@ impl Place {
         match self {
             Self::Committed(is) => is.as_ref(),
             Self::Named(is) => is.file.as_ref().map(OnDisk::text),
-            Self::InConflict { file, .. } => Some(file).filter(|file| !file.is_submodule()),
+            Self::InConflict { file, .. } => file.as_ref().filter(|file| !file.is_submodule()),
             Self::Submodule(_) => None,
         }
     }
@@ -151,7 +155,7 @@ impl Place {
             Self::Named(_) | Self::Committed(_) | Self::Submodule(_) => *self = is,
             Self::InConflict { file, .. } => {
                 let why = "it's in conflict, and the new commit has no file there";
-                *file = is.file().or(is.index()).cloned().ok_or(why)?;
+                *file = Some(is.file().or(is.index()).cloned().ok_or(why)?);
             }
         }
         Ok(())
@@ -161,7 +165,7 @@ impl Place {
     pub fn is_a_submodules(&self) -> bool {
         match self {
             Self::Submodule(_) => true,
-            Self::InConflict { file, .. } => file.is_submodule(),
+            Self::InConflict { file, .. } => file.as_ref().is_some_and(Tracked::is_submodule),
             Self::Committed(_) | Self::Named(_) => false,
         }
     }
@@ -198,6 +202,13 @@ pub trait ReadsCheckouts {
         from: &Files,
         to: &Files,
     ) -> Result<BTreeMap<TreePath, [Option<Tracked>; 2]>, VcsError>;
+
+    /// The paths that `commit` has otherwise than its first parent, or all it has.
+    fn changed_by(
+        &self,
+        store: &StoreAt,
+        commit: &CommitId,
+    ) -> Result<BTreeSet<TreePath>, VcsError>;
 
     /// Every file that `of` has.
     fn all(&self, store: &StoreAt, of: &Files) -> Result<Paths, VcsError>;
@@ -250,6 +261,9 @@ pub trait ReadsCheckouts {
     /// What keeps the checkout at `at` from going to another branch or onto none:
     /// an operation stopped in it, a search too, or a file in conflict anywhere.
     fn keeps_from_switching(&self, at: &CheckoutAt) -> Result<Option<String>, VcsError>;
+
+    /// What is stopped in the checkout at `at` until a person answers.
+    fn stop_in(&self, at: &CheckoutAt) -> Result<Option<Stop>, VcsError>;
 
     /// How the tracked files of the checkout at `at` can be written in. It
     /// reads every one's metadata.
@@ -454,6 +468,14 @@ pub trait WritesCheckouts:
     /// Have `index` know the files as they stand at `at` now, so that none
     /// that is as recorded counts as changed.
     fn refresh(&self, by: &Numbered, at: &CheckoutAt, index: &Path) -> Result<(), VcsError>;
+
+    /// Have the VCS keep how the conflicts in the files were answered, where a person
+    /// has it do so. It may write an answer that it knows into a file.
+    fn note_answers(&self, by: &Numbered, at: &CheckoutAt) -> Result<(), VcsError>;
+
+    /// Take that part of what is stopped in the checkout away. Its files and its index
+    /// stay, and may be locked.
+    fn forget(&self, by: &Numbered, at: &CheckoutAt, part: Forget) -> Result<(), VcsError>;
 }
 
 /// A commit whose tree and parents are in the store.

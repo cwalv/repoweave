@@ -32,7 +32,7 @@ mod tests {
     #[test]
     fn a_checkout_in_part_goes_back_though_it_is_killed_on_the_way() {
         in_part(|template| {
-            stopped_everywhere(template, &[Kind::Checkout]);
+            stopped_everywhere(template, &name_of(&[Kind::Checkout]));
             for dies in [Dies::Rwv, Dies::GitToo] {
                 undone_everywhere(template, &name_of(&[Kind::Checkout]), dies);
             }

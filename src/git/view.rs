@@ -367,7 +367,7 @@ pub(super) fn marker(private_dir: &Path) -> Option<StoppedKind> {
 /// A cherry-pick or revert of several commits whose stop the operator
 /// committed: git keeps its sequence, and the operation stands until it is
 /// continued or canceled.
-fn sequenced(private_dir: &Path) -> Option<StoppedKind> {
+pub(super) fn sequenced(private_dir: &Path) -> Option<StoppedKind> {
     let todo = std::fs::read_to_string(private_dir.join("sequencer").join("todo")).ok()?;
     let command = todo
         .lines()
