@@ -41,9 +41,9 @@ impl Is {
 
     pub(crate) fn word(&self) -> &'static str {
         match self {
-            Self::Clone => "clone",
-            Self::CheckoutOf(_) => "checkout",
-            Self::Folder(_) => "folder",
+            Self::Clone => "the clone",
+            Self::CheckoutOf(_) => "the checkout",
+            Self::Folder(_) => "the folder",
         }
     }
 }
@@ -253,8 +253,8 @@ pub(super) fn made(
     let seen = match weave.clone_at(&goes.looked_at(look, beside))? {
         AtPlace::Clone(seen) => seen,
         AtPlace::Nothing => {
-            let (what, stands) = (is.word(), stands.display());
-            return Ok(Err(format!("no {what} stands at {stands}")));
+            let none = is.word().replacen("the", "no", 1);
+            return Ok(Err(format!("{none} stands at {}", stands.display())));
         }
         AtPlace::Stays(why) => return Ok(Err(format!("{}: {why}", stands.display()))),
     };
@@ -343,6 +343,6 @@ pub(super) fn back(
 
 impl fmt::Display for LookedAt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "the {} {}", self.is.word(), self.at)
+        write!(f, "{} {}", self.is.word(), self.at)
     }
 }
