@@ -111,7 +111,10 @@ don't count: when the index was written, for whoever asks git how the files stan
 it written anew; `FETCH_HEAD`, for a fetch in the background writes it; and what git
 ignores under a name that an enabled integration declares as its tool's output, but
 for a repository in it. Of a folder at a root either everything in it counts or only
-the repositories in it (`HeldBy` in `src/vcs/clone_at.rs`), as its verb says. A git that has a lock there is waited for up to a second.
+the repositories in it (`HeldBy` in `src/vcs/clone_at.rs`), as its verb says. A
+repository in any of them that is none of its own is looked at whole, and told by
+itself, so that one that changed is named. A git that has a lock there is waited for up
+to a second.
 
 A run that makes a checkout, or a root that isn't there yet, says so before its first
 folder aside: `<id>.lays`
