@@ -655,12 +655,6 @@ impl<'w> Snapshot<'w> {
         lacks
     }
 
-    /// Why no checkout of `store` can be made. It isn't noted as asked.
-    pub(super) fn keeps_from_making(&self, store: &StoreAt) -> Result<Option<String>, Unread> {
-        let keeps = self.sources.files.keeps_from_making(store);
-        keeps.map_err(|e| unread::<Brings>(store, WhyUnread::CouldNotRead(format!("{e:#}"))))
-    }
-
     /// `paths` as `of` has them, which no one can change.
     pub(super) fn has(
         &self,

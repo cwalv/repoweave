@@ -309,8 +309,8 @@ mod tests {
     }
 
     #[test]
-    fn no_git_the_writer_starts_fetches_whatever_changes() {
-        for kind in Kind::ALL {
+    fn no_git_the_writer_starts_fetches_but_to_make_a_checkout() {
+        for kind in Kind::ALL.iter().filter(|kind| **kind != Kind::Linked) {
             let (_dir, weave) = made();
             let plan = weave.plan_of_all(&[*kind]);
             let told = weave.dir.join("told");
@@ -328,48 +328,27 @@ mod tests {
     }
 
     #[test]
-    fn no_checkout_is_made_of_a_clone_that_has_not_everything() {
-        let ways: [(&str, Does<'_>); 2] = [
-            ("its clone is a sparse checkout", &|b| {
-                sparse(b, &["--cone", "in"])
-            }),
-            ("its clone is a partial one", &|b| {
-                git(b, &["config", "remote.o.promisor", "true"]);
-            }),
-        ];
-        for (why, is) in ways {
+    fn a_checkout_is_made_of_a_clone_that_has_not_everything() {
+        for is_partial in [false, true] {
             let (_dir, weave) = made();
-            let b = weave.dir.join("b");
+            let (b, to) = between(&weave, &FROM, |b| write(b, &[("top", b"2\n")]));
+            if !is_partial {
+                sparse(&b.0, &["--cone", "in"]);
+            } else {
+                promised_from_itself(&weave, &b.0);
+                lose(&b.0, &git(&b.0, &["rev-parse", &format!("{to}:top")]));
+            }
             let new = NewCheckout {
                 at: CheckoutAt(weave.dir.join("new")),
-                on: On::None(weave.store("b"), weave.commit("b", "two")),
+                on: On::None(weave.store("b"), to),
                 bit: WriteBit::Writable,
                 submodules: false,
             };
-            let planned = || {
-                let planned = crate::plan::planned(&weave.writer().snapshot(), &|_, mut draft| {
-                    draft.makes_checkout(new.clone());
-                    Ok(Planned::Plan(draft))
-                });
-                planned.unwrap()
-            };
-            let before = planned();
-            let Planned::Plan(plan) = before else {
-                panic!("{before:?}");
-            };
-            let listed = || git(&b, &["worktree", "list", "--porcelain"]);
-            let checkouts = listed();
-            is(&b);
-            match planned() {
-                Planned::Refused(said) => assert!(said.contains(why), "{said}"),
-                other => panic!("{other:?}"),
-            }
+            let plan = weave.plan(|draft| draft.makes_checkout(new.clone()));
             let went = weave.writer().write(&plan, &weave.typed("write")).this;
-            let said = format!("{:?}", went.unwrap_err());
-            assert!(said.contains(why), "{said}");
-            assert_eq!(listed(), checkouts);
-            assert!(!new.at.0.exists());
-            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+            went.unwrap();
+            assert_eq!(std::fs::read(new.at.0.join("top")).unwrap(), b"2\n");
+            assert_eq!(status(&new.at.0), "");
         }
     }
 

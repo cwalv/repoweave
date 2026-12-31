@@ -251,9 +251,6 @@ pub(super) fn made(
         AtCheckout::Linked(_) => return Ok(Err(format!("a checkout is at {at} already"))),
         AtCheckout::Stays(why) => return Ok(Err(format!("{at}: {why}"))),
     };
-    if let Some(why) = weave.keeps_from_making(waits_in.as_ref().unwrap_or(&store))? {
-        return Ok(Err(format!("{at}: {why}")));
-    }
     let mut left = Vec::new();
     if let Some(gone) = &gone {
         if let Some(why) = &gone.stays {

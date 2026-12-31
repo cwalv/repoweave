@@ -98,17 +98,6 @@ impl ReadsCheckouts for GitVcs {
         Ok(lacks)
     }
 
-    fn keeps_from_making(&self, store: &StoreAt) -> Result<Option<String>, VcsError> {
-        let lacks = match is_sparse(&GitVcs::work_dir_for_store(&store.0), &store.0)? {
-            true => "its clone is a sparse checkout",
-            false if self.is_partial(store)? => "its clone is a partial one, without all texts",
-            false => return Ok(None),
-        };
-        Ok(Some(format!(
-            "{lacks}, and rwv makes no checkout of such a clone yet"
-        )))
-    }
-
     fn lacks(&self, store: &StoreAt, texts: &BTreeSet<&str>) -> Result<Vec<String>, VcsError> {
         let args = ["cat-file", "--batch-check=%(objecttype)"];
         let ids: String = texts.iter().map(|id| format!("{id}\n")).collect();

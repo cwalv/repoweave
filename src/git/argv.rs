@@ -67,6 +67,7 @@ const HELD_FOR_A_REBASE: [(&str, &str); 6] = [
 
 /// Has git, and what it starts, fetch nothing: no text either that a partial
 /// clone lacks. Git before 2.45 fetches in spite of the first, but by no protocol.
+/// What makes a checkout anew runs without it, and does fetch what lacks.
 pub(super) const FETCHES_NOTHING: [(&str, &str); 2] =
     [("GIT_NO_LAZY_FETCH", "1"), ("GIT_ALLOW_PROTOCOL", "")];
 

@@ -1,14 +1,14 @@
 //! A linked checkout made whole in a folder of its own, where it holds no branch
 //! and stays locked until it's led to its place.
 
-use super::argv::{Argv, GitArg, FETCHES_NOTHING};
+use super::argv::{Argv, GitArg};
 use super::checkouts::{entries_in, Noted};
 use super::{git_command, ref_writes, FileMode, GitVcs, IndexEntry, UNWRITTEN_REGISTRATION_WAIT};
 use crate::share::{self, FilePlacement, Filesystem, Other};
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    Bit, CommitId, OnCommit, Placed, Placer, Placing, ReadsCheckouts, StoreSeen, VcsError, Which,
-    WholeCheckouts, WriteBit, WritesWholeCheckouts,
+    Bit, CommitId, OnCommit, Placed, Placer, Placing, StoreSeen, VcsError, Which, WholeCheckouts,
+    WriteBit, WritesWholeCheckouts,
 };
 use crate::views::Views;
 use crate::whose::change::{CheckoutAt, StoreAt};
@@ -16,7 +16,6 @@ use crate::writer::effects::Numbered;
 use crate::writer::set_write_bit;
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::process::Stdio;
 
 fn role_of(bit: WriteBit) -> crate::manifest::Role {
     match bit {
@@ -35,10 +34,6 @@ fn others_of(store: &Path) -> Vec<Other> {
         is_home: n == 0,
     })
     .collect()
-}
-
-fn run(args: impl Into<Argv>, dir: &Path) -> Result<String, VcsError> {
-    GitVcs::run_reading(args, dir, Stdio::null(), &FETCHES_NOTHING)
 }
 
 type GivesBit<'a> = dyn Fn(&Path) -> std::io::Result<()> + 'a;
@@ -69,7 +64,7 @@ fn write_files(
     bit: WriteBit,
     gives: &GivesBit<'_>,
 ) -> Result<Option<Placed>, VcsError> {
-    run(["read-tree", "HEAD"], lies)?;
+    GitVcs::run(["read-tree", "HEAD"], lies)?;
     let entries = entries_in(lies, None)?;
     let as_text = |(path, noted): (&TreePath, &Noted)| {
         let entry = noted.entry.as_ref()?;
@@ -93,20 +88,20 @@ fn write_files(
         lacked_bit(lies, &TreePath::of_text(path), bit, gives)?;
     }
     // Without -q it fails where anything is missing or isn't as recorded.
-    let is_whole = !kept.is_empty() && run(["update-index", "--refresh"], lies).is_ok();
+    let is_whole = !kept.is_empty() && GitVcs::run(["update-index", "--refresh"], lies).is_ok();
     if !is_whole {
         if !kept.is_empty() {
-            let missing = run(["diff-files", "--name-only", "-z"], lies)?;
+            let missing = GitVcs::run(["diff-files", "--name-only", "-z"], lies)?;
             let missing: BTreeSet<&str> = missing.split_terminator('\0').collect();
             kept.retain(|path| !missing.contains(path.as_str()));
         }
-        run(["checkout-index", "-a", "-f", "-u", "-q"], lies)?;
+        GitVcs::run(["checkout-index", "-a", "-f", "-u", "-q"], lies)?;
         let mut changed = false;
         for path in entries.keys() {
             changed |= lacked_bit(lies, path, bit, gives)?;
         }
         if changed {
-            run(["update-index", "-q", "--refresh"], lies)?;
+            GitVcs::run(["update-index", "-q", "--refresh"], lies)?;
         }
     }
     let written = files.len() - kept.len();
@@ -126,10 +121,6 @@ impl WritesWholeCheckouts for GitVcs {
         commit: &CommitId,
         why: &str,
     ) -> Result<Which, VcsError> {
-        // Of a clone that came to lack something since it was planned.
-        if let Some(why) = self.keeps_from_making(store)? {
-            return Err(VcsError::unreadable(lies, why));
-        }
         let run_in = Self::work_dir_for_store(&store.0);
         let folder = GitArg::from_path(lies, "worktree path")?;
         let add = [

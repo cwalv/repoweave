@@ -222,9 +222,6 @@ pub trait ReadsCheckouts {
         paths: &BTreeSet<TreePath>,
     ) -> Result<BTreeSet<TreePath>, VcsError>;
 
-    /// Why no checkout of `store` can be made, where its clone hasn't everything.
-    fn keeps_from_making(&self, store: &StoreAt) -> Result<Option<String>, VcsError>;
-
     /// Those of `texts` that `store` hasn't.
     fn lacks(&self, store: &StoreAt, texts: &BTreeSet<&str>) -> Result<Vec<String>, VcsError>;
 
