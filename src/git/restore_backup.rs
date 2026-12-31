@@ -8,6 +8,7 @@ use super::backup::BackupRef;
 use super::bracket::Intent;
 use super::bring::At;
 use super::checkout_record::{self, CheckoutRecord, RecordBody, StoredHold};
+use super::kept_texts::passed_over;
 use super::nested::{is_repository_folder, repository_in_the_way, writes_a_file};
 use super::whole_state::{self, Snapshot};
 use super::{GitVcs, GITLINK};
@@ -16,8 +17,8 @@ use crate::vcs::{
     BackupGuard, BackupHeld, BackupHistoryEntry, BackupName, BackupPath, BackupRead, BackupReading,
     BackupRestore, BackupSource, BackupVersion, BackupWitness, CheckoutView, CommitId, Conflict,
     ConflictKind, DestroyProof, Differs, Edit, EditKind, Effect, Held, HeldState, HeldWhy, Hold,
-    LeftWhy, NamedPath, NotCompared, OnDisk, Refusal, RestorePointMark, Stands, StoreId, ToRestore,
-    Tracked, VcsError, Version, WholeAt, Why,
+    LeftWhy, NamedPath, NotCompared, OnDisk, Place, ReadsCheckouts, Refusal, RestorePointMark,
+    Stands, StoreId, ToRestore, Tracked, VcsError, Version, WholeAt, Why,
 };
 use crate::whose::change::CheckoutAt;
 use crate::workspace::quoted;
@@ -898,10 +899,23 @@ pub(super) fn to_restore(
         (BackupRestore::Whole, Some(at)) => Some(at),
         (BackupRestore::Whole, None) => return Err(refused(dir, Why::Unsupported, None)),
     };
-    let standing = whole_state::snapshot(dir, &[])?;
-    let now = state_of_snapshot(dir, &standing)?;
     let b = state_of_held(dir, &held)?;
     let base = base_files(dir, &held)?;
+    let committed = match (goes_to, seen.on.commit()) {
+        (Some(_), Some(on)) => tree_entries(dir, on.as_str())?,
+        _ => Files::new(),
+    };
+    let mut may_change = known_paths(&b, &base);
+    may_change.extend(committed.keys().cloned());
+    if let BackupRestore::Paths {
+        paths: Some(named), ..
+    } = what
+    {
+        may_change.retain(|path| is_named(named, path));
+    }
+    let [ignored, hidden] = passed_over(dir, &may_change)?;
+    let standing = whole_state::snapshot_with(dir, &ignored, &hidden)?;
+    let now = state_of_snapshot(dir, &standing)?;
     let mut named = &[][..];
     let mut writes_files = true;
     if let BackupRestore::Paths {
@@ -919,11 +933,11 @@ pub(super) fn to_restore(
             named = paths;
         }
     }
-    let committed = match (goes_to, seen.on.commit()) {
-        (Some(_), Some(on)) => tree_entries(dir, on.as_str())?,
-        _ => Files::new(),
-    };
     let mut comes = target(dir, what, &held, [&b, &now], [&base, &committed], &standing)?;
+    // A point has no word of an ignored file, so it can't say that one is to go.
+    for path in ignored.iter().filter(|path| !b.files.contains_key(path)) {
+        put(&mut comes.files, path, now.files.get(path));
+    }
     make_room(&now, &mut comes);
     let unmarked = match what {
         BackupRestore::Whole => lose_marks(&now, &mut comes),
@@ -976,6 +990,13 @@ pub(super) fn to_restore(
     let changes = !paths.is_empty();
     if goes_to.is_some() {
         paths.extend(differing(&committed, &base));
+        let in_conflict = |(_, rec): &(&TreePath, &Rec)| matches!(rec, Rec::Stages(_));
+        paths.extend(
+            now.recs
+                .iter()
+                .filter(in_conflict)
+                .map(|(path, _)| path.clone()),
+        );
         paths.retain(|path| !left.contains_key(path));
     }
     let ends = |path: TreePath| {
@@ -1040,21 +1061,24 @@ fn set_back(name: &BackupName, tip: &CommitId, at: &CommitId) -> Option<Vec<u8>>
     Some(serde_json::to_vec(&record).expect("a record serializes"))
 }
 
-fn stands_at(dir: &Path, state: &State, path: &TreePath) -> Result<Stands, VcsError> {
+fn stands_at(dir: &Path, state: &State, path: &TreePath) -> Result<Place, VcsError> {
     let tracked = |(mode, id): &Blob| Tracked {
         mode: mode.clone(),
         id: id.clone(),
     };
+    let file = state.files.get(path).filter(|(mode, _)| mode != GITLINK);
+    let file = file.map(tracked);
     let index = match state.recs.get(path) {
         None => None,
         Some(Rec::Entry(blob)) => Some(tracked(blob)),
-        Some(Rec::IntentToAdd(_) | Rec::Stages(_)) => {
-            return Err(refused(dir, Why::Unsupported, None))
+        Some(Rec::Stages(stages)) => {
+            let stages = stages.each_ref().map(|of| of.as_ref().map(tracked));
+            return Ok(Place::InConflict { file, stages });
         }
+        Some(Rec::IntentToAdd(_)) => return Err(refused(dir, Why::Unsupported, None)),
     };
-    let file = state.files.get(path).filter(|(mode, _)| mode != GITLINK);
-    let file = file.map(tracked).map(OnDisk::Recorded);
-    Ok(Stands { index, file })
+    let file = file.map(OnDisk::Recorded);
+    Ok(Place::Named(Stands { index, file }))
 }
 
 /// The restore points a marker's intent names.
@@ -1488,7 +1512,7 @@ mod tests {
         .unwrap();
         let comes = whole_of(p, &k).paths;
         let [_, new] = &comes[&TreePath::of_text("new")];
-        assert_eq!((&new.index, &new.file), (&None, &None));
+        assert_eq!(new, &Place::Named(Stands::alike(None)));
         assert!(!comes.contains_key(&TreePath::of_text("a")));
     }
 

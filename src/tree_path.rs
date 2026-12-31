@@ -99,6 +99,12 @@ impl From<&TreePath> for TreePath {
     }
 }
 
+impl AsRef<[u8]> for TreePath {
+    fn as_ref(&self) -> &[u8] {
+        self.as_bytes()
+    }
+}
+
 impl fmt::Display for TreePath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match std::str::from_utf8(&self.0) {

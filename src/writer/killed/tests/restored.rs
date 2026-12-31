@@ -1,21 +1,25 @@
 //! What a restore point holds that comes back in a checkout: the edits of a
-//! set-aside, whose name says so from then on, or the checkout whole.
+//! set-aside, whose name says so from then on, by themselves or merged into what
+//! stands there, or the checkout whole, from one conflict to another.
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::super::beside::tests::{list, make_swept};
+    use super::super::beside::tests::{list, make_swept, tracked};
     use super::super::*;
-    use crate::backup::restore::Place;
+    use crate::backup::restore::ItsCheckout;
     use crate::vcs::{
-        BackupName, BackupRestore, CheckoutView, Keeps, ToRestore, Version, WriteBit,
+        BackupName, BackupRestore, CheckoutView, Keeps, Place, ToRestore, Version, WriteBit,
     };
     use crate::whose::change::CheckoutAt;
+    use crate::writer::stopped::tests::git_ends;
 
     const EDITS: &str = "edits";
+    const MERGED: &str = "merged";
     const WHOLE: &str = "whole";
     const POINT: &str = "main/set-aside-0123";
     const BACK: &str = "main/set-aside-taken-back-0123";
     const KEPT: &str = "main/kept-before-restore-0123";
+    const MARKED: &str = "<<<<<<<\nmine\n=======\ntwo\n>>>>>>>";
 
     fn seen(b: &Path) -> CheckoutView {
         let vcs = crate::vcs::project_vcs();
@@ -45,9 +49,19 @@ pub(super) mod tests {
             git(&b, &["update-ref", &format!("refs/x/{name}"), "HEAD"]);
             make_swept(&b, name);
         };
+        let conflicts = || {
+            let picks = ["cherry-pick", "-n", "refs/x/theirs"];
+            assert!(way != WHOLE || !git_ends(&b, &picks));
+        };
+        write(&b, &[("clash", Some("base"))]);
+        commit("base");
+        write(&b, &[("clash", Some("theirs"))]);
+        commit("theirs");
+        git(&b, &["reset", "-q", "--hard", "refs/x/base"]);
         write(&b, &[("edited", Some("one")), ("goes", Some("goes"))]);
-        write(&b, &[("staged", Some("one"))]);
+        write(&b, &[("staged", Some("one")), ("clash", Some("ours"))]);
         commit("was");
+        conflicts();
         write(&b, &[("edited", Some("two")), ("goes", None)]);
         write(&b, &[("comes", Some("comes"))]);
         if way == WHOLE {
@@ -65,7 +79,9 @@ pub(super) mod tests {
         std::fs::remove_file(b.join("comes")).unwrap();
         if way == WHOLE {
             write(&b, &[("edited", Some("since")), ("since", Some("since"))]);
+            write(&b, &[("clash", Some("ours since"))]);
             commit("since");
+            conflicts();
         }
         write(&b, &[("edited", Some("mine")), ("untracked", Some("mine"))]);
         // Made anew it would have another id each second.
@@ -81,7 +97,7 @@ pub(super) mod tests {
                 paths: None,
                 typed_in: None,
                 version: Version::Working,
-                merge: false,
+                merge: way == MERGED,
                 resolve: false,
             },
         };
@@ -103,8 +119,16 @@ pub(super) mod tests {
             whole.record = Some(b"set back".to_vec());
         }
         restores.kept.as_mut().unwrap().0 = BackupName::new(KEPT);
-        assert_eq!(restores.renamed.is_some(), way == EDITS);
-        let place = Place {
+        assert_eq!(restores.renamed.is_some(), way != WHOLE);
+        if way == MERGED {
+            let [_, comes] = restores.paths.get_mut(&"edited".into()).unwrap();
+            let Place::InConflict { file, .. } = comes else {
+                panic!("{comes:?}");
+            };
+            // Its marks name commits that are made anew each second.
+            *file = tracked(&b, MARKED);
+        }
+        let place = ItsCheckout {
             private_dir: b.join(".git"),
             at: CheckoutAt(b.clone()),
             store: weave.store("b"),
@@ -116,7 +140,15 @@ pub(super) mod tests {
     }
 
     fn stands(b: &Path) -> (String, Vec<Option<String>>, bool) {
-        let named = ["edited", "goes", "comes", "staged", "since", "untracked"];
+        let named = [
+            "edited",
+            "goes",
+            "comes",
+            "staged",
+            "since",
+            "clash",
+            "untracked",
+        ];
         let texts = named.map(|name| std::fs::read_to_string(b.join(name)).ok());
         let is_on_a_branch = b.join(".git/HEAD");
         let is_on_a_branch = std::fs::read_to_string(is_on_a_branch).unwrap();
@@ -138,7 +170,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_restore_brings_all_of_it_in_one_change_and_an_undo_takes_all_of_it_back() {
-        for way in [EDITS, WHOLE] {
+        for way in [EDITS, MERGED, WHOLE] {
             let dir = crate::tempdir().unwrap();
             let weave = Weave::make(&dir.path().join("weave"), &[]);
             let b = make(&weave, way);
@@ -149,18 +181,20 @@ pub(super) mod tests {
             let some = |text: &str| Some(text.to_owned());
             let (status, texts, is_on_a_branch) = stands(&b);
             let staged = if way == WHOLE { "three" } else { "one" };
-            let back = [some("two"), None, some("comes"), some(staged), None];
+            let edited = if way == MERGED { MARKED } else { "two" };
+            let back = [some(edited), None, some("comes"), some(staged), None];
             assert_eq!(texts[..5], back, "{way}");
-            assert_eq!(is_on_a_branch, way == EDITS);
+            assert_eq!(is_on_a_branch, way != WHOLE);
+            assert_eq!(status.contains("UU edited"), way == MERGED, "{status}");
+            assert_eq!(status.contains("UU clash"), way == WHOLE, "{status}");
+            let clash = texts[5].as_ref().unwrap();
+            let is_of_the_point = |clash: &str| clash.contains("ours\n=======");
+            assert_eq!(is_of_the_point(clash), way == WHOLE, "{clash}");
             let record = b.join(".git/rwv-record");
             assert_eq!(record.exists(), way == WHOLE);
             assert_eq!(status.contains("MM staged"), way == WHOLE, "{status}");
-            let named = if way == EDITS {
-                [KEPT, BACK]
-            } else {
-                [KEPT, POINT]
-            };
-            assert_eq!(names(&b), named);
+            let named = if way == WHOLE { POINT } else { BACK };
+            assert_eq!(names(&b), [KEPT, named]);
 
             let kept = writer.finished(&weave.store("a")).unwrap();
             let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
@@ -185,6 +219,11 @@ pub(super) mod tests {
     #[test]
     fn a_restore_of_edits_killed_anywhere_on_and_back_ends_on_one_side() {
         killed_on_and_back(EDITS);
+    }
+
+    #[test]
+    fn a_restore_that_leaves_a_conflict_killed_anywhere_on_and_back_ends_on_one_side() {
+        killed_on_and_back(MERGED);
     }
 
     #[test]

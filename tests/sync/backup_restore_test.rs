@@ -780,6 +780,96 @@ fn a_whole_restore_brings_a_file_marked_as_new_back_without_the_mark_and_names_w
     assert_eq!(marked(), "new");
 }
 
+/// What stood in `path` when `said`, a restore's words, was printed.
+fn kept_first(weave: &Weave, said: &str, path: &str) -> String {
+    let kept = kept_name(said);
+    let show = ["restore-point", "show", ALPHA, &kept, "--", path];
+    succeed(&show, &weave.ws).replace("\r\n", "\n")
+}
+
+fn ignores(weave: &Weave, path: &str) {
+    let exclude = weave.alpha().join(".git/info/exclude");
+    std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    std::fs::write(exclude, format!("/{path}\n")).unwrap();
+}
+
+#[test]
+fn an_edit_git_is_told_not_to_look_at_and_an_ignored_file_are_kept_before_a_restore_writes_there() {
+    let edits: [&[&str]; 2] = [&[], &["--whole"]];
+    for args in edits {
+        let weave = Weave::new();
+        weave.write("notes", "of the point\n");
+        let point = weave.backup_of_edits();
+        weave.git(&["reset", "-q", "--hard"]);
+        weave.git(&["update-index", "--assume-unchanged", "b.txt"]);
+        weave.write("b.txt", "hidden\n");
+        ignores(&weave, "notes");
+        weave.write("notes", "ignored\n");
+        assert_eq!(weave.git(&["status", "--porcelain"]), "");
+
+        let said = weave.restore(&[&[&point[..]], args].concat());
+
+        assert_eq!(weave.read("b.txt"), "one edited\ntwo\nthree\nfour\nfive\n");
+        assert_eq!(weave.read("notes"), "of the point\n");
+        assert_eq!(kept_first(&weave, &said, "b.txt"), "hidden\n");
+        assert_eq!(kept_first(&weave, &said, "notes"), "ignored\n");
+    }
+}
+
+/// A restore point holds no ignored file, so one that it lacks may have stood there.
+#[test]
+fn an_ignored_file_that_the_restore_point_does_not_have_stays() {
+    let edits: [&[&str]; 2] = [&[], &["--whole"]];
+    for args in edits {
+        let weave = Weave::new();
+        ignores(&weave, "a.txt");
+        weave.write("b.txt", "edited\n");
+        weave.git(&["rm", "-q", "--cached", "a.txt"]);
+        let head = weave.git(&["rev-parse", "HEAD"]);
+        weave.git(&["update-ref", "refs/rwv/backup/main/tip", &head]);
+        let point = kept_name(&weave.restore(&["main/tip", "--", "b.txt"]));
+        weave.git(&["commit", "-qm", "no longer tracked"]);
+        weave.write("a.txt", "mine\n");
+
+        weave.restore(&[&[&point[..]], args].concat());
+
+        assert_eq!(weave.read("a.txt"), "mine\n");
+        assert_eq!(weave.read("b.txt"), "edited\n");
+    }
+}
+
+#[test]
+fn a_conflict_that_a_merge_leaves_is_walked_away_from_and_comes_back_as_it_was_half_answered() {
+    let weave = Weave::new();
+    let point = weave.backup_of_edits();
+    weave.git(&["reset", "-q", "--hard"]);
+    let mine = "one mine\ntwo\nthree\nfour\nfive\n";
+    weave.write("b.txt", mine);
+    weave.git(&["commit", "-qam", "mine"]);
+    let stages = || weave.git(&["ls-files", "-u"]);
+
+    let merged = weave.restore(&[&point, "--merge", "--", "b.txt"]);
+    let text = weave.read("b.txt");
+    assert!(
+        text.contains("one mine") && text.contains("one edited"),
+        "{text}"
+    );
+    assert!(text.contains("<<<<<<<"), "{text}");
+    let conflict = stages();
+    assert_eq!(conflict.lines().count(), 3, "{conflict}");
+
+    weave.write("b.txt", "half answered\n");
+    let walked = weave.restore(&[&kept_name(&merged), "--whole"]);
+    assert_eq!(
+        (weave.read("b.txt"), stages()),
+        (mine.to_owned(), String::new())
+    );
+
+    weave.restore(&[&kept_name(&walked), "--whole"]);
+    assert_eq!(weave.read("b.txt"), "half answered\n");
+    assert_eq!(stages(), conflict);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_restore_of_what_a_sparse_checkout_leaves_out_is_refused_with_lines_that_bring_it() {

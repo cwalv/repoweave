@@ -143,7 +143,7 @@ impl KeepsTexts for GitVcs {
             Keeps::Before { writing, had } => (writing, had),
         };
         let seen = super::bring::view_of(&at.0)?;
-        let [ignored, hidden] = passed_over(at, writing)?;
+        let [ignored, hidden] = passed_over(&at.0, writing)?;
         let now = whole_state::snapshot_with(&at.0, &ignored, &hidden)?;
         if let Some(state) = snapshot_aside(&at.0, &seen, &now, None)? {
             return Ok(Some(state));
@@ -205,17 +205,27 @@ fn each_kept(
 
 /// The files among `paths` that are there and that git ignores, and those it's told not
 /// to look at.
-fn passed_over(at: &CheckoutAt, paths: &BTreeSet<TreePath>) -> Result<[Vec<Vec<u8>>; 2], VcsError> {
+pub(super) fn passed_over(
+    dir: &Path,
+    paths: &BTreeSet<TreePath>,
+) -> Result<[Vec<TreePath>; 2], VcsError> {
     let is_there = |path: &TreePath| {
-        let there = path
-            .on_disk()
-            .map(|path| at.0.join(path).symlink_metadata());
+        let there = path.on_disk().map(|path| dir.join(path).symlink_metadata());
         there.is_ok_and(|there| there.is_ok())
     };
-    let is_one = |path: &Vec<u8>| {
-        let path = TreePath::of_bytes(path.clone());
-        paths.contains(&path) && is_there(&path)
-    };
+    let mut there: BTreeSet<&TreePath> = paths.iter().filter(|path| is_there(path)).collect();
+    let mut hidden = Vec::new();
+    for noted in listed_fields(&["ls-files", "-v", "-z"], dir)? {
+        let [tag, b' ', path @ ..] = &noted[..] else {
+            continue;
+        };
+        let path = there.take(&TreePath::of_bytes(path));
+        hidden.extend(path.filter(|_| tag.is_ascii_lowercase() || *tag == b'S'));
+    }
+    let hidden = hidden.into_iter().cloned().collect();
+    if there.is_empty() {
+        return Ok([Vec::new(), hidden]);
+    }
     let ignored = [
         "ls-files",
         "-z",
@@ -223,13 +233,12 @@ fn passed_over(at: &CheckoutAt, paths: &BTreeSet<TreePath>) -> Result<[Vec<Vec<u
         "--ignored",
         "--exclude-standard",
     ];
-    let ignored = listed_fields(&ignored, &at.0)?.into_iter().filter(is_one);
-    let noted = listed_fields(&["ls-files", "-v", "-z"], &at.0)?.into_iter();
-    let hidden = noted.filter_map(|noted| match &noted[..] {
-        [tag, b' ', path @ ..] if tag.is_ascii_lowercase() || *tag == b'S' => Some(path.to_vec()),
-        _ => None,
-    });
-    Ok([ignored.collect(), hidden.filter(is_one).collect()])
+    let ignored = listed_fields(&ignored, dir)?.into_iter();
+    let ignored = ignored.map(TreePath::of_bytes);
+    Ok([
+        ignored.filter(|path| there.contains(path)).collect(),
+        hidden,
+    ])
 }
 
 /// The files at `paths` that are there, with their texts kept.

@@ -29,14 +29,14 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 /// The checkout that a restore point is restored in.
-pub(crate) struct Place {
+pub(crate) struct ItsCheckout {
     pub(crate) at: CheckoutAt,
     pub(crate) private_dir: PathBuf,
     pub(crate) store: StoreAt,
     pub(crate) bit: WriteBit,
 }
 
-impl Place {
+impl ItsCheckout {
     fn restore_point(&self, name: &BackupName, mark: Option<RestorePointMark>) -> RefAt {
         RefAt::RestorePoint {
             store: self.store.clone(),
@@ -73,9 +73,8 @@ impl Place {
             draft.moves(self.restore_point(name, mark), there(kept));
         }
         let mut otherwise = Otherwise::default();
-        for (path, [stands, comes]) in &restores.paths {
-            otherwise.taken_up.insert(path.clone(), stands.clone());
-            otherwise.comes_to.insert(path.clone(), comes.clone());
+        for (path, sides) in &restores.paths {
+            otherwise.takes(path, sides);
         }
         let (at, bit) = (self.at.clone(), self.bit);
         let goes_to = restores.whole.as_ref().map(|whole| &whole.commit);
@@ -125,7 +124,7 @@ impl Place {
 struct RestoredIn<'a> {
     operand: &'a RepoOperand,
     repo: BackupRepo,
-    place: Place,
+    place: ItsCheckout,
     /// How it was seen before anything was planned, for the first plan alone.
     seen: RefCell<Option<CheckoutView>>,
 }
@@ -166,7 +165,7 @@ impl<'a> RestoredIn<'a> {
         Ok(Self {
             operand,
             repo,
-            place: Place {
+            place: ItsCheckout {
                 private_dir: checkout.private_dir()?.to_path_buf(),
                 at: CheckoutAt(dir),
                 store,
@@ -265,7 +264,9 @@ fn restored(
         let looks = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
             planned.take();
             let restores = look(asking, draft)?;
-            planned.replace(Some(restores.paths.clone()));
+            let stands = restores.paths.iter();
+            let stands = stands.map(|(path, [stands, _])| (path.clone(), stands.clone()));
+            planned.replace(Some(stands.collect::<Vec<_>>()));
             Ok(restores)
         };
         let why = match tried(writer, typed, &looks) {
@@ -482,7 +483,7 @@ mod tests {
                     vcs: crate::vcs::project_vcs(),
                     url: None,
                 },
-                place: Place {
+                place: ItsCheckout {
                     private_dir: b.join(crate::git::GIT_DIR_ENTRY_NAME),
                     at,
                     store: weave.store("b"),

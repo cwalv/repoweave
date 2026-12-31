@@ -1,8 +1,8 @@
 //! Texts and trees a plan names before anything of it is written.
 
 use super::{
-    Annotation, BackupName, BackupRestore, CheckoutView, CommitId, LeftWhy, Paths, Stages, Stands,
-    Tracked, TreeId, VcsError,
+    Annotation, BackupName, BackupRestore, CheckoutView, CommitId, LeftWhy, Paths, Place, Stages,
+    Stands, Tracked, TreeId, VcsError,
 };
 use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, StoreAt};
@@ -33,7 +33,7 @@ pub enum Keeps<'k> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToRestore {
     /// Each path that may be to change, as it stands and as it comes to stand.
-    pub paths: BTreeMap<TreePath, [Stands; 2]>,
+    pub paths: BTreeMap<TreePath, [Place; 2]>,
     /// The commit that holds all that stands, and the name it's to be kept by.
     /// `None` where nothing is to change.
     pub kept: Option<(BackupName, CommitId)>,

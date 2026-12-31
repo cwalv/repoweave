@@ -108,7 +108,9 @@ fn an_edit_outside_the_sparse_part_is_in_the_restore_point_of_every_verb_that_ke
         });
         let clone = common::under(&weave.root, APP);
         for (path, text) in [(edited.get(), TRACKED), ("out/new", UNTRACKED)] {
-            if holding(&weave, &clone, path, text).is_empty() {
+            // A restore writes nothing where it would have to write outside.
+            let stays = verb == "restore" && told.exit == 1 && read(&weave.at(APP), path) == text;
+            if !stays && holding(&weave, &clone, path, text).is_empty() {
                 lost.push(format!(
                     "{verb}: {path}, exit {}:\n{}",
                     told.exit, told.said
