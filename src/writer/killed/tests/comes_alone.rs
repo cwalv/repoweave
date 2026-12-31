@@ -66,8 +66,14 @@ pub(super) mod tests {
         went.before
     }
 
+    /// A claim of a run that is dead is free, and goes with the next one there.
+    fn claim_in(clone: &Path) -> PathBuf {
+        clone.join(".git").join(crate::writer::CLAIM)
+    }
+
     fn texts_in(clone: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-        let files = below(clone).into_iter();
+        let claim = claim_in(clone);
+        let files = below(clone).into_iter().filter(|file| *file != claim);
         files
             .map(|file| (file.clone(), std::fs::read(file).unwrap()))
             .collect()
@@ -137,7 +143,9 @@ pub(super) mod tests {
             place.starts_with(&org) && way == Way::On,
             "{at}"
         );
-        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{at}");
+        let mut lies = weave.left_by_rwv();
+        lies.retain(|file| left != Left::NoEntry || *file != claim_in(&waits));
+        assert_eq!(lies, Vec::<PathBuf>::new(), "{at}");
         Some(left)
     }
 
