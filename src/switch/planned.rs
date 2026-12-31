@@ -310,8 +310,9 @@ impl Moves<'_> {
             stands.leads(views, (asking, draft), of, &mut came.members)?;
         }
         if let Some(why) = &aligner.corrupt {
-            came.members.says.push(format!(
-                "the workspace state of {} reads as absent: {why}",
+            came.members.brought.push(format!(
+                "rwv {}: the workspace state of {} reads as absent: {why}",
+                self.verb,
                 crate::workspace::project_rel_path(self.project)
             ));
         }

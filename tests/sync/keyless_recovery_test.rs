@@ -118,17 +118,13 @@ fn branch(repo: &Path) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
+fn marker(repo: &Path) -> PathBuf {
+    let args = ["rev-parse", "--path-format=absolute", "--git-path", "rwv-marker"];
+    common::git_in(repo, &args).into()
+}
+
 fn marked(repo: &Path) -> bool {
-    Path::new(&common::git_in(
-        repo,
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "rwv-marker",
-        ],
-    ))
-    .exists()
+    marker(repo).exists()
 }
 
 fn ok(out: &std::process::Output) -> String {
@@ -190,13 +186,31 @@ fn a_lock_commit_killed_before_committing_is_finished_by_lock_commit() {
     a_lock_commit_killed_at("commit-marked");
 }
 
+/// The project as an `rwv switch --detach` of an earlier release left it, which was
+/// killed at `point`. An update still detaches a member so, and its marker is taken.
+fn a_detach_of_the_project_left_at(f: &Fixture, point: &str) {
+    let three = head(&f.lib);
+    ok(&f.run(&["switch", "--detach", "HEAD"]));
+    common::git_in(&f.lib, &["switch", "-q", "main"]);
+    f.killed_at(&["update"], point);
+    let left = std::fs::read_to_string(marker(&f.lib)).unwrap();
+    std::fs::remove_file(marker(&f.lib)).unwrap();
+    common::git_in(&f.lib, &["checkout", "-q", "--detach", &f.two]);
+    if point == "detach-marked" {
+        common::git_in(&f.project, &["switch", "-q", "main"]);
+    }
+    let of_project = head(&f.project);
+    let left = left.replace(&three, &of_project).replace(&f.two, &of_project);
+    std::fs::write(marker(&f.project), left).unwrap();
+}
+
 /// A detach of the project killed at `point` is finished by `rwv switch`:
 /// back onto `main` with the members aligned, nothing left marked. Before
 /// that, `rwv lock --commit` refuses there naming `rwv switch`, and writes
 /// nothing, `rwv.lock` included.
 fn a_switch_detach_killed_at(point: &str, then: &[&str]) {
     let f = fixture();
-    f.killed_at(&["switch", "--detach", "HEAD"], point);
+    a_detach_of_the_project_left_at(&f, point);
     let before = head(&f.project);
 
     let said = refused(&f.run(&["lock", "--commit"]));

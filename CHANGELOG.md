@@ -43,7 +43,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv branch create`: 3 where a member stays because the branch it declares takes in from one of another name; it was 1, with the new branch made all the same. 3 where a pin isn't in a member's clone in the primary; it was 0.
 - `rwv branch set-mode`: 3 where a member stays, for an edit or a commit of its own; the record is written and the output names the member. 3 where a pin isn't in a member's clone in the primary. It was 0 for both.
 - `rwv member pin` and `rwv member set-branch`: 3 where the member stays because its branch takes in from one of another name; the pin is written. It was 0.
-- `rwv switch`: 3 where a member is on a branch that takes in from one of another name; it was 1, with the project and the other members moved all the same. 3 where a pin isn't in a member's clone in the primary; it was 0. 3 where a `post-checkout` hook fails, with everything moved; it was 1, with the rest left where it was.
+- `rwv switch`: 3 where a member is on a branch that takes in from one of another name; it was 1, with the project and the other members moved all the same. 3 where a pin isn't in a member's clone in the primary; it was 0. 3 where a `post-checkout` hook fails, with everything moved; it was 1, with the rest left where it was. 3 where a submodule stays where it stands; it was 0.
 - `rwv doctor --fix`: 1 while a link stands in the place of a member's checkout; it was 0 after taking the link away.
 - `rwv workweave create`, with the name of a workweave whose folder was deleted by hand: 0, with the workweave back; it was 1.
 - `rwv workweave create`: 3 where a `post-checkout` hook fails; the workweave stands. It was 1, with no workweave.

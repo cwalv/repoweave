@@ -220,7 +220,7 @@ fn a_switch_moves_a_clean_submodule_and_leaves_one_whose_ignored_file_it_would_o
 
         ignored_file(&one, ".env");
         let (done, said) = rwv_where(recurse, primary, &["switch", "x"]);
-        assert!(done, "{said}");
+        assert!(!done && said.contains("switched to x"), "{said}");
         assert_left_over(&said, &one, ".env", ".env", &recorded);
     }
 }
@@ -242,7 +242,7 @@ fn a_switch_leaves_a_submodule_whose_ignored_file_it_would_overwrite_however_the
 
         ignored_file(&one, ".env");
         let (done, said) = rwv_given(given, primary, &["switch", "x"]);
-        assert!(done, "{given:?}: {said}");
+        assert!(!done && said.contains("switched to x"), "{given:?}: {said}");
         assert_left_over(&said, &one, ".env", ".env", &recorded);
     }
 }
