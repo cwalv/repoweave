@@ -480,7 +480,7 @@ pub(super) mod tests {
         project.hook("pre-commit", "echo mended > f; git add f");
         let before = project.stands(&weave);
         let went = project
-            .write(&weave, &project.in_conflict("refs/x/three"))
+            .write(&weave, &project.in_conflict("refs/x/one"))
             .this;
         let Err(NotWritten::Refused(why)) = went else {
             panic!("{went:?}");

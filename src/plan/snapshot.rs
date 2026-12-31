@@ -899,8 +899,13 @@ impl<'w> Snapshot<'w> {
             let tip = Some(Commit::There(on.commit.clone()));
             Relied::Tip(it.led_by(on), Answer(Ok(tip)))
         };
-        let free = Answer(Ok(None));
-        let mut so = vec![Relied::Kept(it.at.clone(), it.store().clone(), free)];
+        let is_in_conflict = |[_, to]: &[Place; 2]| matches!(to, Place::InConflict { .. });
+        let mut so = Vec::new();
+        // What it left in conflict itself is relied on with its paths.
+        if !it.paths.values().any(is_in_conflict) {
+            let free = Answer(Ok(None));
+            so.push(Relied::Kept(it.at.clone(), it.store().clone(), free));
+        }
         if it.head.from.branch.is_some() {
             let left = it.led_by(&it.head.from);
             so.push(tip(&it.head.from));
