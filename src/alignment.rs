@@ -2188,30 +2188,32 @@ impl Aligner {
         views: &crate::views::Views,
         verb: &'static str,
     ) -> anyhow::Result<()> {
-        if let Some(line) = self.record_change_line(views, verb)? {
-            let mut report = crate::diagnosis::Report::default();
-            report.add(line);
-            eprint!("{}", report.render_completed(verb));
-        }
+        eprint!("{}", self.record_change(views, verb, false)?);
         Ok(())
     }
 
-    /// [`Self::report_record_change`] for a run that stores the new record:
-    /// the change as a fact, then that it is accepted.
-    pub fn report_accepted_record_change(
+    /// The `record changed` line for the checked-out branch as `verb` reports it,
+    /// which refuses nothing; empty where there is none. A run that stores the new
+    /// record has the change as a fact, and then that it is accepted.
+    pub fn record_change(
         &self,
         views: &crate::views::Views,
         verb: &'static str,
-    ) -> anyhow::Result<()> {
+        is_accepted: bool,
+    ) -> anyhow::Result<String> {
         let (Some(line), Some((branch, _))) = (self.record_change_line(views, verb)?, &self.record)
         else {
-            return Ok(());
+            return Ok(String::new());
         };
         let mut report = crate::diagnosis::Report::default();
         report.add(line);
-        eprint!("{}", report.without_choices().render_completed(verb));
-        eprintln!("rwv {verb}: accepted the new record of '{branch}'");
-        Ok(())
+        if !is_accepted {
+            return Ok(report.render_completed(verb));
+        }
+        let change = report.without_choices().render_completed(verb);
+        Ok(format!(
+            "{change}rwv {verb}: accepted the new record of '{branch}'\n"
+        ))
     }
 
     /// The pointer state after members were aligned for the checked-out

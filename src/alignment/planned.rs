@@ -1,13 +1,13 @@
 //! A member's checkout put where it belongs, in the plan of the verb that has it so.
 
-use super::{Aligner, Found, Member, Plan, Target};
+use super::{Aligner, Found, Member, Pin, Plan, Target};
 use crate::diagnosis::{Judged, Report};
 use crate::git::kept_texts;
 use crate::manifest::{LockFile, ProjectName, RepoEntry, RepoPath, Role, SubmoduleRecursion};
 use crate::member_selection::MemberSelection;
 use crate::path_spelling::CanonicalPath;
 use crate::plan::linked::On as PutOn;
-use crate::plan::snapshot::Snapshot;
+use crate::plan::snapshot::{checkout_named, Snapshot};
 use crate::plan::{Bytes, Commit, Content, Draft, HeadAt, Left, Otherwise, WhyNot};
 use crate::setter::{leads_to, takes_in_from};
 use crate::tree_path::TreePath;
@@ -74,6 +74,10 @@ pub(crate) struct Came {
     pub(crate) notes: Report,
     /// One stays where it is, for what the notes say.
     pub(crate) stays: bool,
+    /// One is at another commit than its pin, which its clone hasn't.
+    lacks_its_pin: bool,
+    /// The members whose files all come to be writable, or none of them.
+    turned: Vec<CheckoutAt>,
     /// The members whose submodules come along.
     recurses: Vec<(RepoPath, PathBuf, Role)>,
     /// The members that come to another commit, by the role their files hold.
@@ -195,36 +199,47 @@ impl Stands {
             let fact = crate::diagnosis::fact_text(fact);
             came.says.push(format!("{}: {fact}", self.path));
         }
-        let foreign = Aligner::takes_in_from_another(member, plan, &self.path);
-        let is_foreign = foreign.is_some();
-        came.stays |= is_foreign;
-        for line in notes.into_iter().chain(foreign) {
-            came.notes.add(line);
+        notes.into_iter().for_each(|line| came.notes.add(line));
+        came.lacks_its_pin |= matches!(plan.pin, Pin::Unreachable);
+        if let Some(foreign) = Aligner::takes_in_from_another(member, plan, &self.path) {
+            came.notes.add(foreign);
+            came.stays = true;
+            return Ok(());
         }
         let store = StoreAt(views.store_handle(vcs, dir)?.shared_dir().to_path_buf());
-        let to = Aligner::destination(views, member, plan)?;
-        let (Some(to), false) = (to, is_foreign) else {
-            return Ok(());
-        };
-        let to = to.id();
-        let Some(on) = put_on(draft, &store, plan, to) else {
-            return Ok(());
-        };
-        let is_aligned = aligner.is_aligned(views, member, plan)?;
-        if is_aligned && !goes_forward(plan) {
-            return Ok(());
-        }
+        let at = CheckoutAt(dir.to_path_buf());
+        let role = crate::settle::role_held_beside(dir, self.entry.role, Some(project));
+        let bit = crate::settle::bit_of(role);
         let is_on = views.on(vcs, dir)?;
+        let private_dir = views.handle(vcs, dir)?.private_dir()?.to_path_buf();
+        let is_at = is_on.commit();
+        let is_noted = |at| crate::settle::is_noted(&private_dir, at, role);
+        let turns = !is_at.is_none_or(is_noted)
+            && views.checkout(vcs, dir)?.mid_operation().is_none();
+        if turns {
+            draft.has_files(at.clone(), store.clone(), bit);
+            came.turned.push(checkout_named(&at));
+        }
+        let notes = |draft: &mut Draft<Commit>, at: &CommitId| {
+            let (note, text) = crate::settle::as_settled(&private_dir, at, role);
+            draft.writes(note.for_a_plan(), Some(Content::Text(Bytes(text))));
+        };
+        let to = Aligner::destination(views, member, plan)?;
+        let to = to.as_ref().map(|to| to.id());
+        let on = to.and_then(|to| put_on(draft, &store, plan, to));
+        let is_aligned = aligner.is_aligned(views, member, plan)?;
+        let stays = is_aligned && !goes_forward(plan);
+        let (Some(to), Some(on), false) = (to, on, stays) else {
+            is_at.filter(|_| turns).iter().for_each(|at| notes(draft, at));
+            return Ok(());
+        };
         if let (On::Branch { name, .. }, false) = (&is_on, is_aligned) {
             if aligner.is_unexplained(member, name.as_str()) {
                 came.says.push(format!("{}: moved from {name}", self.path));
             }
         }
-        let at = CheckoutAt(dir.to_path_buf());
         let leaves = leads_to(&is_on, &at, &store)?;
         let otherwise = self.room.made_in(&at)?;
-        let role = crate::settle::role_held_beside(dir, self.entry.role, Some(project));
-        let bit = crate::settle::bit_of(role);
         let goes = |draft: &mut Draft<Commit>| {
             let (at, leaves, otherwise) = (at.clone(), leaves.clone(), otherwise.clone());
             match on.head() == leaves {
@@ -244,13 +259,11 @@ impl Stands {
         }));
         goes(draft);
         came.brought.extend(self.room.brought.clone());
-        if views.head(vcs, dir)?.id() != to {
+        if is_at != Some(to) {
             let (path, dir) = (self.path.clone(), self.dir.clone());
             came.brings.push((path, dir, role));
         }
-        let checkout = views.handle(vcs, dir)?;
-        let (note, text) = crate::settle::as_settled(checkout.private_dir()?, to, role);
-        draft.writes(note.for_a_plan(), Some(Content::Text(Bytes(text))));
+        notes(draft, to);
         Ok(())
     }
 }
@@ -294,10 +307,20 @@ impl Came {
         }
     }
 
-    /// Whether `left` is in a member whose submodules follow in a step of their own,
-    /// which says what stays there.
-    pub(crate) fn has_follow(&self, left: &Left) -> bool {
-        self.recurses.iter().any(|(_, dir, _)| is_in(dir, left))
+    /// Whether `left` is told elsewhere or not at all: it is in a member whose
+    /// submodules follow in a step of their own, which says what stays there, or it is
+    /// of write bits that were turned.
+    pub(crate) fn passes_over(&self, left: &Left) -> bool {
+        self.is_of_bits(left) || self.recurses.iter().any(|(_, dir, _)| is_in(dir, left))
+    }
+
+    fn is_of_bits(&self, left: &Left) -> bool {
+        matches!(&left.thing, Thing::Checkout(at) if self.turned.contains(at))
+    }
+
+    /// Whether part of the work is left to a person, who is told of it.
+    pub(crate) fn leaves_work(&self) -> bool {
+        self.stays || self.lacks_its_pin
     }
 
     /// Share what came, and have submodules follow whose commit has to be fetched.
@@ -310,7 +333,7 @@ impl Came {
         verb: &str,
         ended: &Ended,
     ) -> anyhow::Result<()> {
-        if self.stays {
+        if self.leaves_work() {
             crate::exit_status::something_stays();
         }
         self.shares(views, verb, ended);
@@ -349,7 +372,8 @@ impl Came {
         let prefix = format!("rwv {verb}: ");
         let mut behind = Vec::new();
         for (path, dir, role) in &self.recurses {
-            if ended.left.iter().any(|left| is_in(dir, left)) {
+            let mut left = ended.left.iter().filter(|left| !self.is_of_bits(left));
+            if left.any(|left| is_in(dir, left)) {
                 let clone = ctx.primary_path().join(path.as_path());
                 let vcs = crate::vcs::project_vcs();
                 crate::share::fetch_submodules(vcs.as_ref(), views, &clone, *role)

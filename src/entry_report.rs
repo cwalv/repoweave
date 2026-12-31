@@ -99,16 +99,17 @@ pub(crate) fn entries_of(manifest: &Manifest) -> BTreeMap<String, RepoEntry> {
         .collect()
 }
 
-/// The entries the project branch's push branch carries, as last fetched.
+/// The entries that the push branch of the project's `branch` carries, as last fetched.
 fn published(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     project_dir: &Path,
+    branch: &str,
 ) -> Option<BTreeMap<String, RepoEntry>> {
-    let attached = views.on(vcs, project_dir).ok()?.attached()?.clone();
+    let branch = RawRefName::new(branch);
     let store = views.store(vcs, project_dir).ok()?;
-    let target = store.push_target(&attached, store.project_url_remote().as_ref())?;
-    let tip = ResolvedRevisionId::from(store.copy(&target, &attached)?.clone());
+    let target = store.push_target(&branch, store.project_url_remote().as_ref())?;
+    let tip = ResolvedRevisionId::from(store.copy(&target, &branch)?.clone());
     let text = views
         .store_handle(vcs, project_dir)
         .ok()?
@@ -141,8 +142,9 @@ fn target_entries(
     Manifest::reads_at_commit(&text).map(|manifest| entries_of(&manifest))
 }
 
-/// What the checked-out branch's entries differ in from what the push branch
-/// carries, or, for a branch with none, from what the workspace stored.
+/// What the entries of the branch that `aligner` is for, checked out or not yet,
+/// differ in from what its push branch carries, or, for a branch with none, from
+/// what the workspace stored.
 pub(crate) fn standing(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -151,11 +153,9 @@ pub(crate) fn standing(
     current: &Manifest,
 ) -> Standing {
     let now = entries_of(current);
-    let baseline = published(vcs, views, project_dir).or_else(|| {
-        aligner
-            .checked_out()
-            .and_then(|branch| aligner.state.stored.get(branch))
-            .map(|stored| stored.baseline.clone())
+    let baseline = aligner.checked_out().and_then(|branch| {
+        let stored = || Some(aligner.state.stored.get(branch)?.baseline.clone());
+        published(vcs, views, project_dir, branch).or_else(stored)
     });
     match baseline {
         None => Standing {
@@ -365,7 +365,8 @@ pub(crate) fn report(
     standing
 }
 
-fn relink(
+/// Take each branch along whose entry has another url now.
+pub(crate) fn relink(
     views: &crate::views::Views,
     verb: &'static str,
     ctx: &WorkspaceContext,

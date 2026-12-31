@@ -22,8 +22,8 @@ use crate::records::{
     View, Write, WriteError,
 };
 use crate::refusal::{refusal, RefusalKind};
-use crate::switch::planned::{Came, LackedPins, Moves, Onto};
-use crate::uncommitted::JudgedCheckout;
+use crate::switch::planned::{Came, LackedPins, Moves, OfProject, Onto};
+use crate::uncommitted::{DriftReading, JudgedCheckout};
 use crate::vcs::{
     project_vcs, short_revision, vcs_for, RawRefName, RemoteHandle, ResolvedRevisionId, Upstream,
     Vcs,
@@ -619,8 +619,8 @@ pub fn run_set_mode(
     let names = dependent_names(&after, &branch);
     let existing = ExistingBranches::of_checkout(vcs, views, &dir, &names)?;
     report_dependents(&before, &after, &branch, &existing);
-    if let (Some(members), Some(ended)) = (members, &ended) {
-        moving.finishes(views, members, ended)?;
+    if let Some(members) = members {
+        moving.finishes(views, members, ended.as_ref())?;
     }
     if diverted.is_some() {
         drop(diverted);
@@ -660,7 +660,7 @@ fn sets_mode(
         vcs,
         ..
     } = moving;
-    moving.asks(asking, views)?;
+    let behind = moving.asks(asking, views)?;
     let checked_out = checked_out(vcs, views, dir)?;
     let text = request.branch.clone().or_else(|| checked_out.clone());
     let text = text.ok_or_else(|| {
@@ -731,7 +731,7 @@ fn sets_mode(
             views,
             (asking, draft),
             (&branch, &record),
-            lacks,
+            (&behind, lacks),
         )?),
         false => {
             crate::alignment::leads_record(vcs, views, dir, draft, (&branch, &record))?;
@@ -764,21 +764,22 @@ fn leads_members(
     views: &crate::views::Views,
     (asking, draft): (&Snapshot<'_>, &mut Draft<Commit>),
     branch: (&BranchName, &Record),
-    lacks: &mut LackedPins,
+    (behind, lacks): (&DriftReading, &mut LackedPins),
 ) -> anyhow::Result<Came> {
     let (vcs, dir, label) = (moving.vcs, moving.dir, label(moving.project));
-    let behind = JudgedCheckout::here(&label, dir).left_by_a_move(vcs, views)?;
-    let behind = behind.map_err(|held| held.project_repo().judge(vcs).refused())?;
     let head = views.head(vcs, dir)?;
     let (manifest, lock) = crate::switch::project_files(vcs, views, dir, &head)?;
     let manifest = manifest?;
     let onto = Onto {
-        on: None,
+        of_project: OfProject {
+            on: None,
+            room: Room::of(&label, behind, Vec::new()),
+            kept: Vec::new(),
+        },
         branch: Some(branch),
+        writes_record: true,
         manifest: &manifest,
         lock: lock.as_ref(),
-        room: Room::of(&label, &behind, Vec::new()),
-        kept: Vec::new(),
     };
     let mut report = Report::default();
     let members = moving.judges(views, &onto, &mut report, lacks)?;

@@ -1,7 +1,6 @@
 //! `rwv switch` and `rwv branch create`: open a weave branch in place. Both
-//! judge every repo they would move before anything moves. A create has the
-//! record and every checkout in one plan; a switch puts the project repo on the
-//! branch, and then aligns the members.
+//! judge every repo they would move before anything moves, and have every checkout
+//! in one plan, a create the record too.
 
 pub(crate) mod planned;
 
@@ -12,7 +11,7 @@ use anyhow::Context;
 
 use crate::add_remove::find_project;
 use crate::alignment::planned::Room;
-use crate::alignment::{Accounting, Aligned, Aligner, Departure, Member};
+use crate::alignment::Aligned;
 use crate::branch::{
     checked_out, feature_record, judge_lookup, judge_name_taken, label, target_recorded_lines,
     write_refusal, Moving,
@@ -31,15 +30,15 @@ use crate::records::{
 use crate::refusal::{refusal, RefusalKind};
 use crate::uncommitted::JudgedCheckout;
 use crate::vcs::{
-    project_vcs, short_revision, vcs_for, On, OnTheWay, RawRefName, RemoteTip, ResolvedRevisionId,
-    Upstream, Vcs, VcsError,
+    project_vcs, short_revision, vcs_for, OnTheWay, RawRefName, RemoteTip, ResolvedRevisionId,
+    Upstream, Vcs,
 };
 use crate::views::Views;
-use crate::whose::change::{BranchAt, CheckoutAt, PathAt, StoreAt};
+use crate::whose::change::{BranchAt, CheckoutAt, PathAt};
 use crate::whose::parts::ProjectFiles;
 use crate::whose::Kept;
 use crate::workspace::WorkspaceContext;
-use planned::{Came, LackedPins, Moves, Onto};
+use planned::{Came, LackedPins, Moves, OfProject, Onto};
 
 /// How an opening spells the branch's use, where the record does not say.
 #[derive(Debug, Clone)]
@@ -352,63 +351,6 @@ impl ProjectMove<'_> {
     }
 }
 
-/// Each member the workspace has on disk that moving the project repo to the
-/// branch would move, judged as alignment would judge it.
-#[allow(clippy::too_many_arguments)]
-fn judge_members_at(
-    ctx: &WorkspaceContext,
-    project: &ProjectName,
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dir: &Path,
-    at: &ResolvedRevisionId,
-    branch: Option<(&BranchName, &Record)>,
-    report: &mut Report,
-) -> anyhow::Result<()> {
-    let (manifest, lock) = project_files(vcs, views, dir, at)?;
-    let manifest = match views.head(vcs, dir)? == *at {
-        true => manifest,
-        false => {
-            crate::cherry_pick::refuse_unparseable_at(vcs, label(project), dir, at.id(), manifest)?
-        }
-    };
-    let Ok(manifest) = manifest else {
-        return Ok(());
-    };
-    let aligner = Aligner::prospective(
-        views,
-        ctx.active_path(),
-        project,
-        Accounting::scan_sharing(views, ctx.primary_path(), ctx.active_path(), project)?,
-        branch,
-    )?;
-    for (path, entry) in manifest.iter_entries() {
-        let dir = ctx.active_path().join(path.as_path());
-        if !dir.exists() || crate::workweave::is_dangling_link(&dir) {
-            continue;
-        }
-        let vcs = vcs_for(entry.vcs_type);
-        let member = Member {
-            path,
-            entry,
-            dir: &dir,
-            vcs: vcs.as_ref(),
-        };
-        if !views.handle(vcs.as_ref(), &dir).is_ok() {
-            continue;
-        }
-        if aligner.stand_in(views, &member).is_some() {
-            continue;
-        }
-        let plan = aligner.plan(views, &member, lock.as_ref())?;
-        aligner.refuse_claimed(views, &member, &plan)?;
-        for judged in aligner.blocked(views, &member, &plan, path)? {
-            report.add(judged);
-        }
-    }
-    Ok(())
-}
-
 /// The copy of `branch` a remote holds that this clone takes it from: the
 /// only one, else the project's home remote's.
 fn remote_copy(
@@ -717,18 +659,7 @@ pub fn run_create(
     let (project, dir) = find_project(ctx)?;
     let vcs = project_vcs();
     let vcs = vcs.as_ref();
-    let first = Views::new();
-    let seen = first.finish_keyless(vcs, &dir, crate::vcs::Operation::Switch)?;
-    crate::vcs::refuse_interrupted(&dir, (*seen).clone())?;
-    let moving = Moves {
-        ctx,
-        project: &project,
-        dir: &dir,
-        vcs,
-        store: StoreAt(first.store_handle(vcs, &dir)?.shared_dir().to_path_buf()),
-        verb: CREATE,
-        leaves_behind: false,
-    };
+    let (moving, first) = Moves::begun(ctx, (&project, &dir), vcs, CREATE)?;
     let first = RefCell::new(Some(first));
     let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>, lacks: &mut LackedPins| {
         let views = first.take().unwrap_or_default();
@@ -754,9 +685,7 @@ pub fn run_create(
             outln!("{line}");
         }
     }
-    if let Some(ended) = &ended {
-        moving.finishes(views, members, ended)?;
-    }
+    moving.finishes(views, members, ended.as_ref())?;
     crate::activate::author_what_the_branch_lacks(views, ctx.active_path(), &project)?;
     let opts = crate::activate::ActivateOptions::default();
     crate::member_branch::apply_entries(ctx, CREATE, &steps, opts)?;
@@ -798,9 +727,7 @@ fn creates(
         vcs,
         ..
     } = moving;
-    moving.asks(asking, views)?;
-    let behind = JudgedCheckout::here(label(project), dir).left_by_a_move(vcs, views)?;
-    let behind = behind.map_err(|held| held.project_repo().judge(vcs).refused())?;
+    let behind = moving.asks(asking, views)?;
     let mut report = Report::default();
     let records = RecordsAt::asked(asking, vcs, views, dir, &moving.store)?;
     let planned = judge_creation(
@@ -847,12 +774,15 @@ fn creates(
         branch: RawRefName::new(new.as_str()),
     };
     let onto = Onto {
-        on: Some(PutOn::New(branch, start.id().clone())),
+        of_project: OfProject {
+            on: Some(PutOn::New(branch, start.id().clone())),
+            kept: way.kept(),
+            room: Room::of(&label(project), &behind, way.makes_room()),
+        },
         branch: Some((&new, &record)),
+        writes_record: true,
         manifest: &manifest,
         lock: lock.as_ref(),
-        kept: way.kept(),
-        room: Room::of(&label(project), &behind, way.makes_room()),
     };
     let members = moving.judges(views, &onto, &mut report, lacks)?;
     let steps = match request.entries.is_empty() {
@@ -1043,9 +973,10 @@ pub(crate) struct Opening {
 /// The rules `switch` and `workweave create --branch` share for opening a
 /// branch: it must exist here or on a remote, it must have a record, which
 /// opens it, and a branch checked out elsewhere is refused. Findings go into
-/// `report`; nothing is written.
+/// `report`; nothing is written. The records are those in `view`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn judge_opening(
+    view: &View,
     ctx: &WorkspaceContext,
     vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -1073,12 +1004,10 @@ pub(crate) fn judge_opening(
         return Err(no_branch_here(ctx, project, vcs, views, dir, &branch, verb));
     };
 
-    let store = Store::open(vcs, views, dir)?;
-    let settled = store.settle();
-    let view = settled.map_err(|e| write_refusal(vcs, views, &store, project, dir, &branch, e))?;
     let record = match view.lookup(&branch) {
         Lookup::Value(record) => Some(record),
         lookup => {
+            let store = Store::open(vcs, views, dir)?;
             report.add(judge_lookup(
                 vcs, views, &store, project, dir, &branch, lookup,
             )?);
@@ -1141,126 +1070,183 @@ pub(crate) fn judge_opening(
     })
 }
 
-/// Give the project repo a local branch from the remote copy a branch only
-/// a remote had.
-pub(crate) fn localize_opened(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    dir: &Path,
-    opening: &Opening,
-) -> anyhow::Result<()> {
-    if opening.local.is_some() {
-        return Ok(());
+/// `rwv switch <W>` and `rwv switch --detach <rev>`: the project repo and its
+/// members there in one plan.
+pub fn run_switch(ctx: &WorkspaceContext, request: Switch) -> anyhow::Result<()> {
+    let (project, dir) = find_project(ctx)?;
+    let vcs = project_vcs();
+    let (moving, first) = Moves::begun(ctx, (&project, &dir), vcs.as_ref(), SWITCH)?;
+    let first = RefCell::new(Some(first));
+    let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>, lacks: &mut LackedPins| {
+        let views = first.take().unwrap_or_default();
+        switches(&moving, &request, &views, (asking, draft), lacks)
+    };
+    let args = match &request {
+        Switch::Branch(branch) => vec![branch.clone()],
+        Switch::Detach(rev) => vec!["--detach".to_owned(), rev.clone()],
+    };
+    let (switched, ended) = moving.written(args, &look)?;
+    switched.said.iter().for_each(|line| eprintln!("{line}"));
+    match &request {
+        Switch::Branch(branch) => outln!("switched to {branch}"),
+        Switch::Detach(_) => outln!(
+            "detached at {}: this workspace is detached; every repo is at its pin",
+            short_revision(switched.at.id().as_str())
+        ),
     }
-    let copy = opening
-        .copy
-        .clone()
-        .expect("a branch found nowhere refused before");
-    views.store_write(vcs, dir, |store, _| {
-        Ok((
-            (),
-            crate::vcs::create_branch(
-                store,
-                &opening.raw,
-                copy.tip.id(),
-                Some(&Upstream {
-                    remote: copy.remote,
-                    branch: opening.raw.clone(),
-                }),
-            )?,
-        ))
-    })?;
-    Ok(())
+    let views = &Views::new();
+    let finished = moving.finishes(views, switched.members?, ended.as_ref());
+    crate::activate::author_what_the_branch_lacks(views, ctx.active_path(), &project)?;
+    finished
 }
 
-/// `rwv switch <W> [--target <T> | --declared]` and `rwv switch --detach
-/// <rev>`.
-pub fn run_switch(ctx: &WorkspaceContext, request: Switch) -> anyhow::Result<()> {
-    let views = &crate::views::Views::new();
-    let (project, dir) = find_project(ctx)?;
-    crate::uncommitted::settle_project_drift(views, &project, &dir)?;
-    let vcs = project_vcs();
-    let vcs = vcs.as_ref();
-    views.finish_own_in(vcs, &dir, crate::vcs::Operation::Switch)?;
-    let text = match &request {
-        Switch::Detach(rev) => return switch_detached(ctx, vcs, views, &project, &dir, rev),
-        Switch::Branch(branch) => branch,
+struct Switched {
+    at: ResolvedRevisionId,
+    said: Vec<String>,
+    /// Why none of them moves, where the `rwv.toml` there is an earlier release's.
+    members: anyhow::Result<Came>,
+}
+
+fn switches(
+    moving: &Moves<'_>,
+    request: &Switch,
+    views: &Views,
+    (asking, draft): (&Snapshot<'_>, &mut Draft<Commit>),
+    lacks: &mut LackedPins,
+) -> anyhow::Result<Switched> {
+    let &Moves {
+        ctx,
+        project,
+        dir,
+        vcs,
+        ..
+    } = moving;
+    let behind = moving.asks(asking, views)?;
+    let current = checked_out(vcs, views, dir)?;
+    let to = match request {
+        Switch::Branch(branch) => Some(branch),
+        Switch::Detach(_) => None,
     };
-    let current = checked_out(vcs, views, &dir)?;
-    let detached = current.is_none();
-    if current.as_deref() != Some(text.as_str()) {
-        let moved: Vec<_> = current
-            .iter()
-            .chain([text])
+    let stays = to.is_some() && current.as_ref() == to;
+    if !stays {
+        let moved = current.iter().chain(to);
+        let moved: Vec<_> = moved
             .map(|name| (RepoKey::Project, name.clone()))
             .collect();
-        crate::landing_claim::refuse_moving_claimed(vcs, views, &dir, &project, &moved, None)?;
+        crate::landing_claim::refuse_moving_claimed(vcs, views, dir, project, &moved, None)?;
     }
     let mut report = Report::default();
-    let already = current.as_deref() == Some(text.as_str());
-    let opening = judge_opening(
-        ctx,
-        vcs,
-        views,
-        &project,
-        &dir,
-        text,
-        SWITCH,
-        if already {
-            Checkouts::Unchecked
-        } else {
-            Checkouts::Except(&dir)
-        },
-        &mut report,
-    )?;
-    let Opening {
-        branch,
-        raw,
-        record,
-        destination,
-        ..
-    } = &opening;
-    let (branch, raw, destination) = (branch.clone(), raw.clone(), destination.clone());
-    let record = record.clone();
-
-    let way = ProjectMove {
-        project: &project,
-        root: ctx.active_path(),
-        dir: &dir,
-        detached,
-        verb: SWITCH,
-        refused_files: &[Manifest::FILE_NAME, LockFile::FILE_NAME],
-        destination: Some(&destination),
-    }
-    .judge(vcs, views, &mut report)?;
-    if let Some(record) = &record {
-        judge_members_at(
+    let records = RecordsAt::asked(asking, vcs, views, dir, &moving.store)?;
+    let opening = match request {
+        Switch::Branch(branch) => Some(judge_opening(
+            records.view(),
             ctx,
-            &project,
             vcs,
             views,
-            &dir,
-            &destination,
-            Some((&branch, record)),
+            project,
+            dir,
+            branch,
+            SWITCH,
+            match stays {
+                true => Checkouts::Unchecked,
+                false => Checkouts::Except(dir),
+            },
             &mut report,
-        )?;
-    }
-    report.into_result()?;
-
-    if current.as_deref() != Some(branch.as_str()) {
-        let departure = Departure::of_move(vcs, views, &dir, &destination)?;
-        localize_opened(vcs, views, &dir, &opening)?;
-        way.take_out_generated(vcs, views, &project)?;
-        way.clear(views)?;
-        views
-            .switch_to(vcs, &dir, &raw, &destination, departure)
-            .map(drop)?;
-    }
-    outln!("switched to {branch}");
-    Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
-    let aligned = crate::update::align_after_switch(views, ctx, SWITCH);
-    crate::activate::author_what_the_branch_lacks(views, ctx.active_path(), &project)?;
-    aligned
+        )?),
+        Switch::Detach(_) => None,
+    };
+    let at = match (&opening, request) {
+        (Some(opening), _) => opening.destination.clone(),
+        (None, Switch::Detach(rev) | Switch::Branch(rev)) => views
+            .handle(vcs, dir)?
+            .resolve_spelled(&crate::vcs::Spelled::by_operator(rev))?
+            .ok_or_else(|| no_such_branch(vcs, project, dir, rev, SWITCH).refused())?,
+    };
+    let at_head = views.head(vcs, dir)? == at;
+    let way = ProjectMove {
+        project,
+        root: ctx.active_path(),
+        dir,
+        detached: current.is_none(),
+        verb: SWITCH,
+        refused_files: &[Manifest::FILE_NAME, LockFile::FILE_NAME],
+        destination: (!at_head).then_some(&at),
+    };
+    let way = way.judge_beside(vcs, views, &behind.stale(), &mut report)?;
+    let record = opening.as_ref().map(|it| (&it.branch, it.record.as_ref()));
+    let branch = match record {
+        Some((_, None)) => return Err(refused(report)),
+        Some((branch, Some(record))) => Some((branch, record)),
+        None => None,
+    };
+    let on = match &opening {
+        _ if stays => None,
+        None if current.is_none() && at_head => None,
+        None => Some(PutOn::None(moving.store.clone(), at.id().clone())),
+        Some(opening) => {
+            let branch = BranchAt {
+                store: moving.store.clone(),
+                branch: opening.raw.clone(),
+            };
+            Some(match &opening.copy {
+                None => PutOn::Standing(branch),
+                Some(copy) => {
+                    let upstream = Upstream {
+                        remote: copy.remote.clone(),
+                        branch: opening.raw.clone(),
+                    };
+                    crate::setter::takes_in_from(draft, &branch, &upstream);
+                    PutOn::New(branch, at.id().clone())
+                }
+            })
+        }
+    };
+    let of_project = OfProject {
+        on,
+        kept: way.kept(),
+        room: Room::of(&label(project), &behind, way.makes_room()),
+    };
+    let (manifest, lock) = project_files(vcs, views, dir, &at)?;
+    let manifest = match at_head {
+        true => manifest,
+        false => {
+            crate::cherry_pick::refuse_unparseable_at(vcs, label(project), dir, at.id(), manifest)?
+        }
+    };
+    let mut said = Vec::new();
+    let members = match manifest {
+        Ok(manifest) => {
+            let onto = Onto {
+                of_project,
+                branch,
+                writes_record: false,
+                manifest: &manifest,
+                lock: lock.as_ref(),
+            };
+            let members = moving.judges(views, &onto, &mut report, lacks)?;
+            members.go_or_refuse(views, &mut report)?;
+            report.into_result()?;
+            Ok(moving.leads(views, (asking, draft), &onto, members)?)
+        }
+        Err(earlier) => {
+            report.into_result()?;
+            said = moving.leads_the_project(views, (asking, draft), &of_project)?;
+            if branch.is_none() {
+                let mut state = crate::alignment::read_state(vcs, views, dir)?.state;
+                state.aligned = Some(Aligned::Detached);
+                crate::alignment::leads_state(vcs, views, dir, draft, &state)?;
+            }
+            Err(earlier)
+        }
+    };
+    let folded = RecordsTo {
+        writes: Vec::new(),
+        drops: Vec::new(),
+        unchanged: Unchanged::Skip,
+    };
+    let began = records.leads(draft, &folded)?.began;
+    said.extend(began.map(|began| began.to_string()));
+    Ok(Switched { at, said, members })
 }
 
 fn no_branch_here(
@@ -1331,93 +1317,6 @@ fn no_branch_here(
     report
         .into_result()
         .expect_err("a report holding a line refuses")
-}
-
-fn switch_detached(
-    ctx: &WorkspaceContext,
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    project: &ProjectName,
-    dir: &Path,
-    rev: &str,
-) -> anyhow::Result<()> {
-    let mut report = Report::default();
-    let current = checked_out(vcs, views, dir)?;
-    let detached = current.is_none();
-    let left: Vec<_> = current
-        .into_iter()
-        .map(|name| (RepoKey::Project, name))
-        .collect();
-    crate::landing_claim::refuse_moving_claimed(vcs, views, dir, project, &left, None)?;
-    let destination = match views
-        .handle(vcs, dir)?
-        .resolve_spelled(&crate::vcs::Spelled::by_operator(rev))?
-    {
-        Some(destination) => destination,
-        None => return Err(no_such_branch(vcs, project, dir, rev, SWITCH).refused()),
-    };
-    let way = ProjectMove {
-        project,
-        root: ctx.active_path(),
-        dir,
-        detached,
-        verb: SWITCH,
-        refused_files: &[Manifest::FILE_NAME, LockFile::FILE_NAME],
-        destination: Some(&destination),
-    }
-    .judge(vcs, views, &mut report)?;
-    judge_members_at(
-        ctx,
-        project,
-        vcs,
-        views,
-        dir,
-        &destination,
-        None,
-        &mut report,
-    )?;
-    report.into_result()?;
-
-    let departure = Departure::of_move(vcs, views, dir, &destination)?;
-    way.take_out_generated(vcs, views, project)?;
-    way.clear(views)?;
-    match views.on(vcs, dir)? {
-        On::Branch { tip: Some(_), .. } | On::Detached { .. } => views
-            .bring_to(
-                vcs,
-                dir,
-                crate::vcs::BringTo::Detach {
-                    at: destination.id().clone(),
-                    departure,
-                },
-                None,
-            )
-            .map(drop),
-        On::Branch { tip: None, .. } => Err(VcsError::command_failed(
-            vec!["switch".to_owned(), "--detach".to_owned()],
-            dir,
-            "the project repo has no commit to leave".to_owned(),
-        )),
-    }?;
-    let manifest = Manifest::from_path(&dir.join(Manifest::FILE_NAME));
-    let aligner = Aligner::open(views, ctx.active_path(), project, Accounting::default())?;
-    if let Some(why) = &aligner.corrupt {
-        eprintln!(
-            "rwv {SWITCH}: the workspace state of {} reads as absent: {why}",
-            crate::workspace::project_rel_path(project)
-        );
-    }
-    let mut state = aligner.state.clone();
-    state.aligned = Some(Aligned::Detached);
-    crate::alignment::store_state(vcs, views, dir, &state)?;
-    outln!(
-        "detached at {}: this workspace is detached; every repo is at its pin",
-        short_revision(destination.id().as_str())
-    );
-    manifest?;
-    let aligned = crate::update::align_after_switch(views, ctx, SWITCH);
-    crate::activate::author_what_the_branch_lacks(views, ctx.active_path(), project)?;
-    aligned
 }
 
 #[cfg(test)]

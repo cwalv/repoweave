@@ -111,6 +111,18 @@ pub(crate) fn held_by_presented(
         .unwrap_or_default()
 }
 
+/// [`held_by_presented`] for a `project` that comes to list what `manifest` does.
+pub(crate) fn held_by_presented_of(
+    root: &Path,
+    project: &ProjectName,
+    manifest: &Manifest,
+) -> BTreeSet<RepoPath> {
+    let theirs = outgoing(root, project).and_then(|other| members_listed(root, &other));
+    let mut theirs = theirs.unwrap_or_default();
+    theirs.retain(|path| manifest.contains_repo(path));
+    theirs
+}
+
 /// Refuse an activation of `project` over a member it shares with the project
 /// the root presents that holds edits or is not aligned for `project`.
 pub(crate) fn refuse_for_activation(

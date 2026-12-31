@@ -299,14 +299,14 @@ pub(crate) fn set_each_with_tools(
     }
 }
 
-/// Say what the plan did without, but for what follows with a member that `came`.
+/// Say what the plan did without, but for what a member that `came` passes over.
 pub(crate) fn tell_left_by_the_plan<'c>(
     ended: Option<&Ended>,
     came: impl IntoIterator<Item = &'c Came>,
 ) {
     let came: Vec<&Came> = came.into_iter().collect();
     let left = ended.iter().flat_map(|ended| &ended.left);
-    left.filter(|left| !came.iter().any(|came| came.has_follow(left)))
+    left.filter(|left| !came.iter().any(|came| came.passes_over(left)))
         .for_each(tell_stays);
 }
 

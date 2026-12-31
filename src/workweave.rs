@@ -1552,7 +1552,9 @@ fn judge_intent(
             }
         }
         BranchChoice::Open(text) => {
+            let records = crate::records::Store::open(vcs, views, source_project)?;
             let opening = crate::switch::judge_opening(
+                &records.view()?,
                 ctx,
                 vcs,
                 views,
@@ -1940,7 +1942,9 @@ fn finish(
     };
     let mut report = crate::diagnosis::Report::default();
     if let BranchChoice::Open(text) = request.branch {
+        let records = crate::records::Store::open(vcs, views, &source_project)?;
         intent.opening = Some(crate::switch::judge_opening(
+            &records.view()?,
             ctx,
             vcs,
             views,

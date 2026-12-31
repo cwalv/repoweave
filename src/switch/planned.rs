@@ -2,8 +2,11 @@
 //! checkout, each member's, and what the workspace notes of them.
 
 use crate::alignment::planned::{keeps_alone, Came as MembersCame, Room, Stands};
-use crate::alignment::{pin_of, Accounting, Aligner, Member, Pin, SeenRecord, WorkspaceState};
+use crate::alignment::{
+    pin_of, Accounting, Aligner, Member, Pin, SeenRecord, WorkspaceState,
+};
 use crate::diagnosis::Report;
+use crate::entry_report::{self, Standing};
 use crate::git::kept_texts;
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath};
 use crate::member_selection::MemberSelection;
@@ -12,7 +15,8 @@ use crate::plan::snapshot::Snapshot;
 use crate::plan::{Commit, Draft, FileAt};
 use crate::records::{BranchName, Record};
 use crate::setter::{leads_to, restore_point_of, Written};
-use crate::vcs::{vcs_for, CommitId, Vcs, WriteBit};
+use crate::uncommitted::{DriftReading, JudgedCheckout};
+use crate::vcs::{refuse_interrupted, vcs_for, CommitId, Operation, Vcs, WriteBit};
 use crate::views::Views;
 use crate::whose::change::{CheckoutAt, PathAt, StoreAt};
 use crate::whose::Kept;
@@ -44,13 +48,20 @@ pub(crate) struct Moves<'a> {
 
 /// Where it goes, and what the commit there has.
 pub(crate) struct Onto<'a> {
-    /// `None` where the project's own checkout stays on its branch.
-    pub(crate) on: Option<PutOn>,
+    pub(crate) of_project: OfProject,
     pub(crate) branch: Option<(&'a BranchName, &'a Record)>,
+    /// The same plan gives the branch that record.
+    pub(crate) writes_record: bool,
     pub(crate) manifest: &'a Manifest,
     pub(crate) lock: Option<&'a LockFile>,
+}
+
+/// What becomes of the project's own checkout.
+pub(crate) struct OfProject {
+    /// `None` where it stays on its branch.
+    pub(crate) on: Option<PutOn>,
     pub(crate) room: Room,
-    /// The files among those that somebody changed, for a restore point.
+    /// The files that make room which somebody changed, for a restore point.
     pub(crate) kept: Vec<Kept>,
 }
 
@@ -67,7 +78,12 @@ pub(crate) struct Came {
     members: MembersCame,
     stay: Vec<String>,
     missing: Vec<RepoPath>,
+    /// Those that lack the files of a submodule.
+    unfilled: Vec<RepoPath>,
     ready: usize,
+    /// What changed elsewhere since the workspace last saw it.
+    changed: String,
+    entries: Standing,
 }
 
 impl Came {
@@ -76,7 +92,51 @@ impl Came {
     }
 
     fn is_whole(&self) -> bool {
-        self.none_stays() && self.missing.is_empty()
+        self.none_stays() && !self.brings_more()
+    }
+
+    fn brings_more(&self) -> bool {
+        !self.missing.is_empty() || !self.unfilled.is_empty()
+    }
+}
+
+impl Members {
+    /// Report each that would have to go to a branch it can't be put on, for a verb
+    /// that leaves nobody on the branch it goes away from.
+    pub(crate) fn go_or_refuse(&self, views: &Views, report: &mut Report) -> anyhow::Result<()> {
+        for stands in &self.stand {
+            let (member, plan) = (stands.member(), &stands.plan);
+            if !self.aligner.is_aligned(views, &member, plan)? {
+                report.extend(Aligner::takes_in_from_another(&member, plan, member.path));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl<'a> Moves<'a> {
+    /// The verb in the workspace, with what was seen of its project repo. A move that
+    /// an older route left cut short there is ended first.
+    pub(crate) fn begun(
+        ctx: &'a WorkspaceContext,
+        (project, dir): (&'a ProjectName, &'a Path),
+        vcs: &'a dyn Vcs,
+        verb: &'static str,
+    ) -> anyhow::Result<(Self, Views)> {
+        let views = Views::new();
+        let seen = views.finish_keyless(vcs, dir, Operation::Switch)?;
+        refuse_interrupted(dir, (*seen).clone())?;
+        let store = StoreAt(views.store_handle(vcs, dir)?.shared_dir().to_path_buf());
+        let moves = Self {
+            ctx,
+            project,
+            dir,
+            vcs,
+            store,
+            verb,
+            leaves_behind: false,
+        };
+        Ok((moves, views))
     }
 }
 
@@ -130,8 +190,13 @@ impl Moves<'_> {
     }
 
     /// Ask what a plan made from `views` rests on beside what it changes, so that
-    /// it's made again where that is no more so.
-    pub(crate) fn asks(&self, asking: &Snapshot<'_>, views: &Views) -> anyhow::Result<()> {
+    /// it's made again where that is no more so; and answer what a move of its branch
+    /// left behind in the project's checkout.
+    pub(crate) fn asks(
+        &self,
+        asking: &Snapshot<'_>,
+        views: &Views,
+    ) -> anyhow::Result<DriftReading> {
         let at = CheckoutAt(self.dir.to_path_buf());
         for name in [Manifest::FILE_NAME, LockFile::FILE_NAME] {
             let _ = asking.content_of(&FileAt::InCheckout(PathAt::new(&at, name)));
@@ -139,7 +204,9 @@ impl Moves<'_> {
         if let Some(state) = crate::alignment::state_path(self.vcs, views, self.dir)? {
             let _ = asking.content_of(&state.for_a_plan());
         }
-        Ok(())
+        let at = JudgedCheckout::here(crate::branch::label(self.project), self.dir);
+        let behind = at.left_by_a_move(self.vcs, views)?;
+        behind.map_err(|held| held.project_repo().judge(self.vcs).refused())
     }
 
     /// Judge the move of every member. What keeps one from it goes into `report`,
@@ -156,8 +223,10 @@ impl Moves<'_> {
         let aligner = Aligner::prospective(views, root, self.project, accounting, onto.branch)?;
         let is_primary = matches!(self.ctx.checkout, Checkout::Primary { .. });
         let shared = match is_primary {
-            true => crate::shared_members::held_by_presented(views, primary, self.project),
-            false => Vec::new(),
+            true => {
+                crate::shared_members::held_by_presented_of(primary, self.project, onto.manifest)
+            }
+            false => Default::default(),
         };
         let (mut stand, mut came) = (Vec::new(), Came::default());
         for (path, entry) in onto.manifest.iter_entries() {
@@ -192,6 +261,9 @@ impl Moves<'_> {
             if let Err(why) = views.handle(vcs, &dir) {
                 came.stay.push(stays(path, format!("{why:#}")));
                 continue;
+            }
+            if !is_primary && !crate::workweave::scan_uninitialized_submodules(&dir).is_empty() {
+                came.unfilled.push(path.clone());
             }
             let plan = |member: &Member<'_>| aligner.plan(views, member, onto.lock);
             let mut stands = Stands::planned(views, (path, entry), dir, plan)?;
@@ -231,10 +303,7 @@ impl Moves<'_> {
             stand,
             mut came,
         } = members;
-        let brought = &mut came.members.brought;
-        brought.extend(onto.room.brought.clone());
-        brought.extend(self.keeps(views, draft, &onto.kept)?);
-        self.leads_the_project(views, (asking, draft), onto)?;
+        came.members.brought = self.leads_the_project(views, (asking, draft), &onto.of_project)?;
         let of = (&aligner, self.project);
         for stands in &stand {
             if self.leaves_behind {
@@ -252,21 +321,40 @@ impl Moves<'_> {
                 crate::workspace::project_rel_path(self.project)
             ));
         }
-        if let Some(next) = next_state(aligner, onto, came.is_whole()) {
+        // What is brought once the plan is written says so then.
+        if !came.brings_more() {
+            let is_whole = came.is_whole();
+            if !onto.writes_record {
+                came.changed = aligner.record_change(views, self.verb, is_whole)?;
+            }
+            if is_whole {
+                let entries =
+                    entry_report::standing(self.vcs, views, self.dir, &aligner, onto.manifest);
+                let (verb, ctx) = (self.verb, self.ctx);
+                let said = entry_report::render(views, verb, ctx, &aligner, &entries, false);
+                came.changed.push_str(&said);
+                came.entries = entries;
+            }
+        }
+        if let Some(next) = next_state(aligner, onto, &came) {
             crate::alignment::leads_state(self.vcs, views, self.dir, draft, &next)?;
         }
         Ok(came)
     }
 
-    fn leads_the_project(
+    /// Have `draft` put the project's own checkout where it goes, and answer what
+    /// there is to say of its files then.
+    pub(crate) fn leads_the_project(
         &self,
         views: &Views,
         (asking, draft): (&Snapshot<'_>, &mut Draft<Commit>),
-        onto: &Onto<'_>,
-    ) -> anyhow::Result<()> {
+        onto: &OfProject,
+    ) -> anyhow::Result<Vec<String>> {
         if onto.on.is_none() && onto.room.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
+        let brought = onto.room.brought.clone().into_iter();
+        let said = brought.chain(self.keeps(views, draft, &onto.kept)?);
         let at = CheckoutAt(self.dir.to_path_buf());
         let leaves = leads_to(&views.on(self.vcs, self.dir)?, &at, &self.store)?;
         let otherwise = onto.room.made_in(&at)?;
@@ -284,7 +372,7 @@ impl Moves<'_> {
         };
         keeps_alone(views, (asking, draft), self.vcs, &at, &leaves, &goes)?;
         goes(draft);
-        Ok(())
+        Ok(said.collect())
     }
 
     /// Have `draft` make a restore point of the generated files that are `kept`, and
@@ -308,7 +396,12 @@ impl Moves<'_> {
 
     /// Say what came of the members, bring those that weren't there, and have
     /// submodules follow whose commit has to be fetched.
-    pub(crate) fn finishes(&self, views: &Views, came: Came, ended: &Ended) -> anyhow::Result<()> {
+    pub(crate) fn finishes(
+        &self,
+        views: &Views,
+        came: Came,
+        ended: Option<&Ended>,
+    ) -> anyhow::Result<()> {
         let verb = self.verb;
         let members = &came.members;
         members.brought.iter().for_each(|line| eprintln!("{line}"));
@@ -323,7 +416,8 @@ impl Moves<'_> {
             let notes = members.notes.render_completed(verb);
             outln!("{}", notes.trim_end_matches('\n'));
         }
-        if !came.stay.is_empty() {
+        eprint!("{}", came.changed);
+        if !came.stay.is_empty() || members.leaves_work() {
             crate::exit_status::something_stays();
         }
         if self.leaves_behind && !came.none_stays() {
@@ -333,11 +427,15 @@ impl Moves<'_> {
                 crate::workspace::spelled_here("rwv update".to_owned())
             );
         }
-        crate::setter::tell_left_by_the_plan(Some(ended), [members]);
-        members.settles(views, self.ctx, self.dir, verb, ended)?;
-        if !came.missing.is_empty() {
-            let missing = MemberSelection::only(&came.missing);
-            crate::update::align_carrying(views, self.ctx, verb, &missing)?;
+        entry_report::relink(views, verb, self.ctx, &came.entries);
+        crate::setter::tell_left_by_the_plan(ended, [members]);
+        if let Some(ended) = ended {
+            members.settles(views, self.ctx, self.dir, verb, ended)?;
+        }
+        if came.brings_more() {
+            let more = [came.missing.as_slice(), &came.unfilled].concat();
+            let more = MemberSelection::only(&more);
+            crate::update::align_carrying(views, self.ctx, verb, &more)?;
         }
         let ready = came.ready + came.missing.len();
         outln!("rwv {verb}: done ({ready} repo(s) ready)");
@@ -354,15 +452,16 @@ fn stays(path: &RepoPath, why: String) -> String {
 
 /// The state of the workspace once it is there, `None` where the one it has can't be
 /// read and not every member comes along.
-fn next_state(mut aligner: Aligner, onto: &Onto<'_>, is_whole: bool) -> Option<WorkspaceState> {
-    if let (Some(PutOn::New(..)), Some((branch, _))) = (&onto.on, onto.branch) {
+fn next_state(mut aligner: Aligner, onto: &Onto<'_>, came: &Came) -> Option<WorkspaceState> {
+    let is_new = onto.writes_record && matches!(onto.of_project.on, Some(PutOn::New(..)));
+    if let (true, Some((branch, _))) = (is_new, onto.branch) {
         aligner.state.stored.remove(branch.as_str());
     }
-    if is_whole {
-        return Some(aligner.next_state(onto.manifest));
+    if came.is_whole() || onto.branch.is_none() {
+        return Some(aligner.next_state_storing(onto.manifest, came.entries.store));
     }
     let mut state = aligner.corrupt.is_none().then_some(aligner.state)?;
-    if let Some((branch, record)) = onto.branch {
+    if let Some((branch, record)) = onto.branch.filter(|_| onto.writes_record) {
         let seen = SeenRecord::from(record);
         state.records.insert(branch.to_string(), seen);
     }
