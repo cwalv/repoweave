@@ -678,6 +678,27 @@ pub(crate) mod tests {
         });
     }
 
+    /// Git takes such a file for what the index has.
+    #[test]
+    fn an_edit_that_git_is_told_not_to_look_at_is_kept_before_it_is_written_over() {
+        each(&[Op::Rebase, Op::Merge], |weave, stage, op| {
+            let at = &stage.at.0;
+            for mark in ["assume-unchanged", "skip-worktree"] {
+                written(weave, &hands_over(weave, stage, op));
+                git(at, &["update-index", &format!("--{mark}"), "comes"]);
+                write(at, &[("comes", mark)]);
+                aborts(weave);
+                assert!(!at.join("comes").exists(), "{op:?} {mark}");
+                let kept = git(
+                    at,
+                    &["for-each-ref", "--format=%(refname)", "refs/rwv/backup"],
+                );
+                let has = |of: &str| git(at, &["show", &format!("{of}:comes")]) == mark;
+                assert!(kept.lines().any(has), "{op:?} {mark}: {kept}");
+            }
+        });
+    }
+
     #[test]
     fn answers_are_noted_where_a_person_has_git_do_so_before_a_branch_goes_back() {
         each(&Op::ALL, |weave, stage, op| {
