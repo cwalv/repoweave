@@ -287,6 +287,10 @@ mod tests {
         assert_eq!(held_in(&store), [on(".git", &[]), on("lone", &[])]);
         git(&store, &["config", "core.bare", "false"]);
         git(&c, &["worktree", "remove", "../lone"]);
+        std::fs::write(weave.dir.join("more"), "[core]\n\tbare = true\n").unwrap();
+        git(&store, &["config", "include.path", "../../more"]);
+        assert_eq!(held_in(&store), [on(".git", &[])]);
+        git(&store, &["config", "--unset", "include.path"]);
         std::fs::create_dir(weave.dir.join("files")).unwrap();
         git(&store, &["config", "core.worktree", "../../files"]);
         assert_eq!(held_in(&store), [on("files", &["main"])]);

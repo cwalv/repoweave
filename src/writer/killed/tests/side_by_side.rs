@@ -8,17 +8,26 @@ mod tests {
     use nix::unistd::Pid;
     use std::os::unix::process::{CommandExt, ExitStatusExt};
 
-    const LAYS: &str = "RWV_TEST_WRITER_LAYS";
+    const WRITES: &str = "RWV_TEST_WRITER_WRITES";
     /// Of the plan that is laid, in its order.
     const CLONES: [&str; 3] = ["a", "b", "keeps"];
+    /// Those that the plan of lone checkouts brings.
+    const LONE_ONES: [&str; 3] = ["a", "b", "member"];
 
-    /// Stands before git, and waits before it has a store keep a checkout and before
-    /// it writes the files of one, each time for as long as the test holds it there.
+    /// Stands before git, and waits before it has a store keep a checkout, before it
+    /// writes the files of one, and before it notes them in a new index or refreshes
+    /// that, each time for as long as the test holds it there.
     const HOLDS: &str = r#"#!/bin/sh
 PATH=${PATH#*:}
 case " $* " in
   *" worktree add "*) does=add ;;
   *" checkout-index "*) does=fill ;;
+  *" update-index "*" --refresh "*) does=refresh ;;
+  *" update-index "*) does=note ;;
+  *) exec git "$@" ;;
+esac
+case "$does $GIT_INDEX_FILE" in
+  note*/.rwv-*|refresh*/.rwv-*|add*|fill*) ;;
   *) exec git "$@" ;;
 esac
 one="${0%/*}/$does-${PWD##*/}"
@@ -31,14 +40,14 @@ exit $went
 "#;
 
     #[test]
-    fn plays_one_that_lays() {
-        let Ok(dir) = std::env::var(LAYS) else {
+    fn plays_one_with_several_under_way() {
+        let Ok(dir) = std::env::var(WRITES) else {
             return;
         };
         let weave = Weave {
             dir: PathBuf::from(dir),
         };
-        let plan = plan_named(&weave, BESIDE_THE_WEAVE);
+        let plan = plan_named(&weave, &std::env::var(PLAN).unwrap());
         let went = weave.writer().write(&plan, &weave.typed("write")).this;
         panic!("it was to be killed: {went:?}");
     }
@@ -51,55 +60,66 @@ exit $went
         }
     }
 
+    /// Kill the run of `case` once every git in `waits` runs and is held, ask `then`
+    /// how it is, and let the gits that live on do their work.
+    fn killed_while(case: &Case, waits: &[String], at: &str, then: impl FnOnce()) {
+        let held = case.dir.join("held");
+        std::fs::create_dir(&held).unwrap();
+        crate::write_executable(&held.join("git"), HOLDS);
+        for one in waits {
+            std::fs::write(held.join(format!("{one}.holds")), "").unwrap();
+        }
+        let name = concat!(module_path!(), "::plays_one_with_several_under_way");
+        let name = name.split_once("::").unwrap().1;
+        let path = format!("{}:{}", held.display(), std::env::var("PATH").unwrap());
+        let mut child = crate::test_env::command(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--test-threads=1", "--nocapture"])
+            .env("TMPDIR", &case.dir)
+            .env("PATH", path)
+            .env(WRITES, &case.weave.dir)
+            .env(PLAN, &case.plan)
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let runs = |one: &String| held.join(format!("{one}.runs"));
+        wait_until(at, || waits.iter().all(|one| runs(one).exists()));
+        let pids = waits.iter().map(|one| std::fs::read_to_string(runs(one)));
+        let pids: String = pids.map(Result::unwrap).collect();
+        std::fs::write(case.dir.join(GIT), pids).unwrap();
+        let own = Pid::from_raw(i32::try_from(child.id()).unwrap());
+        match case.dies {
+            Dies::Rwv => kill(own, Signal::SIGKILL).unwrap(),
+            Dies::GitToo => killpg(own, Signal::SIGKILL).unwrap(),
+        }
+        assert_eq!(child.wait().unwrap().signal(), Some(9), "{at}");
+        then();
+        for one in waits {
+            std::fs::remove_file(held.join(format!("{one}.holds"))).unwrap();
+        }
+        if case.dies == Dies::Rwv {
+            wait_until(at, || !waits.iter().any(|one| runs(one).exists()));
+        }
+    }
+
     /// Kill a run in which `kept` stores have a record of what is made for them and
     /// each git is held: that of the other stores before the record.
     fn killed_with(template: &Weave, kept: usize, dies: Dies) {
         let at = format!("{kept} of {} have a record, {dies:?} dies", CLONES.len());
         let dir = crate::tempdir().unwrap();
         let case = Case::of(template, dir.path(), BESIDE_THE_WEAVE, dies);
-        let held = dir.path().join("held");
-        std::fs::create_dir(&held).unwrap();
-        crate::write_executable(&held.join("git"), HOLDS);
-        let waits: Vec<String> = CLONES
-            .iter()
-            .enumerate()
-            .map(|(n, clone)| format!("{}-{clone}", if n < kept { "fill" } else { "add" }))
+        let does = |n| if n < kept { "fill" } else { "add" };
+        let waits = CLONES.iter().enumerate();
+        let waits: Vec<_> = waits
+            .map(|(n, clone)| format!("{}-{clone}", does(n)))
             .collect();
-        for one in &waits {
-            std::fs::write(held.join(format!("{one}.holds")), "").unwrap();
-        }
-        let name = concat!(module_path!(), "::plays_one_that_lays");
-        let name = name.split_once("::").unwrap().1;
-        let path = format!("{}:{}", held.display(), std::env::var("PATH").unwrap());
-        let mut child = crate::test_env::command(std::env::current_exe().unwrap())
-            .args(["--exact", name, "--test-threads=1", "--nocapture"])
-            .env("TMPDIR", dir.path())
-            .env("PATH", path)
-            .env(LAYS, &case.weave.dir)
-            .process_group(0)
-            .spawn()
-            .unwrap();
-        let runs = |one: &String| held.join(format!("{one}.runs"));
-        wait_until(&at, || waits.iter().all(|one| runs(one).exists()));
-        let recorded = CLONES.map(|clone| {
-            let list = ["worktree", "list", "--porcelain"];
-            git(&case.weave.dir.join(clone), &list).contains("/.rwv-")
+        killed_while(&case, &waits, &at, || {
+            let recorded = CLONES.map(|clone| {
+                let list = ["worktree", "list", "--porcelain"];
+                git(&case.weave.dir.join(clone), &list).contains("/.rwv-")
+            });
+            assert_eq!(recorded.iter().filter(|is| **is).count(), kept, "{at}");
+            assert_eq!(case.weave.entry_files(), Vec::<PathBuf>::new(), "{at}");
         });
-        assert_eq!(recorded.iter().filter(|is| **is).count(), kept, "{at}");
-        let pids = waits.iter().map(|one| std::fs::read_to_string(runs(one)));
-        let pids: String = pids.map(Result::unwrap).collect();
-        std::fs::write(case.dir.join(GIT), pids).unwrap();
-        let own = Pid::from_raw(i32::try_from(child.id()).unwrap());
-        match dies {
-            Dies::Rwv => kill(own, Signal::SIGKILL).unwrap(),
-            Dies::GitToo => killpg(own, Signal::SIGKILL).unwrap(),
-        }
-        assert_eq!(child.wait().unwrap().signal(), Some(9), "{at}");
-        assert_eq!(case.weave.entry_files(), Vec::<PathBuf>::new(), "{at}");
-        // Where its gits live on they do their work only now.
-        for one in &waits {
-            std::fs::remove_file(held.join(format!("{one}.holds"))).unwrap();
-        }
         case.the_next_command_ends_it(&at);
         case.all_are(&Side::From, &at);
     }
@@ -113,6 +133,33 @@ exit $went
             for dies in [Dies::Rwv, Dies::GitToo] {
                 for kept in 1..=CLONES.len() {
                     killed_with(template, kept, dies);
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn a_run_killed_with_several_indexes_under_way_ends_on_one_side() {
+        if crate::parallel::resolve_jobs(None) < LONE_ONES.len() {
+            return crate::report_skip("this machine makes fewer indexes at once");
+        }
+        in_files(|template| {
+            let clones = ["a", "b"].map(|clone| template.dir.join(clone));
+            for clone in clones.iter().chain([&template.member().0]) {
+                git(clone, &["checkout", "-q", "--detach"]);
+            }
+            for dies in [Dies::Rwv, Dies::GitToo] {
+                for (does, side) in [("note", Side::From), ("refresh", Side::To)] {
+                    let at = format!("each git is to {does}, {dies:?} dies");
+                    let dir = crate::tempdir().unwrap();
+                    let case = Case::of(template, dir.path(), LONE, dies);
+                    let waits = LONE_ONES.map(|name| format!("{does}-{name}"));
+                    killed_while(&case, &waits, &at, || {
+                        let has_entry = !case.weave.entry_files().is_empty();
+                        assert_eq!(has_entry, side == Side::To, "{at}");
+                    });
+                    case.the_next_command_ends_it(&at);
+                    case.all_are(&side, &at);
                 }
             }
         });
