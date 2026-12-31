@@ -4,8 +4,12 @@
 //! The person acts from a `post-checkout` hook, which runs while the create does.
 
 use crate::common;
-use crate::common::cli::{describe, succeed};
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use crate::common::cli::describe;
+use crate::common::cli::succeed;
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 
 const APP: &str = "github/acme/app";
 const LIB: &str = "github/acme/lib";
