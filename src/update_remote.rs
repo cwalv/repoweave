@@ -860,9 +860,7 @@ fn update_for_project(
             dirty: true,
             first_pins: lock::FirstPins::Taken,
             unaligned: lock::Unaligned::Placed,
-            whole: lock::WholeFile {
-                skipping: Some(&stay),
-            },
+            skipping: Some(&stay),
             by_name: Some(&settled.named),
             moved_as_refs: Some(
                 &moved_as_refs

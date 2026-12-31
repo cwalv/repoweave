@@ -6,9 +6,7 @@ use super::lock::Written as LockWritten;
 use super::{Beside, Comes, Look, Project, Projects, Step, Turning};
 use crate::entry_report::{between, entries_of, MemberChange};
 use crate::integration_runner::missing_active_members;
-use crate::lock::{
-    build_commit_message, CommitMessage, Judging, PinLeft, Relocking, ToRelock, WholeFile,
-};
+use crate::lock::{build_commit_message, CommitMessage, Judging, PinLeft, Relocking, ToRelock};
 use crate::manifest::{History, LockFile, Manifest, RepoPath};
 use crate::member_files::InOneLook;
 use crate::path_spelling::shell_word;
@@ -200,9 +198,7 @@ impl Project<'_> {
         let switched = changes.iter().flat_map(|changes| changes.of("branch"));
         let switched: BTreeSet<RepoPath> = switched.map(|it| it.path.clone()).collect();
         let relocking = Relocking {
-            whole: WholeFile {
-                skipping: Some(&switched),
-            },
+            skipping: Some(&switched),
             ..*relocking
         };
         let to_relock = ToRelock {

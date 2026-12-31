@@ -577,7 +577,7 @@ pub fn lock(
         dirty,
         first_pins: FirstPins::Withheld,
         unaligned: Unaligned::Refused,
-        whole: WholeFile::default(),
+        skipping: None,
         by_name: None,
         moved_as_refs: None,
     };
@@ -664,21 +664,15 @@ pub(crate) struct Relocking<'a> {
     pub(crate) dirty: bool,
     pub(crate) first_pins: FirstPins,
     pub(crate) unaligned: Unaligned,
-    pub(crate) whole: WholeFile<'a>,
+    /// Members the relock leaves alone, each with its pin as it was: another
+    /// step records them, or the verb left them where they stand.
+    pub(crate) skipping: Option<&'a BTreeSet<RepoPath>>,
     /// Members the verb names to re-pin, backward included.
     pub(crate) by_name: Option<&'a BTreeSet<RepoPath>>,
     /// Members whose branch, checked out nowhere, the verb moved or found
     /// holding its upstream: each pins that branch's tip, wherever its
     /// checkout is.
     pub(crate) moved_as_refs: Option<&'a BTreeMap<RepoPath, ResolvedRevisionId>>,
-}
-
-/// What a relock that commits the whole of `rwv.toml` adds to the plain one.
-#[derive(Default)]
-pub(crate) struct WholeFile<'a> {
-    /// Members the relock leaves alone, each with its pin as it was: a setter's
-    /// step records them, or the verb left them where they stand.
-    pub(crate) skipping: Option<&'a BTreeSet<RepoPath>>,
 }
 
 /// How a member's new pin stands to its old one.
@@ -1363,8 +1357,10 @@ pub(crate) fn judged(
             continue;
         }
         acted += 1;
-        let skipping = relocking.whole.skipping;
-        if skipping.is_some_and(|skipping| skipping.contains(path)) {
+        if relocking
+            .skipping
+            .is_some_and(|skipping| skipping.contains(path))
+        {
             continue;
         }
         let checkout = ctx.checkout_of(path);
