@@ -113,19 +113,6 @@ pub trait RefWrites: StandingRefs {
     /// the name it has for that in each.
     fn keep_tip(&self, by: &Numbered, at: &CheckoutAt, tip: &CommitId) -> Result<(), VcsError>;
 
-    /// The files that say where each of `refs`, all in `store`, stands and stood, and
-    /// what is held there, with the folders that have them.
-    fn kept_in(&self, store: &StoreAt, refs: &[RefAt]) -> Vec<PathBuf>;
-
-    /// The files, and their folders, of all that the commits `made` in `store` lead to,
-    /// that no branch and none of `from` does and that isn't packed.
-    fn new_object_files(
-        &self,
-        store: &StoreAt,
-        made: &BTreeSet<CommitId>,
-        from: &BTreeSet<CommitId>,
-    ) -> Result<Vec<PathBuf>, VcsError>;
-
     /// Whether what says where the checkout at `at` is has no text, which the VCS
     /// can't read and which it's asked nothing about.
     fn has_empty_head(&self, at: &CheckoutAt) -> bool;
@@ -153,8 +140,6 @@ pub struct MadeHold {
     pub first: Vec<CommitId>,
     /// This one has the text.
     pub last: CommitId,
-    /// The files it lies in, with their folders.
-    pub files: Vec<PathBuf>,
 }
 
 /// A process of the VCS, told from any later one that gets its number where the

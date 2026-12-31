@@ -10,7 +10,6 @@ use crate::tool_program::ToolProgram;
 use crate::vcs::WriteBit;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -83,8 +82,6 @@ pub(super) fn is_gone(at: &Path) -> std::io::Result<bool> {
     }
     Err(missing)
 }
-
-pub(super) use crate::durable_file::is_emptied;
 
 pub(super) fn exists(at: &Path) -> std::io::Result<bool> {
     match at.symlink_metadata() {
@@ -338,8 +335,7 @@ pub(super) fn with_end(file: &Path, end: &str) -> PathBuf {
 }
 
 /// Lay `text` at `was`, and once more at `new` to be changed there. Nobody else
-/// reads either, and a new file nobody has written in is as open as any. One more
-/// is what [`keep_laid`] keeps.
+/// reads either, and a new file nobody has written in is as open as any.
 pub(super) fn lay_copy(
     _: &Numbered,
     was: &Path,
@@ -349,7 +345,6 @@ pub(super) fn lay_copy(
     clear_all_of(was, new)?;
     make_folder_of(was)?;
     write_own(was, text.unwrap_or_default())?;
-    write_own(&kept_beside(was), text.unwrap_or_default())?;
     match text {
         Some(text) => write_own(new, text),
         None => std::fs::write(new, ""),
@@ -377,26 +372,6 @@ pub(super) fn put_into(_: &Numbered, aside: &Path, at: &Path) -> Result<(), Stri
     let folder = at.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(folder).map_err(|e| format!("{e:#}"))?;
     durable_file::move_where_nothing_stands(aside, at).map_err(|e| said(&e))
-}
-
-pub(super) fn flush(_: &Numbered, all: &BTreeSet<PathBuf>) -> std::io::Result<()> {
-    durable_file::flush_all(all)
-}
-
-/// `at` and all below it. A clone or a checkout there is one thing, unless it's to
-/// be gone `into`.
-pub(super) fn all_below(at: &Path, into: bool) -> Vec<PathBuf> {
-    let mut all = vec![at.to_path_buf()];
-    let mut seen = 0;
-    while let Some(folder) = all.get(seen).cloned() {
-        seen += 1;
-        let is_folder = folder.symlink_metadata().is_ok_and(|meta| meta.is_dir());
-        if is_folder && (into || !is_clone(&folder)) {
-            let names = std::fs::read_dir(folder).into_iter().flatten().flatten();
-            all.extend(names.map(|name| name.path()));
-        }
-    }
-    all
 }
 
 /// The bytes of a file or a link by their digest, `None` where nothing stands.
@@ -472,41 +447,17 @@ pub(super) fn take_over(_: &Numbered, at: &Path, aside: &Path) -> std::io::Resul
     Ok(())
 }
 
-fn kept_beside(was: &Path) -> PathBuf {
-    with_end(was, ".old")
-}
-
-/// Lay a copy of what stands at `at` aside, over what lies there, and have it on
-/// the disk with `new`, which is to take its place. `was` is where it's made. It's
-/// worth nothing until then, so it may have its name before.
-pub(super) fn keep_over(
-    _: &Numbered,
-    at: &Path,
-    [new, was, aside]: [&Path; 3],
-) -> std::io::Result<()> {
+/// Lay a copy of what stands at `at` aside, over what lies there. `was` is where
+/// it's made.
+pub(super) fn keep_over(_: &Numbered, at: &Path, [was, aside]: [&Path; 2]) -> std::io::Result<()> {
     make_folder_of(was)?;
-    let made = kept_beside(was);
+    let made = with_end(was, ".old");
     copy_own(at, &made)?;
-    durable_file::rename_over(&made, aside)?;
-    let folder = aside.parent().unwrap_or(Path::new("."));
-    let all = [new, aside, folder].map(Path::to_path_buf);
-    durable_file::flush_all(&BTreeSet::from(all))
-}
-
-/// The same with the copy that [`lay_copy`] laid.
-pub(super) fn keep_laid(_: &Numbered, was: &Path, aside: &Path) -> std::io::Result<()> {
-    durable_file::rename_over(&kept_beside(was), aside)
-}
-
-/// Have a copy of `aside` at `at`, over what stands there. `was` is where it's made.
-pub(super) fn put_copy_over(_: &Numbered, [aside, was, at]: [&Path; 3]) -> std::io::Result<()> {
-    let made = kept_beside(was);
-    copy_own(aside, &made)?;
-    durable_file::flush_all(&BTreeSet::from([made.clone()]))?;
-    durable_file::rename_over(&made, at)
+    durable_file::rename_over(&made, aside)
 }
 
 pub(super) fn keep(_: &Numbered, at: &Path, aside: &Path) -> std::io::Result<()> {
+    make_folder_of(aside)?;
     copy_own(at, aside)
 }
 
@@ -644,9 +595,7 @@ pub(super) fn clear(_: &Numbered, file: &Path) -> std::io::Result<()> {
 }
 
 pub(super) fn rename(_: &Numbered, file: &Path, to: &Path) -> std::io::Result<()> {
-    let folder = to.parent().unwrap_or(Path::new(".")).to_path_buf();
-    std::fs::rename(file, to)?;
-    durable_file::flush_all(&BTreeSet::from([folder]))
+    std::fs::rename(file, to)
 }
 
 pub(super) fn make_folder(_: &Numbered, folder: &Path) -> std::io::Result<()> {
@@ -660,31 +609,11 @@ pub(super) fn sweep(_: &Numbered, folder: &Path) {
 }
 
 pub(super) fn publish(_: &Numbered, file: &Path, text: &[u8]) -> Result<(), CreateNewError> {
-    durable_file::create_new_whole(file, text)
+    durable_file::create_new_unforced(file, text)
 }
 
 pub(super) fn publish_again(_: &Numbered, file: &Path, text: &[u8]) -> anyhow::Result<()> {
-    durable_file::replace_refining(file, text)
-}
-
-/// Write the entry at `file`, for good, once all it `needs` is on the disk.
-pub(super) fn publish_entry(
-    _: &Numbered,
-    file: &Path,
-    text: &[u8],
-    needs: &BTreeSet<PathBuf>,
-) -> Result<(), CreateNewError> {
-    durable_file::create_new_after(needs, file, text)
-}
-
-/// The same over what stands there.
-pub(super) fn publish_entry_again(
-    _: &Numbered,
-    file: &Path,
-    text: &[u8],
-    needs: &BTreeSet<PathBuf>,
-) -> anyhow::Result<()> {
-    durable_file::replace_after(needs, file, text)
+    durable_file::replace_unforced(file, text)
 }
 
 pub(super) fn hold_beside(_: &Numbered, file: &Path) -> std::io::Result<Option<Running>> {

@@ -117,9 +117,8 @@ nix = { version = "0.31", default-features = false, features = ["fs", "hostname"
 # is killed, and disarms that on a normal exit. Storage_FileSystem gives the
 # rename that refuses an occupied target, rwv's exclusive publish on a volume
 # without hard links, and the volume's filesystem name for its refusal.
-# SystemInformation names the host a claim's holder runs on. The Wdk's
-# FileSystem has the flush that doesn't wait for the drive.
-windows = { version = "0.62", features = ["Wdk_Storage_FileSystem", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+# SystemInformation names the host a claim's holder runs on.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [dev-dependencies]
 # The formal model of the bracketed checkout writes. A dev-dependency so the

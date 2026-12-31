@@ -571,7 +571,7 @@ fn standing_of(
 }
 
 #[cfg(unix)]
-pub(crate) fn identity(file: &File) -> std::io::Result<Option<Identity>> {
+fn identity(file: &File) -> std::io::Result<Option<Identity>> {
     use std::os::unix::fs::MetadataExt;
     file.metadata()
         .map(|m| Some((m.dev(), u128::from(m.ino()))))
@@ -586,7 +586,7 @@ pub(crate) fn identity_at(path: &Path) -> std::io::Result<Option<Identity>> {
 /// The 128-bit id where the filesystem answers one, else the 64-bit file
 /// index, else none.
 #[cfg(windows)]
-pub(crate) fn identity(file: &File) -> std::io::Result<Option<Identity>> {
+fn identity(file: &File) -> std::io::Result<Option<Identity>> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Storage::FileSystem::{

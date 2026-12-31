@@ -154,8 +154,6 @@ impl Run<'_, '_> {
                 failed.push(format!("{}: {why}", name.display()));
             }
         }
-        let at = it.of.sides.at.clone();
-        self.turned.borrow_mut().insert(at, bits);
         match &failed[..] {
             [] => Ok(()),
             [why] => Err(why.clone()),
@@ -192,7 +190,6 @@ impl Run<'_, '_> {
         let swap = Swap::of(&it.aside(id), name, writes, at, sides);
         if text.stands_at(&swap.new) != Ok(true) {
             self.lay_copy_of(&swap.at, &swap.new, side)?;
-            self.flush([swap.new.as_path()])?;
         }
         swap.on(&self.effects)
     }

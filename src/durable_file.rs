@@ -24,6 +24,11 @@
 //! A caller that cannot read the previous content as a valid state uses
 //! `replace`.
 //!
+//! ## What forces nothing
+//!
+//! `replace_unforced` and `create_new_unforced` are the writer's
+//! (`src/writer.rs`), which waits for the disk no more than git does by default.
+//!
 //! ## Why the temp name carries a pid, a process key and a counter and no clock
 //!
 //! The pid keeps concurrent processes apart; a process-local monotonic
@@ -51,7 +56,6 @@
 //! published it stages it again.
 
 use anyhow::Context;
-use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -416,40 +420,34 @@ pub(crate) fn replace_refining(path: &Path, bytes: &[u8]) -> anyhow::Result<()> 
     )
 }
 
-/// [`replace`] once all of `needs` is on the disk with the new bytes.
-pub(crate) fn replace_after(
-    needs: &BTreeSet<PathBuf>,
-    path: &Path,
-    bytes: &[u8],
-) -> anyhow::Result<()> {
-    let flush = Flush::EverythingAfter(needs);
-    replace_with(Publisher::native_at(path), path, bytes, flush, None)
+/// [`replace`] that forces nothing to disk: a kill leaves the old file or the new
+/// one whole, and a power loss may leave one without its text.
+pub(crate) fn replace_unforced(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    replace_with(
+        Publisher::native_at(path),
+        path,
+        bytes,
+        Flush::Nothing,
+        None,
+    )
 }
 
 /// What a publish forces to disk.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Flush<'n> {
+enum Flush {
     /// The temp's bytes, then the directory holding the published name.
     Everything,
-    /// The same, with all of these along with the bytes.
-    EverythingAfter(&'n BTreeSet<PathBuf>),
     /// The temp's bytes alone.
     Contents,
     /// Nothing: no reader needs it after a power loss.
     Nothing,
 }
 
-impl Flush<'_> {
-    fn forces_the_name(self) -> bool {
-        matches!(self, Self::Everything | Self::EverythingAfter(_))
-    }
-}
-
 fn replace_with(
     publisher: Publisher,
     path: &Path,
     bytes: &[u8],
-    flush: Flush<'_>,
+    flush: Flush,
     permissions: Option<std::fs::Permissions>,
 ) -> anyhow::Result<()> {
     let parent = parent_of(path);
@@ -472,7 +470,7 @@ fn replace_with(
             }
         }
     }
-    if !flush.forces_the_name() {
+    if flush != Flush::Everything {
         return Ok(());
     }
     sync_dir(parent).with_context(|| format!("failed to fsync directory {}", parent.display()))
@@ -530,20 +528,9 @@ pub(crate) fn create_new(path: &Path, bytes: &[u8]) -> Result<(), CreateNewError
     create_new_forcing(Publisher::native_at(path), path, bytes, Flush::Everything)
 }
 
-/// [`create_new`] once all of `needs` is on the disk with the bytes.
-pub(crate) fn create_new_after(
-    needs: &BTreeSet<PathBuf>,
-    path: &Path,
-    bytes: &[u8],
-) -> Result<(), CreateNewError> {
-    let flush = Flush::EverythingAfter(needs);
-    create_new_forcing(Publisher::native_at(path), path, bytes, flush)
-}
-
-/// [`create_new`] that leaves the name to whoever flushes its folder later: a
-/// power loss shows the file whole or not at all.
-pub(crate) fn create_new_whole(path: &Path, bytes: &[u8]) -> Result<(), CreateNewError> {
-    create_new_forcing(Publisher::native_at(path), path, bytes, Flush::Contents)
+/// [`create_new`] that forces nothing to disk, as [`replace_unforced`] does.
+pub(crate) fn create_new_unforced(path: &Path, bytes: &[u8]) -> Result<(), CreateNewError> {
+    create_new_forcing(Publisher::native_at(path), path, bytes, Flush::Nothing)
 }
 
 /// Give what stands at `from` the name `to`, where nothing has it. The caller
@@ -630,7 +617,7 @@ fn create_new_forcing(
     publisher: Publisher,
     path: &Path,
     bytes: &[u8],
-    flush: Flush<'_>,
+    flush: Flush,
 ) -> Result<(), CreateNewError> {
     let parent = parent_of(path);
     sweep_abandoned_temps(path);
@@ -660,7 +647,7 @@ fn create_new_forcing(
         }
     };
     match published {
-        Ok(()) if flush.forces_the_name() => sync_dir(parent).map_err(CreateNewError::Io),
+        Ok(()) if flush == Flush::Everything => sync_dir(parent).map_err(CreateNewError::Io),
         Ok(()) => Ok(()),
         Err(Published::Occupied) => Err(CreateNewError::AlreadyExists),
         Err(Published::Io(e)) => Err(CreateNewError::Io(e)),
@@ -1118,7 +1105,7 @@ fn staged_temp(
     path: &Path,
     bytes: &[u8],
     lock: fn(&crate::liveness::LockedFile) -> std::io::Result<()>,
-    flush: Flush<'_>,
+    flush: Flush,
     permissions: Option<std::fs::Permissions>,
 ) -> std::io::Result<Staged> {
     let file_name = path
@@ -1145,18 +1132,13 @@ fn stage_into(
     mut f: crate::liveness::LockedFile,
     tmp_path: &Path,
     bytes: &[u8],
-    flush: Flush<'_>,
+    flush: Flush,
     permissions: Option<std::fs::Permissions>,
 ) -> std::io::Result<Staged> {
     let permitted = permissions.map_or(Ok(()), |given| f.file().set_permissions(given));
     let written = permitted.and_then(|()| f.file_mut().write_all(bytes));
     match written.and_then(|()| match flush {
         Flush::Nothing => Ok(()),
-        Flush::EverythingAfter(needs) => {
-            let mut all = needs.clone();
-            all.insert(tmp_path.to_path_buf());
-            flush_all(&all)
-        }
         Flush::Everything | Flush::Contents => sync_file(f.file()),
     }) {
         Ok(()) => Ok(Staged {
@@ -1277,54 +1259,14 @@ thread_local! {
     static STAGED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(all(test, unix))]
-pub(crate) type SeesFlushes = std::rc::Rc<dyn Fn(&[u64])>;
-
-#[cfg(all(test, unix))]
-thread_local! {
-    /// Told, before it's done, the inodes of what this thread has on the disk.
-    pub(crate) static SEES_FLUSHES: std::cell::RefCell<Option<SeesFlushes>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-#[cfg(all(test, unix))]
-fn told(inodes: &[u64]) {
-    let sees = SEES_FLUSHES.with(|sees| sees.borrow().clone());
-    if let Some(sees) = sees {
-        sees(inodes);
-    }
-}
-
 /// fsync `file`, unless a test build has turned rwv's fsyncs off.
 pub(crate) fn sync_file(file: &std::fs::File) -> std::io::Result<()> {
     #[cfg(test)]
     SYNCS.with(|n| n.set(n.get() + 1));
-    #[cfg(all(test, unix))]
-    told(&[std::os::unix::fs::MetadataExt::ino(&file.metadata()?)]);
     if crate::test_pause::fsync_skipped() {
         return Ok(());
     }
     file.sync_all()
-}
-
-/// Have all of `paths` on the disk, files with their texts and folders with the
-/// names in them, by asking the drive once. A link is a name in its folder. What
-/// is gone, and what this user may not open, is passed by.
-pub(crate) fn flush_all(paths: &BTreeSet<PathBuf>) -> std::io::Result<()> {
-    #[cfg(test)]
-    SYNCS.with(|n| n.set(n.get() + 1));
-    #[cfg(all(test, unix))]
-    {
-        let inode = |at: &PathBuf| {
-            let meta = at.symlink_metadata().ok()?;
-            Some(std::os::unix::fs::MetadataExt::ino(&meta))
-        };
-        told(&paths.iter().filter_map(inode).collect::<Vec<_>>());
-    }
-    if crate::test_pause::fsync_skipped() {
-        return Ok(());
-    }
-    flush_each(paths)
 }
 
 /// Whether the file at `at` has no text, as a power cut leaves one that had its name
@@ -1332,120 +1274,6 @@ pub(crate) fn flush_all(paths: &BTreeSet<PathBuf>) -> std::io::Result<()> {
 pub(crate) fn is_emptied(at: &Path) -> bool {
     at.symlink_metadata()
         .is_ok_and(|meta| meta.is_file() && meta.len() == 0)
-}
-
-fn unless_out_of_reach<T>(opened: std::io::Result<T>) -> std::io::Result<Option<T>> {
-    use std::io::ErrorKind::{NotADirectory, NotFound, PermissionDenied};
-    match opened {
-        Err(e) if [NotFound, NotADirectory, PermissionDenied].contains(&e.kind()) => Ok(None),
-        opened => opened.map(Some),
-    }
-}
-
-/// One file by itself costs less than its whole file system, and two cost more.
-/// Whoever else writes there is waited for too.
-#[cfg(target_os = "linux")]
-fn flush_each(paths: &BTreeSet<PathBuf>) -> std::io::Result<()> {
-    use std::os::unix::fs::MetadataExt;
-    let mut devices = BTreeMap::new();
-    for path in paths {
-        let Some(meta) = unless_out_of_reach(path.symlink_metadata())? else {
-            continue;
-        };
-        if !(meta.is_file() || meta.is_dir()) || matches!(devices.get(&meta.dev()), Some((_, true)))
-        {
-            continue;
-        }
-        if let Some(file) = unless_out_of_reach(std::fs::File::open(path))? {
-            let more = devices.contains_key(&meta.dev());
-            devices.insert(meta.dev(), (file, more));
-        }
-    }
-    devices
-        .into_values()
-        .try_for_each(|(file, more)| match more {
-            true => Ok(nix::unistd::syncfs(&file)?),
-            false => file.sync_all(),
-        })
-}
-
-/// Apple's fsync hands a file to the drive, and its `F_FULLFSYNC`, which
-/// `sync_all` is there, has the drive write all that it was handed before.
-#[cfg(all(unix, not(target_os = "linux")))]
-fn flush_each(paths: &BTreeSet<PathBuf>) -> std::io::Result<()> {
-    use std::os::unix::fs::MetadataExt;
-    let mut devices = BTreeMap::new();
-    for path in paths {
-        let Some(meta) = unless_out_of_reach(path.symlink_metadata())? else {
-            continue;
-        };
-        if !(meta.is_file() || meta.is_dir()) {
-            continue;
-        }
-        if let Some(file) = unless_out_of_reach(std::fs::File::open(path))? {
-            nix::unistd::fsync(&file)?;
-            devices.insert(meta.dev(), file);
-        }
-    }
-    devices.into_values().try_for_each(|file| file.sync_all())
-}
-
-/// No folder can be flushed here. A read-only file opens for no writer, and one
-/// that isn't open for writing can't be flushed.
-#[cfg(windows)]
-fn flush_each(paths: &BTreeSet<PathBuf>) -> std::io::Result<()> {
-    let mut volumes = BTreeMap::new();
-    for path in paths {
-        let Some(meta) = unless_out_of_reach(path.symlink_metadata())? else {
-            continue;
-        };
-        if !meta.is_file() {
-            continue;
-        }
-        let open = || std::fs::OpenOptions::new().append(true).open(path);
-        let file = match meta.permissions().readonly() {
-            false => open(),
-            true => {
-                crate::settle::set_writable(path, &meta, true)?;
-                let file = open();
-                std::fs::set_permissions(path, meta.permissions())?;
-                file
-            }
-        };
-        let Some(file) = unless_out_of_reach(file)? else {
-            continue;
-        };
-        if !written_through(&file) {
-            file.sync_all()?;
-        }
-        let volume = crate::liveness::identity(&file)?.map(|(volume, _)| volume);
-        volumes.insert(volume, file);
-    }
-    volumes.into_values().try_for_each(|file| file.sync_all())
-}
-
-/// Hand `file` to the drive without waiting for that to write it.
-#[cfg(windows)]
-fn written_through(file: &std::fs::File) -> bool {
-    use std::os::windows::io::AsRawHandle;
-    use windows::Wdk::Storage::FileSystem::NtFlushBuffersFileEx;
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::System::IO::IO_STATUS_BLOCK;
-    const FLUSH_FLAGS_NO_SYNC: u32 = 0x2;
-    let mut status = IO_STATUS_BLOCK::default();
-    // SAFETY: the handle is open as long as `file` is, there are no parameters,
-    // and `status` outlives the call, which waits as the handle isn't overlapped.
-    let answer = unsafe {
-        let handle = HANDLE(file.as_raw_handle());
-        NtFlushBuffersFileEx(
-            handle,
-            FLUSH_FLAGS_NO_SYNC,
-            std::ptr::null(),
-            0,
-            &mut status,
-        )
-    };
-    answer.is_ok()
 }
 
 /// fsync the directory so the **publish** is durable, not just the bytes it
@@ -1979,41 +1807,6 @@ mod tests {
             "a holder queued behind others must wait its turn, not refuse"
         );
         assert!(!path.exists());
-    }
-
-    /// Whether a test build turned flushes off or not.
-    #[test]
-    fn whatever_stands_at_a_path_is_flushed_or_passed_by_and_keeps_its_mode() {
-        let tmp = crate::tempdir().unwrap();
-        let at = |name: &str| tmp.path().join(name);
-        for name in ["one", "read-only", "folder/two"] {
-            std::fs::create_dir_all(at(name).parent().unwrap()).unwrap();
-            std::fs::write(at(name), name).unwrap();
-        }
-        let meta = at("read-only").metadata().unwrap();
-        crate::settle::set_writable(&at("read-only"), &meta, false).unwrap();
-        let all = [
-            "one",
-            "read-only",
-            "folder",
-            "folder/two",
-            "gone",
-            "one/below",
-        ];
-        flush_each(&all.iter().map(|name| at(name)).collect()).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::os::unix::fs::symlink("nowhere", at("link")).unwrap();
-            std::fs::write(at("closed"), "").unwrap();
-            let closed = std::fs::Permissions::from_mode(0o000);
-            std::fs::set_permissions(at("closed"), closed).unwrap();
-            flush_each(&["link", "closed"].map(at).into()).unwrap();
-        }
-        flush_each(&BTreeSet::from([at("one")])).unwrap();
-        flush_each(&BTreeSet::new()).unwrap();
-        assert!(at("read-only").metadata().unwrap().permissions().readonly());
-        assert_eq!(std::fs::read(at("read-only")).unwrap(), b"read-only");
     }
 
     #[test]

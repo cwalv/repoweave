@@ -30,7 +30,6 @@ mod tests {
     mod locks;
     mod lone;
     mod manifest;
-    mod power_cut;
     mod quick;
     mod side_by_side;
     mod submodules;

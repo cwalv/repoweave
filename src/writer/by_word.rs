@@ -184,9 +184,7 @@ impl Run<'_, '_> {
         };
         let file = self.entries.file_of(entry.id());
         self.forget_what_was_laid(entry.id());
-        let kept = self
-            .keep(&entry)
-            .and_then(|kept| self.put_away(&file, kept));
+        let kept = self.put_away(&file, self.keep(&entry));
         let kept = kept.map_err(|e| stuck(&entry, vec![e], told.clone()))?;
         let still_aside = self.empty_asides(&entry, &became, true);
         Ok(Stays {
@@ -261,15 +259,11 @@ impl Run<'_, '_> {
         }
     }
 
-    /// Nothing else tells of it once its file is gone, so its name is on the disk too.
     fn hold_a_text(&self, store: &Path, text: &str) -> Result<(), String> {
         let said = |e: VcsError| format!("{e:#}");
         let nothing = (BTreeSet::new(), BTreeSet::new());
         let ready = self.ready_to_hold(store, &nothing.0, &nothing.1, text);
-        let (ready, files) = ready.map_err(said)?;
-        self.commit("hold them", ready).map_err(said)?;
-        let kept = self.writer.refs.kept_in(&StoreAt(store.to_path_buf()), &[]);
-        self.flush(files.iter().chain(&kept).map(PathBuf::as_path))
+        self.commit("hold them", ready.map_err(said)?).map_err(said)
     }
 
     /// Whether a person ended this one, whose file a kill left. A store that

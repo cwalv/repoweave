@@ -5,7 +5,7 @@
 //! entry's own end needs with it.
 
 use super::aside::Aside;
-use super::effects::{Effects, Numbered};
+use super::effects::Effects;
 use super::{disk, Run, Writer};
 use crate::liveness;
 use crate::plan::part::PartAt;
@@ -53,7 +53,7 @@ impl GitsFile {
         }
     }
 
-    /// Whether `new` stands, with a copy of what stood where `keep` lays it:
+    /// Whether `new` stands, with a copy of what stood at `old`, made at `was`:
     /// `false` where what stands `is_still` what it was made from no more. What
     /// somebody who heeds no lock saves between that look and the move is lost, as
     /// it is with git's own.
@@ -61,11 +61,12 @@ impl GitsFile {
         &self,
         effects: &Effects<'_>,
         is_still: impl FnOnce() -> Result<bool, String>,
-        new: &Path,
-        keep: impl FnOnce(&Numbered) -> std::io::Result<()>,
+        [new, was, old]: [&Path; 3],
     ) -> Result<bool, String> {
         effects
-            .make("keep a copy aside", keep)
+            .make("keep a copy aside", |by| {
+                disk::keep_over(by, &self.at, [was, old])
+            })
             .map_err(|e| format!("{e:#}"))?;
         if !is_still()? {
             return Ok(false);
@@ -91,9 +92,8 @@ fn holder(lock: &Path) -> Option<(String, String)> {
 }
 
 impl Run<'_, '_> {
-    /// One that a killed run of the same entry left counts as taken. Its text is on
-    /// the disk before its name is, with all of `beside`, where an entry stands.
-    pub(super) fn lock(&self, file: &GitsFile, beside: Option<&[&Path]>) -> Result<(), String> {
+    /// One that a killed run of the same entry left counts as taken.
+    pub(super) fn lock(&self, file: &GitsFile) -> Result<(), String> {
         if file.is_locked_by_us() {
             return Ok(());
         }
@@ -103,9 +103,6 @@ impl Run<'_, '_> {
                 disk::lay_lock(by, &file.laid, text.as_bytes())
             })
             .map_err(|e| format!("{}: {e:#}", file.laid.display()))?;
-        if let Some(beside) = beside {
-            self.flush(beside.iter().copied().chain([file.laid.as_path()]))?;
-        }
         let locked = self.effects.make("lock git's file", |by| {
             disk::put(by, &file.laid, &file.lock, None)
         });

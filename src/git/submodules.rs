@@ -107,14 +107,11 @@ pub(super) fn standing(dest: &Path, commit: &CommitId) -> Result<Option<NestedSt
 
 /// By the second protocol a store gives a commit that none of its refs has. A
 /// partial copy would ask its own remote for what it lacks, but for the two
-/// variables. Git has a pack on the disk before that has its name, and not the few
-/// objects it would else unpack.
+/// variables.
 pub(super) fn bring_over(store: &Path, from: &Path, commit: &CommitId) -> Result<(), VcsError> {
     let from = GitArg::from_path(from, "the store it's brought from")?;
-    let settings = ["protocol.version=2", "gc.auto=0", "fetch.unpackLimit=1"];
-    let fetch = settings.iter().flat_map(|setting| ["-c", *setting]);
+    let fetch = ["-c", "protocol.version=2", "-c", "gc.auto=0", "fetch"];
     let args = Argv::from(fetch)
-        .text("fetch")
         .text("--quiet")
         .text("--no-tags")
         .text("--no-write-fetch-head")

@@ -12,7 +12,6 @@
 //! else's, so what the way back takes lies apart from it.
 
 use super::aside::Aside;
-use super::effects::Numbered;
 use super::gits_file::GitsFile;
 use super::{disk, Became, Run, Stands, Way};
 use crate::plan::part::{part_in, text_at, with_line, FileThen, OfPart, PartAt};
@@ -203,13 +202,9 @@ impl Run<'_, '_> {
             let laid = self
                 .lay_changed(whole, stands, way, &to_do)
                 .map_err(|why| whole.named(why))?;
-            let copies = [&whole.new, &whole.was, &disk::with_end(&whole.was, ".old")];
-            let copies = copies.map(PathBuf::as_path);
-            match &whole.of_git {
-                Some(file) => self.lock(file, Some(&copies)),
-                None => self.flush(copies),
+            if let Some(file) = &whole.of_git {
+                self.lock(file).map_err(|why| whole.named(why))?;
             }
-            .map_err(|why| whole.named(why))?;
             let put = self.put_changed(whole, &laid, way);
             if let Some(file) = &whole.of_git {
                 file.unlock(&self.effects);
@@ -285,8 +280,8 @@ impl Run<'_, '_> {
         }
         if let (Some(file), Some(made_from)) = (&whole.of_git, &laid.made_from) {
             let is_still = || Ok(text_at(&whole.at)?.as_ref() == Some(made_from));
-            let keep = |by: &Numbered| disk::keep_laid(by, &whole.was, aside);
-            return file.put_over(&self.effects, is_still, &whole.new, keep);
+            let texts = [&whole.new, &whole.was, aside].map(PathBuf::as_path);
+            return file.put_over(&self.effects, is_still, texts);
         }
         self.effects
             .make("take the text aside", |by| {

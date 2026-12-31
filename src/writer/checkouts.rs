@@ -8,7 +8,6 @@
 //! how far the run came.
 
 use super::aside::{Aside, Side, Swap, Writes};
-use super::effects::Numbered;
 use super::gits_file::GitsFile;
 use super::{disk, Laid, Run, Stands};
 use crate::plan::OfCheckout;
@@ -107,18 +106,8 @@ impl OfIndex {
         self.of.switches()
     }
 
-    pub(super) fn aside(&self, id: &str) -> Aside {
+    fn aside(&self, id: &str) -> Aside {
         Aside::beside(&self.index, id)
-    }
-
-    /// It and its lock, with the folder they're in.
-    pub(super) fn files(&self) -> [PathBuf; 3] {
-        let folder = self.index.parent().unwrap_or(Path::new(""));
-        [
-            disk::with_end(&self.index, ".lock"),
-            self.index.clone(),
-            folder.to_path_buf(),
-        ]
     }
 
     fn file(&self, id: &str) -> GitsFile {
@@ -226,7 +215,7 @@ impl Run<'_, '_> {
     pub(super) fn hold_checkouts(&self, laid: &Laid) -> Result<Vec<OnDisk>, String> {
         let hold = |it: &OfCheckout| {
             let index = self.index_of(&it.at)?;
-            self.lock(&GitsFile::index(&index, &laid.id), None)?;
+            self.lock(&GitsFile::index(&index, &laid.id))?;
             let new = Aside::within(&it.at.0, &laid.id).new_texts();
             let mut paths = BTreeMap::new();
             let from = it.side(0);
@@ -258,22 +247,27 @@ impl Run<'_, '_> {
         Ok(())
     }
 
+    /// It comes to its name once it's whole, by which a run knows it for made.
     fn make_index(&self, it: &OfIndex, id: &str) -> Result<(), String> {
-        let new = it.lies(it.aside(id).new_texts());
+        let folders = [it.aside(id).new_texts(), it.aside(id).texts_before()];
+        let [new, made] = folders.map(|of| it.lies(of));
         let said = |why: String| format!("the index of {}: {why}", it.of.at);
-        for left in [disk::with_end(&new, ".lock"), new.clone()] {
-            self.clear_if_there(&left)
-                .map_err(|e| said(format!("{e:#}")))?;
-        }
+        self.clear_if_there(&disk::with_end(&made, ".lock"))
+            .map_err(|e| said(format!("{e:#}")))?;
         self.effects
-            .make("copy the index", |by| disk::keep(by, &it.index, &new))
+            .make("copy the index", |by| disk::keep(by, &it.index, &made))
             .map_err(|e| said(format!("{e:#}")))?;
         let files = self.writer.files;
         self.effects
             .make("note the new files in it", |by| {
-                files.note_in(by, &it.of.at, &it.of.side(1), &new)
+                files.note_in(by, &it.of.at, &it.of.side(1), &made)
             })
-            .map_err(|e| said(format!("{e:#}")))
+            .map_err(|e| said(format!("{e:#}")))?;
+        self.effects
+            .make("have the new index whole", |by| {
+                disk::put_into(by, &made, &new)
+            })
+            .map_err(said)
     }
 
     /// Without an entry all that lies aside is new, and the lock holds nothing.
@@ -300,36 +294,7 @@ impl Run<'_, '_> {
         }
     }
 
-    /// What was staged is in the copy alone.
-    fn is_emptied(&self, it: &OfIndex, id: &str) -> Result<bool, String> {
-        let old = it.lies(it.aside(id).old_texts());
-        Ok(disk::is_emptied(&it.index) && it.was.is_some() && Seen::at(&old)? == it.was)
-    }
-
-    /// An index that a power cut emptied has the text back that stood, and is changed
-    /// anew.
-    fn fill_index(&self, it: &OfIndex, id: &str) -> Result<(), String> {
-        if !self.is_emptied(it, id)? {
-            return Ok(());
-        }
-        let [old, was] =
-            [it.aside(id).old_texts(), it.aside(id).texts_before()].map(|of| it.lies(of));
-        self.effects
-            .make("fill an index that was emptied", |by| {
-                disk::put_copy_over(by, [&old, &was, &it.index])
-            })
-            .map_err(|e| format!("{}: {e:#}", it.index.display()))?;
-        eprintln!(
-            "{}: what was marked for the next commit was lost, as a power cut can do; it's back",
-            it.of.at
-        );
-        Ok(())
-    }
-
     pub(super) fn index_stands(&self, it: &OfIndex, id: &str) -> Result<Stands, String> {
-        if self.is_emptied(it, id)? {
-            return Ok(Stands::Between);
-        }
         let waits = disk::exists(&it.lies(it.aside(id).new_texts()));
         let waits = waits.map_err(|e| format!("{e:#}"))?;
         let is_as_it_was = Seen::at(&it.index)? == it.was;
@@ -341,14 +306,11 @@ impl Run<'_, '_> {
         })
     }
 
-    /// The new index is on the disk only once it's in its place, for it notes when
-    /// each file came.
     pub(super) fn index_on(&self, it: &OfIndex, id: &str) -> Result<(), String> {
         let file = it.file(id);
-        self.lock(&file, Some(&[]))?;
-        self.fill_index(it, id)?;
+        self.lock(&file)?;
         let new = it.lies(it.aside(id).new_texts());
-        if disk::is_emptied(&new) || !disk::exists(&new).map_err(|e| format!("{e:#}"))? {
+        if !disk::exists(&new).map_err(|e| format!("{e:#}"))? {
             self.make_index(it, id)?;
         }
         let files = self.writer.files;
@@ -360,8 +322,7 @@ impl Run<'_, '_> {
         let [old, was] =
             [it.aside(id).old_texts(), it.aside(id).texts_before()].map(|of| it.lies(of));
         let is_still = || Ok(Seen::at(&it.index)? == it.was);
-        let keep = |by: &Numbered| disk::keep_over(by, &it.index, [&new, &was, &old]);
-        match file.put_over(&self.effects, is_still, &new, keep)? {
+        match file.put_over(&self.effects, is_still, [&new, &was, &old])? {
             true => Ok(()),
             false => Err("it was changed in between".to_owned()),
         }
@@ -369,8 +330,7 @@ impl Run<'_, '_> {
 
     pub(super) fn index_back(&self, it: &OfIndex, id: &str) -> Result<(), String> {
         let file = it.file(id);
-        self.lock(&file, Some(&[]))?;
-        self.fill_index(it, id)?;
+        self.lock(&file)?;
         let old = it.lies(it.aside(id).old_texts());
         match Seen::at(&old)? == it.was {
             true => file.put(&self.effects, &old),

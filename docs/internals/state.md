@@ -152,7 +152,8 @@ Where a run changes only a part of a file (a value in a store's `config`, a line
 in its `info/exclude`, a region of rwv's in a file a person edits), the folder
 aside also has `was/`, with the text the new one was made from. Where a person
 saved another text while theirs was in `old/`, that one stays there and is
-named.
+named. A checkout's new index is made in `was/` too, and comes to `new/` once it's
+whole.
 
 A store's `config` and a checkout's `index` change as git changes them, under
 `config.lock` and `index.lock` and by one move over them
@@ -161,53 +162,36 @@ so one that a killed run left is told from git's. The end of the entry removes
 it, and till then git writes nothing in that file. Where the run died before its
 entry stood, the next run that claims the store removes it.
 
-## What is on the disk, and when
+## What a power cut can take
 
-A power cut is a kill that can also take what was written and not flushed, in any
-order. The writer (`src/writer.rs`) flushes for its entry and for nothing else.
-Each flush, with its reason:
+The writer (`src/writer.rs`) never waits for the disk, as git by default waits for
+none of its loose objects, its index and its refs. Its promise is about a kill:
+wherever that comes, the next command brings all of a run to one side, by what stands
+there. The order it writes in is for that alone: a text is whole before it has its
+name, a copy of what stood is made before anything moves over it, and the entry stands
+before anything it tells of changes.
 
-| When | What | Without it |
-|---|---|---|
-| with the entry's own text, before that has its name (`Run::needed`, `src/writer/flushes.rs`) | the folders aside with all in them, the files and indexes that are to go, git's lock files, which have the new value of each ref since *prepare*, the locks on indexes, the records of checkouts that were made, what holds the commits, and the objects of those that this run made, but on Linux | the entry can go neither on nor back |
-| the name of the entry | its folder | nothing tells of what follows |
-| before the entry ends (`Run::moved`) | every place it names, whichever run moved it, the folders of those, and what is to hold the ended entry | an entry that is gone, and a change it counted that is gone too |
-| before a new index or a git config comes to its place | that text, the copy of what stood, and the lock's text | an empty file under a name git reads; for an index what was staged goes with it |
-| before a checkout's or a clone's link, or the lock on a record, has its name | its text | git finds no repository there, or takes the lock for a person's |
-| before a text the entry has is laid anew has its name | its text | an empty file that is neither from nor to |
-| before an entry is written again | its text. Where it names the locks of a git that runs, those and its name too | an entry nobody can read; locks nobody knows for ours |
-| when an entry that can't be read is ended by a person's word | what holds its text, with its name | the only copy |
+A power cut can also take what was written shortly before it, in any order. After one
+in or right after a command a weave can be half changed with no entry that says so, an
+entry can be there that can't be read, or a file just written can stand there empty.
+What was committed is as safe as git makes it, and comes back from git. A person's own
+uncommitted lines in a file that rwv had just written, `rwv.toml` above all, don't:
+that is the only thing really lost. A person who has git wait, by `core.fsync`, has it
+do so for rwv too: no such setting is changed.
 
-Between these nothing is flushed: the name of a thing that moved may be lost, and the
-thing is then where it was. Claims, the names of git's locks and what is deleted once
-an entry has ended are never flushed. A cut in that deleting can leave a part of a
-clone, which is then named.
+What would keep everybody out for good is put right all the same. An empty HEAD at a
+place an entry moves is taken for not written yet, and what stood is put back before
+any git runs there (`src/writer/emptied.rs`). Two other things would shut a store to rwv
+until a person deletes them: an empty ref of rwv's own that holds what entries need,
+which is set from its log or else begun anew, and that is said, and the record of a
+new checkout where neither its `gitdir` nor its `HEAD` says anything, which the next
+command that writes removes (`src/writer/lays.rs`). A claim without a text is
+nobody's, which counts where a filesystem has no locks and a claim is judged by what it
+says.
 
-Many files are flushed at once (`flush_all`, `src/durable_file.rs`), by the cheapest
-call that promises it: on Linux `syncfs` once for a file system, on macOS `fsync` for
-each and `F_FULLFSYNC` once for the drive, on Windows `NtFlushBuffersFileEx` for each
-and `FlushFileBuffers` once, where folders can't be flushed. No setting of git's is
-read or changed.
-
-`syncfs` writes out everything that waits on that file system, not only what the run
-wrote. Where others have left much to write there, the run waits for that too, which can
-take seconds. It's worth it: the other way is a flush for each file.
-
-HEAD is the one file that git writes unflushed under its own name. An empty one at a
-place the entry moves is taken for not written yet: the writer puts back what stood
-before any git runs there. An empty index there has the text of its copy put back, and
-is changed anew. An empty ref of rwv's own that holds what entries need is set
-from its log, or begun anew.
-A claim without a text is nobody's, which counts where a filesystem has no locks and a
-claim is judged by what it says.
-
-A power cut before an entry stands can leave two things without their text. The record
-that git made for a new checkout may have lost its texts: the next command that writes
-takes it away with the rest of what the note tells of, where neither its `gitdir` nor its
-`HEAD` says anything. And a lock on an index that rwv had laid may have lost what says that it's
-rwv's. It looks like git's own then, so it stays, as one that git leaves does. The next
-command that needs it stops and names the file, which can be removed once no git runs
-there.
+A lock on an index that rwv had laid may have lost what says that it's rwv's. It looks
+like git's own then, so it stays, as one that git leaves does. The next command that
+needs it stops and names the file, which can be removed once no git runs there.
 
 ## Refs
 

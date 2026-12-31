@@ -82,14 +82,9 @@ impl Run<'_, '_> {
             };
             to_make = self.asked(at, to_make)?;
         }
-        let made = self
-            .effects
+        self.effects
             .make("make a commit", |by| files.make(by, dir, &to_make))
-            .map_err(said)?;
-        let mut made_in = self.made_in.borrow_mut();
-        let of_store = made_in.entry(commit.store.clone()).or_default();
-        of_store.insert(made.clone());
-        Ok(made)
+            .map_err(said)
     }
 
     /// The files of `commit` in which it pins others, each with their commits.

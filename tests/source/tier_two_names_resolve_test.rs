@@ -25,11 +25,6 @@ const NOT_ITEMS: &[(&str, &str, &str)] = &[
         "the standard library's method",
     ),
     (
-        "docs/internals/state.md",
-        "FlushFileBuffers",
-        "the Windows call that the standard library's sync_all makes",
-    ),
-    (
         "docs/internals/path-url-mapping.md",
         "CreateArgs",
         "the design the page compares against and did not build",

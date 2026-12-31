@@ -140,10 +140,6 @@ mod tests {
                 let plan = weave.plan_of_all(&[Kind::Linked]);
                 writer.write(&plan, &typed).this.unwrap().unwrap();
             }
-            "turns" => {
-                let plan = weave.plan_of_all(&[Kind::Bits]);
-                writer.write(&plan, &typed).this.unwrap().unwrap();
-            }
             "undo" => {
                 let last = writer.finished(&typed.kept_in).unwrap().swap_remove(0);
                 let plan = writer.taking_back(&last.unwrap()).unwrap();
@@ -332,17 +328,6 @@ mod tests {
         let after = &gits[gits.iter().rposition(prepared).unwrap()..];
         assert_eq!(of(after, "core.worktree"), 1, "{after:#?}");
         assert_eq!(of(after, "symbolic-ref"), 0, "{after:#?}");
-    }
-
-    #[test]
-    fn files_whose_write_bit_a_run_changed_are_not_asked_for_again_as_it_ends() {
-        let counted = Counted::new(Size { stores: 1, refs: 1 }, &[]);
-        let gits = counted.gits("turns");
-        let lists = |(_, args): &Started| args.contains("ls-files");
-        assert!(gits.iter().any(lists), "{gits:#?}");
-        let holds = |(doing, _): &Started| doing == "make what holds the commits";
-        let after = &gits[gits.iter().position(holds).unwrap()..];
-        assert!(!after.iter().any(lists), "{after:#?}");
     }
 
     #[test]

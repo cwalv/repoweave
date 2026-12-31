@@ -430,7 +430,7 @@ impl Run<'_, '_> {
     /// one like any other.
     fn have_it_stand(&self, it: &OfLinked, id: &str) -> Result<(), String> {
         let (which, store) = (self.which(it)?, self.store_now(it, id));
-        self.lead(&store, which, &it.sides.at.0, id)?;
+        self.lead(&store, which, &it.sides.at.0)?;
         self.unlock_record(&store, &which.id)
     }
 
@@ -440,45 +440,13 @@ impl Run<'_, '_> {
         }
     }
 
-    /// Lay beside the record of `it`, which comes for the entry `id`, what is to lead
-    /// from there to its place.
-    pub(super) fn lay_its_link(&self, it: &OfLinked, id: &str) -> Result<(), String> {
-        let (which, store) = (self.which(it)?, self.store_now(it, id));
-        let record = self.record(&store, which);
-        let links = self
-            .writer
-            .untouched
-            .to_lead(&store, &which.id, &it.sides.at.0);
-        let links = links.map_err(failed)?.into_iter();
-        for link in links.filter(|link| link.file.parent() == Some(&record)) {
-            let waits = disk::with_end(&link.file, &format!(".{id}"));
-            self.effects
-                .make("lay the way to its place aside", |by| {
-                    disk::write_copy(by, &waits, link.text.as_bytes())
-                })
-                .map_err(|e| format!("{}: {e:#}", waits.display()))?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn record(&self, store: &StoreAt, which: &Which) -> PathBuf {
-        let lock = self.writer.untouched.lock_of(store, &which.id);
-        lock.parent().unwrap_or(Path::new("")).to_path_buf()
-    }
-
-    fn lead(&self, store: &StoreAt, which: &Which, folder: &Path, id: &str) -> Result<(), String> {
+    fn lead(&self, store: &StoreAt, which: &Which, folder: &Path) -> Result<(), String> {
         let links = self.writer.untouched.to_lead(store, &which.id, folder);
         for link in links.map_err(failed)? {
-            let waits = disk::with_end(&link.file, &format!(".{id}"));
-            let is_laid = std::fs::read(&waits).is_ok_and(|text| text == link.text.as_bytes());
             self.effects
-                .make(
-                    "lead a checkout and its record to each other",
-                    |by| match is_laid {
-                        true => Ok(disk::put_over(by, &waits, &link.file)?),
-                        false => disk::publish_again(by, &link.file, link.text.as_bytes()),
-                    },
-                )
+                .make("lead a checkout and its record to each other", |by| {
+                    disk::publish_again(by, &link.file, link.text.as_bytes())
+                })
                 .map_err(|e| format!("{}: {e:#}", link.file.display()))?;
         }
         Ok(())
@@ -498,7 +466,7 @@ impl Run<'_, '_> {
         let (which, store) = (self.which(it)?, self.store_now(it, id));
         let (at, lies) = (&it.sides.at.0, lies(it, id));
         if !is(which, at)? {
-            return self.lead(&store, which, &lies, id);
+            return self.lead(&store, which, &lies);
         }
         let lock = self.writer.untouched.lock_of(&store, &which.id);
         let is_ours = self.is_locked_by_us(&store, &which.id)?;
@@ -542,7 +510,7 @@ impl Run<'_, '_> {
                 .map_err(failed)?;
         }
         self.move_folder("move the checkout aside", at, &lies)?;
-        self.lead(&store, which, &lies, id)?;
+        self.lead(&store, which, &lies)?;
         if it.is_taken_away() && self.is_as_seen(it, &lies, id) != Ok(true) {
             return Err(self.put_checkout_back(it, id));
         }
@@ -744,7 +712,7 @@ impl Run<'_, '_> {
             return Some(lies);
         }
         if let Some(which) = &it.which {
-            let _ = self.lead(&store, which, &kept, entry.id());
+            let _ = self.lead(&store, which, &kept);
         }
         Some(kept)
     }
