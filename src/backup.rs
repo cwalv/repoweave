@@ -162,6 +162,10 @@ pub struct RestorePointRestoreJsonOutput {
     pub wrote: Vec<String>,
     /// The paths it left as they stand, each with why.
     pub left: Vec<LeftPathOutput>,
+    /// The command that notes again, for the next commit, the files that a `--whole`
+    /// restore brought back without that mark; absent where there are none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark_again: Option<String>,
     /// Where a `--whole` restore stands detached; absent for any other.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detached_at: Option<CommitId>,

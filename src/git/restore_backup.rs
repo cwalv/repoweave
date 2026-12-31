@@ -820,9 +820,17 @@ fn passed_by(
             .flatten()
             .any(|rec| matches!(rec, Rec::IntentToAdd(_)))
         {
-            let why = "it's marked by git add -N, there or in the restore point, and rwv can't \
-                       restore that yet";
-            return refuse(&path, why);
+            let why = "it's marked by git add -N, and rwv can't restore that yet";
+            let takes_it_away = match recs[0] {
+                Some(Rec::IntentToAdd(_)) => format!(
+                    ". This takes the mark away and leaves the file: `git -C {} \
+                     --literal-pathspecs rm --cached -- {}`",
+                    quoted(dir),
+                    quoted(Path::new(&path.to_lossy()))
+                ),
+                _ => String::new(),
+            };
+            return refuse(&path, &format!("{why}{takes_it_away}"));
         }
     }
     Ok(left)
@@ -839,6 +847,34 @@ fn make_room(now: &State, comes: &mut State) {
     let is_in = |path: &TreePath| path.above().any(|folder| new.contains(&folder));
     let stays = |path: &TreePath| !folders.contains(path) && !is_in(path);
     comes.files.retain(|path, _| stays(path));
+}
+
+/// Has each file that `git add -N` marked, and that doesn't stand so, come without the
+/// mark, for a plan has no word for it.
+fn lose_marks(now: &State, comes: &mut State) -> BTreeSet<TreePath> {
+    let is_marked = |path: &TreePath, rec: &Rec| {
+        let stands =
+            now.recs.get(path) == Some(rec) && now.files.get(path) == comes.files.get(path);
+        matches!(rec, Rec::IntentToAdd(_)) && !stands
+    };
+    let marked = comes.recs.iter().filter(|(path, rec)| is_marked(path, rec));
+    let mut marked: BTreeSet<TreePath> = marked.map(|(path, _)| path.clone()).collect();
+    comes.recs.retain(|path, _| !marked.contains(path));
+    marked.retain(|path| comes.files.contains_key(path));
+    marked
+}
+
+fn marks_again(dir: &Path, marked: BTreeSet<TreePath>) -> Option<(BTreeSet<TreePath>, String)> {
+    let named = marked
+        .iter()
+        .map(|path| quoted(Path::new(&path.to_lossy())));
+    let named: Vec<String> = named.collect();
+    let line = format!(
+        "git -C {} --literal-pathspecs add -N -- {}",
+        quoted(dir),
+        named.join(" ")
+    );
+    (!marked.is_empty()).then_some((marked, line))
 }
 
 fn changed_between(from: &State, to: &State) -> BTreeSet<TreePath> {
@@ -889,6 +925,10 @@ pub(super) fn to_restore(
     };
     let mut comes = target(dir, what, &held, [&b, &now], [&base, &committed], &standing)?;
     make_room(&now, &mut comes);
+    let unmarked = match what {
+        BackupRestore::Whole => lose_marks(&now, &mut comes),
+        BackupRestore::Paths { .. } => BTreeSet::new(),
+    };
     let unresolved = conflicted_refused(what, &now, &comes);
     if !unresolved.is_empty() {
         return Err(refused(dir, Why::EditsHeld(unresolved), None));
@@ -968,6 +1008,7 @@ pub(super) fn to_restore(
         kept,
         renamed,
         left,
+        unmarked: marks_again(dir, unmarked),
         whole: goes_to.map(|at| WholeAt {
             commit: at.clone(),
             record: set_back(name, tip, at),

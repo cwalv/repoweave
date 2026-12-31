@@ -4272,7 +4272,15 @@ fn a_refresh_killed_between_its_writes_then_a_second_move_offers_no_commit() {
         ],
         &f.ww,
     );
-    assert!(out.status.success(), "{}", common::cli::describe(&out));
+    let said = common::cli::describe(&out);
+    assert!(out.status.success(), "{said}");
+    assert_ne!(left(&f.ww_lib), interrupted);
+    let marked = run_printed(&said, "add -N", &f.ww);
+    assert!(
+        marked.status.success(),
+        "{}",
+        common::cli::describe(&marked)
+    );
     assert_eq!(left(&f.ww_lib), interrupted);
 }
 

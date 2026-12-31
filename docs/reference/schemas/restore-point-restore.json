@@ -39,6 +39,13 @@
         "$ref": "#/definitions/LeftPathOutput"
       }
     },
+    "mark_again": {
+      "description": "The command that notes again, for the next commit, the files that a `--whole` restore brought back without that mark; absent where there are none.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "path": {
       "description": "The repo as `rwv restore-point restore` names it: its workspace-relative path, or `projects/<name>` for the project repo.",
       "type": "string"

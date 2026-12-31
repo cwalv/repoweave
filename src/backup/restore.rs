@@ -349,6 +349,7 @@ fn tell(
             kept: restored.kept.as_ref().map(|(kept, _)| kept.to_string()),
             wrote,
             left: left.collect(),
+            mark_again: restored.unmarked.as_ref().map(|(_, line)| line.clone()),
             detached_at: detached_at.cloned(),
         };
         outln!("{}", serde_json::to_string_pretty(&envelope)?);
@@ -397,6 +398,14 @@ fn tell(
     }
     if named.is_empty() && detached_at.is_none() && wrote.is_empty() && restored.left.is_empty() {
         outln!("{operand}: nothing to restore: it stands as this restore would leave it");
+    }
+    if let Some((marked, line)) = &restored.unmarked {
+        let marked: Vec<String> = marked.iter().map(ToString::to_string).collect();
+        outln!(
+            "{operand}: {} came back, but not marked to be new in the next commit; this marks it \
+             again:\n  {line}",
+            marked.join(", ")
+        );
     }
     if let Some(renamed) = &restored.renamed {
         outln!(

@@ -739,6 +739,45 @@ fn a_restore_names_what_it_cannot_write_yet_and_brings_the_rest_by_name() {
     weave.restore(&[&kept, "--", "b.txt"]);
     assert_eq!(weave.read("b.txt"), "one edited\ntwo\nthree\nfour\nfive\n");
     assert_eq!(weave.read("a.txt"), "new\n");
+    let said = refused(
+        &["restore-point", "restore", ALPHA, &kept, "--whole"],
+        &weave.ws,
+    );
+    let mut lines = said.split('`');
+    let line = lines.find_map(|line| line.strip_prefix("git "));
+    let line: Vec<&str> = line.expect("a line of git's").split(' ').collect();
+    weave.git(&line);
+    assert_eq!(weave.read("a.txt"), "new\n");
+    weave.restore(&[&kept, "--whole"]);
+    assert_eq!(weave.read("a.txt"), "working\n");
+    assert_eq!(weave.staged("a.txt"), "staged");
+}
+
+#[test]
+fn a_whole_restore_brings_a_file_marked_as_new_back_without_the_mark_and_names_what_sets_it() {
+    let weave = Weave::new();
+    weave.write("new", "new\n");
+    weave.git(&["add", "-N", "new"]);
+    let kept = weave.backup_of_edits();
+    let marked = || weave.git(&["diff", "--name-only", "--diff-filter=A"]);
+    assert_eq!(marked(), "new");
+    weave.git(&["add", "-A"]);
+    weave.git(&["commit", "-qm", "since"]);
+
+    let said = weave.restore(&[&kept, "--whole"]);
+
+    assert_eq!(
+        (weave.read("new"), marked()),
+        ("new\n".to_owned(), String::new())
+    );
+    let mut lines = said.lines().map(str::trim);
+    let line = lines.find_map(|line| line.strip_prefix("git "));
+    let line: Vec<&str> = line.expect("a line of git's").split(' ').collect();
+    weave.git(&line);
+    assert_eq!(marked(), "new");
+    let again = weave.restore(&[&kept, "--whole"]);
+    assert!(!again.contains("add -N"), "{again}");
+    assert_eq!(marked(), "new");
 }
 
 #[cfg(unix)]

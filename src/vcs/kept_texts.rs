@@ -41,6 +41,9 @@ pub struct ToRestore {
     pub renamed: Option<BackupName>,
     /// The paths that stay as they are, though the restore was asked for them.
     pub left: BTreeMap<TreePath, LeftWhy>,
+    /// The files that come back without a mark they had for the next commit, and the
+    /// command of the VCS that sets it again.
+    pub unmarked: Option<(BTreeSet<TreePath>, String)>,
     /// Where all of the checkout is to be as it was.
     pub whole: Option<WholeAt>,
 }

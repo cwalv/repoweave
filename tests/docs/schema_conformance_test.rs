@@ -387,6 +387,7 @@ fn backup_restore_corpus() -> Vec<(&'static str, Value)> {
                         why: LeftWhyOutput::RepositoryThere,
                     },
                 ],
+                mark_again: None,
                 detached_at: None,
             }),
         ),
@@ -399,6 +400,7 @@ fn backup_restore_corpus() -> Vec<(&'static str, Value)> {
                 kept: None,
                 wrote: vec!["a.txt".to_owned(), "b.txt".to_owned()],
                 left: Vec::new(),
+                mark_again: Some("git -C lib add -N -- b.txt".to_owned()),
                 detached_at: Some(
                     repoweave::vcs::CommitId::parse(&sha('1')).expect("a full commit id"),
                 ),
