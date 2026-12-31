@@ -189,6 +189,16 @@ exit $went
         });
     }
 
+    #[test]
+    fn several_checkouts_that_switch_killed_anywhere_all_end_on_one_side() {
+        in_files(|template| {
+            for dies in [Dies::Rwv, Dies::GitToo] {
+                let stopped = killed_everywhere(template, SEVERAL_SWITCH, dies);
+                assert!(stopped > 20, "{stopped} effects");
+            }
+        });
+    }
+
     /// Of the stores "a" and "b" the first has its hold before the last one's.
     #[test]
     fn a_run_killed_among_the_holds_of_its_stores_leaves_what_others_hold() {
