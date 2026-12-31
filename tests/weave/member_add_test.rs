@@ -156,7 +156,7 @@ fn an_add_in_a_workweave_killed_before_any_of_its_effects_is_ended_too() {
 /// A folder with a program `name` in it that does what `script` says first, and is
 /// what `PATH` has of that name after it.
 #[cfg(unix)]
-fn stands_in_for(dir: &Path, name: &str, script: &str) -> std::ffi::OsString {
+pub(super) fn stands_in_for(dir: &Path, name: &str, script: &str) -> std::ffi::OsString {
     let path = std::env::var_os("PATH").unwrap();
     std::fs::create_dir_all(dir).unwrap();
     let text = format!(

@@ -8,7 +8,10 @@ use predicates::prelude::*;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
+use super::member_add_test::stands_in_for;
 use crate::common;
+use crate::common::cli;
 
 fn rwv() -> Command {
     common::rwv()
@@ -1104,4 +1107,282 @@ fn a_pin_the_remote_no_longer_holds_is_repaired_by_the_member_pin_update_prints(
     );
     let doctor = common::cli::describe(&common::cli::run(&["doctor"], &seat));
     assert!(!doctor.contains("pin/unreachable"), "{doctor}");
+}
+
+// ============================================================================
+// A member that can't be cloned
+// ============================================================================
+
+/// The arguments of each line that the run gives as a way on.
+fn ways_on(stderr: &str) -> Vec<Vec<String>> {
+    let lines = stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix("    rwv "));
+    let words = |line: &str| line.split(' ').map(str::to_owned).collect();
+    lines.map(words).collect()
+}
+
+fn run_line(line: &[String], dir: &Path) {
+    let args: Vec<&str> = line.iter().map(String::as_str).collect();
+    cli::succeed(&args, dir);
+}
+
+const THERE: &str = "local/team/there";
+const AWAY: &str = "local/team/away";
+
+/// A project whose member `AWAY` nobody gives until its repository is moved back,
+/// which is the second path, from the third.
+fn project_with_a_member_away(tmp: &Path) -> (Source, PathBuf, PathBuf) {
+    let (_, there) = member_remote(tmp, "there");
+    let (bare, away) = member_remote(tmp, "away");
+    let members = [Member::owned(THERE, &there), Member::owned(AWAY, &away)];
+    let source = publish_project(tmp, "project", &members, Lock::AtRemoteTips);
+    let moved = tmp.join("moved.git");
+    std::fs::rename(&bare, &moved).unwrap();
+    (source, bare, moved)
+}
+
+#[test]
+fn a_member_that_nobody_gives_is_named_and_the_rest_stands_and_each_way_on_works() {
+    let tmp = common::tempdir().unwrap();
+    let (source, bare, moved) = project_with_a_member_away(tmp.path());
+    let [text, json] = ["text", "json"].map(|name| empty_workspace(tmp.path(), name));
+
+    let out = clone_output(&source.url, &text, &[]);
+
+    let stderr = stderr_of(&out);
+    assert_eq!(out.status.code(), Some(3), "{stderr}");
+    let failed = format!("rwv clone: error: {AWAY}: failed to materialize ");
+    assert!(stderr.contains(&failed), "{stderr}");
+    assert!(stderr.contains("1 of 2 repo(s) not cloned"), "{stderr}");
+    let ways = ways_on(&stderr);
+    let expected = [
+        &["update", "--project", "project"][..],
+        &["activate", "project"],
+    ];
+    assert_eq!(ways, expected, "{stderr}");
+    assert!(text.join(THERE).join("README").is_file() && !text.join(AWAY).exists());
+    assert!(text.join("projects/project/rwv.toml").is_file());
+    assert!(!text.join(".rwv-active").exists());
+
+    let out = clone_output(&source.url, &json, &["--json"]);
+
+    assert_eq!(out.status.code(), Some(3), "{}", stderr_of(&out));
+    let envelope = envelope(&out);
+    let outcomes = envelope["outcomes"].as_array().unwrap();
+    let outcomes: Vec<_> = outcomes
+        .iter()
+        .map(|it| (&it["path"], &it["status"]))
+        .collect();
+    let failed_and_ok = [(AWAY, "failed"), (THERE, "ok")].map(|(p, s)| (p.into(), s.into()));
+    let failed_and_ok: [(Value, Value); 2] = failed_and_ok;
+    assert_eq!(outcomes, failed_and_ok.each_ref().map(|(p, s)| (p, s)));
+    assert_eq!(left_of(&envelope), [], "{envelope}");
+    assert_eq!(ways_on(&stderr_of(&out)), ways);
+
+    run_line(&ways[1], &json);
+    let active = std::fs::read_to_string(json.join(".rwv-active")).unwrap();
+    assert_eq!(active.trim(), "project");
+    std::fs::rename(&moved, &bare).unwrap();
+    run_line(&ways[0], &text);
+    assert_eq!(rev(&text.join(AWAY)), tip(&bare, "main"));
+}
+
+#[test]
+fn the_way_on_names_the_folder_and_the_members_that_were_typed() {
+    let tmp = common::tempdir().unwrap();
+    let (source, ..) = project_with_a_member_away(tmp.path());
+
+    let out = clone_output(&source.url, tmp.path(), &["fresh", "--repo", AWAY]);
+
+    let stderr = stderr_of(&out);
+    assert_eq!(out.status.code(), Some(3), "{stderr}");
+    let fresh = tmp.path().join("fresh");
+    assert!(!fresh.join(THERE).exists());
+    let brings = &ways_on(&stderr)[0];
+    assert_eq!(brings[0], "-C", "{stderr}");
+    assert!(brings[1].ends_with("fresh"), "{stderr}");
+    assert_eq!(
+        brings[2..],
+        ["update", "--project", "project", "--repo", AWAY]
+    );
+}
+
+// ============================================================================
+// A clone that is cut short, and what runs while it comes
+// ============================================================================
+
+/// Killed as the second member comes, the project and the first are whole, the
+/// second isn't there, and the line that the refusal prints brings it.
+#[cfg(unix)]
+#[test]
+fn a_clone_killed_between_two_members_leaves_what_had_come() {
+    let tmp = common::tempdir().unwrap();
+    let ws = empty_workspace(tmp.path(), "ws");
+    let (first_bare, first) = member_remote(tmp.path(), "first");
+    let (second_bare, second) = member_remote(tmp.path(), "second");
+    let members = [
+        Member::owned("local/team/first", &first),
+        Member::owned("local/team/second", &second),
+    ];
+    let source = publish_project(tmp.path(), "project", &members, Lock::AtRemoteTips);
+    let path = stands_in_for(
+        &tmp.path().join("bin"),
+        "git",
+        "case \" $* \" in *\" clone \"*second.git*)\n  for at; do :; done\n  \
+         mkdir -p \"$at/.git\"\n  kill -9 $PPID\n  exit 1;;\nesac",
+    );
+
+    let out = common::rwv_std()
+        .args(["clone", &source.url, "-j", "1"])
+        .current_dir(&ws)
+        .env("PATH", path)
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), None, "{}", cli::describe(&out));
+    let places = ["projects/project", "local/team/first", "local/team/second"];
+    let [project, first, second] = places.map(|place| ws.join(place));
+    for (repo, bare) in [(&project, &source.bare), (&first, &first_bare)] {
+        assert_eq!(rev(repo), tip(bare, "main"));
+        assert_eq!(common::git_in(repo, &["status", "--porcelain"]), "");
+    }
+    assert!(!second.exists());
+    let again = clone_output(&source.url, &ws, &[]);
+    let again = cli::refused(&again, repoweave::refusal::RefusalKind::ProjectDirOccupied);
+    run_line(&cli::printed_rwv_command(&again, "update", &[]), &ws);
+    assert_eq!(rev(&second), tip(&second_bare, "main"));
+}
+
+/// Killed before each thing that puts a member in its place, the member is whole or
+/// not there once the next command has run, and that brings what isn't.
+#[cfg(feature = "test-pause")]
+#[test]
+fn a_clone_killed_as_it_puts_a_member_in_its_place_leaves_it_whole_or_not_there() {
+    let tmp = common::tempdir().unwrap();
+    let (bare, url) = member_remote(tmp.path(), "lib");
+    let members = [Member::owned("local/team/lib", &url)];
+    let source = publish_project(tmp.path(), "project", &members, Lock::AtRemoteTips);
+    let killed_before = |nth: usize| {
+        let ws = empty_workspace(tmp.path(), &format!("ws-{nth}"));
+        let mut cmd = common::rwv_std();
+        cmd.args(["clone", &source.url]).current_dir(&ws);
+        let (point, pause) = (format!("member-effect-{nth}"), format!("pause-{nth}"));
+        let held = common::pause::Paused::spawn(cmd, &point, &tmp.path().join(pause)).ok()?;
+        held.kill();
+        let lib = ws.join("local/team/lib");
+        let stood = lib.exists();
+        assert!(!stood || lib.join("README").is_file(), "{nth}");
+        assert!(ws.join("projects/project/rwv.toml").is_file(), "{nth}");
+
+        cli::succeed(&["update", "--project", "project"], &ws);
+
+        assert_eq!(rev(&lib), tip(&bare, "main"), "{nth}");
+        assert_eq!(common::git_in(&lib, &["status", "--porcelain"]), "");
+        Some(stood)
+    };
+    let stood: Vec<bool> = (1..).map_while(killed_before).collect();
+    assert!(stood.contains(&false) && stood.contains(&true), "{stood:?}");
+}
+
+/// A hook of the person's finds no repository in the folder that a clone is brought
+/// to first, neither the project's nor a member's.
+#[cfg(unix)]
+#[test]
+fn no_hook_of_the_persons_runs_where_a_clone_is_brought_aside() {
+    let tmp = common::tempdir().unwrap();
+    let ws = empty_workspace(tmp.path(), "ws");
+    let (_, url) = member_remote(tmp.path(), "lib");
+    let members = [Member::owned("local/team/lib", &url)];
+    let source = publish_project(tmp.path(), "project", &members, Lock::AtRemoteTips);
+    let (template, ran) = (tmp.path().join("template"), tmp.path().join("ran"));
+    std::fs::create_dir_all(template.join("hooks")).unwrap();
+    let hook = format!("#!/bin/sh\npwd >> '{}'\n", ran.display());
+    common::write_executable(&template.join("hooks/post-checkout"), hook);
+
+    let out = rwv()
+        .args(["clone", &source.url])
+        .env("GIT_TEMPLATE_DIR", &template)
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(ws.join("local/team/lib/.git/hooks/post-checkout").exists());
+    let ran = std::fs::read_to_string(&ran).unwrap_or_default();
+    assert!(!ran.contains(".rwv-brought-"), "{ran}");
+}
+
+#[test]
+fn a_member_that_another_project_has_too_stays_on_its_commit_and_gets_the_role_of_both() {
+    let tmp = common::tempdir().unwrap();
+    let ws = empty_workspace(tmp.path(), "ws");
+    let (bare, url) = member_remote(tmp.path(), "lib");
+    let lib = || Member::owned("local/team/lib", &url);
+    let old = tip(&bare, "main");
+    let reads = [lib().role("reference")];
+    let reads = publish_project(tmp.path(), "reads", &reads, Lock::AtRemoteTips);
+    let new = push_commit(&bare, "main");
+    let edits = publish_project(tmp.path(), "edits", &[lib()], Lock::AtRemoteTips);
+    cli::succeed(&["clone", &reads.url], &ws);
+    let place = ws.join("local/team/lib");
+    let is_read_only = || {
+        let file = place.join("README").metadata().unwrap();
+        file.permissions().readonly()
+    };
+    assert!(is_read_only());
+
+    let out = cli::succeed(&["clone", &edits.url], &ws);
+
+    assert_eq!(rev(&place), old, "{new} is what the second project pins");
+    assert!(!is_read_only());
+    assert!(!stdout_of(&out).contains("cloning local/team/lib"));
+}
+
+/// The password in an address, the project's or a member's, is in nothing that is
+/// printed and in no entry.
+#[test]
+fn a_password_in_an_address_that_is_cloned_is_said_nowhere() {
+    const SECRET: &str = "made-up-password";
+    let tmp = common::tempdir().unwrap();
+    let ws = empty_workspace(tmp.path(), "ws");
+    let secret = |name: &str| format!("https://me:{SECRET}@git.example.test/acme/{name}.git");
+    let (_, there) = member_remote(tmp.path(), "there");
+    let (_, away) = member_remote(tmp.path(), "away");
+    let urls = [&there, &away].map(|url| secret(url.rsplit(['/', '.']).nth(1).unwrap()));
+    let members = [
+        Member::owned(THERE, &urls[0]),
+        Member::owned(AWAY, &urls[1]),
+    ];
+    let source = publish_project(tmp.path(), "project", &members, Lock::Absent);
+    let url = secret("project");
+    let clone = |there: &[(&str, &str)]| {
+        let elsewhere: Vec<(String, &str)> = there
+            .iter()
+            .map(|(to, from)| (format!("url.{to}.insteadOf"), *from))
+            .collect();
+        let settings = elsewhere.iter().map(|(key, from)| (key.as_str(), *from));
+        let settings: Vec<_> = settings
+            .chain([("http.proxy", "http://127.0.0.1:9")])
+            .collect();
+        let out = rwv()
+            .args(["clone", &url])
+            .current_dir(&ws)
+            .envs(common::git_config_env(&settings))
+            .output()
+            .unwrap();
+        let said = cli::describe(&out);
+        assert!(!said.contains(SECRET), "{said}");
+        assert!(said.contains("git.example.test"), "{said}");
+        out.status.code()
+    };
+
+    assert_eq!(clone(&[]), Some(1));
+    assert_eq!(clone(&[(&source.url, &url), (&there, &urls[0])]), Some(3));
+
+    assert!(ws.join(THERE).exists() && !ws.join(AWAY).exists());
+    for repo in ["projects/project", THERE] {
+        let kept = common::git_in(ws.join(repo), &["log", "--all", "--format=%B"]);
+        assert!(!kept.contains(SECRET), "{repo}: {kept}");
+    }
 }

@@ -1534,34 +1534,29 @@ fn a_refused_clone_into_an_empty_directory_leaves_it_empty() {
     }
 }
 
-/// A hook of the person's writes into the clone before it is taken back.
 #[cfg(unix)]
 #[test]
-fn a_refused_clone_keeps_what_was_put_into_it() {
+fn a_clone_whose_first_manifest_a_hook_refuses_leaves_nothing() {
     let tmp = common::tempdir().unwrap();
-    let ws = make_empty_workspace(tmp.path());
+    let ws = tmp.path().join("fresh");
+    std::fs::create_dir(&ws).unwrap();
     let source = common::file_url(plain_repo(tmp.path(), "plain"));
-    let template = tmp.path().join("template");
-    let hook = template.join("hooks/post-checkout");
-    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    common::write_executable(&hook, "#!/bin/sh\necho mine > notes\n");
+    let hooks = hooks_with(tmp.path(), "pre-commit", "echo not today >&2; exit 1");
+    let line = ["clone", &source, "--init-manifest", "--history", "linear"];
 
     let out = rwv()
-        .args(["clone", &source])
-        .env("GIT_TEMPLATE_DIR", &template)
+        .args(line)
         .current_dir(&ws)
+        .envs(common::git_config_env(&[("core.hooksPath", &hooks)]))
         .output()
         .unwrap();
 
-    let stderr = common::cli::refused(&out, repoweave::refusal::RefusalKind::NotAProject);
-    let clone = ws.join("projects/plain");
-    let stays = format!("The clone at {} stays", clone.display());
-    assert!(stderr.contains(&stays), "{stderr}");
-    assert!(!stderr.contains("Nothing was left"), "{stderr}");
-    assert_eq!(
-        std::fs::read_to_string(clone.join("notes")).unwrap(),
-        "mine\n"
-    );
+    let stderr = stderr_of(&out);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("not today"), "{stderr}");
+    assert!(stderr.contains("nothing of it is left"), "{stderr}");
+    assert_eq!(tree(&ws), Vec::<std::path::PathBuf>::new());
+    common::cli::succeed(&line, &ws);
 }
 
 #[test]
