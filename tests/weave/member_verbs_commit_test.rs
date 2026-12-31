@@ -1047,6 +1047,12 @@ mod an_entry_that_stops_every_writing_command {
         git_in(project(w), &["update-ref", "refs/heads/main", &main_then]);
         std::fs::write(project(w).join("rwv.toml"), &manifest_then).unwrap();
         git_in(project(w), &["reset", "-q"]);
+        let locked = run(w, &["lock"]);
+        let left = String::from_utf8_lossy(&locked.stderr).into_owned();
+        assert_eq!(locked.status.code(), Some(3), "{left}");
+        let aside = format!(".rwv-{id}");
+        assert!(left.contains(&format!("{aside}/old/rwv.toml")), "{left}");
+        std::fs::remove_dir_all(project(w).join(aside)).unwrap();
         succeeded(&run(w, &["lock"]));
         said
     }
