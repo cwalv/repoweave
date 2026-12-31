@@ -10,6 +10,7 @@ use crate::manifest::{
     LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role, SubmoduleRecursion,
 };
 use crate::member_selection::MemberSelection;
+use crate::path_spelling::CanonicalPath;
 use crate::plan::linked::On as PutOn;
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Bytes, Commit, Content, Draft, FileAt, HeadAt, Left, Otherwise, WhyNot};
@@ -427,10 +428,13 @@ impl Moves<'_> {
 
     fn follows(&self, views: &Views, came: &Came, ended: &Ended) -> anyhow::Result<()> {
         let prefix = format!("rwv {}: ", self.verb);
-        let is_in = |dir: &Path, left: &Left| match &left.thing {
-            Thing::Path(at) => at.as_told().starts_with(dir),
-            Thing::Checkout(at) => at.0.starts_with(dir),
-            _ => false,
+        let is_in = |dir: &Path, left: &Left| {
+            let at = match &left.thing {
+                Thing::Path(at) => at.as_told(),
+                Thing::Checkout(at) => at.0.clone(),
+                _ => return false,
+            };
+            CanonicalPath::of(dir).contains(&CanonicalPath::of(&at))
         };
         for left in &ended.left {
             if !came.recurses.iter().any(|(_, dir, _)| is_in(dir, left)) {
