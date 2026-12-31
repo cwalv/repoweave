@@ -1008,9 +1008,12 @@ mod tests {
         };
         let otherwise = Otherwise {
             conflicts: named(&[
-                ("conflict", [base.clone(), ours.clone(), theirs.clone()]),
-                ("onesided", [base, None, theirs.clone()]),
-                ("same", [None, ours, theirs]),
+                (
+                    "conflict",
+                    ([base.clone(), ours.clone(), theirs.clone()], of("<<<\n")),
+                ),
+                ("onesided", ([base, None, theirs.clone()], of("<<< gone\n"))),
+                ("same", ([None, ours, theirs], of("same\n"))),
             ]),
             taken_up: named(&[
                 ("added", alike("answer\n")),
@@ -1086,7 +1089,7 @@ mod tests {
             assert_eq!(std::fs::read_to_string(at.0.join(path)).unwrap(), text);
         }
         assert_eq!(untouched.map(since), before);
-        for (n, stage) in otherwise.conflicts[&"conflict".into()].iter().enumerate() {
+        for (n, stage) in otherwise.conflicts[&"conflict".into()].0.iter().enumerate() {
             let id = git(&at.0, &["rev-parse", &format!(":{}:conflict", n + 1)]);
             assert_eq!(id, stage.as_ref().unwrap().id);
         }
@@ -1214,7 +1217,7 @@ mod tests {
                 id: "1".repeat(40),
             })
         };
-        let ways: [(&str, Changes<'_>); 12] = [
+        let ways: [(&str, Changes<'_>); 11] = [
             ("conflict: it was changed", &|b, _| {
                 write(b, &[("conflict", b"edited\n")]);
             }),
@@ -1225,14 +1228,10 @@ mod tests {
             ("conflict is in conflict, and no side", &|_, named| {
                 named
                     .conflicts
-                    .insert("conflict".into(), [None, None, None]);
-            }),
-            ("gone: it's in conflict, and the new commit", &|_, named| {
-                let stages = named.conflicts[&"conflict".into()].clone();
-                named.conflicts.insert("gone".into(), stages);
+                    .insert("conflict".into(), ([None, None, None], None));
             }),
             ("conflict: rwv can't take up a submodule", &|_, named| {
-                named.conflicts.get_mut(&"conflict".into()).unwrap()[1] = submodule();
+                named.conflicts.get_mut(&"conflict".into()).unwrap().0[1] = submodule();
             }),
             ("staged: its text 2222", &|_, named| {
                 let staged = named.comes_to.get_mut(&"staged".into()).unwrap();
@@ -1291,19 +1290,36 @@ mod tests {
     }
 
     #[test]
-    fn a_file_does_not_come_to_be_in_conflict_where_the_checkout_stays_on_its_commit() {
+    fn a_file_comes_to_be_in_conflict_where_the_checkout_stays_on_its_commit_and_an_undo_ends_it() {
         let (_dir, weave) = made();
         let Sorts { at, otherwise, .. } = sorts(&weave);
         let tip = CommitId::parse(&git(&at.0, &["rev-parse", "main"])).unwrap();
-        let conflicts = named(&[("same", otherwise.conflicts[&"same".into()].clone())]);
-        let otherwise = Otherwise {
-            conflicts,
+        let (stages, _) = otherwise.conflicts[&"same".into()].clone();
+        let marked = Some(text_of_none(&weave, "<<< marked\n"));
+        let before = state(&at);
+        let of_its_own = Otherwise {
+            conflicts: named(&[
+                ("same", (stages.clone(), marked)),
+                ("stays", (stages, None)),
+            ]),
             ..Otherwise::default()
         };
-        let Planned::Refused(why) = plan_otherwise(&weave, &at, &tip, &otherwise) else {
-            panic!("it was planned");
+        let Planned::Plan(plan) = plan_otherwise(&weave, &at, &tip, &of_its_own) else {
+            panic!("no plan");
         };
-        assert!(why.contains("stays on its commit"), "{why}");
+        weave
+            .writer()
+            .write(&plan, &weave.typed("write"))
+            .this
+            .unwrap();
+        let same = std::fs::read_to_string(at.0.join("same")).unwrap();
+        assert_eq!(same, "<<< marked\n");
+        assert!(!at.0.join("stays").exists());
+        let stands = status(&at.0);
+        let is_both = |path: &str| stands.contains(&format!("AA {path}"));
+        assert!(is_both("same") && is_both("stays"), "{stands}");
+        undo(&weave);
+        assert_eq!(state(&at), before);
         let Planned::Plan(nothing) = plan_to(&weave, &at, &tip) else {
             panic!("no plan");
         };

@@ -1098,7 +1098,7 @@ mod tests {
         };
         let stages = [stage(&commits[0]), stage(&commits[1]), stage(&commits[2])];
         let otherwise = Otherwise {
-            conflicts: BTreeMap::from([(FOLDER.into(), stages)]),
+            conflicts: BTreeMap::from([(FOLDER.into(), (stages, stage(&commits[1])))]),
             ..Otherwise::default()
         };
         let planned = plan_otherwise(&weave, &at, &to, &otherwise);

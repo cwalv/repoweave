@@ -355,33 +355,14 @@ impl<C> OfCheckout<C> {
         let texts = beside.flat_map(Place::texts);
         texts.filter(|text| !text.is_submodule())
     }
-
-    /// Why it can't be written where it stays on its commit or switches: nobody
-    /// merged anything there that could be in conflict, and one that switched isn't
-    /// led back while something is.
-    fn conflicts_alone(&self) -> Option<String>
-    where
-        C: PartialEq,
-    {
-        let is_in_conflict = |[_, to]: &[Place; 2]| matches!(to, Place::InConflict { .. });
-        let stays = self.head.from.commit == self.head.to.commit;
-        let why = match stays {
-            _ if self.switches() => "it switches",
-            true => "it stays on its commit",
-            false => return None,
-        };
-        let conflicts = self.paths.values().any(is_in_conflict);
-        conflicts.then(|| format!("{why}, and rwv can't have a file there come to be in conflict"))
-    }
 }
 
 /// Where paths of a checkout stand or come to stand otherwise than the two
 /// commits have them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Otherwise {
-    /// The index comes to have these stages, and the file is as the new commit
-    /// has it.
-    pub conflicts: BTreeMap<TreePath, Stages>,
+    /// What comes to be in conflict in the index, with the text its file comes to have.
+    pub conflicts: BTreeMap<TreePath, (Stages, Option<Tracked>)>,
     /// What stands there now. Nothing in it has to be in a commit. A submodule is
     /// named by its entry in the index alone, here and in what comes.
     pub taken_up: BTreeMap<TreePath, Stands>,
@@ -397,6 +378,22 @@ pub struct Otherwise {
 }
 
 impl Otherwise {
+    /// Have `path` come from the one place to the other, whatever a commit has there.
+    pub(crate) fn takes(&mut self, path: &TreePath, [from, to]: &[Place; 2]) {
+        let sides = [
+            (from, &mut self.in_conflict, &mut self.taken_up),
+            (to, &mut self.conflicts, &mut self.comes_to),
+        ];
+        for (place, in_conflict, stand) in sides {
+            if let Place::InConflict { file, stages } = place {
+                in_conflict.insert(path.clone(), (stages.clone(), file.clone()));
+                continue;
+            }
+            let (index, file) = (place.index().cloned(), place.on_disk());
+            stand.insert(path.clone(), Stands { index, file });
+        }
+    }
+
     /// How `path` stands and is to stand, where the two commits have `sides`.
     fn places(
         &self,
@@ -437,22 +434,17 @@ impl Otherwise {
         };
         let comes_to_be_in_conflict_alone =
             !self.taken_up.contains_key(path) && !self.in_conflict.contains_key(path);
-        let from = match self.in_conflict.get(path).cloned() {
-            Some((stages, file)) => Place::InConflict { file, stages },
-            None => named(self.taken_up.get(path).cloned(), from),
-        };
-        let stages = self.conflicts.get(path);
-        let to = match (stages, to) {
-            (None, to) => named(self.comes_to.get(path).cloned(), to),
-            (Some(stages), Some(file)) => Place::InConflict {
-                file: Some(file),
-                stages: stages.clone(),
-            },
-            (Some(_), None) => {
-                return Err("it's in conflict, and the new commit has no file there".to_owned());
-            }
-        };
-        let places = [from, to];
+        let sides = [
+            (&self.in_conflict, &self.taken_up, from),
+            (&self.conflicts, &self.comes_to, to),
+        ];
+        let places =
+            sides.map(
+                |(in_conflict, stand, committed)| match in_conflict.get(path).cloned() {
+                    Some((stages, file)) => Place::InConflict { file, stages },
+                    None => named(stand.get(path).cloned(), committed),
+                },
+            );
         let texts = || places.iter().flat_map(Place::texts);
         if comes_to_be_in_conflict_alone && texts().all(Tracked::is_submodule) {
             let [from, to] = places;
@@ -491,16 +483,14 @@ impl Otherwise {
     fn texts(&self) -> impl Iterator<Item = &Tracked> {
         let named = self.taken_up.values().chain(self.comes_to.values());
         let named = named.flat_map(|is| [is.index.as_ref(), is.file.as_ref().map(OnDisk::text)]);
-        let stages = self.conflicts.values().flatten().map(Option::as_ref);
-        let in_conflict = self.in_conflict.values();
+        let in_conflict = self.in_conflict.values().chain(self.conflicts.values());
         let in_conflict = in_conflict.flat_map(|(stages, file)| stages.iter().chain([file]));
-        let in_conflict = in_conflict.map(Option::as_ref);
-        named.chain(stages).chain(in_conflict).flatten()
+        named.chain(in_conflict.map(Option::as_ref)).flatten()
     }
 
     /// Every path it names, or why no checkout can stand so.
     fn paths(&self) -> Result<BTreeSet<&TreePath>, String> {
-        for (path, stages) in &self.conflicts {
+        for (path, (stages, _)) in &self.conflicts {
             if self.comes_to.contains_key(path) {
                 return Err(format!(
                     "{path} can't be in conflict and come to a text of its own at once"
@@ -1213,7 +1203,7 @@ impl<C: LeadsTo> Draft<C> {
     }
 
     /// As [`switches`](Self::switches), but for the paths that `otherwise` names.
-    /// What it names is in the store already, and none of it comes to be in conflict.
+    /// What it names is in the store already.
     pub fn switches_otherwise(
         &mut self,
         at: CheckoutAt,
@@ -1913,17 +1903,13 @@ fn taken_there<C: LeadsTo>(
         from,
         to,
     };
-    let it = OfCheckout {
+    Ok(Ok(OfCheckout {
         at,
         head,
         paths,
         bit: WriteBit::Writable,
         ends: otherwise.ends.clone(),
-    };
-    Ok(match it.conflicts_alone() {
-        Some(why) => Err(why),
-        None => Ok(it),
-    })
+    }))
 }
 
 /// `paths` as the checkout at `at` has them now, where nothing is in the way of
@@ -2254,8 +2240,7 @@ fn clash<C: LeadsTo>(
                 refs.insert((it.at.store(), weave.full_name(&it.at)?), it);
             }
             Change::Checkout(it) => {
-                let turns = changes_places_with_a_submodule(&it.paths);
-                if let Some(why) = it.conflicts_alone().or(turns) {
+                if let Some(why) = changes_places_with_a_submodule(&it.paths) {
                     return Ok(Some(format!("{}: {why}", it.at)));
                 }
             }

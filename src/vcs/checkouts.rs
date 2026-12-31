@@ -77,8 +77,7 @@ pub enum Place {
     Committed(Option<Tracked>),
     /// As it's named, whatever the commit has.
     Named(Stands),
-    /// In conflict in the index, and in the file as the commit has it, or as a
-    /// person has left it, who may have removed it.
+    /// In conflict in the index, with whatever its file holds, if it has one.
     InConflict {
         file: Option<Tracked>,
         stages: Stages,
@@ -137,9 +136,13 @@ impl Place {
 
     /// Have the commit it's of bring `is` there instead of what was `planned`.
     pub(crate) fn has_become(&mut self, planned: &Self, is: Self) -> Result<(), String> {
-        let has_its_texts = self.file() == planned.file() && self.index() == planned.index();
+        let committed = |of: &Self| of.file().or(of.index()).cloned();
+        let has_its_texts = match self {
+            Self::InConflict { file, .. } => *file == committed(planned),
+            _ => self.file() == planned.file() && self.index() == planned.index(),
+        };
         match self {
-            Self::Named(_) if !has_its_texts => {
+            Self::Named(_) | Self::InConflict { .. } if !has_its_texts => {
                 let why = "it was changed as the commit was made, and a text of its own is to \
                            stand there that knows nothing of that";
                 return Err(why.to_owned());
@@ -161,10 +164,7 @@ impl Place {
                 self.leave_out();
             }
             Self::Named(_) | Self::Committed(_) | Self::Submodule(_) => *self = is,
-            Self::InConflict { file, .. } => {
-                let why = "it's in conflict, and the new commit has no file there";
-                *file = Some(is.file().or(is.index()).cloned().ok_or(why)?);
-            }
+            Self::InConflict { file, .. } => *file = committed(&is),
         }
         Ok(())
     }

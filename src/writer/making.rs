@@ -246,6 +246,17 @@ pub(super) mod tests {
             }
         }
 
+        /// `f` in conflict, and in its file what `of` has.
+        fn in_conflict(&self, of: &str) -> Otherwise {
+            let id = git(&self.at.0, &["rev-parse", &format!("{of}:f")]);
+            let mode = "100644".to_owned();
+            let file = Some(Tracked { mode, id });
+            Otherwise {
+                conflicts: [("f".into(), (self.conflict.clone(), file))].into(),
+                ..Otherwise::default()
+            }
+        }
+
         /// Lead the member to a new commit, and the project to one that pins it.
         fn plan(
             &self,
@@ -446,13 +457,8 @@ pub(super) mod tests {
             "commit-msg",
             "sed /^drop/d \"$1\" > \"$1.x\"; mv \"$1.x\" \"$1\"",
         );
-        let conflicts = [("f".into(), project.conflict.clone())].into();
-        let otherwise = Otherwise {
-            conflicts,
-            ..Otherwise::default()
-        };
         let before = project.stands(&weave);
-        let went = project.write(&weave, &otherwise).this;
+        let went = project.write(&weave, &project.in_conflict("HEAD")).this;
         assert!(matches!(went, Ok(Planned::Plan(Some(_)))), "{went:?}");
         assert!(project.is_at_the_new_ones(&weave));
         assert_eq!(project.has("by-hook").unwrap(), "added\n");
@@ -465,6 +471,25 @@ pub(super) mod tests {
         undo(&weave);
         assert_eq!(project.stands(&weave), before);
         assert_eq!(project.has("by-hook"), None);
+    }
+
+    #[test]
+    fn a_hook_that_changes_a_file_in_conflict_with_a_text_of_its_own_is_told_so() {
+        let (_dir, weave) = made();
+        let project = Project::made(&weave);
+        project.hook("pre-commit", "echo mended > f; git add f");
+        let before = project.stands(&weave);
+        let went = project
+            .write(&weave, &project.in_conflict("refs/x/three"))
+            .this;
+        let Err(NotWritten::Refused(why)) = went else {
+            panic!("{went:?}");
+        };
+        assert!(
+            why.contains("f: it was changed as the commit was made"),
+            "{why}"
+        );
+        assert_eq!(project.stands(&weave), before);
     }
 
     #[test]

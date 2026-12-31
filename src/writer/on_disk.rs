@@ -1267,7 +1267,7 @@ next = 0
                 file: text("refs/x/own").map(crate::vcs::OnDisk::Recorded),
             };
             let otherwise = crate::plan::Otherwise {
-                conflicts: [("f".into(), stages)].into(),
+                conflicts: [("f".into(), (stages, text("refs/x/two:f")))].into(),
                 taken_up: [(own.clone(), stands)].into(),
                 comes_to: [(own, crate::vcs::Stands::alike(text("refs/x/mended")))].into(),
                 ..Default::default()

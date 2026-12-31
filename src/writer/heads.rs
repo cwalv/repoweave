@@ -810,7 +810,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_file_does_not_come_to_be_in_conflict_where_the_checkout_switches() {
+    fn a_file_comes_to_be_in_conflict_where_the_checkout_switches_and_an_undo_ends_it() {
         let (_dir, weave) = made();
         let stage = Stage::of(&weave, false);
         stage.set(Way::ToANewOne);
@@ -820,11 +820,31 @@ pub(super) mod tests {
             Some(Tracked { mode, id })
         };
         let otherwise = Otherwise {
-            conflicts: [("changes".into(), [text(OWN), text(OWN), text(OTHER)])].into(),
+            conflicts: [(
+                "changes".into(),
+                ([text(OWN), text(OWN), text(OTHER)], text(OWN)),
+            )]
+            .into(),
             ..Otherwise::default()
         };
-        let said = planned_otherwise(&weave, &stage, OTHER, &otherwise).unwrap_err();
-        assert!(said.contains("it switches, and rwv can't"), "{said}");
+        let stands = || {
+            let listed = ["ls-files", "-s"];
+            (
+                git(&stage.at.0, &["status", "-b", "--porcelain"]),
+                git(&stage.at.0, &listed),
+            )
+        };
+        let before = stands();
+        let plan = planned_otherwise(&weave, &stage, OTHER, &otherwise).unwrap();
+        let writer = weave.writer();
+        writer.write(&plan, &weave.typed("write")).this.unwrap();
+        let (status, _) = stands();
+        assert!(status.contains("UU changes"), "{status}");
+        assert_eq!(stage.commit("HEAD"), stage.commit(OTHER));
+        let kept = writer.finished(&weave.store("a")).unwrap();
+        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        writer.write(&undo, &weave.typed("undo")).this.unwrap();
+        assert_eq!(stands(), before);
     }
 
     #[test]
