@@ -65,6 +65,11 @@ const HELD_FOR_A_REBASE: [(&str, &str); 6] = [
     ("rebase.rescheduleFailedExec", "false"),
 ];
 
+/// Has git, and what it starts, fetch nothing: no text either that a partial
+/// clone lacks. Git before 2.45 fetches in spite of the first, but by no protocol.
+pub(super) const FETCHES_NOTHING: [(&str, &str); 2] =
+    [("GIT_NO_LAZY_FETCH", "1"), ("GIT_ALLOW_PROTOCOL", "")];
+
 /// `text` in single quotes, as git writes a `-c` key and value into
 /// `GIT_CONFIG_PARAMETERS`: a key that holds `=` (a branch named `a=b`) is
 /// whole only that way.

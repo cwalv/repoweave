@@ -12,6 +12,7 @@ use crate::vcs::{
 };
 use crate::whose::change::{CheckoutAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::{unread, Answers, Fact, Question, Unread, WhyUnread};
+use crate::workspace::quoted;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -153,6 +154,13 @@ pub enum Relied {
     Tip(RefAt, Answer<Option<Commit>>),
     InUse(RefAt, Answer<Vec<CheckoutAt>>),
     File(FileAt, Answer<Option<Content>>),
+    /// Which texts of the paths the store lacks, of all that the two sides have.
+    Texts(
+        StoreAt,
+        [Files; 2],
+        BTreeSet<TreePath>,
+        Answer<BTreeSet<TreePath>>,
+    ),
     /// That paths of a checkout of the store stand so.
     Paths(CheckoutAt, StoreAt, Places, Answer<Stand>),
     Part(PartAt, Answer<Vec<Bytes>>),
@@ -586,6 +594,66 @@ impl<'w> Snapshot<'w> {
         lacks.map_err(|e| unread::<Brings>(store, WhyUnread::CouldNotRead(format!("{e:#}"))))
     }
 
+    /// Why the checkout at `at` can't be led from the one of `sides` to the other and
+    /// back: a text is needed for that which its clone never got.
+    pub(super) fn lacks_for(
+        &self,
+        at: &CheckoutAt,
+        store: &StoreAt,
+        sides: [Files; 2],
+        paths: &BTreeMap<TreePath, [Place; 2]>,
+    ) -> Result<Option<String>, Unread> {
+        let paths = paths.keys().cloned().collect();
+        let lacks = self.lacking(store, &sides, &paths)?;
+        let Some(first) = lacks.first() else {
+            return Ok(None);
+        };
+        let more = match lacks.len() - 1 {
+            0 => String::new(),
+            more => format!(", nor {more} more"),
+        };
+        let [from, to] = sides.each_ref().map(Files::as_str);
+        Ok(Some(format!(
+            "{first}: its text isn't in this partial clone{more}, and rwv doesn't fetch it yet. \
+             This has git fetch what changes: git -C {} diff --stat {from} {to}",
+            quoted(&at.0)
+        )))
+    }
+
+    /// That what leads `it` back is there to be read.
+    pub(super) fn has_the_texts_of(&self, it: &super::OfCheckout) -> Result<(), Unread> {
+        let sides = [&it.head.to, &it.head.from].map(|on| Files::Of(on.commit.clone()));
+        match self.lacks_for(&it.at, it.store(), sides, &it.paths)? {
+            None => Ok(()),
+            Some(why) => Err(unread::<Stood>(&it.at, WhyUnread::CouldNotRead(why))),
+        }
+    }
+
+    /// Of a clone that is to have every text it's noted as asked only where one lacks
+    /// some.
+    fn lacking(
+        &self,
+        store: &StoreAt,
+        sides: &[Files; 2],
+        paths: &BTreeSet<TreePath>,
+    ) -> Result<BTreeSet<TreePath>, Unread> {
+        let files = self.sources.files;
+        let unread = |e| unread::<Brings>(store, WhyUnread::CouldNotRead(format!("{e:#}")));
+        if paths.is_empty() || !files.is_partial(store).map_err(unread)? {
+            return Ok(BTreeSet::new());
+        }
+        let lacks = files.lacks_for(store, sides, paths).map_err(unread);
+        let (sides, paths) = (sides.clone(), paths.clone());
+        self.note(Relied::Texts(store.clone(), sides, paths, noted(&lacks)));
+        lacks
+    }
+
+    /// Why no checkout of `store` can be made. It isn't noted as asked.
+    pub(super) fn keeps_from_making(&self, store: &StoreAt) -> Result<Option<String>, Unread> {
+        let keeps = self.sources.files.keeps_from_making(store);
+        keeps.map_err(|e| unread::<Brings>(store, WhyUnread::CouldNotRead(format!("{e:#}"))))
+    }
+
     /// `paths` as `of` has them, which no one can change.
     pub(super) fn has(
         &self,
@@ -916,6 +984,7 @@ impl<'w> Snapshot<'w> {
             Relied::Tip(at, _) => !self.by_plan.contains(&Thing::Ref(at.clone())),
             Relied::File(at, _) => !self.by_plan.contains(&at.thing()),
             Relied::InUse(..) | Relied::Paths(..) | Relied::Clone(..) => true,
+            Relied::Texts(..) => true,
             Relied::Bits(..) | Relied::Linked(..) | Relied::Kept(..) => true,
             Relied::Part(at, _) => !self.by_plan.contains(&at.thing()),
         };
@@ -928,6 +997,10 @@ impl<'w> Snapshot<'w> {
             Relied::Tip(at, _) => Relied::Tip(at.clone(), noted(&self.tip(at))),
             Relied::InUse(at, _) => Relied::InUse(at.clone(), noted(&self.in_use(at))),
             Relied::File(at, _) => Relied::File(at.clone(), noted(&self.content_of(at))),
+            Relied::Texts(store, sides, paths, _) => {
+                let lacks = noted(&self.lacking(store, sides, paths));
+                Relied::Texts(store.clone(), sides.clone(), paths.clone(), lacks)
+            }
             Relied::Paths(at, store, paths, _) => {
                 let stand = noted(&self.stand(at, store, paths));
                 Relied::Paths(at.clone(), store.clone(), paths.clone(), stand)
@@ -1084,6 +1157,7 @@ impl Relied {
         match self {
             Self::Tip(at, _) | Self::InUse(at, _) => Some(at.store()),
             Self::Paths(_, store, ..)
+            | Self::Texts(store, ..)
             | Self::Bits(_, store, _)
             | Self::Linked(_, store, _)
             | Self::Kept(_, store, _) => Some(store),
@@ -1101,6 +1175,7 @@ impl Relied {
             }
             Self::InUse(..)
             | Self::File(..)
+            | Self::Texts(..)
             | Self::Paths(..)
             | Self::Part(..)
             | Self::Clone(..)
@@ -1137,6 +1212,13 @@ impl fmt::Display for Relied {
                 }
             }),
             Self::File(at, content) => say(f, at, content, |it| super::side(it.as_ref())),
+            Self::Texts(store, _, paths, lacks) => say(f, store, lacks, |lacks| {
+                let lacks: Vec<_> = lacks.iter().map(ToString::to_string).collect();
+                match lacks.is_empty() {
+                    true => format!("the texts of {} paths are there", paths.len()),
+                    false => format!("the texts of {} aren't there", lacks.join(", ")),
+                }
+            }),
             Self::Paths(at, _, paths, stand) => {
                 say(f, &Thing::Checkout(at.clone()), stand, |stand| {
                     let differ = stand
@@ -1145,10 +1227,7 @@ impl fmt::Display for Relied {
                         .map(|(path, why)| format!("{path}: {why}"));
                     let conflicts = stand.conflicts.keys();
                     let conflicts = conflicts.map(|path| format!("{path} in conflict still"));
-                    let closed = [&stand.closed, &stand.in_part]
-                        .into_iter()
-                        .flatten()
-                        .cloned();
+                    let closed = stand.closed.iter().cloned();
                     let differ: Vec<_> = closed.chain(differ).chain(conflicts).collect();
                     match differ.is_empty() {
                         true => format!("{} paths as the plan has them", paths.len()),

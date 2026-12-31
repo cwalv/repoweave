@@ -1805,6 +1805,10 @@ fn taken_there<C: LeadsTo>(
         Ok(paths) => paths,
         Err(why) => return Ok(Err(why)),
     };
+    let sides = ends.each_ref().map(Commit::files);
+    if let Some(why) = asking.lacks_for(&at, store, sides, &paths)? {
+        return Ok(Err(why));
+    }
     let head = Between {
         at: store.clone(),
         from,
@@ -1840,8 +1844,7 @@ fn as_they_stand(
         }
     }
     paths.retain(|_, [from, to]| !from.is_as(to));
-    let in_part = stand.in_part.filter(|_| !paths.is_empty());
-    let in_the_way = stand.closed.or(in_part).or_else(|| {
+    let in_the_way = stand.closed.or_else(|| {
         let (path, why) = stand.differ.into_iter().next()?;
         Some(format!("{path}: {why}"))
     });
@@ -2307,6 +2310,9 @@ pub fn taking_back(
                 }
                 continue;
             }
+        }
+        if let Change::Checkout(it) = &change {
+            asking.has_the_texts_of(it)?;
         }
         as_it_led.extend(Relied::where_it_leads(&change));
         back.push(change.reversed());
@@ -2862,8 +2868,8 @@ mod tests {
             ),
             (
                 "c",
-                "it's sparse",
-                &|at| drop(git(at, &["config", "core.sparseCheckout", "true"])),
+                "a git operation is stopped there",
+                &|at| std::fs::write(at.join(".git/MERGE_HEAD"), "0").unwrap(),
                 &|_, weave, draft| {
                     let at = CheckoutAt(weave.dir.join("c"));
                     draft.has_files(at, weave.store("c"), WriteBit::ReadOnly);

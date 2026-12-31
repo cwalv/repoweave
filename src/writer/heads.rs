@@ -713,14 +713,14 @@ pub(super) mod tests {
     }
 
     const IN_PART: [(&str, Does<'static>); 3] = [
-        ("it's sparse", &|at| {
+        ("changes: this sparse checkout leaves it out", &|at| {
             git(at, &["sparse-checkout", "set", "--no-cone", "/stays"]);
             assert!(!at.join("changes").exists());
         }),
-        ("it's sparse", &|at| {
+        ("in/comes: this sparse checkout leaves it out", &|at| {
             git(at, &["sparse-checkout", "set", "--cone", "--sparse-index"]);
         }),
-        ("its clone is a partial one", &|at| {
+        ("changes: its text isn't in this partial clone", &|at| {
             let gone = git(at, &["rev-parse", "other:changes"]);
             let store = git(
                 at,

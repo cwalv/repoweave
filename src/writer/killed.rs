@@ -24,6 +24,7 @@ mod tests {
     mod goes_on;
     mod hooks;
     mod in_no_store;
+    mod in_part;
     mod index_alone;
     mod kept_out;
     mod laid;

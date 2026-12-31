@@ -1839,12 +1839,21 @@ impl GitVcs {
     /// caller that tells failures apart asks by exit status, a machine format
     /// or the repository's state.
     fn run(args: impl Into<Argv>, dir: &Path) -> Result<String, VcsError> {
-        Self::run_reading(args, dir, Stdio::null())
+        Self::run_reading(args, dir, Stdio::null(), &[])
     }
 
-    fn run_reading(args: impl Into<Argv>, dir: &Path, input: Stdio) -> Result<String, VcsError> {
+    fn run_reading(
+        args: impl Into<Argv>,
+        dir: &Path,
+        input: Stdio,
+        env: &[(&str, &str)],
+    ) -> Result<String, VcsError> {
         let args = args.into();
-        let output = git_command()
+        let mut git = git_command();
+        for (key, value) in env {
+            git.env(key, value);
+        }
+        let output = git
             .args(&args)
             .current_dir(dir)
             .stdin(input)

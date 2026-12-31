@@ -394,6 +394,7 @@ impl Run<'_, '_> {
 mod tests {
     #[cfg(unix)]
     mod bytes;
+    mod in_part;
     mod submodules;
     mod to_the_byte;
 
@@ -1212,7 +1213,7 @@ mod tests {
                 id: "1".repeat(40),
             })
         };
-        let ways: [(&str, Changes<'_>); 13] = [
+        let ways: [(&str, Changes<'_>); 12] = [
             ("conflict: it was changed", &|b, _| {
                 write(b, &[("conflict", b"edited\n")]);
             }),
@@ -1255,9 +1256,6 @@ mod tests {
                 named.taken_up.remove(&"added".into());
             }),
             ("goes: a file", &|b, _| write(b, &[("goes", b"again\n")])),
-            ("it's sparse", &|b, _| {
-                drop(git(b, &["config", "core.sparseCheckout", "true"]));
-            }),
         ];
         for (said, changes) in ways {
             let (_dir, weave) = made();
@@ -1435,13 +1433,7 @@ mod tests {
 
     #[test]
     fn a_checkout_rwv_does_not_write_in_is_refused_by_name() {
-        let ways: [(&str, Does<'_>); 4] = [
-            ("sparse", &|b| {
-                drop(git(b, &["config", "core.sparseCheckout", "true"]))
-            }),
-            ("partial", &|b| {
-                drop(git(b, &["config", "remote.o.promisor", "true"]))
-            }),
+        let ways: [(&str, Does<'_>); 2] = [
             ("stopped", &|b| {
                 let head = git(b, &["rev-parse", "HEAD"]);
                 std::fs::write(b.join(".git/MERGE_HEAD"), head + "\n").unwrap();

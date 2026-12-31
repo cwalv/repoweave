@@ -276,6 +276,20 @@ mod tests {
     }
 
     #[test]
+    fn to_ask_whether_a_clone_has_everything_starts_no_git_where_it_does() {
+        let counted = Counted::new(Size { stores: 1, refs: 1 }, &[]);
+        for deed in ["brings", "lays"] {
+            let gits = counted.gits(deed);
+            assert!(gits.len() > 5, "{gits:?}");
+            let asks = |(_, args): &&Started| {
+                let of = ["config --list", "sparse", "rev-list", "promisor"];
+                of.iter().any(|of| args.contains(of))
+            };
+            assert_eq!(gits.iter().find(asks), None, "{deed}");
+        }
+    }
+
+    #[test]
     fn to_make_a_commit_without_hooks_starts_a_few_gits() {
         let counted = Counted::new(Size { stores: 1, refs: 1 }, &[]);
         Project::made(&counted.weave);

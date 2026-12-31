@@ -1,6 +1,6 @@
 //! Reads of a repository that leave every byte of it as it was.
 
-use super::argv::{Argv, GitArg};
+use super::argv::{Argv, GitArg, FETCHES_NOTHING};
 use super::view::Layout;
 use super::{
     as_stdin_path_line, commondir_target, git_command, nested, printed_path, same_location,
@@ -215,13 +215,13 @@ fn run<T>(
     for trace in TRACES {
         git.env(trace, "0");
     }
+    for (key, value) in FETCHES_NOTHING {
+        git.env(key, value);
+    }
     let mut child = git
         .args(["-c", "core.fsmonitor=false"])
         .args(Argv::from(args.iter().copied()))
         .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_NO_LAZY_FETCH", "1")
-        // Git before 2.45 fetches in spite of that, but by no protocol.
-        .env("GIT_ALLOW_PROTOCOL", "")
         .env("GIT_CEILING_DIRECTORIES", ceiling.as_str())
         .current_dir(dir)
         .stdin(Stdio::piped())

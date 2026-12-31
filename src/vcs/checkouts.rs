@@ -210,6 +210,21 @@ pub trait ReadsCheckouts {
         paths: &BTreeSet<&TreePath>,
     ) -> Result<Paths, VcsError>;
 
+    /// Whether `store` was cloned without some of the texts.
+    fn is_partial(&self, store: &StoreAt) -> Result<bool, VcsError>;
+
+    /// Those of `paths`, and of the files that say how the VCS writes them, whose
+    /// text one of `sides` has and `store` hasn't.
+    fn lacks_for(
+        &self,
+        store: &StoreAt,
+        sides: &[Files; 2],
+        paths: &BTreeSet<TreePath>,
+    ) -> Result<BTreeSet<TreePath>, VcsError>;
+
+    /// Why no checkout of `store` can be made, where its clone hasn't everything.
+    fn keeps_from_making(&self, store: &StoreAt) -> Result<Option<String>, VcsError>;
+
     /// Those of `texts` that `store` hasn't.
     fn lacks(&self, store: &StoreAt, texts: &BTreeSet<&str>) -> Result<Vec<String>, VcsError>;
 
@@ -382,8 +397,6 @@ impl Bits {
 pub struct Stand {
     /// What keeps rwv from writing in the checkout at all.
     pub closed: Option<String>,
-    /// What keeps rwv from writing any of the paths, where there are some.
-    pub in_part: Option<String>,
     /// The paths that aren't as the plan has them, each with why.
     pub differ: BTreeMap<TreePath, String>,
     /// Those whose file is as committed and which are in conflict still: a

@@ -1,11 +1,11 @@
 //! A checkout's files and index, read and made with git's own tools. Paths go
 //! to git by its input and one after the other, never as patterns.
 
-use super::argv::{Argv, GitArg};
+use super::argv::{Argv, GitArg, FETCHES_NOTHING};
 use super::nested::is_repository_folder;
 use super::submodules;
 use super::untouched::{changed_between, objects, raw_changes, whole_status, Entry};
-use super::{listed_fields, topology, GitVcs};
+use super::{topology, GitVcs};
 use crate::tree_path::{NoSuchName, TreePath};
 use crate::vcs::{
     Bit, Bits, CommitId, Files, FilesOnDisk, OnDisk, Paths, Place, Places, ReadsCheckouts, Stages,
@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 const LINK: &str = "120000";
 const PROGRAM: &str = "100755";
+const ATTRIBUTES: &str = ".gitattributes";
 
 pub fn checkouts() -> &'static dyn WritesCheckouts {
     &GitVcs
@@ -61,16 +62,66 @@ impl ReadsCheckouts for GitVcs {
         files_of(store, of, |_| true)
     }
 
+    fn is_partial(&self, store: &StoreAt) -> Result<bool, VcsError> {
+        let config = store.0.join("config");
+        let text = std::fs::read(&config);
+        let text = text.map_err(|e| VcsError::unreadable(&config, format!("{e:#}")))?;
+        Ok(names_a_promise(&String::from_utf8_lossy(&text)))
+    }
+
+    fn lacks_for(
+        &self,
+        store: &StoreAt,
+        sides: &[Files; 2],
+        paths: &BTreeSet<TreePath>,
+    ) -> Result<BTreeSet<TreePath>, VcsError> {
+        let [from, to] = sides.each_ref().map(Files::as_str);
+        // Asked for a text by its id, git before 2.45 ends at the first it lacks.
+        let args = ["rev-list", "--objects", "--no-walk", "--missing=print"];
+        let told = git(&[&args[..], &[from, to]].concat(), &store.0, &[])?;
+        let lines = told.split(|b| *b == b'\n');
+        let missing: BTreeSet<&[u8]> = lines.filter_map(|line| line.strip_prefix(b"?")).collect();
+        let mut lacks = BTreeSet::new();
+        if missing.is_empty() {
+            return Ok(lacks);
+        }
+        let mut wanted = paths.clone();
+        wanted.insert(ATTRIBUTES.into());
+        let above = paths.iter().flat_map(TreePath::above);
+        wanted.extend(above.map(|folder| folder.join(ATTRIBUTES.as_bytes())));
+        for side in sides {
+            let has = files_of(store, side, |path| wanted.contains(path))?;
+            let is_missing = |of: &Tracked| missing.contains(of.id.as_bytes());
+            let has = has.into_iter();
+            lacks.extend(has.filter_map(|(path, of)| of.filter(is_missing).map(|_| path)));
+        }
+        Ok(lacks)
+    }
+
+    fn keeps_from_making(&self, store: &StoreAt) -> Result<Option<String>, VcsError> {
+        let lacks = match is_sparse(&GitVcs::work_dir_for_store(&store.0), &store.0)? {
+            true => "its clone is a sparse checkout",
+            false if self.is_partial(store)? => "its clone is a partial one, without all texts",
+            false => return Ok(None),
+        };
+        Ok(Some(format!(
+            "{lacks}, and rwv makes no checkout of such a clone yet"
+        )))
+    }
+
     fn lacks(&self, store: &StoreAt, texts: &BTreeSet<&str>) -> Result<Vec<String>, VcsError> {
         let args = ["cat-file", "--batch-check=%(objecttype)"];
         let ids: String = texts.iter().map(|id| format!("{id}\n")).collect();
-        let kinds = GitVcs::run_with_stdin(args, &store.0, ids.as_bytes())?;
-        let kinds: Vec<&str> = kinds.lines().collect();
+        let kinds = git(&args, &store.0, ids.as_bytes())?;
+        let kinds: Vec<&[u8]> = kinds.split_inclusive(|b| *b == b'\n').collect();
         if kinds.len() != texts.len() {
             let why = format!("git told {} of {} texts", kinds.len(), texts.len());
             return Err(VcsError::unreadable(&store.0, why));
         }
-        let lacks = texts.iter().zip(kinds).filter(|(_, kind)| *kind != "blob");
+        let lacks = texts
+            .iter()
+            .zip(kinds)
+            .filter(|(_, kind)| *kind != b"blob\n");
         Ok(lacks.map(|(id, _)| (*id).to_owned()).collect())
     }
 
@@ -80,7 +131,7 @@ impl ReadsCheckouts for GitVcs {
         paths: &BTreeSet<TreePath>,
     ) -> Result<BTreeSet<TreePath>, VcsError> {
         let args = ["ls-files", "-z", "--with-tree=HEAD"];
-        let listed = GitVcs::run_bytes_in(&args, &at.0, &[], &[])?;
+        let listed = git(&args, &at.0, &[])?;
         Ok(listed_among(paths, &listed))
     }
 
@@ -91,7 +142,7 @@ impl ReadsCheckouts for GitVcs {
     ) -> Result<BTreeSet<TreePath>, VcsError> {
         const NONE_OF_THEM: i32 = 1;
         let args = ["check-ignore", "-z", "--stdin"];
-        let told = GitVcs::run_fed(&args, &at.0, &listed(paths.iter()), &[])?;
+        let told = GitVcs::run_fed(&args, &at.0, &listed(paths.iter()), &FETCHES_NOTHING)?;
         match told.status.success() || told.status.code() == Some(NONE_OF_THEM) {
             true => Ok(listed_among(paths, &told.stdout)),
             false => {
@@ -105,12 +156,9 @@ impl ReadsCheckouts for GitVcs {
     fn stand(&self, at: &CheckoutAt, paths: &Places) -> Result<Stand, VcsError> {
         let mut stand = Stand {
             closed: stopped(&at.0),
-            in_part: match paths.is_empty() {
-                true => None,
-                false => in_part(&at.0)?,
-            },
             ..Stand::default()
         };
+        let left_out = left_out(&at.0, paths)?;
         let mut noted = entries_in(&at.0, None)?;
         let mut files = FilesOnDisk::new();
         for (path, placed) in paths {
@@ -118,7 +166,9 @@ impl ReadsCheckouts for GitVcs {
                 .on_disk()
                 .is_ok_and(|path| at.0.join(path).symlink_metadata().is_ok());
             let side = placed.on_disk();
-            let (is_noted, conflict) = match (noted.remove(path), placed) {
+            let noted = noted.remove(path);
+            let is_skipped = noted.as_ref().is_some_and(|noted| noted.skipped);
+            let (is_noted, conflict) = match (noted, placed) {
                 (None, Place::InConflict { .. }) => (false, None),
                 (None, _) => (placed.index().is_none(), None),
                 (Some(noted), Place::InConflict { stages, .. }) => {
@@ -142,6 +192,19 @@ impl ReadsCheckouts for GitVcs {
             };
             let why = if let Some(why) = in_the_way {
                 why
+            } else if left_out.contains(path) {
+                // An edit there is named as one.
+                if is_noted {
+                    files.extend(side.map(|side| (path.clone(), Some(side))));
+                }
+                outside(&at.0, path)
+            } else if is_skipped {
+                format!(
+                    "git is told that it's left out here (skip-worktree). To take that back: \
+                     git -C {} update-index --no-skip-worktree -- {}",
+                    quoted(&at.0),
+                    quoted(Path::new(&path.to_lossy()))
+                )
             } else if !is_noted {
                 match placed {
                     Place::Committed(_) | Place::Submodule(_) => format!(
@@ -182,9 +245,8 @@ impl ReadsCheckouts for GitVcs {
     }
 
     fn bits(&self, at: &CheckoutAt) -> Result<Bits, VcsError> {
-        let stopped = stopped(&at.0).map(Some);
         let mut bits = Bits {
-            closed: stopped.map_or_else(|| in_part(&at.0), Ok)?,
+            closed: stopped(&at.0),
             ..Bits::default()
         };
         let mut hidden = BTreeSet::new();
@@ -327,7 +389,7 @@ impl WritesCheckouts for GitVcs {
         let names = listed(by_git.keys());
         let own = GitArg::from_path(&index.at, "index")?;
         let env = [("GIT_INDEX_FILE", own.as_str())];
-        let (_, said) = GitVcs::run_heard(&args, &at.0, &names, &env)?;
+        let (_, said) = heard(&args, &at.0, &names, &env)?;
         for (path, text) in stored(&at.0, &to_the_byte)? {
             let io = |e| VcsError::io(format!("failed to write {path}"), e);
             let new = folder.join(path.on_disk().map_err(|why| io(why.into()))?);
@@ -348,9 +410,8 @@ impl WritesCheckouts for GitVcs {
         let io = |e| VcsError::io(format!("failed to read {}", laid.display()), e);
         let args = args.ok_or_else(|| io(NoSuchName.into()))?.text("--stdin");
         let laid = std::fs::File::open(laid).map_err(io)?;
-        Ok(GitVcs::run_reading(args, &at.0, laid.into())?
-            .trim_end()
-            .to_owned())
+        let id = GitVcs::run_reading(args, &at.0, laid.into(), &FETCHES_NOTHING)?;
+        Ok(id.trim_end().to_owned())
     }
 
     fn note_in(
@@ -417,26 +478,48 @@ fn stopped(dir: &Path) -> Option<String> {
     mid_op.map(|_| "a git operation is stopped there".to_owned())
 }
 
-/// Why git may not have every file or text of the checkout, which rwv doesn't
-/// write in yet.
-fn in_part(dir: &Path) -> Result<Option<String>, VcsError> {
-    let settings = GitVcs::run_bytes_in(&["config", "--list", "-z"], dir, &[], &[])?;
-    let settings = String::from_utf8_lossy(&settings).into_owned();
-    for setting in settings.split('\0') {
-        let (key, value) = setting.split_once('\n').unwrap_or((setting, "true"));
-        let is_off = ["false", "no", "off", "0", ""].contains(&value.to_lowercase().as_str());
-        let promised = key.starts_with("remote.") && key.ends_with(".promisor");
-        if key == "core.sparsecheckout" && !is_off {
-            return Ok(Some(
-                "it's sparse, and rwv can't write in one yet".to_owned(),
-            ));
-        }
-        if key == "extensions.partialclone" || promised && !is_off {
-            let why = "its clone is a partial one, and rwv can't write in one yet";
-            return Ok(Some(why.to_owned()));
-        }
+/// Whether a store's `config` has a remote that is to give what the store lacks.
+fn names_a_promise(config: &str) -> bool {
+    config.lines().any(|line| {
+        let key = line.rsplit_once(']').map_or(line, |(_, key)| key);
+        let key = key.trim_start().to_ascii_lowercase();
+        key.starts_with("promisor") || key.starts_with("partialclone")
+    })
+}
+
+/// Whether the checkout at `dir`, whose own folder of git's is `git_dir`, leaves
+/// files out. Git goes by a file it writes there, and leaves none out without it.
+fn is_sparse(dir: &Path, git_dir: &Path) -> Result<bool, VcsError> {
+    if !git_dir.join("info").join("sparse-checkout").exists() {
+        return Ok(false);
     }
-    Ok(None)
+    let sparse = "core.sparseCheckout";
+    let args = ["config", "--type=bool", "--default=false", "--get", sparse];
+    Ok(git(&args, dir, &[])?.trim_ascii() == b"true")
+}
+
+/// Those of `paths` that a sparse checkout at `dir` leaves out.
+fn left_out(dir: &Path, paths: &Places) -> Result<BTreeSet<TreePath>, VcsError> {
+    if paths.is_empty() || !is_sparse(dir, &topology::of(dir)?.git_dir)? {
+        return Ok(BTreeSet::new());
+    }
+    let mut paths: BTreeSet<TreePath> = paths.keys().cloned().collect();
+    let args = ["sparse-checkout", "check-rules", "-z"];
+    let inside = git(&args, dir, &listed(paths.iter()))?;
+    for path in inside.split(|b| *b == 0) {
+        paths.remove(&TreePath::of_bytes(path));
+    }
+    Ok(paths)
+}
+
+fn outside(dir: &Path, path: &TreePath) -> String {
+    let folder = path.above().last().unwrap_or_else(|| path.clone());
+    format!(
+        "this sparse checkout leaves it out, and rwv writes nothing there yet. To have its \
+         folder too: git -C {} sparse-checkout add {}",
+        quoted(dir),
+        quoted(Path::new(&folder.to_lossy()))
+    )
 }
 
 /// What an index has of a path. `entry` is `None` where it is in conflict, or
@@ -445,6 +528,7 @@ pub(super) struct Noted {
     pub(super) entry: Option<Tracked>,
     stages: Option<Stages>,
     assumed: bool,
+    skipped: bool,
 }
 
 pub(super) fn entries_in(
@@ -454,7 +538,7 @@ pub(super) fn entries_in(
     let args = ["ls-files", "-s", "-v", "-z"];
     let printed = match index {
         Some(index) => in_index(&args, dir, &[], index)?,
-        None => GitVcs::run_bytes_in(&args, dir, &[], &[])?,
+        None => git(&args, dir, &[])?,
     };
     let mut entries = BTreeMap::new();
     for line in printed.split(|b| *b == 0).filter(|line| !line.is_empty()) {
@@ -471,9 +555,10 @@ pub(super) fn entries_in(
             entry: None,
             stages: None,
             assumed: tag.chars().all(char::is_lowercase),
+            skipped: tag.eq_ignore_ascii_case("s"),
         });
         match stage {
-            "0" => noted.entry = (!tag.eq_ignore_ascii_case("s")).then_some(tracked),
+            "0" => noted.entry = (!noted.skipped).then_some(tracked),
             _ => {
                 let stage: usize = stage.parse().map_err(|_| unread())?;
                 let stages = noted.stages.get_or_insert_default();
@@ -491,11 +576,12 @@ fn files_of(
 ) -> Result<Paths, VcsError> {
     let mut files = Paths::new();
     let args = ["ls-tree", "-r", "-z", "--full-tree", of.as_str()];
-    for line in listed_fields(&args, &store.0)? {
-        let (told, path) = told_of(&line).ok_or_else(|| unlisted(&store.0, &line))?;
+    let listed = git(&args, &store.0, &[])?;
+    for line in listed.split(|b| *b == 0).filter(|line| !line.is_empty()) {
+        let (told, path) = told_of(line).ok_or_else(|| unlisted(&store.0, line))?;
         if wanted(&path) {
             let [mode, _, id] = told[..] else {
-                return Err(unlisted(&store.0, &line));
+                return Err(unlisted(&store.0, line));
             };
             let (mode, id) = (mode.to_owned(), id.to_owned());
             files.insert(path, Some(Tracked { mode, id }));
@@ -698,7 +784,21 @@ pub(super) fn in_index(
     index: &Path,
 ) -> Result<Vec<u8>, VcsError> {
     let index = GitArg::from_path(index, "index")?;
-    GitVcs::run_bytes_in(args, dir, input, &[("GIT_INDEX_FILE", index.as_str())])
+    heard(args, dir, input, &[("GIT_INDEX_FILE", index.as_str())]).map(|(printed, _)| printed)
+}
+
+fn git(args: &[&str], dir: &Path, input: &[u8]) -> Result<Vec<u8>, VcsError> {
+    heard(args, dir, input, &[]).map(|(printed, _)| printed)
+}
+
+/// As every git here runs, for the writer may hold its locks by then.
+fn heard(
+    args: &[&str],
+    dir: &Path,
+    input: &[u8],
+    env: &[(&str, &str)],
+) -> Result<(Vec<u8>, String), VcsError> {
+    GitVcs::run_heard(args, dir, input, &[&FETCHES_NOTHING, env].concat())
 }
 
 /// An index of some paths alone, outside every repository.
