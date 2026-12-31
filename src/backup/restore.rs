@@ -241,7 +241,7 @@ pub fn run_restore(
         verb: "restore-point restore".to_owned(),
         args: words(operand, name, &what),
         workspace: ctx.active_path().to_path_buf(),
-        kept_in: here.place.store.clone(),
+        kept_in: Some(here.place.store.clone()),
         takes_back: None,
         goes_on_from: None,
     };
