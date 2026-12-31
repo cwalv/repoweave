@@ -421,6 +421,23 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             println!("hold {cfg:?}");
             explore(&hold::HoldModel { cfg }, &limits)
         }
+        Some("recovers") => {
+            let cfg = rwv_model::recovers::Cfg {
+                calls: a.num("--calls", 3)? as u8,
+                mutants: rwv_model::recovers::Mutants {
+                    any_key: a.has("--mut-any-key"),
+                    op_finishes_keyless: a.has("--mut-op-finishes-keyless"),
+                    keyless_move_refused: a.has("--mut-keyless-move-refused"),
+                    keyless_commit_refused: a.has("--mut-keyless-commit-refused"),
+                    keyless_any_row: a.has("--mut-keyless-any-row"),
+                    moved_dead_end: a.has("--mut-moved-dead-end"),
+                    wrong_verb_recovers: a.has("--mut-wrong-verb-recovers"),
+                    adopts_standing_key: a.has("--mut-adopts-standing-key"),
+                },
+            };
+            println!("recovers {cfg:?}");
+            explore(&rwv_model::recovers::RecoversModel::new(cfg), &limits)
+        }
         Some("integrate") => {
             let cfg = integrate_cfg(a)?;
             println!("integrate {cfg:?}");
