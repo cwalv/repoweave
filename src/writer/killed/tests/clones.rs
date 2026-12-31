@@ -186,6 +186,7 @@ pub(super) mod tests {
                 let old = lies_at(weave).parent().unwrap().to_path_buf();
                 let going = old.with_file_name("going");
                 std::fs::create_dir(&going).unwrap();
+                std::fs::rename(old.join("dump"), going.join("dump")).unwrap();
                 for (name, file) in [
                     ("goes", "ignored"),
                     ("copied", "in/deep/out"),
