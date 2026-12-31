@@ -67,6 +67,8 @@ pub(crate) struct Stands {
 /// What there is to say and to do once the plan is written.
 #[derive(Default)]
 pub(crate) struct Came {
+    /// Whose lines they are, where that isn't the verb as it was typed.
+    pub(crate) verb: Option<&'static str>,
     pub(crate) brought: Vec<String>,
     pub(crate) says: Vec<String>,
     pub(crate) notes: Report,

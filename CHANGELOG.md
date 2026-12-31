@@ -256,6 +256,9 @@ branch, with nothing committed. Now after such a hook everything is as it was. A
 `rwv member set-branch` with an install hook to run writes the files first, runs it and then
 commits; where that commit is refused, the output has the line that makes it.
 
+The member branches that `rwv branch create` and `rwv workweave create` set with `--set-branch`
+and `--set-new-branch` go the same way, once the new branch is there: all of them or none.
+
 `rwv branch set-mode` wrote the record and moved the members afterwards, and a kill in between
 left them where the old record had them, which nothing named. Now the record and the members go
 together. If any of the three is killed in the middle, the next `rwv` command that writes there

@@ -898,9 +898,8 @@ impl<'a> Making<'a> {
     /// Set the member entries in the first commit of its branch, and note then what
     /// it began with.
     fn sets_entries(&self) -> anyhow::Result<()> {
-        let views = &Views::new();
         let seat = WorkspaceContext::resolve_for_project(&self.root, self.project)?;
-        crate::member_branch::apply_entries(views, &seat, CREATE, self.steps, self.activation)
+        crate::member_branch::apply_entries(&seat, CREATE, self.steps, self.activation)
             .with_context(|| {
                 format!(
                     "the workweave stands at {}, without the member entries that were asked for; \
@@ -909,6 +908,7 @@ impl<'a> Making<'a> {
                     self.again()
                 )
             })?;
+        let views = &Views::new();
         self.aligns(views)?;
         let Some(branch) = self.branch.name() else {
             return Ok(());

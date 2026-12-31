@@ -180,6 +180,34 @@ fn a_branch_that_the_commit_hook_says_no_to_changes_nothing() {
     }
 }
 
+#[test]
+fn a_create_whose_hook_says_no_to_the_member_branches_leaves_none_of_them() {
+    let weave = Weave::with_dev();
+    let hook = weave.no_commit_is_let_through();
+    let set = [format!("{LIB}=topic"), format!("{APP}=other")];
+    let args = [
+        "branch",
+        "create",
+        "env",
+        "--declared",
+        "--set-new-branch",
+        &set[0],
+        "--set-new-branch",
+        &set[1],
+    ];
+
+    let said = weave.ends(&args, 1);
+
+    assert!(said.contains("not today"), "{said}");
+    assert_eq!(weave.on(), ["env", "main", "main"], "{said}");
+    let status = git_in(weave.project(), &["status", "--porcelain"]);
+    assert_eq!(status, "", "{said}");
+    let made = git_in(weave.at.join(LIB), &["branch", "--list", "topic"]);
+    assert_eq!(made, "", "{said}");
+    std::fs::remove_file(hook).unwrap();
+    weave.done(&["member", "set-branch", LIB, "topic", "--new"]);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_set_branch_killed_midway_is_whole_or_not_there_with_the_next_command() {

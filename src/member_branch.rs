@@ -3,7 +3,7 @@
 //! pin the member on it, and switch the member onto it.
 
 use crate::alignment::planned::{Came, Stands};
-use crate::alignment::{Accounting, Aligner, Applied, Found, Member, Mode, Pin, Plan, Target};
+use crate::alignment::{Accounting, Aligner, Found, Member, Mode, Pin, Plan, Target};
 use crate::diagnosis::{ChoiceId, Report, State};
 use crate::manifest::{
     LockEntry, LockFile, Manifest, Project, ProjectName, RepoEntry, RepoPath, RepoUrl, Role,
@@ -172,7 +172,7 @@ pub(crate) struct MemberDir {
 }
 
 /// What the entry-setting step decided, judged and not yet done.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct EntryStep {
     pub(crate) member: RepoPath,
     pub(crate) branch: TrackingRef,
@@ -180,50 +180,6 @@ pub(crate) struct EntryStep {
     pub(crate) pin: Option<ResolvedRevisionId>,
     pub(crate) was_pin: Option<ResolvedRevisionId>,
     pub(crate) ahead_of_rev: bool,
-}
-
-impl EntryStep {
-    /// Create the branch where the step creates one, then set the entry in
-    /// `manifest` and the pin in `lock`. This is the step a creating verb runs
-    /// for each `--set-branch` and `--set-new-branch`, after judging every one
-    /// of them, with no relock between.
-    pub(crate) fn apply(
-        &self,
-        vcs: &dyn Vcs,
-        views: &crate::views::Views,
-        dir: &Path,
-        manifest: &mut Manifest,
-        lock: &mut LockFile,
-    ) -> anyhow::Result<()> {
-        if let Some((name, at)) = &self.creates {
-            if views
-                .store(vcs, dir)
-                .map(|view| view.resolved_tip(name))?
-                .is_none()
-            {
-                views.store_write(vcs, dir, |store, _| {
-                    Ok(((), crate::vcs::create_branch(store, name, at.id(), None)?))
-                })?;
-            }
-        }
-        let mut entry = manifest
-            .get_entry(&self.member)
-            .cloned()
-            .expect("a judged member is in the manifest");
-        entry.branch = self.branch.clone();
-        manifest.insert_repo(self.member.clone(), entry.clone());
-        if let Some(pin) = &self.pin {
-            lock.insert_entry(
-                self.member.clone(),
-                crate::manifest::LockEntry {
-                    vcs_type: entry.vcs_type,
-                    url: entry.url.clone(),
-                    version: pin.id().clone(),
-                },
-            );
-        }
-        Ok(())
-    }
 }
 
 fn branch_tip(
@@ -669,78 +625,6 @@ fn target_pin(
     })
 }
 
-/// Judge the move of a member onto the branch `step` declares: the lines that
-/// say why it cannot leave where it is.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn judge_move(
-    loaded: &Loaded,
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    member: &RepoPath,
-    dir: &Path,
-    after: &RepoEntry,
-    step: &EntryStep,
-    lock: &LockFile,
-    refusals: &mut Report,
-) -> anyhow::Result<()> {
-    let candidate = Member {
-        path: member,
-        entry: after,
-        dir,
-        vcs,
-    };
-    let plan = candidate_plan(views, &loaded.aligner, &candidate, step, lock)?;
-    for line in loaded.aligner.blocked(views, &candidate, &plan, member)? {
-        refusals.add(line);
-    }
-    Ok(())
-}
-
-/// Put the member where `lock` and its entry say, reporting what that found.
-/// The notes are what the verb adds to its own report.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn align_member(
-    loaded: &Loaded,
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    member: &RepoPath,
-    dir: &Path,
-    after: &RepoEntry,
-    lock: &LockFile,
-    verb: &str,
-) -> anyhow::Result<Vec<String>> {
-    let candidate = Member {
-        path: member,
-        entry: after,
-        dir,
-        vcs,
-    };
-    let plan = loaded.aligner.plan(views, &candidate, Some(lock))?;
-    let mut notes = Vec::new();
-    let mut report = Report::default();
-    match loaded.aligner.apply(views, &candidate, &plan, member)? {
-        Applied::Aligned {
-            facts, notes: more, ..
-        } => {
-            for fact in &facts {
-                notes.push(crate::diagnosis::fact_text(fact));
-            }
-            for line in more {
-                report.add(line);
-            }
-        }
-        Applied::Left { judged } => {
-            for line in judged {
-                report.add(line);
-            }
-        }
-    }
-    if !report.is_empty() {
-        eprint!("{}", report.render_completed(verb));
-    }
-    Ok(notes)
-}
-
 /// Judge every `--set-branch` and `--set-new-branch` of a creating verb
 /// against the workspace as the new branch will leave it, with `manifest` and
 /// `lock` as its first commit starts from. Nothing is written. `moves` also
@@ -786,47 +670,12 @@ pub(crate) fn judge_entries(
         seen.push(&entry.member);
     }
     let mut steps = Vec::new();
-    let mut pinned = loaded.old.clone().unwrap_or(LockFile {
-        repositories: Default::default(),
-    });
     for entry in entries {
-        let Some(step) = judge_entry(views, ctx, &loaded, verb, entry, refusals)? else {
-            continue;
-        };
-        let member_entry = loaded
-            .manifest
-            .get_entry(&entry.member)
-            .expect("a judged member is in the manifest");
-        let located = loaded.checkout(ctx, &entry.member);
-        let owned_in_feature =
-            loaded.in_feature() && matches!(member_entry.role, Role::Owned | Role::Fork);
-        let mut after = member_entry.clone();
-        after.branch = step.branch.clone();
-        if let Some(pin) = &step.pin {
-            pinned.insert_entry(
-                entry.member.clone(),
-                crate::manifest::LockEntry {
-                    vcs_type: after.vcs_type,
-                    url: after.url.clone(),
-                    version: pin.id().clone(),
-                },
-            );
+        let step = judge_entry(views, ctx, &loaded, verb, entry, refusals)?;
+        if let Some(step) = step.as_ref().filter(|_| moves) {
+            Follows::by(views, ctx, &loaded, verb, (step.clone(), None), refusals)?;
         }
-        if moves && located.aligns && !owned_in_feature {
-            let vcs = vcs_for(after.vcs_type);
-            judge_move(
-                &loaded,
-                vcs.as_ref(),
-                views,
-                &entry.member,
-                &located.dir,
-                &after,
-                &step,
-                &pinned,
-                refusals,
-            )?;
-        }
-        steps.push(step);
+        steps.extend(step);
     }
     if moves && !steps.is_empty() {
         if let Err(e) = crate::manifest_commit::judge(views, &loaded.project_dir) {
@@ -836,12 +685,10 @@ pub(crate) fn judge_entries(
     Ok(steps)
 }
 
-/// Run the steps `judge_entries` judged, in the first commit of the branch
-/// the workspace is now on: the branches they create, the entries and pins
-/// they set, each member they move, and one commit for all of them with no
-/// relock between.
+/// Do the steps `judge_entries` judged, in the first commit of the branch the
+/// workspace is now on. Where that commit fails once the tools ran, `rwv lock
+/// --commit` makes it.
 pub(crate) fn apply_entries(
-    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     verb: &'static str,
     steps: &[EntryStep],
@@ -850,124 +697,20 @@ pub(crate) fn apply_entries(
     if steps.is_empty() {
         return Ok(());
     }
-    let loaded = Loaded::open(views, ctx)?;
-    let mut manifest = loaded.manifest.clone();
-    let mut lock = loaded.old.clone().unwrap_or(LockFile {
-        repositories: Default::default(),
-    });
-    let mut moved: Vec<(&EntryStep, MemberDir, crate::manifest::RepoEntry)> = Vec::new();
-    for step in steps {
-        let entry = manifest
-            .get_entry(&step.member)
-            .expect("a judged member is in the manifest")
-            .clone();
-        let located = loaded.checkout(ctx, &step.member);
-        let vcs = vcs_for(entry.vcs_type);
-        let aligns = located.aligns
-            && !(loaded.in_feature() && matches!(entry.role, Role::Owned | Role::Fork));
-        if aligns {
-            views.keep_unpreserved_head(vcs.as_ref(), &located.dir)?;
-        }
-        step.apply(vcs.as_ref(), views, &located.dir, &mut manifest, &mut lock)?;
-        if aligns {
-            let mut after = entry.clone();
-            after.branch = step.branch.clone();
-            moved.push((step, located, after));
-        }
-    }
-    let touches_lock = steps.iter().any(|step| step.pin.is_some());
-    let made = crate::add_remove::settle_manifest_and_lock(
+    let title = format!("{verb}: set member branches");
+    let typed = ("lock", &["--commit"][..]);
+    follow_each(
         ctx,
-        &loaded.project,
-        Some(&manifest),
-        touches_lock.then_some((views, &lock)),
+        verb,
+        typed,
         opts,
-    )?;
-    for (step, located, after) in &moved {
-        let vcs = vcs_for(after.vcs_type);
-        for note in align_member(
-            &loaded,
-            vcs.as_ref(),
-            views,
-            &step.member,
-            &located.dir,
-            after,
-            &lock,
-            verb,
-        )? {
-            eprintln!("rwv {verb}: {}: {note}", step.member);
-        }
-    }
-
-    let edits: Vec<(RepoPath, crate::manifest::RepoEntry)> = steps
-        .iter()
-        .map(|step| {
-            let mut held = manifest
-                .get_entry(&step.member)
-                .cloned()
-                .expect("a judged member is in the manifest");
-            held.branch = step.branch.clone();
-            (step.member.clone(), held)
-        })
-        .collect();
-    let edit_manifest = move |m: &mut Manifest| {
-        for (member, held) in &edits {
-            if m.get_entry(member).is_some() {
-                m.insert_repo(member.clone(), held.clone());
-            }
-        }
-    };
-    let pins: Vec<(RepoPath, crate::manifest::LockEntry)> = steps
-        .iter()
-        .filter_map(|step| {
-            let pin = step.pin.as_ref()?;
-            let entry = manifest.get_entry(&step.member)?;
-            Some((
-                step.member.clone(),
-                crate::manifest::LockEntry {
-                    vcs_type: entry.vcs_type,
-                    url: entry.url.clone(),
-                    version: pin.id().clone(),
-                },
-            ))
-        })
-        .collect();
-    let edit_lock = move |l: &mut LockFile| {
-        for (member, entry) in &pins {
-            l.insert_entry(member.clone(), entry.clone());
-        }
-    };
-    let listing: String = steps
-        .iter()
-        .map(|step| {
-            let was = loaded
-                .manifest
-                .get_entry(&step.member)
-                .map(|e| e.branch.to_string())
-                .unwrap_or_default();
-            format!("\n  - {}: branch {was} -> {}", step.member, step.branch)
-        })
-        .collect();
-    crate::manifest_commit::commit(
-        views,
-        &crate::manifest_commit::MemberCommit {
-            project: &loaded.project,
-            root: ctx.active_path(),
-            project_dir: &loaded.project_dir,
-            edit_manifest: &edit_manifest,
-            edit_lock: touches_lock.then_some(&edit_lock as &dyn Fn(&mut LockFile)),
-            made: Some(&made),
-            message: &format!("{verb}: set member branches\n{listing}"),
-            naming: crate::repin::Naming::by_name(
-                verb,
-                steps.iter().map(|step| step.member.clone()),
-            ),
+        Some(&title),
+        &|views, loaded, refusals| {
+            let each = steps.iter();
+            each.map(|step| Follows::by(views, ctx, loaded, verb, (step.clone(), None), refusals))
+                .collect()
         },
-    )?;
-    for step in steps {
-        eprintln!("rwv {verb}: {}: branch -> {}", step.member, step.branch);
-    }
-    Ok(())
+    )
 }
 
 /// The arguments of `rwv member set-branch`.
@@ -1029,7 +772,20 @@ impl Follows {
         let Some(step) = judge_entry(views, ctx, loaded, verb, request, refusals)? else {
             return Ok(None);
         };
-        let member = &request.member;
+        Self::by(views, ctx, loaded, verb, (step, url), refusals).map(Some)
+    }
+
+    /// What a `step` that is judged and a new `url` come to, with every refusal to
+    /// move the member there added to `refusals`.
+    fn by(
+        views: &crate::views::Views,
+        ctx: &WorkspaceContext,
+        loaded: &Loaded,
+        verb: &'static str,
+        (step, url): (EntryStep, Option<&RepoUrl>),
+        refusals: &mut Report,
+    ) -> anyhow::Result<Self> {
+        let member = &step.member.clone();
         let was = loaded.manifest.get_entry(member);
         let was = was.expect("a judged member is in the manifest").clone();
         let mut after = was.clone();
@@ -1078,7 +834,7 @@ impl Follows {
             }
             follows.stands = Some(stands);
         }
-        Ok(Some(follows))
+        Ok(follows)
     }
 
     /// Whether the branch has the commit that the member was pinned at.
@@ -1252,11 +1008,38 @@ pub(crate) fn set_branch_as(
             false => Creation::Existing,
         },
     };
-    let member = &entry.member;
     let mut typed = vec![request.repo, request.branch];
     typed.extend(request.new.then_some("--new"));
     typed.extend(request.at.iter().flat_map(|at| ["--at", at]));
     typed.extend(request.url.iter().flat_map(|url| ["--url", url]));
+    follow_each(
+        ctx,
+        verb,
+        (VERB, &typed),
+        opts,
+        None,
+        &|views, loaded, refusals| {
+            refuse_claimed(views, loaded, &entry)?;
+            let of = (&entry, url.as_ref());
+            let follows = Follows::judged(views, ctx, loaded, verb, of, refusals)?;
+            Ok(follows.into_iter().collect())
+        },
+    )
+}
+
+type Judges<'j> =
+    dyn Fn(&crate::views::Views, &Loaded, &mut Report) -> anyhow::Result<Vec<Follows>> + 'j;
+
+/// Have the members that `judges` answers follow their branches, with one commit under
+/// `title`, or under the one member's name without that.
+fn follow_each(
+    ctx: &WorkspaceContext,
+    verb: &'static str,
+    typed: (&str, &[&str]),
+    opts: crate::activate::ActivateOptions,
+    title: Option<&str>,
+    judges: &Judges<'_>,
+) -> anyhow::Result<()> {
     let last = RefCell::new(None);
     let setter = |listed: &[Listed<'_, '_>]| {
         let [listed] = listed else {
@@ -1265,41 +1048,55 @@ pub(crate) fn set_branch_as(
         let views = Rc::clone(listed.views());
         crate::branch::require_recorded_unwritten(&views, ctx)?;
         let loaded = Loaded::of(&views, ctx, listed.declared.file.clone(), listed.lock()?)?;
-        refuse_claimed(&views, &loaded, &entry)?;
         let mut refusals = Report::default();
-        let of = (&entry, url.as_ref());
-        let follows = Follows::judged(&views, ctx, &loaded, verb, of, &mut refusals)?;
+        let mut each = judges(&views, &loaded, &mut refusals)?;
         refusals.into_result()?;
-        let mut follows = follows.expect("an unrefused judgment has a step");
-        let committed = listed.declared.committed.as_ref();
-        if let Some(committed) = committed.and_then(|it| it.get_entry(member)) {
-            follows.was.branch = committed.branch.clone();
+        let mut lines = String::new();
+        for follows in &mut each {
+            let member = &follows.step.member;
+            let committed = listed.declared.committed.as_ref();
+            if let Some(committed) = committed.and_then(|it| it.get_entry(member)) {
+                follows.was.branch = committed.branch.clone();
+            }
+            let (was, now) = (&follows.was.branch, &follows.after.branch);
+            lines += &format!("\n  - {member}: branch {was} -> {now}");
         }
-        let (was, now) = (&follows.was.branch, &follows.after.branch);
-        let message = format!("{verb} {member} {now}\n\n  - {member}: branch {was} -> {now}");
-        let of = Rc::new((loaded, follows));
+        let one = each
+            .first()
+            .map(|it| format!("{verb} {} {}", it.step.member, it.after.branch));
+        let title = title.map(str::to_owned).or(one).unwrap_or_default();
+        let members = each.iter().map(|follows| follows.step.member.clone());
+        let naming = Naming::by_name(verb, members);
+        let of = Rc::new((loaded, each));
         last.replace(Some(Rc::clone(&of)));
         let [declares, pins, leads] = [(); 3].map(|()| Rc::clone(&of));
         Ok(vec![Edit {
-            makes: Box::new(move |manifest| declares.1.declares(manifest)),
-            locks: Some(Box::new(move |lock| pins.1.pins(lock))),
-            message,
-            naming: Naming::by_name(verb, [member.clone()]),
+            makes: Box::new(move |manifest| declares.1.iter().for_each(|it| it.declares(manifest))),
+            locks: Some(Box::new(move |lock| {
+                pins.1.iter().for_each(|it| it.pins(lock))
+            })),
+            message: format!("{title}\n{lines}"),
+            naming,
             carries: Some(Box::new(move |asking, draft, _| {
-                let (loaded, follows) = &*leads;
+                let (loaded, each) = &*leads;
                 let mut came = Came::default();
-                follows.leads(&views, (asking, draft), loaded, &mut came)?;
+                came.verb = Some(verb);
+                for follows in each {
+                    follows.leads(&views, (asking, draft), loaded, &mut came)?;
+                }
                 Ok(Some(came))
             })),
             ..Edit::default()
         }])
     };
-    let stands = crate::setter::set_each_with_tools(&[ctx], (VERB, &typed), opts, &setter)?;
+    let stands = crate::setter::set_each_with_tools(&[ctx], typed, opts, &setter)?;
     let of = last.take().filter(|_| stands);
-    let Some((loaded, follows)) = of.as_deref() else {
+    let Some((loaded, each)) = of.as_deref() else {
         return Ok(());
     };
-    follows.tell(&crate::views::Views::new(), verb, loaded)
+    let views = &crate::views::Views::new();
+    each.iter()
+        .try_for_each(|follows| follows.tell(views, verb, loaded))
 }
 
 /// Refuse where a landing of another run is to move the project's branch, or the one

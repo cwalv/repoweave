@@ -759,7 +759,7 @@ pub fn run_create(
     }
     crate::activate::author_what_the_branch_lacks(views, ctx.active_path(), &project)?;
     let opts = crate::activate::ActivateOptions::default();
-    crate::member_branch::apply_entries(views, ctx, CREATE, &steps, opts)?;
+    crate::member_branch::apply_entries(ctx, CREATE, &steps, opts)?;
     if diverted.is_some() {
         drop(diverted);
         crate::branch::print_envelope(&crate::branch::BranchCreateJsonOutput {
