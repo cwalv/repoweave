@@ -8,8 +8,8 @@
 //! can be under that, and whoever reads such a file holds no claim and takes
 //! one that is missing for an answer.
 //!
-//! What lies in `old/` while no entry names the folder is somebody's, but for
-//! what is left of a clone that was being deleted.
+//! What lies in `old/` while no entry names the folder is somebody's. What is to be
+//! deleted is moved on to `going/`, whole, so what a kill leaves there is nobody's.
 
 use super::disk;
 use super::effects::Effects;
@@ -74,9 +74,24 @@ impl Aside {
         self.dir.join("folders")
     }
 
+    pub(super) fn going(&self) -> PathBuf {
+        self.dir.join("going")
+    }
+
+    /// Where what lies aside at `lies` is moved to be deleted.
+    pub(super) fn to_go(lies: &Path) -> Option<PathBuf> {
+        let aside = Self::around(lies)?;
+        let name = [aside.old_texts(), aside.new_texts()];
+        let mut name = name
+            .iter()
+            .filter_map(|folder| lies.strip_prefix(folder).ok());
+        Some(aside.going().join(name.next()?))
+    }
+
     /// All that it has. A kill as they go leaves what shows it whole for last.
-    pub(super) fn all(&self) -> [PathBuf; 4] {
+    pub(super) fn all(&self) -> [PathBuf; 5] {
         [
+            self.going(),
             self.new_texts(),
             self.texts_before(),
             self.folders(),
@@ -90,7 +105,7 @@ impl Aside {
     }
 
     /// Every file and every clone that was taken, which is none where the folder
-    /// isn't whole. What is left of a clone that was being deleted is neither.
+    /// isn't whole.
     pub(super) fn taken(&self) -> std::io::Result<Vec<PathBuf>> {
         Self::below(self.is_whole().then(|| self.old_texts()))
     }
@@ -109,7 +124,6 @@ impl Aside {
                 let entry = entry?;
                 let at = entry.path();
                 match entry.file_type()?.is_dir() && !disk::is_clone(&at) {
-                    true if disk::was_a_clone(&at) => {}
                     true => folders.push(at),
                     false => taken.push(at),
                 }

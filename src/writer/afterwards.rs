@@ -1196,6 +1196,7 @@ mod tests {
     fn takes_away(kind: Kind) -> (&'static str, &'static str) {
         match kind {
             Kind::Clone => ("delete the clone", "old/goes"),
+            Kind::Folder => ("delete the folder", "old/copied"),
             Kind::Linked => ("delete the checkout", "old/leaves"),
             other => panic!("{other:?}"),
         }
@@ -1223,7 +1224,7 @@ mod tests {
 
     #[test]
     fn what_the_first_step_took_away_is_deleted_before_the_command_goes_on() {
-        for kind in [Kind::Clone, Kind::Linked] {
+        for kind in [Kind::Clone, Kind::Folder, Kind::Linked] {
             let (_dir, weave) = made(&[]);
             let (deletes, at) = takes_away(kind);
             let order = RefCell::new(Vec::new());
@@ -1243,7 +1244,7 @@ mod tests {
 
     #[test]
     fn what_somebody_changed_as_it_lay_aside_is_told_of_and_the_first_step_ends_all_the_same() {
-        for kind in [Kind::Clone, Kind::Linked] {
+        for kind in [Kind::Clone, Kind::Folder, Kind::Linked] {
             let (_dir, weave) = made(&[]);
             let (_, at) = takes_away(kind);
             let watch = Before(|what: &str| {
@@ -1267,9 +1268,10 @@ mod tests {
     #[test]
     fn what_could_not_all_be_deleted_is_deleted_by_the_next_command_and_the_rest_not_named() {
         use std::os::unix::fs::PermissionsExt;
-        for kind in [Kind::Clone, Kind::Linked] {
+        for kind in [Kind::Clone, Kind::Folder, Kind::Linked] {
             let (_dir, weave) = made(&[]);
             let (deletes, at) = takes_away(kind);
+            let at = &at.replace("old/", "going/");
             let mode = |at: &Path, mode| {
                 std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap();
             };

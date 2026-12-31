@@ -4,7 +4,7 @@
 //! back, and is deleted once nothing leads back.
 
 use super::aside::Aside;
-use super::clones::name_in;
+use super::clones::{is_left, is_whole, name_in};
 use super::effects::Numbered;
 use super::entry::Entry;
 use super::{disk, Became, Ended, Laid, Piece, Run, Stands, Way};
@@ -558,13 +558,12 @@ impl Run<'_, '_> {
         }
     }
 
-    /// Where in this weave the checkout lies that is aside for `entry`, or what is
-    /// left of it.
+    /// Where in this weave the checkout lies that is aside for `entry`, or lay as long
+    /// as it was whole.
     fn checkout_aside(&self, it: &OfLinked, entry: &Entry) -> Option<PathBuf> {
         let lies = lies(it, entry.id());
         let is_here = !entry.head.is_elsewhere(&lies, &self.entries.root);
-        let lies_there = || !matches!(disk::exists(&lies), Ok(false));
-        (is_here && lies_there()).then_some(lies)
+        (is_here && is_left(&lies)).then_some(lies)
     }
 
     /// What is still to do now that `entry` has ended.
@@ -610,7 +609,7 @@ impl Run<'_, '_> {
     /// Whole, and with something in it that nobody had when it was taken away. It's the
     /// last look, so what tools wrote is gone through too.
     pub(super) fn is_a_changed_checkout(&self, it: &OfLinked, lies: &Path, id: &str) -> bool {
-        disk::is_clone(lies) && self.is_as_seen(it, lies, id, Outputs::Searched) != Ok(true)
+        is_whole(lies) && self.is_as_seen(it, lies, id, Outputs::Searched) != Ok(true)
     }
 
     /// Do it, and have `ended` say what of it stays.
@@ -624,10 +623,7 @@ impl Run<'_, '_> {
                         continue;
                     }
                     self.delete_checkout(&self.store_now(&it, entry.id()), &lies)
-                        .map_err(|why| {
-                            let lies = lies.display();
-                            format!("what is left of {} lies at {lies}: {why}", it.sides.at)
-                        })?;
+                        .map_err(|why| format!("what is left of {} {why}", it.sides.at))?;
                 }
                 Rest::Forget(record) => self
                     .effects
@@ -659,11 +655,7 @@ impl Run<'_, '_> {
         let mut its = waiting.into_iter();
         let record = its.find(|(_, at)| CanonicalPath::of(at) == place);
         let record = record.map(|(record, _)| record);
-        self.effects
-            .make("delete the checkout", |by| {
-                disk::delete_checkout(by, lies, record.as_deref())
-            })
-            .map_err(failed)
+        self.delete_lying("delete the checkout", lies, record.as_deref())
     }
 
     /// Clear away what lies aside of `it` for `entry`, and answer what stays there:
@@ -688,16 +680,21 @@ impl Run<'_, '_> {
         if it.is_taken_away() {
             return Some(lies);
         }
-        let at = CheckoutAt(lies.clone());
-        let head = self.writer.untouched.head_in(&lies);
-        let was = head.map_err(failed).map(|(branch, _)| OnCommit {
-            branch,
-            commit: it.on().commit.clone(),
-        });
-        let own = was.and_then(|was| self.own_in_written(&at, was));
         let store = self.store_now(it, entry.id());
-        if matches!(own, Ok(None)) && self.delete_checkout(&store, &lies).is_ok() {
-            return None;
+        let is_nobodys = || {
+            let head = self.writer.untouched.head_in(&lies);
+            let was = head.map_err(failed).map(|(branch, _)| OnCommit {
+                branch,
+                commit: it.on().commit.clone(),
+            });
+            let at = CheckoutAt(lies.clone());
+            matches!(was.and_then(|was| self.own_in_written(&at, was)), Ok(None))
+        };
+        if !is_whole(&lies) || is_nobodys() {
+            let deleted = self.delete_checkout(&store, &lies);
+            if deleted.is_ok() || !is_whole(&lies) {
+                return deleted.err().and_then(|_| Aside::to_go(&lies));
+            }
         }
         // In `new/` the next run would take it for its own kind's.
         let old = aside_of(it, entry.id()).old_texts();

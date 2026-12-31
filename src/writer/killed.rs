@@ -57,6 +57,7 @@ mod tests {
     use crate::writer::on_disk::sample::{
         below, git, has_a_third_side, one_of_each_kind, that_go_back, ActKind, Kind, Side, Weave,
     };
+    use crate::writer::root_goes;
     use crate::writer::{Became, Ended, NotWritten, Told, Typed, Way, Went, Writer};
     use std::cell::{Cell, RefCell};
     use std::path::{Path, PathBuf};
@@ -74,6 +75,7 @@ mod tests {
     const UNTRACKED: &str = "untracked";
     const GOES_WITH_THEIRS: &str = "goes to a branch with theirs";
     const FOLDERS: &str = "folders";
+    const ROOT_GOES: &str = "a root goes";
     const KEPT_OUT: &str = "kept out";
     const INDEX_ALONE: &str = "index alone";
     const FILE_ALONE: &str = "file alone";
@@ -353,6 +355,10 @@ mod tests {
         }
         if name == FOLDERS {
             return weave.plan(|draft| folders::tests::writes(weave, draft));
+        }
+        if name == ROOT_GOES {
+            let now = weave.writer().snapshot();
+            return weave.plan(|draft| root_goes::tests::takes_all(weave, &now, draft));
         }
         if name == KEPT_OUT {
             return weave.plan(|draft| kept_out::tests::writes(weave, draft));
@@ -740,6 +746,10 @@ mod tests {
             }
             if self.plan == FOLDERS {
                 folders::tests::are_at(&self.weave, side, at);
+            }
+            if self.plan == ROOT_GOES {
+                let stands = root_goes::tests::root(&self.weave).exists();
+                assert_eq!(stands, *side == Side::From, "{at}");
             }
             if self.plan == KEPT_OUT {
                 kept_out::tests::is_nowhere_else(&self.weave, at);
@@ -1200,7 +1210,8 @@ mod tests {
 
         each_by_itself!(
             Ref in refs, File in files, Checkout in checkouts, Config in configs,
-            Region in regions, Clone in clones, Linked in linked, Bits in write_bits
+            Region in regions, Folder in folders_at_a_root, Clone in clones, Linked in linked,
+            Bits in write_bits
         );
 
         #[test]
@@ -1436,7 +1447,8 @@ mod tests {
         each_by_itself!(
             Ref in refs_alone: (a), File in files: (a b), Checkout in checkouts: (a b c),
             Config in configs: (a b c d), Excluded in excluded_lines: (a b c),
-            Region in regions: (a), Clone in clones: (a b c d e f),
+            Region in regions: (a), Folder in folders_at_a_root: (a b),
+            Clone in clones: (a b c d e f),
             Linked in linked: (a b c d), Bits in write_bits: (a b)
         );
 

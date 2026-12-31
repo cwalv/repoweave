@@ -2,21 +2,22 @@
 //! whatever somebody has in it.
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use crate::plan::snapshot::Snapshot;
-    use crate::plan::{planned, Draft, Plan, Planned};
+    use crate::plan::{planned, Draft, FileAt, Plan, Planned};
     use crate::vcs::{CommitId, HeldBy};
     use crate::whose::change::{CheckoutAt, EntryAt, RootAt};
+    use crate::workspace::WorkweaveMarker;
     use crate::writer::effects::Watch;
     use crate::writer::on_disk::sample::{git, made, Weave};
     use crate::writer::{Became, Ended};
     use std::collections::BTreeSet;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
-    const SIDE: &str = "github/one/side";
+    const SIDE: &str = "github/one/in-root";
     const CLONE: &str = "github/two/own";
 
-    fn root(weave: &Weave) -> PathBuf {
+    pub(in crate::writer) fn root(weave: &Weave) -> PathBuf {
         weave.dir.join("seat-of-its-own")
     }
 
@@ -27,34 +28,60 @@ mod tests {
         }
     }
 
-    /// A root with a checkout, a clone, a file and two folders in it.
+    fn marker(weave: &Weave) -> FileAt {
+        FileAt::Own(
+            WorkweaveMarker::path_in(&root(weave))
+                .only_rwv_writes()
+                .unwrap(),
+        )
+    }
+
     fn ready() -> (tempfile::TempDir, Weave) {
         let (dir, weave) = made();
-        let root = root(&weave);
-        for folder in ["scratch/deep", "copied/empty"] {
+        make(&weave);
+        (dir, weave)
+    }
+
+    /// A root with a marker, a checkout, a clone, a file, a link and two folders in it.
+    pub(in crate::writer) fn make(weave: &Weave) {
+        let root = root(weave);
+        for folder in ["scratch/in/deep", "copied/in/deep", "copied/empty"] {
             std::fs::create_dir_all(root.join(folder)).unwrap();
         }
-        for file in ["scratch/deep/out", "copied/f", "marker"] {
+        for file in ["scratch/in/deep/out", "copied/in/deep/out", "plain"] {
             std::fs::write(root.join(file), "ours").unwrap();
         }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("../notes", root.join("link")).unwrap();
+        let text = serde_json::to_vec(&weave.marker(&weave.dir)).unwrap();
+        std::fs::write(marker(weave).path(), text).unwrap();
+        assert_eq!(Weave::IN_A_ROOT.1, format!("seat-of-its-own/{SIDE}"));
         let side = root.join(SIDE);
-        let args = ["worktree", "add", "-q", "-b", "in-root"];
+        let args = ["worktree", "add", "-q", "-b", Weave::IN_A_ROOT.0];
         let to = [side.to_str().unwrap(), "refs/x/two"];
         git(&weave.dir.join("b"), &[&args[..], &to].concat());
         let own = root.join(CLONE);
         std::fs::create_dir_all(&own).unwrap();
         git(&own, &["init", "-q", "--template="]);
-        (dir, weave)
+        std::fs::write(own.join("ignored"), "own").unwrap();
     }
 
-    fn takes_all(weave: &Weave, now: &Snapshot<'_>, draft: &mut Draft<CommitId>) {
+    pub(in crate::writer) fn takes_all(
+        weave: &Weave,
+        now: &Snapshot<'_>,
+        draft: &mut Draft<CommitId>,
+    ) {
         let at = |name: &str| CheckoutAt(root(weave).join(name));
         let none = BTreeSet::new();
         let side = now.checkout_that_goes(&at(SIDE), &weave.store("b"), &none);
         draft.takes_checkout_away(side.unwrap());
+        draft.moves(weave.branch("b", Weave::IN_A_ROOT.0), None);
         let own = now.clone_that_goes(&at(CLONE), &none, &[]);
         draft.takes_whole_away(own.unwrap());
-        draft.writes(crate::plan::FileAt::AtRoot(named(weave, "marker")), None);
+        draft.writes(marker(weave), None);
+        draft.writes(FileAt::AtRoot(named(weave, "plain")), None);
+        #[cfg(unix)]
+        draft.writes(FileAt::AtRoot(named(weave, "link")), None);
         for (name, held_by) in [
             ("scratch", HeldBy::Repositories),
             ("copied", HeldBy::AnythingInIt),
@@ -124,7 +151,7 @@ mod tests {
             assert!(root_stays.contains("seat-of-its-own at"), "{root_stays}");
             assert!(root_stays.contains("is in it"), "{root_stays}");
             let stands = |name: &str| root(&weave).join(name).exists();
-            assert!(!["scratch", "copied", "marker", SIDE, CLONE]
+            assert!(!["scratch", "copied", "plain", "link", SIDE, CLONE]
                 .into_iter()
                 .any(stands));
         }
@@ -147,7 +174,10 @@ mod tests {
         let root = root(&weave);
         let on = git(&root.join(SIDE), &["symbolic-ref", "--short", "HEAD"]);
         assert_eq!(on, "in-root");
-        let gone = [CLONE, "scratch", "copied", "marker"];
+        assert!(marker(&weave).path().is_file());
+        #[cfg(unix)]
+        assert!(root.join("link").is_symlink());
+        let gone = [CLONE, "scratch", "copied", "plain"];
         assert!(!gone.into_iter().any(|name| root.join(name).exists()));
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
     }
@@ -170,10 +200,10 @@ mod tests {
         let nothing = refused(&|_| {});
         assert!(nothing.contains("goes only with something"), "{nothing}");
         let comes = refused(&|draft| {
-            let at = crate::plan::FileAt::AtRoot(named(&weave, "new"));
+            let at = FileAt::AtRoot(named(&weave, "new"));
             draft.writes(at, crate::writer::on_disk::sample::text("new"));
         });
         assert!(comes.contains("can't be changed in one go"), "{comes}");
-        assert!(root(&weave).join(Path::new("marker")).exists());
+        assert!(root(&weave).join("plain").exists());
     }
 }

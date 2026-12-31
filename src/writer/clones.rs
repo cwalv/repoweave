@@ -76,6 +76,16 @@ fn store_of(it: &OfClone, stands: &Path) -> StoreAt {
     stays.unwrap_or_else(|| StoreAt(crate::git::store_path_in(stands)))
 }
 
+/// Whether what was taken aside to `lies` is there still, and not about to be deleted.
+pub(super) fn is_whole(lies: &Path) -> bool {
+    !matches!(disk::exists(lies), Ok(false))
+}
+
+/// Whether anything of it is still there.
+pub(super) fn is_left(lies: &Path) -> bool {
+    is_whole(lies) || Aside::to_go(lies).is_some_and(|going| is_whole(&going))
+}
+
 fn failed(e: impl std::fmt::Display) -> String {
     format!("{e:#}")
 }
@@ -297,17 +307,15 @@ impl Run<'_, '_> {
         }
     }
 
-    /// Where in this weave the clone lies that `entry` took aside, or what is
-    /// left of it.
+    /// Where in this weave the clone lies that `entry` took aside, or lay as long as it
+    /// was whole.
     pub(super) fn lies_aside(&self, it: &OfClone, entry: &Entry) -> Option<PathBuf> {
         let [_, lies] = ends(it, entry.id());
         let is_here = !entry.head.is_elsewhere(&lies, &self.entries.root);
-        let lies_there = || !matches!(disk::exists(&lies), Ok(false));
-        (it.is_taken_away() && is_here && lies_there()).then_some(lies)
+        (it.is_taken_away() && is_here && is_left(&lies)).then_some(lies)
     }
 
-    /// Each clone that is gone for good now that `entry` has ended, and where
-    /// what is left of it lies.
+    /// Each clone that is gone for good now that `entry` has ended, and where it lies.
     pub(super) fn to_delete(&self, entry: &Entry) -> Vec<(OfClone, PathBuf)> {
         let went_on = entry.ended.as_ref().filter(|how| how.way == Way::On);
         let became = went_on.map_or(&[][..], |how| &how.became);
@@ -323,14 +331,10 @@ impl Run<'_, '_> {
     /// Whole, and with something in it that nobody had when it was taken away. It's the
     /// last look, so what tools wrote is gone through too.
     pub(super) fn is_a_changed_clone(&self, it: &OfClone, lies: &Path) -> bool {
-        // Nothing tells a folder half deleted from one that somebody took files out of.
-        let is_whole = matches!(it.is, Is::Folder(_)) || disk::is_clone(lies);
-        is_whole && self.is_as_read(it, lies, Outputs::Searched) != Ok(true)
+        is_whole(lies) && self.is_as_read(it, lies, Outputs::Searched) != Ok(true)
     }
 
-    /// Delete them, each store's name first, so that nothing takes for a clone
-    /// what a kill leaves of one. One that somebody worked in since is
-    /// `still_aside`.
+    /// Delete them. One that somebody worked in since is `still_aside`.
     pub(super) fn delete_clones(
         &self,
         entry: &Entry,
@@ -345,14 +349,33 @@ impl Run<'_, '_> {
                 Is::Folder(_) => "delete the folder",
                 Is::Clone | Is::CheckoutOf(_) => "delete the clone",
             };
-            self.effects
-                .make(deletes, |by| disk::delete_clone(by, &lies))
-                .map_err(|e| {
-                    let (thing, lies) = (it.thing(), lies.display());
-                    format!("what is left of {thing} lies at {lies}: {e:#}")
-                })?;
+            self.delete_lying(deletes, &lies, None)
+                .map_err(|why| format!("what is left of {} {why}", it.thing()))?;
         }
         Ok(())
+    }
+
+    /// Delete what was taken aside to `lies`, or what is left of it, with the `record`
+    /// that a store has of it.
+    pub(super) fn delete_lying(
+        &self,
+        what: &str,
+        lies: &Path,
+        record: Option<&Path>,
+    ) -> Result<(), String> {
+        let stays = |at: &Path, e: std::io::Error| format!("lies at {}: {e:#}", at.display());
+        let going = Aside::to_go(lies)
+            .ok_or_else(|| format!("lies at {}, which no run made", lies.display()))?;
+        if is_whole(lies) {
+            self.effects
+                .make("put it where it's deleted", |by| {
+                    disk::put_to_go(by, lies, &going)
+                })
+                .map_err(|e| stays(lies, e))?;
+        }
+        self.effects
+            .make(what, |by| disk::delete_gone(by, &going, record))
+            .map_err(|e| stays(&going, e))
     }
 
     /// No folder with an open file in it moves on Windows, and what holds an
@@ -613,15 +636,15 @@ mod tests {
         let closed = std::cell::RefCell::new(None);
         let watch = Before(|what: &str| {
             if what == "delete the clone" {
-                let old = weave.asides().remove(0).join("old");
-                mode(&old, 0o500);
-                closed.replace(Some(old));
+                let going = weave.asides().remove(0).join("going");
+                mode(&going, 0o500);
+                closed.replace(Some(going));
             }
         });
         let ended = write(&weave, &weave.watched(&watch), &takes(&weave));
-        let old = closed.take().unwrap();
-        mode(&old, 0o700);
-        let lies = old.join("goes");
+        let going = closed.take().unwrap();
+        mode(&going, 0o700);
+        let lies = going.join("goes");
         if !lies.exists() {
             return crate::report_skip("this user deletes in a folder closed to writing");
         }
@@ -644,7 +667,7 @@ mod tests {
                 let went = weave.next(&weave.writer());
                 went.this.unwrap();
                 assert!(went.before.is_empty(), "{:?}", went.before);
-                assert!(weave.asides()[0].join("old/goes/.git").exists());
+                assert!(weave.asides()[0].join("going/goes/.git").exists());
             }
         });
         let ended = write(&weave, &weave.watched(&watch), &takes(&weave));

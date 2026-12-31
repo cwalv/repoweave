@@ -99,6 +99,23 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_at_a_root_killed_at_a_few_effects_ends_on_one_side() {
+        of_the_kind(Kind::Folder);
+    }
+
+    /// There and back.
+    #[test]
+    fn a_root_that_goes_killed_at_a_few_effects_ends_on_one_side() {
+        in_files(|template| {
+            root_goes::tests::make(template);
+            killed_at_a_few(template, ROOT_GOES);
+            for n in [7, 14, 21] {
+                assert!(undone_once(template, ROOT_GOES, Dies::Rwv, n), "{n}");
+            }
+        });
+    }
+
+    #[test]
     fn a_clone_killed_at_a_few_effects_ends_on_one_side() {
         of_the_kind(Kind::Clone);
     }

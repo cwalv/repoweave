@@ -521,41 +521,27 @@ pub(super) fn move_folder(_: &Numbered, from: &Path, to: &Path) -> Result<(), St
     durable_file::move_folder_where_nothing_stands(from, to).map_err(|e| said(&e))
 }
 
-/// What a clone's store is called while it's deleted, by which none opens it.
-pub(super) const NO_STORE: &str = ".rwv-was-a-store";
-
 pub(super) fn is_clone(at: &Path) -> bool {
     !matches!(exists(&crate::git::store_path_in(at)), Ok(false))
 }
 
-pub(super) fn was_a_clone(at: &Path) -> bool {
-    matches!(exists(&at.join(NO_STORE)), Ok(true))
+/// Move what lies aside at `lies` to where it's deleted.
+pub(super) fn put_to_go(_: &Numbered, lies: &Path, going: &Path) -> std::io::Result<()> {
+    make_folder_of(going)?;
+    std::fs::rename(lies, going)
 }
 
-pub(super) fn delete_clone(_: &Numbered, at: &Path) -> anyhow::Result<()> {
-    if is_clone(at) {
-        let store = crate::git::store_path_in(at);
-        std::fs::rename(&store, at.join(NO_STORE))?;
-    }
-    Ok(crate::workweave::delete_tree(at)?)
-}
-
-/// Delete the checkout at `lies` with the `record` its store has of it, where it
-/// has one. What a kill leaves of it is no checkout any more.
-pub(super) fn delete_checkout(
+/// Delete what was moved to `going`, and before it the `record` that a store has of it,
+/// which nothing leads to any more once that is gone.
+pub(super) fn delete_gone(
     _: &Numbered,
-    lies: &Path,
+    going: &Path,
     record: Option<&Path>,
 ) -> std::io::Result<()> {
-    let link = crate::git::store_path_in(lies);
-    if exists(&link)? {
-        std::fs::rename(&link, lies.join(NO_STORE))?;
-    }
-    if let Some(record) = record {
-        crate::workweave::delete_tree(record)?;
-    }
-    if exists(lies)? {
-        crate::workweave::delete_tree(lies)?;
+    for at in record.into_iter().chain([going]) {
+        if exists(at)? {
+            crate::workweave::delete_tree(at)?;
+        }
     }
     Ok(())
 }

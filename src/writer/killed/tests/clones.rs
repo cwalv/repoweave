@@ -176,15 +176,24 @@ pub(super) mod tests {
 
     /// What a kill in the middle of the deletion leaves, made by hand.
     #[test]
-    fn what_is_left_of_a_clone_being_deleted_goes_with_its_entry_or_without() {
+    fn what_is_left_of_a_clone_or_a_folder_being_deleted_goes_with_its_entry_or_without() {
         in_files(|template| {
+            let kinds = name_of(&[Kind::Ref, Kind::Folder, Kind::Clone]);
             for has_entry in [true, false] {
-                let (_dir, case) = just_ended(template);
+                let ended = |case: &Case| kept_and_not_removed(case, Way::On);
+                let (_dir, case) = killed_where(template, &kinds, Dies::Rwv, ended);
                 let weave = &case.weave;
-                let lies = lies_at(weave);
-                std::fs::rename(lies.join(".git"), lies.join(crate::writer::disk::NO_STORE))
-                    .unwrap();
-                std::fs::remove_file(lies.join("ignored")).unwrap();
+                let old = lies_at(weave).parent().unwrap().to_path_buf();
+                let going = old.with_file_name("going");
+                std::fs::create_dir(&going).unwrap();
+                for (name, file) in [
+                    ("goes", "ignored"),
+                    ("copied", "in/deep/out"),
+                    ("scratch", "own/.git/HEAD"),
+                ] {
+                    std::fs::rename(old.join(name), going.join(name)).unwrap();
+                    std::fs::remove_file(going.join(name).join(file)).unwrap();
+                }
                 let still_aside = match has_entry {
                     true => weave.next(&weave.writer()).before.remove(0).still_aside,
                     false => {

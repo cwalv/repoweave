@@ -190,9 +190,8 @@ impl Run<'_, '_> {
                     for (record, lies) in waiting {
                         let at = CanonicalPath::of(&lies);
                         if places.iter().any(|place| place.contains(&at)) {
-                            let deleted = self.effects.make("delete the checkout", |by| {
-                                disk::delete_checkout(by, &lies, Some(&record))
-                            });
+                            let deleted =
+                                self.delete_lying("delete the checkout", &lies, Some(&record));
                             is_all &= deleted.is_ok();
                         }
                     }
