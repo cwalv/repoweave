@@ -52,6 +52,15 @@ pub(super) fn that_stay(entry: &Entry) -> impl Iterator<Item = Left> + '_ {
     })
 }
 
+/// Those of `entry`, which nobody goes on with.
+pub(super) fn all_stay(entry: &Entry) -> Vec<Left> {
+    let stays = records(entry).map(|it| Left {
+        thing: it.thing(),
+        why: "its folder is gone, and its store still has it".to_owned(),
+    });
+    stays.collect()
+}
+
 impl Run<'_, '_> {
     /// Have a restore point keep what only the records of checkouts that are gone
     /// lead to: of those that go, and of those that new ones take the place of.

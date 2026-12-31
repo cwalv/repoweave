@@ -102,6 +102,12 @@ mod tests {
                 matches!(told.unwrap().became, Became::Left(_))
             };
             for (change, side) in case.changes.iter().zip(case.sides()) {
+                if let Change::Record(_) = change {
+                    let said = format!("{}: its folder is gone", change.thing());
+                    assert!(ended.to_string().contains(&said), "{ended}");
+                    assert_eq!(side, Side::From);
+                    continue;
+                }
                 let beyond = change.thing() == Thing::Ref(weave.branch("a", "moves"));
                 assert_eq!(
                     left(change),

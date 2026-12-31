@@ -2867,7 +2867,7 @@ mod tests {
         storages(|weave| {
             for kind in Kind::ALL {
                 let plan = weave.plan_of_all(&[*kind]);
-                let has_one = matches!(kind, Kind::Checkout | Kind::Bits);
+                let has_one = matches!(kind, Kind::Checkout | Kind::Bits | Kind::Record);
                 assert!(plan.changes().len() > usize::from(!has_one));
                 let its_branch = Thing::Ref(weave.branch("b", "linked"));
                 assert!(plan.changes().iter().all(|change| {

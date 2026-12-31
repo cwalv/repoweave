@@ -5,8 +5,9 @@
 use super::afterwards::After;
 use super::aside::Aside;
 use super::entry::{Entry, HeldByGit, How, Needs, Unreadable};
-use super::{disk, listed_paths, refused, stuck, Became, Ended, NotWritten, Outcome, Run};
+use super::{disk, listed_paths, records, refused, stuck, Became, Ended, NotWritten, Outcome, Run};
 use super::{Piece, Stands, Told, Way, Writer};
+use crate::plan::Left;
 use crate::vcs::VcsError;
 use crate::whose::change::StoreAt;
 use std::collections::BTreeSet;
@@ -70,6 +71,7 @@ pub struct Stays {
 pub struct Was {
     pub verb: String,
     pub told: Vec<Told>,
+    pub records: Vec<Left>,
     /// What was to come once it was written, none of which ran.
     pub never_ran: Vec<After>,
 }
@@ -193,6 +195,7 @@ impl Run<'_, '_> {
             id: entry.id().to_owned(),
             was: Some(Was {
                 never_ran: entry.never_ran(),
+                records: records::all_stay(&entry),
                 verb: entry.head.verb,
                 told,
             }),
@@ -425,6 +428,9 @@ impl fmt::Display for Stays {
             Some(was) => {
                 writeln!(f, "`rwv {}` could go neither on nor back: {why}.", was.verb)?;
                 write_not_done(f, &was.told)?;
+                for record in &was.records {
+                    writeln!(f, "{record}.")?;
+                }
                 for after in &was.never_ran {
                     writeln!(f, "Never ran: {after}")?;
                 }
