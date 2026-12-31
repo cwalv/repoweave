@@ -7,10 +7,11 @@ use crate::manifest::{History, LockFile, Manifest};
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Bytes, Commit, Draft, HeadAt};
 use crate::refusal::RefusalKind;
-use crate::whose::change::ConfigAt;
-use crate::workspace::WorkspaceContext;
+use crate::tree_path::TreePath;
+use crate::whose::change::{ConfigAt, PathAt};
+use crate::whose::Kept;
+use crate::workspace::{WorkspaceContext, WorkspaceSession};
 use anyhow::Context;
-use std::rc::Rc;
 
 /// Make the repository of `ctx`'s project, which has no `rwv.toml`, a project with
 /// this `history`. What a person has not committed stays so.
@@ -20,12 +21,12 @@ pub(crate) fn adopts(
     history: History,
 ) -> anyhow::Result<()> {
     let projects = Projects::of(&[ctx], crate::git::kept_texts())?;
-    let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
-        let at = projects.last().open(asking, Rc::default(), true)?;
-        at.becomes_a_project(asking, draft, history)
+    let look = |each: &[ProjectAt<'_>], asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
+        let each = each.iter();
+        let each = each.map(|at| at.becomes_a_project(asking, draft, history));
+        each.collect()
     };
-    let look = projects.writes_what(typed, None, &look)?.came;
-    projects.tell(vec![look]);
+    projects.tell(projects.planned(typed, None, &look)?.came);
     Ok(())
 }
 
@@ -47,10 +48,13 @@ impl ProjectAt<'_> {
         }
         let (text, manifest) = crate::init::skeleton(history)?;
         let toml = self.goes_whole(Manifest::FILE_NAME, from, text.into_bytes())?;
-        let (lock, written) = self.first_lock(asking)?;
-        let both = [&manifest; 2];
-        let mut beside = self.beside(asking, draft, &manifest, both, &Step::Alone, written)?;
+        let (lock, written, kept) = self.first_lock(asking, draft)?;
+        let marked = self.keeps_marked_alone(draft, [&lock, &toml])?;
+        let session = &WorkspaceSession::new(self.root);
+        let same = [&manifest; 3];
+        let mut beside = self.beside(asking, draft, session, same, &Step::Alone, written)?;
         beside.root_shows_another = false;
+        beside.authored.told.extend(kept.into_iter().chain(marked));
         let mut turns = vec![toml, lock];
         turns.extend(self.has_the_lock_driver(asking, draft)?);
         beside.authored.turns.splice(0..0, turns);
@@ -73,8 +77,13 @@ impl ProjectAt<'_> {
         self.turned(draft, turning, says, false)
     }
 
-    /// The lock of a project without members, over whatever one stands there.
-    fn first_lock(&self, asking: &Snapshot<'_>) -> anyhow::Result<(Turn, Option<Written>)> {
+    /// The lock of a project without members, over whatever one stands there, and
+    /// what is said of that where no commit has it.
+    fn first_lock(
+        &self,
+        asking: &Snapshot<'_>,
+        draft: &mut Draft<Commit>,
+    ) -> anyhow::Result<(Turn, Option<Written>, Option<String>)> {
         let from = self.texts(asking, LockFile::FILE_NAME)?;
         let read = |text: &Option<Vec<u8>>| {
             let text = as_text(text.as_deref()?).ok()?;
@@ -90,7 +99,18 @@ impl ProjectAt<'_> {
             was: read(&from.file),
             committed: read(&from.committed),
         });
-        Ok((self.goes_whole(LockFile::FILE_NAME, from, text)?, written))
+        let stands = from.file.as_ref().filter(|file| **file != text);
+        let stands = stands.map(|file| self.taken_in(LockFile::FILE_NAME, file));
+        let kept = match stands.transpose()? {
+            Some(stands) if from.committed.as_ref() != Some(&stands) => {
+                let at = PathAt::new(&self.at, TreePath::of_text(LockFile::FILE_NAME));
+                self.restore_point(draft, &[Kept::GeneratedFile(at)])?
+            }
+            _ => None,
+        };
+        let kept = kept.map(|name| self.kept_as(&name, vec![LockFile::FILE_NAME.to_owned()]));
+        let lock = self.goes_whole(LockFile::FILE_NAME, from, text)?;
+        Ok((lock, written, kept))
     }
 
     /// Have the lock's merge driver defined in the store, and declared in each text

@@ -1303,6 +1303,39 @@ fn adopting_leaves_a_persons_untracked_files_uncommitted_but_for_rwvs_part() {
     );
 }
 
+/// A lock that somebody changed and did not commit makes way for the first one
+/// and is kept, and the line that says so brings it back.
+#[test]
+fn adopting_keeps_a_lock_that_no_commit_has_as_a_restore_point() {
+    for is_tracked in [true, false] {
+        let tmp = common::tempdir().unwrap();
+        let ws = make_empty_workspace(tmp.path());
+        let repo = repo_to_adopt(&ws, "adoptee");
+        let mine = "mine, and no lock\n";
+        if is_tracked {
+            // raw lock bytes: what stands there is a person's, and need not read.
+            std::fs::write(repo.join("rwv.lock"), "{}\n").unwrap();
+            common::git_in(&repo, &["add", "rwv.lock"]);
+            common::git_in(&repo, &["commit", "-q", "-m", "a lock"]);
+        }
+        // raw lock bytes: what stands there is a person's, and need not read.
+        std::fs::write(repo.join("rwv.lock"), mine).unwrap();
+
+        let stderr = stderr_of(&common::cli::succeed(&ADOPT, &ws));
+
+        let file = std::fs::read_to_string(repo.join("rwv.lock")).unwrap();
+        assert!(!file.contains("mine"), "{file}");
+        let kept = common::git_in(
+            &repo,
+            &["for-each-ref", "--format=%(refname)", "refs/rwv/backup"],
+        );
+        assert_eq!(kept.lines().count(), 1, "{kept}\n{stderr}");
+        assert!(stderr.contains("is kept as restore point"), "{stderr}");
+        let kept = common::git_in(&repo, &["show", &format!("{kept}:rwv.lock")]);
+        assert_eq!(kept, mine.trim());
+    }
+}
+
 /// The line that the refusal prints makes the first commit of a repository that
 /// has nothing to commit.
 #[test]

@@ -462,7 +462,9 @@ of your own there that you had not committed went into the same commit. Now the 
 `rwv`'s part alone, and yours stay staged or unstaged as they were; the output names what is
 still uncommitted. The files, the commit, the branch's record and the lock's merge driver are
 written together or not at all, so a commit hook that refuses leaves the repository as it was;
-it left the files behind. A repository without a commit is refused, where it went on before.
+it left the files behind. An `rwv.lock` that stands there with changes no commit has is kept as
+a restore point before the first lock takes its place, and the output says how to bring it
+back; it was lost. A repository without a commit is refused, where it went on before.
 The refusal prints the line that makes one, which works in an empty repository too, and the
 same line now stands wherever `rwv` refuses a project repo for having no commit.
 

@@ -530,7 +530,7 @@ impl ProjectAt<'_> {
 
     /// Keep what is marked for commit of a file that is neither committed nor in
     /// the file, before another text takes its place.
-    fn keeps_marked_alone(
+    pub(super) fn keeps_marked_alone(
         &self,
         draft: &mut Draft<Commit>,
         turns: [&Turn; 2],
