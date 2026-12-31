@@ -293,6 +293,9 @@ the next `rwv` command that writes there finishes it and says so. What else is d
 - A lock file that a tool left at the weave root where a link belongs stays there and is named,
   exit 3, as with the other commands that change a setting; `rwv materialize` takes it in. The
   add took it in by the way.
+- Where a file such as `Cargo.toml` has rwv's part in it, isn't committed, and rwv has no notes
+  of what it last wrote there, the add leaves that file as it is, names it and ends with 3, as
+  the other commands do; the new part is in the commit. It wrote over the part.
 - A clone with a stopped rebase that is taken with `--role reference` keeps its files writable,
   is named, and ends with 3. They became read-only.
 - A user name or password in the URL is printed as `***`. It was printed whole. In

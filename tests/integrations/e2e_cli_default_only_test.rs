@@ -90,6 +90,13 @@ fn make_workspace_with_project(
     (ws, project_dir)
 }
 
+/// Commit what a test wrote by hand: of an uncommitted file that rwv has no notes of
+/// nobody can say what is rwv's.
+fn commit_all(project_dir: &Path) {
+    common::git_in(project_dir, &["add", "-A"]);
+    common::commit_staged(project_dir, "by hand");
+}
+
 /// Create a minimal git repo at `dir` with a single file + commit.
 fn init_git_repo(dir: &Path) {
     std::fs::create_dir_all(dir).unwrap();
@@ -263,6 +270,7 @@ mod npm {
 }"#;
         std::fs::write(proj_dir.join("package.json"), hand_authored).unwrap();
 
+        commit_all(&proj_dir);
         // Add the repo — intent path runs merge_activate on proj_dir/package.json.
         rwv()
             .args(["member", "add", "github/org/lib", "--new"])
@@ -455,6 +463,7 @@ mod uv {
         );
         std::fs::write(proj_dir.join("pyproject.toml"), hand_authored).unwrap();
 
+        commit_all(&proj_dir);
         rwv()
             .args(["member", "add", "github/org/lib", "--new"])
             .current_dir(&ws)
@@ -660,6 +669,7 @@ mod cargo {
             .unwrap();
         }
 
+        commit_all(&proj_dir);
         rwv()
             .args(["member", "add", "github/org/crate-a", "--new"])
             .current_dir(&ws)
@@ -892,6 +902,7 @@ mod go_work {
         let seeded = "go 1.20\n\n// managed by repoweave\nuse (\n)\n";
         std::fs::write(&int_file, seeded).unwrap();
 
+        commit_all(&proj_dir);
         rwv()
             .args(["member", "add", "github/org/module-a", "--new"])
             .current_dir(&ws)
@@ -953,6 +964,7 @@ mod go_work {
         let manifest = "[repositories.\"github/org/module-a\"]\ntype = \"git\"\nurl = \"https://github.com/org/module-a.git\"\nbranch = \"main\"\nrole = \"owned\"\n";
         std::fs::write(proj_dir.join("rwv.toml"), manifest).unwrap();
 
+        commit_all(&proj_dir);
         // Add second repo: triggers re-activation.
         rwv()
             .args(["member", "add", "github/org/module-b", "--new"])
@@ -1032,6 +1044,7 @@ mod go_work {
             "test setup: ws/go.work must be a symlink"
         );
 
+        commit_all(&proj_dir);
         rwv()
             .args(["member", "add", "github/org/module-a", "--new"])
             .current_dir(&ws)

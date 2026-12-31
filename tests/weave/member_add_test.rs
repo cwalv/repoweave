@@ -490,7 +490,7 @@ fn a_password_in_the_address_is_said_nowhere() {
     hook(&weave.ws.join(PROJECT), "pre-commit", "exit 1");
     let kept = add(&url, &[], &[(&elsewhere, &url)]);
     assert_eq!(kept.status.code(), Some(1), "{}", cli::describe(&kept));
-    assert!(said(&kept).contains("is kept at"), "{}", said(&kept));
+    assert!(said(&kept).contains("kept the clone"), "{}", said(&kept));
     hook(&weave.ws.join(PROJECT), "pre-commit", "exit 0");
     let added = add(&url, &[], &[(&elsewhere, &url)]);
     assert!(added.status.success(), "{}", cli::describe(&added));

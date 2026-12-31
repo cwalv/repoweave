@@ -434,7 +434,8 @@ fn is_setter(command: Option<&Commands>) -> bool {
         Some(Commands::Integration { .. } | Commands::Lock { .. }) => true,
         Some(Commands::Member { action }) => matches!(
             action,
-            MemberAction::SetRole { .. }
+            MemberAction::Add { .. }
+                | MemberAction::SetRole { .. }
                 | MemberAction::Move { .. }
                 | MemberAction::Place { .. }
                 | MemberAction::SetRecurseSubmodules { .. }

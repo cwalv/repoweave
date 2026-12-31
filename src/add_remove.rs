@@ -28,7 +28,7 @@ use crate::views::Views;
 use crate::whose::change::{BranchAt, CheckoutAt, Leaving, RefAt, StoreAt};
 use crate::workspace::{project_dir, Checkout, WorkspaceContext};
 use anyhow::Context;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -471,12 +471,25 @@ impl<'a> Adding<'a> {
     }
 
     /// Have the project list the member with its first pin, and the clone and the
-    /// checkout that it lacks come with that.
-    fn adds(&self, brought: Option<&Brought>, new: Option<&New>) -> anyhow::Result<()> {
+    /// checkout that it lacks come with that. `seen` is what is known of the clone,
+    /// which only the first look goes by, for what it finds moved since is refused.
+    fn adds(
+        &self,
+        brought: Option<&Brought>,
+        new: Option<&New>,
+        seen: &Views,
+    ) -> anyhow::Result<()> {
         let stays = self.keeps_checkout_away(brought, new)?;
         let told = RefCell::default();
+        let has_looked = Cell::new(self.is_in_workweave() && brought.is_none());
         let edit = |each: &[Listed<'_, '_>]| {
-            let (edit, says) = self.edit(&each[0], brought, new, stays.is_some())?;
+            let now = Views::new();
+            let seen = match has_looked.replace(brought.is_none()) {
+                true => &now,
+                false => seen,
+            };
+            let clone = (brought, seen);
+            let (edit, says) = self.edit(&each[0], clone, new, stays.is_some())?;
             told.replace(says);
             Ok(vec![edit])
         };
@@ -492,12 +505,11 @@ impl<'a> Adding<'a> {
     fn edit<'v>(
         &self,
         listed: &Listed<'_, '_>,
-        brought: Option<&Brought>,
+        (brought, views): (Option<&Brought>, &Views),
         new: Option<&New>,
         is_kept_away: bool,
     ) -> anyhow::Result<(Edit<'v>, Told)> {
-        let (vcs, now, member) = (self.vcs.as_ref(), Views::new(), &self.member);
-        let views = brought.map_or(&now, Brought::views);
+        let (vcs, member) = (self.vcs.as_ref(), &self.member);
         let (entry, mut says) = match (listed.declared.file.get_entry(member), new) {
             (Some(entry), _) => {
                 let says = format!("Repository already exists in manifest at '{member}'");
@@ -836,13 +848,13 @@ impl<'a> Adding<'a> {
         let place = self.place.display();
         why().context(match put {
             Ok(()) => format!(
-                "the add did not complete: rwv.toml is unchanged, and the clone it made is kept \
-                 at {place}: once the cause below is fixed, `{}` reuses it, or `{remove}` in the \
+                "the add did not complete and rwv.toml is unchanged; it kept the clone it made at \
+                 {place}: once the cause below is fixed, `{}` reuses it, or `{remove}` in the \
                  primary weave removes it",
                 self.again()
             ),
             Err(e) => format!(
-                "the add did not complete: rwv.toml is unchanged, and its clone was not kept \
+                "the add did not complete and rwv.toml is unchanged; its clone was not kept \
                  ({e:#})"
             ),
         })
@@ -1052,7 +1064,7 @@ pub fn run_add(
     };
     crate::workweave::fetch_member_submodules(
         vcs,
-        &Views::new(),
+        seen,
         clone,
         member,
         role,
@@ -1060,7 +1072,7 @@ pub fn run_add(
         "rwv member add: ",
     );
     let settled = brought.map_or(Ok(()), |brought| adding.settles(brought, role));
-    let added = settled.and_then(|()| adding.adds(brought, new.as_ref()));
+    let added = settled.and_then(|()| adding.adds(brought, new.as_ref(), seen));
     added.map_err(|why| adding.refused(brought, || why))
 }
 
@@ -1112,7 +1124,7 @@ pub fn run_add_adopt(
             })
         }
     };
-    adding.adds(None, new.as_ref())
+    adding.adds(None, new.as_ref(), views)
 }
 
 /// The one remote of the clone at `clone`, which was named by `adopted`, and the url
@@ -1912,7 +1924,7 @@ pub fn run_add_new(
                 plan.url
             );
         }
-        return adding.adds(None, None);
+        return adding.adds(None, None, views);
     }
     refuse_non_clone_at_placements(vcs, views, ctx, member, &adding.again())?;
     let place = &adding.place;
@@ -2004,7 +2016,7 @@ pub fn run_add_new(
             entry: adding.entry(url, branch),
             says: format!("Added new repo '{member}' to manifest"),
         };
-        adding.adds(brought.as_ref(), Some(&new))
+        adding.adds(brought.as_ref(), Some(&new), views)
     });
     added.map_err(
         |why| match !stands && place.exists() || adding.is_listed_now() {
@@ -2083,7 +2095,7 @@ impl Created {
         }
         match gone {
             Some(gone) => why.context(format!(
-                "the add did not complete: rwv.toml is unchanged, and {gone}"
+                "the add did not complete and rwv.toml is unchanged; {gone}"
             )),
             None => why,
         }

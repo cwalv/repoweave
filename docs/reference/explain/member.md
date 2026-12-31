@@ -329,9 +329,11 @@ command that performs it; nothing is said when it skipped none:
 - `3` — the same, but something stays as it was, and the output names it: in a
   workweave the member's checkout, where a link, a full clone or a checkout of
   another clone stands in its place, or the clone's record of a deleted one in
-  its place is locked, holds a stopped operation or does not read; and a file
-  you edited in a clone that is taken with `--role reference`, which stays
-  writable.
+  its place is locked, holds a stopped operation or does not read; a file you
+  edited in a clone that is taken with `--role reference`, which stays writable,
+  and all of its files while an operation such as a rebase is stopped there; a
+  lock file that a tool left at the weave root in the place of a link, which
+  `rwv materialize` takes in.
 - non-zero — URL could not be resolved, clone failed, or something refuses the
   change.
 

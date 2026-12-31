@@ -9,7 +9,7 @@ src/activate.rs	rival-integrations-enabled	tests/integrations/integration_verbs_
 src/activate.rs	shared-name-contested	tests/weave/refusal_repair_test.rs	1
 src/activate.rs	wrong-checkout-kind	tests/doctor/provenance_test.rs	1
 src/add_remove.rs	(untokened:environment-passthrough)	-	2
-src/add_remove.rs	(untokened:internal-invariant)	-	1
+src/add_remove.rs	(untokened:owed)	-	1
 src/add_remove.rs	adopt-path-outside-weave	tests/weave/invocation_relative_paths_test.rs	1
 src/add_remove.rs	foreign-clone-at-placement	tests/weave/add_remove_test.rs	2
 src/add_remove.rs	foreign-clone-in-workweave	tests/weave/invocation_relative_paths_test.rs	1

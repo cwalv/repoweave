@@ -18,11 +18,11 @@ Committed rwv.lock
 # this host has npm but cannot build a native dependency
 $ rwv member add file://<sandbox>/second.git
 target: project app (.rwv-active)
-Added 'local/.tmp<id>/second' to manifest
 gyp ERR! find Python: Python.h is missing
-[warning] npm-workspaces: the install hook failed, and this verb went on without it: npm install failed (exit status: 1); `rwv materialize` retries it once the host is ready, and `rwv integration set npm-workspaces install false` stops it running
+Committed app.code-workspace, package.json, rwv.lock, rwv.toml
+[warning] npm-workspaces: the install hook failed, and this verb went on without it: npm install failed: npm ended with exit status: 1; the commit has no package-lock.json; `rwv materialize` retries it once the host is ready, and `rwv integration set npm-workspaces install false` stops it running
+Added 'local/.tmp<id>/second' to manifest
 Pinned 'local/.tmp<id>/second' at <sha>
-Committed rwv.toml, rwv.lock, app.code-workspace, package.json
 $ rwv integration set npm-workspaces install false
 target: project app (.rwv-active)
 [skipped] npm-workspaces: the install hook did not run (`install = false` in `[integrations.npm-workspaces]`); `rwv integration set npm-workspaces install true` turns it back on
