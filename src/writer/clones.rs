@@ -991,7 +991,12 @@ mod tests {
         let nothing: fn(&Path) = |_| {};
         let cases: Vec<Refused> = vec![
             (nothing, linked, "linked to it"),
-            (nothing, to_moves, "something stands at"),
+            (nothing, to_moves, "another repository is in it"),
+            (
+                |dir| std::fs::remove_dir_all(dir.join("goes/tooled")).unwrap(),
+                to_moves,
+                "something stands at",
+            ),
             (nothing, inside, "lies in"),
             (nothing, with_a_ref, "in one go"),
             (nothing, with_a_checkout, "in one go"),

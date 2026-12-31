@@ -168,7 +168,7 @@ pub(super) mod tests {
         let undo = undo.unwrap();
         let left: Vec<_> = undo.left().iter().map(|left| &left.why).collect();
         let for_good = left.iter().filter(|why| why.contains("for good"));
-        assert_eq!((left.len(), for_good.count()), (4, 3), "{left:?}");
+        assert_eq!((left.len(), for_good.count()), (5, 4), "{left:?}");
         assert!(left.iter().any(|why| why.contains("git doesn't have")));
         let went = weave.writer().write(&undo, &weave.typed("undo"));
         went.this.unwrap().unwrap();

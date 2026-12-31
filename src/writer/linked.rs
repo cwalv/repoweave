@@ -1318,6 +1318,7 @@ mod tests {
     fn a_checkout_neither_comes_nor_goes_in_one_plan_with_a_move_of_its_clone() {
         let (_dir, weave) = made();
         let goes = weave.dir.join("goes");
+        std::fs::remove_dir_all(goes.join("tooled")).unwrap();
         git(&goes, &["worktree", "add", "-q", "-b", "out", "../of-goes"]);
         let moves = |draft: &mut Draft<CommitId>| {
             draft.moves_clone(at(&weave, "goes"), at(&weave, "went"));

@@ -339,7 +339,7 @@ mod tests {
         let (_dir, weave) = made();
         let [file, pipe, socket] = ["file", "pipe", "s"].map(|name| weave.dir.join(name));
         std::fs::write(&file, "closed").unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
         nix::unistd::mkfifo(&pipe, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
         // Its path may be longer than a socket's can be.
         let short = crate::tempdir().unwrap();

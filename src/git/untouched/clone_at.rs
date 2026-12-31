@@ -7,7 +7,9 @@ use super::{
 };
 use crate::git::checkouts::listed_in;
 use crate::git::untouched::is_a_store;
-use crate::git::{git_dir_link, module_stores, nested, GitDirLink, GIT_DIR_ENTRY_NAME};
+use crate::git::{
+    commondir_target, git_dir_link, module_stores, nested, GitDirLink, GIT_DIR_ENTRY_NAME,
+};
 use crate::path_spelling::{weave_relative, wire_path, CanonicalPath};
 use crate::tree_path::TreePath;
 use crate::vcs::{
@@ -592,8 +594,11 @@ fn has_another(folder: &Path, names: &[std::fs::DirEntry], part: &Part<'_>, bare
     let has = |name: &str| names.iter().any(|entry| entry.file_name() == name);
     if has(GIT_DIR_ENTRY_NAME) {
         if let Some(GitDirLink::Linked(to)) = git_dir_link(folder) {
-            let store = CanonicalPath::of(&plain(&folder.join(&to)));
-            if part.own.contains(&store) {
+            let to = plain(&folder.join(&to));
+            // The link of a checkout leads nowhere once both lie aside.
+            let is_checkout_told =
+                matches!(part.others, Others::Told(_)) && commondir_target(&to).is_some();
+            if part.own.contains(&CanonicalPath::of(&to)) && !is_checkout_told {
                 return false;
             }
         }
