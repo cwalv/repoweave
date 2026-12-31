@@ -143,7 +143,8 @@ pub struct OfLinked {
     pub(crate) waits_in: Option<StoreAt>,
     pub(crate) bit: WriteBit,
     pub(crate) submodules: bool,
-    /// The folders above it that aren't there, the outermost first.
+    /// The folders above it that aren't there, the outermost first. Of one that is
+    /// taken away, those that go along with it.
     pub(crate) makes: Vec<PathBuf>,
     /// How many of the folders above it, from the nearest on, came with it. Only the
     /// writer can tell.
@@ -178,6 +179,14 @@ impl OfLinked {
         let branch = self.on().branch.clone()?;
         let store = self.store.clone();
         Some(BranchAt { store, branch })
+    }
+
+    /// How many of the folders above it go once it does, if nothing else is in them.
+    pub(crate) fn clears(&self) -> usize {
+        self.folders.unwrap_or(match self.is_taken_away() {
+            true => self.makes.len(),
+            false => 0,
+        })
     }
 
     pub(crate) fn thing(&self) -> Thing {

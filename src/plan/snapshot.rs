@@ -1,7 +1,7 @@
 //! The weave as a planner sees it: it asks, and what it asked is noted with the
 //! answer, so that a plan says what it rests on.
 
-use super::clones::OfClone;
+use super::clones::{Is, OfClone};
 use super::part::{part_in, FileThen, PartAt};
 use super::{Bytes, Change, Commit, Content, FileAt, HeadAt, LeadsTo, NewCommit, Otherwise, Plan};
 use crate::path_spelling::CanonicalPath;
@@ -87,14 +87,13 @@ impl Fact for Part {
     type Of = PartAt;
 }
 
-/// A folder a clone stands in or comes to, or a checkout of a store that stays,
-/// with what is to be done there.
+/// A folder that goes as a whole or that one comes to, with what is to be done there.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LookedAt {
     pub(super) at: CheckoutAt,
-    store: StoreAt,
-    /// It's a checkout that is looked at, and the store isn't in its folder.
-    pub(super) store_stays: bool,
+    pub(super) is: Is,
+    /// The one it has, or that has it.
+    store: Option<StoreAt>,
     look: Look,
     /// The names of what tools write in it.
     outputs: BTreeSet<String>,
@@ -105,18 +104,26 @@ pub struct LookedAt {
 impl LookedAt {
     pub(super) fn new(
         at: PathBuf,
-        stays: Option<StoreAt>,
+        is: Is,
         look: Look,
         outputs: &BTreeSet<String>,
         beside: &BTreeSet<PathBuf>,
     ) -> Self {
+        let store = match &is {
+            Is::Clone => Some(StoreAt(crate::git::store_path_in(&at))),
+            is => is.store().cloned(),
+        };
+        let beside = match &is {
+            Is::Clone | Is::CheckoutOf(_) => beside.clone(),
+            Is::Folder(_) => BTreeSet::new(),
+        };
         Self {
-            store_stays: stays.is_some(),
-            store: stays.unwrap_or_else(|| StoreAt(crate::git::store_path_in(&at))),
+            is,
+            store,
             at: CheckoutAt(at),
             look,
             outputs: outputs.clone(),
-            beside: beside.clone(),
+            beside,
         }
     }
 }
@@ -696,9 +703,10 @@ impl<'w> Snapshot<'w> {
             not_asked(unread)?;
             let mut kept = self.read.borrow_mut();
             let untouched = self.sources.untouched;
-            let read = match at.store_stays {
-                true => untouched.moving_checkout_at(&at.at, &at.store, &at.beside),
-                false => untouched.clone_at(&at.at.0, at.look, &at.outputs, &at.beside),
+            let read = match &at.is {
+                Is::Clone => untouched.clone_at(&at.at.0, at.look, &at.outputs, &at.beside),
+                Is::CheckoutOf(store) => untouched.moving_checkout_at(&at.at, store, &at.beside),
+                Is::Folder(held_by) => untouched.folder_at(&at.at.0, *held_by),
             };
             let read = read.map_err(|e| format!("{e:#}"));
             kept.clones.take(at.clone(), read.map(Whole));
@@ -1219,7 +1227,7 @@ impl Relied {
             | Self::Linked(_, store, ..)
             | Self::Kept(_, store, _)
             | Self::Midst(_, _, Answer(Ok(Midst { store, .. }))) => Some(store),
-            Self::Clone(at, _) => Some(&at.store),
+            Self::Clone(at, _) => at.store.as_ref(),
             Self::File(..) | Self::Midst(..) => None,
             Self::Part(at, _) => at.store(),
         }

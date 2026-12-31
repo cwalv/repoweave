@@ -9,9 +9,9 @@ use super::entry::Entry;
 use super::{disk, Became, Piece, Run, Stands, Way};
 use crate::durable_file::CreateNewError;
 use crate::path_spelling::CanonicalPath;
-use crate::plan::clones::OfClone;
+use crate::plan::clones::{Is, OfClone};
 use crate::plan::Change;
-use crate::vcs::{LinkText, Outputs, StoreSeen};
+use crate::vcs::{HeldBy, LinkText, Outputs, StoreSeen};
 use crate::whose::change::StoreAt;
 use std::path::{Path, PathBuf};
 
@@ -31,11 +31,17 @@ pub(super) fn clone_of(change: &Change) -> Option<&OfClone> {
     }
 }
 
+/// What the folder aside calls what stands at `at`.
+pub(super) fn name_in<'a>(aside: &Aside, at: &'a Path) -> &'a Path {
+    let beside = aside.dir.parent().unwrap_or(Path::new(""));
+    at.strip_prefix(beside).unwrap_or(at)
+}
+
 /// The folder aside that one that's taken away goes to.
 pub(super) fn aside_of(it: &OfClone, id: &str) -> Option<Aside> {
     let from = it.sides.from.as_ref();
     let taken = from.filter(|_| it.is_taken_away());
-    taken.map(|from| Aside::beside(&from.0, id))
+    taken.map(|from| Aside::beside(it.makes.first().unwrap_or(&from.0), id))
 }
 
 /// The folder aside that the folders come to wait in, where it moves to a place that
@@ -51,10 +57,7 @@ fn ends(it: &OfClone, id: &str) -> [PathBuf; 2] {
     let from = from.or_else(|| it.waits.clone()).unwrap_or_default();
     let to = match (&it.sides.to, aside_of(it, id)) {
         (Some(to), _) => to.0.clone(),
-        (None, Some(aside)) => {
-            let name = from.file_name().unwrap_or_default();
-            aside.old_texts().join(name)
-        }
+        (None, Some(aside)) => aside.old_texts().join(name_in(&aside, &from)),
         (None, None) => PathBuf::new(),
     };
     [from, to]
@@ -69,7 +72,7 @@ fn records_of(it: &OfClone) -> impl Iterator<Item = &str> {
 
 /// Where its store is as long as it stands at `stands`.
 fn store_of(it: &OfClone, stands: &Path) -> StoreAt {
-    let stays = it.store.clone();
+    let stays = it.is.store().cloned();
     stays.unwrap_or_else(|| StoreAt(crate::git::store_path_in(stands)))
 }
 
@@ -80,11 +83,11 @@ fn failed(e: impl std::fmt::Display) -> String {
 impl Run<'_, '_> {
     /// Whether what `it` is of stands at `at`.
     fn stands_there(&self, it: &OfClone, at: &Path) -> Result<bool, String> {
-        let seen = match &it.store {
-            None => self.writer.untouched.store_at(at).map_err(failed)?,
+        let seen = match &it.is {
+            Is::Clone => self.writer.untouched.store_at(at).map_err(failed)?,
             // In a copy of a weave no number tells it from any other folder.
-            Some(_) if !disk::is_clone(at) => None,
-            Some(_) => StoreSeen::at(at).map_err(failed)?,
+            Is::CheckoutOf(_) if !disk::is_clone(at) => None,
+            Is::CheckoutOf(_) | Is::Folder(_) => StoreSeen::at(at).map_err(failed)?,
         };
         let is_it = |seen| it.sides.at.as_ref().is_none_or(|which| *which == seen);
         Ok(seen.is_some_and(is_it))
@@ -94,7 +97,13 @@ impl Run<'_, '_> {
         let Some(holds) = &it.holds else {
             return Ok(true);
         };
-        let still = self.writer.untouched.still_holds(at, holds, outputs);
+        let untouched = self.writer.untouched;
+        let still = match (&it.is, outputs) {
+            // Nothing that is written there tells one from another.
+            (Is::Folder(HeldBy::Repositories), Outputs::PassedOver) => Ok(true),
+            (Is::Folder(held_by), _) => untouched.folder_still_holds(at, holds, *held_by),
+            (Is::Clone | Is::CheckoutOf(_), _) => untouched.still_holds(at, holds, outputs),
+        };
         still.map_err(failed)
     }
 
@@ -149,9 +158,10 @@ impl Run<'_, '_> {
         if !self.stands_there(it, to)? {
             self.lock_records(it, from)?;
             self.let_go_in(&crate::git::store_path_in(from));
-            let what = match it.store {
-                Some(_) => "move the checkout",
-                None => "move the clone",
+            let what = match it.is {
+                Is::Clone => "move the clone",
+                Is::CheckoutOf(_) => "move the checkout",
+                Is::Folder(_) => "move the folder",
             };
             if let Err(why) = self.move_folder(what, from, to) {
                 let Way::Back = way else { return Err(why) };
@@ -212,7 +222,7 @@ impl Run<'_, '_> {
         stood: &Path,
         stands: &Path,
     ) -> Result<Vec<LinkText>, String> {
-        let (untouched, store) = (self.writer.untouched, it.store.as_ref());
+        let (untouched, store) = (self.writer.untouched, it.is.store());
         let links = untouched.links_to_write(&it.linked, store, stood, stands);
         links.map_err(failed)
     }

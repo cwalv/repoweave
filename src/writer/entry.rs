@@ -8,7 +8,7 @@ use super::lays::laid_by;
 use super::{Became, Way};
 use crate::plan::afterwards::{Act, AtRemote, Does, Hook, HookCall, Sent, Tool};
 use crate::plan::bits::OfBits;
-use crate::plan::clones::OfClone;
+use crate::plan::clones::{Is, OfClone};
 use crate::plan::linked::OfLinked;
 use crate::plan::part::{FileThen, OfPart, PartAt};
 use crate::plan::region::EitherOf;
@@ -16,7 +16,7 @@ use crate::plan::{Between, Bytes, Change, Content, FileAt, OfCheckout, OfFile};
 use crate::state_file::OwnFile;
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    AllInIt, BackupName, CommitId, Linked, LinkedAt, OnCommit, Place, Process, RawRefName,
+    AllInIt, BackupName, CommitId, HeldBy, Linked, LinkedAt, OnCommit, Place, Process, RawRefName,
     RemoteHandle, RestorePointMark, Start, Stop, StoreSeen, Which, Work, WriteBit,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, EntryAt, PathAt, RefAt};
@@ -251,6 +251,8 @@ enum Spelled {
         from: Option<PathBuf>,
         to: Option<PathBuf>,
         store: Option<PathBuf>,
+        /// Of a folder that is no repository.
+        held_by: Option<HeldBy>,
         waits: Option<PathBuf>,
         holds: Option<AllInIt>,
         linked: Vec<Linked>,
@@ -382,7 +384,7 @@ impl From<Change> for Spelled {
             Change::Clone(it) => {
                 let OfClone {
                     sides,
-                    store,
+                    is,
                     waits,
                     holds,
                     linked,
@@ -390,11 +392,17 @@ impl From<Change> for Spelled {
                     folders,
                     leaves,
                 } = it;
+                let (store, held_by) = match is {
+                    Is::Clone => (None, None),
+                    Is::CheckoutOf(store) => (Some(store.0), None),
+                    Is::Folder(held_by) => (None, Some(held_by)),
+                };
                 return Self::Clone {
                     which: sides.at,
                     from: sides.from.map(|at| at.0),
                     to: sides.to.map(|at| at.0),
-                    store: store.map(|store| store.0),
+                    store,
+                    held_by,
                     waits,
                     holds,
                     linked,
@@ -602,6 +610,7 @@ impl From<Spelled> for Change {
                 from,
                 to,
                 store,
+                held_by,
                 waits,
                 holds,
                 linked,
@@ -616,7 +625,11 @@ impl From<Spelled> for Change {
                 };
                 return Self::Clone(OfClone {
                     sides,
-                    store: store.map(StoreAt),
+                    is: match (store, held_by) {
+                        (Some(store), _) => Is::CheckoutOf(StoreAt(store)),
+                        (None, Some(held_by)) => Is::Folder(held_by),
+                        (None, None) => Is::Clone,
+                    },
                     waits,
                     holds,
                     linked,
@@ -956,7 +969,10 @@ impl Entry {
                         from: side(it.sides.from),
                         to: side(it.sides.to),
                     },
-                    store: it.store.map(|store| StoreAt(spelled(store.0))),
+                    is: match it.is {
+                        Is::CheckoutOf(store) => Is::CheckoutOf(StoreAt(spelled(store.0))),
+                        is => is,
+                    },
                     waits: it.waits.map(spelled),
                     linked: it.linked.into_iter().map(linked).collect(),
                     makes: it.makes.into_iter().map(spelled).collect(),
@@ -1450,11 +1466,18 @@ mod tests {
             },
             store: StoreAt(PathBuf::from("/weave/a/.git")),
         }));
-        for (from, to, stays, waits) in [
-            (at("a"), at("b"), None, None),
-            (at("e"), at("f"), Some(store()), None),
-            (None, at("c"), None, Some(PathBuf::from("/weave/brought"))),
-            (at("d"), None, None, None),
+        for (from, to, is, waits) in [
+            (at("a"), at("b"), Is::Clone, None),
+            (at("e"), at("f"), Is::CheckoutOf(store()), None),
+            (
+                None,
+                at("c"),
+                Is::Clone,
+                Some(PathBuf::from("/weave/brought")),
+            ),
+            (at("d"), None, Is::Clone, None),
+            (at("g"), None, Is::Folder(HeldBy::AnythingInIt), None),
+            (at("h"), None, Is::Folder(HeldBy::Repositories), None),
         ] {
             let which = StoreSeen {
                 inode: "7".to_owned(),
@@ -1466,7 +1489,7 @@ mod tests {
                     from,
                     to,
                 },
-                store: stays,
+                is,
                 waits,
                 holds: Some(holds()),
                 linked: linked.to_vec(),
@@ -1695,7 +1718,7 @@ mod tests {
                 });
                 let makes = it.makes.iter().map(PathBuf::as_path);
                 let mut all = it.places().chain(linked).chain(makes);
-                it.store.iter().all(|store| store.0 == there)
+                it.is.store().iter().all(|store| store.0 == there)
                     && it.sides.at.is_none()
                     && all.all(|at| at.parent() == Some(moved))
             }

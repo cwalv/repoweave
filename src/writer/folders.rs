@@ -7,8 +7,10 @@
 use super::aside::{Aside, Swap, Writes};
 use super::clones::aside_of_folders;
 use super::linked::aside_of as aside_of_linked;
-use super::{disk, Entry, Run};
-use crate::plan::{Change, Content, FileAt, OfFile};
+use super::{disk, Entry, Run, Way};
+use crate::plan::{Change, Content, FileAt, Left, OfFile};
+use crate::whose::change::{EntryAt, RootAt, Thing};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The folder aside of `it`, and what that calls it. Where its root comes too all
@@ -91,6 +93,30 @@ fn comes<'c>(change: &'c mut Change, id: &str) -> Option<(PathBuf, Aside, &'c mu
         }
         _ => None,
     }
+}
+
+/// The roots that were to go with what `entry` took away in them and that still stand.
+pub(super) fn roots_that_stay(entry: &Entry) -> Vec<Left> {
+    let went_on = matches!(&entry.ended, Some(how) if how.way == Way::On);
+    let changes = entry.changes.iter().filter(|_| went_on);
+    let roots: BTreeSet<&Path> = changes.filter_map(Change::root_that_goes).collect();
+    let stays = roots.into_iter().filter_map(|root| {
+        let first = std::fs::read_dir(root).ok()?.flatten().next();
+        let why = match first {
+            Some(first) => format!("{} is in it", first.file_name().to_string_lossy()),
+            None => "it's empty and can't be removed, as where a program is at work in it".into(),
+        };
+        let above = root.parent().unwrap_or(Path::new("")).to_path_buf();
+        let name = root.file_name().unwrap_or_default().to_string_lossy();
+        Some(Left {
+            thing: Thing::Entry(EntryAt {
+                root: RootAt(above),
+                name: name.into(),
+            }),
+            why,
+        })
+    });
+    stays.collect()
 }
 
 impl Run<'_, '_> {

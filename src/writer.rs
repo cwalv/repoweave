@@ -588,7 +588,7 @@ impl<'a> Writer<'a> {
 
     fn clone_out_of_reach(&self, entry: &Entry, it: &OfClone) -> Result<Option<String>, String> {
         let of_another = it.places().find_map(|at| self.of_another_weave(entry, at));
-        match (of_another, &it.store) {
+        match (of_another, it.is.store()) {
             (None, Some(store)) => self.store_out_of_reach(entry, &store.0),
             (why, _) => Ok(why),
         }
@@ -872,7 +872,7 @@ fn store_of(change: &Change) -> Option<&StoreAt> {
         Change::Bits(it) => Some(&it.store),
         // One that comes is held with its clone.
         Change::Linked(it) => it.waits_in.is_none().then_some(&it.store),
-        Change::Clone(it) => it.store.as_ref(),
+        Change::Clone(it) => it.is.store(),
         Change::File(_) => None,
     }
 }
@@ -1216,7 +1216,7 @@ impl Run<'_, '_> {
                 }
                 Piece::Linked(it) if !entry.head.is_elsewhere(&it.sides.at.0, root) => {
                     stay.extend(self.empty_checkout_aside(it, entry));
-                    self.clear_folders(&it.sides.at.0, it.folders.unwrap_or(0));
+                    self.clear_folders(&it.sides.at.0, it.clears());
                     asides.insert(Self::aside_of_linked(it, id));
                 }
                 Piece::Clone(it) => {
@@ -1227,7 +1227,7 @@ impl Run<'_, '_> {
                         self.clear_folders(&to.0, it.folders.unwrap_or(0));
                     }
                     if let Some(from) = &it.sides.from {
-                        self.clear_folders(&from.0, it.leaves);
+                        self.clear_folders(&from.0, it.clears());
                     }
                     match self.lies_aside(it, entry) {
                         Some(lies) if to_delete.iter().any(|(_, at)| *at == lies) => {}
@@ -2513,7 +2513,7 @@ fn ended(entry: &Entry, kept: Result<Option<StoreAt>, String>) -> Ended {
         kept,
         file_stays: None,
         still_aside: Vec::new(),
-        left: Vec::new(),
+        left: folders::roots_that_stay(entry),
         afterwards: Vec::new(),
         placed: BTreeMap::new(),
         moved: BTreeMap::new(),

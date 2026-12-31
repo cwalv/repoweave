@@ -1,27 +1,90 @@
 //! A clone made, moved or taken away: one folder with a store in it that goes
 //! from where it stands to where nothing does. A linked checkout moves the same
-//! way, and its store stays where it is.
+//! way, and its store stays where it is. A folder at a root that is no repository
+//! is taken away so too.
 
 use super::snapshot::{folder_named, place_of, LookedAt, Snapshot};
 use super::Between;
 use crate::path_spelling::CanonicalPath;
-use crate::vcs::{AllInIt, AtPlace, Linked, Look, StoreSeen};
-use crate::whose::change::{CheckoutAt, StoreAt, Thing};
+use crate::vcs::{AllInIt, AtPlace, HeldBy, Linked, Look, StoreSeen};
+use crate::whose::change::{CheckoutAt, EntryAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-/// Where a planner has a clone go, or a checkout of a store that stays.
+/// What it is that goes as one folder.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Is {
+    Clone,
+    /// A checkout of a store that stays where it is.
+    CheckoutOf(StoreAt),
+    Folder(HeldBy),
+}
+
+impl Is {
+    /// The store that stays.
+    pub(crate) fn store(&self) -> Option<&StoreAt> {
+        match self {
+            Self::CheckoutOf(store) => Some(store),
+            Self::Clone | Self::Folder(_) => None,
+        }
+    }
+
+    fn named(&self) -> Self {
+        match self {
+            Self::CheckoutOf(store) => Self::CheckoutOf(StoreAt(folder_named(&store.0))),
+            it => it.clone(),
+        }
+    }
+
+    pub(crate) fn word(&self) -> &'static str {
+        match self {
+            Self::Clone => "clone",
+            Self::CheckoutOf(_) => "checkout",
+            Self::Folder(_) => "folder",
+        }
+    }
+}
+
+/// Where a planner has one go.
 #[derive(Debug, Clone)]
 pub(super) struct Goes {
     pub(super) stands: PathBuf,
-    pub(super) store: Option<StoreAt>,
+    pub(super) is: Is,
     /// It was brought to where it stands and is no clone of the weave's yet.
     pub(super) is_new: bool,
     /// The names of what tools write in it.
     pub(super) outputs: BTreeSet<String>,
     pub(super) to: Option<PathBuf>,
+}
+
+impl Goes {
+    fn looked_at(&self, look: Look, beside: &BTreeSet<PathBuf>) -> LookedAt {
+        let at = place_of(&self.stands);
+        LookedAt::new(at, self.is.named(), look, &self.outputs, beside)
+    }
+}
+
+/// A folder as it stood when [`Snapshot::folder_that_goes`] was asked, so that
+/// whatever is judged of it after that is judged of no older one.
+#[derive(Debug, Clone)]
+pub struct GoingFolder(pub(super) Goes);
+
+impl Snapshot<'_> {
+    /// The folder `at` as it is now, to be asked before anything in it is judged.
+    /// [`Draft::takes_folder_away`](super::Draft) wants it.
+    pub fn folder_that_goes(&self, at: &EntryAt, held_by: HeldBy) -> Result<GoingFolder, Unread> {
+        let goes = Goes {
+            stands: at.root.0.join(&at.name),
+            is: Is::Folder(held_by),
+            is_new: false,
+            outputs: BTreeSet::new(),
+            to: None,
+        };
+        self.clone_at(&goes.looked_at(Look::TakesAway, &BTreeSet::new()))?;
+        Ok(GoingFolder(goes))
+    }
 }
 
 /// The same clone on both sides, each the folder it stands in. On a side that
@@ -30,13 +93,13 @@ pub(super) struct Goes {
 pub struct OfClone {
     /// Which one it is, `None` where the folders alone say so.
     pub(crate) sides: Between<Option<StoreSeen>, Option<CheckoutAt>>,
-    /// Of one that is no clone but a checkout, the store, which stays.
-    pub(crate) store: Option<StoreAt>,
+    pub(crate) is: Is,
     /// Where one that is made was brought, and goes back to.
     pub(crate) waits: Option<PathBuf>,
     pub(crate) holds: Option<AllInIt>,
     pub(crate) linked: Vec<Linked>,
-    /// The folders above its new place that aren't there, the outermost first.
+    /// The folders above its new place that aren't there, the outermost first. Of one
+    /// that is taken away, those that go along with it.
     pub(crate) makes: Vec<PathBuf>,
     /// How many of the folders above its new place, from the nearest on, came with
     /// it. Only the writer can tell.
@@ -58,6 +121,15 @@ impl OfClone {
         self.sides.to.is_none()
     }
 
+    /// How many of the folders above the place it leaves go once it does, if nothing
+    /// else is in them.
+    pub(crate) fn clears(&self) -> usize {
+        match self.is_taken_away() {
+            true => self.makes.len(),
+            false => self.leaves,
+        }
+    }
+
     /// Where a person finds it, before or after.
     fn place(&self) -> &Path {
         let either = self.sides.to.as_ref().or(self.sides.from.as_ref());
@@ -65,9 +137,18 @@ impl OfClone {
     }
 
     pub(crate) fn thing(&self) -> Thing {
-        match &self.store {
-            Some(_) => Thing::Checkout(CheckoutAt(self.place().to_path_buf())),
-            None => Thing::Store(StoreAt(crate::git::store_path_in(self.place()))),
+        let place = self.place();
+        match &self.is {
+            Is::Clone => Thing::Store(StoreAt(crate::git::store_path_in(place))),
+            Is::CheckoutOf(_) => Thing::Checkout(CheckoutAt(place.to_path_buf())),
+            Is::Folder(_) => Thing::Entry(EntryAt {
+                root: RootAt(place.parent().unwrap_or(Path::new("")).to_path_buf()),
+                name: place
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into(),
+            }),
         }
     }
 
@@ -80,7 +161,7 @@ impl OfClone {
 
     /// The stores a command would look for it by, but for one that stays.
     pub(crate) fn stores(&self) -> impl Iterator<Item = PathBuf> + '_ {
-        let places = self.places().filter(|_| self.store.is_none());
+        let places = self.places().filter(|_| self.is == Is::Clone);
         places.map(crate::git::store_path_in)
     }
 
@@ -132,29 +213,24 @@ pub(super) fn made(
     beside: &BTreeSet<PathBuf>,
 ) -> Result<Made, Unread> {
     let stands = place_of(&goes.stands);
+    let is = goes.is.named();
     let to = goes.to.as_deref().map(place_of);
     let look = match (&to, goes.is_new) {
         (None, _) => Look::TakesAway,
         (Some(_), true) => Look::Puts,
         (Some(_), false) => Look::Moves,
     };
-    let store = goes
-        .store
-        .as_ref()
-        .map(|store| StoreAt(folder_named(&store.0)));
-    let at = LookedAt::new(stands.clone(), store.clone(), look, &goes.outputs, beside);
-    let none = match store {
-        Some(_) => "no checkout stands at",
-        None => "no clone stands at",
-    };
-    let seen = match weave.clone_at(&at)? {
+    let seen = match weave.clone_at(&goes.looked_at(look, beside))? {
         AtPlace::Clone(seen) => seen,
-        AtPlace::Nothing => return Ok(Err(format!("{none} {}", stands.display()))),
+        AtPlace::Nothing => {
+            let (what, stands) = (is.word(), stands.display());
+            return Ok(Err(format!("no {what} stands at {stands}")));
+        }
         AtPlace::Stays(why) => return Ok(Err(format!("{}: {why}", stands.display()))),
     };
     let mut makes = Vec::new();
     if let Some(to) = &to {
-        let at = LookedAt::new(to.clone(), None, Look::Moves, &BTreeSet::new(), beside);
+        let at = LookedAt::new(to.clone(), Is::Clone, Look::Moves, &BTreeSet::new(), beside);
         if !matches!(weave.clone_at(&at)?, AtPlace::Nothing) {
             return Ok(Err(format!("something stands at {}", to.display())));
         }
@@ -193,7 +269,7 @@ pub(super) fn made(
     };
     let change = OfClone {
         sides,
-        store,
+        is,
         waits,
         holds: seen.holds,
         linked: seen.linked,
@@ -215,7 +291,7 @@ pub(super) fn back(
     };
     let goes = Goes {
         stands: stands.0.clone(),
-        store: was.store.clone(),
+        is: was.is.clone(),
         is_new: false,
         outputs: BTreeSet::new(),
         to: was.sides.from.as_ref().map(|at| at.0.clone()),
@@ -237,9 +313,6 @@ pub(super) fn back(
 
 impl fmt::Display for LookedAt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.store_stays {
-            true => write!(f, "the checkout {}", self.at),
-            false => write!(f, "the clone {}", self.at),
-        }
+        write!(f, "the {} {}", self.is.word(), self.at)
     }
 }

@@ -11,7 +11,7 @@ pub(crate) mod sample {
     #[cfg(unix)]
     use crate::path_spelling::CanonicalPath;
     use crate::plan::afterwards::{Act, By, Does, Ground, Hook, HookCall, Sent, Tool};
-    use crate::plan::clones::OfClone;
+    use crate::plan::clones::{Is, OfClone};
     use crate::plan::linked::{NewCheckout, OfLinked, On};
     use crate::plan::part::{OfPart, PartAt};
     use crate::plan::snapshot::Snapshot;
@@ -21,10 +21,12 @@ pub(crate) mod sample {
     };
     use crate::state_file::StateFile;
     use crate::tree_path::TreePath;
-    use crate::vcs::{CommitId, OnDisk, Place, RawRefName, RemoteHandle, Tracked, Vcs, WriteBit};
+    use crate::vcs::{
+        CommitId, HeldBy, OnDisk, Place, RawRefName, RemoteHandle, Tracked, Vcs, WriteBit,
+    };
     use crate::whose::change::{
-        BranchAt, CheckoutAt, ConfigAt, LineAt, PathAt, RefAt, Region, RegionAt, RemoteBranchAt,
-        StoreAt, Thing,
+        BranchAt, CheckoutAt, ConfigAt, EntryAt, LineAt, PathAt, RefAt, Region, RegionAt,
+        RemoteBranchAt, RootAt, StoreAt, Thing,
     };
     use crate::workspace::{WorkspaceContext, WorkweaveMarker};
     use crate::writer::effects::{Unwatched, Watch};
@@ -60,6 +62,7 @@ pub(crate) mod sample {
         Config: Change::Part(OfPart { sides: Between { at: PartAt::Config(_), .. }, .. }),
         Excluded: Change::Part(OfPart { sides: Between { at: PartAt::Excluded(_), .. }, .. }),
         Region: Change::Part(OfPart { sides: Between { at: PartAt::Region(_), .. }, .. }),
+        Folder: Change::Clone(OfClone { is: Is::Folder(_), .. }),
         Clone: Change::Clone(_),
         Linked: Change::Linked(_),
         Bits: Change::Bits(_),
@@ -263,6 +266,7 @@ next = 0
                 .unwrap();
             }
             weave.make_whole_clones(storage);
+            weave.make_folders();
             std::fs::hard_link(weave.dir.join("c/f"), weave.dir.join("second-name")).unwrap();
             std::fs::write(weave.note("changes"), "old").unwrap();
             std::fs::write(weave.note("goes"), "was here").unwrap();
@@ -356,6 +360,28 @@ next = 0
                 }
                 let text = format!("{}\n", slashed(link));
                 std::fs::write(record.join("gitdir"), text).unwrap();
+            }
+        }
+
+        /// The folders at the root that go, one of which has a repository in it.
+        pub(crate) const FOLDERS: [(&'static str, HeldBy); 2] = [
+            ("copied", HeldBy::AnythingInIt),
+            ("scratch", HeldBy::Repositories),
+        ];
+
+        fn make_folders(&self) {
+            for (name, _) in Self::FOLDERS {
+                self.make_output(name, "in");
+            }
+            let own = self.dir.join("scratch/own");
+            std::fs::create_dir(&own).unwrap();
+            git(&own, &["init", "-q", "--template="]);
+        }
+
+        pub(crate) fn at_root(&self, name: &str) -> EntryAt {
+            EntryAt {
+                root: RootAt(self.dir.clone()),
+                name: name.to_owned(),
             }
         }
 
@@ -977,6 +1003,13 @@ next = 0
                         let tool = vec![(bytes("[tool]\n"), bytes("[tool]\n# uv's\nuv = 1\n"))];
                         draft.region(self.region_at("uv"), tool);
                     }
+                    Kind::Folder => {
+                        let now = self.writer().snapshot();
+                        for (name, held_by) in Self::FOLDERS {
+                            let goes = now.folder_that_goes(&self.at_root(name), held_by);
+                            draft.takes_folder_away(goes.unwrap());
+                        }
+                    }
                     Kind::Clone => {
                         let at = |name: &str| CheckoutAt(self.dir.join(name));
                         draft.moves_clone(at("moves"), at("new/owner/moves"));
@@ -1359,9 +1392,11 @@ next = 0
             let from = it.sides.from.as_ref().map(|at| at.0.clone());
             let from = from.or(it.waits.clone()).unwrap();
             let to = it.sides.to.as_ref().map(|at| at.0.clone());
-            let lies = |at: &Path| {
-                let ignored = std::fs::read_to_string(at.join("ignored"));
-                at.join(".git/HEAD").exists() && ignored.is_ok()
+            let lies = |at: &Path| match it.is {
+                Is::Folder(_) => at.join("in/deep/out").is_file(),
+                Is::Clone | Is::CheckoutOf(_) => {
+                    at.join(".git/HEAD").exists() && at.join("ignored").is_file()
+                }
             };
             let is_free = |at: &Path| {
                 let records = below(&at.join(".git/worktrees"));
@@ -1420,7 +1455,7 @@ next = 0
             }
             let side = |change: &Change| {
                 let (now, from, to) = match change {
-                    Change::Clone(it) if it.store.is_some() => return self.side_of_walks(it),
+                    Change::Clone(it) if it.is.store().is_some() => return self.side_of_walks(it),
                     Change::Clone(it) => return self.side_of_clone(it),
                     Change::Linked(it) => return self.side_of_linked(it, None),
                     Change::Bits(it) => {

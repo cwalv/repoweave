@@ -10,6 +10,7 @@ pub mod linked;
 pub mod operation;
 pub mod part;
 pub mod region;
+mod roots;
 pub mod snapshot;
 
 use crate::state_file::OwnFile;
@@ -20,12 +21,12 @@ use crate::vcs::{
 };
 use crate::whose::change::{
     BranchAt, CheckoutAt, ConfigAt, EntryAt, LineAt, PathAt, RecordAt, RefAt, RegionAt,
-    RemoteBranchAt, StoreAt, Thing,
+    RemoteBranchAt, RootAt, StoreAt, Thing,
 };
 use crate::whose::facts::Unread;
 use afterwards::{Act, Afterwards, AtRemote, By, Does, Ground, Sent, Tool};
 use bits::OfBits;
-use clones::{Goes, OfClone};
+use clones::{Goes, GoingFolder, Is, OfClone};
 use linked::{Going, Linking, NewCheckout, OfLinked, On};
 use part::{OfPart, PartAt};
 use region::EitherOf;
@@ -776,7 +777,7 @@ pub struct OfFile {
     /// that is replaced gives its own, as it is by then, to what comes.
     pub(crate) mode: Option<u32>,
     /// Where its root isn't there, that and the folders above it that aren't, the
-    /// outermost first.
+    /// outermost first. Of one that goes, those that go along with it.
     pub(crate) makes: Vec<PathBuf>,
     /// How many of the folders above it, from the nearest on, came with it, or
     /// `None` where that isn't known. Only the writer can tell.
@@ -1100,6 +1101,7 @@ enum Leads<C> {
     Clone(Goes),
     Linked(Linking),
     Bits(CheckoutAt, StoreAt, WriteBit),
+    Root(RootAt),
 }
 
 /// An act without where the branch it is of stands.
@@ -1244,7 +1246,7 @@ impl<C: LeadsTo> Draft<C> {
     pub fn puts_clone(&mut self, waits: PathBuf, to: CheckoutAt) {
         self.leads.push(Leads::Clone(Goes {
             stands: waits,
-            store: None,
+            is: Is::Clone,
             is_new: true,
             outputs: BTreeSet::new(),
             to: Some(to.0),
@@ -1254,7 +1256,7 @@ impl<C: LeadsTo> Draft<C> {
     pub fn moves_clone(&mut self, from: CheckoutAt, to: CheckoutAt) {
         self.leads.push(Leads::Clone(Goes {
             stands: from.0,
-            store: None,
+            is: Is::Clone,
             is_new: false,
             outputs: BTreeSet::new(),
             to: Some(to.0),
@@ -1266,7 +1268,7 @@ impl<C: LeadsTo> Draft<C> {
     pub fn moves_checkout(&mut self, from: CheckoutAt, store: StoreAt, to: CheckoutAt) {
         self.leads.push(Leads::Clone(Goes {
             stands: from.0,
-            store: Some(store),
+            is: Is::CheckoutOf(store),
             is_new: false,
             outputs: BTreeSet::new(),
             to: Some(to.0),
@@ -1279,11 +1281,22 @@ impl<C: LeadsTo> Draft<C> {
     pub fn takes_clone_away(&mut self, from: CheckoutAt, outputs: BTreeSet<String>) {
         self.leads.push(Leads::Clone(Goes {
             stands: from.0,
-            store: None,
+            is: Is::Clone,
             is_new: false,
             outputs,
             to: None,
         }));
+    }
+
+    /// Have the folder go, once [`judge`](crate::whose::judge) has said that it may.
+    pub fn takes_folder_away(&mut self, GoingFolder(goes): GoingFolder) {
+        self.leads.push(Leads::Clone(goes));
+    }
+
+    /// Have the folder of a root go with the last of what the plan takes away in it.
+    /// What else is in it by then stays, and so does the root.
+    pub fn takes_root_away(&mut self, root: RootAt) {
+        self.leads.push(Leads::Root(root));
     }
 
     /// Have a checkout stand where none does, also one whose folder is gone and
@@ -1409,7 +1422,7 @@ fn following<C: LeadsTo>(
         .position(|leads| matches!(leads, Leads::Linked(_) | Leads::Switch(..)));
     let first = first.unwrap_or(leads.len());
     leads.splice(first..first, branches);
-    let mut said = BTreeMap::new();
+    let (mut said, mut roots) = (BTreeMap::new(), BTreeSet::new());
     for leads in leads {
         let (change, stays) = match leads {
             Leads::Ref(at @ RefAt::Head { .. }, _) => {
@@ -1476,6 +1489,10 @@ fn following<C: LeadsTo>(
                 if bits.insert(at.clone(), (store, to)).is_some() {
                     return Ok(Planned::Refused(format!("{at} was given two ends")));
                 }
+                continue;
+            }
+            Leads::Root(RootAt(root)) => {
+                roots.insert(snapshot::folder_named(&root));
                 continue;
             }
             Leads::Clone(goes) => match clones::made(asking, &goes, &linked)? {
@@ -1551,6 +1568,11 @@ fn following<C: LeadsTo>(
         return Ok(Planned::Refused(why));
     }
     in_order(&mut changes);
+    for root in &roots {
+        if let Err(why) = roots::goes_along(root, &mut changes) {
+            return Ok(Planned::Refused(why));
+        }
+    }
     for (asked, by_hand, only_if) in draft.acts {
         match act(asking, asked, by_hand, only_if, &led)? {
             Ok(it) => afterwards.push(it),
@@ -2116,8 +2138,8 @@ fn clash<C: LeadsTo>(
             Change::File(other) => it.has(&other.sides.at.path()),
             Change::Part(other) => it.has(&other.sides.at.file()),
             Change::Clone(other) => {
-                let mut stores = other.store.iter();
-                other.places().any(|at| it.meets(at)) || stores.any(|store| it.has(&store.0))
+                let store = other.is.store();
+                other.places().any(|at| it.meets(at)) || store.is_some_and(|store| it.has(&store.0))
             }
             // Its store may come with the clone, or go with it.
             Change::Linked(other) => {

@@ -4,6 +4,7 @@
 //! back, and is deleted once nothing leads back.
 
 use super::aside::Aside;
+use super::clones::name_in;
 use super::effects::Numbered;
 use super::entry::Entry;
 use super::{disk, Became, Ended, Laid, Piece, Run, Stands, Way};
@@ -52,9 +53,7 @@ fn lies(it: &OfLinked, id: &str) -> PathBuf {
         true => aside.old_texts(),
         false => aside.new_texts(),
     };
-    let beside = aside.dir.parent().unwrap_or(Path::new(""));
-    let at = &it.sides.at.0;
-    folder.join(at.strip_prefix(beside).unwrap_or(at))
+    folder.join(name_in(&aside, &it.sides.at.0))
 }
 
 /// What is still to do for an entry that went on.
@@ -110,16 +109,17 @@ fn is(which: &Which, folder: &Path) -> Result<bool, String> {
 impl Run<'_, '_> {
     /// Where the store of `it` is now: its clone may come in the same run, or go.
     pub(super) fn store_now(&self, it: &OfLinked, id: &str) -> StoreAt {
-        let taken = it.store.0.parent().and_then(|clone| {
-            let lies = Aside::beside(clone, id)
-                .old_texts()
-                .join(clone.file_name()?);
-            Some(StoreAt(crate::git::store_path_in(&lies)))
+        let clone = it.store.0.parent().unwrap_or(Path::new(""));
+        // With a root that goes along it lies beside that.
+        let taken = clone.ancestors().map(|above| {
+            let aside = Aside::beside(above, id);
+            let lies = aside.old_texts().join(name_in(&aside, clone));
+            StoreAt(crate::git::store_path_in(&lies))
         });
-        let places = [Some(&it.store), it.waits_in.as_ref(), taken.as_ref()];
-        let mut places = places.into_iter().flatten();
+        let places = [Some(&it.store), it.waits_in.as_ref()].into_iter();
+        let mut places = places.flatten().cloned().chain(taken);
         let stands = places.find(|store| store.0.is_dir());
-        stands.unwrap_or(&it.store).clone()
+        stands.unwrap_or_else(|| it.store.clone())
     }
 
     pub(super) fn has_a_store(&self, it: &OfLinked, id: &str) -> bool {
