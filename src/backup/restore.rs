@@ -77,16 +77,20 @@ impl Place {
             otherwise.comes_to.insert(path.clone(), comes.clone());
         }
         let (at, bit) = (self.at.clone(), self.bit);
-        if let Some(whole) = &restores.whole {
-            let on = On::None(self.store.clone(), whole.commit.clone());
+        let is_there = |commit: &CommitId| matches!(head, HeadAt::Lone(_)) && *commit == on;
+        let goes_to = restores.whole.as_ref().map(|whole| &whole.commit);
+        if let Some(commit) = goes_to.filter(|commit| !is_there(commit)) {
+            let on = On::None(self.store.clone(), commit.clone());
             draft.switches_otherwise(at, head, on, bit, otherwise);
+        } else if let (false, Some(on)) = (restores.paths.is_empty(), there(&on)) {
+            draft.brings_otherwise(at, head, on, bit, &[], otherwise);
+        }
+        if let Some(whole) = &restores.whole {
             let record = whole.record.clone();
             let record = record.map(|text| Content::Text(Bytes(text)));
             self.keeps_in_private(draft, StateFile::CheckoutRecord, record);
             // Only of what the restore walks away from.
             self.keeps_in_private(draft, StateFile::CheckoutMarker, None);
-        } else if let (false, Some(on)) = (restores.paths.is_empty(), there(&on)) {
-            draft.brings_otherwise(at, head, on, bit, &[], otherwise);
         }
         if let Some(renamed) = &restores.renamed {
             draft.moves(self.restore_point(name, None), None);

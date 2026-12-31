@@ -549,6 +549,7 @@ fn a_restore_onto_a_repository_inside_is_refused_and_deletes_nothing() {
             }
 
             std::fs::remove_dir_all(&nest).unwrap();
+            let _ = std::fs::remove_dir(app.join(file));
             weave.ends(&weave.seat, &one_path);
             assert_eq!(read(&app, file), "kept\n");
         }
@@ -576,16 +577,18 @@ fn a_restore_names_each_file_it_does_not_bring_back_for_a_repository_there() {
     let app = weave.at(APP);
     std::fs::remove_file(app.join("README")).unwrap();
     weave.init(&app.join("README"), true);
-    let mut said = String::new();
+    let mut first = None;
     for how in [&[][..], &["--whole"]] {
         let restore = [&["restore-point", "restore", APP, &point][..], how].concat();
-        said = weave.ends(&weave.seat, &restore);
+        let said = weave.ends(&weave.seat, &restore);
         assert_eq!(read(&app, "other"), "kept\n");
         let left = "left README: a repository of its own stands there";
         assert!(said.contains(left), "{said}");
         assert_eq!(read(&app.join("README"), "z"), "mine\n");
+        first.get_or_insert(said);
     }
-    let (_, made_since) = said.split_once("is kept as restore point ").unwrap();
+    let first = first.unwrap();
+    let (_, made_since) = first.split_once("is kept as restore point ").unwrap();
     let made_since = made_since.split(' ').next().unwrap();
     let restore = ["restore-point", "restore", APP, made_since, "--whole"];
     let said = weave.ends(&weave.seat, &restore);

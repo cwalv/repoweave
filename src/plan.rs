@@ -382,7 +382,8 @@ pub struct Otherwise {
     /// The index comes to have these stages, and the file is as the new commit
     /// has it.
     pub conflicts: BTreeMap<TreePath, Stages>,
-    /// What stands there now. Nothing in it has to be in a commit.
+    /// What stands there now. Nothing in it has to be in a commit. A submodule is
+    /// named by its entry in the index alone, here and in what comes.
     pub taken_up: BTreeMap<TreePath, Stands>,
     /// What comes to stand there, whatever the new commit has: a person's part
     /// is in the file, and in the index too where it's staged. Both texts are
@@ -456,6 +457,11 @@ impl Otherwise {
         if comes_to_be_in_conflict_alone && texts().all(Tracked::is_submodule) {
             let [from, to] = places;
             return Ok([Place::Submodule(from.index().cloned()), to]);
+        }
+        let has_no_file = |of: &Place| matches!(of, Place::Named(Stands { file: None, .. }));
+        let is_a_submodules = texts().next().is_some() && texts().all(Tracked::is_submodule);
+        if is_a_submodules && places.iter().all(has_no_file) {
+            return Ok(places.map(|of| Place::Submodule(of.index().cloned())));
         }
         if texts().any(Tracked::is_submodule) {
             let why = "rwv can't take up a submodule that is ready to commit or in conflict, nor \

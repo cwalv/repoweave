@@ -786,7 +786,9 @@ fn passed_by(
                     "a submodule and a file change places there, and rwv can't restore that yet";
                 return refuse(&path, why);
             }
-            left.insert(path, LeftWhy::Submodule);
+            if recs[0] == recs[1] {
+                left.insert(path, LeftWhy::Submodule);
+            }
         } else if skipped.contains(&path.to_lossy()) {
             left.insert(path, LeftWhy::NotCompared);
         } else if recs
@@ -800,6 +802,19 @@ fn passed_by(
         }
     }
     Ok(left)
+}
+
+/// Has what stands above or below a file that comes go: it's kept, as all that stands.
+fn make_room(now: &State, comes: &mut State) {
+    let is_new =
+        |(path, (mode, _)): &(&TreePath, &Blob)| mode != GITLINK && !now.files.contains_key(*path);
+    let new: BTreeSet<TreePath> = (comes.files.iter().filter(is_new))
+        .map(|(path, _)| path.clone())
+        .collect();
+    let folders: BTreeSet<TreePath> = new.iter().flat_map(TreePath::above).collect();
+    let is_in = |path: &TreePath| path.above().any(|folder| new.contains(&folder));
+    let stays = |path: &TreePath| !folders.contains(path) && !is_in(path);
+    comes.files.retain(|path, _| stays(path));
 }
 
 fn changed_between(from: &State, to: &State) -> BTreeSet<TreePath> {
@@ -849,6 +864,7 @@ pub(super) fn to_restore(
         _ => Files::new(),
     };
     let mut comes = target(dir, what, &held, [&b, &now], [&base, &committed], &standing)?;
+    make_room(&now, &mut comes);
     let unresolved = conflicted_refused(what, &now, &comes);
     if !unresolved.is_empty() {
         return Err(refused(dir, Why::EditsHeld(unresolved), None));
@@ -868,7 +884,6 @@ pub(super) fn to_restore(
     if goes_to.is_some() {
         paths.extend(differing(&committed, &base));
         paths.retain(|path| !left.contains_key(path));
-        paths.retain(|path| !is_a_submodule_of_either(path, [&committed, &base]));
     }
     let ends = |path: TreePath| {
         let ends = [stands_at(dir, &now, &path)?, stands_at(dir, &comes, &path)?];
@@ -907,11 +922,6 @@ pub(super) fn to_restore(
     })
 }
 
-fn is_a_submodule_of_either(path: &TreePath, commits: [&Files; 2]) -> bool {
-    let of = |commit: &&Files| commit.get(path).is_some_and(|(mode, _)| mode == GITLINK);
-    commits.iter().any(of)
-}
-
 /// The record of a checkout that a restore set back to `at`, off the branch that the
 /// restore point was taken on, if it was on one.
 fn set_back(name: &BackupName, tip: &CommitId, at: &CommitId) -> Option<Vec<u8>> {
@@ -948,7 +958,8 @@ fn stands_at(dir: &Path, state: &State, path: &TreePath) -> Result<Stands, VcsEr
             return Err(refused(dir, Why::Unsupported, None))
         }
     };
-    let file = state.files.get(path).map(tracked).map(OnDisk::Recorded);
+    let file = state.files.get(path).filter(|(mode, _)| mode != GITLINK);
+    let file = file.map(tracked).map(OnDisk::Recorded);
     Ok(Stands { index, file })
 }
 
@@ -1419,9 +1430,8 @@ mod tests {
 
         let restores = whole_of(p, &k);
         let paths: Vec<&TreePath> = restores.paths.keys().collect();
-        assert_eq!(paths, [&TreePath::of_text("a")]);
-        let nest = TreePath::of_text("nest");
-        assert_eq!(restores.left, BTreeMap::from([(nest, LeftWhy::Submodule)]));
+        assert_eq!(paths, [&TreePath::of_text("a"), &TreePath::of_text("nest")]);
+        assert_eq!(restores.left, BTreeMap::new());
     }
 
     /// Where the checkout folds case, a path the carry's plan wrote whose

@@ -912,6 +912,6 @@ mod tests {
         let kept = [&["commit-tree", "HEAD^{tree}", "-m", &named][..], &parents].concat();
         let held = read(p, &CommitId::parse(&git(p, &kept)).unwrap()).unwrap();
         assert_eq!(held.plan, None);
-        assert_eq!(blob(p, &held.working, "a"), "edit");
+        assert_eq!(blob(p, &held.working, "a"), "a");
     }
 }

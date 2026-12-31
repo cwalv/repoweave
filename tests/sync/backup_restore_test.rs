@@ -781,3 +781,48 @@ fn a_file_whose_name_is_not_utf8_comes_back_with_the_others() {
     );
     assert!(said.contains(r#"restored "caf\351""#), "{said}");
 }
+
+/// What rwv 0.28.4 wrote into a checkout before it restored there, to the byte but
+/// for the ids and the host.
+const MARKER_OF_0_28_4: &str = r#"{"operation":"restore-restore-point","key":null,"holder":"pid 1795791 host elsewhere\n","since":{"secs_since_epoch":1798743676,"nanos_since_epoch":919469936},"start":{"on":"main","tip":"HEAD"},"intent":{"restore-backup":{"backup":{"name":"POINT","commit":"HELD"},"keep_first":"main/kept-before-restore-0123","kept":"HELD","target":"HELD","whole":{"detach_at":"HEAD","set_back":"main"},"taken_back":null}},"phase":1,"progress":null,"group":null,"group_born":null,"recovering":null,"failed":null}"#;
+
+#[test]
+fn a_restore_that_an_earlier_release_was_cut_short_in_is_ended_by_the_line_it_is_met_with() {
+    let weave = Weave::new();
+    let kept = weave.backup_of_edits();
+    weave.git(&["reset", "-q", "--hard"]);
+    let held = weave.git(&["rev-parse", &format!("refs/rwv/backup/{kept}")]);
+    let head = weave.git(&["rev-parse", "HEAD"]);
+    let marker = MARKER_OF_0_28_4.replace("POINT", &kept);
+    let marker = marker.replace("HELD", &held).replace("HEAD", &head);
+    let marker_at = weave.alpha().join(".git/rwv-marker");
+    std::fs::write(&marker_at, marker).unwrap();
+    weave.write("a.txt", "half of it\n");
+    const LINE: &str = "doctor --fix --abandon-interrupted";
+
+    for met in [
+        &["restore-point", "restore", ALPHA, &kept][..],
+        &["restore-point", "restore", ALPHA, &kept, "--whole"],
+        &["restore-point", "drop", ALPHA, &kept],
+    ] {
+        let said = refused(met, &weave.ws);
+        assert!(said.contains(LINE), "{met:?}: {said}");
+    }
+    let status = describe(&run(&["status"], &weave.ws));
+    assert!(status.contains(LINE), "{status}");
+    assert_eq!(weave.read("a.txt"), "half of it\n");
+
+    let had = weave.backup_names();
+    let line: Vec<&str> = LINE.split(' ').collect();
+    let ended = describe(&run(&line, &weave.ws));
+
+    assert!(!marker_at.exists(), "{ended}");
+    assert_eq!(weave.read("a.txt"), "half of it\n");
+    let now = weave.backup_names();
+    let of_it = now.iter().find(|name| !had.contains(name)).unwrap();
+    let show = ["restore-point", "show", ALPHA, of_it, "--", "a.txt"];
+    weave.git(&["reset", "-q", "--hard"]);
+    assert_eq!(succeed(&show, &weave.ws), "half of it\n");
+    weave.restore(&[&kept]);
+    assert_eq!(weave.read("a.txt"), "working\n");
+}

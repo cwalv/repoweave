@@ -1,6 +1,6 @@
 //! The carry (`bring(BranchTip { Carry })`) as an instance of the kill
 //! bracket: its steps C0 to C10, `recover(Resolve)` by marker phase, the
-//! walk-away `restore_backup(Whole)` under one marker, the hold, and the VCS
+//! walk-away `rwv restore-point restore <K> --whole`, the hold, and the VCS
 //! child a killed rwv leaves running.
 //!
 //! Two planned paths; contents are symbolic; each rwv step is one atomic
@@ -12,6 +12,9 @@
 //! first run refuses when any of them changed since the snapshot, and an
 //! edit landing between that compare and the write of its file is
 //! overwritten, as by any git checkout (`PARITY-WRITE-WINDOW`).
+//!
+//! The walk-away is one step: it is a change that is made whole or not at all,
+//! whatever kills it, and that sees every path again before it writes the first.
 
 use std::collections::BTreeSet;
 
@@ -25,9 +28,7 @@ use crate::tables::{self, Operation};
 pub struct Mutants {
     pub k2_before_c6: bool,
     pub no_group_rule: bool,
-    pub walkaway_marks_planned: bool,
     pub finish_overwrites: bool,
-    pub restore_index_unchecked: bool,
     pub c5_unchecked: bool,
     pub head_lock_unadvised: bool,
     /// C1 writes a new K even where the state it keeps matches a K a
@@ -36,9 +37,6 @@ pub struct Mutants {
     /// A verb meeting a marker or record whose K's restore point ref is gone goes
     /// on without re-creating it.
     pub recover_skips_reanchor: bool,
-    /// An interrupted restore's marker names its restore points by name only, so
-    /// its rerun cannot re-create a restore point ref that is gone.
-    pub restore_names_k_only: bool,
     /// `rwv doctor --fix` leaves the record of a stop the checkout no longer
     /// stands at.
     pub fix_leaves_ended_outside: bool,
@@ -144,15 +142,12 @@ pub enum Phase {
     Written,
     Attaching,
     MovingOn,
-    PuttingBack,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 struct Marker {
-    op: Operation,
     phase: Phase,
     k: u8,
-    keep_first: Option<u8>,
     recovering: bool,
     failed: bool,
 }
@@ -201,13 +196,7 @@ pub enum Pc {
     Print,
     RecoverMarked,
     Recover,
-    WalkKeep,
-    WalkMark,
-    WalkFiles(u8),
-    WalkIndex,
-    WalkHead,
-    WalkRecord,
-    WalkUnmark,
+    Walk,
     Abandon,
     DoctorFix,
 }
@@ -216,7 +205,6 @@ pub enum Pc {
 /// label and every kill point is one of the tables' names.
 pub fn table_step(pc: Pc) -> Option<(Operation, &'static str)> {
     let carry = |n| Some((Operation::Carry, n));
-    let walk = |n| Some((Operation::RestoreBackup, n));
     match pc {
         Pc::C0 => carry("C0"),
         Pc::C1 => carry("C1"),
@@ -230,18 +218,12 @@ pub fn table_step(pc: Pc) -> Option<(Operation, &'static str)> {
         Pc::C8b | Pc::C8bVerify => carry("C8b"),
         Pc::C9 => carry("C9"),
         Pc::C10 => carry("C10"),
-        Pc::WalkKeep => walk("K"),
-        Pc::WalkMark => walk("M"),
-        Pc::WalkFiles(_) => walk("W1"),
-        Pc::WalkIndex => walk("W2"),
-        Pc::WalkHead => walk("W3"),
-        Pc::WalkRecord => walk("R"),
-        Pc::WalkUnmark => walk("U"),
         Pc::Start
         | Pc::NothingToCarry
         | Pc::Print
         | Pc::RecoverMarked
         | Pc::Recover
+        | Pc::Walk
         | Pc::Abandon
         | Pc::DoctorFix => None,
     }
@@ -254,7 +236,6 @@ struct Proc {
     o: Commit,
     plan: Option<Box<Plan>>,
     k: Option<u8>,
-    keep_first: Option<u8>,
     stop: Option<Stop>,
     refused_moved: bool,
     /// Once `read-tree` has compared: the files it will write, and those of
@@ -519,7 +500,6 @@ fn new_proc(verb: Verb, pc: Pc, o: Commit) -> Proc {
         o,
         plan: None,
         k: None,
-        keep_first: None,
         stop: None,
         refused_moved: false,
         c5_due: None,
@@ -586,13 +566,7 @@ fn start(s: &mut S, cfg: &Cfg) -> String {
     let verb = proc(s).verb;
     s.verb_since_unanchor = true;
     if !cfg.mutants.recover_skips_reanchor {
-        let by_name = match s.marker {
-            Some(m) if cfg.mutants.restore_names_k_only && m.op == Operation::RestoreBackup => {
-                m.keep_first.into_iter().chain([m.k]).collect()
-            }
-            _ => BTreeSet::new(),
-        };
-        s.unanchored.retain(|k| by_name.contains(k));
+        s.unanchored.clear();
     }
     if s.child.is_some() && !cfg.mutants.no_group_rule {
         end(s);
@@ -604,13 +578,9 @@ fn start(s: &mut S, cfg: &Cfg) -> String {
     }
     match verb {
         Verb::MergeEditedDrift => match (s.marker, s.record) {
-            (Some(m), _) if m.op == Operation::Carry => {
+            (Some(_), _) => {
                 goto(s, Pc::RecoverMarked);
                 "interrupted carry: recover(Resolve)".into()
-            }
-            (Some(_), _) => {
-                end(s);
-                "refused Interrupted { RestoreBackup }: names rwv restore-point restore".into()
             }
             (None, Some(_)) if ended_outside(s) => {
                 s.record = None;
@@ -658,22 +628,15 @@ fn start(s: &mut S, cfg: &Cfg) -> String {
             }
         },
         Verb::WalkAway => match s.marker {
-            Some(m) if m.op == Operation::RestoreBackup => {
-                let p = proc(s);
-                p.k = Some(m.k);
-                p.keep_first = m.keep_first;
-                p.pc = Pc::RecoverMarked;
-                "interrupted RestoreBackup: the same restore again".into()
-            }
             Some(m) => {
                 proc(s).k = Some(m.k);
-                goto(s, Pc::WalkKeep);
+                goto(s, Pc::Walk);
                 "walk away from an interrupted carry".into()
             }
             None => match s.record {
                 Some(r) => {
                     proc(s).k = Some(r.k);
-                    goto(s, Pc::WalkKeep);
+                    goto(s, Pc::Walk);
                     "walk away from a stopped carry".into()
                 }
                 None => {
@@ -697,11 +660,6 @@ fn recover(s: &mut S) -> String {
     let m = s
         .marker
         .expect("recover runs under the marker it took over");
-    if m.op == Operation::RestoreBackup {
-        goto(s, Pc::WalkFiles(0));
-        return "finish the restore: per path, at keep-first -> K's, at K's -> done, else left"
-            .into();
-    }
     let pl = plan_of(s, m.k);
     {
         let p = proc(s);
@@ -766,12 +724,9 @@ fn recover(s: &mut S) -> String {
             let l = decide_detached(s, &pl);
             format!("stop decided, not recorded: {l}")
         }
-        Phase::Planned
-        | Phase::Writing
-        | Phase::Written
-        | Phase::Attaching
-        | Phase::MovingOn
-        | Phase::PuttingBack => refuse_moved(s),
+        Phase::Planned | Phase::Writing | Phase::Written | Phase::Attaching | Phase::MovingOn => {
+            refuse_moved(s)
+        }
     }
 }
 
@@ -928,10 +883,8 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
         }
         Pc::C2 => {
             s.marker = Some(Marker {
-                op: Operation::Carry,
                 phase: Phase::Planned,
                 k: pr.k.expect("K taken"),
-                keep_first: None,
                 recovering: false,
                 failed: false,
             });
@@ -1030,10 +983,8 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
                 m.phase = Phase::Attaching;
             } else {
                 s.marker = Some(Marker {
-                    op: Operation::Carry,
                     phase: Phase::Attaching,
                     k: pr.k.expect("K named"),
-                    keep_first: None,
                     recovering: false,
                     failed: false,
                 });
@@ -1103,108 +1054,33 @@ fn step(s: &mut S, cfg: &Cfg) -> String {
             "marker records recovering".into()
         }
         Pc::Recover => recover(s),
-        Pc::WalkKeep => {
+        Pc::Walk => {
             s.walkaways += 1;
+            if s.lock || s.head_lock {
+                end(s);
+                return format!("{label}: a lock of git's stands: refused, nothing written");
+            }
             s.backups.push(Backup {
                 f: s.f.clone(),
                 ix: s.ix.clone(),
                 plan: None,
             });
-            proc(s).keep_first = Some((s.backups.len() - 1) as u8);
-            goto(s, Pc::WalkMark);
-            "keep-first restore point".into()
-        }
-        Pc::WalkMark => {
             let k = pr.k.expect("K named");
-            s.marker = Some(if cfg.mutants.walkaway_marks_planned {
-                Marker {
-                    op: Operation::Carry,
-                    phase: Phase::Planned,
-                    k,
-                    keep_first: None,
-                    recovering: false,
-                    failed: false,
-                }
-            } else {
-                Marker {
-                    op: Operation::RestoreBackup,
-                    phase: Phase::PuttingBack,
-                    k,
-                    keep_first: pr.keep_first,
-                    recovering: false,
-                    failed: false,
-                }
-            });
-            goto(s, Pc::WalkFiles(0));
-            "marker PuttingBack".into()
-        }
-        Pc::WalkFiles(i) => {
-            let p = i as usize;
-            let kb = s.backups[pr.k.expect("K named") as usize].clone();
-            let kf = s.backups[pr.keep_first.expect("keep-first taken") as usize].clone();
-            let l = if s.f[p] == kf.f[p] && s.f[p] != kb.f[p] {
-                s.f[p] = kb.f[p].clone();
-                s.rwv_wrote &= !file_bit(p);
-                format!("file {p} := K's {:?}", kb.f[p])
-            } else if s.f[p] == kb.f[p] {
-                format!("file {p} at K's")
-            } else {
-                format!("file {p} changed since keep-first: left")
-            };
-            goto(
-                s,
-                if p + 1 < P {
-                    Pc::WalkFiles(i + 1)
-                } else {
-                    Pc::WalkIndex
-                },
-            );
-            l
-        }
-        Pc::WalkIndex => {
-            if s.lock {
-                if let Some(m) = s.marker.as_mut() {
-                    m.failed = true;
-                }
-                end(s);
-                return format!("{label}: index.lock exists: StepFailed");
-            }
-            let kb = s.backups[pr.k.expect("K named") as usize].clone();
-            let kf = s.backups[pr.keep_first.expect("keep-first taken") as usize].clone();
+            let (o, back) = (plan_of(s, k).o, s.backups[k as usize].clone());
+            (s.f, s.ix) = (back.f, back.ix);
             for p in 0..P {
-                if s.ix[p] == kf.ix[p] || cfg.mutants.restore_index_unchecked {
-                    s.ix[p] = kb.ix[p].clone();
-                    s.rwv_wrote &= !index_bit(p);
-                }
+                s.rwv_wrote &= !(file_bit(p) | index_bit(p));
             }
-            goto(s, Pc::WalkHead);
-            "next-commit entries put back where at keep-first".into()
-        }
-        Pc::WalkHead => {
-            if head_locked(s) {
-                return format!("{label}: {HEAD_LOCKED}");
-            }
-            let o = plan_of(s, pr.k.expect("K named")).o;
             s.head = Head::Detached(o);
             s.files_at = o;
-            goto(s, Pc::WalkRecord);
-            format!("HEAD detached at {o:?}")
-        }
-        Pc::WalkRecord => {
-            let k = pr.k.expect("K named");
-            let o = plan_of(s, k).o;
             s.record = Some(Record {
                 stop: Stop::SetBack,
                 k,
                 at: o,
             });
-            goto(s, Pc::WalkUnmark);
-            "set-back record".into()
-        }
-        Pc::WalkUnmark => {
             s.marker = None;
             end(s);
-            "unmarked".into()
+            format!("what stands kept; all put back as K has it, HEAD detached at {o:?}, set-back record, unmarked")
         }
         Pc::Abandon => {
             if s.marker.is_some() {
@@ -1317,7 +1193,7 @@ fn rwv_moves(s: &S, cfg: &Cfg) -> Vec<(S, String)> {
                 out.push((c, "KILL rwv alone; its git runs on".into()));
             }
         }
-        Pc::C3 | Pc::C8b | Pc::C8bVerify | Pc::NothingToCarry | Pc::WalkHead
+        Pc::C3 | Pc::C8b | Pc::C8bVerify | Pc::NothingToCarry
             if !s.head_lock && writes_head(s, pr) =>
         {
             let mut d = s.clone();
@@ -1325,7 +1201,7 @@ fn rwv_moves(s: &S, cfg: &Cfg) -> Vec<(S, String)> {
             d.proc = None;
             out.push((d, "KILL inside the write of HEAD (HEAD.lock left)".into()));
         }
-        Pc::C6 | Pc::WalkIndex if !s.lock => {
+        Pc::C6 if !s.lock => {
             let mut d = s.clone();
             d.lock = true;
             d.proc = None;
@@ -1333,19 +1209,6 @@ fn rwv_moves(s: &S, cfg: &Cfg) -> Vec<(S, String)> {
                 d,
                 "KILL inside the locked index write (index.lock left)".into(),
             ));
-        }
-        Pc::WalkFiles(i) => {
-            let p = i as usize;
-            let kf = pr.keep_first.map(|x| &s.backups[x as usize]);
-            if kf.is_some_and(|kf| s.f[p] == kf.f[p])
-                && s.f[p] != s.backups[pr.k.expect("K") as usize].f[p]
-            {
-                let mut d = s.clone();
-                d.f[p] = C::Debris;
-                d.rwv_wrote |= file_bit(p);
-                d.proc = None;
-                out.push((d, format!("KILL inside file {p}'s put-back (debris)")));
-            }
         }
         _ => {}
     }
@@ -1360,7 +1223,7 @@ fn rwv_moves(s: &S, cfg: &Cfg) -> Vec<(S, String)> {
 fn writes_head(s: &S, pr: &Proc) -> bool {
     let n = pr.plan.as_ref().map(|pl| pl.n);
     match pr.pc {
-        Pc::C3 | Pc::WalkHead => true,
+        Pc::C3 => true,
         Pc::NothingToCarry => s.head != Head::Attached,
         Pc::C8b => n.is_some_and(|n| s.head != Head::Detached(n)),
         Pc::C8bVerify => n.is_some_and(|n| !(s.b == Some(n) && !s.elsewhere)),
@@ -1374,7 +1237,7 @@ fn operator(s: &S, cfg: &Cfg, advised: bool) -> Vec<(S, String)> {
         let named = s
             .marker
             .into_iter()
-            .flat_map(|m| m.keep_first.into_iter().chain([m.k]))
+            .map(|m| m.k)
             .chain(s.record.map(|r| r.k));
         for k in named {
             if !s.unanchored.contains(&k) {
@@ -1530,10 +1393,8 @@ fn normalize(s: &mut S) {
     let mut live: Vec<u8> = Vec::new();
     for x in [
         s.marker.map(|m| m.k),
-        s.marker.and_then(|m| m.keep_first),
         s.record.map(|r| r.k),
         s.proc.as_ref().and_then(|p| p.k),
-        s.proc.as_ref().and_then(|p| p.keep_first),
     ]
     .into_iter()
     .flatten()
@@ -1562,9 +1423,6 @@ fn normalize(s: &mut S) {
     let re = |x: &mut u8| *x = map[*x as usize];
     if let Some(m) = s.marker.as_mut() {
         re(&mut m.k);
-        if let Some(kf) = m.keep_first.as_mut() {
-            re(kf);
-        }
     }
     if let Some(r) = s.record.as_mut() {
         re(&mut r.k);
@@ -1572,9 +1430,6 @@ fn normalize(s: &mut S) {
     if let Some(p) = s.proc.as_mut() {
         if let Some(k) = p.k.as_mut() {
             re(k);
-        }
-        if let Some(kf) = p.keep_first.as_mut() {
-            re(kf);
         }
     }
 }
@@ -1592,7 +1447,7 @@ fn loss(s: &S) -> Vec<u8> {
 /// written; no component a carry or its walk-away wrote may stand then.
 fn planned_truthful(s: &S) -> bool {
     let Some(m) = s.marker else { return true };
-    s.proc.is_some() || m.op != Operation::Carry || m.phase != Phase::Planned || s.rwv_wrote == 0
+    s.proc.is_some() || m.phase != Phase::Planned || s.rwv_wrote == 0
 }
 
 fn goal(s: &S) -> bool {
@@ -1719,8 +1574,6 @@ impl CarryModel {
                     t,
                     "operator moves what stands in the way elsewhere (advised)".into(),
                 )
-            } else if s.marker.is_some_and(|m| m.op == Operation::RestoreBackup) {
-                run_verb(&s, Verb::WalkAway)
             } else if s.marker.is_some() && moved {
                 moved = false;
                 run_verb(&s, Verb::AbandonInterrupted)
@@ -1997,7 +1850,7 @@ impl Model for CarryModel {
             s.files_at,
             s.b,
             if s.elsewhere { " (elsewhere)" } else { "" },
-            s.marker.map(|m| (m.op, m.phase, m.k, m.recovering, m.failed)),
+            s.marker.map(|m| (m.phase, m.k, m.recovering, m.failed)),
             s.record.map(|r| (r.stop, r.k, r.at)),
             if s.lock { " index.lock" } else { "" },
             if s.head_lock { " HEAD.lock" } else { "" },
@@ -2031,13 +1884,6 @@ pub fn steps_run() -> BTreeSet<(Operation, &'static str)> {
         Pc::Print,
         Pc::RecoverMarked,
         Pc::Recover,
-        Pc::WalkKeep,
-        Pc::WalkMark,
-        Pc::WalkFiles(0),
-        Pc::WalkIndex,
-        Pc::WalkHead,
-        Pc::WalkRecord,
-        Pc::WalkUnmark,
         Pc::Abandon,
         Pc::DoctorFix,
     ];
@@ -2072,12 +1918,9 @@ mod tests {
     #[test]
     fn the_explored_steps_are_the_tables_steps_but_the_unchecked_read() {
         let run = steps_run();
-        for op in [Operation::Carry, Operation::RestoreBackup] {
-            for st in tables::steps(op) {
-                let expected =
-                    st.name != "C5v" && !(op == Operation::RestoreBackup && st.name == "N");
-                assert_eq!(run.contains(&(op, st.name)), expected, "{op:?} {}", st.name);
-            }
+        for st in tables::steps(Operation::Carry) {
+            let is_run = run.contains(&(Operation::Carry, st.name));
+            assert_eq!(is_run, st.name != "C5v", "{}", st.name);
         }
     }
 

@@ -10,15 +10,14 @@
 use rwv_model::explore::{explore, Limits, Outcome};
 use rwv_model::{
     adopt, birth, bracket, carry, checkouts, claim, clear, hold, housekeep, integrate, linked,
-    migrate, one_run, partial_abort, restore, seats, threaded, trash, update, workweave_delete,
+    migrate, one_run, partial_abort, seats, threaded, trash, update, workweave_delete,
 };
 
 const USAGE: &str = "usage:
   rwv-model carry [--concurrent] [--edits N] [--seat N] [--resets N] [--carries N]
                   [--walkaways N] [--kills N] [--shape edits|creates|deletes] [--deletes]
                   [--init0 I] [--init1 I] [--mut-k2-before-c6] [--mut-no-group-rule]
-                  [--mut-walkaway-marks-planned] [--mut-finish-overwrites]
-                  [--mut-restore-index-unchecked] [--mut-c5-unchecked]
+                  [--mut-finish-overwrites] [--mut-c5-unchecked]
                   [--mut-head-lock-unadvised] [--mut-fix-leaves-ended-outside]
                   [--mut-fix-from-elsewhere-releases] [--mut-held-stop-refused] [COMMON]
   rwv-model bracket OPERATION [--concurrent] [--edits N] [--moves N] [--kills N] [--reruns N] [--warrant]
@@ -40,12 +39,6 @@ const USAGE: &str = "usage:
                   [--mut-git-before-handshake] [--mut-other-host-gone] [--mut-group-members-count]
                   [--mut-own-read-lock-test] [--mut-close-without-unlock]
                   [COMMON]
-  rwv-model restore WHAT [--resolve] [--set-aside] [--concurrent] [--edits N] [--moves N] [--kills N]
-                  [--init0 I] [--init1 I] [--mut-files-unchecked] [--mut-index-unchecked]
-                  [--mut-no-keep-first] [--mut-conflicted-unrefused] [--mut-writes-not-compared]
-                  [--mut-no-group-rule] [--mut-recover-ignores-moved] [--mut-rename-despite-left]
-                  [--mut-rename-first] [--mut-rename-unjournaled] [COMMON]
-                  WHAT: working | next-commit | merge | merge-next-commit | whole | whole-detached
   rwv-model integrate OPERATION [--repos N] [--picks N] [--conflicts MASK] [--kills N]
                   [--hand N] [--moves N] [--concurrent] [--carry] [--held] [--mut-recover-continues]
                   [--mut-continue-past-cut-short] [--mut-no-group-rule] [--mut-restore-drops-tip]
@@ -181,14 +174,11 @@ fn carry_cfg(a: &Args) -> Result<carry::Cfg, String> {
         mutants: carry::Mutants {
             k2_before_c6: a.has("--mut-k2-before-c6"),
             no_group_rule: a.has("--mut-no-group-rule"),
-            walkaway_marks_planned: a.has("--mut-walkaway-marks-planned"),
             finish_overwrites: a.has("--mut-finish-overwrites"),
-            restore_index_unchecked: a.has("--mut-restore-index-unchecked"),
             c5_unchecked: a.has("--mut-c5-unchecked"),
             head_lock_unadvised: a.has("--mut-head-lock-unadvised"),
             k_always_new: a.has("--mut-k-always-new"),
             recover_skips_reanchor: a.has("--mut-recover-skips-reanchor"),
-            restore_names_k_only: a.has("--mut-restore-names-k-only"),
             fix_leaves_ended_outside: a.has("--mut-fix-leaves-ended-outside"),
             fix_from_elsewhere_releases: a.has("--mut-fix-from-elsewhere-releases"),
             held_stop_refused: a.has("--mut-held-stop-refused"),
@@ -332,47 +322,6 @@ fn hold_cfg(a: &Args) -> Result<hold::Cfg, String> {
     })
 }
 
-fn restore_cfg(a: &Args) -> Result<restore::Cfg, String> {
-    let what =
-        a.0.get(1)
-            .and_then(|w| restore::What::parse(w, a.has("--resolve")))
-            .ok_or_else(|| "restore wants what it restores".to_string())?;
-    let small = |f: &str, d: u64| a.num(f, d).map(|v| v.min(u8::MAX as u64) as u8);
-    let init = |f: &str| -> Result<Option<usize>, String> {
-        match a.value(f) {
-            None => Ok(None),
-            Some(v) => match v.parse::<usize>() {
-                Ok(i) if i < restore::path_start_count() => Ok(Some(i)),
-                _ => Err(format!(
-                    "{f} takes a number below {}, not {v}",
-                    restore::path_start_count()
-                )),
-            },
-        }
-    };
-    Ok(restore::Cfg {
-        what,
-        set_aside: a.has("--set-aside"),
-        concurrent: a.has("--concurrent"),
-        edits: small("--edits", 1)?,
-        moves: small("--moves", 0)?,
-        kills: small("--kills", 2)?,
-        init: (init("--init0")?, init("--init1")?),
-        mutants: restore::Mutants {
-            files_unchecked: a.has("--mut-files-unchecked"),
-            index_unchecked: a.has("--mut-index-unchecked"),
-            no_keep_first: a.has("--mut-no-keep-first"),
-            conflicted_unrefused: a.has("--mut-conflicted-unrefused"),
-            writes_not_compared: a.has("--mut-writes-not-compared"),
-            no_group_rule: a.has("--mut-no-group-rule"),
-            recover_ignores_moved: a.has("--mut-recover-ignores-moved"),
-            rename_despite_left: a.has("--mut-rename-despite-left"),
-            rename_first: a.has("--mut-rename-first"),
-            rename_unjournaled: a.has("--mut-rename-unjournaled"),
-        },
-    })
-}
-
 fn integrate_cfg(a: &Args) -> Result<integrate::Cfg, String> {
     let op =
         a.0.get(1)
@@ -471,28 +420,6 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             let cfg = hold_cfg(a)?;
             println!("hold {cfg:?}");
             explore(&hold::HoldModel { cfg }, &limits)
-        }
-        Some("restore") => {
-            let cfg = restore_cfg(a)?;
-            println!("restore {cfg:?}");
-            explore(&restore::RestoreModel::new(cfg), &limits)
-        }
-        Some("recovers") => {
-            let cfg = rwv_model::recovers::Cfg {
-                calls: a.num("--calls", 3)? as u8,
-                mutants: rwv_model::recovers::Mutants {
-                    any_key: a.has("--mut-any-key"),
-                    op_finishes_keyless: a.has("--mut-op-finishes-keyless"),
-                    keyless_move_refused: a.has("--mut-keyless-move-refused"),
-                    keyless_commit_refused: a.has("--mut-keyless-commit-refused"),
-                    keyless_any_row: a.has("--mut-keyless-any-row"),
-                    moved_dead_end: a.has("--mut-moved-dead-end"),
-                    wrong_verb_recovers: a.has("--mut-wrong-verb-recovers"),
-                    adopts_standing_key: a.has("--mut-adopts-standing-key"),
-                },
-            };
-            println!("recovers {cfg:?}");
-            explore(&rwv_model::recovers::RecoversModel::new(cfg), &limits)
         }
         Some("integrate") => {
             let cfg = integrate_cfg(a)?;
@@ -711,10 +638,7 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
 /// another's, so this costs the same time and a fraction of the memory.
 fn outcome(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String> {
     let outcome = if a.has("--each-init") {
-        let n = match a.0.first().map(String::as_str) {
-            Some("restore") => restore::path_start_count(),
-            _ => rwv_model::content::initial_edits().len(),
-        };
+        let n = rwv_model::content::initial_edits().len();
         let fixed = |f: &str| -> Result<Vec<usize>, String> {
             match a.value(f) {
                 None => Ok((0..n).collect()),
@@ -886,7 +810,6 @@ const RELEASE: &[&str] = &[
     "bracket set-aside --edits 1 --moves 1 --concurrent --kills 3 --max-states 30000000",
     "checkouts remove --edits 10 --commits 6 --concurrent --kills 10 --max-states 80000000",
     "integrate replay --repos 2 --kills 2 --hand 1 --moves 1 --max-states 30000000",
-    "restore whole --each-init --init1 4 --edits 2 --moves 1 --kills 2 --concurrent",
     "carry --each-init --shape deletes --deletes --edits 1 --kills 1 --max-states 8000000 --jobs 8",
     "carry --each-init --shape creates --deletes --edits 1 --kills 1 --max-states 8000000 --jobs 8",
     "threaded --ops 4 --check-reduction",
@@ -913,17 +836,8 @@ const RELEASE: &[&str] = &[
     "one-run --steps 6 --mut-every-pin-bounds --expect LOSS",
     "one-run --steps 7 --mut-own-forgotten --expect LOSS",
     "one-run --steps 7 --mut-tip-over-give --expect LOSS",
-    "restore whole --edits 1 --moves 1 --kills 1",
-    "restore whole-detached --edits 1 --moves 1 --kills 1",
-    "restore merge --each-init --init1 31 --edits 2 --moves 1 --kills 2 --concurrent",
     "carry --shape deletes --deletes --edits 1 --kills 2 --init0 1 --init1 2 --max-states 8000000",
     "carry --shape creates --deletes --edits 1 --kills 2 --init0 1 --init1 1 --max-states 8000000",
-    "restore working --resolve --edits 1 --moves 1 --kills 1",
-    "restore working --each-init --init1 31 --edits 2 --moves 1 --kills 2 --concurrent",
-    "restore whole --each-init --init1 51 --edits 2 --moves 1 --kills 2 --concurrent",
-    "restore merge --edits 1 --moves 1 --kills 1",
-    "restore working --edits 1 --moves 1 --kills 1",
-    "restore next-commit --resolve --edits 1 --moves 1 --kills 1",
     "integrate replay --kills 4 --hand 3 --moves 2 --max-states 30000000",
     "checkouts create --edits 12 --commits 8 --concurrent --kills 12 --max-states 80000000",
     "checkouts create --placement placed --edits 12 --commits 8 --concurrent --kills 12 --max-states 80000000",
@@ -931,18 +845,11 @@ const RELEASE: &[&str] = &[
     "checkouts create --placement placed-mismatch --edits 3 --commits 2 --concurrent --kills 4 --check-reduction",
     "bracket switch --edits 15 --moves 15 --concurrent --kills 15",
     "bracket rewritten --edits 15 --moves 15 --concurrent --kills 15",
-    "restore next-commit --each-init --init1 31 --edits 2 --moves 1 --kills 2 --concurrent",
     "bracket detach --edits 15 --moves 15 --concurrent --kills 15",
     "bracket advance --edits 15 --moves 15 --concurrent --kills 15",
     "integrate merge --repos 2 --kills 3 --hand 2 --moves 1 --max-states 30000000",
-    "restore next-commit --edits 2 --concurrent --mut-index-unchecked --expect LOSS",
-    "restore next-commit --edits 1 --moves 1 --kills 1",
     "bracket bring-up --edits 15 --moves 15 --concurrent --kills 15",
-    "restore merge-next-commit --edits 1 --moves 1 --kills 1",
-    "restore whole --edits 0 --moves 1 --mut-recover-ignores-moved --expect WRONG-WRITE",
     "carry --edits 1 --mut-finish-overwrites --expect LOSS",
-    "carry --edits 2 --concurrent --init0 0 --init1 0 --mut-restore-index-unchecked --expect LOSS",
-    "restore whole --each-init --init1 54 --edits 2 --moves 1 --kills 2 --concurrent",
     "bracket commit --edits 15 --moves 15 --concurrent --kills 15",
     "linked retire --left other-op --edits 15 --kills 15 --concurrent",
     "carry --edits 1 --concurrent --mut-no-group-rule --expect RACE",
@@ -958,14 +865,10 @@ const RELEASE: &[&str] = &[
     "threaded --ops 1 --no-reread --expect SPURIOUS-REFUSAL",
     "carry --edits 1 --concurrent --mut-c5-unchecked --expect LOSS",
     "carry --edits 2 --concurrent --init0 0 --init1 0 --mut-k2-before-c6 --expect LOSS",
-    "restore working --edits 0 --concurrent --mut-no-group-rule --expect RACE",
-    "carry --edits 0 --mut-walkaway-marks-planned --expect PLANNED-UNTRUTHFUL",
     "linked mixed --left other-op --edits 15 --kills 15 --concurrent",
     "linked mixed --left unkeyed --edits 15 --kills 15 --concurrent",
     "integrate copy --kills 2 --hand 2 --moves 1 --concurrent --max-states 30000000",
     "linked mixed --left nothing --edits 15 --kills 15 --concurrent",
-    "restore working --edits 1 --concurrent --mut-files-unchecked --expect LOSS",
-    "restore next-commit --edits 0 --mut-conflicted-unrefused --expect MARKERS-UNSEEN",
     "integrate replay --kills 2 --hand 1 --mut-rewrite-over-commits --expect LOSS",
     "seats --ops 4",
     "linked align --left other-op --edits 15 --kills 15 --concurrent",
@@ -990,24 +893,11 @@ const RELEASE: &[&str] = &[
     "linked align --placement placed-mismatch --left unkeyed --edits 15 --kills 15 --concurrent",
     "linked mixed --placement placed-mismatch --left unkeyed --edits 15 --kills 15 --concurrent",
     "linked mixed --placement placed-mismatch --left other-op --edits 15 --kills 15 --concurrent",
-    "restore working --edits 0 --mut-writes-not-compared --expect LOSS",
     "integrate replay --kills 1 --hand 1 --mut-fold-missing-as-dropped --expect RECORD-UNTRUTHFUL",
     "integrate replay --kills 0 --hand 1 --mut-fold-added-as-complete --expect RECORD-UNTRUTHFUL",
     "integrate replay --kills 2 --hand 0 --mut-recover-writes-brought --expect RECORD-UNTRUTHFUL",
     "integrate replay --kills 1 --hand 0 --mut-restore-drops-tip --expect LOSS",
     "integrate copy --kills 1 --hand 0 --mut-cancel-unkept --expect LOSS",
-    "restore working --edits 0 --mut-no-keep-first --expect LOSS",
-    "restore working --set-aside --edits 1 --moves 1 --kills 1",
-    "restore working --set-aside --edits 1 --kills 1 --concurrent",
-    "restore merge --set-aside --edits 1 --moves 1 --kills 1",
-    "restore merge --set-aside --edits 1 --kills 1 --concurrent",
-    "restore next-commit --set-aside --edits 1 --moves 1 --kills 1",
-    "restore next-commit --set-aside --edits 1 --kills 1 --concurrent",
-    "restore merge-next-commit --set-aside --edits 1 --moves 1 --kills 1",
-    "restore merge-next-commit --set-aside --edits 1 --kills 1 --concurrent",
-    "restore working --set-aside --edits 0 --kills 0 --mut-rename-first --expect WRONG-WRITE",
-    "restore working --set-aside --edits 0 --kills 0 --mut-rename-despite-left --expect WRONG-WRITE",
-    "restore working --set-aside --edits 0 --kills 1 --mut-rename-unjournaled --expect RECORD-UNTRUTHFUL",
     "recovers --calls 4",
     "recovers --calls 2 --mut-moved-dead-end --expect RECOVERY-FAILS",
     "recovers --calls 1 --mut-wrong-verb-recovers --expect WRONG-WRITE",
@@ -1031,7 +921,6 @@ const RELEASE: &[&str] = &[
     "partial-abort --targets 3 --kills 0 --holds 0 --mut-busy-blocks-all --expect WRONG-WRITE",
     "partial-abort --targets 3 --kills 0 --holds 0 --mut-drop-after-partial --expect WRONG-WRITE",
     "carry --init0 0 --init1 0 --edits 0 --kills 1 --unanchors 1 --mut-recover-skips-reanchor --expect WRONG-WRITE",
-    "carry --init0 0 --init1 0 --edits 1 --kills 2 --walkaways 1 --unanchors 1 --mut-restore-names-k-only --expect WRONG-WRITE",
     "carry --init0 0 --init1 0 --edits 0 --resets 1 --mut-fix-leaves-ended-outside --expect RECOVERY-FAILS",
     "carry --init0 0 --init1 0 --edits 1 --seat 1 --concurrent --kills 0 --mut-held-stop-refused --expect RECOVERY-FAILS",
     "carry --each-init --edits 1 --resets 1 --kills 1 --mut-fix-from-elsewhere-releases --max-states 8000000 --jobs 8",
@@ -1085,7 +974,6 @@ const RELEASE: &[&str] = &[
     "bracket bring-up --edits 1 --concurrent --mut-finish-overwrites --expect LOSS",
     "bracket advance --edits 1 --concurrent --mut-no-group-rule --expect RACE",
     "bracket advance --edits 1 --moves 1 --mut-recover-ignores-moved --expect WRONG-WRITE",
-    "restore working --edits 0 --concurrent --mut-no-group-rule --check-reduction",
     "bracket set-aside --edits 0 --moves 0 --kills 1 --mut-backup-unkeyed --expect DUPLICATE-BACKUP",
     "bracket advance --warrant --edits 0 --moves 0 --kills 0 --mut-warrant-unkept --expect LOSS",
     "bracket advance --warrant --edits 15 --moves 15 --kills 15 --concurrent",
@@ -1172,7 +1060,6 @@ const SMOKE: &[&str] = &[
     "carry --edits 2 --concurrent --init0 0 --init1 0 --mut-k2-before-c6 --expect LOSS",
     "bracket bring-up --edits 1 --concurrent",
     "checkouts remove --consent --concurrent",
-    "restore whole --edits 1 --init0 30 --init1 51 --concurrent",
     "integrate replay --repos 2 --picks 1 --kills 1 --hand 1",
     "seats --ops 2",
     "one-run --steps 5",

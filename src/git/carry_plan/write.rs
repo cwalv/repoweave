@@ -34,7 +34,6 @@ pub(in crate::git) enum Phase {
     Written,
     Attaching,
     MovingOn { stands: String, to: String },
-    PuttingBack,
 }
 
 pub(in crate::git) use crate::git::backup::BackupRef;
@@ -634,8 +633,7 @@ pub(in crate::git) fn finish(
         | Phase::Writing { .. }
         | Phase::Written
         | Phase::Attaching
-        | Phase::MovingOn { .. }
-        | Phase::PuttingBack => return Ok(Finished::Moved),
+        | Phase::MovingOn { .. } => return Ok(Finished::Moved),
     };
     match next {
         Next::Ended(ended) => Ok(Finished::Ended(ended)),
@@ -1733,7 +1731,6 @@ mod tests {
             Phase::Written => "written",
             Phase::Attaching => "attaching",
             Phase::MovingOn { .. } => "moving-on",
-            Phase::PuttingBack => "putting-back",
         }
     }
 
@@ -2402,7 +2399,6 @@ mod model_link {
             Phase::Written => model::Phase::Written,
             Phase::Attaching => model::Phase::Attaching,
             Phase::MovingOn { .. } => model::Phase::MovingOn,
-            Phase::PuttingBack => model::Phase::PuttingBack,
         }
     }
 
@@ -2419,7 +2415,6 @@ mod model_link {
                 stands: String::new(),
                 to: String::new(),
             },
-            model::Phase::PuttingBack => Phase::PuttingBack,
         }
     }
 
@@ -2455,7 +2450,6 @@ mod model_link {
             model::Phase::Written,
             model::Phase::Attaching,
             model::Phase::MovingOn,
-            model::Phase::PuttingBack,
         ] {
             assert_eq!(model_phase(&code_phase(p)), p);
         }

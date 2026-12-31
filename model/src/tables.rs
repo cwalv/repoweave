@@ -18,13 +18,12 @@ pub enum Operation {
     Copy,
     Resume,
     Restore,
-    RestoreBackup,
     CreateCheckout,
     RemoveCheckout,
 }
 
 impl Operation {
-    pub const ALL: [Operation; 16] = [
+    pub const ALL: [Operation; 15] = [
         Operation::BringUp,
         Operation::Advance,
         Operation::Rewritten,
@@ -38,7 +37,6 @@ impl Operation {
         Operation::Copy,
         Operation::Resume,
         Operation::Restore,
-        Operation::RestoreBackup,
         Operation::CreateCheckout,
         Operation::RemoveCheckout,
     ];
@@ -55,7 +53,6 @@ impl Operation {
             | Operation::SetAside
             | Operation::Carry
             | Operation::Commit
-            | Operation::RestoreBackup
             | Operation::CreateCheckout
             | Operation::RemoveCheckout
             | Operation::Replay
@@ -183,16 +180,6 @@ const RESTORE: &[Step] = &[
     RESULT_UNMARK[0],
     RESULT_UNMARK[1],
 ];
-const RESTORE_BACKUP: &[Step] = &[
-    at("K", "restorebackup-kept"),
-    at("M", "restorebackup-marked"),
-    at("W1", "restorebackup-files"),
-    at("W2", "restorebackup-index"),
-    at("N", "restorebackup-renamed"),
-    at("W3", "restorebackup-head"),
-    at("R", "restorebackup-recorded"),
-    unpaused("U"),
-];
 const CREATE_CHECKOUT: &[Step] = &[
     at("M", "create-marked"),
     at("W1", "create-added"),
@@ -224,7 +211,6 @@ pub fn steps(op: Operation) -> &'static [Step] {
         Operation::Replay | Operation::Merge | Operation::Copy => INTEGRATE,
         Operation::Resume => RESUME,
         Operation::Restore => RESTORE,
-        Operation::RestoreBackup => RESTORE_BACKUP,
         Operation::CreateCheckout => CREATE_CHECKOUT,
         Operation::RemoveCheckout => REMOVE_CHECKOUT,
     }

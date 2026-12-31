@@ -543,8 +543,8 @@ mod model_link {
     use rwv_model::carry::Stop;
     use rwv_model::tables::Operation as ModelOperation;
 
-    fn model_operation(o: Operation) -> ModelOperation {
-        match o {
+    fn model_operation(o: Operation) -> Option<ModelOperation> {
+        Some(match o {
             Operation::BringUp => ModelOperation::BringUp,
             Operation::Advance => ModelOperation::Advance,
             Operation::Rewritten => ModelOperation::Rewritten,
@@ -558,10 +558,11 @@ mod model_link {
             Operation::Copy => ModelOperation::Copy,
             Operation::Resume => ModelOperation::Resume,
             Operation::Restore => ModelOperation::Restore,
-            Operation::RestoreBackup => ModelOperation::RestoreBackup,
+            // No verb writes it any more, so no model explores it.
+            Operation::RestoreBackup => return None,
             Operation::CreateCheckout => ModelOperation::CreateCheckout,
             Operation::RemoveCheckout => ModelOperation::RemoveCheckout,
-        }
+        })
     }
 
     fn code_operation(o: ModelOperation) -> Operation {
@@ -579,7 +580,6 @@ mod model_link {
             ModelOperation::Copy => Operation::Copy,
             ModelOperation::Resume => Operation::Resume,
             ModelOperation::Restore => Operation::Restore,
-            ModelOperation::RestoreBackup => Operation::RestoreBackup,
             ModelOperation::CreateCheckout => Operation::CreateCheckout,
             ModelOperation::RemoveCheckout => Operation::RemoveCheckout,
         }
@@ -610,10 +610,10 @@ mod model_link {
     #[test]
     fn every_operation_and_hold_maps_one_to_one_onto_the_models() {
         for o in ModelOperation::ALL {
-            assert_eq!(model_operation(code_operation(o)), o);
+            assert_eq!(model_operation(code_operation(o)), Some(o));
         }
         for o in Operation::ALL {
-            assert_eq!(code_operation(model_operation(o)), o);
+            assert!(model_operation(o).is_none_or(|model| code_operation(model) == o));
         }
         for s in [
             Stop::Done,

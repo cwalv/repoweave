@@ -20,7 +20,6 @@ pub mod migrate;
 pub mod one_run;
 pub mod partial_abort;
 pub mod recovers;
-pub mod restore;
 pub mod seats;
 pub mod tables;
 pub mod threaded;
