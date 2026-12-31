@@ -189,7 +189,8 @@ pub(crate) mod sample {
     pub(crate) const CRLF: &str = "crlf";
 
     /// Has a line for each file that its workweave's checkout leaves out, and before
-    /// it whether that is so before the sample, "0", or after it, "1".
+    /// it when that is so: before the sample, "0", after it, "1", or once the next
+    /// command brought the checkout on to one more commit, "next".
     pub(crate) const LEFT_OUT: &str = "left-out";
 
     const MANIFEST: &str = "\
@@ -510,9 +511,15 @@ next = 0
         }
 
         fn leaves_out(&self, path: &TreePath, n: usize) -> bool {
-            let all = std::fs::read_to_string(self.dir.join(LEFT_OUT));
-            let all = all.unwrap_or_default();
-            all.lines().any(|line| line == format!("{n} {path}"))
+            let Ok(all) = std::fs::read_to_string(self.dir.join(LEFT_OUT)) else {
+                return false;
+            };
+            let tip = git(&self.member().0, &["rev-parse", "HEAD"]);
+            let is_on = |name| self.commit("a", name).as_str() == tip;
+            let is_next = ["next-before", "next-after"].into_iter().any(is_on);
+            all.lines().any(|line| {
+                line == format!("{n} {path}") || is_next && line == format!("next {path}")
+            })
         }
 
         /// Of the paths of `it` that the index has, whether just those left out are

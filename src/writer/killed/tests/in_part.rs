@@ -21,7 +21,7 @@ mod tests {
                     true => {
                         git(&member, &[&rules[..], &["!/changes"]].concat());
                         std::fs::write(member.join("changes"), "old\n").unwrap();
-                        left_out += "1 changes\n";
+                        left_out += "1 changes\nnext changes\n";
                     }
                 }
                 assert!(!member.join("stays").exists() && !member.join("goes").exists());
