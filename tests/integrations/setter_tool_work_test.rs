@@ -141,7 +141,8 @@ impl Weave {
         std::fs::write(file, was + text).unwrap();
     }
 
-    /// How many entries the project's store keeps, one of each plan that rwv wrote.
+    /// How many entries the project's store keeps, one of each plan that changed
+    /// something in a store.
     fn entries(&self) -> usize {
         let log = self.project().join(".git/logs/refs/rwv/entries/log");
         let log = std::fs::read_to_string(log).unwrap_or_default();
@@ -212,10 +213,11 @@ fn is_one_entry_for_each_role(weave: &Weave) {
 
 #[test]
 fn a_change_to_what_cargo_reads_starts_it() {
-    for (args, starts) in [
-        (TO_REFERENCE, "cargo fetch"),
-        (LOCKED, "cargo fetch --locked"),
-        (SHOWS_THE_CONFIG, "cargo fetch"),
+    // What the plan after the tool changes in a store is the lock's commit, if any.
+    for (args, starts, kept) in [
+        (TO_REFERENCE, "cargo fetch", 2),
+        (LOCKED, "cargo fetch --locked", 1),
+        (SHOWS_THE_CONFIG, "cargo fetch", 1),
     ] {
         let weave = Weave::with_a_config();
         let entries = weave.entries();
@@ -223,7 +225,8 @@ fn a_change_to_what_cargo_reads_starts_it() {
         let said = weave.done(args);
 
         assert_eq!(weave.starts(), [starts], "{args:?}: {said}");
-        assert_eq!(weave.entries(), entries + 2, "{args:?}: {said}");
+        assert_eq!(weave.entries(), entries + kept, "{args:?}: {said}");
+        assert_eq!(weave.stale(), Vec::<String>::new(), "{args:?}");
         assert_eq!(weave.git(&["status", "--porcelain"]), "", "{said}");
     }
 }
