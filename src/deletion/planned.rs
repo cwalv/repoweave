@@ -16,7 +16,7 @@ use crate::vcs::{
 use crate::views::Views;
 use crate::whose::change::{BranchAt, ConfigAt, RefAt, RemoteBranchAt, StoreAt, Thing};
 use crate::whose::removal::{store_at, Asked, Judged, Removal, Said};
-use crate::workspace::{project_dir, spelled_here, WeaveRoot};
+use crate::workspace::{project_dir, spelled_here};
 use crate::workweave_index::IndexHeld;
 use crate::writer::afterwards::Did;
 use crate::writer::{Became, Ended, Typed};
@@ -738,10 +738,6 @@ fn written<T>(
     args: Vec<String>,
     look: &dyn Fn(&Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T>,
 ) -> anyhow::Result<(T, Option<Ended>)> {
-    let vcs = project_vcs();
-    let root = WeaveRoot::of(primary);
-    let held = IndexHeld::from_now(primary, project)?;
-    let writer = crate::open_entries::writer(root, vcs.as_ref(), &held);
     let typed = Typed {
         verb: "branch delete".to_owned(),
         args,
@@ -750,7 +746,9 @@ fn written<T>(
         takes_back: None,
         goes_on_from: None,
     };
-    let written = crate::setter::written(&writer, &typed, look)?;
+    let look =
+        |_: &IndexHeld, asking: &Snapshot<'_>, draft: &mut Draft<Commit>| look(asking, draft);
+    let written = IndexHeld::written(primary, project, &typed, &look)?;
     Ok((written.came, written.ended))
 }
 

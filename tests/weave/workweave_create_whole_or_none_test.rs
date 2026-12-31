@@ -303,6 +303,38 @@ fn a_post_checkout_can_run_an_rwv_that_changes_the_workweaves() {
     assert!(both, "{index}\n{said}");
 }
 
+/// The files of each of two members are written only once the other's are being.
+#[cfg(unix)]
+#[test]
+fn the_checkouts_of_several_members_are_laid_side_by_side() {
+    let weave = Weave::new();
+    let place = weave.of.workspace.parent().unwrap();
+    for (own, other) in [(APP, LIB), (LIB, APP)] {
+        let clone = weave.store(own);
+        std::fs::write(clone.join(".gitattributes"), "filtered filter=waits\n").unwrap();
+        std::fs::write(clone.join("filtered"), "text\n").unwrap();
+        common::git_in(&clone, &["add", "-A"]);
+        common::git_in(&clone, &["commit", "-qm", "a filtered file"]);
+        let [here, there] = [own, other].map(|repo| place.join(repo.replace('/', "-")));
+        let smudge = format!(
+            "touch '{}'; for _ in $(seq 200); do [ -e '{}' ] && exec cat; sleep 0.1; done; exit 1",
+            here.display(),
+            there.display()
+        );
+        let set = |key: &str, to: &str| {
+            common::git_in(&clone, &["config", &format!("filter.waits.{key}"), to])
+        };
+        set("smudge", &smudge);
+        set("clean", "cat");
+        set("required", "true");
+    }
+    succeed(&["lock", "--commit"], &weave.of.workspace);
+
+    succeed(&CREATE, &weave.of.workspace);
+
+    weave.assert_whole("seat");
+}
+
 /// Written while the files of the new checkouts are, by a filter of `lib`'s: the
 /// create has looked by then. It looks again, since the records moved too.
 #[cfg(unix)]

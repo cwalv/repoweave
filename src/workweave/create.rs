@@ -607,7 +607,7 @@ impl<'a> Making<'a> {
             came: recorded,
             ended,
             goes_on,
-        } = in_the_index(self.primary_root, self.project, &typed, &look)?;
+        } = IndexHeld::written(self.primary_root, self.project, &typed, &look)?;
         // The texts of commits that were read are forgotten with the last handle.
         let _its_texts = views.store_handle(vcs, &project)?;
         views.may_have_moved(&project);
@@ -1173,24 +1173,7 @@ pub(super) fn takes_up(
             index.records(marker.name(), CanonicalPath::of(root), parent);
         })
     };
-    in_the_index(primary_root, project, &typed, &look).map(|_| ())
-}
-
-type InTheIndex<'l, T> =
-    dyn Fn(&IndexHeld, &Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T> + 'l;
-
-/// Write what `look` plans, the index among it. This is the one place that claims
-/// the index.
-fn in_the_index<T>(
-    primary_root: &Path,
-    project: &ProjectName,
-    typed: &Typed,
-    look: &InTheIndex<'_, T>,
-) -> anyhow::Result<Written<T>> {
-    let (vcs, root) = (project_vcs(), WeaveRoot::of(primary_root));
-    let held = IndexHeld::from_now(primary_root, project)?;
-    let writer = crate::open_entries::writer(root, vcs.as_ref(), &held);
-    crate::setter::written(&writer, typed, &|asking, draft| look(&held, asking, draft))
+    IndexHeld::written(primary_root, project, &typed, &look).map(|_| ())
 }
 
 /// One line for all members, or none where nobody could say how their files came.

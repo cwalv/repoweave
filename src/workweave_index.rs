@@ -44,12 +44,14 @@ use crate::path_spelling::CanonicalPath;
 use crate::plan::snapshot::{Seen, Snapshot};
 use crate::plan::{Bytes, Commit, Content, Draft, FileAt};
 use crate::refusal::RefusalKind;
+use crate::setter::Written;
 use crate::state_file::{StateFile, StatePath};
 use crate::vcs::project_vcs;
 use crate::whose::change::CheckoutAt;
 use crate::whose::facts::Stands;
-use crate::workspace::project_dir;
+use crate::workspace::{project_dir, WeaveRoot};
 use crate::writer::effects::Watch;
+use crate::writer::Typed;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -564,42 +566,6 @@ impl IndexClaim {
         crate::durable_file::after_release(outcome, released)
     }
 
-    /// Have `draft` write the index as `edit` leaves it.
-    pub(crate) fn leads(
-        &self,
-        asking: &Snapshot<'_>,
-        draft: &mut Draft<Commit>,
-        edit: &dyn Fn(&mut WorkweaveIndex),
-    ) -> anyhow::Result<()> {
-        let path = StateFile::WorkweaveIndex.in_dir(&self.store);
-        let own = path.clone().only_rwv_writes();
-        let at = FileAt::Own(own.expect("nobody but rwv writes the workweave index"));
-        let text = asking.judged(&|asked| match asked.text(&at) {
-            Seen::Is(text) => Ok(text.map(<[u8]>::to_vec)),
-            Seen::Cannot(why) => {
-                let unread = anyhow::Error::new(std::io::Error::other(why));
-                Err(unread.context(format!("failed to read {path}")))
-            }
-            Seen::NotYet => Ok(None),
-        })?;
-        let mut index = match &text {
-            Some(text) => {
-                let text =
-                    std::str::from_utf8(text).with_context(|| format!("failed to read {path}"))?;
-                parsed(&self.primary_root, &self.project, &path, text)?
-            }
-            None => WorkweaveIndex::default(),
-        };
-        edit(&mut index);
-        let new = serde_json::to_string_pretty(&index)
-            .context("failed to serialize workweave index")?
-            .into_bytes();
-        if text.as_deref() != Some(new.as_slice()) {
-            draft.writes(at, Some(Content::Text(Bytes(new))));
-        }
-        Ok(())
-    }
-
     fn acquire(primary_root: &Path, project: &ProjectName) -> anyhow::Result<Self> {
         let Some(store) = store_dir(primary_root, project) else {
             return Err(no_store(primary_root, project, "claim the workweave index"));
@@ -640,12 +606,21 @@ impl IndexClaim {
 pub(crate) struct IndexHeld(RefCell<Option<IndexClaim>>);
 
 impl IndexHeld {
-    pub(crate) fn from_now(primary_root: &Path, project: &ProjectName) -> anyhow::Result<Self> {
+    /// Write what `look` plans, claimed from before it looks.
+    pub(crate) fn written<T>(
+        primary_root: &Path,
+        project: &ProjectName,
+        typed: &Typed,
+        look: &dyn Fn(&Self, &Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T>,
+    ) -> anyhow::Result<Written<T>> {
         let claim = IndexClaim::acquire(primary_root, project)?;
-        Ok(Self(RefCell::new(Some(claim))))
+        let (vcs, held) = (project_vcs(), Self(RefCell::new(Some(claim))));
+        let root = WeaveRoot::of(primary_root);
+        let writer = crate::open_entries::writer(root, vcs.as_ref(), &held);
+        crate::setter::written(&writer, typed, &|asking, draft| look(&held, asking, draft))
     }
 
-    /// [`IndexClaim::leads`], while the writer looks.
+    /// Have `draft` write the index as `edit` leaves it.
     pub(crate) fn leads(
         &self,
         asking: &Snapshot<'_>,
@@ -654,7 +629,33 @@ impl IndexHeld {
     ) -> anyhow::Result<()> {
         let claim = self.0.borrow();
         let claim = claim.as_ref().expect("it is held while the writer looks");
-        claim.leads(asking, draft, edit)
+        let path = StateFile::WorkweaveIndex.in_dir(&claim.store);
+        let own = path.clone().only_rwv_writes();
+        let at = FileAt::Own(own.expect("nobody but rwv writes the workweave index"));
+        let text = asking.judged(&|asked| match asked.text(&at) {
+            Seen::Is(text) => Ok(text.map(<[u8]>::to_vec)),
+            Seen::Cannot(why) => {
+                let unread = anyhow::Error::new(std::io::Error::other(why));
+                Err(unread.context(format!("failed to read {path}")))
+            }
+            Seen::NotYet => Ok(None),
+        })?;
+        let mut index = match &text {
+            Some(text) => {
+                let text =
+                    std::str::from_utf8(text).with_context(|| format!("failed to read {path}"))?;
+                parsed(&claim.primary_root, &claim.project, &path, text)?
+            }
+            None => WorkweaveIndex::default(),
+        };
+        edit(&mut index);
+        let new = serde_json::to_string_pretty(&index)
+            .context("failed to serialize workweave index")?
+            .into_bytes();
+        if text.as_deref() != Some(new.as_slice()) {
+            draft.writes(at, Some(Content::Text(Bytes(new))));
+        }
+        Ok(())
     }
 }
 
@@ -662,6 +663,10 @@ impl Watch for IndexHeld {
     fn before(&self, _: usize, _: &str, _: &[u32]) {}
 
     fn after(&self, _: usize) {}
+
+    fn sees_each(&self) -> bool {
+        false
+    }
 
     fn let_go(&self) {
         self.0.take();
@@ -730,43 +735,27 @@ pub fn read_for_edit(claim: &IndexClaim) -> anyhow::Result<Option<WorkweaveIndex
 /// index file if it did not exist, as a plan the writer writes.
 ///
 /// The recorded entries are preserved, and the recorded basedir is returned.
-/// The index's claim is held while it is written, since the other writers of
-/// the index take it and know nothing of the writer.
 pub fn set_basedir(
     primary_root: &Path,
     project: &ProjectName,
     basedir: CanonicalPath,
 ) -> anyhow::Result<CanonicalPath> {
-    IndexClaim::hold(primary_root, project, |claim| {
-        let vcs = project_vcs();
-        let vcs = vcs.as_ref();
-        let store = crate::whose::removal::store_at(vcs, &project_dir(primary_root, project))?;
-        let kept_in = store.ok_or_else(|| {
-            no_store(
-                primary_root,
-                project,
-                "record the default workweave directory",
-            )
-        })?;
-        let writer = crate::open_entries::writer(
-            crate::workspace::WeaveRoot::of(primary_root),
-            vcs,
-            &crate::writer::effects::Unwatched,
-        );
-        let typed = crate::writer::Typed {
-            verb: "workweave set-default-create-basedir".to_owned(),
-            args: vec![basedir.as_path().display().to_string()],
-            workspace: primary_root.to_path_buf(),
-            kept_in,
-            takes_back: None,
-            goes_on_from: None,
-        };
-        let plan = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
-            claim.leads(asking, draft, &|index| {
-                index.basedir = Some(basedir.clone())
-            })
-        };
-        crate::setter::written(&writer, &typed, &plan).map(|_| ())
+    let vcs = project_vcs();
+    let home = project_dir(primary_root, project);
+    let kept_in = crate::whose::removal::store_at(vcs.as_ref(), &home)?;
+    let doing = "record the default workweave directory";
+    let typed = Typed {
+        verb: "workweave set-default-create-basedir".to_owned(),
+        args: vec![basedir.as_path().display().to_string()],
+        workspace: primary_root.to_path_buf(),
+        kept_in: kept_in.ok_or_else(|| no_store(primary_root, project, doing))?,
+        takes_back: None,
+        goes_on_from: None,
+    };
+    IndexHeld::written(primary_root, project, &typed, &|held, asking, draft| {
+        held.leads(asking, draft, &|index| {
+            index.basedir = Some(basedir.clone())
+        })
     })?;
     Ok(basedir)
 }
