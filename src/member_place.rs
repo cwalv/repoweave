@@ -14,7 +14,7 @@ use crate::views::Views;
 use crate::whose::change::CheckoutAt;
 use crate::workspace::WorkspaceContext;
 use anyhow::Context;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -41,6 +41,8 @@ pub fn run_place(repo: &str, ctx: &WorkspaceContext, opts: ActivateOptions) -> a
     let file = Manifest::from_path(&manifest)
         .with_context(|| format!("failed to load manifest at {}", manifest.display()))?;
     let typed = (VERB, &[from.as_str()][..]);
+    let last = RefCell::new(None);
+    let judged = Cell::new(None);
     if file.contains_repo(from) {
         let declared = Declared {
             committed: None,
@@ -57,10 +59,13 @@ pub fn run_place(repo: &str, ctx: &WorkspaceContext, opts: ActivateOptions) -> a
             }
             return Ok(());
         }
+        judged.set(Some((declared.file, placing)));
     }
-    let last = RefCell::new(None);
     let placed = crate::setter::set_with_tools(ctx, typed, opts, &|declared| {
-        let placing = Placing::judged(ctx, declared, from)?;
+        let placing = match judged.take() {
+            Some((of, placing)) if of.declares_same(&declared.file) => placing,
+            _ => Placing::judged(ctx, declared, from)?,
+        };
         let (to, moves) = (placing.to.clone(), placing.moves.clone());
         last.replace(Some(placing));
         let lock_to = to.clone();

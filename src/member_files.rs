@@ -96,17 +96,32 @@ impl ReadsFiles for InOneLook<'_> {
     }
 }
 
-/// A member whose folder a plan puts in its place, and where it stands until then.
+/// A member whose folder a plan puts in its place, where nothing stands until then,
+/// and where it stands now.
 #[derive(Clone)]
 pub(crate) struct Coming {
-    place: PathBuf,
+    /// Its place as the weave spells it, and as its links lead there.
+    places: [PathBuf; 2],
     stands: PathBuf,
 }
 
 impl Coming {
     pub(crate) fn new(root: &Path, member: &RepoPath, stands: PathBuf) -> Self {
         let place = root.join(member.as_path());
-        Self { place, stands }
+        let led = CanonicalPath::of(&place).as_path().to_path_buf();
+        let places = [place, led];
+        Self { places, stands }
+    }
+
+    fn below<'p>(&self, at: &'p Path) -> Option<&'p Path> {
+        self.places.iter().find_map(|it| at.strip_prefix(it).ok())
+    }
+
+    /// Whether `at` may lead into its place. No link leads there but by a folder
+    /// above it, so the place's own name stands in each path that does.
+    fn may_have(&self, at: &Path) -> bool {
+        let name = self.places[0].file_name();
+        at.iter().any(|part| Some(part) == name)
     }
 }
 
@@ -148,26 +163,18 @@ impl<'a> MemberFiles<'a> {
 
     /// Where what is to stand at `at` stands now.
     fn stands<'p>(&self, at: &'p Path) -> Cow<'p, Path> {
-        let Some(coming) = self.coming else {
+        let Some(coming) = self.coming.filter(|it| it.may_have(at)) else {
             return Cow::Borrowed(at);
         };
-        let place = CanonicalPath::of(&coming.place);
-        let led = self.leads_to(at);
-        match led.as_path().strip_prefix(place.as_path()) {
-            Ok(below) => Cow::Owned(coming.stands.join(below)),
-            Err(_) => Cow::Borrowed(at),
+        match coming.below(self.leads_to(at).as_path()) {
+            Some(below) => Cow::Owned(coming.stands.join(below)),
+            None => Cow::Borrowed(at),
         }
     }
 
     /// Where `at` leads, to tell one place from another.
     pub(crate) fn leads_to(&self, at: &Path) -> CanonicalPath {
-        let starts_in = |coming: &&Coming| {
-            let place = CanonicalPath::of(&coming.place);
-            [place.as_path(), &coming.place]
-                .iter()
-                .any(|place| at.strip_prefix(place).is_ok())
-        };
-        match self.coming.filter(starts_in) {
+        match self.coming.and_then(|coming| coming.below(at)) {
             Some(_) => CanonicalPath::of(&by_name(at)),
             None => CanonicalPath::of(at),
         }

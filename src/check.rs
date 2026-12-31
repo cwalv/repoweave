@@ -5724,17 +5724,21 @@ pub(crate) fn workweaves_holding(
     clone: &Path,
     vcs_type: crate::manifest::VcsType,
 ) -> Vec<WorkweaveId> {
+    let here = CanonicalPath::of(clone);
     let worktrees = views
         .store(crate::vcs::vcs_for(vcs_type).as_ref(), clone)
         .map(|view| view.checkout_dirs())
         .unwrap_or_default();
+    let worktrees = worktrees.iter().map(|at| CanonicalPath::of(at));
+    let elsewhere: Vec<CanonicalPath> = worktrees.filter(|at| *at != here).collect();
+    if elsewhere.is_empty() {
+        return Vec::new();
+    }
     crate::workweave::list_workweave_dirs(views, ctx.primary_path())
         .into_iter()
         .filter(|(_, dir)| {
             let dir = CanonicalPath::of(dir);
-            worktrees
-                .iter()
-                .any(|worktree| dir.contains(&CanonicalPath::of(worktree)))
+            elsewhere.iter().any(|worktree| dir.contains(worktree))
         })
         .map(|(workweave, _)| workweave)
         .collect()
