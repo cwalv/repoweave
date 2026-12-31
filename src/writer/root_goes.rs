@@ -186,10 +186,10 @@ pub(super) mod tests {
     fn a_root_goes_only_with_what_goes_and_beside_no_other_change_in_it() {
         let (_dir, weave) = ready();
         let now = weave.writer().snapshot();
-        let refused = |draws: &dyn Fn(&mut Draft<CommitId>)| {
+        let refused = |root: PathBuf, draws: &dyn Fn(&mut Draft<CommitId>)| {
             let planned = planned(&now, &|_, mut draft| {
                 draws(&mut draft);
-                draft.takes_root_away(RootAt(root(&weave)));
+                draft.takes_root_away(RootAt(root.clone()));
                 Ok(Planned::Plan(draft))
             });
             match planned.unwrap() {
@@ -197,9 +197,11 @@ pub(super) mod tests {
                 other => panic!("{other:?}"),
             }
         };
-        let nothing = refused(&|_| {});
-        assert!(nothing.contains("goes only with something"), "{nothing}");
-        let comes = refused(&|draft| {
+        for at in [root(&weave), weave.dir.join("isn't there")] {
+            let nothing = refused(at, &|_| {});
+            assert!(nothing.contains("goes only with something"), "{nothing}");
+        }
+        let comes = refused(root(&weave), &|draft| {
             let at = FileAt::AtRoot(named(&weave, "new"));
             draft.writes(at, crate::writer::on_disk::sample::text("new"));
         });

@@ -55,7 +55,8 @@ pub(super) fn goes_along<C>(root: &Path, changes: &mut [Change<C>]) -> Result<()
     let above = root
         .parent()
         .ok_or_else(|| format!("nothing is above {said}"))?;
-    if disk(root)? != disk(above)? {
+    let own_disk = disk(root)?;
+    if own_disk.is_some() && own_disk != disk(above)? {
         return Err(format!(
             "{said} is on another disk than the folder it's in, and none of it can be put aside there"
         ));
