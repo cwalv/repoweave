@@ -698,6 +698,26 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_ends_with_the_paths_it_moved_before_any_of_them_is_shared() {
+        let (_dir, weave) = made();
+        let from: [(&str, &[u8]); 2] = [("kept", b"same\n"), ("changes", b"one\n")];
+        let (at, to) = between(&weave, &from, |b| write(b, &[("changes", b"two\n")]));
+        let ended = brought(&weave, &at, &to);
+        assert_eq!(ended.way, crate::writer::Way::On);
+        assert_eq!(
+            ended.moved,
+            BTreeMap::from([(at.clone(), vec![TreePath::of_text("changes")])])
+        );
+        assert_eq!(ended.placed, BTreeMap::new());
+        assert_eq!(ended.file_stays, None);
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        assert_eq!(std::fs::read(at.0.join("changes")).unwrap(), b"two\n");
+        assert_eq!(status(&at.0), "");
+        let kept = weave.writer().finished(&weave.store("a")).unwrap();
+        assert!(kept[0].is_ok(), "the entry is kept to be taken back");
+    }
+
+    #[test]
     fn a_module_goes_into_a_folder_of_its_name_and_back() {
         let (_dir, weave) = made();
         let from: [(&str, &[u8]); 1] = [("src/foo.rs", b"mod foo\n")];

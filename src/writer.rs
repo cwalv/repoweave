@@ -44,6 +44,7 @@ use crate::plan::{
     Planner, ToBring,
 };
 use crate::share::FilePlacement;
+use crate::tree_path::TreePath;
 use crate::vcs::{
     Bits, CommitId, ConfigFile, Logged, OnCommit, PreparedRefs, RefMove, RefWrites, RemoteWrites,
     Untouched, VcsError, Which, WritesCheckouts,
@@ -164,6 +165,9 @@ pub struct Ended {
     /// How the files of each checkout came that this very run made, but for
     /// submodules. No entry has it.
     pub placed: BTreeMap<CheckoutAt, FilePlacement>,
+    /// The paths this run rewrote in each checkout it moved, for whoever
+    /// shares them once the entry has ended. Nothing waits for that.
+    pub moved: BTreeMap<CheckoutAt, Vec<TreePath>>,
 }
 
 /// `T` is `None` for a plan that changes nothing.
@@ -1506,7 +1510,16 @@ impl Run<'_, '_> {
             Ok(became) => {
                 let ended = self.close(&doing, Way::On, Vec::new(), became)?;
                 let placed = laid.placed.take();
-                return Ok(Some(Ended { placed, ..ended }));
+                let moved = laid
+                    .checkouts
+                    .iter()
+                    .map(|it| (it.at.clone(), it.paths.keys().cloned().collect::<Vec<_>>()));
+                let moved = moved.collect();
+                return Ok(Some(Ended {
+                    placed,
+                    moved,
+                    ..ended
+                }));
             }
             Err(why) => why,
         };
@@ -2476,6 +2489,7 @@ fn ended(entry: &Entry, kept: Result<StoreAt, String>) -> Ended {
         left: Vec::new(),
         afterwards: Vec::new(),
         placed: BTreeMap::new(),
+        moved: BTreeMap::new(),
     }
 }
 
