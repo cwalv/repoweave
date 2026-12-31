@@ -20,11 +20,15 @@ pub(super) struct Standing<'r> {
 
 pub(super) fn held(store: &Path) -> Result<BranchesHeld, VcsError> {
     let handle = crate::git::handle::open_store(store)?;
-    if let Some(held) = held_by_the_files(handle.shared_dir())? {
-        return Ok(held);
+    match held_by_the_files(handle.shared_dir())? {
+        Some(held) => Ok(held),
+        None => held_by_git(store, handle.shared_dir()),
     }
+}
+
+fn held_by_git(store: &Path, common_dir: &Path) -> Result<BranchesHeld, VcsError> {
     let registered = GitVcs::registered(&GitVcs::work_dir_for_store(store))?;
-    let checkouts = standing_in(handle.shared_dir(), &registered)?.into_iter();
+    let checkouts = standing_in(common_dir, &registered)?.into_iter();
     let held = |one: &Standing<'_>| {
         let mut branches = one.branches()?;
         branches.extend(bisects_in(&one.private_dir)?);
@@ -172,6 +176,7 @@ mod tests {
     use super::*;
     use crate::vcs::CheckoutHolds;
     use crate::writer::on_disk::sample::{git, Weave};
+    use std::collections::BTreeSet;
 
     /// Of each checkout by its folder's name, the store's own under its clone's.
     fn held_in(store: &Path) -> Vec<(String, Result<Vec<String>, String>)> {
@@ -186,6 +191,14 @@ mod tests {
         };
         let all: BranchesHeld = all.into_iter().map(merged).collect();
         assert_eq!(held, all, "one answer, asked in two ways");
+        let common_dir = crate::git::handle::open_store(store).unwrap();
+        let by_git = held_by_git(store, common_dir.shared_dir()).unwrap();
+        assert_eq!(held, by_git, "one answer, whoever gives it");
+        if held.iter().all(|(_, on)| on.is_ok()) {
+            let known = held.iter().flat_map(|(_, on)| on.clone().unwrap());
+            let known: BTreeSet<_> = known.map(|branch| branch.to_string()).collect();
+            assert_eq!(known, git_moves_none_of(store));
+        }
         let name = |dir: PathBuf| dir.file_name().unwrap().to_str().unwrap().to_owned();
         let names = |on: Vec<RawRefName>| on.iter().map(ToString::to_string).collect();
         let mut held: Vec<_> = held
@@ -194,6 +207,29 @@ mod tests {
             .collect();
         held.sort();
         held
+    }
+
+    /// The branches that git itself says a checkout of `store` has in use.
+    fn git_moves_none_of(store: &Path) -> BTreeSet<String> {
+        let list = ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"];
+        let listed = git(store, &list);
+        let is_in_use = |branch: &&str| {
+            let to_itself = ["branch", "-f", branch, &format!("refs/heads/{branch}")];
+            let mut git = crate::git::git_command_in_test();
+            let out = git.args(to_itself).current_dir(store).output().unwrap();
+            let said = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success() || said.contains(" worktree "),
+                "{said}"
+            );
+            !out.status.success()
+        };
+        let in_use = listed.lines().filter(is_in_use);
+        in_use.map(ToOwned::to_owned).collect()
+    }
+
+    fn the_files_say_it(store: &Path) -> bool {
+        held_by_the_files(store).unwrap().is_some()
     }
 
     fn on(name: &str, branches: &[&str]) -> (String, Result<Vec<String>, String>) {
@@ -214,11 +250,13 @@ mod tests {
             let dir = crate::tempdir().unwrap();
             let weave = Weave::make(&dir.path().join("weave"), storage);
             let (c, store) = (weave.dir.join("c"), weave.store("c").0);
-            for name in ["rebases", "bisects", "missing", "nowhere"] {
+            let dotted = ("dotted", "v1.2/of.it");
+            let all = ["rebases", "bisects", "missing", "nowhere"].map(|name| (name, name));
+            for (name, branch) in all.into_iter().chain([dotted]) {
                 let to = format!("../{name}");
                 git(
                     &c,
-                    &["worktree", "add", "-q", "-b", name, &to, "refs/x/three"],
+                    &["worktree", "add", "-q", "-b", branch, &to, "refs/x/three"],
                 );
             }
             let at = |name: &str| weave.dir.join(name);
@@ -233,11 +271,13 @@ mod tests {
             let expected = [
                 on("bisects", &["bisects"]),
                 on("c", &["main"]),
+                on("dotted", &["v1.2/of.it"]),
                 on("missing", &["missing"]),
                 on("nowhere", &[]),
                 on("rebases", &["along", "rebases"]),
             ];
             assert_eq!(held_in(&store), expected);
+            assert_eq!(the_files_say_it(&store), storage.is_empty());
         }
     }
 
@@ -251,12 +291,20 @@ mod tests {
         let of_linked = || held_in(&store).pop().unwrap();
         assert_eq!(of_linked(), on("linked", &["linked"]));
 
-        let head = std::fs::read_to_string(private_dir.join("HEAD")).unwrap();
-        std::fs::write(private_dir.join("HEAD"), "nonsense\n").unwrap();
-        let read = held(&store);
-        let free = |held: &BranchesHeld| held.iter().all(|(_, on)| on.is_ok());
-        assert!(!read.as_ref().is_ok_and(free), "{read:?}");
-        std::fs::write(private_dir.join("HEAD"), head).unwrap();
+        for (file, says) in [("HEAD", "nonsense\n"), ("gitdir", "")] {
+            let file = private_dir.join(file);
+            let said = std::fs::read_to_string(&file).unwrap();
+            std::fs::write(&file, says).unwrap();
+            assert!(!the_files_say_it(&store), "{}", file.display());
+            let read = held(&store);
+            let free = |held: &BranchesHeld| held.iter().all(|(_, on)| on.is_ok());
+            assert!(!read.as_ref().is_ok_and(free), "{read:?}");
+            std::fs::write(&file, said).unwrap();
+        }
+        let gitdir = std::fs::read_to_string(private_dir.join("gitdir")).unwrap();
+        std::fs::write(private_dir.join("gitdir"), "/no-such-disk/linked/.git\n").unwrap();
+        assert_eq!(of_linked(), on("linked", &["linked"]));
+        std::fs::write(private_dir.join("gitdir"), gitdir).unwrap();
 
         for unread in ["rebase-merge/head-name", "BISECT_START"] {
             let at = private_dir.join(unread);
@@ -285,14 +333,30 @@ mod tests {
         assert_eq!(held_in(&store), [on("c", &["main"]), on("lone", &[])]);
         git(&c, &["config", "core.bare", "true"]);
         assert_eq!(held_in(&store), [on(".git", &[]), on("lone", &[])]);
+        assert!(!the_files_say_it(&store));
         git(&store, &["config", "core.bare", "false"]);
         git(&c, &["worktree", "remove", "../lone"]);
         std::fs::write(weave.dir.join("more"), "[core]\n\tbare = true\n").unwrap();
         git(&store, &["config", "include.path", "../../more"]);
         assert_eq!(held_in(&store), [on(".git", &[])]);
+        assert!(!the_files_say_it(&store));
         git(&store, &["config", "--unset", "include.path"]);
         std::fs::create_dir(weave.dir.join("files")).unwrap();
         git(&store, &["config", "core.worktree", "../../files"]);
         assert_eq!(held_in(&store), [on("files", &["main"])]);
+        assert!(!the_files_say_it(&store));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_head_that_is_a_link_is_gits_to_read() {
+        let dir = crate::tempdir().unwrap();
+        let weave = Weave::make(&dir.path().join("weave"), &[]);
+        let store = weave.store("c").0;
+        assert!(the_files_say_it(&store));
+        std::fs::remove_file(store.join("HEAD")).unwrap();
+        std::os::unix::fs::symlink("refs/heads/main", store.join("HEAD")).unwrap();
+        assert!(!the_files_say_it(&store));
+        assert_eq!(held_in(&store), [on("c", &["main"])]);
     }
 }

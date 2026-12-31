@@ -15,8 +15,9 @@ mod tests {
     const LONE_ONES: [&str; 3] = ["a", "b", "member"];
 
     /// Stands before git, and waits before it has a store keep a checkout, before it
-    /// writes the files of one, and before it notes them in a new index or refreshes
-    /// that, each time for as long as the test holds it there.
+    /// writes the files of one, before it notes them in a new index or refreshes that,
+    /// and before it makes what holds a store's commits or has a ref hold that, each
+    /// time for as long as the test holds it there.
     const HOLDS: &str = r#"#!/bin/sh
 PATH=${PATH#*:}
 case " $* " in
@@ -24,13 +25,17 @@ case " $* " in
   *" checkout-index "*) does=fill ;;
   *" update-index "*" --refresh "*) does=refresh ;;
   *" update-index "*) does=note ;;
+  *" mktree "*) does=make ;;
+  *" update-ref "*"--stdin "*) does=hold ;;
   *) exec git "$@" ;;
 esac
 case "$does $GIT_INDEX_FILE" in
-  note*/.rwv-*|refresh*/.rwv-*|add*|fill*) ;;
+  note*/.rwv-*|refresh*/.rwv-*|add*|fill*|make*|hold*) ;;
   *) exec git "$@" ;;
 esac
-one="${0%/*}/$does-${PWD##*/}"
+of="${PWD%/.git}"
+one="${0%/*}/$does-${of##*/}"
+[ -e "$one.holds" ] || exec git "$@"
 echo $$ > "$one.new" && mv "$one.new" "$one.runs"
 while [ -e "$one.holds" ]; do sleep 0.02; done
 git "$@"
@@ -160,6 +165,67 @@ exit $went
                     });
                     case.the_next_command_ends_it(&at);
                     case.all_are(&side, &at);
+                }
+            }
+        });
+    }
+
+    /// Of the stores "a" and "b" the first has its hold before the last one's.
+    #[test]
+    fn a_run_killed_among_the_holds_of_its_stores_leaves_what_others_hold() {
+        if crate::parallel::resolve_jobs(None) < 2 {
+            return crate::report_skip("this machine makes one store's hold at once");
+        }
+        let clones = ["a", "b"];
+        in_files(|template| {
+            let gone = clones.map(|clone| {
+                let at = template.dir.join(clone);
+                git(&at, &["checkout", "-q", "--detach"]);
+                let tree = git(&at, &["rev-parse", "HEAD^{tree}"]);
+                let commit = git(&at, &["commit-tree", &tree, "-m", "held by a run alone"]);
+                git(&at, &["update-ref", "refs/heads/gone", &commit]);
+                commit
+            });
+            git(&template.member().0, &["checkout", "-q", "--detach"]);
+            let plan = template.plan(|draft| {
+                for clone in clones {
+                    draft.moves(template.branch(clone, "gone"), None);
+                }
+            });
+            let typed = template.typed("write");
+            template.writer().write(&plan, &typed).this.unwrap();
+            for dies in [Dies::Rwv, Dies::GitToo] {
+                for (waits, held) in [
+                    (&["make-a", "make-b"][..], [false; 2]),
+                    (&["hold-b"], [true, false]),
+                ] {
+                    let at = format!("{waits:?} wait, {dies:?} dies");
+                    let dir = crate::tempdir().unwrap();
+                    let case = Case::of(template, dir.path(), LONE, dies);
+                    let holds = || {
+                        clones
+                            .map(|clone| case.weave.stands(clone, "refs/rwv/entries/log").unwrap())
+                    };
+                    let before = holds();
+                    let waits: Vec<_> = waits.iter().map(|&one| one.to_owned()).collect();
+                    killed_while(&case, &waits, &at, || {
+                        let now = holds();
+                        assert_eq!([0, 1].map(|n| now[n] != before[n]), held, "{at}");
+                        assert_eq!(case.weave.entry_files(), Vec::<PathBuf>::new(), "{at}");
+                    });
+                    case.the_next_command_ends_it(&at);
+                    case.all_are(&Side::From, &at);
+                    for (clone, commit) in clones.iter().zip(&gone) {
+                        let at = case.weave.dir.join(clone);
+                        git(&at, &["gc", "-q", "--prune=now"]);
+                        git(&at, &["cat-file", "-e", commit]);
+                    }
+                    let write = case
+                        .weave
+                        .writer()
+                        .write(&plan_named(&case.weave, LONE), &typed_in(&case.weave, "a"));
+                    write.this.unwrap();
+                    case.all_are(&Side::To, &at);
                 }
             }
         });
