@@ -147,6 +147,7 @@ mod tests {
         for writes in [&whole as &dyn Fn(&mut Draft<CommitId>), &part] {
             let planned = crate::plan::planned(&weave.writer().snapshot(), &|_, mut draft| {
                 writes(&mut draft);
+                draft.excludes(weave.line("a", "for-an-undo/"), true);
                 Ok(Planned::Plan(draft))
             });
             let plan = match planned {

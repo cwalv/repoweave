@@ -299,8 +299,12 @@ mod tests {
         all.map(|(aside, _)| aside.dir).collect()
     }
 
-    fn only_a_file(weave: &Weave) -> Plan {
-        weave.plan(|draft| draft.writes(weave.file("made"), text("made")))
+    /// Written in the store that every other run here writes in too.
+    fn a_file_and_a_line(weave: &Weave) -> Plan {
+        weave.plan(|draft| {
+            draft.writes(weave.file("made"), text("made"));
+            draft.excludes(weave.line("a", "made/"), true);
+        })
     }
 
     const MOMENTS: [(&str, usize); 8] = [
@@ -332,7 +336,7 @@ mod tests {
             cut_short(&weave, &plan, what, nth);
             let next_plan = match next {
                 "the same" => plan,
-                "a file" => only_a_file(&weave),
+                "a file" => a_file_and_a_line(&weave),
                 _ => makes(&weave, "else/where", &["b"]),
             };
             let (_, left, _) = write(&weave, &next_plan);
@@ -360,7 +364,7 @@ mod tests {
                 if of == what && to_come.replace(to_come.get().saturating_sub(1)) == 1 {
                     let waits = waiting(&weave);
                     if what != "write the entry" {
-                        write(&weave, &only_a_file(&weave));
+                        write(&weave, &a_file_and_a_line(&weave));
                     }
                     assert_eq!(waiting(&weave), waits, "{what}");
                 }
@@ -388,7 +392,7 @@ mod tests {
             write(&other, &makes(&other, "../of-other", &["b"]));
             assert_eq!(waiting(&first), waits, "{what}");
             assert_eq!(asides_in(dir.path()).len(), 1, "{what}");
-            let (_, _, before) = write(&first, &only_a_file(&first));
+            let (_, _, before) = write(&first, &a_file_and_a_line(&first));
             let has_an_entry = what != "write its files";
             assert_eq!(before.len(), usize::from(has_an_entry), "{what}");
             let side = if has_an_entry { Side::To } else { Side::From };
@@ -600,7 +604,7 @@ mod tests {
             cut_short(&first, &a_root(&first, "../of-first", &[]), what, 1);
             write(&other, &a_root(&other, "../of-other", &[]));
             assert_eq!(asides_in(dir.path()).len(), 1, "{what}");
-            write(&first, &only_a_file(&first));
+            write(&first, &a_file_and_a_line(&first));
             assert_eq!(asides_in(dir.path()), Vec::<PathBuf>::new(), "{what}");
             let came = dir.path().join("of-first/in/link").is_symlink();
             assert_eq!(came, what == "put it in its place");
@@ -633,11 +637,11 @@ mod tests {
             copy.link_member();
             let stood = all_below(&dir.path().join("in"));
             let recorded = waiting(&copy);
-            write(&copy, &only_a_file(&copy));
+            write(&copy, &a_file_and_a_line(&copy));
             assert!(all_below(&dir.path().join("in")) == stood, "{root}");
             assert_eq!(waiting(&copy), recorded, "{root}");
             assert_eq!(notes(&copy), Vec::<PathBuf>::new(), "{root}");
-            write(&first, &only_a_file(&first));
+            write(&first, &a_file_and_a_line(&first));
             assert_eq!(waiting(&first), 0, "{root}");
         }
     }
@@ -676,7 +680,7 @@ mod tests {
                 std::fs::remove_dir_all(weave.dir.join("again")).unwrap();
             }
             std::fs::write(&note, &text).unwrap();
-            let (_, left, _) = write(&weave, &only_a_file(&weave));
+            let (_, left, _) = write(&weave, &a_file_and_a_line(&weave));
             assert_eq!(left, []);
             assert_eq!(waiting(&weave), 0);
         }
@@ -727,11 +731,11 @@ mod tests {
         let claim = note[0].with_extension(CLAIM);
         std::fs::write(&claim, crate::liveness::holder_body()).unwrap();
         let held = crate::durable_file::claim(&claim).unwrap();
-        write(&weave, &only_a_file(&weave));
+        write(&weave, &a_file_and_a_line(&weave));
         assert_eq!((waiting(&weave), notes(&weave).len()), (1, 2));
         held.release().unwrap();
         std::fs::write(&claim, crate::liveness::holder_body()).unwrap();
-        write(&weave, &only_a_file(&weave));
+        write(&weave, &a_file_and_a_line(&weave));
         assert_eq!((waiting(&weave), notes(&weave).len()), (0, 0));
     }
 
@@ -744,7 +748,7 @@ mod tests {
             cut_short(&weave, &plan, what, 1);
             assert_eq!(weave.entry_files().len(), 1);
             assert!(!notes(&weave).is_empty());
-            let (_, left, before) = write(&weave, &only_a_file(&weave));
+            let (_, left, before) = write(&weave, &a_file_and_a_line(&weave));
             assert_eq!((left, before.len()), (Vec::new(), 1), "{what}");
             let sides = weave.sides_of(plan.changes());
             assert_eq!(sides, [Side::To, Side::To], "{what}");
@@ -765,7 +769,7 @@ mod tests {
                 let id = id.file_stem().unwrap().to_str().unwrap().to_owned();
                 weave.writer().end_by_word(&id).unwrap();
             } else {
-                write(&weave, &only_a_file(&weave));
+                write(&weave, &a_file_and_a_line(&weave));
             }
             assert_eq!(notes(&weave), Vec::<PathBuf>::new(), "by word: {by_word}");
         }
@@ -796,11 +800,11 @@ mod tests {
             });
             if is_killed {
                 cut_short(&weave, &plan, "make a folder aside", 1);
-                write(&weave, &only_a_file(&weave));
+                write(&weave, &a_file_and_a_line(&weave));
                 let left = weave.left_by_rwv();
                 assert!(left.len() == 1 && laid_by(&left[0]).is_some(), "{left:?}");
                 std::fs::create_dir(&away).unwrap();
-                write(&weave, &only_a_file(&weave));
+                write(&weave, &a_file_and_a_line(&weave));
             } else {
                 let went = weave.writer().write(&plan, &weave.typed("write"));
                 assert!(matches!(went.this, Err(NotWritten::Refused(_))));
@@ -839,7 +843,7 @@ mod tests {
                 .untouched
                 .waiting_in(&weave.store("b"))
                 .is_err());
-            write(&weave, &only_a_file(&weave));
+            write(&weave, &a_file_and_a_line(&weave));
             assert_eq!(notes(&weave).len(), usize::from(is_killed));
         }
     }
@@ -864,7 +868,7 @@ mod tests {
         assert_eq!(went.this.unwrap().unwrap().way, Way::On);
         assert_eq!((went.before.len(), went.left), (0, Vec::new()));
         assert_eq!(waiting(&weave), 2);
-        let (_, _, before) = write(&weave, &only_a_file(&weave));
+        let (_, _, before) = write(&weave, &a_file_and_a_line(&weave));
         assert_eq!(before.len(), 1);
         assert_eq!(weave.sides_of(plan.changes()), [Side::To, Side::To]);
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());

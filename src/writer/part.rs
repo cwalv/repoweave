@@ -596,7 +596,8 @@ mod tests {
             .still_aside
             .iter()
             .map(|at| std::fs::read(at).unwrap());
-        assert_eq!(Vec::from_iter(aside), [b"first\n"]);
+        // No store keeps what stood there before.
+        assert_eq!(Vec::from_iter(aside), [b"first\n".to_vec(), before]);
     }
 
     #[cfg(unix)]

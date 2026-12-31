@@ -294,7 +294,8 @@ mod tests {
         let gits = counted.gits("files");
         let in_effects = gits.iter().filter(|(doing, _)| doing != LOOKS);
         assert_eq!(in_effects.count(), 0, "{gits:#?}");
-        assert_eq!(gits.len(), 0, "{gits:#?}");
+        // Whether git has any of them.
+        assert_eq!(gits.len(), 1, "{gits:#?}");
     }
 
     #[test]

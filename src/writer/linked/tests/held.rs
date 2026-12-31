@@ -163,7 +163,7 @@ mod tests {
             git(&b, &["worktree", "remove", "-f", "-f", lies]);
             cleans(&weave);
             assert!(!has(&weave, &lone_of(&on)));
-            let other = weave.plan(|draft| draft.writes(weave.file("other"), text("other")));
+            let other = weave.plan(|draft| draft.excludes(weave.line("a", "other/"), true));
             let Went { before, this, .. } = weave.writer().write(&other, &weave.typed("other"));
             assert_eq!(this.unwrap().unwrap().way, Way::On);
             let [ended] = &before[..] else {

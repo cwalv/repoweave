@@ -998,6 +998,7 @@ mod tests {
             missing.program = "no-such-tool".to_owned();
             let mut fails = weave.tool("fails");
             fails.args = vec!["no-such-command".to_owned()];
+            draft.writes(weave.file("made"), text("made"));
             for tool in [missing, fails, weave.tool("last")] {
                 draft.runs(tool, "type it", Vec::new());
             }
