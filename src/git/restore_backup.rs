@@ -990,13 +990,6 @@ pub(super) fn to_restore(
     let changes = !paths.is_empty();
     if goes_to.is_some() {
         paths.extend(differing(&committed, &base));
-        let in_conflict = |(_, rec): &(&TreePath, &Rec)| matches!(rec, Rec::Stages(_));
-        paths.extend(
-            now.recs
-                .iter()
-                .filter(in_conflict)
-                .map(|(path, _)| path.clone()),
-        );
         paths.retain(|path| !left.contains_key(path));
     }
     let ends = |path: TreePath| {
