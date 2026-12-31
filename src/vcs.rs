@@ -3363,6 +3363,16 @@ pub trait Vcs: Send + Sync {
         checkout: CloneCheckout,
     ) -> Result<RemoteHandle, VcsError>;
 
+    /// Make `branch` at `at` in the clone at `dest` and write its files, for an
+    /// [unborn](CloneCheckout::Unborn) one that is brought aside: no hook of the
+    /// person's runs.
+    fn checks_out_aside(
+        &self,
+        dest: &Path,
+        branch: &RawRefName,
+        at: &ResolvedRevisionId,
+    ) -> Result<(), VcsError>;
+
     /// Whether a commit made `at` has an author to record.
     ///
     /// For git: `git var GIT_COMMITTER_IDENT` succeeds there.

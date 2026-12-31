@@ -1215,7 +1215,10 @@ fn code_workspace(settings: &[&str]) -> String {
         .iter()
         .map(|name| format!("    \"mine.{name}\": true"))
         .collect();
-    format!("{{\n  \"settings\": {{\n{}\n  }}\n}}\n", settings.join(",\n"))
+    format!(
+        "{{\n  \"settings\": {{\n{}\n  }}\n}}\n",
+        settings.join(",\n")
+    )
 }
 
 /// Whether each text has rwv's part, and which of a person's settings.
@@ -1347,10 +1350,7 @@ fn an_empty_repository_is_adopted_after_the_commit_that_the_refusal_prints() {
     common::git_in(&repo, &["init", "-q", "-b", "main"]);
 
     let out = common::cli::run(&ADOPT, &ws);
-    let stderr = common::cli::refused(
-        &out,
-        repoweave::refusal::RefusalKind::RepoWithoutCommits,
-    );
+    let stderr = common::cli::refused(&out, repoweave::refusal::RefusalKind::RepoWithoutCommits);
     assert_eq!(
         common::git_in(&repo, &["status", "--porcelain", "--untracked-files=all"]),
         ""

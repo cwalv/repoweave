@@ -196,6 +196,7 @@ pub mod manifest;
 pub mod manifest_commit;
 pub mod manifest_conflict;
 pub mod member_branch;
+pub(crate) mod member_clone;
 pub mod member_files;
 pub mod member_move;
 pub mod member_pin;

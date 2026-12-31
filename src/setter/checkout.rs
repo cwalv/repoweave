@@ -513,7 +513,7 @@ pub(crate) fn leads_to(on: &On, at: &CheckoutAt, store: &StoreAt) -> anyhow::Res
         On::Branch { tip: None, .. } => crate::refuse!(
             RefusalKind::RepoWithoutCommits,
             "{at} has no commit yet, so there is none to change: `git -C {} commit \
-             --allow-empty -m init` makes one (what you have staged goes into it); then run this \
+             --allow-empty -m init` makes one (what you have marked for commit goes into it); then run this \
              again",
             crate::workspace::quoted(&at.0)
         ),

@@ -1611,32 +1611,34 @@ pub(crate) fn clone_member(
             Ok(((), store.set_takes_in_from(&branch, None, Some(&upstream))?))
         })
         .with_context(failed)?;
-    match (pin, birth) {
-        (PinOutcome::Reached, Some(pin)) => emit(&format!(
-            "rwv {verb}: cloned {} onto {counterpart} at {}",
-            repo_path.as_str(),
-            pin.version,
-        )),
-        (PinOutcome::Unreachable, Some(pin)) => emit(&format!(
-            "rwv {verb}: cloned {} onto {counterpart} at the branch tip: the clone holds no \
-             {}",
-            repo_path.as_str(),
-            pin.version,
-        )),
-        _ => emit(&format!(
-            "rwv {verb}: cloned {} onto {counterpart} at the branch tip: the lock has no entry \
-             for it",
-            repo_path.as_str(),
-        )),
-    }
+    emit(&born_line(verb, repo_path, entry, pin, birth));
     Ok(pin)
+}
+
+/// What is said of a member's new clone, by what became of the pin of `birth`.
+pub(crate) fn born_line(
+    verb: &str,
+    member: &RepoPath,
+    entry: &RepoEntry,
+    pin: PinOutcome,
+    birth: Option<&LockEntry>,
+) -> String {
+    let at = match (pin, birth) {
+        (PinOutcome::Reached, Some(pin)) => pin.version.to_string(),
+        (PinOutcome::Unreachable, Some(pin)) => {
+            format!("the branch tip: the clone holds no {}", pin.version)
+        }
+        _ => "the branch tip: the lock has no entry for it".to_owned(),
+    };
+    let onto = entry.branch.local_counterpart();
+    format!("rwv {verb}: cloned {member} onto {onto} at {at}")
 }
 
 /// Where a member's new clone at `dest` is born: at `birth`'s pin where the
 /// clone holds it, read in the clone alone so a pin the remote has and the
 /// clone lacks is not fetched for, else at `remote`'s copy of the declared
 /// branch.
-fn birth_point(
+pub(crate) fn birth_point(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     dest: &Path,

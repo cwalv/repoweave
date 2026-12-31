@@ -271,6 +271,8 @@ const RESTORED: &str = "rwv: restored";
 
 const ATTRIBUTES_FILE: &str = ".gitattributes";
 
+const NO_HOOKS: &str = "core.hooksPath=/dev/null";
+
 /// The local-config key recording the project repo's url remote.
 const PROJECT_URL_REMOTE_KEY: &str = "rwv.url-remote";
 
@@ -2944,7 +2946,7 @@ impl Vcs for GitVcs {
         let clone = match checkout {
             crate::vcs::CloneCheckout::RemoteDefault => Argv::from(["clone"]),
             crate::vcs::CloneCheckout::BroughtAside => {
-                Argv::from(["-c", "core.hooksPath=/dev/null", "clone"])
+                Argv::from(["-c", NO_HOOKS, "clone"])
             }
             crate::vcs::CloneCheckout::Unborn => Argv::from(["clone", "--no-checkout"]),
         };
@@ -2953,6 +2955,18 @@ impl Vcs for GitVcs {
             Self::unmake_cloned_branch(dest)?;
         }
         Self::only_remote(dest)
+    }
+
+    fn checks_out_aside(
+        &self,
+        dest: &Path,
+        branch: &RawRefName,
+        at: &ResolvedRevisionId,
+    ) -> Result<(), VcsError> {
+        let (branch, at) = (branch.as_str(), at.id().as_str());
+        let switch = ["switch", "--quiet", "--no-track", "--create", branch, at];
+        let args = [["-c", NO_HOOKS].as_slice(), &switch].concat();
+        Self::run(Argv::from(args.as_slice()), dest).map(drop)
     }
 
     fn has_commit_identity(&self, at: crate::vcs::CommitIn<'_>) -> Result<bool, VcsError> {

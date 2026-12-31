@@ -46,6 +46,10 @@ const SEAM: &[Trait] = &[
             ),
             ("clone_repo", Extra("the designed clone, by the name it was built under")),
             (
+                "checks_out_aside",
+                Extra("the first checkout of a clone brought aside, which no hook may see"),
+            ),
+            (
                 "mend_marked_bare",
                 Extra(
                     "the repair of a clone `open` refuses as marked bare, which no handle \
@@ -390,7 +394,8 @@ const SEAM: &[Trait] = &[
             ("state", Designed),
             ("install", Designed),
             ("declare", Designed),
-            ("declaration", Designed),
+            ("declared_in", Designed),
+            ("definition", Designed),
             ("merging_commits", Designed),
         ],
     ),

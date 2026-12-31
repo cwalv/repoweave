@@ -1059,6 +1059,15 @@ impl Vcs for FakeVcs {
         unsupported("clone_repo")
     }
 
+    fn checks_out_aside(
+        &self,
+        _dest: &Path,
+        _branch: &RawRefName,
+        _at: &crate::vcs::ResolvedRevisionId,
+    ) -> Result<(), VcsError> {
+        unsupported("checks_out_aside")
+    }
+
     fn has_commit_identity(&self, _at: crate::vcs::CommitIn<'_>) -> Result<bool, VcsError> {
         unsupported("has_commit_identity")
     }

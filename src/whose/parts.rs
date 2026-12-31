@@ -189,7 +189,11 @@ impl<'a> ProjectFiles<'a> {
     /// The line of rwv's in this file, where it is the one that declares how
     /// the lock is merged.
     fn lock_merge(&self, path: &str) -> Option<String> {
-        let declaration = self.vcs.project_store()?.merge_driver()?.declared_in(None)?;
+        let declaration = self
+            .vcs
+            .project_store()?
+            .merge_driver()?
+            .declared_in(None)?;
         (declaration.file == native_relative(path)).then_some(declaration.text)
     }
 
