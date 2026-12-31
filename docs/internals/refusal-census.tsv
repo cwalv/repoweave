@@ -271,6 +271,7 @@ src/pins.rs	pin behind	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/pins.rs	pin diverged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/pins.rs	pin off remote	-	1
 src/pins.rs	pin unpinned	tests/doctor/benign_staleness_test.rs	2
+src/plan/operation.rs	(untokened:environment-passthrough)	-	1
 src/plan/snapshot.rs	(untokened:internal-invariant)	-	1
 src/plugins.rs	(untokened:environment-passthrough)	-	1
 src/plugins.rs	unknown-verb	tests/vcs/vcs_tool_floor_test.rs	2
