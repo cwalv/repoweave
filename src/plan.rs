@@ -1888,7 +1888,7 @@ fn taken_there<C: LeadsTo>(
     // it makes one or writes a file by its name. A way back puts there what stood.
     let comes_on = matches!(&ends, [from, to @ Commit::There(_)] if from != to);
     if comes_on && !leads_back {
-        for (path, is) in asking.stand_outside(&at)? {
+        for (path, is) in asking.stand_outside(&at, store)? {
             let is = Place::Committed(Some(is));
             paths.entry(path).or_insert_with(|| [is.clone(), is]);
         }

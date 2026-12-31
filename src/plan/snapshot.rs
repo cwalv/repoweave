@@ -180,6 +180,8 @@ pub enum Relied {
         BTreeSet<TreePath>,
         Answer<BTreeSet<TreePath>>,
     ),
+    /// Which files stand unchanged in a checkout of the store that its rules leave out.
+    Outside(CheckoutAt, StoreAt, Answer<BTreeMap<TreePath, Tracked>>),
     /// That paths of a checkout of the store stand so.
     Paths(CheckoutAt, StoreAt, Places, Answer<Stand>),
     Part(PartAt, Answer<Vec<Bytes>>),
@@ -602,14 +604,18 @@ impl<'w> Snapshot<'w> {
     }
 
     /// The files that stand unchanged in the checkout at `at` though its rules leave
-    /// them out. It isn't noted as asked: those that a plan takes are looked at with
-    /// its other paths.
+    /// them out.
     pub(super) fn stand_outside(
         &self,
         at: &CheckoutAt,
+        store: &StoreAt,
     ) -> Result<BTreeMap<TreePath, Tracked>, Unread> {
         let stand = self.sources.files.stand_outside(at);
-        stand.map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(format!("{e:#}"))))
+        let stand =
+            stand.map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(format!("{e:#}"))));
+        let answer = noted(&stand);
+        self.note(Relied::Outside(at.clone(), store.clone(), answer));
+        stand
     }
 
     /// Those of `paths` that the VCS has in the checkout at `at`, as far as that can be
@@ -1092,7 +1098,7 @@ impl<'w> Snapshot<'w> {
             Relied::Tip(at, _) => !self.by_plan.contains(&Thing::Ref(at.clone())),
             Relied::File(at, _) => !self.by_plan.contains(&at.thing()),
             Relied::InUse(..) | Relied::Paths(..) | Relied::Clone(..) => true,
-            Relied::Texts(..) | Relied::LeftOut(..) => true,
+            Relied::Texts(..) | Relied::LeftOut(..) | Relied::Outside(..) => true,
             Relied::Bits(..) | Relied::Linked(..) | Relied::Kept(..) | Relied::Midst(..) => true,
             Relied::Part(at, _) => !self.by_plan.contains(&at.thing()),
         };
@@ -1108,6 +1114,10 @@ impl<'w> Snapshot<'w> {
             Relied::Texts(store, sides, paths, _) => {
                 let lacks = noted(&self.lacking(store, sides, paths));
                 Relied::Texts(store.clone(), sides.clone(), paths.clone(), lacks)
+            }
+            Relied::Outside(at, store, _) => {
+                let stand = noted(&self.stand_outside(at, store));
+                Relied::Outside(at.clone(), store.clone(), stand)
             }
             Relied::LeftOut(at, store, paths, _) => {
                 let left_out = noted(&self.left_out(at, store, paths.clone()));
@@ -1276,6 +1286,7 @@ impl Relied {
             Self::Tip(at, _) | Self::InUse(at, _) => Some(at.store()),
             Self::Paths(_, store, ..)
             | Self::LeftOut(_, store, ..)
+            | Self::Outside(_, store, _)
             | Self::Texts(store, ..)
             | Self::Bits(_, store, _)
             | Self::Linked(_, store, ..)
@@ -1297,6 +1308,7 @@ impl Relied {
             | Self::File(..)
             | Self::Texts(..)
             | Self::LeftOut(..)
+            | Self::Outside(..)
             | Self::Paths(..)
             | Self::Part(..)
             | Self::Clone(..)
@@ -1339,6 +1351,13 @@ impl fmt::Display for Relied {
                 match lacks.is_empty() {
                     true => format!("the texts of {} paths are there", paths.len()),
                     false => format!("the texts of {} aren't there", lacks.join(", ")),
+                }
+            }),
+            Self::Outside(at, _, stand) => say(f, &Thing::Checkout(at.clone()), stand, |stand| {
+                let stand: Vec<_> = stand.keys().map(ToString::to_string).collect();
+                match stand.is_empty() {
+                    true => "no unchanged file stands where it leaves them out".to_owned(),
+                    false => format!("{} stand though it leaves them out", stand.join(", ")),
                 }
             }),
             Self::LeftOut(at, _, paths, left_out) => {

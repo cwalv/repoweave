@@ -449,6 +449,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_file_outside_that_came_to_stand_since_it_was_planned_has_it_planned_again() {
+        let (_dir, weave) = made();
+        let (at, to) = between_all(&weave);
+        sparse(&at.0, RULES[0]);
+        let Planned::Plan(plan) = plan_to(&weave, &at, &to) else {
+            panic!("no plan");
+        };
+        write(&at.0, &[("out/stays", b"stays\n")]);
+        let before = (files(&at.0), entries(&at.0));
+        let went = weave.writer().write(&plan, &weave.typed("write")).this;
+        let Err(NotWritten::Moved(said)) = went else {
+            panic!("{went:?}");
+        };
+        let said = said.concat();
+        assert!(said.contains("out/stays stand though it leaves"), "{said}");
+        assert_eq!((files(&at.0), entries(&at.0)), before);
+        brought(&weave, &at, &to);
+        assert!(!at.0.join("out").exists());
+        assert_eq!(status(&at.0), "");
+    }
+
     /// Whether the file went with the move, or none stood there before it.
     #[test]
     fn a_persons_file_that_came_since_where_it_is_left_out_keeps_the_way_back_from_it() {
