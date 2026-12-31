@@ -45,7 +45,7 @@ impl Place {
     }
 
     /// Where `seen` has it, and the commit; `None` where it has none yet.
-    fn head(&self, seen: &CheckoutView) -> Option<(HeadAt, CommitId)> {
+    pub(crate) fn head(&self, seen: &CheckoutView) -> Option<(HeadAt, CommitId)> {
         let store = self.store.clone();
         let head = match seen.on.branch() {
             None => HeadAt::Lone(store),
@@ -373,4 +373,113 @@ fn unread(it: crate::whose::facts::Unread) -> anyhow::Error {
         it.of,
         it.why
     )
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::writer::on_disk::sample::{git, made};
+    use std::cell::Cell;
+
+    fn paths(resolve: bool) -> BackupRestore {
+        BackupRestore::Paths {
+            paths: None,
+            typed_in: None,
+            version: Version::Working,
+            merge: false,
+            resolve,
+        }
+    }
+
+    #[test]
+    fn what_is_saved_while_a_restore_is_planned_is_in_its_restore_point_or_nothing_is_written() {
+        const POINT: &str = "main/0123";
+        for saves in [1, 9] {
+            let (_dir, weave) = made();
+            let b = weave.dir.join("b");
+            let text = || std::fs::read_to_string(b.join("changes")).unwrap();
+            let seen = || {
+                (*Views::new()
+                    .checkout(crate::vcs::project_vcs().as_ref(), &b)
+                    .unwrap())
+                .clone()
+            };
+            let had = text();
+            std::fs::write(b.join("changes"), "kept\n").unwrap();
+            let at = CheckoutAt(b.clone());
+            let kept = crate::git::kept_texts().keep_state(&at, &seen(), None);
+            let (_, kept) = kept.unwrap().unwrap();
+            let point = format!("refs/rwv/backup/{POINT}");
+            git(&b, &["update-ref", &point, kept.as_str()]);
+            std::fs::write(b.join("changes"), had).unwrap();
+
+            let operand = RepoOperand::Member(crate::manifest::RepoPath::new("b").unwrap());
+            let here = RestoredIn {
+                operand: &operand,
+                repo: BackupRepo {
+                    operand: operand.clone(),
+                    member: None,
+                    dir: b.clone(),
+                    vcs: crate::vcs::project_vcs(),
+                    url: None,
+                },
+                place: Place {
+                    private_dir: b.join(".git"),
+                    at,
+                    store: weave.store("b"),
+                    bit: WriteBit::Writable,
+                },
+                seen: RefCell::new(None),
+            };
+            let saved = Cell::new(0);
+            let (name, what) = (BackupName::new(POINT), paths(false));
+            let mut typed = weave.typed("restore-point restore");
+            typed.args = words(&operand, &name, &what);
+            let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
+                let restores = here.look(asking, draft, &name, &what);
+                if saved.get() < saves {
+                    saved.set(saved.get() + 1);
+                    std::fs::write(b.join("changes"), format!("mine {}\n", saved.get())).unwrap();
+                }
+                restores
+            };
+            match tried(&weave.writer(), &typed, &look) {
+                Ok(written) => {
+                    assert_eq!(saves, 1);
+                    let (made, _) = written.unwrap().came.kept.unwrap();
+                    assert_eq!(text(), "kept\n");
+                    let mine = format!("refs/rwv/backup/{made}:changes");
+                    assert_eq!(git(&b, &["show", &mine]), "mine 1");
+                }
+                Err(NotWritten::Moved(moved)) => {
+                    assert_eq!(saves, 9);
+                    let said = moved_twice(&operand, &typed, &moved).to_string();
+                    let line = "rwv restore-point restore b main/0123";
+                    assert!(said.contains(line) && said.contains("changes"), "{said}");
+                    assert_eq!(text(), "mine 2\n");
+                    let all = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup"];
+                    assert_eq!(git(&b, &all), point);
+                }
+                Err(why) => panic!("{why}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_restore_is_typed_again_with_all_that_was_typed() {
+        let operand = RepoOperand::Member(crate::manifest::RepoPath::new("b").unwrap());
+        let name = BackupName::new("main/0123");
+        let named = BackupRestore::Paths {
+            paths: Some(vec![".".parse().unwrap(), "a b".parse().unwrap()]),
+            typed_in: None,
+            version: Version::NextCommit,
+            merge: false,
+            resolve: true,
+        };
+        let typed = |what: &BackupRestore| words(&operand, &name, what).join(" ");
+        assert_eq!(typed(&BackupRestore::Whole), "b main/0123 --whole");
+        assert_eq!(typed(&paths(false)), "b main/0123");
+        let all = "b main/0123 --next-commit --resolve -- . 'a b'";
+        assert_eq!(typed(&named), all);
+    }
 }

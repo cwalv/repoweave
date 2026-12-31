@@ -6,7 +6,7 @@
 //! reached by no branch, remote-tracking branch or restore point, and a pin is live
 //! in every project of the weave, not only the one the verb runs in.
 
-mod restore;
+pub(crate) mod restore;
 
 pub use restore::run_restore;
 

@@ -36,6 +36,7 @@ mod tests {
     mod manifest;
     mod outputs;
     mod quick;
+    mod restored;
     mod side_by_side;
     mod submodules;
     mod switched;
@@ -88,6 +89,7 @@ mod tests {
     const LED_BACK: &str = "led back ";
     const HANDED_OVER: &str = "handed over ";
     const DRIFTED: &str = "drifted to ";
+    const RESTORED: &str = "restored ";
     const LOCKED: &str = "locked";
     const MOVES: &str = "a clone and a checkout move";
     const TOLD: &str = "told";
@@ -369,6 +371,9 @@ mod tests {
         if let Some(to) = name.strip_prefix(DRIFTED) {
             return weave.plan(|draft| drifted::tests::brings(weave, draft, to));
         }
+        if let Some(way) = name.strip_prefix(RESTORED) {
+            return weave.plan(|draft| restored::tests::plan(weave, draft, way));
+        }
         if let Some(way) = name.strip_prefix(SWITCHED) {
             return switched::tests::plan(weave, way);
         }
@@ -635,7 +640,7 @@ mod tests {
                     BYTES,
                 ]
                 .contains(&self.plan.as_str())
-                    || [DRIFTED, SWITCHED, LED_BACK]
+                    || [DRIFTED, SWITCHED, LED_BACK, RESTORED]
                         .iter()
                         .any(|of| self.plan.starts_with(of));
                 let has = |kind| self.changes.iter().any(|it| Kind::of(it) == kind);
@@ -658,6 +663,7 @@ mod tests {
                             led_back::tests::goes_and_comes(&self.weave, plan)
                         }
                         plan if plan.starts_with(DRIFTED) => goes(["moved", "new"]),
+                        plan if plan.starts_with(RESTORED) => goes(["was", "since"]),
                         _ if has_bits => self.weave.turns_write_bits(),
                         _ => self.weave.goes_and_comes_in_the_clones(),
                     };

@@ -628,3 +628,156 @@ fn a_take_back_of_some_paths_keeps_the_set_aside_marked() {
     let refusal = refused(&["restore-point", "drop", ALPHA, &name], &weave.ws);
     assert!(refusal.contains("--dropping-kept-versions"), "{refusal}");
 }
+
+/// Leaves both `args`-named things as they are, and says `words`.
+fn refuses_and_writes_nothing(weave: &Weave, args: &[&str], words: &str) {
+    let stands = || {
+        let status = weave.git(&["status", "--porcelain"]);
+        (status, weave.read("a.txt"), weave.read("b.txt"))
+    };
+    let had = (stands(), weave.backup_names());
+    let said = refused(
+        &[&["restore-point", "restore", ALPHA][..], args].concat(),
+        &weave.ws,
+    );
+    assert!(said.contains(words), "{said}");
+    assert_eq!((stands(), weave.backup_names()), had);
+}
+
+#[test]
+fn a_restore_with_nothing_to_write_makes_no_restore_point() {
+    let weave = Weave::new();
+    let kept = weave.backup_of_edits();
+    weave.restore(&[&kept]);
+    let names = weave.backup_names();
+    let said = weave.restore(&[&kept]);
+    assert!(said.contains("nothing to restore"), "{said}");
+    let doc = json_of(
+        &["restore-point", "restore", ALPHA, &kept, "--json"],
+        &weave.ws,
+        "restore-point-restore",
+    );
+    assert_eq!(doc.get("kept"), None, "{doc}");
+    assert_eq!(doc["wrote"], serde_json::json!([]), "{doc}");
+    assert_eq!(weave.backup_names(), names);
+}
+
+#[test]
+fn a_whole_restore_takes_what_was_committed_since_away_as_a_switch_does_and_no_edit_of_it() {
+    let weave = Weave::new();
+    let kept = weave.backup_of_edits();
+    weave.git(&["reset", "-q", "--hard"]);
+    weave.write("since", "since\n");
+    weave.write("edited-since", "since\n");
+    weave.git(&["add", "-A"]);
+    weave.git(&["commit", "-qm", "since"]);
+    let since = weave.git(&["rev-parse", "HEAD"]);
+    weave.write("edited-since", "mine\n");
+
+    let said = weave.restore(&[&kept, "--whole"]);
+
+    assert!(!weave.alpha().join("since").exists(), "{said}");
+    assert_eq!(weave.read("edited-since"), "mine\n");
+    assert_eq!(weave.read("a.txt"), "working\n");
+    assert_eq!(weave.git(&["rev-parse", "main"]), since);
+    let again = weave.restore(&[&kept, "--whole"]);
+    assert!(!again.contains("is kept as restore point"), "{again}");
+    assert!(again.contains("stands detached at"), "{again}");
+}
+
+#[test]
+fn a_whole_restore_keeps_the_commit_that_only_a_detached_head_has() {
+    let weave = Weave::new();
+    weave.write("a.txt", "one\n");
+    let base = weave.git(&["rev-parse", "HEAD"]);
+    let point = format!("main/{}", &base[..12]);
+    weave.git(&["update-ref", &format!("refs/rwv/backup/{point}"), &base]);
+    weave.git(&["checkout", "-q", "--detach"]);
+    weave.git(&["commit", "-qam", "on no branch"]);
+    let lone = weave.git(&["rev-parse", "HEAD"]);
+
+    let kept = kept_name(&weave.restore(&[&point, "--whole"]));
+
+    assert_eq!(weave.git(&["rev-parse", "HEAD"]), base);
+    let kept = format!("refs/rwv/backup/{kept}");
+    assert!(git_status(
+        &weave.alpha(),
+        &["merge-base", "--is-ancestor", &lone, &kept]
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_whole_restore_starts_the_hook_that_a_switch_starts() {
+    use std::os::unix::fs::PermissionsExt;
+    let weave = Weave::new();
+    let kept = weave.backup_of_edits();
+    weave.git(&["reset", "-q", "--hard"]);
+    weave.git(&["commit", "-q", "--allow-empty", "-m", "since"]);
+    let hooks = weave.alpha().join(".git/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("post-checkout");
+    std::fs::write(&hook, "#!/bin/sh\necho \"$3\" >> .git/hook-ran\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    weave.restore(&[&kept]);
+    assert_eq!(weave.read(".git/hook-ran"), "");
+    weave.restore(&[&kept, "--whole"]);
+    assert_eq!(weave.read(".git/hook-ran"), "1\n");
+}
+
+#[test]
+fn a_restore_names_what_it_cannot_write_yet_and_brings_the_rest_by_name() {
+    let weave = Weave::new();
+    let kept = weave.backup_of_edits();
+    weave.git(&["reset", "-q", "--hard"]);
+    std::fs::remove_file(weave.alpha().join("a.txt")).unwrap();
+    weave.git(&["rm", "-q", "--cached", "a.txt"]);
+    weave.write("a.txt", "new\n");
+    weave.git(&["add", "-N", "a.txt"]);
+    refuses_and_writes_nothing(&weave, &[&kept], "a.txt: it's marked by git add -N");
+    weave.restore(&[&kept, "--", "b.txt"]);
+    assert_eq!(weave.read("b.txt"), "one edited\ntwo\nthree\nfour\nfive\n");
+    assert_eq!(weave.read("a.txt"), "new\n");
+}
+
+#[test]
+fn a_restore_in_a_sparse_checkout_is_refused_by_name() {
+    let weave = Weave::new();
+    let kept = weave.backup_of_edits();
+    weave.git(&["reset", "-q", "--hard"]);
+    weave.git(&["config", "core.sparseCheckout", "true"]);
+    refuses_and_writes_nothing(&weave, &[&kept], "it's sparse");
+}
+
+#[test]
+fn a_folder_with_files_of_its_own_stays_where_a_restore_would_have_a_file() {
+    let weave = Weave::new();
+    weave.write("new", "new\n");
+    let kept = weave.backup_of_edits();
+    std::fs::remove_file(weave.alpha().join("new")).unwrap();
+    std::fs::create_dir(weave.alpha().join("new")).unwrap();
+    std::fs::write(weave.alpha().join(".git/info/exclude"), "inside\n").unwrap();
+    weave.write("new/inside", "mine\n");
+    refuses_and_writes_nothing(&weave, &[&kept], "is a folder");
+    assert_eq!(weave.read("new/inside"), "mine\n");
+}
+
+/// Linux alone has a file of such a name.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_file_whose_name_is_not_utf8_comes_back_with_the_others() {
+    use std::os::unix::ffi::OsStrExt;
+    let weave = Weave::new();
+    let latin = weave.alpha().join(std::ffi::OsStr::from_bytes(b"caf\xe9"));
+    std::fs::write(&latin, "latin\n").unwrap();
+    let kept = weave.backup_of_edits();
+    std::fs::remove_file(&latin).unwrap();
+    let said = weave.restore(&[&kept]);
+    assert_eq!(
+        std::fs::read_to_string(&latin).unwrap(),
+        "latin\n",
+        "{said}"
+    );
+    assert!(said.contains(r#"restored "caf\351""#), "{said}");
+}

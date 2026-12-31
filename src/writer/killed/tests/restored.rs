@@ -1,0 +1,235 @@
+//! What a restore point holds that comes back in a checkout: the edits of a
+//! set-aside, whose name says so from then on, or the checkout whole.
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::super::beside::tests::{list, make_swept};
+    use super::super::*;
+    use crate::backup::restore::Place;
+    use crate::vcs::{BackupName, BackupRestore, CheckoutView, ToRestore, Version, WriteBit};
+    use crate::whose::change::CheckoutAt;
+
+    const EDITS: &str = "edits";
+    const WHOLE: &str = "whole";
+    const POINT: &str = "main/set-aside-0123";
+    const BACK: &str = "main/set-aside-taken-back-0123";
+    const KEPT: &str = "main/kept-before-restore-0123";
+
+    fn seen(b: &Path) -> CheckoutView {
+        let vcs = crate::vcs::project_vcs();
+        let views = crate::views::Views::new();
+        let seen = views.checkout(vcs.as_ref(), b).unwrap();
+        (*seen).clone()
+    }
+
+    fn write(b: &Path, texts: &[(&str, Option<&str>)]) {
+        for (path, text) in texts {
+            match text {
+                Some(text) => std::fs::write(b.join(path), text).unwrap(),
+                None => std::fs::remove_file(b.join(path)).unwrap(),
+            }
+        }
+    }
+
+    fn point(name: &str) -> String {
+        format!("refs/rwv/backup/{name}")
+    }
+
+    fn make(weave: &Weave, way: &str) -> PathBuf {
+        let b = weave.dir.join("b");
+        let commit = |name: &str| {
+            git(&b, &["add", "-A"]);
+            git(&b, &["commit", "-q", "-m", name]);
+            git(&b, &["update-ref", &format!("refs/x/{name}"), "HEAD"]);
+            make_swept(&b, name);
+        };
+        write(&b, &[("edited", Some("one")), ("goes", Some("goes"))]);
+        write(&b, &[("staged", Some("one"))]);
+        commit("was");
+        write(&b, &[("edited", Some("two")), ("goes", None)]);
+        write(&b, &[("comes", Some("comes"))]);
+        if way == WHOLE {
+            write(&b, &[("staged", Some("two"))]);
+            git(&b, &["add", "staged"]);
+            write(&b, &[("staged", Some("three"))]);
+        }
+        let keeps = crate::git::kept_texts();
+        let of = |b: &Path| {
+            let kept = keeps.keep_state(&CheckoutAt(b.to_path_buf()), &seen(b), None);
+            kept.unwrap().unwrap().1.to_string()
+        };
+        git(&b, &["update-ref", &point(POINT), &of(&b)]);
+        git(&b, &["reset", "-q", "--hard"]);
+        std::fs::remove_file(b.join("comes")).unwrap();
+        if way == WHOLE {
+            write(&b, &[("edited", Some("since")), ("since", Some("since"))]);
+            commit("since");
+        }
+        write(&b, &[("edited", Some("mine")), ("untracked", Some("mine"))]);
+        // Made anew it would have another id each second.
+        git(&b, &["update-ref", "refs/x/kept", &of(&b)]);
+        list(weave);
+        b
+    }
+
+    fn comes_back(b: &Path, way: &str) -> (CheckoutView, ToRestore) {
+        let what = match way {
+            WHOLE => BackupRestore::Whole,
+            _ => BackupRestore::Paths {
+                paths: None,
+                typed_in: None,
+                version: Version::Working,
+                merge: false,
+                resolve: false,
+            },
+        };
+        let seen = seen(b);
+        let tip = CommitId::parse(&git(b, &["rev-parse", &point(POINT)])).unwrap();
+        let of = (&BackupName::new(POINT), &tip);
+        let restores =
+            crate::git::kept_texts().to_restore(&CheckoutAt(b.to_path_buf()), &seen, of, &what);
+        (seen, restores.unwrap())
+    }
+
+    pub(in super::super) fn plan(weave: &Weave, draft: &mut Draft<CommitId>, way: &str) {
+        let b = weave.dir.join("b");
+        let (seen, mut restores) = comes_back(&b, way);
+        let (_, kept) = restores.kept.as_mut().unwrap();
+        *kept = weave.commit("b", "kept");
+        if let Some(whole) = &mut restores.whole {
+            assert!(whole.record.is_some());
+            whole.record = Some(b"set back".to_vec());
+        }
+        restores.kept.as_mut().unwrap().0 = BackupName::new(KEPT);
+        assert_eq!(restores.renamed.is_some(), way == EDITS);
+        let place = Place {
+            private_dir: b.join(".git"),
+            at: CheckoutAt(b.clone()),
+            store: weave.store("b"),
+            bit: WriteBit::Writable,
+        };
+        let tip = CommitId::parse(&git(&b, &["rev-parse", &point(POINT)])).unwrap();
+        let head = place.head(&seen).unwrap();
+        place.plans(draft, head, (&BackupName::new(POINT), &tip), &restores);
+    }
+
+    fn stands(b: &Path) -> (String, Vec<Option<String>>, bool) {
+        let named = ["edited", "goes", "comes", "staged", "since", "untracked"];
+        let texts = named.map(|name| std::fs::read_to_string(b.join(name)).ok());
+        let is_on_a_branch = b.join(".git/HEAD");
+        let is_on_a_branch = std::fs::read_to_string(is_on_a_branch).unwrap();
+        (
+            git(b, &["status", "--porcelain"]),
+            texts.to_vec(),
+            is_on_a_branch.starts_with("ref: "),
+        )
+    }
+
+    fn names(b: &Path) -> Vec<String> {
+        let all = [
+            "for-each-ref",
+            "--format=%(refname:strip=3)",
+            "refs/rwv/backup",
+        ];
+        git(b, &all).lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_restore_brings_all_of_it_in_one_change_and_an_undo_takes_all_of_it_back() {
+        for way in [EDITS, WHOLE] {
+            let dir = crate::tempdir().unwrap();
+            let weave = Weave::make(&dir.path().join("weave"), &[]);
+            let b = make(&weave, way);
+            let had = stands(&b);
+            let writer = weave.writer();
+            let plan = weave.plan(|draft| plan(&weave, draft, way));
+            writer.write(&plan, &weave.typed("write")).this.unwrap();
+            let some = |text: &str| Some(text.to_owned());
+            let (status, texts, is_on_a_branch) = stands(&b);
+            let staged = if way == WHOLE { "three" } else { "one" };
+            let back = [some("two"), None, some("comes"), some(staged), None];
+            assert_eq!(texts[..5], back, "{way}");
+            assert_eq!(is_on_a_branch, way == EDITS);
+            let record = b.join(".git/rwv-record");
+            assert_eq!(record.exists(), way == WHOLE);
+            assert_eq!(status.contains("MM staged"), way == WHOLE, "{status}");
+            let named = if way == EDITS {
+                [KEPT, BACK]
+            } else {
+                [KEPT, POINT]
+            };
+            assert_eq!(names(&b), named);
+
+            let kept = writer.finished(&weave.store("a")).unwrap();
+            let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+            writer.write(&undo, &weave.typed("undo")).this.unwrap();
+            assert_eq!(stands(&b), had, "{way}");
+            assert_eq!(names(&b), [POINT], "{way}");
+        }
+    }
+
+    fn killed_on_and_back(way: &str) {
+        in_files(|template| {
+            make(template, way);
+            let plan = format!("{RESTORED}{way}");
+            for dies in [Dies::Rwv, Dies::GitToo] {
+                let stopped = killed_everywhere(template, &plan, dies);
+                assert!(stopped > 15, "{stopped} effects");
+                undone_everywhere(template, &plan, dies);
+            }
+        });
+    }
+
+    #[test]
+    fn a_restore_of_edits_killed_anywhere_on_and_back_ends_on_one_side() {
+        killed_on_and_back(EDITS);
+    }
+
+    #[test]
+    fn a_restore_of_a_whole_checkout_killed_anywhere_on_and_back_ends_on_one_side() {
+        killed_on_and_back(WHOLE);
+    }
+
+    /// Somebody clones into the place of a file between the kill and the next command.
+    #[test]
+    fn a_clone_made_since_the_kill_is_in_nobodys_way_and_stays() {
+        in_files(|template| {
+            make(template, EDITS);
+            let plan = format!("{RESTORED}{EDITS}");
+            for deed in [Deed::Write, Deed::Undo] {
+                let written_first = matches!(deed, Deed::Undo);
+                let file = if written_first { "goes" } else { "comes" };
+                let met = AtomicUsize::new(0);
+                until_through(|n| {
+                    let dir = crate::tempdir().unwrap();
+                    let mut case = Case::of(template, dir.path(), &plan, Dies::Rwv);
+                    if written_first {
+                        assert!(!case.killed(Deed::Write, usize::MAX));
+                        case.changes = that_go_back(&case.changes);
+                    }
+                    if !case.killed(deed, n) {
+                        return false;
+                    }
+                    let nest = case.weave.dir.join("b").join(file);
+                    if nest.exists() || case.weave.entry_files().is_empty() {
+                        return true;
+                    }
+                    std::fs::create_dir(&nest).unwrap();
+                    git(&nest, &["init", "-q"]);
+                    std::fs::write(nest.join("z"), "mine").unwrap();
+                    met.fetch_add(1, Ordering::Relaxed);
+                    let at = format!("{deed:?}, effect {n}");
+                    let writer = case.the_next_commands(&at);
+                    let went = case.weave.next(&writer);
+                    let z = std::fs::read_to_string(nest.join("z"));
+                    assert_eq!(z.unwrap(), "mine", "{at}: {went:?}");
+                    std::fs::rename(&nest, case.dir.join("moved out")).unwrap();
+                    case.the_next_command_ends_it(&at);
+                    case.ended_at(None, &at);
+                    true
+                });
+                assert!(met.into_inner() > 0, "{deed:?}");
+            }
+        });
+    }
+}

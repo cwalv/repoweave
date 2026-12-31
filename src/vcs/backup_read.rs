@@ -63,7 +63,7 @@ pub enum Differs {
     AbsentThere,
 }
 
-/// What [`super::CheckoutOps::restore_backup`] puts back.
+/// What a restore puts back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackupRestore {
     /// `paths` `None`: every path the restore point holds that differs.
@@ -133,7 +133,8 @@ impl NamedPath {
 
 impl std::fmt::Display for NamedPath {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}{}", self.at, if self.is_folder { "/" } else { "" })
+        let at = if self.is_top() { "." } else { &self.at };
+        write!(f, "{at}{}", if self.is_folder { "/" } else { "" })
     }
 }
 
