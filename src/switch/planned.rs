@@ -130,7 +130,7 @@ impl Moves<'_> {
             verb: self.verb.to_owned(),
             args,
             workspace: self.ctx.active_path().to_path_buf(),
-            kept_in: self.store.clone(),
+            kept_in: Some(self.store.clone()),
             takes_back: None,
             goes_on_from: None,
         };
