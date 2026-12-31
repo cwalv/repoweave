@@ -717,7 +717,7 @@ fn a_place_killed_before_any_of_its_effects_is_ended_by_the_next_command() {
         let dir = tmp.path().join(nth.to_string());
         std::fs::create_dir(&dir).unwrap();
         let ws = dir.join("ws");
-        let mut copy = std::process::Command::new("cp");
+        let mut copy = common::cleared_env::command("cp");
         assert!(copy
             .arg("-Rp")
             .args([&template, &ws])
