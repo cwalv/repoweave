@@ -269,19 +269,9 @@ pub(crate) fn update_members(
     )
 }
 
-/// The alignment `switch` runs once the project repo is on its branch: `rwv
-/// update`'s, reported under the verb's name, and moving a member that holds
-/// edits as the VCS carries them.
-pub(crate) fn align_after_switch(
-    views: &crate::views::Views,
-    ctx: &WorkspaceContext,
-    verb: &'static str,
-) -> anyhow::Result<()> {
-    let selection = MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?);
-    align_carrying(views, ctx, verb, &selection)
-}
-
-/// [`align_after_switch`] for the members of `selection` alone.
+/// The alignment of the members of `selection` for a verb that has their branch moved:
+/// `rwv update`'s, reported under the verb's name, and moving a member that holds edits
+/// as the VCS carries them.
 pub(crate) fn align_carrying(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,

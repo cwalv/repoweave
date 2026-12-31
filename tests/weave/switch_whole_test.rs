@@ -376,7 +376,7 @@ fn pins_that_only_the_remotes_have_are_fetched_together_and_told_in_the_members_
         let url = git_in(clone, &["remote", "get-url", "origin"]);
         let to = elsewhere.to_str().unwrap();
         git_in(weave.project(), &["clone", "-q", &url, to]);
-        write(&elsewhere, "new.txt", "brought\n");
+        write(&elsewhere, "new.txt", &url);
         git_in(&elsewhere, &["add", "-A"]);
         git_in(&elsewhere, &["commit", "-qm", "made elsewhere"]);
         git_in(&elsewhere, &["push", "-q", "origin", "HEAD:main"]);
@@ -401,6 +401,18 @@ fn pins_that_only_the_remotes_have_are_fetched_together_and_told_in_the_members_
     assert_eq!(at, pins, "{said}");
     let told = pins.map(|pin| said.find(&format!("fetching {pin}")));
     assert!(told[0].is_some() && told[0] < told[1], "{said}");
+}
+
+#[test]
+fn a_pin_the_primarys_clone_lacks_is_named_and_a_set_mode_ends_in_3() {
+    let weave = Weave::new();
+    weave.done(&["branch", "create", "feat"]);
+    weave.pins_lib_at_nobodys_commit();
+
+    let said = weave.ends_in_3(&["branch", "set-mode", "feat", "declared"]);
+
+    assert!(said.contains("rwv fetch"), "{said}");
+    assert_eq!(weave.on(), ["feat", "main", "feat"], "{said}");
 }
 
 #[test]

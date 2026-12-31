@@ -65,7 +65,8 @@ pub(crate) struct OfProject {
 /// Its members, by what becomes of each.
 pub(crate) struct Members {
     aligner: Aligner,
-    stand: Vec<Stands>,
+    /// Each with the views it was judged by.
+    stand: Vec<(Views, Stands)>,
     came: Came,
 }
 
@@ -83,7 +84,7 @@ enum Is {
     Staying(String),
     /// It stays, for what holds it.
     Held(Vec<Judged>),
-    There(Box<Stands>, Vec<Judged>),
+    There(Box<(Views, Stands)>, Vec<Judged>),
 }
 
 /// What there is to say and to do once the plan is written.
@@ -118,9 +119,9 @@ impl Members {
     /// Report each that would have to go to a branch it can't be put on, for a verb
     /// that leaves nobody on the branch it goes away from.
     pub(crate) fn go_or_refuse(&self, report: &mut Report) -> anyhow::Result<()> {
-        for stands in &self.stand {
+        for (views, stands) in &self.stand {
             let (member, plan) = (stands.member(), &stands.plan);
-            if !self.aligner.is_aligned(&stands.views, &member, plan)? {
+            if !self.aligner.is_aligned(views, &member, plan)? {
                 report.extend(Aligner::takes_in_from_another(&member, plan, member.path));
             }
         }
@@ -315,12 +316,13 @@ impl Moves<'_> {
         }
         one.is_unfilled =
             !is_primary && !crate::workweave::scan_uninitialized_submodules(&dir).is_empty();
-        let mut stands = Stands::planned(views, (path, entry), dir, aligner, lock)?;
+        let plan = |member: &Member<'_>| aligner.plan(&views, member, lock);
+        let mut stands = Stands::planned(&views, (path, entry), dir, plan)?;
         one.lacks = lacked(&stands.plan.pin);
-        one.is = match stands.held(aligner, lock, is_shared) {
+        one.is = match stands.held(&views, aligner, lock, is_shared) {
             Err(why) if self.leaves_behind => Is::Staying(stays(path, format!("{why:#}"))),
             Ok(lines) if self.leaves_behind && !lines.is_empty() => Is::Held(lines),
-            lines => Is::There(Box::new(stands), lines?),
+            lines => Is::There(Box::new((views, stands)), lines?),
         };
         Ok(one)
     }
@@ -344,15 +346,15 @@ impl Moves<'_> {
         }
         came.members.brought = self.leads_the_project(views, (asking, draft), &onto.of_project)?;
         let of = (&aligner, self.project);
-        for stands in &stand {
+        for (views, stands) in &stand {
             if self.leaves_behind {
-                if let Some(why) = stands.cannot_go(asking, of) {
+                if let Some(why) = stands.cannot_go(views, asking, of) {
                     came.stay.push(stays(stands.member().path, why));
                     continue;
                 }
             }
             came.ready += 1;
-            stands.leads((asking, draft), of, &mut came.members)?;
+            stands.leads(views, (asking, draft), of, &mut came.members)?;
         }
         if let Some(why) = &aligner.corrupt {
             came.members.brought.push(format!(

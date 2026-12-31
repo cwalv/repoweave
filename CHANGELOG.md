@@ -178,7 +178,9 @@ project the weave presents lists too, and over one that would have to go to a br
 in from a branch of another name.
 
 `rwv branch create --at` onto a commit where a member is a `reference`, or no longer one, left
-the write permissions of that member's files as they were. They follow the role now.
+the write permissions of that member's files as they were. They follow the role now. A file with
+an edit of yours stays writable where its member becomes a `reference`; `rwv switch` made it
+read-only.
 
 ### Changed: `rwv branch set-history`, `rwv workweave set-link`, `set-copy`, `set-disposable` and `set-default-create-basedir` write all of their change or none
 

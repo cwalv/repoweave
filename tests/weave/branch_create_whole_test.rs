@@ -146,6 +146,24 @@ impl Weave {
         out
     }
 
+    /// A file of the project whose text is a commit behind the branch checked out, which
+    /// was moved without it.
+    fn has_a_file_left_behind(&self) -> &'static str {
+        let (project, file) = (self.project(), "notes.txt");
+        write(&project, file, "old\n");
+        git_in(&project, &["add", file]);
+        git_in(&project, &["commit", "-qm", "old"]);
+        let old = git_in(&project, &["rev-parse", "HEAD"]);
+        write(&project, file, "new\n");
+        git_in(&project, &["commit", "-qam", "new"]);
+        let new = git_in(&project, &["rev-parse", "HEAD"]);
+        git_in(&project, &["reset", "-q", "--hard", &old]);
+        self.done(&["status"]);
+        let branch = git_in(&project, &["symbolic-ref", "HEAD"]);
+        git_in(&project, &["update-ref", &branch, &new]);
+        file
+    }
+
     /// A branch `tracks`, which has a generated file that stands untracked on `main`,
     /// and the file.
     pub(super) fn with_a_generated_file_tracked_elsewhere(&self) -> String {
@@ -348,20 +366,20 @@ fn a_text_saved_over_a_generated_file_that_makes_room_outlives_a_create() {
 #[test]
 fn a_text_saved_over_a_file_that_a_moved_branch_left_behind_outlives_a_create() {
     let weave = Weave::new();
-    let project = weave.project();
-    write(&project, "notes.txt", "old\n");
-    git_in(&project, &["add", "notes.txt"]);
-    git_in(&project, &["commit", "-qm", "old"]);
-    let old = git_in(&project, &["rev-parse", "HEAD"]);
-    write(&project, "notes.txt", "new\n");
-    git_in(&project, &["commit", "-qam", "new"]);
-    let new = git_in(&project, &["rev-parse", "HEAD"]);
-    git_in(&project, &["reset", "-q", "--hard", &old]);
-    weave.done(&["status"]);
-    git_in(&project, &["update-ref", "refs/heads/main", &new]);
+    let file = weave.has_a_file_left_behind();
 
     let args = ["branch", "create", "feat"];
-    weave.keeps_what_is_saved_once_judged((&project, "notes.txt"), &args);
+    weave.keeps_what_is_saved_once_judged((&weave.project(), file), &args);
+}
+
+#[test]
+fn a_text_saved_over_a_file_that_a_moved_branch_left_behind_outlives_a_set_mode() {
+    let weave = Weave::new();
+    weave.done(&["branch", "create", "feat"]);
+    let file = weave.has_a_file_left_behind();
+
+    let args = ["branch", "set-mode", "feat", "declared"];
+    weave.keeps_what_is_saved_once_judged((&weave.project(), file), &args);
 }
 
 #[test]

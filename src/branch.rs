@@ -23,12 +23,12 @@ use crate::records::{
 };
 use crate::refusal::{refusal, RefusalKind};
 use crate::switch::planned::{Came, LackedPins, Moves, OfProject, Onto};
-use crate::uncommitted::{DriftReading, JudgedCheckout};
+use crate::uncommitted::JudgedCheckout;
 use crate::vcs::{
     project_vcs, short_revision, vcs_for, RawRefName, RemoteHandle, ResolvedRevisionId, Upstream,
     Vcs,
 };
-use crate::whose::change::StoreAt;
+use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::workspace::{project_rel_path, WorkspaceContext};
 
 pub const BRANCH_SCHEMA_URL: &str = crate::schema_url::schema_url!("branch");
@@ -660,7 +660,7 @@ fn sets_mode(
         vcs,
         ..
     } = moving;
-    let behind = moving.asks(asking, views)?;
+    moving.asks(asking, views)?;
     let checked_out = checked_out(vcs, views, dir)?;
     let text = request.branch.clone().or_else(|| checked_out.clone());
     let text = text.ok_or_else(|| {
@@ -731,7 +731,7 @@ fn sets_mode(
             views,
             (asking, draft),
             (&branch, &record),
-            (&behind, lacks),
+            lacks,
         )?),
         false => {
             crate::alignment::leads_record(vcs, views, dir, draft, (&branch, &record))?;
@@ -764,16 +764,23 @@ fn leads_members(
     views: &crate::views::Views,
     (asking, draft): (&Snapshot<'_>, &mut Draft<Commit>),
     branch: (&BranchName, &Record),
-    (behind, lacks): (&DriftReading, &mut LackedPins),
+    lacks: &mut LackedPins,
 ) -> anyhow::Result<Came> {
-    let (vcs, dir, label) = (moving.vcs, moving.dir, label(moving.project));
+    let (vcs, dir) = (moving.vcs, moving.dir);
+    let repo = label(moving.project);
+    let judge = |views: &crate::views::Views| {
+        let behind = JudgedCheckout::here(&repo, dir).left_by_a_move(vcs, views)?;
+        let behind = behind.map_err(|held| held.project_repo().judge(vcs).refused())?;
+        Ok((behind, Vec::new(), ()))
+    };
+    let (room, ()) = Room::judged(&repo, &CheckoutAt(dir.to_path_buf()), views, &judge)?;
     let head = views.head(vcs, dir)?;
     let (manifest, lock) = crate::switch::project_files(vcs, views, dir, &head)?;
     let manifest = manifest?;
     let onto = Onto {
         of_project: OfProject {
             on: None,
-            room: Room::of(&label, behind, Vec::new()),
+            room,
             kept: Vec::new(),
         },
         branch: Some(branch),
