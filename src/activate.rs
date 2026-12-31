@@ -976,10 +976,7 @@ pub fn activate_aligning(
 
 /// The witness lookup is the workweave guard. Activate has no meaning inside
 /// a workweave — the project is fixed at creation time (`rwv workweave
-/// create <name>`), so there is no switch to make, and silently
-/// retargeting primary from inside one (the status quo before this fix)
-/// mutated primary's `.rwv-active` and weave-root symlinks as a side effect
-/// of a command run from an unrelated workweave. A workweave has no witness,
+/// create <name>`), so there is no switch to make. A workweave has no witness,
 /// so the two questions are one lookup.
 fn require_primary(ctx: &WorkspaceContext) -> anyhow::Result<&crate::workspace::PrimaryIdentity> {
     match ctx.primary_identity() {
@@ -1135,7 +1132,6 @@ pub(crate) fn warn_of_findings(root: &Path, project: &ProjectName, manifest: &Ma
 /// The integration content step, then the weave root's surfacing,
 /// returning what surfacing reported. `None` when the root presents a different
 /// project, which leaves it, and the hooks that act through it, untouched.
-#[allow(clippy::too_many_arguments)]
 fn author_and_surface(
     project_vcs: &dyn Vcs,
     root: &Path,
@@ -1178,7 +1174,6 @@ fn author_and_surface(
 /// symlinked package.json). Suppressed by `--no-materialize` for fast
 /// context-switches; the user can run install commands directly when they need
 /// them.
-#[allow(clippy::too_many_arguments)]
 fn run_hooks(
     project_vcs: &dyn Vcs,
     integrations: &[&dyn Integration],
@@ -1206,9 +1201,9 @@ fn run_hooks(
         let views = crate::views::Views::new();
         let kept = keep_before_it_goes(project_vcs, &views, at, &before.kept)?;
         let in_project = |path: &String| ctx_base.output_dir().join(native_relative(path));
-        let changed = before.changed.clone();
         let texts = || -> Vec<_> {
-            changed
+            before
+                .changed
                 .iter()
                 .map(|path| std::fs::read(in_project(path)).ok())
                 .collect()
