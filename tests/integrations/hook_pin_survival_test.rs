@@ -45,6 +45,7 @@ fn write_file(root: &Path, rel: &str, content: &str) {
 /// The weave root as activation leaves it for the hooks: the project's files
 /// surfaced there, so a tool run at the root reads and writes them.
 fn surface(root: &Path, project: &ProjectName, manifest: &Manifest) {
+    write_file(root, ".rwv-active", &format!("{project}\n"));
     surface_symlinks(git_vcs().as_ref(), root, project, manifest).unwrap();
 }
 

@@ -247,8 +247,15 @@ pub(super) fn snapshot_aside(
     if now.is_clean(dir, files_at.as_ref())? {
         return Ok(None);
     }
+    let source = source_of(seen);
+    if let (Some(mark), Some(files_at)) = (mark, &files_at) {
+        let already = whole_state::already_kept(dir, &source, mark, files_at, now)?;
+        if let Some((kept, commit)) = already {
+            return Ok(Some((kept.name, commit)));
+        }
+    }
     let kept = whole_state::commit(dir, files_at.as_ref(), now, whole_state::Beside::Nothing)?;
-    let (name, _) = GitVcs::name_for(dir, &source_of(seen), &kept.commit.clone().into(), mark)?;
+    let (name, _) = GitVcs::name_for(dir, &source, &kept.commit.clone().into(), mark)?;
     Ok(Some((name, kept.commit)))
 }
 

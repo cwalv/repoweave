@@ -4746,8 +4746,8 @@ mod tests {
         assert!(is_lock_link(root, "api"));
     }
 
-    /// Every entry directly under `root`, with what a link reads and what a
-    /// file holds, and both projects' locks.
+    /// Every entry directly under `root` but the writer's own folder, with what a
+    /// link reads and what a file holds, and both projects' locks.
     fn snapshot(root: &Path) -> Vec<(String, String)> {
         let mut entries: Vec<(String, String)> = std::fs::read_dir(root)
             .unwrap()
@@ -4772,6 +4772,7 @@ mod tests {
                 ),
             ));
         }
+        entries.retain(|(name, _)| name != ".rwv-entries");
         entries.sort();
         entries
     }

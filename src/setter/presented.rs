@@ -95,13 +95,16 @@ struct Asks {
 #[derive(Default)]
 struct Home {
     /// The texts that go to the project.
-    comes: BTreeMap<String, Option<Vec<u8>>>,
+    comes: NewTexts,
     /// Those of them that take nobody's change away, each by its digest.
     rwvs: BTreeMap<String, String>,
     /// Each over a copy in the project that can't be kept.
     conflicts: Vec<RootWrite>,
     told: Option<String>,
 }
+
+/// The text that each file is to have, `None` where it goes.
+type NewTexts = BTreeMap<String, Option<Vec<u8>>>;
 
 type Looks<'l> = dyn Fn(&Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<Look> + 'l;
 
@@ -237,11 +240,12 @@ impl<'a> Presenting<'a> {
     }
 
     fn typed(&self, verb: &str, args: Vec<String>) -> Typed {
+        let both = [Some(&self.project), self.leaves.as_ref()];
         Typed {
             verb: verb.to_owned(),
             args,
             workspace: self.root.to_path_buf(),
-            kept_in: self.project.store.clone(),
+            kept_in: both.into_iter().flatten().find_map(|it| it.store.clone()),
             takes_back: None,
             goes_on_from: None,
         }
@@ -665,7 +669,7 @@ impl Site<'_> {
         }
     }
 
-    fn writes_each(&self, draft: &mut Draft<Commit>, texts: BTreeMap<String, Option<Vec<u8>>>) {
+    fn writes_each(&self, draft: &mut Draft<Commit>, texts: NewTexts) {
         for (path, text) in texts {
             let text = text.map(|text| Content::Text(Bytes(text)));
             draft.writes(self.file_at(&path), text);
@@ -680,7 +684,7 @@ impl Site<'_> {
         files: &ProjectFiles<'_>,
         each_weaves: &BTreeSet<String>,
         authored: &mut Authored,
-    ) -> anyhow::Result<BTreeMap<String, Option<Vec<u8>>>> {
+    ) -> anyhow::Result<NewTexts> {
         let mut paths = files.by_rwv();
         paths.extend(each_weaves.iter().cloned());
         let texts = asking.judged(&|asked| {
@@ -765,7 +769,7 @@ impl Site<'_> {
         session: &WorkspaceSession,
         manifest: &Manifest,
         authored: &mut Authored,
-    ) -> anyhow::Result<(LinksToBe, BTreeMap<String, Option<Vec<u8>>>)> {
+    ) -> anyhow::Result<(LinksToBe, NewTexts)> {
         let home = self.home(asking, draft, &|_| true)?;
         authored.told.extend(home.told);
         authored.by_tools.extend(home.rwvs);

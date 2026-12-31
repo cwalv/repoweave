@@ -1300,6 +1300,8 @@ fn a_change_a_tool_leaves_as_it_is_brings_no_line_and_one_restore_point_however_
         let said = weave.done(&["materialize"]);
         assert!(!said.contains("restore point"), "{said}");
         assert!(weave.on_disk(LOCK).contains(FORMAT.1), "{said}");
+        // The same state is the same commit within one second.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
     }
     assert_eq!(weave.kept_of_tools(), 1);
 }
