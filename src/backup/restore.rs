@@ -436,6 +436,7 @@ fn unread(it: crate::whose::facts::Unread) -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vcs::Keeps;
     use crate::writer::on_disk::sample::{git, made};
     use std::cell::Cell;
 
@@ -465,7 +466,7 @@ mod tests {
             let had = text();
             std::fs::write(b.join("f"), "kept\n").unwrap();
             let at = CheckoutAt(b.clone());
-            let kept = crate::git::kept_texts().keep_state(&at, &seen(), None);
+            let kept = crate::git::kept_texts().keep_state(&at, Keeps::Edits(&seen()));
             let (_, kept) = kept.unwrap().unwrap();
             let point = format!("refs/rwv/backup/{POINT}");
             git(&b, &["update-ref", &point, kept.as_str()]);

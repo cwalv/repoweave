@@ -6,7 +6,9 @@ pub(super) mod tests {
     use super::super::beside::tests::{list, make_swept};
     use super::super::*;
     use crate::backup::restore::Place;
-    use crate::vcs::{BackupName, BackupRestore, CheckoutView, ToRestore, Version, WriteBit};
+    use crate::vcs::{
+        BackupName, BackupRestore, CheckoutView, Keeps, ToRestore, Version, WriteBit,
+    };
     use crate::whose::change::CheckoutAt;
 
     const EDITS: &str = "edits";
@@ -55,7 +57,7 @@ pub(super) mod tests {
         }
         let keeps = crate::git::kept_texts();
         let of = |b: &Path| {
-            let kept = keeps.keep_state(&CheckoutAt(b.to_path_buf()), &seen(b), None);
+            let kept = keeps.keep_state(&CheckoutAt(b.to_path_buf()), Keeps::Edits(&seen(b)));
             kept.unwrap().unwrap().1.to_string()
         };
         git(&b, &["update-ref", &point(POINT), &of(&b)]);
