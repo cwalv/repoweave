@@ -614,7 +614,7 @@ impl fmt::Display for IssueSource {
 
 /// What an [`Issue`] says, which is only ever rendered: a finding is told
 /// apart by its [`IssueKind`], never by reading its words back.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueMessage {
     text: String,
     refusal: Option<crate::refusal::RefusalKind>,

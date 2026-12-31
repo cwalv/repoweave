@@ -431,6 +431,9 @@ pub fn materialize(
         );
     };
 
+    if let Some(presenting) = Presenting::shown_at(root, &project) {
+        return presenting.materialize(regenerate, undeclared);
+    }
     refuse_materialize_over_malformed_settings(root, &project)?;
 
     let rebuilt = rebuild_unreadable_ledger(root, &project)?;
@@ -588,13 +591,7 @@ fn remove_undeclared_links(root: &Path, project: &ProjectName) -> anyhow::Result
         return Ok(());
     }
     for link in &links {
-        outln!(
-            "[removed] core: `{}` -> {} (a link at a name `{}` no longer declares; \
-             the file it pointed at is untouched)",
-            link.name(),
-            link.quoted_target(),
-            project
-        );
+        outln!("{}", link.removed_from(project));
     }
     unsurface_undeclared(&links)
 }
@@ -1159,8 +1156,10 @@ fn present(
     primary: &crate::workspace::PrimaryIdentity,
     opts: ActivateOptions,
 ) -> anyhow::Result<Vec<SkippedEffect>> {
-    if let Some(presenting) = Presenting::of(ctx.primary_path(), project)? {
-        return presenting.select(opts.no_materialize.then_some(SkipReason::NoMaterialize));
+    if let Some(presenting) = Presenting::next_at(ctx.primary_path(), project)? {
+        let not_run = opts.no_materialize || opts.hooks_never_run;
+        let not_run = not_run.then_some(SkipReason::NoMaterialize);
+        return presenting.select(not_run, !opts.hooks_never_run);
     }
     let rebuilt = rebuild_unreadable_ledger(ctx.primary_path(), project)?;
     let skipped = activate_at(
@@ -1758,7 +1757,7 @@ fn refuse_over_malformed_settings(
 /// failure (e.g., `npm install` errored out) means the workspace is not
 /// fully ready to use, and `.rwv-active` should not record success.
 /// Warnings stay warnings.
-fn report_and_check_activate_hook_issues(
+pub(crate) fn report_and_check_activate_hook_issues(
     issues: &[crate::integration::Issue],
 ) -> anyhow::Result<()> {
     let mut error_count = 0usize;
@@ -2954,6 +2953,9 @@ pub(crate) struct LinksToBe {
     /// What stands in the way of a link, and stays.
     pub(crate) left: Vec<String>,
     pub(crate) told: Vec<String>,
+    /// Those that lead to the project at a name it doesn't declare. The ones rwv
+    /// made go in any case.
+    pub(crate) undeclared: Vec<UndeclaredLink>,
 }
 
 impl LinksToBe {
@@ -3018,6 +3020,10 @@ pub(crate) fn links_to_be(
     }
     let mut names: BTreeSet<String> = owned.keys().cloned().collect();
     names.extend(compute_active_owned_set(root).unwrap_or_default());
+    if mode == SurfacingMode::Repair {
+        let off = disabled_integration_declarations_in(session, project, manifest);
+        names.extend(off);
+    }
     let is_wanted = |name: &str| stays.contains(name) || then.turns.contains_key(name);
     let goes = names
         .iter()
@@ -3035,7 +3041,8 @@ pub(crate) fn links_to_be(
     }
     then.turns.extend(goes.into_iter().map(|name| (name, None)));
     let declared = owned.into_keys().collect();
-    for link in undeclared_project_links_in(session, root, project, manifest, &declared) {
+    then.undeclared = undeclared_project_links_in(session, root, project, manifest, &declared);
+    for link in &then.undeclared {
         if recorded.contains(link.name()) {
             then.told.push(link.withdrawn_from(project));
             then.turns.insert(link.name().to_owned(), None);
@@ -3062,7 +3069,7 @@ pub(crate) fn links_to_be(
     Ok(Some(then))
 }
 
-fn presented_at(root: &Path) -> Option<ProjectName> {
+pub(crate) fn presented_at(root: &Path) -> Option<ProjectName> {
     let observed = observe_root(root);
     let presented = observed.as_ref();
     presented
@@ -3476,7 +3483,16 @@ impl UndeclaredLink {
         &self.target
     }
 
-    fn withdrawn_from(&self, project: &ProjectName) -> String {
+    pub(crate) fn removed_from(&self, project: &ProjectName) -> String {
+        format!(
+            "[removed] core: `{}` -> {} (a link at a name `{project}` no longer declares; the \
+             file it pointed at is untouched)",
+            self.name(),
+            self.quoted_target(),
+        )
+    }
+
+    pub(crate) fn withdrawn_from(&self, project: &ProjectName) -> String {
         format!(
             "[removed] core: `{}` -> {} (rwv surfaced it at a name `{project}` no longer \
              declares; the file it pointed at is untouched)",

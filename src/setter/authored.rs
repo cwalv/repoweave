@@ -15,7 +15,7 @@ use crate::plan::{Commit, Draft};
 use crate::skipped::SkippedEffect;
 use crate::tree_path::TreePath;
 use crate::uncommitted::PathDrift;
-use crate::vcs::Stands;
+use crate::vcs::{Recorded, Stands};
 use crate::whose::change::{LineAt, Region, RegionAt};
 use crate::whose::parts::ProjectFiles;
 use crate::whose::regions::{self, PartLeft};
@@ -61,6 +61,8 @@ pub(crate) struct Authored {
     pub(crate) stay_out: Vec<String>,
     /// What was copied from where the workspace was made from, each by its digest.
     pub(crate) copies: BTreeMap<String, String>,
+    /// The tools' files that nothing makes any more.
+    pub(super) forgotten: Vec<String>,
     pub(crate) skipped: Vec<SkippedEffect>,
     pub(crate) failed: Vec<Failed>,
 }
@@ -131,48 +133,8 @@ impl ProjectAt<'_> {
         by_tools.extend(on_disk.by_tools());
         by_tools.retain(|_, integration| on_disk.goes_off(integration));
         let recorded = self.recorded(paths.iter().chain(by_tools.keys()))?;
-        let mut from = BTreeMap::new();
-        let mut below = self.below(&per_weave)?;
-        for path in &per_weave {
-            let (store, line) = (self.store.clone(), format!("/{path}"));
-            draft.excludes(LineAt { store, line }, true);
-            let was = &recorded[path];
-            let is_tracked = was.committed.is_some() || was.next.is_some();
-            let of_folder = below.remove(path).filter(|_| !links.contains(path));
-            if let Some(of_folder) = of_folder {
-                let was_committed = was.committed.is_some();
-                authored
-                    .untracked
-                    .extend(was_committed.then(|| path.clone()));
-                authored.below.extend(of_folder);
-                continue;
-            }
-            if is_tracked && links.contains(path) {
-                authored.left.push(format!(
-                    "core: `{path}` is tracked as a link, and stays so, though each \
-                     weave makes its own: `git rm --cached {path}` in {} takes it out",
-                    self.label()
-                ));
-            } else if is_tracked {
-                let texts = self.texts_with(asking, path, was)?;
-                let mut is_rwvs = true;
-                for text in [&texts.committed, &texts.staged].into_iter().flatten() {
-                    is_rwvs &= on_disk.is_per_weave_with(path, text)?;
-                }
-                if is_rwvs {
-                    from.insert(path.clone(), texts);
-                    continue;
-                }
-                authored.left.push(format!(
-                    "core: `{path}` is committed, or marked for commit, with settings that are \
-                     not rwv's, and stays so, though each weave makes its own: keep them \
-                     elsewhere, and `git rm --cached {path}` in {} takes it out",
-                    self.label()
-                ));
-            } else if !links.contains(path) && !self.at.0.join(native_relative(path)).is_dir() {
-                from.insert(path.clone(), self.texts_with(asking, path, was)?);
-            }
-        }
+        let sets = (&per_weave, &links, &recorded);
+        let mut from = self.own_of_each(asking, draft, on_disk, sets, &mut authored)?;
         for path in paths.difference(&per_weave) {
             let texts = match links.contains(path) {
                 true => InEach {
@@ -198,7 +160,9 @@ impl ProjectAt<'_> {
         left.retain(|part| !is_stale(part.path()) && !on_disk.goes_off(part.integration()));
         let goes = |of: &Region| matches!(of, Region::Managed(of) if on_disk.goes_off(of));
         handed_over.retain(|part| !is_stale(&part.file.path) && !goes(&part.region));
-        let off = self.off(asking, draft, session, on_disk, manifests, &mut authored)?;
+        let [was, file] = manifests;
+        let was = (Some(was), file);
+        let off = self.off(asking, draft, session, on_disk, was, &mut authored)?;
         let off_stays = off.paths_that_stay().map(TreePath::of_text);
         let mut stays: BTreeSet<TreePath> = off_stays.filter(|path| !is_stale(path)).collect();
         stays.extend(left.iter().map(|left| left.path().clone()));
@@ -274,6 +238,97 @@ impl ProjectAt<'_> {
         Self::tells_of(&off, &mut authored);
         (authored.parts, authored.off, authored.changed) = (parts, off, left);
         Ok(authored)
+    }
+
+    /// Each file of `per_weave` as it stands in its three places, but for a folder and
+    /// one that stays in the commit, and why: these are noted in `authored`.
+    pub(super) fn own_of_each(
+        &self,
+        asking: &Snapshot<'_>,
+        draft: &mut Draft<Commit>,
+        on_disk: &ProjectFiles<'_>,
+        (per_weave, links, recorded): (
+            &BTreeSet<String>,
+            &BTreeSet<String>,
+            &BTreeMap<String, Recorded>,
+        ),
+        authored: &mut Authored,
+    ) -> anyhow::Result<BTreeMap<String, Texts>> {
+        let mut from = BTreeMap::new();
+        let mut below = self.below(per_weave)?;
+        for path in per_weave {
+            let (store, line) = (self.store.clone(), format!("/{path}"));
+            draft.excludes(LineAt { store, line }, true);
+            let was = &recorded[path];
+            let is_tracked = was.committed.is_some() || was.next.is_some();
+            let of_folder = below.remove(path).filter(|_| !links.contains(path));
+            if let Some(of_folder) = of_folder {
+                let was_committed = was.committed.is_some();
+                authored
+                    .untracked
+                    .extend(was_committed.then(|| path.clone()));
+                authored.below.extend(of_folder);
+                continue;
+            }
+            if is_tracked && links.contains(path) {
+                authored.left.push(format!(
+                    "core: `{path}` is tracked as a link, and stays so, though each \
+                     weave makes its own: `git rm --cached {path}` in {} takes it out",
+                    self.label()
+                ));
+            } else if is_tracked {
+                let texts = self.texts_with(asking, path, was)?;
+                let mut is_rwvs = true;
+                for text in [&texts.committed, &texts.staged].into_iter().flatten() {
+                    is_rwvs &= on_disk.is_per_weave_with(path, text)?;
+                }
+                if is_rwvs {
+                    from.insert(path.clone(), texts);
+                    continue;
+                }
+                authored.left.push(format!(
+                    "core: `{path}` is committed, or marked for commit, with settings that are \
+                     not rwv's, and stays so, though each weave makes its own: keep them \
+                     elsewhere, and `git rm --cached {path}` in {} takes it out",
+                    self.label()
+                ));
+            } else if !links.contains(path) && !self.at.0.join(native_relative(path)).is_dir() {
+                from.insert(path.clone(), self.texts_with(asking, path, was)?);
+            }
+        }
+        Ok(from)
+    }
+
+    /// Have no commit hold what each weave makes for itself.
+    pub(super) fn leaves_to_each(
+        &self,
+        asking: &Snapshot<'_>,
+        draft: &mut Draft<Commit>,
+        on_disk: &ProjectFiles<'_>,
+        per_weave: &BTreeSet<String>,
+        authored: &mut Authored,
+    ) -> anyhow::Result<()> {
+        let (links, recorded) = (self.links_among(per_weave)?, self.recorded(per_weave)?);
+        let sets = (per_weave, &links, &recorded);
+        for (path, from) in self.own_of_each(asking, draft, on_disk, sets, authored)? {
+            if from.committed.is_none() && from.staged.is_none() {
+                continue;
+            }
+            let file = match authored.then.get(&path) {
+                Some(text) => text.clone(),
+                None => from.file.clone(),
+            };
+            authored.then.insert(path.clone(), file.clone());
+            let was_committed = from.committed.is_some();
+            let untracked = was_committed.then(|| path.clone());
+            authored.untracked.extend(untracked);
+            let to = Texts {
+                file,
+                ..Texts::default()
+            };
+            authored.turns.push(Turn::new(path, from, to));
+        }
+        Ok(())
     }
 
     /// The restore point of what stands where a part is marked as rwv's that

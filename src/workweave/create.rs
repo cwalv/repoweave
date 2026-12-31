@@ -1093,7 +1093,7 @@ impl<'a> Making<'a> {
             eprintln!("{told}");
         }
         for failed in &authored.failed {
-            SkippedEffect::hook_failed(&failed.integration, failed.why.clone()).report();
+            SkippedEffect::hook_failed(&failed.integration, failed.why.to_string()).report();
         }
         for left in &authored.left {
             eprintln!("[warning] {left}");

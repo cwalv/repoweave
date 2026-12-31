@@ -596,6 +596,14 @@ pub fn surfaced_links_asked(asked: &Asked, dir: &Path) -> anyhow::Result<BTreeSe
     Ok(read_ledger_asked(asked, dir)?.surfaced_links)
 }
 
+/// [`attested_owned_files`] for a plan that is made from them.
+pub(crate) fn attested_asked(asked: &Asked, dir: &Path) -> anyhow::Result<Vec<String>> {
+    Ok(read_ledger_asked(asked, dir)?
+        .generated
+        .into_keys()
+        .collect())
+}
+
 /// Record `links` as the weave-root links rwv holds surfaced into `dir`,
 /// replacing what the ledger recorded. Writes nothing when that is already
 /// the record, so a directory rwv never surfaced into gains no ledger. A

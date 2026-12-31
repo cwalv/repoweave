@@ -299,6 +299,23 @@ impl<'a> ProjectFiles<'a> {
             .collect()
     }
 
+    /// `text` of the file at `path` without the part that `integration` marked as its
+    /// own, `None` where nothing is left of it.
+    pub(crate) fn without_part_of(
+        &self,
+        integration: &str,
+        path: &str,
+        text: &[u8],
+    ) -> anyhow::Result<Option<Vec<u8>>> {
+        let mut own = self.integrations.iter();
+        let n = own.position(|own| own.name() == integration);
+        let stripped = n.map(|n| self.stripped(n, path, text)).transpose()?;
+        Ok(match stripped.flatten() {
+            Some(rest) => rest,
+            None => Some(text.to_vec()),
+        })
+    }
+
     /// `texts` as [`Self::written_into`] has them, brought to this host's answer
     /// alone, and what is to be said of it.
     pub(crate) fn fitted_to_host(
@@ -927,7 +944,7 @@ impl<'a> ProjectFiles<'a> {
 
     /// The files an enabled integration or its tool writes whole, each with
     /// where that write lands.
-    pub(super) fn generated(&self) -> BTreeMap<String, SurfacedSource> {
+    pub(crate) fn generated(&self) -> BTreeMap<String, SurfacedSource> {
         let mut generated = BTreeMap::new();
         for (n, integration) in self.integrations.iter().enumerate() {
             if self.integration_state(n).is_some() {

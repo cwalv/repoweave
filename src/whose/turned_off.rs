@@ -147,6 +147,19 @@ pub(crate) fn leaving(
     Ok(leaving)
 }
 
+/// What the integrations that `manifest` has off still have in the project.
+pub(crate) fn left_by_what_is_off(
+    session: &WorkspaceSession,
+    project: &ProjectName,
+    manifest: &Manifest,
+) -> Vec<DisabledIntegrationArtifacts> {
+    let builtin = crate::integrations::builtin_integrations();
+    let integrations: Vec<&dyn Integration> = builtin.iter().map(|own| own.as_ref()).collect();
+    let (looked_up, workweave) = (HashMap::new(), manifest.workweave.as_ref());
+    let base = IntegrationContextBase::new(session, project, &looked_up, workweave);
+    disabled_integration_artifacts(&integrations, manifest, &base)
+}
+
 /// What the integrations that go off with `files` have there, and what of it
 /// [`leaving`] says.
 pub(crate) fn leaving_asked(
@@ -154,18 +167,13 @@ pub(crate) fn leaving_asked(
     vcs: &dyn Vcs,
     session: &WorkspaceSession,
     files: &ProjectFiles<'_>,
-    [was, will_be]: [&Manifest; 2],
+    (committed, will_be): (Option<&Manifest>, &Manifest),
 ) -> anyhow::Result<(Vec<DisabledIntegrationArtifacts>, Leaving)> {
     let builtin = crate::integrations::builtin_integrations();
     let integrations: Vec<&dyn Integration> = builtin.iter().map(|own| own.as_ref()).collect();
     let project = files.project();
-    let found = {
-        let (looked_up, workweave) = (HashMap::new(), will_be.workweave.as_ref());
-        let base = IntegrationContextBase::new(session, project, &looked_up, workweave);
-        let mut found = disabled_integration_artifacts(&integrations, will_be, &base);
-        found.retain(|artifacts| files.goes_off(&artifacts.integration));
-        found
-    };
+    let mut found = left_by_what_is_off(session, project, will_be);
+    found.retain(|artifacts| files.goes_off(&artifacts.integration));
     if found.is_empty() {
         return Ok((found, Leaving::default()));
     }
@@ -181,7 +189,7 @@ pub(crate) fn leaving_asked(
         vcs,
         session,
         project,
-        committed: Some(was),
+        committed,
         manifest: will_be,
     };
     let leaving = leaving(&went, &integrations, &found)?;

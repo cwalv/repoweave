@@ -121,6 +121,7 @@ impl Site<'_> {
                 .map(|(file, made)| (file.clone(), Some(made.clone())))
                 .collect();
             generated.extend(authored.off.files().map(|file| (file.to_owned(), None)));
+            generated.extend(authored.forgotten.iter().map(|file| (file.clone(), None)));
             ledger_to_be(asked, &self.at.0, edit, generated, surfaced.cloned())
         })?;
         self.writes_ledger(draft, text);

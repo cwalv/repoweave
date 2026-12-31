@@ -5,7 +5,7 @@ use super::authored::Authored;
 use super::checkout::{ProjectAt, Site, Turn};
 use super::Edit;
 use crate::activate::LinksToBe;
-use crate::integration::{Install, InstallRun, Integration, MissingTool};
+use crate::integration::{Install, InstallRun, Integration, IssueMessage, MissingTool};
 use crate::manifest::LockFile;
 use crate::owned_state::{
     generation_inputs_to_be, moved_inputs, owned_digest, Generation, LedgerEntry,
@@ -52,7 +52,7 @@ pub(crate) struct Tools<'a> {
     /// The verb as a person types it to have all of it done again.
     pub(crate) again: &'a str,
     /// Why the release on `PATH` can't be used, of each that was asked.
-    releases: RefCell<BTreeMap<String, Option<String>>>,
+    releases: RefCell<BTreeMap<String, Option<IssueMessage>>>,
 }
 
 impl<'a> Tools<'a> {
@@ -65,11 +65,11 @@ impl<'a> Tools<'a> {
     }
 
     /// Asked once: a look that is taken anew starts no program again.
-    fn release_refused(&self, integration: &dyn Integration) -> Option<String> {
+    fn release_refused(&self, integration: &dyn Integration) -> Option<IssueMessage> {
         let mut releases = self.releases.borrow_mut();
         let answer = releases.entry(integration.name().to_owned());
         let ask = || integration.require_tool_release().err();
-        let answer = answer.or_insert_with(|| ask().map(|why| format!("{why:#}")));
+        let answer = answer.or_insert_with(|| ask().map(|why| IssueMessage::of_error(&why)));
         answer.clone()
     }
 }
@@ -98,7 +98,7 @@ impl Ran {
         let how = format!(": {}", self.failed.as_ref()?);
         Some(Failed {
             integration: self.it.integration.clone(),
-            why: crate::integrations::failed(self.it.name, &self.it.run, &how),
+            why: crate::integrations::failed(self.it.name, &self.it.run, &how).into(),
         })
     }
 }
@@ -107,7 +107,7 @@ impl Ran {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Failed {
     pub(crate) integration: String,
-    pub(crate) why: String,
+    pub(crate) why: IssueMessage,
 }
 
 pub(crate) type Leaves<'a> = dyn Fn(&str, &InstallRun, &Authored) -> bool + 'a;
@@ -158,7 +158,7 @@ impl Site<'_> {
         for (integration, asked) in answers {
             let own = builtin.iter().find(|own| own.name() == integration);
             let own = own.expect("it answered").as_ref();
-            let fails = |why: String| Failed {
+            let fails = |why: IssueMessage| Failed {
                 integration: integration.clone(),
                 why,
             };
@@ -174,7 +174,7 @@ impl Site<'_> {
                     continue;
                 }
                 Asked::Asked(Err(why)) => {
-                    authored.failed.push(fails(format!("{why:#}")));
+                    authored.failed.push(fails(IssueMessage::of_error(&why)));
                     continue;
                 }
                 Asked::Asked(Ok(Install::Runs(run))) => run,

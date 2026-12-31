@@ -2,7 +2,7 @@
 //! files go, but for what a person changed there.
 
 use super::authored::Authored;
-use super::checkout::{ProjectAt, Turn};
+use super::checkout::{ProjectAt, Site, Texts, Turn};
 use crate::integration::OwnedPath;
 use crate::manifest::Manifest;
 use crate::owned_state::OwnTexts;
@@ -43,17 +43,22 @@ impl Off {
         }
     }
 
+    /// Each that goes, with its integration.
+    pub(super) fn each(&self) -> impl Iterator<Item = (&str, &OwnedPath)> {
+        let goes = self.goes.iter();
+        goes.flat_map(|(name, paths)| paths.iter().map(move |path| (name.as_str(), path)))
+    }
+
     /// The files that go whole.
     pub(super) fn files(&self) -> impl Iterator<Item = &str> {
-        let goes = self.goes.iter().flat_map(|(_, paths)| paths);
-        goes.filter_map(|path| match path {
+        self.each().filter_map(|(_, path)| match path {
             OwnedPath::WholeFile(name) => Some(name.as_str()),
             OwnedPath::MarkedRegion(_) => None,
         })
     }
 }
 
-impl ProjectAt<'_> {
+impl Site<'_> {
     /// What goes with the integrations that the manifest in the file has off, and
     /// a restore point of what was changed there.
     pub(super) fn off(
@@ -62,7 +67,7 @@ impl ProjectAt<'_> {
         draft: &mut Draft<Commit>,
         session: &WorkspaceSession,
         on_disk: &ProjectFiles<'_>,
-        manifests: [&Manifest; 2],
+        manifests: (Option<&Manifest>, &Manifest),
         authored: &mut Authored,
     ) -> anyhow::Result<Off> {
         let (found, leaving) = asking.judged(&|asked| {
@@ -101,7 +106,9 @@ impl ProjectAt<'_> {
         }
         Ok(off)
     }
+}
 
+impl ProjectAt<'_> {
     /// Have the files that a tool made go, each of an integration that goes off,
     /// from the commit too where that has the integration off.
     pub(super) fn tools_files_go(
@@ -135,6 +142,65 @@ impl ProjectAt<'_> {
                 authored.turns.push(Turn::new(path.clone(), from, to));
             }
         }
+        Ok(())
+    }
+
+    /// Have what goes with the integrations that are off go from each place that has
+    /// it: the file, what is marked for commit, and the commit.
+    pub(super) fn strips(
+        &self,
+        asking: &Snapshot<'_>,
+        files: &ProjectFiles<'_>,
+        authored: &mut Authored,
+    ) -> anyhow::Result<()> {
+        let mut off = std::mem::take(&mut authored.off);
+        let goes = off.goes.iter().flat_map(|(_, goes)| goes);
+        let paths: BTreeSet<String> = goes.map(|path| path.name().to_owned()).collect();
+        let links = self.links_among(&paths)?;
+        for (integration, goes) in &mut off.goes {
+            goes.retain(|path| {
+                let is_link = links.contains(path.name());
+                if is_link {
+                    authored.left.push(format!(
+                        "{integration}: disabled, but {} in {} stays, for it is a link: take it \
+                         away yourself",
+                        path.name(),
+                        self.label()
+                    ));
+                }
+                !is_link
+            });
+        }
+        off.goes.retain(|(_, goes)| !goes.is_empty());
+        let recorded = self.recorded(&paths)?;
+        let mut turns = BTreeMap::new();
+        for (integration, path) in off.each() {
+            let name = path.name();
+            if !turns.contains_key(name) {
+                let from = self.texts_with(asking, name, &recorded[name])?;
+                turns.insert(name.to_owned(), (from.clone(), from));
+            }
+            let (_, to) = turns.get_mut(name).expect("it was put there");
+            let rest = |text: &Option<Vec<u8>>| match (path, text) {
+                (OwnedPath::MarkedRegion(_), Some(text)) => {
+                    files.without_part_of(integration, name, text)
+                }
+                _ => Ok(None),
+            };
+            *to = Texts {
+                committed: rest(&to.committed)?,
+                staged: rest(&to.staged)?,
+                file: rest(&to.file)?,
+            };
+        }
+        for (path, (from, to)) in turns {
+            authored.then.insert(path.clone(), to.file.clone());
+            if from != to {
+                authored.turns.push(Turn::new(path, from, to));
+            }
+        }
+        Self::tells_of(&off, authored);
+        authored.off = off;
         Ok(())
     }
 
