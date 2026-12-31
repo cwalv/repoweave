@@ -481,17 +481,10 @@ impl Run<'_, '_> {
         if !is_ours && disk::exists(&lock).map_err(failed)? {
             return Err(LOCKED_BY_SOMEBODY.to_owned());
         }
-        match it.is_taken_away() {
-            true if !self.is_as_seen(it, at, id, Outputs::PassedOver)? => {
+        if !it.is_taken_away() {
+            if let Some(why) = self.own_in_one_made(it, id)? {
                 self.have_it_stand(it, id)?;
-                return Err(CHANGED.to_owned());
-            }
-            true => {}
-            false => {
-                if let Some(why) = self.own_in_one_made(it, id)? {
-                    self.have_it_stand(it, id)?;
-                    return Err(why);
-                }
+                return Err(why);
             }
         }
         let aside = aside_of(it, id);
