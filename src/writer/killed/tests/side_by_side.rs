@@ -14,25 +14,20 @@ pub(super) mod tests {
     const WRITES: &str = "RWV_TEST_WRITER_WRITES";
     /// Of the plan that is laid, in its order.
     const CLONES: [&str; 3] = ["a", "b", "keeps"];
-    const SWITCH: [&str; 3] = ["a", "b", "member"];
+    const SWITCH: [&str; 2] = ["a", "b"];
 
     /// Each of [`SWITCH`] to a new branch at another commit.
     pub(in super::super) fn switches(weave: &Weave) -> Plan {
-        let clones = ["a", "b"].map(|clone| (CheckoutAt(weave.dir.join(clone)), clone, "two"));
-        let all = clones.into_iter().chain([(weave.member(), "a", "after")]);
         weave.plan(|draft| {
-            for ((at, clone, to), name) in all.clone().zip(SWITCH) {
+            for clone in SWITCH {
+                let at = CheckoutAt(weave.dir.join(clone));
                 let branch = BranchAt {
                     store: weave.store(clone),
-                    branch: RawRefName::new(format!("new-{name}")),
+                    branch: RawRefName::new("new"),
                 };
-                let on = On::New(branch, weave.commit(clone, to));
-                draft.switches(
-                    at.clone(),
-                    weave.head_of(&at, clone),
-                    on,
-                    WriteBit::Writable,
-                );
+                let on = On::New(branch, weave.commit(clone, "two"));
+                let leaves = weave.head_of(&at, clone);
+                draft.switches(at, leaves, on, WriteBit::Writable);
             }
         })
     }

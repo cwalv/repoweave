@@ -354,6 +354,8 @@ mod tests {
         let weave = Weave::make(&dir.path().join("weave"), &[]);
         let store = weave.store("c").0;
         assert!(the_files_say_it(&store));
+        let main = git(&store, &["rev-parse", "main"]);
+        std::fs::write(store.join("refs/heads/main"), main + "\n").unwrap();
         std::fs::remove_file(store.join("HEAD")).unwrap();
         std::os::unix::fs::symlink("refs/heads/main", store.join("HEAD")).unwrap();
         assert!(!the_files_say_it(&store));
