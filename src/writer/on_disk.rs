@@ -331,7 +331,7 @@ next = 0
 
         /// Where a checkout stood whose folder somebody removed, with what only the
         /// record leads to.
-        const BY_HAND: &'static str = "by-hand";
+        pub(crate) const BY_HAND: &'static str = "by-hand";
         const ONLY_THERE: &'static str = "only in the record";
 
         /// One that only some tests make, in a root that goes. Its record has the name of

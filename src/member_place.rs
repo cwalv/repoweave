@@ -243,7 +243,9 @@ impl Placing {
         };
         let vcs = vcs_for(self.entry.vcs_type);
         let untouched = vcs.untouched();
-        let AtPlace::Stays(why) = untouched.clone_at(stands, Look::Moves, &BTreeSet::new())? else {
+        let (no_outputs, alone) = (BTreeSet::new(), BTreeSet::new());
+        let at = untouched.clone_at(stands, Look::Moves, &no_outputs, &alone)?;
+        let AtPlace::Stays(why) = at else {
             return Ok(());
         };
         let to = &self.to;

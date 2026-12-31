@@ -2723,8 +2723,8 @@ mod tests {
             let kept = writer.finished(&copy.store("a")).unwrap();
             let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
             let is_gone = |left: &&crate::plan::Left| {
-                matches!(left.thing, Thing::Store(_) | Thing::Entry(_))
-                    || left.why.contains("nothing to bring back")
+                matches!(&left.thing, Thing::Checkout(at) if at.0.ends_with(Weave::BY_HAND))
+                    || matches!(left.thing, Thing::Store(_) | Thing::Entry(_))
             };
             let left = undo.left().len() - undo.left().iter().filter(is_gone).count();
             let expected = match outside {
