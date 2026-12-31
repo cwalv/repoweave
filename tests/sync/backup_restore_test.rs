@@ -502,7 +502,7 @@ fn a_file_the_vcs_does_not_compare_is_left_and_named() {
     let out = weave.restore(&[&kept]);
     assert!(out.contains("left b.txt"), "{out}");
     let named = [&kept[..], "--", "b.txt"];
-    refuses_and_writes_nothing(&weave, &named, "What stands there stays as it is");
+    refuses_and_writes_nothing(&weave, &named, "b.txt: the VCS is told to leave it out");
     assert_eq!(weave.read("b.txt"), "only on disk\n");
     assert_eq!(weave.read("a.txt"), "working\n");
 }
@@ -756,7 +756,7 @@ fn a_restore_of_what_a_sparse_checkout_leaves_out_is_refused_with_lines_that_bri
 
         for how in [&["--merge"][..], &[], &["--", "b.txt"]] {
             let args = [&[&kept[..]], how].concat();
-            refuses_and_writes_nothing(&weave, &args, "b.txt: git is told to leave it out");
+            refuses_and_writes_nothing(&weave, &args, "b.txt: the VCS is told to leave it out");
         }
         let restore = ["restore-point", "restore", ALPHA, &kept, "--merge"];
         let said = refused(&restore, &weave.ws);

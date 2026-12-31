@@ -924,8 +924,15 @@ pub(super) fn to_restore(
                 put(&mut comes.recs, &path, now.recs.get(&path));
                 continue;
             }
-            let is_free = writes_files;
-            return Err(refused(dir, Why::LeftOut { path, is_free }, None));
+            let by_hand = writes_files.then(|| {
+                format!(
+                    "git -C {} --literal-pathspecs restore --source={} -- {}",
+                    quoted(dir),
+                    super::backup::backup_ref(name),
+                    quoted(Path::new(&path.to_lossy()))
+                )
+            });
+            return Err(refused(dir, Why::LeftOut { path, by_hand }, None));
         }
     }
     let mut left = passed_by(dir, seen, name, [&now, &comes])?;
@@ -935,8 +942,8 @@ pub(super) fn to_restore(
     let not_compared =
         |(path, why): (&TreePath, &LeftWhy)| (*why == LeftWhy::NotCompared).then(|| path.clone());
     if let Some(path) = left.iter().find_map(not_compared).filter(|_| is_asked) {
-        let is_free = false;
-        return Err(refused(dir, Why::LeftOut { path, is_free }, None));
+        let by_hand = None;
+        return Err(refused(dir, Why::LeftOut { path, by_hand }, None));
     }
     for path in left.keys() {
         put(&mut comes.files, path, now.files.get(path));
