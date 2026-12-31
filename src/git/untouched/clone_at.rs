@@ -30,6 +30,7 @@ mod folder;
 mod whole_checkout;
 
 pub(in crate::git) use whole_checkout::only_there;
+pub(super) use whole_checkout::{head_written, HeadWritten};
 
 const LEADS: &str = "gitdir: ";
 const INDEX: &str = "index";

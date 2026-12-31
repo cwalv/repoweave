@@ -143,6 +143,14 @@ impl WholeCheckouts for GitVcs {
         is_still(lies, &record, files, was, outputs)
     }
 
+    fn branch_on(&self, folder: &Path) -> Result<Option<RawRefName>, VcsError> {
+        match head_written_in(folder)? {
+            Some(HeadWritten::Lone(_)) => Ok(None),
+            Some(HeadWritten::On(branch)) => Ok(Some(branch)),
+            None => branch_in(folder),
+        }
+    }
+
     fn head_in(&self, folder: &Path) -> Result<(Option<RawRefName>, Option<CommitId>), VcsError> {
         let branch = match head_written_in(folder)? {
             Some(HeadWritten::Lone(commit)) => return Ok((None, Some(commit))),
@@ -240,7 +248,7 @@ impl WholeCheckouts for GitVcs {
     }
 }
 
-enum HeadWritten {
+pub(in crate::git::untouched) enum HeadWritten {
     Lone(CommitId),
     On(RawRefName),
 }
@@ -251,6 +259,15 @@ enum HeadWritten {
 fn head_written_in(folder: &Path) -> Result<Option<HeadWritten>, VcsError> {
     let record = leads_from(folder)?.map(|record| plain(&record));
     let own = record.unwrap_or(store_path_in(folder));
+    let store = commondir_target(&own).unwrap_or_else(|| own.clone());
+    head_written(&own, &store)
+}
+
+/// [`head_written_in`] the checkout of `store` whose folder of git's is `own`.
+pub(in crate::git::untouched) fn head_written(
+    own: &Path,
+    store: &Path,
+) -> Result<Option<HeadWritten>, VcsError> {
     let file = own.join("HEAD");
     if !metadata_of(&file)?.is_some_and(|meta| meta.is_file()) {
         return Ok(None);
@@ -264,7 +281,6 @@ fn head_written_in(folder: &Path) -> Result<Option<HeadWritten>, VcsError> {
         // What a store that keeps its refs in tables has there for older gits.
         Some(".invalid") => None,
         Some(branch) => {
-            let store = commondir_target(&own).unwrap_or(own);
             let leads = leads_on(&store.join("refs/heads").join(branch));
             (!leads).then(|| HeadWritten::On(RawRefName::new(branch)))
         }

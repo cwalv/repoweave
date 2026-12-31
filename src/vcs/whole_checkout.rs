@@ -80,6 +80,9 @@ pub trait WholeCheckouts {
         outputs: Outputs,
     ) -> Result<Still, VcsError>;
 
+    /// The branch that the checkout whose folder is `folder` is on, be it there or not.
+    fn branch_on(&self, folder: &Path) -> Result<Option<RawRefName>, VcsError>;
+
     /// What the checkout whose folder is `folder` is on; of a branch that isn't
     /// there yet no commit.
     fn head_in(&self, folder: &Path) -> Result<(Option<RawRefName>, Option<CommitId>), VcsError>;

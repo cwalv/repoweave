@@ -1,11 +1,13 @@
 //! Which branches the checkouts of a store hold.
 
+use super::clone_at::{head_written, HeadWritten};
 use super::{
-    branches_a_rebase_takes_along, entries_of, recorded_dir, same_location, text_of, work_tree_set,
-    VcsError,
+    branches_a_rebase_takes_along, bytes_of, entries_of, recorded_dir, same_location, text_of,
+    work_tree_set, VcsError,
 };
 use crate::git::GitVcs;
 use crate::vcs::{BranchesHeld, CommitId, RawRefName, Registered};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 /// A checkout of a store, with what git lists of it: `None` for a store that
@@ -18,14 +20,68 @@ pub(super) struct Standing<'r> {
 
 pub(super) fn held(store: &Path) -> Result<BranchesHeld, VcsError> {
     let handle = crate::git::handle::open_store(store)?;
+    if let Some(held) = held_by_the_files(handle.shared_dir())? {
+        return Ok(held);
+    }
     let registered = GitVcs::registered(&GitVcs::work_dir_for_store(store))?;
     let checkouts = standing_in(handle.shared_dir(), &registered)?.into_iter();
     let held = |one: &Standing<'_>| {
         let mut branches = one.branches()?;
-        branches.extend(one.bisects()?);
+        branches.extend(bisects_in(&one.private_dir)?);
         Ok(branches)
     };
     Ok(checkouts.map(|one| (one.dir.clone(), held(&one))).collect())
+}
+
+/// [`held`] where the files say it all: `None` where git has to be asked for any part.
+fn held_by_the_files(common_dir: &Path) -> Result<Option<BranchesHeld>, VcsError> {
+    let Some(home) = home_of(common_dir)? else {
+        return Ok(None);
+    };
+    let mut checkouts = vec![(home, common_dir.to_path_buf())];
+    for entry in entries_of(&common_dir.join("worktrees"))? {
+        let private_dir = entry.path();
+        match recorded_dir(&private_dir) {
+            Ok(dir) if crate::writer::is_aside(&dir) => {}
+            Ok(dir) => checkouts.push((dir, private_dir)),
+            Err(_) => return Ok(None),
+        }
+    }
+    let mut held = BranchesHeld::new();
+    for (dir, private_dir) in checkouts {
+        let on = match head_written(&private_dir, common_dir) {
+            Ok(Some(HeadWritten::On(branch))) => Some(branch),
+            Ok(Some(HeadWritten::Lone(_))) => None,
+            Ok(None) | Err(_) => return Ok(None),
+        };
+        let branches = with_the_stopped(on, &private_dir).and_then(|mut branches| {
+            branches.extend(bisects_in(&private_dir)?);
+            Ok(branches)
+        });
+        held.push((dir, branches));
+    }
+    Ok(Some(held))
+}
+
+/// The folder of the store's own files, where it's the one around the store and its
+/// settings name no other.
+fn home_of(common_dir: &Path) -> Result<Option<PathBuf>, VcsError> {
+    let around = common_dir.parent();
+    let is_around = |home: &&Path| {
+        common_dir.file_name() == Some(OsStr::new(".git")) && !crate::writer::is_aside(home)
+    };
+    let around = around.filter(is_around);
+    let settings = bytes_of(&common_dir.join("config"))?;
+    let (Some(around), Some(settings)) = (around, settings) else {
+        return Ok(None);
+    };
+    let settings = String::from_utf8_lossy(&settings).to_ascii_lowercase();
+    let mut lines = settings.lines().map(str::trim);
+    let tells_more = lines.any(|line| {
+        let is_bare = line.contains("bare") && line != "bare = false";
+        is_bare || line.contains("worktree") || line.contains("include")
+    });
+    Ok((!tells_more).then(|| around.to_path_buf()))
 }
 
 /// The store's own checkout first, then each it keeps a record of.
@@ -78,32 +134,37 @@ impl Standing<'_> {
             }
             listed => listed.and_then(|listed| listed.holds.clone()),
         };
-        let stopped = self.moved_in_the_end().map_err(|e| format!("{e:#}"))?;
-        let mut branches: Vec<_> = on.into_iter().chain(stopped).collect();
-        branches.sort();
-        branches.dedup();
-        Ok(branches)
+        with_the_stopped(on, &self.private_dir)
     }
+}
 
-    /// The branch that a bisect in it goes back to.
-    pub(super) fn bisects(&self) -> Result<Option<RawRefName>, String> {
-        let began = text_of(&self.private_dir.join("BISECT_START"));
-        let began = began.map_err(|e| format!("{e:#}"))?;
-        // One begun on no branch names a commit.
-        let began = began.as_deref().map(str::trim);
-        let on_branch = began.filter(|began| CommitId::parse(began).is_err());
-        Ok(on_branch.map(RawRefName::new))
-    }
+/// The branch it's `on`, and those that what is stopped in it moves.
+fn with_the_stopped(on: Option<RawRefName>, private_dir: &Path) -> Result<Vec<RawRefName>, String> {
+    let stopped = moved_in_the_end(private_dir).map_err(|e| format!("{e:#}"))?;
+    let mut branches: Vec<_> = on.into_iter().chain(stopped).collect();
+    branches.sort();
+    branches.dedup();
+    Ok(branches)
+}
 
-    fn moved_in_the_end(&self) -> Result<Vec<RawRefName>, VcsError> {
-        let mut branches = branches_a_rebase_takes_along(&self.private_dir)?;
-        for rebase in ["rebase-merge/head-name", "rebase-apply/head-name"] {
-            let name = text_of(&self.private_dir.join(rebase))?.unwrap_or_default();
-            let branch = name.trim().strip_prefix(crate::git::LOCAL_BRANCH_NAMESPACE);
-            branches.extend(branch.map(RawRefName::new));
-        }
-        Ok(branches)
+/// The branch that a bisect there goes back to.
+pub(super) fn bisects_in(private_dir: &Path) -> Result<Option<RawRefName>, String> {
+    let began = text_of(&private_dir.join("BISECT_START"));
+    let began = began.map_err(|e| format!("{e:#}"))?;
+    // One begun on no branch names a commit.
+    let began = began.as_deref().map(str::trim);
+    let on_branch = began.filter(|began| CommitId::parse(began).is_err());
+    Ok(on_branch.map(RawRefName::new))
+}
+
+fn moved_in_the_end(private_dir: &Path) -> Result<Vec<RawRefName>, VcsError> {
+    let mut branches = branches_a_rebase_takes_along(private_dir)?;
+    for rebase in ["rebase-merge/head-name", "rebase-apply/head-name"] {
+        let name = text_of(&private_dir.join(rebase))?.unwrap_or_default();
+        let branch = name.trim().strip_prefix(crate::git::LOCAL_BRANCH_NAMESPACE);
+        branches.extend(branch.map(RawRefName::new));
     }
+    Ok(branches)
 }
 
 #[cfg(test)]
@@ -218,7 +279,14 @@ mod tests {
             [on("bare.git", &[]), on("linked", &["moves"])]
         );
 
+        let c = weave.dir.join("c");
+        git(&c, &["worktree", "add", "-q", "--detach", "../lone"]);
         let store = weave.store("c").0;
+        assert_eq!(held_in(&store), [on("c", &["main"]), on("lone", &[])]);
+        git(&c, &["config", "core.bare", "true"]);
+        assert_eq!(held_in(&store), [on(".git", &[]), on("lone", &[])]);
+        git(&store, &["config", "core.bare", "false"]);
+        git(&c, &["worktree", "remove", "../lone"]);
         std::fs::create_dir(weave.dir.join("files")).unwrap();
         git(&store, &["config", "core.worktree", "../../files"]);
         assert_eq!(held_in(&store), [on("files", &["main"])]);

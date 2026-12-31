@@ -172,10 +172,15 @@ impl Run<'_, '_> {
         [from, to]: [&OnCommit; 2],
         way: Way,
     ) -> Result<(), String> {
-        let now = self.head_now(at)?;
-        if now.as_ref().map(|now| &now.branch) != Some(&from.branch)
-            || from.branch.is_none() && now.as_ref() != Some(from)
-        {
+        let is_on_it = match &from.branch {
+            None => self.head_now(at)?.as_ref() == Some(from),
+            branch => {
+                let on = self.writer.untouched.branch_on(&at.0);
+                on.map_err(|e| format!("{e:#}"))? == *branch
+            }
+        };
+        if !is_on_it {
+            let now = self.head_now(at)?;
             let now = now.map_or_else(|| "nothing".to_owned(), |now| said(&now));
             return Err(format!("somebody has it on {now} now"));
         }

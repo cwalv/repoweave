@@ -338,7 +338,8 @@ mod tests {
     }
 
     #[test]
-    fn under_its_claims_a_checkout_that_comes_is_asked_for_its_hook_and_its_branch_for_users() {
+    fn under_its_claims_git_is_asked_for_the_hook_of_a_checkout_that_comes_and_not_for_its_branch()
+    {
         let counted = Counted::new(Size { stores: 1, refs: 1 }, &[]);
         let gits = counted.gits("lays");
         let of = |gits: &[Started], what: &str| {
@@ -350,11 +351,11 @@ mod tests {
             .filter(|(_, args)| args.contains("worktree add"));
         let hooks = of(&gits, "hook list") + of(&gits, "hooks/post-checkout");
         assert_eq!(hooks, checkouts.count(), "{gits:#?}");
-        // By the plan, once all is claimed, and once git has the branch locked.
-        assert_eq!(of(&gits, "core.worktree"), 3, "{gits:#?}");
+        for of_a_branch_in_use in ["core.worktree", "worktree list"] {
+            assert_eq!(of(&gits, of_a_branch_in_use), 0, "{gits:#?}");
+        }
         let prepared = |(doing, _): &Started| doing == "prepare the refs";
         let after = &gits[gits.iter().rposition(prepared).unwrap()..];
-        assert_eq!(of(after, "core.worktree"), 1, "{after:#?}");
         assert_eq!(of(after, "symbolic-ref"), 0, "{after:#?}");
     }
 

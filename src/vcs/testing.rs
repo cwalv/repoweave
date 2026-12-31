@@ -759,6 +759,10 @@ impl crate::vcs::WholeCheckouts for FakeVcs {
         unsupported("checkout_still_holds")
     }
 
+    fn branch_on(&self, _folder: &Path) -> Result<Option<RawRefName>, VcsError> {
+        unsupported("branch_on")
+    }
+
     fn head_in(&self, _folder: &Path) -> Result<(Option<RawRefName>, Option<CommitId>), VcsError> {
         unsupported("head_in")
     }

@@ -1583,7 +1583,7 @@ fn store_holds(store: &Path) -> Result<StoreHolds, VcsError> {
                 tips_of(listed, &one.private_dir, &common_dir).map_err(|e| format!("{e:#}"))
             }),
             branches: one.branches(),
-            bisects: one.bisects(),
+            bisects: branches::bisects_in(&one.private_dir),
             dir: one.dir,
         })
         .collect();
