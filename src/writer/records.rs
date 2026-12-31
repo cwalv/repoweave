@@ -127,7 +127,7 @@ mod tests {
     use crate::plan::{planned, Draft, Plan, Planned};
     use crate::vcs::CommitId;
     use crate::whose::change::{CheckoutAt, RootAt};
-    use crate::writer::effects::Watch;
+    use crate::writer::effects::SeesEach;
     use crate::writer::on_disk::sample::{git, made, Weave};
     use crate::writer::{Ended, NotWritten, Outcome};
     use std::path::{Path, PathBuf};
@@ -161,7 +161,7 @@ mod tests {
 
     struct Before<F: Fn(&str)>(F);
 
-    impl<F: Fn(&str)> Watch for Before<F> {
+    impl<F: Fn(&str)> SeesEach for Before<F> {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
             (self.0)(what);
         }

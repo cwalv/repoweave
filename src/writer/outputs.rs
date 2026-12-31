@@ -7,7 +7,7 @@ mod tests {
     use crate::plan::{Change, Draft, Planned};
     use crate::vcs::{CommitId, HeldBy};
     use crate::whose::change::CheckoutAt;
-    use crate::writer::effects::Watch;
+    use crate::writer::effects::SeesEach;
     use crate::writer::on_disk::sample::{git, made, Weave};
     use crate::writer::{Became, Ended, NotWritten, Outcome};
     use std::cell::Cell;
@@ -129,7 +129,7 @@ mod tests {
 
     struct Before<F: Fn(&str)>(F);
 
-    impl<F: Fn(&str)> Watch for Before<F> {
+    impl<F: Fn(&str)> SeesEach for Before<F> {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
             (self.0)(what);
         }

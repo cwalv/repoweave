@@ -326,14 +326,15 @@ pub(crate) mod tests {
     use crate::plan::back::Back;
     use crate::plan::{planned, Plan, Planned};
     use crate::writer::afterwards::{After, Did};
+    use crate::writer::effects::SeesEach;
     use crate::writer::on_disk::sample::{git, Weave};
     use crate::writer::stopped::tests::{git_ends, write, Op, Stopped};
-    use crate::writer::{Ended, Watch};
+    use crate::writer::Ended;
     use std::path::Path;
 
     struct Before<F: Fn(&str)>(F);
 
-    impl<F: Fn(&str)> Watch for Before<F> {
+    impl<F: Fn(&str)> SeesEach for Before<F> {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
             (self.0)(what);
         }

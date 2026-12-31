@@ -8,7 +8,7 @@ pub(super) mod tests {
     use crate::vcs::{CommitId, HeldBy};
     use crate::whose::change::{CheckoutAt, EntryAt, RootAt};
     use crate::workspace::WorkweaveMarker;
-    use crate::writer::effects::Watch;
+    use crate::writer::effects::SeesEach;
     use crate::writer::on_disk::sample::{git, made, Weave};
     use crate::writer::{Became, Ended};
     use std::collections::BTreeSet;
@@ -128,7 +128,7 @@ pub(super) mod tests {
 
     struct Before<F: Fn(&str)>(F);
 
-    impl<F: Fn(&str)> Watch for Before<F> {
+    impl<F: Fn(&str)> SeesEach for Before<F> {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
             (self.0)(what);
         }
