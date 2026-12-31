@@ -693,6 +693,7 @@ fn a_whole_restore_keeps_the_commit_that_only_a_detached_head_has() {
     let base = weave.git(&["rev-parse", "HEAD"]);
     let point = weave.backup_of_edits();
     weave.git(&["checkout", "-q", "--detach"]);
+    weave.write("a.txt", "one\n");
     weave.git(&["commit", "-qam", "on no branch"]);
     let lone = weave.git(&["rev-parse", "HEAD"]);
 

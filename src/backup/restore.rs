@@ -23,7 +23,7 @@ use crate::views::Views;
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt};
 use crate::workspace::{quoted, spelled_here, WorkspaceContext};
 use crate::writer::effects::Unwatched;
-use crate::writer::{NotWritten, Typed};
+use crate::writer::{NotWritten, Typed, Writer};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
@@ -235,12 +235,44 @@ pub fn run_restore(
     };
     let look =
         |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| here.look(asking, draft, name, &what);
-    let restored = match tried(&writer, &typed, &look) {
-        Ok(written) => written?.came,
-        Err(NotWritten::Moved(moved)) => return Err(moved_twice(operand, &typed, &moved)),
-        Err(why) => return Err(not_written(why)),
-    };
+    let restored = restored(&writer, operand, &typed, &look)?;
     tell(operand, name, &what, &restored, output)
+}
+
+/// What `look` found, once it is written. Where the plan of it is refused, `look` is
+/// asked once more: the files it read may have been saved before the plan was made.
+fn restored(
+    writer: &Writer<'_>,
+    operand: &RepoOperand,
+    typed: &Typed,
+    look: &dyn Fn(&Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<ToRestore>,
+) -> anyhow::Result<ToRestore> {
+    let mut stood = None;
+    loop {
+        let planned = RefCell::new(None);
+        let looks = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
+            planned.take();
+            let restores = look(asking, draft)?;
+            planned.replace(Some(restores.paths.clone()));
+            Ok(restores)
+        };
+        let why = match tried(writer, typed, &looks) {
+            Ok(Ok(written)) => return Ok(written.came),
+            Ok(Err(why)) => why,
+            Err(NotWritten::Moved(moved)) => return Err(moved_twice(operand, typed, &moved)),
+            Err(why) => return Err(not_written(why)),
+        };
+        match (planned.into_inner(), stood.take()) {
+            (None, _) => return Err(why),
+            (Some(stands), None) => stood = Some(stands),
+            (Some(stands), Some(stood)) if stands == stood => return Err(why),
+            (Some(_), Some(_)) => {
+                let why = why.to_string();
+                let why = why.strip_prefix("nothing was written: ").unwrap_or(&why);
+                return Err(moved_twice(operand, typed, &[why.to_owned()]));
+            }
+        }
+    }
 }
 
 fn moved_twice(operand: &RepoOperand, typed: &Typed, moved: &[String]) -> anyhow::Error {
@@ -428,7 +460,7 @@ mod tests {
                     url: None,
                 },
                 place: Place {
-                    private_dir: b.join(".git"),
+                    private_dir: b.join(crate::git::GIT_DIR_ENTRY_NAME),
                     at,
                     store: weave.store("b"),
                     bit: WriteBit::Writable,
@@ -447,24 +479,23 @@ mod tests {
                 }
                 restores
             };
-            match tried(&weave.writer(), &typed, &look) {
-                Ok(written) => {
+            match restored(&weave.writer(), &operand, &typed, &look) {
+                Ok(restored) => {
                     assert_eq!(saves, 1);
-                    let (made, _) = written.unwrap().came.kept.unwrap();
+                    let (made, _) = restored.kept.unwrap();
                     assert_eq!(text(), "kept\n");
                     let mine = format!("refs/rwv/backup/{made}:f");
                     assert_eq!(git(&b, &["show", &mine]), "mine 1");
                 }
-                Err(NotWritten::Moved(moved)) => {
+                Err(why) => {
                     assert_eq!(saves, 9);
-                    let said = moved_twice(&operand, &typed, &moved).to_string();
+                    let said = why.to_string();
                     let line = "rwv restore-point restore b main/0123";
                     assert!(said.contains(line) && said.contains(": f"), "{said}");
                     assert_eq!(text(), "mine 2\n");
                     let all = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup"];
                     assert_eq!(git(&b, &all), point);
                 }
-                Err(why) => panic!("{why}"),
             }
         }
     }
