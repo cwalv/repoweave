@@ -323,6 +323,9 @@ mod tests {
             if *kind == Kind::Checkout {
                 assert!(went.is_err(), "{went:?}");
             }
+            if *kind == Kind::Record {
+                assert!(went.is_ok(), "{went:?}");
+            }
             assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{kind:?}");
         }
     }

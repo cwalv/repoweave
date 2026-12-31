@@ -121,7 +121,12 @@ fn commit_tree(
 }
 
 /// A tree of exactly `entries`, written through a fresh index at `index`.
-fn tree_of(checkout: &Path, index: &str, entries: &[&Entry]) -> Result<String, VcsError> {
+fn tree_of(
+    checkout: &Path,
+    index: &str,
+    entries: &[&Entry],
+    write_tree: &[&str],
+) -> Result<String, VcsError> {
     let env = [("GIT_INDEX_FILE", index)];
     GitVcs::run_bytes_in(
         &["update-index", "-z", "--index-info"],
@@ -129,7 +134,7 @@ fn tree_of(checkout: &Path, index: &str, entries: &[&Entry]) -> Result<String, V
         &index_info(entries),
         &env,
     )?;
-    GitVcs::run_bytes_in(&["write-tree"], checkout, &[], &env).map(text)
+    GitVcs::run_bytes_in(write_tree, checkout, &[], &env).map(text)
 }
 
 /// A checkout's whole state as trees, before any commit holds them.
@@ -185,7 +190,7 @@ pub(super) fn snapshot_with(
     if real.exists() {
         copy_index(&real, Path::new(&work)).map_err(uncopied(checkout))?;
     }
-    let (record, listed) = next_commit_of(checkout, &scratch, &real)?;
+    let (record, listed) = next_commit_of(checkout, &scratch, &real, &WRITE_TREE)?;
     let in_work = [("GIT_INDEX_FILE", work.as_str())];
     super::watch_again(checkout, hidden, &in_work)?;
     let mut but_repositories = but_repositories(checkout, &listed)?;
@@ -219,11 +224,16 @@ fn uncopied(checkout: &Path) -> impl Fn(std::io::Error) -> VcsError + '_ {
     }
 }
 
+const WRITE_TREE: [&str; 1] = ["write-tree"];
+
 /// What the record of a checkout at `git_dir`, whose folder is gone, has marked
-/// for the next commit: the files as they stand there too.
+/// for the next commit: the files as they stand there too. A text that a partial
+/// clone lacks isn't only there, and the tree names it without a fetch.
 pub(super) fn snapshot_of_record(git_dir: &Path) -> Result<Snapshot, VcsError> {
     let scratch = Scratch::take(git_dir)?;
-    let (record, _) = next_commit_of(git_dir, &scratch, &git_dir.join("index"))?;
+    let write_tree = ["write-tree", "--missing-ok"];
+    let index = git_dir.join("index");
+    let (record, _) = next_commit_of(git_dir, &scratch, &index, &write_tree)?;
     Ok(record)
 }
 
@@ -232,6 +242,7 @@ fn next_commit_of(
     checkout: &Path,
     scratch: &Scratch,
     real: &Path,
+    write_tree: &[&str],
 ) -> Result<(Snapshot, Vec<Entry>), VcsError> {
     let record = scratch.path("record-index");
     if real.exists() {
@@ -266,7 +277,7 @@ fn next_commit_of(
             &in_record,
         )?;
     }
-    let next_commit = GitVcs::run_bytes_in(&["write-tree"], checkout, &[], &in_record).map(text)?;
+    let next_commit = GitVcs::run_bytes_in(write_tree, checkout, &[], &in_record).map(text)?;
     let mut stages = [None, None, None];
     for (n, stage) in stages.iter_mut().enumerate() {
         let of_stage: Vec<&Entry> = listed
@@ -278,6 +289,7 @@ fn next_commit_of(
                 checkout,
                 &scratch.path(&format!("stage{}", n + 1)),
                 &of_stage,
+                write_tree,
             )?);
         }
     }
@@ -302,6 +314,7 @@ fn next_commit_of(
             checkout,
             &scratch.path("intent-to-add"),
             &intent_to_add,
+            write_tree,
         )?)
     };
     let record = Snapshot {
