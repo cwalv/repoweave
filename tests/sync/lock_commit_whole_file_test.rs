@@ -1,5 +1,5 @@
 //! `rwv lock` is written whole or not at all, and `--commit` takes a hand-edited
-//! `rwv.toml` in as it stands, but for a changed branch.
+//! `rwv.toml` in as it stands.
 
 use std::path::{Path, PathBuf};
 
@@ -334,6 +334,30 @@ fn nothing_of_an_ignored_file_gets_into_the_projects_store() {
 }
 
 #[cfg(unix)]
+#[cfg(unix)]
+#[test]
+fn what_the_plan_of_a_lock_leaves_is_named_and_the_run_ends_with_3() {
+    let w = two_members();
+    let lib = member(&w, LIB);
+    commit_in(&lib, "closed.txt");
+    let closed = lib.join("closed.txt");
+    let mut may = std::fs::metadata(&closed).unwrap().permissions();
+    may.set_readonly(true);
+    std::fs::set_permissions(&closed, may).unwrap();
+    let (before, from) = before_lib_and_from_it(&w);
+    let changed = before + &from.replacen("role = \"owned\"", "role = \"reference\"", 1);
+    std::fs::write(project(&w).join("rwv.toml"), changed).unwrap();
+
+    let out = run(&w, &["lock", "--commit"]);
+
+    let said = common::cli::describe(&out);
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    assert!(said.contains("left as it stands"), "{said}");
+    assert!(said.contains("closed.txt"), "{said}");
+    let committed = git_in(project(&w), &["show", "HEAD:rwv.toml"]);
+    assert!(committed.contains("role = \"reference\""), "{committed}");
+}
+
 #[test]
 fn a_role_changed_by_hand_settles_whether_the_members_files_may_be_written() {
     let w = two_members();
