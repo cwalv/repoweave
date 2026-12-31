@@ -49,9 +49,11 @@ pub(super) mod tests {
             git(&b, &["update-ref", &format!("refs/x/{name}"), "HEAD"]);
             make_swept(&b, name);
         };
-        let conflicts = || {
-            let picks = ["cherry-pick", "-n", "refs/x/theirs"];
-            assert!(way != WHOLE || !git_ends(&b, &picks));
+        let conflicts = |half_answered: &str| {
+            if way == WHOLE {
+                assert!(!git_ends(&b, &["cherry-pick", "-n", "refs/x/theirs"]));
+                write(&b, &[("clash", Some(half_answered))]);
+            }
         };
         write(&b, &[("clash", Some("base"))]);
         commit("base");
@@ -61,7 +63,7 @@ pub(super) mod tests {
         write(&b, &[("edited", Some("one")), ("goes", Some("goes"))]);
         write(&b, &[("staged", Some("one")), ("clash", Some("ours"))]);
         commit("was");
-        conflicts();
+        conflicts("half of ours");
         write(&b, &[("edited", Some("two")), ("goes", None)]);
         write(&b, &[("comes", Some("comes"))]);
         if way == WHOLE {
@@ -81,7 +83,7 @@ pub(super) mod tests {
             write(&b, &[("edited", Some("since")), ("since", Some("since"))]);
             write(&b, &[("clash", Some("ours since"))]);
             commit("since");
-            conflicts();
+            conflicts("half of ours since");
         }
         write(&b, &[("edited", Some("mine")), ("untracked", Some("mine"))]);
         // Made anew it would have another id each second.
@@ -119,7 +121,7 @@ pub(super) mod tests {
             whole.record = Some(b"set back".to_vec());
         }
         restores.kept.as_mut().unwrap().0 = BackupName::new(KEPT);
-        assert_eq!(restores.renamed.is_some(), way != WHOLE);
+        assert_eq!(restores.renamed.is_some(), way == EDITS);
         if way == MERGED {
             let [_, comes] = restores.paths.get_mut(&"edited".into()).unwrap();
             let Place::InConflict { file, .. } = comes else {
@@ -187,13 +189,12 @@ pub(super) mod tests {
             assert_eq!(is_on_a_branch, way != WHOLE);
             assert_eq!(status.contains("UU edited"), way == MERGED, "{status}");
             assert_eq!(status.contains("UU clash"), way == WHOLE, "{status}");
-            let clash = texts[5].as_ref().unwrap();
-            let is_of_the_point = |clash: &str| clash.contains("ours\n=======");
-            assert_eq!(is_of_the_point(clash), way == WHOLE, "{clash}");
+            let clash = if way == WHOLE { "half of ours" } else { "ours" };
+            assert_eq!(texts[5], some(clash));
             let record = b.join(".git/rwv-record");
             assert_eq!(record.exists(), way == WHOLE);
             assert_eq!(status.contains("MM staged"), way == WHOLE, "{status}");
-            let named = if way == WHOLE { POINT } else { BACK };
+            let named = if way == EDITS { BACK } else { POINT };
             assert_eq!(names(&b), [KEPT, named]);
 
             let kept = writer.finished(&weave.store("a")).unwrap();
