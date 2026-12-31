@@ -363,6 +363,8 @@ struct New {
 /// What a member's checkout and its pin come to, to be told once all is written.
 #[derive(Default)]
 struct Told {
+    /// Its files are not read-only, as they should be.
+    is_stopped: bool,
     has_no_commit: bool,
     has_no_pin: bool,
 }
@@ -385,8 +387,7 @@ impl<'a> Adding<'a> {
         typed: impl IntoIterator<Item = String>,
     ) -> anyhow::Result<Self> {
         let (project, dir) = find_project(ctx)?;
-        crate::manifest_commit::judge(&Views::new(), &dir)?;
-        crate::lock::refuse_unreadable_lock(&dir)?;
+        crate::lock::read_old_lock(&dir)?;
         let file = dir.join(Manifest::FILE_NAME);
         let manifest = Manifest::from_path(&file)
             .with_context(|| format!("failed to load manifest at {}", file.display()))?;
@@ -495,7 +496,8 @@ impl<'a> Adding<'a> {
         new: Option<&New>,
         is_kept_away: bool,
     ) -> anyhow::Result<(Edit<'v>, Told)> {
-        let (vcs, views, member) = (self.vcs.as_ref(), &Views::new(), &self.member);
+        let (vcs, now, member) = (self.vcs.as_ref(), Views::new(), &self.member);
+        let views = brought.map_or(&now, Brought::views);
         let (entry, mut says) = match (listed.declared.file.get_entry(member), new) {
             (Some(entry), _) => {
                 let says = format!("Repository already exists in manifest at '{member}'");
@@ -622,7 +624,7 @@ impl<'a> Adding<'a> {
         let slot = self.ctx.active_path().join(self.member.as_path());
         if !self.is_in_workweave() {
             return Ok(Comes {
-                settles: clone.is_none(),
+                settles: clone.is_none() && self.can_settle(views, stands, role, told)?,
                 clone,
                 ..Comes::default()
             });
@@ -635,7 +637,7 @@ impl<'a> Adding<'a> {
             return Ok(comes);
         }
         if slot.exists() {
-            comes.settles = true;
+            comes.settles = self.can_settle(views, &slot, role, told)?;
         } else if let Some(head) = head {
             comes.checkout = Some(self.checkout(views, stands, head, role)?);
         } else {
@@ -654,7 +656,7 @@ impl<'a> Adding<'a> {
         role: Role,
     ) -> anyhow::Result<NewCheckout> {
         let store = match stands == self.place {
-            true => crate::whose::removal::store_at(self.vcs.as_ref(), stands)?,
+            true => self.store_of(stands)?,
             false => None,
         };
         let store = store.unwrap_or_else(|| StoreAt(crate::git::store_path_in(&self.place)));
@@ -691,6 +693,26 @@ impl<'a> Adding<'a> {
             },
             submodules: self.recurses() == SubmoduleRecursion::Recurse,
         })
+    }
+
+    /// The store of the clone at `clone`, which may be a link to it.
+    fn store_of(&self, clone: &Path) -> anyhow::Result<Option<StoreAt>> {
+        let clone = CanonicalPath::of(clone).into_path_buf();
+        Ok(crate::whose::removal::store_at(self.vcs.as_ref(), &clone)?)
+    }
+
+    /// Whether the files of the checkout at `at` can be as `role` asks. While an
+    /// operation is stopped there they are left alone.
+    fn can_settle(
+        &self,
+        views: &Views,
+        at: &Path,
+        role: Role,
+        told: &mut Told,
+    ) -> anyhow::Result<bool> {
+        let is_at_rest = views.handle(self.vcs.as_ref(), at)?.at_rest()?.is_some();
+        told.is_stopped = !is_at_rest && role == Role::Reference;
+        Ok(is_at_rest)
     }
 
     fn recurses(&self) -> SubmoduleRecursion {
@@ -777,8 +799,7 @@ impl<'a> Adding<'a> {
                 clone.display()
             )
         };
-        let store = crate::whose::removal::store_at(self.vcs.as_ref(), clone)?;
-        let store = store.ok_or_else(moved)?;
+        let store = self.store_of(clone)?.ok_or_else(moved)?;
         let at = match on {
             On::Branch { name, .. } => RefAt::Branch(BranchAt {
                 store,
@@ -815,11 +836,15 @@ impl<'a> Adding<'a> {
         let place = self.place.display();
         why().context(match put {
             Ok(()) => format!(
-                "the add did not complete, and kept the clone it made at {place}: once the cause \
-                 below is fixed, `{}` reuses it, or `{remove}` in the primary weave removes it",
+                "the add did not complete: rwv.toml is unchanged, and the clone it made is kept \
+                 at {place}: once the cause below is fixed, `{}` reuses it, or `{remove}` in the \
+                 primary weave removes it",
                 self.again()
             ),
-            Err(e) => format!("the add did not complete, and its clone was not kept ({e:#})"),
+            Err(e) => format!(
+                "the add did not complete: rwv.toml is unchanged, and its clone was not kept \
+                 ({e:#})"
+            ),
         })
     }
 
@@ -867,6 +892,15 @@ impl<'a> Adding<'a> {
 
 impl Told {
     fn tell(self, of: &Adding<'_>) {
+        if self.is_stopped {
+            let fix = crate::workspace::spelled_here("rwv doctor --fix".to_owned());
+            eprintln!(
+                "rwv {ADD}: {}: a git operation is stopped there, so its files stay writable; \
+                 once it is over, `{fix}` makes them read-only",
+                of.member
+            );
+            crate::exit_status::something_stays();
+        }
         if self.has_no_commit {
             let (vcs, member) = (of.vcs.as_ref(), &of.member);
             eprintln!(
@@ -999,8 +1033,8 @@ pub fn run_add(
     };
     let brought = brought.as_ref();
     let clone = brought.map_or(adding.place.as_path(), Brought::at);
-    let entry = |clone: &Path| {
-        let views = &Views::new();
+    let seen = brought.map_or(views, Brought::views);
+    let entry = |views: &Views, clone: &Path| {
         let remote = present_url_remote(vcs, views, clone, &clone_url)?;
         let copies = RemoteBranchCopies::JustCloned;
         let branch = adding.default_of(views, clone, &remote, copies)?;
@@ -1011,8 +1045,9 @@ pub fn run_add(
     };
     let new = match &adding.listed {
         Some(_) => None,
-        None => Some(entry(clone).map_err(|why: anyhow::Error| {
-            adding.refused(brought, || entry(&adding.place).err().unwrap_or(why))
+        None => Some(entry(seen, clone).map_err(|why: anyhow::Error| {
+            let there = || entry(&Views::new(), &adding.place).err();
+            adding.refused(brought, || there().unwrap_or(why))
         })?),
     };
     crate::workweave::fetch_member_submodules(
@@ -1882,7 +1917,7 @@ pub fn run_add_new(
     refuse_non_clone_at_placements(vcs, views, ctx, member, &adding.again())?;
     let place = &adding.place;
     let stands = place.exists();
-    if stands {
+    if stands && !recorded_remotes(vcs, views, place)?.is_empty() {
         refuse_foreign_clone_at_placement(vcs, views, &plan.url, place, member)?;
     }
     warn_if_shared_clone(
@@ -1931,18 +1966,25 @@ pub fn run_add_new(
     };
     let brought = brings();
     let added = brought.and_then(|brought| {
-        let clone = brought.as_ref().map_or(place.as_path(), Brought::at);
-        let created_on = match Views::new().on(vcs, clone)? {
+        let (now, clone) = (Views::new(), place.as_path());
+        let of = brought.as_ref().map(|it| (it.views(), it.at()));
+        let (views, clone) = of.unwrap_or((&now, clone));
+        let created_on = match views.on(vcs, clone)? {
             On::Branch { name, .. } => TrackingRef::parse(name),
             On::Detached { .. } => {
+                let of = match &plan.upstream {
+                    Upstream::InitBareAt(bare) if !stands => bare,
+                    _ => place,
+                };
                 return Err(crate::untokened!(
-                    InternalInvariant,
-                    "rwv {ADD}: the clone for '{member}' stands on no branch right after creation; \
-                     where its upstream was there already, make a branch that one's default \
-                     (`{}` in it), then retry `{}`",
-                    crate::vcs::spelled(vcs, crate::vcs::Action::PointDefaultBranch("<branch>")),
+                    Owed,
+                    "rwv {ADD}: {} stands on no branch, and a new entry tracks the one it stands \
+                     on; give it one (`{}`), then retry `{}`",
+                    of.display(),
+                    crate::vcs::spelled(vcs, crate::vcs::Action::PointDefaultBranch("<branch>"))
+                        .replace("<checkout>", &crate::workspace::quoted(of)),
                     adding.again()
-                ))
+                ));
             }
         };
         let place = place.display();
@@ -2040,7 +2082,9 @@ impl Created {
             let _ = std::fs::remove_dir(folder);
         }
         match gone {
-            Some(gone) => why.context(format!("the add did not complete, and {gone}")),
+            Some(gone) => why.context(format!(
+                "the add did not complete: rwv.toml is unchanged, and {gone}"
+            )),
             None => why,
         }
     }

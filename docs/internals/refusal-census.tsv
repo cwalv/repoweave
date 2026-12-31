@@ -8,8 +8,8 @@ src/activate.rs	no-active-project	tests/weave/project_and_source_spelling_test.r
 src/activate.rs	rival-integrations-enabled	tests/integrations/integration_verbs_test.rs	2
 src/activate.rs	shared-name-contested	tests/weave/refusal_repair_test.rs	1
 src/activate.rs	wrong-checkout-kind	tests/doctor/provenance_test.rs	1
-src/add_remove.rs	(untokened:internal-invariant)	-	2
-src/add_remove.rs	(untokened:owed)	-	1
+src/add_remove.rs	(untokened:environment-passthrough)	-	2
+src/add_remove.rs	(untokened:internal-invariant)	-	1
 src/add_remove.rs	adopt-path-outside-weave	tests/weave/invocation_relative_paths_test.rs	1
 src/add_remove.rs	foreign-clone-at-placement	tests/weave/add_remove_test.rs	2
 src/add_remove.rs	foreign-clone-in-workweave	tests/weave/invocation_relative_paths_test.rs	1
@@ -19,7 +19,7 @@ src/add_remove.rs	missing-creation-param	tests/docs/refusal_arrival_test.rs	1
 src/add_remove.rs	name a revision	-	1
 src/add_remove.rs	no-clone-to-adopt	tests/weave/project_and_source_spelling_test.rs	1
 src/add_remove.rs	no-matching-registry	-	1
-src/add_remove.rs	no-remote-default-branch	-	2
+src/add_remove.rs	no-remote-default-branch	-	1
 src/add_remove.rs	no-remote-url	tests/docs/refusal_arrival_test.rs	4
 src/add_remove.rs	non-clone-at-placement	tests/weave/invocation_relative_paths_test.rs	1
 src/add_remove.rs	occupied-placement	tests/docs/refusal_arrival_test.rs	2
@@ -322,6 +322,7 @@ src/refusal.rs	selector-matched-nothing	tests/doctor/status_selector_test.rs	1
 src/refusal.rs	uncompilable-selector	-	1
 src/refusal.rs	unknown-role	-	1
 src/refusal.rs	unrenderable-name	tests/docs/refusal_arrival_test.rs	2
+src/registry.rs	(untokened:environment-passthrough)	-	1
 src/registry.rs	unresolvable-repo-source	tests/docs/doc_claims_clone_test.rs	1
 src/remap.rs	(untokened:environment-passthrough)	-	1
 src/remap.rs	replay-unrecorded	tests/scenario/scenario_harness_test/scenarios.rs	1

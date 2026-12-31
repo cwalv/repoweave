@@ -1154,16 +1154,9 @@ fn head_lock_text(views: &crate::views::Views, project_dir: &Path) -> Option<Str
         .flatten()
 }
 
-/// Refuse, before a verb writes anything, a project lock, working or at HEAD,
-/// that does not parse.
-pub(crate) fn refuse_unreadable_lock(project_dir: &Path) -> anyhow::Result<()> {
-    read_old_lock(project_dir)?;
-    refuse_unreadable_committed_lock(&crate::views::Views::new(), project_dir)
-}
-
-/// [`refuse_unreadable_lock`] for the lock the project's HEAD holds, which a
-/// verb that commits its edit of the lock starts from whatever the working
-/// lock says.
+/// Refuse, before a verb writes anything, a lock at the project's HEAD that does
+/// not parse: a verb that commits its edit of the lock starts from it, whatever
+/// the working lock says.
 pub(crate) fn refuse_unreadable_committed_lock(
     views: &crate::views::Views,
     project_dir: &Path,

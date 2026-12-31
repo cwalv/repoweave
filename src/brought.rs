@@ -1,6 +1,7 @@
 //! A folder aside for what a verb brings before its plan: beside the place that
 //! the plan puts it in, on the same disk, and out of git's sight.
 
+use crate::views::Views;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -9,6 +10,7 @@ use std::path::{Path, PathBuf};
 pub(crate) struct Brought {
     _aside: tempfile::TempDir,
     at: PathBuf,
+    views: Views,
 }
 
 impl Brought {
@@ -23,12 +25,21 @@ impl Brought {
         let at = aside
             .path()
             .join(place.file_name().unwrap_or(OsStr::new("new")));
-        Ok(Self { _aside: aside, at })
+        Ok(Self {
+            _aside: aside,
+            at,
+            views: Views::new(),
+        })
     }
 
     /// Where it is to be brought, and nothing stands until then.
     pub(crate) fn at(&self) -> &Path {
         &self.at
+    }
+
+    /// What is known of it once it is there: nobody else changes it.
+    pub(crate) fn views(&self) -> &Views {
+        &self.views
     }
 
     /// Whether no plan has taken it yet.

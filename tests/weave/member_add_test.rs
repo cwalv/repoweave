@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use repoweave::refusal::RefusalKind;
 
+#[cfg(unix)]
+use super::member_place_test::hook;
 use super::member_place_test::{commits_file, files_below, objects_of, origin, write};
 use crate::common;
 use crate::common::cli::{self, refused};
@@ -303,6 +305,34 @@ fn an_edited_file_of_a_clone_that_is_taken_for_reference_stays_writable_and_is_n
     assert!(committed(&weave.ws, "rwv.toml").contains(LIB));
 }
 
+/// While a rebase is stopped in it a clone that is taken for reference stays as it is,
+/// and is named.
+#[cfg(unix)]
+#[test]
+fn a_clone_with_a_stopped_rebase_is_taken_for_reference_with_its_files_as_they_are() {
+    let weave = Weave::new();
+    let clone = weave.clones_by_hand();
+    commits_file(&clone, "one");
+    common::git_in(&clone, &["branch", "side"]);
+    commits_file(&clone, "two");
+    common::git_in(&clone, &["checkout", "-q", "side"]);
+    commits_file(&clone, "three");
+    let mut rebase = common::git();
+    rebase.args(["rebase", "-q", "main"]).current_dir(&clone);
+    assert!(!rebase.output().unwrap().status.success());
+    let had = files_below(&clone);
+    let args = ["member", "add", "--adopt", LIB, "--role", "reference"];
+
+    let out = cli::run(&args, &weave.ws);
+
+    assert_eq!(out.status.code(), Some(3), "{}", cli::describe(&out));
+    assert!(said(&out).contains("is stopped there"), "{}", said(&out));
+    assert_eq!(files_below(&clone), had);
+    let meta = std::fs::metadata(clone.join("both.txt")).unwrap();
+    assert!(!meta.permissions().readonly());
+    common::git_in(&clone, &["rebase", "--abort"]);
+}
+
 /// A workweave's checkout has what the commit has, and so the files that are written
 /// for it go by that, and not by what somebody has in the clone meanwhile.
 #[test]
@@ -343,14 +373,33 @@ fn new_refuses_a_clone_of_another_remote_in_its_place() {
     assert!(!committed(&weave.ws, "rwv.toml").contains(LIB));
 }
 
+/// A clone with no remote is nobody else's, and `--new` takes it.
+#[test]
+fn new_takes_a_clone_that_has_no_remote() {
+    let weave = Weave::new();
+    let clone = weave.clones_by_hand();
+    common::git_in(&clone, &["remote", "remove", "origin"]);
+    let upstreams = weave.tmp.path().join("upstreams");
+    std::fs::create_dir(&upstreams).unwrap();
+    let root = format!("root={}", upstreams.display());
+
+    cli::succeed(
+        &["member", "add", LIB, "--new", "--param", &root],
+        &weave.ws,
+    );
+
+    assert!(committed(&weave.ws, "rwv.toml").contains(LIB));
+}
+
 /// What `--new` made goes again where the project refuses the change.
+#[cfg(unix)]
 #[test]
 fn new_leaves_no_upstream_and_no_clone_where_it_is_refused() {
     let weave = Weave::new();
     let upstreams = weave.tmp.path().join("upstreams");
     std::fs::create_dir(&upstreams).unwrap();
     let root = format!("root={}", upstreams.display());
-    write(weave.ws.join(PROJECT).join("Cargo.toml"), "[workspace\n");
+    hook(&weave.ws.join(PROJECT), "pre-commit", "exit 1");
     let args = ["member", "add", LIB, "--new", "--param", &root];
 
     let out = cli::run(&args, &weave.ws);
@@ -417,6 +466,7 @@ fn no_hook_runs_where_the_clone_only_waits() {
 
 /// The password in an address is in nothing that is printed, and in no command that
 /// an entry has as it was typed.
+#[cfg(unix)]
 #[test]
 fn a_password_in_the_address_is_said_nowhere() {
     const SECRET: &str = "made-up-password";
@@ -437,11 +487,11 @@ fn a_password_in_the_address_is_said_nowhere() {
     let away = add(&url, &[], &[("http.proxy", "http://127.0.0.1:9")]);
     assert_eq!(away.status.code(), Some(1), "{}", cli::describe(&away));
     assert!(said(&away).contains("git.example.test"), "{}", said(&away));
-    write(weave.ws.join(PROJECT).join("Cargo.toml"), "[workspace\n");
+    hook(&weave.ws.join(PROJECT), "pre-commit", "exit 1");
     let kept = add(&url, &[], &[(&elsewhere, &url)]);
     assert_eq!(kept.status.code(), Some(1), "{}", cli::describe(&kept));
-    assert!(said(&kept).contains("kept the clone"), "{}", said(&kept));
-    std::fs::remove_file(weave.ws.join(PROJECT).join("Cargo.toml")).unwrap();
+    assert!(said(&kept).contains("is kept at"), "{}", said(&kept));
+    hook(&weave.ws.join(PROJECT), "pre-commit", "exit 0");
     let added = add(&url, &[], &[(&elsewhere, &url)]);
     assert!(added.status.success(), "{}", cli::describe(&added));
     let other = url.replace("me:", "you:").replace(SECRET, "another");

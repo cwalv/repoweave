@@ -186,10 +186,10 @@ fn a_lock_renamed_over_its_dangling_link_is_adopted_by_the_verb_that_ran_the_too
 }
 
 /// A tool that ran while the link was missing: the project copy is still the
-/// lock rwv recorded, so the next intent verb takes the tool's in and relinks,
-/// without stopping on it.
+/// lock rwv recorded. A setting leaves the tool's where it is and says so, and
+/// `rwv materialize`, which it names, takes it in and relinks.
 #[test]
-fn a_lock_written_where_its_link_was_missing_is_adopted_by_the_next_intent_verb() {
+fn a_lock_written_where_its_link_was_missing_is_named_by_a_setter_and_adopted_by_materialize() {
     let weave = Weave::new();
     weave.add_cargo_member();
     weave.write_past_the_link("version = 4\n# regenerated\n");
@@ -197,7 +197,16 @@ fn a_lock_written_where_its_link_was_missing_is_adopted_by_the_next_intent_verb(
 
     let add = weave.rwv(&["member", "add", &plain]);
 
-    assert!(add.status.success(), "{}", stderr_of(&add));
+    let said = stderr_of(&add);
+    assert_eq!(add.status.code(), Some(3), "{said}");
+    assert!(said.contains("Run `rwv materialize`"), "{said}");
+    assert!(weave.is_real_file("Cargo.lock"), "{said}");
+    let at_root = std::fs::read_to_string(weave.ws.join("Cargo.lock")).unwrap();
+    assert_eq!(at_root, "version = 4\n# regenerated\n");
+
+    let taken = weave.rwv(&["materialize"]);
+
+    assert!(taken.status.success(), "{}", stderr_of(&taken));
     assert_eq!(
         weave.project_file("Cargo.lock").as_deref(),
         Some("version = 4\n# regenerated\n")
@@ -207,7 +216,7 @@ fn a_lock_written_where_its_link_was_missing_is_adopted_by_the_next_intent_verb(
 
 /// `rm package-lock.json && npm install newdep` over a committed lock. Nothing
 /// records an npm lock's generation, but history holds the project's copy, so
-/// the next intent verb takes the tool's in, and the change stands as the
+/// `rwv materialize` takes the tool's in, and the change stands as the
 /// project repo's diff against the commit.
 #[test]
 fn a_lock_written_where_its_link_was_missing_over_a_committed_copy_is_adopted() {
@@ -234,34 +243,26 @@ fn a_lock_written_where_its_link_was_missing_over_a_committed_copy_is_adopted() 
     let root_lock = weave.ws.join("package-lock.json");
     std::fs::remove_file(&root_lock).unwrap();
     std::fs::write(&root_lock, "{\"lockfileVersion\": 3, \"newdep\": 1}\n").unwrap();
-    let plain = weave.origin("plain", &[]);
 
-    let add = weave.rwv(&["member", "add", &plain]);
+    let taken = weave.rwv(&["materialize"]);
 
-    assert!(add.status.success(), "{}", stderr_of(&add));
-    assert!(weave.is_linked("package-lock.json"), "{}", stderr_of(&add));
+    assert!(taken.status.success(), "{}", stderr_of(&taken));
+    assert!(
+        weave.is_linked("package-lock.json"),
+        "{}",
+        stderr_of(&taken)
+    );
     assert_eq!(
         weave.project_file("package-lock.json").as_deref(),
         Some("{\"lockfileVersion\": 3, \"newdep\": 1}\n")
     );
     let project = weave.ws.join("projects/demo");
     assert_eq!(
-        common::git_in(
-            &project,
-            &[
-                "diff",
-                "--name-only",
-                "HEAD~1",
-                "HEAD",
-                "--",
-                "package-lock.json"
-            ]
-        ),
-        "package-lock.json",
-        "the adopted lock is part of the commit the add made"
+        common::git_in(&project, &["diff", "--name-only", "HEAD"]),
+        "package-lock.json"
     );
     assert_eq!(
-        common::git_in(&project, &["show", "HEAD~1:package-lock.json"]),
+        common::git_in(&project, &["show", "HEAD:package-lock.json"]),
         "{\"lockfileVersion\": 3}",
         "and the copy it replaced is still in history"
     );
@@ -276,12 +277,11 @@ fn a_lock_changed_at_the_root_and_in_the_project_goes_on_from_the_root_and_the_o
     weave.commit_project_file("Cargo.lock");
     weave.write_past_the_link("# the tool's\n");
     std::fs::write(weave.ws.join("projects/demo/Cargo.lock"), "# edited\n").unwrap();
-    let plain = weave.origin("plain", &[]);
 
-    let add = weave.rwv(&["member", "add", &plain]);
+    let taken = weave.rwv(&["materialize"]);
 
-    let stderr = stderr_of(&add);
-    assert!(add.status.success(), "{stderr}");
+    let stderr = stderr_of(&taken);
+    assert!(taken.status.success(), "{stderr}");
     assert!(weave.is_linked("Cargo.lock"), "{stderr}");
     let taken = weave.project_file("Cargo.lock").unwrap();
     assert!(taken.starts_with("# the tool's\n"), "{taken}");

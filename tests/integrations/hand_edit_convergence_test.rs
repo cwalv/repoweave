@@ -751,7 +751,7 @@ fn a_refused_url_add_over_an_existing_clone_names_nothing() {
 }
 
 #[test]
-fn a_refused_add_new_takes_back_its_upstream_and_its_member() {
+fn a_refused_add_new_takes_back_its_upstream_and_makes_no_member() {
     let weave = Weave::new();
     let root = weave.tmp.path().join("upstreams");
     std::fs::create_dir_all(&root).unwrap();
@@ -779,16 +779,15 @@ fn a_refused_add_new_takes_back_its_upstream_and_its_member() {
     assert!(!member.exists() && !weave.ws.join("local/acme").exists());
     assert!(root.is_dir(), "the root existed before the add");
     assert!(
-        stderr.contains(&format!("removed {}", upstream.display()))
-            && stderr.contains(&format!("removed {}", member.display())),
+        stderr.contains(&format!("removed {}", upstream.display())),
         "{stderr}"
     );
 }
 
 /// An upstream already under `--param root` whose HEAD is detached gives the
-/// member cloned from it the same HEAD. The member is removed with the rest of
-/// the refused add, so the refusal names the upstream and the repair there,
-/// and once that is made the re-run add lands.
+/// clone of it the same HEAD. The refused add leaves no member, so the refusal
+/// names the upstream and the repair there, and once that is made the re-run add
+/// lands.
 #[test]
 fn a_detached_upstream_refuses_add_new_naming_the_upstream_to_repair() {
     let weave = Weave::new();
@@ -827,10 +826,7 @@ fn a_detached_upstream_refuses_add_new_naming_the_upstream_to_repair() {
 
     let member = common::under(&weave.ws, "local/acme/fresh");
     assert!(!out.status.success(), "{stderr}");
-    assert!(
-        stderr.contains(&format!("removed {}", member.display())) && !member.exists(),
-        "fixture: the refused add took back the member it cloned; {stderr}"
-    );
+    assert!(!member.exists(), "{stderr}");
     assert!(
         stderr.contains(&format!(
             "`git -C {} symbolic-ref HEAD refs/heads/<branch>`",
@@ -933,7 +929,7 @@ fn a_failed_install_hook_after_add_new_keeps_what_it_created() {
 }
 
 #[test]
-fn a_url_add_refused_before_its_hooks_converges_on_a_rerun_reusing_its_checkouts() {
+fn a_url_add_refused_before_its_hooks_converges_on_a_rerun_reusing_its_clone() {
     let weave = Weave::new();
     let workweave = weave.workweave("feat");
     let beta_url = weave.origin("beta");
@@ -943,7 +939,7 @@ fn a_url_add_refused_before_its_hooks_converges_on_a_rerun_reusing_its_checkouts
     let clone = weave.ws.join(&beta);
     let worktree = workweave.join(&beta);
     std::fs::write(clone.join("kept-clone"), "").unwrap();
-    std::fs::write(worktree.join("kept-worktree"), "").unwrap();
+    assert!(!worktree.exists());
     mend_cargo_toml(&workweave);
 
     let out = succeed(&["member", "add", &beta_url], &workweave);
@@ -951,8 +947,8 @@ fn a_url_add_refused_before_its_hooks_converges_on_a_rerun_reusing_its_checkouts
     let stderr = stderr_of(&out);
     assert!(stderr.contains("skipping clone"), "{stderr}");
     assert!(
-        clone.join("kept-clone").exists() && worktree.join("kept-worktree").exists(),
-        "the re-run reuses the clone and the worktree the refused run made"
+        clone.join("kept-clone").exists() && worktree.join(".git").is_file(),
+        "the re-run reuses the clone the refused run made, and makes the worktree"
     );
     assert!(std::fs::read_to_string(manifest(&workweave))
         .unwrap()

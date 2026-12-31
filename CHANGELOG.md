@@ -29,6 +29,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv workweave delete`: 3 where a branch stays because others land into it or another checkout is on it, and the rest is gone; it was 1, and nothing was.
 - `rwv member place`: 3 where a `git worktree` of the clone isn't there to be told of the move; it was 0.
 - `rwv member add --role reference` over a clone in which you have edited a file: 3, and the file stays writable; it was 0, and it became read-only.
+- `rwv member add` where a tool left its lock file at the weave root in the place of a link: 3, and the file stays; it was 0, and the file was taken in.
 - `rwv workweave delete`: 3 where a `git bisect` in another checkout goes back to the branch, or another checkout's `HEAD` can't be read, and the branch stays; it was 0, and the branch was deleted.
 - `rwv member remove --delete`: 3 where the member is off the list and its clone stays; it was 1, and the list was untouched.
 - `rwv sync`, `rwv land` and `rwv pull`: 3 where a dropped member's checkout stays; it was 1.
@@ -289,6 +290,11 @@ the next `rwv` command that writes there finishes it and says so. What else is d
   does. It took that clone for the new one.
 - `--role reference` leaves a file you had edited in the clone writable, names it and
   ends with 3. It made the file read-only and said nothing.
+- A lock file that a tool left at the weave root where a link belongs stays there and is named,
+  exit 3, as with the other commands that change a setting; `rwv materialize` takes it in. The
+  add took it in by the way.
+- A clone with a stopped rebase that is taken with `--role reference` keeps its files writable,
+  is named, and ends with 3. They became read-only.
 - A user name or password in the URL is printed as `***`. It was printed whole. In
   `rwv.toml` it stands as you typed it.
 - A member that is listed already is told as `Repository already exists in manifest at

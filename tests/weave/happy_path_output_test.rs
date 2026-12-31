@@ -82,12 +82,12 @@ fn position(stderr: &str, needle: &str) -> usize {
 }
 
 #[test]
-fn member_add_reports_adding_pinning_and_committing_in_that_order() {
+fn member_add_reports_what_it_committed_and_then_the_member_and_its_pin() {
     let (_weave, lib_add) = weave();
     let added = position(&lib_add, "Added '");
     let pinned = position(&lib_add, "Pinned '");
     let committed = position(&lib_add, "Committed ");
-    assert!(added < pinned && pinned < committed, "{lib_add}");
+    assert!(committed < added && added < pinned, "{lib_add}");
 }
 
 #[test]
