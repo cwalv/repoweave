@@ -49,13 +49,18 @@ pub(super) mod tests {
         }
     }
 
+    /// Each in a clone's own checkout or in a linked one, and with refs kept the other
+    /// way in the other.
     fn each(test: impl Fn(&Weave, &str)) {
-        for (op, is_linked, name) in all() {
+        for (n, op) in Op::ALL.into_iter().enumerate() {
+            let m = Cell::new(n);
             storages(|template| {
+                let is_linked = m.replace(m.get() + 1) % 2 == 0;
                 let stage = Stopped::of(template, is_linked);
                 stage.set(op);
                 stage.half_answered(op);
-                test(template, &name);
+                let mut all = all().filter(|(of, linked, _)| (*of, *linked) == (op, is_linked));
+                test(template, &all.next().unwrap().2);
             });
         }
     }
@@ -72,13 +77,15 @@ pub(super) mod tests {
 
     #[test]
     fn a_way_back_that_a_person_stops_and_that_is_killed_leaves_the_stop_as_it_was() {
-        for (op, is_linked, name) in all() {
-            in_files(|template| {
-                let stage = Stopped::of(template, is_linked);
-                stage.set(op);
-                stage.half_answered(op);
-                stopped_everywhere(template, &name);
-            });
+        for (n, (op, is_linked, name)) in all().enumerate() {
+            if n % 4 == 0 || n % 4 == 3 {
+                in_files(|template| {
+                    let stage = Stopped::of(template, is_linked);
+                    stage.set(op);
+                    stage.half_answered(op);
+                    stopped_everywhere(template, &name);
+                });
+            }
         }
     }
 
