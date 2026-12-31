@@ -3,13 +3,12 @@
 //! index is locked until the entry closes, so git makes none. Git tells whoever
 //! finds that lock after a kill to remove it, and so the index changes last of all
 //! before HEAD: until then they commit what they had to the branch they were on. A
-//! branch that comes with it is made before, and one that goes is gone after.
+//! branch that comes with it is made before, and what it leaves goes or moves after.
 
 use super::checkouts::OfIndex;
-use super::entry::Entry;
-use super::{Became, Piece, Run, Stands, Way};
+use super::{Became, Piece, Run, Stands, Together, Way};
 use crate::plan::Between;
-use crate::vcs::{Logged, OnCommit};
+use crate::vcs::{Logged, OnCommit, RefMove};
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt};
 use std::collections::BTreeSet;
 
@@ -61,26 +60,36 @@ pub(super) fn to_turn(pieces: &[Piece], standing: &[Stands]) -> BTreeSet<Checkou
     to_turn.collect()
 }
 
-/// `turns` by whether they come before the refs that move the same `way` or after
-/// them. Git writes the log of the HEAD that is on a branch along with that, and
-/// holds a clone's own meanwhile, so one that leaves a branch has left it before git
-/// is asked to change it.
-pub(super) fn beside_the_refs(turns: Vec<Turn>, entry: &Entry, way: Way) -> (Vec<Turn>, Vec<Turn>) {
-    let pieces = entry.pieces();
-    let changes = |branch: &RefAt| {
-        let mut refs = pieces.iter().filter_map(Piece::as_ref);
-        refs.any(|it| it.at == *branch)
-    };
-    let leaves_what_changes = |turn: &Turn| {
-        pieces.iter().any(|piece| match piece {
-            Piece::Head(it, at) if *at == turn.at => {
-                branch_of(&it.at, &it.from).is_some_and(|branch| changes(&branch))
+/// `refs` by whether they move before `turns` go the same `way` or after them. Git writes
+/// the log of the HEAD that is on a branch along with that, and holds a clone's own
+/// meanwhile, so what a HEAD comes to is there before it turns, and what it leaves moves
+/// once it has.
+pub(super) fn around_the_turns(
+    refs: Vec<Together>,
+    turns: &[Turn],
+    way: Way,
+) -> [Vec<Together>; 2] {
+    let left = turns.iter().filter_map(|turn| {
+        let (_, it) = turn.head.as_ref()?;
+        let leaves = match way {
+            Way::On => &it.from,
+            Way::Back | Way::Neither => &it.to,
+        };
+        branch_of(&it.at, leaves)
+    });
+    let left: BTreeSet<RefAt> = left.collect();
+    let mut around = [Vec::new(), Vec::new()];
+    for Together { store, moves } in refs {
+        let is_left = |(_, (one, _)): &(usize, (RefMove, _))| left.contains(&one.at);
+        let (after, before): (Vec<_>, Vec<_>) = moves.into_iter().partition(is_left);
+        for (all, moves) in around.iter_mut().zip([before, after]) {
+            if !moves.is_empty() {
+                let store = store.clone();
+                all.push(Together { store, moves });
             }
-            _ => false,
-        })
-    };
-    let turns = turns.into_iter();
-    turns.partition(|turn| leaves_what_changes(turn) == (way == Way::On))
+        }
+    }
+    around
 }
 
 impl Run<'_, '_> {
@@ -239,28 +248,39 @@ pub(super) mod tests {
         OntoForward,
         ToAnother,
         ToANewOne,
+        /// What it leaves goes back to the commit before.
+        ToAnotherAsOwnMoves,
+        ToANewOneAsOwnMoves,
     }
 
     impl Way {
-        pub(in crate::writer) const ALL: [Self; 6] = [
+        pub(in crate::writer) const ALL: [Self; 8] = [
             Self::OntoNone,
             Self::OntoNew,
             Self::OntoStanding,
             Self::OntoForward,
             Self::ToAnother,
             Self::ToANewOne,
+            Self::ToAnotherAsOwnMoves,
+            Self::ToANewOneAsOwnMoves,
         ];
 
         fn begins_on_none(self) -> bool {
             matches!(self, Self::OntoNew | Self::OntoStanding | Self::OntoForward)
         }
 
+        fn moves_own(self) -> bool {
+            matches!(self, Self::ToAnotherAsOwnMoves | Self::ToANewOneAsOwnMoves)
+        }
+
         /// What it's on then: a branch, or none.
         fn comes_to(self) -> Option<&'static str> {
             match self {
                 Self::OntoNone => None,
-                Self::OntoNew | Self::OntoForward | Self::ToANewOne => Some("new"),
-                Self::OntoStanding | Self::ToAnother => Some(OTHER),
+                Self::OntoNew | Self::OntoForward | Self::ToANewOne | Self::ToANewOneAsOwnMoves => {
+                    Some("new")
+                }
+                Self::OntoStanding | Self::ToAnother | Self::ToAnotherAsOwnMoves => Some(OTHER),
             }
         }
     }
@@ -292,6 +312,9 @@ pub(super) mod tests {
             git(at, &["switch", "-q", "--orphan", OWN]);
             std::fs::write(at.join("changes"), "own").unwrap();
             std::fs::write(at.join("goes"), "goes").unwrap();
+            std::fs::write(at.join("stays"), "stayed").unwrap();
+            git(at, &["add", "."]);
+            git(at, &["commit", "-q", "-m", "before"]);
             std::fs::write(at.join("stays"), "stays").unwrap();
             git(at, &["add", "."]);
             git(at, &["commit", "-q", "-m", OWN]);
@@ -334,14 +357,25 @@ pub(super) mod tests {
             let to = self.commit(OTHER);
             match way {
                 Way::OntoNone => On::None(self.store.clone(), to),
-                Way::OntoNew | Way::ToANewOne => On::New(self.branch("new"), to),
+                Way::OntoNew | Way::ToANewOne | Way::ToANewOneAsOwnMoves => {
+                    On::New(self.branch("new"), to)
+                }
                 Way::OntoForward => On::Forward(self.branch("new"), to),
-                Way::OntoStanding | Way::ToAnother => On::Standing(self.branch(OTHER)),
+                Way::OntoStanding | Way::ToAnother | Way::ToAnotherAsOwnMoves => {
+                    On::Standing(self.branch(OTHER))
+                }
             }
         }
 
         pub(in crate::writer) fn switches(&self, way: Way, draft: &mut Draft<CommitId>) {
             draft.switches(self.at.clone(), self.leaves(way), self.on(way), Writable);
+            if way.moves_own() {
+                draft.moves(self.own(), Some(self.commit("own~")));
+            }
+        }
+
+        fn own(&self) -> RefAt {
+            RefAt::Branch(self.branch(OWN))
         }
 
         /// Commands that write in it and leave it as it was, which sweeps what a
@@ -402,7 +436,7 @@ pub(super) mod tests {
     /// Each checkout, and in tables those whose HEAD moves beside a branch.
     fn staged(way: Way, test: impl Fn(&Weave, &Stage, &str)) {
         for storage in crate::git::ref_storages() {
-            let beside_a_branch = way.comes_to() == Some("new");
+            let beside_a_branch = way.comes_to() == Some("new") || way.moves_own();
             if !storage.is_empty() && !beside_a_branch {
                 continue;
             }
@@ -445,13 +479,18 @@ pub(super) mod tests {
                 std::fs::write(at.join("theirs"), "untracked").unwrap();
                 let others = || {
                     let branches = stage.branches();
-                    let others = branches.lines().filter(|line| !line.starts_with("new "));
+                    let moves = |line: &&str| {
+                        line.starts_with("new ") || way.moves_own() && line.starts_with("own ")
+                    };
+                    let others = branches.lines().filter(|line| !moves(line));
                     others.map(str::to_owned).collect::<Vec<_>>()
                 };
                 let (before, branches) = (stage.state(), others());
                 let was = stage.commit("HEAD");
+                let own = stage.commit(if way.moves_own() { "own~" } else { OWN });
                 let plan = weave.plan(|draft| stage.switches(way, draft));
                 let ended = write(weave, &plan);
+                assert_eq!(stage.commit(OWN), own, "{of}");
 
                 assert_eq!(stage.name(), way.comes_to().unwrap_or("HEAD"), "{of}");
                 let to = stage.commit(OTHER);
@@ -506,7 +545,8 @@ pub(super) mod tests {
                 let weave = template.copied(&dir.path().join(format!("{way:?}")));
                 let stage = Stage::of(&weave, false);
                 stage.set(way);
-                let was = (stage.name(), stage.commit("HEAD"));
+                let comes_back_to = if way.moves_own() { "own~" } else { "HEAD" };
+                let was = (stage.name(), stage.commit(comes_back_to));
                 write(&weave, &weave.plan(|draft| stage.switches(way, draft)));
                 assert_eq!(stage.name(), way.comes_to().unwrap_or("HEAD"), "{of}");
                 let before = git(&stage.at.0, &["rev-parse", "@{-1}"]);
@@ -918,23 +958,119 @@ pub(super) mod tests {
             };
             assert!(said.contains(why), "{said}");
         }
-        for is_first in [false, true] {
+        let ways = [
+            (Way::ToAnother, OTHER),
+            (Way::ToANewOne, "new"),
+            (Way::ToAnotherAsOwnMoves, OWN),
+        ];
+        for ((way, twice), is_first) in ways.into_iter().flat_map(|of| [(of, false), (of, true)]) {
             let both = crate::plan::planned(&weave.writer().snapshot(), &|_, mut draft| {
                 let moves = |draft: &mut Draft<CommitId>| {
-                    let own = RefAt::Branch(stage.branch(OWN));
-                    draft.moves(own, Some(stage.commit(OTHER)));
+                    let at = RefAt::Branch(stage.branch(twice));
+                    draft.moves(at, Some(stage.commit("own~")));
                 };
                 if is_first {
                     moves(&mut draft);
                 }
-                stage.switches(Way::ToAnother, &mut draft);
+                stage.switches(way, &mut draft);
                 if !is_first {
                     moves(&mut draft);
                 }
                 Ok(Planned::Plan(draft))
             });
             let both = both.unwrap();
-            assert!(matches!(both, Planned::Refused(why) if why.contains("two ends")));
+            assert!(
+                matches!(&both, Planned::Refused(why) if why.contains("two ends")),
+                "{way:?}, {twice}: {both:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_other_checkout_change_shares_the_branch_that_one_leaves() {
+        let (_dir, weave) = made();
+        let stage = Stage::of(&weave, true);
+        stage.set(Way::ToAnother);
+        let at = CheckoutAt(weave.dir.join("made"));
+        let calls: [&dyn Fn(&mut Draft<CommitId>); 2] = [
+            &|draft| {
+                let (at, own) = (stage.at.clone(), stage.branch(OWN));
+                draft.brings(at, own, stage.commit("own~"), Writable, &[]);
+            },
+            &|draft| {
+                draft.makes_checkout(NewCheckout {
+                    at: at.clone(),
+                    on: On::Standing(stage.branch(OWN)),
+                    bit: Writable,
+                    submodules: false,
+                });
+            },
+        ];
+        for (n, call) in calls.into_iter().enumerate() {
+            let both = crate::plan::planned(&weave.writer().snapshot(), &|_, mut draft| {
+                stage.switches(Way::ToAnother, &mut draft);
+                call(&mut draft);
+                Ok(Planned::Plan(draft))
+            });
+            assert!(matches!(both.unwrap(), Planned::Refused(_)), "{n}");
+        }
+    }
+
+    #[test]
+    fn a_branch_goes_with_the_checkout_that_leaves_it_and_both_come_back() {
+        let (_dir, weave) = made();
+        let stage = Stage::of(&weave, false);
+        stage.set(Way::ToANewOne);
+        let before = stage.state();
+        let plan = weave.plan(|draft| {
+            stage.switches(Way::ToANewOne, draft);
+            draft.moves(stage.own(), None);
+        });
+        write(&weave, &plan);
+        assert_eq!(stage.name(), "new");
+        assert!(!stage.branches().contains("own "), "{}", stage.branches());
+        undo(&weave);
+        assert_eq!(stage.state(), before);
+    }
+
+    #[test]
+    fn a_branch_that_moved_since_it_was_planned_to_go_back_keeps_all_where_it_is() {
+        let commits = |stage: &Stage| {
+            git(
+                &stage.at.0,
+                &["commit", "-q", "--allow-empty", "-m", "theirs"],
+            );
+        };
+        for way in [Way::ToAnotherAsOwnMoves, Way::ToANewOneAsOwnMoves] {
+            let (_dir, weave) = made();
+            let stage = Stage::of(&weave, true);
+            stage.set(way);
+            let plan = weave.plan(|draft| stage.switches(way, draft));
+            commits(&stage);
+            let before = stage.state();
+            let went = weave.writer().write(&plan, &weave.typed("write")).this;
+            assert!(matches!(went, Err(NotWritten::Moved(_))), "{went:?}");
+            assert_eq!(stage.state(), before, "{way:?}");
+        }
+    }
+
+    #[test]
+    fn a_commit_that_a_person_puts_on_a_branch_that_goes_back_stays_on_it() {
+        let adds = |stage: &Stage| {
+            let on_top = ["commit-tree", "-p", OWN, "-m", "theirs", "own^{tree}"];
+            let on_top = git(&stage.at.0, &on_top);
+            may(stage, &["update-ref", "refs/heads/own", &on_top])
+        };
+        for way in [Way::ToAnotherAsOwnMoves, Way::ToANewOneAsOwnMoves] {
+            at_every_pause(way, &adds, &|_| true, &|stage, went, of| {
+                let says = git(&stage.at.0, &["log", "-1", "--format=%s", OWN]);
+                assert_eq!(says == "theirs", !of.contains("(None)"), "{of}");
+                let comes_to = if went { way.comes_to().unwrap() } else { OWN };
+                assert_eq!(stage.name(), comes_to, "{of}");
+                assert_eq!(git(&stage.at.0, &["status", "--porcelain"]), "", "{of}");
+                let new = stage.branches().contains("new ");
+                assert_eq!(new, went && comes_to == "new", "{of}");
+            });
         }
     }
 
@@ -1045,7 +1181,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_commit_of_a_persons_at_any_pause_has_no_text_of_one_branch_on_the_other() {
-        for way in [Way::ToANewOne, Way::OntoNone] {
+        for way in [Way::ToANewOne, Way::OntoNone, Way::ToANewOneAsOwnMoves] {
             let commits = ["commit", "-q", "--allow-empty", "-m", "theirs"];
             at_every_pause(
                 way,

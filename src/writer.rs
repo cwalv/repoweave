@@ -307,13 +307,6 @@ struct Steps {
 }
 
 impl Steps {
-    fn moving(&self, which: impl Fn(&RefMove) -> bool) -> Vec<(RefAt, Option<CheckoutAt>)> {
-        let moves = self.refs.iter().flat_map(|of| &of.moves);
-        let moves = moves.filter(|(_, (one, _))| which(one));
-        let moves = moves.map(|(_, (one, checkout))| (one.at.clone(), checkout.clone()));
-        moves.collect()
-    }
-
     /// A store that is asked for two of these at once refuses the second.
     fn moves(&mut self, n: usize, one: RefMove, checkout: Option<CheckoutAt>) {
         let store = one.at.store().clone();
@@ -335,6 +328,13 @@ impl Steps {
 struct Together {
     store: StoreAt,
     moves: Vec<(usize, (RefMove, Option<CheckoutAt>))>,
+}
+
+fn moving(refs: &[Together], which: impl Fn(&RefMove) -> bool) -> Vec<(RefAt, Option<CheckoutAt>)> {
+    let moves = refs.iter().flat_map(|of| &of.moves);
+    let moves = moves.filter(|(_, (one, _))| which(one));
+    let moves = moves.map(|(_, (one, checkout))| (one.at.clone(), checkout.clone()));
+    moves.collect()
 }
 
 /// What of a change stands or is left by itself.
@@ -1953,7 +1953,7 @@ impl Run<'_, '_> {
         steps.linked.extend(turning);
         // One that is made has no other name yet that a checkout could be on.
         let stands = |one: &RefMove| one.from.is_some();
-        self.in_their_checkouts(&steps.moving(stands), &steps.linked)?;
+        self.in_their_checkouts(&moving(&steps.refs, stands), &steps.linked)?;
         Ok(steps)
     }
 
@@ -1999,56 +1999,50 @@ impl Run<'_, '_> {
             }
         };
         let stops = std::mem::take(&mut steps.stops);
-        let (moving, linked) = (steps.moving(|_| true), steps.linked.clone());
         if way == Way::On && !doing.published {
             self.keep_old_tips(&doing.entry)?;
         }
-        let (before, after) = heads::beside_the_refs(steps.turns, &doing.entry, way);
-        let turns_before = !before.is_empty();
-        if turns_before {
-            self.publish(doing, &[])?;
-            if way == Way::On {
-                self.write_files(doing, &steps.files, steps.refs_moved, told)?;
-                self.write_parts(doing, &steps.parts, steps.refs_moved, told)?;
-            }
-            self.turn_all(before, way, doing.entry.id(), &why, told)?;
-        }
-        let mut of_store = Vec::new();
-        for of in steps.refs {
-            let (at, moves): (Vec<usize>, Vec<_>) = of.moves.into_iter().unzip();
-            let refs = self.writer.refs;
-            let ready = self.prepared("prepare the refs", |by| {
-                refs.prepare(by, &of.store, &moves, &why)
-            });
-            let ready = ready.map_err(|e| format!("{e:#}"))?;
-            prepared.push(ready);
-            of_store.push(at);
-        }
+        let id = doing.entry.id().to_owned();
+        let [before, after] = heads::around_the_turns(steps.refs, &steps.turns, way);
+        self.prepare_all(&before, &why, prepared)?;
         self.publish(doing, prepared)?;
+        if way == Way::On {
+            self.write_files(doing, &steps.files, steps.refs_moved, told)?;
+            self.write_parts(doing, &steps.parts, steps.refs_moved, told)?;
+        }
+        self.move_refs(prepared, before, &steps.linked, told)?;
+        self.turn_all(steps.turns, way, &id, &why, told)?;
+        self.prepare_all(&after, &why, prepared)?;
+        self.publish(doing, prepared)?;
+        self.move_refs(prepared, after, &steps.linked, told)?;
         match way {
-            Way::On => {
-                if !turns_before {
-                    self.write_files(doing, &steps.files, steps.refs_moved, told)?;
-                    self.write_parts(doing, &steps.parts, steps.refs_moved, told)?;
-                }
-                self.in_their_checkouts(&moving, &linked)?;
-                self.move_refs(prepared, of_store, told)?;
-                self.turn_all(after, way, doing.entry.id(), &why, told)?;
-                self.end_stops(&stops, told)
-            }
+            Way::On => self.end_stops(&stops, told),
             Way::Neither => Ok(()),
             Way::Back => {
-                self.in_their_checkouts(&moving, &linked)?;
-                self.move_refs(prepared, of_store, told)?;
-                self.turn_all(after, way, doing.entry.id(), &why, told)?;
                 for (n, piece) in &steps.files {
-                    let back = self.change(piece, doing.entry.id(), false);
+                    let back = self.change(piece, &id, false);
                     told[*n] = back.map_or_else(Became::Left, |()| Became::Written);
                 }
-                self.take_parts_back(doing.entry.id(), &steps.parts, told);
+                self.take_parts_back(&id, &steps.parts, told);
                 Ok(())
             }
         }
+    }
+
+    fn prepare_all(
+        &self,
+        refs: &[Together],
+        why: &str,
+        prepared: &mut Vec<Box<dyn PreparedRefs>>,
+    ) -> Result<(), String> {
+        for of in refs {
+            let moves: Vec<_> = of.moves.iter().map(|(_, one)| one.clone()).collect();
+            let ready = self.prepared("prepare the refs", |by| {
+                self.writer.refs.prepare(by, &of.store, &moves, why)
+            });
+            prepared.push(ready.map_err(|e| format!("{e:#}"))?);
+        }
+        Ok(())
     }
 
     /// Write the entry with the locks git holds now. Where it holds none, those
@@ -2308,13 +2302,15 @@ impl Run<'_, '_> {
     fn move_refs(
         &self,
         prepared: &mut Vec<Box<dyn PreparedRefs>>,
-        of_store: Vec<Vec<usize>>,
+        refs: Vec<Together>,
+        linked: &BTreeSet<CheckoutAt>,
         told: &mut [Became],
     ) -> Result<(), String> {
-        for at in of_store {
+        self.in_their_checkouts(&moving(&refs, |_| true), linked)?;
+        for of in refs {
             let moved = self.commit("move the refs", prepared.remove(0));
             moved.map_err(|e| format!("{e:#}"))?;
-            for n in at {
+            for (n, _) in of.moves {
                 told[n] = Became::Written;
             }
         }

@@ -1393,6 +1393,7 @@ fn following<C: LeadsTo>(
     };
     let (mut changes, mut left) = (Vec::new(), draft.left);
     let (mut refs, mut files) = (BTreeSet::new(), BTreeSet::new());
+    let mut has_a_checkout = BTreeSet::new();
     let (mut led, mut bits) = (BTreeSet::new(), BTreeMap::new());
     let (mut parts, mut with_parts) = (BTreeSet::new(), BTreeSet::new());
     let mut leads = draft.leads;
@@ -1516,12 +1517,13 @@ fn following<C: LeadsTo>(
             Change::Ref(it) => refs.insert(it.at.clone()),
             Change::File(it) => files.insert(snapshot::place_of(&it.sides.at.path())),
             Change::Checkout(it) if it.switches() => {
-                // The one it comes with is a change of its own.
-                let ends = [&it.head.from, &it.head.to].map(|on| it.led_by(on));
-                let mut ends = ends.into_iter().filter(|at| !made_for.contains(at));
-                ends.all(|at| refs.insert(at))
+                let [leaves, to] = [&it.head.from, &it.head.to].map(|on| it.led_by(on));
+                has_a_checkout.insert(leaves)
+                    && has_a_checkout.insert(to.clone())
+                    // The one it comes with is a change of its own.
+                    && (made_for.contains(&to) || refs.insert(to))
             }
-            Change::Checkout(it) => refs.insert(it.moves()),
+            Change::Checkout(it) => has_a_checkout.insert(it.moves()) && refs.insert(it.moves()),
             Change::Part(it) => {
                 with_parts.insert(snapshot::place_of(&it.sides.at.file()));
                 parts.insert(it.sides.at.thing())
@@ -1530,7 +1532,9 @@ fn following<C: LeadsTo>(
                 let branch = it.branch().filter(|_| !it.is_taken_away());
                 let branch = branch.map(RefAt::Branch);
                 // The one it comes with is a change of its own.
-                let is_free = branch.is_none_or(|at| made_for.contains(&at) || refs.insert(at));
+                let is_free = branch.is_none_or(|at| {
+                    has_a_checkout.insert(at.clone()) && (made_for.contains(&at) || refs.insert(at))
+                });
                 files.insert(it.sides.at.0.clone()) && is_free
             }
             Change::Record(it) => files.insert(it.at.0.clone()),
@@ -2420,7 +2424,7 @@ pub fn taking_back(
                 continue;
             }
             Change::Checkout(it) if it.switches() => {
-                as_it_led.extend(asking.is_still_on(it)?);
+                as_it_led.extend(asking.is_still_on(it, &refs)?);
             }
             // A person may be at work in it since, and then the rest goes back.
             Change::Checkout(it) if came_along.contains(&it.at) => continue,

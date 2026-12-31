@@ -3,7 +3,9 @@
 
 use super::clones::{Is, OfClone};
 use super::part::{part_in, FileThen, PartAt};
-use super::{Bytes, Change, Commit, Content, FileAt, HeadAt, LeadsTo, NewCommit, Otherwise, Plan};
+use super::{
+    Between, Bytes, Change, Commit, Content, FileAt, HeadAt, LeadsTo, NewCommit, Otherwise, Plan,
+};
 use crate::path_spelling::CanonicalPath;
 use crate::tree_path::TreePath;
 use crate::vcs::{
@@ -903,9 +905,13 @@ impl<'w> Snapshot<'w> {
     }
 
     /// What has to be so for a checkout that was switched to be led back: that
-    /// it's alone on what it came to, that what it left is where it was, and that
-    /// nothing keeps it.
-    pub(super) fn is_still_on(&self, it: &super::OfCheckout) -> Result<Vec<Relied>, Unread> {
+    /// it's alone on what it came to, that what it left is where it was, unless that is
+    /// among what the same plan `moved`, and that nothing keeps it.
+    pub(super) fn is_still_on(
+        &self,
+        it: &super::OfCheckout,
+        moved: &[Between<RefAt, Option<CommitId>>],
+    ) -> Result<Vec<Relied>, Unread> {
         let tip = |on: &crate::vcs::OnCommit| {
             let tip = Some(Commit::There(on.commit.clone()));
             Relied::Tip(it.led_by(on), Answer(Ok(tip)))
@@ -919,7 +925,8 @@ impl<'w> Snapshot<'w> {
         }
         if it.head.from.branch.is_some() {
             let left = it.led_by(&it.head.from);
-            so.push(tip(&it.head.from));
+            let stays = moved.iter().all(|it| it.at != left);
+            so.extend(stays.then(|| tip(&it.head.from)));
             so.push(Relied::InUse(left.clone(), Answer(Ok(Vec::new()))));
             self.in_use(&left)?;
         }
