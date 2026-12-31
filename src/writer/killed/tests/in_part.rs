@@ -27,8 +27,13 @@ mod tests {
                 assert!(!member.join("stays").exists() && !member.join("goes").exists());
                 std::fs::write(template.dir.join(LEFT_OUT), left_out).unwrap();
                 let objects = template.store("a").0.join("objects");
-                for lost in ["before:stays", "before:goes/deep/it", "after:made/deep/it"] {
-                    let lost = git(&member, &["rev-parse", lost]);
+                for (of, lost) in [
+                    ("before", "stays"),
+                    ("before", "goes/deep/it"),
+                    ("after", "made/deep/it"),
+                ] {
+                    let of = template.commit("a", of);
+                    let lost = git(&member, &["rev-parse", &format!("{of}:{lost}")]);
                     std::fs::remove_file(objects.join(&lost[..2]).join(&lost[2..])).unwrap();
                 }
                 git(&member, &["config", "remote.o.url", "/nowhere"]);
