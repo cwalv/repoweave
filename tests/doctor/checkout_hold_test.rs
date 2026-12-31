@@ -49,9 +49,14 @@ impl Weave {
         common::git_in(&lib, &["commit", "-q", "-m", "more"]);
     }
 
-    /// `rwv member set-url`, which commits.
+    /// `rwv member set-url` to a url that the member doesn't have yet, which commits.
     fn sets_the_url(&self) -> std::process::Command {
-        let url = common::file_url(self.scratch.join("elsewhere"));
+        let manifest = std::fs::read_to_string(self.project().join("rwv.toml")).unwrap();
+        let place = match manifest.contains("elsewhere") {
+            true => "further",
+            false => "elsewhere",
+        };
+        let url = common::file_url(self.scratch.join(place));
         let mut rwv = common::rwv_std();
         rwv.args(["member", "set-url", LIB, url.as_str()])
             .current_dir(&self.root);

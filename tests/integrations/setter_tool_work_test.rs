@@ -232,6 +232,22 @@ fn a_change_to_what_cargo_reads_starts_it() {
 }
 
 #[test]
+fn a_pin_that_moves_starts_it_though_no_file_that_rwv_writes_for_it_changed() {
+    let weave = Weave::new();
+    let app = weave.w.workspace.join(APP);
+    git_in(&app, &["switch", "-q", "-c", "dev"]);
+    weave.has_version(APP, "0.2.0");
+    git_in(&app, &["switch", "-q", "main"]);
+    let part = weave.git(&["show", "HEAD:Cargo.toml"]);
+
+    let said = weave.done(&["member", "set-branch", APP, "dev"]);
+
+    assert_eq!(weave.starts(), ["cargo fetch"], "{said}");
+    assert_eq!(weave.git(&["show", "HEAD:Cargo.toml"]), part);
+    assert_eq!(weave.git(&["status", "--porcelain"]), "", "{said}");
+}
+
+#[test]
 fn where_it_cannot_be_told_that_the_lock_follows_cargo_is_started() {
     type Stands = fn(&Weave);
     let cases: [(&str, Stands, &str); 8] = [

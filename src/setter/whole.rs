@@ -307,9 +307,7 @@ impl Project<'_> {
         });
 
         // A lock that commits nothing carries the branches alone.
-        let before = lock_alone
-            .then(|| listed.from.committed.as_deref())
-            .flatten();
+        let before = listed.from.committed.as_deref().filter(|_| lock_alone);
         let before = before.and_then(|text| std::str::from_utf8(text).ok());
         let before = before.and_then(Manifest::reads_at_commit);
         let entries = before.map(|before| between(&entries_of(&before), &entries_of(manifest)));

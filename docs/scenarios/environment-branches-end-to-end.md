@@ -45,7 +45,7 @@ target: project app (.rwv-active)
 # keep the change on this configuration
 $ rwv member split-branch github/acme/lib
 target: project app (.rwv-active)
-Committed rwv.toml, rwv.lock, app.code-workspace
+Committed app.code-workspace, rwv.lock, rwv.toml
 rwv member split-branch: github/acme/lib: branch main -> env-x
 rwv member split-branch: github/acme/lib: 1 commit now on env-x; main back at <sha>
 $ rwv push

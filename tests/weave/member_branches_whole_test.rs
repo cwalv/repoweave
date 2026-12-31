@@ -380,15 +380,15 @@ fn a_member_that_cannot_move_stays_named_with_3_and_the_line_brings_it_along() {
 }
 
 #[test]
-fn a_record_changed_elsewhere_moves_no_member() {
+fn the_record_of_a_branch_that_is_not_checked_out_moves_no_member() {
     let weave = Weave::on_feat();
-    weave.done(&["switch", "main"]);
-    let on = weave.on();
+    weave.done(&["branch", "create", "other"]);
+    weave.done(&["switch", "feat"]);
 
-    let said = weave.done(&DECLARED);
+    let said = weave.done(&["branch", "set-mode", "other", "declared"]);
 
-    assert_eq!(weave.on(), on, "{said}");
-    assert!(!weave.record("feat").contains("main"), "{said}");
+    assert_eq!(weave.on(), ["feat"; 3].map(str::to_owned), "{said}");
+    assert!(!weave.record("other").contains("feat"), "{said}");
 }
 
 #[test]
