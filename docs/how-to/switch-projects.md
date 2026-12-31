@@ -6,12 +6,13 @@ A weave holds multiple projects under `projects/`, with one active at the weave 
 rwv activate mobile-app
 ```
 
-`rwv activate` does four things:
+`rwv activate` does three things:
 
-1. Verifies managed integration files in `projects/mobile-app/` and warns if any have drifted from `rwv.toml` (`activate` never authors integration files; run `rwv doctor --fix` to regenerate them).
-2. Removes the previous project's weave-root symlinks and symlinks `projects/mobile-app/`'s ecosystem workspace files to the weave root.
-3. Runs integration install hooks (`npm install`, `uv sync`, `cargo fetch`, etc.) so shared tool state (`node_modules/`, `.venv/`, `target/`) matches the newly active project.
-4. Updates `.rwv-active` to `mobile-app`.
+1. Removes the previous project's weave-root symlinks, symlinks `projects/mobile-app/`'s ecosystem workspace files to the weave root, and updates `.rwv-active` to `mobile-app`, all as one change.
+2. Runs integration install hooks (`npm install`, `uv sync`, `cargo fetch`, etc.) so shared tool state (`node_modules/`, `.venv/`, `target/`) matches the newly active project.
+3. Verifies managed integration files in `projects/mobile-app/` and warns if any have drifted from `rwv.toml` (`activate` never authors integration files; run `rwv doctor --fix` to regenerate them).
+
+It exits 3 where the project is active and something is left for you to settle, such as a file of yours in a link's place. The output names it with what settles it, and `rwv explain activate` lists the cases. A script that goes on only on 0 stops there.
 
 ## When projects share a member
 

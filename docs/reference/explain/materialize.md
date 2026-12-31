@@ -37,31 +37,40 @@ materializing. One word names the operation on both sides.
 
 ### What it touches
 
+What it writes itself, steps 1 to 4, is written as one change, with at most one
+commit in the project. A run that is killed did none of it or all of it, and
+where it was cut short in between, the next `rwv` command ends it or takes it
+back. The install hooks run after it, every time.
+
 1. **Disabled-integration cleanup.** An integration turned off in `rwv.toml`
    implies the absence of what it authored, so this is where that absence is
    made real (see below).
-2. **Host-dependent settings.** A setting whose right value is a fact about
+2. **Files each weave makes for itself.** One that the project tracks, such as
+   the `.cargo/config.toml` that holds `rustc-wrapper`, goes out of the commits,
+   in the same commit as the cleanup; the file stays.
+3. **Host-dependent settings.** A setting whose right value is a fact about
    this machine rather than about `rwv.toml` is brought to this host's
    answer: cargo-workspace's `rustc-wrapper` key is written where the wrapper
    is on `PATH` and stripped where it is not.
-3. **Surfacing repair.** The weave root's symlinks onto the project's owned
-   files are re-created if missing, scoped to this project's own files. The
-   root's shared names are not moved — the root already presents this project,
-   so there is nothing to move.
-4. **Install hooks.** Each enabled integration's hook runs against the
+4. **Surfacing repair.** The weave root's symlinks onto the project's owned
+   files are re-created if missing, scoped to this project's own files. A lock
+   file that a tool wrote at the root in the place of its link is taken into the
+   project, and the link comes back. The root's shared names are not moved — the
+   root already presents this project, so there is nothing to move.
+5. **Install hooks.** Each enabled integration's hook runs against the
    now-in-place symlinks. A hook whose tool is not on `PATH` is skipped with a
    `tool-missing` warning and the others still run; a hook that runs and
-   fails fails this verb, which is the only verb a failed hook fails. An
-   integration whose `install` is `false` runs no hook and is reported as
-   skipped.
-5. **Report.** The integrations' checks and verification run against what
+   fails fails this verb, which is the only verb a failed hook fails, and what
+   steps 1 to 4 wrote stands. An integration whose `install` is `false` runs no
+   hook and is reported as skipped.
+6. **Report.** The integrations' checks and verification run against what
    the steps above left, and print as `[warning: <kind>]`
    lines — the same pass, worded the same way, as `rwv activate` and
    `rwv workweave create` run.
 
 Beyond the host-dependent settings, it does **not** author managed content: it
 does not rewrite integration workspace files to pick up `rwv.toml` changes. A
-missing or drifted managed file is reported in step 5 as a warning naming
+missing or drifted managed file is reported in step 6 as a warning naming
 `rwv doctor --fix`, which is the verb that authors; a hook that cannot run
 without one refuses and names the same verb.
 
@@ -164,9 +173,10 @@ message.
 ## Exit codes
 
 - `0` — hooks ran successfully.
-- `3` — the rest is done, and a file or rwv's part of one stays as it is, or an
-  integration's tool was not run over a lock file that can't be kept; the output
-  names each.
+- `3` — the rest is done, and a file or rwv's part of one stays as it is, a file,
+  folder or link of yours stands in a link's place, or an integration's tool was
+  not run over a lock file that can't be kept; the output names each, with what
+  settles it.
 - `1` — no project is presented by this checkout, the workspace could not be resolved, the manifest failed to parse, or an
   integration hook returned an error.
 
@@ -200,7 +210,7 @@ rwv materialize
   no repository to keep that in* — make the project a git repository, or move the
   file away.
 - *`rival-integrations-enabled`* — `rwv.toml` enables two rival integrations,
-  so the install hooks were not run. `rwv integration swap <from> <to>` keeps
+  so nothing was changed. `rwv integration swap <from> <to>` keeps
   one of them, or `rwv integration set-enabled <name> false` turns one off.
 - *`[integrations.<name>]` block(s) yielded no settings* — a malformed
   integration setting; nothing was changed. Write each key the refusal lists

@@ -186,6 +186,44 @@ pub(crate) fn changed(
     changed_among(vcs, files, root, noted, &|file| with_text.contains(file))
 }
 
+/// The parts of the files in `texts`, which are to get those, that somebody changed
+/// since rwv last wrote them.
+pub(crate) fn changed_in(
+    asked: &Asked,
+    files: &ProjectFiles<'_>,
+    texts: &BTreeMap<String, Option<Vec<u8>>>,
+) -> anyhow::Result<Vec<PartLeft>> {
+    if texts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let noted = own_texts_asked(asked, &files.at().0)?.regions;
+    let mut changed = Vec::new();
+    for (of, stands) in files.standing()? {
+        let Written::Region(at) = of else { continue };
+        let (Region::Managed(integration), Some(path)) = (&at.region, at.file.path.as_text())
+        else {
+            continue;
+        };
+        let last = noted
+            .get(path)
+            .and_then(|of_file| of_file.get(integration)?.as_ref());
+        let (Some(text), Some(last)) = (texts.get(path), last) else {
+            continue;
+        };
+        if Digest::recorded(last) != stands {
+            let will_be = String::from_utf8_lossy(text.as_deref().unwrap_or_default());
+            let [text, ..] = files.texts_of(path)?;
+            let lines = LinesApart::of(&text.unwrap_or_default(), &[&will_be]);
+            changed.push(PartLeft {
+                why: Why::Changed(lines),
+                not_in_it: Vec::new(),
+                at,
+            });
+        }
+    }
+    Ok(changed)
+}
+
 /// [`changed`] for a verb that writes as it goes, and so has no plan that could
 /// be made anew where somebody changes a file meanwhile.
 pub(crate) fn changed_unplanned(

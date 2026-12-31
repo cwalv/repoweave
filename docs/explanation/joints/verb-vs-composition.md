@@ -198,9 +198,9 @@ these are `sync`/`land` and not `pull`/`push`.
 ### `rwv activate` and `rwv materialize`
 
 `rwv activate <project>` switches the active project in the primary weave
-(writing `.rwv-active`), verifies integration files in `projects/<project>/`,
-surfaces symlinks at the weave root, and runs integration install hooks
-(`--no-materialize` skips hooks). `rwv materialize` runs integration install
+(writing `.rwv-active` and the symlinks at the weave root as one change), runs
+integration install hooks (`--no-materialize` skips hooks), and verifies
+integration files in `projects/<project>/`. `rwv materialize` runs integration install
 hooks and cleans up disabled-integration artifacts inside any workspace without
 switching projects.
 

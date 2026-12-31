@@ -33,9 +33,9 @@ override it. Every verb that operates "on the active project" reads this file;
 one that writes into its project refuses (`cwd-in-inactive-project`) when run
 from inside a different project's `projects/<name>/`, naming `--project`.
 
-`activate` writes `.rwv-active` as its last step, after all symlinks and
-integration hooks have run. An install hook that runs and fails does not stop
-it: the failure is reported as a skipped effect and `.rwv-active` is written.
+`activate` writes `.rwv-active` together with the links, before the install
+hooks run. An install hook that runs and fails takes nothing of that back: the
+failure is reported as a skipped effect.
 
 ### Members shared with the presented project
 
@@ -65,55 +65,56 @@ weave root that presents no project has nothing shared.
 ### Integration file generation and ownership
 
 `activate` does not rewrite integration workspace files to pick up
-`rwv.toml` changes — it surfaces them. Unless `--no-materialize` is passed,
-the host-dependent settings are brought to this host's answer first, so the
-verification pass does not report as drift what this run settles. Then the
-flow:
+`rwv.toml` changes — it surfaces them. What it writes itself, steps 1 to 4, is
+written as one change: a run that is killed leaves the weave root showing the
+old project or the new one, and where it was cut short in between, the next
+`rwv` command ends it or takes it back. The install hooks come after it.
 
-1. **Symlink removal:** the root-level symlinks of the previous activation are
+1. **Host-dependent settings** are brought to this host's answer, unless
+   `--no-materialize` is passed, so the verification pass does not report as
+   drift what this run settles.
+2. **Symlink removal:** the root-level symlinks of the previous activation are
    removed. A link is `rwv`'s when it leads where `rwv` would link, or when the
    ledger of the project it leads into records it; any other is yours and stays.
    Your file, folder or link at a path a link is wanted at stays too and is
    named, and that one link is not made. A link that already points where it
    should is left in place. A real file at a lock file's path is the tool's
    write that missed its link. `activate` names it
-   ("not yet taken into …; run `rwv doctor --fix`") and leaves it, with its
+   ("not yet taken into …; run `rwv materialize`") and leaves it, with its
    link left out — except the outgoing project's on a switch, which is taken
-   into that project first. That project's own copy, where it was changed, is
+   into that project. That project's own copy, where it was changed, is
    kept as a restore point; where it can't be, the switch is refused with
    nothing changed (`conflicting-root-write`). `add`, `remove`, `update --remote`,
    `materialize` and `rwv doctor --fix` take it in and restore the link.
-2. **Symlink creation:** new symlinks are created at the weave root pointing
+3. **Symlink creation:** new symlinks are created at the weave root pointing
    to `projects/<project>/<file>` for each file in the active integrations'
-   union of `generated_files()` and `managed_files()` (Axis-1 surfacing). If
-   one cannot be created, every link steps 1 and 2 had removed or created is
-   put back before the error is reported.
-3. **Install hooks:** integration install commands run against the now-in-place
+   union of `generated_files()` and `managed_files()` (Axis-1 surfacing).
+4. **`.rwv-active`** names the project.
+5. **Install hooks:** integration install commands run against the now-in-place
    symlinks. A hook whose tool is not on `PATH` is skipped with a
    `tool-missing` warning and the other hooks still run; a hook that runs and
    fails is a warning naming `rwv materialize` to retry it and `rwv
-   integration set <name> install false` to stop it, and `activate` exits 0.
-   An integration whose `install` is `false` runs no hook and is reported as
-   skipped. Suppressed by `--no-materialize`. A hook goes on from
+   integration set <name> install false` to stop it, and does not change the
+   exit status. An integration whose `install` is `false` runs no hook and is
+   reported as skipped. Suppressed by `--no-materialize`. A hook goes on from
    its lock file as it stands; one that was changed is kept as a restore point
    first (`rwv explain materialize`).
-4. **Verification pass:** the integrations' checks and `verify()` run against
+6. **Verification pass:** the integrations' checks and `verify()` run against
    what the steps above left — after the hooks, which are what write a
    generated lock file — to detect drift between on-disk generated content and
    what they would produce now (Axis-2 content drift). Drift is reported as a
    warning headed by its kind (`[warning: managed-file-drift] ...`), not an error — `activate` never authors
    content; the recovery hatch is `rwv doctor --fix`. The pass runs whether or
    not a hook failed.
-5. **Write `.rwv-active`.**
 
-The per-integration `verify()` pass (step 4) covers Axis-2 content drift
+The per-integration `verify()` pass (step 6) covers Axis-2 content drift
 only — it does not assert that the surfacing symlinks themselves are present
 and resolve correctly. The framework-level **Axis-1 surfacing check** is a
 separate pass in `rwv doctor`: it asserts every file in the
 `generated_files() ∪ managed_files()` union has a valid symlink at the weave
 root. This distinction matters inside a workweave: `rwv activate` is refused
 there (the project is fixed at creation), but `rwv doctor --fix` re-runs the
-step-1 and step-2 surfacing primitive (`surface_symlinks`) bound to the workweave
+step-2 and step-3 surfacing primitive (`surface_symlinks`) bound to the workweave
 directory — it creates missing or mis-resolved symlinks without re-selecting
 the project, so it is safe and valid in a workweave. Use `rwv doctor --fix`
 as the in-workweave recourse for any surfacing-symlink drift (e.g. a file
@@ -176,11 +177,24 @@ that runs them:
 
 ## Exit codes
 
-- `0` — project activated successfully.
-- non-zero — workspace could not be resolved, project cannot be loaded, called
-  from inside a workweave, or one or more integration install hooks returned
-  an error. A hook skipped because its tool is not on `PATH` is a warning,
-  not an error.
+- `0` — the project is active. What needs nothing from you is said as a
+  warning: an install hook that failed or whose tool is not on `PATH`, drift, and
+  a link of your own that leads elsewhere at a name the project wants.
+- `3` — the project is active, and something is left for you to settle. The
+  output names each, with what settles it; `activate` then exits 0, and your file
+  is still there.
+  - A file, folder or link of yours stands in a link's place: move it.
+  - A tool wrote its lock file at the weave root in the place of the link:
+    `rwv materialize` takes it in.
+  - A file that each weave makes for itself is tracked by the project:
+    `rwv materialize` takes it out of the commits, and the file stays.
+  - You changed `rwv`'s part of a file that this host's setting goes into: put it
+    back, or take away the line `# managed by rwv` above it, which makes it yours.
+  - An install hook was not run over a lock file that was changed and can't be
+    kept as a restore point.
+- `1` — nothing was changed: the workspace could not be resolved, the project
+  cannot be loaded or has settings that do not read, or `activate` was called from
+  inside a workweave.
 
 ## Examples
 
@@ -227,12 +241,10 @@ cat .rwv-active
 - *project directory not found* — `projects/<project>/` does not exist or
   has no valid `rwv.toml`. Verify the project name.
 - *`rival-integrations-enabled`* — `rwv.toml` enables two rival integrations,
-  so the install hooks were not run; surfacing has happened but `.rwv-active`
-  is not written. `rwv integration swap <from> <to>` keeps one of them, or
+  so nothing was changed. `rwv integration swap <from> <to>` keeps one of them, or
   `rwv integration set-enabled <name> false` turns one off.
 - *`[integrations.<name>]` block(s) yielded no settings* — a malformed
-  integration setting, so the install hooks were not run and `.rwv-active` is
-  not written. Write each key the refusal lists with `rwv integration set
+  integration setting; nothing was changed. Write each key the refusal lists with `rwv integration set
   <name> <key> <value>`, or remove it with `rwv integration set <name> <key>
   --unset`, then rerun.
 - *project cannot be loaded* (`unparseable-project`) — `rwv.toml` holds a key

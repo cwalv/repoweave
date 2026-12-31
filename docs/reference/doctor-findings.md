@@ -2517,7 +2517,7 @@ reported as failed. The other verbs stop on the same block, each naming it and
 the field: `rwv materialize` refuses before its first step, changing nothing;
 `rwv member add`, `rwv member remove`, `rwv member set-role` and
 `rwv update --remote` refuse and leave `rwv.toml` unchanged; and `rwv activate`
-withholds its install hooks.
+refuses and leaves the root as it is.
 
 Everything that integration would otherwise have reported for this project is
 missing from the run alongside it. A hook that cannot read its own

@@ -22,7 +22,9 @@ What a script or a colleague notices, one line each. The entries below say more.
 
 - `rwv lock` and `rwv update --remote`: 3 where a pin you set by name stays and its checkout is at another commit; it was 0, and the pin moved.
 - `rwv member`, `rwv integration`, `rwv branch set-history`, `rwv workweave set-link`, `set-copy` and `set-disposable`, `rwv update --remote`, `rwv lock --commit` and `rwv materialize`: 3 where a generated file, or `rwv`'s part of a file, stays as it is because you changed it or nobody can say; the output names it with why. It was 0. So it is where a member's folder is missing.
-- The same verbs: 3 where a file, folder or link of yours stands at the weave's root in a link's place; it stays and is named, and the rest is done. They were refused with `surfacing-path-occupied`, which is gone, exit 1, and `rwv activate` with them, which now exits 0.
+- The same verbs: 3 where a file, folder or link of yours stands at the weave's root in a link's place; it stays and is named, and the rest is done. They were refused with `surfacing-path-occupied`, which is gone, exit 1.
+- `rwv activate`: 3 where the project is active and something is left for you to settle: a file, folder or link of yours in a link's place, a lock file that a tool wrote at the weave's root, a tracked file that each weave makes for itself, `rwv`'s part of a file that you changed, or a lock file that can't be kept, so that its tool was not run. It was 0, and 1 over the first. A script that goes on after `rwv activate` only on 0 stops there; the output names each with what settles it.
+- `rwv materialize`: 3 where a file, folder or link of yours stands in a link's place; it was 1.
 - `rwv update --remote`: 3 where a member stays for an edit, a new file or an ignored file in the way of its move; the others moved and the lock is written. It was 1, with no lock written.
 - `rwv materialize`: 0 over a `Cargo.lock` that you or cargo changed; it was 1, and asked for a flag.
 - `rwv land --retire`: 3 where the landing is done and the workweave stays; it was 1, and the operation waited for `rwv land --continue`.
@@ -349,6 +351,35 @@ the next `rwv` command that writes there finishes it and says so. What else is d
 `rwv member place` moved the clone and left every `git worktree` of it behind: git said `fatal: not
 a git repository` in each, whether it stood inside the clone or elsewhere. Now each is led to the
 new path, and what was edited in it is as it was. One whose folder isn't there is named, exit 3.
+
+### Changed: `rwv activate` and `rwv materialize` write all of their change or none
+
+`rwv activate` took the links away, made the new ones, ran the tools and wrote
+`.rwv-active` last. Killed in between, it left a weave root with the links of one
+project and the name of another. `rwv materialize` took the files of a turned-off
+integration away one by one, and could make two commits.
+
+Now each writes its links, files and commit as one change, and the tools run after
+it. Killed anywhere, the weave root shows the old project or the new one, and the
+next command ends what was cut short.
+
+`rwv activate` exits 3 where the project is active and something is left for you to
+settle, and names what settles it:
+
+- a file, folder or link of yours stands in a link's place: move it;
+- a tool wrote its lock file at the weave's root: `rwv materialize` takes it in. The
+  message named `rwv doctor --fix`, which does it too;
+- the project tracks a file that each weave makes for itself: `rwv materialize` takes
+  it out of the commits, and the file stays;
+- you changed `rwv`'s part of a file: take the change out of that part.
+
+A script that goes on after `rwv activate` only where it exits 0 stops there.
+
+- A setting in `rwv.toml` that does not read, or two integrations that rule each
+  other out, stop `rwv activate` before it changes anything. It moved the links and
+  then failed.
+- `rwv materialize` over a file with an edit of yours takes `rwv`'s part out of the
+  commit too, and leaves the edit uncommitted. It left the whole file for your commit.
 
 ### Changed: `rwv integration` makes one commit, after its tools have run
 

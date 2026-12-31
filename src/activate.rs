@@ -1,7 +1,8 @@
 //! Activate and deactivate projects.
 //!
-//! Project **selection** — `rwv activate PROJECT` — makes the weave root
-//! present a project by:
+//! Project **selection** — `rwv activate PROJECT` — is one plan where the
+//! project is in a repository (`src/setter/presented.rs`). In none, it makes the
+//! weave root present the project by:
 //! 1. Collecting the union of `generated_files()` and `managed_files()`
 //!    from each enabled integration. This union is the **owner-scoped**
 //!    surfacing set used both for symlink creation and for the removal

@@ -61,9 +61,9 @@ Selection is primary-only. A workweave's project is fixed when the workweave is 
 
 The authoring verbs (`rwv member add`, `rwv member remove`, `rwv update --remote`, `rwv member set-role`, and `rwv doctor --fix`) author and merge managed keys into ecosystem workspace files in the project directory (`package.json` workspaces, `go.work`, `Cargo.toml` with `[workspace]`, `pyproject.toml` with `[tool.uv.workspace]`), preserving user-authored content in each file. Then `rwv activate <project>` makes that project live at the primary weave root:
 
-1. Updates `.rwv-active`.
-2. Verifies integration files in `projects/<project>/` and surfaces symlinks at the weave root so ecosystem tools see them where they expect.
-3. Runs integration install hooks (`--no-materialize` skips hooks; `rwv materialize` runs hooks and settles drifted generated files inside any workspace without switching projects).
+1. Updates `.rwv-active` and surfaces symlinks at the weave root so ecosystem tools see the integration files where they expect, as one change.
+2. Runs integration install hooks (`--no-materialize` skips hooks; `rwv materialize` runs hooks and settles drifted generated files inside any workspace without switching projects).
+3. Verifies integration files in `projects/<project>/` and warns of drift.
 
 This is the antidote to manual wiring hell:
 

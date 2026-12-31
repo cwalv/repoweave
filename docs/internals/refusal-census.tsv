@@ -335,6 +335,9 @@ src/setter/checkout.rs	repo-without-commits	tests/weave/refusal_repair_test.rs	1
 src/setter/pin.rs	(untokened:owed)	-	1
 src/setter/pin.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/setter/pin.rs	repo-not-in-manifest	tests/weave/branch_set_history_test.rs	1
+src/setter/presented.rs	(untokened:environment-passthrough)	-	1
+src/setter/presented.rs	(untokened:tally)	-	1
+src/setter/presented.rs	conflicting-root-write	tests/integrations/tool_written_lock_adoption_test.rs	1
 src/setup.rs	claude-settings-missing	-	1
 src/stack.rs	(untokened:environment-passthrough)	-	1
 src/stack.rs	(untokened:internal-invariant)	-	1

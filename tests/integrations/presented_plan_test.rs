@@ -262,17 +262,40 @@ fn a_persons_edits_and_marks_stand_through_a_switch_and_a_materialize() {
 }
 
 #[test]
-fn a_repository_with_no_commit_yet_is_shown_and_its_tools_run() {
+fn a_repository_with_no_commit_yet_is_shown_and_materialized() {
     let weave = Weave::new();
     let fresh = weave.at_root("projects/fresh");
     std::fs::create_dir_all(&fresh).unwrap();
     git_in(&fresh, &["init", "-q", "-b", "main"]);
-    let manifest = weave.text("rwv.toml");
+    let manifest = "history = \"linear\"\n\n[repositories]\n";
     std::fs::write(fresh.join("rwv.toml"), manifest).unwrap();
 
-    let said = weave.run(&["activate", "fresh", "--no-materialize"]);
+    weave.done(&["activate", "fresh"]);
 
-    let said = common::cli::describe(&said);
-    assert_eq!(weave.shown(), "fresh", "{said}");
+    assert_eq!(weave.shown(), "fresh");
+    assert!(weave.at_root(LOCK).symlink_metadata().is_err());
     weave.done(MATERIALIZE);
+    weave.done(SHOW);
+    assert!(weave.is_linked(LOCK));
+}
+
+#[test]
+fn a_project_is_shown_though_the_folder_of_a_member_is_missing() {
+    let weave = Weave::with_another_project();
+    weave.done(SHOW_OTHER);
+    let (lib, aside) = (weave.at_root(LIB), weave.at_root("aside"));
+    std::fs::rename(&lib, &aside).unwrap();
+    let lock = weave.lock();
+
+    let said = weave.done(SHOW);
+
+    assert_eq!(weave.shown(), "proj");
+    assert!(
+        weave.is_linked(LOCK) && weave.is_linked("Cargo.toml"),
+        "{said}"
+    );
+    assert_eq!(weave.lock(), lock, "{said}");
+    assert_eq!(weave.git(&["status", "--porcelain"]), "", "{said}");
+    std::fs::rename(&aside, &lib).unwrap();
+    weave.done(SHOW);
 }

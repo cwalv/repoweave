@@ -129,7 +129,7 @@ project directory (`rwv member add`, `rwv member remove`, `rwv update --remote`,
 `rwv materialize`, `rwv doctor --fix`) takes it in and puts the link back. Where
 the project's own copy is neither as committed nor as rwv last wrote it, that is
 kept as a restore point first; where it can't be, rwv names both copies and
-changes neither. `rwv activate` names the file
+changes neither. `rwv activate` names the file and `rwv materialize`,
 and leaves it, except on a project switch, where the outgoing project's file
 goes home first. When it cannot go home because the outgoing project's copy
 was changed and can't be kept, the switch is refused (`conflicting-root-write`) and

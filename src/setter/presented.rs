@@ -592,7 +592,9 @@ impl<'a> Presenting<'a> {
         look: &Look,
         mode: SurfacingMode,
     ) -> anyhow::Result<Authored> {
-        let (site, vcs, manifest) = (&self.site(), self.vcs.as_ref(), &look.manifest);
+        let (site, vcs) = (&self.site(), self.vcs.as_ref());
+        // It may have been edited while the tools ran.
+        let manifest = &site.manifest(asking)?;
         let session = &WorkspaceSession::new(self.root);
         let files = &ProjectFiles::new(vcs, session, &self.project.name, manifest, manifest);
         let mut authored = Authored::default();
@@ -629,16 +631,17 @@ impl<'a> Presenting<'a> {
     /// Say how a changed lock comes back where its tool made another of it, and have
     /// the index take one along that is another by nothing but its line ends.
     fn compares_locks(&self, look: &mut Look) {
+        if look.before_tools.is_empty() {
+            return;
+        }
         let dir = &self.project.at.0;
-        let mut others = look.before_tools.iter().filter(|stood| {
+        let mut changed = look.before_tools.iter().filter(|stood| stood.was_changed);
+        let is_another = changed.any(|stood| {
             let now = std::fs::read(dir.join(native_relative(stood.lock)));
             now.ok() != stood.text
         });
-        let Some(first) = others.next() else {
-            return;
-        };
-        let kept = look.authored.kept_before_tools.take();
-        if first.was_changed || others.any(|stood| stood.was_changed) {
+        if is_another {
+            let kept = look.authored.kept_before_tools.take();
             look.authored.told.extend(kept);
         }
         let checkout = self.vcs.open(dir);
@@ -815,20 +818,11 @@ impl Site<'_> {
         authored.told.extend(fitted.told);
         let mut fits = fitted.texts;
         fits.retain(|path, text| texts[path] != *text);
-        if fits.is_empty() {
-            return Ok(fits);
-        }
-        let changed =
-            asking.judged(&|asked| regions::changed(asked, self.vcs, files, self.root))?;
-        for left in changed.left {
-            if fits.remove(&left.path().to_lossy()).is_some() {
-                let integration = left.integration();
-                let said = format!("{integration}: {}", left.says(self.root));
-                authored.left.push(said);
-            }
-        }
-        for part in changed.handed_over {
-            fits.remove(&part.file.path.to_lossy());
+        let changed = asking.judged(&|asked| regions::changed_in(asked, files, &fits))?;
+        for left in changed {
+            fits.remove(&left.path().to_lossy());
+            let said = format!("{}: {}", left.integration(), left.says(self.root));
+            authored.left.push(said);
         }
         authored.then.extend(fits.clone());
         Ok(fits)
@@ -1000,5 +994,329 @@ impl Site<'_> {
             authored.made.insert(lock.to_owned(), made);
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::activate::ActivateOptions;
+    use crate::workspace::WorkspaceContext;
+    use crate::writer::effects::Watch;
+    use crate::writer::on_disk::sample::{copy, git};
+    use std::cell::Cell;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    const LIB: &str = "github/acme/lib";
+    const EACH_WEAVES: &str = ".cargo/config.toml";
+    const OFF: &str = "demo.code-workspace";
+
+    const LOOK: &str = "RWV_TEST_PRESENTED_LOOK";
+    const EFFECT: &str = "RWV_TEST_PRESENTED_EFFECT";
+    const ROOT: &str = "RWV_TEST_PRESENTED_ROOT";
+    const GITS: &str = "gits";
+
+    /// Kills the process right before the effect with this number, once it wrote
+    /// into the folder which gits it leaves.
+    struct DiesAt {
+        effect: usize,
+        met: Cell<usize>,
+        notes: PathBuf,
+    }
+
+    impl Watch for DiesAt {
+        fn before(&self, _: usize, _: &str, git: &[u32]) {
+            if self.met.replace(self.met.get() + 1) == self.effect {
+                let git: Vec<String> = git.iter().map(ToString::to_string).collect();
+                std::fs::write(self.notes.join(GITS), git.join("\n")).unwrap();
+                let own = nix::unistd::getpid();
+                nix::sys::signal::kill(own, nix::sys::signal::Signal::SIGKILL).unwrap();
+                loop {
+                    std::thread::park();
+                }
+            }
+        }
+
+        fn after(&self, _: usize) {}
+    }
+
+    struct Weave {
+        tmp: Option<tempfile::TempDir>,
+        root: PathBuf,
+    }
+
+    impl Weave {
+        /// It shows `other`, a tool of which left its lock there. The commit of `demo`
+        /// has a file that each weave makes, and one of an integration that is off.
+        fn made() -> Self {
+            let tmp = crate::tempdir().unwrap();
+            let root = crate::path_spelling::resolve(tmp.path())
+                .unwrap()
+                .join("ws");
+            std::fs::create_dir(&root).unwrap();
+            let tmp = Some(tmp);
+            let weave = Self { tmp, root };
+            weave.write(
+                &format!("{LIB}/Cargo.toml"),
+                "[package]\nname = \"lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            );
+            weave.write(&format!("{LIB}/src/lib.rs"), "");
+            weave.is_a_repository(LIB);
+            for name in ["demo", "other"] {
+                let manifest = format!(
+                    "history = \"linear\"\n\n[repositories.\"{LIB}\"]\ntype = \"git\"\nurl = \
+                     \"https://example.invalid/acme/lib.git\"\nbranch = \"main\"\nrole = \
+                     \"owned\"\n\n[integrations.cargo-workspace]\nrustc-wrapper = \"sh\"\n"
+                );
+                weave.write(&format!("projects/{name}/rwv.toml"), &manifest);
+                weave.write(
+                    &format!("projects/{name}/Cargo.lock"),
+                    &format!("version = 4\n# {name}\n"),
+                );
+                weave.is_a_repository(&format!("projects/{name}"));
+                weave.write(".rwv-active", &format!("{name}\n"));
+                let ctx = WorkspaceContext::resolve_invocation(&weave.root, None).unwrap();
+                let opts = ActivateOptions {
+                    no_materialize: true,
+                    ..Default::default()
+                };
+                let code = "vscode-workspace";
+                crate::integration_settings::run_set_enabled(code, true, &ctx, opts).unwrap();
+            }
+            let demo = weave.root.join("projects/demo");
+            weave.shows("demo").select(None, false).map(drop).unwrap();
+            assert!(demo.join(EACH_WEAVES).is_file() && demo.join(OFF).is_file());
+            git(&demo, &["add", "-f", "."]);
+            git(&demo, &["commit", "-q", "-m", "all of it"]);
+            let manifest = std::fs::read_to_string(demo.join("rwv.toml")).unwrap();
+            let is_off = manifest.replace("enabled = true", "enabled = false");
+            assert_ne!(is_off, manifest);
+            weave.write("projects/demo/rwv.toml", &is_off);
+            weave
+        }
+
+        fn copied(&self) -> Self {
+            let tmp = crate::tempdir().unwrap();
+            let root = crate::path_spelling::resolve(tmp.path())
+                .unwrap()
+                .join("ws");
+            copy(&self.root, &root);
+            let tmp = Some(tmp);
+            Self { tmp, root }
+        }
+
+        fn with_other_shown(self) -> Self {
+            let no_tools = Some(SkipReason::NoMaterialize);
+            self.shows("other").select(no_tools, false).unwrap();
+            std::fs::remove_file(self.root.join("Cargo.lock")).unwrap();
+            self.write("Cargo.lock", "version = 4\n# a tool's\n");
+            self
+        }
+
+        fn shows(&self, name: &str) -> Presenting<'_> {
+            let name = ProjectName::new(name).unwrap();
+            Presenting::next_at(&self.root, &name).unwrap().unwrap()
+        }
+
+        fn write(&self, path: &str, text: &str) {
+            let path = self.root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+
+        fn is_a_repository(&self, at: &str) {
+            let at = &self.root.join(at);
+            git(at, &["init", "-q", "-b", "main"]);
+            git(at, &["config", "user.name", "t"]);
+            git(at, &["config", "user.email", "t@t"]);
+            git(at, &["add", "-A"]);
+            git(at, &["commit", "-q", "-m", "one"]);
+        }
+
+        /// All that a person sees of the root and of both projects, without what the
+        /// writer keeps for itself.
+        fn state(&self) -> BTreeMap<String, String> {
+            let mut state = BTreeMap::new();
+            let mut folders = vec![self.root.clone()];
+            while let Some(folder) = folders.pop() {
+                for entry in std::fs::read_dir(folder).unwrap() {
+                    let path = entry.unwrap().path();
+                    let name = path.strip_prefix(&self.root).unwrap();
+                    let name = name.to_string_lossy().into_owned();
+                    let own = path.file_name().unwrap().to_string_lossy();
+                    if own == ".rwv-entries" || own.starts_with(".rwv-1") {
+                        continue;
+                    }
+                    if let Ok(leads) = std::fs::read_link(&path) {
+                        state.insert(name, format!("-> {}", leads.display()));
+                    } else if path.is_dir() {
+                        if !name.ends_with(".git") {
+                            folders.push(path);
+                        }
+                    } else {
+                        let text = std::fs::read(&path).unwrap();
+                        state.insert(name, String::from_utf8_lossy(&text).into_owned());
+                    }
+                }
+            }
+            for name in ["demo", "other"] {
+                let at = self.root.join("projects").join(name);
+                for asked in [
+                    &["ls-tree", "-r", "HEAD"][..],
+                    &["ls-files", "-s"],
+                    &["status", "--porcelain"],
+                    &["log", "--format=%s"],
+                ] {
+                    state.insert(format!("{name}: {asked:?}"), git(&at, asked));
+                }
+                let excludes = std::fs::read_to_string(at.join(".git/info/exclude"));
+                state.insert(format!("{name}: excluded"), excludes.unwrap());
+            }
+            state
+        }
+
+        /// Have `demo` looked at, and answer how many effects there were.
+        fn runs(&self, look: &str, effect: usize) -> usize {
+            let presenting = self.shows("demo");
+            let watch = DiesAt {
+                effect,
+                met: Cell::new(0),
+                notes: self.root.parent().unwrap().to_owned(),
+            };
+            let tools = Tools::new(Some(SkipReason::NoMaterialize), "again");
+            let writer = WeaveRoot::of(&self.root);
+            let writer = crate::open_entries::writer(writer, presenting.vcs.as_ref(), &watch);
+            let typed = presenting.typed(look, Vec::new());
+            let asks = Asks {
+                regenerates: false,
+                takes_undeclared: false,
+            };
+            let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| match look {
+                SWITCH => presenting.shown(asking, draft, &tools),
+                _ => presenting.made_real(asking, draft, &tools, &asks),
+            };
+            written(&writer, &typed, &look).map(drop).unwrap();
+            watch.met.get()
+        }
+
+        /// The same in a process of its own, which is killed before `effect`.
+        fn is_killed(&self, look: &str, effect: usize) {
+            use std::os::unix::process::ExitStatusExt;
+            let name = concat!(module_path!(), "::plays_the_verb");
+            let name = name.split_once("::").unwrap().1;
+            let tmp = self.root.parent().unwrap();
+            let out = crate::test_env::command(std::env::current_exe().unwrap())
+                .args(["--exact", name, "--test-threads=1", "--nocapture"])
+                // What a killed process leaves goes with the weave.
+                .env("TMPDIR", tmp)
+                .env(LOOK, look)
+                .env(EFFECT, effect.to_string())
+                .env(ROOT, &self.root)
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.signal(), Some(9), "{look} at {effect}: {said}");
+            let gits = std::fs::read_to_string(tmp.join(GITS)).unwrap();
+            for git in gits.lines() {
+                let git = nix::unistd::Pid::from_raw(git.parse().unwrap());
+                while nix::sys::signal::kill(git, None).is_ok() {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+        }
+    }
+
+    const SWITCH: &str = "switch";
+    const REAL: &str = "make real";
+
+    #[test]
+    fn plays_the_verb() {
+        let Some(root) = std::env::var_os(ROOT) else {
+            return;
+        };
+        let asked = |name: &str| std::env::var(name).unwrap();
+        let root = PathBuf::from(root);
+        let weave = Weave { tmp: None, root };
+        weave.runs(&asked(LOOK), asked(EFFECT).parse().unwrap());
+    }
+
+    #[track_caller]
+    fn is_whole_wherever_it_dies(made: &Weave, look: &str) -> Weave {
+        let whole = made.copied();
+        assert!(whole.tmp.is_some());
+        let old = whole.state();
+        let effects = whole.runs(look, usize::MAX);
+        let new = whole.state();
+        assert_ne!(old, new);
+        assert!(effects > 5, "{effects}");
+        let (next, ends) = (AtomicUsize::new(0), Mutex::new(BTreeSet::new()));
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| loop {
+                    let effect = next.fetch_add(1, Ordering::SeqCst);
+                    if effect >= effects {
+                        break;
+                    }
+                    let goes_on = is_whole_at(&made.copied(), look, effect, [&old, &new]);
+                    ends.lock().unwrap().insert(goes_on);
+                });
+            }
+        });
+        let ends = ends.into_inner().unwrap();
+        assert_eq!(ends.len(), 2, "some are taken back and some are ended");
+        whole
+    }
+
+    /// Whether the run that is killed before `effect` is ended, and not taken back.
+    fn is_whole_at(
+        weave: &Weave,
+        look: &str,
+        effect: usize,
+        [old, new]: [&BTreeMap<String, String>; 2],
+    ) -> bool {
+        assert_eq!(weave.state(), *old);
+        weave.is_killed(look, effect);
+
+        crate::open_entries::meet(&weave.root, true).unwrap();
+
+        let state = weave.state();
+        let differs = |from: &BTreeMap<String, String>| {
+            let paths = state.keys().chain(from.keys());
+            let paths = paths.filter(|path| state.get(*path) != from.get(*path));
+            paths.cloned().collect::<BTreeSet<_>>()
+        };
+        let from = [old, new].map(differs);
+        assert!(
+            from.iter().any(BTreeSet::is_empty),
+            "killed before effect {effect}, it is another than before in {:?} and than after \
+             in {:?}",
+            from[0],
+            from[1]
+        );
+        weave.runs(look, usize::MAX);
+        assert_eq!(weave.state(), *new, "typed again after effect {effect}");
+        from[1].is_empty()
+    }
+
+    #[test]
+    fn a_switch_that_dies_anywhere_leaves_the_old_project_shown_or_the_new_one() {
+        let whole = is_whole_wherever_it_dies(&Weave::made().with_other_shown(), SWITCH);
+        let state = whole.state();
+        assert_eq!(state[".rwv-active"], "demo\n");
+        assert_eq!(
+            state["projects/other/Cargo.lock"],
+            "version = 4\n# a tool's\n"
+        );
+        assert_eq!(state["Cargo.lock"], "-> projects/demo/Cargo.lock");
+    }
+
+    #[test]
+    fn a_materialize_that_dies_anywhere_did_nothing_or_all_of_it() {
+        let whole = is_whole_wherever_it_dies(&Weave::made(), REAL);
+        let demo = whole.root.join("projects/demo");
+        assert_eq!(git(&demo, &["ls-files", EACH_WEAVES, OFF]), "");
+        assert!(demo.join(EACH_WEAVES).is_file() && !demo.join(OFF).exists());
     }
 }

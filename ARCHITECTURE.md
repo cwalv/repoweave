@@ -283,8 +283,8 @@ reports the conflict.
 project is read off the disk each time: a link names its project, and a real
 file a tool wrote past its link (`src/root_write.rs`) is judged against the
 project `.rwv-active` names. So a switch that would leave such a file behind is
-refused rather than recorded: `surface_with_notices` (`src/activate.rs`) takes
-the outgoing project's root writes home first, and refuses with
+refused rather than recorded: the plan of a switch (`src/setter/presented.rs`)
+has the outgoing project's root writes go home, and refuses with
 `conflicting-root-write` when one conflicts with that project's copy. Recording
 an owner for the file instead would be the one persisted piece of surfacing
 state, with its own staleness and repair to carry.
@@ -664,8 +664,8 @@ runs the ecosystem's install tool and returns a `HookOutcome`: `Done`, or
 as a `tool-missing` warning while the other integrations' hooks still run; a
 hook that fails while running is an error. Every hook is refused while any
 enabled integration's `[integrations.<name>]` block fails to deserialize,
-and `rwv materialize` refuses up front in that state, before anything else
-it does. `fit_to_host` brings content whose right value is a fact about the
+and `rwv activate` and `rwv materialize` refuse up front in that state, before
+anything else they do. `fit_to_host` brings content whose right value is a fact about the
 machine rather than about `rwv.toml` — `cargo-workspace`'s `rustc-wrapper`
 key — to this host's answer at every materialization that runs the hooks,
 ahead of surfacing.
