@@ -605,14 +605,18 @@ impl IndexClaim {
 /// person's hook may run a verb that takes it, so it is let go before one runs.
 pub(crate) struct IndexHeld(RefCell<Option<IndexClaim>>);
 
+type LooksHolding<'l, T> =
+    dyn Fn(&IndexHeld, &Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T> + 'l;
+
 impl IndexHeld {
     /// Write what `look` plans, claimed from before it looks.
     pub(crate) fn written<T>(
         primary_root: &Path,
         project: &ProjectName,
         typed: &Typed,
-        look: &dyn Fn(&Self, &Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T>,
+        look: &LooksHolding<'_, T>,
     ) -> anyhow::Result<Written<T>> {
+        refuse_old_path_file(primary_root, project)?;
         let claim = IndexClaim::acquire(primary_root, project)?;
         let (vcs, held) = (project_vcs(), Self(RefCell::new(Some(claim))));
         let root = WeaveRoot::of(primary_root);

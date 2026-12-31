@@ -1,4 +1,4 @@
-//! A create or remove of a workweave's checkout killed mid-write, an edit
+//! A create or remove of one checkout of a workweave killed mid-write, an edit
 //! the operator makes there before anything recovers it, then
 //! `rwv doctor --fix`: the edit survives, in the checkout or in a reported
 //! restore point, and a checkout whose HEAD moved after the kill is left for the
@@ -117,6 +117,21 @@ fn killed_at(ws: &Path, tmp: &Path, args: &[&str], point: &str) {
     held.kill();
 }
 
+/// The checkout of the member that `rwv update` was making in a workweave as it was
+/// killed at `point`.
+fn killed_as_it_makes_the_member(ws: &Path, point: &str) -> PathBuf {
+    let create = ["workweave", "create", "--project", "web-app", "w"];
+    common::cli::succeed(&create, ws);
+    let beside = ws.parent().unwrap();
+    let seat = beside.join(".workweaves/web-app--w");
+    let checkout = seat.join("github/org/repo");
+    let remove = ["worktree", "remove", checkout.to_str().unwrap()];
+    common::git_in(ws.join("github/org/repo"), &remove);
+    killed_at(&seat, beside, &["update"], point);
+    assert_eq!(marked_checkout(ws), checkout);
+    checkout
+}
+
 fn doctor_fix(ws: &Path) -> String {
     let out = common::rwv_std()
         .args(["doctor", "--fix"])
@@ -150,13 +165,7 @@ fn run(ws: &Path, args: &[&str]) -> (bool, String) {
 fn a_killed_create_is_reported_by_status_and_doctor_before_any_fix_finishes_it() {
     let tmp = common::tempdir().unwrap();
     let ws = weave(tmp.path());
-    killed_at(
-        &ws,
-        tmp.path(),
-        &["workweave", "create", "--project", "web-app", "w"],
-        "create-added",
-    );
-    let checkout = marked_checkout(&ws);
+    let checkout = killed_as_it_makes_the_member(&ws, "create-added");
     let _ = std::fs::remove_file(checkout.join("NOTES"));
 
     let (_, status) = run(&ws, &["status"]);
@@ -222,13 +231,7 @@ fn a_killed_remove_is_reported_by_doctor_as_a_remove() {
 fn an_edit_made_in_a_killed_create_is_kept_and_the_record_written_again() {
     let tmp = common::tempdir().unwrap();
     let ws = weave(tmp.path());
-    killed_at(
-        &ws,
-        tmp.path(),
-        &["workweave", "create", "--project", "web-app", "w"],
-        "create-added",
-    );
-    let checkout = marked_checkout(&ws);
+    let checkout = killed_as_it_makes_the_member(&ws, "create-added");
     let _ = std::fs::remove_file(checkout.join("NOTES"));
     std::fs::write(checkout.join("README"), "typed after the kill\n").unwrap();
 
@@ -257,13 +260,7 @@ fn a_change_only_the_index_holds_is_kept(status: &str, file: &str, then: fn(&Pat
     let staged = "staged after the kill\n";
     let tmp = common::tempdir().unwrap();
     let ws = weave(tmp.path());
-    killed_at(
-        &ws,
-        tmp.path(),
-        &["workweave", "create", "--project", "web-app", "w"],
-        "create-added",
-    );
-    let checkout = marked_checkout(&ws);
+    let checkout = killed_as_it_makes_the_member(&ws, "create-added");
     common::git_in(&checkout, &["checkout-index", "-a"]);
     std::fs::write(checkout.join(file), staged).unwrap();
     common::git_in(&checkout, &["add", file]);
@@ -322,13 +319,7 @@ fn a_new_file_staged_in_a_killed_create_and_since_deleted_is_kept() {
 fn a_killed_create_whose_head_moved_is_left_for_the_operator() {
     let tmp = common::tempdir().unwrap();
     let ws = weave(tmp.path());
-    killed_at(
-        &ws,
-        tmp.path(),
-        &["workweave", "create", "--project", "web-app", "w"],
-        "create-added",
-    );
-    let checkout = marked_checkout(&ws);
+    let checkout = killed_as_it_makes_the_member(&ws, "create-added");
     common::git_in(&checkout, &["config", "user.email", "test@test.com"]);
     common::git_in(&checkout, &["config", "user.name", "Test"]);
     std::fs::write(checkout.join("README"), "committed after the kill\n").unwrap();
@@ -510,13 +501,7 @@ fn a_create_killed_between_placed_paths_is_finished_as_its_record() {
         let path = ws.join("github/org/repo").join(file);
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
     }
-    killed_at(
-        &ws,
-        tmp.path(),
-        &["workweave", "create", "--project", "web-app", "w"],
-        "create-placing",
-    );
-    let checkout = marked_checkout(&ws);
+    let checkout = killed_as_it_makes_the_member(&ws, "create-placing");
     let placed = ["README", "NOTES"]
         .iter()
         .filter(|f| checkout.join(f).exists())
@@ -549,13 +534,7 @@ fn a_create_killed_after_its_files_are_written_is_finished_as_its_record() {
     for point in ["create-filled", "create-verified"] {
         let tmp = common::tempdir().unwrap();
         let ws = weave(tmp.path());
-        killed_at(
-            &ws,
-            tmp.path(),
-            &["workweave", "create", "--project", "web-app", "w"],
-            point,
-        );
-        let checkout = marked_checkout(&ws);
+        let checkout = killed_as_it_makes_the_member(&ws, point);
 
         let said = doctor_fix(&ws);
 
