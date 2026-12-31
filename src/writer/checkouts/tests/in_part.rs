@@ -232,7 +232,7 @@ mod tests {
         let (_dir, weave) = made();
         let names = ["in/a", "-- out"];
         #[cfg(unix)]
-        let names = [&names[..], &["in/[a]*", "a\"b", "two\nlines"]].concat();
+        let names = [&names[..], &["in/[a]*", "a\"b", ":!in", "two\nlines"]].concat();
         let from: Vec<_> = names.iter().map(|name| (*name, name.as_bytes())).collect();
         let b = weave.dir.join("b");
         write(&b, &from);
@@ -290,6 +290,32 @@ mod tests {
                 let named = format!("{at}: {path}: {why}");
                 assert!(said.starts_with(&named), "{rules:?}: {said}");
             }
+        }
+    }
+
+    #[test]
+    fn what_a_person_no_longer_has_left_out_keeps_the_way_back_from_it() {
+        let ways: [Does<'_>; 2] = [
+            &|b| drop(git(b, &["sparse-checkout", "add", "out"])),
+            &|b| drop(git(b, &["update-index", "--no-skip-worktree", "out/x"])),
+        ];
+        for does in ways {
+            let (_dir, weave) = made();
+            let (at, to) = between_all(&weave);
+            sparse(&at.0, RULES[0]);
+            brought(&weave, &at, &to);
+            does(&at.0);
+            let before = (files(&at.0), entries(&at.0));
+            let writer = weave.writer();
+            let kept = writer.finished(&weave.store("a")).unwrap();
+            let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+            let went = writer.write(&undo, &weave.typed("undo")).this;
+            let said = format!("{:?}", went.unwrap_err());
+            assert!(
+                said.contains("out/x: git no longer leaves it out"),
+                "{said}"
+            );
+            assert_eq!((files(&at.0), entries(&at.0)), before);
         }
     }
 
