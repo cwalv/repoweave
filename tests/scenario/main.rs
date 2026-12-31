@@ -3,6 +3,7 @@ mod common;
 
 mod content_check_test;
 mod dependent_choices_test;
+mod edits_outside_the_cone_test;
 mod finished_with_git_test;
 mod git_init_inside_test;
 mod git_spawns_test;

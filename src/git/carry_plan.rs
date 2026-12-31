@@ -919,7 +919,7 @@ impl<'a> Private<'a> {
             &["ls-files", "-s", "-v", "-z"],
             &[("GIT_INDEX_FILE", work_copy.as_str())],
         )?;
-        self.run(&work_copy, &["add", "-u"], None)?;
+        self.run(&work_copy, &["add", "-u", "--sparse"], None)?;
         let gitlinks: Vec<u8> = recorded
             .entries
             .iter()
@@ -940,7 +940,7 @@ impl<'a> Private<'a> {
         let work_tree = self.write_tree(&work_copy)?;
 
         let whole_copy = self.copy_of_index("carry-whole")?;
-        self.run(&whole_copy, &["add", "-A"], None)?;
+        self.run(&whole_copy, &["add", "-A", "--sparse"], None)?;
         let working_copy_tree = self.write_tree(&whole_copy)?;
 
         Ok(Snapshots {

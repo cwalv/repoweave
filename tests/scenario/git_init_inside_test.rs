@@ -10,7 +10,7 @@ pub(super) const LIB: &str = "local/remotes/lib";
 
 pub(super) struct Weave {
     pub(super) sb: Sandbox,
-    root: PathBuf,
+    pub(super) root: PathBuf,
     pub(super) seat: PathBuf,
 }
 
@@ -28,7 +28,7 @@ impl Told {
 }
 
 impl Weave {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let sb = Sandbox::new(Seed::default().history("linear"));
         let root = sb.prepare_machine(Machine::A);
         let seat = sb.workweave_container(Machine::A).join("proj--feat");
@@ -133,7 +133,7 @@ impl Weave {
 
     /// A new `feat`, and the name of the restore point that holds the edit
     /// `kept` in `file` of the one before it.
-    fn kept_in_a_point(&self, file: &str) -> String {
+    pub(super) fn kept_in_a_point(&self, file: &str) -> String {
         write(&self.at(APP), file, "kept\n");
         let delete = ["workweave", "delete", "feat", "--discard-uncommitted"];
         self.ends(&self.root, &delete);
@@ -144,7 +144,7 @@ impl Weave {
 
     /// The primary's `app`, its branch moved without its files to a commit that
     /// changes `both` and adds `other`.
-    fn drifted(&self) -> PathBuf {
+    pub(super) fn drifted(&self) -> PathBuf {
         let app = common::under(&self.root, APP);
         write(&app, "both", "first\n");
         self.commit(&app, "first");
@@ -202,7 +202,7 @@ impl Weave {
         listed.lines().map(str::to_owned).collect()
     }
 
-    fn points(&self, clone: &Path) -> String {
+    pub(super) fn points(&self, clone: &Path) -> String {
         let args = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup/"];
         self.sb.git_ok(clone, &args)
     }
@@ -408,7 +408,7 @@ fn a_killed_abort_taken_up_again_stops_over_a_repository_made_since() {
     }
 }
 
-const SET_ASIDE: [&str; 4] = ["doctor", "--fix", "--set-aside-edited-drift", APP];
+pub(super) const SET_ASIDE: [&str; 4] = ["doctor", "--fix", "--set-aside-edited-drift", APP];
 
 #[test]
 fn doctor_sets_no_edits_aside_over_a_repository_in_the_place_of_a_file() {
