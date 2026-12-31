@@ -231,7 +231,7 @@ mod tests {
     use crate::plan::{Change, Content, FileAt, Plan};
     use crate::vcs::WriteBit;
     use crate::whose::change::{CheckoutAt, EntryAt, PathAt, RootAt};
-    use crate::writer::effects::Watch;
+    use crate::writer::effects::SeesEach;
     use crate::writer::on_disk::sample::{git, made, text, Side, Weave};
     use crate::writer::{Ended, NotWritten, Way, Went, Writer};
     use std::cell::Cell;
@@ -239,7 +239,7 @@ mod tests {
     /// Does `deed` before each effect, by its name.
     struct Before<F: Fn(&str)>(F);
 
-    impl<F: Fn(&str)> Watch for Before<F> {
+    impl<F: Fn(&str)> SeesEach for Before<F> {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
             (self.0)(what);
         }

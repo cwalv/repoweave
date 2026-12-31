@@ -6,7 +6,7 @@ mod tests {
     use crate::plan::{planned, Draft, Plan, Planned};
     use crate::vcs::{CommitId, WriteBit};
     use crate::whose::change::CheckoutAt;
-    use crate::writer::effects::Watch;
+    use crate::writer::effects::SeesEach;
     use crate::writer::on_disk::sample::{below, git, Side, Weave};
     use crate::writer::{Became, Ended, NotWritten, Outcome, Way, Writer};
     #[cfg(unix)]
@@ -24,7 +24,7 @@ mod tests {
     /// Does `deed` before each effect, by its name.
     struct Before<F: Fn(&str)>(F);
 
-    impl<F: Fn(&str)> Watch for Before<F> {
+    impl<F: Fn(&str)> SeesEach for Before<F> {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
             (self.0)(what);
         }

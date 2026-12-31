@@ -667,10 +667,6 @@ impl Watch for IndexHeld {
 
     fn after(&self, _: usize) {}
 
-    fn sees_each(&self) -> bool {
-        false
-    }
-
     fn let_go(&self) {
         self.0.take();
     }

@@ -286,6 +286,10 @@ mod tests {
         fn let_go(&self) {
             self.0.set(self.0.get() + 1);
         }
+
+        fn sees_each(&self) -> bool {
+            true
+        }
     }
 
     /// Before the tools, which may want what the hook makes, and with git free to

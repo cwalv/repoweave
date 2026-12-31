@@ -8,7 +8,7 @@ mod tests {
     use crate::plan::{Draft, Otherwise, Planned};
     use crate::vcs::{CommitId, RawRefName, WriteBit};
     use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt};
-    use crate::writer::effects::Watch;
+    use crate::writer::effects::SeesEach;
     use crate::writer::entry::Needs;
     use crate::writer::making::tests::Project;
     use crate::writer::on_disk::sample::{git, Kind, Weave};
@@ -34,7 +34,7 @@ mod tests {
         dies_at: Option<&'static str>,
     }
 
-    impl Watch for Marks {
+    impl SeesEach for Marks {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
             if self.dies_at == Some(what) {
                 std::process::exit(0);

@@ -30,7 +30,7 @@ pub(crate) mod sample {
         RemoteBranchAt, RootAt, StoreAt, Thing,
     };
     use crate::workspace::{WorkspaceContext, WorkweaveMarker};
-    use crate::writer::effects::{Unwatched, Watch};
+    use crate::writer::effects::{SeesEach, Unwatched, Watch};
     use crate::writer::entry;
     #[cfg(unix)]
     use crate::writer::{Ended, Outcome};
@@ -1775,7 +1775,7 @@ next = 0
         #[cfg(unix)]
         pub(crate) fn cut_short_before(&self, plan: &Plan, what: &'static str, nth: usize) {
             struct Until(std::cell::Cell<usize>, &'static str);
-            impl Watch for Until {
+            impl SeesEach for Until {
                 fn before(&self, _: usize, what: &str, _: &[u32]) {
                     let does = usize::from(what == self.1);
                     self.0.set(self.0.get() - does);

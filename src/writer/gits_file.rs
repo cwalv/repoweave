@@ -155,7 +155,7 @@ impl Writer<'_> {
 mod tests {
     use super::*;
     use crate::liveness::{body_of, host};
-    use crate::writer::effects::Watch;
+    use crate::writer::effects::SeesEach;
     use crate::writer::entry::{Needs, DIR};
     use crate::writer::on_disk::sample::{below, Weave};
 
@@ -163,7 +163,7 @@ mod tests {
 
     struct NothingIsDone;
 
-    impl Watch for NothingIsDone {
+    impl SeesEach for NothingIsDone {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
             panic!("it asks and does this: {what}");
         }

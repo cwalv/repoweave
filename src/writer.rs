@@ -2660,7 +2660,7 @@ impl std::error::Error for NotWritten {}
 
 #[cfg(test)]
 mod tests {
-    use super::effects::Watch;
+    use super::effects::SeesEach;
     use super::entry::{Entries, Needs};
     use super::on_disk::sample::{
         below, git, one_of_each_kind, text, that_go_back, ActKind, Kind, Side, Weave,
@@ -2683,7 +2683,7 @@ mod tests {
     /// Does `deed` before the effect of its choice, whose number and name it's told.
     struct Before<F: Fn(usize, &str)>(F);
 
-    impl<F: Fn(usize, &str)> Watch for Before<F> {
+    impl<F: Fn(usize, &str)> SeesEach for Before<F> {
         fn before(&self, n: usize, what: &str, _: &[u32]) {
             (self.0)(n, what);
         }
@@ -2735,7 +2735,7 @@ mod tests {
         }
     }
 
-    impl Watch for NothingBetween {
+    impl SeesEach for NothingBetween {
         fn before(&self, n: usize, what: &str, _: &[u32]) {
             self.is_as_left(&format!("before effect {n}, {what}"));
         }

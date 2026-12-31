@@ -17,7 +17,7 @@ pub trait Watch {
     /// in the same order in every run. Else what can be done side by side is, as
     /// one effect.
     fn sees_each(&self) -> bool {
-        true
+        false
     }
 
     /// A person's hooks are about to be asked of a commit, and may wait for
@@ -38,9 +38,27 @@ pub struct Unwatched;
 impl Watch for Unwatched {
     fn before(&self, _: usize, _: &str, _: &[u32]) {}
     fn after(&self, _: usize) {}
+}
+
+/// A [`Watch`] of a test, for which each deed is an effect of its own.
+#[cfg(test)]
+pub(crate) trait SeesEach {
+    fn before(&self, n: usize, what: &str, git: &[u32]);
+    fn after(&self, n: usize);
+}
+
+#[cfg(test)]
+impl<W: SeesEach> Watch for W {
+    fn before(&self, n: usize, what: &str, git: &[u32]) {
+        SeesEach::before(self, n, what, git);
+    }
+
+    fn after(&self, n: usize) {
+        SeesEach::after(self, n);
+    }
 
     fn sees_each(&self) -> bool {
-        false
+        true
     }
 }
 
@@ -89,5 +107,17 @@ impl<'a> Effects<'a> {
 
     pub(super) fn git_ended(&self, process: u32) {
         self.git.borrow_mut().retain(|runs| *runs != process);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Watch;
+    use crate::setter::ledger::LedgerHeld;
+
+    #[test]
+    fn a_command_that_holds_its_ledgers_has_what_can_be_done_side_by_side_done_so() {
+        let held = LedgerHeld::from_now([]).unwrap();
+        assert!(!held.sees_each());
     }
 }

@@ -367,7 +367,7 @@ fn sides(it: &OfPart, way: Way) -> (&Vec<Bytes>, &Vec<Bytes>) {
 mod tests {
     use crate::plan::Bytes;
     use crate::whose::change::Thing;
-    use crate::writer::effects::Watch;
+    use crate::writer::effects::SeesEach;
     use crate::writer::on_disk::sample::{git, plan_of, Kind, Side, Weave};
     use crate::writer::NotWritten;
     use std::cell::Cell;
@@ -375,7 +375,7 @@ mod tests {
 
     struct Around<F: Fn(&str)>(F);
 
-    impl<F: Fn(&str)> Watch for Around<F> {
+    impl<F: Fn(&str)> SeesEach for Around<F> {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
             (self.0)(what);
         }

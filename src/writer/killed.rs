@@ -53,7 +53,7 @@ mod tests {
     use crate::vcs::CommitId;
     use crate::whose::change::Thing;
     use crate::whose::facts::Unread;
-    use crate::writer::effects::Watch;
+    use crate::writer::effects::{SeesEach, Watch};
     use crate::writer::entry::Entry;
     use crate::writer::making::tests::Project;
     use crate::writer::on_disk::sample::{
@@ -133,7 +133,7 @@ mod tests {
     /// Does `deed` before each effect, by its name.
     struct Before<F: Fn(&str)>(F);
 
-    impl<F: Fn(&str)> Watch for Before<F> {
+    impl<F: Fn(&str)> SeesEach for Before<F> {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
             (self.0)(what);
         }
@@ -151,7 +151,7 @@ mod tests {
         made: Cell<usize>,
     }
 
-    impl Watch for Kill {
+    impl SeesEach for Kill {
         fn before(&self, n: usize, _: &str, git: &[u32]) {
             if self.since.get().is_none_or(|since| n != since + self.at) {
                 self.made.set(n);
@@ -1532,7 +1532,7 @@ mod tests {
     /// Dies once git has the refs locked and another child runs.
     struct WithAChild<'d>(&'d Path);
 
-    impl Watch for WithAChild<'_> {
+    impl SeesEach for WithAChild<'_> {
         fn before(&self, _: usize, _: &str, git: &[u32]) {
             if git.is_empty() {
                 return;
@@ -2081,7 +2081,7 @@ mod tests {
             waits: std::time::Duration,
             did: Cell<bool>,
         }
-        impl Watch for KillsGit<'_, '_> {
+        impl SeesEach for KillsGit<'_, '_> {
             fn before(&self, _: usize, what: &str, git: &[u32]) {
                 if what != "move the refs" || self.did.replace(true) {
                     return;

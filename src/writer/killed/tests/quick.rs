@@ -9,7 +9,7 @@ mod tests {
     #[derive(Default)]
     struct Names(std::cell::RefCell<Vec<String>>);
 
-    impl Watch for Names {
+    impl SeesEach for Names {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
             self.0.borrow_mut().push(what.to_owned());
         }

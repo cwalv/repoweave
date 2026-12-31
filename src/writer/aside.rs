@@ -346,7 +346,7 @@ mod tests {
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{Draft, Planned};
     use crate::vcs::CommitId;
-    use crate::writer::effects::Watch;
+    use crate::writer::effects::SeesEach;
     use crate::writer::on_disk::sample::{git, made, text, Kind, Weave};
     use crate::writer::{Ended, Way, Writer, CLAIM};
     use std::cell::{Cell, RefCell};
@@ -359,7 +359,7 @@ mod tests {
         last: RefCell<String>,
     }
 
-    impl<F: Fn(&str)> Watch for After<F> {
+    impl<F: Fn(&str)> SeesEach for After<F> {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
             *self.last.borrow_mut() = what.to_owned();
         }
@@ -505,7 +505,7 @@ mod tests {
         let marker = weave.marker_file().path();
         let texts = RefCell::new(Vec::new());
         struct Looks<F: Fn()>(F);
-        impl<F: Fn()> Watch for Looks<F> {
+        impl<F: Fn()> SeesEach for Looks<F> {
             fn before(&self, _: usize, _: &str, _: &[u32]) {
                 (self.0)();
             }
@@ -535,7 +535,7 @@ mod tests {
     #[test]
     fn what_another_rwv_writes_there_while_this_one_runs_stays() {
         struct Writes<F: Fn(usize, &str)>(F);
-        impl<F: Fn(usize, &str)> Watch for Writes<F> {
+        impl<F: Fn(usize, &str)> SeesEach for Writes<F> {
             fn before(&self, n: usize, what: &str, _: &[u32]) {
                 (self.0)(n, what);
             }

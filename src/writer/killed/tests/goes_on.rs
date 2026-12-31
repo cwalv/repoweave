@@ -20,7 +20,7 @@ pub(super) mod tests {
         }
     }
 
-    impl Watch for Across<'_> {
+    impl SeesEach for Across<'_> {
         fn before(&self, _: usize, what: &str, git: &[u32]) {
             self.made.set(self.made.get() + 1);
             self.of.before(self.made.get(), what, git);

@@ -222,7 +222,7 @@ mod tests {
     use crate::state_file::StateFile;
     use crate::vcs::{CommitId, OnDisk, Stands, WriteBit};
     use crate::whose::change::{CheckoutAt, PathAt, Region, RegionAt};
-    use crate::writer::effects::Watch;
+    use crate::writer::effects::SeesEach;
     use crate::writer::on_disk::sample::{git, made, text, Weave};
     use crate::writer::{Ended, NotWritten, Writer};
     use std::cell::Cell;
@@ -231,7 +231,7 @@ mod tests {
 
     struct Before<F: Fn(&str)>(F);
 
-    impl<F: Fn(&str)> Watch for Before<F> {
+    impl<F: Fn(&str)> SeesEach for Before<F> {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
             (self.0)(what);
         }

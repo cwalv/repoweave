@@ -64,7 +64,7 @@ impl Run<'_, '_> {
 #[cfg(unix)]
 mod tests {
     use crate::durable_file::SYNCS;
-    use crate::writer::effects::Watch;
+    use crate::writer::effects::SeesEach;
     use crate::writer::heads::tests::{Stage, Way as Turn};
     use crate::writer::making::tests::Project;
     use crate::writer::on_disk::sample::{git, made, Kind, Weave};
@@ -81,7 +81,7 @@ mod tests {
     #[derive(Default)]
     struct EndsWithTheHead(Cell<bool>);
 
-    impl Watch for EndsWithTheHead {
+    impl SeesEach for EndsWithTheHead {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
             self.0
                 .set(what == "have a checkout on its branch or commit");
@@ -157,7 +157,7 @@ mod tests {
         before: Cell<u32>,
     }
 
-    impl Watch for Flushes {
+    impl SeesEach for Flushes {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
             self.made.borrow_mut().push(what.to_owned());
             self.before.set(SYNCS.with(|n| n.get()));

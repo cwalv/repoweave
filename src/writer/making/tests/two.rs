@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    use crate::writer::effects::{Unwatched, Watch};
+    use crate::writer::effects::{SeesEach, Unwatched, Watch};
     use crate::writer::on_disk::sample::text;
     use std::cell::Cell;
 
@@ -154,7 +154,7 @@ mod tests {
     /// Ends the run where the refs are to move for the `n`th time.
     struct EndsAt(Cell<usize>);
 
-    impl Watch for EndsAt {
+    impl SeesEach for EndsAt {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
             self.0
                 .set(self.0.get() - usize::from(what == "move the refs"));

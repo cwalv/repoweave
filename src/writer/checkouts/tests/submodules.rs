@@ -512,7 +512,7 @@ mod tests {
     /// Does it before the first effect.
     struct Once<'t>(std::cell::Cell<bool>, &'t dyn Fn());
 
-    impl crate::writer::effects::Watch for Once<'_> {
+    impl crate::writer::effects::SeesEach for Once<'_> {
         fn before(&self, _: usize, _: &str, _: &[u32]) {
             if !self.0.replace(true) {
                 self.1();
@@ -525,7 +525,7 @@ mod tests {
     /// Looks at the submodule before each effect.
     struct Looks<'t>(&'t Path);
 
-    impl crate::writer::effects::Watch for Looks<'_> {
+    impl crate::writer::effects::SeesEach for Looks<'_> {
         fn before(&self, n: usize, what: &str, _: &[u32]) {
             let shown = status(self.0);
             assert!(!shown.contains(".rwv-"), "{n}, {what}: {shown}");

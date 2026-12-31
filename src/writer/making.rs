@@ -399,6 +399,10 @@ pub(super) mod tests {
                 std::fs::write(&self.file, "").unwrap();
                 self.asked.set(self.asked.get() + 1);
             }
+
+            fn sees_each(&self) -> bool {
+                true
+            }
         }
 
         for (then, goes) in [("exit 0", true), ("exit 1", false)] {

@@ -247,7 +247,7 @@ mod tests {
     /// Ends the run right before it does this.
     struct Dies(&'static str);
 
-    impl Watch for Dies {
+    impl crate::writer::effects::SeesEach for Dies {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
             assert_ne!(what, self.0);
         }

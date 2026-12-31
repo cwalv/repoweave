@@ -774,7 +774,7 @@ mod tests {
     use crate::plan::{planned, Draft, Plan, Planned};
     use crate::vcs::CommitId;
     use crate::whose::change::{CheckoutAt, PathAt, Thing};
-    use crate::writer::effects::Watch;
+    use crate::writer::effects::{SeesEach, Watch};
     use crate::writer::on_disk::sample::{git, text, ActKind, Kind, Weave};
     use crate::writer::{NotWritten, Typed};
     use std::cell::{Cell, RefCell};
@@ -787,7 +787,7 @@ mod tests {
 
     struct Before<F: Fn(&str)>(F);
 
-    impl<F: Fn(&str)> Watch for Before<F> {
+    impl<F: Fn(&str)> SeesEach for Before<F> {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
             (self.0)(what);
         }
@@ -1514,6 +1514,10 @@ mod tests {
             assert!(entries.iter().all(says_so), "{entries:?}");
             assert_eq!(self.weave.ran(), Vec::<String>::new());
             self.claim.take();
+        }
+
+        fn sees_each(&self) -> bool {
+            true
         }
     }
 

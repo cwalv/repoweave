@@ -718,7 +718,7 @@ mod tests {
     use crate::plan::{planned, Bytes, Content, Draft, Plan, Planned};
     use crate::vcs::{CommitId, RawRefName, WriteBit};
     use crate::whose::change::BranchAt;
-    use crate::writer::effects::Watch;
+    use crate::writer::effects::SeesEach;
     use crate::writer::on_disk::sample::{git, made, Kind, Side, Weave};
     use crate::writer::{NotWritten, Outcome};
     use std::cell::{Cell, RefCell};
@@ -802,7 +802,7 @@ mod tests {
     /// Looks at the weave before each effect, by its name.
     struct Before<F: Fn(&str)>(F);
 
-    impl<F: Fn(&str)> Watch for Before<F> {
+    impl<F: Fn(&str)> SeesEach for Before<F> {
         fn before(&self, _: usize, what: &str, _: &[u32]) {
             (self.0)(what);
         }
