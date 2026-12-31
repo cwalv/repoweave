@@ -114,6 +114,51 @@ impl Weave {
         git_in(self.project(), &["commit", "-qam", is]);
     }
 
+    /// What comes of `args` where somebody writes their own text into `file` once that
+    /// was judged to make room: it is there still, or in a restore point of `dir`.
+    #[track_caller]
+    pub(super) fn keeps_what_is_saved_once_judged(
+        &self,
+        (dir, file): (&Path, &str),
+        args: &[&str],
+    ) -> std::process::Output {
+        let mut rwv = common::rwv_std();
+        rwv.args(args).current_dir(&self.at);
+        let pause = self.at.with_file_name("pause");
+        let held = common::pause::Paused::spawn(rwv, "room-judged", &pause)
+            .unwrap_or_else(|why| panic!("{why}"));
+        write(dir, file, OWN);
+
+        let out = held.release();
+
+        let points = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup"];
+        let points = git_in(dir, &points);
+        let is_kept = |point: &str| {
+            let has = git_out(dir, &["show", &format!("{point}:{file}")]);
+            has.status.success() && has.stdout == OWN.as_bytes()
+        };
+        let stands = std::fs::read(dir.join(file)).unwrap_or_default();
+        assert!(
+            stands == OWN.as_bytes() || points.lines().any(is_kept),
+            "{}",
+            describe(&out)
+        );
+        out
+    }
+
+    /// A branch `tracks`, which has a generated file that stands untracked on `main`,
+    /// and the file.
+    pub(super) fn with_a_generated_file_tracked_elsewhere(&self) -> String {
+        let (project, file) = (self.project(), format!("{PROJECT}.code-workspace"));
+        self.done(&["branch", "create", "tracks", "--declared"]);
+        self.done(&["doctor", "--fix"]);
+        git_in(&project, &["add", "-f", &file]);
+        git_in(&project, &["commit", "-qm", "the generated file"]);
+        self.done(&["switch", "main"]);
+        assert!(project.join(&file).exists());
+        file
+    }
+
     /// The branch checked out pins the second member at a commit that no repository
     /// has, which is answered.
     pub(super) fn pins_lib_at_nobodys_commit(&self) -> String {
@@ -274,6 +319,49 @@ fn an_untracked_file_with_the_text_that_a_member_comes_to_is_in_nobodys_way() {
         "",
         "{said}"
     );
+}
+
+#[test]
+fn a_text_saved_over_a_members_file_that_makes_room_refuses_the_create_and_stays() {
+    let weave = Weave::behind();
+    let lib = weave.lib();
+    write(&lib, "new.txt", "brought\n");
+
+    let args = ["branch", "create", "feat"];
+    let out = weave.keeps_what_is_saved_once_judged((&lib, "new.txt"), &args);
+
+    let said = describe(&out);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("new.txt"), "{said}");
+    weave.made_nothing(&said);
+}
+
+#[test]
+fn a_text_saved_over_a_generated_file_that_makes_room_outlives_a_create() {
+    let weave = Weave::new();
+    let file = weave.with_a_generated_file_tracked_elsewhere();
+
+    let args = ["branch", "create", "feat", "--at", "tracks"];
+    weave.keeps_what_is_saved_once_judged((&weave.project(), &file), &args);
+}
+
+#[test]
+fn a_text_saved_over_a_file_that_a_moved_branch_left_behind_outlives_a_create() {
+    let weave = Weave::new();
+    let project = weave.project();
+    write(&project, "notes.txt", "old\n");
+    git_in(&project, &["add", "notes.txt"]);
+    git_in(&project, &["commit", "-qm", "old"]);
+    let old = git_in(&project, &["rev-parse", "HEAD"]);
+    write(&project, "notes.txt", "new\n");
+    git_in(&project, &["commit", "-qam", "new"]);
+    let new = git_in(&project, &["rev-parse", "HEAD"]);
+    git_in(&project, &["reset", "-q", "--hard", &old]);
+    weave.done(&["status"]);
+    git_in(&project, &["update-ref", "refs/heads/main", &new]);
+
+    let args = ["branch", "create", "feat"];
+    weave.keeps_what_is_saved_once_judged((&project, "notes.txt"), &args);
 }
 
 #[test]

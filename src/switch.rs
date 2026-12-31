@@ -286,6 +286,29 @@ impl ProjectMove<'_> {
         self.judge_beside(vcs, views, &[], report)
     }
 
+    /// [`ProjectMove::judge`] for a plan: what makes room for what it brings, and which
+    /// of that goes into a restore point.
+    fn makes_room(
+        &self,
+        vcs: &dyn Vcs,
+        views: &Views,
+        report: &mut Report,
+    ) -> anyhow::Result<(Room, Vec<Kept>)> {
+        let repo = label(self.project);
+        let judge = |views: &Views| {
+            let behind = JudgedCheckout::here(&repo, self.dir).left_by_a_move(vcs, views)?;
+            let behind = behind.map_err(|held| held.project_repo().judge(vcs).refused())?;
+            let mut lines = Report::default();
+            let way = self.judge_beside(vcs, views, &behind.stale(), &mut lines)?;
+            let kept = way.kept();
+            Ok((behind, way.makes_room(), (lines, kept)))
+        };
+        let at = CheckoutAt(self.dir.to_path_buf());
+        let (room, (lines, kept)) = Room::judged(&repo, &at, views, &judge)?;
+        report.take_in(lines);
+        Ok((room, kept))
+    }
+
     /// [`ProjectMove::judge`] for a plan that brings the paths `behind` along by
     /// itself.
     fn judge_beside(
@@ -727,7 +750,7 @@ fn creates(
         vcs,
         ..
     } = moving;
-    let behind = moving.asks(asking, views)?;
+    moving.asks(asking, views)?;
     let mut report = Report::default();
     let records = RecordsAt::asked(asking, vcs, views, dir, &moving.store)?;
     let planned = judge_creation(
@@ -763,7 +786,7 @@ fn creates(
         },
         destination: (!at_head).then_some(&start),
     };
-    let way = way.judge_beside(vcs, views, &behind.stale(), &mut report)?;
+    let (room, kept) = way.makes_room(vcs, views, &mut report)?;
     let Some(record) = record else {
         return Err(refused(report));
     };
@@ -776,8 +799,8 @@ fn creates(
     let onto = Onto {
         of_project: OfProject {
             on: Some(PutOn::New(branch, start.id().clone())),
-            kept: way.kept(),
-            room: Room::of(&label(project), &behind, way.makes_room()),
+            kept,
+            room,
         },
         branch: Some((&new, &record)),
         writes_record: true,
@@ -1121,7 +1144,7 @@ fn switches(
         vcs,
         ..
     } = moving;
-    let behind = moving.asks(asking, views)?;
+    moving.asks(asking, views)?;
     let current = checked_out(vcs, views, dir)?;
     let to = match request {
         Switch::Branch(branch) => Some(branch),
@@ -1172,7 +1195,7 @@ fn switches(
         refused_files: &[Manifest::FILE_NAME, LockFile::FILE_NAME],
         destination: (!at_head).then_some(&at),
     };
-    let way = way.judge_beside(vcs, views, &behind.stale(), &mut report)?;
+    let (room, kept) = way.makes_room(vcs, views, &mut report)?;
     let record = opening.as_ref().map(|it| (&it.branch, it.record.as_ref()));
     let branch = match record {
         Some((_, None)) => return Err(refused(report)),
@@ -1201,11 +1224,7 @@ fn switches(
             })
         }
     };
-    let of_project = OfProject {
-        on,
-        kept: way.kept(),
-        room: Room::of(&label(project), &behind, way.makes_room()),
-    };
+    let of_project = OfProject { on, kept, room };
     let (manifest, lock) = project_files(vcs, views, dir, &at)?;
     let manifest = match at_head {
         true => manifest,

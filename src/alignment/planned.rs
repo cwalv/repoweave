@@ -12,45 +12,70 @@ use crate::plan::{Bytes, Commit, Content, Draft, HeadAt, Left, Otherwise, WhyNot
 use crate::setter::{leads_to, takes_in_from};
 use crate::tree_path::TreePath;
 use crate::uncommitted::{DriftReading, JudgedCheckout};
-use crate::vcs::{refuse_interrupted, vcs_for, BackupSource, CommitId, On, Operation, Vcs};
+use crate::vcs::{
+    refuse_interrupted, vcs_for, BackupSource, CommitId, On, Operation, Stands as StandsThere, Vcs,
+};
 use crate::views::Views;
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt, Thing};
 use crate::workspace::WorkspaceContext;
 use crate::writer::Ended;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// What stands in a checkout otherwise than its commit has it, and makes room for
 /// what comes: nothing that isn't in a commit or a restore point then.
 #[derive(Default)]
 pub(crate) struct Room {
-    paths: Vec<String>,
+    taken_up: BTreeMap<TreePath, StandsThere>,
     pub(crate) brought: Option<String>,
 }
 
+/// What a move of its branch left behind in a checkout, the files beside that which
+/// make room too, and whatever else was judged with them.
+pub(crate) type Makes<T> = (DriftReading, Vec<String>, T);
+
 impl Room {
-    /// The files that a move of its branch left `behind`, and those `beside` them.
-    pub(crate) fn of(
+    /// The room that `judge` finds in the checkout of `repo` at `at`. It is asked again
+    /// once the files are taken up, for a text that somebody writes after a file was
+    /// judged must not be taken up as the judged one.
+    pub(crate) fn judged<T>(
         repo: &dyn std::fmt::Display,
-        behind: &DriftReading,
-        beside: Vec<String>,
-    ) -> Self {
-        let brought = behind.brought();
-        Self {
-            paths: [behind.stale(), beside].concat(),
-            brought: brought.map(|it| format!("rwv: {repo}: {}", it.describe())),
+        at: &CheckoutAt,
+        views: &Views,
+        judge: &dyn Fn(&Views) -> anyhow::Result<Makes<T>>,
+    ) -> anyhow::Result<(Self, T)> {
+        let paths_of = |(behind, beside, _): &Makes<T>| -> BTreeSet<TreePath> {
+            let paths = [behind.stale(), beside.clone()].concat();
+            paths.iter().map(|path| TreePath::of_text(path)).collect()
+        };
+        let mut makes = judge(views)?;
+        let mut paths = paths_of(&makes);
+        let mut taken_up = BTreeMap::new();
+        while !paths.is_empty() {
+            crate::test_pause::point("room-judged");
+            taken_up = kept_texts().keep_each(at, &paths)?;
+            makes = judge(&Views::new())?;
+            let now = paths_of(&makes);
+            if std::mem::replace(&mut paths, now) == paths {
+                break;
+            }
+            taken_up.clear();
         }
+        let (behind, _, of) = makes;
+        let brought = behind.brought();
+        let brought = brought.map(|it| format!("rwv: {repo}: {}", it.describe()));
+        Ok((Self { taken_up, brought }, of))
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.paths.is_empty()
+        self.taken_up.is_empty()
     }
 
-    pub(crate) fn made_in(&self, at: &CheckoutAt) -> anyhow::Result<Otherwise> {
-        let paths = self.paths.iter().map(|path| TreePath::of_text(path));
-        Ok(Otherwise {
-            taken_up: kept_texts().keep_each(at, &paths.collect())?,
+    pub(crate) fn made(&self) -> Otherwise {
+        Otherwise {
+            taken_up: self.taken_up.clone(),
             ..Otherwise::default()
-        })
+        }
     }
 }
 
@@ -148,18 +173,26 @@ impl Stands {
             let line = aligner.activation_line(views, &member, lock, member.path)?;
             return Ok(Vec::from_iter(line));
         }
-        let at = JudgedCheckout::here(member.path, member.dir);
-        let behind = match at.left_by_a_move(member.vcs, views)? {
-            Ok(behind) => behind,
-            Err(held) => return Ok(vec![held.judge(member.vcs)]),
+        let judge = |views: &Views| {
+            let at = JudgedCheckout::here(member.path, member.dir);
+            let behind = match at.left_by_a_move(member.vcs, views)? {
+                Ok(behind) => behind,
+                Err(held) => {
+                    let held = vec![held.judge(member.vcs)];
+                    return Ok((DriftReading::default(), Vec::new(), held));
+                }
+            };
+            refuse_interrupted(
+                member.dir,
+                (*views.checkout(member.vcs, member.dir)?).clone(),
+            )?;
+            let (lines, found) =
+                aligner.blocked_beside(views, &member, plan, member.path, &behind.stale())?;
+            Ok((behind, found.same, lines))
         };
-        refuse_interrupted(
-            member.dir,
-            (*views.checkout(member.vcs, member.dir)?).clone(),
-        )?;
-        let (lines, found) =
-            aligner.blocked_beside(views, &member, plan, member.path, &behind.stale())?;
-        self.room = Room::of(&self.path, &behind, found.same);
+        let at = CheckoutAt(member.dir.to_path_buf());
+        let (room, lines) = Room::judged(member.path, &at, views, &judge)?;
+        self.room = room;
         Ok(lines)
     }
 
@@ -239,7 +272,7 @@ impl Stands {
             }
         }
         let leaves = leads_to(&is_on, &at, &store)?;
-        let otherwise = self.room.made_in(&at)?;
+        let otherwise = self.room.made();
         let goes = |draft: &mut Draft<Commit>| {
             let (at, leaves, otherwise) = (at.clone(), leaves.clone(), otherwise.clone());
             match on.head() == leaves {

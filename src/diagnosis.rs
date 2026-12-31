@@ -6161,6 +6161,11 @@ impl Report {
             .collect()
     }
 
+    pub(crate) fn take_in(&mut self, other: Self) {
+        other.lines.into_iter().for_each(|line| self.add(line));
+        self.notes.extend(other.notes);
+    }
+
     pub fn extend(&mut self, judged: Option<Judged>) {
         if let Some(judged) = judged {
             self.add(judged);

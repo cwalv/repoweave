@@ -13,7 +13,6 @@ use crate::plan::snapshot::Snapshot;
 use crate::plan::{Commit, Draft, FileAt};
 use crate::records::{BranchName, Record};
 use crate::setter::{leads_to, restore_point_of, Written};
-use crate::uncommitted::{DriftReading, JudgedCheckout};
 use crate::vcs::{refuse_interrupted, vcs_for, CommitId, Operation, Vcs, WriteBit};
 use crate::views::Views;
 use crate::whose::change::{CheckoutAt, PathAt, StoreAt};
@@ -188,13 +187,8 @@ impl Moves<'_> {
     }
 
     /// Ask what a plan made from `views` rests on beside what it changes, so that
-    /// it's made again where that is no more so; and answer what a move of its branch
-    /// left behind in the project's checkout.
-    pub(crate) fn asks(
-        &self,
-        asking: &Snapshot<'_>,
-        views: &Views,
-    ) -> anyhow::Result<DriftReading> {
+    /// it's made again where that is no more so.
+    pub(crate) fn asks(&self, asking: &Snapshot<'_>, views: &Views) -> anyhow::Result<()> {
         let at = CheckoutAt(self.dir.to_path_buf());
         for name in [Manifest::FILE_NAME, LockFile::FILE_NAME] {
             let _ = asking.content_of(&FileAt::InCheckout(PathAt::new(&at, name)));
@@ -202,9 +196,7 @@ impl Moves<'_> {
         if let Some(state) = crate::alignment::state_path(self.vcs, views, self.dir)? {
             let _ = asking.content_of(&state.for_a_plan());
         }
-        let at = JudgedCheckout::here(crate::branch::label(self.project), self.dir);
-        let behind = at.left_by_a_move(self.vcs, views)?;
-        behind.map_err(|held| held.project_repo().judge(self.vcs).refused())
+        Ok(())
     }
 
     /// Judge the move of every member. What keeps one from it goes into `report`,
@@ -296,7 +288,6 @@ impl Moves<'_> {
         onto: &Onto<'_>,
         members: Members,
     ) -> anyhow::Result<Came> {
-        crate::test_pause::point("move-judged");
         let Members {
             mut aligner,
             stand,
@@ -360,7 +351,7 @@ impl Moves<'_> {
         let said = brought.chain(self.keeps(views, draft, &onto.kept)?);
         let at = CheckoutAt(self.dir.to_path_buf());
         let leaves = leads_to(&views.on(self.vcs, self.dir)?, &at, &self.store)?;
-        let otherwise = onto.room.made_in(&at)?;
+        let otherwise = onto.room.made();
         let head = views.head(self.vcs, self.dir)?.id().clone();
         let goes = |draft: &mut Draft<Commit>| {
             let (at, leaves, otherwise) = (at.clone(), leaves.clone(), otherwise.clone());

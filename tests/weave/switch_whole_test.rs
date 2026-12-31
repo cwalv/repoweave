@@ -289,6 +289,28 @@ fn an_entry_not_yet_published_is_told_by_each_switch_onto_its_branch() {
 }
 
 #[test]
+fn a_text_saved_over_a_generated_file_that_makes_room_outlives_a_switch() {
+    let weave = Weave::new();
+    let file = weave.with_a_generated_file_tracked_elsewhere();
+
+    weave.keeps_what_is_saved_once_judged((&weave.project(), &file), &["switch", "tracks"]);
+}
+
+#[test]
+fn a_text_saved_over_a_members_file_that_makes_room_refuses_the_switch_and_stays() {
+    let weave = Weave::with_feat();
+    let lib = weave.lib();
+    write(&lib, "new.txt", "brought\n");
+
+    let out = weave.keeps_what_is_saved_once_judged((&lib, "new.txt"), &["switch", "feat"]);
+
+    let said = describe(&out);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("new.txt"), "{said}");
+    weave.is_on("main", &said);
+}
+
+#[test]
 fn gits_own_way_back_leads_to_the_branch_a_switch_left() {
     let weave = Weave::with_feat();
     weave.done(&["switch", "feat"]);

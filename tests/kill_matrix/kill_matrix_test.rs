@@ -3235,6 +3235,13 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "as switch-marked.",
     },
     Row {
+        point: "room-judged",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "reached by `rwv switch` and `rwv branch create` where a file makes room for what comes, before anything is written; tests/weave/branch_create_whole_test.rs and tests/weave/switch_whole_test.rs edit that file there.",
+    },
+    Row {
         point: "setaside-backup",
         cells: &[("doctor_set_aside_edited_drift", Start)],
         same_as: &[],
@@ -3772,13 +3779,6 @@ pub(super) const POINTS: &[Row] = &[
         same_as: &[],
         timing_dependent: false,
         elsewhere: "passed only where a move of the project repo finds a generated file the checkout holds untracked and the destination tracks byte for byte; a pull does so outside an operation.",
-    },
-    Row {
-        point: "move-judged",
-        cells: &[("switch_to_stable", Start)],
-        same_as: &[],
-        timing_dependent: false,
-        elsewhere: "reached by a verb that has a branch and its members' checkouts written in one plan, before anything is; tests/weave/branch_create_switch_test.rs edits a file there that was judged to make room.",
     },
     Row {
         point: "op-savepoint-taken",
