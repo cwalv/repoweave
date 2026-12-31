@@ -5,7 +5,7 @@ use super::authored::Authored;
 use super::checkout::{Comes, ProjectAt, Site};
 use super::ledger::LedgerHeld;
 use super::off::Off;
-use super::tools::{Leaves, Ran, ToRun, Tools};
+use super::tools::{Failed, Leaves, Ran, ToRun, Tools};
 use super::{ran, written, Written};
 use crate::activate::{
     manifest_at, presented_asked, refuse_what_no_tool_reads, report_and_check_activate_hook_issues,
@@ -13,13 +13,13 @@ use crate::activate::{
 };
 use crate::cli::consent::{RegenerateConsent, RemoveUndeclaredLinksConsent};
 use crate::integration::{
-    Integration, IntegrationContextBase, Issue, IssueKind, IssueSource, Severity,
+    Integration, IntegrationContextBase, Issue, IssueKind, IssueMessage, IssueSource, Severity,
 };
 use crate::integration_runner::build_detection_cache;
 use crate::manifest::{Manifest, ProjectName};
 use crate::owned_state::{
-    attested_asked, ledger_anew, ledger_at, ledger_to_be, moved_inputs, owned_digest, Generation,
-    LedgerEntry,
+    attested_asked, ledger_anew, ledger_at, ledger_to_be, moved_inputs, not_recorded, owned_digest,
+    Generation, LedgerEntry,
 };
 use crate::path_spelling::native_relative;
 use crate::plan::snapshot::{Asked, Seen, Snapshot};
@@ -28,7 +28,7 @@ use crate::refusal::RefusalKind;
 use crate::root_write::{unadopted, RootWrite, Verdict};
 use crate::skipped::{SkipReason, SkippedEffect};
 use crate::uncommitted::DriftReading;
-use crate::vcs::Vcs;
+use crate::vcs::{Staging, Vcs};
 use crate::views::Views;
 use crate::whose::change::{CheckoutAt, LineAt, StoreAt};
 use crate::whose::parts::ProjectFiles;
@@ -85,12 +85,21 @@ struct Look {
     manifest: Manifest,
     /// The locks that go so that their tools make new ones, as they stood.
     made_anew: BTreeMap<String, Vec<u8>>,
+    before_tools: Vec<Stood>,
     comes: Comes,
     /// What a move of the branch from elsewhere had left behind, where it is
     /// brought along.
     behind: DriftReading,
     /// Said on standard output.
     removed: Vec<String>,
+}
+
+/// A lock whose tool runs, as it stands before that.
+struct Stood {
+    lock: &'static str,
+    text: Option<Vec<u8>>,
+    /// Somebody changed it since it was committed or made.
+    was_changed: bool,
 }
 
 /// What a person asks of `rwv materialize` beside the tools.
@@ -226,8 +235,11 @@ impl<'a> Presenting<'a> {
             };
             match self.writes(&typed, &after) {
                 Ok(second) => {
-                    let Authored { left, told, .. } = second.came;
+                    let Authored {
+                        left, told, failed, ..
+                    } = second.came;
                     let first = &mut look.authored;
+                    first.failed.extend(failed);
                     for (all, more) in [(&mut first.left, left), (&mut first.told, told)] {
                         let more = more.into_iter().filter(|said| !all.contains(said));
                         let more: Vec<String> = more.collect();
@@ -243,6 +255,7 @@ impl<'a> Presenting<'a> {
             // Where its file can't go, the next command names it once more.
             let _ = writer.through(goes_on);
         }
+        self.compares_locks(&mut look);
         let told = self.tell(look, mode);
         noted.context("all else is done, but what the tools made is not noted as rwv's")?;
         rebuilt.report_recorded()?;
@@ -348,6 +361,7 @@ impl<'a> Presenting<'a> {
         let to_run = site.runs_tools(asking, draft, files, runs, &links, &mut authored)?;
         site.notes(asking, draft, files, &authored, Some(&links.recorded))?;
         Ok(Look {
+            before_tools: site.stand(asking, &to_run),
             authored,
             to_run,
             manifest,
@@ -394,7 +408,7 @@ impl<'a> Presenting<'a> {
         let mut fits = site.fits_to_host(asking, files, &each_weaves, &mut authored)?;
         let (mut comes, mut behind) = (Comes::Nothing, DriftReading::default());
         if let Some(project) = project {
-            project.leaves_to_each(asking, draft, files, &each_weaves, &mut authored)?;
+            project.leaves_to_each(asking, files, &each_weaves, &mut authored)?;
             let turns = &authored.turns;
             fits.retain(|path, _| turns.iter().all(|turn| turn.path != *path));
             comes = project.turns(draft, turns, &authored.below, message(&authored))?;
@@ -430,6 +444,7 @@ impl<'a> Presenting<'a> {
         }
         let runs = (tools, NONE_LEFT_OUT);
         let mut to_run = site.runs_tools(asking, draft, files, runs, &links, &mut authored)?;
+        let before_tools = site.stand(asking, &to_run);
         made_anew.retain(|path, text| {
             let its = to_run.iter_mut().find(|it| it.run.lock == path);
             let Some(its) = its else {
@@ -452,6 +467,7 @@ impl<'a> Presenting<'a> {
             to_run,
             manifest,
             made_anew,
+            before_tools,
             comes,
             behind,
             removed,
@@ -610,6 +626,32 @@ impl<'a> Presenting<'a> {
         Ok(authored)
     }
 
+    /// Say how a changed lock comes back where its tool made another of it, and have
+    /// the index take one along that is another by nothing but its line ends.
+    fn compares_locks(&self, look: &mut Look) {
+        let dir = &self.project.at.0;
+        let mut others = look.before_tools.iter().filter(|stood| {
+            let now = std::fs::read(dir.join(native_relative(stood.lock)));
+            now.ok() != stood.text
+        });
+        let Some(first) = others.next() else {
+            return;
+        };
+        let kept = look.authored.kept_before_tools.take();
+        if first.was_changed || others.any(|stood| stood.was_changed) {
+            look.authored.told.extend(kept);
+        }
+        let checkout = self.vcs.open(dir);
+        let refreshed = checkout.and_then(|checkout| checkout.stage(Staging::Unchanged));
+        if let Err(why) = refreshed {
+            look.authored.told.push(format!(
+                "[warning] core: {}: files the install hooks rewrote without changing may read \
+                 as edited: {why:#}",
+                dir.display()
+            ));
+        }
+    }
+
     /// By now all is written: the one error to give is of a tool that failed where
     /// running it is what was asked for.
     fn tell(&self, look: Look, mode: SurfacingMode) -> anyhow::Result<Vec<SkippedEffect>> {
@@ -706,6 +748,15 @@ impl Site<'_> {
             // It may be a link, and what is wrong is best said by the one who reads it.
             _ => Manifest::from_path(&file),
         }
+    }
+
+    fn stand(&self, asking: &Snapshot<'_>, to_run: &[ToRun]) -> Vec<Stood> {
+        let stand = to_run.iter().map(|it| Stood {
+            lock: it.run.lock,
+            text: self.text_of(asking, it.run.lock),
+            was_changed: it.was_changed,
+        });
+        stand.collect()
     }
 
     fn text_of(&self, asking: &Snapshot<'_>, path: &str) -> Option<Vec<u8>> {
@@ -931,13 +982,11 @@ impl Site<'_> {
             let inputs = self.inputs(files, lock, authored);
             let moved = moved_inputs(&it.inputs, &inputs);
             if !moved.is_empty() {
-                authored.left.push(format!(
-                    "{}: {} changed while its tool ran, so {lock} may not follow from it: run \
-                     `{}`",
-                    it.integration,
-                    moved.join(", "),
-                    rwv_line(self.root, "materialize")
-                ));
+                let why = not_recorded(&self.at.0, lock, &moved);
+                authored.failed.push(Failed {
+                    integration: it.integration.clone(),
+                    why: IssueMessage::of_error(&why),
+                });
                 continue;
             }
             let digest = owned_digest(&text);

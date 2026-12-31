@@ -130,11 +130,11 @@ fn materialize_commits_the_strip_of_an_integration_disabled_by_hand() {
     assert_eq!(status(&w), "M rwv.toml", "{said}");
 }
 
-/// A strip of a file that also holds the operator's own uncommitted edit
-/// removes rwv's region, keeps the edit, and leaves the file for the
+/// Of a file that also holds the operator's own uncommitted edit, rwv's region goes
+/// from the commit as from the file, and the edit stays in the file, for the
 /// operator's commit.
 #[test]
-fn materialize_leaves_the_strip_of_a_file_holding_operator_edits_uncommitted() {
+fn materialize_strips_a_file_holding_operator_edits_and_leaves_these_uncommitted() {
     let w = weave();
     succeeded(&run(
         &w,
@@ -161,7 +161,7 @@ fn materialize_leaves_the_strip_of_a_file_holding_operator_edits_uncommitted() {
         kept.contains("editor.tabSize") && !kept.contains("rwv.generated"),
         "{said}\n{kept}"
     );
-    assert!(tracked(&w).contains(WORKSPACE_FILE), "{}", tracked(&w));
+    assert!(!tracked(&w).contains(WORKSPACE_FILE), "{}", tracked(&w));
     assert!(status(&w).contains(WORKSPACE_FILE), "{}", status(&w));
 }
 

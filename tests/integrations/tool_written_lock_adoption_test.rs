@@ -293,10 +293,10 @@ fn a_lock_changed_at_the_root_and_in_the_project_goes_on_from_the_root_and_the_o
     assert!(back.lines().eq(["# edited"]), "{back}");
 }
 
-/// A context verb never writes the project: it names the file and the repair,
-/// and the repair it names adopts it.
+/// Activate takes nothing into the project that it shows: it names the file and the
+/// repair, and says by its status that something is left. The repair adopts it.
 #[test]
-fn activate_reports_a_lock_written_past_its_link_and_doctor_fix_adopts_it() {
+fn activate_leaves_a_lock_written_past_its_link_and_doctor_fix_adopts_it() {
     let weave = Weave::new();
     weave.add_cargo_member();
     let recorded = weave.project_file("Cargo.lock").unwrap();
@@ -305,9 +305,9 @@ fn activate_reports_a_lock_written_past_its_link_and_doctor_fix_adopts_it() {
     let activate = weave.rwv(&["activate", "demo"]);
     let stderr = stderr_of(&activate);
 
-    assert!(activate.status.success(), "{stderr}");
+    assert_eq!(activate.status.code(), Some(3), "{stderr}");
     assert!(
-        stderr.contains("not yet taken into") && stderr.contains("rwv doctor --fix"),
+        stderr.contains("not yet taken into") && stderr.contains("rwv materialize"),
         "the verb must name the file and the repair: {stderr}"
     );
     assert_eq!(
@@ -315,16 +315,11 @@ fn activate_reports_a_lock_written_past_its_link_and_doctor_fix_adopts_it() {
         1,
         "named once, though the hooks ran between the two passes that read it: {stderr}"
     );
-    assert!(
-        stderr.contains("the generation is not recorded until"),
-        "the hook ran cargo over the root file, and must not attest the project copy \
-         beside it: {stderr}"
-    );
     assert!(weave.is_real_file("Cargo.lock"));
     assert_eq!(
         weave.project_file("Cargo.lock").as_deref(),
         Some(recorded.as_str()),
-        "a context verb must not write the project copy"
+        "activate must not write the copy of the project it shows"
     );
 
     let fix = weave.rwv(&["doctor", "--fix"]);
@@ -439,7 +434,7 @@ fn the_advised_command_adopts_a_lock_written_past_its_link_and_silences_the_noti
     weave.write_past_the_link("version = 4\n# regenerated\n");
 
     let notice = stderr_of(&weave.rwv(&["activate", "demo"]));
-    let advised = common::advised_command(&notice, "rwv doctor");
+    let advised = common::advised_command(&notice, "rwv materialize");
     let ran = run_advised_in(&weave, &advised);
 
     assert!(ran.status.success(), "`{advised}`: {}", stderr_of(&ran));
@@ -448,7 +443,9 @@ fn the_advised_command_adopts_a_lock_written_past_its_link_and_silences_the_noti
         Some("version = 4\n# regenerated\n")
     );
     assert!(weave.is_linked("Cargo.lock"));
-    let again = stderr_of(&weave.rwv(&["activate", "demo"]));
-    assert!(!again.contains("not yet taken into"), "{again}");
+    let again = weave.rwv(&["activate", "demo"]);
+    let said = stderr_of(&again);
+    assert_eq!(again.status.code(), Some(0), "{said}");
+    assert!(!said.contains("not yet taken into"), "{said}");
     assert_eq!(common::doctor_findings(&weave.ws), Vec::<String>::new());
 }

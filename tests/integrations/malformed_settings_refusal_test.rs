@@ -121,7 +121,7 @@ fn materialize_refuses_over_a_malformed_member_spec_and_changes_nothing() {
         "nothing may be forgotten:\n{out}"
     );
     assert!(
-        out.contains("nothing here was changed") && out.contains("include"),
+        out.contains("nothing was changed") && out.contains("include"),
         "the refusal names the field and that nothing moved:\n{out}"
     );
 

@@ -134,7 +134,7 @@ fn materialize_refuses_over_a_setting_of_the_wrong_type_for_every_key_of_every_i
             let out = format!("{stdout}\n{stderr}");
 
             let refused_naming_both = !ok
-                && out.contains("nothing here was changed")
+                && out.contains("nothing was changed")
                 && out.contains(&format!("{}: ", integration.name()))
                 && out.contains(&format!("`{key}`"));
             if !refused_naming_both {
@@ -199,9 +199,9 @@ fn a_go_work_whose_settings_do_not_parse_authors_nothing() {
 }
 
 /// docs/reference/doctor-findings.md, `malformed-settings`: "`rwv activate`
-/// withholds its install hooks", for every key of every integration.
+/// refuses and leaves the root as it is", for every key of every integration.
 #[test]
-fn activate_withholds_its_install_hooks_over_a_setting_of_the_wrong_type_for_every_key() {
+fn activate_refuses_over_a_setting_of_the_wrong_type_for_every_key_and_changes_nothing() {
     let mut failures = Vec::new();
 
     for integration in &builtin_integrations() {
@@ -212,13 +212,13 @@ fn activate_withholds_its_install_hooks_over_a_setting_of_the_wrong_type_for_eve
             let (ok, stdout, stderr) = rwv(&["activate", "app"], &ws);
             let out = format!("{stdout}\n{stderr}");
 
-            let withheld_naming_both = !ok
-                && out.contains("the install hooks were not run")
+            let refused_naming_both = !ok
+                && out.contains("nothing was changed")
                 && out.contains(&format!("{}: ", integration.name()))
                 && out.contains(&format!("`{key}`"));
-            if !withheld_naming_both {
+            if !refused_naming_both {
                 failures.push(format!(
-                    "{} `{key} = 7`: activate must withhold its hooks and name both; ok={ok}:\n{out}",
+                    "{} `{key} = 7`: activate must refuse and name both; ok={ok}:\n{out}",
                     integration.name()
                 ));
             }

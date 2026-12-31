@@ -234,9 +234,7 @@ impl Site<'_> {
             });
             let what = crate::whose::said::kept(&self.at.0, &kept);
             let name = self.restore_point(draft, &kept)?;
-            authored
-                .told
-                .extend(name.map(|name| self.kept_as(&name, what)));
+            authored.kept_before_tools = name.map(|name| self.kept_as(&name, what));
         }
         Ok(to_run)
     }

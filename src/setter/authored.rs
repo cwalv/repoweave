@@ -63,6 +63,9 @@ pub(crate) struct Authored {
     pub(crate) copies: BTreeMap<String, String>,
     /// The tools' files that nothing makes any more.
     pub(super) forgotten: Vec<String>,
+    /// The line that brings back the locks that were changed before their tools
+    /// run, said by a verb once one of them is another.
+    pub(crate) kept_before_tools: Option<String>,
     pub(crate) skipped: Vec<SkippedEffect>,
     pub(crate) failed: Vec<Failed>,
 }
@@ -133,8 +136,12 @@ impl ProjectAt<'_> {
         by_tools.extend(on_disk.by_tools());
         by_tools.retain(|_, integration| on_disk.goes_off(integration));
         let recorded = self.recorded(paths.iter().chain(by_tools.keys()))?;
+        for path in &per_weave {
+            let (store, line) = (self.store.clone(), format!("/{path}"));
+            draft.excludes(LineAt { store, line }, true);
+        }
         let sets = (&per_weave, &links, &recorded);
-        let mut from = self.own_of_each(asking, draft, on_disk, sets, &mut authored)?;
+        let mut from = self.own_of_each(asking, on_disk, sets, &mut authored)?;
         for path in paths.difference(&per_weave) {
             let texts = match links.contains(path) {
                 true => InEach {
@@ -245,7 +252,6 @@ impl ProjectAt<'_> {
     pub(super) fn own_of_each(
         &self,
         asking: &Snapshot<'_>,
-        draft: &mut Draft<Commit>,
         on_disk: &ProjectFiles<'_>,
         (per_weave, links, recorded): (
             &BTreeSet<String>,
@@ -257,8 +263,6 @@ impl ProjectAt<'_> {
         let mut from = BTreeMap::new();
         let mut below = self.below(per_weave)?;
         for path in per_weave {
-            let (store, line) = (self.store.clone(), format!("/{path}"));
-            draft.excludes(LineAt { store, line }, true);
             let was = &recorded[path];
             let is_tracked = was.committed.is_some() || was.next.is_some();
             let of_folder = below.remove(path).filter(|_| !links.contains(path));
@@ -303,14 +307,13 @@ impl ProjectAt<'_> {
     pub(super) fn leaves_to_each(
         &self,
         asking: &Snapshot<'_>,
-        draft: &mut Draft<Commit>,
         on_disk: &ProjectFiles<'_>,
         per_weave: &BTreeSet<String>,
         authored: &mut Authored,
     ) -> anyhow::Result<()> {
         let (links, recorded) = (self.links_among(per_weave)?, self.recorded(per_weave)?);
         let sets = (per_weave, &links, &recorded);
-        for (path, from) in self.own_of_each(asking, draft, on_disk, sets, authored)? {
+        for (path, from) in self.own_of_each(asking, on_disk, sets, authored)? {
             if from.committed.is_none() && from.staged.is_none() {
                 continue;
             }

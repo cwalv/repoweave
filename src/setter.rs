@@ -1053,6 +1053,8 @@ impl ProjectAt<'_> {
             }
             _ => Vec::new(),
         };
+        let kept = authored.kept_before_tools.take();
+        authored.told.extend(kept);
         let surfaced = links.map(|links| {
             let stays = links.left.into_iter();
             let stays = stays.map(|said| format!("core: surfacing: {said}"));

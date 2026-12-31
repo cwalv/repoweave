@@ -889,23 +889,7 @@ pub fn stamp_owned_generation(content: &[u8], inputs: ObservedInputs) -> anyhow:
     let (at_record, moved) = inputs.reread();
     let (dir, file_name) = (&inputs.project_dir, &inputs.generated);
     if !moved.is_empty() {
-        let listed = moved
-            .iter()
-            .map(|path| format!("\n  {path}"))
-            .collect::<String>();
-        crate::refuse!(
-            RefusalKind::DerivationInputsMoved,
-            "refusing to record {} as generated: {} input(s) it was derived \
-             from changed while it was being generated, so the record would \
-             attest a derivation that did not happen:{listed}\n\
-             Nothing was recorded. Re-run this command to derive the file from \
-             the inputs as they now stand — where what the generator left on \
-             disk differs from the last generation rwv accepted, it stops to \
-             ask which of the two to keep before regenerating.",
-            dir.join(crate::path_spelling::native_relative(file_name))
-                .display(),
-            moved.len()
-        );
+        return Err(not_recorded(dir, file_name, &moved));
     }
     edit_owned_digests(dir, |entries| {
         entries.insert(
@@ -969,6 +953,24 @@ impl ObservedInputs {
         let moved = moved_inputs(&self.at_observation, &now);
         (now, moved)
     }
+}
+
+/// That `file_name` in `dir` is not recorded as generated, since each of `moved`
+/// was changed while its tool ran.
+pub(crate) fn not_recorded(dir: &Path, file_name: &str, moved: &[String]) -> anyhow::Error {
+    let listed = moved.iter().map(|path| format!("\n  {path}"));
+    let refused = format!(
+        "refusing to record {} as generated: {} input(s) it was derived \
+         from changed while it was being generated, so the record would \
+         attest a derivation that did not happen:{}\n\
+         Nothing was recorded. Re-run this command to derive the file from \
+         the inputs as they now stand.",
+        dir.join(crate::path_spelling::native_relative(file_name))
+            .display(),
+        moved.len(),
+        listed.collect::<String>()
+    );
+    crate::refusal::refusal(RefusalKind::DerivationInputsMoved, refused)
 }
 
 /// The paths `before` and `after` disagree about, keyed on the union and
