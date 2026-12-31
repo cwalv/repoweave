@@ -727,6 +727,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn what_the_rules_leave_out_goes_back_in_the_index_alone() {
+        for conflict_too in [false, true] {
+            each(&Op::ALL, |weave, stage, op| {
+                let at = &stage.at.0;
+                let mut rules = vec!["/*", "!/comes", "!/goes", "!/first"];
+                if conflict_too {
+                    rules.push("!/both");
+                }
+                let set = ["sparse-checkout", "set", "--no-cone"];
+                git(at, &[&set[..], &rules].concat());
+                let state = || {
+                    let mut files = crate::writer::on_disk::sample::below(at);
+                    files.retain(|file| file.strip_prefix(at.join(".git")).is_err());
+                    (files, git(at, &["ls-files", "-s", "-v"]))
+                };
+                let before = state();
+                assert!(before.1.contains("S 100644"));
+                written(weave, &hands_over(weave, stage, op));
+                assert_ne!(state(), before, "{op:?}");
+                aborts(weave);
+                assert_eq!(state(), before, "{op:?}, {conflict_too}");
+                is_all_gone(weave, stage);
+            });
+        }
+    }
+
+    #[test]
     fn answers_are_noted_where_a_person_has_git_do_so_before_a_branch_goes_back() {
         each(&Op::ALL, |weave, stage, op| {
             let at = &stage.at.0;

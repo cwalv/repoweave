@@ -19,6 +19,10 @@ pub(super) mod tests {
         (op, Stopped::of(weave, is_linked))
     }
 
+    fn leaves_out(stage: &Stopped) -> bool {
+        git_ends(&stage.at.0, &["config", "--get", "core.sparseCheckout"])
+    }
+
     const TWO: &str = "led back two";
 
     fn both(weave: &Weave) -> [Stopped; 2] {
@@ -66,6 +70,7 @@ pub(super) mod tests {
             Side::From => assert!(stage.stop(weave).is_some(), "{at}"),
             _ => {
                 stage.is_as_before_the_start(weave, op, at);
+                assert_ne!(stage.at.0.join("goes").exists(), leaves_out(&stage), "{at}");
                 let git = |args: &[&str]| git(&stage.at.0, args);
                 let kept = git(&["for-each-ref", "--format=%(refname)", "refs/rwv/backup"]);
                 let has = |of: &str| git(&["show", &format!("{of}:both")]) == "half";
@@ -98,6 +103,26 @@ pub(super) mod tests {
                 assert!(stopped > 20, "{name}: {stopped} effects");
             }
         });
+    }
+
+    #[test]
+    fn a_sparse_checkout_led_back_and_killed_anywhere_leaves_out_what_it_did() {
+        for (n, (op, is_linked, name)) in all().enumerate() {
+            if n % 4 == 0 || n % 4 == 3 {
+                in_files(|template| {
+                    let stage = Stopped::of(template, is_linked);
+                    stage.branches();
+                    let set = ["sparse-checkout", "set", "--no-cone"];
+                    let rules = ["/*", "!/goes", "!/first"];
+                    git(&stage.at.0, &[&set[..], &rules].concat());
+                    stage.stops(op);
+                    stage.half_answered(op);
+                    assert!(leaves_out(&stage));
+                    let stopped = killed_everywhere(template, &name, Dies::Rwv);
+                    assert!(stopped > 20, "{name}: {stopped} effects");
+                });
+            }
+        }
     }
 
     #[test]
