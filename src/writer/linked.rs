@@ -832,10 +832,9 @@ mod tests {
         for of in ["linked", "deep/again"] {
             assert!(now.contains(&format!("/{of}\n")), "{now}");
         }
-        assert!(
-            !now.contains("locked") && !now.contains("prunable"),
-            "{now}"
-        );
+        // The one that somebody removed by hand is none of these.
+        let gone = now.matches("prunable").count();
+        assert!(!now.contains("locked") && gone == 1, "{now}");
         assert!(!weave.dir.join("leaves").exists());
         assert_eq!(undone(&weave), Vec::<String>::new());
         assert!(!weave.dir.join("seat/deep/again").exists());

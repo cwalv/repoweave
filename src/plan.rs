@@ -2918,7 +2918,8 @@ mod tests {
         for kind in Kind::ALL {
             let changes = weave.plan_of_all(&[*kind]).changes().to_vec();
             let back = reversed(changes.clone());
-            assert_ne!(back, changes);
+            // There is no other way for a record that goes.
+            assert_eq!(back == changes, *kind == Kind::Record);
             assert_eq!(back[0].thing(), changes.last().unwrap().thing());
             assert_eq!(reversed(back), changes);
         }

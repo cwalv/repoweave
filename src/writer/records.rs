@@ -12,14 +12,24 @@ use crate::whose::change::{CheckoutAt, StoreAt};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-/// The records that go for themselves, where `entry` went on.
-fn that_go(entry: &Entry) -> impl Iterator<Item = &OfRecord> {
-    let went_on = matches!(&entry.ended, Some(how) if how.way == Way::On);
-    let changes = entry.changes.iter().filter(move |_| went_on);
-    changes.filter_map(|change| match change {
+fn records(entry: &Entry) -> impl Iterator<Item = &OfRecord> {
+    entry.changes.iter().filter_map(|change| match change {
         Change::Record(it) => Some(it),
         _ => None,
     })
+}
+
+/// Those that go for themselves, where `entry` went on.
+fn that_go(entry: &Entry) -> impl Iterator<Item = &OfRecord> {
+    let went_on = matches!(&entry.ended, Some(how) if how.way == Way::On);
+    records(entry).filter(move |_| went_on)
+}
+
+/// Where the checkouts of `entry`'s records stood, as long as nothing is there again:
+/// nobody works on the branch that such a record still has.
+pub(super) fn still_gone(entry: &Entry) -> impl Iterator<Item = CheckoutAt> + '_ {
+    let gone = records(entry).filter(|it| !is_back(it));
+    gone.map(|it| it.at.clone())
 }
 
 fn is_back(it: &OfRecord) -> bool {
@@ -202,6 +212,16 @@ mod tests {
         let went = write(&weave, &first, |_| {});
         assert!(matches!(went, Err(NotWritten::Moved(_))), "{went:?}");
         assert!(has_a_record(&weave));
+
+        std::fs::rename(&side, &away).unwrap();
+        let went = write(&weave, &plan(&weave, "side"), |what| {
+            if what == "write the entry" {
+                comes_back(&side);
+            }
+        });
+        let why = went.unwrap_err().to_string();
+        assert!(why.contains("is in use in"), "{why}");
+        assert!(has_a_record(&weave) && weave.stands("b", "refs/heads/side").is_some());
 
         std::fs::rename(&side, &away).unwrap();
         let ended = write(&weave, &plan(&weave, "side"), |what| {

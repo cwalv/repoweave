@@ -1849,7 +1849,7 @@ impl Run<'_, '_> {
         standing: Vec<Stands>,
     ) -> Result<Vec<Became>, String> {
         let mut told = vec![Became::AlreadySo; standing.len()];
-        let steps = self.steps(&doing.entry.pieces(), way, standing, &mut told)?;
+        let steps = self.steps(&doing.entry, way, standing, &mut told)?;
         let mut prepared = Vec::new();
         let went = self.carry_out(doing, way, steps, &mut prepared, &mut told);
         for refs in prepared {
@@ -1861,11 +1861,12 @@ impl Run<'_, '_> {
     /// What is still to be done, or why this way is closed.
     fn steps(
         &self,
-        pieces: &[Piece],
+        entry: &Entry,
         way: Way,
         standing: Vec<Stands>,
         told: &mut [Became],
     ) -> Result<Steps, String> {
+        let pieces = &entry.pieces()[..];
         let moved = pieces
             .iter()
             .zip(&standing)
@@ -1945,6 +1946,7 @@ impl Run<'_, '_> {
                 steps.linked.extend(self.recorded_elsewhere(it));
             }
         }
+        steps.linked.extend(records::still_gone(entry));
         let turning = steps.turns.iter().map(|turn| turn.at.clone());
         steps.linked.extend(turning);
         // One that is made has no other name yet that a checkout could be on.
@@ -3272,7 +3274,10 @@ mod tests {
                 .write(&plan, &weave.typed("write"))
                 .this;
             mode_of(&entries, 0o755);
-            all_are(&weave, plan.changes(), &Side::To);
+            // A record goes once the entry says that it has ended.
+            let at_once = plan.changes().iter();
+            let at_once = at_once.filter(|it| goes || !matches!(it, Change::Record(_)));
+            all_are(&weave, &at_once.cloned().collect::<Vec<_>>(), &Side::To);
             let when = format!("kept: {keeps}, removed: {goes}: {went:?}");
             assert_eq!(weave.entry_files().is_empty(), goes, "{when}");
             match went {
@@ -3825,7 +3830,7 @@ mod tests {
         let of_linked = weave.branch("b", "linked");
         // Of these an undo leaves what somebody changed, and names it.
         let is_apart = |change: &&Change| match change {
-            Change::Clone(_) | Change::Linked(_) | Change::Bits(_) => true,
+            Change::Clone(_) | Change::Linked(_) | Change::Record(_) | Change::Bits(_) => true,
             Change::Ref(it) => it.at == of_linked,
             _ => false,
         };
