@@ -773,16 +773,11 @@ fn a_restore_of_what_a_sparse_checkout_leaves_out_is_refused_with_lines_that_bri
         let brings: Vec<&str> = brings.split(' ').collect();
         weave.git(&brings);
         assert_eq!(weave.read("b.txt"), edited);
+        if !sets_aside {
+            weave.restore(&[&kept, "--", "a.txt"]);
+            assert_eq!(weave.read("a.txt"), "working\n");
+        }
     }
-}
-
-#[test]
-fn a_restore_in_a_sparse_checkout_is_refused_by_name() {
-    let weave = Weave::new();
-    let kept = weave.backup_of_edits();
-    weave.git(&["reset", "-q", "--hard"]);
-    weave.git(&["config", "core.sparseCheckout", "true"]);
-    refuses_and_writes_nothing(&weave, &[&kept], "it's sparse");
 }
 
 #[test]

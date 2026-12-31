@@ -19,6 +19,7 @@ use crate::vcs::{
     LeftWhy, NamedPath, NotCompared, OnDisk, Refusal, RestorePointMark, Stands, StoreId, ToRestore,
     Tracked, VcsError, Version, WholeAt, Why,
 };
+use crate::whose::change::CheckoutAt;
 use crate::workspace::quoted;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -756,34 +757,6 @@ fn is_of_a_carry_that_kept(dir: &Path, name: &BackupName) -> Result<bool, VcsErr
     Ok(matches!(intent, Some(Intent::Carry(carry)) if carry.backup.name == name.as_str()))
 }
 
-/// Those of `paths` that a sparse checkout at `dir` leaves out, and where nothing stands.
-fn left_out(dir: &Path, paths: &BTreeSet<TreePath>) -> Result<Vec<TreePath>, VcsError> {
-    let rules = super::topology::of(dir)?.git_dir.clone();
-    if paths.is_empty() || !rules.join("info").join("sparse-checkout").exists() {
-        return Ok(Vec::new());
-    }
-    let sparse = [
-        "config",
-        "--type=bool",
-        "--default=false",
-        "--get",
-        "core.sparseCheckout",
-    ];
-    if GitVcs::run_bytes_in(&sparse, dir, &[], &[])?.trim_ascii() != b"true" {
-        return Ok(Vec::new());
-    }
-    let mut asked = Vec::new();
-    for path in paths {
-        asked.extend_from_slice(path.as_bytes());
-        asked.push(0);
-    }
-    let rules = ["sparse-checkout", "check-rules", "-z"];
-    let inside = GitVcs::run_bytes_in(&rules, dir, &asked, &[])?;
-    let inside: BTreeSet<TreePath> = inside.split(|b| *b == 0).map(TreePath::of_bytes).collect();
-    let out = paths.difference(&inside).filter(|path| is_free(dir, path));
-    Ok(out.cloned().collect())
-}
-
 fn is_free(dir: &Path, path: &TreePath) -> bool {
     let on_disk = path.on_disk();
     on_disk.is_ok_and(|path| dir.join(path).symlink_metadata().is_err())
@@ -922,7 +895,9 @@ pub(super) fn to_restore(
     }
     out_of_its_way(dir, &now, &comes, if writes_files { named } else { &[] })?;
     if let BackupRestore::Paths { .. } = what {
-        for path in left_out(dir, &changed_between(&now, &comes))? {
+        let changed = changed_between(&now, &comes);
+        let left_out = GitVcs.left_out(&CheckoutAt(dir.to_path_buf()), &changed)?;
+        for path in left_out.into_iter().filter(|path| is_free(dir, path)) {
             if writes_files && !comes.files.contains_key(&path) {
                 put(&mut comes.files, &path, now.files.get(&path));
                 put(&mut comes.recs, &path, now.recs.get(&path));
