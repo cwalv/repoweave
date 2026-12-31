@@ -92,3 +92,175 @@ impl Run<'_, '_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::plan::{planned, Draft, Plan, Planned};
+    use crate::vcs::CommitId;
+    use crate::whose::change::{CheckoutAt, RootAt};
+    use crate::writer::effects::Watch;
+    use crate::writer::on_disk::sample::{git, made, Weave};
+    use crate::writer::{Ended, NotWritten, Outcome};
+    use std::path::{Path, PathBuf};
+
+    /// A checkout of "b" at `at` with something staged, whose folder lies elsewhere now.
+    fn removed(weave: &Weave, at: &str, is_staged: bool) -> PathBuf {
+        let at = weave.dir.join(at);
+        let args = ["worktree", "add", "-q", "-b", "side"];
+        let args = [&args[..], &[at.to_str().unwrap(), "refs/x/two"]].concat();
+        git(&weave.dir.join("b"), &args);
+        if is_staged {
+            std::fs::write(at.join("staged"), "only there").unwrap();
+            git(&at, &["add", "staged"]);
+        }
+        let away = weave.dir.join("away");
+        std::fs::rename(&at, &away).unwrap();
+        away
+    }
+
+    fn goes(weave: &Weave, at: &str, draft: &mut Draft<CommitId>) {
+        let at = CheckoutAt(weave.dir.join(at));
+        let now = weave.writer().snapshot();
+        let goes = now.record_that_goes(&at, &weave.store("b")).unwrap();
+        draft.takes_record_away(goes);
+        draft.moves(weave.branch("b", "side"), None);
+    }
+
+    fn plan(weave: &Weave, at: &str) -> Plan {
+        weave.plan(|draft| goes(weave, at, draft))
+    }
+
+    struct Before<F: Fn(&str)>(F);
+
+    impl<F: Fn(&str)> Watch for Before<F> {
+        fn before(&self, _: usize, what: &str, _: &[u32]) {
+            (self.0)(what);
+        }
+
+        fn after(&self, _: usize) {}
+    }
+
+    fn write(weave: &Weave, plan: &Plan, deed: impl Fn(&str)) -> Outcome<Option<Ended>> {
+        let watch = Before(deed);
+        let writer = weave.watched(&watch);
+        writer.write(plan, &weave.typed("write")).this
+    }
+
+    fn has_a_record(weave: &Weave) -> bool {
+        let list = ["worktree", "list", "--porcelain"];
+        let list = git(&weave.dir.join("b"), &list);
+        list.contains("branch refs/heads/side") || list.contains("/side\n")
+    }
+
+    fn points(weave: &Weave) -> String {
+        let points = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup"];
+        git(&weave.dir.join("b"), &points)
+    }
+
+    #[test]
+    fn a_record_goes_with_its_branch_and_only_what_nothing_else_leads_to_is_kept() {
+        for is_staged in [true, false] {
+            let (_dir, weave) = made();
+            removed(&weave, "side", is_staged);
+            assert_eq!(points(&weave), "");
+            let plan = plan(&weave, "side");
+            let named: Vec<String> = plan.left().iter().map(ToString::to_string).collect();
+            assert_eq!(named.len(), usize::from(is_staged), "{named:?}");
+            let ended = write(&weave, &plan, |_| {}).unwrap().unwrap();
+            assert_eq!(ended.left, []);
+            assert!(!has_a_record(&weave));
+            assert_eq!(weave.stands("b", "refs/heads/side"), None);
+            assert_eq!(points(&weave).is_empty(), !is_staged);
+            if is_staged {
+                let points = git(
+                    &weave.dir.join("b"),
+                    &["rev-list", "--objects", "--glob=refs/rwv/backup"],
+                );
+                assert!(points.contains(" staged"), "{points}");
+            }
+
+            let id = weave.store("a");
+            let entry = weave.writer().finished(&id).unwrap().remove(0).unwrap();
+            let back = weave.writer().taking_back(&entry).unwrap();
+            let why: Vec<String> = back.left().iter().map(ToString::to_string).collect();
+            assert!(why[0].contains("nothing to bring back"), "{why:?}");
+            write(&weave, &back, |_| {}).unwrap();
+            assert!(weave.stands("b", "refs/heads/side").is_some());
+            assert!(!has_a_record(&weave));
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        }
+    }
+
+    #[test]
+    fn a_checkout_whose_folder_comes_back_keeps_its_record() {
+        let (_dir, weave) = made();
+        let away = removed(&weave, "side", true);
+        let side = weave.dir.join("side");
+        let comes_back = |at: &Path| std::fs::rename(&away, at).unwrap();
+        let first = plan(&weave, "side");
+        comes_back(&side);
+        let went = write(&weave, &first, |_| {});
+        assert!(matches!(went, Err(NotWritten::Moved(_))), "{went:?}");
+        assert!(has_a_record(&weave));
+
+        std::fs::rename(&side, &away).unwrap();
+        let ended = write(&weave, &plan(&weave, "side"), |what| {
+            if what == "move the refs" {
+                comes_back(&side);
+            }
+        });
+        let ended = ended.unwrap().unwrap();
+        let [stays] = &ended.left[..] else {
+            panic!("{ended:?}");
+        };
+        assert!(stays.why.contains("is there again"), "{stays}");
+        assert_eq!(std::fs::read(side.join("staged")).unwrap(), b"only there");
+        assert_eq!(
+            git(&side, &["diff", "--cached", "--name-only", "refs/x/two"]),
+            "staged"
+        );
+    }
+
+    #[test]
+    fn a_record_that_is_none_or_that_git_is_to_keep_is_refused() {
+        let (_dir, weave) = made();
+        let away = removed(&weave, "side", false);
+        let why = |at: &str| {
+            let planned = planned(&weave.writer().snapshot(), &|_, mut draft| {
+                goes(&weave, at, &mut draft);
+                Ok(Planned::Plan(draft))
+            });
+            match planned.unwrap() {
+                Planned::Refused(why) => why,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert!(why("nowhere").contains("has no record of a checkout at"));
+        let side = weave.dir.join("side");
+        let b = weave.dir.join("b");
+        git(&b, &["worktree", "lock", side.to_str().unwrap()]);
+        assert!(why("side").contains("it's locked"), "{}", why("side"));
+        git(&b, &["worktree", "unlock", side.to_str().unwrap()]);
+        std::fs::rename(away, &side).unwrap();
+        assert!(why("side").contains("a checkout is at"), "{}", why("side"));
+    }
+
+    /// What was above it may have gone with it, or not.
+    #[test]
+    fn a_root_goes_whose_checkout_somebody_removed_by_hand() {
+        for stays in ["", "of-hand", "of-hand/github", "of-hand/github/one"] {
+            let (_dir, weave) = made();
+            removed(&weave, "of-hand/github/one/side", true);
+            let root = weave.dir.join("of-hand");
+            std::fs::remove_dir_all(&root).unwrap();
+            std::fs::create_dir_all(weave.dir.join(stays)).unwrap();
+            let plan = weave.plan(|draft| {
+                goes(&weave, "of-hand/github/one/side", draft);
+                draft.takes_root_away(RootAt(root.clone()));
+            });
+            let ended = write(&weave, &plan, |_| {}).unwrap().unwrap();
+            assert_eq!(ended.left, [], "{stays}");
+            assert!(!root.exists() && !has_a_record(&weave), "{stays}");
+        }
+    }
+}
