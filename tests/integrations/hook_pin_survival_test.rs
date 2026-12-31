@@ -24,7 +24,7 @@ use std::path::Path;
 
 use crate::common;
 
-use repoweave::activate::{surface_symlinks, SurfacingMode};
+use repoweave::activate::surface_symlinks;
 use repoweave::git::git_vcs;
 use repoweave::integration::{Integration, IntegrationContextBase};
 use repoweave::integrations::{CargoWorkspace, NpmWorkspaces, UvWorkspace};
@@ -45,14 +45,7 @@ fn write_file(root: &Path, rel: &str, content: &str) {
 /// The weave root as activation leaves it for the hooks: the project's files
 /// surfaced there, so a tool run at the root reads and writes them.
 fn surface(root: &Path, project: &ProjectName, manifest: &Manifest) {
-    surface_symlinks(
-        git_vcs().as_ref(),
-        root,
-        project,
-        manifest,
-        SurfacingMode::Select,
-    )
-    .unwrap();
+    surface_symlinks(git_vcs().as_ref(), root, project, manifest).unwrap();
 }
 
 fn make_manifest(repos: &[(&str, Role)]) -> Manifest {

@@ -72,15 +72,15 @@ impl Turn {
     }
 }
 
-/// A project's folder in a workspace, and the store of its repository, whatever
-/// is committed there.
+/// A project's folder in a workspace, whatever is committed there.
 pub(crate) struct Site<'a> {
     pub(crate) root: &'a Path,
     pub(crate) project: &'a ProjectName,
     pub(crate) vcs: &'a dyn Vcs,
     pub(crate) keeps: &'a dyn KeepsTexts,
     pub(crate) at: CheckoutAt,
-    pub(crate) store: StoreAt,
+    /// `None` where it is in no repository.
+    store: Option<StoreAt>,
     seen: OnceCell<Arc<CheckoutView>>,
     /// The restore point of all that stands here, once the draft makes one.
     kept: OnceCell<Option<BackupName>>,
@@ -89,6 +89,7 @@ pub(crate) struct Site<'a> {
 /// The project's checkout, and the commit that `head` leads to.
 pub(crate) struct ProjectAt<'a> {
     site: Site<'a>,
+    pub(crate) store: StoreAt,
     pub(crate) files: &'a dyn ReadsCheckouts,
     pub(crate) views: Rc<Views>,
     pub(crate) head: HeadAt,
@@ -125,7 +126,7 @@ impl<'a> Site<'a> {
         (vcs, keeps): (&'a dyn Vcs, &'a dyn KeepsTexts),
         (root, project): (&'a Path, &'a ProjectName),
         at: CheckoutAt,
-        store: StoreAt,
+        store: Option<StoreAt>,
     ) -> Self {
         Self {
             root,
@@ -145,7 +146,7 @@ impl<'a> Site<'a> {
 
     /// Have the draft make a restore point that holds `what`: of all that stands
     /// here, once, or of the generated files alone where it is nothing else.
-    /// `None` where nothing differs from the commit.
+    /// `None` where nothing differs from the commit, or there is no repository.
     pub(crate) fn restore_point(
         &self,
         draft: &mut Draft<Commit>,
@@ -154,12 +155,15 @@ impl<'a> Site<'a> {
         if let Some(kept) = self.kept.get() {
             return Ok(kept.clone());
         }
+        let Some(store) = &self.store else {
+            return Ok(None);
+        };
         let seen = match self.seen.get() {
             Some(seen) => Arc::clone(seen),
             None => Views::new().checkout(self.vcs, &self.at.0)?,
         };
         let seen = self.seen.get_or_init(|| seen);
-        let at = (&self.at, &self.store);
+        let at = (&self.at, store);
         let kept = restore_point_of(draft, self.keeps, at, seen, what)?;
         Ok(match generated_alone(what) {
             Some(_) => kept,
@@ -179,8 +183,9 @@ impl<'a> Site<'a> {
     }
 
     pub(super) fn excludes(&self, draft: &mut Draft<Commit>, line: String) {
-        let store = self.store.clone();
-        draft.excludes(LineAt { store, line }, true);
+        if let Some(store) = self.store.clone() {
+            draft.excludes(LineAt { store, line }, true);
+        }
     }
 
     pub(super) fn text_of(&self, asking: &Snapshot<'_>, path: &str) -> Option<Vec<u8>> {
@@ -236,8 +241,14 @@ impl<'a> ProjectAt<'a> {
             (Some(Commit::There(tip)), Some(stands)) if tip == *stands => Ok(Self {
                 site: Site {
                     seen: Arc::clone(&seen).into(),
-                    ..Site::new((vcs, keeps), (root, project), at.clone(), store.clone())
+                    ..Site::new(
+                        (vcs, keeps),
+                        (root, project),
+                        at.clone(),
+                        Some(store.clone()),
+                    )
                 },
+                store: store.clone(),
                 files,
                 in_tip: files.all(store, &Files::Of(tip.clone()))?,
                 views,

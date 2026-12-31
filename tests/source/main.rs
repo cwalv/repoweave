@@ -95,7 +95,6 @@ mod savepoint_key_compile_fail_test;
 mod savepoint_refs_have_one_owner_test;
 mod seam_surface_test;
 mod segment_escape_one_owner_test;
-mod selection_witness_seal_test;
 mod skip_report_visibility_test;
 mod source_classification_single_read_test;
 mod spawned_cargo_cache_server_test;

@@ -452,23 +452,6 @@ pub struct HookRun {
     pub ran: BTreeSet<String>,
 }
 
-/// Run [`Integration::fit_to_host`] for each enabled integration, collecting a
-/// failure as an issue so the remaining integrations still run.
-pub fn run_host_fits(
-    integrations: &[&dyn Integration],
-    manifest: &Manifest,
-    ctx_base: &IntegrationContextBase,
-    instead: &dyn Fn(&dyn Integration) -> Option<Acted>,
-) -> Vec<Issue> {
-    for_each_enabled(integrations, manifest, |integration, config| {
-        let ctx = ctx_base.build_context(config, manifest);
-        instead(integration)
-            .unwrap_or_else(|| integration.fit_to_host(&ctx).map(|()| Vec::new()))
-            .map_err(|e| e.context("fitting to this host failed"))?;
-        Ok(Vec::new())
-    })
-}
-
 /// [`Integration::per_weave_files`] of each enabled integration.
 pub fn per_weave_files(
     integrations: &[&dyn Integration],

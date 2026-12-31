@@ -512,10 +512,6 @@ pub fn read_owned_digests_for_edit(
     read_owned_digests(claim.dir.as_path())
 }
 
-fn unreadable_ledger_for_edit(claim: &LedgerClaim) -> Option<LedgerFault> {
-    unreadable_ledger(claim.dir.as_path())
-}
-
 /// Whether a ledger edit changed the map, and so whether the whole-file write
 /// happens at all.
 enum LedgerEdit {
@@ -1337,55 +1333,6 @@ pub(crate) fn ledger_anew(
     Ok(Some((fault, text)))
 }
 
-/// Replace `dir`'s ledger with an empty one when what is there cannot be read
-/// as a ledger, returning the fault that made it unreadable — or `None` when it
-/// reads and nothing was written.
-///
-/// This discards no attestation, because an unreadable ledger holds none that
-/// anything can reach: the read every caller in this module goes through maps
-/// corruption to the empty map already. What the empty record changes is that
-/// the state those callers were computing is now on disk, where
-/// [`unreadable_ledger`] can see the fault has gone. It is the recovery
-/// [`stamp_owned_digest`] performs as a side effect of stamping, for the
-/// callers that have nothing to stamp.
-///
-/// Two reads, and the second is the deciding one: the first is an unclaimed
-/// fast path so a healthy ledger never touches the claim, and by the time the
-/// exclusion is held a peer's stamp may already have rewritten the file. A
-/// ledger a newer rwv wrote refuses instead.
-///
-/// `own` is what the new one says of rwv's own writes.
-pub(crate) fn reset_unreadable_ledger(
-    dir: &Path,
-    own: impl FnOnce() -> anyhow::Result<OwnTexts>,
-) -> anyhow::Result<Option<LedgerFault>> {
-    match unreadable_ledger(dir) {
-        None => return Ok(None),
-        Some(fault) if fault.newer || fault.earlier.is_some() => {
-            return Err(unreadable_refusal(dir, &fault))
-        }
-        Some(_) => {}
-    }
-    LedgerClaim::hold(dir, |claim| {
-        let fault_under_claim = unreadable_ledger_for_edit(claim);
-        match &fault_under_claim {
-            Some(fault) if fault.newer || fault.earlier.is_some() => {
-                return Err(unreadable_refusal(dir, fault))
-            }
-            Some(_) => {
-                let last_wrote = own()?;
-                let ledger = Ledger {
-                    last_wrote,
-                    ..Ledger::default()
-                };
-                write_owned_digests(claim, &ledger)?
-            }
-            None => {}
-        }
-        Ok(fault_under_claim)
-    })
-}
-
 /// The attested files of a project directory as rwv's install hooks found
 /// them, so that what the hooks write to one is recorded as the generation it
 /// is: an install hook is rwv running an ecosystem tool over derived state rwv
@@ -1707,7 +1654,7 @@ mod tests {
         refused(stamp_owned_digest(tmp.path(), "Cargo.lock", b"x").unwrap_err());
         refused(surfaced_links(tmp.path()).unwrap_err());
         assert!(unreadable_ledger(tmp.path()).is_some_and(|fault| fault.newer));
-        refused(reset_unreadable_ledger(tmp.path(), || Ok(OwnTexts::default())).unwrap_err());
+        refused(ledger_anew(tmp.path(), || Ok(OwnTexts::default())).unwrap_err());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
     }
 
@@ -1719,7 +1666,7 @@ mod tests {
         std::fs::write(&path, flat).unwrap();
         assert!(unreadable_ledger(tmp.path())
             .is_some_and(|fault| !fault.newer && fault.earlier.is_some()));
-        let refused = reset_unreadable_ledger(tmp.path(), || Ok(OwnTexts::default())).unwrap_err();
+        let refused = ledger_anew(tmp.path(), || Ok(OwnTexts::default())).unwrap_err();
         assert_eq!(
             crate::refusal::kind_of(&refused),
             Some(RefusalKind::Unmigrated),
@@ -1748,11 +1695,8 @@ mod tests {
         refused(stamp_owned_digest(tmp.path(), "Cargo.lock", b"x").unwrap_err());
         refused(surfaced_links(tmp.path()).unwrap_err());
         assert!(unreadable_ledger(tmp.path()).is_some());
-        assert!(
-            reset_unreadable_ledger(tmp.path(), || Ok(OwnTexts::default()))
-                .unwrap()
-                .is_some()
-        );
+        let anew = ledger_anew(tmp.path(), || Ok(OwnTexts::default())).unwrap();
+        std::fs::write(tmp.path().join(OWNED_DIGESTS_FILE), anew.unwrap().1).unwrap();
         assert_eq!(unreadable_ledger(tmp.path()), None);
         stamp_owned_digest(tmp.path(), "Cargo.lock", b"x").unwrap();
         assert_eq!(

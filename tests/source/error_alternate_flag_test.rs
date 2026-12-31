@@ -45,22 +45,13 @@ struct Exception {
     reason: &'static str,
 }
 
-const EXCEPTIONS: &[Exception] = &[
-    Exception {
-        file: "check.rs",
-        function: "into_text_issue",
-        count: 12,
-        reason: "each `error` is a `String` field of a `CheckViolation`, rendered from \
+const EXCEPTIONS: &[Exception] = &[Exception {
+    file: "check.rs",
+    function: "into_text_issue",
+    count: 12,
+    reason: "each `error` is a `String` field of a `CheckViolation`, rendered from \
                  the error where the violation was built",
-    },
-    Exception {
-        file: "activate.rs",
-        function: "rebuild_unreadable_ledger",
-        count: 1,
-        reason: "`error` is the `String` `reset_unreadable_ledger` returns, already \
-                 rendered",
-    },
-];
+}];
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Finding {

@@ -29,7 +29,7 @@ use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::parts::ProjectFiles;
 use crate::whose::{regions, turned_off};
 use crate::workspace::{
-    active_project_at, active_project_text, project_dir, rwv_line, WeaveRoot, WorkspaceSession,
+    active_project_at, project_dir, rwv_line, PrimaryIdentity, WeaveRoot, WorkspaceSession,
 };
 use crate::writer::Typed;
 use anyhow::Context;
@@ -42,6 +42,8 @@ pub(crate) struct Presenting<'a> {
     root: &'a Path,
     vcs: Box<dyn Vcs>,
     project: Placed,
+    /// The root, where it is to show the project from now on.
+    selects: Option<&'a PrimaryIdentity>,
     /// The project that is shown, where its tools left files of its own there.
     leaves: Option<Placed>,
 }
@@ -49,16 +51,16 @@ pub(crate) struct Presenting<'a> {
 struct Placed {
     name: ProjectName,
     at: CheckoutAt,
-    store: StoreAt,
+    /// `None` where it is in no repository.
+    store: Option<StoreAt>,
 }
 
 impl Placed {
-    /// `None` where it is in no repository.
-    fn of(root: &Path, name: &ProjectName) -> Option<Self> {
+    fn of(root: &Path, name: &ProjectName) -> Self {
         let at = CheckoutAt(project_dir(root, name));
-        let store = StoreAt(crate::git::store_on_disk(&at.0)?);
+        let store = crate::git::store_on_disk(&at.0).map(StoreAt);
         let name = name.clone();
-        Some(Self { name, at, store })
+        Self { name, at, store }
     }
 
     fn site<'a>(&'a self, vcs: &'a dyn Vcs, root: &'a Path) -> Site<'a> {
@@ -104,31 +106,30 @@ struct Home {
 type Looks<'l> = dyn Fn(&Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<Look> + 'l;
 
 impl<'a> Presenting<'a> {
-    /// `project` where `root` shows it already, `None` where it is in no repository.
-    pub(crate) fn shown_at(root: &'a Path, project: &ProjectName) -> Option<Self> {
-        Some(Self {
+    /// `project` where `root` shows it already.
+    pub(crate) fn shown_at(root: &'a Path, project: &ProjectName) -> Self {
+        Self {
             root,
             vcs: crate::vcs::project_vcs(),
-            project: Placed::of(root, project)?,
+            project: Placed::of(root, project),
+            selects: None,
             leaves: None,
-        })
+        }
     }
 
-    /// `project` in the place of the one that `root` shows, `None` where one of the
-    /// two is in no repository.
-    pub(crate) fn next_at(root: &'a Path, project: &ProjectName) -> anyhow::Result<Option<Self>> {
-        let Some(mut presenting) = Self::shown_at(root, project) else {
-            return Ok(None);
-        };
+    /// `project` in the place of the one that `primary` shows.
+    pub(crate) fn next_at(
+        primary: &'a PrimaryIdentity,
+        project: &ProjectName,
+    ) -> anyhow::Result<Self> {
+        let root = primary.root();
+        let mut presenting = Self::shown_at(root, project);
+        presenting.selects = Some(primary);
         if let Some(shown) = crate::shared_members::outgoing(root, project) {
-            if !left_by_tools(root, &shown)?.is_empty() {
-                presenting.leaves = Placed::of(root, &shown);
-                if presenting.leaves.is_none() {
-                    return Ok(None);
-                }
-            }
+            let has_left = !left_by_tools(root, &shown)?.is_empty();
+            presenting.leaves = has_left.then(|| Placed::of(root, &shown));
         }
-        Ok(Some(presenting))
+        Ok(presenting)
     }
 
     /// Have the root show the project, and its tools run where nothing says why
@@ -240,7 +241,7 @@ impl<'a> Presenting<'a> {
             verb: verb.to_owned(),
             args,
             workspace: self.root.to_path_buf(),
-            kept_in: Some(self.project.store.clone()),
+            kept_in: self.project.store.clone(),
             takes_back: None,
             goes_on_from: None,
         }
@@ -326,8 +327,9 @@ impl<'a> Presenting<'a> {
         for path in home.iter().filter(|path| !links.turns.contains_key(*path)) {
             draft.writes(LinksToBe::place(self.root, path), None);
         }
-        let shown = Content::Text(Bytes(active_project_text(&self.project.name)));
-        draft.writes(active_project_at(self.root), Some(shown));
+        if let Some(primary) = self.selects {
+            primary.selects(draft, &self.project.name);
+        }
         let runs = (tools, None);
         let to_run = site.runs_tools(asking, draft, files, runs, &links, &mut authored)?;
         site.notes(asking, draft, files, &authored, Some(&links.recorded))?;
@@ -361,20 +363,16 @@ impl<'a> Presenting<'a> {
         let is_tracked = !site.tracked_of(&each_weaves)?.is_empty();
         authored.off = self.goes_off(asking, draft, session, &manifest, &mut authored)?;
         let has_a_commit = is_tracked || !authored.off.goes.is_empty();
-        let project = has_a_commit.then(|| {
+        let store = self.project.store.as_ref().filter(|_| has_a_commit);
+        let project = store.map(|store| {
             let of = (self.root, name);
-            ProjectAt::open(
-                (vcs, site.keeps),
-                asking,
-                Rc::default(),
-                of,
-                (&site.at, &site.store),
-                true,
-            )
+            let at = (&site.at, store);
+            ProjectAt::open((vcs, site.keeps), asking, Rc::default(), of, at, true)
         });
         let project = project.transpose()?;
-        if let Some(project) = &project {
-            project.strips(asking, files, &mut authored)?;
+        match &project {
+            Some(project) => project.strips(asking, files, &mut authored)?,
+            None => site.strips_files(asking, files, &mut authored)?,
         }
         let mut fits = site.fits_to_host(asking, files, &each_weaves, &mut authored)?;
         let (mut comes, mut behind) = (Comes::Nothing, DriftReading::default());
@@ -384,6 +382,9 @@ impl<'a> Presenting<'a> {
             fits.retain(|path, _| turns.iter().all(|turn| turn.path != *path));
             comes = project.turns(draft, turns, &authored.below, message(&authored))?;
             behind = project.behind.clone();
+        } else {
+            let turns = std::mem::take(&mut authored.turns).into_iter();
+            fits.extend(turns.map(|turn| (turn.path, turn.to.file)));
         }
         site.writes_each(draft, fits);
         let (links, mut home) =
@@ -721,7 +722,7 @@ impl Site<'_> {
 
     /// Those of `each_weaves` that a commit has or is to have.
     fn tracked_of(&self, each_weaves: &BTreeSet<String>) -> anyhow::Result<Vec<String>> {
-        if each_weaves.is_empty() {
+        if each_weaves.is_empty() || crate::git::store_on_disk(&self.at.0).is_none() {
             return Ok(Vec::new());
         }
         let tracked = Views::new().tracked(self.vcs, &self.at.0)?;
@@ -989,7 +990,8 @@ mod tests {
                 crate::integration_settings::run_set_enabled(code, true, &ctx, opts).unwrap();
             }
             let demo = weave.root.join("projects/demo");
-            weave.shows("demo").select(None, false).map(drop).unwrap();
+            let primary = &weave.primary();
+            weave.shows(primary, "demo").select(None, false).unwrap();
             assert!(demo.join(EACH_WEAVES).is_file() && demo.join(OFF).is_file());
             git(&demo, &["add", "-f", "."]);
             git(&demo, &["commit", "-q", "-m", "all of it"]);
@@ -1012,15 +1014,22 @@ mod tests {
 
         fn with_other_shown(self) -> Self {
             let no_tools = Some(SkipReason::NoMaterialize);
-            self.shows("other").select(no_tools, false).unwrap();
+            let primary = &self.primary();
+            self.shows(primary, "other")
+                .select(no_tools, false)
+                .unwrap();
             std::fs::remove_file(self.root.join("Cargo.lock")).unwrap();
             self.write("Cargo.lock", "version = 4\n# a tool's\n");
             self
         }
 
-        fn shows(&self, name: &str) -> Presenting<'_> {
-            let name = ProjectName::new(name).unwrap();
-            Presenting::next_at(&self.root, &name).unwrap().unwrap()
+        fn primary(&self) -> PrimaryIdentity {
+            let ctx = WorkspaceContext::resolve_invocation(&self.root, None).unwrap();
+            ctx.primary_identity().unwrap().clone()
+        }
+
+        fn shows<'p>(&self, primary: &'p PrimaryIdentity, name: &str) -> Presenting<'p> {
+            Presenting::next_at(primary, &ProjectName::new(name).unwrap()).unwrap()
         }
 
         fn write(&self, path: &str, text: &str) {
@@ -1083,7 +1092,8 @@ mod tests {
 
         /// Have `demo` looked at, and answer how many effects there were.
         fn runs(&self, look: &str, effect: usize) -> usize {
-            let presenting = self.shows("demo");
+            let primary = &self.primary();
+            let presenting = self.shows(primary, "demo");
             let watch = DiesAt {
                 effect,
                 met: Cell::new(0),

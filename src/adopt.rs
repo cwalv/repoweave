@@ -676,7 +676,6 @@ fn carry_out(dest: &Path, plan: &AdoptPlan) -> anyhow::Result<()> {
                 dest,
                 project,
                 &manifest_of(&project_dir(dest, project))?,
-                crate::activate::SurfacingMode::Repair,
             )?;
         }
     }
@@ -810,7 +809,6 @@ pub(crate) fn abort(dest: &Path, plan: &AdoptPlan) -> anyhow::Result<()> {
                 source,
                 project,
                 &manifest_of(&project_dir(source, project))?,
-                crate::activate::SurfacingMode::Repair,
             )?;
         }
     }

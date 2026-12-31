@@ -149,12 +149,6 @@ impl<'a> Window<'a> {
         Ok(Self { files, before })
     }
 
-    /// `path` is made from nothing, so what it then holds is rwv's even where it
-    /// is what stood there.
-    pub(crate) fn starts_anew(&mut self, path: &str) {
-        self.before.retain(|of, _| of.name() != Some(path));
-    }
-
     /// Returns the files that differ.
     pub(crate) fn close(self) -> anyhow::Result<BTreeSet<String>> {
         self.close_beside(&BTreeSet::new())

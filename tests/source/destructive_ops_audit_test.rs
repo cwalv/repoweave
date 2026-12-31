@@ -961,7 +961,7 @@ const ALLOWLIST: &[Allowed] = &[
             appears above for it and why a new caller cannot widen it. It \
             takes &[UndeclaredLink] and no root; UndeclaredLink has private \
             fields and no public constructor, so the only values in existence \
-            are those undeclared_project_links minted on the branch where all \
+            are those undeclared_project_links_in minted on the branch where all \
             four conjuncts held — symlink read without following, rwv's own \
             surfacing shape for that path, resolving into the PRESENTED \
             project, and a name the project does not declare. A regular file \
@@ -998,9 +998,7 @@ const ALLOWLIST: &[Allowed] = &[
             the Write op precedes the Remove — or already equal it, and the verdict that \
             allowed it is that the project copy was absent, identical, or still the \
             generation the owned-digest ledger records; any other state is a conflict, \
-            reported, and both files are left. Only a verb that may write reaches it \
-            (SurfacingMode::Repair, or taking the outgoing project's file home on a \
-            switch). (2) FileJournal::roll_back of a path the same pass created. No \
+            reported, and both files are left. (2) FileJournal::roll_back of a path the same pass created. No \
             consent: nothing removed here exists nowhere else. Recoverable: the project \
             copy holds the bytes, and the link now standing at the path reads them.",
     },

@@ -1,7 +1,5 @@
 use repoweave::manifest::{ProjectName, WorkweaveId, WorkweaveName};
-use repoweave::workspace::{observe_root, workweave_name_in, PrimaryIdentity, WeaveRootIdentity};
-
-use crate::common;
+use repoweave::workspace::workweave_name_in;
 
 // ============================================================================
 // WorkweaveId::flat — the "{project}--{workweave}" directory name
@@ -132,44 +130,4 @@ fn round_trip_single_char_components() {
     let workweave = WorkweaveName::new("b").unwrap();
     let dir_name = weave_dir_name(&primary, &workweave);
     assert_eq!(workweave_name_in(&primary, &dir_name), Some(workweave));
-}
-
-// ============================================================================
-// PrimaryIdentity::select_project — writes .rwv-active file
-// ============================================================================
-
-/// A workspace-shaped root, which is what `observe_root` needs before it will
-/// classify a directory as primary at all. The bare tempdir these tests used
-/// while selection took a `&Path` no longer reaches the write.
-fn primary_root(parent: &std::path::Path) -> std::path::PathBuf {
-    let root = parent.join("ws");
-    std::fs::create_dir_all(root.join("github")).unwrap();
-    std::fs::create_dir_all(root.join("projects")).unwrap();
-    root
-}
-
-fn witness(root: &std::path::Path) -> PrimaryIdentity {
-    match observe_root(root).unwrap().require_exclusive() {
-        Ok(WeaveRootIdentity::Primary(identity)) => identity,
-        other => panic!("{} is not a primary root: {other:?}", root.display()),
-    }
-}
-
-#[test]
-fn select_project_creates_file() {
-    let tmp = common::tempdir().unwrap();
-    let root = primary_root(tmp.path());
-    let project = ProjectName::new("web-app").unwrap();
-    witness(&root).select_project(&project).unwrap();
-    let content = std::fs::read_to_string(root.join(".rwv-active")).unwrap();
-    assert_eq!(content, "web-app\n");
-}
-
-#[test]
-fn select_project_round_trips_with_read() {
-    let tmp = common::tempdir().unwrap();
-    let root = primary_root(tmp.path());
-    let project = ProjectName::new("mobile-app").unwrap();
-    witness(&root).select_project(&project).unwrap();
-    assert_eq!(witness(&root).pointer().named_project(), Some(&project));
 }

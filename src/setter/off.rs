@@ -6,6 +6,7 @@ use super::checkout::{ProjectAt, Site, Texts, Turn};
 use crate::integration::OwnedPath;
 use crate::manifest::Manifest;
 use crate::owned_state::OwnTexts;
+use crate::path_spelling::native_relative;
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Commit, Draft};
 use crate::vcs::Recorded;
@@ -153,10 +154,59 @@ impl ProjectAt<'_> {
         files: &ProjectFiles<'_>,
         authored: &mut Authored,
     ) -> anyhow::Result<()> {
+        let paths = authored.off.each().map(|(_, path)| path.name().to_owned());
+        let paths = paths.collect();
+        let (links, recorded) = (self.links_among(&paths)?, self.recorded(&paths)?);
+        self.strips_each(files, &links, authored, &|name| {
+            self.texts_with(asking, name, &recorded[name])
+        })
+    }
+
+    /// Say what goes, once it's known what is left of each file.
+    pub(super) fn tells_of(off: &Off, authored: &mut Authored) {
+        for (name, goes) in &off.goes {
+            let did = goes.iter().map(|path| {
+                let path = path.name();
+                match authored.then.get(path).is_some_and(Option::is_some) {
+                    true => format!("took its part out of {path}"),
+                    false => format!("removed {path}"),
+                }
+            });
+            let did: Vec<String> = did.collect();
+            let said = format!("[stripped] {name}: disabled, {}", did.join(", "));
+            authored.told.push(said);
+        }
+    }
+}
+
+impl Site<'_> {
+    /// [`ProjectAt::strips`] where there is no repository, and so the file alone.
+    pub(super) fn strips_files(
+        &self,
+        asking: &Snapshot<'_>,
+        files: &ProjectFiles<'_>,
+        authored: &mut Authored,
+    ) -> anyhow::Result<()> {
+        let paths = authored.off.each().map(|(_, path)| path.name().to_owned());
+        let is_link = |path: &String| self.at.0.join(native_relative(path)).is_symlink();
+        let links = paths.filter(is_link).collect();
+        self.strips_each(files, &links, authored, &|name| {
+            let file = self.text_of(asking, name);
+            Ok(Texts {
+                file,
+                ..Texts::default()
+            })
+        })
+    }
+
+    fn strips_each(
+        &self,
+        files: &ProjectFiles<'_>,
+        links: &BTreeSet<String>,
+        authored: &mut Authored,
+        texts: &dyn Fn(&str) -> anyhow::Result<Texts>,
+    ) -> anyhow::Result<()> {
         let mut off = std::mem::take(&mut authored.off);
-        let goes = off.goes.iter().flat_map(|(_, goes)| goes);
-        let paths: BTreeSet<String> = goes.map(|path| path.name().to_owned()).collect();
-        let links = self.links_among(&paths)?;
         for (integration, goes) in &mut off.goes {
             goes.retain(|path| {
                 let is_link = links.contains(path.name());
@@ -172,12 +222,11 @@ impl ProjectAt<'_> {
             });
         }
         off.goes.retain(|(_, goes)| !goes.is_empty());
-        let recorded = self.recorded(&paths)?;
         let mut turns = BTreeMap::new();
         for (integration, path) in off.each() {
             let name = path.name();
             if !turns.contains_key(name) {
-                let from = self.texts_with(asking, name, &recorded[name])?;
+                let from = texts(name)?;
                 turns.insert(name.to_owned(), (from.clone(), from));
             }
             let (_, to) = turns.get_mut(name).expect("it was put there");
@@ -199,24 +248,8 @@ impl ProjectAt<'_> {
                 authored.turns.push(Turn::new(path, from, to));
             }
         }
-        Self::tells_of(&off, authored);
+        ProjectAt::tells_of(&off, authored);
         authored.off = off;
         Ok(())
-    }
-
-    /// Say what goes, once it's known what is left of each file.
-    pub(super) fn tells_of(off: &Off, authored: &mut Authored) {
-        for (name, goes) in &off.goes {
-            let did = goes.iter().map(|path| {
-                let path = path.name();
-                match authored.then.get(path).is_some_and(Option::is_some) {
-                    true => format!("took its part out of {path}"),
-                    false => format!("removed {path}"),
-                }
-            });
-            let did: Vec<String> = did.collect();
-            let said = format!("[stripped] {name}: disabled, {}", did.join(", "));
-            authored.told.push(said);
-        }
     }
 }

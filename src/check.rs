@@ -13253,7 +13253,6 @@ fn collect_doctor_issues(
                 workspace_dir,
                 &project.name,
                 &project.manifest,
-                crate::activate::SurfacingMode::Repair,
             ) {
                 Ok(()) => outln!(
                     "[fixed] core: re-surfaced symlinks for project `{}` (missing/mis-resolved surfacing)",

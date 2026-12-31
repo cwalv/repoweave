@@ -88,7 +88,7 @@ pub(crate) fn as_the_shell_spells_it(cwd: PathBuf, pwd: Option<std::ffi::OsStrin
 #[derive(Debug, Clone)]
 pub struct WorkspaceContext {
     primary_root: CanonicalPath,
-    /// The witness for [`PrimaryIdentity::select_project`], present exactly
+    /// The witness without which no project is selected, present exactly
     /// when the walk landed on a primary root. A workweave resolves through
     /// the marker and so has none, which is what makes "select a project from
     /// inside a workweave" unwritable rather than merely refused.
@@ -927,7 +927,7 @@ pub(crate) fn active_project_at(root: &Path) -> crate::plan::FileAt {
     crate::plan::FileAt::Own(active.expect("nobody but rwv writes the pointer"))
 }
 
-pub(crate) fn active_project_text(project: &ProjectName) -> Vec<u8> {
+fn active_project_text(project: &ProjectName) -> Vec<u8> {
     format!("{project}\n").into_bytes()
 }
 
@@ -3358,70 +3358,6 @@ mod tests {
             !msg.contains("rwv activate"),
             "with no project to select, activate is no repair: {msg}"
         );
-    }
-
-    // ========================================================================
-    // PrimaryIdentity::select_project
-    // ========================================================================
-
-    /// The witness for `root`, minted the only way there is.
-    fn witness(root: &Path) -> PrimaryIdentity {
-        match observe_root(root).unwrap().require_exclusive() {
-            Ok(WeaveRootIdentity::Primary(identity)) => identity,
-            other => panic!("{} is not a primary root: {other:?}", root.display()),
-        }
-    }
-
-    #[test]
-    fn select_project_writes_file() {
-        let tmp = crate::tempdir().unwrap();
-        let root = make_workspace(tmp.path(), "ws");
-        let project = ProjectName::new("web-app").unwrap();
-        witness(&root).select_project(&project).unwrap();
-
-        let content = std::fs::read_to_string(root.join(".rwv-active")).unwrap();
-        assert_eq!(content, "web-app\n");
-    }
-
-    #[test]
-    fn select_project_overwrites_existing() {
-        let tmp = crate::tempdir().unwrap();
-        let root = make_workspace(tmp.path(), "ws");
-        let identity = witness(&root);
-        identity
-            .select_project(&ProjectName::new("old-project").unwrap())
-            .unwrap();
-        identity
-            .select_project(&ProjectName::new("new-project").unwrap())
-            .unwrap();
-
-        assert_eq!(named(&root).unwrap().as_str(), "new-project");
-    }
-
-    #[test]
-    fn select_then_read_round_trips() {
-        let tmp = crate::tempdir().unwrap();
-        let root = make_workspace(tmp.path(), "ws");
-        let project = ProjectName::new("mobile-app").unwrap();
-        witness(&root).select_project(&project).unwrap();
-
-        assert_eq!(named(&root), Some(project));
-    }
-
-    /// The witness writes to the root it was observed at, not to a root the
-    /// caller names — there is no second argument to disagree with the first.
-    #[test]
-    fn select_project_writes_to_the_root_the_witness_came_from() {
-        let tmp = crate::tempdir().unwrap();
-        let observed = make_workspace(tmp.path(), "ws");
-        let other = make_workspace(tmp.path(), "elsewhere");
-
-        witness(&observed)
-            .select_project(&ProjectName::new("web-app").unwrap())
-            .unwrap();
-
-        assert!(observed.join(".rwv-active").exists());
-        assert!(!other.join(".rwv-active").exists());
     }
 
     // ========================================================================

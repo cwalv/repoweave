@@ -2,12 +2,13 @@
 //! [`RootObservation::require_exclusive`] is their one producer.
 
 use super::{
-    active_project_path, active_project_text, ActivePointer, RootObservation, WorkweaveMarker,
+    active_project_at, active_project_path, active_project_text, ActivePointer, RootObservation,
+    WorkweaveMarker,
 };
 use crate::manifest::ProjectName;
+use crate::plan::{Bytes, Commit, Content, Draft};
 use crate::refusal::RefusalKind;
-use anyhow::Context;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 impl RootObservation {
     /// The identity a verb may act on, or the refusal that names the repair.
@@ -70,10 +71,10 @@ impl WorkweaveIdentity {
 
 /// A primary root, and the only thing that can select a project.
 ///
-/// The root travels inside the witness rather than beside it. A witness that
-/// only attested "some primary root exists" would leave the directory a free
-/// argument at the write, so the caller could still name a marker root and
-/// nothing in the type would object.
+/// Selection is primary-only: a workweave's project is fixed at creation by its
+/// `.rwv-workweave` marker, and a `.rwv-active` beside it would be a second,
+/// unread copy of that. The root travels inside the witness rather than beside
+/// it, so whoever selects cannot name a marker root.
 #[derive(Debug, Clone)]
 pub struct PrimaryIdentity {
     root: PathBuf,
@@ -86,21 +87,13 @@ impl PrimaryIdentity {
         &self.pointer
     }
 
-    /// Write the `.rwv-active` pointer — project SELECTION, and rwv's sole
-    /// write path for it.
-    ///
-    /// Selection is primary-only: a workweave's project is fixed at creation
-    /// by its `.rwv-workweave` marker and cannot be switched, so a pointer
-    /// there would be a second, unread copy of the workweave's own identity
-    /// beside the marker — the state `rwv doctor` reports as
-    /// [`CheckViolation::WeaveRootIdentityConflict`]. That is why this hangs
-    /// off the witness instead of taking a root: the arm that carries a
-    /// marker has no such method, so the write is not expressible there.
-    ///
-    /// [`CheckViolation::WeaveRootIdentityConflict`]: crate::check::CheckViolation::WeaveRootIdentityConflict
-    pub fn select_project(&self, project: &ProjectName) -> anyhow::Result<()> {
-        let path = active_project_path(&self.root);
-        path.publish(&active_project_text(project))
-            .with_context(|| format!("failed to write {path}"))
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Have the root show `project`: rwv's sole way to write `.rwv-active`.
+    pub(crate) fn selects(&self, draft: &mut Draft<Commit>, project: &ProjectName) {
+        let shown = Content::Text(Bytes(active_project_text(project)));
+        draft.writes(active_project_at(&self.root), Some(shown));
     }
 }

@@ -1,8 +1,13 @@
 //! Activate and deactivate projects.
 //!
-//! Project **selection** — `rwv activate PROJECT` — is one plan where the
-//! project is in a repository (`src/setter/presented.rs`). In none, it makes the
-//! weave root present the project by:
+//! Project **selection** (`rwv activate PROJECT`) and `rwv materialize` are one
+//! plan each (`src/setter/presented.rs`).
+//!
+//! **Regeneration** — intent mode — is a different operation on a different
+//! scope: integrations author their managed/generated files into the target
+//! project's own directory and `.rwv-active` is left alone, so `--project`
+//! acts on a project without switching to it. Where the target is already the
+//! project the weave root presents, its links there are repaired by:
 //! 1. Collecting the union of `generated_files()` and `managed_files()`
 //!    from each enabled integration. This union is the **owner-scoped**
 //!    surfacing set used both for symlink creation and for the removal
@@ -16,20 +21,6 @@
 //!    paths under a `projects/` ancestor).
 //! 3. Creating new symlinks at the workspace root pointing to the owned
 //!    files in the project directory.
-//! 4. Writing `.rwv-active` — **at a primary root only**. A workweave root's
-//!    project is structural, fixed by its `.rwv-workweave` marker at
-//!    creation; the two files are mutually exclusive. Steps 1–3 are
-//!    weave-agnostic; step 4 sits outside them, in `activate_with_options`, where a
-//!    `PrimaryIdentity` witness is what makes it expressible at all.
-//!
-//! **Regeneration** — intent mode — is a different operation on a different
-//! scope: integrations author their managed/generated files into the target
-//! project's own directory and `.rwv-active` is left alone, so `--project`
-//! acts on a project without switching to it. Steps 1–3 re-run only when the
-//! target is already the project the weave root presents, whose owned-file
-//! union the regeneration may have changed.
-//!
-//! `deactivate` removes the symlinks and `.rwv-active`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -43,15 +34,13 @@ use crate::integration::{
 };
 use crate::integration_runner::{
     build_detection_cache, detected, disabled_integration_artifacts, enabled_integrations,
-    malformed_settings, run_activate_hooks, run_activations, run_checks, run_host_fits,
-    run_verifications, Acted,
+    malformed_settings, run_activate_hooks, run_activations, run_checks, run_verifications, Acted,
 };
 use crate::integrations::builtin_integrations;
 use crate::manifest::{IntegrationConfig, Manifest, ProjectName};
 use crate::member_files::OnDisk;
 use crate::owned_state::{
-    attested_owned_files, forget_owned_digest, ledger_path, reset_unreadable_ledger,
-    surfaced_links_asked,
+    attested_owned_files, forget_owned_digest, ledger_path, surfaced_links_asked,
 };
 use crate::path_spelling::native_relative;
 use crate::plan::snapshot::{Asked, Seen};
@@ -72,26 +61,6 @@ use crate::workspace::{
     manifest_placements, observe_root, project_dir, project_rel_dir, strip_projects_prefix,
     Checkout, RootObservation, WorkspaceContext, WorkspaceSession, PROJECTS_DIR,
 };
-
-/// Which class of verb is driving activation.
-#[derive(Debug, Clone, Copy)]
-pub enum ActivationMode {
-    /// The target project's integrations author their managed/generated
-    /// content into that project's own directory. Regeneration is not
-    /// selection: `.rwv-active` is never written, so `--project` targets a
-    /// project without switching to it.
-    Intent,
-    /// Surfacing (symlink creation/repair) runs unconditionally; the
-    /// integrations' `verify()` pass reports drift between on-disk
-    /// content and what `activate()` would produce — but **never
-    /// authors content**.
-    Context,
-    /// Only the hooks: the ecosystem state implied by current membership and
-    /// the recorded pins is made real on disk. No authoring, and no claim on
-    /// the weave root's shared names — the project acted on is the one the
-    /// root already presents, so there is nothing to select.
-    Materialize(Option<RegenerateConsent>),
-}
 
 /// What a surfacing call may do with the weave root's SHARED names — the
 /// surfaced paths more than one project can produce (`Cargo.toml`, `go.work`,
@@ -379,7 +348,10 @@ pub fn activate_intent_at(
     project: &ProjectName,
     weave_dir: &Path,
 ) -> anyhow::Result<Vec<SkippedEffect>> {
-    activate_at(weave_dir, project, None, ActivationMode::Intent)
+    let activated = activate_in_phases(weave_dir, project, None);
+    activated
+        .map(|activated| activated.skipped)
+        .map_err(ActivationFailure::into_error)
 }
 
 /// Run intent-mode activation with explicit options: `opts` carries the
@@ -389,12 +361,10 @@ pub fn activate_intent_with_options(
     ctx: &WorkspaceContext,
     opts: ActivateOptions,
 ) -> anyhow::Result<Vec<SkippedEffect>> {
-    activate_at(
-        ctx.primary_path(),
-        project,
-        opts.skip_reason(),
-        ActivationMode::Intent,
-    )
+    let activated = activate_in_phases(ctx.primary_path(), project, opts.skip_reason());
+    activated
+        .map(|activated| activated.skipped)
+        .map_err(ActivationFailure::into_error)
 }
 
 /// Run `rwv materialize`: the integration hooks, for the project this checkout
@@ -432,47 +402,13 @@ pub fn materialize(
         );
     };
 
-    if let Some(presenting) = Presenting::shown_at(root, &project) {
-        return presenting.materialize(regenerate, undeclared);
-    }
-    refuse_materialize_over_malformed_settings(root, &project)?;
-
-    let rebuilt = rebuild_unreadable_ledger(root, &project)?;
-    if undeclared.is_some() {
-        remove_undeclared_links(root, &project)?;
-    }
-
-    let skipped = activate_at(
-        root,
-        &project,
-        None,
-        ActivationMode::Materialize(regenerate),
-    )?;
-    rebuilt.report_recorded()?;
-    Ok(skipped)
+    Presenting::shown_at(root, &project).materialize(regenerate, undeclared)
 }
 
 /// A ledger the run replaced with an empty one because it did not parse, so
 /// that what the run then records can be named as recorded without a record
 /// to judge it against.
 pub(crate) struct RebuiltLedger(pub(crate) Option<std::path::PathBuf>);
-
-/// Replace `project`'s ledger under `root` with an empty one when it does not
-/// parse, saying so. The verbs that rebuild the record run this before
-/// anything reads it; every other verb refuses over it.
-fn rebuild_unreadable_ledger(root: &Path, project: &ProjectName) -> anyhow::Result<RebuiltLedger> {
-    let dir = project_dir(root, project);
-    let made_anew = || {
-        let manifest = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
-        let (session, vcs) = (WorkspaceSession::new(root), crate::vcs::project_vcs());
-        let files = ProjectFiles::new(vcs.as_ref(), &session, project, &manifest, &manifest);
-        crate::whose::notes::made_anew(&files)
-    };
-    let Some(error) = reset_unreadable_ledger(&dir, made_anew)? else {
-        return Ok(RebuiltLedger(None));
-    };
-    Ok(RebuiltLedger::told(dir, &error))
-}
 
 impl RebuiltLedger {
     pub(crate) fn told(dir: std::path::PathBuf, error: &crate::owned_state::LedgerFault) -> Self {
@@ -503,31 +439,6 @@ impl RebuiltLedger {
         }
         Ok(())
     }
-}
-
-/// Refuse materialize, before anything is touched, while an enabled
-/// integration cannot read its settings.
-///
-/// Every step this verb takes reads the project's declarations: the disabled
-/// strip, the attestation sweep, surfacing, the drift settle, the undeclared-
-/// link removal, the hooks. An integration whose settings do not parse declares
-/// nothing, and the sweeps read that absence as "nothing generates this" — the
-/// attestation sweep forgets what the integration still owns. Holding the one
-/// integration out is not available either: what it declares is a function of
-/// the settings that failed to parse. So the verb refuses whole, the way an
-/// intent verb refuses in `activate()` before it writes.
-fn refuse_materialize_over_malformed_settings(
-    root: &Path,
-    project: &ProjectName,
-) -> anyhow::Result<()> {
-    let manifest_path = project_dir(root, project).join(Manifest::FILE_NAME);
-    let manifest = Manifest::from_path(&manifest_path)?;
-    let malformed = malformed_settings_at(root, project, &manifest);
-    refuse_over_malformed_settings(
-        &malformed,
-        "materialize: nothing here was changed",
-        "what this project's integrations generate and surface cannot be read without them",
-    )
 }
 
 /// [`malformed_settings`] for `project` as checked out under `root`.
@@ -572,29 +483,6 @@ pub(crate) fn strip_disabled(root: &Path, project: &ProjectName) -> anyhow::Resu
         manifest.workweave.as_ref(),
     );
     strip_disabled_integrations(root, &integrations, &manifest, &ctx_base)
-}
-
-/// Remove the weave-root links at names `project` no longer declares, naming
-/// each as it goes.
-///
-/// Runs before the activation below rather than inside it: surfacing recreates
-/// what the project DOES declare, and a removal that ran afterwards would be
-/// deciding about a tree the same command had just rewritten. Announced per
-/// link because an operator who reached this flag from `rwv doctor` should see
-/// the same list act that they were shown, and one who did not still gets one.
-fn remove_undeclared_links(root: &Path, project: &ProjectName) -> anyhow::Result<()> {
-    let manifest_path = project_dir(root, project).join(Manifest::FILE_NAME);
-    let manifest = Manifest::from_path(&manifest_path)?;
-    let declared = owned_paths(root, project, &manifest);
-    let links = undeclared_project_links(root, project, &manifest, &declared);
-    if links.is_empty() {
-        outln!("core: no weave-root links at undeclared names; nothing to remove");
-        return Ok(());
-    }
-    for link in &links {
-        outln!("{}", link.removed_from(project));
-    }
-    unsurface_undeclared(&links)
 }
 
 /// A restore point taken before what it holds was written over or went.
@@ -948,7 +836,7 @@ fn unstage(
 /// being deleted; a link carries no content of its own to protect, and taking
 /// it down destroys nothing the operator wrote. So this reuses
 /// [`disabled_integration_declarations`] — the same full
-/// `generated_files() ∪ managed_files()` union [`undeclared_project_links`]
+/// `generated_files() ∪ managed_files()` union [`undeclared_project_links_in`]
 /// holds out of the general scan — rather than the authorship-filtered
 /// subset above: a name a disabled integration ever declared is a name its
 /// link may still be stranded at. [`unsurface_names`] is a no-op for a name
@@ -984,52 +872,6 @@ fn prune_emptied_parent(output_dir: &Path, removed: &Path) {
             let _ = std::fs::remove_dir(parent);
         }
     }
-}
-
-/// Drop attestations for files no enabled integration produces.
-///
-/// An attestation is a claim that rwv generated a file from recorded inputs.
-/// When nothing enabled here declares that file any more — the last member of
-/// its ecosystem left, or its integration was just stripped — rwv produces it
-/// no longer, and a claim about a derivation it will never redo is a standing
-/// finding no verb could ever clear. The file itself is not touched: whether an
-/// orphaned generated file should survive its producer is a different question
-/// from whether rwv still vouches for it.
-fn forget_unproduced_attestations(
-    integrations: &[&dyn Integration],
-    manifest: &Manifest,
-    ctx_base: &IntegrationContextBase,
-) -> anyhow::Result<()> {
-    let output_dir = ctx_base.output_dir();
-    let attested = attested_owned_files(output_dir)?;
-    if attested.is_empty() {
-        return Ok(());
-    }
-    let default_config = IntegrationConfig::default();
-    // Fully-owned declaration, not [`SurfacedSource`]: an attestation follows
-    // whether rwv vouches for the bytes, and both a lock a hook writes and a
-    // CSV `activate()` writes are vouched for while differing on where the
-    // write lands.
-    let declared_fully_owned: BTreeSet<String> =
-        enabled_integrations(integrations, manifest, &default_config)
-            .flat_map(|(integration, config)| {
-                let ctx = ctx_base.build_context(config, manifest);
-                integration.generated_files(&ctx)
-            })
-            .map(|f| f.into_parts().0)
-            .collect();
-
-    for name in attested
-        .iter()
-        .filter(|name| !declared_fully_owned.contains(*name))
-    {
-        forget_owned_digest(output_dir, name)?;
-        eprintln!(
-            "[forgot] core: nothing enabled here generates {name}; rwv no longer \
-             vouches for it"
-        );
-    }
-    Ok(())
 }
 
 /// Options for [`activate_with_options`] and the other activations a verb
@@ -1077,7 +919,7 @@ pub fn activate_with_options(
 ) -> anyhow::Result<Vec<SkippedEffect>> {
     let primary = require_primary(ctx)?;
     crate::shared_members::refuse_for_activation(views, ctx.primary_path(), project)?;
-    present(project, ctx, primary, opts)
+    present(project, primary, opts)
 }
 
 /// Activate `project` when no project is active; otherwise say so in one line
@@ -1129,7 +971,7 @@ pub fn activate_aligning(
         opts,
     )?;
     crate::shared_members::refuse_for_activation(views, root, project)?;
-    present(project, ctx, primary, opts)
+    present(project, primary, opts)
 }
 
 /// The witness lookup is the workweave guard. Activate has no meaning inside
@@ -1153,47 +995,12 @@ fn require_primary(ctx: &WorkspaceContext) -> anyhow::Result<&crate::workspace::
 
 fn present(
     project: &ProjectName,
-    ctx: &WorkspaceContext,
     primary: &crate::workspace::PrimaryIdentity,
     opts: ActivateOptions,
 ) -> anyhow::Result<Vec<SkippedEffect>> {
-    if let Some(presenting) = Presenting::next_at(ctx.primary_path(), project)? {
-        let not_run = opts.no_materialize || opts.hooks_never_run;
-        let not_run = not_run.then_some(SkipReason::NoMaterialize);
-        return presenting.select(not_run, !opts.hooks_never_run);
-    }
-    let rebuilt = rebuild_unreadable_ledger(ctx.primary_path(), project)?;
-    let skipped = activate_at(
-        ctx.primary_path(),
-        project,
-        opts.skip_reason(),
-        ActivationMode::Context,
-    )?;
-    rebuilt.report_recorded()?;
-
-    // Project SELECTION, after activation rather than inside it. An activate
-    // hook that errored bails above, so a partially-activated workspace
-    // still does not record success.
-    primary.select_project(project)?;
-    Ok(skipped)
-}
-
-/// Shared activation logic.
-///
-/// `mode`: which class of verb is driving activation (see [`ActivationMode`]).
-/// In `Intent` mode the integrations' `activate()` is called (regenerate and
-/// commit). In `Context` mode the integrations' `verify()` is called instead
-/// (surface + verify, never author).
-fn activate_at(
-    root: &Path,
-    project: &ProjectName,
-    skip: Option<HookSkip>,
-    mode: ActivationMode,
-) -> anyhow::Result<Vec<SkippedEffect>> {
-    let activated = activate_in_phases(root, project, skip, mode);
-    activated
-        .map(|activated| activated.skipped)
-        .map_err(ActivationFailure::into_error)
+    let not_run = opts.no_materialize || opts.hooks_never_run;
+    let not_run = not_run.then_some(SkipReason::NoMaterialize);
+    Presenting::next_at(primary, project)?.select(not_run, !opts.hooks_never_run)
 }
 
 /// What an activation did beside writing the integrations' files.
@@ -1237,12 +1044,9 @@ pub(crate) fn activate_intent_for(
 ) -> Result<Activated, ActivationFailure> {
     match &ctx.checkout {
         Checkout::Workweave { dir, .. } => workweave_intent(project, dir.as_path()),
-        Checkout::Primary { .. } => activate_in_phases(
-            ctx.primary_path(),
-            project,
-            opts.skip_reason(),
-            ActivationMode::Intent,
-        ),
+        Checkout::Primary { .. } => {
+            activate_in_phases(ctx.primary_path(), project, opts.skip_reason())
+        }
     }
 }
 
@@ -1253,7 +1057,6 @@ fn activate_in_phases(
     root: &Path,
     project: &ProjectName,
     skip: Option<HookSkip>,
-    mode: ActivationMode,
 ) -> Result<Activated, ActivationFailure> {
     let manifest_path = project_dir(root, project).join(Manifest::FILE_NAME);
     let manifest = Manifest::from_path(&manifest_path).map_err(ActivationFailure::BeforeHooks)?;
@@ -1287,8 +1090,6 @@ fn activate_in_phases(
         &manifest,
         &integrations,
         &ctx_base,
-        skip.is_none(),
-        mode,
     )
     .map_err(ActivationFailure::BeforeHooks)?
     else {
@@ -1305,40 +1106,13 @@ fn activate_in_phases(
         &manifest,
         &ctx_base,
         skip,
-        mode,
         &noticed,
         own_window,
     );
-    match mode {
-        ActivationMode::Context | ActivationMode::Materialize(_) => {
-            warn_integration_findings(&integrations, &manifest, &ctx_base);
-        }
-        ActivationMode::Intent => {}
-    }
     hooks.map_err(ActivationFailure::AtHooks)
 }
 
-/// Print every enabled integration's check and verify findings as warnings,
-/// whatever their severity: a verb that authors nothing reports what it left
-/// for `rwv doctor --fix` and goes on.
-///
-/// After the hooks, because they are what write a generated lock: ahead of
-/// them this reports missing the lock they are about to write.
-fn warn_integration_findings(
-    integrations: &[&dyn Integration],
-    manifest: &Manifest,
-    ctx_base: &IntegrationContextBase,
-) {
-    let (root, project) = (ctx_base.workspace_root(), ctx_base.project());
-    let findings = run_checks(integrations, manifest, ctx_base)
-        .into_iter()
-        .chain(run_verifications(integrations, manifest, ctx_base));
-    for issue in told_from_a_persons(findings.collect(), root, project, manifest) {
-        eprintln!("{}", issue.line());
-    }
-}
-
-/// [`warn_integration_findings`] for the project of a workspace just made.
+/// Print every enabled integration's check and verify findings as warnings.
 pub(crate) fn warn_of_findings(root: &Path, project: &ProjectName, manifest: &Manifest) {
     let session = WorkspaceSession::new(root);
     let builtin = builtin_integrations();
@@ -1350,10 +1124,15 @@ pub(crate) fn warn_of_findings(root: &Path, project: &ProjectName, manifest: &Ma
         &detection_cache,
         manifest.workweave.as_ref(),
     );
-    warn_integration_findings(&integrations, manifest, &ctx_base);
+    let findings = run_checks(&integrations, manifest, &ctx_base)
+        .into_iter()
+        .chain(run_verifications(&integrations, manifest, &ctx_base));
+    for issue in told_from_a_persons(findings.collect(), root, project, manifest) {
+        eprintln!("{}", issue.line());
+    }
 }
 
-/// The integration content step for `mode`, then the weave root's surfacing,
+/// The integration content step, then the weave root's surfacing,
 /// returning what surfacing reported. `None` when the root presents a different
 /// project, which leaves it, and the hooks that act through it, untouched.
 #[allow(clippy::too_many_arguments)]
@@ -1364,40 +1143,9 @@ fn author_and_surface(
     manifest: &Manifest,
     integrations: &[&dyn Integration],
     ctx_base: &IntegrationContextBase,
-    materializing: bool,
-    mode: ActivationMode,
 ) -> anyhow::Result<Option<Vec<String>>> {
-    match mode {
-        ActivationMode::Intent => {
-            author(integrations, manifest, ctx_base)?;
-            settle_per_weave(project_vcs, integrations, manifest, ctx_base)?;
-        }
-        ActivationMode::Context => {
-            // Ahead of the verify pass, so it does not report as drift what
-            // this materialization is about to settle.
-            if materializing {
-                fit_to_host(integrations, manifest, ctx_base)?;
-            }
-            settle_per_weave(project_vcs, integrations, manifest, ctx_base)?;
-        }
-        ActivationMode::Materialize(_) => {
-            let views = &crate::views::Views::new();
-            let dirty_before =
-                changed_tracked(project_vcs, views, ctx_base.output_dir())?.unwrap_or_default();
-            let stripped = strip_disabled_integrations(root, integrations, manifest, ctx_base)?;
-            commit_rwv_writes(
-                project_vcs,
-                views,
-                ctx_base.output_dir(),
-                &stripped,
-                &dirty_before,
-                "materialize: strip what disabled integrations authored",
-            )?;
-            forget_unproduced_attestations(integrations, manifest, ctx_base)?;
-            fit_to_host(integrations, manifest, ctx_base)?;
-            settle_per_weave(project_vcs, integrations, manifest, ctx_base)?;
-        }
-    }
+    author(integrations, manifest, ctx_base)?;
+    settle_per_weave(project_vcs, integrations, manifest, ctx_base)?;
 
     // Everything below acts on the weave ROOT. Which project the root
     // presents is `presented_project` — the single tier of the resolution
@@ -1407,76 +1155,22 @@ fn author_and_surface(
     // (`member add`, `member remove`, `update --remote`) and `doctor --fix` run inside one would
     // take the early return below and silently skip surfacing.
     //
-    // Intent mode regenerates a project's content without choosing it, so it
-    // touches the root only when the target is already the project the root
-    // presents — whose owned-file union the regeneration it just ran may have
-    // changed.
-    if matches!(mode, ActivationMode::Intent) {
-        let observed = observe_root(root);
-        if observed
-            .as_ref()
-            .and_then(RootObservation::presented_project)
-            != Some(project_name)
-        {
-            return Ok(None);
-        }
+    // A project's content is regenerated without choosing it, so the root is
+    // touched only when the target is already the project it presents, whose
+    // owned-file union the regeneration may have changed.
+    let observed = observe_root(root);
+    if observed
+        .as_ref()
+        .and_then(RootObservation::presented_project)
+        != Some(project_name)
+    {
+        return Ok(None);
     }
-
-    // Surface the owner-scoped symlink set: compute the
-    //    `generated_files() ∪ managed_files()` union, remove stale
-    //    owner-scoped symlinks, and (re)create the symlinks at `root`
-    //    pointing into `projects/<project>/`. It is the surfacing path that
-    //    workweave-create also runs, and is re-runnable on its own — it
-    //    does NOT write `.rwv-active` (project SELECTION) and does NOT
-    //    author integration content.
-    //    Context mode IS the selection verb, so it may move the root's shared
-    //    names; intent and materialize modes reached this line only because the
-    //    root already presents `project_name`, which is the same permission by
-    //    the other route.
-    let surfacing_mode = match mode {
-        ActivationMode::Context => SurfacingMode::Select,
-        ActivationMode::Intent | ActivationMode::Materialize(_) => SurfacingMode::Repair,
-    };
-    let notices = surface_with_notices(project_vcs, root, project_name, manifest, surfacing_mode)?;
+    let notices = surface_with_notices(project_vcs, root, project_name, manifest)?;
     for notice in &notices {
         eprintln!("[warning] core: surfacing: {notice}");
     }
     Ok(Some(notices))
-}
-
-/// Bring host-dependent content to this host's answer. A failure fails the
-/// verb ahead of the hooks, as a failed hook fails it after them.
-fn fit_to_host(
-    integrations: &[&dyn Integration],
-    manifest: &Manifest,
-    ctx_base: &IntegrationContextBase,
-) -> anyhow::Result<()> {
-    let vcs = crate::vcs::project_vcs();
-    let (session, project) = (ctx_base.session(), ctx_base.project());
-    let files = || ProjectFiles::new(vcs.as_ref(), session, project, manifest, manifest);
-    let root = ctx_base.workspace_root();
-    let changed = regions::changed_unplanned(vcs.as_ref(), &files(), root)?;
-    let left = changed.left.into_iter().map(|left| left.at);
-    let left = left.chain(changed.handed_over).collect();
-    let window = notes::Window::open(files())?;
-    let files = files();
-    let beside = beside(&files, left, &|integration, ctx| {
-        integration.fit_to_host(ctx).map(|()| Vec::new())
-    });
-    let issues = run_host_fits(integrations, manifest, ctx_base, &beside);
-    window.close()?;
-    for issue in &issues {
-        eprintln!("[error] {}: {}", issue.source, issue.message);
-    }
-    if !issues.is_empty() {
-        return Err(crate::untokened!(
-            Tally,
-            "{} integration(s) could not bring host-dependent settings to this host; \
-             the install hooks were not run",
-            issues.len()
-        ));
-    }
-    Ok(())
 }
 
 /// Run integration activate hooks (install commands). They operate on the
@@ -1491,7 +1185,6 @@ fn run_hooks(
     manifest: &Manifest,
     ctx_base: &IntegrationContextBase,
     skip: Option<HookSkip>,
-    mode: ActivationMode,
     noticed: &[String],
     own_window: Option<notes::Window<'_>>,
 ) -> anyhow::Result<Activated> {
@@ -1521,33 +1214,9 @@ fn run_hooks(
                 .collect()
         };
         let stood = texts();
-        let (mut own_window, mut held) = (own_window, before.changed);
-        let mut made_anew = Vec::new();
-        if let ActivationMode::Materialize(Some(_)) = mode {
-            for (path, integration) in files().by_tools() {
-                let at = in_project(&path);
-                if !at.is_file() || !permit.runs(integration) || !files().installs(integration) {
-                    continue;
-                }
-                let text = std::fs::read(&at).with_context(|| format!("reading {path}"))?;
-                std::fs::remove_file(&at).with_context(|| format!("removing {path}"))?;
-                if let Some(window) = own_window.as_mut() {
-                    window.starts_anew(&path);
-                }
-                made_anew.push((held.remove(&path), path, text));
-            }
-        }
         let hooks = run_activate_hooks(permit, integrations, manifest, ctx_base);
-        for (is_held, path, text) in made_anew {
-            // The tool failed or is missing.
-            if !in_project(&path).exists() {
-                std::fs::write(in_project(&path), text)
-                    .with_context(|| format!("putting {path} back"))?;
-                held.extend(is_held.then_some(path));
-            }
-        }
         if let Some(own_window) = own_window {
-            own_window.close_beside(&held)?;
+            own_window.close_beside(&before.changed)?;
         }
         for (path, integration) in files().by_tools() {
             if hooks.ran.contains(integration) {
@@ -1559,16 +1228,9 @@ fn run_hooks(
         }
         hooks.skipped.iter().for_each(SkippedEffect::report);
         skipped.extend(hooks.skipped);
-        let outcome = match mode {
-            ActivationMode::Materialize(_) => {
-                report_and_check_activate_hook_issues(&hooks.issues).map(|()| Vec::new())
-            }
-            ActivationMode::Intent | ActivationMode::Context => {
-                Ok(converge_over_failed_hooks(&hooks.issues))
-            }
-        };
+        let failed = converge_over_failed_hooks(&hooks.issues);
         window.close()?;
-        skipped.extend(outcome?);
+        skipped.extend(failed);
         let rerecorded = project_vcs
             .open(ctx_base.output_dir())
             .and_then(|checkout| checkout.stage(crate::vcs::Staging::Unchanged));
@@ -1581,18 +1243,12 @@ fn run_hooks(
         }
         // A tool the hooks ran may have written past its link — a first
         // generation by a renaming writer replaces the link that dangled.
-        let after_hooks = match mode {
-            ActivationMode::Intent | ActivationMode::Materialize(_) => surface_with_notices(
-                project_vcs,
-                ctx_base.workspace_root(),
-                ctx_base.project(),
-                manifest,
-                SurfacingMode::Repair,
-            )?,
-            ActivationMode::Context => {
-                root_write_notices(ctx_base.workspace_root(), ctx_base.project(), manifest)
-            }
-        };
+        let after_hooks = surface_with_notices(
+            project_vcs,
+            ctx_base.workspace_root(),
+            ctx_base.project(),
+            manifest,
+        )?;
         for notice in after_hooks
             .iter()
             .filter(|notice| !noticed.contains(notice))
@@ -1664,12 +1320,6 @@ fn permit_hooks(
 /// whose advised repair is a regeneration that would have to read the same
 /// block it just failed to read. Refusing here is what keeps the cause attached
 /// to its remedy: only an edit to `rwv.toml` makes the block readable.
-///
-/// Placed at the hooks rather than in an [`ActivationMode`] arm: `Intent` gates
-/// on `activate()`'s own findings and `Context` reports check and verify
-/// findings without gating on either, so a guard written per mode is a guard
-/// each new mode must remember. This is the one line every mode reaches the
-/// hooks through.
 ///
 /// The population is what `check()` reports. An integration whose `check()`
 /// does not deserialize its settings contributes nothing here, and its hook
@@ -2073,27 +1723,6 @@ fn remove_activation_symlinks_in(
     Ok(())
 }
 
-/// Run **intent-mode** activation inside a workweave: content is authored
-/// into the workweave's project directory, which writes through to the
-/// project repo the workweave is a view onto.
-///
-/// Install hooks are suppressed: an intent verb inside a workweave leaves
-/// them to `rwv materialize`.
-///
-/// Used by the intent verbs (`member add`, `member remove`, `update --remote`) when they run inside
-/// a workweave. `rwv doctor --fix` deliberately does NOT come through here —
-/// it uses [`activate_intent_at`], which runs the hooks; see that function
-/// for why a repair verb cannot suppress them.
-pub fn activate_workweave_intent(
-    project: &ProjectName,
-    workweave_dir: &Path,
-) -> anyhow::Result<Vec<SkippedEffect>> {
-    let activated = workweave_intent(project, workweave_dir);
-    activated
-        .map(|activated| activated.skipped)
-        .map_err(ActivationFailure::into_error)
-}
-
 /// Author the files the project's integrations own that the checkout at
 /// `root` now lacks, after a move put it on a branch that does not track
 /// them, and surface them. Every owned file that stood before keeps its bytes,
@@ -2114,13 +1743,8 @@ pub(crate) fn author_what_the_branch_lacks(
         .iter()
         .filter_map(|path| std::fs::read(at(path)).ok().map(|bytes| (at(path), bytes)))
         .collect();
-    activate_in_phases(
-        root,
-        project,
-        Some(HookSkip::Unreported),
-        ActivationMode::Intent,
-    )
-    .map_err(ActivationFailure::into_error)?;
+    activate_in_phases(root, project, Some(HookSkip::Unreported))
+        .map_err(ActivationFailure::into_error)?;
     for (file, bytes) in stood {
         if std::fs::read(&file).ok().as_ref() != Some(&bytes) {
             std::fs::write(&file, bytes)?;
@@ -2138,7 +1762,6 @@ fn workweave_intent(
         workweave_dir,
         project,
         Some(HookSkip::Reported(SkipReason::InsideWorkweave)),
-        ActivationMode::Intent,
     )
 }
 
@@ -2605,10 +2228,10 @@ fn compute_active_owned_set(root: &Path) -> anyhow::Result<BTreeSet<String>> {
 /// while a [`SurfacedSource::WrittenAtSource`] path is skipped until its file
 /// is there.
 ///
-/// `mode` decides whether `project` may take the root's shared names. In
-/// [`SurfacingMode::Repair`] it may only when the root already presents it, so
-/// a repair scoped to another project surfaces that project's per-project-named
-/// paths and leaves every shared name where the presented project put it.
+/// `project` may take the root's shared names only when the root already
+/// presents it, so a repair scoped to another project surfaces that project's
+/// per-project-named paths and leaves every shared name where the presented
+/// project put it.
 ///
 /// All or nothing. Every path a link is wanted at is read before any link
 /// moves, so an occupant refuses with the root as it was; a link that already
@@ -2616,20 +2239,16 @@ fn compute_active_owned_set(root: &Path) -> anyhow::Result<BTreeSet<String>> {
 /// partway through puts back every link and file this call had changed.
 ///
 /// A real file where a tool writes through its link is not an occupant but the
-/// tool's write that missed the link. [`SurfacingMode::Repair`] takes it into
-/// the project directory and makes the link — when the project's copy loses
-/// nothing by it — and otherwise names both copies and leaves the link out. A
-/// selection names it and leaves it, since a context verb writes no project
-/// content; the one exception is the outgoing project's file on a switch, which
-/// goes home before the incoming project's link can take its path.
+/// tool's write that missed the link. It is taken into the project directory
+/// and the link made, when the project's copy loses nothing by it; otherwise
+/// both copies are named and the link is left out.
 pub fn surface_symlinks(
     project_vcs: &dyn Vcs,
     root: &Path,
     project: &ProjectName,
     manifest: &Manifest,
-    mode: SurfacingMode,
 ) -> anyhow::Result<()> {
-    for notice in surface_with_notices(project_vcs, root, project, manifest, mode)? {
+    for notice in surface_with_notices(project_vcs, root, project, manifest)? {
         eprintln!("[warning] core: surfacing: {notice}");
     }
     Ok(())
@@ -2642,7 +2261,6 @@ fn surface_with_notices(
     root: &Path,
     project: &ProjectName,
     manifest: &Manifest,
-    mode: SurfacingMode,
 ) -> anyhow::Result<Vec<String>> {
     let links = RootLinks::of(root, Some(project));
     let sites = &links.sites;
@@ -2651,7 +2269,7 @@ fn surface_with_notices(
         .as_ref()
         .and_then(RootObservation::presented_project)
         .cloned();
-    let presents_project = mode == SurfacingMode::Select || presented.as_ref() == Some(project);
+    let presents_project = presented.as_ref() == Some(project);
 
     // 1. Collect the owner-scoped surfacing set, narrowed to the
     //    per-project-named paths when `project` is not what the root presents.
@@ -2677,16 +2295,6 @@ fn surface_with_notices(
     let mut wanted = wanted_links(&links, project, &owned, &is_there);
     wanted.retain(|wanted| new_owned.contains(&wanted.file));
 
-    // Selecting a project in place of another: what the outgoing one's tools
-    // left at the root is that project's, and goes home before anything of
-    // the incoming one's takes its path.
-    let outgoing = match (&presented, mode) {
-        (Some(previous), SurfacingMode::Select) if previous != project => {
-            Some((previous.clone(), written_through_names(root, previous)?))
-        }
-        _ => None,
-    };
-
     let mut already_linked: BTreeSet<String> = BTreeSet::new();
     let mut left_unlinked: BTreeSet<String> = BTreeSet::new();
     let mut notices = Vec::new();
@@ -2698,23 +2306,12 @@ fn surface_with_notices(
             }
             LinkSlot::Clear => {}
             LinkSlot::RootWrite => {
-                let owner = match &outgoing {
-                    Some((previous, names)) if names.contains(&wanted.file) => previous,
-                    _ => project,
-                };
-                root_writes.extend(crate::root_write::read(root, owner, &wanted.file)?);
+                root_writes.extend(crate::root_write::read(root, project, &wanted.file)?);
             }
             LinkSlot::Occupied(occupant) => {
                 left_unlinked.insert(wanted.file.clone());
                 notices.push(no_link_over(root, &wanted.file, &occupant));
                 crate::exit_status::something_stays();
-            }
-        }
-    }
-    if let Some((previous, names)) = &outgoing {
-        for name in names {
-            if !wanted.iter().any(|wanted| &wanted.file == name) {
-                root_writes.extend(crate::root_write::read(root, previous, name)?);
             }
         }
     }
@@ -2739,51 +2336,22 @@ fn surface_with_notices(
     };
     removal_candidates.retain(|file| !already_linked.contains(file));
 
-    // A root write is adopted where the verb may write — a repair, or taking
-    // the outgoing project's file home — and otherwise named and left, with its
-    // link left out rather than made over it. An outgoing project's conflicting
-    // write refuses the switch instead: left at the root, nothing would record
-    // whose it is, and the next project to surface its name would take it in.
     let mut adoption = Vec::new();
-    let mut outgoing_conflicts = Vec::new();
-    let mut taken_in: BTreeMap<ProjectName, TakenIn> = BTreeMap::new();
+    let mut taken_in = TakenIn::default();
     for write in &root_writes {
-        let owned_by_outgoing = &write.owner != project;
-        if mode != SurfacingMode::Repair && !owned_by_outgoing {
-            left_unlinked.insert(write.name.clone());
-            notices.push(write.unadopted_message(root));
-            continue;
-        }
         match write.verdict(project_vcs, root)? {
             crate::root_write::Verdict::Adopt(kept) => {
                 adoption.extend(write.adoption(root));
-                let of_owner = taken_in.entry(write.owner.clone()).or_default();
                 if kept.is_empty() {
-                    of_owner.rwvs.push(write.name.clone());
+                    taken_in.rwvs.push(write.name.clone());
                 }
-                of_owner.kept.extend(kept);
-            }
-            crate::root_write::Verdict::Conflict if owned_by_outgoing => {
-                outgoing_conflicts.push(write)
+                taken_in.kept.extend(kept);
             }
             crate::root_write::Verdict::Conflict => {
                 left_unlinked.insert(write.name.clone());
                 notices.push(write.conflict_message(root));
             }
         }
-    }
-    if let Some(first) = outgoing_conflicts.first() {
-        crate::refuse!(
-            RefusalKind::ConflictingRootWrite,
-            "refusing to switch the weave root from project `{}` to `{project}`, and nothing \
-             was changed: {}",
-            first.owner,
-            outgoing_conflicts
-                .iter()
-                .map(|write| write.switch_refusal_message(project))
-                .collect::<Vec<_>>()
-                .join("; ")
-        );
     }
 
     // 2b. Shared names surfaced out of some other project — left behind by a
@@ -2803,19 +2371,11 @@ fn surface_with_notices(
         })
         .collect();
 
-    let mut kept = Vec::new();
-    for (owner, taken_in) in &taken_in {
-        let label = crate::workspace::project_rel_path(owner).to_string();
-        let at = (project_dir(root, owner), label);
-        let views = crate::views::Views::new();
-        let at = (at.0.as_path(), at.1.as_str());
-        kept.extend(keep_before_it_goes(
-            project_vcs,
-            &views,
-            at,
-            &taken_in.kept,
-        )?);
-    }
+    let label = crate::workspace::project_rel_path(project).to_string();
+    let views = crate::views::Views::new();
+    let at = project_dir(root, project);
+    let at = (at.as_path(), label.as_str());
+    let kept = keep_before_it_goes(project_vcs, &views, at, &taken_in.kept)?;
 
     let mut journal = SurfacingJournal::default();
     if let Err(failure) = journal.apply(
@@ -2828,9 +2388,7 @@ fn surface_with_notices(
         return Err(journal.roll_back(failure));
     }
     kept.iter().for_each(KeptBefore::say);
-    for (owner, taken_in) in taken_in {
-        taken_in.note(project_vcs, root, &owner)?;
-    }
+    taken_in.note(project_vcs, root, project)?;
     let linked = to_create
         .iter()
         .map(|wanted| wanted.file.clone())
@@ -2923,24 +2481,6 @@ pub(crate) fn written_through_names(
         .filter(|(_, entry)| entry.source == SurfacedSource::WrittenThroughLink)
         .map(|(name, _)| name)
         .collect())
-}
-
-/// What a verb that may not adopt says about every root write among
-/// `project`'s names: what its own hooks left at the weave root.
-fn root_write_notices(root: &Path, project: &ProjectName, manifest: &Manifest) -> Vec<String> {
-    compute_owned_set(root, project, manifest)
-        .into_iter()
-        .filter(|(_, entry)| entry.source == SurfacedSource::WrittenThroughLink)
-        .filter_map(
-            |(name, _)| match crate::root_write::read(root, project, &name) {
-                Ok(write) => write.map(|write| write.unadopted_message(root)),
-                Err(e) => Some(format!(
-                    "`{name}` at the weave root could not be read to tell whether a tool \
-                     wrote it past its link: {e:#}"
-                )),
-            },
-        )
-        .collect()
 }
 
 /// What the links at a weave root come to with a manifest and the files that go
@@ -3520,42 +3060,6 @@ fn quoted_link_target(target: &Path) -> String {
         } else {
             crate::path_spelling::weave_relative(target)
         }
-    )
-}
-
-/// Weave-root symlinks that surface into the PRESENTED project at a name it no
-/// longer declares — the residue a dropped declaration leaves, which no verb
-/// could see because every candidate set is built from current declarations.
-///
-/// Four conjuncts, and every one of them is confinement rather than policy:
-///
-/// 1. the entry is a symlink, read without following it;
-/// 2. its target has rwv's own surfacing shape for its own root-relative path
-///    ([`surfacing_owner_dir`]) — the predicate the owner-scoped removal
-///    already trusts to authorize an unlink;
-/// 3. that shape resolves into the project the root presents — the other case
-///    belongs to [`foreign_shared_name_links`], and the two partition here
-///    rather than overlapping;
-/// 4. the name is not in the presented project's declarations, which is the
-///    widening: everything else in this file reaches only names rwv currently
-///    claims.
-///
-/// The walk recurses exactly as the removal path does, and skips the same
-/// entries, so a nested declaration that left the union (`.cargo/config.toml`
-/// when the patch surface changes) is not invisible
-/// merely because it sits one directory down.
-fn undeclared_project_links(
-    root: &Path,
-    presented: &ProjectName,
-    manifest: &Manifest,
-    declared: &BTreeSet<String>,
-) -> Vec<UndeclaredLink> {
-    undeclared_project_links_in(
-        &WorkspaceSession::new(root),
-        root,
-        presented,
-        manifest,
-        declared,
     )
 }
 
@@ -4212,71 +3716,6 @@ mod tests {
         );
     }
 
-    /// A weave whose one project hands `[integrations.cargo-workspace]` the
-    /// given body, ready for a context-mode activation with the hooks live.
-    fn make_cargo_settings_workspace(settings_body: &str) -> tempfile::TempDir {
-        let tmp = crate::tempdir().unwrap();
-        let root = tmp.path();
-        std::fs::create_dir_all(root.join("github")).unwrap();
-        let project_dir = root.join("projects").join("demo");
-        std::fs::create_dir_all(&project_dir).unwrap();
-        std::fs::write(
-            project_dir.join(Manifest::FILE_NAME),
-            format!("[repositories]\n\n[integrations.cargo-workspace]\n{settings_body}\n"),
-        )
-        .unwrap();
-        std::fs::write(root.join(".rwv-active"), "demo\n").unwrap();
-        tmp
-    }
-
-    fn activate_context_with_hooks(root: &Path) -> anyhow::Result<Vec<SkippedEffect>> {
-        activate_at(
-            root,
-            &crate::manifest::ProjectName::new("demo").unwrap(),
-            None,
-            ActivationMode::Context,
-        )
-    }
-
-    #[test]
-    fn settings_that_do_not_parse_send_the_operator_to_the_manifest() {
-        // The command operators run takes the context path, whose check and
-        // verify passes report and continue. Reaching the hooks with a block
-        // that yielded no settings means a raw bail captured as a generic hook
-        // failure, and the repair that capture advises — regenerate, re-run the
-        // hooks — has to read the block it just failed to read. So the outcome
-        // asserted here is the operator-facing one: the run names the verb that
-        // fixes it and never names the regeneration that cannot.
-        let tmp = make_cargo_settings_workspace("exclude = \"not-a-list\"");
-        let err = activate_context_with_hooks(tmp.path()).unwrap_err();
-        let msg = err.to_string();
-
-        // The prohibition first, so that whatever removes the guard is reported
-        // against the sentence the operator must never see rather than against
-        // whichever positive assertion happens to be listed above it.
-        assert!(
-            !msg.contains("doctor --fix"),
-            "a regeneration cannot read a block that does not parse, so the \
-             operator must not be sent to one; got: {msg}"
-        );
-        assert!(
-            msg.contains("rwv integration set <name> <key> <value>") && msg.contains("--unset"),
-            "the remedy is a change to the manifest, and the operator has to be \
-             told the verb that makes it; got: {msg}"
-        );
-        assert!(
-            msg.contains("install hooks were not run"),
-            "the run must say the hooks were withheld, not that they failed; \
-             got: {msg}"
-        );
-
-        // The same weave with a well-formed block activates: what the arm above
-        // captured is the settings, not a fixture this activation cannot run
-        // against at all.
-        let control = make_cargo_settings_workspace("exclude = []");
-        activate_context_with_hooks(control.path()).unwrap();
-    }
-
     // -----------------------------------------------------------------------
     // relative_symlink_target
     // -----------------------------------------------------------------------
@@ -4416,8 +3855,7 @@ mod tests {
 
     fn surfaced(root: &Path, project: &ProjectName) -> Vec<String> {
         let (vcs, manifest) = (project_vcs(), load_manifest(root, project));
-        let mode = SurfacingMode::Repair;
-        surface_with_notices(vcs.as_ref(), root, project, &manifest, mode).unwrap()
+        surface_with_notices(vcs.as_ref(), root, project, &manifest).unwrap()
     }
 
     #[test]
@@ -4561,7 +3999,6 @@ mod tests {
             root,
             &project,
             &load_manifest(root, &project),
-            SurfacingMode::Repair,
         );
         std::fs::set_permissions(root.join("sub"), writable).unwrap();
 
@@ -4588,7 +4025,6 @@ mod tests {
             root,
             &project,
             &load_manifest(root, &project),
-            SurfacingMode::Repair,
         );
         std::fs::set_permissions(root.join("sub"), writable).unwrap();
 
@@ -4795,14 +4231,7 @@ mod tests {
         std::fs::write(claude.join("agents").join("a.md"), "x").unwrap();
         let manifest = load_manifest(root, &project);
 
-        surface_symlinks(
-            project_vcs().as_ref(),
-            root,
-            &project,
-            &manifest,
-            SurfacingMode::Repair,
-        )
-        .unwrap();
+        surface_symlinks(project_vcs().as_ref(), root, &project, &manifest).unwrap();
 
         let link = root.join(".claude");
         assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
@@ -4818,14 +4247,7 @@ mod tests {
         let root = tmp.path();
         let manifest = load_manifest(root, &project);
 
-        surface_symlinks(
-            project_vcs().as_ref(),
-            root,
-            &project,
-            &manifest,
-            SurfacingMode::Repair,
-        )
-        .unwrap();
+        surface_symlinks(project_vcs().as_ref(), root, &project, &manifest).unwrap();
 
         // The symlink exists at the root and resolves to the project copy.
         let link = root.join(".claude");
@@ -4934,46 +4356,10 @@ mod tests {
         );
 
         // The fix primitive (NOT activate_intent) creates the symlink.
-        surface_symlinks(
-            project_vcs().as_ref(),
-            root,
-            &project,
-            &manifest,
-            SurfacingMode::Repair,
-        )
-        .unwrap();
+        surface_symlinks(project_vcs().as_ref(), root, &project, &manifest).unwrap();
         assert!(
             verify_surfacing(project_vcs().as_ref(), root, &project, &manifest).is_empty(),
             "re-surfacing should clear the missing-symlink finding"
-        );
-    }
-
-    #[test]
-    fn surface_does_not_write_rwv_active() {
-        // The factored primitive is step-2 ONLY: it must not perform step-1
-        // project SELECTION (.rwv-active write), which is a primary-only
-        // concept and must not be dragged into a workweave. Surfacing a
-        // project the root does NOT present is where a selection write would
-        // be visible, and Select is the mode that would license one.
-        let (tmp, project) = make_surfacing_workspace(&[".claude"]);
-        let root = tmp.path();
-        let other = write_surfacing_project(root, "other-app", &[".claude"], &[".claude"]);
-        let manifest = load_manifest(root, &other);
-
-        surface_symlinks(
-            project_vcs().as_ref(),
-            root,
-            &other,
-            &manifest,
-            SurfacingMode::Select,
-        )
-        .unwrap();
-        assert_eq!(
-            std::fs::read_to_string(root.join(".rwv-active"))
-                .unwrap()
-                .trim(),
-            project.as_str(),
-            "surface_symlinks must not write .rwv-active (that is step-1 selection)"
         );
     }
 
@@ -5042,14 +4428,7 @@ mod tests {
         let root = tmp.path();
         let manifest = load_manifest(root, &project);
 
-        surface_symlinks(
-            project_vcs().as_ref(),
-            root,
-            &project,
-            &manifest,
-            SurfacingMode::Repair,
-        )
-        .unwrap();
+        surface_symlinks(project_vcs().as_ref(), root, &project, &manifest).unwrap();
 
         assert_eq!(
             std::fs::read_link(root.join("Cargo.lock")).ok(),
@@ -5080,14 +4459,7 @@ mod tests {
         let manifest = load_manifest(root, &project);
 
         for round in 1..=3 {
-            surface_symlinks(
-                project_vcs().as_ref(),
-                root,
-                &project,
-                &manifest,
-                SurfacingMode::Repair,
-            )
-            .unwrap();
+            surface_symlinks(project_vcs().as_ref(), root, &project, &manifest).unwrap();
             assert!(
                 root.join("Cargo.lock").symlink_metadata().is_ok(),
                 "round {round}: the pending link was removed"
@@ -5154,14 +4526,20 @@ mod tests {
             )))
     }
 
-    fn surface(root: &Path, project: &ProjectName, mode: SurfacingMode) -> anyhow::Result<()> {
+    fn surface(root: &Path, project: &ProjectName) -> anyhow::Result<()> {
         surface_symlinks(
             project_vcs().as_ref(),
             root,
             project,
             &load_manifest(root, project),
-            mode,
         )
+    }
+
+    fn switch(root: &Path, project: &ProjectName) -> anyhow::Result<()> {
+        let not_run = Some(SkipReason::NoMaterialize);
+        let ctx = WorkspaceContext::resolve_invocation(root, None).unwrap();
+        let next = Presenting::next_at(ctx.primary_identity().unwrap(), project)?;
+        next.select(not_run, false).map(drop)
     }
 
     #[test]
@@ -5170,7 +4548,7 @@ mod tests {
         // generation through the dangling link and every later one alike.
         let (tmp, project) = make_cargo_surfacing_workspace();
         let root = tmp.path();
-        surface(root, &project, SurfacingMode::Repair).unwrap();
+        surface(root, &project).unwrap();
         assert!(!root.join("projects/web-app/Cargo.lock").exists());
 
         for generation in ["version = 4\n", "version = 4\n# regenerated\n"] {
@@ -5200,7 +4578,7 @@ mod tests {
         let root = tmp.path();
         write_root_lock(root, "version = 4\n");
 
-        surface(root, &project, SurfacingMode::Repair).unwrap();
+        surface(root, &project).unwrap();
 
         assert!(is_lock_link(root, "web-app"));
         assert_eq!(
@@ -5216,7 +4594,7 @@ mod tests {
         write_project_lock(root, "web-app", "version = 4\n");
         write_root_lock(root, "version = 4\n");
 
-        surface(root, &project, SurfacingMode::Repair).unwrap();
+        surface(root, &project).unwrap();
 
         assert!(is_lock_link(root, "web-app"));
     }
@@ -5230,7 +4608,7 @@ mod tests {
         commit_project_lock(root, "web-app", "# committed\n");
         write_root_lock(root, "# regenerated\n");
 
-        surface(root, &project, SurfacingMode::Repair).unwrap();
+        surface(root, &project).unwrap();
 
         assert!(is_lock_link(root, "web-app"));
         assert_eq!(
@@ -5253,7 +4631,7 @@ mod tests {
         .unwrap();
         write_root_lock(root, "# regenerated\n");
 
-        surface(root, &project, SurfacingMode::Repair).unwrap();
+        surface(root, &project).unwrap();
 
         assert!(is_lock_link(root, "web-app"));
         assert_eq!(
@@ -5269,7 +4647,7 @@ mod tests {
         write_project_lock(root, "web-app", "# edited\n");
         write_root_lock(root, "# the tool's\n");
 
-        surface(root, &project, SurfacingMode::Repair).expect("a conflict is named, not refused");
+        surface(root, &project).expect("a conflict is named, not refused");
 
         assert_eq!(
             read(&root.join("Cargo.lock")).as_deref(),
@@ -5319,8 +4697,7 @@ mod tests {
         let root = tmp.path();
         write_root_lock(root, "version = 4\n");
 
-        surface(root, &project, SurfacingMode::Select)
-            .expect("an unadopted lock is reported, not refused");
+        switch(root, &project).expect("an unadopted lock is reported, not refused");
 
         assert!(root
             .join("Cargo.lock")
@@ -5364,7 +4741,7 @@ mod tests {
         write_root_lock(root, "# web, written past its link\n");
         let api = add_cargo_project(root, "api", "# api\n");
 
-        surface(root, &api, SurfacingMode::Select).unwrap();
+        switch(root, &api).unwrap();
 
         assert_eq!(
             read(&root.join("projects/web-app/Cargo.lock")).as_deref(),
@@ -5419,7 +4796,7 @@ mod tests {
         let root = tmp.path();
         let before = snapshot(root);
 
-        let err = surface(root, &api, SurfacingMode::Select).unwrap_err();
+        let err = switch(root, &api).unwrap_err();
 
         assert_eq!(
             crate::refusal::kind_of(&err),
@@ -5441,12 +4818,11 @@ mod tests {
     fn a_switch_refused_over_a_conflict_proceeds_once_it_is_resolved() {
         let (tmp, api) = conflicting_root_write_in_web_app();
         let root = tmp.path();
-        surface(root, &api, SurfacingMode::Select).unwrap_err();
+        switch(root, &api).unwrap_err();
 
         std::fs::remove_file(root.join("Cargo.lock")).unwrap();
-        surface(root, &api, SurfacingMode::Select).unwrap();
-        std::fs::write(root.join(".rwv-active"), "api\n").unwrap();
-        surface(root, &api, SurfacingMode::Repair).unwrap();
+        switch(root, &api).unwrap();
+        surface(root, &api).unwrap();
 
         assert!(is_lock_link(root, "api"));
         assert_eq!(
@@ -5467,10 +4843,6 @@ mod tests {
         write_root_lock(root, "# the tool's\n");
         std::fs::create_dir(root.join("projects/web-app/Cargo.lock")).unwrap();
         let manifest = load_manifest(root, &project);
-
-        let notices = root_write_notices(root, &project, &manifest);
-        assert_eq!(notices.len(), 1, "{notices:?}");
-        assert!(notices[0].contains("could not be read"), "{notices:?}");
 
         let issues = verify_surfacing(project_vcs().as_ref(), root, &project, &manifest);
         let issue = issues
@@ -5515,7 +4887,7 @@ mod tests {
         std::fs::create_dir(root.join("sub")).unwrap();
         let writable = read_only(&root.join("sub"));
 
-        let result = surface(root, &project, SurfacingMode::Repair);
+        let result = surface(root, &project);
         std::fs::set_permissions(root.join("sub"), writable).unwrap();
 
         assert!(result.is_err(), "the obstruction must stop the pass");
@@ -5589,14 +4961,7 @@ mod tests {
             1
         );
 
-        surface_symlinks(
-            project_vcs().as_ref(),
-            root,
-            &project,
-            &manifest,
-            SurfacingMode::Repair,
-        )
-        .unwrap();
+        surface_symlinks(project_vcs().as_ref(), root, &project, &manifest).unwrap();
 
         assert!(
             root.join(".claude").symlink_metadata().is_err(),
@@ -5644,14 +5009,7 @@ mod tests {
             &[".claude", "other-app.code-workspace"],
         );
         let manifest = load_manifest(tmp.path(), &presented);
-        surface_symlinks(
-            project_vcs().as_ref(),
-            tmp.path(),
-            &presented,
-            &manifest,
-            SurfacingMode::Repair,
-        )
-        .unwrap();
+        surface_symlinks(project_vcs().as_ref(), tmp.path(), &presented, &manifest).unwrap();
         (tmp, presented, other)
     }
 
@@ -5668,7 +5026,6 @@ mod tests {
             root,
             &other,
             &load_manifest(root, &other),
-            SurfacingMode::Repair,
         )
         .unwrap();
 
@@ -5700,7 +5057,6 @@ mod tests {
             root,
             &other,
             &load_manifest(root, &other),
-            SurfacingMode::Repair,
         )
         .unwrap();
 
@@ -5788,7 +5144,6 @@ mod tests {
             root,
             &other,
             &load_manifest(root, &other),
-            SurfacingMode::Repair,
         )
         .unwrap();
 
@@ -5823,7 +5178,6 @@ mod tests {
             root,
             &presented,
             &load_manifest(root, &presented),
-            SurfacingMode::Repair,
         )
         .unwrap();
 
@@ -5849,18 +5203,11 @@ mod tests {
             root,
             &presented,
             &load_manifest(root, &presented),
-            SurfacingMode::Repair,
         )
         .unwrap();
 
-        let err = surface_symlinks(
-            project_vcs().as_ref(),
-            root,
-            &go,
-            &load_manifest(root, &go),
-            SurfacingMode::Repair,
-        )
-        .unwrap_err();
+        let err = surface_symlinks(project_vcs().as_ref(), root, &go, &load_manifest(root, &go))
+            .unwrap_err();
         let msg = err.to_string();
         assert!(
             msg.contains("go.work") && msg.contains("web-app"),
