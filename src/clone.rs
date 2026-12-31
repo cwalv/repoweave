@@ -5,22 +5,26 @@
 //! already in the weave is brought up with `rwv update`.
 
 use crate::activate::ActivateOptions;
+use crate::brought::Brought;
 use crate::diagnosis::{Judged, JudgedOutput, Report, State};
 use crate::exit_status::CompletedWithRemainder;
+use crate::manifest::{History, LockEntry, Manifest, ProjectName, RepoEntry, RepoPath};
+use crate::member_clone::Clones;
 use crate::member_selection::MemberSelection;
-use crate::parallel::OutputMode;
+use crate::parallel::{run_in_parallel, OutputMode, Reporter};
 use crate::placement::PlacementOutput;
 use crate::refusal::RefusalKind;
 use crate::registry;
 use crate::skipped::SkippedEffect;
-use crate::update::{bring_members, CloneDuty, MemberOutcomeOutput, MemberPin};
-use crate::vcs::{project_vcs, vcs_for, PinOutcome, Vcs};
+use crate::update::{declared_and_pinned, resolve_pin, tell_failed, MemberOutcomeOutput};
+use crate::vcs::{project_vcs, vcs_for, CloneCheckout, CommitIn, PinOutcome, Vcs};
 use crate::views::Views;
-use crate::workspace::{projects_dir, Resolution};
+use crate::workspace::{rwv_line, Resolution};
 use anyhow::Context;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// Schema URL embedded in `rwv clone --json` output. Pins to the committed
 /// artifact under `docs/reference/schemas/clone.json`.
@@ -34,10 +38,11 @@ pub struct CloneJsonOutput {
     #[serde(rename = "$schema")]
     pub schema: String,
     pub outcomes: Vec<MemberOutcomeOutput>,
-    /// The members the clone completed without a commit to place them at: the
+    /// The members the clone brought without a commit to place them at: the
     /// lock has no entry for them (`pin` `none`), or pins a commit no ref in
-    /// the clone reaches (`pin` `unreachable`). Empty, and the exit status
-    /// `0`, when every member sits at its pin.
+    /// the clone reaches (`pin` `unreachable`). A member that could not be
+    /// brought is not here: its outcome is `failed`. The exit status is `0`
+    /// when this is empty and no outcome is `failed`.
     pub left: Vec<JudgedOutput>,
     /// How the files of each checkout the clone created were placed. Empty,
     /// not absent, when it placed none.
@@ -60,29 +65,15 @@ impl CloneJsonOutput {
     }
 }
 
-/// Remove the repo this run made at `repo`, unless something was put into it
-/// since.
-pub(crate) fn take_back(vcs: &dyn Vcs, views: &Views, repo: &Path) -> Result<(), String> {
-    match crate::sync::made_holds(vcs, views, repo) {
-        Ok(None) => std::fs::remove_dir_all(repo).map_err(|e| format!("{e:#}")),
-        Ok(Some(_)) => Err("something was put into it since".to_owned()),
-        Err(e) => Err(format!("{e:#}")),
-    }
-}
+/// The folders above a new project that this run made. Those that are empty when
+/// it ends go again.
+struct MadeAbove(Vec<PathBuf>);
 
-/// [`take_back`] the clone at `project_dir`, and each directory in `made`,
-/// deepest first; what is left on disk, in words.
-fn take_back_clone(vcs: &dyn Vcs, views: &Views, project_dir: &Path, made: &[PathBuf]) -> String {
-    if let Err(why) = take_back(vcs, views, project_dir) {
-        return format!(
-            "The clone at {} stays: {why}. Move it away before you clone again",
-            project_dir.display()
-        );
-    }
-    let left = made.iter().find(|dir| std::fs::remove_dir(dir).is_err());
-    match left {
-        Some(dir) => format!("{} was left on disk", dir.display()),
-        None => "Nothing was left on disk".to_owned(),
+impl Drop for MadeAbove {
+    fn drop(&mut self) {
+        for dir in &self.0 {
+            let _ = std::fs::remove_dir(dir);
+        }
     }
 }
 
@@ -145,16 +136,18 @@ fn resolve_source(source: &str) -> anyhow::Result<registry::CloneUrl> {
 ///
 /// `workspace_root` is the directory where repos and `projects/` live (CWD).
 ///
+/// The project is brought aside, judged there, and put in its place whole; then
+/// each member is, as it has come. So a run that is cut short leaves the project
+/// and each member that had come.
+///
 /// The lock is read and never written. A member it has no entry for, or whose
 /// entry no ref in the clone reaches, is cloned at the tip of its declared
-/// branch and listed as left: the run completes, and returns
+/// branch and listed as left. A member that could not be cloned is named, and
+/// the project is not activated then. Either way the run completes, and returns
 /// [`CompletedWithRemainder`] once it has printed them.
 ///
-/// `jobs` is the resolved worker count (post-[`crate::parallel::resolve_jobs`]).
-/// `jobs == 1` runs serially with no prefix; `jobs > 1` runs the per-repo
-/// clone/checkout loop on a bounded worker pool, prefixing each line with
-/// the repo path. Project-level steps (cloning the project repo, activation)
-/// happen serially.
+/// `jobs` members come at once (post-[`crate::parallel::resolve_jobs`]); with more
+/// than one, each line has its repo path before it.
 ///
 /// Under `--json`, one `{ "$schema": ..., "outcomes": [...] }` envelope
 /// reaches stdout after all repos complete, its records sorted by repo path.
@@ -164,33 +157,24 @@ pub fn run_clone(
     selection: &MemberSelection,
     jobs: usize,
     output: OutputMode,
-    init_manifest: Option<crate::manifest::History>,
+    init_manifest: Option<History>,
     activation: ActivateOptions,
 ) -> anyhow::Result<()> {
-    let views = &Views::new();
-    let project_vcs = project_vcs();
-
+    let vcs = project_vcs();
+    let vcs = vcs.as_ref();
     let url = resolve_source(source)?;
-    let name = crate::manifest::ProjectName::new(registry::repo_name_from_source(url.as_str()))?;
-    let projects_dir = projects_dir(workspace_root);
-    let made: Vec<PathBuf> = crate::workspace::project_dir(workspace_root, &name)
-        .ancestors()
-        .skip(1)
-        .take_while(|dir| !dir.exists())
-        .map(Path::to_path_buf)
-        .collect();
-    std::fs::create_dir_all(&projects_dir).context("failed to create projects/ directory")?;
+    let name = ProjectName::new(registry::repo_name_from_source(url.as_str()))?;
+    let project_dir = crate::workspace::project_dir(workspace_root, &name);
+    let above = project_dir.ancestors().skip(1);
+    let missing = above.take_while(|dir| !dir.exists());
+    let _above = MadeAbove(missing.map(Path::to_path_buf).collect());
+    let projects = crate::workspace::projects_dir(workspace_root);
+    std::fs::create_dir_all(projects).context("failed to create projects/ directory")?;
     if let Some(crate::workspace::RootObservation::Primary { pointer, .. }) =
         crate::workspace::observe_root(workspace_root)
     {
-        if let Err(refused) = pointer.selection() {
-            for dir in &made {
-                let _ = std::fs::remove_dir(dir);
-            }
-            return Err(refused);
-        }
+        pointer.selection()?;
     }
-    let project_dir = crate::workspace::project_dir(workspace_root, &name);
     if project_dir.exists() {
         crate::refuse!(
             RefusalKind::ProjectDirOccupied,
@@ -202,171 +186,260 @@ pub fn run_clone(
         );
     }
     if init_manifest.is_some() {
-        crate::init::judge_commit_identity(project_vcs.as_ref(), crate::vcs::CommitIn::NewRepo)?;
+        crate::init::judge_commit_identity(vcs, CommitIn::NewRepo)?;
     }
-    if output.is_json() {
-        eprintln!("rwv clone: cloning project '{name}'");
-    } else {
-        outln!("rwv clone: cloning project '{name}'");
+    let cloning = format!("rwv clone: cloning project '{name}'");
+    match output {
+        OutputMode::Json => eprintln!("{cloning}"),
+        OutputMode::Text => outln!("{cloning}"),
     }
-    let url_remote = project_vcs
-        .clone_repo(&url, &project_dir, crate::vcs::CloneCheckout::RemoteDefault)
-        .with_context(|| format!("failed to clone project source '{url}'"))?;
-    project_vcs
-        .project(&project_dir)
-        .and_then(|project| {
-            project.record_url_remote(&project_vcs.open_store(&project_dir)?, &url_remote)
-        })
-        .with_context(|| {
-            format!(
-                "failed to record the url remote in {}",
-                project_dir.display()
-            )
-        })?;
 
-    let has_manifest = project_dir
-        .join(crate::manifest::Manifest::FILE_NAME)
-        .exists();
-    match (has_manifest, init_manifest) {
-        (true, None) => {}
-        (true, Some(_)) => {
-            let left = take_back_clone(project_vcs.as_ref(), views, &project_dir, &made);
-            crate::refuse!(
-                RefusalKind::InapplicableFlag,
-                "`--init-manifest` writes the `rwv.toml` a repository lacks, and {source} has \
-                 one. {left}. Run `rwv clone {source}`."
-            );
-        }
-        (false, None) => {
-            let left = take_back_clone(project_vcs.as_ref(), views, &project_dir, &made);
-            crate::refuse!(
-                RefusalKind::NotAProject,
-                "{source} holds no `rwv.toml`, so it is not a project (an empty repository \
-                 holds none). {left}. To make it one, run `rwv clone \
-                 {source} --init-manifest --history <linear|merge|ff-only>`."
-            );
-        }
-        (false, Some(history)) => {
-            let committed = crate::init::make_repo_a_project(
-                project_vcs.as_ref(),
+    let aside = Brought::beside(&project_dir)
+        .with_context(|| format!("failed to make a folder beside {}", project_dir.display()))?;
+    let waits = crate::workspace::project_dir(aside.at(), &name);
+    let remote = vcs
+        .clone_repo(&url, &waits, CloneCheckout::BroughtAside)
+        .map_err(|why| {
+            let shown = registry::without_secret(url.as_str());
+            url.unsaid_in(why.into())
+                .context(format!("failed to clone project source '{shown}'"))
+        })?;
+    judge_manifest(source, &waits, init_manifest)?;
+    let typed = typed_args(source, selection, init_manifest, activation);
+    let settles = || -> anyhow::Result<Vec<String>> {
+        let views = aside.views();
+        vcs.project(&waits)?
+            .record_url_remote(&vcs.open_store(&waits)?, &remote)?;
+        let message = format!("clone --init-manifest {}", typed[0]);
+        let committed = init_manifest.map(|history| {
+            crate::init::make_repo_a_project(
+                vcs,
                 views,
                 history,
-                workspace_root,
+                aside.at(),
                 &name,
-                &project_dir,
-                &format!("clone --init-manifest {source}"),
-            );
-            crate::init::tell_committed(&committed.with_context(|| {
-                format!(
-                    "what rwv wrote in {} is not committed, and the project is not activated",
-                    project_dir.display()
-                )
-            })?);
-        }
-    }
-
-    if !selection.names_every_member() {
-        let manifest = crate::manifest::Manifest::from_path(
-            &project_dir.join(crate::manifest::Manifest::FILE_NAME),
-        )?;
-        let named = selection.filter().require_naming(
-            manifest
-                .iter_entries()
-                .map(|(path, entry)| (path, entry.role)),
-            &crate::workspace::project_rel_path(&name),
-        );
-        if let Err(refused) = named {
-            let left = take_back_clone(project_vcs.as_ref(), views, &project_dir, &made);
-            return Err(anyhow::Error::from(refused).context(left));
-        }
-    }
-
-    crate::branch::record_trunk(project_vcs.as_ref(), views, &name, &project_dir).with_context(
-        || {
-            format!(
-                "could not record the branch {} is on; once the cause is fixed, run \
-                 `rwv branch set-mode <branch> declared` in it",
-                project_dir.display()
+                &waits,
+                &message,
             )
-        },
-    )?;
+        });
+        let committed = committed.transpose()?.unwrap_or_default();
+        crate::branch::record_trunk(vcs, views, &name, &waits)?;
+        crate::lock_driver::install(vcs, &waits)?;
+        Ok(committed)
+    };
+    let committed = settles()
+        .with_context(|| format!("project '{name}' is not cloned, and nothing of it is left"))?;
+    // One that doesn't read is put in its place, where it can be mended.
+    if let Ok(manifest) = Manifest::from_path(&waits.join(Manifest::FILE_NAME)) {
+        let members = manifest.iter_entries();
+        let members = members.map(|(path, entry)| (path, entry.role));
+        let label = crate::workspace::project_rel_path(&name);
+        let named = selection.filter().require_naming(members, &label);
+        named.context("Nothing was left on disk")?;
+    }
+    crate::init::puts_project(vcs, workspace_root, &name, aside, ("clone", &typed))?;
+    crate::init::tell_committed(&committed);
 
-    crate::lock_driver::install(project_vcs.as_ref(), &project_dir).with_context(|| {
-        format!(
-            "failed to define the lock merge driver in {}",
-            project_dir.display()
-        )
-    })?;
-
-    let run = match bring_members(
-        views,
-        "clone",
-        &project_dir,
+    let clones = Clones::of(workspace_root, &project_dir, ("clone", &typed))?;
+    let members = brings_members(
+        &clones,
         workspace_root,
+        &project_dir,
         selection,
         jobs,
         output,
-        None,
-        CloneDuty::Checkouts,
-        true,
-    ) {
-        Ok(run) => run,
-        Err(aborted) => {
-            if let (true, Some(report)) = (output.is_json(), aborted.report) {
-                let _ = report.into_clone_envelope(Vec::new()).print();
-            }
-            return Err(aborted.error);
+    )?;
+    let failed = members.iter().filter_map(|(.., pin)| pin.as_ref().err());
+    let failed: Vec<&anyhow::Error> = failed.collect();
+    let left = judge_left(&members, workspace_root);
+    let mut skipped = Vec::new();
+    if failed.is_empty() {
+        if output == OutputMode::Text {
+            outln!("rwv clone: done ({} repo(s) ready)", members.len());
         }
-    };
-    let left = judge_left(&run.pins, workspace_root);
-    let mut report = run.report;
-    let views = &crate::views::Views::new();
-    crate::alignment::record(views, workspace_root, &name)?;
-
-    let ctx = crate::workspace::WorkspaceContext::resolve_unbound(workspace_root)?;
-    report
-        .skipped
-        .extend(crate::activate::activate_unless_active(
+        let views = &Views::new();
+        crate::alignment::record(views, workspace_root, &name)?;
+        let ctx = crate::workspace::WorkspaceContext::resolve_unbound(workspace_root)?;
+        skipped = crate::activate::activate_unless_active(
             views, &name, &ctx, activation, output, "clone",
-        )?);
+        )?;
+    }
 
-    let remainder = !left.is_empty();
+    let is_whole = left.is_empty() && failed.is_empty();
     if output.is_json() {
-        let left = left.iter().map(Judged::output).collect();
-        report.into_clone_envelope(left).print()?;
-    } else if remainder {
+        let outcomes = members.iter().map(|(path, _, pin)| {
+            let place = workspace_root.join(path.as_path());
+            MemberOutcomeOutput::of(path, &place, pin.as_ref().err())
+        });
+        let envelope = CloneJsonOutput {
+            schema: CLONE_SCHEMA_URL.to_owned(),
+            outcomes: outcomes.collect(),
+            left: left.iter().map(Judged::output).collect(),
+            placements: Vec::new(),
+            resolution: None,
+            skipped,
+        };
+        envelope.print()?;
+    } else if !left.is_empty() {
         let mut listed = Report::default();
         for judged in left {
             listed.add(judged);
         }
         outln!("{}", listed.render("clone").trim_end());
     }
-    if remainder {
+    if !failed.is_empty() {
+        if output == OutputMode::Text {
+            failed.iter().for_each(|why| tell_failed("clone", why));
+        }
+        let (failed, of) = (failed.len(), members.len());
+        eprintln!(
+            "rwv clone: {failed} of {of} repo(s) not cloned, and so project '{name}' is not \
+             activated"
+        );
+        tell_ways_on(workspace_root, &name, selection);
+    }
+    if !is_whole {
         return Err(CompletedWithRemainder.into());
     }
     Ok(())
 }
 
+/// What was typed after the verb, with no secret part of an address in it.
+fn typed_args(
+    source: &str,
+    selection: &MemberSelection,
+    init_manifest: Option<History>,
+    activation: ActivateOptions,
+) -> Vec<String> {
+    let mut args = vec![registry::without_secret(source).into_owned()];
+    if let Some(history) = init_manifest {
+        args.extend(["--init-manifest".to_owned(), format!("--history={history}")]);
+    }
+    let narrows = selection.filter().typed();
+    args.extend(narrows.flat_map(|(flag, value)| [flag.to_owned(), value.to_owned()]));
+    if activation.no_materialize {
+        args.push("--no-materialize".to_owned());
+    }
+    args
+}
+
+/// Refuse the clone of `source` that waits at `waits` where it is no project and
+/// is to be none, and where it is one and is to be made one.
+fn judge_manifest(source: &str, waits: &Path, makes_one: Option<History>) -> anyhow::Result<()> {
+    match (waits.join(Manifest::FILE_NAME).exists(), makes_one) {
+        (true, None) | (false, Some(_)) => Ok(()),
+        (true, Some(_)) => crate::refuse!(
+            RefusalKind::InapplicableFlag,
+            "`--init-manifest` writes the `rwv.toml` a repository lacks, and {source} has \
+             one. Nothing was left on disk. Run `rwv clone {source}`."
+        ),
+        (false, None) => crate::refuse!(
+            RefusalKind::NotAProject,
+            "{source} holds no `rwv.toml`, so it is not a project (an empty repository \
+             holds none). Nothing was left on disk. To make it one, run `rwv clone \
+             {source} --init-manifest --history <linear|merge|ff-only>`."
+        ),
+    }
+}
+
+/// A member that the clone covers, and what became of its pin, or why it isn't
+/// there.
+type Member = (RepoPath, RepoEntry, anyhow::Result<PinOutcome>);
+
+/// Bring each member of the project at `project_dir` that `selection` covers to its
+/// place in the weave at `root`, up to `jobs` at once, in the manifest's order.
+fn brings_members(
+    clones: &Clones,
+    root: &Path,
+    project_dir: &Path,
+    selection: &MemberSelection,
+    jobs: usize,
+    output: OutputMode,
+) -> anyhow::Result<Vec<Member>> {
+    let (manifest, lock) = declared_and_pinned("clone", project_dir)?;
+    let covered: Vec<(RepoPath, RepoEntry)> = manifest
+        .iter_entries()
+        .filter(|(path, entry)| selection.covers(path, entry.role))
+        .map(|(path, entry)| (path.clone(), entry.clone()))
+        .collect();
+    let writes = Mutex::new(());
+    let came = run_in_parallel(&covered, jobs, |_, (path, entry)| {
+        let says = |line: &str| match output {
+            OutputMode::Json => eprintln!("{line}"),
+            OutputMode::Text if jobs > 1 => {
+                Reporter::parallel(path.to_string(), &writes).out(line);
+            }
+            OutputMode::Text => outln!("{line}"),
+        };
+        let place = root.join(path.as_path());
+        let pin = lock.as_ref().and_then(|lock| lock.get_entry(path));
+        match place.exists() {
+            true => stands_already(&place, path, entry, pin),
+            false => clones.brings(path, entry, pin, &place, &says),
+        }
+    });
+    let members = covered.into_iter().zip(came);
+    Ok(members
+        .map(|((path, entry), pin)| (path, entry, pin))
+        .collect())
+}
+
+/// What the clone at `place`, which another project of the weave has too, holds of
+/// `pin`. It stays on the commit it is on.
+fn stands_already(
+    place: &Path,
+    member: &RepoPath,
+    entry: &RepoEntry,
+    pin: Option<&LockEntry>,
+) -> anyhow::Result<PinOutcome> {
+    let (vcs, views) = (vcs_for(entry.vcs_type), &Views::new());
+    let vcs: &dyn Vcs = vcs.as_ref();
+    crate::workweave::fetch_member_submodules(
+        vcs,
+        views,
+        place,
+        member,
+        entry.role,
+        entry.recurse_submodules,
+        "rwv clone: ",
+    );
+    crate::settle::settle_moved(vcs, views, place, entry.role, crate::settle::Moved::Not)
+        .with_context(|| member.to_string())?;
+    let held = pin.map(|pin| resolve_pin(vcs, views, place, &pin.version));
+    Ok(match held {
+        None => PinOutcome::None,
+        Some(Ok(Some(_))) => PinOutcome::Reached,
+        Some(_) => PinOutcome::Unreachable,
+    })
+}
+
 /// Each member the clone placed without its pin, judged: `pin` `none` where
 /// the lock has no entry, `unreachable` where no ref reaches the entry.
-fn judge_left(pins: &[MemberPin], workspace: &std::path::Path) -> Vec<Judged> {
-    pins.iter()
-        .filter_map(|pin| {
-            let state = match pin.outcome {
-                PinOutcome::Reached => return None,
-                PinOutcome::None => State::PinNone,
-                PinOutcome::Unreachable => State::PinUnreachable,
-            };
-            let vcs = vcs_for(pin.vcs_type);
-            Some(
-                state
-                    .of(&pin.path)
-                    .bind("<m>", &pin.path)
-                    .checkout(&workspace.join(pin.path.as_path()))
-                    .judge(vcs.as_ref()),
-            )
-        })
-        .collect()
+fn judge_left(members: &[Member], root: &Path) -> Vec<Judged> {
+    let judged = members.iter().filter_map(|(path, entry, pin)| {
+        let state = match pin.as_ref().ok()? {
+            PinOutcome::Reached => return None,
+            PinOutcome::None => State::PinNone,
+            PinOutcome::Unreachable => State::PinUnreachable,
+        };
+        let left = state.of(path).bind("<m>", path);
+        let left = left.checkout(&root.join(path.as_path()));
+        Some(left.judge(vcs_for(entry.vcs_type).as_ref()))
+    });
+    judged.collect()
+}
+
+/// Name the two ways on from a clone that lacks a member.
+fn tell_ways_on(root: &Path, name: &ProjectName, selection: &MemberSelection) {
+    let brings = format!("update --project {name}");
+    let narrows = selection.filter().flags();
+    let brings = narrows.fold(brings, |line, flag| line + " " + &flag);
+    eprintln!(
+        "choices:\n  clone the rest, once it can be reached\n    {}\n  \
+         work without it\n    {}",
+        rwv_line(root, &brings),
+        rwv_line(root, &format!("activate {name}"))
+    );
 }
 
 #[cfg(test)]

@@ -8,11 +8,26 @@ use crate::update::{birth_point, born_line};
 use crate::vcs::{vcs_for, CloneCheckout, PinOutcome, RawRefName, Upstream, Vcs};
 use crate::whose::change::CheckoutAt;
 use crate::workspace::WeaveRoot;
-use crate::writer::effects::Unwatched;
+use crate::writer::effects::Watch;
 use crate::writer::Typed;
 use anyhow::Context;
 use std::path::Path;
 use std::sync::Mutex;
+
+/// Looks on as a member is put in its place, for a test to stop it there.
+struct Puts;
+
+impl Watch for Puts {
+    fn before(&self, n: usize, _: &str, _: &[u32]) {
+        crate::test_pause::point(&format!("member-effect-{n}"));
+    }
+
+    fn after(&self, _: usize) {}
+
+    fn sees_each(&self) -> bool {
+        false
+    }
+}
 
 /// The clones that one command brings, which its threads share.
 pub(crate) struct Clones {
@@ -107,7 +122,7 @@ impl Clones {
     fn puts(&self, vcs: &dyn Vcs, aside: &Brought, place: &Path) -> anyhow::Result<()> {
         let _turn = self.turn.lock().unwrap_or_else(|e| e.into_inner());
         let root = WeaveRoot::of(&self.typed.workspace);
-        let writer = crate::open_entries::writer(root, vcs, &Unwatched);
+        let writer = crate::open_entries::writer(root, vcs, &Puts);
         let plan = crate::setter::written(&writer, &self.typed, &|_, draft| {
             draft.puts_clone(aside.at().to_path_buf(), CheckoutAt(place.to_path_buf()));
             Ok(())

@@ -29,7 +29,7 @@ use crate::vcs::project_vcs;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::workspace::{
     enclosing_project, project_dir, projects_dir, require_workspace_or_empty,
-    warn_confusable_project_siblings, WorkspaceContext,
+    warn_confusable_project_siblings, WeaveRoot, WorkspaceContext,
 };
 use crate::writer::effects::Unwatched;
 use crate::writer::Typed;
@@ -183,21 +183,10 @@ pub fn init(
         .with_context(|| format!("failed to make a folder beside {}", project_dir.display()))?;
     let committed = made(vcs.as_ref(), &aside, name, history, remote_url.as_ref())
         .with_context(|| format!("project '{name}' is not created, and nothing of it is left"))?;
-    let typed = Typed {
-        verb: "init".to_owned(),
-        args: typed_args(name, history, provider, activate),
-        workspace: ctx.primary_path().to_path_buf(),
-        kept_in: StoreAt(crate::git::store_path_in(&project_dir)),
-        takes_back: None,
-        goes_on_from: None,
-    };
-    let writer = crate::open_entries::writer(ctx.weave_root(), vcs.as_ref(), &Unwatched);
-    crate::setter::written(&writer, &typed, &|_, draft| {
-        let waits = crate::workspace::project_dir(aside.at(), name);
-        draft.puts_clone(waits, CheckoutAt(project_dir.clone()));
-        Ok(())
-    })?;
-    drop(aside);
+    let typed = typed_args(name, history, provider, activate);
+    let root = ctx.primary_path();
+    puts_project(vcs.as_ref(), root, name, aside, ("init", &typed))?;
+    crate::alignment::record(views, root, name)?;
 
     warn_confusable_project_siblings(ctx.primary_path(), name);
     eprintln!(
@@ -230,6 +219,32 @@ pub fn init(
     );
 
     Ok(())
+}
+
+/// Put the project `name` that waits in the small weave `aside` in its place in the
+/// weave at `root`, for the verb that was `typed` with its arguments.
+pub(crate) fn puts_project(
+    vcs: &dyn crate::vcs::Vcs,
+    root: &Path,
+    name: &crate::manifest::ProjectName,
+    aside: Brought,
+    (verb, args): (&str, &[String]),
+) -> anyhow::Result<()> {
+    let place = project_dir(root, name);
+    let typed = Typed {
+        verb: verb.to_owned(),
+        args: args.to_vec(),
+        workspace: root.to_path_buf(),
+        kept_in: StoreAt(crate::git::store_path_in(&place)),
+        takes_back: None,
+        goes_on_from: None,
+    };
+    let writer = crate::open_entries::writer(WeaveRoot::of(root), vcs, &Unwatched);
+    let put = crate::setter::written(&writer, &typed, &|_, draft| {
+        draft.puts_clone(project_dir(aside.at(), name), CheckoutAt(place.clone()));
+        Ok(())
+    });
+    put.map(drop)
 }
 
 fn typed_args(
@@ -270,7 +285,6 @@ fn made(
     let committed = make_repo_a_project(vcs, views, history, root, name, dir, &message)?;
     crate::branch::record_trunk(vcs, views, name, dir)?;
     crate::lock_driver::install(vcs, dir)?;
-    crate::alignment::record(views, root, name)?;
     Ok(committed)
 }
 

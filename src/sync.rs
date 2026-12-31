@@ -11987,7 +11987,7 @@ fn plan_made(
 }
 
 /// What in `dir` no commit holds, which removing the checkout would lose.
-pub(crate) fn made_holds(
+fn made_holds(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     dir: &Path,

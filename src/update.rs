@@ -1,8 +1,5 @@
 //! `rwv update` — clone the members missing on disk, align the rest to the
 //! checked-out branch's record, and report what the lock leaves unpinned.
-//!
-//! The engine here is also what `rwv clone` runs once it has the project
-//! repo: a clone is an update of a weave with nothing in it.
 
 use crate::activate::ActivateOptions;
 use crate::alignment::{Aligner, Applied, Member, ProjectStanding};
@@ -55,6 +52,22 @@ pub struct MemberOutcomeOutput {
     /// it would sit on being checked out in another workspace.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub facts: Vec<crate::diagnosis::FactOutput>,
+}
+
+impl MemberOutcomeOutput {
+    /// Of the member at `place`, which `failed` says why it isn't as it should be.
+    pub(crate) fn of(member: &RepoPath, place: &Path, failed: Option<&anyhow::Error>) -> Self {
+        let refusal = failed.and_then(crate::refusal::kind_of);
+        Self {
+            path: member.to_string(),
+            absolute_path: crate::path_spelling::WirePath::of(place),
+            status: failed.map_or(MemberOutcomeStatus::Ok, |_| MemberOutcomeStatus::Failed),
+            message: failed.map(|why| format!("{why:#}")),
+            refusal: refusal.map(RefusalKind::token),
+            moved_from: None,
+            facts: Vec::new(),
+        }
+    }
 }
 
 /// Status discriminant for [`MemberOutcomeOutput`].
@@ -112,20 +125,6 @@ impl MembersReport {
             skipped: self.skipped,
         }
     }
-
-    pub(crate) fn into_clone_envelope(
-        self,
-        left: Vec<JudgedOutput>,
-    ) -> crate::clone::CloneJsonOutput {
-        crate::clone::CloneJsonOutput {
-            schema: crate::clone::CLONE_SCHEMA_URL.to_owned(),
-            outcomes: self.outcomes,
-            left,
-            placements: self.placements,
-            resolution: self.resolution,
-            skipped: self.skipped,
-        }
-    }
 }
 
 impl UpdateJsonOutput {
@@ -138,11 +137,9 @@ impl UpdateJsonOutput {
 }
 
 /// Per-repo outcome of the member loop body. Communicates back to the caller
-/// (1) whether the repo succeeded and what became of its pin, and (2) what to
-/// print in the error report on failure.
+/// whether the repo succeeded, and what to print in the error report on failure.
 enum MemberStep {
-    /// Repo handled successfully, its checkout placed as `pin` says.
-    Ok { pin: PinOutcome },
+    Ok,
     /// Repo failed. Its `{:#}` rendering is the aggregated-error-report
     /// message, and a refusal tagged anywhere in its chain names the record's
     /// `refusal`.
@@ -627,7 +624,7 @@ fn update_members_for(
         selection,
         jobs,
         output,
-        Some(ctx.resolution()),
+        ctx.resolution(),
         duty,
         flavor.closes_the_run,
     ) {
@@ -966,29 +963,46 @@ pub(crate) struct MembersRun {
     /// created, or one it moved. Read whatever the output mode, unlike the
     /// report's `placements`, which also has no record for a fresh clone.
     pub(crate) moved_or_created: bool,
-    /// Each member the run covered and what became of its pin, in manifest
-    /// order.
-    pub(crate) pins: Vec<MemberPin>,
 }
 
-/// What became of one member's pin on a run.
-pub(crate) struct MemberPin {
-    pub(crate) path: RepoPath,
-    pub(crate) vcs_type: crate::manifest::VcsType,
-    pub(crate) outcome: PinOutcome,
+/// What `rwv.toml` and `rwv.lock` in `project_dir` have, for `verb`, which warns
+/// of each entry of the lock that no member has.
+pub(crate) fn declared_and_pinned(
+    verb: &str,
+    project_dir: &Path,
+) -> anyhow::Result<(Manifest, Option<LockFile>)> {
+    let manifest_path = project_dir.join(Manifest::FILE_NAME);
+    let manifest = Manifest::from_path(&manifest_path)
+        .with_context(|| format!("failed to read manifest from {}", manifest_path.display()))?;
+    let lock_path = LockFile::path_in(project_dir);
+    if !lock_path.exists() {
+        return Ok((manifest, None));
+    }
+    let lock = LockFile::from_state(&lock_path)
+        .with_context(|| format!("failed to read lock file at {lock_path}"))?;
+    for orphan in lock.iter_repo_paths() {
+        if !manifest.contains_repo(orphan) {
+            eprintln!(
+                "rwv {verb}: warning: orphan in lock: {orphan} (lock entry has no manifest entry)"
+            );
+        }
+    }
+    Ok((manifest, Some(lock)))
 }
 
-/// The per-project member loop shared by `rwv clone` (once it has the project
-/// repo) and `rwv update`: clone each member not on disk, align each present
-/// one to its lock entry, and report what became of every pin.
+/// Say that a member of `verb`'s run failed, and which pages tell more.
+pub(crate) fn tell_failed(verb: &str, why: &anyhow::Error) {
+    eprintln!("rwv {verb}: error: {why:#}");
+    for route in crate::refusal::routes(why) {
+        eprintln!("rwv explain {route}");
+    }
+}
+
+/// The per-project member loop of `rwv update`: clone each member not on disk,
+/// and bring the pins of a workweave into the clones it shares.
 ///
 /// `verb` is the command whose progress lines these are. The lock is read and
-/// never written: a member it lacks, or pins at a commit no ref reaches,
-/// is [`PinOutcome::None`] or [`PinOutcome::Unreachable`] in the result.
-///
-/// `resolution` is the resolved workspace coordinate block for the `--json`
-/// envelope. `None` when no `WorkspaceContext` is available (a clone runs
-/// before a context is resolved).
+/// never written.
 ///
 /// Returns the report for the caller to print once it has placed anything
 /// else, populated only under `--json`. A run with failures returns it inside
@@ -1002,44 +1016,16 @@ pub(crate) fn bring_members(
     selection: &MemberSelection,
     jobs: usize,
     output: OutputMode,
-    resolution: Option<Resolution>,
+    resolution: Resolution,
     duty: CloneDuty<'_>,
     says_done: bool,
 ) -> Result<MembersRun, Box<MembersAborted>> {
-    let setup = || -> anyhow::Result<(Manifest, Option<LockFile>)> {
-        let manifest_path = project_dir.join(Manifest::FILE_NAME);
-        let manifest = Manifest::from_path(&manifest_path)
-            .with_context(|| format!("failed to read manifest from {}", manifest_path.display()))?;
-        let lock_path = LockFile::path_in(project_dir);
-        let existing_lock = if lock_path.exists() {
-            Some(
-                LockFile::from_state(&lock_path)
-                    .with_context(|| format!("failed to read lock file at {lock_path}"))?,
-            )
-        } else {
-            None
-        };
-        Ok((manifest, existing_lock))
-    };
-    let (manifest, existing_lock) = setup().map_err(|error| {
+    let (manifest, existing_lock) = declared_and_pinned(verb, project_dir).map_err(|error| {
         Box::new(MembersAborted {
             report: None,
             error,
         })
     })?;
-
-    // Warn about orphan lock entries (in lock, not in manifest). Doesn't fail
-    // and doesn't touch the clones.
-    if let Some(ref lock) = existing_lock {
-        for repo_path in lock.iter_repo_paths() {
-            if !manifest.contains_repo(repo_path) {
-                eprintln!(
-                    "rwv {verb}: warning: orphan in lock: {} (lock entry has no manifest entry)",
-                    repo_path.as_str()
-                );
-            }
-        }
-    }
 
     // Snapshot the work list. BTreeMap iteration is deterministic, so the
     // resulting Vec preserves the serial loop's ordering (acceptance: -j 1
@@ -1081,7 +1067,7 @@ pub(crate) fn bring_members(
                 &reporter,
                 output,
             );
-            if matches!(step, MemberStep::Ok { .. }) {
+            if matches!(step, MemberStep::Ok) {
                 crate::workweave::fetch_member_submodules(
                     vcs.as_ref(),
                     views,
@@ -1093,7 +1079,7 @@ pub(crate) fn bring_members(
                 );
             }
             let (step, files) = match step {
-                MemberStep::Ok { .. } => {
+                MemberStep::Ok => {
                     let now = views.head(&**vcs, &member).ok();
                     let moved = match &before {
                         Some(before) if now.as_ref() == Some(before) => crate::settle::Moved::Not,
@@ -1113,7 +1099,7 @@ pub(crate) fn bring_members(
                 other => (other, None),
             };
             let moved_or_created =
-                matches!(step, MemberStep::Ok { .. }) && before != views.head(&**vcs, &member).ok();
+                matches!(step, MemberStep::Ok) && before != views.head(&**vcs, &member).ok();
 
             (step, files, moved_or_created)
         });
@@ -1122,42 +1108,28 @@ pub(crate) fn bring_members(
     // error-report shape.
     let mut succeeded = 0usize;
     let mut errors: Vec<String> = Vec::new();
-    let mut pins: Vec<MemberPin> = Vec::new();
 
     // Records follow work_items order whatever order the workers finished in.
     let mut report = MembersReport {
         outcomes: Vec::new(),
         judged: Vec::new(),
         placements: Vec::new(),
-        resolution,
+        resolution: Some(resolution),
         skipped: Vec::new(),
     };
 
     let moved_or_created = outcomes.iter().any(|(_, _, moved)| *moved);
-    for ((step, files, _), (repo_path, entry, _vcs)) in outcomes.iter().zip(work_items.iter()) {
+    for ((step, files, _), (repo_path, ..)) in outcomes.iter().zip(work_items.iter()) {
         let member = workspace_root.join(repo_path.as_path());
-        let abs_path = crate::path_spelling::WirePath::of(&member);
         match step {
-            MemberStep::Ok { pin } => {
+            MemberStep::Ok => {
                 succeeded += 1;
-                pins.push(MemberPin {
-                    path: repo_path.clone(),
-                    vcs_type: entry.vcs_type,
-                    outcome: *pin,
-                });
                 if let (OutputMode::Text, Some(files)) = (output, files) {
                     outln!("rwv {verb}: {repo_path}: files {files}");
                 }
                 if output.is_json() {
-                    report.outcomes.push(MemberOutcomeOutput {
-                        path: repo_path.to_string(),
-                        absolute_path: abs_path,
-                        status: MemberOutcomeStatus::Ok,
-                        message: None,
-                        refusal: None,
-                        moved_from: None,
-                        facts: Vec::new(),
-                    });
+                    let outcome = MemberOutcomeOutput::of(repo_path, &member, None);
+                    report.outcomes.push(outcome);
                     if let Some(files) = files {
                         report
                             .placements
@@ -1166,26 +1138,13 @@ pub(crate) fn bring_members(
                 }
             }
             MemberStep::Failed(error) => {
-                let msg = format!("{error:#}");
-                let refusal = crate::refusal::kind_of(error).map(RefusalKind::token);
-                if !output.is_json() {
-                    eprintln!("rwv {verb}: error: {msg}");
-                    for route in crate::refusal::routes(error) {
-                        eprintln!("rwv explain {route}");
-                    }
-                }
                 if output.is_json() {
-                    report.outcomes.push(MemberOutcomeOutput {
-                        path: repo_path.to_string(),
-                        absolute_path: abs_path,
-                        status: MemberOutcomeStatus::Failed,
-                        message: Some(msg.clone()),
-                        refusal,
-                        moved_from: None,
-                        facts: Vec::new(),
-                    });
+                    let outcome = MemberOutcomeOutput::of(repo_path, &member, Some(error));
+                    report.outcomes.push(outcome);
+                } else {
+                    tell_failed(verb, error);
                 }
-                errors.push(msg);
+                errors.push(format!("{error:#}"));
             }
         }
     }
@@ -1223,7 +1182,6 @@ pub(crate) fn bring_members(
     Ok(MembersRun {
         report,
         moved_or_created,
-        pins,
     })
 }
 
@@ -1500,21 +1458,12 @@ fn bring_one(
                 missing,
                 &emit,
             ),
-            None => MemberStep::Ok {
-                pin: PinOutcome::None,
-            },
+            None => MemberStep::Ok,
         };
     }
 
     if dest.exists() {
-        let pin = match lock_entry {
-            None => PinOutcome::None,
-            Some(lock_entry) => match resolve_pin(vcs, views, &dest, &lock_entry.version) {
-                Ok(Some(_)) => PinOutcome::Reached,
-                Ok(None) | Err(_) => PinOutcome::Unreachable,
-            },
-        };
-        return MemberStep::Ok { pin };
+        return MemberStep::Ok;
     }
 
     match clone_member(
@@ -1527,7 +1476,7 @@ fn bring_one(
         lock_entry.as_ref(),
         &emit,
     ) {
-        Ok(pin) => MemberStep::Ok { pin },
+        Ok(_) => MemberStep::Ok,
         Err(error) => MemberStep::Failed(error),
     }
 }
@@ -1666,9 +1615,8 @@ pub(crate) fn birth_point(
     Ok((tip, outcome))
 }
 
-/// Make `pin` resolvable in the canonical clone at `store`, fetching from its
-/// remote only when it is not already there. Nothing checked out moves.
-fn resolve_pin(
+/// `pin` as the clone at `store` holds it, if it does.
+pub(crate) fn resolve_pin(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
     store: &Path,
@@ -1724,7 +1672,7 @@ pub(crate) fn bring_lacking(
         OutputMode::Quiet,
     );
     match step {
-        MemberStep::Ok { .. } => Ok(()),
+        MemberStep::Ok => Ok(()),
         MemberStep::Failed(why) => Err(why),
     }
 }
@@ -1741,17 +1689,11 @@ fn make_pin_local(
     missing: MissingPin<'_>,
     emit: &dyn Fn(&str),
 ) -> MemberStep {
-    let reached = MemberStep::Ok {
-        pin: PinOutcome::Reached,
-    };
-    let left = MemberStep::Ok {
-        pin: PinOutcome::Unreachable,
-    };
     if matches!(resolve_pin(vcs, views, store, pin), Ok(Some(_))) {
-        return reached;
+        return MemberStep::Ok;
     }
     if matches!(missing, MissingPin::Left { asked } if asked.contains(repo_path)) {
-        return left;
+        return MemberStep::Ok;
     }
     emit(&format!(
         "rwv {verb}: fetching {pin} into the canonical clone of {}",
@@ -1804,10 +1746,10 @@ fn make_pin_local(
     if let (Err(_), Some(why), MissingPin::Left { .. }) = (&found, &why, missing) {
         let not_given = lacked.not_given(vcs, views, store, repo, &url_remote, why);
         eprintln!("rwv {verb}: {repo}: {not_given}");
-        return left;
+        return MemberStep::Ok;
     }
     match found {
-        Ok(_) => reached,
+        Ok(_) => MemberStep::Ok,
         Err(e) => {
             let repair = lacked.repair(vcs, views, store, repo, &url_remote);
             MemberStep::Failed(e.context(format!(

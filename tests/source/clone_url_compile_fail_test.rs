@@ -28,7 +28,7 @@ fn the_harness_can_clone_through_a_resolved_url() {
         pub fn clone(vcs: &dyn Vcs, source: &RepoUrl, dest: &Path) -> bool {
             match resolve_to_clone_info(source) {
                 Ok(info) => vcs
-                    .clone_repo(&info.url, dest, CloneCheckout::RemoteDefault)
+                    .clone_repo(&info.url, dest, CloneCheckout::BroughtAside)
                     .is_ok(),
                 Err(_) => false,
             }
@@ -63,7 +63,7 @@ fn clone_repo_does_not_take_a_manifest_url() {
         use repoweave::vcs::{CloneCheckout, Vcs};
         use std::path::Path;
         pub fn clone(vcs: &dyn Vcs, source: &RepoUrl, dest: &Path) {
-            let _ = vcs.clone_repo(source, dest, CloneCheckout::RemoteDefault);
+            let _ = vcs.clone_repo(source, dest, CloneCheckout::BroughtAside);
         }
         "#,
     );
