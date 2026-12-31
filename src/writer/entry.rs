@@ -17,7 +17,7 @@ use crate::state_file::OwnFile;
 use crate::tree_path::TreePath;
 use crate::vcs::{
     BackupName, CommitId, Linked, LinkedAt, OnCommit, Place, Process, RawRefName, RemoteHandle,
-    RestorePointMark, Stop, StoreSeen, Which, WriteBit,
+    RestorePointMark, Start, Stop, StoreSeen, Which, Work, WriteBit,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, EntryAt, PathAt, RefAt};
 use crate::whose::change::{ConfigAt, LineAt, Region, RegionAt, RemoteBranchAt, RootAt, StoreAt};
@@ -704,6 +704,14 @@ enum SpelledAct {
         rewritten: bool,
         by_hand: String,
     },
+    Start {
+        checkout: PathBuf,
+        store: PathBuf,
+        branch: RawRefName,
+        from: CommitId,
+        does: Work,
+        by_hand: String,
+    },
     GoesOn {
         by_hand: String,
     },
@@ -729,6 +737,14 @@ impl From<Act> for SpelledAct {
                 from,
                 to: to.commit().cloned(),
                 rewritten: matches!(to, Sent::Over(_)),
+                by_hand,
+            },
+            Does::Start(it) => Self::Start {
+                checkout: it.at.0,
+                store: it.store.0,
+                branch: it.branch,
+                from: it.from,
+                does: it.does,
                 by_hand,
             },
             Does::GoesOn => Self::GoesOn { by_hand },
@@ -776,6 +792,23 @@ impl From<SpelledAct> for Act {
                     by_hand,
                 }
             }
+            SpelledAct::Start {
+                checkout,
+                store,
+                branch,
+                from,
+                does,
+                by_hand,
+            } => Self {
+                does: Does::Start(Start {
+                    at: CheckoutAt(checkout),
+                    store: StoreAt(store),
+                    branch,
+                    from,
+                    does,
+                }),
+                by_hand,
+            },
             SpelledAct::GoesOn { by_hand } => Self {
                 does: Does::GoesOn,
                 by_hand,
@@ -1641,6 +1674,7 @@ mod tests {
             }
             Does::Tool(tool) => tool.dir == moved.join("web"),
             Does::Remote(it) => it.at.store.0 == there,
+            Does::Start(it) => it.store.0 == there && it.at.0 == moved.join("web"),
             Does::GoesOn => true,
         }));
         assert!(read.head.is_elsewhere(&outside, moved));

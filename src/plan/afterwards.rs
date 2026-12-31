@@ -4,7 +4,7 @@
 
 use super::{side, Change, Commit, LeadsTo};
 use crate::path_spelling::shell_word;
-use crate::vcs::{CommitId, RemoteHandle};
+use crate::vcs::{CommitId, RemoteHandle, Start};
 use crate::whose::change::{CheckoutAt, RemoteBranchAt, StoreAt, Thing};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -30,6 +30,7 @@ pub enum Does<C = CommitId> {
     Hook(Hook<C>),
     Tool(Tool),
     Remote(AtRemote<C>),
+    Start(Start),
     /// The command plans once more, for what the tools make belongs into it. The
     /// writer never does this one.
     GoesOn,
@@ -376,6 +377,7 @@ impl<C: LeadsTo> Afterwards<C> {
                 from: it.from.map(commit),
                 to: it.to.map(commit),
             }),
+            Does::Start(it) => Does::Start(it),
             Does::GoesOn => Does::GoesOn,
         };
         Afterwards {
@@ -429,7 +431,8 @@ pub(super) fn in_order<C: LeadsTo>(afterwards: &mut [Afterwards<C>]) -> Result<(
         Does::Hook(_) => 0,
         Does::Tool(_) => 1,
         Does::Remote(_) => 2,
-        Does::GoesOn => 3,
+        Does::Start(_) => 3,
+        Does::GoesOn => 4,
     });
     match afterwards {
         [.., before, last]
@@ -478,6 +481,7 @@ impl<C: LeadsTo> fmt::Display for Act<C> {
             }
             Does::Tool(tool) => tool.fmt(f),
             Does::Remote(it) => it.fmt(f),
+            Does::Start(it) => it.fmt(f),
             Does::GoesOn => f.write_str("go on with the rest of the command"),
         }
     }
@@ -601,6 +605,7 @@ mod tests {
                 Does::Hook(hook) => hook.call.name(),
                 Does::Tool(_) => "tool",
                 Does::Remote(_) => "remote",
+                Does::Start(_) => "start",
                 Does::GoesOn => "goes on",
             });
             does.collect::<Vec<_>>()

@@ -3439,6 +3439,11 @@ fn savepoint_ref(key: &SavepointKey) -> String {
     format!("{}/{key}", RwvRef::PreOp.namespace())
 }
 
+/// Where a branch stood before the operation `id` handed it over.
+pub(crate) fn first_tip_ref(id: &str, branch: &RawRefName) -> String {
+    format!("{}/{id}/ref/{branch}", RwvRef::PreOp.namespace())
+}
+
 impl GitVcs {
     /// Where a cancel of the operation stopped in `repo` leaves its
     /// checkout: the tip the operation began at, or, for a rebase whose

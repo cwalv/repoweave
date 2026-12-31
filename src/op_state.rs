@@ -1891,7 +1891,7 @@ pub fn read_owner(workspace_dir: &Path) -> anyhow::Result<Option<OwnerRecord>> {
     let json = path
         .read_to_string()
         .with_context(|| format!("failed to read owner record from {path}"))?;
-    refuse_other_schema(&path, &json)?;
+    refuse_other_schema(&path, &json, OP_RECORD_SCHEMA)?;
     let whole_error = match serde_json::from_str::<OwnerRecord>(&json) {
         Ok(record) => return Ok(Some(record)),
         Err(e) => e,
@@ -1927,7 +1927,7 @@ pub fn discard_unreadable_record_at(workspace: &Path) -> String {
     )
 }
 
-fn unreadable_record(path: &StatePath, why: &str) -> anyhow::Error {
+pub(crate) fn unreadable_record(path: &StatePath, why: &str) -> anyhow::Error {
     let discard = discard_unreadable_record_at(path.dir());
     crate::refusal::refusal(
         RefusalKind::UnreadableOpRecord,
@@ -2035,12 +2035,11 @@ fn writer_of(json: &str) -> String {
     }
 }
 
-fn refuse_other_schema(path: &StatePath, json: &str) -> anyhow::Result<()> {
+pub(crate) fn refuse_other_schema(path: &StatePath, json: &str, reads: u32) -> anyhow::Result<()> {
     let Ok(record) = serde_json::from_str::<serde_json::Value>(json) else {
         return Ok(());
     };
-    if record.get("schema").and_then(serde_json::Value::as_u64) == Some(u64::from(OP_RECORD_SCHEMA))
-    {
+    if record.get("schema").and_then(serde_json::Value::as_u64) == Some(u64::from(reads)) {
         return Ok(());
     }
     if let Some(earlier) = crate::migrate::recognize(crate::migrate::Subject::OpRecord(json)) {

@@ -22,6 +22,7 @@ mod tests {
     mod filters;
     mod folders;
     mod goes_on;
+    mod handed_over;
     mod hooks;
     mod in_no_store;
     mod in_part;
@@ -82,6 +83,7 @@ mod tests {
     const WITH_BITS: &str = "with bits";
     const SWITCHED: &str = "switched ";
     const LED_BACK: &str = "led back ";
+    const HANDED_OVER: &str = "handed over ";
     const DRIFTED: &str = "drifted to ";
     const LOCKED: &str = "locked";
     const MOVES: &str = "a clone and a checkout move";
@@ -362,6 +364,9 @@ mod tests {
         }
         if let Some(way) = name.strip_prefix(SWITCHED) {
             return switched::tests::plan(weave, way);
+        }
+        if name.starts_with(HANDED_OVER) {
+            return handed_over::tests::plan(weave, name);
         }
         if name.starts_with(LED_BACK) {
             return led_back::tests::plan(weave, name);

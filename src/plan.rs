@@ -7,6 +7,7 @@ pub mod back;
 pub mod bits;
 pub mod clones;
 pub mod linked;
+pub mod operation;
 pub mod part;
 pub mod region;
 pub mod snapshot;
@@ -14,8 +15,8 @@ pub mod snapshot;
 use crate::state_file::OwnFile;
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    CommitId, Files, FilesOnDisk, OnCommit, OnDisk, Place, Places, Stages, Stands, Stop,
-    SubmoduleAt, Tracked, TreeId, WriteBit,
+    CommitId, Files, FilesOnDisk, Looks, OnCommit, OnDisk, Place, Places, Stages, Stands, Start,
+    Stop, SubmoduleAt, Tracked, TreeId, WriteBit,
 };
 use crate::whose::change::{
     BranchAt, CheckoutAt, ConfigAt, EntryAt, LineAt, PathAt, RecordAt, RefAt, RegionAt,
@@ -1106,6 +1107,7 @@ enum Leads<C> {
 enum Asked<C> {
     Tool(Tool),
     Remote(RemoteBranchAt, Sent<C>),
+    Start(Start),
     GoesOn,
 }
 
@@ -1134,6 +1136,11 @@ impl<C: LeadsTo> Draft<C> {
     /// Have the command go on once the tools have run, with a plan it makes then
     /// and [names](crate::writer::Typed::goes_on_from) this one in. Where it's cut
     /// short before that is written, `by_hand` is what a person types.
+    fn starts(&mut self, it: Start, by_hand: &str, only_if: Vec<Ground<C>>) {
+        self.acts
+            .push((Asked::Start(it), by_hand.to_owned(), only_if));
+    }
+
     pub fn goes_on(&mut self, by_hand: &str) {
         let act = (Asked::GoesOn, by_hand.to_owned(), Vec::new());
         self.acts.push(act);
@@ -1711,6 +1718,7 @@ fn act<C: LeadsTo>(
             }
             Does::Remote(AtRemote { at, from, to })
         }
+        Asked::Start(it) => Does::Start(it),
         Asked::GoesOn => Does::GoesOn,
     };
     let mut grounds = Vec::new();
@@ -1839,7 +1847,7 @@ fn taken_there<C: LeadsTo>(
         Err(why) => return Ok(Err(why)),
     };
     let leads_back = otherwise.leads_back();
-    if leads_back && asking.stop_in(&at, store)? != otherwise.ends {
+    if leads_back && asking.midst(&at, &Looks::AT_NONE)?.stop != otherwise.ends {
         return Ok(Err("what is stopped in it isn't what it was".to_owned()));
     }
     let paths = match as_they_stand(asking, &at, store, paths, leads_back)? {

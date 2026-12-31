@@ -265,7 +265,7 @@ pub(super) fn keep_generated(
     keep_snapshot(at, seen, &now, Some(mark))
 }
 
-fn source_of(seen: &CheckoutView) -> BackupSource {
+pub(super) fn source_of(seen: &CheckoutView) -> BackupSource {
     match seen.on.branch() {
         Some(b) => BackupSource::Branch(b.clone()),
         None => BackupSource::DetachedHead,

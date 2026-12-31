@@ -1672,6 +1672,14 @@ mod tests {
             self.asked("keep_as_it_stands").keep_as_it_stands(at, paths)
         }
 
+        fn keep_all(
+            &self,
+            at: &CheckoutAt,
+            had: &[&CommitId],
+        ) -> Result<Option<(BackupName, CommitId)>, VcsError> {
+            self.asked("keep_all").keep_all(at, had)
+        }
+
         fn keep_state(
             &self,
             at: &CheckoutAt,

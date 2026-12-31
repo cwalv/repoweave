@@ -89,7 +89,7 @@ pub use restore::{
     Attached, LineOutcome, LostWithIt, RepositoryInTheWay, RestoreConsent, RestoreLine,
     RestorePlan, RestoreTarget, RestoreWhat, Restored,
 };
-pub use stopped::{Forget, Stop};
+pub use stopped::{Forget, Looks, Midst, Start, Stop, Work};
 pub use store_view::{
     create_branch, destroy, BranchAtRemote, BranchFacts, BranchMove, Effect, Expect, Kept,
     LinkedWrite, MoveWarrant, Named, OtherKind, OtherRef, Publish, Pushed, RecordRelease,

@@ -31,6 +31,7 @@ mod moved;
 #[cfg(test)]
 pub(crate) mod on_disk;
 mod part;
+mod starts;
 pub(crate) mod stopped;
 
 use crate::durable_file::{ClaimError, ClaimFile};
@@ -61,7 +62,8 @@ use checkouts::{OfIndex, OfPath};
 use clones::{aside_of, aside_of_folders, clone_of};
 pub(crate) use disk::set_write_bit;
 use disk::FileSeen;
-use effects::{Effects, Numbered, Watch};
+pub(crate) use effects::Watch;
+use effects::{Effects, Numbered};
 use entry::{Entries, Entry, Head, HeldByGit, How, Needs, Open, Unreadable, Who, Why};
 use folders::{aside_of_file, swap};
 use heads::Turn;
@@ -97,6 +99,11 @@ pub struct Writer<'a> {
     /// Whether the person asked for it to stop, which leads back while no ref
     /// has moved, and leaves undone what would come afterwards.
     pub stopped: &'a dyn Fn() -> bool,
+}
+
+/// A name that nothing else of rwv's has.
+pub(crate) fn new_id() -> String {
+    entry::new_id(entry::now_ms())
 }
 
 /// The command a plan is written for.

@@ -1,7 +1,7 @@
 //! The files of a checkout and what its VCS notes of them, read and made for a
 //! writer that puts both in place by itself.
 
-use super::{CommitId, FileChange, Forget, Stop, TreeId, VcsError};
+use super::{CommitId, FileChange, Forget, Looks, Midst, Start, Stop, TreeId, VcsError};
 use crate::plan::afterwards::Hook;
 use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, StoreAt};
@@ -265,6 +265,11 @@ pub trait ReadsCheckouts {
     /// What is stopped in the checkout at `at` until a person answers.
     fn stop_in(&self, at: &CheckoutAt) -> Result<Option<Stop>, VcsError>;
 
+    fn midst(&self, at: &CheckoutAt, looks: &Looks) -> Result<Midst, VcsError>;
+
+    /// Whether the branch that `it` began on has, at `tip`, all it was to take in.
+    fn has_taken_in(&self, it: &Start, tip: &CommitId) -> Result<bool, VcsError>;
+
     /// How the tracked files of the checkout at `at` can be written in. It
     /// reads every one's metadata.
     fn bits(&self, at: &CheckoutAt) -> Result<Bits, VcsError>;
@@ -472,6 +477,10 @@ pub trait WritesCheckouts:
     /// Have the VCS keep how the conflicts in the files were answered, where a person
     /// has it do so. It may write an answer that it knows into a file.
     fn note_answers(&self, by: &Numbered, at: &CheckoutAt) -> Result<(), VcsError>;
+
+    /// Have the VCS do it. What came of it only the checkout tells: an error is also
+    /// what a stop ends with.
+    fn start(&self, by: &Numbered, it: &Start) -> Result<(), VcsError>;
 
     /// Take that part of what is stopped in the checkout away. Its files and its index
     /// stay, and may be locked.

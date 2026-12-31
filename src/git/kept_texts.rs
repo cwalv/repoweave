@@ -130,6 +130,28 @@ impl KeepsTexts for GitVcs {
         Ok((stand, in_conflict))
     }
 
+    fn keep_all(
+        &self,
+        at: &CheckoutAt,
+        had: &[&CommitId],
+    ) -> Result<Option<(BackupName, CommitId)>, VcsError> {
+        let seen = super::bring::view_of(&at.0)?;
+        if let Some(state) = super::restore_backup::state_aside(&at.0, &seen, None)? {
+            return Ok(Some(state));
+        }
+        let Some(tip) = seen.on.commit() else {
+            return Ok(None);
+        };
+        let mut args = vec!["rev-list", "-n1", tip.as_str(), "--not"];
+        args.extend(had.iter().map(|had| had.as_str()));
+        if super::untouched::answered(&args, &at.0)?.is_empty() {
+            return Ok(None);
+        }
+        let source = super::restore_backup::source_of(&seen);
+        let (name, _) = GitVcs::name_for(&at.0, &source, &tip.clone().into(), None)?;
+        Ok(Some((name, tip.clone())))
+    }
+
     fn keep_state(
         &self,
         at: &CheckoutAt,

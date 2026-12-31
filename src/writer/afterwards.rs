@@ -85,7 +85,9 @@ impl Act {
                 let both = [it.from.as_ref(), it.to.commit()];
                 both.into_iter().flatten().cloned().collect()
             }
-            Does::Hook(_) | Does::Remote(_) | Does::Tool(_) | Does::GoesOn => Vec::new(),
+            Does::Hook(_) | Does::Remote(_) | Does::Tool(_) | Does::Start(_) | Does::GoesOn => {
+                Vec::new()
+            }
         }
     }
 
@@ -105,6 +107,11 @@ impl Act {
             Does::Remote(AtRemote { mut at, from, to }) => {
                 at.store = StoreAt(spelled(at.store.0));
                 Does::Remote(AtRemote { at, from, to })
+            }
+            Does::Start(mut it) => {
+                it.at = CheckoutAt(spelled(it.at.0));
+                it.store = StoreAt(spelled(it.store.0));
+                Does::Start(it)
             }
             Does::GoesOn => Does::GoesOn,
         };
@@ -287,7 +294,7 @@ impl Run<'_, '_> {
             Does::Hook(hook) => {
                 !was_left(&hook.at) && self.writer.files.has_hook(hook).unwrap_or(true)
             }
-            Does::Tool(_) | Does::Remote(_) | Does::GoesOn => true,
+            Does::Tool(_) | Does::Remote(_) | Does::Start(_) | Does::GoesOn => true,
         };
         let owed: Vec<Act> = entry.afterwards.iter().filter(is_owed).cloned().collect();
         for act in &owed {
@@ -523,6 +530,7 @@ impl Run<'_, '_> {
         };
         Some(match &it.act.does {
             Does::GoesOn => return None,
+            Does::Start(it) => self.starts(it),
             Does::Hook(hook) => {
                 let files = self.writer.files;
                 ended(

@@ -2,9 +2,14 @@
 //! has for that are files in one storage and in a table in another, so git says
 //! which stand.
 
-use super::untouched::text_of;
-use super::{topology, view, GitVcs, LOCAL_BRANCH_NAMESPACE};
-use crate::vcs::{CommitId, Forget, RawRefName, Stop, StoppedKind, VcsError};
+use super::untouched::{answered, text_of};
+use super::{topology, view, GitVcs, Kept, LOCAL_BRANCH_NAMESPACE};
+use crate::tree_path::TreePath;
+use crate::vcs::{
+    CommitId, Forget, Looks, Midst, RawRefName, Start, Stop, StoppedKind, VcsError, Work,
+};
+use crate::whose::change::StoreAt;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 const REFS: [&str; 3] = ["REBASE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
@@ -53,6 +58,116 @@ pub(super) fn stop_in(dir: &Path) -> Result<Option<Stop>, VcsError> {
     }
     let bisects = own.join("BISECT_LOG").exists();
     Ok(bisects.then(|| Stop::Other("bisect".to_owned())))
+}
+
+pub(super) fn midst(dir: &Path, looks: &Looks) -> Result<Midst, VcsError> {
+    let args = [
+        "status",
+        "--porcelain=v2",
+        "--branch",
+        "-z",
+        "--no-renames",
+        "--untracked-files=all",
+        "--ignore-submodules=dirty",
+    ];
+    let mut midst = Midst {
+        store: StoreAt(topology::of(dir)?.common_dir.clone()),
+        on: None,
+        at: None,
+        stop: stop_in(dir)?,
+        unresolved: BTreeSet::new(),
+        staged: BTreeSet::new(),
+        edited: BTreeSet::new(),
+        untracked: BTreeSet::new(),
+    };
+    let looks_at = |among: &Option<BTreeSet<TreePath>>, path: &TreePath| {
+        among.as_ref().is_none_or(|among| among.contains(path))
+    };
+    for told in answered(&args, dir)?.split(|byte| *byte == 0) {
+        let text = String::from_utf8_lossy(told);
+        if let Some(at) = text.strip_prefix("# branch.oid ") {
+            midst.at = CommitId::parse(at).ok();
+        } else if let Some(on) = text.strip_prefix("# branch.head ") {
+            midst.on = Some(RawRefName::new(on)).filter(|_| on != "(detached)");
+        } else if let [kind @ (b'1' | b'u' | b'?'), b' ', ..] = told {
+            let fields = match kind {
+                b'1' => 8,
+                b'u' => 10,
+                _ => 1,
+            };
+            let path = told.splitn(fields + 1, |byte| *byte == b' ').last();
+            let path = TreePath::of_bytes(path.unwrap_or_default());
+            match (kind, told.get(2), told.get(3)) {
+                (b'u', ..) => drop(midst.unresolved.insert(path)),
+                (b'?', ..) if looks_at(&looks.untracked, &path) => {
+                    midst.untracked.insert(path);
+                }
+                (b'1', staged, edited) => {
+                    if edited != Some(&b'.') && looks_at(&looks.edited, &path) {
+                        midst.edited.insert(path.clone());
+                    }
+                    if staged != Some(&b'.') {
+                        midst.staged.insert(path);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(midst)
+}
+
+/// Run it as a person would, but for what a setting of theirs would make of it, and
+/// with no editor. Where it stopped or never began git fails alike.
+pub(super) fn start(it: &Start) -> Result<(), VcsError> {
+    let mut args = super::derived_content_git_args(Some(Kept::Ours));
+    let mut add = |more: &[&str]| args.extend(more.iter().map(|arg| (*arg).to_owned()));
+    match &it.does {
+        Work::Rebase { onto, base } => {
+            add(&["rebase", "--merge", "--no-update-refs", "--no-autostash"]);
+            add(&["--no-keep-empty", "--empty=drop", "--no-autosquash"]);
+            add(&["--onto", onto.as_str(), base.as_str()]);
+        }
+        Work::Merge { with, message } => {
+            add(&["merge", "--no-ff", "--no-edit", "--no-autostash"]);
+            add(&["--commit", "--no-squash", "-m", message, with.as_str()]);
+        }
+        Work::Pick { commits } => {
+            add(&["cherry-pick", "-x", "--allow-empty-message"]);
+            add(&commits.iter().map(CommitId::as_str).collect::<Vec<_>>());
+        }
+    }
+    let mut git = super::git_command();
+    git.args(&args).current_dir(&it.at.0);
+    let ran = git.env("GIT_EDITOR", "true").output();
+    let ran = ran.map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
+    match ran.status.success() {
+        true => Ok(()),
+        false => {
+            let said = String::from_utf8_lossy(&ran.stderr);
+            Err(VcsError::command_failed(args, &it.at.0, said))
+        }
+    }
+}
+
+/// Whether a branch that began as `it` says and is at `tip` has all that it was to take
+/// in.
+pub(super) fn has_taken_in(it: &Start, tip: &CommitId) -> Result<bool, VcsError> {
+    let dir = &it.store.0;
+    let has = |of: &CommitId| {
+        let missing = format!("{tip}..{of}");
+        let missing = answered(&["rev-list", "-n1", &missing], dir)?;
+        Ok(missing.is_empty())
+    };
+    match &it.does {
+        Work::Rebase { onto: with, .. } | Work::Merge { with, .. } => has(with),
+        Work::Pick { commits } => {
+            let made = format!("{}..{tip}", it.from);
+            let made = answered(&["rev-list", "--first-parent", &made], dir)?;
+            let made = made.iter().filter(|byte| **byte == b'\n').count();
+            Ok(has(&it.from)? && made == commits.len())
+        }
+    }
 }
 
 /// What each of `refs`, which are a checkout's own, names.

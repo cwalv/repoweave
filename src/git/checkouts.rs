@@ -9,8 +9,8 @@ use super::untouched::{changed_between, objects, raw_changes, whole_status, Entr
 use super::{topology, GitVcs};
 use crate::tree_path::{NoSuchName, TreePath};
 use crate::vcs::{
-    Bit, Bits, CommitId, Files, FilesOnDisk, Forget, OnDisk, Paths, Place, Places, ReadsCheckouts,
-    Stages, Stand, Stop, SubmoduleAt, Tracked, VcsError, WritesCheckouts,
+    Bit, Bits, CommitId, Files, FilesOnDisk, Forget, Looks, Midst, OnDisk, Paths, Place, Places,
+    ReadsCheckouts, Stages, Stand, Start, Stop, SubmoduleAt, Tracked, VcsError, WritesCheckouts,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::workspace::quoted;
@@ -260,6 +260,14 @@ impl ReadsCheckouts for GitVcs {
         stopped::stop_in(&at.0)
     }
 
+    fn midst(&self, at: &CheckoutAt, looks: &Looks) -> Result<Midst, VcsError> {
+        stopped::midst(&at.0, looks)
+    }
+
+    fn has_taken_in(&self, it: &Start, tip: &CommitId) -> Result<bool, VcsError> {
+        stopped::has_taken_in(it, tip)
+    }
+
     fn bits(&self, at: &CheckoutAt) -> Result<Bits, VcsError> {
         let mut bits = Bits {
             closed: is_stopped(&at.0),
@@ -462,6 +470,10 @@ impl WritesCheckouts for GitVcs {
 
     fn note_answers(&self, _: &Numbered, at: &CheckoutAt) -> Result<(), VcsError> {
         stopped::note_answers(&at.0)
+    }
+
+    fn start(&self, _: &Numbered, it: &Start) -> Result<(), VcsError> {
+        stopped::start(it)
     }
 
     fn forget(&self, _: &Numbered, at: &CheckoutAt, part: Forget) -> Result<(), VcsError> {

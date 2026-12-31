@@ -266,7 +266,7 @@ fn output(args: &[&str], dir: &Path, input: &[u8]) -> Result<Answered<Vec<u8>>, 
 
 /// What git answers where it fails rather than leave a thing out. What it
 /// says on stderr beside an answer is no part of it.
-fn answered(args: &[&str], dir: &Path) -> Result<Vec<u8>, VcsError> {
+pub(super) fn answered(args: &[&str], dir: &Path) -> Result<Vec<u8>, VcsError> {
     let out = output(args, dir, &[])?;
     match out.status.success() {
         true => Ok(out.printed),

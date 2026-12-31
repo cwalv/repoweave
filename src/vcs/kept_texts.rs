@@ -58,6 +58,15 @@ pub trait KeepsTexts {
         paths: &BTreeSet<TreePath>,
     ) -> Result<InTheMiddle, VcsError>;
 
+    /// The commit a restore point of all that the checkout at `at` has beyond `had`
+    /// would have, committed or not, with the name it would have. `None` where that is
+    /// nothing. What is in conflict is among it.
+    fn keep_all(
+        &self,
+        at: &CheckoutAt,
+        had: &[&CommitId],
+    ) -> Result<Option<(BackupName, CommitId)>, VcsError>;
+
     /// The commit a restore point of all that stands in the checkout leads to,
     /// and the name it is to have; `None` where nothing differs from the commit
     /// `seen` has the files at. Where only generated files are of any worth to

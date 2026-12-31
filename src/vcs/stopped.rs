@@ -2,7 +2,11 @@
 //! and nothing of rwv's.
 
 use super::{CommitId, RawRefName};
+use crate::tree_path::TreePath;
+use crate::whose::change::{BranchAt, CheckoutAt, StoreAt};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::fmt;
 
 /// Of a stop that a kill took part of away, what is left.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +88,120 @@ impl Stop {
                 },
             ) => is(began, of_began) && is(at, of_at),
             _ => self == whole,
+        }
+    }
+}
+
+/// How a checkout stands beside its commit, whatever is stopped in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Midst {
+    pub store: StoreAt,
+    /// `None` where HEAD is on no branch.
+    pub on: Option<RawRefName>,
+    /// What HEAD is at, `None` where that is a branch that isn't there.
+    pub at: Option<CommitId>,
+    pub stop: Option<Stop>,
+    pub unresolved: BTreeSet<TreePath>,
+    pub staged: BTreeSet<TreePath>,
+    /// The tracked files that aren't as the index has them.
+    pub edited: BTreeSet<TreePath>,
+    pub untracked: BTreeSet<TreePath>,
+}
+
+/// The paths at which files that aren't staged are looked at, all where it's `None`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Looks {
+    pub edited: Option<BTreeSet<TreePath>>,
+    pub untracked: Option<BTreeSet<TreePath>>,
+}
+
+impl Looks {
+    pub const ALL: Self = Self {
+        edited: None,
+        untracked: None,
+    };
+
+    pub const AT_NONE: Self = Self {
+        edited: Some(BTreeSet::new()),
+        untracked: Some(BTreeSet::new()),
+    };
+}
+
+/// What the VCS is to do in a checkout by itself, until it's through or a person has
+/// to answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Start {
+    pub at: CheckoutAt,
+    pub store: StoreAt,
+    pub branch: RawRefName,
+    /// The branch's tip, which it's to begin at.
+    pub from: CommitId,
+    pub does: Work,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Work {
+    /// Of what the branch has beyond `base`.
+    Rebase {
+        onto: CommitId,
+        base: CommitId,
+    },
+    Merge {
+        with: CommitId,
+        message: String,
+    },
+    Pick {
+        commits: Vec<CommitId>,
+    },
+}
+
+impl Start {
+    pub fn branch_at(&self) -> BranchAt {
+        BranchAt {
+            store: self.store.clone(),
+            branch: self.branch.clone(),
+        }
+    }
+
+    /// Whether `stop` is this one's, waiting for an answer.
+    pub fn stops_as(&self, stop: &Stop) -> bool {
+        match (stop, &self.does) {
+            (
+                Stop::Rebase {
+                    branch,
+                    began,
+                    onto,
+                    at: Some(_),
+                },
+                Work::Rebase { onto: to, .. },
+            ) => {
+                branch.as_ref() == Some(&self.branch)
+                    && began.as_ref() == Some(&self.from)
+                    && onto.as_ref() == Some(to)
+            }
+            (Stop::Merge { with }, Work::Merge { with: of, .. }) => with[..] == [of.clone()],
+            (Stop::Pick { at: Some(at), .. }, Work::Pick { commits }) => commits.contains(at),
+            _ => false,
+        }
+    }
+}
+
+impl fmt::Display for Start {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (branch, at) = (&self.branch, self.at.0.display());
+        match &self.does {
+            Work::Rebase { onto, .. } => {
+                write!(f, "have git rebase {branch} onto {} in {at}", onto.short())
+            }
+            Work::Merge { with, .. } => {
+                write!(f, "have git merge {} into {branch} in {at}", with.short())
+            }
+            Work::Pick { commits } => {
+                let picked: Vec<_> = commits.iter().map(CommitId::short).collect();
+                let picked = picked.join(" ");
+                write!(f, "have git cherry-pick {picked} onto {branch} in {at}")
+            }
         }
     }
 }

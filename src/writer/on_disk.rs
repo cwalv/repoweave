@@ -67,7 +67,7 @@ pub(crate) mod sample {
     kinds!(
         ActKind of Does:
         // A hook comes with a change, and what goes on is the command's.
-        Tool: Does::Tool(_) | Does::Hook(_) | Does::GoesOn,
+        Tool: Does::Tool(_) | Does::Hook(_) | Does::Start(_) | Does::GoesOn,
         Remote: Does::Remote(_),
     );
 
@@ -880,7 +880,7 @@ next = 0
                     let has = self.origin_has(clone.to_str().unwrap(), it.at.branch.as_str());
                     has == it.to.commit().map(ToString::to_string)
                 }
-                Does::GoesOn => false,
+                Does::Start(_) | Does::GoesOn => false,
             }
         }
 

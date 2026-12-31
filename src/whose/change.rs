@@ -285,6 +285,8 @@ pub enum RefDeed {
     Goes,
     /// The restore point of a branch's rebase, which keeps nothing for good.
     GoesWithItsBranch,
+    /// What held a tip for the operation that this is the note of.
+    GoesWithItsNote(PathBuf),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

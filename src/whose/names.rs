@@ -44,6 +44,13 @@ impl List<'_> {
                 found.named.push(Noted::RestorePointGoes(at.clone()));
                 Ok(())
             }
+            RefDeed::GoesWithItsNote(note) => {
+                let note = Change::Record(RecordAt::Note(note.clone()), RecordDeed::Goes);
+                if !self.changes.contains(&note) {
+                    found.held.push(Hold::NotRwvs(at.clone()));
+                }
+                Ok(())
+            }
             RefDeed::Goes => match at {
                 RefAt::Branch(_) => self.branch_goes(found, at),
                 RefAt::RestorePoint { mark, .. } => self.restore_point_goes(found, at, *mark),

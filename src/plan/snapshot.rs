@@ -8,8 +8,8 @@ use crate::path_spelling::CanonicalPath;
 use crate::tree_path::TreePath;
 use crate::vcs::{
     AtCheckout, AtPlace, Bits, CommitId, ConfigFile, Files, InTheMiddle, KeepsTexts, ListedRefs,
-    Look, Paths, Place, Places, RawRefName, ReadsCheckouts, Stand, StandingRefs, Stop, SubmoduleAt,
-    Tracked, Untouched, WriteBit,
+    Look, Looks, Midst, Paths, Place, Places, RawRefName, ReadsCheckouts, Stand, StandingRefs,
+    SubmoduleAt, Tracked, Untouched, WriteBit,
 };
 use crate::whose::change::{CheckoutAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::{unread, Answers, Fact, Question, Unread, WhyUnread};
@@ -49,7 +49,7 @@ impl Fact for Found {
 
 /// How the paths a plan moves stand in a checkout.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Stood(Stand);
+pub(super) struct Stood(Stand);
 
 impl Fact for Stood {
     const ASKS: Question = Question::StateOfTheCheckout;
@@ -170,8 +170,8 @@ pub enum Relied {
     Linked(CheckoutAt, StoreAt, Answer<AtCheckout>),
     /// What keeps a checkout of the store on what it's on.
     Kept(CheckoutAt, StoreAt, Answer<Option<String>>),
-    /// What the VCS has stopped in a checkout of the store.
-    Stopped(CheckoutAt, StoreAt, Answer<Option<Stop>>),
+    /// How a checkout stands in the middle of what is done there.
+    Midst(CheckoutAt, Looks, Answer<Midst>),
 }
 
 #[derive(Clone)]
@@ -208,7 +208,7 @@ struct Read {
     bits: BTreeMap<CheckoutAt, Result<Bits, String>>,
     linked: BTreeMap<(CheckoutAt, StoreAt), Result<AtCheckout, String>>,
     kept: BTreeMap<CheckoutAt, Result<Option<String>, String>>,
-    stopped: BTreeMap<CheckoutAt, Result<Option<Stop>, String>>,
+    midst: BTreeMap<(CheckoutAt, Looks), Result<Midst, String>>,
     submodules: BTreeMap<(CheckoutAt, TreePath), (SubmoduleSides, SubmoduleAt)>,
     /// What the plans before bring paths to.
     brought: BTreeMap<CheckoutAt, Places>,
@@ -765,15 +765,6 @@ impl<'w> Snapshot<'w> {
         keeps.map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(e)))
     }
 
-    /// The branch the checkout at `at` is on, and the commit. It isn't noted as asked.
-    pub(super) fn on_now(&self, at: &CheckoutAt) -> Result<(Option<RawRefName>, CommitId), Unread> {
-        let unread = |why| unread::<Stood>(at, WhyUnread::CouldNotRead(why));
-        let head = self.sources.untouched.head_in(&at.0);
-        let (branch, commit) = head.map_err(|e| unread(format!("{e:#}")))?;
-        let commit = commit.ok_or_else(|| unread("the branch it's on isn't there".to_owned()))?;
-        Ok((branch, commit))
-    }
-
     /// The paths that `commit` changes. No one can change those.
     pub(super) fn changed_by(
         &self,
@@ -796,21 +787,23 @@ impl<'w> Snapshot<'w> {
         kept.map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(format!("{e:#}"))))
     }
 
-    /// What the VCS has stopped in the checkout at `at` until a person answers.
-    pub fn stop_in(&self, at: &CheckoutAt, store: &StoreAt) -> Result<Option<Stop>, Unread> {
-        let at = &checkout_named(at);
-        let known = self.read.borrow().stopped.get(at).cloned();
+    /// How the checkout at `at` stands in the middle of whatever is done there.
+    pub fn midst(&self, at: &CheckoutAt, looks: &Looks) -> Result<Midst, Unread> {
+        let asked = (checkout_named(at), looks.clone());
+        let known = self.read.borrow().midst.get(&asked).cloned();
         let read = || {
-            let read = self.sources.files.stop_in(at);
+            let read = self.sources.files.midst(&asked.0, looks);
             read.map_err(|e| format!("{e:#}"))
         };
-        let stop = known.unwrap_or_else(read);
+        let midst = known.unwrap_or_else(read);
         let mut kept = self.read.borrow_mut();
-        kept.stopped.insert(at.clone(), stop.clone());
+        kept.midst.insert(asked.clone(), midst.clone());
         drop(kept);
-        let answer = Answer(stop.clone());
-        self.note(Relied::Stopped(at.clone(), store.clone(), answer));
-        stop.map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(e)))
+        let (at, looks) = asked;
+        let unread = |why| unread::<Stood>(&at, WhyUnread::CouldNotRead(why));
+        let answer = midst.clone().map_err(unread);
+        self.note(Relied::Midst(at.clone(), looks, Answer(midst)));
+        answer
     }
 
     /// Whether a branch, a tag or a remote's branch has `commit`. It isn't noted as
@@ -1038,7 +1031,7 @@ impl<'w> Snapshot<'w> {
             Relied::File(at, _) => !self.by_plan.contains(&at.thing()),
             Relied::InUse(..) | Relied::Paths(..) | Relied::Clone(..) => true,
             Relied::Texts(..) => true,
-            Relied::Bits(..) | Relied::Linked(..) | Relied::Kept(..) | Relied::Stopped(..) => true,
+            Relied::Bits(..) | Relied::Linked(..) | Relied::Kept(..) | Relied::Midst(..) => true,
             Relied::Part(at, _) => !self.by_plan.contains(&at.thing()),
         };
         self.asked.borrow().iter().cloned().partition(of_the_weave)
@@ -1071,9 +1064,9 @@ impl<'w> Snapshot<'w> {
                 let keeps = noted(&self.keeps_from_switching(at, store));
                 Relied::Kept(at.clone(), store.clone(), keeps)
             }
-            Relied::Stopped(at, store, _) => {
-                let stop = noted(&self.stop_in(at, store));
-                Relied::Stopped(at.clone(), store.clone(), stop)
+            Relied::Midst(at, looks, _) => {
+                let midst = noted(&self.midst(at, looks));
+                Relied::Midst(at.clone(), looks.clone(), midst)
             }
         }
     }
@@ -1218,9 +1211,9 @@ impl Relied {
             | Self::Bits(_, store, _)
             | Self::Linked(_, store, _)
             | Self::Kept(_, store, _)
-            | Self::Stopped(_, store, _) => Some(store),
+            | Self::Midst(_, _, Answer(Ok(Midst { store, .. }))) => Some(store),
             Self::Clone(at, _) => Some(&at.store),
-            Self::File(..) => None,
+            Self::File(..) | Self::Midst(..) => None,
             Self::Part(at, _) => at.store(),
         }
     }
@@ -1240,7 +1233,7 @@ impl Relied {
             | Self::Bits(..)
             | Self::Linked(..)
             | Self::Kept(..)
-            | Self::Stopped(..) => self,
+            | Self::Midst(..) => self,
         }
     }
 }
@@ -1328,12 +1321,13 @@ impl fmt::Display for Relied {
                     },
                 )
             }
-            Self::Stopped(at, _, stop) => {
-                say(f, &Thing::Checkout(at.clone()), stop, |stop| match stop {
-                    None => "nothing stopped in it".to_owned(),
-                    Some(stop) => format!("a {} is stopped in it", stop.name()),
-                })
-            }
+            Self::Midst(at, _, midst) => say(f, &Thing::Checkout(at.clone()), midst, |midst| {
+                let stop = midst.stop.as_ref();
+                let stop =
+                    stop.map_or_else(|| "nothing".to_owned(), |it| format!("a {}", it.name()));
+                let (unresolved, staged) = (midst.unresolved.len(), midst.staged.len());
+                format!("{stop} stopped in it, {unresolved} in conflict and {staged} staged")
+            }),
             Self::Clone(at, found) => say(f, at, found, |found| match found {
                 AtPlace::Nothing => "not there".to_owned(),
                 AtPlace::Clone(_) => "there, as it was read".to_owned(),

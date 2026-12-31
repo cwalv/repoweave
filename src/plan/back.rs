@@ -2,22 +2,14 @@
 //! pick commits onto: to the tip it had first, from whatever stands there. What a
 //! person did elsewhere in the checkout stays.
 
-use super::snapshot::checkout_named;
-use super::{Commit, Draft, LeadsTo, Left, On, Otherwise, Snapshot};
+use super::operation::HandedOver;
+use super::snapshot::{checkout_named, Stood};
+use super::{Commit, Draft, HeadAt, LeadsTo, Left, On, Otherwise, Snapshot};
 use crate::tree_path::TreePath;
-use crate::vcs::{CommitId, Files, KeepsTexts, Stop, Tracked, WriteBit};
+use crate::vcs::{CommitId, Files, KeepsTexts, Looks, Stop, Tracked, WriteBit};
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt, Thing};
-use crate::whose::facts::Unread;
+use crate::whose::facts::{unread, Unread, WhyUnread};
 use std::collections::BTreeSet;
-
-/// What the VCS is to bring to a branch, which says where it writes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TakesIn {
-    /// All that the commit has.
-    All(CommitId),
-    /// What each of these changes.
-    Each(Vec<CommitId>),
-}
 
 /// How far one plan leads a branch back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,99 +23,87 @@ pub enum Back {
     Left,
 }
 
-impl Snapshot<'_> {
-    /// The paths that are written where `takes_in` comes to a branch of `store` that is
-    /// at `first`.
-    pub fn written_by(
-        &self,
-        store: &StoreAt,
-        first: &CommitId,
-        takes_in: &TakesIn,
-    ) -> Result<BTreeSet<TreePath>, Unread> {
-        match takes_in {
-            TakesIn::All(commit) => {
-                let [first, commit] = [first, commit].map(|of| Files::Of(of.clone()));
-                Ok(self.brings(store, &first, &commit)?.into_keys().collect())
-            }
-            TakesIn::Each(commits) => {
-                let mut written = BTreeSet::new();
-                for commit in commits {
-                    written.extend(self.changed_by(store, commit)?);
-                }
-                Ok(written)
-            }
-        }
-    }
-}
-
 impl<C: LeadsTo> Draft<C> {
-    /// Have `branch` at `first` again and the checkout at `at` on it, with the files
-    /// and the index of whatever is written there where `takes_in` comes to it, and
-    /// with nothing stopped. What stands there of those is a person's by now, and is
-    /// for the planner to keep.
+    /// Have the branch that was handed over at its first tip again and its checkout on
+    /// it, with nothing stopped, and with the files and the index of whatever bringing
+    /// `target` to it writes. All that stands there is kept first.
     pub fn takes_back(
         &mut self,
         asking: &Snapshot<'_>,
         keeps: &dyn KeepsTexts,
-        at: &CheckoutAt,
-        branch: &BranchAt,
-        first: &CommitId,
-        takes_in: &TakesIn,
+        handed: &HandedOver,
+        target: &CommitId,
     ) -> Result<Back, Unread> {
-        let (at, store) = (checkout_named(at), &branch.store);
-        let (on, stands_on) = asking.on_now(&at)?;
-        if let Some(other) = on.as_ref().filter(|on| **on != branch.branch) {
-            asking.in_use(&RefAt::Branch(BranchAt {
-                store: store.clone(),
-                branch: other.clone(),
-            }))?;
+        let (at, first) = (checkout_named(&handed.at), &handed.first);
+        let midst = asking.midst(&at, &Looks::AT_NONE)?;
+        let branch = BranchAt {
+            store: midst.store,
+            branch: handed.branch.clone(),
+        };
+        let store = &branch.store;
+        let stays = match (&midst.on, &midst.stop) {
+            (Some(on), _) if *on != branch.branch => Some(format!("it's on {on} by now")),
+            (_, Some(Stop::Other(name))) => Some(format!(
+                "a {name} that rwv didn't start is stopped in it, and that is to be ended first"
+            )),
+            _ => None,
+        };
+        if let Some(why) = stays {
             self.left.push(Left {
                 thing: Thing::Checkout(at),
-                why: format!("it's on {other} by now, so it stays, and so does {branch}"),
+                why: format!("{why}, so it stays, and so does {branch}"),
             });
             return Ok(Back::Left);
         }
-        let tip = match asking.tip(&RefAt::Branch(branch.clone()))? {
-            Some(Commit::There(tip)) => Some(tip),
-            Some(Commit::New(_)) | None => None,
-        };
-        let (goes_to, back) = match (&on, tip) {
-            (None, Some(tip)) if tip != *first => (tip, Back::OnItsBranch),
+        let not_there = || WhyUnread::CouldNotRead(format!("{branch}, which it's on, isn't there"));
+        let stands_on = midst.at.ok_or_else(|| unread_checkout(&at, not_there()))?;
+        let tip = asking.tip_as::<CommitId>(&RefAt::Branch(branch.clone()))?;
+        let (goes_to, back) = match (&midst.on, &tip) {
+            (None, Some(tip)) if tip != first => (tip.clone(), Back::OnItsBranch),
             _ => (first.clone(), Back::Whole),
         };
-        let stop = asking.stop_in(&at, store)?;
-        let otherwise =
-            asking.as_it_was_left(keeps, &at, store, [&stands_on, &goes_to], |written| {
-                written.extend(asking.written_by(store, first, takes_in)?);
-                if let Some(Stop::Rebase { at: Some(at), .. }) = &stop {
-                    written.extend(asking.changed_by(store, at)?);
-                }
-                Ok(())
-            })?;
+        let kept = keeps.keep_all(&at, &[first, target]);
+        let kept =
+            kept.map_err(|e| unread_checkout(&at, WhyUnread::CouldNotRead(format!("{e:#}"))))?;
+        let there = |commit| C::of(Commit::There(commit)).expect("it's there in every plan");
+        if let Some((name, commit)) = kept {
+            let (store, mark) = (store.clone(), None);
+            let restore_point = RefAt::RestorePoint { store, name, mark };
+            self.moves(restore_point, Some(there(commit)));
+        }
+        let mut written = asking.written_by(store, first, target)?;
+        if let Some(Stop::Rebase { at: Some(at), .. } | Stop::Pick { at: Some(at), .. }) =
+            &midst.stop
+        {
+            written.extend(asking.changed_by(store, at)?);
+        }
         let otherwise = Otherwise {
-            ends: stop,
-            ..otherwise
+            ends: midst.stop,
+            ..asking.as_it_was_left(keeps, &at, store, [&stands_on, &goes_to], written)?
         };
         let bit = WriteBit::Writable;
-        if on.is_some() {
-            let to = C::of(Commit::There(goes_to)).expect("it's there in every plan");
-            self.brings_otherwise(at, branch.clone(), to, bit, &[], otherwise);
+        if midst.on.is_some() {
+            self.brings_otherwise(at, branch, there(goes_to), bit, &[], otherwise);
             return Ok(back);
         }
-        let onto = match asking.tip(&RefAt::Branch(branch.clone()))? {
-            Some(_) => On::Standing(branch.clone()),
-            None => On::New(branch.clone(), goes_to),
+        let leaves = HeadAt::Lone(store.clone());
+        let onto = match tip {
+            Some(_) => On::Standing(branch),
+            None => On::New(branch, goes_to),
         };
-        let leaves = super::HeadAt::Lone(store.clone());
         self.switches_otherwise(at, leaves, onto, bit, otherwise);
         Ok(back)
     }
 }
 
+fn unread_checkout(at: &CheckoutAt, why: WhyUnread) -> Unread {
+    unread::<Stood>(at, why)
+}
+
 impl Snapshot<'_> {
     /// Every path of a checkout that isn't as the first of `ends` has it and that is to
     /// be as the second has it, as it stands: what is in conflict, and what is staged or
-    /// goes with the move of the paths that differ or that `more` adds. A file that a
+    /// goes with the move of the paths that differ or that are in `written`. A file that a
     /// person has edited and that is as it was in both ends and in the index stays.
     fn as_it_was_left(
         &self,
@@ -131,12 +111,11 @@ impl Snapshot<'_> {
         at: &CheckoutAt,
         store: &StoreAt,
         ends: [&CommitId; 2],
-        more: impl FnOnce(&mut BTreeSet<TreePath>) -> Result<(), Unread>,
+        mut written: BTreeSet<TreePath>,
     ) -> Result<Otherwise, Unread> {
         let [from, to] = ends.map(|end| Files::Of(end.clone()));
         let moves = self.brings(store, &from, &to)?;
-        let mut written = moves.keys().cloned().collect();
-        more(&mut written)?;
+        written.extend(moves.keys().cloned());
         let (stand, in_conflict) = self.kept_as_it_stands(keeps, at, &written)?;
         let committed = self.has(store, &from, &stand.keys().collect())?;
         let is_a_submodule = |of: &Option<Tracked>| of.as_ref().is_some_and(Tracked::is_submodule);

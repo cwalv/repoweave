@@ -75,9 +75,10 @@ impl Run<'_, '_> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use crate::plan::back::{Back, TakesIn};
+    use crate::plan::back::Back;
+    use crate::plan::operation::HandedOver;
     use crate::plan::{Draft, HeadAt, Plan, Planned};
-    use crate::vcs::{CommitId, RawRefName, Stop, WriteBit};
+    use crate::vcs::{CommitId, RawRefName, Start, Stop, Work, WriteBit};
     use crate::whose::change::{BranchAt, CheckoutAt, StoreAt};
     use crate::writer::on_disk::sample::{git, Weave};
     use crate::writer::NotWritten;
@@ -208,14 +209,45 @@ pub(crate) mod tests {
             }
         }
 
-        pub(crate) fn takes_in(&self, op: Op) -> TakesIn {
-            match op {
-                Op::Rebase | Op::Merge => TakesIn::All(self.commit("target")),
-                Op::Pick => TakesIn::Each(vec![self.commit("target~1")]),
-                Op::Picks => {
-                    let each = ["target~2", "target~1", "target"];
-                    TakesIn::Each(each.map(|of| self.commit(of)).into())
-                }
+        pub(crate) fn target(&self, op: Op) -> CommitId {
+            self.commit(match op {
+                Op::Pick => "target~1",
+                Op::Rebase | Op::Merge | Op::Picks => "target",
+            })
+        }
+
+        pub(crate) fn handed_over(&self) -> HandedOver {
+            HandedOver {
+                at: self.at.clone(),
+                branch: RawRefName::new("own"),
+                first: self.commit("first-tip"),
+                began: self.commit("first-tip"),
+            }
+        }
+
+        pub(crate) fn start(&self, op: Op) -> Start {
+            let commit = |of: &str| self.commit(of);
+            Start {
+                at: self.at.clone(),
+                store: self.store.clone(),
+                branch: RawRefName::new("own"),
+                from: commit("own"),
+                does: match op {
+                    Op::Rebase => Work::Rebase {
+                        onto: commit("target"),
+                        base: commit("base"),
+                    },
+                    Op::Merge => Work::Merge {
+                        with: commit("target"),
+                        message: "both".to_owned(),
+                    },
+                    Op::Pick => Work::Pick {
+                        commits: vec![commit("target~1")],
+                    },
+                    Op::Picks => Work::Pick {
+                        commits: ["target~2", "target~1", "target"].map(commit).into(),
+                    },
+                },
             }
         }
 
@@ -224,9 +256,8 @@ pub(crate) mod tests {
             let writer = weave.writer();
             let planned = crate::plan::planned(&writer.snapshot(), &|asking, mut draft| {
                 let keeps = crate::git::kept_texts();
-                let (branch, first) = (self.branch("own"), self.commit("first-tip"));
-                let takes_in = self.takes_in(op);
-                let led = draft.takes_back(asking, keeps, &self.at, &branch, &first, &takes_in)?;
+                let (handed, target) = (self.handed_over(), self.target(op));
+                let led = draft.takes_back(asking, keeps, &handed, &target)?;
                 back.set(Some(led));
                 Ok(Planned::Plan(draft))
             });
