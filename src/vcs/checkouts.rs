@@ -1,7 +1,7 @@
 //! The files of a checkout and what its VCS notes of them, read and made for a
 //! writer that puts both in place by itself.
 
-use super::{CommitId, FileChange, Forget, Looks, Midst, Start, Stop, TreeId, VcsError};
+use super::{CommitId, FileChange, Forget, Looks, Midst, Start, TreeId, VcsError};
 use crate::plan::afterwards::Hook;
 use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, StoreAt};
@@ -261,9 +261,6 @@ pub trait ReadsCheckouts {
     /// What keeps the checkout at `at` from going to another branch or onto none:
     /// an operation stopped in it, a search too, or a file in conflict anywhere.
     fn keeps_from_switching(&self, at: &CheckoutAt) -> Result<Option<String>, VcsError>;
-
-    /// What is stopped in the checkout at `at` until a person answers.
-    fn stop_in(&self, at: &CheckoutAt) -> Result<Option<Stop>, VcsError>;
 
     fn midst(&self, at: &CheckoutAt, looks: &Looks) -> Result<Midst, VcsError>;
 

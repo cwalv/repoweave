@@ -1414,8 +1414,12 @@ mod tests {
                 .map(|path| (TreePath::of_bytes(path), comes.clone()))
                 .into(),
             bit: WriteBit::Writable,
-            ends: Some(Stop::Merge {
-                with: vec![id('a').unwrap()],
+            ends: Some(Stop {
+                kind: crate::vcs::Kind::Merge,
+                branch: None,
+                began: None,
+                onto: None,
+                at: vec![id('a').unwrap()],
             }),
         }));
         let at = |name: &str| Some(CheckoutAt(Path::new("/weave").join(name)));

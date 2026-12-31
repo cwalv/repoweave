@@ -6,7 +6,7 @@ use super::untouched::{answered, text_of};
 use super::{topology, view, GitVcs, Kept, LOCAL_BRANCH_NAMESPACE};
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    CommitId, Forget, Looks, Midst, RawRefName, Start, Stop, StoppedKind, VcsError, Work,
+    CommitId, Forget, Kind, Looks, Midst, RawRefName, Start, Stop, StoppedKind, VcsError, Work,
 };
 use crate::whose::change::StoreAt;
 use std::collections::BTreeSet;
@@ -14,7 +14,7 @@ use std::path::Path;
 
 const REFS: [&str; 3] = ["REBASE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"];
 
-pub(super) fn stop_in(dir: &Path) -> Result<Option<Stop>, VcsError> {
+fn stop_in(dir: &Path) -> Result<Option<Stop>, VcsError> {
     let own = topology::of(dir)?.git_dir.clone();
     let text = |name: &str| -> Result<Option<String>, VcsError> {
         let text = text_of(&own.join(name))?;
@@ -25,9 +25,17 @@ pub(super) fn stop_in(dir: &Path) -> Result<Option<Stop>, VcsError> {
         Ok(text.and_then(|text| CommitId::parse(&text).ok()))
     };
     let [rebased, picked, reverted] = commits_of(dir, REFS)?;
+    let stop = |kind| Stop {
+        kind,
+        branch: None,
+        began: None,
+        onto: None,
+        at: Vec::new(),
+    };
+    let other = |name: &str| Ok(Some(stop(Kind::Other(name.to_owned()))));
     for folder in ["rebase-merge", "rebase-apply"] {
         if own.join(folder).join("applying").exists() {
-            return Ok(Some(Stop::Other("am".to_owned())));
+            return other("am");
         }
         if own.join(folder).is_dir() {
             let branch = text(&format!("{folder}/head-name"))?;
@@ -35,29 +43,37 @@ pub(super) fn stop_in(dir: &Path) -> Result<Option<Stop>, VcsError> {
                 let name = name.strip_prefix(LOCAL_BRANCH_NAMESPACE)?;
                 Some(RawRefName::new(name))
             });
-            return Ok(Some(Stop::Rebase {
+            return Ok(Some(Stop {
                 branch,
                 began: commit(&format!("{folder}/orig-head"))?,
                 onto: commit(&format!("{folder}/onto"))?,
-                at: rebased,
+                at: rebased.into_iter().collect(),
+                ..stop(Kind::Rebase)
             }));
         }
     }
     if let Some(with) = text("MERGE_HEAD")? {
         let with = with.lines().filter_map(|line| CommitId::parse(line).ok());
-        let with = with.collect();
-        return Ok(Some(Stop::Merge { with }));
+        return Ok(Some(Stop {
+            at: with.collect(),
+            ..stop(Kind::Merge)
+        }));
     }
     let sequenced = view::sequenced(&own);
     if reverted.is_some() || sequenced == Some(StoppedKind::Undo) {
-        return Ok(Some(Stop::Other("revert".to_owned())));
+        return other("revert");
     }
     if picked.is_some() || sequenced == Some(StoppedKind::Copy) {
-        let began = commit("sequencer/head")?;
-        return Ok(Some(Stop::Pick { began, at: picked }));
+        return Ok(Some(Stop {
+            began: commit("sequencer/head")?,
+            at: picked.into_iter().collect(),
+            ..stop(Kind::Pick)
+        }));
     }
-    let bisects = own.join("BISECT_LOG").exists();
-    Ok(bisects.then(|| Stop::Other("bisect".to_owned())))
+    match own.join("BISECT_LOG").exists() {
+        true => other("bisect"),
+        false => Ok(None),
+    }
 }
 
 pub(super) fn midst(dir: &Path, looks: &Looks) -> Result<Midst, VcsError> {
@@ -220,26 +236,21 @@ mod tests {
     #[test]
     fn what_git_has_stopped_is_read_with_what_it_began_at_whatever_the_refs_are_kept_in() {
         each(|weave, stage| {
-            let commit = |name: &str| Some(stage.commit(name));
             assert_eq!(stage.stop(weave), None);
-            let expected = |op| match op {
-                Op::Rebase => Stop::Rebase {
-                    branch: Some(RawRefName::new("own")),
-                    began: commit("first-tip"),
-                    onto: commit("target"),
-                    at: commit("first-tip~1"),
-                },
-                Op::Merge => Stop::Merge {
-                    with: vec![stage.commit("target")],
-                },
-                Op::Pick => Stop::Pick {
-                    began: None,
-                    at: commit("target~1"),
-                },
-                Op::Picks => Stop::Pick {
-                    began: commit("first-tip"),
-                    at: commit("target~1"),
-                },
+            let expected = |op| {
+                let (kind, began, at) = match op {
+                    Op::Rebase => (Kind::Rebase, "first-tip", "first-tip~1"),
+                    Op::Merge => (Kind::Merge, "", "target"),
+                    Op::Pick => (Kind::Pick, "", "target~1"),
+                    Op::Picks => (Kind::Pick, "first-tip", "target~1"),
+                };
+                Stop {
+                    branch: (op == Op::Rebase).then(|| RawRefName::new("own")),
+                    began: (!began.is_empty()).then(|| stage.commit(began)),
+                    onto: (op == Op::Rebase).then(|| stage.commit("target")),
+                    at: vec![stage.commit(at)],
+                    kind,
+                }
             };
             for op in Op::ALL {
                 stage.stops(op);
@@ -261,11 +272,12 @@ mod tests {
     fn a_stop_of_a_persons_own_is_named_as_they_end_it() {
         each(|weave, stage| {
             let at = &stage.at.0;
+            let kind = || stage.stop(weave).map(|stop| stop.kind);
             assert!(!git_ends(at, &["revert", "--no-edit", "target~1"]));
-            assert_eq!(stage.stop(weave), Some(Stop::Other("revert".to_owned())));
+            assert_eq!(kind(), Some(Kind::Other("revert".to_owned())));
             git(at, &["revert", "--abort"]);
             git(at, &["bisect", "start"]);
-            assert_eq!(stage.stop(weave), Some(Stop::Other("bisect".to_owned())));
+            assert_eq!(kind(), Some(Kind::Other("bisect".to_owned())));
             git(at, &["bisect", "reset"]);
             let patch = git(at, &["format-patch", "-1", "--stdout", "target~1"]);
             std::fs::write(weave.dir.join("patch"), patch + "\n").unwrap();
@@ -273,7 +285,7 @@ mod tests {
                 at,
                 &["am", weave.dir.join("patch").to_str().unwrap()]
             ));
-            assert_eq!(stage.stop(weave), Some(Stop::Other("am".to_owned())));
+            assert_eq!(kind(), Some(Kind::Other("am".to_owned())));
         });
     }
 }

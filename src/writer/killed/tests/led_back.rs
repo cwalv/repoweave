@@ -4,7 +4,7 @@
 pub(super) mod tests {
     use super::super::*;
     use crate::plan::back::Back;
-    use crate::writer::stopped::tests::{Op, Stopped};
+    use crate::writer::stopped::tests::{git_ends, Op, Stopped};
 
     fn all() -> impl Iterator<Item = (Op, bool, String)> {
         let each = Op::ALL.into_iter();
@@ -76,23 +76,48 @@ pub(super) mod tests {
         }
     }
 
-    /// Of git's state alone, which goes after all else.
+    /// Killed once all is as it's to be but for what git has stopped.
+    fn killed_before_the_stop_goes(op: Op, is_linked: bool, name: &str, then: impl Fn(&Case)) {
+        in_files(|template| {
+            let stage = Stopped::of(template, is_linked);
+            stage.set(op);
+            stage.half_answered(op);
+            let led = |case: &Case| {
+                let stage = Stopped::of(&case.weave, is_linked);
+                let is_led = |side: &Side| *side == Side::To;
+                case.sides().iter().all(is_led) && stage.stop(&case.weave).is_some()
+            };
+            let (_dir, case) = killed_where(template, name, Dies::Rwv, led);
+            then(&case);
+        });
+    }
+
     #[test]
     fn what_git_had_stopped_goes_last_and_is_gone_after_a_kill_among_it() {
         for (op, is_linked, name) in all() {
-            in_files(|template| {
-                let stage = Stopped::of(template, is_linked);
-                stage.set(op);
-                stage.half_answered(op);
-                let led = |case: &Case| {
-                    let (_, stage) = of(&case.weave, &name);
-                    let sides = case.sides();
-                    sides.iter().all(|side| *side == Side::To) && stage.stop(&case.weave).is_some()
-                };
-                let (_dir, case) = killed_where(template, &name, Dies::Rwv, led);
-                let writer = case.the_next_commands(&name);
-                case.weave.next(&writer).this.unwrap();
+            killed_before_the_stop_goes(op, is_linked, &name, |case| {
+                case.weave.next(&case.weave.writer()).this.unwrap();
                 case.all_are(&Side::To, &name);
+            });
+        }
+    }
+
+    /// The index is as it was, so only the commit tells the two apart.
+    #[test]
+    fn an_empty_pick_that_a_person_begins_after_the_kill_stays_stopped() {
+        for (op, is_linked, name) in all() {
+            killed_before_the_stop_goes(op, is_linked, &name, |case| {
+                let stage = Stopped::of(&case.weave, is_linked);
+                let at = &stage.at.0;
+                git(at, &["cherry-pick", "--quit"]);
+                if op == Op::Rebase {
+                    git(at, &["rebase", "--quit"]);
+                }
+                assert!(!git_ends(at, &["cherry-pick", "first-tip"]), "{name}");
+                let theirs = stage.stop(&case.weave);
+                assert!(theirs.is_some(), "{name}");
+                let _ = case.weave.next(&case.weave.writer()).this;
+                assert_eq!(stage.stop(&case.weave), theirs, "{name}");
             });
         }
     }

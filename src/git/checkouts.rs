@@ -10,7 +10,7 @@ use super::{topology, GitVcs};
 use crate::tree_path::{NoSuchName, TreePath};
 use crate::vcs::{
     Bit, Bits, CommitId, Files, FilesOnDisk, Forget, Looks, Midst, OnDisk, Paths, Place, Places,
-    ReadsCheckouts, Stages, Stand, Start, Stop, SubmoduleAt, Tracked, VcsError, WritesCheckouts,
+    ReadsCheckouts, Stages, Stand, Start, SubmoduleAt, Tracked, VcsError, WritesCheckouts,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::workspace::quoted;
@@ -254,10 +254,6 @@ impl ReadsCheckouts for GitVcs {
         let mut noted = entries_in(&at.0, None)?.into_iter();
         let conflict = noted.find(|(_, noted)| noted.stages.is_some());
         Ok(conflict.map(|(path, _)| format!("{path} is in conflict in it")))
-    }
-
-    fn stop_in(&self, at: &CheckoutAt) -> Result<Option<Stop>, VcsError> {
-        stopped::stop_in(&at.0)
     }
 
     fn midst(&self, at: &CheckoutAt, looks: &Looks) -> Result<Midst, VcsError> {

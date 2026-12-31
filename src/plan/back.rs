@@ -2,11 +2,11 @@
 //! pick commits onto: to the tip it had first, from whatever stands there. What a
 //! person did elsewhere in the checkout stays.
 
-use super::operation::HandedOver;
+use super::operation::{HandedOver, Operation};
 use super::snapshot::{checkout_named, Stood};
 use super::{Commit, Draft, HeadAt, LeadsTo, Left, On, Otherwise, Snapshot};
 use crate::tree_path::TreePath;
-use crate::vcs::{CommitId, Files, KeepsTexts, Looks, Stop, Tracked, WriteBit};
+use crate::vcs::{CommitId, Files, Keeps, KeepsTexts, Kind, Looks, Tracked, WriteBit};
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt, Thing};
 use crate::whose::facts::{unread, Unread, WhyUnread};
 use std::collections::BTreeSet;
@@ -26,15 +26,16 @@ pub enum Back {
 impl<C: LeadsTo> Draft<C> {
     /// Have the branch that was handed over at its first tip again and its checkout on
     /// it, with nothing stopped, and with the files and the index of whatever bringing
-    /// `target` to it writes. All that stands there is kept first.
+    /// the target to it writes. All that stands there is kept first.
     pub fn takes_back(
         &mut self,
         asking: &Snapshot<'_>,
         keeps: &dyn KeepsTexts,
+        operation: &Operation,
         handed: &HandedOver,
-        target: &CommitId,
     ) -> Result<Back, Unread> {
-        let (at, first) = (checkout_named(&handed.at), &handed.first);
+        let at = checkout_named(&operation.checkout(handed));
+        let (first, target) = (&handed.first, &operation.target.commit);
         let midst = asking.midst(&at, &Looks::AT_NONE)?;
         let branch = BranchAt {
             store: midst.store,
@@ -43,8 +44,9 @@ impl<C: LeadsTo> Draft<C> {
         let store = &branch.store;
         let stays = match (&midst.on, &midst.stop) {
             (Some(on), _) if *on != branch.branch => Some(format!("it's on {on} by now")),
-            (_, Some(Stop::Other(name))) => Some(format!(
-                "a {name} that rwv didn't start is stopped in it, and that is to be ended first"
+            (_, Some(stop)) if stop.forget().is_empty() => Some(format!(
+                "a {} that rwv didn't start is stopped in it, and that is to be ended first",
+                stop.name()
             )),
             _ => None,
         };
@@ -62,7 +64,7 @@ impl<C: LeadsTo> Draft<C> {
             (None, Some(tip)) if tip != first => (tip.clone(), Back::OnItsBranch),
             _ => (first.clone(), Back::Whole),
         };
-        let kept = keeps.keep_all(&at, &[first, target]);
+        let kept = keeps.keep_state(&at, Keeps::Beyond(&[first, target]));
         let kept =
             kept.map_err(|e| unread_checkout(&at, WhyUnread::CouldNotRead(format!("{e:#}"))))?;
         let there = |commit| C::of(Commit::There(commit)).expect("it's there in every plan");
@@ -72,10 +74,13 @@ impl<C: LeadsTo> Draft<C> {
             self.moves(restore_point, Some(there(commit)));
         }
         let mut written = asking.written_by(store, first, target)?;
-        if let Some(Stop::Rebase { at: Some(at), .. } | Stop::Pick { at: Some(at), .. }) =
-            &midst.stop
+        let stop = midst.stop.as_ref();
+        for commit in stop
+            .iter()
+            .filter(|it| it.kind != Kind::Merge)
+            .flat_map(|it| &it.at)
         {
-            written.extend(asking.changed_by(store, at)?);
+            written.extend(asking.changed_by(store, commit)?);
         }
         let otherwise = Otherwise {
             ends: midst.stop,

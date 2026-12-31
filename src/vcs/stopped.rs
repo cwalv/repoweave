@@ -8,26 +8,29 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
 
-/// Of a stop that a kill took part of away, what is left.
+/// Of one that is being taken away what is left of it: that still has to be told from
+/// one a person began since, for a pick that turns out empty stops with the index as it
+/// was.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub enum Stop {
-    Rebase {
-        /// The branch it moves in the end, and where that stood.
-        branch: Option<RawRefName>,
-        began: Option<CommitId>,
-        onto: Option<CommitId>,
-        /// The commit it can't go on with.
-        at: Option<CommitId>,
-    },
-    Merge {
-        with: Vec<CommitId>,
-    },
-    Pick {
-        /// Where HEAD stood, for one of several commits.
-        began: Option<CommitId>,
-        at: Option<CommitId>,
-    },
+#[serde(deny_unknown_fields)]
+pub struct Stop {
+    pub kind: Kind,
+    /// The branch that a rebase moves in the end.
+    pub branch: Option<RawRefName>,
+    /// Where that, or HEAD at the first of several picks, stood.
+    pub began: Option<CommitId>,
+    /// What a rebase goes onto.
+    pub onto: Option<CommitId>,
+    /// The commits it can't go on with.
+    pub at: Vec<CommitId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    Rebase,
+    Merge,
+    Pick,
     /// By the name a person ends it by. rwv starts none, and ends none.
     Other(String),
 }
@@ -44,51 +47,29 @@ pub enum Forget {
 
 impl Stop {
     pub fn name(&self) -> &str {
-        match self {
-            Self::Rebase { .. } => "rebase",
-            Self::Merge { .. } => "merge",
-            Self::Pick { .. } => "cherry-pick",
-            Self::Other(name) => name,
+        match &self.kind {
+            Kind::Rebase => "rebase",
+            Kind::Merge => "merge",
+            Kind::Pick => "cherry-pick",
+            Kind::Other(name) => name,
         }
     }
 
     pub fn forget(&self) -> &'static [Forget] {
-        match self {
-            Self::Rebase { .. } => &[Forget::Picked, Forget::RebaseHead, Forget::Rebase],
-            Self::Merge { .. } | Self::Pick { .. } => &[Forget::Picked],
-            Self::Other(_) => &[],
+        match self.kind {
+            Kind::Rebase => &[Forget::Picked, Forget::RebaseHead, Forget::Rebase],
+            Kind::Merge | Kind::Pick => &[Forget::Picked],
+            Kind::Other(_) => &[],
         }
     }
 
     /// Whether it's `whole`, or what is left of that.
     pub fn is_of(&self, whole: &Self) -> bool {
-        fn is<T: PartialEq>(rest: &Option<T>, whole: &Option<T>) -> bool {
-            rest.is_none() || rest == whole
-        }
-        match (self, whole) {
-            (
-                Self::Rebase {
-                    branch,
-                    began,
-                    onto,
-                    at,
-                },
-                Self::Rebase {
-                    branch: of_branch,
-                    began: of_began,
-                    onto: of_onto,
-                    at: of_at,
-                },
-            ) => is(branch, of_branch) && is(began, of_began) && is(onto, of_onto) && is(at, of_at),
-            (
-                Self::Pick { began, at },
-                Self::Pick {
-                    began: of_began,
-                    at: of_at,
-                },
-            ) => is(began, of_began) && is(at, of_at),
-            _ => self == whole,
-        }
+        self.kind == whole.kind
+            && (self.branch.is_none() || self.branch == whole.branch)
+            && (self.began.is_none() || self.began == whole.began)
+            && (self.onto.is_none() || self.onto == whole.onto)
+            && (self.at.is_empty() || self.at == whole.at)
     }
 }
 
@@ -166,22 +147,17 @@ impl Start {
 
     /// Whether `stop` is this one's, waiting for an answer.
     pub fn stops_as(&self, stop: &Stop) -> bool {
-        match (stop, &self.does) {
-            (
-                Stop::Rebase {
-                    branch,
-                    began,
-                    onto,
-                    at: Some(_),
-                },
-                Work::Rebase { onto: to, .. },
-            ) => {
-                branch.as_ref() == Some(&self.branch)
-                    && began.as_ref() == Some(&self.from)
-                    && onto.as_ref() == Some(to)
+        match (&stop.kind, &self.does) {
+            (Kind::Rebase, Work::Rebase { onto, .. }) => {
+                stop.branch.as_ref() == Some(&self.branch)
+                    && stop.began.as_ref() == Some(&self.from)
+                    && stop.onto.as_ref() == Some(onto)
+                    && !stop.at.is_empty()
             }
-            (Stop::Merge { with }, Work::Merge { with: of, .. }) => with[..] == [of.clone()],
-            (Stop::Pick { at: Some(at), .. }, Work::Pick { commits }) => commits.contains(at),
+            (Kind::Merge, Work::Merge { with, .. }) => stop.at[..] == [with.clone()],
+            (Kind::Pick, Work::Pick { commits }) => {
+                stop.at.first().is_some_and(|at| commits.contains(at))
+            }
             _ => false,
         }
     }

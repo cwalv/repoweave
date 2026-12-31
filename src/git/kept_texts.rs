@@ -2,10 +2,11 @@
 
 use super::checkouts::{entries_in, in_index, listed, Noted};
 use super::records::failed;
+use super::restore_backup::{source_of, state_aside};
 use super::{listed_fields, GitVcs, Scratch};
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    Annotation, BackupName, CheckoutView, CommitId, InTheMiddle, KeepsTexts, OnDisk, Paths, Stands,
+    Annotation, BackupName, CommitId, InTheMiddle, Keeps, KeepsTexts, OnDisk, Paths, Stands,
     Tracked, TreeId, VcsError,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
@@ -130,13 +131,18 @@ impl KeepsTexts for GitVcs {
         Ok((stand, in_conflict))
     }
 
-    fn keep_all(
+    fn keep_state(
         &self,
         at: &CheckoutAt,
-        had: &[&CommitId],
+        what: Keeps<'_>,
     ) -> Result<Option<(BackupName, CommitId)>, VcsError> {
+        let had = match what {
+            Keeps::Edits(seen) => return state_aside(&at.0, seen, None),
+            Keeps::Generated(seen, paths) => return state_aside(&at.0, seen, Some(paths)),
+            Keeps::Beyond(had) => had,
+        };
         let seen = super::bring::view_of(&at.0)?;
-        if let Some(state) = super::restore_backup::state_aside(&at.0, &seen, None)? {
+        if let Some(state) = state_aside(&at.0, &seen, None)? {
             return Ok(Some(state));
         }
         let Some(tip) = seen.on.commit() else {
@@ -147,18 +153,8 @@ impl KeepsTexts for GitVcs {
         if super::untouched::answered(&args, &at.0)?.is_empty() {
             return Ok(None);
         }
-        let source = super::restore_backup::source_of(&seen);
-        let (name, _) = GitVcs::name_for(&at.0, &source, &tip.clone().into(), None)?;
+        let (name, _) = GitVcs::name_for(&at.0, &source_of(&seen), &tip.clone().into(), None)?;
         Ok(Some((name, tip.clone())))
-    }
-
-    fn keep_state(
-        &self,
-        at: &CheckoutAt,
-        seen: &CheckoutView,
-        generated_only: Option<&[String]>,
-    ) -> Result<Option<(BackupName, CommitId)>, VcsError> {
-        super::restore_backup::state_aside(&at.0, seen, generated_only)
     }
 
     fn passes_over(&self, at: &CheckoutAt, path: &str) -> Result<bool, VcsError> {

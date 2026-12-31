@@ -1031,9 +1031,7 @@ mod tests {
     use crate::owned_state::LedgerClaim;
     use crate::plan::{Bytes, Content, FileAt};
     use crate::refusal::RefusalKind;
-    use crate::vcs::{
-        BackupName, CheckoutView, CommitId, InTheMiddle, Paths, Stands, TreeId, VcsError,
-    };
+    use crate::vcs::{BackupName, CommitId, InTheMiddle, Keeps, Paths, Stands, TreeId, VcsError};
     use crate::whose::change::{PathAt, StoreAt};
     use crate::whose::regions;
     use crate::writer::on_disk::sample::git;
@@ -1672,22 +1670,12 @@ mod tests {
             self.asked("keep_as_it_stands").keep_as_it_stands(at, paths)
         }
 
-        fn keep_all(
-            &self,
-            at: &CheckoutAt,
-            had: &[&CommitId],
-        ) -> Result<Option<(BackupName, CommitId)>, VcsError> {
-            self.asked("keep_all").keep_all(at, had)
-        }
-
         fn keep_state(
             &self,
             at: &CheckoutAt,
-            seen: &CheckoutView,
-            generated_only: Option<&[String]>,
+            what: Keeps<'_>,
         ) -> Result<Option<(BackupName, CommitId)>, VcsError> {
-            let texts = self.asked("keep_state");
-            texts.keep_state(at, seen, generated_only)
+            self.asked("keep_state").keep_state(at, what)
         }
 
         fn passes_over(&self, at: &CheckoutAt, path: &str) -> Result<bool, VcsError> {

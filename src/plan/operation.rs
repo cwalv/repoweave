@@ -9,7 +9,7 @@ use super::{Bytes, Commit, Content, Draft, FileAt, LeadsTo, Left, Snapshot};
 use crate::op_state::{self, OpVerb};
 use crate::state_file::{OwnFile, StateFile};
 use crate::tree_path::TreePath;
-use crate::vcs::{CommitId, Files, Looks, Midst, RawRefName, Start, Stop, Work};
+use crate::vcs::{CommitId, Files, Kind, Looks, Midst, RawRefName, Start, Stop, Work};
 use crate::whose::change::{CheckoutAt, RefAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
 use serde::{Deserialize, Serialize};
@@ -18,8 +18,12 @@ use std::path::PathBuf;
 
 const SCHEMA: u32 = op_state::OP_RECORD_SCHEMA + 1;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Operation {
+    schema: u32,
+    release: String,
+    #[serde(skip)]
     pub root: RootAt,
     pub id: String,
     pub started_at: String,
@@ -38,9 +42,11 @@ pub struct Target {
     pub commit: CommitId,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HandedOver {
-    pub at: CheckoutAt,
+    /// From the workspace's root on.
+    pub repo: PathBuf,
     pub branch: RawRefName,
     pub first: CommitId,
     /// Where the last start began.
@@ -63,29 +69,6 @@ pub enum Stood {
     CutShort,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Written {
-    schema: u32,
-    release: String,
-    id: String,
-    started_at: String,
-    verb: OpVerb,
-    args: Vec<String>,
-    target: Target,
-    handed_over: Vec<WrittenHandedOver>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WrittenHandedOver {
-    /// From the workspace's root on.
-    repo: PathBuf,
-    branch: RawRefName,
-    first: CommitId,
-    began: CommitId,
-}
-
 fn note_of(root: &RootAt) -> OwnFile {
     let at = StateFile::OpRecord.in_dir(&folder_named(&root.0));
     at.only_rwv_writes().expect("nobody else writes the note")
@@ -94,6 +77,8 @@ fn note_of(root: &RootAt) -> OwnFile {
 impl Operation {
     pub fn new(root: RootAt, verb: OpVerb, args: Vec<String>, target: Target) -> Self {
         Self {
+            schema: SCHEMA,
+            release: env!("CARGO_PKG_VERSION").to_owned(),
             root,
             id: crate::writer::new_id(),
             started_at: op_state::utc_now_rfc3339(),
@@ -122,51 +107,14 @@ impl Operation {
             Some(Content::Link(_) | Content::Digest(_)) => String::new(),
         };
         op_state::refuse_other_schema(&at, &text, SCHEMA)?;
-        let written: Written = serde_json::from_str(&text)
+        let read: Self = serde_json::from_str(&text)
             .map_err(|e| op_state::unreadable_record(&at, &format!("it doesn't read: {e}")))?;
-        let handed = written.handed_over.into_iter().map(|it| HandedOver {
-            at: CheckoutAt(root.0.join(it.repo)),
-            branch: it.branch,
-            first: it.first,
-            began: it.began,
-        });
-        Ok(Some(Self {
-            root: root.clone(),
-            id: written.id,
-            started_at: written.started_at,
-            verb: written.verb,
-            args: written.args,
-            target: written.target,
-            handed_over: handed.collect(),
-        }))
+        let root = root.clone();
+        Ok(Some(Self { root, ..read }))
     }
 
-    fn written(&self) -> Result<Content, String> {
-        let root = folder_named(&self.root.0);
-        let handed = self.handed_over.iter().map(|it| {
-            let at = checkout_named(&it.at);
-            let repo = at.0.strip_prefix(&root);
-            let repo =
-                repo.map_err(|_| format!("{at} isn't in the workspace at {}", root.display()))?;
-            Ok::<_, String>(WrittenHandedOver {
-                repo: repo.to_path_buf(),
-                branch: it.branch.clone(),
-                first: it.first.clone(),
-                began: it.began.clone(),
-            })
-        });
-        let written = Written {
-            schema: SCHEMA,
-            release: env!("CARGO_PKG_VERSION").to_owned(),
-            id: self.id.clone(),
-            started_at: self.started_at.clone(),
-            verb: self.verb,
-            args: self.args.clone(),
-            target: self.target.clone(),
-            handed_over: handed.collect::<Result<_, _>>()?,
-        };
-        let text = serde_json::to_string_pretty(&written).map_err(|e| e.to_string())?;
-        Ok(Content::Text(Bytes((text + "\n").into_bytes())))
+    pub fn checkout(&self, it: &HandedOver) -> CheckoutAt {
+        CheckoutAt(self.root.0.join(&it.repo))
     }
 
     /// The ref that holds where `branch` of `store` stood first.
@@ -182,10 +130,11 @@ impl Operation {
     }
 
     pub fn stands(&self, asking: &Snapshot<'_>, it: &HandedOver) -> Result<Stood, Unread> {
-        let midst = asking.midst(&it.at, &Looks::AT_NONE)?;
+        let at = self.checkout(it);
+        let midst = asking.midst(&at, &Looks::AT_NONE)?;
         let target = &self.target.commit;
         let start = |does| Start {
-            at: it.at.clone(),
+            at: at.clone(),
             store: midst.store.clone(),
             branch: it.branch.clone(),
             from: it.began.clone(),
@@ -206,21 +155,15 @@ impl Operation {
         let is_on_it = midst.on.as_ref() == Some(&it.branch);
         Ok(match midst.stop {
             Some(stop) => {
-                let picks = matches!(&stop, Stop::Pick { began, at } if
-                    began.as_ref() == Some(&it.began) && (at.is_some() || !has_open)
-                    || began.is_none() && at.as_ref() == Some(target));
-                let is_cut = match &stop {
-                    Stop::Rebase {
-                        began,
-                        onto,
-                        at: None,
-                        ..
-                    } => began.as_ref() == Some(&it.began) && onto.as_ref() == Some(target),
-                    Stop::Pick {
-                        began, at: None, ..
-                    } => began.as_ref() == Some(&it.began),
-                    _ => false,
-                };
+                let began_there = stop.began.as_ref() == Some(&it.began);
+                let picks = stop.kind == Kind::Pick
+                    && match stop.at.first() {
+                        Some(at) => began_there || at == target,
+                        None => began_there && !has_open,
+                    };
+                let is_cut = stop.at.is_empty()
+                    && began_there
+                    && stop.onto.as_ref().is_none_or(|onto| onto == target);
                 match ours.into_iter().any(|does| start(does).stops_as(&stop)) || picks {
                     true => Stood::Ours(stop, midst.unresolved),
                     false if is_cut => Stood::CutShort,
@@ -327,14 +270,21 @@ impl<C: LeadsTo> Draft<C> {
                 self.left.push(Left { thing, why });
                 continue;
             }
+            let root = folder_named(&operation.root.0);
+            let Ok(repo) = at.0.strip_prefix(&root).map(PathBuf::from) else {
+                return Ok(Err(format!(
+                    "{at} isn't in the workspace at {}",
+                    root.display()
+                )));
+            };
             let mut handed = operation.handed_over.iter_mut();
-            match handed.find(|one| checkout_named(&one.at) == at && one.branch == it.branch) {
+            match handed.find(|one| one.repo == repo && one.branch == it.branch) {
                 Some(one) => one.began = it.from.clone(),
                 None => {
                     let first = C::of(Commit::There(it.from.clone()));
                     self.moves(operation.first_tip(&it.store, &it.branch), first);
                     operation.handed_over.push(HandedOver {
-                        at,
+                        repo,
                         branch: it.branch.clone(),
                         first: it.from.clone(),
                         began: it.from.clone(),
@@ -346,10 +296,8 @@ impl<C: LeadsTo> Draft<C> {
         if goes.is_empty() {
             return Ok(Ok(()));
         }
-        let written = match operation.written() {
-            Ok(written) => written,
-            Err(why) => return Ok(Err(why)),
-        };
+        let written = serde_json::to_string_pretty(&operation).expect("it has no odd keys");
+        let written = Content::Text(Bytes((written + "\n").into_bytes()));
         let by_hand = operation.continues();
         for it in goes {
             let is_noted = vec![Ground::Written(note.thing())];
@@ -363,7 +311,9 @@ impl<C: LeadsTo> Draft<C> {
     pub fn ends(&mut self, asking: &Snapshot<'_>, operation: &Operation) -> Result<(), Unread> {
         self.writes(FileAt::Own(note_of(&operation.root)), None);
         for it in &operation.handed_over {
-            let store = asking.midst(&it.at, &Looks::AT_NONE)?.store;
+            let store = asking
+                .midst(&operation.checkout(it), &Looks::AT_NONE)?
+                .store;
             self.moves(operation.first_tip(&store, &it.branch), None);
         }
         Ok(())
@@ -416,16 +366,19 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn hands_over(weave: &Weave, stage: &Stopped, op: Op) -> Plan {
-        let commit = stage.target(op);
-        let (branch, args) = (
-            Some(RawRefName::new("target")),
-            vec!["--project".to_owned()],
-        );
+    pub(crate) fn operation(weave: &Weave, commit: CommitId) -> Operation {
+        let branch = Some(RawRefName::new("target"));
+        let args = vec!["--project".to_owned()];
         let target = Target { branch, commit };
-        let operation = open(weave);
-        let new = || Operation::new(root(weave), op.verb(), args, target);
-        let operation = operation.unwrap_or_else(new);
+        Operation::new(root(weave), OpVerb::Sync, args, target)
+    }
+
+    pub(crate) fn hands_over(weave: &Weave, stage: &Stopped, op: Op) -> Plan {
+        let new = || Operation {
+            verb: op.verb(),
+            ..operation(weave, stage.target(op))
+        };
+        let operation = open(weave).unwrap_or_else(new);
         let writer = weave.writer();
         made(planned(&writer.snapshot(), &|asking, mut draft| {
             let start = vec![stage.start(op)];
@@ -450,7 +403,7 @@ pub(crate) mod tests {
                 let keeps = crate::git::kept_texts();
                 whole.set(true);
                 for it in &operation.handed_over {
-                    let back = draft.takes_back(asking, keeps, it, &operation.target.commit)?;
+                    let back = draft.takes_back(asking, keeps, &operation, it)?;
                     whole.set(whole.get() && back == Back::Whole);
                 }
                 if whole.get() {
@@ -532,7 +485,7 @@ pub(crate) mod tests {
             let operation = open(weave).unwrap();
             assert_eq!(operation.verb, op.verb());
             assert_eq!(operation.args, ["--project"]);
-            assert_eq!(operation.handed_over, [stage.handed_over()]);
+            assert_eq!(operation.handed_over, [stage.handed_over(weave)]);
             let held = operation.first_tip(&stage.branch("own").store, &stage.branch("own").branch);
             let writer = weave.writer();
             let held = writer.snapshot().tip(&held).unwrap();

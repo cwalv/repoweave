@@ -6,7 +6,7 @@
 use super::checkouts::OfIndex;
 use super::{Became, Run, Stands};
 use crate::plan::OfCheckout;
-use crate::vcs::Stop;
+use crate::vcs::{Looks, Stop};
 use crate::whose::change::CheckoutAt;
 
 #[derive(Debug, Clone)]
@@ -39,8 +39,8 @@ impl Run<'_, '_> {
     }
 
     pub(super) fn stop_stands(&self, it: &OfStop, id: &str) -> Result<Stands, String> {
-        let stop = self.writer.files.stop_in(&it.at);
-        let stop = stop.map_err(|e| format!("{e:#}"))?;
+        let midst = self.writer.files.midst(&it.at, &Looks::AT_NONE);
+        let stop = midst.map_err(|e| format!("{e:#}"))?.stop;
         let is_ours = || {
             let index = self.index_stands(&it.index, id);
             index.map(|index| matches!(index, Stands::To { ours: true } | Stands::Beyond))
@@ -76,9 +76,10 @@ impl Run<'_, '_> {
 #[cfg(test)]
 pub(crate) mod tests {
     use crate::plan::back::Back;
+    use crate::plan::operation::tests::operation;
     use crate::plan::operation::HandedOver;
     use crate::plan::{Draft, HeadAt, Plan, Planned};
-    use crate::vcs::{CommitId, RawRefName, Start, Stop, Work, WriteBit};
+    use crate::vcs::{CommitId, Looks, RawRefName, Start, Stop, Work, WriteBit};
     use crate::whose::change::{BranchAt, CheckoutAt, StoreAt};
     use crate::writer::on_disk::sample::{git, Weave};
     use crate::writer::NotWritten;
@@ -216,9 +217,9 @@ pub(crate) mod tests {
             })
         }
 
-        pub(crate) fn handed_over(&self) -> HandedOver {
+        pub(crate) fn handed_over(&self, weave: &Weave) -> HandedOver {
             HandedOver {
-                at: self.at.clone(),
+                repo: self.at.0.strip_prefix(&weave.dir).unwrap().to_owned(),
                 branch: RawRefName::new("own"),
                 first: self.commit("first-tip"),
                 began: self.commit("first-tip"),
@@ -256,8 +257,8 @@ pub(crate) mod tests {
             let writer = weave.writer();
             let planned = crate::plan::planned(&writer.snapshot(), &|asking, mut draft| {
                 let keeps = crate::git::kept_texts();
-                let (handed, target) = (self.handed_over(), self.target(op));
-                let led = draft.takes_back(asking, keeps, &handed, &target)?;
+                let operation = operation(weave, self.target(op));
+                let led = draft.takes_back(asking, keeps, &operation, &self.handed_over(weave))?;
                 back.set(Some(led));
                 Ok(Planned::Plan(draft))
             });
@@ -273,7 +274,8 @@ pub(crate) mod tests {
         }
 
         pub(crate) fn stop(&self, weave: &Weave) -> Option<Stop> {
-            weave.writer().files.stop_in(&self.at).unwrap()
+            let files = weave.writer().files;
+            files.midst(&self.at, &Looks::AT_NONE).unwrap().stop
         }
 
         /// But for what the person has beside it.

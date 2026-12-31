@@ -20,7 +20,7 @@ pub struct CheckoutAt(pub PathBuf);
 pub struct StoreAt(pub PathBuf);
 
 /// The root of a weave or of a workweave.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RootAt(pub PathBuf);
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

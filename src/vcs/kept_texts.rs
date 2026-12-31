@@ -14,6 +14,16 @@ pub type InTheMiddle = (
     BTreeMap<TreePath, (Stages, Option<Tracked>)>,
 );
 
+#[derive(Debug, Clone, Copy)]
+pub enum Keeps<'k> {
+    /// All that differs from the commit a checkout has its files at.
+    Edits(&'k CheckoutView),
+    /// Generated files alone, in one that is marked as one that may be pruned.
+    Generated(&'k CheckoutView, &'k [String]),
+    /// The edits, and where there are none the commits that none of these has.
+    Beyond(&'k [&'k CommitId]),
+}
+
 /// Puts objects into a store that nothing leads to, so that no one sees them
 /// and the VCS lets them go by itself where no plan is written.
 pub trait KeepsTexts {
@@ -58,24 +68,12 @@ pub trait KeepsTexts {
         paths: &BTreeSet<TreePath>,
     ) -> Result<InTheMiddle, VcsError>;
 
-    /// The commit a restore point of all that the checkout at `at` has beyond `had`
-    /// would have, committed or not, with the name it would have. `None` where that is
-    /// nothing. What is in conflict is among it.
-    fn keep_all(
-        &self,
-        at: &CheckoutAt,
-        had: &[&CommitId],
-    ) -> Result<Option<(BackupName, CommitId)>, VcsError>;
-
-    /// The commit a restore point of all that stands in the checkout leads to,
-    /// and the name it is to have; `None` where nothing differs from the commit
-    /// `seen` has the files at. Where only generated files are of any worth to
-    /// it, it holds those alone, and is marked as one that may be pruned.
+    /// The commit a restore point of `what` stands in the checkout leads to, and the
+    /// name it is to have; `None` where that is nothing.
     fn keep_state(
         &self,
         at: &CheckoutAt,
-        seen: &CheckoutView,
-        generated_only: Option<&[String]>,
+        what: Keeps<'_>,
     ) -> Result<Option<(BackupName, CommitId)>, VcsError>;
 
     /// Whether the VCS is told to pass over a file at `path` that it doesn't

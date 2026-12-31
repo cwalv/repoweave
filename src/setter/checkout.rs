@@ -11,8 +11,8 @@ use crate::refusal::RefusalKind;
 use crate::tree_path::TreePath;
 use crate::uncommitted::{DriftReading, JudgedCheckout, PathDrift};
 use crate::vcs::{
-    BackupName, CheckoutView, CommitId, Files, KeepsTexts, On, OnDisk, Paths, ReadsCheckouts,
-    Recorded, Stands, Tracked, Upstream, Vcs, WriteBit,
+    BackupName, CheckoutView, CommitId, Files, Keeps, KeepsTexts, On, OnDisk, Paths,
+    ReadsCheckouts, Recorded, Stands, Tracked, Upstream, Vcs, WriteBit,
 };
 use crate::views::Views;
 use crate::whose::change::{BranchAt, CheckoutAt, ConfigAt, PathAt, RefAt, StoreAt};
@@ -461,7 +461,12 @@ pub(crate) fn restore_point_of(
     seen: &CheckoutView,
     what: &[Kept],
 ) -> anyhow::Result<Option<BackupName>> {
-    let state = keeps.keep_state(at, seen, generated_alone(what).as_deref())?;
+    let generated = generated_alone(what);
+    let what = match &generated {
+        Some(paths) => Keeps::Generated(seen, paths),
+        None => Keeps::Edits(seen),
+    };
+    let state = keeps.keep_state(at, what)?;
     Ok(state.map(|(name, commit)| {
         let restore_point = RefAt::RestorePoint {
             store: store.clone(),
