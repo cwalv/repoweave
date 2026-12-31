@@ -173,6 +173,13 @@ pub enum Relied {
         BTreeSet<TreePath>,
         Answer<BTreeSet<TreePath>>,
     ),
+    /// Which of the paths a checkout of the store leaves out by its rules.
+    LeftOut(
+        CheckoutAt,
+        StoreAt,
+        BTreeSet<TreePath>,
+        Answer<BTreeSet<TreePath>>,
+    ),
     /// That paths of a checkout of the store stand so.
     Paths(CheckoutAt, StoreAt, Places, Answer<Stand>),
     Part(PartAt, Answer<Vec<Bytes>>),
@@ -545,6 +552,9 @@ impl<'w> Snapshot<'w> {
                 {
                     by_plan.conflicts.insert(path.clone(), stages.clone());
                 }
+                (Some(Place::LeftOut(file)), Place::Committed(Some(is))) if file == is => {
+                    by_plan.left_out.insert(path.clone());
+                }
                 (Some(_), _) => {
                     let why = "the plan before brings something else there".to_owned();
                     by_plan.differ.insert(path.clone(), why);
@@ -567,7 +577,23 @@ impl<'w> Snapshot<'w> {
         let mut stand = stand.map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(e)))?;
         stand.differ.extend(by_plan.differ);
         stand.conflicts.extend(by_plan.conflicts);
+        stand.left_out.extend(by_plan.left_out);
         Ok(stand)
+    }
+
+    /// Those of `paths` that the checkout at `at` leaves out by its rules.
+    pub(super) fn left_out(
+        &self,
+        at: &CheckoutAt,
+        store: &StoreAt,
+        paths: BTreeSet<TreePath>,
+    ) -> Result<BTreeSet<TreePath>, Unread> {
+        let left_out = self.sources.files.left_out(at, &paths);
+        let left_out =
+            left_out.map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(format!("{e:#}"))));
+        let answer = noted(&left_out);
+        self.note(Relied::LeftOut(at.clone(), store.clone(), paths, answer));
+        left_out
     }
 
     /// Those of `paths` that the VCS has in the checkout at `at`, as far as that can be
@@ -619,7 +645,10 @@ impl<'w> Snapshot<'w> {
         sides: [Files; 2],
         paths: &BTreeMap<TreePath, [Place; 2]>,
     ) -> Result<Option<String>, Unread> {
-        let of_plan = paths.keys().cloned().collect();
+        // One that comes and goes in the index alone needs no text.
+        let has_a_file = |sides: &[Place; 2]| sides.iter().any(|side| side.file().is_some());
+        let of_plan = paths.iter().filter(|(_, sides)| has_a_file(sides));
+        let of_plan = of_plan.map(|(path, _)| path.clone()).collect();
         let lacks = self.lacking(store, &sides, &of_plan)?;
         let Some(first) = lacks.first() else {
             return Ok(None);
@@ -1046,7 +1075,7 @@ impl<'w> Snapshot<'w> {
             Relied::Tip(at, _) => !self.by_plan.contains(&Thing::Ref(at.clone())),
             Relied::File(at, _) => !self.by_plan.contains(&at.thing()),
             Relied::InUse(..) | Relied::Paths(..) | Relied::Clone(..) => true,
-            Relied::Texts(..) => true,
+            Relied::Texts(..) | Relied::LeftOut(..) => true,
             Relied::Bits(..) | Relied::Linked(..) | Relied::Kept(..) | Relied::Midst(..) => true,
             Relied::Part(at, _) => !self.by_plan.contains(&at.thing()),
         };
@@ -1062,6 +1091,10 @@ impl<'w> Snapshot<'w> {
             Relied::Texts(store, sides, paths, _) => {
                 let lacks = noted(&self.lacking(store, sides, paths));
                 Relied::Texts(store.clone(), sides.clone(), paths.clone(), lacks)
+            }
+            Relied::LeftOut(at, store, paths, _) => {
+                let left_out = noted(&self.left_out(at, store, paths.clone()));
+                Relied::LeftOut(at.clone(), store.clone(), paths.clone(), left_out)
             }
             Relied::Paths(at, store, paths, _) => {
                 let stand = noted(&self.stand(at, store, paths));
@@ -1225,6 +1258,7 @@ impl Relied {
         match self {
             Self::Tip(at, _) | Self::InUse(at, _) => Some(at.store()),
             Self::Paths(_, store, ..)
+            | Self::LeftOut(_, store, ..)
             | Self::Texts(store, ..)
             | Self::Bits(_, store, _)
             | Self::Linked(_, store, ..)
@@ -1245,6 +1279,7 @@ impl Relied {
             Self::InUse(..)
             | Self::File(..)
             | Self::Texts(..)
+            | Self::LeftOut(..)
             | Self::Paths(..)
             | Self::Part(..)
             | Self::Clone(..)
@@ -1289,6 +1324,15 @@ impl fmt::Display for Relied {
                     false => format!("the texts of {} aren't there", lacks.join(", ")),
                 }
             }),
+            Self::LeftOut(at, _, paths, left_out) => {
+                say(f, &Thing::Checkout(at.clone()), left_out, |left_out| {
+                    let left_out: Vec<_> = left_out.iter().map(ToString::to_string).collect();
+                    match left_out.is_empty() {
+                        true => format!("it leaves out none of {} paths", paths.len()),
+                        false => format!("it leaves out {}", left_out.join(", ")),
+                    }
+                })
+            }
             Self::Paths(at, _, paths, stand) => {
                 say(f, &Thing::Checkout(at.clone()), stand, |stand| {
                     let differ = stand
@@ -1298,7 +1342,10 @@ impl fmt::Display for Relied {
                     let conflicts = stand.conflicts.keys();
                     let conflicts = conflicts.map(|path| format!("{path} in conflict still"));
                     let closed = stand.closed.iter().cloned();
-                    let differ: Vec<_> = closed.chain(differ).chain(conflicts).collect();
+                    let left_out = stand.left_out.iter();
+                    let left_out = left_out.map(|path| format!("{path} left out"));
+                    let differ = closed.chain(differ).chain(conflicts).chain(left_out);
+                    let differ: Vec<_> = differ.collect();
                     match differ.is_empty() {
                         true => format!("{} paths as the plan has them", paths.len()),
                         false => differ.join(", "),

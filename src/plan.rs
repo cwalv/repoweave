@@ -25,6 +25,7 @@ use crate::whose::change::{
     RemoteBranchAt, RootAt, StoreAt, Thing,
 };
 use crate::whose::facts::Unread;
+use crate::workspace::quoted;
 use afterwards::{Act, Afterwards, AtRemote, By, Does, Ground, Sent, Tool};
 use bits::OfBits;
 use clones::{Goes, GoingWhole, Is, OfClone};
@@ -349,7 +350,7 @@ impl<C> OfCheckout<C> {
     pub(crate) fn texts_beside(&self) -> impl Iterator<Item = &Tracked> {
         let places = self.paths.values().flatten();
         let beside = places.filter(|place| match place {
-            Place::Committed(_) | Place::Submodule(_) => false,
+            Place::Committed(_) | Place::Submodule(_) | Place::LeftOut(_) => false,
             Place::Named(_) | Place::InConflict { .. } => true,
         });
         let texts = beside.flat_map(Place::texts);
@@ -1931,13 +1932,61 @@ fn as_they_stand(
             }
         }
     }
-    paths.retain(|_, [from, to]| !from.is_as(to));
     let closed = stand.closed.filter(|_| !leads_back);
     let in_the_way = closed.or_else(|| {
         let (path, why) = stand.differ.into_iter().next()?;
         Some(format!("{path}: {why}"))
     });
-    Ok(in_the_way.map_or(Ok(paths), Err))
+    if let Some(why) = in_the_way {
+        return Ok(Err(why));
+    }
+    for path in &stand.left_out {
+        if let Some([from, _]) = paths.get_mut(path) {
+            from.leave_out();
+        }
+    }
+    if let Some(why) = by_the_rules(asking, at, store, &mut paths, &stand.left_out)? {
+        return Ok(Err(why));
+    }
+    paths.retain(|_, [from, to]| !from.is_as(to));
+    Ok(Ok(paths))
+}
+
+/// Have what comes to a path that the checkout's rules leave out come to the index
+/// alone, as the VCS itself does it, or say why none of `paths` can come. `marked`
+/// are those left out by now.
+fn by_the_rules(
+    asking: &Snapshot<'_>,
+    at: &CheckoutAt,
+    store: &StoreAt,
+    paths: &mut BTreeMap<TreePath, [Place; 2]>,
+    marked: &BTreeSet<TreePath>,
+) -> Result<Option<String>, Unread> {
+    let left_out = asking.left_out(at, store, paths.keys().cloned().collect())?;
+    let dir = quoted(&at.0);
+    let named = |path: &TreePath| quoted(Path::new(&path.to_lossy()));
+    if let Some(path) = marked.difference(&left_out).next() {
+        return Ok(Some(format!(
+            "{path}: git is told that it's left out here (skip-worktree). To take that back: \
+             git -C {dir} update-index --no-skip-worktree -- {}",
+            named(path)
+        )));
+    }
+    for path in &left_out {
+        let Some(sides) = paths.get_mut(path) else {
+            continue;
+        };
+        if sides.iter().any(Place::is_a_submodules) {
+            let folder = path.above().last().unwrap_or_else(|| path.clone());
+            return Ok(Some(format!(
+                "{path}: this sparse checkout leaves it out, and rwv moves no submodule there \
+                 yet. To have its folder too: git -C {dir} sparse-checkout add {}",
+                named(&folder)
+            )));
+        }
+        sides[1].leave_out();
+    }
+    Ok(None)
 }
 
 impl OfCheckout<Commit> {
@@ -1984,6 +2033,9 @@ impl OfCheckout<Commit> {
                 Ok(news) => paths.extend(news),
                 Err(why) => return Ok(Err(format!("{at}: {why}"))),
             }
+        }
+        if let Some(why) = by_the_rules(asking, &at, store, &mut paths, &BTreeSet::new())? {
+            return Ok(Err(format!("{at}: {why}")));
         }
         paths.retain(|_, [from, to]| !from.is_as(to));
         if let Some(why) = changes_places_with_a_submodule(&paths) {
@@ -2805,7 +2857,7 @@ impl<C: LeadsTo> Change<C> {
                 let side = |of: &C, places: Places| {
                     let tip = Into::<Commit>::into(of.clone()).to_string();
                     let otherwise = places.iter().filter_map(|(path, placed)| match placed {
-                        Place::Committed(_) => None,
+                        Place::Committed(_) | Place::LeftOut(_) => None,
                         Place::Named(is) => {
                             let to_the_byte = match &is.file {
                                 Some(OnDisk::Bytes(_)) => " to the byte",

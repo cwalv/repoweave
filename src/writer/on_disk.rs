@@ -188,6 +188,10 @@ pub(crate) mod sample {
     /// Stands in a weave whose workweave's checkout has CRLF on the disk.
     pub(crate) const CRLF: &str = "crlf";
 
+    /// Has a line for each file that its workweave's checkout leaves out, and before
+    /// it whether that is so before the sample, "0", or after it, "1".
+    pub(crate) const LEFT_OUT: &str = "left-out";
+
     const MANIFEST: &str = "\
 [workspace]
 # rwv's
@@ -500,8 +504,26 @@ next = 0
                 false => "\n",
             };
             let text = FILES[n].iter().find(is).map(|(_, text)| *text);
+            let text = text.filter(|_| !self.leaves_out(path, n));
             let expected = text.map(|text| text.replace('\n', ends));
             std::fs::read_to_string(self.member().0.join(path.on_disk().unwrap())).ok() == expected
+        }
+
+        fn leaves_out(&self, path: &TreePath, n: usize) -> bool {
+            let all = std::fs::read_to_string(self.dir.join(LEFT_OUT));
+            let all = all.unwrap_or_default();
+            all.lines().any(|line| line == format!("{n} {path}"))
+        }
+
+        /// Of the paths of `it` that the index has, whether just those left out are
+        /// marked so.
+        fn members_marks_are(&self, it: &OfCheckout, n: usize) -> bool {
+            let marks = git(&self.member().0, &["ls-files", "-v"]);
+            let mut marks = marks.lines().map(|line| line.split_at(2));
+            marks.all(|(mark, path)| {
+                let path = TreePath::of_bytes(path.as_bytes());
+                !it.paths.contains_key(&path) || (mark == "S ") == self.leaves_out(&path, n)
+            })
         }
 
         fn checkout_stands(&self, it: &OfCheckout) -> Side {
@@ -564,6 +586,7 @@ next = 0
                 let side = usize::from(name == Some("after"));
                 (on(ends[n]) || next.as_ref().is_some_and(on))
                     && it.paths.keys().all(|path| self.members_file_is(path, side))
+                    && self.members_marks_are(it, side)
                     && listed.iter().all(|line| index.contains(&line.as_str()))
                     && index.len() == listed.len() + index.iter().filter(others).count()
             };

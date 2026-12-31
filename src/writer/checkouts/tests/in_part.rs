@@ -5,6 +5,7 @@ mod tests {
     use super::super::*;
     use crate::plan::linked::{NewCheckout, On};
     use crate::vcs::OnDisk;
+    use crate::writer::on_disk::sample::copy;
 
     const FROM: [(&str, &[u8]); 3] = [("in/a", b"one\n"), ("out/x", b"x\n"), ("top", b"top\n")];
 
@@ -95,52 +96,231 @@ mod tests {
         }
     }
 
+    /// Each changes, goes, comes or stays where it is, inside and outside.
+    fn between_all(weave: &Weave) -> (CheckoutAt, CommitId) {
+        let outside: [(&str, &[u8]); 3] = [
+            ("out/goes", b"goes\n"),
+            ("out/stays", b"stays\n"),
+            ("far/deep/stays", b"stays\n"),
+        ];
+        between(weave, &[&FROM[..], &outside].concat(), |b| {
+            write(b, &[("in/a", b"two\n"), ("in/new", b"new\n")]);
+            write(b, &[("out/x", b"xx\n"), ("out/deep/new", b"new\n")]);
+            std::fs::remove_file(b.join("out/goes")).unwrap();
+        })
+    }
+
+    const RULES: [&[&str]; 3] = [
+        &["--cone", "in"],
+        &["--cone", "--sparse-index", "in"],
+        &["--no-cone", "/in/", "/top"],
+    ];
+
+    fn files(at: &Path) -> BTreeMap<PathBuf, String> {
+        let mut files = below(at);
+        files.retain(|file| file.strip_prefix(at.join(".git")).is_err());
+        let read = |file: PathBuf| {
+            let text = std::fs::read_to_string(&file).unwrap();
+            (file.strip_prefix(at).unwrap().to_owned(), text)
+        };
+        files.into_iter().map(read).collect()
+    }
+
+    fn entries(at: &Path) -> String {
+        git(at, &["ls-files", "-s", "-v"])
+    }
+
+    /// As one that rwv made before it went by the rules: no file is left out, though
+    /// they say so.
+    fn has_every_file(at: &Path) {
+        let all = git(at, &["ls-files"]);
+        for path in all.lines() {
+            git(at, &["update-index", "--no-skip-worktree", path]);
+        }
+        git(at, &["checkout-index", "-a", "-q", "-u"]);
+        assert_eq!(status(at), "");
+        assert!(!entries(at).contains("S "));
+    }
+
     #[test]
-    fn a_path_a_sparse_checkout_leaves_out_is_refused_by_its_name() {
-        const LEFT_OUT: &str = "this sparse checkout leaves it out";
-        let changes: Does<'_> = &|b| write(b, &[("in/a", b"two\n"), ("out/x", b"xx\n")]);
-        let brings: Does<'_> = &|b| write(b, &[("out/deep/new", b"new\n")]);
-        let nothing: Does<'_> = &|_| ();
-        let ways: [(&str, &str, Does<'_>, Does<'_>); 5] = [
-            ("out/x", LEFT_OUT, changes, nothing),
-            ("out/deep/new", LEFT_OUT, brings, nothing),
-            ("out/x", LEFT_OUT, changes, &|b| {
-                write(b, &[("out/x", b"x\n")]);
-                assert_eq!(status(b), "");
+    fn what_is_left_out_changes_in_the_index_alone_as_git_has_it() {
+        for rules in RULES {
+            let (_dir, weave) = made();
+            let (at, to) = between_all(&weave);
+            sparse(&at.0, rules);
+            let by_git = weave.dir.join("by-git");
+            copy(&at.0, &by_git);
+            git(&by_git, &["merge", "-q", "--ff-only", to.as_str()]);
+
+            let before = (files(&at.0), entries(&at.0));
+            brought(&weave, &at, &to);
+            assert_eq!(files(&at.0), files(&by_git), "{rules:?}");
+            assert_eq!(entries(&at.0), entries(&by_git), "{rules:?}");
+            assert_eq!(status(&at.0), "", "{rules:?}");
+            assert!(marks(&at.0).contains("S out/deep/new"), "{rules:?}");
+            assert!(!at.0.join("out").exists(), "{rules:?}");
+
+            undo(&weave);
+            assert_eq!((files(&at.0), entries(&at.0)), before, "{rules:?}");
+            assert_eq!(status(&at.0), "", "{rules:?}");
+        }
+    }
+
+    #[test]
+    fn an_unchanged_file_outside_goes_where_its_path_changes_and_an_undo_brings_it_back() {
+        for rules in RULES {
+            let (_dir, weave) = made();
+            let (at, to) = between_all(&weave);
+            sparse(&at.0, rules);
+            has_every_file(&at.0);
+            let before = (files(&at.0), entries(&at.0));
+            brought(&weave, &at, &to);
+            assert_eq!(status(&at.0), "", "{rules:?}");
+            let has = files(&at.0);
+            for gone in ["out/x", "out/goes", "out/deep/new"] {
+                assert!(!has.contains_key(Path::new(gone)), "{rules:?}: {gone}");
+            }
+            for stays in ["out/stays", "far/deep/stays"] {
+                assert_eq!(has[Path::new(stays)], "stays\n", "{rules:?}");
+            }
+            let marked = marks(&at.0);
+            assert!(marked.contains("S out/deep/new\n"), "{marked}");
+            assert!(marked.contains("S out/x"), "{marked}");
+            undo(&weave);
+            assert_eq!((files(&at.0), entries(&at.0)), before, "{rules:?}");
+            assert_eq!(status(&at.0), "", "{rules:?}");
+        }
+    }
+
+    #[test]
+    fn a_persons_file_where_it_is_left_out_is_refused_by_its_name() {
+        let ways: [(&str, &str, Does<'_>); 5] = [
+            ("out/x", "it was changed", &|b| {
+                write(b, &[("out/x", b"mine\n")])
             }),
-            ("out/x", "it was changed", changes, &|b| {
+            ("out/x", "it has something staged", &|b| {
+                write(b, &[("out/x", b"mine\n")]);
+                git(b, &["add", "--sparse", "out/x"]);
+            }),
+            ("out/goes", "it was changed", &|b| {
+                write(b, &[("out/goes", b"mine\n")])
+            }),
+            ("out/deep/new", "a file that git doesn't track", &|b| {
+                write(b, &[("out/deep/new", b"mine\n")])
+            }),
+            ("out/x", "it was changed", &|b| {
+                has_every_file(b);
                 write(b, &[("out/x", b"mine\n")]);
             }),
-            (
-                "in/a",
-                "git is told that it's left out here",
-                changes,
-                &|b| {
-                    git(b, &["sparse-checkout", "add", "out"]);
-                    git(b, &["update-index", "--skip-worktree", "in/a"]);
-                    std::fs::remove_file(b.join("in/a")).unwrap();
-                },
-            ),
         ];
-        for (path, why, to, is) in ways {
-            for rules in [&["--cone", "in"][..], &["--no-cone", "/in/", "/top"]] {
+        for (path, why, does) in ways {
+            for rules in RULES {
                 let (_dir, weave) = made();
-                let (at, to) = between(&weave, &FROM, to);
+                let (at, to) = between_all(&weave);
                 sparse(&at.0, rules);
-                is(&at.0);
+                does(&at.0);
                 let said = refused(&weave, &at, &to);
                 let named = format!("{at}: {path}: {why}");
                 assert!(said.starts_with(&named), "{rules:?}: {said}");
-                let Some((_, line)) = said.split_once(": git -C ") else {
-                    assert_eq!(why, "it was changed");
-                    continue;
-                };
-                typed_by_a_person(&format!("git -C {line}"));
-                git(&at.0, &["checkout", "-q", "--", "in/a"]);
-                brought(&weave, &at, &to);
-                assert_eq!(status(&at.0), "", "{said}");
             }
         }
+    }
+
+    #[test]
+    fn a_file_marked_as_left_out_that_no_rule_leaves_out_is_refused_by_its_name() {
+        for rules in [None, Some(RULES[0])] {
+            let (_dir, weave) = made();
+            let (at, to) = between_all(&weave);
+            if let Some(rules) = rules {
+                sparse(&at.0, rules);
+            }
+            git(&at.0, &["update-index", "--skip-worktree", "in/a"]);
+            std::fs::remove_file(at.0.join("in/a")).unwrap();
+            let said = refused(&weave, &at, &to);
+            let named = format!("{at}: in/a: git is told that it's left out here");
+            assert!(said.starts_with(&named), "{said}");
+            let (_, line) = said.split_once(": git -C ").unwrap();
+            typed_by_a_person(&format!("git -C {line}"));
+            git(&at.0, &["checkout", "-q", "--", "in/a"]);
+            brought(&weave, &at, &to);
+            assert_eq!(status(&at.0), "", "{said}");
+        }
+    }
+
+    #[test]
+    fn a_text_that_is_named_comes_where_it_is_left_out_and_an_undo_marks_it_again() {
+        let (_dir, weave) = made();
+        let (at, _) = between_all(&weave);
+        sparse(&at.0, RULES[0]);
+        let own = CommitId::parse(&git(&at.0, &["rev-parse", "HEAD"])).unwrap();
+        let mine = weave.dir.join("mine");
+        std::fs::write(&mine, "mine\n").unwrap();
+        let text = |id| Tracked {
+            mode: "100644".to_owned(),
+            id,
+        };
+        let edited = git(&at.0, &["hash-object", "-w", mine.to_str().unwrap()]);
+        let stands = crate::vcs::Stands {
+            index: Some(text(git(&at.0, &["rev-parse", "HEAD:out/x"]))),
+            file: Some(OnDisk::Recorded(text(edited))),
+        };
+        let otherwise = Otherwise {
+            comes_to: [("out/x".into(), stands)].into(),
+            ..Otherwise::default()
+        };
+        let before = (files(&at.0), entries(&at.0));
+        let Planned::Plan(plan) = plan_otherwise(&weave, &at, &own, &otherwise) else {
+            panic!("no plan");
+        };
+        let went = weave.writer().write(&plan, &weave.typed("write")).this;
+        went.unwrap();
+        assert_eq!(files(&at.0)[Path::new("out/x")], "mine\n");
+        assert_eq!(status(&at.0), "M out/x");
+        undo(&weave);
+        assert_eq!((files(&at.0), entries(&at.0)), before);
+        assert!(marks(&at.0).contains("S out/x"));
+    }
+
+    #[test]
+    fn a_submodule_that_is_left_out_is_refused_by_its_name() {
+        let (_dir, weave) = made();
+        let commits = ["one", "two"].map(|name| weave.commit("b", name).to_string());
+        let recorded = |b: &Path, id: &str| {
+            let entry = format!("160000,{id},out/sub");
+            git(b, &["update-index", "--add", "--cacheinfo", &entry]);
+        };
+        let b = weave.dir.join("b");
+        write(&b, &FROM);
+        git(&b, &["add", "-A"]);
+        recorded(&b, &commits[0]);
+        git(&b, &["commit", "-q", "-m", "from"]);
+        recorded(&b, &commits[1]);
+        git(&b, &["commit", "-q", "-m", "to"]);
+        let to = CommitId::parse(&git(&b, &["rev-parse", "HEAD"])).unwrap();
+        git(&b, &["reset", "-q", "--hard", "HEAD~1"]);
+        let at = CheckoutAt(b);
+        sparse(&at.0, RULES[0]);
+        let said = refused(&weave, &at, &to);
+        let named = format!("{at}: out/sub: this sparse checkout leaves it out");
+        assert!(said.starts_with(&named), "{said}");
+    }
+
+    #[test]
+    fn a_text_that_is_left_out_need_not_be_in_a_partial_clone() {
+        let (_dir, weave) = made();
+        let (at, to) = between_all(&weave);
+        let told = promised_from_itself(&weave, &at.0);
+        sparse(&at.0, RULES[0]);
+        let of = |text: String| git(&at.0, &["rev-parse", &text]);
+        for text in ["HEAD:out/x".to_owned(), format!("{to}:out/x")] {
+            lose(&at.0, &of(text));
+        }
+        let before = (files(&at.0), entries(&at.0));
+        brought(&weave, &at, &to);
+        assert_eq!(status(&at.0), "");
+        undo(&weave);
+        assert_eq!((files(&at.0), entries(&at.0)), before);
+        assert!(!told.exists());
     }
 
     #[test]
@@ -157,7 +337,7 @@ mod tests {
             panic!("{went:?}");
         };
         let said = said.concat();
-        assert!(said.contains("in/new: this sparse checkout"), "{said}");
+        assert!(said.contains("leaves out in/new"), "{said}");
         assert_eq!(state(&at), before);
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
     }

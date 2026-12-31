@@ -712,32 +712,36 @@ pub(super) mod tests {
         }
     }
 
-    const IN_PART: [(&str, Does<'static>); 3] = [
-        ("changes: this sparse checkout leaves it out", &|at| {
+    /// Each with what keeps it from a branch where files are written.
+    const IN_PART: [(Option<&str>, Does<'static>); 3] = [
+        (None, &|at| {
             git(at, &["sparse-checkout", "set", "--no-cone", "/stays"]);
             assert!(!at.join("changes").exists());
         }),
-        ("in/comes: this sparse checkout leaves it out", &|at| {
+        (None, &|at| {
             git(at, &["sparse-checkout", "set", "--cone", "--sparse-index"]);
         }),
-        ("changes: its text isn't in this partial clone", &|at| {
-            let gone = git(at, &["rev-parse", "other:changes"]);
-            let store = git(
-                at,
-                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-            );
-            let gone = Path::new(&store)
-                .join("objects")
-                .join(&gone[..2])
-                .join(&gone[2..]);
-            std::fs::remove_file(gone).unwrap();
-            git(at, &["config", "remote.o.url", "/nowhere"]);
-            git(at, &["config", "remote.o.promisor", "true"]);
-        }),
+        (
+            Some("changes: its text isn't in this partial clone"),
+            &|at| {
+                let gone = git(at, &["rev-parse", "other:changes"]);
+                let store = git(
+                    at,
+                    &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                );
+                let gone = Path::new(&store)
+                    .join("objects")
+                    .join(&gone[..2])
+                    .join(&gone[2..]);
+                std::fs::remove_file(gone).unwrap();
+                git(at, &["config", "remote.o.url", "/nowhere"]);
+                git(at, &["config", "remote.o.promisor", "true"]);
+            },
+        ),
     ];
 
     #[test]
-    fn a_checkout_in_part_goes_to_a_branch_where_no_file_is_written_and_is_refused_where_one_is() {
+    fn a_checkout_in_part_goes_to_a_branch_unless_a_text_it_needs_is_not_there() {
         for (n, (why, does)) in IN_PART.into_iter().enumerate() {
             for is_linked in [false, true] {
                 let of = format!("{n}, {is_linked}");
@@ -749,10 +753,22 @@ pub(super) mod tests {
                 let marks = || git(&stage.at.0, &["ls-files", "-v"]);
                 let (before, marked) = (stage.state(), marks());
                 for otherwise in [&Otherwise::default(), &otherwise] {
-                    let refused = planned_otherwise(&weave, &stage, OTHER, otherwise);
-                    let said = refused.unwrap_err();
-                    assert!(said.starts_with(&format!("{}: {why}", stage.at)), "{said}");
-                    assert_eq!(stage.state(), before, "{of}");
+                    let planned = planned_otherwise(&weave, &stage, OTHER, otherwise);
+                    match (why, planned) {
+                        (None, Ok(plan)) => {
+                            write(&weave, &plan);
+                            let left_out = marks().contains("S in/comes");
+                            assert!(left_out && !stage.at.0.join("in").exists(), "{of}");
+                            let status = git(&stage.at.0, &["status", "--porcelain"]);
+                            assert_eq!(status, "M stays", "{of}");
+                            undo(&weave);
+                        }
+                        (Some(why), Err(said)) => {
+                            assert!(said.starts_with(&format!("{}: {why}", stage.at)), "{said}");
+                        }
+                        (_, planned) => panic!("{of}: {planned:?}"),
+                    }
+                    assert_eq!((stage.state(), marks()), (before.clone(), marked.clone()));
 
                     let plan = planned_otherwise(&weave, &stage, OWN, otherwise).unwrap();
                     write(&weave, &plan);
@@ -769,7 +785,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_stopped_git_operation_keeps_a_checkout_where_it_is_though_no_file_is_written() {
-        let whole: (&str, Does<'_>) = ("", &|_| ());
+        let whole: (Option<&str>, Does<'_>) = (None, &|_| ());
         for (_, does) in IN_PART.into_iter().chain([whole]) {
             let (_dir, weave) = made();
             let stage = Stage::of(&weave, false);

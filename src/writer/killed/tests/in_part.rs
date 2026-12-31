@@ -1,22 +1,41 @@
-//! A checkout that leaves a file out, of a clone that lacks its text.
+//! A checkout that leaves files out, of a clone that lacks their texts.
 
 #[cfg(test)]
 mod tests {
     use super::super::*;
+    use crate::writer::on_disk::sample::LEFT_OUT;
 
+    const INSIDE: &str = "0 stays\n1 stays\n0 goes/deep/it\n1 made/deep/it\n";
+
+    /// Once with all that is left out gone from the disk, and once with a file still
+    /// there that is to go.
     fn in_part(test: impl Fn(&Weave)) {
-        in_files(|template| {
-            let member = template.member().0;
-            let rules = ["set", "--no-cone", "/*", "!/stays"];
-            git(&member, &[&["sparse-checkout"], &rules[..]].concat());
-            assert!(!member.join("stays").exists());
-            let lost = git(&member, &["rev-parse", "HEAD:stays"]);
-            let objects = template.store("a").0.join("objects");
-            std::fs::remove_file(objects.join(&lost[..2]).join(&lost[2..])).unwrap();
-            git(&member, &["config", "remote.o.url", "/nowhere"]);
-            git(&member, &["config", "remote.o.promisor", "true"]);
-            test(template);
-        });
+        for stands in [false, true] {
+            in_files(|template| {
+                let member = template.member().0;
+                let rules = ["set", "--no-cone", "/*", "!/stays", "!/goes/", "!/made/"];
+                let rules = [&["sparse-checkout"], &rules[..]].concat();
+                let mut left_out = INSIDE.to_owned();
+                match stands {
+                    false => drop(git(&member, &rules)),
+                    true => {
+                        git(&member, &[&rules[..], &["!/changes"]].concat());
+                        std::fs::write(member.join("changes"), "old\n").unwrap();
+                        left_out += "1 changes\n";
+                    }
+                }
+                assert!(!member.join("stays").exists() && !member.join("goes").exists());
+                std::fs::write(template.dir.join(LEFT_OUT), left_out).unwrap();
+                let objects = template.store("a").0.join("objects");
+                for lost in ["before:stays", "before:goes/deep/it", "after:made/deep/it"] {
+                    let lost = git(&member, &["rev-parse", lost]);
+                    std::fs::remove_file(objects.join(&lost[..2]).join(&lost[2..])).unwrap();
+                }
+                git(&member, &["config", "remote.o.url", "/nowhere"]);
+                git(&member, &["config", "remote.o.promisor", "true"]);
+                test(template);
+            });
+        }
     }
 
     #[test]

@@ -86,6 +86,9 @@ pub enum Place {
     /// A submodule's commit in the index, or that there is none. What stands in
     /// its folder is the submodule's own.
     Submodule(Option<Tracked>),
+    /// In the index as the commit has it and marked there as left out, with no
+    /// file.
+    LeftOut(Tracked),
 }
 
 pub type Places = BTreeMap<TreePath, Place>;
@@ -97,7 +100,7 @@ impl Place {
             Self::Committed(is) => is.as_ref(),
             Self::Named(is) => is.file.as_ref().map(OnDisk::text),
             Self::InConflict { file, .. } => file.as_ref().filter(|file| !file.is_submodule()),
-            Self::Submodule(_) => None,
+            Self::Submodule(_) | Self::LeftOut(_) => None,
         }
     }
 
@@ -112,6 +115,7 @@ impl Place {
     pub fn index(&self) -> Option<&Tracked> {
         match self {
             Self::Committed(is) | Self::Submodule(is) => is.as_ref(),
+            Self::LeftOut(is) => Some(is),
             Self::Named(is) => is.index.as_ref(),
             Self::InConflict { .. } => None,
         }
@@ -119,7 +123,7 @@ impl Place {
 
     pub fn stages(&self) -> Option<&Stages> {
         match self {
-            Self::Committed(_) | Self::Named(_) | Self::Submodule(_) => None,
+            Self::Committed(_) | Self::Named(_) | Self::Submodule(_) | Self::LeftOut(_) => None,
             Self::InConflict { stages, .. } => Some(stages),
         }
     }
@@ -152,6 +156,10 @@ impl Place {
                     is => is,
                 }
             }
+            Self::LeftOut(_) => {
+                *self = is;
+                self.leave_out();
+            }
             Self::Named(_) | Self::Committed(_) | Self::Submodule(_) => *self = is,
             Self::InConflict { file, .. } => {
                 let why = "it's in conflict, and the new commit has no file there";
@@ -166,14 +174,32 @@ impl Place {
         match self {
             Self::Submodule(_) => true,
             Self::InConflict { file, .. } => file.as_ref().is_some_and(Tracked::is_submodule),
-            Self::Committed(_) | Self::Named(_) => false,
+            Self::Committed(_) | Self::Named(_) | Self::LeftOut(_) => false,
         }
     }
 
     /// Whether nothing on the disk tells the two apart.
     pub fn is_as(&self, other: &Self) -> bool {
-        let all = |of: &Self| (of.on_disk(), of.index().cloned(), of.stages().cloned());
+        let all = |of: &Self| {
+            let is_left_out = matches!(of, Self::LeftOut(_));
+            let (index, stages) = (of.index().cloned(), of.stages().cloned());
+            (of.on_disk(), index, stages, is_left_out)
+        };
         all(self) == all(other)
+    }
+
+    /// Have what the commit alone says of it stand in the index alone, and what has
+    /// no file anyway. A text that is named comes to stand even where the rest is
+    /// left out.
+    pub(crate) fn leave_out(&mut self) {
+        if let Self::Committed(Some(is))
+        | Self::Named(Stands {
+            index: Some(is),
+            file: None,
+        }) = self
+        {
+            *self = Self::LeftOut(is.clone());
+        }
     }
 }
 
@@ -220,6 +246,14 @@ pub trait ReadsCheckouts {
         of: &Files,
         paths: &BTreeSet<&TreePath>,
     ) -> Result<Paths, VcsError>;
+
+    /// Those of `paths` that no file is written for in the checkout at `at`, by the
+    /// rules a person gave the VCS.
+    fn left_out(
+        &self,
+        at: &CheckoutAt,
+        paths: &BTreeSet<TreePath>,
+    ) -> Result<BTreeSet<TreePath>, VcsError>;
 
     /// Whether `store` was cloned without some of the texts.
     fn is_partial(&self, store: &StoreAt) -> Result<bool, VcsError>;
@@ -415,6 +449,9 @@ pub struct Stand {
     /// Those whose file is as committed and which are in conflict still: a
     /// conflict that was left alone is no edit.
     pub conflicts: BTreeMap<TreePath, Stages>,
+    /// Those that are marked as left out, with no file, and are otherwise as the
+    /// plan has them.
+    pub left_out: BTreeSet<TreePath>,
 }
 
 /// Several checkouts are written side by side.

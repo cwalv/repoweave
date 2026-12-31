@@ -85,6 +85,20 @@ impl ReadsCheckouts for GitVcs {
         files_of(store, of, |_| true)
     }
 
+    fn left_out(
+        &self,
+        at: &CheckoutAt,
+        paths: &BTreeSet<TreePath>,
+    ) -> Result<BTreeSet<TreePath>, VcsError> {
+        if paths.is_empty() || !is_sparse(&at.0, &topology::of(&at.0)?.git_dir)? {
+            return Ok(BTreeSet::new());
+        }
+        let args = ["sparse-checkout", "check-rules", "-z"];
+        let inside = git(&args, &at.0, &listed(paths.iter()))?;
+        let inside: BTreeSet<_> = inside.split(|b| *b == 0).map(TreePath::of_bytes).collect();
+        Ok(paths.difference(&inside).cloned().collect())
+    }
+
     fn is_partial(&self, store: &StoreAt) -> Result<bool, VcsError> {
         let config = store.0.join("config");
         let text = std::fs::read(&config);
@@ -170,7 +184,6 @@ impl ReadsCheckouts for GitVcs {
             closed: is_stopped(&at.0),
             ..Stand::default()
         };
-        let left_out = left_out(&at.0, paths)?;
         let mut noted = entries_in(&at.0, None)?;
         let mut files = FilesOnDisk::new();
         for (path, placed) in paths {
@@ -179,7 +192,8 @@ impl ReadsCheckouts for GitVcs {
                 .is_ok_and(|path| at.0.join(path).symlink_metadata().is_ok());
             let side = placed.on_disk();
             let noted = noted.remove(path);
-            let is_skipped = noted.as_ref().is_some_and(|noted| noted.skipped.is_some());
+            let left_out = noted.as_ref().and_then(|noted| noted.left_out.clone());
+            let is_marked = left_out.is_some() && left_out.as_ref() == placed.index();
             let (is_noted, conflict) = match (noted, placed) {
                 (None, Place::InConflict { .. }) => (false, None),
                 (None, _) => (placed.index().is_none(), None),
@@ -189,6 +203,7 @@ impl ReadsCheckouts for GitVcs {
                 (Some(noted), Place::Committed(Some(_))) if noted.stages.is_some() => {
                     (true, noted.stages)
                 }
+                (Some(_), Place::LeftOut(_)) => (is_marked, None),
                 (Some(noted), _) => {
                     let is = placed.index();
                     (is.is_some() && noted.entry.as_ref() == is, None)
@@ -204,19 +219,13 @@ impl ReadsCheckouts for GitVcs {
             };
             let why = if let Some(why) = in_the_way {
                 why
-            } else if left_out.contains(path) {
-                // An edit there is named as one.
-                if is_noted {
-                    files.extend(side.map(|side| (path.clone(), Some(side))));
+            } else if is_marked && stands && !is_submodule {
+                "git is told that it's left out here, and a file stands there".to_owned()
+            } else if is_marked {
+                if !matches!(placed, Place::LeftOut(_)) {
+                    stand.left_out.insert(path.clone());
                 }
-                outside(&at.0, path)
-            } else if is_skipped {
-                format!(
-                    "git is told that it's left out here (skip-worktree). To take that back: \
-                     git -C {} update-index --no-skip-worktree -- {}",
-                    quoted(&at.0),
-                    quoted(Path::new(&path.to_lossy()))
-                )
+                continue;
             } else if !is_noted {
                 match placed {
                     Place::Committed(_) | Place::Submodule(_) => format!(
@@ -226,6 +235,7 @@ impl ReadsCheckouts for GitVcs {
                         quoted(Path::new(&path.to_lossy()))
                     ),
                     Place::Named(_) => "it isn't staged as the plan has it".to_owned(),
+                    Place::LeftOut(_) => "git no longer leaves it out as it did".to_owned(),
                     Place::InConflict { .. } => "it's no longer in conflict as it was".to_owned(),
                 }
             } else if side.is_none() && !is_submodule && stands && !makes_room {
@@ -452,6 +462,14 @@ impl WritesCheckouts for GitVcs {
             let args = ["update-index", "--assume-unchanged", "-z", "--stdin"];
             in_index(&args, &at.0, &marked, index)?;
         }
+        let left_out = paths
+            .iter()
+            .filter(|(_, side)| matches!(side, Place::LeftOut(_)));
+        let left_out = listed(left_out.map(|(path, _)| path));
+        if !left_out.is_empty() {
+            let args = ["update-index", "--skip-worktree", "-z", "--stdin"];
+            in_index(&args, &at.0, &left_out, index)?;
+        }
         Ok(())
     }
 
@@ -530,37 +548,13 @@ fn is_sparse(dir: &Path, git_dir: &Path) -> Result<bool, VcsError> {
     Ok(git(&args, dir, &[])?.trim_ascii() == b"true")
 }
 
-/// Those of `paths` that a sparse checkout at `dir` leaves out.
-fn left_out(dir: &Path, paths: &Places) -> Result<BTreeSet<TreePath>, VcsError> {
-    if paths.is_empty() || !is_sparse(dir, &topology::of(dir)?.git_dir)? {
-        return Ok(BTreeSet::new());
-    }
-    let mut paths: BTreeSet<TreePath> = paths.keys().cloned().collect();
-    let args = ["sparse-checkout", "check-rules", "-z"];
-    let inside = git(&args, dir, &listed(paths.iter()))?;
-    for path in inside.split(|b| *b == 0) {
-        paths.remove(&TreePath::of_bytes(path));
-    }
-    Ok(paths)
-}
-
-fn outside(dir: &Path, path: &TreePath) -> String {
-    let folder = path.above().last().unwrap_or_else(|| path.clone());
-    format!(
-        "this sparse checkout leaves it out, and rwv writes nothing there yet. To have its \
-         folder too: git -C {} sparse-checkout add {}",
-        quoted(dir),
-        quoted(Path::new(&folder.to_lossy()))
-    )
-}
-
 /// What an index has of a path. `entry` is `None` where it is in conflict, or
-/// `skipped`, as a sparse checkout has it.
+/// it's marked as left out.
 pub(super) struct Noted {
     pub(super) entry: Option<Tracked>,
     pub(super) stages: Option<Stages>,
-    pub(super) skipped: Option<Tracked>,
     assumed: bool,
+    pub(super) left_out: Option<Tracked>,
 }
 
 pub(super) fn entries_in(
@@ -597,11 +591,11 @@ pub(super) fn entries_of(
         let noted = entries.entry(path).or_insert_with(|| Noted {
             entry: None,
             stages: None,
-            skipped: None,
             assumed: tag.chars().all(char::is_lowercase),
+            left_out: None,
         });
         match stage {
-            "0" if tag.eq_ignore_ascii_case("s") => noted.skipped = Some(tracked),
+            "0" if tag.eq_ignore_ascii_case("s") => noted.left_out = Some(tracked),
             "0" => noted.entry = Some(tracked),
             _ => {
                 let stage: usize = stage.parse().map_err(|_| unread())?;

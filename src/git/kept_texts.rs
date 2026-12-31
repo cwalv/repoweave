@@ -123,7 +123,7 @@ impl KeepsTexts for GitVcs {
                 Some(stages) => drop(in_conflict.insert(path, (stages, file))),
                 None => {
                     let index =
-                        noted.and_then(|noted| noted.entry.clone().or(noted.skipped.clone()));
+                        noted.and_then(|noted| noted.entry.clone().or(noted.left_out.clone()));
                     let file = file.map(OnDisk::Recorded);
                     stand.insert(path, Stands { index, file });
                 }
