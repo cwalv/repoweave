@@ -848,7 +848,9 @@ impl Site<'_> {
             Some(text) => text.is_some(),
             None => self.at.0.join(native_relative(path)).exists(),
         };
-        let links = self.links_shown(asking, draft, session, shows, [&is_there, takes_in])?;
+        let is_written = |file: &str| authored.then.get(file).is_some_and(Option::is_some);
+        let asks: [&dyn Fn(&str) -> bool; 3] = [&is_there, &is_written, takes_in];
+        let links = self.links_shown(asking, draft, session, shows, asks)?;
         let links = links.ok_or_else(|| {
             crate::untokened!(
                 EnvironmentPassthrough,

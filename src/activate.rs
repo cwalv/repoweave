@@ -2968,17 +2968,17 @@ impl LinksToBe {
     }
 }
 
-/// `is_there` says whether a file of the project will stand, and `takes_in`
-/// whether a file that a tool wrote in a link's place goes home with this, to its
-/// project: any other stays. So does what would be made or removed through a person's own link,
-/// or in a repository of theirs.
+/// `is_there` says whether a file of the project will stand, `is_written` whether it
+/// comes with this, and `takes_in` whether a file that a tool wrote in a link's
+/// place goes home with this, to its project: any other stays. So does what would be
+/// made or removed through a person's own link, or in a repository of theirs.
 pub(crate) fn links_to_be(
     asked: &Asked,
     session: &WorkspaceSession,
     project: &ProjectName,
     manifest: &Manifest,
     mode: SurfacingMode,
-    [is_there, takes_in]: [&dyn Fn(&str) -> bool; 2],
+    [is_there, is_written, takes_in]: [&dyn Fn(&str) -> bool; 3],
 ) -> anyhow::Result<Option<LinksToBe>> {
     let root = session.root();
     let presented = match mode {
@@ -2992,7 +2992,7 @@ pub(crate) fn links_to_be(
     }
     let mut recorded = surfaced_links_asked(asked, &project_dir(root, project))?;
     let links = RootLinks::of(root, Some(project));
-    let owned = compute_owned_set_in(session, project, manifest, is_there);
+    let owned = compute_owned_set_in(session, project, manifest, is_written);
     let mut then = LinksToBe::default();
     let is_there = |file: &str, planned: &PlannedLink| match planned.own_copy {
         true => is_there(file),

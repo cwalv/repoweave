@@ -1128,6 +1128,8 @@ Switch the active project in the primary weave. `rwv activate <project>` is proj
 
 An install hook whose tool is not on `PATH` does not fail the verb: it prints ``[warning: tool-missing] <integration>: <tool> is not on PATH, so this integration's install hook did not run; install <tool>, then run `rwv materialize` `` (finding kind `tool-missing`) and the other hooks still run. This holds for every verb that runs install hooks. Every line a verb prints for a side effect it skipped is listed under [Skipped side effects](#skipped-side-effects). A hook whose tool runs and fails does not fail `activate`: the failure is reported as a skipped effect and `activate` exits 0.
 
+The links and `.rwv-active` change together or not at all, before the install hooks run. `rwv activate` exits 3 where the project is active and something is left for you to settle: a file, folder or link of yours in a link's place, a lock file that a tool wrote at the weave root, a tracked file that each weave makes for itself, a changed part of `rwv`'s that a host setting goes into, or a lock file that can't be kept, so that its tool was not run. The output names each with what settles it.
+
 `.rwv-active` is the single source of truth for the active project; CWD does not override.
 
 Refuses if an operation elsewhere holds the op record covering this workspace (`op-in-progress`).
@@ -1136,19 +1138,20 @@ Refuses if an operation elsewhere holds the op record covering this workspace (`
 
 Reconcile integration-managed workspace files, weave-root symlinks, and install hooks for the project this checkout already presents: the materialization step of `rwv activate`, without the project selection. Valid in both a primary weave (for `.rwv-active`) and a workweave (for `.rwv-workweave`). Takes no project name; at a primary with no active project it refuses and points to `rwv activate <project>`. Refuses if an operation elsewhere holds the op record covering this workspace (`op-in-progress`).
 
-`rwv materialize` runs these steps in order:
+`rwv materialize` does the following. Steps 1 to 5 are one change, with at most one commit, and are made together or not at all; the install hooks run after it:
 
 | Step | Contract |
 |---|---|
-| 1. Undeclared links | Only with `--remove-undeclared-links`: unlinks weave-root symlinks at names the project no longer declares, naming each one |
-| 2. Disabled-integration cleanup | Strips marked regions from co-owned files and deletes whole files authored by integrations now disabled in `rwv.toml`, along with their weave-root symlinks, what you changed there kept as a restore point first (`disabled-integration-artifact` in `rwv doctor`, which has no auto-fix arm so deletion stays explicit here). Drops attestations for files no enabled integration generates |
-| 3. Surfacing repair | Re-creates missing or broken weave-root symlinks for the project, and removes each one `rwv` recorded surfacing at a name the project no longer declares, naming it |
-| 4. Host settings | Fits host-dependent settings, such as the cargo `rustc-wrapper` key, to this machine |
-| 5. Install hooks | Runs each enabled integration's non-advancing install command (`npm install`, `pnpm install`, `uv sync`, `cargo fetch`) without moving existing dependency pins, except for an integration whose `install` is `false`, which is reported as skipped. A hook that fails fails the verb, which is the only verb it does. A generated lock file whose inputs changed (`derived-state-stale`) is re-derived here, by the tool that writes it. A tool goes on from its lock file as it stands; one that is neither as committed nor as `rwv`'s last run of the tool left it is kept as a restore point first, and the output gives the line that brings it back where the tool then changes it. A lock file git ignores is kept nowhere |
+| 1. Disabled-integration cleanup | Strips marked regions from co-owned files and deletes whole files authored by integrations now disabled in `rwv.toml`, along with their weave-root symlinks, what you changed there kept as a restore point first (`disabled-integration-artifact` in `rwv doctor`, which has no auto-fix arm so deletion stays explicit here). Drops attestations for files no enabled integration generates |
+| 2. Files each weave makes | Takes one that the project tracks, such as the `.cargo/config.toml` that holds `rustc-wrapper`, out of the commits, in the commit of step 1; the file stays |
+| 3. Host settings | Fits host-dependent settings, such as the cargo `rustc-wrapper` key, to this machine |
+| 4. Surfacing repair | Re-creates missing or broken weave-root symlinks for the project, and removes each one `rwv` recorded surfacing at a name the project no longer declares, naming it. Takes in a lock file that a tool wrote there in the place of its link |
+| 5. Undeclared links | Only with `--remove-undeclared-links`: unlinks weave-root symlinks at names the project no longer declares, naming each one |
+| 6. Install hooks | Runs each enabled integration's non-advancing install command (`npm install`, `pnpm install`, `uv sync`, `cargo fetch`) without moving existing dependency pins, except for an integration whose `install` is `false`, which is reported as skipped. A hook that fails fails the verb, which is the only verb it does. A generated lock file whose inputs changed (`derived-state-stale`) is re-derived here, by the tool that writes it. A tool goes on from its lock file as it stands; one that is neither as committed nor as `rwv`'s last run of the tool left it is kept as a restore point first, and the output gives the line that brings it back where the tool then changes it. A lock file git ignores is kept nowhere |
 
 `rwv materialize` does not rewrite integration workspace files to pick up `rwv.toml` changes: after the install hooks it reports a missing or drifted `package.json`, `go.work` or `Cargo.toml` region as a warning naming `rwv doctor --fix`, which regenerates it.
 
-Every step reads what the project's integrations declare, so an integration that cannot read its own `[integrations.<name>]` block can stop the verb before its first step. For example, an unknown key in a `cargo-workspace` `members` entry makes `rwv materialize` refuse, changing nothing (`nothing was changed`), and list the block with the field to correct. Over the same block `rwv member add`, `rwv member remove`, `rwv member set-role`, `rwv member set-recurse-submodules` and `rwv update` refuse and leave `rwv.toml` unchanged, and `rwv activate` refuses and leaves the weave root as it is.
+Every step reads what the project's integrations declare, so an integration that cannot read its own `[integrations.<name>]` block stops the verb before its first step. For example, an unknown key in a `cargo-workspace` `members` entry makes `rwv materialize` refuse, changing nothing (`nothing was changed`), and list the block with the field to correct. Over the same block `rwv member add`, `rwv member remove`, `rwv member set-role`, `rwv member set-recurse-submodules` and `rwv update` refuse and leave `rwv.toml` unchanged, and `rwv activate` refuses and leaves the weave root as it is.
 
 | Flag | Effect |
 |---|---|
