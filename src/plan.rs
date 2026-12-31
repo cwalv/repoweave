@@ -25,7 +25,6 @@ use crate::whose::change::{
     RemoteBranchAt, RootAt, StoreAt, Thing,
 };
 use crate::whose::facts::Unread;
-use crate::workspace::quoted;
 use afterwards::{Act, Afterwards, AtRemote, By, Does, Ground, Sent, Tool};
 use bits::OfBits;
 use clones::{Goes, GoingWhole, Is, OfClone};
@@ -1972,25 +1971,18 @@ fn by_the_rules(
     marked: &BTreeSet<TreePath>,
 ) -> Result<Option<String>, Unread> {
     let left_out = asking.left_out(at, store, paths.keys().cloned().collect())?;
-    let dir = quoted(&at.0);
-    let named = |path: &TreePath| quoted(Path::new(&path.to_lossy()));
     if let Some(path) = marked.difference(&left_out).next() {
-        return Ok(Some(format!(
-            "{path}: git is told that it's left out here (skip-worktree). To take that back: \
-             git -C {dir} update-index --no-skip-worktree -- {}",
-            named(path)
-        )));
+        let why = asking.why_left_out(at, path, false);
+        return Ok(Some(format!("{path}: {why}")));
     }
     for path in &left_out {
         let Some(sides) = paths.get_mut(path) else {
             continue;
         };
         if sides.iter().any(Place::is_a_submodules) {
-            let folder = path.above().last().unwrap_or_else(|| path.clone());
+            let why = asking.why_left_out(at, path, true);
             return Ok(Some(format!(
-                "{path}: this sparse checkout leaves it out, and rwv moves no submodule there \
-                 yet. To have its folder too: git -C {dir} sparse-checkout add {}",
-                named(&folder)
+                "{path}: rwv moves no submodule that is left out yet, and {why}"
             )));
         }
         sides[1].leave_out();

@@ -596,6 +596,11 @@ impl<'w> Snapshot<'w> {
         left_out
     }
 
+    /// What has the checkout at `at` leave `path` out, and how it's taken back.
+    pub(super) fn why_left_out(&self, at: &CheckoutAt, path: &TreePath, by_rule: bool) -> String {
+        self.sources.files.why_left_out(at, path, by_rule)
+    }
+
     /// The files that stand unchanged in the checkout at `at` though its rules leave
     /// them out. It isn't noted as asked: those that a plan takes are looked at with
     /// its other paths.

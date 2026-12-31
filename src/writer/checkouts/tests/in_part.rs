@@ -249,7 +249,10 @@ mod tests {
             for name in &names {
                 let paths: BTreeSet<TreePath> = [TreePath::from(*name)].into();
                 let sides = [side.clone(), side.clone()];
-                let lacks = crate::git::checkouts().lacks_for(&weave.store("b"), &sides, &paths);
+                let lacks = weave
+                    .writer()
+                    .files
+                    .lacks_for(&weave.store("b"), &sides, &paths);
                 assert_eq!(lacks.unwrap(), paths, "{side:?}");
             }
         }
@@ -365,7 +368,7 @@ mod tests {
         let at = CheckoutAt(b);
         sparse(&at.0, RULES[0]);
         let said = refused(&weave, &at, &to);
-        let named = format!("{at}: out/sub: this sparse checkout leaves it out");
+        let named = format!("{at}: out/sub: rwv moves no submodule that is left out yet");
         assert!(said.starts_with(&named), "{said}");
     }
 

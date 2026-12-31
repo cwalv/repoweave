@@ -99,6 +99,23 @@ impl ReadsCheckouts for GitVcs {
         Ok(paths.difference(&inside).cloned().collect())
     }
 
+    fn why_left_out(&self, at: &CheckoutAt, path: &TreePath, by_rule: bool) -> String {
+        let named = |path: &TreePath| quoted(Path::new(&path.to_lossy()));
+        let dir = quoted(&at.0);
+        match by_rule {
+            true => format!(
+                "this sparse checkout leaves it out. To have its folder too: git -C {dir} \
+                 sparse-checkout add {}",
+                named(&path.above().last().unwrap_or_else(|| path.clone()))
+            ),
+            false => format!(
+                "git is told that it's left out here (skip-worktree). To take that back: git -C \
+                 {dir} update-index --no-skip-worktree -- {}",
+                named(path)
+            ),
+        }
+    }
+
     fn stand_outside(&self, at: &CheckoutAt) -> Result<BTreeMap<TreePath, Tracked>, VcsError> {
         if !is_sparse(&at.0, &topology::of(&at.0)?.git_dir)? {
             return Ok(BTreeMap::new());

@@ -255,6 +255,10 @@ pub trait ReadsCheckouts {
         paths: &BTreeSet<TreePath>,
     ) -> Result<BTreeSet<TreePath>, VcsError>;
 
+    /// What has the checkout at `at` leave `path` out, a rule or a mark on that path
+    /// alone, and the line that takes it back.
+    fn why_left_out(&self, at: &CheckoutAt, path: &TreePath, by_rule: bool) -> String;
+
     /// The files that stand in the checkout at `at` as its commit has them, though its
     /// rules leave them out.
     fn stand_outside(&self, at: &CheckoutAt) -> Result<BTreeMap<TreePath, Tracked>, VcsError>;
