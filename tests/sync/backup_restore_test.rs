@@ -629,7 +629,7 @@ fn a_take_back_of_some_paths_keeps_the_set_aside_marked() {
     assert!(refusal.contains("--dropping-kept-versions"), "{refusal}");
 }
 
-/// Leaves both `args`-named things as they are, and says `words`.
+/// A restore with `args` says `words` and leaves everything as it stood.
 fn refuses_and_writes_nothing(weave: &Weave, args: &[&str], words: &str) {
     let stands = || {
         let status = weave.git(&["status", "--porcelain"]);
@@ -825,4 +825,17 @@ fn a_restore_that_an_earlier_release_was_cut_short_in_is_ended_by_the_line_it_is
     assert_eq!(succeed(&show, &weave.ws), "half of it\n");
     weave.restore(&[&kept]);
     assert_eq!(weave.read("a.txt"), "working\n");
+}
+
+#[test]
+fn a_restore_whose_filter_fails_at_one_file_writes_none() {
+    let weave = Weave::new();
+    let kept = weave.backup_of_edits();
+    weave.git(&["reset", "-q", "--hard"]);
+    std::fs::create_dir_all(weave.alpha().join(".git/info")).unwrap();
+    weave.write(".git/info/attributes", "b.txt filter=remote\n");
+    weave.git(&["config", "filter.remote.smudge", "false"]);
+    weave.git(&["config", "filter.remote.clean", "cat"]);
+    weave.git(&["config", "filter.remote.required", "true"]);
+    refuses_and_writes_nothing(&weave, &[&kept], "b.txt");
 }
