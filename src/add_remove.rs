@@ -64,9 +64,8 @@ pub(crate) fn find_project(ctx: &WorkspaceContext) -> anyhow::Result<(ProjectNam
 /// Write `edited` as `project`'s manifest and regenerate the integrations from
 /// it, as one change; `None` regenerates from the manifest as it stands.
 ///
-/// `rwv member add`/`rwv member remove` are **intent verbs**: they mutate `rwv.toml`, then
-/// regenerate the integrations' managed/generated files so the new content can
-/// be committed alongside the manifest change.
+/// The integrations' files are regenerated so that the new content can be
+/// committed alongside the manifest change.
 /// In a workweave we still regenerate (the workweave is a view onto the
 /// project repo — symlinks write through to it) but skip install hooks; in
 /// primary we run the full intent-mode activation.
