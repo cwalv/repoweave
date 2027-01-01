@@ -56,7 +56,7 @@ pub(crate) fn lay(workspace: &Path) -> anyhow::Result<bool> {
     }
     match path.create(&text()) {
         Ok(()) => {
-            if workspace.join(".git").exists() {
+            if crate::git::store_path_in(workspace).exists() {
                 let _ = crate::workweave_index::ensure_ignored_in_dir(workspace, FILE);
             }
             Ok(true)
@@ -65,7 +65,8 @@ pub(crate) fn lay(workspace: &Path) -> anyhow::Result<bool> {
         Err(CreateNewError::Io(e)) => {
             Err(anyhow::Error::new(e).context(format!("could not write {path}")))
         }
-        Err(CreateNewError::NoExclusivePublish(e)) => Err(e),
+        // No release begins an operation there, so nobody else writes under the name.
+        Err(CreateNewError::NoExclusivePublish(_)) => path.publish(&text()).map(|()| true),
     }
 }
 

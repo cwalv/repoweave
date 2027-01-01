@@ -111,13 +111,13 @@ left anywhere in the weave.
 
 **What `--migrate` does.** Adds `last-wrote`, in every workspace for every project, and asks nothing. rwv's part of a file, a generated file and a `[workweave]` copy count as rwv's where they are as committed, as rwv would write them now, or as the file they were copied from; an uncommitted pin where it is the commit the member stands on. A generated file of an enabled integration, or rwv's part of a file, that is none of these is kept as a restore point first. Everything else is taken for yours and left as it is. One list names what was kept and what was taken for yours. Every digest recorded before is kept. It activates nothing and installs no hooks. A project with no record gets one where something of rwv's stands uncommitted in it.
 
-**Refused by** every verb that decides from the record of accepted generations, `rwv materialize` and `rwv activate` included.
+**Refused by** every verb that writes, in a workspace where a project has such a record; what ends a stopped operation, `rwv doctor` and the `--dry-run` of `rwv push` run.
 
 ### `op-record-schema`
 
-**Written by** rwv 0.6.0 to 0.28.1. **Waits on** `marker-name`, `index-path`.
+**Written by** rwv 0.6.0 to 0.28.4. **Waits on** `marker-name`, `index-path`.
 
-**State.** A `.rwv-op` operation record, or an `.rwv-op-lease`, that an earlier release wrote: a record with no schema or in schema 8, 9 or 10, a lease with no schema.
+**State.** A `.rwv-op` operation record, or an `.rwv-op-lease`, that an earlier release wrote: a record with no schema or in schema 8, 9, 10 or 11, a lease with no schema or in schema 1.
 
 **Why it changed.** An operation record is read only by the release that wrote its schema: this release can neither resume an earlier one nor roll it back, so what it holds is released by discarding it.
 

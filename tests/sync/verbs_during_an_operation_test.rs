@@ -191,7 +191,9 @@ fn snapshot(workspace: &Path) -> BTreeMap<String, String> {
     seen
 }
 
-fn sweep(workspaces: &[&Path], kind: RefusalKind) {
+/// Each refused verb refuses in each of `workspaces` as `kind`, with `names` in its words,
+/// and changes nothing.
+fn sweep(workspaces: &[&Path], kind: RefusalKind, names: &str) {
     let spellings = refused_spellings();
     assert!(spellings.contains(&"member set-role"));
     for spelling in spellings {
@@ -208,7 +210,8 @@ fn sweep(workspaces: &[&Path], kind: RefusalKind) {
                 workspace.display(),
                 describe(&out)
             );
-            refused(&out, kind);
+            let said = refused(&out, kind);
+            assert!(said.contains(names), "{said}");
             assert_eq!(
                 snapshot(workspace),
                 before,
@@ -227,7 +230,11 @@ fn every_writing_verb_refuses_in_a_stopped_landings_source_and_leased_target() {
     assert!(!out.status.success(), "{}", describe(&out));
     assert!(weave.seat.join(".rwv-op").exists());
     assert!(weave.primary.join(common::OP_LEASE).exists());
-    sweep(&[&weave.seat, &weave.primary], RefusalKind::OpInProgress);
+    sweep(
+        &[&weave.seat, &weave.primary],
+        RefusalKind::OpInProgress,
+        "",
+    );
 }
 
 #[test]
@@ -236,7 +243,7 @@ fn every_writing_verb_refuses_in_a_stopped_sync() {
     let out = run(&["sync", "--history", "linear"], &weave.seat);
     assert!(!out.status.success(), "{}", describe(&out));
     assert!(weave.seat.join(".rwv-op").exists(), "{}", describe(&out));
-    sweep(&[&weave.seat], RefusalKind::OpInProgress);
+    sweep(&[&weave.seat], RefusalKind::OpInProgress, "");
 }
 
 /// What 0.28.4 leaves of the record of generated files in `workspace`'s `project`.
@@ -256,7 +263,11 @@ fn every_writing_verb_refuses_in_a_weave_that_is_not_migrated() {
     for workspace in [&weave.primary, &weave.seat] {
         not_migrated(workspace, PROJECT);
     }
-    sweep(&[&weave.primary, &weave.seat], RefusalKind::Unmigrated);
+    sweep(
+        &[&weave.primary, &weave.seat],
+        RefusalKind::Unmigrated,
+        "rwv doctor --migrate",
+    );
 
     for args in [
         &["status"][..],
@@ -281,8 +292,9 @@ fn every_writing_verb_refuses_in_a_weave_that_is_not_migrated() {
 }
 
 #[test]
-fn another_project_that_is_not_migrated_refuses_the_verbs_of_this_one_until_it_is() {
+fn a_second_project_that_an_earlier_rwv_wrote_to_is_named_by_every_writing_verb_until_migrated() {
     let weave = weave_where(false);
+    succeed(&["doctor", "--migrate"], &weave.primary);
     not_migrated(&weave.primary, "other");
     let other = weave.primary.join("projects/other");
     common::git_in(&other, &["init", "-b", "main"]);
@@ -290,12 +302,9 @@ fn another_project_that_is_not_migrated_refuses_the_verbs_of_this_one_until_it_i
     common::git_in(&other, &["add", "rwv.toml"]);
     common::git_in(&other, &["commit", "-m", "initial"]);
 
-    let said = refused(
-        &run(&["switch", "main"], &weave.primary),
-        RefusalKind::Unmigrated,
-    );
-    assert!(said.contains("projects/other/.rwv-owned-digests"), "{said}");
-    run(&["doctor", "--migrate"], &weave.primary);
+    let ledger = other.join(".rwv-owned-digests").display().to_string();
+    sweep(&[&weave.primary], RefusalKind::Unmigrated, &ledger);
+    succeed(&["doctor", "--migrate"], &weave.primary);
     succeed(&["switch", "main"], &weave.primary);
 }
 

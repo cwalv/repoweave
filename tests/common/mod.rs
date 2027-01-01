@@ -932,6 +932,11 @@ pub fn git_in_configured(
 /// fixture holds exactly what a weave made by `rwv init` holds.
 pub fn record_trunk(project_dir: &std::path::Path) {
     set_up_lock_driver_committed(project_dir);
+    let mut above = project_dir.ancestors();
+    if above.any(|dir| dir.file_name().is_some_and(|name| name == "projects")) {
+        let root = above.next().expect("a folder holds projects/");
+        std::fs::write(root.join(SHUT_OUT), "{\"schema\": 2}\n").unwrap();
+    }
     let name = project_dir
         .file_name()
         .and_then(|name| name.to_str())

@@ -854,7 +854,7 @@ State an earlier release wrote, which this release does not read until `rwv doct
 
 #### `op-record-schema`
 
-**Error. Migrated by `rwv doctor --migrate`.** A `.rwv-op` operation record, or an `.rwv-op-lease`, that an earlier release wrote: a record with no schema or in schema 8, 9 or 10, a lease with no schema. See [`op-record-schema`](./migrations.md#op-record-schema).
+**Error. Migrated by `rwv doctor --migrate`.** A `.rwv-op` operation record, or an `.rwv-op-lease`, that an earlier release wrote: a record with no schema or in schema 8, 9, 10 or 11, a lease with no schema or in schema 1. See [`op-record-schema`](./migrations.md#op-record-schema).
 
 #### `starting-state-refs`
 

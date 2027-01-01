@@ -51,16 +51,15 @@ pub(super) fn current(workspace: &Path) -> Option<String> {
     }
 }
 
-/// Why what only this release reads isn't written in `workspace`, and the line that
-/// ends it: an operation of any release is at work or stopped there.
+/// Why what only this release reads isn't written in `workspace` yet, and the line to
+/// go on with: an operation of any release is at work or stopped there.
 pub(super) fn any(workspace: &Path) -> Option<(String, String)> {
-    let why = "an operation holds this workspace";
     match of(workspace) {
         Hold::None => None,
-        Hold::Current(line) => Some((why.to_owned(), line)),
+        Hold::Current(line) => Some(("an operation holds this workspace".to_owned(), line)),
         Hold::Old => Some((
-            format!("{why}; {}", super::op_record::WRITER_ENDS_IT),
-            op_state::discard_unreadable_record_at(workspace),
+            format!("waiting on {}", super::Arm::OpRecordSchema.token()),
+            "rwv doctor --migrate".to_owned(),
         )),
     }
 }
