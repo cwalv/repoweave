@@ -250,6 +250,7 @@ fn a_switch_and_a_pull_stop_over_what_a_person_changed_in_a_linked_file() {
     }
 }
 
+/// It stays theirs and uncommitted, whatever the verb commits beside it.
 #[test]
 fn no_commit_of_a_verb_takes_in_what_a_person_changed_in_a_linked_file() {
     for change in Change::ALL {
