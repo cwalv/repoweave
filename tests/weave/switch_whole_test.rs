@@ -142,24 +142,22 @@ fn a_switch_killed_midway_is_whole_or_not_done_with_the_next_command() {
 /// One stopped with Ctrl-Z lives on, and with it what it holds.
 #[test]
 fn whoever_waits_for_another_rwv_says_once_which_process_that_is_and_goes_on_after_it() {
-    let weave = Weave::with_feat();
+    let weave = Weave::new();
     let beside = common::tempdir().unwrap();
-    let switches = |to: &str| {
+    let makes = |branch: &str| {
         let mut rwv = common::rwv_std();
-        rwv.args(["switch", to]).current_dir(&weave.at);
+        rwv.args(["branch", "create", branch])
+            .current_dir(&weave.at);
         rwv
     };
     let trace = beside.path().join("trace");
-    let traced = switches("feat")
-        .env("RWV_TEST_PAUSE_TRACE", &trace)
-        .output();
+    let traced = makes("one").env("RWV_TEST_PAUSE_TRACE", &trace).output();
     assert!(traced.unwrap().status.success());
-    weave.done(&["switch", "main"]);
     let trace = std::fs::read_to_string(trace).unwrap();
     let mut points = trace.lines().filter_map(|line| line.split_once(": "));
     let (writes, _) = points.find(|(_, what)| *what == "write the entry").unwrap();
     let pause = beside.path().join("pause");
-    let held = common::pause::Paused::spawn(switches("feat"), writes, &pause).unwrap();
+    let held = common::pause::Paused::spawn(makes("two"), writes, &pause).unwrap();
 
     let said = beside.path().join("said");
     let mut waits = common::rwv_std();
@@ -190,7 +188,7 @@ fn whoever_waits_for_another_rwv_says_once_which_process_that_is_and_goes_on_aft
     assert!(first.status.success(), "{}", describe(&first));
     assert!(out.status.success(), "{}{said}", describe(&out));
     assert!(!describe(&out).contains("waiting for"), "{said}");
-    weave.is_on("feat", &said);
+    weave.is_on("two", &said);
 }
 
 #[test]
