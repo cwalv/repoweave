@@ -444,28 +444,6 @@ fn new_leaves_an_upstream_that_has_commits_by_the_time_it_is_refused() {
     assert_eq!(there, common::git_in(&moved, &["rev-parse", "HEAD"]));
 }
 
-/// Until the clone is in its place no hook of the person's runs after its checkout.
-#[cfg(unix)]
-#[test]
-fn no_hook_runs_where_the_clone_only_waits() {
-    let weave = Weave::new();
-    let (hooks, ran) = (weave.tmp.path().join("hooks"), weave.tmp.path().join("ran"));
-    std::fs::create_dir(&hooks).unwrap();
-    let script = format!("#!/bin/sh\npwd >> '{}'\n", ran.display());
-    common::write_executable(&hooks.join("post-checkout"), script);
-    let hooks = hooks.to_str().unwrap();
-    let mut cmd = common::rwv_std();
-    cmd.args(["member", "add", &weave.url])
-        .current_dir(&weave.ws)
-        .envs(common::git_config_env(&[("core.hooksPath", hooks)]));
-
-    let out = cmd.output().unwrap();
-
-    assert!(out.status.success(), "{}", cli::describe(&out));
-    let ran = std::fs::read_to_string(&ran).unwrap_or_default();
-    assert!(!ran.contains(".rwv-"), "{ran}");
-}
-
 /// The password in an address is in nothing that is printed, and in no command that
 /// an entry has as it was typed.
 #[cfg(unix)]

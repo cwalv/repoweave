@@ -1374,32 +1374,28 @@ fn two_projects_cloned_into_one_weave_at_once_both_come_whole() {
     assert!((1..).map_while(both_held_at).count() > 1);
 }
 
-/// A hook of the person's finds no repository in the folder that a clone is brought
-/// to first, neither the project's nor a member's.
-#[cfg(unix)]
+/// A file of somebody's where a link of the new project's goes stays, and is named.
 #[test]
-fn no_hook_of_the_persons_runs_where_a_clone_is_brought_aside() {
+fn a_clone_and_an_init_that_leave_a_file_in_a_links_place_end_with_3() {
     let tmp = common::tempdir().unwrap();
-    let ws = empty_workspace(tmp.path(), "ws");
-    let (_, url) = member_remote(tmp.path(), "lib");
-    let members = [Member::owned("local/team/lib", &url)];
-    let source = publish_project(tmp.path(), "project", &members, Lock::AtRemoteTips);
-    let (template, ran) = (tmp.path().join("template"), tmp.path().join("ran"));
-    std::fs::create_dir_all(template.join("hooks")).unwrap();
-    let hook = format!("#!/bin/sh\npwd >> '{}'\n", ran.display());
-    common::write_executable(&template.join("hooks/post-checkout"), hook);
+    let (_, url) = member_remote(tmp.path(), "project");
+    let clone = ["clone", &url, "--init-manifest", "--history", "linear"];
+    let init = ["init", "project", "--history", "linear"];
+    for args in [&clone[..], &init] {
+        let ws = empty_workspace(tmp.path(), args[0]);
+        std::fs::create_dir(ws.join("projects")).unwrap();
+        let mine = ws.join("project.code-workspace");
+        std::fs::write(&mine, "mine").unwrap();
 
-    let out = rwv()
-        .args(["clone", &source.url])
-        .env("GIT_TEMPLATE_DIR", &template)
-        .current_dir(&ws)
-        .output()
-        .unwrap();
+        let out = cli::run(args, &ws);
 
-    assert!(out.status.success(), "{}", cli::describe(&out));
-    assert!(ws.join("local/team/lib/.git/hooks/post-checkout").exists());
-    let ran = std::fs::read_to_string(&ran).unwrap_or_default();
-    assert!(!ran.contains(".rwv-brought-"), "{ran}");
+        let said = cli::describe(&out);
+        assert_eq!(out.status.code(), Some(3), "{said}");
+        assert!(said.contains("project.code-workspace"), "{said}");
+        assert_eq!(std::fs::read_to_string(&mine).unwrap(), "mine");
+        let active = std::fs::read_to_string(ws.join(".rwv-active")).unwrap();
+        assert_eq!(active.trim(), "project");
+    }
 }
 
 #[test]

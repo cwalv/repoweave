@@ -41,8 +41,8 @@ pub struct CloneJsonOutput {
     /// The members the clone brought without a commit to place them at: the
     /// lock has no entry for them (`pin` `none`), or pins a commit no ref in
     /// the clone reaches (`pin` `unreachable`). A member that could not be
-    /// brought is not here: its outcome is `failed`. The exit status is `0`
-    /// when this is empty and no outcome is `failed`.
+    /// brought is not here: its outcome is `failed`. The exit status is `3`
+    /// when this is not empty or an outcome is `failed`.
     pub left: Vec<JudgedOutput>,
     /// How the files of each checkout the clone created were placed. Empty,
     /// not absent, when it placed none.

@@ -126,6 +126,8 @@ A hook whose tool is not on `PATH` is skipped with its `tool-missing` warning.
 
 - `0` — project created and committed, and activated when no project was
   active.
+- `3` — the same, and the activation left something for you to settle (`rwv
+  explain activate`), which the output names.
 - non-zero — CWD is a non-empty non-workspace directory; project already
   exists at `projects/<name>/`; CWD is inside a weave but is not its root; the provider registry is unknown; no commit
   author is configured; the commit failed; or activation returned

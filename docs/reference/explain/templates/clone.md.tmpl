@@ -21,8 +21,10 @@ The project repo comes first and is in its place only once it is whole; then eac
 member is, as it has come. A clone that is cut short, by Ctrl-C or a kill, keeps
 the project and every member that had come, and `rwv update --project <name>`
 brings the rest. The same `rwv clone` again is refused (`project-dir-occupied`)
-and names that line. No `post-checkout` hook of yours runs for the project or a
-member.
+and names that line. A `post-checkout` hook of yours runs for the
+project and for each member once it is in its place, with what it is given at the end of
+a clone (for git, `git clone`). One that
+fails is named with the line that runs it again, and keeps nothing else from being done.
 
 A plain path is not a source, and neither is a two-segment `<owner>/<repo>`,
 which names no registry: `clone` refuses either (`unresolvable-repo-source`)
@@ -169,7 +171,9 @@ Schema:
   place it at (`pin` `none` or `pin` `unreachable`; `rwv explain pin` serves the
   page for the state), or could not clone at least one. Everything else was done,
   but for the activation where a member is missing. Under `--json` the envelope
-  is complete: `left` names the first, an outcome `failed` the second.
+  is complete: `left` names the first, an outcome `failed` the second. Also where
+  a `post-checkout` hook failed, or the activation left something for you to
+  settle (`rwv explain activate`); stderr names each.
 - `1` — the project repo failed to clone, or the clone was refused: nothing of
   the project is left on disk. An activation that is refused ends so too, with
   the project and its members in their places.

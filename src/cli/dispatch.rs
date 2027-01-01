@@ -790,6 +790,8 @@ fn commits_project(command: Option<&Commands>) -> bool {
 fn leaves_work_where_something_stays(command: Option<&Commands>) -> bool {
     match command {
         Some(Commands::Member { .. })
+        | Some(Commands::Clone { .. })
+        | Some(Commands::Init { .. })
         | Some(Commands::Materialize { .. })
         | Some(Commands::Switch { .. })
         | Some(Commands::Update { .. })

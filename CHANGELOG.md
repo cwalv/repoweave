@@ -42,6 +42,8 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv update` and `rwv member add` in a workweave: 3 where a member stays without its checkout because the clone's record of a deleted one is locked, holds a stopped operation or does not read; it was 1 over a lock, and 0 with the record gone otherwise.
 - `rwv doctor --fix`: 1 while a clone stands in a checkout's place; it was 0 after renaming one that held nothing of its own.
 - `rwv clone`: 3 where a member could not be cloned; the others and the project stand, and the output names what brings the rest. It was 1.
+- `rwv clone` and `rwv member add`: 3 where a `post-checkout` hook fails; the project or the member stands. It was 1, with nothing left.
+- `rwv clone` and `rwv init`: 3 where the project is active and something is left for you to settle, as with `rwv activate` above; it was 0.
 - `rwv pull` and `rwv update`: 3 where a commit the lock pins doesn't come for a member; it was 0 in the primary, and 1 in a workweave.
 - `rwv update` and `rwv pull`: 3 where a member that has to move stays, for an edit in the way, for commits that only it has or for an operation stopped in it; it was 0. 3 where a member's clone doesn't come, where its branch takes in from one of another name and where a `post-checkout` hook fails, with the other members moved; it was 1, with none moved where a clone didn't come. 3 where a submodule stays where it stands; it was 0.
 - `rwv activate <project> --update`: 3, with the project active, where a member that the presented project doesn't share stays or doesn't come; it was 0 for one that stays, and 1 with nothing activated for a clone that doesn't come.
@@ -409,6 +411,9 @@ the next `rwv` command that writes there finishes it and says so. What else is d
   it fetched, as before, and names it.
 - `--new` refuses over a clone of another remote in the new member's place, as `<url>`
   does. It took that clone for the new one.
+- A `post-checkout` hook of yours runs once the member is added, before any tool. One that
+  fails is named with the line that runs it again, and the exit status is 3. It took the
+  clone away, and nothing was added.
 - `--role reference` leaves a file you had edited in the clone writable, names it and
   ends with 3. It made the file read-only and said nothing.
 - A lock file that a tool left at the weave root where a link belongs stays there and is named,
@@ -514,7 +519,9 @@ without it. The project isn't activated until then, as before, and the exit stat
 A clone that is refused, that fails to get the project, or whose first commit with
 `--init-manifest` a hook refuses, leaves nothing on disk, the folder it made included. A
 password in an address is no longer printed. A `post-checkout` hook of yours, from a git
-template or `core.hooksPath`, no longer runs for the project or a member.
+template or `core.hooksPath`, runs once the project or the member stands in its place. One that
+fails no longer takes the clone away: it is named with the line that runs it again, all else is
+done, and the exit status is 3. So it is where `rwv update` clones a member.
 
 ### Fixed: `rwv init --adopt-project-repo` commits none of your own uncommitted lines
 

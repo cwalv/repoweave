@@ -327,7 +327,8 @@ command that performs it; nothing is said when it skipped none:
   edited in a clone that is taken with `--role reference`, which stays writable,
   and all of its files while an operation such as a rebase is stopped there; a
   lock file that a tool left at the weave root in the place of a link, which
-  `rwv materialize` takes in.
+  `rwv materialize` takes in. Also where a `post-checkout` hook of the clone or the
+  checkout failed, with the line that runs it again.
 - non-zero — URL could not be resolved, clone failed, or something refuses the
   change.
 
@@ -335,7 +336,8 @@ The clone, the workweave's checkout, the entry, the pin and the files the
 integrations write from it come together or not at all, and are committed in
 one commit. A clone is fetched beside its place first, and moves there with the
 rest, so one that is cut short leaves nothing in the place and the same command
-starts over. If `rwv` is killed later, the next `rwv` command that writes there
+starts over. A `post-checkout` hook of yours runs once it stands there, before any
+tool. If `rwv` is killed later, the next `rwv` command that writes there
 finishes the change and says so; if it is killed while an integration's tool
 runs, the next command names the line that makes the commit, the same one again.
 A tool that fails is reported as a skipped effect, naming `rwv materialize` to
