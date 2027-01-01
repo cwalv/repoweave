@@ -412,9 +412,10 @@ fn a_retire_killed_in_its_removal_leaves_the_landing_done_and_the_workweave_whol
 #[cfg(all(unix, feature = "test-pause"))]
 #[test]
 fn a_retire_taken_back_by_a_command_in_the_workweave_names_a_line_for_anywhere() {
-    let is_found = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    let first = AtomicUsize::new(usize::MAX);
     let found = Rounds::in_weaves(Weave::new).at_each_effect(|weave, nth| {
-        if is_found.load(std::sync::atomic::Ordering::Relaxed) {
+        if nth > first.load(Relaxed) {
             return None;
         }
         held(&["land", "--retire"], &weave.seat(), (weave, nth))
@@ -422,10 +423,14 @@ fn a_retire_taken_back_by_a_command_in_the_workweave_names_a_line_for_anywhere()
             .kill();
         let is_whole = weave.has_all_its_checkouts();
         let goes_back = is_whole && weave.says_it_goes_back() == Some(true);
-        is_found.fetch_or(goes_back, std::sync::atomic::Ordering::Relaxed);
-        Some(goes_back.then(|| describe(&run(&["land", "--continue"], &weave.seat()))))
+        Some(goes_back.then(|| {
+            first.fetch_min(nth, Relaxed);
+            let goes_on = run(&["land", "--continue"], &weave.seat());
+            (nth, describe(&goes_on))
+        }))
     });
-    let said = found.into_iter().flatten().next().unwrap();
+    let found = found.into_iter().flatten();
+    let (_, said) = found.min_by_key(|(nth, _)| *nth).unwrap();
     let line = line_that_deletes(&said);
     assert!(line.starts_with("rwv -C "), "{said}");
     assert!(line.ends_with(" land --continue"), "{said}");
