@@ -682,11 +682,7 @@ pub(super) mod tests {
         removed(&weave, "side", true);
         weave.cut_short_before(&plan(&weave, "side"), "make a restore point of it", 1);
         std::fs::rename(weave.dir.join("b"), weave.dir.join("elsewhere")).unwrap();
-        let ended = weave.writer().end_open_in(&crate::writer::entry::Needs {
-            weave: true,
-            stores: Default::default(),
-        });
-        let ended = ended.unwrap();
+        let ended = weave.end_open().unwrap();
         assert_eq!(ended[0].file_stays, None, "{ended:?}");
         assert_eq!(told_points(&ended[0]), []);
         assert_eq!(weave.entry_files(), Vec::<PathBuf>::new());
