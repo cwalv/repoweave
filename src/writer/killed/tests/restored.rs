@@ -19,6 +19,7 @@ pub(super) mod tests {
     const WHOLE: &str = "whole";
     const OUTSIDE: &str = "outside";
     const IGNORED: &str = "ignored";
+    const NAMED: &str = "named";
     const POINT: &str = "main/set-aside-0123";
     const BACK: &str = "main/set-aside-taken-back-0123";
     const KEPT: &str = "main/kept-before-restore-0123";
@@ -115,7 +116,7 @@ pub(super) mod tests {
         let what = match way {
             WHOLE => BackupRestore::Whole,
             _ => BackupRestore::Paths {
-                paths: None,
+                paths: (way == NAMED).then(|| vec!["comes".parse().unwrap()]),
                 typed_in: None,
                 version: Version::Working,
                 merge: way == MERGED,
@@ -284,7 +285,7 @@ pub(super) mod tests {
             std::fs::create_dir_all(b.join(".git/info")).unwrap();
             std::fs::write(b.join(".git/info/exclude"), "comes\n").unwrap();
             write(&b, &[("comes", Some(SECRET))]);
-            let (seen, restores) = comes_back(&b, EDITS);
+            let (seen, restores) = comes_back(&b, NAMED);
             let plan = weave.plan(|draft| restore(&weave, draft, &seen, &restores));
             let writer = weave.writer();
             writer.write(&plan, &weave.typed("write")).this.unwrap();
