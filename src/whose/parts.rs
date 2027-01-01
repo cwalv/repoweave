@@ -1474,6 +1474,59 @@ mod tests {
         ("pyproject.toml", "uv-workspace"),
     ];
 
+    /// A name that an integration adds to what it writes whole has to be added here.
+    #[test]
+    fn what_an_integration_only_links_is_in_no_set_of_what_is_written() {
+        let mut project = Project::new();
+        let links = "[integrations.static-files]\nenabled = true\n\
+                     files = [\"mine\", { path = \"primarys\", from = \"primary\" }]\n\
+                     [integrations.npm-workspaces]\nenabled = true\n\
+                     [integrations.pnpm-workspaces]\nenabled = true\n";
+        (project.was, project.will_be) = (manifest(links), manifest(links));
+        project.authored();
+        for linked in ["mine", "primarys"] {
+            write(&project.dir(), linked, "a person's\n");
+        }
+        project.with(|files| {
+            let all = files.integrations.iter().enumerate();
+            let linked: BTreeSet<String> = all
+                .flat_map(|(n, integration)| {
+                    files.in_context(n, files.will_be, None, |ctx| {
+                        let all = integration.generated_files(ctx).into_iter();
+                        all.chain(integration.managed_files(ctx))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .filter(|file| file.author() == SurfacedAuthor::Operator)
+                .map(|file| file.name().to_owned())
+                .collect();
+            assert!(linked.iter().eq(["mine", "primarys"]), "{linked:?}");
+            let whole = files.generated();
+            let locks = [
+                "Cargo.lock",
+                "go.work.sum",
+                "package-lock.json",
+                "pnpm-lock.yaml",
+                "uv.lock",
+            ];
+            assert!(whole.keys().eq(locks), "{whole:?}");
+            let noted = files.standing().unwrap().into_keys();
+            let noted = noted.map(|of| match of {
+                Written::File(at) | Written::Region(RegionAt { file: at, .. }) => {
+                    at.path.to_lossy()
+                }
+            });
+            let written = files.authored().into_keys().chain(files.by_rwv());
+            let written = written.chain(files.by_tools().into_keys()).chain(noted);
+            let written: BTreeSet<String> = written.collect();
+            assert!(written.is_disjoint(&linked), "{written:?}");
+            for path in &linked {
+                let would = files.would_write(&project.file(path)).unwrap();
+                assert_eq!(would, WouldWrite::Nothing, "{path}");
+            }
+        });
+    }
+
     #[test]
     fn a_shared_file_nobody_touched_holds_nothing_of_a_persons_and_what_rwv_would_write() {
         let project = Project::new();
