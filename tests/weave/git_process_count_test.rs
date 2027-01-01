@@ -326,11 +326,11 @@ fn a_setter_that_commits_reads_the_project_once_and_has_git_repeat_nothing_it_kn
         .assert()
         .success();
 
-    let setters: [(&[&str], usize); 2] = [
-        (&["member", "set-role", MEMBERS[0], "dependency"], 0),
-        (&["member", "pin", MEMBERS[0], &older, "--commit"], 1),
+    let setters: [(&[&str], usize, usize); 2] = [
+        (&["member", "set-role", MEMBERS[0], "dependency"], 0, 0),
+        (&["member", "pin", MEMBERS[0], &older, "--commit"], 1, 1),
     ];
-    for (n, (args, lists_checkouts)) in setters.into_iter().enumerate() {
+    for (n, (args, lists_checkouts, refuses_without_an_author)) in setters.into_iter().enumerate() {
         let tip = common::git_in(&project, &["rev-parse", "HEAD"]);
 
         let all = traced(args, ws, &w._tmp.path().join(format!("trace-{n}.json")));
@@ -339,6 +339,11 @@ fn a_setter_that_commits_reads_the_project_once_and_has_git_repeat_nothing_it_kn
         assert_eq!(common::git_in(&project, &["rev-parse", "HEAD^"]), tip);
         assert_eq!(ran(&all, &project, "status"), 2, "{verb}");
         assert_eq!(ran(&all, &project, "worktree"), lists_checkouts, "{verb}");
+        assert_eq!(
+            ran(&all, &project, "GIT_COMMITTER_IDENT"),
+            refuses_without_an_author,
+            "{verb}"
+        );
         let args = all.iter().flat_map(|started| &started.argv);
         let known = args.filter(|arg| *arg == "read-tree" || arg.starts_with("rwv-scratch-"));
         assert_eq!(Vec::from_iter(known), Vec::<&String>::new(), "{verb}");

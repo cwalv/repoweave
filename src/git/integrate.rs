@@ -1524,13 +1524,6 @@ pub(super) fn write_commit(
         env.push(("GIT_AUTHOR_EMAIL".to_owned(), email.to_owned()));
         env.push(("GIT_AUTHOR_DATE".to_owned(), date.to_owned()));
     }
-    if !GitVcs::has_identity(run_in)? {
-        env.extend(
-            super::records::FALLBACK_IDENTITY
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned())),
-        );
-    }
     let setting = format!("i18n.commitEncoding={encoding}");
     let mut args: Vec<String> = vec!["-c".into(), setting, "commit-tree".into(), tree];
     for p in &commit.parents {
@@ -1541,8 +1534,14 @@ pub(super) fn write_commit(
         args.push("-S".to_owned());
     }
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();
-    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let written = GitVcs::run_bytes_in(&argv, run_in, &message, &env)?;
+    let mut env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let written = match GitVcs::run_bytes_in(&argv, run_in, &message, &env) {
+        Err(_) if !GitVcs::has_identity(run_in)? => {
+            env.extend(super::records::FALLBACK_IDENTITY);
+            GitVcs::run_bytes_in(&argv, run_in, &message, &env)
+        }
+        written => written,
+    }?;
     super::records::commit_id(&String::from_utf8_lossy(&written), &argv, run_in)
 }
 
