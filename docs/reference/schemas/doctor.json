@@ -1964,6 +1964,31 @@
           "type": "object",
           "required": [
             "absolute_path",
+            "bytes",
+            "kind"
+          ],
+          "properties": {
+            "absolute_path": {
+              "$ref": "#/definitions/WirePath"
+            },
+            "bytes": {
+              "description": "The size of all files in it together.",
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0.0
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "interrupted-clone"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "absolute_path",
             "derived",
             "error",
             "kind"
