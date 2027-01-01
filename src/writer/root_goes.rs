@@ -221,7 +221,12 @@ pub(super) mod tests {
         use crate::whose::change::PathAt;
         let (_dir, weave) = ready();
         let now = weave.writer().snapshot();
-        let at_root = |name: &str| FileAt::AtRoot(named(&weave, name));
+        let below = |folder: &str, name: &str| {
+            FileAt::AtRoot(EntryAt {
+                root: RootAt(root(&weave).join(folder)),
+                name: name.to_owned(),
+            })
+        };
         let tracked = |checkout: &str, name: &'static str| {
             FileAt::InCheckout(PathAt {
                 checkout: CheckoutAt(root(&weave).join(checkout)),
@@ -231,12 +236,12 @@ pub(super) mod tests {
         for at in [
             tracked(SIDE, "f"),
             tracked("around/in-root", "f"),
-            at_root("github/one/gone/f"),
-            at_root("around/gone/f"),
-            at_root("github/one/new/f"),
-            at_root("around/new/f"),
+            below("", "github/one/gone/f"),
+            below("around", "gone/f"),
+            below("", "github/one/new/f"),
+            below("around", "new/f"),
             tracked(CLONE, "ignored"),
-            at_root("copied/in/deep/out"),
+            below("", "copied/in/deep/out"),
         ] {
             let planned = planned(&now, &|_, mut draft: Draft<CommitId>| {
                 takes_all(&weave, &now, &mut draft);
