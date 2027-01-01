@@ -737,10 +737,15 @@ pub(crate) mod tests {
     /// No undo brings a stop back. What it was kept by has to stay with that.
     #[test]
     fn an_undo_of_the_way_back_leaves_the_checkout_and_what_was_kept_of_it() {
-        each(&[Op::Merge], |weave, stage, op| {
+        each(&[Op::Merge, Op::Rebase], |weave, stage, op| {
             let at = &stage.at.0;
             written(weave, &hands_over(weave, stage, op));
             stage.half_answered(op);
+            // Then it comes back with the checkout, as a change of its own.
+            let is_deleted = op == Op::Rebase;
+            if is_deleted {
+                git(at, &["update-ref", "-d", "refs/heads/own"]);
+            }
             aborts(weave);
             let (stood, had) = (kept(stage), git(at, &["status", "--porcelain"]));
             assert!(!stood.is_empty());
@@ -751,6 +756,7 @@ pub(crate) mod tests {
             let says = |why: &str| left.iter().any(|left| left.contains(why));
             assert!(says("what was stopped in it is gone"), "{left:?}");
             assert!(says("may hold what stood in"), "{left:?}");
+            assert_eq!(says("which came with it, stays"), is_deleted, "{left:?}");
             writer.write(&undo, &weave.typed("undo")).this.unwrap();
             assert_eq!(kept(stage), stood);
             assert_eq!(git(at, &["status", "--porcelain"]), had);
