@@ -183,7 +183,7 @@ impl Judged {
         let clone = ctx.primary_path().join(member.as_path());
         let unlock = crate::vcs::Action::UnlockCheckout("<worktree>");
         let line = crate::vcs::spelled_in(vcs, unlock, &clone);
-        let at = crate::path_spelling::shell_word(&self.goes.at.0.to_string_lossy()).into_owned();
+        let at = crate::path_spelling::command_word(&self.goes.at.0);
         Some(line.replace("<worktree>", &at))
     }
 

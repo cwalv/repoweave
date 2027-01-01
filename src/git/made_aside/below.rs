@@ -299,7 +299,7 @@ impl Led {
             }
             let text = self.texts.get(&name);
             if !kind.is_file() || text != Some(&std::fs::read(entry.path())?) {
-                std::fs::rename(entry.path(), self.from.join(&name))?;
+                crate::durable_file::rename_over(&entry.path(), &self.from.join(&name))?;
             }
         }
         Ok(())

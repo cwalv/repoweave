@@ -17,7 +17,7 @@ use crate::member_files::InOneLook;
 use crate::member_selection::MemberSelection;
 use crate::owned_state::Generation;
 use crate::parallel::OutputMode;
-use crate::path_spelling::{native_relative, resolve, shell_word, CanonicalPath};
+use crate::path_spelling::{native_relative, resolve, shell_word, wire_path, CanonicalPath};
 use crate::placement::PlacementOutput;
 use crate::plan::linked::{NewCheckout, On};
 use crate::plan::snapshot::Snapshot;
@@ -1129,8 +1129,8 @@ pub(super) fn typed_args(request: &CreateWorkweave<'_>) -> Vec<String> {
     }
     match request.placement {
         Placement::DefaultBasedir => {}
-        Placement::Basedir(dir) => says("--basedir", Some(dir.display().to_string())),
-        Placement::Dir(dir) => says("--dir", Some(dir.display().to_string())),
+        Placement::Basedir(dir) => says("--basedir", Some(wire_path(dir))),
+        Placement::Dir(dir) => says("--dir", Some(wire_path(dir))),
     }
     if request.activation.no_materialize {
         says("--no-materialize", None);
@@ -1303,7 +1303,7 @@ fn copy_over(
         std::fs::create_dir_all(parent)?;
     }
     std::fs::copy(src, &beside)?;
-    std::fs::rename(&beside, dst)?;
+    crate::durable_file::rename_over(&beside, dst)?;
     Ok(true)
 }
 

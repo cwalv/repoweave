@@ -11,7 +11,7 @@ use crate::manifest::{
 };
 use crate::member_files::Coming;
 use crate::member_removal::Taken;
-use crate::path_spelling::{shell_word, CanonicalPath};
+use crate::path_spelling::{shell_word, wire_path, CanonicalPath};
 use crate::plan::linked::{self as plan, NewCheckout};
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Commit, Draft};
@@ -1032,7 +1032,7 @@ pub fn run_add_adopt(
             clone.display()
         );
     }
-    let typed = ["--adopt".to_owned(), path.display().to_string()];
+    let typed = ["--adopt".to_owned(), wire_path(path)];
     let adding = Adding::of(ctx, opts, member, settings, typed)?;
     let role = settings.role();
     warn_if_shared_clone(
@@ -2016,7 +2016,7 @@ impl Created {
             let said = bare.display().to_string();
             let is_empty = Views::new().store(vcs, &bare);
             match is_empty.map(|store| store.branch_tips().is_empty()) {
-                Ok(true) => match std::fs::remove_dir_all(&bare) {
+                Ok(true) => match crate::workweave::remove_tree_outlasting_child_handles(&bare) {
                     Ok(()) => format!("it removed {said}, which it had created"),
                     Err(e) => format!("{said} was created by it and could not be removed ({e:#})"),
                 },

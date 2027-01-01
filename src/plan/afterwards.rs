@@ -546,6 +546,16 @@ mod tests {
     }
 
     #[test]
+    fn the_line_that_runs_a_hook_has_no_separator_twice() {
+        let (_dir, weave) = weave();
+        let at = CheckoutAt(weave.dir.join("b"));
+        let call = HookCall::PostCommit;
+        let by_hand = Act::<CommitId>::hook(Hook { at, call }).by_hand;
+        assert!(by_hand.starts_with("git -C "), "{by_hand}");
+        assert!(!by_hand.contains(r"\\"), "{by_hand}");
+    }
+
+    #[test]
     fn every_act_says_from_where_to_where_and_tools_come_first() {
         let (_dir, weave) = weave();
         let plan = weave.plan(|draft| weave.sample_acts(ActKind::ALL, draft));

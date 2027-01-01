@@ -2,7 +2,7 @@
 //! command reads the weave.
 
 use crate::address;
-use crate::path_spelling::shell_word;
+use crate::path_spelling::{command_word, shell_word};
 use crate::plan::afterwards::Does;
 use crate::plan::Left;
 use crate::vcs::Vcs;
@@ -340,7 +340,7 @@ impl Stays {
     }
 
     fn aside(stood: &Path, lies: &Path) -> Self {
-        let [there, here] = [stood, lies].map(|at| shell_word(&at.to_string_lossy()).into_owned());
+        let [there, here] = [stood, lies].map(command_word);
         let by_hand = match stood.symlink_metadata() {
             _ if !lies.is_file() => String::new(),
             Err(_) => format!("\nTo have it back: mv {here} {there}"),
@@ -417,6 +417,16 @@ mod tests {
     use crate::writer::{Kept, Typed};
 
     const LIB: &str = "github/acme/lib";
+
+    #[test]
+    fn the_line_that_brings_a_file_back_has_no_separator_twice() {
+        let tmp = crate::tempdir().unwrap();
+        let lies = tmp.path().join("aside");
+        std::fs::write(&lies, "theirs").unwrap();
+        let why = Stays::aside(&tmp.path().join("gone"), &lies).why;
+        assert!(why.contains("To have it back: mv "), "{why}");
+        assert!(!why.contains(r"\\"), "{why}");
+    }
 
     /// Ends the run right before it does this.
     struct Dies(&'static str);
