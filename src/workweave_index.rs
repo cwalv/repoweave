@@ -51,7 +51,7 @@ use crate::whose::change::CheckoutAt;
 use crate::whose::facts::Stands;
 use crate::workspace::{project_dir, WeaveRoot};
 use crate::writer::effects::Watch;
-use crate::writer::Typed;
+use crate::writer::{Typed, Writer};
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -614,9 +614,16 @@ impl IndexClaim {
 }
 
 /// The claim, held from before the writer looks until what comes after its
-/// writing begins, so that others who change the project's branch records wait. A
-/// person's hook may run a verb that takes it, so it is let go before one runs.
-pub(crate) struct IndexHeld(RefCell<Option<IndexClaim>>);
+/// writing begins, so that others who change the project's branch records wait. It is
+/// let go while something is fetched or a person's hook runs, which may run a verb
+/// that takes it. The writer looks anew once it's taken again.
+pub(crate) struct IndexHeld {
+    primary_root: PathBuf,
+    project: ProjectName,
+    claim: RefCell<Option<IndexClaim>>,
+    /// Why it couldn't be taken again.
+    lost: RefCell<Option<anyhow::Error>>,
+}
 
 type LooksHolding<'l, T> =
     dyn Fn(&IndexHeld, &Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T> + 'l;
@@ -631,10 +638,22 @@ impl IndexHeld {
     ) -> anyhow::Result<Written<T>> {
         refuse_old_path_file(primary_root, project)?;
         let claim = IndexClaim::acquire(primary_root, project)?;
-        let (vcs, held) = (project_vcs(), Self(RefCell::new(Some(claim))));
+        let vcs = project_vcs();
+        let held = Self {
+            primary_root: primary_root.to_path_buf(),
+            project: project.clone(),
+            claim: RefCell::new(Some(claim)),
+            lost: RefCell::default(),
+        };
+        let is_lost = || held.lost.borrow().is_some();
         let root = WeaveRoot::of(primary_root);
-        let writer = crate::open_entries::writer(root, vcs.as_ref(), &held);
-        crate::setter::written(&writer, typed, &|asking, draft| look(&held, asking, draft))
+        let writer = Writer {
+            stopped: &is_lost,
+            ..crate::open_entries::writer(root, vcs.as_ref(), &held)
+        };
+        let written =
+            crate::setter::written(&writer, typed, &|asking, draft| look(&held, asking, draft));
+        written.map_err(|why| held.lost.take().unwrap_or(why))
     }
 
     /// Have `draft` write the index as `edit` leaves it.
@@ -644,7 +663,7 @@ impl IndexHeld {
         draft: &mut Draft<Commit>,
         edit: &dyn Fn(&mut WorkweaveIndex),
     ) -> anyhow::Result<()> {
-        let claim = self.0.borrow();
+        let claim = self.claim.borrow();
         let claim = claim.as_ref().expect("it is held while the writer looks");
         let path = StateFile::WorkweaveIndex.in_dir(&claim.store);
         let at = path.clone().for_a_plan();
@@ -682,8 +701,19 @@ impl Watch for IndexHeld {
 
     fn after(&self, _: usize) {}
 
+    fn before_a_wait(&self) {
+        self.claim.take();
+    }
+
+    fn after_a_wait(&self) {
+        match IndexClaim::acquire(&self.primary_root, &self.project) {
+            Ok(claim) => drop(self.claim.replace(Some(claim))),
+            Err(why) => drop(self.lost.replace(Some(why))),
+        }
+    }
+
     fn let_go(&self) {
-        self.0.take();
+        self.claim.take();
     }
 }
 

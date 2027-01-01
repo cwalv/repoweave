@@ -4,10 +4,11 @@
 mod tests {
     use super::super::*;
     use crate::plan::linked::{NewCheckout, On};
-    use crate::vcs::{Files, OnDisk};
+    use crate::vcs::{Files, OnDisk, Wanted};
+    use crate::writer::effects::Watch;
     use crate::writer::entry::Entry;
     use crate::writer::on_disk::sample::copy;
-    use crate::writer::Writer;
+    use crate::writer::{Went, Writer};
     use std::collections::BTreeSet;
 
     const FROM: [(&str, &[u8]); 3] = [("in/a", b"one\n"), ("out/x", b"x\n"), ("top", b"top\n")];
@@ -20,11 +21,11 @@ mod tests {
         git(at, &["ls-files", "-v"])
     }
 
-    /// Whoever fetches into the clone at `at` leaves a file at `told`, and gets
+    /// Whoever fetches into the clone at `at` leaves a line in `told`, and gets
     /// what it asks for from `from`.
     fn promised(at: &Path, from: &Path, told: &Path) {
         let told = told.display();
-        let asked = format!("touch '{told}'; git-upload-pack");
+        let asked = format!("echo >> '{told}'; git-upload-pack");
         for (key, value) in [
             ("remote.origin.url", from.to_str().unwrap()),
             ("remote.origin.uploadpack", &asked),
@@ -43,6 +44,42 @@ mod tests {
         git(&from, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
         promised(at, &from, &told);
         told
+    }
+
+    fn fetches(told: &Path) -> usize {
+        let told = std::fs::read_to_string(told).unwrap_or_default();
+        told.lines().count()
+    }
+
+    /// Lead the clone "b" to `to`, planned by the writer itself.
+    fn leads(
+        weave: &Weave,
+        writer: &Writer<'_>,
+        at: &CheckoutAt,
+        to: &CommitId,
+    ) -> Went<Planned<Option<Ended>>> {
+        let planner = |_: &Snapshot<'_>, mut draft: Draft<CommitId>| {
+            let (at, on, to) = (at.clone(), main_of_b(weave), to.clone());
+            draft.brings(at, on, to, WriteBit::Writable, &[]);
+            Ok(Planned::Plan(draft))
+        };
+        writer.write_planned(&planner, &weave.typed("write"))
+    }
+
+    fn led(weave: &Weave, at: &CheckoutAt, to: &CommitId) {
+        let went = leads(weave, &weave.writer(), at, to).this;
+        assert!(matches!(went, Ok(Planned::Plan(Some(_)))), "{went:?}");
+    }
+
+    /// Why it stays, which is so with nothing written.
+    fn stays(weave: &Weave, at: &CheckoutAt, to: &CommitId) -> String {
+        let before = everything(&at.0);
+        let Ok(Planned::Refused(why)) = leads(weave, &weave.writer(), at, to).this else {
+            panic!("it wasn't refused");
+        };
+        assert_eq!(everything(&at.0), before, "{why}");
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new(), "{why}");
+        why
     }
 
     fn lose(at: &Path, id: &str) {
@@ -250,12 +287,10 @@ mod tests {
         for side in [commit, tree] {
             for name in &names {
                 let paths: BTreeSet<TreePath> = [TreePath::from(*name)].into();
-                let sides = [side.clone(), side.clone()];
-                let lacks = weave
-                    .writer()
-                    .files
-                    .lacks_for(&weave.store("b"), &sides, &paths);
-                assert_eq!(lacks.unwrap(), paths, "{side:?}");
+                let wanted = Wanted::Led([side.clone(), side.clone()], paths.clone());
+                let files = weave.writer().files;
+                let lacks = files.lacks_for(&weave.store("b"), &wanted).unwrap();
+                assert!(lacks.keys().eq(&paths), "{side:?}: {lacks:?}");
             }
         }
         assert!(!weave.dir.join("told").exists());
@@ -543,19 +578,44 @@ mod tests {
     }
 
     #[test]
-    fn a_text_a_partial_clone_lacks_is_refused_by_its_name_and_the_line_has_it_fetched() {
+    fn what_a_partial_clone_lacks_comes_in_one_fetch_and_no_other_is_needed_after_it() {
+        let (_dir, weave) = made();
+        let (at, to, told) = with_attributes(&weave);
+        for (text, _) in LACKING {
+            lose(&at.0, &git(&at.0, &["rev-parse", text]));
+        }
+        let before = files(&at.0);
+        led(&weave, &at, &to);
+        assert_eq!(fetches(&told), 1);
+        assert_eq!(std::fs::read(at.0.join("in/a")).unwrap(), b"two\r\n");
+        assert_eq!(status(&at.0), "");
+        std::fs::rename(weave.dir.join("whole"), weave.dir.join("gone")).unwrap();
+        undo(&weave);
+        assert_eq!(files(&at.0), before);
+        led(&weave, &at, &to);
+        assert_eq!(status(&at.0), "");
+        assert_eq!(fetches(&told), 1);
+    }
+
+    #[test]
+    fn a_text_that_does_not_come_is_named_with_gits_words_and_the_line_has_it_fetched() {
         for (text, path) in LACKING {
             let (_dir, weave) = made();
             let (at, to, told) = with_attributes(&weave);
             lose(&at.0, &git(&at.0, &["rev-parse", text]));
-            let said = refused(&weave, &at, &to);
+            let [from, away] = ["whole", "away"].map(|name| weave.dir.join(name));
+            std::fs::rename(&from, &away).unwrap();
+            let said = stays(&weave, &at, &to);
             let named = format!("{at}: {path}: its text isn't in this partial clone");
             assert!(said.starts_with(&named), "{text}: {said}");
-            assert!(!told.exists(), "{text}: {said}");
+            let by_git = "does not appear to be a git repository";
+            assert!(said.contains(by_git), "{text}: {said}");
+            assert_eq!(fetches(&told), 1, "{text}: {said}");
 
+            std::fs::rename(&away, &from).unwrap();
             let (_, line) = said.split_once(": git -C ").unwrap();
             typed_by_a_person(&format!("git -C {line}"));
-            assert!(told.exists(), "{text}");
+            assert_eq!(fetches(&told), 2, "{text}");
             brought(&weave, &at, &to);
             assert_eq!(std::fs::read(at.0.join("in/a")).unwrap(), b"two\r\n");
             assert_eq!(status(&at.0), "");
@@ -563,7 +623,7 @@ mod tests {
     }
 
     #[test]
-    fn what_says_how_git_writes_a_file_is_asked_for_though_it_does_not_change() {
+    fn what_says_how_git_writes_a_file_is_fetched_though_it_does_not_change() {
         for path in [".gitattributes", "in/.gitattributes"] {
             let (_dir, weave) = made();
             let says: [(&str, &[u8]); 2] = [
@@ -574,16 +634,210 @@ mod tests {
             let (at, to) = between(&weave, &from, |b| write(b, &[("in/a", b"two\n")]));
             let told = promised_from_itself(&weave, &at.0);
             lose(&at.0, &git(&at.0, &["rev-parse", &format!("HEAD:{path}")]));
-            let said = refused(&weave, &at, &to);
-            let named = format!("{at}: {path}: its text isn't in this partial clone");
-            assert!(said.starts_with(&named), "{said}");
-            assert!(!told.exists(), "{said}");
-            let (_, line) = said.split_once(": git -C ").unwrap();
-            typed_by_a_person(&format!("git -C {line}"));
-            brought(&weave, &at, &to);
+            led(&weave, &at, &to);
+            assert_eq!(fetches(&told), 1, "{path}");
             assert_eq!(std::fs::read(at.0.join("in/a")).unwrap(), b"two\r\n");
             assert_eq!(status(&at.0), "");
         }
+    }
+
+    #[test]
+    fn a_member_with_a_text_that_does_not_come_can_be_left_where_it_is() {
+        let (_dir, weave) = made();
+        let (at, to, told) = with_attributes(&weave);
+        lose(&at.0, &git(&at.0, &["rev-parse", "to:in/a"]));
+        std::fs::remove_dir_all(weave.dir.join("whole")).unwrap();
+        let whys = std::cell::RefCell::new(Vec::new());
+        let planner = |now: &Snapshot<'_>, mut draft: Draft<CommitId>| {
+            let goes = |draft: &mut Draft<CommitId>| {
+                let (on, to) = (main_of_b(&weave), to.clone());
+                draft.brings(at.clone(), on, to, WriteBit::Writable, &[]);
+            };
+            let why = now.why_not(&at, &goes);
+            if why.is_none() {
+                goes(&mut draft);
+            }
+            whys.borrow_mut().push(why.map(|why| why.to_string()));
+            let next = weave.branch("a", "next");
+            draft.moves(next, Some(weave.commit("a", "one")));
+            Ok(Planned::Plan(draft))
+        };
+        let went = weave
+            .writer()
+            .write_planned(&planner, &weave.typed("write"));
+        assert!(matches!(went.this, Ok(Planned::Plan(Some(_)))), "{went:?}");
+        assert!(weave.stands("a", "refs/heads/next").is_some());
+        assert_eq!(fetches(&told), 1);
+        let whys = whys.into_inner();
+        let [None, Some(why)] = &whys[..] else {
+            panic!("{whys:?}");
+        };
+        assert!(why.starts_with("in/a: its text isn't"), "{why}");
+        assert!(why.contains("couldn't fetch it: fatal"), "{why}");
+    }
+
+    /// Each with what the clone is set to, and what is said of it.
+    const PROMISED_OTHERWISE: [(&[(&str, &str)], &str); 2] = [
+        (
+            &[("remote.two.promisor", "true")],
+            "from one remote alone, and origin and two are both set",
+        ),
+        (
+            &[("remote.origin.promisor", "false")],
+            "no remote is set to give what it lacks",
+        ),
+    ];
+
+    #[test]
+    fn a_clone_that_has_not_one_remote_to_get_its_texts_from_stays_and_is_told_so() {
+        for (sets, why) in PROMISED_OTHERWISE {
+            let (_dir, weave) = made();
+            let (at, to, told) = with_attributes(&weave);
+            lose(&at.0, &git(&at.0, &["rev-parse", "to:in/a"]));
+            for (key, value) in sets {
+                git(&at.0, &["config", key, value]);
+            }
+            let said = stays(&weave, &at, &to);
+            assert!(said.contains(why), "{said}");
+            assert_eq!(fetches(&told), 0, "{said}");
+        }
+    }
+
+    /// As git before 2.25 named it.
+    #[test]
+    fn the_remote_that_the_clone_as_a_whole_names_gives_its_texts() {
+        let (_dir, weave) = made();
+        let (at, to, told) = with_attributes(&weave);
+        lose(&at.0, &git(&at.0, &["rev-parse", "to:in/a"]));
+        git(&at.0, &["config", "--unset", "remote.origin.promisor"]);
+        git(&at.0, &["config", "core.repositoryFormatVersion", "1"]);
+        git(&at.0, &["config", "extensions.partialClone", "origin"]);
+        led(&weave, &at, &to);
+        assert_eq!(fetches(&told), 1);
+    }
+
+    #[test]
+    fn a_clone_that_lacks_folders_is_told_so_and_the_line_has_them_fetched() {
+        let (_dir, weave) = made();
+        let (at, to, _) = with_attributes(&weave);
+        lose(&at.0, &git(&at.0, &["rev-parse", "to:in"]));
+        let at_new = weave.dir.join("new");
+        let makes = weave.writer().snapshot();
+        let makes = crate::plan::planned(&makes, &|_, mut draft: Draft<CommitId>| {
+            draft.makes_checkout(NewCheckout {
+                at: CheckoutAt(at_new.clone()),
+                on: On::None(weave.store("b"), to.clone()),
+                bit: WriteBit::Writable,
+                submodules: false,
+            });
+            Ok(Planned::Plan(draft))
+        });
+        let planned = weave.writer().snapshot();
+        let planned = crate::plan::planned(&planned, &|_, mut draft: Draft<CommitId>| {
+            let (at, on, to) = (at.clone(), main_of_b(&weave), to.clone());
+            draft.brings(at, on, to, WriteBit::Writable, &[]);
+            Ok(Planned::Plan(draft))
+        });
+        for planned in [makes, planned] {
+            let said = crate::plan::snapshot::said(&planned.unwrap_err());
+            assert!(said.contains("lacks folders, and not only texts"), "{said}");
+            let (_, line) = said.split_once("them: git -C ").unwrap();
+            typed_by_a_person(&format!("git -C {line}"));
+        }
+        led(&weave, &at, &to);
+        assert_eq!(status(&at.0), "");
+    }
+
+    /// What is held outside the writer, and what the writer holds itself as it does
+    /// each thing.
+    struct Holding<'w> {
+        weave: &'w Weave,
+        outside: Cell<bool>,
+        fetched: Cell<usize>,
+    }
+
+    impl Watch for Holding<'_> {
+        fn before(&self, _: usize, what: &str, _: &[u32]) {
+            if what == "fetch texts" {
+                assert!(!self.outside.get());
+                assert_eq!(self.weave.left_by_rwv(), Vec::<PathBuf>::new());
+                self.fetched.set(self.fetched.get() + 1);
+            } else {
+                assert!(self.outside.get(), "{what}");
+            }
+        }
+
+        fn after(&self, _: usize) {}
+
+        fn before_a_wait(&self) {
+            self.outside.set(false);
+        }
+
+        fn after_a_wait(&self) {
+            self.outside.set(true);
+        }
+    }
+
+    #[test]
+    fn nothing_is_held_while_texts_are_fetched() {
+        let (_dir, weave) = made();
+        let (at, to, _) = with_attributes(&weave);
+        lose(&at.0, &git(&at.0, &["rev-parse", "to:in/a"]));
+        let holding = Holding {
+            weave: &weave,
+            outside: Cell::new(true),
+            fetched: Cell::new(0),
+        };
+        let went = leads(&weave, &weave.watched(&holding), &at, &to).this;
+        assert!(matches!(went, Ok(Planned::Plan(Some(_)))), "{went:?}");
+        assert_eq!(holding.fetched.get(), 1);
+    }
+
+    /// As where a restore point has it otherwise.
+    #[test]
+    fn what_stood_where_a_file_is_written_by_its_name_is_fetched_first() {
+        let (_dir, weave) = made();
+        let (at, _, told) = with_attributes(&weave);
+        let own = CommitId::parse(&git(&at.0, &["rev-parse", "HEAD"])).unwrap();
+        lose(&at.0, &git(&at.0, &["rev-parse", "HEAD:in/a"]));
+        let text = Tracked {
+            mode: "100644".to_owned(),
+            id: git(&at.0, &["rev-parse", "HEAD:top"]),
+        };
+        let stands = crate::vcs::Stands::alike(Some(text));
+        let otherwise = Otherwise {
+            comes_to: [("in/a".into(), stands)].into(),
+            ..Otherwise::default()
+        };
+        let planner = |_: &Snapshot<'_>, mut draft: Draft<CommitId>| {
+            let (at, on, to) = (at.clone(), main_of_b(&weave), own.clone());
+            draft.brings_otherwise(at, on, to, WriteBit::Writable, &[], otherwise.clone());
+            Ok(Planned::Plan(draft))
+        };
+        let went = weave.writer();
+        let went = went.write_planned(&planner, &weave.typed("write")).this;
+        assert!(matches!(went, Ok(Planned::Plan(Some(_)))), "{went:?}");
+        assert_eq!(files(&at.0)[Path::new("in/a")], "top\n");
+        assert_eq!(fetches(&told), 1);
+        undo(&weave);
+        assert_eq!(files(&at.0)[Path::new("in/a")], "one\n");
+        assert_eq!(fetches(&told), 1);
+    }
+
+    #[test]
+    fn a_plan_that_lacks_texts_is_not_written_as_it_is() {
+        let (_dir, weave) = made();
+        let (at, to, told) = with_attributes(&weave);
+        lose(&at.0, &git(&at.0, &["rev-parse", "to:in/a"]));
+        let before = state(&at);
+        let Planned::Plan(plan) = plan_to(&weave, &at, &to) else {
+            panic!("no plan");
+        };
+        let went = weave.writer().write(&plan, &weave.typed("write")).this;
+        let said = went.unwrap_err().to_string();
+        assert!(said.contains("1 texts aren't in"), "{said}");
+        assert_eq!(state(&at), before);
+        assert_eq!(fetches(&told), 0);
     }
 
     #[test]
@@ -656,8 +910,8 @@ mod tests {
     }
 
     #[test]
-    fn no_git_the_writer_starts_fetches_but_to_make_a_checkout() {
-        for kind in Kind::ALL.iter().filter(|kind| **kind != Kind::Linked) {
+    fn no_git_the_writer_starts_fetches_once_there_is_a_plan() {
+        for kind in Kind::ALL {
             let (_dir, weave) = made();
             let plan = weave.plan_of_all(&[*kind]);
             let told = weave.dir.join("told");
@@ -667,7 +921,7 @@ mod tests {
             }
             let went = weave.writer().write(&plan, &weave.typed("write")).this;
             assert!(!told.exists(), "{kind:?}: {went:?}");
-            if *kind == Kind::Checkout {
+            if [Kind::Checkout, Kind::Linked].contains(kind) {
                 assert!(went.is_err(), "{went:?}");
             }
             if *kind == Kind::Record {
@@ -686,9 +940,13 @@ mod tests {
             bit,
             submodules: false,
         };
-        let plan = weave.plan(|draft| draft.makes_checkout(new.clone()));
-        let went = weave.writer().write(&plan, &weave.typed("write")).this;
-        went.unwrap();
+        let planner = |_: &Snapshot<'_>, mut draft: Draft<CommitId>| {
+            draft.makes_checkout(new.clone());
+            Ok(Planned::Plan(draft))
+        };
+        let went = weave.writer();
+        let went = went.write_planned(&planner, &weave.typed("write")).this;
+        assert!(matches!(went, Ok(Planned::Plan(Some(_)))), "{went:?}");
         at
     }
 
@@ -757,17 +1015,28 @@ mod tests {
     }
 
     #[test]
-    fn of_a_partial_clone_a_made_checkout_fetches_what_it_has_a_file_of_alone() {
-        for (lost, is_fetched) in [("in/a", true), ("out/x", false)] {
+    fn of_a_partial_clone_a_made_checkout_has_what_it_has_a_file_of_fetched_in_one_go() {
+        for (is_sparse, comes) in [
+            (true, ["in/a", "in/new", "top"]),
+            (false, ["out/x", "in/a", "out/deep/new"]),
+        ] {
             let (_dir, weave) = made();
             let (b, to) = between_all(&weave);
+            let of = |path: &str| git(&b.0, &["rev-parse", &format!("{to}:{path}")]);
+            let ids = comes.map(of);
+            let outside = of("out/x");
             let told = promised_from_itself(&weave, &b.0);
-            sparse(&b.0, RULES[0]);
-            lose(&b.0, &git(&b.0, &["rev-parse", &format!("{to}:{lost}")]));
+            if is_sparse {
+                sparse(&b.0, RULES[0]);
+                lose(&b.0, &outside);
+            }
+            ids.iter().for_each(|id| lose(&b.0, id));
             let at = made_of_b(&weave, to, WriteBit::Writable);
             assert_eq!(files(&at.0)[Path::new("in/a")], "two\n");
             assert_eq!(status(&at.0), "");
-            assert_eq!(told.exists(), is_fetched, "{lost}");
+            assert_eq!(fetches(&told), 1, "{is_sparse}");
+            let all = git(&b.0, &["cat-file", "--batch-all-objects", "--batch-check"]);
+            assert_eq!(all.contains(&outside), !is_sparse, "{all}");
         }
     }
 

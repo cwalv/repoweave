@@ -1,6 +1,8 @@
 //! Objects written for a plan, which no ref and no index names.
 
+use super::argv::FETCHES_NOTHING;
 use super::checkouts::{entries_in, in_index, listed, Noted};
+use super::partial;
 use super::records::failed;
 use super::restore_backup::{snapshot_aside, source_of, state_aside};
 use super::{listed_fields, whole_state, GitVcs, Scratch};
@@ -44,7 +46,8 @@ impl KeepsTexts for GitVcs {
         let scratch = Scratch::take(&store.0)?;
         let index = scratch.path("tree-of-a-plan");
         let in_index = |args: &[&str], input: &[u8]| {
-            GitVcs::run_bytes_in(args, &store.0, input, &[("GIT_INDEX_FILE", &index)])
+            let env = [&FETCHES_NOTHING[..], &[("GIT_INDEX_FILE", &index)]].concat();
+            GitVcs::run_bytes_in(args, &store.0, input, &env)
         };
         in_index(&["read-tree", of.as_str()], &[])?;
         let nothing = "0".repeat(of.as_str().len());
@@ -60,7 +63,7 @@ impl KeepsTexts for GitVcs {
         if !lines.is_empty() {
             in_index(&["update-index", "-z", "--index-info"], &lines)?;
         }
-        let tree = in_index(&["write-tree"], &[])?;
+        let tree = in_index(partial::write_tree(&store.0)?, &[])?;
         Ok(TreeId::from_object_name(
             String::from_utf8_lossy(&tree).trim(),
         ))
@@ -327,6 +330,32 @@ mod tests {
                 assert_eq!(text == b"a person's", name == other, "{name}: {other}");
             }
         }
+    }
+
+    #[test]
+    fn a_tree_is_written_of_a_commit_whose_texts_a_partial_clone_lacks() {
+        let (_dir, weave) = made();
+        let (b, told) = (weave.dir.join("b"), weave.dir.join("told"));
+        for name in ["lacks", "goes"] {
+            std::fs::write(b.join(name), name).unwrap();
+        }
+        git(&b, &["add", "lacks", "goes"]);
+        git(&b, &["commit", "-q", "-m", "two"]);
+        let of = CommitId::parse(&git(&b, &["rev-parse", "HEAD"])).unwrap();
+        let lost = git(&b, &["rev-parse", "HEAD:lacks"]);
+        let objects = b.join(".git/objects");
+        std::fs::remove_file(objects.join(&lost[..2]).join(&lost[2..])).unwrap();
+        let asked = format!("touch '{}'; git-upload-pack", told.display());
+        git(&b, &["config", "remote.o.url", "/nowhere"]);
+        git(&b, &["config", "remote.o.uploadpack", &asked]);
+        git(&b, &["config", "remote.o.promisor", "true"]);
+
+        let goes = [("goes".into(), None)].into();
+        let tree = GitVcs.keep_tree(&weave.store("b"), &of, &goes).unwrap();
+
+        let has = git(&b, &["ls-tree", "--name-only", tree.as_str()]);
+        assert_eq!(has, "f\nlacks");
+        assert!(!told.exists());
     }
 
     /// On a disk that can't have such a name it has no file, and is in the index.

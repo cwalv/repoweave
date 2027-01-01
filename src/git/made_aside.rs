@@ -3,7 +3,9 @@
 
 mod below;
 
-use super::argv::GitArg;
+use super::argv::{GitArg, FETCHES_NOTHING};
+use super::checkouts::{entries_in, git, is_sparse, mark_left_out, outside_the_rules};
+use super::partial;
 use super::{git_command, topology, Absent, GitVcs, Scratch};
 use crate::plan::afterwards::{Hook, HookCall};
 use crate::tree_path::TreePath;
@@ -32,7 +34,7 @@ impl MakesCommits for GitVcs {
             let why = format!("{} has no {path}", tree.as_str());
             return Err(VcsError::unreadable(&store.0, why));
         };
-        GitVcs::run_bytes_in(&["cat-file", "blob", &text.id], &store.0, &[], &[])
+        git(&["cat-file", "blob", &text.id], &store.0, &[])
     }
 
     fn tree_with(
@@ -66,6 +68,11 @@ impl MakesCommits for GitVcs {
         // Else git goes by the attributes of the files that are laid so far.
         let attributes = format!("--attr-source={tree}");
         laid.git(&["read-tree", tree], &[])?;
+        if is_sparse(&at.0, &laid.git_dir)? {
+            let entries = entries_in(&at.0, Some(&laid.index))?;
+            let left_out = outside_the_rules(&at.0, &entries.into_keys().collect())?;
+            mark_left_out(&at.0, left_out.iter(), &laid.index)?;
+        }
         laid.git(&[&attributes, "checkout-index", "-a", "-u"], &[])?;
         Ok(())
     }
@@ -363,6 +370,10 @@ impl Laid {
     }
 
     fn git(&self, args: &[&str], input: &[u8]) -> Result<Vec<u8>, VcsError> {
+        self.run(args, input, &FETCHES_NOTHING)
+    }
+
+    fn run(&self, args: &[&str], input: &[u8], more: &[(&str, &str)]) -> Result<Vec<u8>, VcsError> {
         let git_dir = GitArg::from_path(&self.git_dir, "git directory")?;
         let files = GitArg::from_path(&self.files, "folder")?;
         let index = GitArg::from_path(&self.index, "index")?;
@@ -372,7 +383,7 @@ impl Laid {
             ("GIT_INDEX_FILE", index.as_str()),
             ("GIT_EDITOR", ":"),
         ];
-        GitVcs::run_bytes_in(args, &self.files, input, &env)
+        GitVcs::run_bytes_in(args, &self.files, input, &[&env, more].concat())
     }
 
     /// What the hooks answer about `commit`, asked where it goes on the commit
@@ -415,7 +426,8 @@ impl Laid {
                 Some(merging) if hook != "pre-merge-commit" => &merging.laid,
                 _ => shown,
             };
-            match by.git(&args, &[]) {
+            // What a person's hook reads may be fetched for it, as git has it.
+            match by.run(&args, &[], &[]) {
                 Err(VcsError::Failed { detail, .. }) => {
                     return Ok(Err(format!("its {hook} hook refused: {}", detail.trim())));
                 }
@@ -427,7 +439,8 @@ impl Laid {
         if left.is_empty() {
             return Ok(Err("its hooks left no message".to_owned()));
         }
-        let tree = self.git(&["write-tree"], &[])?;
+        let common = topology::of(&at.0)?.common_dir.clone();
+        let tree = self.git(partial::write_tree(&common)?, &[])?;
         Ok(Ok(ToMake {
             tree: TreeId::from_object_name(&String::from_utf8_lossy(&tree)),
             message: String::from_utf8_lossy(&left).into_owned(),

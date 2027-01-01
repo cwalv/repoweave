@@ -209,8 +209,12 @@ mod tests {
         let writer = weave.watched(&watch);
         let went = match deed.as_str() {
             "write" => {
-                let name = var(PLAN);
-                writer.write(&plan_named(&weave, &name), &typed_for(&weave, &name))
+                let (name, typed) = (var(PLAN), typed_for(&weave, &var(PLAN)));
+                let plan = plan_named(&weave, &name);
+                match plan.to_get().is_empty() {
+                    true => writer.write(&plan, &typed),
+                    false => in_part::tests::fetches(&weave, &writer, &typed),
+                }
             }
             "makes" => {
                 let went = Project::of(&weave).write_with(&writer, &weave, &Otherwise::default());

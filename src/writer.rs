@@ -19,6 +19,7 @@ mod disk;
 pub mod effects;
 mod emptied;
 pub mod entry;
+mod fetched;
 mod folders;
 mod gits_file;
 mod heads;
@@ -85,6 +86,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Instant;
 use stopped::OfStop;
 
@@ -690,11 +692,19 @@ impl<'a> Writer<'a> {
         }))
     }
 
-    /// Make `plan` so.
+    /// Make `plan` so, which lacks no text any more.
     pub fn write(&self, plan: &Plan, typed: &Typed) -> Went {
         let run = self.run();
         let (mut before, mut laid) = (Vec::new(), None);
-        let places = run.begins().and_then(|()| self.places(plan, typed));
+        let has_all = match plan.to_get().first_key_value() {
+            None => Ok(()),
+            Some((store, texts)) => Err(refused(format!(
+                "{} texts aren't in {store}, a partial clone",
+                texts.len()
+            ))),
+        };
+        let places = has_all.and_then(|()| run.begins());
+        let places = places.and_then(|()| self.places(plan, typed));
         let mut this = places.and_then(|(writes, looks)| {
             let laid = run.lay_all(plan, &mut laid)?;
             run.holding(&writes, looks, &mut before, || {
@@ -717,7 +727,9 @@ impl<'a> Writer<'a> {
     /// Make so what `planner` plans of the weave. Where something moved between
     /// its look and the writer's, it plans once more, a question of the person's
     /// too: so it does where an open entry stood in what it looked at, which is
-    /// ended in between. The commits it leads to are made first.
+    /// ended in between. What a partial clone lacks for the plan is fetched before
+    /// that, with nothing held, and planned anew with. The commits it leads to are made
+    /// first.
     pub fn write_planned<C: LeadsTo>(
         &self,
         planner: &Planner<'_, C>,
@@ -734,9 +746,25 @@ impl<'a> Writer<'a> {
             };
         }
         let (mut moved, mut made) = (false, Made::default());
+        let mut fetched = Rc::default();
         loop {
-            let now = self.snapshot();
+            let now = self.snapshot().once_fetched(&fetched);
             let Looked { planned, asked } = plan::looked(&now, planner);
+            if let Ok(Planned::Plan(plan)) = &planned {
+                if !plan.to_get().is_empty() {
+                    run.fetch(plan.to_get(), Rc::make_mut(&mut fetched));
+                    if !(self.stopped)() {
+                        continue;
+                    }
+                    run.let_go_of(laid);
+                    return Went {
+                        before,
+                        left: Vec::new(),
+                        this: Err(refused("it was stopped")),
+                        goes_on: None,
+                    };
+                }
+            }
             let left = match &planned {
                 Ok(Planned::Plan(plan)) => plan.left_as_it_is(),
                 _ => Vec::new(),

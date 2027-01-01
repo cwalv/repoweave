@@ -2,7 +2,7 @@
 //! and stays locked until it's led to its place.
 
 use super::argv::{Argv, GitArg};
-use super::checkouts::{entries_in, is_sparse, mark_left_out, outside_the_rules, Noted};
+use super::checkouts::{entries_in, git, is_sparse, mark_left_out, outside_the_rules, Noted};
 use super::{git_command, ref_writes, FileMode, GitVcs, IndexEntry, UNWRITTEN_REGISTRATION_WAIT};
 use crate::plan::Left;
 use crate::share::{self, FilePlacement, Filesystem, Other};
@@ -67,7 +67,8 @@ fn write_files(
     bit: WriteBit,
     gives: &GivesBit<'_>,
 ) -> Result<Option<Placed>, VcsError> {
-    GitVcs::run(["read-tree", "HEAD"], lies)?;
+    let git = |args: &[&str]| git(args, lies, &[]);
+    git(&["read-tree", "HEAD"])?;
     let mut entries = entries_in(lies, None)?;
     if is_sparse(lies, record)? {
         let left_out = outside_the_rules(lies, &entries.keys().cloned().collect())?;
@@ -96,20 +97,20 @@ fn write_files(
         lacked_bit(lies, &TreePath::of_text(path), bit, gives)?;
     }
     // Without -q it fails where anything is missing or isn't as recorded.
-    let is_whole = !kept.is_empty() && GitVcs::run(["update-index", "--refresh"], lies).is_ok();
+    let is_whole = !kept.is_empty() && git(&["update-index", "--refresh"]).is_ok();
     if !is_whole {
         if !kept.is_empty() {
-            let missing = GitVcs::run(["diff-files", "--name-only", "-z"], lies)?;
-            let missing: BTreeSet<&str> = missing.split_terminator('\0').collect();
-            kept.retain(|path| !missing.contains(path.as_str()));
+            let missing = git(&["diff-files", "--name-only", "-z"])?;
+            let missing: BTreeSet<&[u8]> = missing.split(|b| *b == 0).collect();
+            kept.retain(|path| !missing.contains(path.as_bytes()));
         }
-        GitVcs::run(["checkout-index", "-a", "-f", "-u", "-q"], lies)?;
+        git(&["checkout-index", "-a", "-f", "-u", "-q"])?;
         let mut changed = false;
         for path in entries.keys() {
             changed |= lacked_bit(lies, path, bit, gives)?;
         }
         if changed {
-            GitVcs::run(["update-index", "-q", "--refresh"], lies)?;
+            git(&["update-index", "-q", "--refresh"])?;
         }
     }
     let written = files.len() - kept.len();

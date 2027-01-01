@@ -126,7 +126,7 @@ impl Run<'_, '_> {
                 .map_err(|e| format!("{e:#}"))?;
             let ask = |by: &Numbered| files.ask_hooks(by, at, commit, &folder);
             self.effects
-                .with_hooks(|| self.effects.make("ask the hooks", ask))
+                .waiting(|| self.effects.make("ask the hooks", ask))
                 .map_err(|e| format!("{e:#}"))?
         });
         let _ = self.effects.make("remove what was laid for hooks", |by| {
@@ -379,6 +379,34 @@ pub(super) mod tests {
     }
 
     #[cfg(unix)]
+    #[cfg(unix)]
+    #[test]
+    fn hooks_are_shown_a_commit_without_what_is_left_out_and_nothing_is_fetched_for_it() {
+        let (_dir, weave) = made();
+        let project = Project::made(&weave);
+        let b = project.at.0.clone();
+        let (told, ran) = (weave.dir.join("told"), weave.dir.join("ran"));
+        git(&b, &["sparse-checkout", "set", "--no-cone", "/*", "!/new"]);
+        let lost = git(&b, &["rev-parse", "refs/x/next:new"]);
+        let objects = b.join(".git/objects");
+        std::fs::remove_file(objects.join(&lost[..2]).join(&lost[2..])).unwrap();
+        let asked = format!("touch '{}'; git-upload-pack", told.display());
+        git(&b, &["config", "remote.o.url", "/nowhere"]);
+        git(&b, &["config", "remote.o.uploadpack", &asked]);
+        git(&b, &["config", "remote.o.promisor", "true"]);
+        let hook = format!("ls > '{}'; git diff --cached --name-only", ran.display());
+        project.hook("pre-commit", &hook);
+
+        let went = project.write(&weave, &Otherwise::default()).this;
+
+        assert!(matches!(went, Ok(Planned::Plan(Some(_)))), "{went:?}");
+        let shown = std::fs::read_to_string(ran).unwrap();
+        assert!(shown.contains("own") && !shown.contains("new"), "{shown}");
+        assert!(!told.exists());
+        let has = git(&b, &["ls-tree", "--name-only", "HEAD"]);
+        assert!(has.lines().any(|name| name == "new"), "{has}");
+    }
+
     #[test]
     fn what_a_hook_waits_for_is_let_go_of_while_it_runs_and_held_again() {
         use crate::writer::effects::Watch;
@@ -395,11 +423,11 @@ pub(super) mod tests {
 
             fn after(&self, _: usize) {}
 
-            fn before_hooks(&self) {
+            fn before_a_wait(&self) {
                 std::fs::remove_file(&self.file).unwrap();
             }
 
-            fn after_hooks(&self) {
+            fn after_a_wait(&self) {
                 std::fs::write(&self.file, "").unwrap();
                 self.asked.set(self.asked.get() + 1);
             }

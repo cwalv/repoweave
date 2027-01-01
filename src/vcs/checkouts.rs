@@ -219,6 +219,27 @@ impl Files {
     }
 }
 
+/// What the texts of a store are wanted for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wanted {
+    /// To lead these paths of a checkout from the one to the other, and back.
+    Led([Files; 2], BTreeSet<TreePath>),
+    /// To make a checkout of the commit.
+    Made(CommitId),
+}
+
+impl Wanted {
+    pub(crate) fn sides(&self) -> Vec<Files> {
+        match self {
+            Self::Led(sides, _) => sides.to_vec(),
+            Self::Made(commit) => vec![Files::Of(commit.clone())],
+        }
+    }
+}
+
+/// The texts that a store hasn't, each by its name, at the paths they are of.
+pub type Lacks = BTreeMap<TreePath, BTreeSet<String>>;
+
 pub trait ReadsCheckouts: Sync {
     /// Each path that `from` and `to` have otherwise, as the first and as the
     /// second has it.
@@ -266,14 +287,13 @@ pub trait ReadsCheckouts: Sync {
     /// Whether `store` was cloned without some of the texts.
     fn is_partial(&self, store: &StoreAt) -> Result<bool, VcsError>;
 
-    /// Those of `paths`, and of the files that say how the VCS writes them, whose
-    /// text one of `sides` has and `store` hasn't.
-    fn lacks_for(
-        &self,
-        store: &StoreAt,
-        sides: &[Files; 2],
-        paths: &BTreeSet<TreePath>,
-    ) -> Result<BTreeSet<TreePath>, VcsError>;
+    /// What `store` lacks of the texts that are `wanted`, those of the files that say
+    /// how the VCS writes them included.
+    fn lacks_for(&self, store: &StoreAt, wanted: &Wanted) -> Result<Lacks, VcsError>;
+
+    /// The line that gets `store` the folders that one of `sides` has and it hasn't,
+    /// `None` where it lacks none.
+    fn gets_folders(&self, store: &StoreAt, sides: &[Files]) -> Result<Option<String>, VcsError>;
 
     /// Those of `texts`, or of commits, that `store` hasn't.
     fn lacks(&self, store: &StoreAt, texts: &BTreeSet<&str>) -> Result<Vec<String>, VcsError>;
@@ -483,6 +503,15 @@ pub trait WritesCheckouts: ReadsCheckouts + MakesCommits + super::WritesWholeChe
         store: &StoreAt,
         from: &StoreAt,
         commit: &CommitId,
+    ) -> Result<(), VcsError>;
+
+    /// Have `store` get `texts` from the remote that promised them, all in one go or
+    /// none of them.
+    fn fetch_texts(
+        &self,
+        by: &Numbered,
+        store: &StoreAt,
+        texts: &BTreeSet<String>,
     ) -> Result<(), VcsError>;
 
     /// Where the index of the checkout at `at` stands.

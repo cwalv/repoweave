@@ -260,6 +260,12 @@ pub(super) fn made(
         Ok(commit) => commit,
         Err(why) => return Ok(Err(why)),
     };
+    // One that comes in the same plan was cloned for it, with all it has.
+    if waits_in.is_none() {
+        if let Some(why) = weave.lacks_to_make(&store, &commit)? {
+            return Ok(Err(format!("{at}: {why}")));
+        }
+    }
     let gone = match weave.checkout_at(&at, &store, &BTreeSet::new())? {
         AtCheckout::Nothing(gone) => gone,
         AtCheckout::Linked(_) => return Ok(Err(format!("a checkout is at {at} already"))),

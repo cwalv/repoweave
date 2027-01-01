@@ -37,7 +37,7 @@ use part::{OfPart, PartAt};
 use region::EitherOf;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use snapshot::{After, Moved, Relied, Snapshot};
+use snapshot::{After, Moved, Relied, Snapshot, ToGet};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -1092,6 +1092,7 @@ pub struct ToBring {
 struct Lacking {
     to_bring: Vec<ToBring>,
     to_fetch: Vec<ToBring>,
+    to_get: ToGet,
 }
 
 /// What only the person can say, with what they can type or do to say it.
@@ -1722,8 +1723,9 @@ fn worked_out<C: LeadsTo>(
         return Ok(Planned::Refused(why));
     }
     let (relies_on, by_the_one_before) = asking.relied_on();
-    let (beside, lacking) = left_beside(asking, &changes)?;
+    let (beside, mut lacking) = left_beside(asking, &changes)?;
     left.extend(beside);
+    lacking.to_get = asking.to_get();
     let plan = Plan {
         to_make: draft.to_make,
         changes,
@@ -2215,9 +2217,11 @@ impl Snapshot<'_> {
         calls: &dyn Fn(&mut Draft<C>),
     ) -> Option<WhyNot> {
         let at = snapshot::checkout_named(at);
-        let alone = following(self, &|_, mut draft| {
-            calls(&mut draft);
-            Ok(Planned::Plan(draft))
+        let alone = self.getting_nothing(|| {
+            following(self, &|_, mut draft| {
+                calls(&mut draft);
+                Ok(Planned::Plan(draft))
+            })
         });
         let why = match alone.map(|it| it.map(|it| it.plan.changes)) {
             Ok(Planned::Plan(changes)) => return self.leaves(&at, changes),
@@ -2274,7 +2278,7 @@ impl Snapshot<'_> {
             calls(&mut draft);
             Ok(Planned::Plan(draft))
         };
-        match worked_out(self, &planner, &mut not_back) {
+        match self.getting_nothing(|| worked_out(self, &planner, &mut not_back)) {
             Ok(Planned::Refused(why)) if not_back.is_empty() => Err(why),
             Ok(_) => Ok(not_back),
             Err(unread) => Err(snapshot::said(&unread)),
@@ -2600,6 +2604,12 @@ impl<C: LeadsTo> Plan<C> {
         &self.lacking.to_fetch
     }
 
+    /// The texts it can't be written without that a partial clone hasn't got yet, by
+    /// store. Once they are fetched, it's planned on a new snapshot.
+    pub(crate) fn to_get(&self) -> &ToGet {
+        &self.lacking.to_get
+    }
+
     /// What is left where the plan is written as it is, with nothing brought.
     pub(crate) fn left_as_it_is(&self) -> Vec<Left> {
         let follow = self.lacking.to_bring.iter().filter(|it| it.follows);
@@ -2711,7 +2721,11 @@ impl<C: LeadsTo> Plan<C> {
         self.left.retain(|left| !on_the_way.contains(left));
         let (beside, lacking) = left_beside(weave, &self.changes)?;
         self.left.extend(beside);
-        self.lacking = lacking;
+        let mut to_get = std::mem::take(&mut self.lacking.to_get);
+        for (store, texts) in next.lacking.to_get {
+            to_get.entry(store).or_default().extend(texts);
+        }
+        self.lacking = Lacking { to_get, ..lacking };
         self.afterwards.extend(next.afterwards);
         afterwards::only_owed(&mut self.afterwards, &self.changes);
         if let Err(why) = afterwards::in_order(&mut self.afterwards) {
@@ -2986,6 +3000,9 @@ impl<C: LeadsTo> fmt::Display for Plan<C> {
         }
         for it in self.lacking.to_bring.iter().filter(|it| it.follows) {
             writeln!(f, "{} follows once it has {}", it.at, it.commit.short())?;
+        }
+        for (store, texts) in &self.lacking.to_get {
+            writeln!(f, "{store} is to get {} texts first", texts.len())?;
         }
         for afterwards in &self.afterwards {
             writeln!(f, "afterwards: {afterwards}")?;

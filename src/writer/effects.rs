@@ -20,12 +20,13 @@ pub trait Watch {
         false
     }
 
-    /// A person's hooks are about to be asked of a commit, and may wait for
-    /// whatever is held here.
-    fn before_hooks(&self) {}
+    /// What is held here is to be let go for a while: a person's hooks are about to be
+    /// asked of a commit, and may wait for it, or something is fetched, which may take
+    /// long. The writer holds nothing of its own then.
+    fn before_a_wait(&self) {}
 
-    /// They have answered, or couldn't be asked.
-    fn after_hooks(&self) {}
+    /// It's to be taken again. What was judged by it is judged anew.
+    fn after_a_wait(&self) {}
 
     /// The entry is closed, nothing is held here any more, and what comes
     /// afterwards is about to begin, which may take long. Not called where nothing
@@ -90,10 +91,10 @@ impl<'a> Effects<'a> {
         self.watch.sees_each()
     }
 
-    pub(super) fn with_hooks<T>(&self, asked: impl FnOnce() -> T) -> T {
-        self.watch.before_hooks();
-        let answered = asked();
-        self.watch.after_hooks();
+    pub(super) fn waiting<T>(&self, waits: impl FnOnce() -> T) -> T {
+        self.watch.before_a_wait();
+        let answered = waits();
+        self.watch.after_a_wait();
         answered
     }
 

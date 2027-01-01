@@ -7,9 +7,9 @@ use super::{Bytes, Change, Commit, Content, FileAt, HeadAt, LeadsTo, NewCommits,
 use crate::path_spelling::CanonicalPath;
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    AtCheckout, AtPlace, Bits, CommitId, ConfigFile, Files, InTheMiddle, KeepsTexts, ListedRefs,
-    Look, Looks, Midst, Paths, Place, Places, RawRefName, ReadsCheckouts, Stand, StandingRefs,
-    SubmoduleAt, Tracked, Untouched, WriteBit,
+    AtCheckout, AtPlace, Bits, CommitId, ConfigFile, Files, InTheMiddle, KeepsTexts, Lacks,
+    ListedRefs, Look, Looks, Midst, Paths, Place, Places, RawRefName, ReadsCheckouts, Stand,
+    StandingRefs, SubmoduleAt, Tracked, Untouched, Wanted, WriteBit,
 };
 use crate::whose::change::{CheckoutAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::{unread, Answers, Fact, Question, Unread, WhyUnread};
@@ -166,13 +166,8 @@ pub enum Relied {
     Tip(RefAt, Answer<Option<Commit>>),
     InUse(RefAt, Answer<Vec<CheckoutAt>>),
     File(FileAt, Answer<Option<Content>>),
-    /// Which texts of the paths the store lacks, of all that the two sides have.
-    Texts(
-        StoreAt,
-        [Files; 2],
-        BTreeSet<TreePath>,
-        Answer<BTreeSet<TreePath>>,
-    ),
+    /// Which of the texts the store lacks.
+    Texts(StoreAt, Wanted, Answer<Lacks>),
     /// Which of the paths a checkout of the store leaves out by its rules.
     LeftOut(
         CheckoutAt,
@@ -194,6 +189,9 @@ pub enum Relied {
     /// How a checkout stands in the middle of what is done there.
     Midst(CheckoutAt, Looks, Answer<Midst>),
 }
+
+/// The tree without a file, which every git has.
+const NO_FILES: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 #[derive(Clone)]
 struct Sources<'w> {
@@ -238,10 +236,24 @@ struct Read {
     brought: BTreeMap<CheckoutAt, Places>,
 }
 
+/// Texts by the store that lacks them.
+pub(crate) type ToGet = BTreeMap<StoreAt, BTreeSet<String>>;
+
+/// What was fetched into a store before this was read.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Fetched {
+    pub(crate) asked: BTreeSet<String>,
+    /// Why it didn't come.
+    pub(crate) failed: Option<String>,
+}
+
 pub struct Snapshot<'w> {
     sources: Sources<'w>,
     read: RefCell<Read>,
     asked: RefCell<Vec<Relied>>,
+    /// The texts that what is planned can't be written without.
+    to_get: RefCell<ToGet>,
+    fetched: Rc<BTreeMap<StoreAt, Fetched>>,
     /// What the plans before make so, and the commits they have yet to be
     /// made.
     by_plan: BTreeSet<Thing>,
@@ -420,6 +432,8 @@ impl<'w> Snapshot<'w> {
             },
             read: RefCell::default(),
             asked: RefCell::default(),
+            to_get: RefCell::default(),
+            fetched: Rc::default(),
             by_plan: BTreeSet::new(),
             clones_by_plan: Vec::new(),
             linked_by_plan: Vec::new(),
@@ -685,7 +699,8 @@ impl<'w> Snapshot<'w> {
     }
 
     /// Why the checkout at `at` can't be led from the one of `sides` to the other and
-    /// back: a text is needed for that which its clone never got.
+    /// back: a text is needed for that which its clone never got and can't get. Where it
+    /// may still get it, the plan has it [to get](Plan::to_get).
     pub(super) fn lacks_for(
         &self,
         at: &CheckoutAt,
@@ -693,60 +708,159 @@ impl<'w> Snapshot<'w> {
         sides: [Files; 2],
         paths: &BTreeMap<TreePath, [Place; 2]>,
     ) -> Result<Option<String>, Unread> {
-        // One that comes and goes in the index alone needs no text.
-        let has_a_file = |sides: &[Place; 2]| sides.iter().any(|side| side.file().is_some());
-        let of_plan = paths.iter().filter(|(_, sides)| has_a_file(sides));
-        let of_plan = of_plan.map(|(path, _)| path.clone()).collect();
-        let lacks = self.lacking(store, &sides, &of_plan)?;
-        let Some(first) = lacks.first() else {
+        let (wanted, lacks) = self.lacking_of(store, sides, paths)?;
+        if self.gets(store, &lacks) {
             return Ok(None);
-        };
-        let more = match lacks.len() - 1 {
-            0 => String::new(),
-            more => format!(", nor {more} more"),
-        };
-        let [from, to] = sides.each_ref().map(Files::as_str);
-        let changes = |[from, to]: &[Place; 2]| from.index() != to.index();
-        let fetches = match paths.get(first).is_some_and(changes) {
-            true => format!("diff --stat {from} {to}"),
-            // One that doesn't change is in no diff.
-            false => {
-                let text = format!("{to}:{}", first.to_lossy());
-                format!("cat-file -e {}", quoted(Path::new(&text)))
-            }
-        };
-        Ok(Some(format!(
-            "{first}: its text isn't in this partial clone{more}, and rwv doesn't fetch it yet. \
-             This has git fetch it: git -C {} {fetches}",
-            quoted(&at.0)
-        )))
+        }
+        Ok(self.why_lacking((&at.0, store), &wanted, Some(paths), &lacks))
     }
 
     /// That what leads `it` back is there to be read.
     pub(super) fn has_the_texts_of(&self, it: &super::OfCheckout) -> Result<(), Unread> {
         let sides = [&it.head.to, &it.head.from].map(|on| Files::Of(on.commit.clone()));
-        match self.lacks_for(&it.at, it.store(), sides, &it.paths)? {
+        let (wanted, lacks) = self.lacking_of(it.store(), sides, &it.paths)?;
+        match self.why_lacking((&it.at.0, it.store()), &wanted, Some(&it.paths), &lacks) {
             None => Ok(()),
             Some(why) => Err(unread::<Stood>(&it.at, WhyUnread::CouldNotRead(why))),
         }
     }
 
-    /// It's noted as asked of a partial clone alone, for no other is to lack any.
-    fn lacking(
+    /// As [`lacks_for`](Self::lacks_for), of a checkout that is made of `commit`.
+    pub(super) fn lacks_to_make(
         &self,
         store: &StoreAt,
-        sides: &[Files; 2],
-        paths: &BTreeSet<TreePath>,
-    ) -> Result<BTreeSet<TreePath>, Unread> {
-        let files = self.sources.files;
-        let unread = |e| unread::<Brings>(store, WhyUnread::CouldNotRead(format!("{e:#}")));
-        if paths.is_empty() || !files.is_partial(store).map_err(unread)? {
-            return Ok(BTreeSet::new());
+        commit: &CommitId,
+    ) -> Result<Option<String>, Unread> {
+        let wanted = Wanted::Made(commit.clone());
+        let lacks = self.lacking(store, &wanted)?;
+        match self.gets(store, &lacks) {
+            true => Ok(None),
+            false => Ok(self.why_lacking((&store.0, store), &wanted, None, &lacks)),
         }
-        let lacks = files.lacks_for(store, sides, paths).map_err(unread);
-        let (sides, paths) = (sides.clone(), paths.clone());
-        self.note(Relied::Texts(store.clone(), sides, paths, noted(&lacks)));
+    }
+
+    fn lacking_of(
+        &self,
+        store: &StoreAt,
+        sides: [Files; 2],
+        paths: &BTreeMap<TreePath, [Place; 2]>,
+    ) -> Result<(Wanted, Lacks), Unread> {
+        // One that comes and goes in the index alone needs no text.
+        let has_a_file = |sides: &[Place; 2]| sides.iter().any(|side| side.file().is_some());
+        let of_plan = paths.iter().filter(|(_, sides)| has_a_file(sides));
+        let of_plan: BTreeSet<_> = of_plan.map(|(path, _)| path.clone()).collect();
+        let is_empty = of_plan.is_empty();
+        let wanted = Wanted::Led(sides, of_plan);
+        let lacks = match is_empty {
+            true => Lacks::new(),
+            false => self.lacking(store, &wanted)?,
+        };
+        Ok((wanted, lacks))
+    }
+
+    /// Whether `store` may still get what it `lacks`, which is noted then.
+    fn gets(&self, store: &StoreAt, lacks: &Lacks) -> bool {
+        let texts = || lacks.values().flatten();
+        let may_come = match self.fetched.get(store) {
+            None => true,
+            Some(Fetched { asked, failed }) => {
+                failed.is_none() && !texts().any(|text| asked.contains(text))
+            }
+        };
+        if may_come && !lacks.is_empty() {
+            let mut to_get = self.to_get.borrow_mut();
+            to_get
+                .entry(store.clone())
+                .or_default()
+                .extend(texts().cloned());
+        }
+        may_come
+    }
+
+    fn why_lacking(
+        &self,
+        (dir, store): (&Path, &StoreAt),
+        wanted: &Wanted,
+        paths: Option<&BTreeMap<TreePath, [Place; 2]>>,
+        lacks: &Lacks,
+    ) -> Option<String> {
+        let (first, _) = lacks.first_key_value()?;
+        let more = match lacks.len() - 1 {
+            0 => String::new(),
+            more => format!(", nor {more} more"),
+        };
+        let fetched = self.fetched.get(store);
+        let failed = fetched.and_then(|fetched| fetched.failed.as_ref());
+        let why = match failed {
+            Some(why) => format!(", and git couldn't fetch it: {why}"),
+            None => String::new(),
+        };
+        let sides = paths.and_then(|paths| paths.get(first));
+        let changes = sides.is_some_and(|[from, to]| from.index() != to.index());
+        let fetches = match wanted {
+            Wanted::Led([from, to], _) if changes => {
+                format!("diff --shortstat {} {}", from.as_str(), to.as_str())
+            }
+            // One that doesn't change is in no diff.
+            Wanted::Led([_, to], _) => {
+                let text = format!("{}:{}", to.as_str(), first.to_lossy());
+                format!("cat-file -e {}", quoted(Path::new(&text)))
+            }
+            Wanted::Made(commit) => format!("diff --shortstat {NO_FILES} {commit}"),
+        };
+        Some(format!(
+            "{first}: its text isn't in this partial clone{more}{why}. This has git fetch it: git \
+             -C {} {fetches}",
+            quoted(dir)
+        ))
+    }
+
+    /// The texts that what was planned of this so far can't be written without.
+    pub(super) fn to_get(&self) -> ToGet {
+        self.to_get.borrow().clone()
+    }
+
+    /// What `judge` answers, with no text noted as one to get for it.
+    pub(super) fn getting_nothing<T>(&self, judge: impl FnOnce() -> T) -> T {
+        let before = self.to_get();
+        let judged = judge();
+        self.to_get.replace(before);
+        judged
+    }
+
+    /// The same with what was `fetched` before it was read.
+    pub(crate) fn once_fetched(self, fetched: &Rc<BTreeMap<StoreAt, Fetched>>) -> Self {
+        let fetched = Rc::clone(fetched);
+        Self { fetched, ..self }
+    }
+
+    /// It's noted as asked of a partial clone alone, for no other is to lack any.
+    fn lacking(&self, store: &StoreAt, wanted: &Wanted) -> Result<Lacks, Unread> {
+        let files = self.sources.files;
+        let is_partial = files.is_partial(store);
+        let is_partial = is_partial
+            .map_err(|e| unread::<Brings>(store, WhyUnread::CouldNotRead(format!("{e:#}"))))?;
+        if !is_partial {
+            return Ok(Lacks::new());
+        }
+        let lacks = files.lacks_for(store, wanted);
+        let lacks = lacks.map_err(|e| self.cannot_list(store, &wanted.sides(), &e));
+        self.note(Relied::Texts(store.clone(), wanted.clone(), noted(&lacks)));
         lacks
+    }
+
+    /// That the files of `sides` can't be listed, for `why`: a clone may lack folders
+    /// too, and for those rwv has nothing but the line that gets them.
+    fn cannot_list(&self, store: &StoreAt, sides: &[Files], why: &dyn fmt::Display) -> Unread {
+        let gets = self.sources.files.gets_folders(store, sides);
+        let why = match gets {
+            Ok(Some(line)) => format!(
+                "this partial clone lacks folders, and not only texts, which rwv doesn't fetch. \
+                 This has git fetch them: {line}"
+            ),
+            _ => format!("{why:#}"),
+        };
+        unread::<Brings>(store, WhyUnread::CouldNotRead(why))
     }
 
     /// `paths` as `of` has them, which no one can change.
@@ -768,7 +882,7 @@ impl<'w> Snapshot<'w> {
         to: &Files,
     ) -> Result<BTreeMap<TreePath, [Option<Tracked>; 2]>, Unread> {
         let brings = self.sources.files.brings(store, from, to);
-        brings.map_err(|e| unread::<Brings>(store, WhyUnread::CouldNotRead(format!("{e:#}"))))
+        brings.map_err(|e| self.cannot_list(store, &[from.clone(), to.clone()], &e))
     }
 
     /// The clone in a folder, or the checkout, whole, or that nothing stands there.
@@ -1088,6 +1202,8 @@ impl<'w> Snapshot<'w> {
             sources: self.sources.clone(),
             read: RefCell::new(self.read.borrow().clone()),
             asked: RefCell::default(),
+            to_get: RefCell::default(),
+            fetched: Rc::clone(&self.fetched),
             by_plan: self.by_plan.clone(),
             clones_by_plan: self.clones_by_plan.clone(),
             linked_by_plan: self.linked_by_plan.clone(),
@@ -1155,9 +1271,9 @@ impl<'w> Snapshot<'w> {
             Relied::Tip(at, _) => Relied::Tip(at.clone(), noted(&self.tip(at))),
             Relied::InUse(at, _) => Relied::InUse(at.clone(), noted(&self.in_use(at))),
             Relied::File(at, _) => Relied::File(at.clone(), noted(&self.content_of(at))),
-            Relied::Texts(store, sides, paths, _) => {
-                let lacks = noted(&self.lacking(store, sides, paths));
-                Relied::Texts(store.clone(), sides.clone(), paths.clone(), lacks)
+            Relied::Texts(store, wanted, _) => {
+                let lacks = noted(&self.lacking(store, wanted));
+                Relied::Texts(store.clone(), wanted.clone(), lacks)
             }
             Relied::Outside(at, store, _) => {
                 let stand = noted(&self.stand_outside(at, store));
@@ -1359,11 +1475,16 @@ impl fmt::Display for Relied {
                 }
             }),
             Self::File(at, content) => say(f, at, content, |it| super::side(it.as_ref())),
-            Self::Texts(store, _, paths, lacks) => say(f, store, lacks, |lacks| {
-                let lacks: Vec<_> = lacks.iter().map(ToString::to_string).collect();
-                match lacks.is_empty() {
-                    true => format!("the texts of {} paths are there", paths.len()),
-                    false => format!("the texts of {} aren't there", lacks.join(", ")),
+            Self::Texts(store, wanted, lacks) => say(f, store, lacks, |lacks| {
+                let lacks: Vec<_> = lacks.keys().map(ToString::to_string).collect();
+                match (lacks.is_empty(), wanted) {
+                    (true, Wanted::Led(_, paths)) => {
+                        format!("the texts of {} paths are there", paths.len())
+                    }
+                    (true, Wanted::Made(commit)) => {
+                        format!("the texts of {} are there", commit.short())
+                    }
+                    (false, _) => format!("the texts of {} aren't there", lacks.join(", ")),
                 }
             }),
             Self::Outside(at, _, stand) => say(f, &Thing::Checkout(at.clone()), stand, |stand| {

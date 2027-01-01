@@ -765,37 +765,34 @@ pub(super) mod tests {
         }
     }
 
-    /// Each with what keeps it from a branch where files are written.
-    const IN_PART: [(Option<&str>, Does<'static>); 3] = [
-        (None, &|at| {
+    /// Each with what it has to get before it goes to a branch where files are written.
+    const IN_PART: [(usize, Does<'static>); 3] = [
+        (0, &|at| {
             git(at, &["sparse-checkout", "set", "--no-cone", "/stays"]);
             assert!(!at.join("changes").exists());
         }),
-        (None, &|at| {
+        (0, &|at| {
             git(at, &["sparse-checkout", "set", "--cone", "--sparse-index"]);
         }),
-        (
-            Some("changes: its text isn't in this partial clone"),
-            &|at| {
-                let gone = git(at, &["rev-parse", "other:changes"]);
-                let store = git(
-                    at,
-                    &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-                );
-                let gone = Path::new(&store)
-                    .join("objects")
-                    .join(&gone[..2])
-                    .join(&gone[2..]);
-                std::fs::remove_file(gone).unwrap();
-                git(at, &["config", "remote.o.url", "/nowhere"]);
-                git(at, &["config", "remote.o.promisor", "true"]);
-            },
-        ),
+        (1, &|at| {
+            let gone = git(at, &["rev-parse", "other:changes"]);
+            let store = git(
+                at,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+            );
+            let gone = Path::new(&store)
+                .join("objects")
+                .join(&gone[..2])
+                .join(&gone[2..]);
+            std::fs::remove_file(gone).unwrap();
+            git(at, &["config", "remote.o.url", "/nowhere"]);
+            git(at, &["config", "remote.o.promisor", "true"]);
+        }),
     ];
 
     #[test]
-    fn a_checkout_in_part_goes_to_a_branch_unless_a_text_it_needs_is_not_there() {
-        for (n, (why, does)) in IN_PART.into_iter().enumerate() {
+    fn a_checkout_in_part_goes_to_a_branch_with_each_text_it_has_to_get_named() {
+        for (n, (lacks, does)) in IN_PART.into_iter().enumerate() {
             for is_linked in [false, true] {
                 let of = format!("{n}, {is_linked}");
                 let (_dir, weave) = made();
@@ -807,8 +804,11 @@ pub(super) mod tests {
                 let (before, marked) = (stage.state(), marks());
                 for otherwise in [&Otherwise::default(), &otherwise] {
                     let planned = planned_otherwise(&weave, &stage, OTHER, otherwise);
-                    match (why, planned) {
-                        (None, Ok(plan)) => {
+                    let plan = planned.unwrap();
+                    let to_get = plan.to_get().values().map(|texts| texts.len());
+                    assert_eq!(to_get.sum::<usize>(), lacks, "{of}");
+                    match lacks {
+                        0 => {
                             write(&weave, &plan);
                             let left_out = marks().contains("S in/comes");
                             assert!(left_out && !stage.at.0.join("in").exists(), "{of}");
@@ -816,10 +816,10 @@ pub(super) mod tests {
                             assert_eq!(status, "M stays", "{of}");
                             undo(&weave);
                         }
-                        (Some(why), Err(said)) => {
-                            assert!(said.starts_with(&format!("{}: {why}", stage.at)), "{said}");
+                        _ => {
+                            let went = weave.writer().write(&plan, &weave.typed("write")).this;
+                            assert!(went.is_err(), "{of}: {went:?}");
                         }
-                        (_, planned) => panic!("{of}: {planned:?}"),
                     }
                     assert_eq!((stage.state(), marks()), (before.clone(), marked.clone()));
 
@@ -838,7 +838,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_stopped_git_operation_keeps_a_checkout_where_it_is_though_no_file_is_written() {
-        let whole: (Option<&str>, Does<'_>) = (None, &|_| ());
+        let whole: (usize, Does<'_>) = (0, &|_| ());
         for (_, does) in IN_PART.into_iter().chain([whole]) {
             let (_dir, weave) = made();
             let stage = Stage::of(&weave, false);

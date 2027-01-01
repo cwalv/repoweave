@@ -3,14 +3,16 @@
 
 use super::argv::{Argv, GitArg, FETCHES_NOTHING};
 use super::nested::is_repository_folder;
+use super::partial;
 use super::stopped;
 use super::submodules;
 use super::untouched::{changed_between, objects, raw_changes, whole_status, Entry};
 use super::{topology, GitVcs};
 use crate::tree_path::{NoSuchName, TreePath};
 use crate::vcs::{
-    Bit, Bits, CommitId, Files, FilesOnDisk, Forget, Looks, Midst, OnDisk, Paths, Place, Places,
-    ReadsCheckouts, Stages, Stand, Start, SubmoduleAt, Tracked, VcsError, WritesCheckouts,
+    Bit, Bits, CommitId, Files, FilesOnDisk, Forget, Lacks, Looks, Midst, OnDisk, Paths, Place,
+    Places, ReadsCheckouts, Stages, Stand, Start, SubmoduleAt, Tracked, VcsError, Wanted,
+    WritesCheckouts,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::workspace::quoted;
@@ -21,7 +23,6 @@ use std::path::{Path, PathBuf};
 
 const LINK: &str = "120000";
 const PROGRAM: &str = "100755";
-const ATTRIBUTES: &str = ".gitattributes";
 
 pub fn checkouts() -> &'static dyn WritesCheckouts {
     &GitVcs
@@ -135,59 +136,15 @@ impl ReadsCheckouts for GitVcs {
     }
 
     fn is_partial(&self, store: &StoreAt) -> Result<bool, VcsError> {
-        let config = store.0.join("config");
-        let text = std::fs::read(&config);
-        let text = text.map_err(|e| VcsError::unreadable(&config, format!("{e:#}")))?;
-        Ok(names_a_promise(&String::from_utf8_lossy(&text)))
+        partial::is_partial(&store.0)
     }
 
-    fn lacks_for(
-        &self,
-        store: &StoreAt,
-        sides: &[Files; 2],
-        paths: &BTreeSet<TreePath>,
-    ) -> Result<BTreeSet<TreePath>, VcsError> {
-        let mut wanted = paths.clone();
-        wanted.insert(ATTRIBUTES.into());
-        let above = paths.iter().flat_map(TreePath::above);
-        wanted.extend(above.map(|folder| folder.join(ATTRIBUTES.as_bytes())));
-        let mut asked = sides.each_ref().map(Files::as_str).join("\n").into_bytes();
-        asked.extend(b"\n--\n");
-        let ends_a_line = |b: &u8| matches!(b, b'\n' | b'\r');
-        // Git takes one name a line here. By none it looks through all there is.
-        if !wanted
-            .iter()
-            .any(|path| path.as_bytes().iter().any(ends_a_line))
-        {
-            asked.extend(
-                wanted
-                    .iter()
-                    .flat_map(|path| [path.as_bytes(), b"\n"].concat()),
-            );
-        }
-        // Asked for a text by its id, git before 2.45 ends at the first it lacks.
-        let args = [
-            "--literal-pathspecs",
-            "rev-list",
-            "--objects",
-            "--no-walk",
-            "--missing=print",
-            "--stdin",
-        ];
-        let told = git(&args, &store.0, &asked)?;
-        let lines = told.split(|b| *b == b'\n');
-        let missing: BTreeSet<&[u8]> = lines.filter_map(|line| line.strip_prefix(b"?")).collect();
-        let mut lacks = BTreeSet::new();
-        if missing.is_empty() {
-            return Ok(lacks);
-        }
-        for side in sides {
-            let has = files_of(store, side, |path| wanted.contains(path))?;
-            let is_missing = |of: &Tracked| missing.contains(of.id.as_bytes());
-            let has = has.into_iter();
-            lacks.extend(has.filter_map(|(path, of)| of.filter(is_missing).map(|_| path)));
-        }
-        Ok(lacks)
+    fn lacks_for(&self, store: &StoreAt, wanted: &Wanted) -> Result<Lacks, VcsError> {
+        partial::lacks_for(store, wanted)
+    }
+
+    fn gets_folders(&self, store: &StoreAt, sides: &[Files]) -> Result<Option<String>, VcsError> {
+        partial::gets_folders(store, sides)
     }
 
     fn lacks(&self, store: &StoreAt, texts: &BTreeSet<&str>) -> Result<Vec<String>, VcsError> {
@@ -472,6 +429,15 @@ impl WritesCheckouts for GitVcs {
         submodules::bring_over(&store.0, &from.0, commit)
     }
 
+    fn fetch_texts(
+        &self,
+        _: &Numbered,
+        store: &StoreAt,
+        texts: &BTreeSet<String>,
+    ) -> Result<(), VcsError> {
+        partial::fetch(&store.0, texts)
+    }
+
     fn index_of(&self, at: &CheckoutAt) -> Result<PathBuf, VcsError> {
         Ok(topology::of(&at.0)?.git_dir.join("index"))
     }
@@ -600,15 +566,6 @@ fn is_stopped(dir: &Path) -> Option<String> {
     mid_op.map(|_| "a git operation is stopped there".to_owned())
 }
 
-/// Whether a store's `config` has a remote that is to give what the store lacks.
-fn names_a_promise(config: &str) -> bool {
-    config.lines().any(|line| {
-        let key = line.rsplit_once(']').map_or(line, |(_, key)| key);
-        let key = key.trim_start().to_ascii_lowercase();
-        key.starts_with("promisor") || key.starts_with("partialclone")
-    })
-}
-
 /// Whether the checkout at `dir`, whose own folder of git's is `git_dir`, leaves
 /// files out. Git goes by a file it writes there, and leaves none out without it.
 pub(super) fn is_sparse(dir: &Path, git_dir: &Path) -> Result<bool, VcsError> {
@@ -714,7 +671,7 @@ pub(super) fn entries_of(
     Ok(entries)
 }
 
-fn files_of(
+pub(super) fn files_of(
     store: &StoreAt,
     of: &Files,
     wanted: impl Fn(&TreePath) -> bool,
@@ -932,7 +889,7 @@ pub(super) fn in_index(
     heard(args, dir, input, &[("GIT_INDEX_FILE", index.as_str())]).map(|(printed, _)| printed)
 }
 
-fn git(args: &[&str], dir: &Path, input: &[u8]) -> Result<Vec<u8>, VcsError> {
+pub(super) fn git(args: &[&str], dir: &Path, input: &[u8]) -> Result<Vec<u8>, VcsError> {
     heard(args, dir, input, &[]).map(|(printed, _)| printed)
 }
 

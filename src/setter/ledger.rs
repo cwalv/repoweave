@@ -70,11 +70,11 @@ impl Watch for LedgerHeld<'_> {
 
     fn after(&self, _: usize) {}
 
-    fn before_hooks(&self) {
+    fn before_a_wait(&self) {
         self.claims.take();
     }
 
-    fn after_hooks(&self) {
+    fn after_a_wait(&self) {
         match self.claimed() {
             Ok(claims) => drop(self.claims.replace(claims)),
             Err(why) => drop(self.lost.replace(Some(why))),
@@ -196,16 +196,16 @@ mod tests {
     }
 
     #[test]
-    fn where_one_cannot_be_had_again_after_hooks_the_other_is_let_go_too() {
+    fn where_one_cannot_be_had_again_after_a_wait_the_other_is_let_go_too() {
         let (_tmp, [one, two]) = two();
         let files = |dir: &std::path::Path| std::fs::read_dir(dir).unwrap().count();
         let held = LedgerHeld::from_now([&*two, &*one]).unwrap();
         assert_eq!([files(&one), files(&two)], [1, 1]);
-        held.before_hooks();
+        held.before_a_wait();
         assert_eq!([files(&one), files(&two)], [0, 0]);
         std::fs::remove_dir(&two).unwrap();
 
-        held.after_hooks();
+        held.after_a_wait();
 
         assert!(held.is_lost());
         assert_eq!(files(&one), 0);

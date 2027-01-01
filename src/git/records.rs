@@ -2,7 +2,11 @@
 //! written with object plumbing, never checked out, advanced by a
 //! compare-and-swap of its ref.
 
-use super::{git_command, remote_tracking, Absent, Argv, GitVcs, Scratch, LOCAL_BRANCH_NAMESPACE};
+use super::argv::FETCHES_NOTHING;
+use super::{
+    git_command, partial, remote_tracking, topology, Absent, Argv, GitVcs, Scratch,
+    LOCAL_BRANCH_NAMESPACE,
+};
 use crate::vcs::{
     CommitId, FileChange, RecordsAdvance, RecordsPublish, RecordsSite, RemoteHandle, VcsError,
 };
@@ -69,7 +73,8 @@ pub(super) fn tree_with(
     changes: &[FileChange],
 ) -> Result<String, VcsError> {
     let in_index = |args: &[&str], input: &[u8]| {
-        GitVcs::run_bytes_in(args, repo, input, &[("GIT_INDEX_FILE", index)])
+        let env = [&FETCHES_NOTHING[..], &[("GIT_INDEX_FILE", index)]].concat();
+        GitVcs::run_bytes_in(args, repo, input, &env)
             .map(|out| String::from_utf8_lossy(&out).trim().to_owned())
     };
     if let Some(of) = of {
@@ -90,7 +95,7 @@ pub(super) fn tree_with(
     if !info.is_empty() {
         in_index(&["update-index", "-z", "--index-info"], &info)?;
     }
-    in_index(&["write-tree"], &[])
+    in_index(partial::write_tree(&topology::of(repo)?.common_dir)?, &[])
 }
 
 /// The tree of `commit` with `changes` made to it, which nothing leads to.

@@ -50,6 +50,7 @@ mod linked;
 mod made_aside;
 mod merge;
 mod nested;
+mod partial;
 mod pick;
 mod place;
 mod project;
