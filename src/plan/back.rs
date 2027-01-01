@@ -616,14 +616,14 @@ mod tests {
 
     #[test]
     fn a_change_of_every_kind_goes_back_to_the_weave_as_it_was() {
-        // No store keeps the entry of a run that changes none.
-        let each = Kind::ALL.iter().map(|kind| match kind {
-            Kind::File => &[Kind::Ref, Kind::File][..],
-            other => std::slice::from_ref(other),
-        });
+        let each = Kind::ALL.iter().map(std::slice::from_ref);
         for kinds in each.chain([Kind::ALL]) {
             let (_dir, weave) = made();
-            let plan = weave.plan_of_all(kinds);
+            let mut plan = weave.plan_of_all(kinds);
+            if !plan.changes_a_store() {
+                // No store would keep its entry.
+                plan = weave.plan_of_all(&[&[Kind::Ref], kinds].concat());
+            }
             let goes_back = that_go_back(plan.changes());
             let mut before = looks(&weave);
             for change in plan.changes() {

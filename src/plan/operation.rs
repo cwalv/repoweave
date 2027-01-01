@@ -715,7 +715,7 @@ pub(crate) mod tests {
     #[test]
     fn a_text_that_git_ignores_is_held_by_the_restore_point_alone() {
         const SECRET: &str = "made-up-secret";
-        each(&[Op::Merge, Op::Pick], |weave, stage, op| {
+        each(&[Op::Rebase], |weave, stage, op| {
             let at = &stage.at.0;
             written(weave, &hands_over(weave, stage, op));
             git(at, &["rm", "-q", "--cached", "comes"]);
