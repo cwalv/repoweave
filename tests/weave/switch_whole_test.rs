@@ -139,6 +139,60 @@ fn a_switch_killed_midway_is_whole_or_not_done_with_the_next_command() {
     assert!(halfway > 0);
 }
 
+/// One stopped with Ctrl-Z lives on, and with it what it holds.
+#[test]
+fn whoever_waits_for_another_rwv_says_once_which_process_that_is_and_goes_on_after_it() {
+    let weave = Weave::with_feat();
+    let beside = common::tempdir().unwrap();
+    let switches = |to: &str| {
+        let mut rwv = common::rwv_std();
+        rwv.args(["switch", to]).current_dir(&weave.at);
+        rwv
+    };
+    let trace = beside.path().join("trace");
+    let traced = switches("feat")
+        .env("RWV_TEST_PAUSE_TRACE", &trace)
+        .output();
+    assert!(traced.unwrap().status.success());
+    weave.done(&["switch", "main"]);
+    let trace = std::fs::read_to_string(trace).unwrap();
+    let mut points = trace.lines().filter_map(|line| line.split_once(": "));
+    let (writes, _) = points.find(|(_, what)| *what == "write the entry").unwrap();
+    let pause = beside.path().join("pause");
+    let held = common::pause::Paused::spawn(switches("feat"), writes, &pause).unwrap();
+
+    let said = beside.path().join("said");
+    let mut waits = common::rwv_std();
+    waits.arg("lock").current_dir(&weave.at);
+    waits.stdout(std::process::Stdio::piped());
+    waits.stderr(std::fs::File::create(&said).unwrap());
+    let mut waits = waits.spawn().unwrap();
+    let told = || {
+        let said = std::fs::read_to_string(&said).unwrap();
+        let told = said.matches("waiting for another rwv").count();
+        (told, said)
+    };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while told().0 == 0 && waits.try_wait().unwrap().is_none() {
+        let is_early = std::time::Instant::now() < until;
+        assert!(is_early, "it waits without a word: {}", told().1);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let is_waiting = waits.try_wait().unwrap().is_none();
+    let process = format!("(pid {} ", held.pid());
+    let first = held.release();
+    let out = waits.wait_with_output().unwrap();
+
+    let (times, said) = told();
+    assert!(is_waiting, "{said}");
+    assert_eq!(times, 1, "{said}");
+    assert!(said.contains(&process), "{process}: {said}");
+    assert!(first.status.success(), "{}", describe(&first));
+    assert!(out.status.success(), "{}{said}", describe(&out));
+    assert!(!describe(&out).contains("waiting for"), "{said}");
+    weave.is_on("feat", &said);
+}
+
 #[test]
 fn a_branch_whose_member_has_another_role_switches_that_members_write_bits_there_and_back() {
     let weave = Weave::with_feat_where_lib("role = \"owned\"", "role = \"reference\"");

@@ -683,6 +683,14 @@ pub(super) fn claim(_: &Numbered, file: &Path) -> Result<ClaimFile, ClaimError> 
     durable_file::claim(file)
 }
 
+pub(super) fn claim_telling(
+    _: &Numbered,
+    file: &Path,
+    tells: &dyn Fn(&str),
+) -> Result<ClaimFile, ClaimError> {
+    durable_file::claim_telling(file, tells)
+}
+
 pub(super) fn claim_unless_held(_: &Numbered, file: &Path) -> Result<ClaimFile, ClaimError> {
     durable_file::claim_unless_held(file)
 }

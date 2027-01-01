@@ -92,6 +92,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use stopped::OfStop;
@@ -1699,7 +1700,15 @@ impl Run<'_, '_> {
         let mut claims = Claims(Vec::new());
         for (folder, writes) in places {
             let file = folder.join(CLAIM);
-            let why = match self.effects.make("claim", |by| disk::claim(by, &file)) {
+            let place = match folder == self.entries.dir() {
+                true => &self.entries.root,
+                false => &folder,
+            };
+            let tells = |held_by: &str| tell_of_a_wait(place, held_by);
+            let claimed = self
+                .effects
+                .make("claim", |by| disk::claim_telling(by, &file, &tells));
+            let why = match claimed {
                 Ok(claim) => {
                     claims.0.push(claim);
                     continue;
@@ -2902,6 +2911,17 @@ impl Run<'_, '_> {
         let (commits, beside) = self.to_hold(store, entry);
         self.ready_to_hold(store, &commits, &beside, &text)
             .map_err(|e| format!("{e:#}"))
+    }
+}
+
+/// Said once by a command, for however many claims it waits.
+fn tell_of_a_wait(place: &Path, held_by: &str) {
+    static TOLD: AtomicBool = AtomicBool::new(false);
+    if !TOLD.swap(true, Ordering::Relaxed) {
+        eprintln!(
+            "rwv: waiting for another rwv that is writing in {} ({held_by})",
+            place.display()
+        );
     }
 }
 

@@ -223,8 +223,10 @@ it, then type the delete again or the line that `rwv land` printed. 0.28.4 empti
 there and then could neither go on nor delete the workweave.
 
 **If another `rwv` is writing in a checkout** that the command would change, the command
-refuses at once, names that process and has written nothing. `rwv switch` refused as well,
-but had moved the project by then, with the members left on the old branch.
+waits until that one is through, and says which process it waits for where that takes longer
+than a moment; or it refuses at once and names that process. It has written nothing by then.
+`rwv switch` refused as well, but had moved the project by then, with the members left on the
+old branch.
 
 For the commands that change a setting (`rwv member set-role`, `set-recurse-submodules`,
 `add`, `remove`, `move` and `place`, `rwv integration`, `rwv branch set-history` and `rwv
