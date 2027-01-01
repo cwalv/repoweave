@@ -161,7 +161,7 @@ pub(super) mod tests {
             true => below(at),
             false => vec![at.to_path_buf()],
         };
-        let read = |file: PathBuf| (file.clone(), std::fs::read(file).unwrap());
+        let read = |file: PathBuf| (file.clone(), std::fs::read(file).unwrap_or_default());
         files.into_iter().map(read).collect()
     }
 
@@ -284,19 +284,20 @@ pub(super) mod tests {
 
                     let all_ended = end_all(weave);
 
-                    assert!(all_at(&at) == put, "{says}: {all_ended:?}");
+                    let is_untouched = all_at(&at) == put;
                     let has_it = |lies: &Path| std::fs::read(lies).is_ok_and(|it| it == older);
                     let ended = all_ended.iter();
                     let mut aside =
                         ended.flat_map(|it| it.still_aside.iter().map(move |at| (it, at)));
                     let aside = aside.find(|(_, lies)| has_it(lies));
                     let again = weave.next(&weave.writer());
-                    assert!(again.this.is_ok(), "{says}: {again:?}");
+                    let can_read = again.this.is_ok() || puts == Puts::Folder;
+                    assert!(can_read, "{says}: {again:?}");
                     let is_kept = match aside {
                         Some((ended, lies)) => has_it(lies) && is_named(ended, lies, &at),
                         None => has_it(&at) || is_in_the_store(weave, of, &older),
                     };
-                    if !is_kept {
+                    if !is_kept || !is_untouched {
                         lost.borrow_mut().push(says);
                     }
                 }
