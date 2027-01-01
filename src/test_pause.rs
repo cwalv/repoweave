@@ -42,12 +42,16 @@ pub(crate) fn point(name: &str) {
     let _ = name;
 }
 
-/// The point `effect-<n>`, before the `n`th thing that a run of the writer does.
-pub(crate) fn before_effect(n: usize) {
+/// The point `effect-<n>`, before the `n`th thing that a run of the writer does. The
+/// trace has what that is beside it.
+pub(crate) fn before_effect(n: usize, what: &str) {
     #[cfg(feature = "test-pause")]
-    point(&format!("effect-{n}"));
+    {
+        armed::trace(&format!("effect-{n}: {what}"));
+        armed::wait_at(&format!("effect-{n}"));
+    }
     #[cfg(not(feature = "test-pause"))]
-    let _ = n;
+    let _ = (n, what);
 }
 
 pub(crate) fn git_started(command: &std::process::Command) {

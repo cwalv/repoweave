@@ -158,12 +158,15 @@ struct Asked {
     submodules: BTreeSet<(CheckoutAt, CommitId)>,
 }
 
-/// Where a test may end the process.
-pub(super) struct Points;
+/// Where a test may end the process. The effects are counted over all the runs of the
+/// writer that one command makes.
+#[derive(Default)]
+pub(super) struct Points(std::cell::Cell<usize>);
 
 impl Watch for Points {
-    fn before(&self, n: usize, _: &str, _: &[u32]) {
-        crate::test_pause::before_effect(n);
+    fn before(&self, _: usize, what: &str, _: &[u32]) {
+        self.0.set(self.0.get() + 1);
+        crate::test_pause::before_effect(self.0.get(), what);
     }
 
     fn after(&self, _: usize) {}
@@ -185,7 +188,8 @@ fn plain() -> Args {
 pub fn run(ctx: &WorkspaceContext, dry_run: bool, by: &dyn WorksOut) -> anyhow::Result<Ended> {
     let args = &plain();
     let vcs = project_vcs();
-    let writer = writer(ctx.weave_root(), &*vcs, &Points);
+    let points = Points::default();
+    let writer = writer(ctx.weave_root(), &*vcs, &points);
     let dir = project_dir(ctx.active_path(), ctx.require_bound_project()?);
     let Some(kept_in) = crate::whose::removal::store_at(&*vcs, &dir)? else {
         return Err(NotWritten::Refused(format!("{} is no repository", dir.display())).into());

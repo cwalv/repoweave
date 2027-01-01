@@ -142,7 +142,8 @@ impl Seat {
     fn seen(&self) -> Box<Seen> {
         let ctx = WorkspaceContext::resolve_invocation(&self.root, None).unwrap();
         let vcs = project_vcs();
-        let writer = writer(ctx.weave_root(), &*vcs, &Points);
+        let points = Points::default();
+        let writer = writer(ctx.weave_root(), &*vcs, &points);
         let (by, asked) = (MadeUp::default(), Asked::default());
         let looked = look(&ctx, &plain(), &writer.snapshot(), &by, true, &asked);
         let Looked::Seen(seen) = looked.unwrap() else {
