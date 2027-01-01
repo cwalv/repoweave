@@ -294,7 +294,8 @@ mod tests {
     /// By every way a person has, for each place in the code that leaves a name empty.
     #[test]
     fn what_a_person_puts_where_a_kill_left_nothing_costs_no_text() {
-        use in_the_gap::tests::{no_text_is_lost, Of};
-        Of::ALL.into_iter().for_each(no_text_is_lost);
+        use in_the_gap::tests::{texts_lost, Of};
+        let lost: Vec<String> = Of::ALL.into_iter().flat_map(texts_lost).collect();
+        assert_eq!(lost, Vec::<String>::new());
     }
 }

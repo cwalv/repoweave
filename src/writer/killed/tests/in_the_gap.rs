@@ -240,24 +240,27 @@ pub(super) mod tests {
         shell.args(["-c", line]).output().unwrap()
     }
 
-    /// The person reads where it lies, and what they are told to type shows both.
-    fn is_named(ended: &Ended, lies: &Path, at: &Path, says: &str) {
-        let left = crate::open_entries::left_by(ended);
+    /// Whether the person reads where it lies, and what they are told to type shows
+    /// both.
+    fn is_named(ended: &Ended, lies: &Path, at: &Path) -> bool {
         let named = lies.display().to_string();
-        let of_it = left.iter().find(|it| it.why.contains(&named));
-        let of_it = of_it.unwrap_or_else(|| panic!("{says}: {left:?}"));
-        assert_eq!(of_it.at.as_deref(), Some(at), "{says}");
-        if at.is_dir() {
-            return;
-        }
+        let left = crate::open_entries::left_by(ended).into_iter();
+        let mut left = left.filter(|it| it.at.as_deref() == Some(at) && it.why.contains(&named));
+        let Some(of_it) = left.next() else {
+            return false;
+        };
         let compares = "To compare the two: ";
         let line = of_it.why.lines().find_map(|it| it.strip_prefix(compares));
-        let shown = types(line.unwrap_or_else(|| panic!("{says}: {of_it:?}")));
-        assert_eq!(shown.status.code(), Some(1), "{says}: {shown:?}");
-        assert!(!shown.stdout.is_empty(), "{says}");
+        let shows_both = |line| {
+            let shown = types(line);
+            shown.status.code() == Some(1) && !shown.stdout.is_empty()
+        };
+        at.is_dir() || line.is_some_and(shows_both)
     }
 
-    pub(in super::super) fn no_text_is_lost(of: Of) {
+    /// Each case in which one is, or is not named.
+    pub(in super::super) fn texts_lost(of: Of) -> Vec<String> {
+        let lost = RefCell::new(Vec::new());
         in_files(|template| {
             of.make(template);
             for gap in [Gap::On, Gap::OnThenCalledOff, Gap::Back] {
@@ -273,23 +276,24 @@ pub(super) mod tests {
 
                     assert!(went.this.is_ok(), "{says}: {went:?}");
                     assert_eq!(all_at(&at), put, "{says}");
-                    let ended = &went.before[0];
-                    let has_it = |lies: &&PathBuf| std::fs::read(lies).is_ok_and(|it| it == older);
-                    let lies = ended.still_aside.iter().find(has_it);
-                    match lies {
-                        Some(lies) => is_named(ended, lies, &at, &says),
-                        None => assert!(
-                            std::fs::read(&at).is_ok_and(|now| now == older)
-                                || is_in_the_store(weave, of, &older),
-                            "{says}: lost, {ended:?}"
-                        ),
-                    }
+                    let has_it = |lies: &Path| std::fs::read(lies).is_ok_and(|it| it == older);
+                    let ended = went.before.iter();
+                    let mut aside =
+                        ended.flat_map(|it| it.still_aside.iter().map(move |at| (it, at)));
+                    let aside = aside.find(|(_, lies)| has_it(lies));
                     let again = weave.next(&weave.writer());
                     assert!(again.this.is_ok(), "{says}: {again:?}");
-                    assert!(lies.is_none_or(|lies| has_it(&lies)), "{says}: swept");
+                    let is_kept = match aside {
+                        Some((ended, lies)) => has_it(lies) && is_named(ended, lies, &at),
+                        None => has_it(&at) || is_in_the_store(weave, of, &older),
+                    };
+                    if !is_kept {
+                        lost.borrow_mut().push(says);
+                    }
                 }
             }
         });
+        lost.into_inner()
     }
 
     /// The command that finds it so is killed too.
