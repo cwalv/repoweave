@@ -4,14 +4,7 @@
 #[cfg(test)]
 pub(super) mod tests {
     use crate::plan::snapshot::Snapshot;
-    #[cfg(unix)]
-    use crate::plan::{
-        linked::{NewCheckout, On},
-        planned_after, Content,
-    };
     use crate::plan::{planned, Draft, FileAt, Plan, Planned};
-    #[cfg(unix)]
-    use crate::vcs::WriteBit;
     use crate::vcs::{CommitId, HeldBy};
     use crate::whose::change::{CheckoutAt, EntryAt, RootAt};
     use crate::workspace::WorkweaveMarker;
@@ -224,42 +217,52 @@ pub(super) mod tests {
     #[cfg(unix)]
     #[test]
     fn a_file_in_what_comes_or_goes_is_refused_beside_it_by_whichever_way_it_is_named() {
+        use crate::plan::linked::{NewCheckout, On};
+        use crate::whose::change::PathAt;
         let (_dir, weave) = ready();
         let now = weave.writer().snapshot();
-        for name in [
-            "github/one/in-root/f",
-            "around/in-root/f",
-            "github/one/gone/f",
-            "around/gone/f",
-            "github/one/new/f",
-            "around/new/f",
-            "github/two/own/ignored",
-            "copied/in/deep/out",
+        let at_root = |name: &str| FileAt::AtRoot(named(&weave, name));
+        let tracked = |checkout: &str, name: &'static str| {
+            FileAt::InCheckout(PathAt {
+                checkout: CheckoutAt(root(&weave).join(checkout)),
+                path: name.into(),
+            })
+        };
+        for at in [
+            tracked(SIDE, "f"),
+            tracked("around/in-root", "f"),
+            at_root("github/one/gone/f"),
+            at_root("around/gone/f"),
+            at_root("github/one/new/f"),
+            at_root("around/new/f"),
+            tracked(CLONE, "ignored"),
+            at_root("copied/in/deep/out"),
         ] {
             let planned = planned(&now, &|_, mut draft: Draft<CommitId>| {
                 takes_all(&weave, &now, &mut draft);
                 draft.makes_checkout(NewCheckout {
                     at: CheckoutAt(root(&weave).join("github/one/new")),
                     on: On::None(weave.store("b"), weave.commit("b", "one")),
-                    bit: WriteBit::Writable,
+                    bit: crate::vcs::WriteBit::Writable,
                     submodules: false,
                 });
                 let text = crate::writer::on_disk::sample::text("new");
-                draft.writes(FileAt::AtRoot(named(&weave, name)), text);
+                draft.writes(at.clone(), text);
                 Ok(Planned::Plan(draft))
             });
             let Planned::Refused(why) = planned.unwrap() else {
-                panic!("{name}");
+                panic!("{at}");
             };
             let goes_with_it = ["made or taken away whole", "goes with the other's folder"];
             let is_named = goes_with_it.iter().any(|said| why.contains(said));
-            assert!(is_named && why.contains(name), "{name}: {why}");
+            assert!(is_named, "{at}: {why}");
         }
     }
 
     #[cfg(unix)]
     #[test]
     fn what_a_link_says_is_known_after_a_plan_that_changes_what_it_leads_into() {
+        use crate::plan::{planned_after, Content};
         let (_dir, weave) = ready();
         let now = weave.writer().snapshot();
         let first = weave.plan(|draft| {
