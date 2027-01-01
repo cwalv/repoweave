@@ -3646,7 +3646,9 @@ mod tests {
     ];
 
     /// Once its entry has ended, for which no other command waits.
-    const DELETES: [&str; 3] = [
+    const DELETES: [&str; 5] = [
+        "make a restore point of it",
+        "put it where it's deleted",
         "delete the checkout",
         "remove the record of a checkout that was gone",
         "delete the clone",
