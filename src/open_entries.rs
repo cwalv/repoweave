@@ -269,7 +269,8 @@ fn tell_root_is_back(back: &RootIsBack, is_whole: bool) {
     let root = &back.root;
     let is_landing = back.verb == "land";
     if is_landing {
-        eprintln!("  what it landed stands");
+        let back = crate::op_state::abort_rolls_back_at(root);
+        eprintln!("  what it landed stands; {back}");
         if let Err(marked) = crate::op_state::mark_retire_stopped(root, true) {
             eprintln!("warning: {marked:#}");
         }
@@ -290,9 +291,6 @@ fn tell_root_is_back(back: &RootIsBack, is_whole: bool) {
         "  the workweave at {} is back with all that was in it; to delete it after all:\n    {line}",
         root.display()
     );
-    if is_landing {
-        eprintln!("  {}", crate::op_state::abort_rolls_back_at(root));
-    }
 }
 
 pub(crate) fn tell_left(ended: &Ended) {

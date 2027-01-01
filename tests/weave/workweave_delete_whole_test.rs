@@ -194,6 +194,14 @@ impl Weave {
     }
 }
 
+/// What stands below the words that lead to it.
+#[cfg(all(unix, feature = "test-pause"))]
+fn line_that_deletes(said: &str) -> String {
+    let after = said.split("to delete it after all:\n").nth(1);
+    let line = after.and_then(|after| after.lines().next());
+    line.unwrap_or_else(|| panic!("{said}")).trim().to_owned()
+}
+
 #[cfg(all(unix, feature = "test-pause"))]
 const WITH_ALL: [&str; 7] = [
     "workweave",
@@ -253,7 +261,7 @@ fn a_delete_killed_before_any_of_its_effects_is_taken_back_until_it_is_through()
         if !is_gone {
             let again = match goes_back {
                 Some(_) => {
-                    let line = common::advised_command(&told, "rwv workweave delete");
+                    let line = line_that_deletes(&told);
                     common::run_advised(&line, weave.primary())
                 }
                 None => run(&WITH_ALL, weave.primary()),
@@ -318,7 +326,7 @@ fn a_retire_killed_in_its_removal_leaves_the_landing_done_and_the_workweave_whol
                 0 => succeed(&["abort"], weave.primary()),
                 1 => succeed(&["abort"], &weave.seat()),
                 _ => {
-                    let line = common::advised_command(&said, "rwv ");
+                    let line = line_that_deletes(&said);
                     common::run_advised(&line, weave.primary())
                 }
             };
@@ -347,7 +355,7 @@ fn a_retire_killed_in_its_removal_leaves_the_landing_done_and_the_workweave_whol
 #[cfg(all(unix, feature = "test-pause"))]
 #[test]
 fn what_somebody_put_in_the_place_of_a_delete_cut_short_stays_beside_what_it_took() {
-    for put in ["a folder", "a clone", "a branch", "a workweave"] {
+    for put in ["a folder", "a clone", "a branch", "a workweave", "a lock"] {
         let ends = at_each_effect(|nth| {
             let weave = Weave::with_what_is_nowhere_else();
             let before = of_a_person(&weave.seat());
@@ -358,7 +366,7 @@ fn what_somebody_put_in_the_place_of_a_delete_cut_short_stays_beside_what_it_too
             let clone = weave.clone_of(LIB);
             let theirs = [&at.join("theirs.txt"), &weave.at("theirs.txt")];
             let is_free = match put {
-                "a branch" => weave.tip_of(LIB).is_none(),
+                "a branch" | "a lock" => weave.tip_of(LIB).is_none(),
                 _ => !at.exists(),
             };
             if goes_back != Some(true) || !is_free {
@@ -371,6 +379,19 @@ fn what_somebody_put_in_the_place_of_a_delete_cut_short_stays_beside_what_it_too
                 assert!(!create.status.success(), "{said}");
                 assert!(said.contains("is taken back now"), "{said}");
                 assert_eq!(of_a_person(&weave.seat()), before, "{said}");
+                return Some(true);
+            }
+            if put == "a lock" {
+                let lock = clone.join(".git/refs/heads/proj--seat.lock");
+                std::fs::write(&lock, "").unwrap();
+                let refused = run(&["lock"], weave.primary());
+                let said = format!("{nth}: {}", describe(&refused));
+                assert!(!refused.status.success(), "{said}");
+                assert!(said.contains("proj--seat.lock"), "{said}");
+                std::fs::remove_file(lock).unwrap();
+                let next = describe(&succeed(&["lock"], weave.primary()));
+                assert!(next.contains("is taken back now"), "{said}\n{next}");
+                assert_eq!(of_a_person(&weave.seat()), before, "{said}\n{next}");
                 return Some(true);
             }
             let one = common::git_in(&clone, &["commit-tree", "HEAD^{tree}", "-m", "theirs"]);
