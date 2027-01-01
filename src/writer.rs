@@ -1871,12 +1871,20 @@ impl Run<'_, '_> {
                 made.map_err(|e| format!("{e:#}"))
             },
         )?;
-        for ((store, _), holds) in to_hold.iter().zip(&holds) {
-            let ready = self.ready_with(store, holds);
-            let held = ready.and_then(|ready| self.commit("hold them", ready));
-            held.map_err(|e| format!("{e:#}"))?;
+        let holds: Vec<_> = to_hold.iter().map(|(store, _)| store).zip(holds).collect();
+        if self.effects.sees_each() {
+            return holds.iter().try_for_each(|(store, holds)| {
+                let ready = self.ready_with(store, holds);
+                let held = ready.and_then(|ready| self.commit("hold them", ready));
+                held.map_err(|e| format!("{e:#}"))
+            });
         }
-        Ok(())
+        let held = self.make_each("hold them", &holds, |by, (store, holds)| {
+            let mut each = holds.first.iter().chain([&holds.last]);
+            let held = each.try_for_each(|id| refs.prepare_to_hold(by, store, id)?.commit(by));
+            held.map_err(|e| format!("{e:#}"))
+        });
+        held.map(drop)
     }
 
     /// The commits of `store`, and the texts that no commit has.

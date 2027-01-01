@@ -339,14 +339,18 @@ impl Run<'_, '_> {
             let mut of_it = of_it.map(|(_, became)| became).peekable();
             of_it.peek().is_some() && of_it.all(|became| matches!(became, Became::Left(_)))
         };
-        let is_owed = |act: &&Act| match &act.does {
+        let files = self.writer.files;
+        let is_owed = |act: &Act| match &act.does {
             Does::Hook(hook) => {
                 let stands = store_path_in(&hook.at.0).symlink_metadata().is_ok();
-                stands && !was_left(&hook.at) && self.writer.files.has_hook(hook).unwrap_or(true)
+                stands && !was_left(&hook.at) && files.has_hook(hook).unwrap_or(true)
             }
             Does::Tool(_) | Does::Remote(_) | Does::Start(_) | Does::GoesOn => true,
         };
-        let owed: Vec<Act> = entry.afterwards.iter().filter(is_owed).cloned().collect();
+        let (acts, jobs) = (&entry.afterwards, crate::parallel::resolve_jobs(None));
+        let are_owed = crate::parallel::run_in_parallel(acts, jobs, |_, act| is_owed(act));
+        let owed = acts.iter().zip(are_owed).filter(|(_, is_owed)| *is_owed);
+        let owed: Vec<Act> = owed.map(|(act, _)| act.clone()).collect();
         for act in &owed {
             if let Does::Hook(hook) = &act.does {
                 self.lay_what_was_rewritten(&hook.call);
