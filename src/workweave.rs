@@ -809,7 +809,7 @@ fn refuse_closed(dir: &Path, what: &str, rerun: &str) -> anyhow::Result<()> {
     }
     crate::refuse!(
         RefusalKind::UnremovableEntries,
-        "cannot remove {what}: {}\nNothing was removed. Then run `{rerun}`.",
+        "cannot remove {what}: {}\nNothing was removed. See to that, then run `{rerun}`.",
         why.join("\n")
     );
 }
