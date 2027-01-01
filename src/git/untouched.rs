@@ -1468,7 +1468,7 @@ fn ids_of(dir: &Path, paths: &[&str]) -> Result<Vec<Result<String, String>>, Vcs
     let mut ids: Vec<Result<String, String>> = Vec::new();
     while ids.len() < paths.len() {
         let lines = paths[ids.len()..].iter();
-        let asked: Vec<u8> = lines.flat_map(|path| as_stdin_path_line(path)).collect();
+        let asked: Vec<u8> = lines.flat_map(as_stdin_path_line).collect();
         let out = output(&args, dir, &asked)?;
         let printed = String::from_utf8_lossy(&out.printed);
         ids.extend(printed.lines().map(|id| Ok(id.to_owned())));
