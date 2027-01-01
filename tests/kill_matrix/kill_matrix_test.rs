@@ -3590,8 +3590,8 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "checkouts-held",
-        cells: &[("land_linear_retiring", Start), ("member_remove_deleting", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("switch_to_stable", Start)],
-        same_as: &[],
+        cells: &[("member_remove_deleting", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("switch_to_stable", Start)],
+        same_as: &["land_linear_retiring"],
         timing_dependent: false,
         elsewhere: "only the writer passes it, and only where its plan changes a checkout: a switch, a removal, a retiring landing's delete, and the members a pull aligns.",
     },
