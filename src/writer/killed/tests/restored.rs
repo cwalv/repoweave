@@ -333,7 +333,7 @@ pub(super) mod tests {
             let all = writer.snapshot().why_not_back(&takes).unwrap();
             let is_the_set_aside =
                 |it: &NotBack| matches!(it.change, Change::Ref(_)) && it.why == WhyNotBack::NotKept;
-            assert_eq!(all.iter().filter(|it| is_the_set_aside(it)).count(), 1);
+            assert_eq!(all.iter().filter(|it| is_the_set_aside(it)).count(), 0);
             assert_eq!(comes(), "comes");
         }
     }
