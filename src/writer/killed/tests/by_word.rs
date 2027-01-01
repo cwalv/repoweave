@@ -644,7 +644,7 @@ mod tests {
             let pieces = weave.writer().open().unwrap().entries[0].pieces();
             let root = crate::path_spelling::resolve(&weave.dir).unwrap();
             let folders = pieces.iter().map(|piece| kind_and_folder(piece).1);
-            let folders = folders.filter(|at| at.is_dir() && !root.starts_with(at));
+            let folders = folders.filter(|at| at.is_dir() && root.strip_prefix(at).is_err());
             let folders: BTreeSet<PathBuf> = folders.collect();
             let word = "doctor --end-where-it-stands ";
             let mut unread = BTreeSet::new();
