@@ -148,6 +148,7 @@ impl Weave {
     /// With an ignored file in a member and one at the root, an edit, a new file, and a
     /// folder in which only ignored files stand.
     fn with_what_is_nowhere_else() -> Self {
+        use std::fs::Permissions;
         use std::os::unix::fs::PermissionsExt;
         let weave = Self::new();
         let exclude = weave.clone_of(LIB).join(".git/info/exclude");
@@ -156,19 +157,23 @@ impl Weave {
         let lib = weave.at(LIB);
         std::fs::create_dir_all(lib.join("cache/deep")).unwrap();
         for (file, text, mode) in [
-            (lib.join(".env"), SECRET, 0o600),
-            (weave.at(".env"), SECRET, 0o640),
-            (lib.join("cache/deep/module"), MINE, 0o444),
-            (lib.join("new.txt"), MINE, 0o604),
-            (lib.join("README.md"), MINE, 0o644),
-            (lib.join("README"), MINE, 0o644),
+            (lib.join(".env"), SECRET, Permissions::from_mode(0o600)),
+            (weave.at(".env"), SECRET, Permissions::from_mode(0o640)),
+            (
+                lib.join("cache/deep/module"),
+                MINE,
+                Permissions::from_mode(0o444),
+            ),
+            (lib.join("new.txt"), MINE, Permissions::from_mode(0o604)),
+            (lib.join("README.md"), MINE, Permissions::from_mode(0o644)),
+            (lib.join("README"), MINE, Permissions::from_mode(0o644)),
         ] {
             std::fs::write(&file, text).unwrap();
             let long_ago = std::time::SystemTime::UNIX_EPOCH;
             let long_ago = long_ago + std::time::Duration::from_secs(1_000_000_000);
             let opened = std::fs::File::open(&file).unwrap();
             opened.set_modified(long_ago).unwrap();
-            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+            std::fs::set_permissions(&file, mode).unwrap();
         }
         weave
     }
