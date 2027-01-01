@@ -272,6 +272,8 @@ fn what_a_person_does_to_the_project_while_cargo_runs_is_seen() {
     let meanwhile = |does: &str| {
         let weave = Weave::new();
         let project = weave.project();
+        std::fs::write(project.join("notes"), "old\n").unwrap();
+        weave.commit_all("notes");
         weave.cargo(&format!(
             "{MAKES_THE_LOCK}\ncd '{}' && {does}",
             project.display()
@@ -281,6 +283,23 @@ fn what_a_person_does_to_the_project_while_cargo_runs_is_seen() {
         (weave, out.status.success(), common::cli::describe(&out))
     };
     let role = "role = \"reference\"";
+
+    let (weave, is_done, said) = meanwhile("echo '# mine' >> rwv.toml && echo mine > notes");
+    assert!(is_done, "{said}");
+    for recorded in ["HEAD:rwv.toml", ":rwv.toml"] {
+        let text = weave.git(&["show", recorded]);
+        assert!(
+            text.contains(role) && !text.contains("# mine"),
+            "{recorded}"
+        );
+    }
+    let file = std::fs::read_to_string(weave.project().join("rwv.toml")).unwrap();
+    assert!(file.contains(role) && file.contains("# mine"), "{file}");
+    assert_eq!(weave.git(&["show", "HEAD:notes"]), "old");
+    assert_eq!(
+        weave.git(&["diff", "--name-only", "HEAD"]),
+        "notes\nrwv.toml"
+    );
 
     let (weave, is_done, said) = meanwhile("echo '# mine' >> rwv.toml && git add rwv.toml");
     assert!(is_done, "{said}");
@@ -300,6 +319,37 @@ fn what_a_person_does_to_the_project_while_cargo_runs_is_seen() {
     assert!(!is_done, "{said}");
     assert!(said.contains("is not committed"), "{said}");
     assert!(!weave.git(&["show", "HEAD:rwv.toml"]).contains(role));
+}
+
+/// A hook of the commit runs once all was looked at, and before anything is claimed.
+#[test]
+fn what_a_person_does_once_the_look_after_cargo_was_made_is_seen() {
+    for stages in [false, true] {
+        let weave = Weave::new();
+        let project = weave.project();
+        let ran = weave.bin.join("hook-ran");
+        let adds = if stages { "git add rwv.toml" } else { ":" };
+        let hook = project.join(".git/hooks/pre-commit");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        let script = format!(
+            "#!/bin/sh\n[ -e '{ran}' ] && exit 0\n: > '{ran}'\nunset GIT_DIR GIT_INDEX_FILE \
+             GIT_WORK_TREE\ncd '{}' && echo '# mine' >> rwv.toml && {adds}\n",
+            project.display(),
+            ran = ran.display()
+        );
+        common::write_executable(&hook, script);
+
+        let said = weave.done(TO_REFERENCE);
+
+        assert!(ran.exists(), "{said}");
+        let text = |of: &str| weave.git(&["show", of]);
+        let [committed, staged] = ["HEAD:rwv.toml", ":rwv.toml"].map(text);
+        let file = std::fs::read_to_string(project.join("rwv.toml")).unwrap();
+        for (text, is_mine) in [(committed, false), (staged, stages), (file, true)] {
+            assert!(text.contains("role = \"reference\""), "{stages}: {text}");
+            assert_eq!(text.contains("# mine"), is_mine, "{stages}: {text}");
+        }
+    }
 }
 
 #[test]
