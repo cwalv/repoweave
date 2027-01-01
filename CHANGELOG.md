@@ -190,6 +190,10 @@ with 20,000 changed files, and as long as before with 2,000. What you get for th
 noted and laid aside before it changes, so after a kill every one of them goes on or back, and
 none is lost in between.
 
+With many members it's quicker: they are looked at and moved side by side, up to eight at a
+time. With 30 that all move, `rwv switch`, `rwv update`, `rwv branch create` and `rwv branch
+set-mode` take between half and three quarters of the time they took.
+
 In a workweave, a commit that `rwv.lock` pins and no clone here has is fetched before anything
 moves, and where nobody gives it, the switch refuses; the project had moved by then. The switch
 also refuses before anything moves, where the project had moved already, over a member that the
