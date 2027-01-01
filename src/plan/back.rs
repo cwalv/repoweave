@@ -625,7 +625,8 @@ mod tests {
                 plan = weave.plan_of_all(&[&[Kind::Ref], kinds].concat());
             }
             let goes_back = that_go_back(plan.changes());
-            let mut before = looks(&weave);
+            let stood = looks(&weave);
+            let mut before = stood.clone();
             for change in plan.changes() {
                 let Change::Clone(it) = change else {
                     continue;
@@ -641,7 +642,11 @@ mod tests {
                 }
             }
             write(&weave, &plan);
-            assert_ne!(looks(&weave), before, "{kinds:?}");
+            // Git has no more to say of a record that is gone than while it was prunable.
+            assert!(
+                looks(&weave) != stood || kinds == [Kind::Record],
+                "{kinds:?}"
+            );
             let undo = undone(&weave).unwrap();
             let left: Vec<_> = undo.left().iter().map(|left| left.thing.clone()).collect();
             let for_good = plan.changes().iter();
@@ -649,7 +654,14 @@ mod tests {
             let named = |left: &&Left| left.why.starts_with("its folder isn't there");
             let missing = undo.left().iter().filter(named).count();
             assert_eq!(left.len() - missing, for_good.count(), "{kinds:?}: {undo}");
-            write(&weave, &undo);
+            assert_eq!(
+                undo.does_nothing(),
+                goes_back.is_empty(),
+                "{kinds:?}: {undo}"
+            );
+            if !undo.does_nothing() {
+                write(&weave, &undo);
+            }
             let after = looks(&weave);
             for at in before.keys().chain(after.keys()) {
                 let [was, is] = [&before, &after].map(|looks| looks.get(at));
