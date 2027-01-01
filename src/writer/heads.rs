@@ -6,10 +6,12 @@
 //! branch that comes with it is made before, and what it leaves goes or moves after.
 
 use super::checkouts::OfIndex;
-use super::{Became, Piece, Run, Stands, Together, Way};
+use super::effects::Makes;
+use super::{Asks, Became, Piece, Run, Stands, Together, Way};
+use crate::parallel::side_by_side;
 use crate::plan::Between;
-use crate::vcs::{Logged, OnCommit, RawRefName, RefMove};
-use crate::whose::change::{BranchAt, CheckoutAt, RefAt};
+use crate::vcs::{Logged, OnCommit, RawRefName, RefMove, Untouched};
+use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What of a checkout's HEAD and index is still to be brought to a side.
@@ -19,6 +21,14 @@ pub(super) struct Turn {
     pub(super) index: Option<(usize, OfIndex)>,
     /// Who else was on a branch as it left that, by the branch.
     pub(super) others: BTreeMap<CheckoutAt, RawRefName>,
+}
+
+impl Turn {
+    fn store(&self) -> &StoreAt {
+        let of_head = self.head.as_ref().map(|(_, it)| it.at.store());
+        let of_index = self.index.as_ref().map(|(_, it)| it.store());
+        of_head.or(of_index).expect("it has one of the two")
+    }
 }
 
 pub(super) fn turn_of(turns: &mut Vec<Turn>, at: CheckoutAt) -> &mut Turn {
@@ -103,7 +113,7 @@ impl Run<'_, '_> {
         at: &CheckoutAt,
         logged: Logged,
     ) -> Result<Stands, String> {
-        let now = self.head_now(at)?;
+        let now = head_now(self.writer.untouched, at)?;
         let is_on = |on: &OnCommit| match &on.branch {
             None => now.as_ref() == Some(on),
             branch => now.as_ref().is_some_and(|now| now.branch == *branch),
@@ -121,51 +131,86 @@ impl Run<'_, '_> {
         })
     }
 
-    fn head_now(&self, at: &CheckoutAt) -> Result<Option<OnCommit>, String> {
-        let head = self.writer.untouched.head_in(&at.0);
-        let (branch, commit) = head.map_err(|e| format!("{e:#}"))?;
-        Ok(commit.map(|commit| OnCommit { branch, commit }))
-    }
-
+    /// Have each of `turns` go the same `way`, those of one store one after the other and
+    /// the stores side by side.
     pub(super) fn turn_all(
         &self,
-        turns: Vec<Turn>,
+        turns: &[Turn],
         way: Way,
-        id: &str,
-        why: &str,
+        [id, why]: [&str; 2],
         told: &mut [Became],
     ) -> Result<(), String> {
+        if turns.is_empty() {
+            return Ok(());
+        }
         if way == Way::On {
             let indexes = turns.iter().filter_map(|turn| turn.index.as_ref());
             let indexes: Vec<OfIndex> = indexes.map(|(_, it)| it.clone()).collect();
             self.ready_indexes(&indexes, id, |it, why| format!("{}: {why}", it.checkout()))?;
         }
-        for turn in turns {
-            let named = |why| format!("{}: {why}", turn.at);
-            let head = turn.head.as_ref().map(|(n, it)| (*n, it));
-            let index = turn.index.as_ref().map(|(n, it)| (*n, it));
-            let ends = head.map(|(_, it)| match way {
-                Way::On => [&it.from, &it.to],
-                Way::Back | Way::Neither => [&it.to, &it.from],
-            });
-            if let (Some((_, it)), Some(ends)) = (head, ends) {
-                self.may_turn(&turn, &it.at, ends, way).map_err(named)?;
-            }
-            if let (Way::On, Some((n, index))) = (way, index) {
-                self.put_index(index, id).map_err(named)?;
-                told[n] = Became::Written;
-            }
-            if let (Some((n, it)), Some(ends)) = (head, ends) {
-                self.may_turn(&turn, &it.at, ends, way).map_err(named)?;
-                self.turn_head(&turn.at, ends, why).map_err(named)?;
-                told[n] = Became::Written;
-            }
-            if let (Way::Back, Some((n, index))) = (way, index) {
-                let back = self.index_back(index, id);
-                told[n] = back.map_or_else(Became::Left, |()| Became::Written);
-            }
+        let asks = self.writer.asks();
+        let turning = Turning { asks, way, id, why };
+        let turned: Result<Vec<_>, String> = if self.effects.sees_each() {
+            let one_by_one = turns.iter();
+            one_by_one
+                .map(|turn| turning.turns(&self.effects, turn))
+                .collect()
+        } else {
+            let jobs = crate::parallel::resolve_jobs(None);
+            let turned =
+                self.effects
+                    .make("have the checkouts on their branches or commits", |by| {
+                        let turns_one = |turn: &Turn| turning.turns(by, turn);
+                        side_by_side(turns, jobs, Turn::store, || true, turns_one)
+                    });
+            turned.into_iter().flatten().collect()
+        };
+        for (n, became) in turned?.into_iter().flatten() {
+            told[n] = became;
         }
         Ok(())
+    }
+}
+
+/// What turns a checkout, by itself or beside others.
+struct Turning<'t> {
+    asks: Asks<'t>,
+    way: Way,
+    id: &'t str,
+    why: &'t str,
+}
+
+impl Turning<'_> {
+    /// What became of its HEAD and its index, by their numbers.
+    fn turns(&self, by: &impl Makes, turn: &Turn) -> Result<Vec<(usize, Became)>, String> {
+        let turned = self.turn(by, turn);
+        turned.map_err(|why| format!("{}: {why}", turn.at))
+    }
+
+    fn turn(&self, by: &impl Makes, turn: &Turn) -> Result<Vec<(usize, Became)>, String> {
+        let ends = turn.head.as_ref().map(|(_, it)| match self.way {
+            Way::On => (&it.at, [&it.from, &it.to]),
+            Way::Back | Way::Neither => (&it.at, [&it.to, &it.from]),
+        });
+        let mut became = Vec::new();
+        if let Some((head, ends)) = ends {
+            self.may_turn(turn, head, ends, self.way)?;
+        }
+        if let (Way::On, Some((n, index))) = (self.way, &turn.index) {
+            index.put(by, self.id)?;
+            became.push((*n, Became::Written));
+        }
+        if let (Some((head, ends)), Some((n, _))) = (ends, &turn.head) {
+            self.may_turn(turn, head, ends, self.way)?;
+            self.turn_head(by, &turn.at, ends)?;
+            became.push((*n, Became::Written));
+        }
+        if let (Way::Back, Some((n, index))) = (self.way, &turn.index) {
+            let back = index.put_back(by, self.id);
+            let back = back.map_or_else(Became::Left, |()| Became::Written);
+            became.push((*n, back));
+        }
+        Ok(became)
     }
 
     /// Git asks nobody whether another checkout has the branch where a HEAD is
@@ -177,16 +222,17 @@ impl Run<'_, '_> {
         [from, to]: [&OnCommit; 2],
         way: Way,
     ) -> Result<(), String> {
+        let untouched = self.asks.untouched;
         let is_on_it = match &from.branch {
-            None => self.head_now(at)?.as_ref() == Some(from),
+            None => head_now(untouched, at)?.as_ref() == Some(from),
             branch => {
-                let on = self.writer.untouched.branch_on(&at.0);
+                let on = untouched.branch_on(&at.0);
                 let on = on.map_err(|e| format!("{e:#}"))?;
                 on == *branch
             }
         };
         if !is_on_it {
-            let now = self.head_now(at)?;
+            let now = head_now(untouched, at)?;
             let now = now.map_or_else(|| "nothing".to_owned(), |now| said(&now));
             return Err(format!("somebody has it on {now} now"));
         }
@@ -198,8 +244,9 @@ impl Run<'_, '_> {
             .filter(|(_, on)| Some(*on) == to.branch.as_ref());
         let may_be = were_there.map(|(by, _)| by).chain([at]);
         let may_be = may_be.map(crate::plan::snapshot::checkout_named).collect();
-        self.in_their_checkouts(&[(branch.clone(), None)], &may_be)?;
-        let tip = self.writer.refs.stands(&branch);
+        self.asks
+            .in_their_checkouts(&[(branch.clone(), None)], &may_be)?;
+        let tip = self.asks.refs.stands(&branch);
         match tip.map_err(|e| format!("{e:#}"))? {
             Some(tip) if way == Way::On && tip != to.commit => {
                 Err(format!("{branch} was moved to {} in between", tip.short()))
@@ -211,19 +258,23 @@ impl Run<'_, '_> {
 
     fn turn_head(
         &self,
+        by: &impl Makes,
         at: &CheckoutAt,
         [from, to]: [&OnCommit; 2],
-        why: &str,
     ) -> Result<(), String> {
         let (from, onto) = (logged_as(from), logged_as(to));
-        let why = format!("checkout: moving from {from} to {onto}, {why}");
-        let files = self.writer.files;
-        self.effects
-            .make("have a checkout on its branch or commit", |by| {
-                files.put_on(by, &at.0, to, &why)
-            })
-            .map_err(|e| format!("{e:#}"))
+        let why = format!("checkout: moving from {from} to {onto}, {}", self.why);
+        by.make("have a checkout on its branch or commit", |by| {
+            self.asks.files.put_on(by, &at.0, to, &why)
+        })
+        .map_err(|e| format!("{e:#}"))
     }
+}
+
+fn head_now(untouched: &dyn Untouched, at: &CheckoutAt) -> Result<Option<OnCommit>, String> {
+    let head = untouched.head_in(&at.0);
+    let (branch, commit) = head.map_err(|e| format!("{e:#}"))?;
+    Ok(commit.map(|commit| OnCommit { branch, commit }))
 }
 
 #[cfg(test)]
@@ -1116,6 +1167,54 @@ pub(super) mod tests {
         let why = went.unwrap_err().to_string();
         assert!(why.contains("is in use in"), "{why}");
         assert_eq!(stage.state(), before);
+    }
+
+    #[test]
+    fn checkouts_of_one_store_switch_in_one_plan_and_none_to_what_another_leaves() {
+        let (_dir, weave) = made();
+        let stage = Stage::of(&weave, true);
+        stage.set(Way::ToANewOne);
+        let second = Stage {
+            at: CheckoutAt(weave.dir.join("second")),
+            store: stage.store.clone(),
+        };
+        let place = second.at.0.to_str().unwrap();
+        let add = ["worktree", "add", "-q", "-b", "second", place, OTHER];
+        git(&stage.at.0, &add);
+        let goes = |of: &Stage, leaves: &str, on: On| {
+            let (at, leaves) = (of.at.clone(), of.branch(leaves));
+            move |draft: &mut Draft<CommitId>| {
+                draft.switches(at.clone(), leaves.clone(), on.clone(), Writable);
+            }
+        };
+        let to_new = |name: &str, to: &str| On::New(stage.branch(name), stage.commit(to));
+        let takes = goes(&stage, OWN, On::Standing(stage.branch("second")));
+        let leaves = goes(&second, "second", to_new("new", OWN));
+        let orders: [[Calls<'_>; 2]; 2] = [[&takes, &leaves], [&leaves, &takes]];
+        for (n, order) in orders.into_iter().enumerate() {
+            let both = crate::plan::planned(&weave.writer().snapshot(), &|_, mut draft| {
+                order.iter().for_each(|call| call(&mut draft));
+                Ok(Planned::Plan(draft))
+            });
+            let Planned::Refused(why) = both.unwrap() else {
+                panic!("{n}: it was planned");
+            };
+            assert!(why.contains("second is in use in"), "{n}: {why}");
+        }
+
+        let states = || [&stage, &second].map(Stage::state);
+        let before = states();
+        let plan = weave.plan(|draft| {
+            goes(&stage, OWN, to_new("new", OTHER))(draft);
+            goes(&second, "second", to_new("newer", OWN))(draft);
+        });
+        write(&weave, &plan);
+        let is = [&stage, &second].map(|of| (of.name(), of.commit("HEAD")));
+        let to = [("new", OTHER), ("newer", OWN)];
+        let to = to.map(|(name, at)| (name.to_owned(), stage.commit(at)));
+        assert_eq!(is, to);
+        undo(&weave);
+        assert_eq!(states(), before);
     }
 
     #[test]

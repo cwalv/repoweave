@@ -203,7 +203,7 @@ impl Run<'_, '_> {
                 .lay_changed(whole, stands, way, &to_do)
                 .map_err(|why| whole.named(why))?;
             if let Some(file) = &whole.of_git {
-                self.lock(file).map_err(|why| whole.named(why))?;
+                file.lock(&self.effects).map_err(|why| whole.named(why))?;
             }
             let put = self.put_changed(whole, &laid, way);
             if let Some(file) = &whole.of_git {

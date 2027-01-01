@@ -5,7 +5,7 @@
 //! entry's own end needs with it.
 
 use super::aside::Aside;
-use super::effects::Effects;
+use super::effects::{Effects, Makes};
 use super::{disk, Run, Writer};
 use crate::liveness;
 use crate::plan::part::PartAt;
@@ -59,7 +59,7 @@ impl GitsFile {
     /// it is with git's own.
     pub(super) fn put_over(
         &self,
-        effects: &Effects<'_>,
+        effects: &impl Makes,
         is_still: impl FnOnce() -> Result<bool, String>,
         [new, was, old]: [&Path; 3],
     ) -> Result<bool, String> {
@@ -75,12 +75,33 @@ impl GitsFile {
         Ok(true)
     }
 
-    pub(super) fn put(&self, effects: &Effects<'_>, aside: &Path) -> Result<(), String> {
+    pub(super) fn put(&self, effects: &impl Makes, aside: &Path) -> Result<(), String> {
         effects
             .make("put git's file in its place", |by| {
                 disk::put_over(by, aside, &self.at)
             })
             .map_err(|e| format!("{e:#}"))
+    }
+
+    /// One that a killed run of the same entry left counts as taken.
+    pub(super) fn lock(&self, effects: &impl Makes) -> Result<(), String> {
+        if self.is_locked_by_us() {
+            return Ok(());
+        }
+        let text = format!("rwv {}\n{}", self.id, liveness::holder_body());
+        effects
+            .make("lay a lock", |by| {
+                disk::lay_lock(by, &self.laid, text.as_bytes())
+            })
+            .map_err(|e| format!("{}: {e:#}", self.laid.display()))?;
+        let locked = effects.make("lock git's file", |by| {
+            disk::put(by, &self.laid, &self.lock, None)
+        });
+        let lock = self.lock.display();
+        locked.map_err(|why| match disk::exists(&self.lock) {
+            Ok(true) => format!("{lock} stands there, which can be removed once no git runs there"),
+            _ => format!("{lock}: {why}"),
+        })
     }
 }
 
@@ -92,27 +113,6 @@ fn holder(lock: &Path) -> Option<(String, String)> {
 }
 
 impl Run<'_, '_> {
-    /// One that a killed run of the same entry left counts as taken.
-    pub(super) fn lock(&self, file: &GitsFile) -> Result<(), String> {
-        if file.is_locked_by_us() {
-            return Ok(());
-        }
-        let text = format!("rwv {}\n{}", file.id, liveness::holder_body());
-        self.effects
-            .make("lay a lock", |by| {
-                disk::lay_lock(by, &file.laid, text.as_bytes())
-            })
-            .map_err(|e| format!("{}: {e:#}", file.laid.display()))?;
-        let locked = self.effects.make("lock git's file", |by| {
-            disk::put(by, &file.laid, &file.lock, None)
-        });
-        let lock = file.lock.display();
-        locked.map_err(|why| match disk::exists(&file.lock) {
-            Ok(true) => format!("{lock} stands there, which can be removed once no git runs there"),
-            _ => format!("{lock}: {why}"),
-        })
-    }
-
     /// Remove each of [`nobodys_locks`](Writer::nobodys_locks) in the stores this
     /// run has claimed, where no other puts its own in that place.
     pub(super) fn clear_nobodys_locks(&self) {

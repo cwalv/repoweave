@@ -561,9 +561,56 @@ impl Entry {
     }
 }
 
+/// What of a [`Writer`] several threads share.
+#[derive(Clone, Copy)]
+struct Asks<'a> {
+    untouched: &'a dyn Untouched,
+    refs: &'a dyn RefWrites,
+    files: &'a dyn WritesCheckouts,
+    config: &'a dyn ConfigFile,
+}
+
+impl<'a> Asks<'a> {
+    fn snapshot(&self) -> Snapshot<'a> {
+        Snapshot::of(self.untouched, self.refs, self.files, self.config)
+    }
+
+    /// A checkout that goes to one of `refs` between this and git's own move of
+    /// it isn't seen, as git's own command doesn't see it.
+    fn in_their_checkouts(
+        &self,
+        refs: &[(RefAt, Option<CheckoutAt>)],
+        linked: &BTreeSet<CheckoutAt>,
+    ) -> Result<(), String> {
+        let now = self.snapshot();
+        for (at, stays_in) in refs {
+            let mut in_use = now.in_use(at).map_err(|unread| why_unread(&unread))?;
+            in_use.retain(|at| !linked.contains(&plan::snapshot::checkout_named(at)));
+            let why = match (stays_in, in_use.first()) {
+                (Some(checkout), _) => isnt_there_alone(at, &in_use, checkout),
+                (None, Some(checkout)) => Some(format!("is in use in {checkout}")),
+                (None, None) => None,
+            };
+            if let Some(why) = why {
+                return Err(format!("{at} {why}"));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl<'a> Writer<'a> {
     pub fn snapshot(&self) -> Snapshot<'a> {
-        Snapshot::of(self.untouched, self.refs, self.files, self.config)
+        self.asks().snapshot()
+    }
+
+    fn asks(&self) -> Asks<'a> {
+        Asks {
+            untouched: self.untouched,
+            refs: self.refs,
+            files: self.files,
+            config: self.config,
+        }
     }
 
     /// The entries that stand open, for a command that needs nothing in them,
@@ -2198,31 +2245,10 @@ impl Run<'_, '_> {
         steps.linked.extend(turning);
         // One that is made has no other name yet that a checkout could be on.
         let stands = |one: &RefMove| one.from.is_some();
-        self.in_their_checkouts(&moving(&steps.refs, stands), &steps.linked)?;
+        self.writer
+            .asks()
+            .in_their_checkouts(&moving(&steps.refs, stands), &steps.linked)?;
         Ok(steps)
-    }
-
-    /// A checkout that goes to one of `refs` between this and git's own move of
-    /// it isn't seen, as git's own command doesn't see it.
-    fn in_their_checkouts(
-        &self,
-        refs: &[(RefAt, Option<CheckoutAt>)],
-        linked: &BTreeSet<CheckoutAt>,
-    ) -> Result<(), String> {
-        let now = self.writer.snapshot();
-        for (at, stays_in) in refs {
-            let mut in_use = now.in_use(at).map_err(|unread| why_unread(&unread))?;
-            in_use.retain(|at| !linked.contains(&plan::snapshot::checkout_named(at)));
-            let why = match (stays_in, in_use.first()) {
-                (Some(checkout), _) => isnt_there_alone(at, &in_use, checkout),
-                (None, Some(checkout)) => Some(format!("is in use in {checkout}")),
-                (None, None) => None,
-            };
-            if let Some(why) = why {
-                return Err(format!("{at} {why}"));
-            }
-        }
-        Ok(())
     }
 
     fn carry_out(
@@ -2258,7 +2284,7 @@ impl Run<'_, '_> {
             self.write_parts(doing, &steps.parts, steps.refs_moved, told)?;
         }
         self.move_refs(prepared, before, &steps.linked, told)?;
-        self.turn_all(steps.turns, way, &id, &why, told)?;
+        self.turn_all(&steps.turns, way, [&id, &why], told)?;
         self.prepare_all(&after, &why, prepared)?;
         self.publish(doing, prepared)?;
         self.move_refs(prepared, after, &steps.linked, told)?;
@@ -2396,7 +2422,7 @@ impl Run<'_, '_> {
                 }
             }
             Piece::Index(it) if on => self.index_on(it, id),
-            Piece::Index(it) => self.index_back(it, id),
+            Piece::Index(it) => it.put_back(&self.effects, id),
             Piece::Bits(it) if on => self.bring_bits(it, id, it.of.sides.to),
             Piece::Bits(it) => self.bring_bits(it, id, it.of.sides.from),
             Piece::Clone(it) if on => self.carry_clone(it, id, Way::On),
@@ -2561,7 +2587,9 @@ impl Run<'_, '_> {
         linked: &BTreeSet<CheckoutAt>,
         told: &mut [Became],
     ) -> Result<(), String> {
-        self.in_their_checkouts(&moving(&refs, |_| true), linked)?;
+        self.writer
+            .asks()
+            .in_their_checkouts(&moving(&refs, |_| true), linked)?;
         for of in refs {
             let moved = self.commit("move the refs", prepared.remove(0));
             moved.map_err(|e| format!("{e:#}"))?;

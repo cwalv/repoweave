@@ -8,6 +8,7 @@
 //! how far the run came.
 
 use super::aside::{Aside, Side, Swap, Writes};
+use super::effects::Makes;
 use super::gits_file::GitsFile;
 use super::{disk, Laid, Run, Stands};
 use crate::parallel;
@@ -94,6 +95,27 @@ impl OfPath {
 }
 
 impl OfIndex {
+    pub(super) fn put(&self, by: &impl Makes, id: &str) -> Result<(), String> {
+        let (file, new) = (self.file(id), self.lies(self.aside(id).new_texts()));
+        let [old, was] =
+            [self.aside(id).old_texts(), self.aside(id).texts_before()].map(|of| self.lies(of));
+        let is_still = || Ok(Seen::at(&self.index)? == self.was);
+        match file.put_over(by, is_still, [&new, &was, &old])? {
+            true => Ok(()),
+            false => Err("it was changed in between".to_owned()),
+        }
+    }
+
+    pub(super) fn put_back(&self, by: &impl Makes, id: &str) -> Result<(), String> {
+        let file = self.file(id);
+        file.lock(by)?;
+        let old = self.lies(self.aside(id).old_texts());
+        match Seen::at(&old)? == self.was {
+            true => file.put(by, &old),
+            false => Err(format!("what stood isn't at {}", old.display())),
+        }
+    }
+
     pub(super) fn checkout(&self) -> &CheckoutAt {
         &self.of.at
     }
@@ -236,7 +258,7 @@ impl Run<'_, '_> {
     pub(super) fn hold_checkouts(&self, laid: &Laid) -> Result<Vec<OnDisk>, String> {
         let hold = |it: &OfCheckout| {
             let index = self.index_of(&it.at)?;
-            self.lock(&GitsFile::index(&index, &laid.id))?;
+            GitsFile::index(&index, &laid.id).lock(&self.effects)?;
             let new = Aside::within(&it.at.0, &laid.id).new_texts();
             let (from, files) = (it.side(0), it.files());
             let files: Vec<_> = files.into_iter().collect();
@@ -333,7 +355,7 @@ impl Run<'_, '_> {
 
     pub(super) fn index_on(&self, it: &OfIndex, id: &str) -> Result<(), String> {
         self.ready_indexes(std::slice::from_ref(it), id, |_, why| why)?;
-        self.put_index(it, id)
+        it.put(&self.effects, id)
     }
 
     /// Have the new indexes know the files that stand now. Why one can't is told as
@@ -346,7 +368,7 @@ impl Run<'_, '_> {
     ) -> Result<(), String> {
         let new = |it: &OfIndex| it.lies(it.aside(id).new_texts());
         let made = |it: &OfIndex| {
-            self.lock(&it.file(id))?;
+            it.file(id).lock(&self.effects)?;
             match disk::exists(&new(it)).map_err(|e| format!("{e:#}"))? {
                 true => Ok(()),
                 false => self.make_those(std::slice::from_ref(it), id),
@@ -361,27 +383,6 @@ impl Run<'_, '_> {
             refreshed.map_err(|e| named(it, format!("{e:#}")))
         });
         refreshed.map(drop)
-    }
-
-    pub(super) fn put_index(&self, it: &OfIndex, id: &str) -> Result<(), String> {
-        let (file, new) = (it.file(id), it.lies(it.aside(id).new_texts()));
-        let [old, was] =
-            [it.aside(id).old_texts(), it.aside(id).texts_before()].map(|of| it.lies(of));
-        let is_still = || Ok(Seen::at(&it.index)? == it.was);
-        match file.put_over(&self.effects, is_still, [&new, &was, &old])? {
-            true => Ok(()),
-            false => Err("it was changed in between".to_owned()),
-        }
-    }
-
-    pub(super) fn index_back(&self, it: &OfIndex, id: &str) -> Result<(), String> {
-        let file = it.file(id);
-        self.lock(&file)?;
-        let old = it.lies(it.aside(id).old_texts());
-        match Seen::at(&old)? == it.was {
-            true => file.put(&self.effects, &old),
-            false => Err(format!("what stood isn't at {}", old.display())),
-        }
     }
 
     /// Git has an empty folder for a submodule that isn't checked out, and calls

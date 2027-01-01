@@ -6,7 +6,8 @@
 //!   - `status` asks each checkout's topology of git once;
 //!   - `workweave create` lists each member's checkouts once;
 //!   - a verb that puts members on another branch reads the store of each once, and
-//!     the project's, however many members move.
+//!     the project's, however many members move, lists each one's index as it's planned
+//!     and once more as it's written, and asks and moves several members at once.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -287,9 +288,17 @@ fn a_verb_that_moves_members_reads_each_ones_store_and_the_projects_once() {
         let verb = args.join(" ");
         for (member, (was, is)) in MEMBERS.iter().zip(stood.iter().zip(&came)) {
             assert_ne!(was, is, "`rwv {verb}` moves {member}");
-            for read in ["--show-toplevel", "--get-regexp", "worktree"] {
+            let as_planned_and_as_written = 2;
+            for (read, as_often) in [
+                ("--show-toplevel", 1),
+                ("--get-regexp", 1),
+                ("worktree", 1),
+                ("-s", as_planned_and_as_written),
+                ("diff-tree", 0),
+                ("checkout-index", 0),
+            ] {
                 let times = ran(&all, &ws.join(member), read);
-                assert_eq!(times, 1, "`rwv {verb}` in {member}: git {read}");
+                assert_eq!(times, as_often, "`rwv {verb}` in {member}: git {read}");
             }
         }
         assert_eq!(
@@ -297,5 +306,78 @@ fn a_verb_that_moves_members_reads_each_ones_store_and_the_projects_once() {
             1 + once_written,
             "`rwv {verb}` in the project: git worktree list"
         );
+    }
+}
+
+/// Stands before git: the first of a kind in one member waits for one in another, and
+/// says so where none comes.
+#[cfg(unix)]
+const WAITS_FOR_ANOTHER: &str = r#"#!/bin/sh
+PATH=${PATH#*:}
+case " $* " in
+  *" ls-files -s "*) does=look ;;
+  *" symbolic-ref -m "*) does=turn ;;
+  *) exec git "$@" ;;
+esac
+case "$PWD" in
+  */github/o/*) ;;
+  *) exec git "$@" ;;
+esac
+of="${PWD%/.git}"
+at="${0%/*}"
+: > "$at/$does-${of##*/}"
+left=500
+while [ "$(ls "$at" | grep -c "^$does-")" -lt 2 ]; do
+  left=$((left - 1))
+  [ "$left" -gt 0 ] || { : > "$at/alone-$does"; break; }
+  sleep 0.02
+done
+exec git "$@"
+"#;
+
+#[cfg(unix)]
+#[test]
+fn a_verb_that_moves_members_asks_and_turns_several_at_once() {
+    if std::thread::available_parallelism().is_ok_and(|n| n.get() < 2) {
+        return common::report_skip("this machine does one thing at once");
+    }
+    let w = weave();
+    let ws = &w.workspace;
+    for (n, args) in [
+        &["branch", "create", "f"][..],
+        &["update"],
+        &["switch", "main"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if args == ["update"] {
+            for member in MEMBERS {
+                common::git_in(ws.join(member), &["switch", "-q", "-c", "away"]);
+            }
+        }
+        let shim = w._tmp.path().join(format!("shim-{n}"));
+        std::fs::create_dir(&shim).unwrap();
+        common::write_executable(&shim.join("git"), WAITS_FOR_ANOTHER);
+        let path = common::path_finding_this_rwv();
+        let path =
+            std::env::join_paths(std::iter::once(shim.clone()).chain(std::env::split_paths(&path)));
+        let out = common::rwv()
+            .args(args)
+            .current_dir(ws)
+            .env("PATH", path.unwrap())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "`rwv {}`: {said}", args.join(" "));
+        let stands = |name: &str| shim.join(name).exists();
+        for does in ["look", "turn"] {
+            for member in ["lib", "app", "tool"] {
+                let (one, verb) = (format!("{does}-{member}"), args.join(" "));
+                assert!(stands(&one), "`rwv {verb}`: {one}");
+            }
+            let verb = args.join(" ");
+            assert!(!stands(&format!("alone-{does}")), "`rwv {verb}`: {does}");
+        }
     }
 }
