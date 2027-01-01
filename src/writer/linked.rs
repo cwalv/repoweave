@@ -1690,29 +1690,56 @@ mod tests {
     /// One declared `reference` may share its files by hard links where the disk
     /// copies none. A copy is told by its time, which git doesn't set.
     #[cfg(unix)]
-    #[test]
-    fn a_reference_members_files_are_those_of_another_checkout_of_it() {
-        use std::os::unix::fs::MetadataExt;
-        let (_dir, weave) = made();
-        let on = || On::None(weave.store("b"), weave.commit("b", "one"));
+    /// The places of two checkouts of a reference member at `commit`, the second made
+    /// after what happens `in_between`.
+    fn made_one_by_one(weave: &Weave, commit: &CommitId, in_between: impl Fn()) -> [PathBuf; 2] {
+        let on = || On::None(weave.store("b"), commit.clone());
         let project = weave.dir.join("projects/p");
         std::fs::create_dir_all(&project).unwrap();
         let listed = "[repositories.\"github/o/first\"]\ntype = \"git\"\n\
                       url = \"https://example.com/first\"\nbranch = \"main\"\n\
                       role = \"reference\"\n";
         std::fs::write(project.join("rwv.toml"), listed).unwrap();
-        let made = ["github/o/first", "second"].map(|name| {
+        let makes_one = |name| {
             let new = NewCheckout {
                 bit: WriteBit::ReadOnly,
-                ..new(at(&weave, name), on())
+                ..new(at(weave, name), on())
             };
-            written(&weave, &makes(&weave, &new));
-            weave.dir.join(name).join("f").metadata().unwrap()
-        });
-        let [first, second] = made;
+            written(weave, &makes(weave, &new));
+            weave.dir.join(name)
+        };
+        let first = makes_one("github/o/first");
+        in_between();
+        [first, makes_one("second")]
+    }
+
+    #[test]
+    fn a_reference_members_files_are_those_of_another_checkout_of_it() {
+        use std::os::unix::fs::MetadataExt;
+        let (_dir, weave) = made();
+        let made = made_one_by_one(&weave, &weave.commit("b", "one"), || {});
+        let [first, second] = made.map(|at| at.join("f").metadata().unwrap());
         let is_one_file = first.ino() == second.ino();
         let is_a_copy = first.modified().unwrap() == second.modified().unwrap();
         assert!(is_one_file || is_a_copy);
+    }
+
+    #[test]
+    fn what_a_sparse_clone_leaves_out_is_not_taken_from_a_checkout_that_has_it() {
+        let (_dir, weave) = made();
+        let b = weave.dir.join("b");
+        for folder in ["in", "out"] {
+            std::fs::create_dir(b.join(folder)).unwrap();
+            std::fs::write(b.join(folder).join("f"), folder).unwrap();
+        }
+        git(&b, &["add", "in", "out"]);
+        git(&b, &["commit", "-q", "-m", "folders"]);
+        let commit = CommitId::parse(&git(&b, &["rev-parse", "HEAD"])).unwrap();
+        let [first, second] = made_one_by_one(&weave, &commit, || {
+            git(&b, &["sparse-checkout", "set", "--cone", "in"]);
+        });
+        assert!(first.join("out/f").exists() && second.join("in/f").exists());
+        assert!(!second.join("out").exists());
     }
 
     /// At every effect of a run that makes and takes some.

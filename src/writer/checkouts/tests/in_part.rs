@@ -698,7 +698,9 @@ mod tests {
                 let on = CommitId::parse(&git(&b.0, &["rev-parse", "HEAD"])).unwrap();
                 sparse(&b.0, rules);
                 if !is_sparse {
-                    git(&b.0, &["sparse-checkout", "disable"]);
+                    // Its rules stay in their file, and git doesn't go by them.
+                    let off = ["config", "--worktree", "core.sparseCheckout", "false"];
+                    git(&b.0, &off);
                 }
                 let by_git = weave.dir.join("by-git");
                 let to = by_git.to_str().unwrap();
