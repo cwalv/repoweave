@@ -416,6 +416,60 @@ fn a_reader_whose_clone_lacks_a_text_gets_it_first_and_is_left_where_it_does_not
 }
 
 #[test]
+fn a_submodule_comes_along_but_where_its_member_does_not_recurse() {
+    let [one, docs, two, project] = REPOS;
+    let seat = Seat::reading(Some(docs));
+    let project = seat.main.join(project);
+    let sub = seat.main.with_file_name("sub");
+    std::fs::create_dir(&sub).unwrap();
+    git(&sub, &["init", "-q", "-b", "main"]);
+    let [then, now] = ["then", "now"].map(|file| commits(&sub, file));
+    let records = |commit: &CommitId| {
+        let mut lock = std::fs::read_to_string(project.join("rwv.lock")).unwrap();
+        for member in [one, docs, two] {
+            let dir = seat.main.join(member);
+            let pinned = head(&dir);
+            let url = sub.to_str().unwrap().replace('\\', "/");
+            let section = format!("[submodule \"sub\"]\n\tpath = sub\n\turl = {url}\n");
+            writes(&dir, ".gitmodules", &section);
+            git(&dir, &["add", ".gitmodules"]);
+            let link = format!("160000,{commit},sub");
+            git(&dir, &["update-index", "--add", "--cacheinfo", &link]);
+            git(&dir, &["commit", "-q", "-m", "records"]);
+            lock = lock.replace(pinned.as_str(), head(&dir).as_str());
+        }
+        writes(&project, "rwv.lock", &lock);
+        git(&project, &["commit", "-q", "-a", "-m", "relock"]);
+    };
+    let toml = std::fs::read_to_string(project.join("rwv.toml")).unwrap();
+    let skips = [one, docs].iter().fold(toml, |toml, member| {
+        let table = format!("[repositories.\"{member}\"]\n");
+        toml.replace(&table, &format!("{table}recurse-submodules = false\n"))
+    });
+    writes(&project, "rwv.toml", &skips);
+    records(&then);
+    let left = seat.syncs(&MadeUp::default()).err();
+    let left = left.expect("nobody has filled the one that comes along");
+    assert!(crate::exit_status::is_remainder(&left), "{left:#}");
+    for member in [one, docs, two] {
+        let file = ["-c", "protocol.file.allow=always"];
+        let fill = ["submodule", "-q", "update", "--init"];
+        git(&seat.root.join(member), &[&file[..], &fill].concat());
+    }
+    records(&now);
+
+    let ended = seat.syncs(&MadeUp::default()).unwrap();
+
+    assert!(matches!(ended, Ended::Whole));
+    for (member, at) in [(one, &then), (docs, &then), (two, &now)] {
+        let dir = seat.root.join(member);
+        let link = git(&dir, &["rev-parse", "HEAD:sub"]);
+        assert_eq!(link, now.as_str(), "{member}");
+        assert_eq!(head(&dir.join("sub")), *at, "{member}");
+    }
+}
+
+#[test]
 fn a_gone_folder_whose_record_somebody_locked_is_left_to_the_aligning_and_the_others_go() {
     let seat = Seat::at_work();
     let [one, three, two, _] = REPOS;

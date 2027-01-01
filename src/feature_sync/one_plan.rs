@@ -18,7 +18,6 @@ use crate::open_entries::{
     left_by, stop_showing_over_open, tell_all_ended, tell_hooks, writer, Stays,
 };
 use crate::parallel::OutputMode;
-use crate::path_spelling::CanonicalPath;
 use crate::plan::afterwards::By;
 use crate::plan::snapshot::{checkout_named, Snapshot};
 use crate::plan::{Commit, Draft, Lack, Otherwise, Planned, ToBring, WhyNot};
@@ -216,7 +215,8 @@ pub fn run(ctx: &WorkspaceContext, dry_run: bool, by: &dyn WorksOut) -> anyhow::
         let mut lacks = Vec::new();
         if let Ok(Looked::Seen(seen)) = &seen {
             lacks = seen.lacks();
-            put_in(&seen.members, &seen.project, &mut draft);
+            let of_members = (&seen.members[..], &seen.to_be, seen.root.as_path());
+            put_in(of_members, &seen.project, &mut draft);
         }
         looked.replace(Some(seen));
         Ok(match dry_run || lacks.is_empty() {
@@ -319,16 +319,23 @@ fn of(it: &ToBring) -> (CheckoutAt, CommitId) {
     (it.at.clone(), it.commit.clone())
 }
 
-fn put_in(members: &[(RepoPath, Became)], project: &project::Project, draft: &mut Draft<Commit>) {
-    for (_, became) in members {
+fn put_in(
+    (members, to_be, root): (&[(RepoPath, Became)], &Manifest, &Path),
+    project: &project::Project,
+    draft: &mut Draft<Commit>,
+) {
+    for (member, became) in members {
         became.put_in(draft);
+        let entry = to_be.get_entry(member);
+        if entry.is_some_and(|entry| entry.recurse_submodules == SubmoduleRecursion::Skip) {
+            draft.keeps_submodules(&CheckoutAt(root.join(member.as_path())));
+        }
     }
     project.put_in(draft);
 }
 
 /// The commits that submodules lack to come along with `members` and `project`, and that
-/// weren't asked for yet. Of a member that doesn't recurse into its submodules, only
-/// what is on this disk.
+/// weren't asked for yet.
 fn submodules_lack(
     now: &Snapshot<'_>,
     (members, project): (&[(RepoPath, Became)], &project::Project),
@@ -336,20 +343,12 @@ fn submodules_lack(
     root: &RootAt,
     asked_for: &Asked,
 ) -> Vec<ToBring> {
-    let Some(plan) = now.plan_of(&|draft| put_in(members, project, draft)) else {
+    let of_members = (members, to_be, root.0.as_path());
+    let Some(plan) = now.plan_of(&|draft| put_in(of_members, project, draft)) else {
         return Vec::new();
     };
-    let skips = to_be.iter_entries().filter_map(|(path, entry)| {
-        let is_skipped = entry.recurse_submodules == SubmoduleRecursion::Skip;
-        is_skipped.then(|| CanonicalPath::of(&root.0.join(path.as_path())))
-    });
-    let skips: Vec<_> = skips.collect();
-    let is_fetched = |it: &&ToBring| {
-        let at = CanonicalPath::of(&it.at.0);
-        it.follows && !skips.iter().any(|member| member.contains(&at))
-    };
     let lack = plan.to_bring().iter();
-    let lack = lack.chain(plan.to_fetch().iter().filter(is_fetched));
+    let lack = lack.chain(plan.to_fetch().iter().filter(|it| it.follows));
     let is_new = |it: &&ToBring| !asked_for.submodules.contains(&of(it));
     lack.filter(is_new).cloned().collect()
 }

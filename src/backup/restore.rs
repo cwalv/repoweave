@@ -6,7 +6,7 @@ use super::{
     RestorePointRestoreJsonOutput, BACKUP_RESTORE_SCHEMA_URL,
 };
 use crate::add_remove::find_project;
-use crate::manifest::{Manifest, RepoOperand, Role};
+use crate::manifest::{Manifest, RepoOperand, Role, SubmoduleRecursion};
 use crate::open_entries::not_written;
 use crate::parallel::OutputMode;
 use crate::path_spelling::{weave_relative, CanonicalPath};
@@ -34,6 +34,7 @@ pub(crate) struct ItsCheckout {
     pub(crate) private_dir: PathBuf,
     pub(crate) store: StoreAt,
     pub(crate) bit: WriteBit,
+    pub(crate) keeps_submodules: bool,
 }
 
 impl ItsCheckout {
@@ -77,6 +78,9 @@ impl ItsCheckout {
             otherwise.takes(path, sides);
         }
         let (at, bit) = (self.at.clone(), self.bit);
+        if self.keeps_submodules {
+            draft.keeps_submodules(&at);
+        }
         let goes_to = restores.whole.as_ref().map(|whole| &whole.commit);
         let goes_to = goes_to.filter(|commit| !matches!(head, HeadAt::Lone(_)) || **commit != on);
         match (goes_to, &head) {
@@ -151,13 +155,16 @@ impl<'a> RestoredIn<'a> {
                 dir.display()
             )
         })?;
-        let role = match operand {
+        let entry = match operand {
             RepoOperand::Project(_) => None,
             RepoOperand::Member(path) => Manifest::from_path(&own.join(Manifest::FILE_NAME))
                 .ok()
-                .and_then(|manifest| manifest.get_entry(path).map(|entry| entry.role)),
+                .and_then(|manifest| manifest.get_entry(path).cloned()),
         };
-        let held = role.map(|role| crate::settle::role_held_beside(&dir, role, Some(&project)));
+        let held = entry
+            .as_ref()
+            .map(|it| crate::settle::role_held_beside(&dir, it.role, Some(&project)));
+        let recursion = entry.map(|it| it.recurse_submodules);
         let bit = match held {
             Some(Role::Reference) => WriteBit::ReadOnly,
             _ => WriteBit::Writable,
@@ -170,6 +177,7 @@ impl<'a> RestoredIn<'a> {
                 at: CheckoutAt(dir),
                 store,
                 bit,
+                keeps_submodules: recursion == Some(SubmoduleRecursion::Skip),
             },
             seen: RefCell::new(Some(seen)),
         })
@@ -495,6 +503,7 @@ mod tests {
                     at,
                     store: weave.store("b"),
                     bit: WriteBit::Writable,
+                    keeps_submodules: false,
                 },
                 seen: RefCell::new(None),
             };

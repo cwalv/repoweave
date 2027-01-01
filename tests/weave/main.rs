@@ -69,6 +69,7 @@ mod safecrlf_setting_test;
 mod second_setters_test;
 mod selector_test;
 mod setup_test;
+mod submodule_kept_test;
 mod submodule_recurse_setting_test;
 mod submodule_standing_test;
 mod submodule_update_test;

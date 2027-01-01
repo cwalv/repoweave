@@ -295,6 +295,9 @@ impl Stands {
         }
         let store = StoreAt(views.store_handle(vcs, dir)?.shared_dir().to_path_buf());
         let at = CheckoutAt(dir.to_path_buf());
+        if self.entry.recurse_submodules == SubmoduleRecursion::Skip {
+            draft.keeps_submodules(&at);
+        }
         let role = crate::settle::role_held_beside(dir, self.entry.role, Some(project));
         let bit = crate::settle::bit_of(role);
         let is_on = views.on(vcs, dir)?;

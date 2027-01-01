@@ -165,6 +165,7 @@ pub(super) mod tests {
             at: CheckoutAt(b.clone()),
             store: weave.store("b"),
             bit: WriteBit::Writable,
+            keeps_submodules: false,
         };
         let tip = CommitId::parse(&git(&b, &["rev-parse", &point(POINT)])).unwrap();
         let head = place.head(seen).unwrap();
