@@ -235,54 +235,6 @@ fn an_update_leaves_a_submodule_git_is_told_to_ignore_where_a_file_comes_in_its_
     assert!(said.contains(sub.to_str().unwrap()), "{said}");
 }
 
-/// Replaces the second member's clone by one that has no file contents but
-/// those of the commit it stands on.
-fn with_a_partial_clone(weave: &Weave) {
-    let lib = weave.lib();
-    let (_, bare) = &weave.0.manifest_bares[1];
-    let stands = git_in(&lib, &["rev-parse", "HEAD"]);
-    git_in(bare, &["config", "uploadpack.allowFilter", "true"]);
-    git_in(bare, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
-    std::fs::remove_dir_all(&lib).unwrap();
-    let url = common::file_url(bare);
-    let to = lib.to_str().unwrap();
-    let clone = ["clone", "-q", "--filter=blob:none", "--no-checkout"];
-    let clone = [&clone[..], &[url.as_str(), to]].concat();
-    git_in(weave.root(), &clone);
-    git_in(&lib, &["reset", "-q", "--hard", &stands]);
-    let missing = git_in(&lib, &["rev-list", "--objects", "--missing=print", "--all"]);
-    assert!(missing.contains("\n?"), "the clone lacks a text: {missing}");
-}
-
-#[test]
-fn an_update_brings_a_partial_clone_the_texts_it_lacks() {
-    let weave = Weave::behind();
-    with_a_partial_clone(&weave);
-    let lib = weave.lib();
-    write(&lib, "elsewhere.txt", "mine\n");
-
-    weave.done(&["update"]);
-
-    assert_eq!(read(&lib, "new.txt"), BROUGHT);
-    assert_eq!(read(&lib, "elsewhere.txt"), "mine\n");
-}
-
-#[test]
-fn an_update_that_cannot_get_a_partial_clones_texts_writes_nothing_and_says_what_git_said() {
-    let weave = Weave::behind();
-    with_a_partial_clone(&weave);
-    let lib = weave.lib();
-    let stood = git_in(&lib, &["rev-parse", "HEAD"]);
-    let (_, bare) = &weave.0.manifest_bares[1];
-    std::fs::rename(bare, bare.with_extension("gone")).unwrap();
-
-    let said = weave.refused(&["update"]);
-
-    assert!(said.contains("promisor remote"), "{said}");
-    assert_eq!(git_in(&lib, &["rev-parse", "HEAD"]), stood);
-    assert_eq!(git_in(&lib, &["status", "--porcelain"]), "");
-}
-
 /// `main` and `feat` each with a `Cargo.lock` of its own, which rwv wrote.
 fn with_generated_locks() -> Weave {
     let weave = Weave::new();

@@ -594,8 +594,6 @@ fn update_members_for(
             });
         }
     };
-    report.outcomes_merge(&aligned);
-    report.judged.extend(aligned.judged.iter().cloned());
     let workspace = ctx.active_path();
     follow_member_submodules(views, workspace, &project_dir, selection, flavor.verb)?;
     if output.is_json() {
@@ -1058,31 +1056,10 @@ pub(crate) fn bring_members(
     })
 }
 
-impl MembersReport {
-    fn outcomes_merge(&mut self, aligned: &AlignRun) {
-        for (path, moved_from, facts) in &aligned.aligned {
-            if let Some(outcome) = self.outcomes.iter_mut().find(|o| &o.path == path) {
-                outcome.moved_from.clone_from(moved_from);
-                outcome.facts.clone_from(facts);
-            }
-        }
-        for (path, message, refusal) in &aligned.failed {
-            if let Some(outcome) = self.outcomes.iter_mut().find(|o| &o.path == path) {
-                outcome.status = MemberOutcomeStatus::Failed;
-                outcome.message = Some(message.clone());
-                outcome.refusal.clone_from(refusal);
-            }
-        }
-    }
-}
-
 #[derive(Default)]
 struct AlignRun {
     changed: bool,
-    aligned: Vec<(String, Option<String>, Vec<crate::diagnosis::FactOutput>)>,
-    failed: Vec<(String, String, Option<String>)>,
     failures: Vec<String>,
-    judged: Vec<JudgedOutput>,
     placed: Vec<(RepoPath, PathBuf, crate::share::FilePlacement)>,
 }
 
@@ -1197,17 +1174,6 @@ fn align_checkouts(
                 for note in notes {
                     left.add(note);
                 }
-                run.aligned.push((
-                    rp.to_string(),
-                    moved_from,
-                    facts
-                        .iter()
-                        .map(|fact| crate::diagnosis::FactOutput {
-                            fact: fact.kind,
-                            about: fact.about.clone(),
-                        })
-                        .collect(),
-                ));
             }
             Ok(Applied::Left { judged }) => {
                 let refused = judged
@@ -1221,35 +1187,18 @@ fn align_checkouts(
                     let error = report
                         .into_result()
                         .expect_err("a report holding a line refuses");
-                    let message = format!("{rp}: {error:#}");
-                    run.failed.push((
-                        rp.to_string(),
-                        message.clone(),
-                        crate::refusal::kind_of(&error).map(RefusalKind::token),
-                    ));
-                    run.failures.push(message);
+                    run.failures.push(format!("{rp}: {error:#}"));
                 } else {
                     for line in judged {
                         left.add(line);
                     }
                 }
             }
-            Err(error) => {
-                let message = format!("{rp}: {error:#}");
-                run.failed.push((
-                    rp.to_string(),
-                    message.clone(),
-                    crate::refusal::kind_of(&error).map(RefusalKind::token),
-                ));
-                run.failures.push(message);
-            }
+            Err(error) => run.failures.push(format!("{rp}: {error:#}")),
         }
     }
-    if !left.is_empty() {
-        if output == OutputMode::Text {
-            outln!("{}", left.render_completed(verb).trim_end_matches('\n'));
-        }
-        run.judged = left.output();
+    if !left.is_empty() && output == OutputMode::Text {
+        outln!("{}", left.render_completed(verb).trim_end_matches('\n'));
     }
     Ok(run)
 }
