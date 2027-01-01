@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::deletion::{BranchAnswers, Request, Rule, Taken};
+use crate::open_entries::tell_stays;
 use crate::plan::linked::Going;
 use crate::plan::records::GoingRecord;
 use crate::plan::snapshot::{said as said_unread, Snapshot};
@@ -758,19 +759,19 @@ impl<'r> Run<'r> {
         })
     }
 
-    /// What somebody put there or changed as this ran, a line for each, and where.
+    /// Say what somebody put there or changed as this ran; a line for each, and where.
     fn left(&self, takes: &Takes<'r>, ended: Option<&Ended>) -> (Vec<String>, Vec<CanonicalPath>) {
         let (dir, mut lines, mut stay) = (self.goes.dir, Vec::new(), Vec::new());
         let changed = ended.iter().flat_map(|ended| &ended.told);
         let changed = changed.filter_map(|told| match &told.became {
-            Became::Left(why) => Some(Left {
-                thing: told.thing.clone(),
-                why: why.clone(),
-            }),
+            Became::Left(why) => {
+                let (thing, why) = (told.thing.clone(), why.clone());
+                Some((Left { thing, why }, true))
+            }
             _ => None,
         });
         let since = ended.iter().flat_map(|ended| ended.left.iter().cloned());
-        for left in changed.chain(since) {
+        for (left, is_told) in changed.chain(since.map(|left| (left, false))) {
             let at = match &left.thing {
                 Thing::Checkout(at) => at.0.clone(),
                 Thing::Entry(at) => at.root.0.join(&at.name),
@@ -783,14 +784,19 @@ impl<'r> Run<'r> {
             if records.any(|it| !self.has_a_record(it)) {
                 continue;
             }
+            if !is_told {
+                tell_stays(&left);
+            }
             lines.push(left.to_string());
             stay.push(CanonicalPath::of(&at));
         }
         if stands_at(dir) {
-            lines.push(format!(
+            let whose = format!(
                 "{} is no workweave any more, and what is left in it is yours",
                 dir.display()
-            ));
+            );
+            eprintln!("rwv: {whose}");
+            lines.push(whose);
         }
         (lines, stay)
     }

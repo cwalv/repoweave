@@ -3367,9 +3367,6 @@ impl WorkweaveDeletion {
             }
             rule.print();
         }
-        for left in &self.left {
-            eprintln!("left: {left}");
-        }
     }
 }
 

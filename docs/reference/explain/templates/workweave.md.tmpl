@@ -282,7 +282,7 @@ delete that is killed is ended by the next `rwv` command that writes in the weav
 What somebody saves there while it runs is not lost: before anything went it is
 judged like the rest, or, with `--discard-unpublished` or `--discard-unrecognized`,
 has the delete stop and print its line again. Later, the checkout or folder it is in
-stays, named under `left:` (`left` in `--json`), with exit status `3`; the folder is
+stays and is named (`left` in `--json`), with exit status `3`; the folder is
 no workweave any more then. What goes and is kept nowhere is named: how many
 ignored files went with a checkout and the first few of them, each repository that
 went, the hooks and settings a clone was set up with, and what git was told for one

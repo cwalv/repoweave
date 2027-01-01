@@ -537,12 +537,7 @@ pub(crate) fn keeps_alone(
     };
     let of = views.store_handle(vcs, &at.0)?;
     let name = of.name_kept_as(&BackupSource::DetachedHead, &alone, None)?;
-    let restore_point = RefAt::RestorePoint {
-        store: store.clone(),
-        name: name.clone(),
-        mark: None,
-    };
-    draft.moves(restore_point, Some(Commit::There(alone)));
+    crate::setter::keeps(draft, store, &name, alone);
     Ok(Some(name))
 }
 

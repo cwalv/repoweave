@@ -1081,8 +1081,8 @@ landed and the record: a kill leaves it whole, or the next `rwv` command that wr
 ends it and says so.
 
 - What you save in it while it runs stays. Saved before anything went, it's judged like
-  everything else. Later, the checkout or folder it's in stays where it is and is named under
-  `left:`, with exit 3. That folder is no workweave any more; what is in it is yours. With
+  everything else. Later, the checkout or folder it's in stays where it is and is named, with
+  exit 3. That folder is no workweave any more; what is in it is yours. With
   `--discard-unpublished` or `--discard-unrecognized`, which discard for good, the delete
   stops where something changed while it ran, and prints the line again.
 - A refused delete has changed nothing, not even the mode of a folder.
