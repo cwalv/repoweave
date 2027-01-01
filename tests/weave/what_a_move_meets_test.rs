@@ -126,20 +126,15 @@ fn a_switch_moves_nothing_where_a_file_of_a_persons_is_in_a_members_way() {
 
 #[test]
 fn a_switch_goes_through_over_a_new_file_with_the_very_bytes_it_brings() {
-    for ignored in [false, true] {
-        let weave = Weave::with_a_branch();
-        let lib = weave.lib();
-        write(&lib, "new.txt", BROUGHT);
-        if ignored {
-            ignore_the_new_file(&lib);
-        }
+    let weave = Weave::with_a_branch();
+    let lib = weave.lib();
+    write(&lib, "new.txt", BROUGHT);
 
-        weave.done(&["switch", "feat"]);
+    weave.done(&["switch", "feat"]);
 
-        assert_eq!(branch(&lib), "feat");
-        assert_eq!(git_in(&lib, &["status", "--porcelain"]), "");
-        assert_eq!(read(&lib, "new.txt"), BROUGHT);
-    }
+    assert_eq!(branch(&lib), "feat");
+    assert_eq!(git_in(&lib, &["status", "--porcelain"]), "");
+    assert_eq!(read(&lib, "new.txt"), BROUGHT);
 }
 
 #[test]

@@ -80,6 +80,8 @@ edits, and the members are aligned.
   sparse checkout or a partial clone.
 - A member whose declared branch takes in from a branch of another name stays
   where it is and is named; the rest is done, and the exit is 3.
+- A primary fetches no pin: a member whose clone lacks its pin stays where it is
+  and is named with the line that fetches it; the rest is done, and the exit is 3.
 - The entries that `--set-branch`, `--set-new-branch` and `--pin` give, and a
   member with no checkout yet, follow once the branch is there: what stopped
   then is completed by `rwv member set-branch` and `rwv update`.
