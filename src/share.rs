@@ -520,12 +520,17 @@ impl SubmodulePopulation {
         left.collect()
     }
 
-    /// One stderr line per submodule, each opening with `prefix` and naming
-    /// it under `member`.
-    pub(crate) fn report(&self, prefix: &str, member: &RepoPath) {
+    /// One stderr line per submodule that was checked out, opening with `prefix` and
+    /// naming it under `member`.
+    pub(crate) fn report_filled(&self, prefix: &str, member: &RepoPath) {
         for (path, placement) in &self.populated {
             eprintln!("{prefix}{member}/{path}: submodule checked out ({placement})");
         }
+    }
+
+    /// [`Self::report_filled`], and a line for each that was left or whose hook failed.
+    pub(crate) fn report(&self, prefix: &str, member: &RepoPath) {
+        self.report_filled(prefix, member);
         for Unfilled { path, why, .. } in &self.left {
             eprintln!("{prefix}warning: {member}/{path}: submodule left uninitialized: {why}");
         }

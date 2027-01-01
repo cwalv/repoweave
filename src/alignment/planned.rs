@@ -5,13 +5,14 @@ use crate::diagnosis::{fact_text, Fact, Judged, Report, State};
 use crate::git::kept_texts;
 use crate::manifest::{LockFile, ProjectName, RepoEntry, RepoPath, Role, SubmoduleRecursion};
 use crate::member_selection::MemberSelection;
+use crate::open_entries::tell_stays;
 use crate::path_spelling::CanonicalPath;
 use crate::placement::PlacementOutput;
 use crate::plan::linked::{NewCheckout, On as PutOn};
 use crate::plan::snapshot::{checkout_named, Snapshot};
 use crate::plan::{Bytes, Commit, Content, Draft, HeadAt, Left, Otherwise, WhyNot};
 use crate::setter::{leads_to, takes_in_from};
-use crate::share::{FilePlacement, SubmodulePopulation};
+use crate::share::{populate_submodules, FilePlacement, Filesystem, SubmodulePopulation};
 use crate::tree_path::TreePath;
 use crate::uncommitted::{DriftReading, JudgedCheckout};
 use crate::vcs::{
@@ -21,7 +22,7 @@ use crate::vcs::{
 use crate::views::Views;
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt, Thing};
 use crate::workspace::WorkspaceContext;
-use crate::workweave::{Materialized, Relink};
+use crate::workweave::{scan_uninitialized_submodules, Materialized, Relink};
 use crate::writer::Ended;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -611,7 +612,7 @@ impl Came {
                 return Ok(None);
             };
             let rewrote: Vec<String> = rewrote.iter().map(TreePath::to_lossy).collect();
-            let (vcs, fs) = (crate::vcs::project_vcs(), &crate::share::Filesystem);
+            let (vcs, fs) = (crate::vcs::project_vcs(), &Filesystem);
             crate::share::reshare(vcs.as_ref(), &Views::new(), dir, *role, &rewrote, fs)
         });
         for ((path, dir, _), files) in self.brings.iter().zip(each) {
@@ -651,18 +652,11 @@ impl Came {
             let vcs = crate::vcs::project_vcs();
             crate::share::fetch_submodules(vcs.as_ref(), views, &clone, *role)
                 .report(&prefix, path);
-            let recurse = SubmoduleRecursion::Recurse;
-            let filled = crate::workweave::populate_member_submodules(
-                vcs.as_ref(),
-                views,
-                dir,
-                path,
-                *role,
-                recurse,
-                &prefix,
-            );
-            if !filled.left.is_empty() {
-                crate::exit_status::something_stays();
+            if !scan_uninitialized_submodules(dir).is_empty() {
+                let filled = populate_submodules(vcs.as_ref(), views, dir, *role, &Filesystem);
+                filled.report_filled(&prefix, path);
+                let left = filled.left_in(&CheckoutAt(dir.clone()));
+                left.iter().for_each(tell_stays);
             }
             behind.push(path.clone());
         }

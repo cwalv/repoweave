@@ -573,6 +573,30 @@ fn update_in_a_workweave_checks_out_its_members_empty_submodules() {
 }
 
 #[test]
+fn an_update_names_a_submodule_that_nobody_gives_with_the_line_that_fills_it() {
+    let weave = weave();
+    let member = weave.add();
+    weave.forget_module_data(&member);
+    weave.lock_and_commit();
+    let seat = weave.seat("one");
+    let elsewhere = weave.upstream_sub.with_file_name("elsewhere");
+    std::fs::rename(&weave.upstream_sub, &elsewhere).unwrap();
+
+    let said = leaves_some(&seat, &["update"]);
+
+    let named = format!("{SUB}: the submodule isn't filled: ");
+    assert!(said.contains(&named), "{said}");
+    let line = format!("submodule update --init --recursive -- {SUB}");
+    let filled_by = said.lines().find(|it| it.starts_with("To fill it: "));
+    assert!(filled_by.is_some_and(|it| it.ends_with(&line)), "{said}");
+
+    std::fs::rename(&elsewhere, &weave.upstream_sub).unwrap();
+    rwv(&seat, &["update"]);
+
+    assert_populated(&seat.join(&member));
+}
+
+#[test]
 fn a_submodule_git_declines_is_not_checked_out_from_local_data() {
     let weave = weave();
     let member = weave.add();
