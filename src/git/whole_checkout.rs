@@ -4,6 +4,7 @@
 use super::argv::{Argv, GitArg};
 use super::checkouts::{entries_in, is_sparse, mark_left_out, outside_the_rules, Noted};
 use super::{git_command, ref_writes, FileMode, GitVcs, IndexEntry, UNWRITTEN_REGISTRATION_WAIT};
+use crate::plan::Left;
 use crate::share::{self, FilePlacement, Filesystem, Other};
 use crate::tree_path::TreePath;
 use crate::vcs::{
@@ -232,19 +233,10 @@ impl WritesWholeCheckouts for GitVcs {
         }
     }
 
-    fn fill_submodules(
-        &self,
-        _: &Numbered,
-        at: &CheckoutAt,
-        bit: WriteBit,
-    ) -> Vec<(String, String)> {
+    fn fill_submodules(&self, _: &Numbered, at: &CheckoutAt, bit: WriteBit) -> Vec<Left> {
         let views = Views::new();
         let done = share::populate_submodules(self, &views, &at.0, role_of(bit), &Filesystem);
-        let left = done.left.into_iter();
-        let left = left.map(|(path, why)| (path, format!("the submodule isn't filled: {why}")));
-        let noes = done.hooks_noes.into_iter();
-        let noes = noes.map(|(path, no)| (path, format!("the submodule is filled, and {no}")));
-        left.chain(noes).collect()
+        done.left_in(at)
     }
 }
 

@@ -14,12 +14,15 @@ use crate::git::checkouts;
 use crate::git::{fetch_into, filters, restore_point_names};
 use crate::left_clone::LeftClone;
 use crate::manifest::{History, Manifest, RepoKey, RepoPath, Role, SubmoduleRecursion};
-use crate::open_entries::{stop_showing_over_open, tell_all_ended, tell_hooks, writer};
+use crate::open_entries::{
+    left_by, stop_showing_over_open, tell_all_ended, tell_hooks, writer, Stays,
+};
 use crate::parallel::OutputMode;
 use crate::path_spelling::CanonicalPath;
 use crate::plan::afterwards::By;
 use crate::plan::snapshot::{checkout_named, Snapshot};
 use crate::plan::{Commit, Draft, Lack, Otherwise, Planned, ToBring, WhyNot};
+use crate::share::is_empty_or_absent;
 use crate::tree_path::TreePath;
 use crate::uncommitted::JudgedCheckout;
 use crate::unmerged::held_at;
@@ -139,7 +142,10 @@ struct Seen {
     asks: Vec<String>,
     /// What is open in it then.
     entries: OpenEntries,
-    stays: Vec<crate::plan::Left>,
+    /// What the plan does without.
+    stays: Vec<Stays>,
+    /// What isn't as it was to be though the plan was written.
+    undone: Vec<Stays>,
 }
 
 /// What was asked for in this run already, which is once.
@@ -250,7 +256,7 @@ pub fn run(ctx: &WorkspaceContext, dry_run: bool, by: &dyn WorksOut) -> anyhow::
     };
     tell_all_ended(&writer, &before);
     let seen = looked.take().transpose()?;
-    let ended = match this? {
+    let mut ended = match this? {
         Planned::Plan(ended) => ended,
         Planned::Refused(why) => return Err(NotWritten::Refused(why).into()),
         other => unreachable!("the planner asks nobody: {other:?}"),
@@ -259,22 +265,25 @@ pub fn run(ctx: &WorkspaceContext, dry_run: bool, by: &dyn WorksOut) -> anyhow::
         Looked::Seen(seen) => seen,
         Looked::Stops(stops) => return Ok(Ended::Stops(stops)),
     };
-    seen.stays = stays;
-    let told = ended.iter().flat_map(|ended| &ended.told);
-    let stayed = told.filter_map(|told| match &told.became {
-        crate::writer::Became::Left(why) => Some((&told.thing, why)),
-        _ => None,
-    });
-    let stayed: Vec<_> = stayed.collect();
-    seen.went_but_for(ctx, &stayed);
-    let is_hook_owed = ended.as_ref().is_some_and(tell_hooks);
-    if let Some(ended) = &ended {
-        writer.told(ended).map_err(NotWritten::Refused)?;
+    seen.stays = stays
+        .iter()
+        .map(|left| seen.left_by_the_plan(left))
+        .collect();
+    let mut is_hook_owed = false;
+    if let Some(ended) = &mut ended {
+        ended
+            .told
+            .retain(|told| !seen.is_dropped_and_stays(ctx, told));
+        seen.undone = left_by(ended);
+        seen.undone.extend(Stays::is_for_good(ended));
+        is_hook_owed = tell_hooks(ended);
+        // Where its file can't go, the next command names it once more.
+        let _ = writer.told(ended);
     }
     let told = Told { is_done: !dry_run };
     if dry_run {
         outln!("This is what rwv sync would do. Nothing is written.\n");
-        let lines = seen.lines(told, seen.rest_to_come(told));
+        let (lines, _) = seen.lines(told, seen.rest_to_come(told));
         lines.iter().for_each(|line| outln!("{line}"));
         return match seen.leaves_something() {
             true => Err(crate::exit_status::CompletedWithRemainder.into()),
@@ -283,9 +292,9 @@ pub fn run(ctx: &WorkspaceContext, dry_run: bool, by: &dyn WorksOut) -> anyhow::
     }
     crate::test_pause::point("aligning-source");
     let rest = seen.brings_the_rest(ctx, told)?;
-    let lines = seen.lines(told, rest.lines);
+    let (lines, look) = seen.lines(told, rest.lines);
     lines.iter().for_each(|line| outln!("{line}"));
-    outln!("\n{}", seen.last_lines(ctx.active_path(), by));
+    outln!("\n{}", seen.last_lines(ctx.active_path(), by, look));
     if let Some(verb) = rest.goes_on {
         let line = crate::workspace::rwv_line(ctx.active_path(), verb);
         outln!("Not every repo is where rwv.lock has it. To go on with those:\n    {line}");
@@ -294,7 +303,7 @@ pub fn run(ctx: &WorkspaceContext, dry_run: bool, by: &dyn WorksOut) -> anyhow::
         let line = crate::workspace::rwv_line(ctx.active_path(), "materialize");
         outln!("\nFiles that tools make from what changed may be old now. To make them anew:\n    {line}");
     }
-    let is_all_there = rest.goes_on.is_none() && stayed.is_empty() && !is_hook_owed;
+    let is_all_there = rest.goes_on.is_none() && seen.undone.is_empty() && !is_hook_owed;
     match seen.leaves_something() || !is_all_there {
         true => Err(crate::exit_status::CompletedWithRemainder.into()),
         false => Ok(Ended::Whole),
@@ -609,6 +618,7 @@ fn look(
         asks,
         entries,
         stays: Vec::new(),
+        undone: Vec::new(),
     })))
 }
 
@@ -1098,35 +1108,42 @@ impl Seen {
         moved.map(|(member, _)| member.clone()).collect()
     }
 
-    /// Have what `stayed` after all, though the plan had it go or move, say so.
-    fn went_but_for(&mut self, ctx: &WorkspaceContext, stayed: &[(&Thing, &String)]) {
-        for (thing, why) in stayed {
-            let at = match thing {
-                Thing::Checkout(at) => Some(checkout_named(at)),
-                _ => None,
-            };
-            let of_it = self.members.iter_mut().find(|(_, became)| match became {
-                Became::Dropped(dropped) => {
-                    at.is_some() && dropped.goes().map(checkout_named) == at
-                }
-                _ => false,
-            });
-            match of_it {
-                Some((member, became)) => {
-                    let stays = dropped::Dropped::stays(ctx, member, format!(": {why}"));
-                    *became = Became::Dropped(stays);
-                }
-                None => self.stays.push(crate::plan::Left {
-                    thing: (*thing).clone(),
-                    why: (*why).clone(),
-                }),
-            }
+    fn left_by_the_plan(&self, left: &crate::plan::Left) -> Stays {
+        let stays = Stays::of(left);
+        // Only what is shown and not done still lacks anything.
+        let mut lack = self.of_submodules.iter().filter(|it| it.follows);
+        match lack.find(|it| stays.at.as_ref() == Some(&it.at.0)) {
+            Some(it) => Stays {
+                why: format!("its commit {} would be fetched first", it.commit.short()),
+                ..stays
+            },
+            None => stays,
         }
+    }
+
+    /// Whether `told` is of a member that the plan had go and that stays after all, which
+    /// its own line says from then on.
+    fn is_dropped_and_stays(&mut self, ctx: &WorkspaceContext, told: &crate::writer::Told) -> bool {
+        let (Thing::Checkout(at), crate::writer::Became::Left(why)) = (&told.thing, &told.became)
+        else {
+            return false;
+        };
+        let at = Some(checkout_named(at));
+        let of_it = self.members.iter_mut().find(|(_, became)| match became {
+            Became::Dropped(dropped) => dropped.goes().map(checkout_named) == at,
+            _ => false,
+        });
+        let Some((member, became)) = of_it else {
+            return false;
+        };
+        let stays = dropped::Dropped::stays(ctx, member, format!(": {why}"));
+        *became = Became::Dropped(stays);
+        true
     }
 
     /// Make or align the members that no plan moves, as `rwv update` does, and say of
     /// each clone that the project no longer lists what is in it.
-    fn brings_the_rest(&self, ctx: &WorkspaceContext, told: Told) -> anyhow::Result<Rest> {
+    fn brings_the_rest(&mut self, ctx: &WorkspaceContext, told: Told) -> anyhow::Result<Rest> {
         let (views, project) = (&Views::new(), ctx.require_bound_project()?);
         let output = OutputMode::Quiet;
         let is_missing = |member: &&RepoPath| !self.is_there(member);
@@ -1142,6 +1159,9 @@ impl Seen {
         let left = self.members.iter();
         let mut left = left.filter(|(_, became)| matches!(became, Became::Left { .. }));
         let all_are_there = left.all(|(member, _)| is_there(member));
+        let is_empty = |it: &Stays| it.at.as_deref().is_some_and(is_empty_or_absent);
+        let mut undone = std::mem::take(&mut self.undone);
+        let was_empty: Vec<_> = undone.iter().map(is_empty).collect();
         let aligned = crate::update::align_after_sync(
             views,
             ctx,
@@ -1149,7 +1169,17 @@ impl Seen {
             output,
             (Some(&to_align), all_are_there),
         );
-        let aligned = aligned.and_then(|run| run.tail);
+        let (aligned, unfilled) = match aligned {
+            Ok(run) => (run.tail, run.submodules),
+            Err(e) => (Err(e), Vec::new()),
+        };
+        // It has tried once more to fill what the plan's writer couldn't.
+        let unfilled: Vec<_> = unfilled.iter().map(Stays::of).collect();
+        let mut was_empty = was_empty.into_iter();
+        undone.retain(|it| {
+            let is_filled = was_empty.next() == Some(true) && !is_empty(it);
+            !is_filled && !unfilled.iter().any(|again| again.at == it.at)
+        });
         if let Err(e) = &aligned {
             if !crate::exit_status::is_remainder(e) {
                 eprintln!("rwv sync: {e:#}");
@@ -1185,6 +1215,8 @@ impl Seen {
                 rest.lines.insert(member.clone(), line);
             }
         }
+        undone.extend(unfilled);
+        self.undone = undone;
         Ok(rest)
     }
 

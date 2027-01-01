@@ -190,6 +190,16 @@ pub struct Ended {
     pub moved: BTreeMap<CheckoutAt, Vec<TreePath>>,
 }
 
+impl Ended {
+    /// Each text of somebody's that lies aside, after the place it stood at.
+    pub(crate) fn aside(&self) -> impl Iterator<Item = (PathBuf, &Path)> {
+        self.still_aside.iter().map(|lies| {
+            let stood = Aside::stood_at(lies).unwrap_or_else(|| lies.clone());
+            (stood, lies.as_path())
+        })
+    }
+}
+
 /// `T` is `None` for a plan that does nothing.
 #[derive(Debug)]
 pub struct Went<T = Option<Ended>> {

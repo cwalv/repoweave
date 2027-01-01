@@ -13,11 +13,10 @@ use crate::durable_file::CreateNewError;
 use crate::path_spelling::CanonicalPath;
 use crate::plan::linked::{own_in, OfLinked};
 use crate::plan::snapshot::checkout_named;
-use crate::plan::{Change, Left};
+use crate::plan::Change;
 use crate::share::FilePlacement;
-use crate::tree_path::TreePath;
 use crate::vcs::{OnCommit, Outputs, RefMove, Still, StoreSeen, VcsError, Which, WritesCheckouts};
-use crate::whose::change::{CheckoutAt, PathAt, RefAt, StoreAt, Thing};
+use crate::whose::change::{CheckoutAt, RefAt, StoreAt};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -612,16 +611,11 @@ impl Run<'_, '_> {
                 Rest::Forget(it) => self.forget_record(&it, ended)?,
                 Rest::Fill(it) => {
                     let files = self.writer.files;
-                    let left = self.effects.make("fill its submodules", |by| {
-                        files.fill_submodules(by, &it.sides.at, it.bit)
-                    });
-                    ended.left.extend(left.into_iter().map(|(path, why)| Left {
-                        thing: Thing::Path(PathAt {
-                            checkout: it.sides.at.clone(),
-                            path: TreePath::of_lossy(&path),
-                        }),
-                        why,
-                    }));
+                    ended
+                        .left
+                        .extend(self.effects.make("fill its submodules", |by| {
+                            files.fill_submodules(by, &it.sides.at, it.bit)
+                        }));
                 }
             }
         }
@@ -1453,6 +1447,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn where_somebody_made_its_branch_since_a_kill_the_checkout_goes_unless_they_worked_in_it() {
+        use crate::whose::change::Thing;
+
         for is_worked_in in [false, true] {
             let (_dir, weave) = made();
             let on = On::New(branch(&weave, "b", "fresh"), weave.commit("b", "two"));

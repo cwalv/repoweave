@@ -9,15 +9,18 @@
 //! operation asks the backend again.
 
 use crate::manifest::{RepoPath, Role};
-use crate::path_spelling::CanonicalPath;
+use crate::path_spelling::{shell_word, CanonicalPath};
 use crate::plan::afterwards::{Act, Hook, HookCall};
+use crate::plan::Left;
+use crate::tree_path::TreePath;
+use crate::vcs::{spelled_in, Action};
 use crate::vcs::{Birth, CheckoutFiles, Holding, Placed, Placer, Placing};
 use crate::vcs::{
     CommitId, FoundBranch, NestedCheckouts, NestedFrom, RecordedSubmodule, RefOrigin,
     ResolvedRevisionId, ShareableFile, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, Vcs,
     VcsError,
 };
-use crate::whose::change::CheckoutAt;
+use crate::whose::change::{CheckoutAt, PathAt, Thing};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -483,21 +486,47 @@ fn place_one(
 pub(crate) struct SubmodulePopulation {
     /// Checked out, with how their files were placed.
     pub(crate) populated: Vec<(String, FilePlacement)>,
-    /// Left uninitialized, with why.
-    pub(crate) left: Vec<(String, String)>,
+    pub(crate) left: Vec<Unfilled>,
     /// Checked out, with a hook that failed there: what came of it, and what runs it
     /// again.
     pub(crate) hooks_noes: Vec<(String, String)>,
 }
 
+/// A submodule left uninitialized, by its path from the member's root.
+#[derive(Debug)]
+pub(crate) struct Unfilled {
+    pub(crate) path: String,
+    pub(crate) why: String,
+    /// What fills it, but where what is recorded can't be read.
+    pub(crate) by_hand: Option<String>,
+}
+
 impl SubmodulePopulation {
+    /// What a person is to see to of it in the checkout at `at`.
+    pub(crate) fn left_in(self, at: &CheckoutAt) -> Vec<Left> {
+        let empty = self.left.into_iter().map(|it| {
+            let by_hand = it.by_hand.map(|line| format!("\nTo fill it: {line}"));
+            let by_hand = by_hand.unwrap_or_default();
+            let why = format!("the submodule isn't filled: {}{by_hand}", it.why);
+            (it.path, why)
+        });
+        let noes = self.hooks_noes.into_iter();
+        let noes = noes.map(|(path, no)| (path, format!("the submodule is filled, and {no}")));
+        let left = empty.chain(noes).map(|(path, why)| {
+            let (checkout, path) = (at.clone(), TreePath::of_lossy(&path));
+            let thing = Thing::Path(PathAt { checkout, path });
+            Left { thing, why }
+        });
+        left.collect()
+    }
+
     /// One stderr line per submodule, each opening with `prefix` and naming
     /// it under `member`.
     pub(crate) fn report(&self, prefix: &str, member: &RepoPath) {
         for (path, placement) in &self.populated {
             eprintln!("{prefix}{member}/{path}: submodule checked out ({placement})");
         }
-        for (path, why) in &self.left {
+        for Unfilled { path, why, .. } in &self.left {
             eprintln!("{prefix}warning: {member}/{path}: submodule left uninitialized: {why}");
         }
         for (path, no) in &self.hooks_noes {
@@ -640,7 +669,11 @@ fn populate_level(
         Err(e) => {
             let shown = level.shown_as.trim_end_matches('/');
             let shown = if shown.is_empty() { "." } else { shown };
-            done.left.push((shown.to_owned(), format!("{e:#}")));
+            done.left.push(Unfilled {
+                path: shown.to_owned(),
+                why: format!("{e:#}"),
+                by_hand: None,
+            });
             return;
         }
     };
@@ -650,6 +683,14 @@ fn populate_level(
         if submodule.checkout == SubmoduleCheckout::Declined || !is_empty_or_absent(&dest) {
             continue;
         }
+        let unfilled = |why: String| {
+            let line = spelled_in(vcs, Action::FillNested("<path>"), level.workspace);
+            Unfilled {
+                path: shown.clone(),
+                why,
+                by_hand: Some(line.replace("<path>", &shell_word(&submodule.path))),
+            }
+        };
         let mut placer = SharePlacer::new(
             role,
             submodule_sources(vcs, views, &level.sources, &submodule),
@@ -670,28 +711,22 @@ fn populate_level(
                 hooks_no,
             }) => (source, placed, hooks_no),
             Ok(SubmoduleBirth::NotLocal) => {
-                done.left.push((
-                    shown,
-                    format!(
-                        "commit {} is not in the canonical clone's copy of it",
-                        submodule.commit.short()
-                    ),
-                ));
+                done.left.push(unfilled(format!(
+                    "commit {} is not in the canonical clone's copy of it",
+                    submodule.commit.short()
+                )));
                 continue;
             }
             Ok(SubmoduleBirth::RepositoryPresent { existing }) => {
-                done.left.push((
-                    shown,
-                    format!(
-                        "a repository for it already exists at {}",
-                        existing.display()
-                    ),
-                ));
+                done.left.push(unfilled(format!(
+                    "a repository for it already exists at {}",
+                    existing.display()
+                )));
                 continue;
             }
             Err(e) => {
                 let _ = nested.discard(level.workspace, &submodule);
-                done.left.push((shown, format!("{e:#}")));
+                done.left.push(unfilled(format!("{e:#}")));
                 continue;
             }
         };
@@ -726,7 +761,7 @@ fn populate_level(
             }
             Err(e) => {
                 let _ = nested.discard(level.workspace, &submodule);
-                done.left.push((shown, format!("{e:#}")));
+                done.left.push(unfilled(format!("{e:#}")));
             }
         }
     }
@@ -934,7 +969,7 @@ fn submodule_sources(
     found.into_iter().map(|(_, source)| source).collect()
 }
 
-fn is_empty_or_absent(dir: &Path) -> bool {
+pub(crate) fn is_empty_or_absent(dir: &Path) -> bool {
     match std::fs::read_dir(dir) {
         Ok(mut entries) => entries.next().is_none(),
         Err(e) => e.kind() == io::ErrorKind::NotFound,

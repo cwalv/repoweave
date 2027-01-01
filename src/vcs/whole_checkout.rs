@@ -5,6 +5,7 @@ use super::{
     AllInIt, BackupName, CommitId, LinkText, Outputs, RawRefName, Still, StoreSeen, VcsError,
     WriteBit,
 };
+use crate::plan::Left;
 use crate::share::FilePlacement;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::writer::effects::Numbered;
@@ -186,10 +187,5 @@ pub trait WritesWholeCheckouts {
     /// Fill the submodules of the checkout at `at` from what its clone has, and
     /// answer which are left, and which have a hook that failed there, each with that.
     /// No remote is asked.
-    fn fill_submodules(
-        &self,
-        by: &Numbered,
-        at: &CheckoutAt,
-        bit: WriteBit,
-    ) -> Vec<(String, String)>;
+    fn fill_submodules(&self, by: &Numbered, at: &CheckoutAt, bit: WriteBit) -> Vec<Left>;
 }

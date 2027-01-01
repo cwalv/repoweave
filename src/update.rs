@@ -11,10 +11,12 @@ use crate::manifest::{LockEntry, LockFile, Manifest, RepoEntry, RepoPath};
 use crate::member_selection::MemberSelection;
 use crate::parallel::{run_in_parallel, OutputMode, Reporter};
 use crate::placement::PlacementOutput;
+use crate::plan::Left;
 use crate::refusal::RefusalKind;
 use crate::registry;
 use crate::skipped::{SkipReason, SkippedEffect};
 use crate::vcs::{vcs_for, CommitId, PinOutcome, Spelled, Vcs, VcsError};
+use crate::whose::change::CheckoutAt;
 use crate::workspace::{
     observe_root, project_dir, Checkout, Resolution, RootObservation, WorkspaceContext,
 };
@@ -204,6 +206,8 @@ pub fn run_update(
 pub(crate) struct UpdateRun {
     pub(crate) envelope: UpdateJsonOutput,
     pub(crate) tail: anyhow::Result<()>,
+    /// Each submodule it couldn't fill in a workweave, or whose hook failed there.
+    pub(crate) submodules: Vec<Left>,
 }
 
 /// The verb a run of the alignment engine reports as, and whether it moves a
@@ -633,6 +637,7 @@ fn update_members_for(
                 Some(report) => Ok(UpdateRun {
                     envelope: report.into_update_envelope(),
                     tail: Err(aborted.error),
+                    submodules: Vec::new(),
                 }),
                 None => Err(aborted.error),
             };
@@ -641,7 +646,7 @@ fn update_members_for(
     let moved_or_created = run.moved_or_created;
     let mut report = run.report;
 
-    let created = match &ctx.checkout {
+    let mut created = match &ctx.checkout {
         Checkout::Workweave {
             name: workweave,
             dir,
@@ -660,6 +665,10 @@ fn update_members_for(
         ),
         Checkout::Primary { .. } => Ok(Made::default()),
     };
+    let submodules = created
+        .as_mut()
+        .map(|made| std::mem::take(&mut made.submodules));
+    let submodules = submodules.unwrap_or_default();
     let left = created.as_ref().is_ok_and(|made| !made.left.is_empty());
     let aligned = match &created {
         Ok(made) => align_checkouts(
@@ -681,6 +690,7 @@ fn update_members_for(
             return Ok(UpdateRun {
                 envelope: report.into_update_envelope(),
                 tail: Err(error),
+                submodules,
             });
         }
     };
@@ -768,6 +778,7 @@ fn update_members_for(
     Ok(UpdateRun {
         envelope: report.into_update_envelope(),
         tail,
+        submodules,
     })
 }
 
@@ -812,6 +823,7 @@ struct Made {
     /// The slots left without one, since what stands there stays, or the
     /// clone's record of a gone one.
     left: Vec<PathBuf>,
+    submodules: Vec<Left>,
 }
 
 /// Give the workweave the worktree of each member it lacks — nothing at the
@@ -858,7 +870,7 @@ fn materialize_workweave_members(
             if crate::workweave::scan_uninitialized_submodules(&slot).is_empty() {
                 continue;
             }
-            crate::workweave::populate_member_submodules(
+            let submodules = crate::workweave::populate_member_submodules(
                 vcs.as_ref(),
                 views,
                 &slot,
@@ -867,6 +879,8 @@ fn materialize_workweave_members(
                 entry.recurse_submodules,
                 &format!("rwv {verb}: "),
             );
+            made.submodules
+                .extend(submodules.left_in(&CheckoutAt(slot)));
             continue;
         }
         let start = match lock.as_ref().and_then(|lock| lock.get_entry(repo_path)) {
@@ -912,6 +926,8 @@ fn materialize_workweave_members(
                 if let (OutputMode::Json, Some(files)) = (output, born.files) {
                     placements.push(PlacementOutput::new(repo_path, &slot, files));
                 }
+                let submodules = born.submodules.left_in(&CheckoutAt(slot));
+                made.submodules.extend(submodules);
             }
             Err(e) if crate::gone_record::stays(&e) => {
                 made.left.push(slot);

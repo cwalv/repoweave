@@ -3037,6 +3037,9 @@ impl Vcs for GitVcs {
                     words(paths)
                 )
             }
+            Action::FillNested(path) => {
+                format!("submodule update --init --recursive -- {}", words(&[path]))
+            }
             Action::RecordNested(paths) | Action::CommitPaths(paths) => {
                 format!("commit -m <message> -- {}", words(paths))
             }

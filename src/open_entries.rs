@@ -1,9 +1,11 @@
 //! What a run that was cut short left half written, met before any other
 //! command reads the weave.
 
+use crate::path_spelling::shell_word;
 use crate::plan::afterwards::Does;
 use crate::plan::Left;
 use crate::vcs::Vcs;
+use crate::whose::change::Thing;
 use crate::workspace::{every_manifest, project_dir, scan_projects, WeaveRoot};
 use crate::writer::afterwards::{After, Did, GoesOn};
 use crate::writer::effects::{Unwatched, Watch};
@@ -233,19 +235,8 @@ pub(crate) fn tell_ended(ended: &Ended) {
 }
 
 pub(crate) fn tell_left(ended: &Ended) {
-    for told in &ended.told {
-        if let Became::Left(why) = &told.became {
-            tell_stays(&Left {
-                thing: told.thing.clone(),
-                why: why.clone(),
-            });
-        }
-    }
-    for text in &ended.still_aside {
-        eprintln!(
-            "[warning] core: a file that isn't rwv's was moved aside to {}",
-            text.display()
-        );
+    for Stays { named, why, .. } in left_by(ended) {
+        eprintln!("[warning] core: {named}: {why}");
         crate::exit_status::something_stays();
     }
 }
@@ -255,13 +246,97 @@ pub(crate) fn tell_stays(Left { thing, why }: &Left) {
     crate::exit_status::something_stays();
 }
 
+/// Something that isn't as a run was to have it, with what a person can do about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Stays {
+    /// Where it stands or stood, `None` of what isn't a file or a folder.
+    pub(crate) at: Option<PathBuf>,
+    pub(crate) named: String,
+    pub(crate) why: String,
+}
+
+impl Stays {
+    pub(crate) fn of(Left { thing, why }: &Left) -> Self {
+        Self {
+            at: match thing {
+                Thing::Path(at) => Some(at.as_told()),
+                Thing::Checkout(at) | Thing::Inside(at) => Some(at.0.clone()),
+                _ => None,
+            },
+            named: thing.to_string(),
+            why: why.clone(),
+        }
+    }
+
+    fn aside(stood: &Path, lies: &Path) -> Self {
+        let [there, here] = [stood, lies].map(|at| shell_word(&at.to_string_lossy()).into_owned());
+        let by_hand = match stood.symlink_metadata() {
+            _ if !lies.is_file() => String::new(),
+            Err(_) => format!("\nTo have it back: mv {here} {there}"),
+            Ok(is) if is.is_file() => {
+                format!("\nTo compare the two: git diff --no-index {there} {here}")
+            }
+            Ok(_) => String::new(),
+        };
+        Self {
+            at: Some(stood.to_path_buf()),
+            named: stood.display().to_string(),
+            why: format!(
+                "what somebody had or wrote there meanwhile lies at {} now, and nowhere \
+                 else{by_hand}\nOnce you need nothing from it, remove it",
+                lies.display()
+            ),
+        }
+    }
+
+    /// Of a run that no store keeps the record of, by which it would be taken back.
+    pub(crate) fn is_for_good(ended: &Ended) -> Option<Self> {
+        let why = ended.kept.as_ref().err()?;
+        Some(Self {
+            at: None,
+            named: "the note of what was done".to_owned(),
+            why: format!("it couldn't be kept, so nothing can be taken back by it: {why}"),
+        })
+    }
+
+    /// As a line under that of the repo at `dir`, `None` where it isn't in there.
+    pub(crate) fn within(&self, dir: &Path) -> Option<String> {
+        let inside = self.at.as_ref()?.strip_prefix(dir).ok()?.components();
+        let inside: Vec<_> = inside
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect();
+        let why = self.why.replace('\n', "\n    ");
+        Some(match inside.is_empty() {
+            true => why,
+            false => format!("`{}`: {why}", inside.join("/")),
+        })
+    }
+}
+
+/// All that isn't as a run that has ended was to have it, but for what it owes.
+pub(crate) fn left_by(ended: &Ended) -> Vec<Stays> {
+    let told = ended.told.iter().filter_map(|told| match &told.became {
+        Became::Left(why) => Some(Stays::of(&Left {
+            thing: told.thing.clone(),
+            why: format!("left as it stands: {why}"),
+        })),
+        Became::Written | Became::AlreadySo => None,
+    });
+    let left = ended.left.iter().map(Stays::of);
+    let aside = ended
+        .aside()
+        .map(|(stood, lies)| Stays::aside(&stood, lies));
+    told.chain(left).chain(aside).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::plan::afterwards::Tool;
     use crate::plan::{Bytes, Commit, Content, FileAt, Planned};
+    use crate::tree_path::TreePath;
     use crate::vcs::RawRefName;
-    use crate::whose::change::{BranchAt, EntryAt, RefAt, RootAt, StoreAt};
+    use crate::whose::change::{BranchAt, CheckoutAt, EntryAt, PathAt, RefAt, RootAt, StoreAt};
     use crate::writer::on_disk::sample::git;
     use crate::writer::Typed;
 
@@ -400,6 +475,78 @@ mod tests {
 
         meet(&weave.root, true).unwrap();
         assert_eq!(weave.open(), 0);
+    }
+
+    #[test]
+    fn all_that_a_run_left_is_named_with_where_it_lies_and_what_puts_it_right() {
+        let tmp = crate::tempdir().unwrap();
+        let dir = crate::path_spelling::resolve(tmp.path()).unwrap();
+        let old = dir.join(".rwv-0000000000001-0badcafe/old");
+        std::fs::create_dir_all(old.join("folder")).unwrap();
+        for file in ["there", ".rwv-0000000000001-0badcafe/old/there"] {
+            std::fs::write(dir.join(file), "1\n").unwrap();
+        }
+        std::fs::write(old.join("gone"), "1\n").unwrap();
+        let checkout = CheckoutAt(dir.clone());
+        let at = |path: &str| {
+            let (checkout, path) = (checkout.clone(), TreePath::of_text(path));
+            Thing::Path(PathAt { checkout, path })
+        };
+        let told = |path: &str, became| crate::writer::Told {
+            thing: at(path),
+            became,
+            blocked: None,
+        };
+        let ended = Ended {
+            id: String::new(),
+            run: String::new(),
+            way: Way::On,
+            why: Vec::new(),
+            told: vec![
+                told("written", Became::Written),
+                told("changed", Became::Left("it was changed".to_owned())),
+            ],
+            others_on_it: Vec::new(),
+            kept: Err("the disk is full".to_owned()),
+            file_stays: None,
+            still_aside: ["gone", "there", "folder"].map(|it| old.join(it)).into(),
+            left: vec![Left {
+                thing: at("sub"),
+                why: "the submodule isn't filled: why\nTo fill it: line".to_owned(),
+            }],
+            afterwards: Vec::new(),
+            placed: std::collections::BTreeMap::new(),
+            moved: std::collections::BTreeMap::new(),
+        };
+
+        let left = left_by(&ended);
+
+        let lies = |name: &str, by_hand: &str| {
+            let (stood, lies) = (dir.join(name), old.join(name));
+            let [stood, lies] = [stood, lies].map(|at| at.display().to_string());
+            let by_hand = by_hand.replace("<old>", &lies).replace("<at>", &stood);
+            format!(
+                "`{name}`: what somebody had or wrote there meanwhile lies at {lies} now, and \
+                 nowhere else{by_hand}\n    Once you need nothing from it, remove it"
+            )
+        };
+        let within: Vec<_> = left.iter().map(|it| it.within(&dir).unwrap()).collect();
+        assert_eq!(
+            within,
+            [
+                "`changed`: left as it stands: it was changed".to_owned(),
+                "`sub`: the submodule isn't filled: why\n    To fill it: line".to_owned(),
+                lies("gone", "\n    To have it back: mv <old> <at>"),
+                lies(
+                    "there",
+                    "\n    To compare the two: git diff --no-index <at> <old>"
+                ),
+                lies("folder", ""),
+            ]
+        );
+        assert_eq!(left[0].within(&dir.join("elsewhere")), None);
+        let for_good = Stays::is_for_good(&ended).unwrap();
+        assert!(for_good.why.ends_with(": the disk is full"), "{for_good:?}");
     }
 
     #[test]

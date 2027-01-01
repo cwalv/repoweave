@@ -649,8 +649,10 @@ pub(crate) fn tried<T>(
         (Ok(Planned::Refused(why)), _) => Err(not_written(NotWritten::Refused(why))),
         (Ok(Planned::Plan(mut ended)), Some(Ok(came))) => {
             if let Some(ended) = &mut ended {
-                ended.left.splice(..0, went.left);
+                // What it did without the caller tells in words of its own.
+                let without = std::mem::take(&mut ended.left);
                 tell_left(ended);
+                ended.left = [went.left, without].concat();
                 if tell_hooks(ended) {
                     crate::exit_status::something_stays();
                 }

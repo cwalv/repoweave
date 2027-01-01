@@ -70,6 +70,9 @@ pub enum Action {
     SetCheckoutIdentity,
     /// Put the nested checkouts at the paths where the commit records them.
     FollowNested(Args),
+    /// Check out the nested checkout at the path where there is none yet, and those
+    /// nested in it, asking its remote for what isn't here.
+    FillNested(Arg),
     /// Record as a commit, with the message at `<message>`, where the nested
     /// checkouts at the paths stand.
     RecordNested(Args),
@@ -192,6 +195,7 @@ impl Action {
             Action::SetIdentity => "record who authors commits",
             Action::SetCheckoutIdentity => "record who authors commits made in the checkout",
             Action::FollowNested(_) => "put the nested checkouts where the commit records them",
+            Action::FillNested(_) => "check out the nested checkout where the commit records it",
             Action::RecordNested(_) => "commit where the nested checkouts stand",
             Action::CommitPaths(_) => "commit the paths as they stand",
             Action::Within { action, .. } => action.said(),

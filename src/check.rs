@@ -6507,7 +6507,7 @@ fn repair_uninitialized_submodules(
                      ({placement})"
                 );
             }
-            for (path, why) in &populated.left {
+            for crate::share::Unfilled { path, why, .. } in &populated.left {
                 eprintln!(
                     "rwv doctor: {repo}/{path} in workweave {workweave}: submodule left \
                      uninitialized: {why}"

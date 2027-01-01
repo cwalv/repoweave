@@ -4,12 +4,13 @@
 use super::dropped::Dropped;
 use super::{Became, Goes, Seen};
 use crate::manifest::{RepoPath, Role};
+use crate::open_entries::Stays;
 use crate::plan::snapshot::checkout_named;
 use crate::vcs::{BackupName, CommitId, CommitInfo};
-use crate::whose::change::{CheckoutAt, Thing};
+use crate::whose::change::CheckoutAt;
 use crate::works_out::{Asking, Asks, How, WorksOut};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Whether it is done, or only shown.
 #[derive(Clone, Copy)]
@@ -51,6 +52,52 @@ pub(in crate::feature_sync) fn count(n: usize) -> String {
     words
         .get(n)
         .map_or(n.to_string(), |word| (*word).to_owned())
+}
+
+/// What is said of `stays` with the lines of the repos, each with its name and its folder.
+pub(in crate::feature_sync) struct Beside<'a> {
+    pub(in crate::feature_sync) stays: &'a [&'a Stays],
+    pub(in crate::feature_sync) repos: &'a [(String, PathBuf)],
+}
+
+impl Beside<'_> {
+    /// The folder of the repo that `it` is in, of a repo in another the inner one.
+    fn repo_of(&self, it: &Stays) -> Option<&Path> {
+        let around = self.repos.iter().map(|(_, dir)| dir.as_path());
+        let around = around.filter(|dir| it.within(dir).is_some());
+        around.max_by_key(|dir| dir.components().count())
+    }
+
+    /// What is under the line of the repo at `dir`.
+    pub(in crate::feature_sync) fn of(&self, dir: &Path) -> Vec<String> {
+        let of_it = self.stays.iter();
+        let of_it = of_it.filter(|it| self.repo_of(it) == Some(dir));
+        of_it.filter_map(|it| it.within(dir)).collect()
+    }
+
+    fn elsewhere(&self) -> impl Iterator<Item = &Stays> {
+        let stays = self.stays.iter().copied();
+        stays.filter(|it| self.repo_of(it).is_none())
+    }
+
+    /// A line for each that is in none of them.
+    pub(in crate::feature_sync) fn below(&self) -> Vec<String> {
+        let line = |it: &Stays| format!("{}: {}", it.named, it.why.replace('\n', "\n    "));
+        self.elsewhere().map(line).collect()
+    }
+
+    /// Where a person has to look, as the last word.
+    pub(in crate::feature_sync) fn last_word(&self) -> Option<String> {
+        let repos = self.repos.iter();
+        let repos = repos.filter(|(_, dir)| !self.of(dir).is_empty());
+        let mut all: Vec<_> = repos.map(|(repo, _)| repo.clone()).collect();
+        all.extend(self.elsewhere().map(|it| it.named.clone()));
+        match all.len() {
+            0 => None,
+            1 => Some(format!("One thing needs a look: {}.", all[0])),
+            n => Some(format!("{n} things need a look: {}.", listed(&all))),
+        }
+    }
 }
 
 impl Told {
@@ -168,8 +215,13 @@ impl Goes {
 }
 
 impl Seen {
-    /// A line for each repo, `rest` for those that no plan moved.
-    pub(super) fn lines(&self, told: Told, rest: BTreeMap<RepoPath, String>) -> Vec<String> {
+    /// A line for each repo, `rest` for those that no plan moved, and the last word on what
+    /// isn't as it was to be.
+    pub(super) fn lines(
+        &self,
+        told: Told,
+        rest: BTreeMap<RepoPath, String>,
+    ) -> (Vec<String>, Option<String>) {
         let mut members = rest;
         for (member, became) in &self.members {
             let line = match became {
@@ -184,53 +236,49 @@ impl Seen {
             };
             members.insert(member.clone(), line);
         }
+        let mut repos: Vec<_> = members
+            .keys()
+            .map(|member| (member.to_string(), self.folder(member)))
+            .collect();
+        let project_dir = checkout_named(&self.project.at).0;
+        repos.push((self.project.label.clone(), project_dir.clone()));
+        let stays: Vec<_> = self.stays.iter().chain(&self.undone).collect();
+        let beside = Beside {
+            stays: &stays,
+            repos: &repos,
+        };
         let members = members.into_iter();
         let mut lines: Vec<_> = members
             .map(|(path, line)| {
-                let stay = self.stay_in(&self.root.join(path.as_path()));
-                let lines: Vec<_> = [format!("{path}: {line}")]
-                    .into_iter()
-                    .chain(stay)
-                    .collect();
+                let line = [format!("{path}: {line}")].into_iter();
+                let lines: Vec<_> = line.chain(beside.of(&self.folder(&path))).collect();
                 lines.join("\n    ")
             })
             .collect();
         let project = [self.project.told(told)].into_iter();
-        let project = project.chain(self.stay_in(&self.project.at.0));
+        let project = project.chain(beside.of(&project_dir));
         let project: Vec<_> = project.chain(self.asks.iter().cloned()).collect();
         lines.push(project.join("\n    "));
-        lines
+        lines.extend(beside.below());
+        let undone: Vec<_> = self.undone.iter().collect();
+        let undone = Beside {
+            stays: &undone,
+            repos: &repos,
+        };
+        (lines, undone.last_word())
     }
 
-    /// What the plan leaves in the repo at `dir`, or in a submodule of it.
-    fn stay_in(&self, dir: &Path) -> Vec<String> {
-        let dir = checkout_named(&CheckoutAt(dir.to_path_buf()));
-        let stay = self.stays.iter().filter_map(|left| {
-            let at = match &left.thing {
-                Thing::Path(at) => at.as_told(),
-                Thing::Checkout(at) => at.0.clone(),
-                _ => return None,
-            };
-            let inside = at.strip_prefix(&dir.0).ok()?.components();
-            let inside: Vec<_> = inside
-                .map(|part| part.as_os_str().to_string_lossy())
-                .collect();
-            // Only what is shown and not done still lacks anything.
-            let mut lack = self.of_submodules.iter();
-            let why = match lack.find(|it| it.follows && it.at.0 == at) {
-                Some(it) => format!("its commit {} would be fetched first", it.commit.short()),
-                None => left.why.replace('\n', "\n    "),
-            };
-            Some(match inside.is_empty() {
-                true => why,
-                false => format!("`{}`: {why}", inside.join("/")),
-            })
-        });
-        stay.collect()
+    fn folder(&self, member: &RepoPath) -> PathBuf {
+        checkout_named(&CheckoutAt(self.root.join(member.as_path()))).0
     }
 
     /// What is open or left, and what to type.
-    pub(super) fn last_lines(&self, root: &Path, by: &dyn WorksOut) -> String {
+    pub(super) fn last_lines(
+        &self,
+        root: &Path,
+        by: &dyn WorksOut,
+        look: Option<String>,
+    ) -> String {
         let (mut asking, mut left) = (Vec::new(), Vec::new());
         // The folders of members the project no longer lists, and what removes each.
         let (mut stay, mut removes) = (Vec::new(), Vec::new());
@@ -268,6 +316,7 @@ impl Seen {
             1 => said += &format!("{gap}One repo is left as it was: {}.", left[0]),
             n => said += &format!("{gap}{n} repos are left as they were: {}.", listed(&left)),
         }
+        said.extend(look.map(|look| format!("{gap}{look}")));
         if !stay.is_empty() {
             let (are, it) = match stay.len() {
                 1 => ("One folder is".to_owned(), "it"),
@@ -290,6 +339,48 @@ mod tests {
 
     fn id(n: usize) -> CommitId {
         CommitId::parse(&format!("{n:040}")).unwrap()
+    }
+
+    #[test]
+    fn what_stays_is_said_with_the_repo_it_is_in_and_what_is_in_none_below_them_all() {
+        let stays = |at: Option<&str>, why: &str| Stays {
+            at: at.map(PathBuf::from),
+            named: format!("the {why}"),
+            why: format!("{why}\nline"),
+        };
+        let all = [
+            stays(Some("/w/lib/sub/in"), "inner"),
+            stays(Some("/w/lib/f"), "file"),
+            stays(Some("/w/library"), "neighbor"),
+            stays(None, "ref"),
+        ];
+        let repos = ["lib", "lib/sub", "app"];
+        let repos = repos.map(|repo| (repo.to_owned(), Path::new("/w").join(repo)));
+        let of = |stays: &[&Stays]| {
+            let beside = Beside {
+                stays,
+                repos: &repos,
+            };
+            let under = repos.iter().map(|(_, dir)| beside.of(dir));
+            (
+                under.collect::<Vec<_>>(),
+                beside.below(),
+                beside.last_word(),
+            )
+        };
+
+        let (under, below, last) = of(&all.iter().collect::<Vec<_>>());
+
+        let of_lib = vec!["`f`: file\n    line".to_owned()];
+        let of_sub = vec!["`in`: inner\n    line".to_owned()];
+        assert_eq!(under, [of_lib, of_sub, Vec::new()]);
+        let lines = ["the neighbor: neighbor\n    line", "the ref: ref\n    line"];
+        assert_eq!(below, lines);
+        let look = "4 things need a look: lib, lib/sub, the neighbor and the ref.";
+        assert_eq!(last.as_deref(), Some(look));
+        let (_, _, last) = of(&all[1..2].iter().collect::<Vec<_>>());
+        assert_eq!(last.as_deref(), Some("One thing needs a look: lib."));
+        assert_eq!(of(&[]).2, None);
     }
 
     #[test]

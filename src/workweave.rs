@@ -1035,6 +1035,7 @@ pub(crate) struct Materialized {
     /// What survived in the canonical clone for it, and so what was done.
     pub(crate) relink: Relink,
     pub(crate) branch: Option<RawRefName>,
+    pub(crate) submodules: crate::share::SubmodulePopulation,
 }
 
 /// How [`materialize_member`] gave a workweave its member's worktree, decided
@@ -1131,8 +1132,10 @@ pub(crate) fn materialize_member(
     let made = |at, files, relink, branch| {
         crate::settle::settle(vcs, &dest, role)?;
         let recurse = recurse_submodules;
-        populate_member_submodules(vcs, views, &dest, repo_path, role, recurse, "rwv: ");
+        let submodules =
+            populate_member_submodules(vcs, views, &dest, repo_path, role, recurse, "rwv: ");
         Ok(Materialized {
+            submodules,
             at,
             files,
             relink,
