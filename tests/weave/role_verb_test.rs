@@ -412,6 +412,7 @@ fn an_unchanged_owned_role_makes_a_shared_read_only_file_a_private_writable_copy
 
 /// A member whose tracked files are all of one write bit but one: the others
 /// read-only, or that one alone.
+#[cfg(unix)]
 fn with_one_file_the_other_way(beta: &Path, others_read_only: bool) {
     let files = tracked_regular_files(beta);
     let (one, others) = files.split_first().unwrap();
