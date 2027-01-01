@@ -1097,15 +1097,12 @@ mod tests {
         let (_dir, weave) = made();
         let c = weave.dir.join("c");
         let is = crate::writer::on_disk::sample::kept(&c, "100644", "its text");
-        let mut named = vec![TreePath::from("gone"), "changed".into(), "stays".into()];
+        let named = ["gone", "changed", "stays"].map(TreePath::from).into_iter();
         #[cfg(unix)]
-        named.extend([
-            TreePath::from("\"quoted\\"),
-            "two\nlines".into(),
-            "ends in\r".into(),
-        ]);
+        let named = named.chain(["\"quoted\\", "two\nlines", "ends in\r"].map(TreePath::from));
         #[cfg(all(unix, not(target_vendor = "apple")))]
-        named.push(TreePath::of_bytes(*b"no text \xff"));
+        let named = named.chain([TreePath::of_bytes(*b"no text \xff")]);
+        let named: Vec<_> = named.collect();
         for path in &named {
             std::fs::write(c.join(path.on_disk().unwrap()), "its text").unwrap();
         }
