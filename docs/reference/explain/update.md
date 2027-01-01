@@ -29,10 +29,11 @@ surfaced by `rwv update --remote` / `rwv push` when they hit the missing
 directory). `doctor --fix` intentionally does not auto-clone; network side
 effects stay behind this explicit verb.
 
-When no project is active, `--project` is not given, and the weave holds
-exactly one project, `update` updates that project and then activates it, as
-`rwv activate` would; with zero or several projects it refuses
-(`no-active-project`) and names `--project`.
+When no project is active and the weave holds exactly one project, `update`
+updates that project and then activates it, as `rwv activate` would, also where
+`--project` names it: so a clone that was cut short goes on. With zero or
+several projects it refuses (`no-active-project`) unless `--project` names one,
+which is then updated and not activated.
 
 A member the project and the project the weave root presents both list has one
 checkout. `update --project <name>` for a project the weave root does not
@@ -48,20 +49,28 @@ canonical clone lacks a revision the workweave's `rwv.lock` pins, it fetches
 from that clone's remote, and where one is not on disk, it clones it at the
 revision the primary's own `rwv.lock` pins (at the workweave's pin when the
 primary pins none); no branch of theirs moves. It then gives the workweave its
-worktree for every member its `rwv.lock` pins and the workweave lacks —
+worktree for every member it lacks —
 nothing at the slot, or a checkout whose
 worktree link dangles, which keeps its files. A symlink at the slot, a full clone or a
 checkout of another clone is named and left as it is, with nothing written behind it;
 once you have moved it out, `rwv update` makes the checkout. An `owned` or `fork` member's
-worktree goes on the workweave's own branch at its own tip where that branch
-survives, and on that branch created at the pinned revision where it does not;
-a `dependency` or `reference` member's goes detached at the pinned revision, and
-carries no branch of the workweave's. It then aligns the workweave's members as
+worktree goes on the branch the workweave is on, at its own tip where the clone has
+that branch, and on that branch created at the pinned revision where it does not;
+a `dependency` or `reference` member's goes detached at the pinned revision where
+another checkout is on its declared branch, and
+carries no branch of the workweave's. A member with no pin starts at the tip of its
+declared branch as last fetched, and is reported as `pin` `none`. It then aligns the workweave's members as
 in the weave root. It does not write the workweave's `rwv.lock`, which records
 the workweave's own worktrees; `rwv lock` does. It is the repair `rwv doctor` names
 for a `workweave-drift` finding whose canonical clone does not hold the pinned
 revision or is not on disk; one whose canonical clone holds what the worktree
 needs, `rwv doctor --fix` gives back without the network.
+
+The members go where they belong together: an `update` that is killed leaves all of
+them where they were or all where they go, and the next `rwv` command says which. A
+clone that is missing comes before that, each by itself, so those that came stay. What
+one member lacks keeps none of the others: it is named with why, the others move, and
+the run exits 3.
 
 ### What happens to a clone that is already present
 
@@ -81,7 +90,7 @@ update` or `rwv switch` left cut short by a kill is finished first.
 The declared branch is found in the order the clone offers it: a local branch
 with a same-named upstream is used; one with no upstream whose name a remote
 has is given that upstream first; one taking in from a branch of another name
-refuses (`push-branch` `foreign upstream`); a branch only a remote has is
+keeps the member where it is (`push-branch` `foreign upstream`); a branch only a remote has is
 created from that remote, at the pin when the remote's branch reaches it and at
 the remote's tip otherwise; a declared branch found nowhere is left alone and
 the member is reported.
@@ -100,7 +109,8 @@ leaves it.
 ### Which clones move
 
 A clone moves by the VCS's branch switch, which keeps the commits of the branch
-it leaves on that branch. It moves when it is clean and not stopped in an
+it leaves on that branch. An edit or a new file that the move does not touch goes
+along; one in its way keeps the clone where it is. It moves when it is not stopped in an
 operation, and:
 
 - it is on the branch the workspace last aligned its members for, by the
@@ -114,10 +124,10 @@ operation, and:
 
 Any other clone stays where it is and is reported on the `alignment` axis with
 the commits that moving it would leave on no other ref, and the choices that
-keep them. So is a clone with uncommitted changes (`edits`) or one stopped
-mid-rebase, mid-merge, mid-cherry-pick or mid-bisect. `update` exits 0 for
-these, and prints no failure for a clone it merely reports. A clone whose
-branch takes in from a branch of another name is a failure of that repo.
+keep them. So is a clone with an edit in the way (`edits`) or one stopped
+mid-rebase, mid-merge, mid-cherry-pick or mid-bisect that would have to move, and one
+whose branch takes in from a branch of another name. `update` exits 3 for
+these; once nothing is in the way, the same command takes the member along.
 
 Three more states are reported, not refused, and `update` exits 0 for them:
 
@@ -125,14 +135,15 @@ Three more states are reported, not refused, and `update` exits 0 for them:
   member's declared branch nor its upstream reaches, so the checkout sits
   detached at the pin.
 - `alignment` `unaligned`: the lock has no entry for the member and its
-  expected branch is found nowhere, so it stays where it is and its pin stays
-  out of the lock.
+  expected branch is found nowhere, so its checkout stays where it is and its pin
+  stays out of the lock.
 - `alignment` `project unaligned`: the workspace has no record of the branch it
   last aligned its members for, or that branch is gone. `update` records it
   (see below).
 
-After an update that aligned every member, the workspace records the branch it
-aligned for, the entries it aligned it by and the branch's record. A record
+After an update, the workspace records the branch it
+aligned for, also where a member stayed for an edit or for its commits, but not where
+one has no checkout or could not be read. It records the entries it aligned it by and the branch's record. A record
 that differs from the one the workspace last saw, and that this workspace did
 not write, is reported first as `target` `record changed`, with the old and the
 new value; a run that stores state accepts it, printing the report once without
@@ -163,7 +174,8 @@ nested ones included, and a commit a checkout records that the canonical clone's
 copy lacks is fetched into that copy without moving its checkout. A member whose
 manifest entry says `recurse-submodules = false` is left alone, and so is a
 submodule git's `submodule.<name>.update = none` declines. A submodule that
-cannot be fetched is a warning, not a failure.
+cannot be fetched is a warning. One that stays where it stands, because a person is at
+work in it or the move would leave commits without a name, is named, and the run exits 3.
 
 Run in a workweave, `update` also checks out the empty submodules of the
 workweave's members from the canonical clone's copies, after fetching into them
@@ -466,17 +478,20 @@ https://raw.githubusercontent.com/cwalv/repoweave/v0.28.4/docs/reference/schemas
 
 - `0` — every repo was aligned (or, with `--remote`, advanced and the lock
   written), or no changes were needed.
-- `3` — a member was left at a pin its clone lacks and its remote did not give; the
-  other members are aligned, and it is listed (`judged`). In a workweave, also where a
+- `3` — a member was left where it is, and the other members are aligned: for an edit
+  or a new file in its way, for commits no other ref has, for an operation stopped in
+  it, for a clone or a pin its remote did not give, or for a submodule or a
+  `post-checkout` hook that did not go along. It is listed in `judged`, or as `failed` in
+  `outcomes` with why. In a workweave, also where a
   member stays without its checkout, because a link, a full clone or a checkout of
   another clone stands in its place, or its clone's record of a deleted one is locked,
-  holds a stopped operation or does not read; the output says what ends that, and
-  the other members are aligned. With `--remote`: the lock
+  holds a stopped operation or does not read; the output says what ends that. With `--remote`: the lock
   is written, and a member was left where it stands for what is in its way, or a pin
   a person set was left at another commit than its checkout's.
-- non-zero — workspace could not be resolved, manifest parse failure, or one or
-  more repos failed (with `--remote` the lock is then not written). Under
-  `--json` the envelope is emitted before exit even on failure.
+- `1` — nothing moved: the workspace could not be resolved, `rwv.toml` or `rwv.lock`
+  does not parse, the project folder is no repository, or the project's checkout can't
+  be aligned. With `--remote`, also where one or more repos failed: the lock is then not
+  written, and under `--json` the envelope is emitted before exit.
 
 ## Examples
 
