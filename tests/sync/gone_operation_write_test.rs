@@ -4,8 +4,9 @@
 //! writes with it; and a write whose operation stands in any workspace is
 //! left to that operation.
 //!
-//! The fixture is a primary weave of one member and two workweaves, with `s1`
-//! and `main` each one commit past the lock in the member and the project.
+//! The fixture is a primary weave of one member and two workweaves, with `main`
+//! one commit past `s1` in the member and the project, and `s1` with a commit of
+//! its own in the one repo its sync rebases.
 #![cfg(feature = "test-pause")]
 
 use std::path::{Path, PathBuf};
@@ -44,7 +45,7 @@ fn head(repo: &Path) -> String {
     common::git_in(repo, &["rev-parse", "HEAD"])
 }
 
-fn weave() -> Weave {
+fn weave(of: fn(&Path) -> PathBuf) -> Weave {
     let tmp = common::tempdir().unwrap();
     let upstream = tmp.path().join("upstream/owner/lib");
     std::fs::create_dir_all(&upstream).unwrap();
@@ -86,8 +87,7 @@ fn weave() -> Weave {
             .join(format!("{PROJECT}--{name}"))
     };
     let (s1, s2) = (seat("s1"), seat("s2"));
-    commit_file(&lib(&s1), "own.txt", "own\n");
-    commit_file(&project(&s1), "note.txt", "note\n");
+    commit_file(&of(&s1), "own.txt", "own\n");
     commit_file(&lib_dir, "ahead.txt", "ahead\n");
     succeed(&["lock", "--commit"], &primary);
     Weave {
@@ -108,20 +108,13 @@ impl Weave {
     fn sync_killed_in(&self, repo: &Path) {
         let mut sync = common::rwv_std();
         sync.arg("sync").current_dir(&self.s1);
-        for n in 0.. {
-            let pause = self._tmp.path().join(format!("pause-{n}"));
-            let held = common::pause::Paused::spawn(sync, "integrate-marked", &pause)
-                .unwrap_or_else(|e| panic!("the sync marks its rebase: {e}"));
-            let pid = held.pid();
-            held.kill();
-            common::wait_until_gone(pid);
-            if marker(repo).exists() {
-                break;
-            }
-            sync = common::rwv_std();
-            sync.args(["sync", "--continue"]).current_dir(&self.s1);
-            assert!(n < 3, "no rebase of {} is marked", repo.display());
-        }
+        let pause = self._tmp.path().join("pause");
+        let held = common::pause::Paused::spawn(sync, "integrate-marked", &pause)
+            .unwrap_or_else(|e| panic!("the sync marks its rebase: {e}"));
+        let pid = held.pid();
+        held.kill();
+        common::wait_until_gone(pid);
+        assert!(marker(repo).exists(), "{} is not marked", repo.display());
         std::fs::write(repo.join("mine.txt"), "mine\n").unwrap();
     }
 }
@@ -170,9 +163,9 @@ fn goes_through(w: &Weave, args: &[&str]) {
 
 #[test]
 fn status_and_doctor_print_the_line_that_ends_a_gone_syncs_write() {
-    for of in [lib, project] {
+    for of in [lib, project] as [fn(&Path) -> PathBuf; 2] {
         for verb in [&["status"][..], &["doctor"]] {
-            let w = weave();
+            let w = weave(of);
             let repo = of(&w.s1);
             w.sync_killed_in(&repo);
             std::fs::remove_file(w.record()).unwrap();
@@ -185,7 +178,7 @@ fn status_and_doctor_print_the_line_that_ends_a_gone_syncs_write() {
 
 #[test]
 fn the_line_printed_in_the_primary_names_the_workweave_and_works_from_there() {
-    let w = weave();
+    let w = weave(lib);
     let repo = lib(&w.s1);
     w.sync_killed_in(&repo);
     std::fs::remove_file(w.record()).unwrap();
@@ -197,9 +190,9 @@ fn the_line_printed_in_the_primary_names_the_workweave_and_works_from_there() {
 
 #[test]
 fn a_sync_and_its_abort_print_the_line_that_ends_a_gone_syncs_write() {
-    for of in [lib, project] {
+    for of in [lib, project] as [fn(&Path) -> PathBuf; 2] {
         for then in [&["sync", "--continue"][..], &["abort"]] {
-            let w = weave();
+            let w = weave(of);
             let repo = of(&w.s1);
             w.sync_killed_in(&repo);
             std::fs::remove_file(w.record()).unwrap();
@@ -220,7 +213,7 @@ fn a_sync_and_its_abort_print_the_line_that_ends_a_gone_syncs_write() {
 /// there, so the abort of that sync names the line that doesn't.
 #[test]
 fn an_abort_over_a_keyless_commit_prints_a_line_that_runs_beside_the_operation() {
-    let w = weave();
+    let w = weave(project);
     let repo = project(&w.s1);
     std::fs::write(repo.join("mine.txt"), "mine\n").unwrap();
     let manifest = std::fs::read_to_string(repo.join("rwv.toml")).unwrap();
@@ -242,9 +235,9 @@ fn the_discard_of_a_record_ends_the_writes_of_its_operation() {
         record.to_string()
     };
     let damaged = |_: &str| "{ not json".to_owned();
-    for of in [lib, project] {
+    for of in [lib, project] as [fn(&Path) -> PathBuf; 2] {
         for unreadable in [&of_another_schema as &dyn Fn(&str) -> String, &damaged] {
-            let w = weave();
+            let w = weave(of);
             let repo = of(&w.s1);
             w.sync_killed_in(&repo);
             let text = std::fs::read_to_string(w.record()).unwrap();
@@ -262,15 +255,16 @@ fn the_discard_of_a_record_ends_the_writes_of_its_operation() {
 /// there: the write is left each time, and ended once the record is gone.
 #[test]
 fn a_write_whose_operation_may_stand_in_any_workspace_is_left_to_it() {
-    let w = weave();
+    let w = weave(lib);
     let repo = lib(&w.s1);
     w.sync_killed_in(&repo);
     let text = std::fs::read_to_string(w.record()).unwrap();
     let stands = w.s2.join(".rwv-op");
     std::fs::rename(w.record(), &stands).unwrap();
-    let all = ["doctor", "--fix", "--all", "--abandon-interrupted"];
+    let here = ["doctor", "--fix", "--abandon-interrupted"];
+    let all = [&here[..], &["--all"]].concat();
     let left = |names: &str| {
-        for (args, dir) in [(&["status"][..], &w.s1), (&all, &w.primary), (&all, &w.s1)] {
+        for (args, dir) in [(&["status"][..], &w.s1), (&all, &w.primary), (&here, &w.s1)] {
             let said = describe(&run(args, dir));
             assert!(marker(&repo).exists(), "{args:?} ended it: {said}");
             assert!(said.contains(names), "{names} in {args:?}: {said}");
