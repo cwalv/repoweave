@@ -7,7 +7,6 @@ use super::{
     clones, folder_of, linked, Between, Bytes, Change, Content, LeadsTo, Left, OfCheckout, OfFile,
     OfPart,
 };
-use crate::address;
 use crate::tree_path::TreePath;
 use crate::vcs::{CommitId, OnCommit, Place, Places, Stages};
 use crate::whose::change::{CheckoutAt, ConfigAt, RefAt};
