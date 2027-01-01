@@ -802,6 +802,12 @@ pub const OP_LEASE: &str = ".rwv-op-held";
 /// What shuts 0.28.4 and earlier out of a workspace: the name of their lease.
 pub const SHUT_OUT: &str = ".rwv-op-lease";
 
+/// What `rwv init` and `rwv workweave create` lay at the root of a workspace, for one
+/// made by hand.
+pub fn shut_earlier_rwv_out(root: &std::path::Path) {
+    std::fs::write(root.join(SHUT_OUT), "{\"schema\": 2}\n").unwrap();
+}
+
 /// The `.gitattributes` text assigning `rwv.lock` the lock merge driver.
 pub const LOCK_DRIVER_ATTRIBUTE: &str = "rwv.lock merge=rwv-lock\n";
 
@@ -934,8 +940,7 @@ pub fn record_trunk(project_dir: &std::path::Path) {
     set_up_lock_driver_committed(project_dir);
     let mut above = project_dir.ancestors();
     if above.any(|dir| dir.file_name().is_some_and(|name| name == "projects")) {
-        let root = above.next().expect("a folder holds projects/");
-        std::fs::write(root.join(SHUT_OUT), "{\"schema\": 2}\n").unwrap();
+        shut_earlier_rwv_out(above.next().expect("a folder holds projects/"));
     }
     let name = project_dir
         .file_name()

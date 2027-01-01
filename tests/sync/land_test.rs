@@ -134,6 +134,7 @@ fn make_shared_workspaces(parent: &Path) -> (Workspace, Workspace, String) {
     );
     common::record_feature(&primary_project, "ww/project", "main");
     std::fs::write(ww.join(".rwv-active"), "web-app\n").unwrap();
+    common::shut_earlier_rwv_out(&ww);
 
     (
         Workspace {
