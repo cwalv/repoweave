@@ -188,11 +188,7 @@ pub fn run_clone(
     if init_manifest.is_some() {
         crate::init::judge_commit_identity(vcs, CommitIn::NewRepo)?;
     }
-    let cloning = format!("rwv clone: cloning project '{name}'");
-    match output {
-        OutputMode::Json => eprintln!("{cloning}"),
-        OutputMode::Text => outln!("{cloning}"),
-    }
+    output.say(&format!("rwv clone: cloning project '{name}'"));
 
     let aside = Brought::beside(&project_dir)
         .with_context(|| format!("failed to make a folder beside {}", project_dir.display()))?;
@@ -365,11 +361,10 @@ fn brings_members(
     let writes = Mutex::new(());
     let came = run_in_parallel(&covered, jobs, |_, (path, entry)| {
         let says = |line: &str| match output {
-            OutputMode::Json => eprintln!("{line}"),
             OutputMode::Text if jobs > 1 => {
                 Reporter::parallel(path.to_string(), &writes).out(line);
             }
-            OutputMode::Text => outln!("{line}"),
+            _ => output.say(line),
         };
         let place = root.join(path.as_path());
         let pin = lock.as_ref().and_then(|lock| lock.get_entry(path));
