@@ -334,16 +334,12 @@ fn nothing_of_an_ignored_file_gets_into_the_projects_store() {
 }
 
 #[cfg(unix)]
-#[cfg(unix)]
 #[test]
 fn what_the_plan_of_a_lock_leaves_is_named_and_the_run_ends_with_3() {
     let w = two_members();
     let lib = member(&w, LIB);
     commit_in(&lib, "closed.txt");
-    let closed = lib.join("closed.txt");
-    let mut may = std::fs::metadata(&closed).unwrap().permissions();
-    may.set_readonly(true);
-    std::fs::set_permissions(&closed, may).unwrap();
+    std::fs::write(lib.join("closed.txt"), "edited").unwrap();
     let (before, from) = before_lib_and_from_it(&w);
     let changed = before + &from.replacen("role = \"owned\"", "role = \"reference\"", 1);
     std::fs::write(project(&w).join("rwv.toml"), changed).unwrap();
@@ -352,7 +348,7 @@ fn what_the_plan_of_a_lock_leaves_is_named_and_the_run_ends_with_3() {
 
     let said = common::cli::describe(&out);
     assert_eq!(out.status.code(), Some(3), "{said}");
-    assert!(said.contains("left as it stands"), "{said}");
+    assert!(said.contains("edited, and so not made read-only"), "{said}");
     assert!(said.contains("closed.txt"), "{said}");
     let committed = git_in(project(&w), &["show", "HEAD:rwv.toml"]);
     assert!(committed.contains("role = \"reference\""), "{committed}");

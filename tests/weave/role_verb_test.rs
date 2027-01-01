@@ -410,18 +410,21 @@ fn an_unchanged_owned_role_makes_a_shared_read_only_file_a_private_writable_copy
     );
 }
 
-/// A member whose tracked files are all of one write bit but one.
-#[cfg(unix)]
+/// A member whose tracked files are all of one write bit but one: the others
+/// read-only, or that one alone.
 fn with_one_file_the_other_way(beta: &Path, others_read_only: bool) {
-    use std::os::unix::fs::PermissionsExt;
     let files = tracked_regular_files(beta);
     let (one, others) = files.split_first().unwrap();
     assert!(!others.is_empty(), "fixture: a member of two files or more");
-    let mode =
-        |read_only: bool| std::fs::Permissions::from_mode(if read_only { 0o444 } else { 0o644 });
-    std::fs::set_permissions(one, mode(!others_read_only)).unwrap();
-    for file in others {
-        std::fs::set_permissions(file, mode(others_read_only)).unwrap();
+    let read_only: &[PathBuf] = if others_read_only {
+        others
+    } else {
+        std::slice::from_ref(one)
+    };
+    for file in read_only {
+        let mut may = std::fs::metadata(file).unwrap().permissions();
+        may.set_readonly(true);
+        std::fs::set_permissions(file, may).unwrap();
     }
 }
 
