@@ -12,7 +12,7 @@
 //! deleted is moved on to `going/`, whole, so what a kill leaves there is nobody's.
 
 use super::disk;
-use super::effects::Effects;
+use super::effects::Makes;
 use super::entry::is_id;
 use super::Stands;
 use crate::plan::snapshot::content_at;
@@ -253,14 +253,14 @@ impl<'s, S: Side> Swap<'s, S> {
         })
     }
 
-    pub(super) fn on(&self, effects: &Effects<'_>) -> Result<(), String> {
+    pub(super) fn on(&self, effects: &impl Makes) -> Result<(), String> {
         if let Some((from, to)) = self.over() {
             self.is_still(from)?;
             return self.put_over(effects, to, &self.new);
         }
         if let Some(from) = self.from {
             if !self.lies(&self.old)? {
-                self.take(effects, from, &self.old)?;
+                self.take(effects, &self.old)?;
             }
             self.is_as_taken(effects, from, &self.old)?;
         }
@@ -273,14 +273,14 @@ impl<'s, S: Side> Swap<'s, S> {
     }
 
     /// Where one is moved over the other, `old/` is to have what stood by then.
-    pub(super) fn back(&self, effects: &Effects<'_>) -> Result<(), String> {
+    pub(super) fn back(&self, effects: &impl Makes) -> Result<(), String> {
         if let Some((from, to)) = self.over() {
             self.is_still(to)?;
             return self.put_over(effects, from, &self.old);
         }
         if let Some(to) = self.to {
             if !self.lies(&self.new)? {
-                self.take(effects, to, &self.new)?;
+                self.take(effects, &self.new)?;
             }
             self.is_as_taken(effects, to, &self.new)?;
         }
@@ -298,7 +298,7 @@ impl<'s, S: Side> Swap<'s, S> {
         }
     }
 
-    fn put_over(&self, effects: &Effects<'_>, side: &S, aside: &Path) -> Result<(), String> {
+    fn put_over(&self, effects: &impl Makes, side: &S, aside: &Path) -> Result<(), String> {
         if !side.stands_at(aside)? {
             return Err(format!("what is to stand isn't at {}", aside.display()));
         }
@@ -309,19 +309,25 @@ impl<'s, S: Side> Swap<'s, S> {
             .map_err(|e| format!("{e:#}"))
     }
 
-    /// What can be told before is, so that no folder moves for a moment.
-    fn take(&self, effects: &Effects<'_>, side: &S, aside: &Path) -> Result<(), String> {
-        self.is_still(side)?;
+    /// Whether it's still what it was is read once it lies aside, where nobody saves over
+    /// it any more. That it's no folder is told before, so that none moves for a moment.
+    fn take(&self, effects: &impl Makes, aside: &Path) -> Result<(), String> {
+        if !disk::is_file(&self.at).map_err(|e| format!("{e:#}"))? {
+            return Err("it was changed in between".to_owned());
+        }
+        let goes_for_good = self.from.is_none() || self.to.is_none();
         effects
             .make("take what stands aside", |by| match &self.writes {
-                Writes::InCheckout(root) => disk::take_from(by, &self.at, aside, root),
+                Writes::InCheckout(root) if goes_for_good => {
+                    disk::take_from(by, &self.at, aside, root)
+                }
                 _ => disk::take(by, &self.at, aside),
             })
             .map_err(|e| format!("{e:#}"))
     }
 
     /// Whoever wrote between the look and the move finds it in its place again.
-    fn is_as_taken(&self, effects: &Effects<'_>, side: &S, aside: &Path) -> Result<(), String> {
+    fn is_as_taken(&self, effects: &impl Makes, side: &S, aside: &Path) -> Result<(), String> {
         if side.stands_at(aside) == Ok(true) {
             return Ok(());
         }
@@ -332,7 +338,7 @@ impl<'s, S: Side> Swap<'s, S> {
         })
     }
 
-    fn put(&self, effects: &Effects<'_>, aside: &Path, went: Option<&Path>) -> Result<(), String> {
+    fn put(&self, effects: &impl Makes, aside: &Path, went: Option<&Path>) -> Result<(), String> {
         effects.make("put it in its place", |by| match &self.writes {
             Writes::InCheckout(_) => disk::put_into(by, aside, &self.at),
             _ => disk::put(by, aside, &self.at, went),

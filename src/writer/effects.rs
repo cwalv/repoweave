@@ -7,6 +7,24 @@ use std::cell::{Cell, RefCell};
 /// That the change about to be made is numbered.
 pub struct Numbered(());
 
+/// Who has a deed done: [`Effects`] as an effect of its own, a [`Numbered`] as part of
+/// the one that is being made.
+pub(super) trait Makes {
+    fn make<T>(&self, what: &str, deed: impl FnOnce(&Numbered) -> T) -> T;
+}
+
+impl Makes for Numbered {
+    fn make<T>(&self, _: &str, deed: impl FnOnce(&Numbered) -> T) -> T {
+        deed(self)
+    }
+}
+
+impl Makes for Effects<'_> {
+    fn make<T>(&self, what: &str, deed: impl FnOnce(&Numbered) -> T) -> T {
+        Effects::make(self, what, deed)
+    }
+}
+
 /// Whoever looks on as the writer works.
 pub trait Watch {
     /// The effect `n` is about to be made, while the processes `git` hold locks.

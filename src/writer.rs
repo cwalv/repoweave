@@ -67,12 +67,12 @@ use afterwards::{After, AtWork, GoesOn, ToDo};
 use aside::{Aside, Side, Swap};
 use bits::OfRest;
 pub use by_word::{Blocked, ByWord, InTheWay, Kept, Stays, Was};
-use checkouts::{OfIndex, OfPath};
+use checkouts::{beside_each_other, OfIndex, OfPath};
 use clones::{aside_of, aside_of_folders, clone_of};
 pub(crate) use disk::set_write_bit;
 use disk::FileSeen;
 pub(crate) use effects::Watch;
-use effects::{Effects, Numbered};
+use effects::{Effects, Makes, Numbered};
 use entry::{Entries, Entry, Head, HeldByGit, How, Needs, Open, TextToKeep, Unreadable, Who, Why};
 use folders::{aside_of_file, swap};
 use heads::Turn;
@@ -1022,6 +1022,34 @@ fn part_of(change: &Change) -> Option<&OfPart> {
     }
 }
 
+/// Clear what lies aside of `swap`, and answer what stays.
+fn empty<S: Side>(effects: &impl Makes, swap: &Swap<'_, S>, keeps_old: bool) -> Vec<PathBuf> {
+    let clear = |at: &Path| {
+        let _ = effects.make("clear a text aside", |by| disk::clear(by, at));
+    };
+    let is = |side: Option<&S>, at: &Path| side.is_some_and(|it| it.stands_at(at) == Ok(true));
+    let mut stay = Vec::new();
+    if !matches!(disk::is_file(&swap.old), Ok(false)) {
+        // What a kill cut off while it was kept is no whole text.
+        match !keeps_old && (is(swap.from, &swap.old) || swap.over().is_some()) {
+            true => clear(&swap.old),
+            false => stay.push(swap.old.clone()),
+        }
+    }
+    if !matches!(disk::is_file(&swap.new), Ok(false)) {
+        match is(swap.to, &swap.new) || disk::is_one_file(&swap.new, &swap.at) {
+            true => clear(&swap.new),
+            false => {
+                let kept = effects.make("keep a text of somebody's", |by| {
+                    disk::put(by, &swap.new, &swap.old, None)
+                });
+                stay.push(kept.map_or(swap.new.clone(), |()| swap.old.clone()));
+            }
+        }
+    }
+    stay
+}
+
 /// An error where it isn't: that of a file which git doesn't have lies in no entry, and
 /// so nowhere once the folder aside was cleaned away.
 fn its_text_is_there(piece: &Piece, id: &str) -> Result<(), String> {
@@ -1320,17 +1348,24 @@ impl Run<'_, '_> {
         let (mut asides, mut stay) = (BTreeSet::new(), Vec::new());
         let by_word = matches!(&entry.ended, Some(how) if how.way == Way::Neither);
         let to_delete = self.to_delete(entry);
-        for (piece, became) in entry.pieces().iter().zip(became) {
-            let keeps_old = by_word || !keeps && matches!(became, Became::Left(_));
-            let id = entry.id();
+        let (pieces, id) = (entry.pieces(), entry.id());
+        let keeps_old = |became: &Became| by_word || !keeps && matches!(became, Became::Left(_));
+        let of_paths = pieces.iter().zip(became);
+        let of_paths = of_paths.filter_map(|(piece, became)| match piece {
+            Piece::Path(it) if !entry.head.is_elsewhere(&it.at.checkout.0, root) => {
+                Some((it, keeps_old(became)))
+            }
+            _ => None,
+        });
+        stay.extend(self.empty_paths(&of_paths.collect::<Vec<_>>(), id));
+        for (piece, became) in pieces.iter().zip(became) {
             match piece {
                 Piece::File(it) if !entry.head.is_elsewhere(&it.sides.at.path(), root) => {
                     self.clear_folders_of_file(it, id);
-                    self.empty(&swap(it, id), keeps_old, &mut stay);
+                    stay.extend(empty(&self.effects, &swap(it, id), keeps_old(became)));
                     asides.insert(aside_of_file(it, id));
                 }
                 Piece::Path(it) if !entry.head.is_elsewhere(&it.at.checkout.0, root) => {
-                    self.empty(&it.swap(id), keeps_old, &mut stay);
                     asides.insert(Aside::within(&it.at.checkout.0, id));
                 }
                 Piece::Index(it) if !entry.head.is_elsewhere(&it.store().0, root) => {
@@ -1393,27 +1428,21 @@ impl Run<'_, '_> {
         }
     }
 
-    fn empty<S: aside::Side>(&self, swap: &Swap<'_, S>, keeps_old: bool, stay: &mut Vec<PathBuf>) {
-        let is = |side: Option<&S>, at: &Path| side.is_some_and(|it| it.stands_at(at) == Ok(true));
-        // What a kill cut off while it was kept is no whole text.
-        let is_ours = is(swap.from, &swap.old) || swap.over().is_some();
-        if !matches!(disk::is_file(&swap.old), Ok(false)) {
-            match !keeps_old && is_ours {
-                true => drop(self.clear_if_there(&swap.old)),
-                false => stay.push(swap.old.clone()),
-            }
+    /// Each of `paths` with whether what stood there is kept.
+    fn empty_paths(&self, paths: &[(&OfPath, bool)], id: &str) -> Vec<PathBuf> {
+        if self.effects.sees_each() {
+            let one_by_one = paths.iter();
+            return one_by_one
+                .flat_map(|(it, keeps_old)| empty(&self.effects, &it.swap(id), *keeps_old))
+                .collect();
         }
-        if !matches!(disk::is_file(&swap.new), Ok(false)) {
-            match is(swap.to, &swap.new) || disk::is_one_file(&swap.new, &swap.at) {
-                true => drop(self.clear_if_there(&swap.new)),
-                false => {
-                    let kept = self.effects.make("keep a text of somebody's", |by| {
-                        disk::put(by, &swap.new, &swap.old, None)
-                    });
-                    stay.push(kept.map_or(swap.new.clone(), |()| swap.old.clone()));
-                }
-            }
+        if paths.is_empty() {
+            return Vec::new();
         }
+        let stay = self.effects.make("clear the texts aside", |by| {
+            beside_each_other(paths, |(it, keeps_old)| empty(by, &it.swap(id), *keeps_old))
+        });
+        stay.into_iter().flatten().collect()
     }
 
     /// Do `work` with every claim on `looks`, once the entries that stand
@@ -2172,9 +2201,11 @@ impl Run<'_, '_> {
             Way::On => self.end_stops(&stops, told),
             Way::Neither => Ok(()),
             Way::Back => {
-                for (n, piece) in &steps.files {
-                    let back = self.change(piece, &id, false);
-                    told[*n] = back.map_or_else(Became::Left, |()| Became::Written);
+                for run in self.runs_of(&steps.files) {
+                    let back = self.change_all(run, &id, false);
+                    for ((n, _), back) in run.iter().zip(back) {
+                        told[*n] = back.map_or_else(Became::Left, |()| Became::Written);
+                    }
                 }
                 self.take_parts_back(&id, &steps.parts, told);
                 Ok(())
@@ -2289,16 +2320,11 @@ impl Run<'_, '_> {
                     self.lay_what_stood(it, id)?;
                     return swap(it, id).back(&self.effects);
                 }
+                its_text_is_there(piece, id)?;
                 self.bring_folders(&it.sides.at.path(), &aside_of_file(it, id), it.folders)?;
                 swap(it, id).on(&self.effects)
             }
-            Piece::Path(it) => {
-                self.nothing_is_in_the_way(&it.at)?;
-                match on {
-                    true => it.swap(id).on(&self.effects),
-                    false => it.swap(id).back(&self.effects),
-                }
-            }
+            Piece::Path(it) => it.change(self.writer.files, &self.effects, id, on),
             Piece::Index(it) if on => self.index_on(it, id),
             Piece::Index(it) => self.index_back(it, id),
             Piece::Bits(it) if on => self.bring_bits(it, id, it.of.sides.to),
@@ -2312,6 +2338,35 @@ impl Run<'_, '_> {
             Piece::Stop(_) => unreachable!("it goes after all else"),
             Piece::Part(_) => unreachable!("all parts of a file are one writing of it"),
         }
+    }
+
+    /// Those of `files` beside each other that can change side by side. Whoever sees each
+    /// effect has each by itself.
+    fn runs_of<'f>(&self, files: &'f [(usize, Piece)]) -> Vec<&'f [(usize, Piece)]> {
+        let go_together = |(_, one): &(usize, Piece), (_, next): &(usize, Piece)| {
+            let (Piece::Path(one), Piece::Path(next)) = (one, next) else {
+                return false;
+            };
+            !self.effects.sees_each()
+                && one.at.checkout == next.at.checkout
+                && one.comes() == next.comes()
+        };
+        files.chunk_by(go_together).collect()
+    }
+
+    /// Each of `run`, which is one of [`runs_of`](Self::runs_of).
+    fn change_all(&self, run: &[(usize, Piece)], id: &str, on: bool) -> Vec<Result<(), String>> {
+        if let [(_, piece)] = run {
+            return vec![self.change(piece, id, on)];
+        }
+        let paths = run.iter().filter_map(|(_, piece)| match piece {
+            Piece::Path(it) => Some(it),
+            _ => None,
+        });
+        let (paths, files) = (paths.collect::<Vec<_>>(), self.writer.files);
+        self.effects.make("have the files change places", |by| {
+            beside_each_other(&paths, |it| it.change(files, by, id, on))
+        })
     }
 
     /// Before the first ref has moved a file that fails leads back. After it
@@ -2332,15 +2387,18 @@ impl Run<'_, '_> {
         }
         let laid = self.lay_what_is_gone(&doing.entry, files);
         let mut put = Vec::new();
-        for (n, piece) in files {
+        for run in self.runs_of(files) {
             self.unless_stopped(doing, moved)?;
-            let named = |why| format!("{}: {why}", piece.thing());
-            let on = |()| self.change(piece, &id, true).map_err(named);
-            let is_there = |()| its_text_is_there(piece, &id);
-            match laid.clone().and_then(is_there).and_then(on) {
-                Ok(()) => put.push(*n),
-                Err(why) if moved => told[*n] = Became::Left(why),
-                Err(why) => return Err(why),
+            let went = match &laid {
+                Ok(()) => self.change_all(run, &id, true),
+                Err(why) => vec![Err(why.clone()); run.len()],
+            };
+            for ((n, piece), went) in run.iter().zip(went) {
+                match went.map_err(|why| format!("{}: {why}", piece.thing())) {
+                    Ok(()) => put.push(*n),
+                    Err(why) if moved => told[*n] = Became::Left(why),
+                    Err(why) => return Err(why),
+                }
             }
         }
         self.unless_stopped(doing, moved)?;

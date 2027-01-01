@@ -8,11 +8,13 @@
 //! how far the run came.
 
 use super::aside::{Aside, Side, Swap, Writes};
+use super::effects::Makes;
 use super::gits_file::GitsFile;
 use super::{disk, Laid, Run, Stands};
+use crate::parallel;
 use crate::plan::OfCheckout;
 use crate::tree_path::{NoSuchName, TreePath};
-use crate::vcs::{Files, Place, VcsError, WriteBit};
+use crate::vcs::{Files, Place, VcsError, WriteBit, WritesCheckouts};
 use crate::whose::change::{CheckoutAt, PathAt, StoreAt};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -79,6 +81,28 @@ impl OfPath {
         (told(from), told(to))
     }
 
+    /// Whether it stands afterwards, and whether only then. Those of one answer can
+    /// change beside each other: none of them needs room that another makes.
+    pub(super) fn comes(&self) -> (bool, bool) {
+        let [from, to] = &self.sides;
+        (to.is_some(), from.is_none())
+    }
+
+    pub(super) fn change(
+        &self,
+        files: &dyn WritesCheckouts,
+        effects: &impl Makes,
+        id: &str,
+        on: bool,
+    ) -> Result<(), String> {
+        let in_the_way = files.in_the_way(&self.at.checkout, &self.at.path);
+        in_the_way.map_or(Ok(()), Err)?;
+        match on {
+            true => self.swap(id).on(effects),
+            false => self.swap(id).back(effects),
+        }
+    }
+
     pub(super) fn swap(&self, id: &str) -> Swap<'_, Seen> {
         let root = &self.at.checkout.0;
         let name = self.at.name();
@@ -129,13 +153,26 @@ pub(super) fn pieces_of(it: &OfCheckout, on_disk: &OnDisk) -> (Vec<OfPath>, OfIn
         sides: sides.clone(),
     };
     let mut paths: Vec<OfPath> = on_disk.paths.iter().map(path).collect();
-    paths.sort_by_key(|path| path.sides[1].is_some());
+    paths.sort_by_key(OfPath::comes);
     let index = OfIndex {
         of: it.clone(),
         index: on_disk.index.clone(),
         was: on_disk.was.clone(),
     };
     (paths, index)
+}
+
+/// Below this many more a thread costs more than it brings.
+const FILES_FOR_A_THREAD: usize = 32;
+
+/// `work` for each of `files`, in their order, side by side where there are many.
+pub(super) fn beside_each_other<T: Sync, R: Send>(
+    files: &[T],
+    work: impl Fn(&T) -> R + Send + Sync,
+) -> Vec<R> {
+    let jobs = files.len().div_ceil(FILES_FOR_A_THREAD);
+    let jobs = jobs.min(parallel::resolve_jobs(None));
+    parallel::run_in_parallel(files, jobs, |_, file| work(file))
 }
 
 impl Run<'_, '_> {
@@ -222,9 +259,9 @@ impl Run<'_, '_> {
             let index = self.index_of(&it.at)?;
             self.lock(&GitsFile::index(&index, &laid.id))?;
             let new = Aside::within(&it.at.0, &laid.id).new_texts();
-            let mut paths = BTreeMap::new();
-            let from = it.side(0);
-            for (path, to) in it.files() {
+            let (from, files) = (it.side(0), it.files());
+            let files: Vec<_> = files.into_iter().collect();
+            let read = |(path, to): &(TreePath, Option<crate::vcs::OnDisk>)| {
                 let said = |why| format!("{path} in {}: {why}", it.at);
                 let name = path.on_disk().map_err(|why| said(why.to_string()))?;
                 let laid = Seen::at(&new.join(&name)).map_err(said)?;
@@ -233,11 +270,12 @@ impl Run<'_, '_> {
                 }
                 // One that can't be read is the look's to name, and so is one that
                 // stands where none is to.
-                let stood = from[&path].file().is_some();
+                let stood = from[path].file().is_some();
                 let stands = stood.then(|| Seen::at(&it.at.0.join(&name)).unwrap_or(None));
-                let stands = stands.flatten();
-                paths.insert(path, [stands, laid]);
-            }
+                Ok((path.clone(), [stands.flatten(), laid]))
+            };
+            let paths = beside_each_other(&files, read);
+            let paths = paths.into_iter().collect::<Result<_, String>>()?;
             let was = Seen::at(&index)?;
             Ok(OnDisk { index, was, paths })
         };
