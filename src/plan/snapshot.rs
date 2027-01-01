@@ -18,7 +18,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 /// Where a ref stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,9 +210,6 @@ type StoodAs = (Places, Result<Stand, String>);
 
 type OnBranches = Result<Vec<(CheckoutAt, Result<Vec<RawRefName>, String>)>, String>;
 
-/// What is done with an answer that was read beside others.
-type Keeps<'r> = Box<dyn FnOnce(&mut Read) + Send + 'r>;
-
 #[derive(Clone, Default)]
 struct Read {
     tips: Answers<Tip>,
@@ -221,12 +218,14 @@ struct Read {
     parts: Answers<Part>,
     clones: Answers<Whole>,
     checkouts: BTreeMap<StoreAt, OnBranches>,
-    refs: BTreeMap<StoreAt, Option<Rc<ListedRefs>>>,
-    moves: BTreeMap<StoreAt, Vec<(Moves, Rc<Moved>)>>,
-    stood: BTreeMap<CheckoutAt, Rc<StoodAs>>,
+    refs: BTreeMap<StoreAt, Option<Arc<ListedRefs>>>,
+    moves: BTreeMap<StoreAt, Vec<(Moves, Arc<Moved>)>>,
+    stood: BTreeMap<CheckoutAt, Arc<StoodAs>>,
     bits: BTreeMap<CheckoutAt, Result<Bits, String>>,
     linked: BTreeMap<(CheckoutAt, StoreAt, BTreeSet<String>), Result<AtCheckout, String>>,
     kept: BTreeMap<CheckoutAt, Result<Option<String>, String>>,
+    /// Each with its answer, of what has no place of its own here.
+    others: Vec<Relied>,
     midst: BTreeMap<(CheckoutAt, Looks), Result<Midst, String>>,
     submodules: BTreeMap<(CheckoutAt, TreePath), (Option<Tracked>, SubmoduleAt)>,
     /// What the plans before bring paths to.
@@ -244,13 +243,63 @@ pub(crate) struct Fetched {
     pub(crate) failed: Option<String>,
 }
 
+impl Read {
+    /// Take in what was read beside this, from the same on.
+    fn take_in(&mut self, beside: Self) {
+        let Self {
+            tips,
+            in_use,
+            files,
+            parts,
+            clones,
+            checkouts,
+            refs,
+            moves,
+            stood,
+            bits,
+            linked,
+            kept,
+            others,
+            midst,
+            submodules,
+            brought: _,
+        } = beside;
+        self.tips.extend(tips);
+        self.in_use.extend(in_use);
+        self.files.extend(files);
+        self.parts.extend(parts);
+        self.clones.extend(clones);
+        self.checkouts.extend(checkouts);
+        self.refs.extend(refs);
+        for (store, moves) in moves {
+            let known = self.moves.entry(store).or_default();
+            for (of, moved) in moves {
+                if !known.iter().any(|(known, _)| *known == of) {
+                    known.push((of, moved));
+                }
+            }
+        }
+        self.stood.extend(stood);
+        self.bits.extend(bits);
+        self.linked.extend(linked);
+        self.kept.extend(kept);
+        for relied in others {
+            if !self.others.contains(&relied) {
+                self.others.push(relied);
+            }
+        }
+        self.midst.extend(midst);
+        self.submodules.extend(submodules);
+    }
+}
+
 pub struct Snapshot<'w> {
     sources: Sources<'w>,
     read: RefCell<Read>,
     asked: RefCell<Vec<Relied>>,
     /// The texts that what is planned can't be written without.
     to_get: RefCell<ToGet>,
-    fetched: Rc<BTreeMap<StoreAt, Fetched>>,
+    fetched: Arc<BTreeMap<StoreAt, Fetched>>,
     /// What the plans before make so, and the commits they have yet to be
     /// made.
     by_plan: BTreeSet<Thing>,
@@ -430,7 +479,7 @@ impl<'w> Snapshot<'w> {
             read: RefCell::default(),
             asked: RefCell::default(),
             to_get: RefCell::default(),
-            fetched: Rc::default(),
+            fetched: Arc::default(),
             by_plan: BTreeSet::new(),
             clones_by_plan: Vec::new(),
             linked_by_plan: Vec::new(),
@@ -452,7 +501,7 @@ impl<'w> Snapshot<'w> {
             let refs = self.sources.refs;
             let listed = kept.refs.entry(at.store().clone());
             // One ref that can't be read keeps nobody from the others.
-            let listed = listed.or_insert_with(|| refs.listed(at.store()).ok().map(Rc::new));
+            let listed = listed.or_insert_with(|| refs.listed(at.store()).ok().map(Arc::new));
             let read = match listed {
                 Some(listed) if !matches!(at, RefAt::Head { .. }) => refs.stands_among(listed, at),
                 _ => refs.stands(at),
@@ -557,8 +606,8 @@ impl<'w> Snapshot<'w> {
                 return Ok(Moved::clone(moved));
             }
         }
-        let moved = Rc::new(moved()?);
-        let kept = (of, Rc::clone(&moved));
+        let moved = Arc::new(moved()?);
+        let kept = (of, Arc::clone(&moved));
         let mut read = self.read.borrow_mut();
         read.moves.entry(store.clone()).or_default().push(kept);
         Ok(Moved::clone(&moved))
@@ -568,6 +617,29 @@ impl<'w> Snapshot<'w> {
     /// kept.
     pub fn stand(&self, at: &CheckoutAt, store: &StoreAt, paths: &Places) -> Result<Stand, Unread> {
         let at = &checkout_named(at);
+        let (by_plan, asked) = self.by_the_plan_before(at, paths);
+        let known = self.read.borrow().stood.get(at).cloned();
+        let known = known.filter(|known| known.0 == asked);
+        let known = known.unwrap_or_else(|| {
+            let stand = self.sources.files.stand(at, &asked);
+            let stand = Arc::new((asked.clone(), stand.map_err(|e| format!("{e:#}"))));
+            let mut kept = self.read.borrow_mut();
+            kept.stood.insert(at.clone(), Arc::clone(&stand));
+            stand
+        });
+        let stand = known.1.clone();
+        let asked = Relied::Paths(at.clone(), store.clone(), asked, Answer(stand.clone()));
+        self.note(asked);
+        let mut stand = stand.map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(e)))?;
+        stand.differ.extend(by_plan.differ);
+        stand.conflicts.extend(by_plan.conflicts);
+        stand.left_out.extend(by_plan.left_out);
+        Ok(stand)
+    }
+
+    /// How those of `paths` stand that the plan before brings to the checkout at `at`,
+    /// and the others, which are still to be asked about.
+    fn by_the_plan_before(&self, at: &CheckoutAt, paths: &Places) -> (Stand, Places) {
         let read = self.read.borrow();
         let brought = read.brought.get(at);
         let (mut by_plan, mut asked) = (Stand::default(), Places::new());
@@ -589,23 +661,44 @@ impl<'w> Snapshot<'w> {
                 (None, _) => drop(asked.insert(path.clone(), side.clone())),
             }
         }
-        let known = read.stood.get(at).filter(|known| known.0 == asked).cloned();
+        (by_plan, asked)
+    }
+
+    /// Read at once what [`keeps_from_switching`](Self::keeps_from_switching) and
+    /// [`stand`](Self::stand) answer of the checkout at `at`, where neither is known.
+    pub(super) fn reads_to_switch(&self, at: &CheckoutAt, paths: &Places) {
+        let (_, asked) = self.by_the_plan_before(at, paths);
+        let mut read = self.read.borrow_mut();
+        if read.kept.contains_key(at) || read.stood.contains_key(at) {
+            return;
+        }
+        let both = self.sources.files.stand_to_switch(at, &asked);
+        let (keeps, stand) = match both.map_err(|e| format!("{e:#}")) {
+            Ok((keeps, stand)) => (Ok(keeps), stand.map_err(|e| format!("{e:#}"))),
+            Err(why) => (Err(why.clone()), Err(why)),
+        };
+        read.kept.insert(at.clone(), keeps);
+        read.stood.insert(at.clone(), Arc::new((asked, stand)));
+    }
+
+    /// The answer that `of` finds in what was asked, or else what `read` answers.
+    fn known_or<T: Clone>(
+        &self,
+        of: impl Fn(&Relied) -> Option<&Answer<T>>,
+        read: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let known = self.read.borrow().others.iter().find_map(of).cloned();
+        known.map_or_else(read, |Answer(known)| known)
+    }
+
+    /// Have `relied` for [`known_or`](Self::known_or) from then on.
+    fn keep_and_note(&self, relied: Relied) {
+        let mut read = self.read.borrow_mut();
+        if !read.others.contains(&relied) {
+            read.others.push(relied.clone());
+        }
         drop(read);
-        let known = known.unwrap_or_else(|| {
-            let stand = self.sources.files.stand(at, &asked);
-            let stand = Rc::new((asked.clone(), stand.map_err(|e| format!("{e:#}"))));
-            let mut kept = self.read.borrow_mut();
-            kept.stood.insert(at.clone(), Rc::clone(&stand));
-            stand
-        });
-        let stand = known.1.clone();
-        let asked = Relied::Paths(at.clone(), store.clone(), asked, Answer(stand.clone()));
-        self.note(asked);
-        let mut stand = stand.map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(e)))?;
-        stand.differ.extend(by_plan.differ);
-        stand.conflicts.extend(by_plan.conflicts);
-        stand.left_out.extend(by_plan.left_out);
-        Ok(stand)
+        self.note(relied);
     }
 
     /// Those of `paths` that the checkout at `at` leaves out by its rules.
@@ -615,12 +708,21 @@ impl<'w> Snapshot<'w> {
         store: &StoreAt,
         paths: BTreeSet<TreePath>,
     ) -> Result<BTreeSet<TreePath>, Unread> {
-        let left_out = self.sources.files.left_out(at, &paths);
-        let left_out =
-            left_out.map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(format!("{e:#}"))));
-        let answer = noted(&left_out);
-        self.note(Relied::LeftOut(at.clone(), store.clone(), paths, answer));
-        left_out
+        let left_out = self.known_or(
+            |relied| match relied {
+                Relied::LeftOut(of, _, of_them, answer) => {
+                    (of == at && *of_them == paths).then_some(answer)
+                }
+                _ => None,
+            },
+            || {
+                let left_out = self.sources.files.left_out(at, &paths);
+                left_out.map_err(|e| format!("{e:#}"))
+            },
+        );
+        let answer = Answer(left_out.clone());
+        self.keep_and_note(Relied::LeftOut(at.clone(), store.clone(), paths, answer));
+        left_out.map_err(|why| unread::<Stood>(at, WhyUnread::CouldNotRead(why)))
     }
 
     /// What has the checkout at `at` leave `path` out, and how it's taken back.
@@ -635,12 +737,19 @@ impl<'w> Snapshot<'w> {
         at: &CheckoutAt,
         store: &StoreAt,
     ) -> Result<BTreeMap<TreePath, Tracked>, Unread> {
-        let stand = self.sources.files.stand_outside(at);
-        let stand =
-            stand.map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(format!("{e:#}"))));
-        let answer = noted(&stand);
-        self.note(Relied::Outside(at.clone(), store.clone(), answer));
-        stand
+        let stand = self.known_or(
+            |relied| match relied {
+                Relied::Outside(of, _, answer) => (of == at).then_some(answer),
+                _ => None,
+            },
+            || {
+                let stand = self.sources.files.stand_outside(at);
+                stand.map_err(|e| format!("{e:#}"))
+            },
+        );
+        let answer = Answer(stand.clone());
+        self.keep_and_note(Relied::Outside(at.clone(), store.clone(), answer));
+        stand.map_err(|why| unread::<Stood>(at, WhyUnread::CouldNotRead(why)))
     }
 
     /// Those of `paths` that the VCS has in the checkout at `at`, as far as that can be
@@ -826,8 +935,8 @@ impl<'w> Snapshot<'w> {
     }
 
     /// The same with what was `fetched` before it was read.
-    pub(crate) fn once_fetched(self, fetched: &Rc<BTreeMap<StoreAt, Fetched>>) -> Self {
-        let fetched = Rc::clone(fetched);
+    pub(crate) fn once_fetched(self, fetched: &Arc<BTreeMap<StoreAt, Fetched>>) -> Self {
+        let fetched = Arc::clone(fetched);
         Self { fetched, ..self }
     }
 
@@ -840,10 +949,21 @@ impl<'w> Snapshot<'w> {
         if !is_partial {
             return Ok(Lacks::new());
         }
-        let lacks = files.lacks_for(store, wanted);
-        let lacks = lacks.map_err(|e| self.cannot_list(store, &wanted.sides(), &e));
-        self.note(Relied::Texts(store.clone(), wanted.clone(), noted(&lacks)));
-        lacks
+        let lacks = self.known_or(
+            |relied| match relied {
+                Relied::Texts(of, of_them, answer) => {
+                    (of == store && of_them == wanted).then_some(answer)
+                }
+                _ => None,
+            },
+            || {
+                let lacks = files.lacks_for(store, wanted);
+                lacks.map_err(|e| why_unread(&self.cannot_list(store, &wanted.sides(), &e)))
+            },
+        );
+        let answer = Answer(lacks.clone());
+        self.keep_and_note(Relied::Texts(store.clone(), wanted.clone(), answer));
+        lacks.map_err(|why| unread::<Brings>(store, WhyUnread::CouldNotRead(why)))
     }
 
     /// That the files of `sides` can't be listed, for `why`: a clone may lack folders
@@ -1202,7 +1322,7 @@ impl<'w> Snapshot<'w> {
             read: RefCell::new(self.read.borrow().clone()),
             asked: RefCell::default(),
             to_get: RefCell::default(),
-            fetched: Rc::clone(&self.fetched),
+            fetched: Arc::clone(&self.fetched),
             by_plan: self.by_plan.clone(),
             clones_by_plan: self.clones_by_plan.clone(),
             linked_by_plan: self.linked_by_plan.clone(),
@@ -1224,44 +1344,57 @@ impl<'w> Snapshot<'w> {
         self.asked.borrow().iter().cloned().partition(of_the_weave)
     }
 
-    /// Read side by side what [`again`](Self::again) asks a store or a checkout for all
-    /// of `asked`, each once.
-    pub(crate) fn read_ahead<'r>(&'r self, asked: &'r [Relied]) {
-        let Sources { refs, files, .. } = self.sources;
-        let mut stores = BTreeSet::new();
-        let mut reads: Vec<Box<dyn Fn() -> Keeps<'r> + Sync + 'r>> = Vec::new();
-        for relied in asked {
-            match relied {
-                Relied::Tip(at, _) if !matches!(at, RefAt::Head { .. }) => {
-                    let store = at.store();
-                    if stores.insert(store) {
-                        reads.push(Box::new(move || {
-                            let listed = refs.listed(store).ok();
-                            Box::new(move |kept| {
-                                kept.refs.insert(store.clone(), listed.map(Rc::new));
-                            })
-                        }));
-                    }
-                }
-                Relied::Paths(at, _, paths, _) => reads.push(Box::new(move || {
-                    let stand = files.stand(at, paths).map_err(|e| format!("{e:#}"));
-                    Box::new(move |kept| {
-                        kept.stood
-                            .insert(at.clone(), Rc::new((paths.clone(), stand)));
-                    })
-                })),
-                Relied::Kept(at, ..) => reads.push(Box::new(move || {
-                    let keeps = files.keeps_from_switching(at);
-                    let keeps = keeps.map_err(|e| format!("{e:#}"));
-                    Box::new(move |kept| drop(kept.kept.insert(at.clone(), keeps)))
-                })),
-                _ => {}
-            }
+    /// Whether it's known how the checkout at `at` stands.
+    pub(super) fn was_asked_of(&self, at: &CheckoutAt) -> bool {
+        let (at, read) = (checkout_named(at), self.read.borrow());
+        read.stood.contains_key(&at) || read.linked.keys().any(|(of, ..)| *of == at)
+    }
+
+    /// Have `asks` ask each of `all`, those of one store one after the other and the
+    /// stores side by side, so that whoever asks the same here after it finds the answer.
+    pub(super) fn asks_ahead<T: Sync>(
+        &self,
+        all: impl IntoIterator<Item = (StoreAt, T)>,
+        asks: impl Fn(&Snapshot<'_>, &[T]) + Send + Sync,
+    ) {
+        let mut by_store: BTreeMap<StoreAt, Vec<T>> = BTreeMap::new();
+        for (store, one) in all {
+            by_store.entry(store).or_default().push(one);
         }
+        let of_its_own = |all| (Mutex::new(Some(self.asked_anew())), all);
+        let each: Vec<_> = by_store.into_values().map(of_its_own).collect();
         let jobs = crate::parallel::resolve_jobs(None);
-        let keeps = crate::parallel::run_in_parallel(&reads, jobs, |_, read| read());
+        let read = crate::parallel::run_in_parallel(&each, jobs, |_, (asking, all)| {
+            let asking = asking.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let asking = asking.expect("each is taken once");
+            asks(&asking, all);
+            asking.read.into_inner()
+        });
         let mut kept = self.read.borrow_mut();
-        keeps.into_iter().for_each(|keeps| keeps(&mut kept));
+        read.into_iter().for_each(|read| kept.take_in(read));
+    }
+
+    /// Ask side by side what [`again`](Self::again) asks a store or a checkout for
+    /// `asked`.
+    pub(crate) fn read_ahead(&self, asked: &[Relied]) {
+        let of_a_store = asked
+            .iter()
+            .filter_map(|relied| Some((relied.store()?.clone(), relied)));
+        self.asks_ahead(of_a_store, |asking, asked| {
+            for relied in asked {
+                let Relied::Kept(at, ..) = relied else {
+                    continue;
+                };
+                let paths = asked.iter().find_map(|relied| match relied {
+                    Relied::Paths(of, _, paths, _) => (of == at).then_some(paths),
+                    _ => None,
+                });
+                if let Some(paths) = paths {
+                    asking.reads_to_switch(at, paths);
+                }
+            }
+            asked.iter().for_each(|relied| drop(asking.again(relied)));
+        });
     }
 
     /// The answer this gives to what was asked before.
@@ -1401,7 +1534,6 @@ fn mode_at(at: &Path) -> Option<u32> {
 }
 
 impl Relied {
-    /// The store it was asked of, `None` for what lies in none.
     pub(crate) fn bits(&self) -> Option<(&CheckoutAt, &Bits)> {
         match self {
             Self::Bits(at, _, Answer(Ok(bits))) => Some((at, bits)),
@@ -1409,6 +1541,7 @@ impl Relied {
         }
     }
 
+    /// The store it was asked of, `None` for what lies in none.
     pub(crate) fn store(&self) -> Option<&StoreAt> {
         match self {
             Self::Tip(at, _) | Self::InUse(at, _) => Some(at.store()),

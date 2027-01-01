@@ -39,6 +39,9 @@ impl ReadsCheckouts for GitVcs {
             mode: entry.mode,
             id: entry.id,
         };
+        if from == to {
+            return Ok(BTreeMap::new());
+        }
         let changed = changed_between(&store.0, from.as_str(), to.as_str())?;
         let changed = changed.into_iter();
         Ok(changed
@@ -214,97 +217,26 @@ impl ReadsCheckouts for GitVcs {
     }
 
     fn stand(&self, at: &CheckoutAt, paths: &Places) -> Result<Stand, VcsError> {
-        let mut stand = Stand {
-            closed: is_stopped(&at.0),
-            ..Stand::default()
-        };
-        let mut noted = entries_in(&at.0, None)?;
-        let mut files = FilesOnDisk::new();
-        let mut above = BTreeMap::new();
-        for (path, placed) in paths {
-            let stands = path
-                .on_disk()
-                .is_ok_and(|path| at.0.join(path).symlink_metadata().is_ok());
-            let side = placed.on_disk();
-            let noted = noted.remove(path);
-            let left_out = noted.as_ref().and_then(|noted| noted.left_out.clone());
-            let is_marked = left_out.is_some() && left_out.as_ref() == placed.index();
-            let (is_noted, conflict) = match (noted, placed) {
-                (None, Place::InConflict { .. }) => (false, None),
-                (None, _) => (placed.index().is_none(), None),
-                (Some(noted), Place::InConflict { stages, .. }) => {
-                    (noted.stages.as_ref() == Some(stages), None)
-                }
-                (Some(noted), Place::Committed(Some(_))) if noted.stages.is_some() => {
-                    (true, noted.stages)
-                }
-                (Some(_), Place::LeftOut(_)) => (is_marked, None),
-                (Some(noted), _) => {
-                    let is = placed.index();
-                    (is.is_some() && noted.entry.as_ref() == is, None)
-                }
-            };
-            let is_submodule = placed.is_a_submodules();
-            let makes_room = side.is_none() && !is_submodule && makes_room(&at.0, path, paths);
-            let in_the_way = match placed {
-                Place::Submodule(Some(_)) => None,
-                _ if is_submodule => self.in_a_submodules_way(at, path),
-                _ if makes_room => None,
-                _ => path.on_disk().ok().and_then(|named| {
-                    let file = at.0.join(named);
-                    let folder = file.parent().map(Path::to_path_buf);
-                    let above = above.entry(folder);
-                    let above = above.or_insert_with(|| above_in_the_way(&file, path));
-                    above.clone().or_else(|| is_a_folder(&file))
-                }),
-            };
-            let why = if let Some(why) = in_the_way {
-                why
-            } else if is_marked && stands && !is_submodule {
-                "git is told that it's left out here, and a file stands there".to_owned()
-            } else if is_marked {
-                if !matches!(placed, Place::LeftOut(_)) {
-                    stand.left_out.insert(path.clone());
-                }
-                continue;
-            } else if !is_noted {
-                match placed {
-                    Place::Committed(_) | Place::Submodule(_) => format!(
-                        "it has something staged that isn't committed yet. To look at it: git -C \
-                         {} diff --cached -- {}",
-                        quoted(&at.0),
-                        quoted(Path::new(&path.to_lossy()))
-                    ),
-                    Place::Named(_) => "it isn't staged as the plan has it".to_owned(),
-                    Place::LeftOut(_) => "git no longer leaves it out as it did".to_owned(),
-                    Place::InConflict { .. } => "it's no longer in conflict as it was".to_owned(),
-                }
-            } else if side.is_none() && !is_submodule && stands && !makes_room {
-                "a file that git doesn't track stands there".to_owned()
-            } else {
-                files.extend(side.map(|side| (path.clone(), Some(side))));
-                stand
-                    .conflicts
-                    .extend(conflict.map(|of| (path.clone(), of)));
-                continue;
-            };
-            stand.differ.insert(path.clone(), why);
-        }
-        for path in changed_since(&at.0, &files)? {
-            stand.conflicts.remove(&path);
-            let why = "it was changed or removed".to_owned();
-            stand.differ.insert(path, why);
-        }
-        Ok(stand)
+        let closed = is_stopped(&at.0);
+        self.stand_by(at, paths, closed, entries_in(&at.0, None)?)
     }
 
     fn keeps_from_switching(&self, at: &CheckoutAt) -> Result<Option<String>, VcsError> {
-        if let Some(stopped) = GitVcs::mid_op_state(&at.0) {
-            return Ok(Some(format!("a {} is stopped in it", stopped.operation())));
+        match stopped_in(at) {
+            Some(why) => Ok(Some(why)),
+            None => Ok(in_conflict_in(&entries_in(&at.0, None)?)),
         }
-        let mut noted = entries_in(&at.0, None)?.into_iter();
-        let conflict = noted.find(|(_, noted)| noted.stages.is_some());
-        Ok(conflict.map(|(path, _)| format!("{path} is in conflict in it")))
+    }
+
+    fn stand_to_switch(
+        &self,
+        at: &CheckoutAt,
+        paths: &Places,
+    ) -> Result<(Option<String>, Result<Stand, VcsError>), VcsError> {
+        let (closed, stopped) = (is_stopped(&at.0), stopped_in(at));
+        let noted = entries_in(&at.0, None)?;
+        let keeps = stopped.or_else(|| in_conflict_in(&noted));
+        Ok((keeps, self.stand_by(at, paths, closed, noted)))
     }
 
     fn midst(&self, at: &CheckoutAt, looks: &Looks) -> Result<Midst, VcsError> {
@@ -394,6 +326,99 @@ impl ReadsCheckouts for GitVcs {
     }
 }
 
+impl GitVcs {
+    /// As [`stand`](ReadsCheckouts::stand), of an index that has `noted`.
+    fn stand_by(
+        &self,
+        at: &CheckoutAt,
+        paths: &Places,
+        closed: Option<String>,
+        mut noted: BTreeMap<TreePath, Noted>,
+    ) -> Result<Stand, VcsError> {
+        let mut stand = Stand {
+            closed,
+            ..Stand::default()
+        };
+        let mut files = FilesOnDisk::new();
+        let mut above = BTreeMap::new();
+        for (path, placed) in paths {
+            let stands = path
+                .on_disk()
+                .is_ok_and(|path| at.0.join(path).symlink_metadata().is_ok());
+            let side = placed.on_disk();
+            let noted = noted.remove(path);
+            let left_out = noted.as_ref().and_then(|noted| noted.left_out.clone());
+            let is_marked = left_out.is_some() && left_out.as_ref() == placed.index();
+            let (is_noted, conflict) = match (noted, placed) {
+                (None, Place::InConflict { .. }) => (false, None),
+                (None, _) => (placed.index().is_none(), None),
+                (Some(noted), Place::InConflict { stages, .. }) => {
+                    (noted.stages.as_ref() == Some(stages), None)
+                }
+                (Some(noted), Place::Committed(Some(_))) if noted.stages.is_some() => {
+                    (true, noted.stages)
+                }
+                (Some(_), Place::LeftOut(_)) => (is_marked, None),
+                (Some(noted), _) => {
+                    let is = placed.index();
+                    (is.is_some() && noted.entry.as_ref() == is, None)
+                }
+            };
+            let is_submodule = placed.is_a_submodules();
+            let makes_room = side.is_none() && !is_submodule && makes_room(&at.0, path, paths);
+            let in_the_way = match placed {
+                Place::Submodule(Some(_)) => None,
+                _ if is_submodule => self.in_a_submodules_way(at, path),
+                _ if makes_room => None,
+                _ => path.on_disk().ok().and_then(|named| {
+                    let file = at.0.join(named);
+                    let folder = file.parent().map(Path::to_path_buf);
+                    let above = above.entry(folder);
+                    let above = above.or_insert_with(|| above_in_the_way(&file, path));
+                    above.clone().or_else(|| is_a_folder(&file))
+                }),
+            };
+            let why = if let Some(why) = in_the_way {
+                why
+            } else if is_marked && stands && !is_submodule {
+                "git is told that it's left out here, and a file stands there".to_owned()
+            } else if is_marked {
+                if !matches!(placed, Place::LeftOut(_)) {
+                    stand.left_out.insert(path.clone());
+                }
+                continue;
+            } else if !is_noted {
+                match placed {
+                    Place::Committed(_) | Place::Submodule(_) => format!(
+                        "it has something staged that isn't committed yet. To look at it: git -C \
+                         {} diff --cached -- {}",
+                        quoted(&at.0),
+                        quoted(Path::new(&path.to_lossy()))
+                    ),
+                    Place::Named(_) => "it isn't staged as the plan has it".to_owned(),
+                    Place::LeftOut(_) => "git no longer leaves it out as it did".to_owned(),
+                    Place::InConflict { .. } => "it's no longer in conflict as it was".to_owned(),
+                }
+            } else if side.is_none() && !is_submodule && stands && !makes_room {
+                "a file that git doesn't track stands there".to_owned()
+            } else {
+                files.extend(side.map(|side| (path.clone(), Some(side))));
+                stand
+                    .conflicts
+                    .extend(conflict.map(|of| (path.clone(), of)));
+                continue;
+            };
+            stand.differ.insert(path.clone(), why);
+        }
+        for path in changed_since(&at.0, &files)? {
+            stand.conflicts.remove(&path);
+            let why = "it was changed or removed".to_owned();
+            stand.differ.insert(path, why);
+        }
+        Ok(stand)
+    }
+}
+
 /// Those of `paths` that git `listed`.
 fn listed_among(paths: &BTreeSet<TreePath>, listed: &[u8]) -> BTreeSet<TreePath> {
     let listed = listed.split(|b| *b == 0).map(TreePath::of_bytes);
@@ -458,6 +483,9 @@ impl WritesCheckouts for GitVcs {
         files: &FilesOnDisk,
         folder: &Path,
     ) -> Result<String, VcsError> {
+        if files.is_empty() {
+            return Ok(String::new());
+        }
         let index = OfItsOwn::with(&at.0, files)?;
         let (by_git, to_the_byte) = apart(files);
         let inside = folder.strip_prefix(&at.0).unwrap_or(folder);
@@ -506,6 +534,9 @@ impl WritesCheckouts for GitVcs {
         paths: &Places,
         index: &Path,
     ) -> Result<(), VcsError> {
+        if paths.is_empty() {
+            return Ok(());
+        }
         let marked = entries_in(&at.0, Some(index))?;
         let is_there = |of: &Place| of.index().is_some();
         let marked = marked
@@ -584,6 +615,16 @@ fn has_only(at: &Path, named: &TreePath, goes: &impl Fn(&TreePath) -> bool) -> b
     };
     let entries = std::fs::read_dir(at).and_then(Iterator::collect::<std::io::Result<Vec<_>>>);
     entries.is_ok_and(|entries| !entries.is_empty() && entries.iter().all(goes_too))
+}
+
+fn stopped_in(at: &CheckoutAt) -> Option<String> {
+    let stopped = GitVcs::mid_op_state(&at.0)?;
+    Some(format!("a {} is stopped in it", stopped.operation()))
+}
+
+fn in_conflict_in(noted: &BTreeMap<TreePath, Noted>) -> Option<String> {
+    let conflict = noted.iter().find(|(_, noted)| noted.stages.is_some());
+    conflict.map(|(path, _)| format!("{path} is in conflict in it"))
 }
 
 /// What a person is in the middle of there.

@@ -29,7 +29,7 @@ pub enum On {
 }
 
 impl On {
-    fn store(&self) -> &StoreAt {
+    pub(super) fn store(&self) -> &StoreAt {
         match self {
             Self::New(at, _) | Self::Standing(at) | Self::Forward(at, _) => &at.store,
             Self::None(store, _) => store,
@@ -124,6 +124,10 @@ pub struct Going {
 impl Going {
     pub(super) fn place(&self) -> PathBuf {
         self.at.0.clone()
+    }
+
+    pub(super) fn at_and_store(&self) -> (&CheckoutAt, &StoreAt) {
+        (&self.at, &self.store)
     }
 }
 

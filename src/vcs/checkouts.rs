@@ -335,6 +335,14 @@ pub trait ReadsCheckouts: Sync {
     /// an operation stopped in it, a search too, or a file in conflict anywhere.
     fn keeps_from_switching(&self, at: &CheckoutAt) -> Result<Option<String>, VcsError>;
 
+    /// Both [`keeps_from_switching`](Self::keeps_from_switching) and
+    /// [`stand`](Self::stand), by one reading of the index.
+    fn stand_to_switch(
+        &self,
+        at: &CheckoutAt,
+        paths: &Places,
+    ) -> Result<(Option<String>, Result<Stand, VcsError>), VcsError>;
+
     fn midst(&self, at: &CheckoutAt, looks: &Looks) -> Result<Midst, VcsError>;
 
     /// Whether the branch that `it` began on has, at `tip`, all it was to take in.

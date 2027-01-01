@@ -14,7 +14,7 @@ use std::path::PathBuf;
 /// Reads that write no file, take no lock, ask no remote and start nothing
 /// that stays. What can't be read whole is an error, never an answer with a
 /// part left out.
-pub trait Untouched: super::WholeClones + super::WholeCheckouts {
+pub trait Untouched: super::WholeClones + super::WholeCheckouts + Sync {
     /// What stands at `at`, of which [`checkout_state`](Self::checkout_state) tells
     /// all. It asks the VCS nothing.
     fn stands(&self, at: &CheckoutAt) -> Result<Stands, VcsError>;

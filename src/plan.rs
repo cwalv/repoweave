@@ -63,7 +63,7 @@ impl<T, S> Between<T, S> {
 
 /// What a plan leads refs to: commits that are there, or, as [`Commit`], some
 /// that are made between the plan and the writing.
-pub trait LeadsTo: Clone + Eq + fmt::Debug + fmt::Display + Into<Commit> {
+pub trait LeadsTo: Clone + Eq + Sync + fmt::Debug + fmt::Display + Into<Commit> {
     type ToMake: Clone + Eq + fmt::Debug;
     fn of(commit: Commit) -> Option<Self>;
     fn there(commit: CommitId) -> Self {
@@ -675,7 +675,7 @@ fn submodule<C: LeadsTo>(
         return Ok(stays(why));
     }
     let ends = [head.with(from), head.with(to)];
-    let brought = taken_there(asking, at, head.store(), ends, &Otherwise::default())?;
+    let brought = taken_there(asking, at, head.store(), ends, &Otherwise::default(), false)?;
     Ok(match brought {
         Ok(brought) => OfSubmodule::Comes(OfCheckout {
             bit: it.bit,
@@ -1189,6 +1189,17 @@ enum Asked<C> {
 }
 
 impl<C: LeadsTo> Draft<C> {
+    /// One with nothing in it yet, of a plan after those that `asking` knows of.
+    pub(crate) fn after(asking: &Snapshot<'_>) -> Self {
+        Self {
+            to_make: C::to_make_after(asking.to_make()),
+            leads: Vec::new(),
+            left: Vec::new(),
+            acts: Vec::new(),
+            keep_their_submodules: BTreeSet::new(),
+        }
+    }
+
     pub fn moves(&mut self, at: RefAt, to: Option<C>) {
         self.leads.push(Leads::Ref(at, to));
     }
@@ -1546,14 +1557,7 @@ fn worked_out<C: LeadsTo>(
     planner: &Planner<'_, C>,
     not_back: &mut Vec<NotBack>,
 ) -> Result<Planned<Following<C>>, Unread> {
-    let empty = Draft {
-        to_make: C::to_make_after(asking.to_make()),
-        leads: Vec::new(),
-        left: Vec::new(),
-        acts: Vec::new(),
-        keep_their_submodules: BTreeSet::new(),
-    };
-    let draft = match planner(asking, empty)? {
+    let draft = match planner(asking, Draft::after(asking))? {
         Planned::Plan(draft) => draft,
         Planned::Questions(questions) => return Ok(Planned::Questions(questions)),
         Planned::Lacks(lacks) => return Ok(Planned::Lacks(lacks)),
@@ -1592,6 +1596,7 @@ fn worked_out<C: LeadsTo>(
         .position(|leads| matches!(leads, Leads::Linked(_) | Leads::Switch(..)));
     let first = first.unwrap_or(leads.len());
     leads.splice(first..first, branches);
+    asking.looks_ahead(&leads, &clones);
     let (mut said, mut roots) = (BTreeMap::new(), BTreeSet::new());
     let mut afterwards = Vec::new();
     for leads in leads {
@@ -1992,7 +1997,14 @@ fn brought<C: LeadsTo>(
         Err(why) => return Ok(Err(why)),
     };
     let to = head.with(to.clone());
-    match taken_there(asking, at.clone(), head.store(), [from, to], otherwise)? {
+    match taken_there(
+        asking,
+        at.clone(),
+        head.store(),
+        [from, to],
+        otherwise,
+        false,
+    )? {
         Ok(it) => Ok(Ok(it)),
         Err(why) => Ok(Err(format!("{at}: {why}"))),
     }
@@ -2057,16 +2069,11 @@ fn switched<C: LeadsTo>(
         Ok(commit) => commit,
         Err(why) => return Ok(Err(why)),
     };
-    if !otherwise.leads_back() {
-        if let Some(why) = asking.keeps_from_switching(&at, store)? {
-            return Ok(Err(why));
-        }
-    }
     let ends = [leaves.with(from), to.with(C::there(commit))];
     let left = ends[0].branch.clone();
     let others = others.iter().map(snapshot::checkout_named);
     let others = others.filter_map(|by| Some((by, left.clone()?))).collect();
-    let switched = taken_there(asking, at, store, ends, otherwise)?;
+    let switched = taken_there(asking, at, store, ends, otherwise, true)?;
     Ok(switched.map(|it| OfCheckout { others, ..it }))
 }
 
@@ -2078,6 +2085,7 @@ fn taken_there<C: LeadsTo>(
     store: &StoreAt,
     [from, to]: [OnCommit<C>; 2],
     otherwise: &Otherwise,
+    switches: bool,
 ) -> Result<Result<OfCheckout<C>, String>, Unread> {
     let ends: [Commit; 2] = [&from, &to].map(|on| on.commit.clone().into());
     let mut paths = match asking.places(store, ends.each_ref().map(Commit::files), otherwise)? {
@@ -2097,7 +2105,7 @@ fn taken_there<C: LeadsTo>(
             paths.entry(path).or_insert_with(|| [is.clone(), is]);
         }
     }
-    let paths = match as_they_stand(asking, &at, store, paths, leads_back)? {
+    let paths = match as_they_stand(asking, &at, store, paths, [leads_back, switches])? {
         Ok(paths) => paths,
         Err(why) => return Ok(Err(why)),
     };
@@ -2121,16 +2129,24 @@ fn taken_there<C: LeadsTo>(
 }
 
 /// `paths` as the checkout at `at` has them now, where nothing is in the way of
-/// bringing them on. What is stopped in it is in none that `leads_back` from that.
+/// bringing them on. What is stopped in it is in none that `leads_back` from that, and
+/// whatever else is there is in none that `switches` and doesn't.
 fn as_they_stand(
     asking: &Snapshot<'_>,
     at: &CheckoutAt,
     store: &StoreAt,
     mut paths: BTreeMap<TreePath, [Place; 2]>,
-    leads_back: bool,
+    [leads_back, switches]: [bool; 2],
 ) -> Result<Result<BTreeMap<TreePath, [Place; 2]>, String>, Unread> {
     let from_there = |(path, [from, _]): (&TreePath, &[Place; 2])| (path.clone(), from.clone());
-    let stand = asking.stand(at, store, &paths.iter().map(from_there).collect())?;
+    let places = paths.iter().map(from_there).collect();
+    if switches && !leads_back {
+        asking.reads_to_switch(at, &places);
+        if let Some(why) = asking.keeps_from_switching(at, store)? {
+            return Ok(Err(why));
+        }
+    }
+    let stand = asking.stand(at, store, &places)?;
     for (path, stages) in stand.conflicts {
         if let Some([from, _]) = paths.get_mut(&path) {
             if let Some(file) = from.file().cloned() {
@@ -2232,7 +2248,7 @@ impl OfCheckout<Commit> {
             }
         }
         if !news.is_empty() {
-            match as_they_stand(asking, &at, store, news, ends.is_some())? {
+            match as_they_stand(asking, &at, store, news, [ends.is_some(), false])? {
                 Ok(news) => paths.extend(news),
                 Err(why) => return Ok(Err(format!("{at}: {why}"))),
             }
@@ -2291,6 +2307,43 @@ impl fmt::Display for WhyNot {
 }
 
 impl Snapshot<'_> {
+    /// Ask side by side what a plan that leads checkouts as `draft` does asks of them.
+    /// Each is asked about as in that plan, which finds the answers then.
+    pub(crate) fn asks_ahead_of<C: LeadsTo>(&self, draft: &Draft<C>) {
+        self.looks_ahead(&draft.leads, &[]);
+    }
+
+    fn looks_ahead<C: LeadsTo>(&self, leads: &[Leads<C>], clones: &[Goes]) {
+        let of_a_checkout = leads.iter().filter_map(|leads| {
+            let (at, store) = match leads {
+                Leads::Checkout(at, head, ..) | Leads::Switch(at, head, ..) => (at, head.store()),
+                Leads::Linked(Linking::Makes(new)) => (&new.at, new.on.store()),
+                Leads::Linked(Linking::Takes(goes)) => goes.at_and_store(),
+                _ => return None,
+            };
+            let store = StoreAt(snapshot::folder_named(&store.0));
+            (!self.was_asked_of(at)).then_some((store, leads))
+        });
+        let of_checkouts: Vec<_> = of_a_checkout.collect();
+        if of_checkouts.len() < 2 {
+            return;
+        }
+        self.asks_ahead(of_checkouts, |asking, all| {
+            for leads in all {
+                match leads {
+                    Leads::Checkout(at, head, to, _, otherwise, _) => {
+                        drop(brought(asking, at, head, to, otherwise));
+                    }
+                    Leads::Switch(at, leaves, on, _, otherwise) => {
+                        drop(switched::<C>(asking, at, leaves, on, otherwise));
+                    }
+                    Leads::Linked(linking) => drop(linked::made(asking, linking, clones)),
+                    _ => {}
+                }
+            }
+        });
+    }
+
     /// What a plan of these `calls` alone, all of them for the checkout at `at`,
     /// would come to grief on, `None` where nothing speaks against them. What they
     /// come to beside others only the whole plan can tell. What this asks isn't

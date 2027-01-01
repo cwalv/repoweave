@@ -86,7 +86,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 use stopped::OfStop;
 
@@ -790,13 +790,13 @@ impl<'a> Writer<'a> {
             };
         }
         let (mut moved, mut made) = (false, Made::default());
-        let mut fetched = Rc::default();
+        let mut fetched = Arc::default();
         loop {
             let now = self.snapshot().once_fetched(&fetched);
             let Looked { planned, asked } = plan::looked(&now, planner);
             if let Ok(Planned::Plan(plan)) = &planned {
                 if !plan.to_get().is_empty() {
-                    run.fetch(plan.to_get(), Rc::make_mut(&mut fetched));
+                    run.fetch(plan.to_get(), Arc::make_mut(&mut fetched));
                     if !(self.stopped)() {
                         continue;
                     }

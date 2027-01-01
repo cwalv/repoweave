@@ -511,6 +511,14 @@ impl Moves<'_> {
         }
         came.members.brought = self.leads_the_project(views, (asking, draft), &onto.of_project)?;
         let of = (&aligner, self.project);
+        let mut ahead = Draft::after(asking);
+        for (views, stands) in &stand {
+            stands.moves_in(views, &mut ahead, of);
+        }
+        for (views, lacks) in &lack {
+            let _ = lacks.leads(views, &mut ahead, &aligner, &mut MembersCame::default());
+        }
+        asking.asks_ahead_of(&ahead);
         for (views, stands) in &stand {
             if self.leaves_behind {
                 if let Some(why) = stands.cannot_go(views, asking, of) {

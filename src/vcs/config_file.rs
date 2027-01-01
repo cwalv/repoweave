@@ -6,7 +6,7 @@ use crate::writer::effects::Numbered;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-pub trait ConfigFile {
+pub trait ConfigFile: Sync {
     /// Every value `key` has in `file` itself, in the order they stand, and none
     /// where there is no such file. An error where one stands that no command
     /// writes back.

@@ -85,6 +85,11 @@ impl<F: Fact> Answers<F> {
         self.0.keys()
     }
 
+    /// Take in what `others` have.
+    pub(crate) fn extend(&mut self, others: Self) {
+        self.0.extend(others.0);
+    }
+
     /// Every answer, without those that couldn't be read.
     pub(crate) fn all(&self) -> impl Iterator<Item = &F> {
         self.0.values().flatten()

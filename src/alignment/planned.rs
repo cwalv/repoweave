@@ -19,7 +19,7 @@ use crate::tree_path::TreePath;
 use crate::uncommitted::{DriftReading, JudgedCheckout};
 use crate::vcs::{
     refuse_interrupted, vcs_for, BackupSource, CommitId, EphemeralRefName, On, Operation,
-    RawRefName, ResolvedRevisionId, Stands as StandsThere, Vcs,
+    RawRefName, ResolvedRevisionId, Stands as StandsThere, Vcs, WriteBit,
 };
 use crate::views::Views;
 use crate::whose::change::{BranchAt, CheckoutAt, StoreAt, Thing};
@@ -154,6 +154,32 @@ pub(crate) struct Came {
     pub(crate) brings: Vec<(RepoPath, PathBuf, Role)>,
 }
 
+/// Where a member's checkout goes, from what it's on.
+struct Goes {
+    at: CheckoutAt,
+    leaves: HeadAt,
+    to: CommitId,
+    on: PutOn,
+    bit: WriteBit,
+    otherwise: Otherwise,
+    /// It's there.
+    stays: bool,
+}
+
+impl Goes {
+    fn put_in(&self, draft: &mut Draft<Commit>) {
+        let (at, leaves) = (self.at.clone(), self.leaves.clone());
+        let (bit, otherwise) = (self.bit, self.otherwise.clone());
+        match self.on.head() == self.leaves {
+            true => {
+                let to = Commit::There(self.to.clone());
+                draft.brings_otherwise(at, leaves, to, bit, &[], otherwise);
+            }
+            false => draft.switches_otherwise(at, leaves, self.on.clone(), bit, otherwise),
+        }
+    }
+}
+
 impl Stands {
     /// The member at `dir`, where `plan` says it belongs. A move that an older route
     /// left cut short is ended first.
@@ -270,6 +296,48 @@ impl Stands {
         }
     }
 
+    /// Where its checkout goes, `None` where nothing says that.
+    fn goes(
+        &self,
+        views: &Views,
+        (aligner, project): (&Aligner, &ProjectName),
+    ) -> anyhow::Result<Option<Goes>> {
+        let (member, plan, dir) = (&self.member(), &self.plan, self.dir.as_path());
+        let store = StoreAt(views.store_handle(member.vcs, dir)?.shared_dir().into());
+        let to = Aligner::destination(views, member, plan)?;
+        let to = to.as_ref().map(|to| to.id());
+        let Some((to, on)) = to.and_then(|to| Some((to, put_on(&store, plan, to)?))) else {
+            return Ok(None);
+        };
+        let at = CheckoutAt(dir.to_path_buf());
+        let role = crate::settle::role_held_beside(dir, self.entry.role, Some(project));
+        Ok(Some(Goes {
+            leaves: leads_to(&views.on(member.vcs, dir)?, &at, &store)?,
+            at,
+            to: to.clone(),
+            on,
+            bit: crate::settle::bit_of(role),
+            otherwise: self.room.made(),
+            stays: aligner.is_aligned(views, member, plan)? && !goes_forward(plan),
+        }))
+    }
+
+    /// Have `draft`, which is written nowhere, move its checkout as
+    /// [`leads`](Self::leads) does. Why it can't is that one's to say.
+    pub(crate) fn moves_in(
+        &self,
+        views: &Views,
+        draft: &mut Draft<Commit>,
+        of: (&Aligner, &ProjectName),
+    ) {
+        if Aligner::takes_in_from_another(&self.member(), &self.plan, &self.path).is_none() {
+            let goes = self.goes(views, of).ok().flatten();
+            goes.filter(|goes| !goes.stays)
+                .iter()
+                .for_each(|goes| goes.put_in(draft));
+        }
+    }
+
     /// Have `draft` put the member there, which nothing keeps from it, and note it.
     pub(crate) fn leads(
         &self,
@@ -314,47 +382,33 @@ impl Stands {
             let (note, text) = crate::settle::as_settled(&private_dir, at, role);
             draft.writes(note.for_a_plan(), Some(Content::Text(Bytes(text))));
         };
-        let to = Aligner::destination(views, member, plan)?;
-        let to = to.as_ref().map(|to| to.id());
-        let on = to.and_then(|to| put_on(&store, plan, to));
-        if on.is_some() {
+        let goes = self.goes(views, (aligner, project))?;
+        if goes.is_some() {
             sets_upstream(draft, &store, plan);
         }
-        let is_aligned = aligner.is_aligned(views, member, plan)?;
-        let stays = is_aligned && !goes_forward(plan);
-        let (Some(to), Some(on), false) = (to, on, stays) else {
+        let Some(goes) = goes.filter(|goes| !goes.stays) else {
             is_at
                 .filter(|_| turns)
                 .iter()
                 .for_each(|at| notes(draft, at));
             return Ok(());
         };
-        if let (On::Branch { name, .. }, false) = (&is_on, is_aligned) {
+        if let (On::Branch { name, .. }, false) = (&is_on, aligner.is_aligned(views, member, plan)?)
+        {
             if aligner.is_unexplained(member, name.as_str()) {
                 came.says_of(&self.path, [Says::MovedFrom(name.to_string())]);
             }
         }
-        let leaves = leads_to(&is_on, &at, &store)?;
-        let otherwise = self.room.made();
-        let goes = |draft: &mut Draft<Commit>| {
-            let (at, leaves, otherwise) = (at.clone(), leaves.clone(), otherwise.clone());
-            match on.head() == leaves {
-                true => {
-                    let to = Commit::There(to.clone());
-                    draft.brings_otherwise(at, leaves, to, bit, &[], otherwise);
-                }
-                false => draft.switches_otherwise(at, leaves, on.clone(), bit, otherwise),
-            }
-        };
-        let kept = keeps_alone(views, (asking, draft), vcs, &at, &leaves, &goes)?;
+        let put_in = |draft: &mut Draft<Commit>| goes.put_in(draft);
+        let kept = keeps_alone(views, (asking, draft), vcs, &at, &goes.leaves, &put_in)?;
         came.says_of(&self.path, kept.map(|name| Says::Kept(name.to_string())));
-        goes(draft);
+        goes.put_in(draft);
         came.brought.extend(self.room.brought.clone());
-        if is_at != Some(to) {
+        if is_at != Some(&goes.to) {
             let (path, dir) = (self.path.clone(), self.dir.clone());
             came.brings.push((path, dir, role));
         }
-        notes(draft, to);
+        notes(draft, &goes.to);
         Ok(())
     }
 }
