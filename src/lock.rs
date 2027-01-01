@@ -204,25 +204,83 @@ pub fn write_lock_in<L: serde::Serialize>(
     lock: &L,
     project_dir: &Path,
 ) -> anyhow::Result<bool> {
+    let (is_written, noted) = put_lock(views, lock, project_dir, Put::Published)?;
+    if let Some(noted) = noted {
+        crate::owned_state::wrote_lock(
+            project_dir,
+            &noted.json,
+            &noted.lock,
+            noted.before.as_ref(),
+            noted.committed.as_ref(),
+        )?;
+    }
+    Ok(is_written)
+}
+
+/// [`write_lock_in`] into a folder nobody sees yet, flushing nothing, and
+/// leaving what rwv notes of the lock to the caller's one write of the ledger.
+pub(crate) fn lay_lock_in<L: serde::Serialize>(
+    views: &crate::views::Views,
+    lock: &L,
+    project_dir: &Path,
+) -> anyhow::Result<impl FnOnce(&mut crate::owned_state::OwnTexts)> {
+    let (_, noted) = put_lock(views, lock, project_dir, Put::Laid)?;
+    Ok(move |own: &mut crate::owned_state::OwnTexts| {
+        if let Some(noted) = noted {
+            own.notes_lock(
+                noted.json.as_bytes(),
+                &noted.lock,
+                noted.before.as_ref(),
+                noted.committed.as_ref(),
+            );
+        }
+    })
+}
+
+#[derive(Clone, Copy)]
+enum Put {
+    Published,
+    Laid,
+}
+
+struct LockPut {
+    json: String,
+    lock: LockFile,
+    before: Option<LockFile>,
+    committed: Option<LockFile>,
+}
+
+fn put_lock<L: serde::Serialize>(
+    views: &crate::views::Views,
+    lock: &L,
+    project_dir: &Path,
+    how: Put,
+) -> anyhow::Result<(bool, Option<LockPut>)> {
     let json = render(lock)?;
     let path = LockFile::path_in(project_dir);
     let is_written = !holds(views, project_dir, &json);
     let read = |text: &str| LockFile::from_json_str(text).ok();
     let before = path.read_to_string().ok().and_then(|text| read(&text));
     if is_written {
-        let written = path
-            .publish(json.as_bytes())
-            .with_context(|| format!("failed to write {path}"));
+        let written = match how {
+            Put::Published => path.publish(json.as_bytes()),
+            Put::Laid => path.lay(json.as_bytes()).map_err(Into::into),
+        }
+        .with_context(|| format!("failed to write {path}"));
         views.wrote_files(project_dir);
         written?;
     }
     let Some(lock) = read(&json) else {
-        return Ok(is_written);
+        return Ok((is_written, None));
     };
     let committed = committed_lock(project_vcs().as_ref(), views, project_dir);
-    let (before, committed) = (before.as_ref(), committed.as_ref());
-    crate::owned_state::wrote_lock(project_dir, &json, &lock, before, committed)?;
-    Ok(is_written)
+    let put = LockPut {
+        json,
+        lock,
+        before,
+        committed,
+    };
+    Ok((is_written, Some(put)))
 }
 
 /// Whether the lock of the project at `project_dir` is `text` already. A

@@ -372,6 +372,9 @@ pub(crate) fn judge_commit_identity(
 /// write the skeleton `rwv.toml` and the lock driver's attribute line, author
 /// the integration files the empty manifest implies as `rwv init` does, and
 /// commit those and nothing else. The paths in the commit are given back.
+///
+/// `project_dir` is a folder nobody sees yet: its files are laid there and the ledger
+/// is written without a claim, and nothing is flushed.
 pub(crate) fn make_repo_a_project(
     vcs: &dyn crate::vcs::Vcs,
     views: &crate::views::Views,
@@ -393,8 +396,10 @@ pub(crate) fn make_repo_a_project(
             written.insert(declared.file);
         }
     }
-    crate::activate::author_integration_files(root, name)?;
-    written.insert(write_first_lock(views, root, project_dir, &manifest)?);
+    crate::activate::author_integration_files(root, name, || {
+        lay_first_lock(views, root, project_dir, &manifest)
+    })?;
+    written.insert(PathBuf::from(crate::manifest::LockFile::FILE_NAME));
     written.extend(
         crate::activate::owned_paths(root, name, &manifest)
             .into_iter()
@@ -421,17 +426,16 @@ fn refuse_newer_lock(
     }
 }
 
-/// Write the lock `manifest` implies into `project_dir`, so a new project is
-/// never lockless; the path written, relative to `project_dir`.
-fn write_first_lock(
+/// Lay the lock `manifest` implies into `project_dir`, so a new project is
+/// never lockless, and answer what rwv notes of it.
+fn lay_first_lock(
     views: &crate::views::Views,
     root: &Path,
     project_dir: &Path,
     manifest: &Manifest,
-) -> anyhow::Result<PathBuf> {
+) -> anyhow::Result<impl FnOnce(&mut crate::owned_state::OwnTexts)> {
     let lock = crate::lock::generate_lock(views, manifest, root, None, true)?;
-    crate::lock::write_lock_in(views, &lock, project_dir)?;
-    Ok(PathBuf::from(crate::manifest::LockFile::FILE_NAME))
+    crate::lock::lay_lock_in(views, &lock, project_dir)
 }
 
 /// Commit `written` (relative to `project_dir`) and nothing else, as far as

@@ -152,8 +152,13 @@ pub(crate) fn hooks_have_work(root: &Path, project: &ProjectName) -> bool {
 }
 
 /// Author `project`'s integration files into its own directory and stop: no
-/// surfacing, no install hooks, no selection.
-pub(crate) fn author_integration_files(root: &Path, project: &ProjectName) -> anyhow::Result<()> {
+/// surfacing, no install hooks, no selection. `lay_lock` runs once they are
+/// written, and what it answers is noted with them in one write of the ledger.
+pub(crate) fn author_integration_files<N: FnOnce(&mut crate::owned_state::OwnTexts)>(
+    root: &Path,
+    project: &ProjectName,
+    lay_lock: impl FnOnce() -> anyhow::Result<N>,
+) -> anyhow::Result<()> {
     let manifest_path = project_dir(root, project).join(Manifest::FILE_NAME);
     let manifest = Manifest::from_path(&manifest_path)?;
     let session = WorkspaceSession::new(root);
@@ -166,7 +171,15 @@ pub(crate) fn author_integration_files(root: &Path, project: &ProjectName) -> an
         &detection_cache,
         manifest.workweave.as_ref(),
     );
-    author(&integrations, &manifest, &ctx_base)
+    let vcs = crate::vcs::project_vcs();
+    let files = ProjectFiles::new(vcs.as_ref(), &session, project, &manifest, &manifest);
+    let left = write_what_is_authored(&integrations, &manifest, &ctx_base, &files)?;
+    let note_lock = lay_lock()?;
+    let note_authored = notes::to_note_authored(&files, &left)?;
+    crate::owned_state::edit_own_texts_laid(&files.at().0, |own| {
+        note_authored(own);
+        note_lock(own);
+    })
 }
 
 /// Have the `integrations` named write their part of the files they share with

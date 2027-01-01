@@ -839,13 +839,31 @@ fn write_owned_digests(claim: &LedgerClaim, ledger: &Ledger) -> anyhow::Result<(
     let path = ledger_path(dir);
     path.publish(&text_of(ledger, dir)?)
         .with_context(|| format!("writing owned-digest state {path}"))?;
-    // Best effort — an ignore failure must never fail the stamp itself. Under
-    // the claim, so two rwv processes cannot each append one name and publish
-    // an ignore surface missing the other's.
+    keep_out_of_vcs(dir);
+    Ok(())
+}
+
+/// [`edit_own_texts`] in a folder nobody sees yet: no claim, and nothing flushed.
+pub(crate) fn edit_own_texts_laid(
+    dir: &Path,
+    edit: impl FnOnce(&mut OwnTexts),
+) -> anyhow::Result<()> {
+    let mut ledger = read_ledger(dir)?;
+    edit(&mut ledger.last_wrote);
+    let path = ledger_path(dir);
+    path.lay(&text_of(&ledger, dir)?)
+        .with_context(|| format!("writing owned-digest state {path}"))?;
+    keep_out_of_vcs(dir);
+    Ok(())
+}
+
+fn keep_out_of_vcs(dir: &Path) {
+    // Best effort — an ignore failure must never fail the stamp itself. A
+    // caller with the claim keeps two rwv processes from each appending one
+    // name and publishing an ignore surface missing the other's.
     for name in LEDGER_FILES {
         let _ = workweave_index::ensure_ignored_in_dir(dir, name);
     }
-    Ok(())
 }
 
 /// Record `content`'s digest for `file_name` in `dir`'s state file, creating

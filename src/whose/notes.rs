@@ -65,8 +65,15 @@ pub(crate) fn made_anew(files: &ProjectFiles) -> anyhow::Result<OwnTexts> {
 /// The integrations have just written what they write themselves, but for the
 /// parts that were `left`: what rwv last wrote there is what it was.
 pub(crate) fn authored(files: &ProjectFiles, left: &[PartLeft]) -> anyhow::Result<()> {
-    let note = noting(files, left, files.standing()?, |_| true);
-    edit_own_texts(&files.at().0, note)
+    edit_own_texts(&files.at().0, to_note_authored(files, left)?)
+}
+
+/// What [`authored`] writes down, for a caller that writes it with more.
+pub(crate) fn to_note_authored<'a>(
+    files: &ProjectFiles,
+    left: &'a [PartLeft],
+) -> anyhow::Result<impl FnOnce(&mut OwnTexts) + 'a> {
+    Ok(noting(files, left, files.standing()?, |_| true))
 }
 
 /// What [`authored`] writes down of the files in `texts`, once they hold what
