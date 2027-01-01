@@ -178,7 +178,7 @@ impl Updating<'_> {
             covered.partition(|(member, _)| is_absent(member));
         let is_without_a_commit = |(member, entry): &(&RepoPath, &RepoEntry)| {
             let (vcs, at) = (vcs_for(entry.vcs_type), root.join(member.as_path()));
-            let on = Views::new().on(vcs.as_ref(), &at);
+            let on = views.on(vcs.as_ref(), &at);
             on.is_ok_and(|on| on.commit().is_none())
         };
         let without_a_commit: Vec<_> = present.into_iter().filter(is_without_a_commit).collect();
