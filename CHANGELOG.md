@@ -59,7 +59,7 @@ find . ../.workweaves -maxdepth 6 \( -name .rwv-op-lease -o -name .rwv-owned-dig
 - `rwv restore-point restore`: 3 where it leaves something as it stands (an ignored file that no path names, a file git is told not to compare, a submodule, a repository of yours in the place of a file that had no edit when the restore point was made), with everything else restored and each one named; it was 0.
 - `rwv restore-point restore -- <path>`: 1 over a name that neither the restore point nor the repo has; it was 0, and nothing came back.
 - `rwv switch`: 3 where a member is on a branch with an upstream of another name; it was 1, with the project and the other members moved all the same. 3 where a pin isn't in a member's clone in the primary; it was 0. 3 where a `post-checkout` hook fails, with everything moved; it was 1, with the rest left where it was. 3 where a submodule stays where it stands and its member moves; it was 1 over an edit in the submodule, with nothing moved, and 0 otherwise.
-- `rwv switch` and `rwv pull`: 0 over a changed `Cargo.lock` or another tool's lock file; it was 1, and the output now names the restore point that holds what stood there.
+- `rwv switch`, `rwv pull` and `rwv workweave delete`: 0 over a changed `Cargo.lock` or another tool's lock file; it was 1, and the output now names the restore point that holds what stood there.
 - `rwv sync`, `rwv land` and `rwv pull`: 3 where a dropped member's checkout stays; it was 1. An ignored file, such as `.env`, is enough to keep it now; it was 0, and the file went with the checkout.
 - `rwv update` and `rwv pull`, with the other members moved:
   - 3 where a member stays for an edit in the way of its move, where a member's branch has an upstream of another name and where a `post-checkout` hook fails; it was 1.
@@ -762,10 +762,10 @@ on another. `rwv switch` and `rwv branch create` now look at every member first,
 whole. A new file with the very bytes the branch brings is no longer in the way, nor is it
 for `rwv update` and `rwv pull`.
 
-A changed `Cargo.lock`, or another tool's lock file, no longer stops a switch or a pull.
-What stood there is kept in a restore point, the output names it with the line that brings
-it back, and the lock file of the commit it moves to comes. One that `rwv` wrote itself is
-written over as it is.
+A changed `Cargo.lock`, or another tool's lock file, no longer stops a switch, a pull or a
+`rwv workweave delete`. What stood there is kept in a restore point, the output names it with
+the line that brings it back, and on a switch or a pull the lock file of the commit it moves
+to comes. One that `rwv` wrote itself is written over as it is.
 
 Where git fails at a move that nothing was in the way of, because a hook of yours refused it
 or a file's contents can't be fetched into a partial clone, `rwv` now says what git said. It
