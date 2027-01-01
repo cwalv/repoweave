@@ -695,8 +695,8 @@ impl IndexHeld {
 }
 
 impl Watch for IndexHeld {
-    fn before(&self, n: usize, _: &str, _: &[u32]) {
-        crate::test_pause::before_effect(n);
+    fn before(&self, n: usize, what: &str, _: &[u32]) {
+        crate::test_pause::before_effect(n, what);
     }
 
     fn after(&self, _: usize) {}
