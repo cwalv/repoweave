@@ -14,7 +14,7 @@
       "type": "string"
     },
     "left": {
-      "description": "The members the clone completed without a commit to place them at: the lock has no entry for them (`pin` `none`), or pins a commit no ref in the clone reaches (`pin` `unreachable`). Empty, and the exit status `0`, when every member sits at its pin.",
+      "description": "The members the clone brought without a commit to place them at: the lock has no entry for them (`pin` `none`), or pins a commit no ref in the clone reaches (`pin` `unreachable`). A member that could not be brought is not here: its outcome is `failed`. The exit status is `0` when this is empty and no outcome is `failed`.",
       "type": "array",
       "items": {
         "$ref": "#/definitions/JudgedOutput"

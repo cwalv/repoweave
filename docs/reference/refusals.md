@@ -3096,8 +3096,8 @@ another project is refused here, because `--` is excluded from a name.
 or absolute, and a two-segment `<owner>/<repo>`, which names no registry; so does a
 member's `url` in `rwv.toml` when `rwv clone`, `rwv update` or `rwv sync` clones
 it. For a member, `rwv clone` and `rwv update` name this token after that member's error line
-and in its `--json` record's `refusal`, and the run as a whole ends with
-`partial-run-aborted`. `rwv doctor` reports every such member as
+and in its `--json` record's `refusal`; `rwv clone` then ends with exit status `3`,
+and `rwv update` with `partial-run-aborted`. `rwv doctor` reports every such member as
 `provenance` / `unresolvable-url` before any clone is attempted.
 
 **Why.** A plain path could name a remote to clone from or, for `rwv member add`, a

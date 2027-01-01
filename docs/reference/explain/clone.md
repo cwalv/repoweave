@@ -17,6 +17,13 @@ activates the project it cloned, as `rwv activate` would.
 then records the branch it leaves checked out as `declared` when they hold none
 for it (`rwv branch list` shows it).
 
+The project repo comes first and is in its place only once it is whole; then each
+member is, as it has come. A clone that is cut short, by Ctrl-C or a kill, keeps
+the project and every member that had come, and `rwv update --project <name>`
+brings the rest. The same `rwv clone` again is refused (`project-dir-occupied`)
+and names that line. No `post-checkout` hook of yours runs for the project or a
+member.
+
 A plain path is not a source, and neither is a two-segment `<owner>/<repo>`,
 which names no registry: `clone` refuses either (`unresolvable-repo-source`)
 and names the spellings that are — the shorthand with its registry
@@ -40,6 +47,14 @@ branch on the remote, and listed:
 `clone` writes no lock entry for either. `rwv explain pin` serves the page for
 the state, with the choices to settle it. A CI job checks a reproduction by the exit status: a clone that exits `0`
 placed every member at its pin.
+
+### A member that could not be cloned
+
+A member whose remote does not answer, or has no branch of the name its entry
+declares, is named with why, whatever its role. The project and the other members
+stand, and the project is not activated: its ecosystem tools would fail without
+that member. The output ends with the two ways on: `rwv update --project <name>`,
+which clones what is missing, and `rwv activate <name>`, to work without it.
 
 ## Invocation
 
@@ -114,10 +129,11 @@ it would sit on being checked out in another workspace. The envelope's
 `resolution` names the weave root, the workweave when there is one, and the
 project; it is absent when no project is resolved.
 
-`left` lists the members the clone completed without a commit to place them
+`left` lists the members the clone brought without a commit to place them
 at, one record each: `path`, `axis` (`pin`), `state` (`none` or `unreachable`)
-and the `choices` that settle it. It is empty exactly when the exit status is
-`0`.
+and the `choices` that settle it. A member that could not be cloned is not in it:
+its outcome is `failed`. The exit status is `0` exactly when `left` is empty and
+no outcome is `failed`.
 
 File counts are never on an outcome. Each checkout whose files the clone
 placed gets a placement record: `path`, `absolute_path` (the checkout the
@@ -150,14 +166,13 @@ https://raw.githubusercontent.com/cwalv/repoweave/v0.28.4/docs/reference/schemas
 - `0` — the project repo and every member repo cloned, and every member sits at
   its pin.
 - `3` — the clone completed, and left at least one member without a commit to
-  place it at (`pin` `none` or `pin` `unreachable`). Everything else was done;
-  `rwv explain pin` serves the page for the state. Under `--json` the envelope
-  is complete and `left` names the members.
-- `1` — the project repo failed to clone, at least one member repo
-  failed, or the current directory is not a workspace and
-  `--allow-non-empty-dir` was not passed. Under `--json` the envelope is
-  emitted before exit even on failure, so consumers always get parseable
-  output.
+  place it at (`pin` `none` or `pin` `unreachable`; `rwv explain pin` serves the
+  page for the state), or could not clone at least one. Everything else was done,
+  but for the activation where a member is missing. Under `--json` the envelope
+  is complete: `left` names the first, an outcome `failed` the second.
+- `1` — the project repo failed to clone, or the clone was refused: nothing of
+  the project is left on disk. An activation that is refused ends so too, with
+  the project and its members in their places.
 - `2` — the arguments did not parse.
 
 ## Examples
