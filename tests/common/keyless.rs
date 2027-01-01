@@ -1,4 +1,4 @@
-//! A move of a checkout that no operation has, as releases up to 0.28.4 leave it when
+//! A move or a commit that no operation has, as releases up to 0.28.4 leave it when
 //! they are killed in it.
 
 use super::git_in;
@@ -37,6 +37,27 @@ pub fn left_by_an_earlier_release(repo: &Path, point: &str, to: &str) {
             vec!["checkout", "-q", "--detach", &to_commit],
         ),
     };
+    leaves_marker(repo, operation, &from, body);
+    if moves == "moved" {
+        git_in(repo, &git);
+    }
+}
+
+/// Leave at `repo` what an earlier release does that is killed at `point` as it
+/// commits the tracked files that have an edit: `commit-marked`, or `commit-made`.
+pub fn commit_left_by_an_earlier_release(repo: &Path, point: &str) {
+    let parent = git_in(repo, &["rev-parse", "HEAD"]);
+    git_in(repo, &["add", "-u"]);
+    let (tree, message) = (git_in(repo, &["write-tree"]), "a setting");
+    let body = serde_json::json!({ "parent": parent, "tree": tree, "message": message });
+    leaves_marker(repo, "commit", &parent, body);
+    if point == "commit-made" {
+        git_in(repo, &["commit", "-q", "-m", message]);
+    }
+}
+
+fn leaves_marker(repo: &Path, operation: &str, from: &str, body: serde_json::Value) {
+    let on = super::checkout_ref(repo);
     let mut ended = super::git().arg("--version").spawn().unwrap();
     ended.wait().unwrap();
     let text = serde_json::json!({
@@ -54,9 +75,6 @@ pub fn left_by_an_earlier_release(repo: &Path, point: &str, to: &str) {
         "failed": null,
     });
     std::fs::write(marker(repo), text.to_string()).unwrap();
-    if moves == "moved" {
-        git_in(repo, &git);
-    }
 }
 
 #[cfg(feature = "test-pause")]

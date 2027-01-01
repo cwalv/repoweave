@@ -10,6 +10,7 @@ use std::process::Output;
 use std::time::{Duration, Instant};
 
 use crate::common;
+use common::keyless::commit_left_by_an_earlier_release;
 
 const PROJECT: &str = "app";
 const LIB: &str = "local/owner/lib";
@@ -39,8 +40,7 @@ impl Weave {
             .unwrap()
     }
 
-    /// The member holds a commit the lock does not pin, and the project declares no
-    /// merge driver for its lock.
+    /// The lock moved past: the member holds a commit the lock does not pin.
     fn member_moves(&self) {
         let lib = self.lib();
         let more = lib.join("more.txt");
@@ -48,11 +48,19 @@ impl Weave {
         std::fs::write(&more, format!("{had}more\n")).unwrap();
         common::git_in(&lib, &["add", "more.txt"]);
         common::git_in(&lib, &["commit", "-q", "-m", "more"]);
-        common::take_out_lock_driver(self.project());
+    }
+
+    /// A commit of `rwv.toml` that an earlier release was killed in, once marked.
+    fn left_killed(&self) {
+        let manifest = self.project().join("rwv.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(&manifest, text + "# set\n").unwrap();
+        commit_left_by_an_earlier_release(&self.project(), "commit-marked");
     }
 
     /// `rwv doctor --fix`, which declares the lock's merge driver in a commit.
     fn declares_the_driver(&self) -> std::process::Command {
+        common::take_out_lock_driver(self.project());
         let mut rwv = common::rwv_std();
         rwv.args(["doctor", "--fix"]).current_dir(&self.root);
         rwv
@@ -150,9 +158,8 @@ fn weave() -> Weave {
 #[test]
 fn a_checkout_a_live_rwv_writes_reads_busy_and_is_left_to_it() {
     let w = weave();
-    w.member_moves();
-    let head = common::git_in(w.project(), &["rev-parse", "HEAD"]);
     let held = w.held_commit();
+    let head = common::git_in(w.project(), &["rev-parse", "HEAD"]);
     let pid = held.pid().to_string();
 
     let doctor = said(&w.run(&["doctor"]));
@@ -194,7 +201,7 @@ fn a_checkout_a_live_rwv_writes_reads_busy_and_is_left_to_it() {
 fn an_unfinishable_keyless_commit_is_named_by_doctor_and_ended_by_abandon_interrupted() {
     let w = weave();
     w.member_moves();
-    w.held_commit().kill();
+    w.left_killed();
     common::git_in(
         w.project(),
         &["commit", "-q", "--allow-empty", "-m", "by hand"],
@@ -306,9 +313,8 @@ fn kill_while_git_runs(w: &Weave) -> PathBuf {
 #[test]
 fn a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after() {
     let w = weave();
-    w.member_moves();
-    let head = common::git_in(w.project(), &["rev-parse", "HEAD"]);
     let go = kill_while_git_runs(&w);
+    let head = common::git_in(w.project(), &["rev-parse", "HEAD"]);
 
     let doctor = said(&w.run(&["doctor"]));
     let status = said(&w.run(&["status"]));
@@ -361,7 +367,7 @@ fn a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after
 fn two_readers_of_a_dead_marker_both_read_interrupted() {
     let w = weave();
     w.member_moves();
-    w.held_commit().kill();
+    w.left_killed();
 
     let root = w.root.clone();
     let readers: Vec<_> = (0..4)
@@ -422,7 +428,6 @@ impl Weave {
 #[test]
 fn with_no_file_locks_a_live_holder_reads_busy_and_a_killed_one_interrupted() {
     let w = weave();
-    w.member_moves();
     let held = w.held_commit_lockless();
     let pid = held.pid().to_string();
 
@@ -446,7 +451,7 @@ fn with_no_file_locks_a_live_holder_reads_busy_and_a_killed_one_interrupted() {
 fn a_holder_on_another_host_reads_busy_until_released_then_interrupted() {
     let w = weave();
     w.member_moves();
-    killed(w.held_commit_lockless());
+    w.left_killed();
     let marker = std::fs::read_to_string(w.marker()).unwrap();
     let mut body: serde_json::Value = serde_json::from_str(&marker).unwrap();
     body["holder"] = "pid 4242 host a-host-gone-elsewhere\n".into();
@@ -533,7 +538,7 @@ fn the_release_flag_help_names_the_checkout_hold_it_releases() {
 fn two_recoverers_of_one_killed_write_never_both_write() {
     let w = weave();
     w.member_moves();
-    w.held_commit().kill();
+    w.left_killed();
 
     let root = w.root.clone();
     let recoverers: Vec<_> = (0..2)
@@ -613,7 +618,7 @@ fn a_job_a_hook_leaves_running_holds_nothing_once_git_exits() {
 fn a_backup_restore_over_a_checkout_whose_git_still_runs_refuses_busy() {
     let w = weave();
     w.member_moves();
-    w.held_commit().kill();
+    w.left_killed();
     let abandoned = said(&w.run(&["doctor", "--fix", "--abandon-interrupted"]));
     let backup = abandoned
         .split("kept as restore point ")

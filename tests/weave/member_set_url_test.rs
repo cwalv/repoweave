@@ -104,6 +104,15 @@ impl Weave {
     }
 }
 
+/// The one line for a person to type that changes the remote.
+#[track_caller]
+fn git_line(said: &str) -> String {
+    let mut lines = said.lines().map(str::trim);
+    let line = lines.find(|line| line.starts_with("git -C"));
+    line.unwrap_or_else(|| panic!("no git line: {said}"))
+        .to_owned()
+}
+
 #[test]
 fn a_url_that_the_commit_hook_says_no_to_changes_nothing() {
     let weave = Weave::new();
@@ -168,7 +177,7 @@ fn a_place_spelled_otherwise_is_written_and_the_clones_remote_keeps_its_url() {
     assert_eq!(weave.takes_in_from(), "origin", "{said}");
     let url = ["remote", "get-url", "origin"];
     assert_eq!(git_in(weave.lib(), &url), SSH, "{said}");
-    let line = common::advised_command(&said, "git -C");
+    let line = git_line(&said);
     assert!(line.contains("remote set-url origin"), "{said}");
     let mut sh = common::cleared_env::command("sh");
     let ran = sh.args(["-c", &line]).status().unwrap();
@@ -192,7 +201,7 @@ fn the_projects_remote_keeps_its_url_where_the_place_is_spelled_otherwise() {
         "origin"
     );
     assert!(said.contains(SSH), "{said}");
-    let line = common::advised_command(&said, "git -C");
+    let line = git_line(&said);
     assert!(line.contains(HTTPS), "{said}");
 }
 
@@ -200,7 +209,7 @@ fn the_projects_remote_keeps_its_url_where_the_place_is_spelled_otherwise() {
 fn a_password_in_a_url_is_in_the_files_as_typed_and_in_nothing_that_is_said() {
     let weave = Weave::new();
 
-    let said = weave.set(SECRET) + &weave.done(&["lock"]);
+    let said = weave.set(SECRET) + &weave.done(&["update"]);
 
     assert_eq!(weave.have(SECRET), [true; 4]);
     let message = git_in(weave.project(), &["log", "-1", "--format=%B"]);

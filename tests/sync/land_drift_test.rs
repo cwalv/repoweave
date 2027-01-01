@@ -1760,14 +1760,13 @@ fn a_refresh_killed_with_its_index_copy_written_leaves_nothing_after_the_next() 
 
 /// Every kind of scratch file a verb makes in the git dir goes through one
 /// owner: a verb killed holding one leaves only what the next verb's call
-/// sweeps, and a verb still running keeps its own while another verb, kept
-/// out of the checkout by the running one's hold, runs beside it.
+/// sweeps, and a verb still running keeps its own while another runs beside it.
 #[test]
 fn a_killed_verbs_scratch_is_swept_by_the_next_call_and_a_running_ones_is_left() {
     let f = fixture();
-    let project = f.ww.join("projects").join(PROJECT);
+    // The texts of the commit go into the store, so the scratch lies there.
+    let project = f.primary.join("projects").join(PROJECT);
     std::fs::create_dir_all(&f.scratch).unwrap();
-    commit_file(&f.ww_lib, "extra.txt", "extra\n", "extra");
     let url = |name: &str| common::file_url(f.scratch.join("urls").join(name));
     let held_commit = |name: &str| {
         let mut rwv = common::rwv_std();
@@ -1790,7 +1789,7 @@ fn a_killed_verbs_scratch_is_swept_by_the_next_call_and_a_running_ones_is_left()
     assert!(!seen.is_empty(), "the second verb holds its own owner file");
     let beside = common::cli::run(&["member", "set-url", LIB, &url("beside")], &f.ww);
     assert!(
-        !beside.status.success(),
+        beside.status.success(),
         "{}",
         common::cli::describe(&beside)
     );

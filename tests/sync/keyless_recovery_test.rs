@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::common;
-use common::keyless::{left_by_an_earlier_release, marker};
+use common::keyless::{commit_left_by_an_earlier_release, left_by_an_earlier_release, marker};
 
 const LIB: &str = "github/acme/lib";
 const PROJECT: &str = "app";
@@ -21,7 +21,6 @@ struct Fixture {
     lib: PathBuf,
     project: PathBuf,
     two: String,
-    scratch: PathBuf,
 }
 
 fn commit_file(repo: &Path, file: &str, content: &str, msg: &str) -> String {
@@ -66,31 +65,16 @@ fn fixture() -> Fixture {
     std::fs::write(weave.join(".rwv-active"), format!("{PROJECT}\n")).unwrap();
     commit_file(&lib, "notes.txt", "three\n", "three");
 
-    let scratch = tmp.path().join("scratch");
-    std::fs::create_dir_all(&scratch).unwrap();
     Fixture {
         _tmp: tmp,
         weave,
         lib,
         project,
         two,
-        scratch,
     }
 }
 
 impl Fixture {
-    fn killed_at(&self, args: &[&str], point: &str) {
-        let mut cmd = common::rwv_std();
-        cmd.args(args).current_dir(&self.weave);
-        common::pause::Paused::spawn(cmd, point, &self.scratch.join(format!("pause-{point}")))
-            .unwrap_or_else(|e| panic!("rwv {args:?} reaches {point}: {e}"))
-            .kill();
-        assert!(
-            marked(&self.project) || marked(&self.lib),
-            "rwv {args:?} killed at {point} leaves its marker"
-        );
-    }
-
     fn run(&self, args: &[&str]) -> std::process::Output {
         common::cli::run(args, &self.weave)
     }
@@ -135,16 +119,17 @@ fn refused(out: &std::process::Output) -> String {
     said
 }
 
-/// A commit that `rwv doctor --fix` makes, of the lock's merge driver, killed at
-/// `point`, is finished by `rwv lock --commit`: the line in the commit, nothing left
-/// marked.
+/// A commit of `rwv.toml` that an earlier release made, killed at `point`, is
+/// finished by `rwv lock --commit`: the edit in the commit, nothing left marked.
 /// Before that `rwv switch`, a verb of another row, and a verb that commits a
 /// setting refuse there, naming `rwv lock --commit`, and move nothing.
 fn a_lock_commit_killed_at(point: &str) {
     let f = fixture();
     ok(&f.run(&["member", "pin", LIB, "HEAD", "--commit"]));
-    common::take_out_lock_driver(&f.project);
-    f.killed_at(&["doctor", "--fix"], point);
+    let manifest = f.project.join("rwv.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, text + "# set\n").unwrap();
+    commit_left_by_an_earlier_release(&f.project, point);
     let before = head(&f.project);
     let manifest = std::fs::read_to_string(f.project.join("rwv.toml")).unwrap();
 
@@ -165,8 +150,8 @@ fn a_lock_commit_killed_at(point: &str) {
     let said = ok(&f.run(&["lock", "--commit"]));
     assert!(!marked(&f.project), "{said}");
     assert_eq!(branch(&f.project).as_deref(), Some("main"), "{said}");
-    let has = common::git_in(&f.project, &["show", "HEAD:.gitattributes"]);
-    assert!(has.contains("merge=rwv-lock"), "{has}");
+    let has = common::git_in(&f.project, &["show", "HEAD:rwv.toml"]);
+    assert!(has.contains("# set"), "{has}");
     ok(&f.run(&["member", "set-role", LIB, "dependency"]));
     ok(&f.run(&["switch", "--detach", "HEAD"]));
 }
