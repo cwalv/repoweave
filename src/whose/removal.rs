@@ -25,8 +25,8 @@ use crate::records::{self, BranchName, Lookup, Mode, View};
 use crate::state_file::{StateFile, StatePath};
 use crate::sync::CLONES_ANSWER_WITHIN;
 use crate::vcs::{
-    project_vcs, BackupSource, CommitId, FetchedFrom, HeldAlone, HeldKind, MadeFrom, RawRefName,
-    RemoteHandle, RestorePointMark, RunRemoves, StoreView, Vcs, VcsError,
+    project_vcs, vcs_for, BackupSource, CommitId, FetchedFrom, HeldAlone, HeldKind, MadeFrom,
+    RawRefName, RemoteHandle, RestorePointMark, RunRemoves, StoreView, Vcs, VcsError,
 };
 use crate::views::Views;
 use crate::workspace::{project_dir, project_rel_dir, WorkspaceSession};
@@ -487,7 +487,12 @@ impl Removal {
         let mut homes = vec![(own, project, home, into)];
         let undeclared = |member: &&RepoPath| !self.declared.contains_key(*member);
         let clones = members.iter().filter(undeclared);
-        let clones = clones.map(|member| (project_vcs(), primary.join(member.as_path())));
+        let clones = clones.map(|member| {
+            let entry = [&listed, &seats].into_iter().flatten();
+            let entry = entry.filter_map(|of| of.get_entry(member)).next();
+            let vcs = entry.map_or_else(project_vcs, |entry| vcs_for(entry.vcs_type));
+            (vcs, primary.join(member.as_path()))
+        });
         views.read_ahead(&clones.collect::<Vec<_>>());
         for member in members {
             if self.declared.contains_key(&member) {

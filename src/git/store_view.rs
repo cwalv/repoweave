@@ -77,7 +77,10 @@ impl GitVcs {
             "for-each-ref",
             "--format=%(objectname) %(symref)|%(refname)",
         ];
-        let (listing, left_out) = super::untouched::refs_listed(&args, run_in)?;
+        let common = super::topology::of(run_in)?.common_dir.clone();
+        // Git lists the refs below a folder it may not open as none, and says nothing.
+        let closed = super::untouched::every_folder_reads(&common.join("refs")).err();
+        let (listing, warned) = super::untouched::refs_listed(&args, run_in)?;
         for line in listing.lines().filter(|l| !l.is_empty()) {
             let Some((fields, refname)) = line.split_once('|') else {
                 return Err(unreadable(run_in, line));
@@ -161,7 +164,6 @@ impl GitVcs {
                 });
             }
         }
-        let common = super::topology::of(run_in)?.common_dir.clone();
         for (dir, private) in super::restore_backup::checkouts(&common) {
             if let Ok(Some(record)) = super::checkout_record::read(&private) {
                 kept.records
@@ -200,7 +202,7 @@ impl GitVcs {
             others: Self::others(run_in, unclassified)?,
             roles,
             linked_writes: Vec::new(),
-            left_out,
+            left_out: closed.map(|why| format!("{why:#}")).or(warned),
             gone_published_to: gone.collect(),
         })
     }

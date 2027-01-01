@@ -1580,10 +1580,13 @@ fn next_object<T>(
 fn store_holds(store: &Path, mut view: StoreView) -> Result<StoreHolds, VcsError> {
     let handle = super::handle::open_store(store)?;
     let common_dir = handle.shared_dir().to_path_buf();
-    // Git lists the refs below a folder it may not open as none.
-    every_folder_reads(&common_dir.join("refs"))?;
-    if let Some(warned) = &view.left_out {
-        return Err(VcsError::unreadable(store, warned.clone()));
+    let standing = branches::standing_in(&common_dir, &view.checkouts)?;
+    if standing.iter().any(|one| one.listed.is_err()) {
+        // One that came since, or that git is writing still, which this waits for.
+        view = handle.view()?;
+    }
+    if let Some(why) = &view.left_out {
+        return Err(VcsError::unreadable(store, why.clone()));
     }
     view.others.retain(|name, _| !is_of_one_checkout(name));
     let checkouts = branches::standing_in(&common_dir, &view.checkouts)?.into_iter();
@@ -1639,7 +1642,7 @@ fn is_of_one_checkout(name: &str) -> bool {
     own.iter().any(|prefix| name.starts_with(prefix))
 }
 
-fn every_folder_reads(folder: &Path) -> Result<(), VcsError> {
+pub(super) fn every_folder_reads(folder: &Path) -> Result<(), VcsError> {
     for entry in entries_of(folder)? {
         let path = entry.path();
         if entry.metadata().map_err(read_failed(&path))?.is_dir() {

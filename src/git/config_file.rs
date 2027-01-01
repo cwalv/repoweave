@@ -63,12 +63,14 @@ impl ConfigFile for GitVcs {
                 .and_then(|it| it.strip_prefix('.'));
             variable.is_some_and(|variable| !variable.contains('.'))
         };
-        // In the file a section has the name it has here, unless a character is escaped.
-        let name = section.split_once('.').map_or(section, |(_, name)| name);
-        let text = std::fs::read(file).unwrap_or_default().to_ascii_lowercase();
-        let text = String::from_utf8_lossy(&text);
-        if !text.contains(&name.to_ascii_lowercase()) && !text.contains('\\') {
-            return Ok(BTreeSet::new());
+        // In the file a section has the name it has here, unless a character is escaped. One
+        // that can't be read is git's to refuse.
+        if let Ok(text) = std::fs::read(file) {
+            let name = section.split_once('.').map_or(section, |(_, name)| name);
+            let text = String::from_utf8_lossy(&text).to_ascii_lowercase();
+            if !text.contains(&name.to_ascii_lowercase()) && !text.contains('\\') {
+                return Ok(BTreeSet::new());
+            }
         }
         let mut its = every_key(file)?;
         its.retain(|key| is_its(&key.as_str()));
@@ -108,4 +110,32 @@ fn beside(file: &Path) -> Result<(&Path, String), VcsError> {
         folder,
         GitArg::from_path(name, "config file")?.as_str().to_owned(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_section_is_found_however_it_is_written_and_a_file_git_refuses_is_refused() {
+        let dir = crate::tempdir().unwrap();
+        let file = dir.path().join("config");
+        let keys = |section: &str| config_file().keys(&file, section);
+        let has = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
+        assert_eq!(keys("branch.feat").unwrap(), BTreeSet::new());
+        for written in [
+            "[branch \"feat\"]\n\tremote = origin\n",
+            "[BRANCH \"feat\"] remote = origin\n",
+            "[branch \"fe\\at\"]\n\tremote = origin\n",
+            "[branch.FEAT]\n\tremote = origin\n",
+        ] {
+            std::fs::write(&file, written).unwrap();
+            let found = keys("branch.feat").unwrap();
+            assert_eq!(found, has(&["branch.feat.remote"]), "{written}");
+            assert_eq!(keys("branch.other").unwrap(), BTreeSet::new(), "{written}");
+        }
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        keys("branch.feat").unwrap_err();
+    }
 }

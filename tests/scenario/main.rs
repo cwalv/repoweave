@@ -24,3 +24,4 @@ mod two_merge_bases_test;
 mod verb_scope_test;
 mod what_a_member_remove_takes_test;
 mod what_a_removal_takes_test;
+mod what_moves_as_a_removal_begins_test;

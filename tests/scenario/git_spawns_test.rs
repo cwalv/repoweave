@@ -280,8 +280,9 @@ fn a_removal_asks_one_place_the_same_thing_once_in_a_look() {
         for (dir, args) in &all[..until] {
             *asked.entry((*dir, *args)).or_insert(0) += 1;
         }
-        let over = |(_, args): &(&str, &str)| match args.contains(" status ") {
+        let over = |(dir, args): &(&str, &str)| match args.contains(" status ") {
             true => 3,
+            false if dir.ends_with("projects/proj") => 3,
             false => 2,
         };
         let more: Vec<_> = asked
@@ -290,6 +291,65 @@ fn a_removal_asks_one_place_the_same_thing_once_in_a_look() {
             .collect();
         assert!(!asked.is_empty() && more.is_empty(), "{args:?}: {more:#?}");
     }
+}
+
+/// A git first on the path makes the commit once the checkout was looked at and before the
+/// refs of its clone are listed.
+#[cfg(unix)]
+#[test]
+fn a_commit_made_as_a_delete_looks_is_noticed_and_the_same_line_goes_by_it() {
+    let sb = project_with_two_workweaves();
+    let found = common::cleared_env::command("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .unwrap();
+    let git = String::from_utf8(found.stdout).unwrap().trim().to_owned();
+    let (own, seat) = (sb.root.join("own-bin"), sb.checkout(&ww("w2"), Repo::App));
+    let (clone, made) = (sb.checkout(&a(), Repo::App), sb.root.join("made"));
+    std::fs::create_dir_all(&own).unwrap();
+    let text = format!(
+        "#!/bin/sh\nfor last; do :; done\ncase \"$PWD $last\" in\n'{}'*' refs/')\n\
+         mkdir '{}' 2>/dev/null && '{git}' -C '{}' commit -q --allow-empty -m theirs;;\n\
+         esac\nexec '{git}' \"$@\"\n",
+        clone.display(),
+        made.display(),
+        seat.display(),
+    );
+    common::write_executable(&own.join("git"), text);
+    let mut path = std::ffi::OsString::from(&own);
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap());
+    let args = ["workweave", "delete", "w2", "--project", "proj"];
+    let run = |path: Option<&std::ffi::OsStr>| {
+        let mut command = sb.rwv_command(&sb.place_root(&a()), &args);
+        command.envs(path.map(|path| ("PATH", path)));
+        let out = command.output().unwrap();
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status.code(), said)
+    };
+    let (code, said) = run(Some(&path));
+    assert!(made.exists(), "the commit came between: {said}");
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("moves while rwv looks at it"), "{said}");
+    assert!(
+        said.contains("nothing was written, and the same line does it"),
+        "{said}"
+    );
+    assert!(seat.exists());
+
+    let (code, said) = run(None);
+    assert_eq!(code, Some(0), "{said}");
+    assert!(!seat.exists(), "{said}");
+    let stays = common::cleared_env::command("git")
+        .args(["log", "-1", "--format=%s", "proj--w2"])
+        .current_dir(&clone)
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&stays.stdout).trim(),
+        "theirs",
+        "{said}"
+    );
 }
 
 const GIT_PER_MEMBER_IN_THE_PARENT: usize = 12;

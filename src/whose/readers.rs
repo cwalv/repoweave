@@ -1472,6 +1472,24 @@ mod tests {
     }
 
     #[test]
+    fn what_came_since_the_store_was_seen_is_told_of_its_checkouts() {
+        let weave = Weave::new();
+        let (vcs, store) = (git_vcs(), weave.store());
+        let seen = vcs.open_store(&store.0).unwrap().view().unwrap();
+        let lost = weave.detached("lost");
+        let holders = Holders::as_seen(vcs.as_ref(), &store, seen.clone()).unwrap();
+        let only = holders.only_here(&weave.checkout(), &BTreeSet::new());
+        assert_eq!(commits(only.unwrap()), [lost]);
+
+        let later = weave.root.path().join("later");
+        let add = ["worktree", "add", "-q", "-b", "later", "../later"];
+        git(&weave.clone_dir(), &add);
+        let holders = Holders::as_seen(vcs.as_ref(), &store, seen).unwrap();
+        let on_it = holders.checkouts_on(&RawRefName::new("later")).unwrap();
+        assert_eq!(on_it, [CheckoutAt(later)]);
+    }
+
+    #[test]
     fn a_checkouts_own_refs_and_the_edits_a_rebase_put_aside_are_only_here() {
         let weave = Weave::new();
         let feat = weave.feat();
