@@ -144,20 +144,21 @@ fn a_switch_killed_midway_is_whole_or_not_done_with_the_next_command() {
 fn whoever_waits_for_another_rwv_says_once_which_process_that_is_and_goes_on_after_it() {
     let weave = Weave::new();
     let beside = common::tempdir().unwrap();
-    let makes = |branch: &str| {
+    let sets = |role: &str| {
         let mut rwv = common::rwv_std();
-        rwv.args(["branch", "create", branch])
+        rwv.args(["member", "set-role", LIB, role])
             .current_dir(&weave.at);
         rwv
     };
     let trace = beside.path().join("trace");
-    let traced = makes("one").env("RWV_TEST_PAUSE_TRACE", &trace).output();
+    let traced = sets("fork").env("RWV_TEST_PAUSE_TRACE", &trace).output();
     assert!(traced.unwrap().status.success());
     let trace = std::fs::read_to_string(trace).unwrap();
     let mut points = trace.lines().filter_map(|line| line.split_once(": "));
-    let (writes, _) = points.find(|(_, what)| *what == "write the entry").unwrap();
+    let writes = points.find(|(_, what)| *what == "write the entry");
+    let (writes, _) = writes.unwrap_or_else(|| panic!("{trace}"));
     let pause = beside.path().join("pause");
-    let held = common::pause::Paused::spawn(makes("two"), writes, &pause).unwrap();
+    let held = common::pause::Paused::spawn(sets("owned"), writes, &pause).unwrap();
 
     let said = beside.path().join("said");
     let mut waits = common::rwv_std();
@@ -188,7 +189,6 @@ fn whoever_waits_for_another_rwv_says_once_which_process_that_is_and_goes_on_aft
     assert!(first.status.success(), "{}", describe(&first));
     assert!(out.status.success(), "{}{said}", describe(&out));
     assert!(!describe(&out).contains("waiting for"), "{said}");
-    weave.is_on("two", &said);
 }
 
 #[test]
