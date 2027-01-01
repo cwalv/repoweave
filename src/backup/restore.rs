@@ -248,9 +248,9 @@ pub fn run_restore(
         |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| here.look(asking, draft, name, &what);
     let restored = restored(&writer, operand, &typed, &look)?;
     tell(operand, name, &what, &restored, output)?;
-    match restored.left.values().any(|why| *why == LeftWhy::Ignored) {
-        true => Err(crate::exit_status::CompletedWithRemainder.into()),
-        false => Ok(()),
+    match restored.left.is_empty() {
+        true => Ok(()),
+        false => Err(crate::exit_status::CompletedWithRemainder.into()),
     }
 }
 

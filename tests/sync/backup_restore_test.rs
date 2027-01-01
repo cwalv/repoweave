@@ -167,6 +167,15 @@ impl Weave {
             .collect()
     }
 
+    /// A restore that leaves something: it ends with exit 3.
+    fn restore_leaving(&self, args: &[&str]) -> String {
+        let mut all = vec!["restore-point", "restore", ALPHA];
+        all.extend_from_slice(args);
+        let out = run(&all, &self.ws);
+        assert_eq!(out.status.code(), Some(3), "{}", describe(&out));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
     fn restore(&self, args: &[&str]) -> String {
         let mut all = vec!["restore-point", "restore", ALPHA];
         all.extend_from_slice(args);
@@ -401,7 +410,7 @@ fn a_restore_of_a_folder_names_the_file_a_clone_stands_in_place_of() {
     std::fs::remove_file(&nest).unwrap();
     std::fs::create_dir(&nest).unwrap();
     common::git_in(&nest, &["init", "-q"]);
-    let said = weave.restore(&[&kept, "--", "dir"]);
+    let said = weave.restore_leaving(&[&kept, "--", "dir"]);
     assert!(said.contains("left dir/c.txt: a repository"), "{said}");
     refused(
         &["restore-point", "restore", ALPHA, &kept, "--", "dir/c.txt"],
@@ -499,7 +508,7 @@ fn a_file_the_vcs_does_not_compare_is_left_and_named() {
     weave.git(&["reset", "-q", "--hard"]);
     weave.git(&["update-index", "--skip-worktree", "b.txt"]);
     weave.write("b.txt", "only on disk\n");
-    let out = weave.restore(&[&kept]);
+    let out = weave.restore_leaving(&[&kept]);
     assert!(out.contains("left b.txt"), "{out}");
     let named = [&kept[..], "--", "b.txt"];
     refuses_and_writes_nothing(&weave, &named, "b.txt: the VCS is told to leave it out");
