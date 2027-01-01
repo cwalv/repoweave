@@ -106,26 +106,40 @@ fn succeeds(tmp: &Path, dir: &Path, args: &[&str]) -> String {
     cli::describe(&out)
 }
 
+/// How a person has a hook of theirs run for every repository.
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+enum Set {
+    HooksPath,
+    /// Git copies it into each new repository.
+    Template,
+}
+
 /// A `post-checkout` hook for every repository, which notes where it runs and with what.
 #[cfg(unix)]
 struct Hook {
-    dir: PathBuf,
+    template: PathBuf,
     ran: PathBuf,
+    set: Set,
 }
 
 #[cfg(unix)]
 impl Hook {
-    fn that(tmp: &Path, then: &str) -> Self {
-        let (dir, ran) = (tmp.join("hooks"), tmp.join("ran"));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn that(tmp: &Path, set: Set, then: &str) -> Self {
+        let (template, ran) = (tmp.join("template"), tmp.join("ran"));
+        std::fs::create_dir_all(template.join("hooks")).unwrap();
         let note = format!("echo \"$(pwd -P)|$*\" >> '{}'", ran.display());
-        let hook = dir.join("post-checkout");
+        let hook = template.join("hooks/post-checkout");
         common::write_executable(&hook, format!("#!/bin/sh\n{note}\n{then}\n"));
-        Self { dir, ran }
+        Self { template, ran, set }
     }
 
     fn settings(&self) -> Vec<(String, String)> {
-        common::git_config_env(&[("core.hooksPath", self.dir.to_str().unwrap())])
+        let (key, at) = match self.set {
+            Set::HooksPath => ("core.hooksPath", self.template.join("hooks")),
+            Set::Template => ("init.templateDir", self.template.clone()),
+        };
+        common::git_config_env(&[(key, at.to_str().unwrap())])
     }
 
     /// Where it ran below `root` and its arguments, since the last time this was asked.
@@ -160,9 +174,9 @@ impl Hook {
 /// no, that is named with the line that runs it again, and all else is done.
 #[cfg(unix)]
 fn runs_its_hook_in_its_place(ready: impl Fn() -> Ready) {
-    let bring = |then: &str| {
+    let bring = |set: Set, then: &str| {
         let ready = ready();
-        let hook = Hook::that(ready.tmp.path(), then);
+        let hook = Hook::that(ready.tmp.path(), set, then);
         let out = ready.command().envs(hook.settings()).output().unwrap();
         let ran = hook.ran(&ready.ws);
         let expected = ready.places.iter().map(|place| {
@@ -173,10 +187,12 @@ fn runs_its_hook_in_its_place(ready: impl Fn() -> Ready) {
         (ready, hook, out, ran)
     };
 
-    let (_, _, out, _) = bring("exit 0");
-    assert!(out.status.success(), "{}", cli::describe(&out));
+    for set in [Set::HooksPath, Set::Template] {
+        let (_, _, out, _) = bring(set, "exit 0");
+        assert!(out.status.success(), "{}", cli::describe(&out));
+    }
 
-    let (ready, hook, out, ran) = bring("exit 7");
+    let (ready, hook, out, ran) = bring(Set::HooksPath, "exit 7");
     assert_eq!(out.status.code(), Some(3), "{}", cli::describe(&out));
     let said = String::from_utf8_lossy(&out.stderr).into_owned();
     for place in &ready.places {
@@ -185,7 +201,7 @@ fn runs_its_hook_in_its_place(ready: impl Fn() -> Ready) {
         assert!(said.contains(&named), "{said}");
         assert_eq!(common::git_in(&at, &["status", "--porcelain"]), "");
     }
-    Hook::that(ready.tmp.path(), "exit 0");
+    Hook::that(ready.tmp.path(), Set::HooksPath, "exit 0");
     let lines = said.lines().filter(|line| line.starts_with("    git -C "));
     for line in lines {
         let mut sh = common::cleared_env::command("sh");
