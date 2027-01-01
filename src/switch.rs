@@ -714,7 +714,7 @@ pub fn run_create(
             outln!("{line}");
         }
     }
-    moving.finishes(views, members, ended.as_ref())?;
+    moving.finishes(views, &members, ended.as_ref())?;
     crate::activate::author_what_the_branch_lacks(views, ctx.active_path(), &project)?;
     let opts = crate::activate::ActivateOptions::default();
     crate::member_branch::apply_entries(ctx, CREATE, &steps, opts)?;
@@ -1128,9 +1128,9 @@ pub fn run_switch(ctx: &WorkspaceContext, request: Switch) -> anyhow::Result<()>
         ),
     }
     let views = &Views::new();
-    let finished = moving.finishes(views, switched.members?, ended.as_ref());
+    let finished = moving.finishes(views, &switched.members?, ended.as_ref());
     crate::activate::author_what_the_branch_lacks(views, ctx.active_path(), &project)?;
-    finished
+    finished.map(drop)
 }
 
 struct Switched {

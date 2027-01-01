@@ -1,23 +1,26 @@
 //! A member's checkout put where it belongs, in the plan of the verb that has it so.
 
-use super::{Aligner, Found, Member, Pin, Plan, Target};
-use crate::diagnosis::{Judged, Report};
+use super::{find_e, Aligner, Found, Member, Pin, Plan, Target};
+use crate::diagnosis::{fact_text, Fact, Judged, Report, State};
 use crate::git::kept_texts;
 use crate::manifest::{LockFile, ProjectName, RepoEntry, RepoPath, Role, SubmoduleRecursion};
 use crate::member_selection::MemberSelection;
 use crate::path_spelling::CanonicalPath;
-use crate::plan::linked::On as PutOn;
+use crate::placement::PlacementOutput;
+use crate::plan::linked::{NewCheckout, On as PutOn};
 use crate::plan::snapshot::{checkout_named, Snapshot};
 use crate::plan::{Bytes, Commit, Content, Draft, HeadAt, Left, Otherwise, WhyNot};
 use crate::setter::{leads_to, takes_in_from};
 use crate::tree_path::TreePath;
 use crate::uncommitted::{DriftReading, JudgedCheckout};
 use crate::vcs::{
-    refuse_interrupted, vcs_for, BackupSource, CommitId, On, Operation, Stands as StandsThere, Vcs,
+    refuse_interrupted, vcs_for, BackupSource, CommitId, On, Operation, RawRefName,
+    ResolvedRevisionId, Stands as StandsThere, Vcs,
 };
 use crate::views::Views;
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt, Thing};
 use crate::workspace::WorkspaceContext;
+use crate::workweave::{Materialized, Relink};
 use crate::writer::Ended;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -100,13 +103,34 @@ pub(crate) struct Stands {
     room: Room,
 }
 
+/// What is said of a member that comes to be where it belongs.
+pub(crate) enum Says {
+    MovedFrom(String),
+    Fact(Fact),
+    /// The restore point of the commits that its checkout had on no branch.
+    Kept(String),
+}
+
+impl std::fmt::Display for Says {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MovedFrom(branch) => write!(f, "moved from {branch}"),
+            Self::Fact(fact) => f.write_str(&fact_text(fact)),
+            Self::Kept(name) => write!(
+                f,
+                "the commits its checkout held on no branch are kept as {name}"
+            ),
+        }
+    }
+}
+
 /// What there is to say and to do once the plan is written.
 #[derive(Default)]
 pub(crate) struct Came {
     /// Whose lines they are, where that isn't the verb as it was typed.
     pub(crate) verb: Option<&'static str>,
     pub(crate) brought: Vec<String>,
-    pub(crate) says: Vec<String>,
+    pub(crate) says: Vec<(RepoPath, Says)>,
     pub(crate) notes: Report,
     /// One stays where it is, for what the notes say.
     pub(crate) stays: bool,
@@ -116,6 +140,11 @@ pub(crate) struct Came {
     turned: Vec<CheckoutAt>,
     /// The members whose submodules come along.
     recurses: Vec<(RepoPath, PathBuf, Role)>,
+    /// Submodules are fetched, filled and put where their members record them also in
+    /// a member that stays at its commit.
+    pub(crate) has_all_follow: bool,
+    /// The checkouts that weren't there.
+    pub(crate) makes: Vec<(RepoPath, PathBuf, Materialized)>,
     /// The members that come to another commit, by the role their files hold.
     pub(crate) brings: Vec<(RepoPath, PathBuf, Role)>,
 }
@@ -250,10 +279,7 @@ impl Stands {
             came.recurses.push((path, dir, self.entry.role));
         }
         let (facts, notes) = aligner.said_of(views, member, plan, &self.path)?;
-        for fact in &facts {
-            let fact = crate::diagnosis::fact_text(fact);
-            came.says.push(format!("{}: {fact}", self.path));
-        }
+        came.says_of(&self.path, facts.into_iter().map(Says::Fact));
         notes.into_iter().for_each(|line| came.notes.add(line));
         came.lacks_its_pin |= matches!(plan.pin, Pin::Unreachable);
         if let Some(foreign) = Aligner::takes_in_from_another(member, plan, &self.path) {
@@ -293,7 +319,7 @@ impl Stands {
         };
         if let (On::Branch { name, .. }, false) = (&is_on, is_aligned) {
             if aligner.is_unexplained(member, name.as_str()) {
-                came.says.push(format!("{}: moved from {name}", self.path));
+                came.says_of(&self.path, [Says::MovedFrom(name.to_string())]);
             }
         }
         let leaves = leads_to(&is_on, &at, &store)?;
@@ -309,12 +335,7 @@ impl Stands {
             }
         };
         let kept = keeps_alone(views, (asking, draft), vcs, &at, &leaves, &goes)?;
-        came.says.extend(kept.map(|name| {
-            format!(
-                "{}: the commits its checkout held on no branch are kept as {name}",
-                self.path
-            )
-        }));
+        came.says_of(&self.path, kept.map(|name| Says::Kept(name.to_string())));
         goes(draft);
         came.brought.extend(self.room.brought.clone());
         if is_at != Some(to) {
@@ -322,6 +343,196 @@ impl Stands {
             came.brings.push((path, dir, role));
         }
         notes(draft, to);
+        Ok(())
+    }
+}
+
+/// A member's checkout that isn't there, and where it belongs.
+pub(crate) struct Lacks {
+    path: RepoPath,
+    entry: RepoEntry,
+    clone: PathBuf,
+    place: PathBuf,
+    vcs: Box<dyn Vcs>,
+    pub(crate) plan: Plan,
+    /// Where its declared branch is, by the last fetch where one brought it.
+    declared: Option<ResolvedRevisionId>,
+}
+
+impl Lacks {
+    /// The member whose `clone` is there, and no checkout at `place`.
+    pub(crate) fn planned(
+        views: &Views,
+        aligner: &Aligner,
+        (path, entry): (&RepoPath, &RepoEntry),
+        (clone, place): (PathBuf, PathBuf),
+        lock: Option<&LockFile>,
+    ) -> anyhow::Result<Self> {
+        let vcs = vcs_for(entry.vcs_type);
+        let member = Member {
+            path,
+            entry,
+            dir: &clone,
+            vcs: vcs.as_ref(),
+        };
+        let plan = aligner.plan_at(views, &member, lock, &place)?;
+        aligner.refuse_claimed(views, &member, &plan)?;
+        let branch = RawRefName::new(entry.branch.local_counterpart().as_str());
+        let remote = crate::url_remote::present(vcs.as_ref(), views, &clone, &entry.url)?;
+        let store = views.store(vcs.as_ref(), &clone)?;
+        let fetched = remote.and_then(|remote| store.on_remote(&remote, &branch));
+        let declared = match fetched {
+            Some(tip) => Some(tip),
+            None => match find_e(vcs.as_ref(), views, &clone, entry, &branch)? {
+                Found::Local { tip }
+                | Found::LocalGivenUpstream { tip, .. }
+                | Found::OnRemote { tip, .. } => Some(tip),
+                Found::Foreign { .. } | Found::Nowhere => None,
+            },
+        };
+        Ok(Self {
+            path: path.clone(),
+            entry: entry.clone(),
+            clone,
+            place,
+            vcs,
+            plan,
+            declared,
+        })
+    }
+
+    pub(crate) fn path(&self) -> &RepoPath {
+        &self.path
+    }
+
+    pub(crate) fn place(&self) -> CheckoutAt {
+        CheckoutAt(self.place.clone())
+    }
+
+    /// Whether its branch is behind the pin, so that the checkout has to be there
+    /// before it can go forward with it.
+    pub(crate) fn is_behind(&self) -> bool {
+        goes_forward(&self.plan)
+    }
+
+    fn member(&self) -> Member<'_> {
+        Member {
+            path: &self.path,
+            entry: &self.entry,
+            dir: &self.clone,
+            vcs: self.vcs.as_ref(),
+        }
+    }
+
+    /// Why it can be nowhere, where that is so.
+    pub(crate) fn held(&self) -> Option<String> {
+        let why = match (&self.plan.target, &self.plan.pin, &self.declared) {
+            (Target::Branch { name, found, .. }, ..) => match found {
+                Found::Foreign { upstream } => {
+                    return Some(format!(
+                        "{name} takes in from {}/{}",
+                        upstream.remote, upstream.branch
+                    ))
+                }
+                _ => return None,
+            },
+            (_, Pin::Unreachable, _) => "its clone lacks the commit that rwv.lock pins it at",
+            (Target::AsFound, Pin::None, None) => {
+                "it has no pin, and its clone has no branch of the name that rwv.toml declares"
+            }
+            _ => return None,
+        };
+        Some(why.to_owned())
+    }
+
+    /// Where it comes to be, `None` where it is [`held`](Self::held).
+    fn on(
+        &self,
+        views: &Views,
+        draft: &mut Draft<Commit>,
+        aligner: &Aligner,
+        store: &StoreAt,
+    ) -> anyhow::Result<Option<(ResolvedRevisionId, PutOn)>> {
+        let plan = &self.plan;
+        let on = |name: &RawRefName| BranchAt {
+            store: store.clone(),
+            branch: name.clone(),
+        };
+        if let Target::Branch {
+            name,
+            found: Found::Local { tip } | Found::LocalGivenUpstream { tip, .. },
+            fast_forward_to: Some(_),
+        } = &plan.target
+        {
+            return Ok(Some((tip.clone(), PutOn::Standing(on(name)))));
+        }
+        if let Some(to) = Aligner::destination(views, &self.member(), plan)? {
+            let on = put_on(draft, store, plan, to.id());
+            return Ok(on.map(|on| (to, on)));
+        }
+        let to = match (&plan.target, &plan.pin) {
+            (Target::AsFound, Pin::At(pin)) => Some(pin),
+            (Target::AsFound, Pin::None) => self.declared.as_ref(),
+            _ => None,
+        };
+        Ok(to.map(|to| {
+            let on = match plan.unaligned {
+                true => PutOn::New(
+                    on(&aligner.wanted(self.entry.role, &self.entry).0),
+                    to.id().clone(),
+                ),
+                false => PutOn::None(store.clone(), to.id().clone()),
+            };
+            (to.clone(), on)
+        }))
+    }
+
+    /// Have `draft` make the checkout where it belongs, which nothing keeps from it, and
+    /// note it.
+    pub(crate) fn leads(
+        &self,
+        views: &Views,
+        draft: &mut Draft<Commit>,
+        aligner: &Aligner,
+        came: &mut Came,
+    ) -> anyhow::Result<()> {
+        let (plan, vcs, role) = (&self.plan, self.vcs.as_ref(), self.entry.role);
+        let store = StoreAt(views.store_handle(vcs, &self.clone)?.shared_dir().into());
+        let Some((at, on)) = self.on(views, draft, aligner, &store)? else {
+            return Ok(());
+        };
+        let branch = match on.head() {
+            HeadAt::Branch(at) => Some(at.branch),
+            HeadAt::Lone(_) => None,
+        };
+        let relink = match &on {
+            PutOn::Standing(_) => Relink::Attached,
+            _ => Relink::Created,
+        };
+        let recurses = self.entry.recurse_submodules != SubmoduleRecursion::Skip;
+        draft.makes_checkout(NewCheckout {
+            at: self.place(),
+            on,
+            bit: crate::settle::bit_of(role),
+            submodules: recurses,
+        });
+        let (facts, notes) = aligner.said_of(views, &self.member(), plan, &self.path)?;
+        came.says_of(&self.path, facts.into_iter().map(Says::Fact));
+        let notes = notes.into_iter();
+        // It is on that branch then.
+        let notes = notes.filter(|line| line.state() != State::AlignmentUnaligned);
+        notes.for_each(|line| came.notes.add(line));
+        let (path, place) = (self.path.clone(), self.place.clone());
+        if recurses {
+            came.recurses.push((path.clone(), place.clone(), role));
+        }
+        let made = Materialized {
+            at,
+            files: None,
+            relink,
+            branch,
+        };
+        came.makes.push((path, place, made));
         Ok(())
     }
 }
@@ -354,11 +565,16 @@ pub(crate) fn keeps_alone(
 }
 
 impl Came {
+    fn says_of(&mut self, member: &RepoPath, says: impl IntoIterator<Item = Says>) {
+        let says = says.into_iter().map(|says| (member.clone(), says));
+        self.says.extend(says);
+    }
+
     /// Say what came of the members, for a verb whose lines go to standard error.
     pub(crate) fn tell(&self, verb: &str) {
         self.brought.iter().for_each(|line| eprintln!("{line}"));
-        for line in &self.says {
-            eprintln!("rwv {verb}: {line}");
+        for (member, line) in &self.says {
+            eprintln!("rwv {verb}: {member}: {line}");
         }
         if !self.notes.is_empty() {
             eprint!("{}", self.notes.render_completed(verb));
@@ -382,26 +598,35 @@ impl Came {
     }
 
     /// Share what came, and have submodules follow whose commit has to be fetched.
-    /// What stays as it was is named.
+    /// What stays as it was is named. How the files of each checkout came is answered.
     pub(crate) fn settles(
         &self,
         views: &Views,
         ctx: &WorkspaceContext,
         project_dir: &Path,
         verb: &str,
-        ended: &Ended,
-    ) -> anyhow::Result<()> {
+        ended: Option<&Ended>,
+    ) -> anyhow::Result<Vec<PlacementOutput>> {
         if self.leaves_work() {
             crate::exit_status::something_stays();
         }
-        self.shares(views, verb, ended);
-        self.follows(views, ctx, project_dir, verb, ended)
+        let placed = ended.map(|ended| self.shares(views, verb, ended));
+        self.follows(views, ctx, project_dir, verb, ended)?;
+        Ok(placed.unwrap_or_default())
     }
 
     /// Share what came with the other checkouts that have the same. Where that can't be,
     /// each file stands there all the same.
-    fn shares(&self, views: &Views, verb: &str, ended: &Ended) {
+    fn shares(&self, views: &Views, verb: &str, ended: &Ended) -> Vec<PlacementOutput> {
         let vcs = crate::vcs::project_vcs();
+        let mut placed = Vec::new();
+        for (path, dir, made) in &self.makes {
+            let files = ended.placed.get(&CheckoutAt(dir.clone())).copied();
+            let note = crate::share::files_note(files);
+            let summary = made.summary();
+            outln!("rwv {verb}: gave this workweave its checkout of {path}: {summary}{note}");
+            placed.extend(files.map(|files| PlacementOutput::new(path, dir, files)));
+        }
         for (path, dir, role) in &self.brings {
             let Some(rewrote) = ended.moved.get(&CheckoutAt(dir.clone())) else {
                 continue;
@@ -409,7 +634,10 @@ impl Came {
             let rewrote: Vec<String> = rewrote.iter().map(TreePath::to_lossy).collect();
             let fs = &crate::share::Filesystem;
             match crate::share::reshare(vcs.as_ref(), views, dir, *role, &rewrote, fs) {
-                Ok(Some(files)) => outln!("rwv {verb}: {path}: files {files}"),
+                Ok(Some(files)) => {
+                    outln!("rwv {verb}: {path}: files {files}");
+                    placed.push(PlacementOutput::new(path, dir, files));
+                }
                 Ok(None) => {}
                 Err(why) => eprintln!(
                     "rwv {verb}: {path}: failed to share files in {}: {why:#}",
@@ -417,6 +645,7 @@ impl Came {
                 ),
             }
         }
+        placed
     }
 
     fn follows(
@@ -425,19 +654,34 @@ impl Came {
         ctx: &WorkspaceContext,
         project_dir: &Path,
         verb: &str,
-        ended: &Ended,
+        ended: Option<&Ended>,
     ) -> anyhow::Result<()> {
         let prefix = format!("rwv {verb}: ");
         let mut behind = Vec::new();
         for (path, dir, role) in &self.recurses {
-            let mut left = ended.left.iter().filter(|left| !self.is_of_bits(left));
-            if left.any(|left| is_in(dir, left)) {
-                let clone = ctx.primary_path().join(path.as_path());
-                let vcs = crate::vcs::project_vcs();
-                crate::share::fetch_submodules(vcs.as_ref(), views, &clone, *role)
-                    .report(&prefix, path);
-                behind.push(path.clone());
+            let left = ended.iter().flat_map(|ended| &ended.left);
+            let mut left = left.filter(|left| !self.is_of_bits(left));
+            if !self.has_all_follow && !left.any(|left| is_in(dir, left)) {
+                continue;
             }
+            let clone = ctx.primary_path().join(path.as_path());
+            let vcs = crate::vcs::project_vcs();
+            crate::share::fetch_submodules(vcs.as_ref(), views, &clone, *role)
+                .report(&prefix, path);
+            let recurse = SubmoduleRecursion::Recurse;
+            let filled = crate::workweave::populate_member_submodules(
+                vcs.as_ref(),
+                views,
+                dir,
+                path,
+                *role,
+                recurse,
+                &prefix,
+            );
+            if !filled.left.is_empty() {
+                crate::exit_status::something_stays();
+            }
+            behind.push(path.clone());
         }
         let (root, only) = (ctx.active_path(), MemberSelection::only(&behind));
         let follow = crate::update::follow_member_submodules;

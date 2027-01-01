@@ -1043,8 +1043,9 @@ fn checked_out_elsewhere(
     views: &crate::views::Views,
     m: &Member<'_>,
     branch: &RawRefName,
+    place: &Path,
 ) -> anyhow::Result<Vec<PathBuf>> {
-    let own = crate::path_spelling::CanonicalPath::of(m.dir);
+    let own = crate::path_spelling::CanonicalPath::of(place);
     Ok(views
         .store(m.vcs, m.dir)
         .map(|view| view.holders(branch))?
@@ -1356,6 +1357,18 @@ impl Aligner {
         m: &Member<'_>,
         lock: Option<&LockFile>,
     ) -> anyhow::Result<Plan> {
+        self.plan_at(views, m, lock, m.dir)
+    }
+
+    /// [`Self::plan`] for a member whose checkout comes to be at `place`, read where
+    /// the member is.
+    pub(crate) fn plan_at(
+        &self,
+        views: &crate::views::Views,
+        m: &Member<'_>,
+        lock: Option<&LockFile>,
+        place: &Path,
+    ) -> anyhow::Result<Plan> {
         let pin = pin_of(m.vcs, views, m.dir, lock, m.path)?;
         let (branch, declared) = self.wanted(m.entry.role, m.entry);
         let found = find_e(m.vcs, views, m.dir, m.entry, &branch)?;
@@ -1372,7 +1385,7 @@ impl Aligner {
             },
             (Pin::None, _) => match &found {
                 Found::Foreign { .. } | Found::Nowhere => Target::AsFound,
-                _ if !checked_out_elsewhere(views, m, &branch)?.is_empty() => Target::AsFound,
+                _ if !checked_out_elsewhere(views, m, &branch, place)?.is_empty() => Target::AsFound,
                 _ => Target::Branch {
                     name: branch,
                     found,
@@ -1381,7 +1394,9 @@ impl Aligner {
             },
             (Pin::Unreachable, _) => Target::AsFound,
             (Pin::At(_), false) if unfound.is_some() => Target::AsFound,
-            (Pin::At(at), false) => self.usable(views, m, &branch, declared, found, at.clone())?,
+            (Pin::At(at), false) => {
+                self.usable(views, m, place, (&branch, declared), found, at.clone())?
+            }
         };
         Ok(Plan {
             target,
@@ -1395,12 +1410,12 @@ impl Aligner {
         &self,
         views: &crate::views::Views,
         m: &Member<'_>,
-        branch: &RawRefName,
-        declared: bool,
+        place: &Path,
+        (branch, declared): (&RawRefName, bool),
         found: Found,
         pin: ResolvedRevisionId,
     ) -> anyhow::Result<Target> {
-        let elsewhere = checked_out_elsewhere(views, m, branch)?;
+        let elsewhere = checked_out_elsewhere(views, m, branch, place)?;
         if !elsewhere.is_empty() {
             return Ok(Target::Detached {
                 at: pin,
@@ -2122,7 +2137,7 @@ impl Aligner {
         if !commits.is_empty() {
             let already_on_wanted =
                 matches!(off, Off::OnBranch { branch, .. } if *branch == wanted.to_string());
-            let onto = checked_out_elsewhere(views, m, &wanted)
+            let onto = checked_out_elsewhere(views, m, &wanted, m.dir)
                 .unwrap_or_default()
                 .into_iter()
                 .next()

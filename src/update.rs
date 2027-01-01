@@ -303,19 +303,25 @@ pub(crate) fn align_carrying(
 }
 
 /// Bring each commit in `lacking`, which the lock pins the member at, into the clone
-/// that `primary` has of the member, several at a time. What each says comes in the
-/// order of `lacking`.
+/// that `primary` has of the member, `jobs` at a time. What each says comes in the
+/// order of `lacking`. Where it `leaves` them, one that nobody gives is named and no
+/// more than that.
 pub(crate) fn brings_pins(
     verb: &'static str,
     primary: &Path,
     lacking: &[(RepoPath, RepoEntry, CommitId)],
+    jobs: usize,
+    leaves: bool,
 ) -> anyhow::Result<()> {
-    let jobs = crate::parallel::resolve_jobs(None);
     let brought = run_in_parallel(lacking, jobs, |_, (path, entry, pin)| {
         let (vcs, clone) = (vcs_for(entry.vcs_type), primary.join(path.as_path()));
         let lines = std::cell::RefCell::new(Vec::new());
         let says = |line: &str| lines.borrow_mut().push(line.to_owned());
-        let (vcs, missing) = (vcs.as_ref(), MissingPin::Fails);
+        let (vcs, none_asked) = (vcs.as_ref(), BTreeSet::new());
+        let missing = match leaves {
+            true => MissingPin::Left { asked: &none_asked },
+            false => MissingPin::Fails,
+        };
         let views = &crate::views::Views::new();
         let brought = make_pin_local(verb, vcs, views, path, entry, &clone, pin, missing, &says);
         (lines.into_inner(), brought)

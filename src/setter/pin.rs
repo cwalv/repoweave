@@ -55,7 +55,7 @@ pub(crate) fn pin(
     pinned.tell(project, member, commit.is_some())?;
     if let (Some(came), Some(ended)) = (&pinned.came, &written.ended) {
         let dir = &project.at.0;
-        came.settles(&Views::new(), ctx, dir, "member pin", ended)?;
+        came.settles(&Views::new(), ctx, dir, "member pin", Some(ended))?;
     }
     if commit.is_none() {
         let brought = super::authored::brought(&project.name, &pinned.look.behind);

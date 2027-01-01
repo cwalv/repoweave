@@ -8,7 +8,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::add_remove::find_project;
-use crate::alignment::planned::{Beside, Room};
 use crate::diagnosis::{Form, Judged, Judging, Report, State};
 use crate::manifest::{Manifest, ProjectName, RepoPath, Role};
 use crate::names::{judge_feature_names, require_feature_names, NameScan};
@@ -22,13 +21,13 @@ use crate::records::{
     View, Write, WriteError,
 };
 use crate::refusal::{refusal, RefusalKind};
-use crate::switch::planned::{Came, LackedPins, Moves, OfProject, Onto};
+use crate::switch::planned::{Came, LackedPins, Moves, Onto};
 use crate::uncommitted::JudgedCheckout;
 use crate::vcs::{
     project_vcs, short_revision, vcs_for, RawRefName, RemoteHandle, ResolvedRevisionId, Upstream,
     Vcs,
 };
-use crate::whose::change::{CheckoutAt, StoreAt};
+use crate::whose::change::StoreAt;
 use crate::workspace::{project_rel_path, WorkspaceContext};
 
 pub const BRANCH_SCHEMA_URL: &str = crate::schema_url::schema_url!("branch");
@@ -611,6 +610,7 @@ pub fn run_set_mode(
         store: StoreAt(first.store_handle(vcs, &dir)?.shared_dir().to_path_buf()),
         verb: SET_MODE,
         leaves_behind: true,
+        jobs: crate::parallel::resolve_jobs(None),
     };
     let first = RefCell::new(Some(first));
     let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>, lacks: &mut LackedPins| {
@@ -648,7 +648,7 @@ pub fn run_set_mode(
     let existing = ExistingBranches::of_checkout(vcs, views, &dir, &names)?;
     report_dependents(&before, &after, &branch, &existing);
     if let Some(members) = members {
-        moving.finishes(views, members, ended.as_ref())?;
+        moving.finishes(views, &members, ended.as_ref())?;
     }
     if diverted.is_some() {
         drop(diverted);
@@ -795,22 +795,12 @@ fn leads_members(
     lacks: &mut LackedPins,
 ) -> anyhow::Result<Came> {
     let (vcs, dir) = (moving.vcs, moving.dir);
-    let repo = label(moving.project);
-    let judge = |views: &crate::views::Views| {
-        let behind = JudgedCheckout::here(&repo, dir).left_by_a_move(vcs, views)?;
-        let behind = behind.map_err(|held| held.project_repo().judge(vcs).refused())?;
-        Ok((behind, Beside::default(), ()))
-    };
-    let (room, ()) = Room::judged(&repo, &CheckoutAt(dir.to_path_buf()), views, &judge)?;
+    let of_project = moving.stays_on_its_branch(views)?;
     let head = views.head(vcs, dir)?;
     let (manifest, lock) = crate::switch::project_files(vcs, views, dir, &head)?;
     let manifest = manifest?;
     let onto = Onto {
-        of_project: OfProject {
-            on: None,
-            room,
-            kept: Vec::new(),
-        },
+        of_project,
         branch: Some(branch),
         writes_record: true,
         manifest: &manifest,
