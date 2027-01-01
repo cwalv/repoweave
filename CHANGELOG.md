@@ -31,9 +31,10 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv clone` and `rwv init`: 3 where the project is active and something is left for you to settle, as with `rwv activate`; it was 1 over a file, folder or link of yours in a link's place, and 0 over the rest.
 - `rwv doctor --all`: 0 over a clone that no project lists; it was 1.
 - `rwv doctor --fix`: 1 while a clone or a link stands in the place of a member's checkout; it was 0, after renaming a clone that held nothing of its own, or taking the link away.
+- `rwv integration`: 3 where a manifest changes while a tool reads it, with the setting committed; it was 1.
 - `rwv land --retire`: 3 where the landing is done and the workweave stays; it was 1, and the operation waited for `rwv land --continue`.
 - `rwv lock`, `rwv lock --commit` and `rwv update --remote`: 3 where a pin you set by name stays and its checkout is at another commit; it was 0, and the pin moved.
-- `rwv materialize`: 3 where a file, folder or link of yours stands in a link's place; it was 1. 0 over a `Cargo.lock` that you or cargo changed; it was 1, and asked for a flag.
+- `rwv materialize`: 3 where a file, folder or link of yours stands in a link's place; it was 1. 0 over a `Cargo.lock` that you or cargo changed; it was 1, and asked for a flag. 3 where a file of an integration you turned off stays, because nobody can say whose it is; it was 0, and the file went.
 - `rwv member add`: 3 where a `post-checkout` hook fails; the member stands. It was 1, with nothing left. 3 where a tool left its lock file at the weave's root in the place of a link, and the file stays; it was 0, and the file was taken in.
 - `rwv member add --role reference`: 3 over a clone in which you have edited a file, and the file stays writable; it was 0, and it became read-only.
 - `rwv member pin` and `rwv member set-branch`: 3 where the member stays because its branch has an upstream of another name; the pin is written. It was 0.
@@ -42,7 +43,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv member`, `rwv integration`, `rwv branch set-history`, `rwv workweave set-link`, `set-copy` and `set-disposable`, `rwv update --remote` and `rwv lock --commit`: 3 where a generated file, or `rwv`'s part of a file, stays as it is because you changed it or nobody can say. It was 0.
 - The same commands, without `rwv update --remote` and `rwv lock --commit`: 3 where a member's folder is missing, and the generated files stay as they are; it was 0. 3 where somebody sets the same thing otherwise while the command runs, and theirs stays; it was 0.
 - The same commands, with `rwv update --remote`: 3 where a file, folder or link of yours stands at the weave's root in a link's place; it stays and the rest is done. They were refused with `surfacing-path-occupied`, which is gone, exit 1.
-- `rwv restore-point restore`: 3 where it leaves something as it stands (an ignored file that no path names, a file git is told not to compare, a submodule, a repository in a file's place), with everything else restored and each one named; it was 0.
+- `rwv restore-point restore`: 3 where it leaves something as it stands (an ignored file that no path names, a file git is told not to compare, a submodule, a repository of yours in the place of a file that had no edit when the restore point was made), with everything else restored and each one named; it was 0.
 - `rwv restore-point restore -- <path>`: 1 over a name that neither the restore point nor the repo has; it was 0, and nothing came back.
 - `rwv switch`: 3 where a member is on a branch with an upstream of another name; it was 1, with the project and the other members moved all the same. 3 where a pin isn't in a member's clone in the primary; it was 0. 3 where a `post-checkout` hook fails, with everything moved; it was 1, with the rest left where it was. 3 where a submodule stays where it stands and its member moves; it was 1 over an edit in the submodule, with nothing moved, and 0 otherwise.
 - `rwv switch` and `rwv pull`: 0 over a changed `Cargo.lock` or another tool's lock file; it was 1, and the output now names the restore point that holds what stood there.
@@ -55,7 +56,7 @@ What a script or a colleague notices, one line each. The entries below say more.
   - 3 where a commit the lock pins doesn't come for a member; it was 0 in the primary, and 1 in a workweave.
 - `rwv update --remote`: 3 where a member stays for an edit, a new file or an ignored file in the way of its move; the others moved and the lock is written. It was 1, with no lock written.
 - `rwv workweave create`: 3 where a `post-checkout` hook fails; the workweave stands. It was 1, with no workweave. 0 with the name of a workweave whose folder was deleted by hand, which is back then; it was 1.
-- `rwv workweave delete`: 3 where a branch stays because others land into it or another checkout is on it, and the rest is gone; it was 1, and nothing was. 3 where a `git bisect` in another checkout goes back to the branch, or another checkout's `HEAD` can't be read, and the branch stays; it was 0, and the branch was deleted. With `--delete-remote` it ends as `rwv branch delete` does.
+- `rwv workweave delete`: 3 where a branch stays because others land into it or another checkout is on it, and the rest is gone; it was 1, and nothing was. 3 where a `git bisect` in another checkout goes back to the branch, or another checkout's `HEAD` can't be read, and the branch stays; it was 0, and the branch was deleted. 3 where something you save in the workweave while the delete runs stays. With `--delete-remote` it ends as `rwv branch delete` does.
 - In a workweave, `rwv update`, `rwv switch`, `rwv branch create` and `rwv member add`: 3 where a link, a clone or a checkout of another clone stands in the place of a member's checkout; it was 0, after the link was taken away, or a branch made in that clone. `rwv update` and `rwv member add`: 3 where a member stays without its checkout because the clone's record of a deleted one is locked, holds a stopped operation or does not read; it was 1 over a lock, and 0 with the record gone otherwise.
 
 **A flag is gone:**
@@ -108,7 +109,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv doctor` no longer asks for `go`: `rwv` edits `go.work` itself.
 - The primary's root has a hidden folder `.rwv-entries`. A command that writes notes there what it is about to do, so that the next one can end it after a kill. It is empty while nothing runs and nothing was cut short. Leave it where it is; `rwv` looks after it.
 
-**What a command says it left:** where `rwv workweave create`, `rwv update` or `rwv switch` can't fill a submodule, it names that once, with git's own reason and the git command that fills it. Where a member isn't where its branch has it, and a file in the way or a branch that takes in from one of another name would keep `rwv update` from it too, `rwv land`, `rwv sync`, `rwv push` and `rwv update --remote` name that, and not `rwv update`. Where a command finds a file of yours in its way and moves it aside, it says where the file lies now and how to compare the two or put it back.
+**What a command says it left:** where `rwv workweave create`, `rwv update` or `rwv switch` can't fill a submodule, it names that once, with git's own reason and the git command that fills it. Where a member isn't where its branch has it, and a file in the way or an upstream of another name would keep `rwv update` from it too, `rwv land`, `rwv sync`, `rwv push` and `rwv update --remote` name that, and not `rwv update`. Where a command finds a file of yours in its way and moves it aside, it says where the file lies now and how to compare the two or put it back.
 
 **In `--json`:**
 
@@ -1251,8 +1252,9 @@ moves them into the repo around it. The commits of any other submodule stay. One
 recorded commit only moves, or that the other side does not have, is in nobody's way: its
 folder stays as it is, with your edits and ignored files.
 
-`rwv restore-point restore`, with `--whole` or no path named, says of a file it leaves
-because a repository of yours stands in its place that it is left.
+A file that had no edit when the restore point was made is no reason to refuse. Where a
+repository of yours stands in its place, `rwv restore-point restore`, with `--whole` or no
+path named, leaves the repository, names the file as left and ends with 3.
 
 ### Fixed: `rwv abort` comes to its end over a clone or a submodule you had staged
 
