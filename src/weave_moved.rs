@@ -379,10 +379,6 @@ fn carry_urls(
             continue;
         };
         let ctx = crate::workspace::WorkspaceContext::resolve_for_project(primary_root, &project)?;
-        let options = crate::activate::ActivateOptions {
-            no_materialize: true,
-            ..Default::default()
-        };
         for (path, entry) in manifest.iter_entries() {
             let was = entry.url.to_string();
             match url_under(&was, old_roots, primary) {
@@ -399,7 +395,7 @@ fn carry_urls(
                         old_roots,
                         primary,
                     )?;
-                    crate::member_url::run_set_url(path.as_str(), &now, &ctx, options)?;
+                    crate::member_url::run_set_url(path.as_str(), &now, &ctx)?;
                     carried.push(UrlCarried {
                         project: project.clone(),
                         repo: path.as_str().to_owned(),
@@ -430,7 +426,7 @@ fn carry_urls(
                 }),
                 Some(Some(now)) => {
                     repoint_remotes_under(vcs.as_ref(), &project_checkout, old_roots, primary)?;
-                    crate::member_url::run_set_url(&repo, &now, &ctx, options)?;
+                    crate::member_url::run_set_url(&repo, &now, &ctx)?;
                     carried.push(UrlCarried {
                         project: project.clone(),
                         repo,

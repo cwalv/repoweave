@@ -3,11 +3,18 @@
 //! url's remote instead.
 
 use crate::diagnosis::{Report, State};
-use crate::manifest::{LockEntry, RepoEntry, RepoPath, RepoUrl};
+use crate::manifest::{LockEntry, RepoPath, RepoUrl};
 use crate::member_branch::Loaded;
-use crate::registry::CloneUrl;
-use crate::vcs::{RawRefName, RemoteHandle, Upstream, Vcs};
+use crate::path_spelling::shell_word;
+use crate::plan::Bytes;
+use crate::registry::{without_secret, CloneUrl};
+use crate::setter::{Carries, Edit};
+use crate::url_remote::Found;
+use crate::vcs::{Action, RawRefName, RemoteHandle, Upstream, UrlRemote, Vcs};
+use crate::whose::change::ConfigAt;
 use crate::workspace::WorkspaceContext;
+use crate::writer::Typed;
+use std::cell::RefCell;
 use std::path::Path;
 
 pub(crate) const VERB: &str = "member set-url";
@@ -100,7 +107,8 @@ impl Relinking {
         match self {
             Relinking::To(relink) => Some(relink.describe(member)),
             Relinking::Unfetched { branch, url } => Some(format!(
-                "{member}: '{branch}' relinks to {url} once a fetch finds it there\n{}",
+                "{member}: '{branch}' relinks to {} once a fetch finds it there\n{}",
+                shown(url),
                 crate::diagnosis::next_text(
                     vcs,
                     &[crate::diagnosis::Form::C33],
@@ -111,6 +119,11 @@ impl Relinking {
             Relinking::Stays => None,
         }
     }
+}
+
+/// `url` for a person to read: no secret part of it.
+pub(crate) fn shown(url: &RepoUrl) -> String {
+    without_secret(&url.to_string()).into_owned()
 }
 
 fn clone_url(url: &RepoUrl) -> anyhow::Result<CloneUrl> {
@@ -225,31 +238,132 @@ pub(crate) fn judge_relink_of(
 
 /// Execute `rwv member set-url <repo> <url>`.
 ///
-/// Sets the member's url, relinks the branch it sits on, and commits the
-/// entry and the lock's url for it together, leaving every other edit to
-/// `rwv.toml` where it stands. Every refusal is reported before anything
-/// changes.
-pub fn run_set_url(
-    repo: &str,
-    url: &str,
-    ctx: &WorkspaceContext,
-    opts: crate::activate::ActivateOptions,
-) -> anyhow::Result<()> {
+/// The entry, the lock's url for it and what the branch the member sits on takes
+/// in from change together or not at all, and one commit carries the entry and the
+/// lock, leaving every other edit where it stands. Every refusal is reported before
+/// anything changes.
+pub fn run_set_url(repo: &str, url: &str, ctx: &WorkspaceContext) -> anyhow::Result<()> {
     if let Ok(crate::manifest::RepoOperand::Project(project)) = repo.parse() {
         return run_set_project_url(&project, url, ctx);
     }
-    let views = &crate::views::Views::new();
-    let loaded = Loaded::open(views, ctx)?;
-    let member = RepoPath::new(repo)?;
-    let new: RepoUrl = url.parse()?;
-    let mut refusals = Report::default();
-    let step = judge_set_url(views, ctx, &loaded, &member, &new, &mut refusals)?;
-    if let Err(e) = crate::manifest_commit::judge(views, &loaded.project_dir) {
-        merge_refusal(&mut refusals, e)?;
+    let member = &RepoPath::new(repo)?;
+    let new: &RepoUrl = &url.parse()?;
+    let (place, shown) = (&clone_url(new)?, &shown(new));
+    let checkout = ctx.checkout_of(member);
+    let dir = checkout.path();
+    let last = RefCell::new(None);
+    crate::setter::set(ctx, (VERB, &[repo, shown]), &|declared| {
+        let Some(entry) = declared.file.get_entry(member) else {
+            crate::refuse!(
+                crate::refusal::RefusalKind::RepoNotInManifest,
+                "path '{}' not found in manifest",
+                member.as_str()
+            );
+        };
+        let views = crate::views::Views::new();
+        crate::branch::require_recorded_unwritten(&views, ctx)?;
+        Loaded::of(&views, ctx, declared.file.clone(), None)?;
+        let committed = declared.committed.as_ref();
+        let committed = committed.and_then(|it| Some(&it.get_entry(member)?.url));
+        let was = committed.unwrap_or(&entry.url);
+        let vcs = crate::vcs::vcs_for(entry.vcs_type);
+        let relink = match dir.exists() {
+            true => relinking(vcs.as_ref(), &views, (member, dir), was, (new, place))?,
+            false => Relinking::Stays,
+        };
+        let replaced = match &entry.url {
+            file if file == new || file == was => String::new(),
+            file => format!("; your uncommitted {} is replaced", self::shown(file)),
+        };
+        let says = match committed == Some(new) {
+            true => format!("rwv {VERB}: {member} already has that url"),
+            false => format!("rwv {VERB}: {member}: url {} -> {shown}", self::shown(was)),
+        };
+        last.replace(Some((entry.vcs_type, relink.clone())));
+        Ok(Edit {
+            makes: Box::new(move |manifest| {
+                if let Some(mut held) = manifest.get_entry(member).cloned() {
+                    held.url = new.clone();
+                    manifest.insert_repo(member.clone(), held);
+                }
+            }),
+            locks: Some(Box::new(move |lock| set_lock_url(lock, member, new))),
+            message: format!("{VERB} {member}\n\n  - {member}: {shown}"),
+            says: says + &replaced,
+            carries: matches!(relink, Relinking::To(_)).then(|| -> Carries<'_> {
+                Box::new(move |_, draft, _| {
+                    relink.planned(vcs.as_ref(), dir, draft)?;
+                    Ok(None)
+                })
+            }),
+            ..Edit::default()
+        })
+    })?;
+    let last = last.into_inner();
+    let (vcs, relink) = last.expect("a setter is asked for its edit before anything is written");
+    let vcs = crate::vcs::vcs_for(vcs);
+    if let Some(lines) = relink.describe(vcs.as_ref(), member) {
+        eprintln!("rwv {VERB}: {lines}");
     }
+    if !dir.exists() {
+        eprintln!("rwv {VERB}: {member}: no clone on disk; `rwv update` clones it");
+        return Ok(());
+    }
+    tell_spelled_otherwise(vcs.as_ref(), member, dir, place)
+}
+
+/// What the branch that the clone of a member at a place is on takes in from, once
+/// the url that `was` its entry's is the `new` one.
+fn relinking(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    (member, dir): (&RepoPath, &Path),
+    was: &RepoUrl,
+    (new, place): (&RepoUrl, &CloneUrl),
+) -> anyhow::Result<Relinking> {
+    if clone_url(was).map_or(true, |was| was.names_same_remote(place)) {
+        return Ok(Relinking::Stays);
+    }
+    let mut refusals = Report::default();
+    let found = crate::url_remote::find(vcs, views, member, VERB, dir, place)?;
+    if let Found::Taken(judged) = found {
+        refusals.add(judged);
+    }
+    let relink = judge_relink(vcs, views, member, dir, was, new, VERB, &mut refusals)?;
     refusals.into_result()?;
-    let step = step.expect("an unrefused judgment has a step");
-    step.finish(views, ctx, &loaded, &member, new, opts)
+    Ok(relink)
+}
+
+/// Say that the clone at `dir` spells the place of `url` otherwise, and goes on so.
+fn tell_spelled_otherwise(
+    vcs: &dyn Vcs,
+    repo: impl std::fmt::Display,
+    dir: &Path,
+    url: &CloneUrl,
+) -> anyhow::Result<()> {
+    let views = &crate::views::Views::new();
+    let UrlRemote::Present(remote) = crate::url_remote::of(vcs, views, dir, url)? else {
+        return Ok(());
+    };
+    let recorded = views.store(vcs, dir)?.recorded_urls();
+    let Some(held) = recorded.into_iter().find(|it| it.remote == remote) else {
+        return Ok(());
+    };
+    let as_written = held.url.parse::<RepoUrl>()?.to_string();
+    if as_written == url.as_str() || held.url == url.as_str() {
+        return Ok(());
+    }
+    let shown = without_secret(url.as_str());
+    let (name, url) = ("<r>", "<url>");
+    let line = crate::vcs::spelled_in(vcs, Action::RepointRemote { name, url }, dir)
+        .replace(name, &shell_word(remote.name()))
+        .replace(url, &shell_word(&shown));
+    eprintln!(
+        "rwv {VERB}: {repo}: the clone's remote {remote} keeps its url, {}; to change it there \
+         too:\n    {line}",
+        without_secret(&held.url)
+    );
+    Ok(())
 }
 
 /// Record `url`'s remote as the project repo's url remote, adding the remote
@@ -260,30 +374,51 @@ fn run_set_project_url(
     url: &str,
     ctx: &WorkspaceContext,
 ) -> anyhow::Result<()> {
-    let project_dir = crate::workspace::project_dir(ctx.active_path(), project);
-    if !project_dir.exists() {
+    let dir = &crate::workspace::project_dir(ctx.active_path(), project);
+    let operand = crate::manifest::RepoOperand::Project(project.clone());
+    if !dir.exists() {
         return Err(crate::untokened!(
             Owed,
-            "{}: no project repo on disk at {}",
-            crate::manifest::RepoOperand::Project(project.clone()),
-            project_dir.display()
+            "{operand}: no project repo on disk at {}",
+            dir.display()
         ));
     }
-    let clone_url = clone_url(&url.parse()?)?;
+    let url = &clone_url(&url.parse()?)?;
+    let shown = without_secret(url.as_str());
     let vcs = crate::vcs::project_vcs();
-    let views = crate::views::Views::new();
-    let remote = crate::url_remote::ensure(
-        vcs.as_ref(),
-        &views,
-        project,
-        VERB,
-        &project_dir,
-        &clone_url,
-    )?;
-    vcs.project(&project_dir)?
-        .record_url_remote(&vcs.open_store(&project_dir)?, &remote)?;
-    eprintln!("rwv {VERB}: projects/{project}: url remote {remote} ({clone_url})");
-    Ok(())
+    let vcs = vcs.as_ref();
+    let Some(store) = crate::whose::removal::store_at(vcs, dir)? else {
+        return Err(crate::untokened!(
+            Owed,
+            "{operand}: {} is no repository of its own",
+            dir.display()
+        ));
+    };
+    let typed = Typed {
+        verb: VERB.to_owned(),
+        args: vec![operand.to_string(), shown.clone().into_owned()],
+        workspace: ctx.active_path().to_path_buf(),
+        kept_in: Some(store.clone()),
+        takes_back: None,
+        goes_on_from: None,
+    };
+    let of = (ctx.weave_root(), vcs);
+    let written = crate::setter::written_holding(of, [], &typed, &|_, draft| {
+        let views = crate::views::Views::new();
+        let found = crate::url_remote::find(vcs, &views, project, VERB, dir, url)?;
+        let found = found.plan_or_refuse()?;
+        if let Some(absent) = &found.add {
+            absent.is_added(draft, &store);
+        }
+        let (key, value) = crate::git::url_remote_setting(&found.remote);
+        let store = store.clone();
+        draft.sets(ConfigAt { store, key }, vec![Bytes(value.into_bytes())]);
+        Ok(found.remote)
+    })?;
+    crate::setter::tell_left_by_the_plan(written.ended.as_ref(), []);
+    let remote = written.came;
+    eprintln!("rwv {VERB}: {operand}: url remote {remote} ({shown})");
+    tell_spelled_otherwise(vcs, operand, dir, url)
 }
 
 pub(crate) fn merge_refusal(refusals: &mut Report, error: anyhow::Error) -> anyhow::Result<()> {
@@ -295,149 +430,6 @@ pub(crate) fn merge_refusal(refusals: &mut Report, error: anyhow::Error) -> anyh
             Ok(())
         }
         None => Err(error),
-    }
-}
-
-pub(crate) fn refuse_taken_url_remote(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    member: &RepoPath,
-    dir: &Path,
-    url: &RepoUrl,
-    refusals: &mut Report,
-) -> anyhow::Result<()> {
-    if let crate::url_remote::Found::Taken(judged) =
-        crate::url_remote::find(vcs, views, member, VERB, dir, &clone_url(url)?)?
-    {
-        refusals.add(judged);
-    }
-    Ok(())
-}
-
-pub(crate) struct SetUrl {
-    was: RepoEntry,
-    relink: Relinking,
-    same: bool,
-}
-
-fn judge_set_url(
-    views: &crate::views::Views,
-    ctx: &WorkspaceContext,
-    loaded: &Loaded,
-    member: &RepoPath,
-    new: &RepoUrl,
-    refusals: &mut Report,
-) -> anyhow::Result<Option<SetUrl>> {
-    let Some(entry) = loaded.manifest.get_entry(member) else {
-        crate::refuse!(
-            crate::refusal::RefusalKind::RepoNotInManifest,
-            "path '{}' not found in manifest",
-            member.as_str()
-        );
-    };
-    let vcs = crate::vcs::vcs_for(entry.vcs_type);
-    let located = loaded.checkout(ctx, member);
-    let dir = located.dir.as_path();
-    let new_clone_url = clone_url(new)?;
-    let old_clone_url = clone_url(&entry.url).ok();
-    let same = old_clone_url
-        .as_ref()
-        .is_some_and(|old| old.names_same_remote(&new_clone_url));
-    let relink = if same || !dir.exists() || old_clone_url.is_none() {
-        Relinking::Stays
-    } else {
-        refuse_taken_url_remote(vcs.as_ref(), views, member, dir, new, refusals)?;
-        judge_relink(
-            vcs.as_ref(),
-            views,
-            member,
-            dir,
-            &entry.url,
-            new,
-            VERB,
-            refusals,
-        )?
-    };
-    Ok(Some(SetUrl {
-        was: entry.clone(),
-        relink,
-        same,
-    }))
-}
-
-impl SetUrl {
-    fn finish(
-        self,
-        views: &crate::views::Views,
-        ctx: &WorkspaceContext,
-        loaded: &Loaded,
-        member: &RepoPath,
-        new: RepoUrl,
-        opts: crate::activate::ActivateOptions,
-    ) -> anyhow::Result<()> {
-        if self.same {
-            eprintln!("rwv {VERB}: {member} already has that url; nothing to change");
-            return Ok(());
-        }
-        let vcs = crate::vcs::vcs_for(self.was.vcs_type);
-        let dir = loaded.checkout(ctx, member).dir;
-        let mut manifest = loaded.manifest.clone();
-        let mut entry = self.was.clone();
-        entry.url = new.clone();
-        manifest.insert_repo(member.clone(), entry.clone());
-        let had_pin = loaded
-            .old
-            .as_ref()
-            .is_some_and(|lock| lock.contains_repo(member));
-        let relocked = loaded.old.as_ref().map(|lock| {
-            let mut lock = lock.clone();
-            set_lock_url(&mut lock, member, &new);
-            lock
-        });
-        let made = crate::add_remove::settle_manifest_and_lock(
-            ctx,
-            &loaded.project,
-            Some(&manifest),
-            relocked.as_ref().map(|lock| (views, lock)),
-            opts,
-        )?;
-        views.wrote_files(&dir);
-        self.relink.apply(vcs.as_ref(), views, &dir)?;
-
-        let url_for_manifest = new.clone();
-        let url_for_lock = new.clone();
-        let member_for_manifest = member.clone();
-        let member_for_lock = member.clone();
-        let edit_manifest = move |m: &mut crate::manifest::Manifest| {
-            if let Some(mut held) = m.get_entry(&member_for_manifest).cloned() {
-                held.url = url_for_manifest.clone();
-                m.insert_repo(member_for_manifest.clone(), held);
-            }
-        };
-        let edit_lock = move |l: &mut crate::manifest::LockFile| {
-            set_lock_url(l, &member_for_lock, &url_for_lock);
-        };
-        crate::manifest_commit::commit(
-            views,
-            &crate::manifest_commit::MemberCommit {
-                project: &loaded.project,
-                root: ctx.active_path(),
-                project_dir: &loaded.project_dir,
-                edit_manifest: &edit_manifest,
-                edit_lock: had_pin.then_some(&edit_lock as &dyn Fn(&mut crate::manifest::LockFile)),
-                made: Some(&made),
-                message: &format!("member set-url {member}\n\n  - {member}: {}", new),
-                naming: crate::repin::Naming::Unnamed,
-            },
-        )?;
-        eprintln!("rwv {VERB}: {member}: url {} -> {}", self.was.url, new);
-        if let Some(lines) = self.relink.describe(vcs.as_ref(), member) {
-            eprintln!("rwv {VERB}: {lines}");
-        }
-        if !dir.exists() {
-            eprintln!("rwv {VERB}: {member}: no clone on disk; `rwv update` clones it");
-        }
-        Ok(())
     }
 }
 

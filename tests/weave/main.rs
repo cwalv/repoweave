@@ -40,6 +40,7 @@ mod member_recurse_submodules_test;
 #[cfg(unix)]
 mod member_remove_through_a_link_test;
 mod member_set_branch_test;
+mod member_set_url_test;
 mod member_split_branch_test;
 mod member_verbs_commit_test;
 mod migrate_arms_test;

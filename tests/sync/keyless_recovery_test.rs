@@ -135,15 +135,16 @@ fn refused(out: &std::process::Output) -> String {
     said
 }
 
-/// A commit of the lock that `rwv member set-url` makes, killed at `point`, is
-/// finished by `rwv lock --commit`: the url in the commit, nothing left marked.
+/// A commit that `rwv doctor --fix` makes, of the lock's merge driver, killed at
+/// `point`, is finished by `rwv lock --commit`: the line in the commit, nothing left
+/// marked.
 /// Before that `rwv switch`, a verb of another row, and a verb that commits a
 /// setting refuse there, naming `rwv lock --commit`, and move nothing.
 fn a_lock_commit_killed_at(point: &str) {
     let f = fixture();
-    let url = common::file_url(f.scratch.join("elsewhere"));
     ok(&f.run(&["member", "pin", LIB, "HEAD", "--commit"]));
-    f.killed_at(&["member", "set-url", LIB, &url], point);
+    common::take_out_lock_driver(&f.project);
+    f.killed_at(&["doctor", "--fix"], point);
     let before = head(&f.project);
     let manifest = std::fs::read_to_string(f.project.join("rwv.toml")).unwrap();
 
@@ -164,10 +165,8 @@ fn a_lock_commit_killed_at(point: &str) {
     let said = ok(&f.run(&["lock", "--commit"]));
     assert!(!marked(&f.project), "{said}");
     assert_eq!(branch(&f.project).as_deref(), Some("main"), "{said}");
-    for file in ["rwv.toml", "rwv.lock"] {
-        let has = common::git_in(&f.project, &["show", &format!("HEAD:{file}")]);
-        assert!(has.contains(&url), "{has}");
-    }
+    let has = common::git_in(&f.project, &["show", "HEAD:.gitattributes"]);
+    assert!(has.contains("merge=rwv-lock"), "{has}");
     ok(&f.run(&["member", "set-role", LIB, "dependency"]));
     ok(&f.run(&["switch", "--detach", "HEAD"]));
 }

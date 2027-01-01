@@ -62,6 +62,11 @@ pub enum Action {
         name: Arg,
         url: Arg,
     },
+    /// Give the remote another url.
+    RepointRemote {
+        name: Arg,
+        url: Arg,
+    },
     /// Stop the branch taking in from the remote branch it names.
     StopTakingIn(Arg),
     /// Record who authors commits made here.
@@ -191,6 +196,7 @@ impl Action {
             Action::PushAs { .. } => "publish the commit to the remote as the branch",
             Action::PublishTo(_) => "make the remote where branches publish",
             Action::AddRemote { .. } => "add the remote",
+            Action::RepointRemote { .. } => "give the remote the new url",
             Action::StopTakingIn(_) => "stop the branch taking in from its remote branch",
             Action::SetIdentity => "record who authors commits",
             Action::SetCheckoutIdentity => "record who authors commits made in the checkout",

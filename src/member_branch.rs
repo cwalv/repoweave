@@ -6,7 +6,7 @@ use crate::alignment::planned::{Came, Stands};
 use crate::alignment::{Accounting, Aligner, Found, Member, Mode, Pin, Plan, Target};
 use crate::diagnosis::{ChoiceId, Report, State};
 use crate::manifest::{
-    LockEntry, LockFile, Manifest, Project, ProjectName, RepoEntry, RepoPath, RepoUrl, Role,
+    LockEntry, LockFile, Manifest, ProjectName, RepoEntry, RepoPath, RepoUrl, Role,
 };
 use crate::member_split_branch::Splittable;
 use crate::member_url::Relinking;
@@ -20,7 +20,6 @@ use crate::vcs::{
 };
 use crate::whose::change::{BranchAt, RefAt, StoreAt};
 use crate::workspace::{project_dir, WorkspaceContext};
-use anyhow::Context;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -108,22 +107,6 @@ pub(crate) struct Loaded {
 }
 
 impl Loaded {
-    pub(crate) fn open(
-        views: &crate::views::Views,
-        ctx: &WorkspaceContext,
-    ) -> anyhow::Result<Self> {
-        let (project, _) = crate::lock::scope(ctx)?;
-        let project_dir = project_dir(ctx.active_path(), &project);
-        crate::lock::refuse_unreadable_committed_lock(views, &project_dir)?;
-        crate::branch::require_recorded(views, ctx)?;
-        crate::uncommitted::settle_project_drift(views, &project, &project_dir)?;
-        let Project { manifest, .. } =
-            Project::from_dir_skip_lock(&project_dir, project.clone())
-                .with_context(|| format!("failed to load project '{project}'"))?;
-        let old = crate::lock::read_old_lock(&project_dir)?;
-        Self::of(views, ctx, manifest, old)
-    }
-
     /// The workspace whose manifest and lock have been read.
     pub(crate) fn of(
         views: &crate::views::Views,
@@ -1119,7 +1102,8 @@ pub fn run_set_branch(
     let mut typed = vec![request.repo, request.branch];
     typed.extend(request.new.then_some("--new"));
     typed.extend(request.at.iter().flat_map(|at| ["--at", at]));
-    typed.extend(request.url.iter().flat_map(|url| ["--url", url]));
+    let shown = url.as_ref().map(crate::member_url::shown);
+    typed.extend(shown.iter().flat_map(|url| ["--url", url]));
     follow_each(
         ctx,
         VERB,

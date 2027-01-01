@@ -4836,7 +4836,7 @@ fn a_replay_killed_between_its_picks_is_put_back_by_abort() {
 }
 
 /// A landing into a workspace while another process writes a checkout
-/// there, `rwv member set-url` held once its commit is marked: the landing
+/// there, `rwv doctor --fix` held once its commit is marked: the landing
 /// refuses naming that write and that process, and writes nothing, then
 /// lands once the write ends. `withheld` runs every process as on a
 /// filesystem with no advisory locks, where the holder's pid decides.
@@ -4849,11 +4849,15 @@ fn a_landing_beside_a_held_checkout(withheld: bool) {
     let mut steps = (shape.setup)();
     steps.push(Step::commit(&a(), Repo::Lib, "main-lib"));
     steps.push(Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds));
+    let no_driver = ["rm", "-q", ".gitattributes"];
+    steps.push(Step::git(&a(), Repo::Proj, &no_driver));
+    let commit = ["commit", "-q", "-m", "no lock driver"];
+    steps.push(Step::git(&a(), Repo::Proj, &commit));
     steps.push(env(Step::rwv_paused(
         &a(),
-        &["member", "set-url", LIB, "url:fork:lib"],
+        &["doctor", "--fix"],
         "commit-marked",
-        "set-url",
+        "doctor",
     )));
     steps.push(Step::capture("held"));
     steps.push(settled(
@@ -4863,7 +4867,7 @@ fn a_landing_beside_a_held_checkout(withheld: bool) {
             .claim(Claim::OutputContains("is running in"))
             .claim(Claim::TipsAsCaptured("held")),
     ));
-    steps.push(Step::release("set-url").expect(Exit::Succeeds));
+    steps.push(Step::release("doctor").expect(Exit::Succeeds));
     steps.push(settled(
         shape,
         env(Step::rwv(&seat_w1(), LAND)).expect(Exit::Succeeds),

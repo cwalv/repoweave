@@ -61,76 +61,36 @@ pub(crate) fn find_project(ctx: &WorkspaceContext) -> anyhow::Result<(ProjectNam
     Ok((name, dir))
 }
 
-/// Write `edited` as `project`'s manifest and regenerate the integrations from
-/// it, as one change; `None` regenerates from the manifest as it stands.
+/// Regenerate the integrations' files of `project` from its manifest as it stands.
 ///
-/// The integrations' files are regenerated so that the new content can be
-/// committed alongside the manifest change.
-/// In a workweave we still regenerate (the workweave is a view onto the
-/// project repo — symlinks write through to it) but skip install hooks; in
-/// primary we run the full intent-mode activation.
+/// In a workweave the install hooks are skipped; in the primary the full
+/// intent-mode activation runs.
 ///
-/// A regeneration that fails before the install hooks puts `rwv.toml` and
-/// every file it had rewritten back as they were, so the verb either lands
-/// whole or not at all. The hooks are past that point: what `npm install` or
-/// `cargo generate-lockfile` did to the disk has no inverse, so a failure there
-/// leaves the change standing and says so.
+/// A regeneration that fails before the install hooks puts every file it had
+/// rewritten back as it was. The hooks are past that point: what `npm install` or
+/// `cargo generate-lockfile` did to the disk has no inverse.
 ///
 /// Regeneration is withheld when an active repo the manifest declares is not
 /// on disk: the managed files are authored from the repos the run can see, so
-/// over a partial member set they would be rewritten without the rest. The
-/// manifest change still lands, and `rwv doctor --fix` regenerates once the
-/// member set is whole.
+/// over a partial member set they would be rewritten without the rest. `rwv
+/// doctor --fix` regenerates once the member set is whole.
 ///
 /// Returns the tools' files that [`crate::activate::Activated::made`] names.
 pub(crate) fn settle_manifest(
     ctx: &WorkspaceContext,
     project: &ProjectName,
-    edited: Option<&Manifest>,
-    opts: ActivateOptions,
-) -> anyhow::Result<BTreeSet<String>> {
-    settle_manifest_and_lock(ctx, project, edited, None, opts)
-}
-
-fn turns_one_off(was: &Manifest, will_be: &Manifest) -> bool {
-    use crate::integration::is_enabled_in;
-    let builtin = crate::integrations::builtin_integrations();
-    let mut all = builtin.iter().map(|integration| integration.as_ref());
-    all.any(|integration| is_enabled_in(was, integration) && !is_enabled_in(will_be, integration))
-}
-
-/// [`settle_manifest`] for a change that also moves pins: `lock` is written
-/// with the manifest, inside the same restore point, before anything is
-/// regenerated, since a generation records the lock it was derived from.
-pub(crate) fn settle_manifest_and_lock(
-    ctx: &WorkspaceContext,
-    project: &ProjectName,
-    edited: Option<&Manifest>,
-    lock: Option<(&crate::views::Views, &LockFile)>,
     opts: ActivateOptions,
 ) -> anyhow::Result<BTreeSet<String>> {
     let root = ctx.active_path();
-    let manifest_path = project_dir(root, project).join(Manifest::FILE_NAME);
-    let on_disk = Manifest::from_path(&manifest_path)
+    let dir = project_dir(root, project);
+    let manifest_path = dir.join(Manifest::FILE_NAME);
+    let manifest = &Manifest::from_path(&manifest_path)
         .with_context(|| format!("failed to load manifest at {}", manifest_path.display()))?;
-    let manifest = edited.unwrap_or(&on_disk);
-    let committed = match edited {
-        Some(_) => None,
-        None => {
-            let (vcs, views) = (crate::vcs::project_vcs(), crate::views::Views::new());
-            let dir = project_dir(root, project);
-            let committed = crate::manifest_commit::committed_manifest(vcs.as_ref(), &views, &dir);
-            committed.ok().flatten()
-        }
-    };
-    let was = committed.as_ref().unwrap_or(&on_disk);
-    let restore_point = RestorePoint::take(root, project, &[was, &on_disk, manifest])?;
-    if let Some(edited) = edited {
-        Manifest::edit_file(&manifest_path, |m| *m = edited.clone())?;
-    }
-    if let Some((views, lock)) = lock {
-        crate::lock::write_lock_in(views, lock, &project_dir(root, project))?;
-    }
+    let (vcs, views) = (crate::vcs::project_vcs(), crate::views::Views::new());
+    let committed = crate::manifest_commit::committed_manifest(vcs.as_ref(), &views, &dir);
+    let committed = committed.ok().flatten();
+    let was = committed.as_ref().unwrap_or(manifest);
+    let restore_point = RestorePoint::take(root, project, &[was, manifest])?;
 
     let stripped = match turns_one_off(was, manifest) {
         true => crate::activate::strip_disabled(root, project),
@@ -154,7 +114,6 @@ pub(crate) fn settle_manifest_and_lock(
         .and_then(|()| activate_intent_for(project, ctx, opts));
     match settled {
         Ok(activated) => {
-            // Report only: the manifest change has already landed.
             for issue in crate::activate::member_incompatibilities(root, project, manifest) {
                 eprintln!("{}", issue.line());
             }
@@ -164,37 +123,23 @@ pub(crate) fn settle_manifest_and_lock(
         Err(ActivationFailure::BeforeHooks(e)) => {
             let unrestored = restore_point.restore();
             if unrestored.is_empty() {
-                return Err(e.context(if edited.is_some() {
-                    "rwv.toml is unchanged: the edit and every file its regeneration had \
-                     rewritten were put back"
-                } else {
-                    "every file the regeneration had rewritten was put back"
-                }));
+                return Err(e.context("every file the regeneration had rewritten was put back"));
             }
-            let manifest_note = if unrestored
-                .iter()
-                .any(|held| held.is_file_at(&manifest_path))
-            {
-                "; rwv.toml still carries the change"
-            } else {
-                ""
-            };
+            let unrestored = unrestored.iter().map(ToString::to_string);
             Err(e.context(format!(
-                "the regeneration failed, and these files could not be put back as they \
-                 were: {}{manifest_note}",
-                unrestored
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                "the regeneration failed, and these files could not be put back as they were: {}",
+                unrestored.collect::<Vec<_>>().join(", ")
             )))
         }
-        Err(ActivationFailure::AtHooks(e)) if edited.is_some() => Err(e.context(
-            "rwv.toml was updated and the integration files were regenerated from it; \
-             only the install hooks did not complete",
-        )),
         Err(ActivationFailure::AtHooks(e)) => Err(e),
     }
+}
+
+fn turns_one_off(was: &Manifest, will_be: &Manifest) -> bool {
+    use crate::integration::is_enabled_in;
+    let builtin = crate::integrations::builtin_integrations();
+    let mut all = builtin.iter().map(|integration| integration.as_ref());
+    all.any(|integration| is_enabled_in(was, integration) && !is_enabled_in(will_be, integration))
 }
 
 /// What a member `rwv member add` registers is given beyond where it comes

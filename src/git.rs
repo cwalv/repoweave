@@ -278,6 +278,11 @@ const NO_HOOKS: &str = "core.hooksPath=/dev/null";
 /// The local-config key recording the project repo's url remote.
 const PROJECT_URL_REMOTE_KEY: &str = "rwv.url-remote";
 
+/// The setting that names a project repo's url remote.
+pub(crate) fn url_remote_setting(remote: &crate::vcs::RemoteHandle) -> (String, String) {
+    (PROJECT_URL_REMOTE_KEY.to_owned(), remote.name().to_owned())
+}
+
 /// The local-config key of a submodule's repository that names each remote,
 /// with its url, whose branches rwv wrote there as the canonical clone's copy
 /// had last fetched them.
@@ -3032,6 +3037,9 @@ impl Vcs for GitVcs {
             }
             Action::AddRemote { name, url } => {
                 format!("remote add {}", words(&[name, url]))
+            }
+            Action::RepointRemote { name, url } => {
+                format!("remote set-url {}", words(&[name, url]))
             }
             Action::StopTakingIn(branch) => {
                 format!("branch --unset-upstream {}", words(&[branch]))

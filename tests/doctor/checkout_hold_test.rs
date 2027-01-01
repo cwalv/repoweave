@@ -39,7 +39,8 @@ impl Weave {
             .unwrap()
     }
 
-    /// The lock moved past: the member holds a commit the lock does not pin.
+    /// The member holds a commit the lock does not pin, and the project declares no
+    /// merge driver for its lock.
     fn member_moves(&self) {
         let lib = self.lib();
         let more = lib.join("more.txt");
@@ -47,30 +48,24 @@ impl Weave {
         std::fs::write(&more, format!("{had}more\n")).unwrap();
         common::git_in(&lib, &["add", "more.txt"]);
         common::git_in(&lib, &["commit", "-q", "-m", "more"]);
+        common::take_out_lock_driver(self.project());
     }
 
-    /// `rwv member set-url` to a url that the member doesn't have yet, which commits.
-    fn sets_the_url(&self) -> std::process::Command {
-        let manifest = std::fs::read_to_string(self.project().join("rwv.toml")).unwrap();
-        let place = match manifest.contains("elsewhere") {
-            true => "further",
-            false => "elsewhere",
-        };
-        let url = common::file_url(self.scratch.join(place));
+    /// `rwv doctor --fix`, which declares the lock's merge driver in a commit.
+    fn declares_the_driver(&self) -> std::process::Command {
         let mut rwv = common::rwv_std();
-        rwv.args(["member", "set-url", LIB, url.as_str()])
-            .current_dir(&self.root);
+        rwv.args(["doctor", "--fix"]).current_dir(&self.root);
         rwv
     }
 
-    /// A commit of `rwv member set-url`, held once its marker is written.
-    fn held_lock_commit(&self) -> common::pause::Paused {
-        self.held_as_it_commits(self.sets_the_url())
+    /// That commit, held once its marker is written.
+    fn held_commit(&self) -> common::pause::Paused {
+        self.held_as_it_commits(self.declares_the_driver())
     }
 
     fn held_as_it_commits(&self, rwv: std::process::Command) -> common::pause::Paused {
         common::pause::Paused::spawn(rwv, "commit-marked", &self.scratch.join("pause"))
-            .unwrap_or_else(|e| panic!("the commit of the url reaches its marker: {e}"))
+            .unwrap_or_else(|e| panic!("the commit of the driver reaches its marker: {e}"))
     }
 }
 
@@ -157,7 +152,7 @@ fn a_checkout_a_live_rwv_writes_reads_busy_and_is_left_to_it() {
     let w = weave();
     w.member_moves();
     let head = common::git_in(w.project(), &["rev-parse", "HEAD"]);
-    let held = w.held_lock_commit();
+    let held = w.held_commit();
     let pid = held.pid().to_string();
 
     let doctor = said(&w.run(&["doctor"]));
@@ -199,7 +194,7 @@ fn a_checkout_a_live_rwv_writes_reads_busy_and_is_left_to_it() {
 fn an_unfinishable_keyless_commit_is_named_by_doctor_and_ended_by_abandon_interrupted() {
     let w = weave();
     w.member_moves();
-    w.held_lock_commit().kill();
+    w.held_commit().kill();
     common::git_in(
         w.project(),
         &["commit", "-q", "--allow-empty", "-m", "by hand"],
@@ -250,7 +245,7 @@ fn an_unfinishable_keyless_commit_is_named_by_doctor_and_ended_by_abandon_interr
     assert_eq!(common::git_in(w.project(), &["status", "--porcelain"]), "");
 }
 
-/// `rwv member set-url` killed while the git it leads runs a pre-commit hook.
+/// `rwv doctor --fix` killed while the git it leads runs a pre-commit hook.
 /// The hook then writes to its standard output and error, as hooks do, and
 /// waits on the FIFO this returns; writing a line to it lets git end.
 #[cfg(unix)]
@@ -277,7 +272,7 @@ fn kill_while_git_runs(w: &Weave) -> PathBuf {
         ),
     );
     let mut rwv = w
-        .sets_the_url()
+        .declares_the_driver()
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -366,7 +361,7 @@ fn a_commit_whose_rwv_was_killed_reads_busy_while_git_runs_and_interrupted_after
 fn two_readers_of_a_dead_marker_both_read_interrupted() {
     let w = weave();
     w.member_moves();
-    w.held_lock_commit().kill();
+    w.held_commit().kill();
 
     let root = w.root.clone();
     let readers: Vec<_> = (0..4)
@@ -411,8 +406,8 @@ impl Weave {
         out
     }
 
-    fn held_lock_commit_lockless(&self) -> common::pause::Paused {
-        let mut rwv = self.sets_the_url();
+    fn held_commit_lockless(&self) -> common::pause::Paused {
+        let mut rwv = self.declares_the_driver();
         rwv.env(WITHHOLD.0, WITHHOLD.1);
         self.held_as_it_commits(rwv)
     }
@@ -428,7 +423,7 @@ impl Weave {
 fn with_no_file_locks_a_live_holder_reads_busy_and_a_killed_one_interrupted() {
     let w = weave();
     w.member_moves();
-    let held = w.held_lock_commit_lockless();
+    let held = w.held_commit_lockless();
     let pid = held.pid().to_string();
 
     let doctor = said(&w.run_lockless(&["doctor"]));
@@ -451,7 +446,7 @@ fn with_no_file_locks_a_live_holder_reads_busy_and_a_killed_one_interrupted() {
 fn a_holder_on_another_host_reads_busy_until_released_then_interrupted() {
     let w = weave();
     w.member_moves();
-    killed(w.held_lock_commit_lockless());
+    killed(w.held_commit_lockless());
     let marker = std::fs::read_to_string(w.marker()).unwrap();
     let mut body: serde_json::Value = serde_json::from_str(&marker).unwrap();
     body["holder"] = "pid 4242 host a-host-gone-elsewhere\n".into();
@@ -538,7 +533,7 @@ fn the_release_flag_help_names_the_checkout_hold_it_releases() {
 fn two_recoverers_of_one_killed_write_never_both_write() {
     let w = weave();
     w.member_moves();
-    w.held_lock_commit().kill();
+    w.held_commit().kill();
 
     let root = w.root.clone();
     let recoverers: Vec<_> = (0..2)
@@ -618,7 +613,7 @@ fn a_job_a_hook_leaves_running_holds_nothing_once_git_exits() {
 fn a_backup_restore_over_a_checkout_whose_git_still_runs_refuses_busy() {
     let w = weave();
     w.member_moves();
-    w.held_lock_commit().kill();
+    w.held_commit().kill();
     let abandoned = said(&w.run(&["doctor", "--fix", "--abandon-interrupted"]));
     let backup = abandoned
         .split("kept as restore point ")

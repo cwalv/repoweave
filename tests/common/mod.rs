@@ -835,6 +835,18 @@ pub fn set_up_lock_driver(project_dir: impl AsRef<std::path::Path>) {
     );
 }
 
+/// Commit the project without the line that declares the driver, which `rwv doctor
+/// --fix` then writes and commits.
+pub fn take_out_lock_driver(project_dir: impl AsRef<std::path::Path>) {
+    let project_dir = project_dir.as_ref();
+    let path = project_dir.join(".gitattributes");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let text = text.replace(LOCK_DRIVER_ATTRIBUTE, "# none\n");
+    std::fs::write(&path, text).unwrap();
+    let commit = ["commit", "-q", "-m", "no lock driver", ".gitattributes"];
+    git_in(project_dir, &commit);
+}
+
 /// [`set_up_lock_driver`], with the line folded into the checked-out commit
 /// when there is one, so the fixture's project holds what a project `rwv
 /// init` made holds without a commit of its own.

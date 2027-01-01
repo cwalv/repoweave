@@ -2,7 +2,7 @@
 //! the pin it moved, and rwv's part of the files its regeneration rewrote, with
 //! every other uncommitted edit to the project repo left where it stands.
 
-use crate::manifest::{LockFile, Manifest, Project, ProjectName};
+use crate::manifest::{LockFile, Manifest, ProjectName};
 use crate::path_spelling::{native_relative, shell_word};
 use crate::vcs::{project_vcs, Action, EditKind, Recorded, Staging, Vcs};
 use crate::whose::change::CheckoutAt;
@@ -13,19 +13,6 @@ use crate::workspace::WorkspaceSession;
 use anyhow::Context;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-
-/// One verb's change to the project repo.
-pub(crate) struct MemberCommit<'a> {
-    pub(crate) project: &'a ProjectName,
-    pub(crate) root: &'a Path,
-    pub(crate) project_dir: &'a Path,
-    pub(crate) edit_manifest: &'a dyn Fn(&mut Manifest),
-    pub(crate) edit_lock: Option<&'a dyn Fn(&mut LockFile)>,
-    /// What [`crate::activate::Activated::made`] names, where the tools ran.
-    pub(crate) made: Option<&'a BTreeSet<String>>,
-    pub(crate) message: &'a str,
-    pub(crate) naming: crate::repin::Naming,
-}
 
 /// What a commit would leave out, judged before the verb writes anything.
 pub(crate) fn judge(views: &crate::views::Views, project_dir: &Path) -> anyhow::Result<()> {
@@ -68,28 +55,6 @@ pub(crate) fn committed_text(
         .history()
         .text(head.id(), Manifest::FILE_NAME)
         .ok()?
-}
-
-pub(crate) fn committed_lock(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    project_dir: &Path,
-) -> anyhow::Result<Option<LockFile>> {
-    let Ok(head) = views.head(vcs, project_dir) else {
-        return Ok(None);
-    };
-    let text = views
-        .store_handle(vcs, project_dir)
-        .ok()
-        .and_then(|store| store.history().text(head.id(), LockFile::FILE_NAME).ok())
-        .flatten();
-    crate::lock::lock_held(text.as_deref(), project_dir, crate::lock::LockSite::Head)
-}
-
-fn lock_bytes(lock: &LockFile) -> anyhow::Result<Vec<u8>> {
-    let mut json = serde_json::to_string_pretty(lock).context("failed to serialize lock file")?;
-    json.push('\n');
-    Ok(json.into_bytes())
 }
 
 /// A file on its way into a commit of rwv's.
@@ -275,96 +240,6 @@ pub(crate) fn commit_taken(
             paths.join(", ")
         ))),
     }
-}
-
-/// Commit the change: HEAD's `rwv.toml` and `rwv.lock` with the edits applied,
-/// and rwv's part of each file the integrations write, as that `rwv.toml` asks
-/// for it. What a person changed in any of them stays, and is named. Returns
-/// whether a commit was made.
-pub(crate) fn commit(
-    views: &crate::views::Views,
-    change: &MemberCommit<'_>,
-) -> anyhow::Result<bool> {
-    let vcs = project_vcs();
-    let vcs = vcs.as_ref();
-    let dir = change.project_dir;
-    views.wrote_files(dir);
-    let at = CheckoutAt(dir.to_path_buf());
-    let on_disk = Project::from_dir_skip_lock(dir, change.project.clone())
-        .with_context(|| format!("failed to load project '{}'", change.project))?
-        .manifest;
-    let mut taken = Vec::new();
-    let mut unread = Vec::new();
-    let mut whole = |path, was, text: Vec<u8>, marked: Option<anyhow::Result<Vec<u8>>>| {
-        let marked = marked.map(|read| {
-            read.unwrap_or_else(|_| {
-                unread.push(path);
-                text.clone()
-            })
-        });
-        Taken::text(path, was, Some(text), marked)
-    };
-
-    let was = vcs.untouched().recorded(&at, Manifest::FILE_NAME, None)?;
-    let base = match &was.committed {
-        Some(text) => text.clone(),
-        None => std::fs::read(dir.join(Manifest::FILE_NAME)).with_context(|| {
-            format!("failed to read {}", dir.join(Manifest::FILE_NAME).display())
-        })?,
-    };
-    let edited = |text: &[u8]| {
-        let text = std::str::from_utf8(text).context("it is no text")?;
-        let edited = Manifest::edit_text(text, change.edit_manifest);
-        edited.map(|(text, manifest)| (text.into_bytes(), manifest))
-    };
-    let (text, manifest) = edited(&base)
-        .with_context(|| format!("the committed {} does not parse", Manifest::FILE_NAME))?;
-    let marked = was.next.as_deref().map(|text| Ok(edited(text)?.0));
-    taken.push(whole(Manifest::FILE_NAME, was, text, marked));
-
-    let mut lock = None;
-    if let Some(edit_lock) = change.edit_lock {
-        let edited = |mut lock: LockFile| {
-            edit_lock(&mut lock);
-            Ok::<_, anyhow::Error>((lock_bytes(&lock)?, lock))
-        };
-        let was = vcs.untouched().recorded(&at, LockFile::FILE_NAME, None)?;
-        let base = committed_lock(vcs, views, dir)?.unwrap_or(LockFile {
-            repositories: Default::default(),
-        });
-        let (text, now) = edited(base)?;
-        let marked = was.next.as_deref().map(|text| {
-            let text = std::str::from_utf8(text).context("it is no text")?;
-            Ok(edited(LockFile::from_json_str(text)?)?.0)
-        });
-        taken.push(whole(LockFile::FILE_NAME, was, text, marked));
-        lock = Some(now);
-    }
-    let label = crate::workspace::project_rel_path(change.project);
-    crate::lock::keep_marked(vcs, views, label, dir, &unread)?;
-
-    let session = WorkspaceSession::new(change.root);
-    let before = committed_manifest(vcs, views, dir)?;
-    let before = before.as_ref().unwrap_or(&manifest);
-    let files = ProjectFiles::new(vcs, &session, change.project, before, &manifest);
-    let own = own_parts(vcs, views, dir, &files)?;
-    let made = change.made.cloned().unwrap_or_default();
-    let (made, old_locks) = of_tools(vcs, views, change.root, &files, &own, &made)?;
-    taken.extend(made);
-    taken.extend(own);
-
-    let committed = commit_taken(
-        vcs,
-        views,
-        dir,
-        &taken,
-        change.message,
-        lock.as_ref(),
-        &change.naming,
-    )?;
-    old_locks.report(vcs, change.root, dir);
-    report_left(vcs, views, change.root, change.project, &on_disk)?;
-    Ok(committed)
 }
 
 /// The files the tools `made` in this run, as they stand, where they were made

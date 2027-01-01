@@ -2078,11 +2078,6 @@ impl Held {
             .map(Path::to_path_buf)
             .collect()
     }
-
-    /// Whether this is the plain file at `path`.
-    pub(crate) fn is_file_at(&self, path: &Path) -> bool {
-        matches!(self, Held::File(held) if held == path)
-    }
 }
 
 impl std::fmt::Display for Held {
@@ -4202,7 +4197,7 @@ mod tests {
         assert_eq!(
             unrestored
                 .iter()
-                .map(|held| held.is_file_at(&manifest_path))
+                .map(|held| matches!(held, Held::File(at) if *at == manifest_path))
                 .collect::<Vec<_>>(),
             vec![false, true],
             "only the plain file is the manifest; the ledger is a state file"

@@ -28,7 +28,7 @@ rwv member set-recurse-submodules <repo> <true|false> [--project <name>]
 rwv member pin <repo> <rev> [--commit] [--project <name>]
 rwv member set-branch <repo> <branch> [--new] [--at <rev>] [--url <url>] [--project <name>] [--no-materialize]
 rwv member split-branch <repo>... [--project <name>] [--no-materialize]
-rwv member set-url <repo> <url> [--project <name>] [--no-materialize]
+rwv member set-url <repo> <url> [--project <name>]
 rwv member place <repo> [--project <name>] [--no-materialize]
 rwv member move <repo>... --to <project> [--project <name>] [--no-materialize] [--json]
 ```
@@ -62,9 +62,13 @@ lock, and relinks the branch the member sits on to the remote at the new url.
 The relink waits for a fetch when the new remote's copy of the branch is not yet
 fetched, and says so, naming `rwv fetch`; it refuses (`push-branch`) when the
 branch and the new remote's copy have each moved. With no clone on disk it
-says `rwv update` clones it.
+says `rwv update` clones it. The entry, the lock and the relink change together
+or not at all.
 `member set-url projects/<name> <url>` records the remote at the url as the
 project repo's url remote, adding the remote when the repo has none for it.
+Where the new url names the same place as the clone's remote in another spelling,
+such as `https://` for `git@`, the remote keeps its url, and the output has the
+line that changes it.
 
 `rwv member move <repo>... --to <project>` moves the entries and their pins
 from the project it runs against into another, as one commit in each of the two
@@ -123,7 +127,8 @@ of its own and leaves the shared one as it is.
 `member add` of a registered member refuses a `--role` or
 `--no-recurse-submodules` that disagrees with the entry, naming the setter.
 
-Every form but `member pin` takes `--no-materialize`, and every form takes
+Every form but `member pin`, `member set-url` and `member set-recurse-submodules`,
+which run no install hook, takes `--no-materialize`, and every form takes
 `--project <name>` to operate on that project rather than the
 active one (this does not change `.rwv-active`); `--no-materialize` skips
 the integration install hooks (`npm install`, `uv sync`, `cargo fetch`, …) of
@@ -903,6 +908,10 @@ which.
 - *`push-branch`* — the branch and the new remote's copy of it have each moved.
 - *waiting for a fetch* — not a refusal: the new remote's copy of the branch is
   not yet fetched; `rwv fetch` brings it.
+
+A user name or password in the URL is written into `rwv.toml` and `rwv.lock` as
+you typed it, and so it is in the commit and in what you push. `rwv` prints `***`
+in its place, in the commit's message too.
 
 ## `rwv member place`
 

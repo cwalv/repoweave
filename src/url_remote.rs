@@ -3,7 +3,7 @@
 
 use crate::diagnosis::{Judged, Report, State};
 use crate::plan::{Bytes, Commit, Draft};
-use crate::registry::CloneUrl;
+use crate::registry::{without_secret, CloneUrl};
 use crate::vcs::{AbsentRemote, RemoteHandle, RemoteNameTaken, UrlRemote, Vcs, VcsError};
 use crate::whose::change::{ConfigAt, StoreAt};
 use std::fmt;
@@ -98,15 +98,17 @@ pub(crate) fn judge_taken(
     dir: &Path,
     taken: &RemoteNameTaken,
 ) -> Judged {
+    let wanted = without_secret(taken.wanted.as_str());
     State::NameTaken
         .of(repo)
         .subject(format!("remote {}", taken.remote))
         .listing([format!(
-            "{} holds {}, not {}",
-            taken.remote, taken.holds, taken.wanted
+            "{} holds {}, not {wanted}",
+            taken.remote,
+            without_secret(&taken.holds)
         )])
         .checkout(dir)
-        .bind("<url>", &taken.wanted)
+        .bind("<url>", &wanted)
         .by_verb(verb)
         .judge(vcs)
 }

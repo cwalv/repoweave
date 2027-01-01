@@ -62,7 +62,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv land --continue` takes no `--discard-unlanded`, `--discard-unpublished` or `--discard-unrecognized`. Run the `rwv workweave delete` line that the landing prints, which takes them.
 - `rwv member remove` takes no `--delete-shared-clone` or `--discard-unpublished`. A clone that something holds stays, and the output names what.
 - `rwv update --remote` takes no `--dirty`. An edit in a member no longer keeps the lock from being written.
-- `rwv member set-recurse-submodules` takes no `--no-materialize`. It runs no install hook any more; `rwv materialize` runs them.
+- `rwv member set-recurse-submodules` and `rwv member set-url` take no `--no-materialize`. They run no install hook any more; `rwv materialize` runs them.
 - `rwv materialize` takes no `--adopt-drifted` or `--regenerate-drifted`. Plain `rwv materialize` goes on from a changed `Cargo.lock`; `rwv materialize --regenerate` makes every lock file from nothing.
 
 **A command does less, at the same exit status:**
@@ -378,6 +378,24 @@ restored and some not; now nothing is written.
 **If an earlier release was killed in a restore**, `rwv status` names it, and
 `rwv doctor --fix --abandon-interrupted` ends it: the files stay as they are and are kept in a
 restore point. Then type the restore again.
+
+### Changed: `rwv member set-url` writes all of its change or none
+
+Where a commit hook said no, `rwv.toml` and `rwv.lock` stood edited and uncommitted, and the
+member's branch took in from the new remote already. Now nothing has changed then, and a
+`set-url` that is killed is ended by the next `rwv` command that writes there.
+
+- A url that names the same place in another spelling is written and committed, `https://` for
+  `git@` say. It was "already has that url; nothing to change", and `rwv.toml` kept the old one.
+  The clone's remote keeps its url, and the output has the `git` line that changes it there. It
+  says so for the project's own url too.
+- A url you typed into `rwv.toml` by hand is committed when you set the same one, and the branch
+  is relinked. It stayed uncommitted.
+- No install hook runs, and `--no-materialize` is gone: no file that `rwv` or a tool makes depends
+  on a member's url.
+- A user name or password in the url is printed as `***`, in the commit's message too, and so it
+  is where another command reports the changed url and where a remote's name is taken. It was
+  printed whole. In `rwv.toml` and `rwv.lock` it stands as you typed it, and they are committed.
 
 ### Changed: `rwv member place` moves the clone and its entry together or not at all
 

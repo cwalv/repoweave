@@ -1141,8 +1141,7 @@ impl ProjectMerge<'_> {
             .iter_entries()
             .all(|(path, _)| root.join(path.as_path()).exists());
         if whole {
-            let settled =
-                crate::add_remove::settle_manifest(self.ctx, self.project, None, self.opts);
+            let settled = crate::add_remove::settle_manifest(self.ctx, self.project, self.opts);
             views.wrote_files(dir);
             settled?;
         }

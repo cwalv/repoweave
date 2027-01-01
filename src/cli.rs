@@ -1436,9 +1436,6 @@ pub enum MemberAction {
         /// Operate on this project instead of the active project (does not change `.rwv-active`)
         #[arg(long)]
         project: Option<String>,
-        /// Skip integration install hooks (e.g., `npm install`, `uv sync`); `rwv materialize` runs them later
-        #[arg(long)]
-        no_materialize: bool,
     },
     /// Re-key a member's entry to the path its url places it at and move its clone there, carrying the pin; where the clone already stands there, only the entry moves
     Place {

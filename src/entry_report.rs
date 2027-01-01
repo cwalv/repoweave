@@ -6,6 +6,7 @@
 
 use crate::alignment::{Aligner, Mode};
 use crate::manifest::{Manifest, RepoEntry, RepoPath, Role};
+use crate::registry::without_secret;
 use crate::vcs::{RawRefName, ResolvedRevisionId, Vcs};
 use crate::workspace::WorkspaceContext;
 use std::collections::BTreeMap;
@@ -244,7 +245,10 @@ pub(crate) fn render(
         let fields: Vec<String> = change
             .fields
             .iter()
-            .map(|field| format!("{}: {} -> {}", field.name, field.was, field.now))
+            .map(|field| {
+                let [was, now] = [&field.was, &field.now].map(|it| without_secret(it));
+                format!("{}: {was} -> {now}", field.name)
+            })
             .collect();
         out.push_str(&format!(
             "rwv {verb}: {}: member-changed {}\n",
@@ -327,7 +331,7 @@ pub(crate) fn render(
                 _ => (Form::C11SetRecurseSubmodules, "<bool>"),
             };
             forms.push(form);
-            bindings.insert(key, field.was.clone());
+            bindings.insert(key, without_secret(&field.was).into_owned());
             restores.push_str(&format!("{key}={}\n", field.was));
         }
         let _ = restores;

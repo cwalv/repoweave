@@ -1621,24 +1621,11 @@ pub fn run() -> anyhow::Result<()> {
                     },
                 )?;
             }
-            MemberAction::SetUrl {
-                repo,
-                url,
-                project,
-                no_materialize,
-            } => {
+            MemberAction::SetUrl { repo, url, project } => {
                 let project_override =
                     project.map(crate::manifest::ProjectName::new).transpose()?;
                 let ctx = resolve_project_scoped(origin_dir, project_override, binding)?;
-                crate::member_url::run_set_url(
-                    &repo,
-                    &url,
-                    &ctx,
-                    activate::ActivateOptions {
-                        no_materialize,
-                        ..Default::default()
-                    },
-                )?;
+                crate::member_url::run_set_url(&repo, &url, &ctx)?;
             }
             MemberAction::Place {
                 repo,

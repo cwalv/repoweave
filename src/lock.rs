@@ -1154,21 +1154,6 @@ fn head_lock_text(views: &crate::views::Views, project_dir: &Path) -> Option<Str
         .flatten()
 }
 
-/// Refuse, before a verb writes anything, a lock at the project's HEAD that does
-/// not parse: a verb that commits its edit of the lock starts from it, whatever
-/// the working lock says.
-pub(crate) fn refuse_unreadable_committed_lock(
-    views: &crate::views::Views,
-    project_dir: &Path,
-) -> anyhow::Result<()> {
-    lock_held(
-        head_lock_text(views, project_dir).as_deref(),
-        project_dir,
-        LockSite::Head,
-    )
-    .map(|_| ())
-}
-
 /// Refuse a detached workspace or project repo: there is no branch to record
 /// the pins on.
 pub(crate) fn refuse_detached(
