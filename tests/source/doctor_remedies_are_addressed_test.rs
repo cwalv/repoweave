@@ -66,7 +66,7 @@ const SCOPES: &[Scope] = &[
     },
     Scope {
         file: "check.rs",
-        item: Item::TopLevelFn("with_abandon"),
+        item: Item::TopLevelFn("abandon_line"),
         builders: &["rwv_line_for("],
         floor: 1,
     },
