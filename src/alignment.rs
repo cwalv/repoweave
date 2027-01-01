@@ -323,7 +323,19 @@ pub fn store_state(
     project_dir: &Path,
     next: &WorkspaceState,
 ) -> anyhow::Result<bool> {
-    let Some((path, bytes)) = state_to_be(vcs, views, project_dir, next)? else {
+    store_state_naming(vcs, views, project_dir, next, None)
+}
+
+/// [`store_state`] naming `root` as the weave the state is of, for a project
+/// that is made where it is not yet, and is moved into `root`.
+fn store_state_naming(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+    next: &WorkspaceState,
+    root: Option<&Path>,
+) -> anyhow::Result<bool> {
+    let Some((path, bytes)) = state_to_be_naming(vcs, views, project_dir, next, root)? else {
         return Ok(false);
     };
     if path.read().is_ok_and(|held| held == bytes) {
@@ -351,14 +363,25 @@ pub(crate) fn state_to_be(
     project_dir: &Path,
     next: &WorkspaceState,
 ) -> anyhow::Result<Option<(crate::state_file::StatePath, Vec<u8>)>> {
+    state_to_be_naming(vcs, views, project_dir, next, None)
+}
+
+fn state_to_be_naming(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+    next: &WorkspaceState,
+    root: Option<&Path>,
+) -> anyhow::Result<Option<(crate::state_file::StatePath, Vec<u8>)>> {
     let Some(path) = state_path(vcs, views, project_dir)? else {
         return Ok(None);
     };
     let mut next = next.clone();
-    next.root =
-        crate::workspace::enclosing_weaves(project_dir, crate::workspace::WeaveSearch::AbovePath)
-            .next()
-            .map(crate::path_spelling::CanonicalPath::of);
+    let above =
+        crate::workspace::enclosing_weaves(project_dir, crate::workspace::WeaveSearch::AbovePath);
+    next.root = root
+        .or_else(|| above.into_iter().next())
+        .map(crate::path_spelling::CanonicalPath::of);
     let bytes = serde_json::to_vec_pretty(&next).context("failed to render the workspace state")?;
     Ok(Some((path, bytes)))
 }
@@ -658,6 +681,17 @@ pub fn record(
     root: &Path,
     project: &ProjectName,
 ) -> anyhow::Result<bool> {
+    record_naming(views, root, None, project)
+}
+
+/// [`record`] for a project that is made in the weave at `root` and moved into
+/// the weave at `names`, which the state then names as its own.
+pub(crate) fn record_naming(
+    views: &crate::views::Views,
+    root: &Path,
+    names: Option<&Path>,
+    project: &ProjectName,
+) -> anyhow::Result<bool> {
     let vcs = project_vcs();
     let project_dir = crate::workspace::project_dir(root, project);
     if !views.handle(&*vcs, &project_dir).is_ok() {
@@ -668,11 +702,12 @@ pub fn record(
         return Ok(false);
     }
     let manifest = Manifest::from_path(&project_dir.join(Manifest::FILE_NAME))?;
-    store_state(
+    store_state_naming(
         vcs.as_ref(),
         views,
         &project_dir,
         &aligner.next_state(&manifest),
+        names,
     )
 }
 

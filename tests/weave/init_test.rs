@@ -2070,3 +2070,38 @@ fn clone_into_a_named_directory_makes_the_weave_there() {
     common::cli::refused(&out, repoweave::refusal::RefusalKind::NotAProject);
     assert!(!parent.join("fresh").exists());
 }
+
+#[test]
+fn an_init_leaves_the_state_of_its_weave_as_made_in_place_and_nothing_reads_it_as_moved() {
+    let tmp = common::tempdir().unwrap();
+    let ws = make_empty_workspace(tmp.path());
+    common::cli::succeed(&["init", "app", "--history", "linear"], &ws);
+
+    let state = std::fs::read_to_string(ws.join("projects/app/.git/rwv-workspace-state")).unwrap();
+    let written: serde_json::Value = serde_json::from_str(&state).unwrap();
+    let root = std::fs::canonicalize(&ws).unwrap();
+    assert_eq!(
+        written["root"],
+        serde_json::json!(root),
+        "the state names its weave: {state}"
+    );
+
+    let app = repoweave::manifest::ProjectName::new("app").unwrap();
+    let changed = repoweave::alignment::record(&repoweave::views::Views::new(), &ws, &app).unwrap();
+    assert!(
+        !changed,
+        "a record made in place differs from the one init left"
+    );
+
+    for line in [&["status"][..], &["branch", "list"][..]] {
+        let out = common::cli::succeed(line, &ws);
+        let said = common::cli::describe(&out).to_lowercase();
+        for word in ["moved", "drift"] {
+            assert!(
+                !said.contains(word),
+                "`rwv {}` says {word}: {said}",
+                line.join(" ")
+            );
+        }
+    }
+}

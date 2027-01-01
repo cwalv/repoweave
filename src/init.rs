@@ -182,13 +182,19 @@ pub fn init(
 
     let aside = Brought::beside(ctx.primary_path(), &project_dir)
         .with_context(|| format!("failed to make a folder beside {}", project_dir.display()))?;
-    let committed = made(vcs.as_ref(), &aside, name, history, remote_url.as_ref())
-        .with_context(|| format!("project '{name}' is not created, and nothing of it is left"))?;
+    let committed = made(
+        vcs.as_ref(),
+        &aside,
+        ctx.primary_path(),
+        name,
+        history,
+        remote_url.as_ref(),
+    )
+    .with_context(|| format!("project '{name}' is not created, and nothing of it is left"))?;
     let typed = typed_args(name, history, provider, activate);
     let root = ctx.primary_path();
     let puts = Draft::puts_new;
     puts_project(vcs.as_ref(), root, name, (aside, puts), ("init", &typed))?;
-    crate::alignment::record(views, root, name)?;
 
     warn_confusable_project_siblings(ctx.primary_path(), name);
     eprintln!(
@@ -275,6 +281,7 @@ fn typed_args(
 fn made(
     vcs: &dyn crate::vcs::Vcs,
     aside: &Brought,
+    goes_to: &Path,
     name: &crate::manifest::ProjectName,
     history: crate::manifest::History,
     remote: Option<&CloneUrl>,
@@ -292,6 +299,7 @@ fn made(
     let committed = make_repo_a_project(vcs, views, history, root, name, dir, &message)?;
     crate::branch::record_trunk(vcs, views, name, dir)?;
     crate::lock_driver::install(vcs, dir)?;
+    crate::alignment::record_naming(views, root, Some(goes_to), name)?;
     Ok(committed)
 }
 
