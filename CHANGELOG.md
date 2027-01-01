@@ -19,7 +19,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 3. **Run `rwv doctor --migrate` once, from anywhere in the weave.** It reaches the primary and every workweave, those in a folder of their own too: there is nothing to type in each, and no workweave has to be made anew. It adds what `rwv` last wrote to `.rwv-owned-digests`, in each project folder. Until then every command that writes refuses there and names that command, `rwv switch`, `rwv update`, `rwv push`, `rwv fetch` and `rwv restore-point` too; nothing is lost by waiting. A weave without such a file isn't refused; what the next paragraph says holds there from its first command that writes.
 4. **Let go the pins that should follow their checkouts again:** type `rwv member pin <member> HEAD --commit` for each member you ever pinned with `rwv member pin` and no longer mean to hold. Earlier releases recorded every such pin alike, so all of them count as set by name now.
 
-**0.28.4 and earlier write nothing in that weave any more.** `rwv doctor --migrate` puts a file `.rwv-op-lease` at the root of the primary and of each workweave, and each command of theirs that writes refuses over it. Only their `rwv doctor --fix` still runs: don't use it there. Their refusal prints a line with `abort --discard-unreadable-record`. Don't type it: it takes the file away, and the older `rwv` writes there again. Upgrade that `rwv` instead. This release puts a missing file back at its next command that writes, and says so.
+**0.28.4 and earlier write nothing in that weave any more.** `rwv doctor --migrate` puts a file `.rwv-op-lease` at the root of the primary and of each workweave, and each command of theirs that writes refuses over it. Only their `rwv doctor --fix` still runs. Use this release's `rwv doctor` there instead: where something has drifted, the older one writes over an edit of yours inside `rwv`'s part of `Cargo.toml` or of the `.code-workspace` file, as it always did. Their refusal prints a line with `abort --discard-unreadable-record`. Don't type it: it takes the file away, and the older `rwv` writes there again. Upgrade that `rwv` instead. This release puts a missing file back at its next command that writes, and says so.
 
 **To go back to 0.28.4**, end every stopped command and operation with this release. Then take `.rwv-op-lease` away at the root of the primary and of each workweave, and `.rwv-owned-digests` in each project folder there. At the primary's root, with the workweaves in `../.workweaves`:
 
@@ -45,7 +45,7 @@ find . ../.workweaves -maxdepth 6 \( -name .rwv-op-lease -o -name .rwv-owned-dig
 - `rwv doctor --all`: 0 over a clone that no project lists; it was 1.
 - `rwv doctor --fix`: 1 while a clone or a link stands in the place of a member's checkout; it was 0, after renaming a clone that held nothing of its own, or taking the link away.
 - `rwv integration`: 3 where a manifest changes while a tool reads it, with the setting committed; it was 1.
-- `rwv land --retire`: 3 where the landing is done and the workweave stays; it was 1, and the operation waited for `rwv land --continue`.
+- `rwv land --retire`: 3 where the landing is done and the workweave stays; it was 1, and the operation waited for `rwv land --continue`. 3 where the workweave is gone and something you saved in it at the very end is kept; the output names where.
 - `rwv lock`, `rwv lock --commit` and `rwv update --remote`: 3 where a pin you set by name stays and its checkout is at another commit; it was 0, and the pin moved.
 - `rwv materialize`: 3 where a file, folder or link of yours stands in a link's place; it was 1. 0 over a `Cargo.lock` that you or cargo changed; it was 1, and asked for a flag. 3 where a file of an integration you turned off stays, because nobody can say whose it is; it was 0, and the file went.
 - `rwv member add`: 3 where a `post-checkout` hook fails; the member stands. It was 1, with nothing left. 3 where a tool left its lock file at the weave's root in the place of a link, and the file stays; it was 0, and the file was taken in.
@@ -69,7 +69,7 @@ find . ../.workweaves -maxdepth 6 \( -name .rwv-op-lease -o -name .rwv-owned-dig
   - 3 where a commit the lock pins doesn't come for a member; it was 0 in the primary, and 1 in a workweave.
 - `rwv update --remote`: 3 where a member stays for an edit, a new file or an ignored file in the way of its move; the others moved and the lock is written. It was 1, with no lock written.
 - `rwv workweave create`: 3 where a `post-checkout` hook fails; the workweave stands. It was 1, with no workweave. 0 with the name of a workweave whose folder was deleted by hand, which is back then; it was 1.
-- `rwv workweave delete`: 3 where a branch stays because others land into it or another checkout is on it, and the rest is gone; it was 1, and nothing was. 3 where a `git bisect` in another checkout goes back to the branch, or another checkout's `HEAD` can't be read, and the branch stays; it was 0, and the branch was deleted. 3 where something you save in the workweave while the delete runs stays. With `--delete-remote` it ends as `rwv branch delete` does.
+- `rwv workweave delete`: 3 where a branch stays because others land into it or another checkout is on it, and the rest is gone; it was 1, and nothing was. 3 where a `git bisect` in another checkout goes back to the branch, or another checkout's `HEAD` can't be read, and the branch stays; it was 0, and the branch was deleted. 3 where something you save in the workweave while the delete runs stays, or is kept aside as the delete ends; the output names where. With `--delete-remote` it ends as `rwv branch delete` does.
 - In a workweave, `rwv update`, `rwv switch`, `rwv branch create` and `rwv member add`: 3 where a link, a clone or a checkout of another clone stands in the place of a member's checkout; it was 0, after the link was taken away, or a branch made in that clone. `rwv update` and `rwv member add`: 3 where a member stays without its checkout because the clone's record of a deleted one is locked, holds a stopped operation or does not read; it was 1 over a lock, and 0 with the record gone otherwise.
 
 **A flag is gone:**
@@ -128,7 +128,7 @@ find . ../.workweaves -maxdepth 6 \( -name .rwv-op-lease -o -name .rwv-owned-dig
 
 - `rwv abort`, `rwv doctor`, `rwv status`: the `verb` of an operation is never `member-move`.
 - `rwv branch delete` and `rwv workweave delete`: `survivors` can carry `dependents`, `checked-out` and `unread`, and each has `site`, `local` or `remote <name>`, as those in `deleted` have.
-- `rwv doctor`: new findings are `interrupted-clone`, `stale-branch-record` and `entry-unreadable`, the record of a command that was cut short that this release can't read, with `file`, `id`, `error` and, where there is one, the line `to_end` it. `standalone-in-workweave` has `linked_checkouts` and `link`. `stale-checkout-registration` can have the `sub_kind` `record-held`, with `held_by`, and `workweave-drift` can have `link-in-place`, where it said `missing` or `missing-unfetched`. `unfinished-delete` and `restoring` are gone.
+- `rwv doctor`: `checkout-busy` can have the `sub_kind` `cut-short`. New findings are `interrupted-clone`, `stale-branch-record` and `entry-unreadable`, the record of a command that was cut short that this release can't read, with `file`, `id`, `error` and, where there is one, the line `to_end` it. `standalone-in-workweave` has `linked_checkouts` and `link`. `stale-checkout-registration` can have the `sub_kind` `record-held`, with `held_by`, and `workweave-drift` can have `link-in-place`, where it said `missing` or `missing-unfetched`. `unfinished-delete` and `restoring` are gone.
 - `rwv fetch`: in `moved_tags`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept.
 - `rwv pull`: `fetched` has no second record for a member whose pinned commit was asked for apart.
 - `rwv push`: `tags` lists the tags published with a branch. `reported` has no `pin` `held by no branch` any more.
@@ -145,8 +145,8 @@ find . ../.workweaves -maxdepth 6 \( -name .rwv-op-lease -o -name .rwv-owned-dig
 A command that was killed in the middle is finished or taken back by the next command that
 writes. Where it can do neither, because something it was to change is neither as it was nor
 as it was to be, or because its record can't be read, every command that writes refuses. The
-refusal prints the line `rwv doctor --end-where-it-stands <id>`, which ends the run with
-everything where it stands. It names each thing it left, what git still has locked, what was
+refusal prints the line `rwv -C <weave> doctor --end-where-it-stands <id>`, which ends the run
+with everything where it stands. It names each thing it left, what git still has locked, what was
 moved aside, what never ran and where its record is kept, with exit 3. Where not even the
 start of the record can be read, it says that nobody can tell what the run was at; every
 command that writes in the weave stops until the line is run.
@@ -206,6 +206,19 @@ runs an install hook between its files and its commit, as `rwv member add`, `rem
 files stand leaves the commit to you: the next `rwv` command names the line that makes it,
 which is the same command again. If a commit hook refuses after such an install hook has
 run, the files stay changed too, and the output names that line.
+
+Ctrl-C doesn't call a command off once it has begun to write: the next `rwv` command that
+writes finishes it and says so. `rwv status` says whether one is unfinished.
+
+**A delete is the exception.** `rwv workweave delete`, or the removal at the end of `rwv land
+--retire`, that is cut short (Ctrl-C, a kill, a closed terminal) is taken back by the next
+`rwv` command that writes: the workweave stands again with its ignored files, and the output
+has the line that deletes it after all. Once all of it was taken away and only the deleting
+is left, that is finished.
+
+**If another `rwv` is writing in a checkout** that the command would change, the command
+refuses at once, names that process and has written nothing. `rwv switch` refused as well,
+but had moved the project by then, with the members left on the old branch.
 
 For the commands that change a setting (`rwv member set-role`, `set-recurse-submodules`,
 `add`, `remove`, `move` and `place`, `rwv integration`, `rwv branch set-history` and `rwv
@@ -1140,6 +1153,15 @@ by CRLF" over the file rwv itself writes, and `rwv abort` and `rwv restore-point
 keep the edits they were about to discard. rwv sets the check aside for those writes only;
 where you commit, it stays yours.
 
+### Fixed: a project made with `core.logAllRefUpdates=false` takes members
+
+With that setting in git's config when `rwv init` made the project, `rwv
+member add` changed the files, failed to commit them ("it moved since it was read"), and
+every `rwv member add` and `rwv lock --commit` after it refused. They commit now. Where an
+integration's tool writes a file for the new member, as for a Rust crate, `rwv member add`
+still stops there, with the change in the files and not committed: turn the setting on
+before you make the project.
+
 ### Fixed: a commit you reword, amend or rebase no longer stops `rwv lock`, `rwv sync` and `rwv land`
 
 After a commit of yours was in the lock, `git commit --amend`, a reword or a `git rebase
@@ -1230,8 +1252,9 @@ offered what it was.
 
 Where `rwv land --retire` was killed after it had removed the workweave's last checkout,
 every `rwv land --continue` failed with "has no object store to hold a landing claim in".
-Nothing was lost, and `rwv workweave delete` ended it, but nothing said so. `rwv land
---continue` now takes away the rest.
+Nothing was lost, and `rwv workweave delete` ended it, but nothing said so. Now the next
+command that writes puts such a workweave back or finishes the removal, and says which; `rwv
+land --continue` removes one that was put back.
 
 ### Fixed: a workweave's submodule has the branches of its remote, not the primary's own
 
