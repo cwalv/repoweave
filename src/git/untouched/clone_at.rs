@@ -8,6 +8,7 @@ use super::{
 use crate::git::checkouts::listed_in;
 use crate::git::untouched::is_a_store;
 use crate::git::{commondir_target, module_stores, nested, GIT_DIR_ENTRY_NAME};
+use crate::liveness::{Running, Runs};
 use crate::path_spelling::{weave_relative, wire_path, CanonicalPath};
 use crate::tree_path::TreePath;
 use crate::vcs::{
@@ -84,8 +85,8 @@ impl WholeClones for GitVcs {
                     ));
                 }
             }
-            if borrows_by_relative_path(&store)? {
-                return stays("it borrows objects from a path written relative to it".to_owned());
+            if let Some(why) = borrows_what_moves(&store, at)? {
+                return stays(format!("it {why}"));
             }
         }
         Ok(AtPlace::Clone(Box::new(CloneSeen {
@@ -368,16 +369,31 @@ fn linked_to(store: &Path, home: &Path) -> Result<Vec<Linked>, VcsError> {
     Ok(linked)
 }
 
-fn borrows_by_relative_path(store: &Path) -> Result<bool, VcsError> {
+/// Where `store` borrows objects from that it would not find once the folder `goes` has
+/// moved with it, in words that go on from "it".
+fn borrows_what_moves(store: &Path, goes: &Path) -> Result<Option<String>, VcsError> {
     let list = store.join("objects/info/alternates");
-    match std::fs::read_to_string(&list) {
-        Ok(listed) => Ok(listed.lines().any(|line| {
-            let is_path = !line.is_empty() && !line.starts_with(['#', '"']);
-            is_path && Path::new(line).is_relative()
-        })),
-        Err(e) if is_absent(&e) => Ok(false),
-        Err(e) => Err(read_failed(&list)(e)),
-    }
+    let listed = match std::fs::read_to_string(&list) {
+        Ok(listed) => listed,
+        Err(e) if is_absent(&e) => return Ok(None),
+        Err(e) => return Err(read_failed(&list)(e)),
+    };
+    let goes = CanonicalPath::of(goes);
+    let mut from = listed.lines().filter(|line| !line.starts_with('#'));
+    let why = from.find_map(|line| {
+        let from = printed_path(line.trim_matches('"'));
+        if line.is_empty() {
+            None
+        } else if from.is_relative() {
+            Some("borrows objects from a path written relative to it".to_owned())
+        } else {
+            goes.contains(&CanonicalPath::of(&from)).then(|| {
+                let from = from.display();
+                format!("borrows objects from {from}, which would not be there any more")
+            })
+        }
+    });
+    Ok(why)
 }
 
 enum Walked {
@@ -641,8 +657,8 @@ fn has_another(folder: &Path, names: &[std::fs::DirEntry], part: &Part<'_>, bare
     has_files && nested::holds_a_repository(folder) || bare && has("HEAD") && is_a_store(folder)
 }
 
-/// Why the repository in `folder` would not work on where that is moved.
-fn breaks_by_a_move(folder: &Path) -> Result<Option<String>, VcsError> {
+/// Why the repository in `folder` would not work on where `root`, which it is in, is moved.
+fn breaks_by_a_move(folder: &Path, root: &Path) -> Result<Option<String>, VcsError> {
     let store = store_path_in(folder);
     let shown = folder.display();
     if !metadata_of(&store)?.is_some_and(|meta| meta.is_dir()) {
@@ -654,11 +670,8 @@ fn breaks_by_a_move(folder: &Path) -> Result<Option<String>, VcsError> {
             one.folder(folder).display()
         )));
     }
-    Ok(borrows_by_relative_path(&store)?.then(|| {
-        format!(
-            "another repository in it, {shown}, borrows objects from a path written relative to it"
-        )
-    }))
+    let borrows = borrows_what_moves(&store, root)?;
+    Ok(borrows.map(|why| format!("another repository in it, {shown}, {why}")))
 }
 
 /// Whether `folder` is one in which a store keeps its objects.
@@ -705,7 +718,7 @@ fn walk(telling: &mut Telling, part: &Part<'_>) -> Result<Walked, VcsError> {
                 Others::HaveItStay => {
                     return stays(format!("another repository is in it: {}", folder.display()))
                 }
-                Others::MoveAlong => match breaks_by_a_move(&folder)? {
+                Others::MoveAlong => match breaks_by_a_move(&folder, root)? {
                     Some(why) => return stays(why),
                     None => stores.push(store_path_in(&folder)),
                 },
@@ -754,6 +767,13 @@ fn walk(telling: &mut Telling, part: &Part<'_>) -> Result<Walked, VcsError> {
             };
             let in_store = stores.iter().any(|store| folder.starts_with(store));
             if in_store && entry.file_name() == crate::writer::CLAIM {
+                let is_of_this_run = part.store.is_some_and(|store| folder.starts_with(store));
+                if !is_of_this_run && Running::asks(&at) != Runs::No {
+                    let at = at.display();
+                    return Ok(Walked::InMotion(format!(
+                        "rwv is at work in it: it holds {at}"
+                    )));
+                }
                 continue;
             }
             if in_store && meta.is_file() && at.extension().is_some_and(|ext| ext == "lock") {

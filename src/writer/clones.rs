@@ -970,6 +970,46 @@ mod tests {
         }
     }
 
+    /// As `git clone --shared` has it.
+    fn borrows(dir: &Path, one: &str, from: &str) {
+        let [list, from] = [
+            dir.join(one).join(".git/objects/info/alternates"),
+            dir.join(from).join(".git/objects"),
+        ];
+        std::fs::write(list, format!("{}\n", from.display())).unwrap();
+    }
+
+    #[test]
+    fn a_repository_in_a_clone_moves_along_unless_another_run_is_at_work_in_it() {
+        let (_dir, weave) = made();
+        borrows(&weave.dir, "goes/tooled/own", "a");
+        let store = weave.dir.join("goes/tooled/own/.git");
+        let moves = || {
+            let now = weave.writer().snapshot();
+            planned(&now, &|_, mut draft| {
+                draft.moves_clone(at(&weave, "goes"), at(&weave, "to"));
+                Ok(Planned::Plan(draft))
+            })
+        };
+        let claim = crate::durable_file::claim(&store.join(crate::writer::CLAIM));
+        let why = match moves().unwrap() {
+            Planned::Refused(why) => why,
+            other => panic!("{other:?}"),
+        };
+        assert!(why.contains("rwv is at work in it"), "{why}");
+        drop(claim);
+        std::fs::write(store.join(crate::writer::CLAIM), "a killed run's").unwrap();
+        let Planned::Plan(plan) = moves().unwrap() else {
+            panic!("it stays");
+        };
+
+        write(&weave, &weave.writer(), &plan);
+
+        let own = weave.dir.join("to/tooled/own");
+        assert!(own.join(".git/HEAD").is_file());
+        assert_eq!(git(&own, &["cat-file", "-t", "HEAD:"]), "tree");
+    }
+
     /// What was done to the weave, what is asked then, and what it's refused by.
     type Refused = (fn(&Path), Leads, &'static str);
 
@@ -1028,7 +1068,17 @@ mod tests {
                     std::fs::write(list, "../../../../../a/.git/objects\n").unwrap();
                 },
                 goes,
-                "borrows objects",
+                "borrows objects from a path written relative",
+            ),
+            (
+                |dir| borrows(dir, "goes/tooled/own", "goes"),
+                goes,
+                "tooled/own, borrows objects from",
+            ),
+            (
+                |dir| borrows(dir, "goes", "goes/tooled/own"),
+                goes,
+                "it borrows objects from",
             ),
             (
                 |dir| {
