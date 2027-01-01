@@ -1199,7 +1199,8 @@ pub(super) mod tests {
             let Planned::Refused(why) = both.unwrap() else {
                 panic!("{n}: it was planned");
             };
-            assert!(why.contains("second is in use in"), "{n}: {why}");
+            let names_both = why.contains("branch second in") && why.contains("is in use in");
+            assert!(names_both, "{n}: {why}");
         }
 
         let states = || [&stage, &second].map(Stage::state);

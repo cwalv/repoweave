@@ -2129,8 +2129,8 @@ fn taken_there<C: LeadsTo>(
 }
 
 /// `paths` as the checkout at `at` has them now, where nothing is in the way of
-/// bringing them on. What is stopped in it is in none that `leads_back` from that, and
-/// whatever else is there is in none that `switches` and doesn't.
+/// bringing them on. What is stopped in it is in none that `leads_back` from that. Where
+/// another `switches`, so is a file in conflict that it doesn't name.
 fn as_they_stand(
     asking: &Snapshot<'_>,
     at: &CheckoutAt,

@@ -299,7 +299,8 @@ exit $went
                     };
                     let before = holds();
                     let waits: Vec<_> = waits.iter().map(|&one| one.to_owned()).collect();
-                    killed_while(&case, &waits, &at, || {
+                    let first_is_held = || !held[0] || holds()[0] != before[0];
+                    killed_once(&case, &[], &waits, &at, first_is_held, || {
                         let now = holds();
                         assert_eq!([0, 1].map(|n| now[n] != before[n]), held, "{at}");
                         assert_eq!(case.weave.entry_files(), Vec::<PathBuf>::new(), "{at}");
