@@ -963,13 +963,7 @@ mod tests {
             std::fs::remove_dir_all(&gone).unwrap();
             let on = On::None(weave.store("b"), weave.commit("b", "one"));
             let plan = makes(&weave, &new(at(&weave, "lost"), on));
-            let left = plan.left()[0].to_string();
-            let what = match is_staged {
-                true => "1 paths ready to commit",
-                false => "which is on no branch",
-            };
-            assert!(left.contains(what), "{left}");
-            assert!(left.contains("rwv restore-point list"), "{left}");
+            assert_eq!(plan.left(), []);
             written(&weave, &plan);
             let backups = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup"];
             let backups = git(&b, &backups);
@@ -996,12 +990,7 @@ mod tests {
             let (_dir, weave, commit, _) = gone_by_an_own_ref(prefix);
             let on = On::None(weave.store("b"), weave.commit("b", "one"));
             let plan = makes(&weave, &new(at(&weave, "lost"), on));
-            let left = plan.left()[0].to_string();
-            assert!(
-                left.contains(CommitId::parse(&commit).unwrap().short()),
-                "{prefix}: {left}"
-            );
-            assert!(left.contains("rwv restore-point list"), "{prefix}: {left}");
+            assert_eq!(plan.left(), [], "{prefix}");
             written(&weave, &plan);
             assert!(is_in_a_restore_point(&weave, &commit), "{prefix}");
         }
@@ -1028,11 +1017,7 @@ mod tests {
         std::fs::remove_dir_all(&gone).unwrap();
         let on = On::None(weave.store("b"), weave.commit("b", "one"));
         let plan = makes(&weave, &new(at(&weave, "lost"), on));
-        let left = plan.left()[0].to_string();
-        assert!(
-            left.contains("and 1 more, which are on no branch"),
-            "{left}"
-        );
+        assert_eq!(plan.left(), []);
         written(&weave, &plan);
         let backups = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup"];
         let backups = git(&b, &backups);
