@@ -5,7 +5,7 @@
 use super::clones::OfClone;
 use super::{side, Change, Commit, LeadsTo};
 use crate::address;
-use crate::path_spelling::shell_word;
+use crate::path_spelling::command_word;
 use crate::vcs::{CommitId, RemoteHandle, Start};
 use crate::whose::change::{CheckoutAt, RemoteBranchAt, StoreAt, Thing};
 use serde::{Deserialize, Serialize};
@@ -290,11 +290,9 @@ impl<C: LeadsTo> Hook<C> {
 
 impl<C: fmt::Display> Act<C> {
     pub(crate) fn hook(hook: Hook<C>) -> Self {
-        let at = hook.at.0.to_string_lossy();
-        let mut by_hand = format!("git -C {} hook run ", shell_word(&at));
+        let mut by_hand = format!("git -C {} hook run ", command_word(&hook.at.0));
         if let Some(file) = hook.call.reads() {
-            let file = file.to_string_lossy();
-            by_hand.push_str(&format!("--to-stdin={} ", shell_word(&file)));
+            by_hand.push_str(&format!("--to-stdin={} ", command_word(file)));
         }
         by_hand.push_str(hook.call.name());
         for (n, arg) in hook.call.args().iter().enumerate() {

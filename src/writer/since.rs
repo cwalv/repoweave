@@ -5,7 +5,7 @@
 use super::checkouts::OfIndex;
 use super::heads::head_now;
 use super::{Became, Entry, Piece, Run, Stands};
-use crate::path_spelling::shell_word;
+use crate::path_spelling::{command_word, shell_word};
 use crate::plan::Change;
 use crate::tree_path::TreePath;
 use crate::vcs::{counted, first_few, CommitId, Files, Paths, Place, VcsError};
@@ -149,7 +149,7 @@ impl Run<'_, '_> {
         taken_out: Result<Vec<TreePath>, String>,
     ) -> String {
         let (verb, commit) = (&entry.head.verb, it.commit.short());
-        let dir = shell_word(&at.0.to_string_lossy()).into_owned();
+        let dir = command_word(&at.0);
         let mut said = Vec::new();
         let paths = it.index.of().paths.keys();
         let took_in = names(paths.filter(|path| it.took_in(path)));

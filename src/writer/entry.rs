@@ -1503,6 +1503,7 @@ pub(super) fn new_id(now_ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::path_spelling::command_word;
     use crate::plan::reversed;
     use crate::state_file::StateFile;
     use crate::vcs::{IndexAsRead, Tracked};
@@ -2018,8 +2019,8 @@ mod tests {
         assert!(read.afterwards.iter().all(|act| match &act.does {
             Does::Hook(hook) => {
                 let web = moved.join("web");
-                let there = format!("git -C {} hook run ", web.display());
-                let lie = web.join(".git/became").display().to_string();
+                let there = format!("git -C {} hook run ", command_word(&web));
+                let lie = command_word(&web.join(".git/became"));
                 let reads = matches!(hook.call, HookCall::PostRewrite { .. });
                 hook.at.0 == web
                     && act.by_hand.starts_with(&there)
