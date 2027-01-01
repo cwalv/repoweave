@@ -294,11 +294,12 @@ fn every_writing_verb_refuses_in_a_weave_that_is_not_migrated() {
 #[test]
 fn a_second_project_that_an_earlier_rwv_wrote_to_is_named_by_every_writing_verb_until_migrated() {
     let weave = weave_where(false);
+    succeed(&["branch", "set-history", "linear"], &weave.primary);
     succeed(&["doctor", "--migrate"], &weave.primary);
     not_migrated(&weave.primary, "other");
     let other = weave.primary.join("projects/other");
     common::git_in(&other, &["init", "-b", "main"]);
-    std::fs::write(other.join("rwv.toml"), "").unwrap();
+    std::fs::write(other.join("rwv.toml"), "[repositories]\n").unwrap();
     common::git_in(&other, &["add", "rwv.toml"]);
     common::git_in(&other, &["commit", "-m", "initial"]);
 
