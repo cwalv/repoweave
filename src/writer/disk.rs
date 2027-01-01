@@ -561,7 +561,9 @@ pub(super) fn delete_gone(
     for at in record.into_iter().chain([going]) {
         match at.symlink_metadata() {
             Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Ok(meta) if !meta.is_dir() => durable_file::remove_named(at)?,
+            Ok(meta) if !meta.is_dir() => {
+                durable_file::outlasting_a_hold(|| std::fs::remove_file(at))?
+            }
             _ => crate::workweave::delete_tree(at)?,
         }
     }
