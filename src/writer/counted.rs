@@ -308,8 +308,10 @@ mod tests {
         let gits = counted.gits("files");
         let in_effects = gits.iter().filter(|(doing, _)| doing != LOOKS);
         assert_eq!(in_effects.count(), 0, "{gits:#?}");
+        // macOS has a run ask once where the git behind its go-between is.
+        let asks = gits.iter().filter(|(_, args)| args != "--exec-path");
         // Whether git has any of them.
-        assert_eq!(gits.len(), 1, "{gits:#?}");
+        assert_eq!(asks.count(), 1, "{gits:#?}");
     }
 
     #[test]

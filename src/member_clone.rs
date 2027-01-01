@@ -237,7 +237,8 @@ mod tests {
         assert_eq!([at("HEAD"), at("main@{upstream}")], [old.clone(), tip]);
         assert_eq!(git(&lib, &["symbolic-ref", "HEAD"]), "refs/heads/main");
         assert_eq!(git(&lib, &["status", "--porcelain"]), "");
-        assert_eq!(std::fs::read_to_string(lib.join("file")).unwrap(), "one\n");
+        let file = std::fs::read_to_string(lib.join("file")).unwrap();
+        assert_eq!(file.replace("\r\n", "\n"), "one\n");
         assert_eq!(weave.brought_folders(), 0);
         let last = format!("rwv clone: cloned local/acme/lib onto main at {old}");
         assert_eq!(said.last(), Some(&last), "{said:?}");

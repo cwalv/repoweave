@@ -336,6 +336,7 @@ fn a_file_with_the_text_that_a_member_comes_to_is_in_nobodys_way() {
         write(&lib, "new.txt", "brought\n");
         if ignored {
             ignores_the_new_file(&lib);
+            common::write_as_git_brings(&lib, "origin/main", "new.txt");
         }
 
         let said = weave.done(&["branch", "create", "feat"]);
@@ -360,6 +361,7 @@ fn a_file_with_the_text_that_a_set_mode_brings_a_member_to_is_in_nobodys_way() {
         write(&lib, "new.txt", "brought\n");
         if ignored {
             ignores_the_new_file(&lib);
+            common::write_as_git_brings(&lib, "feat", "new.txt");
         }
 
         let said = weave.done(&["branch", "set-mode", "feat", "declared"]);

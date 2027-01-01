@@ -132,6 +132,7 @@ fn a_switch_goes_through_over_a_new_file_with_the_very_bytes_it_brings() {
         write(&lib, "new.txt", BROUGHT);
         if ignored {
             ignore_the_new_file(&lib);
+            common::write_as_git_brings(&lib, "feat", "new.txt");
         }
 
         weave.done(&["switch", "feat"]);
@@ -153,6 +154,7 @@ fn a_switch_goes_through_over_a_projects_file_with_the_very_bytes_it_brings() {
         write(&project, "new.txt", BROUGHT);
         if ignored {
             ignore_the_new_file(&project);
+            common::write_as_git_brings(&project, "feat", "new.txt");
         }
 
         weave.done(&["switch", "feat"]);
@@ -190,6 +192,7 @@ fn an_update_goes_through_over_a_new_file_with_the_very_bytes_it_brings() {
         write(&lib, "new.txt", BROUGHT);
         if ignored {
             ignore_the_new_file(&lib);
+            common::write_as_git_brings(&lib, "origin/main", "new.txt");
         }
 
         weave.done(&["update"]);

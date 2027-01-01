@@ -617,6 +617,16 @@ pub fn read_normalized(path: impl AsRef<std::path::Path>) -> String {
         .replace("\r\n", "\n")
 }
 
+/// Writes `file` in `dir` to the byte as git writes it when it checks out `rev`.
+pub fn write_as_git_brings(dir: &std::path::Path, rev: &str, file: &str) {
+    let blob = format!("{rev}:{file}");
+    let show = ["cat-file", "--filters", &blob];
+    let out = git().args(show).current_dir(dir).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "git {show:?}: {said}");
+    std::fs::write(dir.join(file), out.stdout).unwrap();
+}
+
 /// `GIT_*` environment variables that git itself sets for hooks and that
 /// would silently misdirect any subprocess `git` invocation if inherited.
 pub const GIT_ENV_VARS: &[&str] = &[

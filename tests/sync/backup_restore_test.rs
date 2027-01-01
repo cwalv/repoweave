@@ -1014,11 +1014,7 @@ fn a_file_whose_name_is_not_utf8_comes_back_with_the_others() {
     let kept = weave.backup_of_edits();
     std::fs::remove_file(&latin).unwrap();
     let said = weave.restore(&[&kept]);
-    assert_eq!(
-        std::fs::read_to_string(&latin).unwrap(),
-        "latin\n",
-        "{said}"
-    );
+    assert_eq!(common::read_normalized(&latin), "latin\n", "{said}");
     assert!(said.contains(r#"restored "caf\351""#), "{said}");
 }
 
