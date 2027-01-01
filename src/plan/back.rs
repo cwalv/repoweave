@@ -73,7 +73,7 @@ impl NotBack {
     pub fn left(&self) -> Left {
         Left {
             thing: self.change.thing(),
-            why: address::hidden(&self.said()).into_owned(),
+            why: self.said(),
         }
     }
 

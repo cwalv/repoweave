@@ -628,6 +628,7 @@ mod tests {
             ("what can't go back", not_back.to_string()),
             ("what a person ended", stays.to_string()),
             ("what was left", Stays::of(&left).why),
+            ("what a plan leaves", left.to_string()),
             ("what is owed", said_of_owed("a run", &[&fails])),
             ("a hook", said_of_hooks(&[&fails])),
             ("what to type", said_to_type(&[&to_type])),

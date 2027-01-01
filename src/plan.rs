@@ -2965,7 +2965,7 @@ impl<C: LeadsTo> fmt::Display for Change<C> {
 
 impl fmt::Display for Left {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.thing, self.why)
+        write!(f, "{}: {}", self.thing, address::hidden(&self.why))
     }
 }
 
