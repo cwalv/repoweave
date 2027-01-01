@@ -220,6 +220,7 @@ impl ReadsCheckouts for GitVcs {
         };
         let mut noted = entries_in(&at.0, None)?;
         let mut files = FilesOnDisk::new();
+        let mut above = BTreeMap::new();
         for (path, placed) in paths {
             let stands = path
                 .on_disk()
@@ -249,7 +250,13 @@ impl ReadsCheckouts for GitVcs {
                 Place::Submodule(Some(_)) => None,
                 _ if is_submodule => self.in_a_submodules_way(at, path),
                 _ if makes_room => None,
-                _ => self.in_the_way(at, path),
+                _ => path.on_disk().ok().and_then(|named| {
+                    let file = at.0.join(named);
+                    let folder = file.parent().map(Path::to_path_buf);
+                    let above = above.entry(folder);
+                    let above = above.or_insert_with(|| above_in_the_way(&file, path));
+                    above.clone().or_else(|| is_a_folder(&file))
+                }),
             };
             let why = if let Some(why) = in_the_way {
                 why
@@ -339,13 +346,7 @@ impl ReadsCheckouts for GitVcs {
     fn in_the_way(&self, at: &CheckoutAt, path: &TreePath) -> Option<String> {
         let at = at.0.join(path.on_disk().ok()?);
         let above = above_in_the_way(&at, path);
-        above.or_else(|| match at.symlink_metadata() {
-            Ok(there) if there.is_dir() => Some(match is_repository_folder(&at) {
-                true => format!("{} is a repository", at.display()),
-                false => format!("{} is a folder", at.display()),
-            }),
-            _ => None,
-        })
+        above.or_else(|| is_a_folder(&at))
     }
 
     fn in_a_submodules_way(&self, at: &CheckoutAt, path: &TreePath) -> Option<String> {
@@ -398,6 +399,14 @@ impl ReadsCheckouts for GitVcs {
 fn listed_among(paths: &BTreeSet<TreePath>, listed: &[u8]) -> BTreeSet<TreePath> {
     let listed = listed.split(|b| *b == 0).map(TreePath::of_bytes);
     listed.filter(|path| paths.contains(path)).collect()
+}
+
+fn is_a_folder(at: &Path) -> Option<String> {
+    let there = at.symlink_metadata().ok()?;
+    there.is_dir().then(|| match is_repository_folder(at) {
+        true => format!("{} is a repository", at.display()),
+        false => format!("{} is a folder", at.display()),
+    })
 }
 
 /// What a file or a folder at `at`, which its checkout calls `path`, would be
@@ -846,12 +855,31 @@ fn changed_to_the_byte(
     Ok(changed)
 }
 
-/// Those that git finds changed. An index that has nothing but `files` knows no
-/// stat and no mark, so git reads each.
+/// From as many files on another git that reads them beside this one is worth its start.
+const FILES_FOR_A_GIT: usize = 500;
+
+/// Those that git finds changed. Git reads one file after the other, so several gits
+/// read many.
 fn changed_by_git(dir: &Path, files: &FilesOnDisk) -> Result<Vec<TreePath>, VcsError> {
-    if files.is_empty() {
-        return Ok(Vec::new());
-    }
+    let jobs = crate::parallel::resolve_jobs(None);
+    let for_each = files.len().div_ceil(jobs).max(FILES_FOR_A_GIT);
+    let files: Vec<_> = files.iter().collect();
+    let parts: Vec<FilesOnDisk> = files
+        .chunks(for_each)
+        .map(|part| {
+            let part = part.iter().copied();
+            part.map(|(path, file)| (path.clone(), file.clone()))
+                .collect()
+        })
+        .collect();
+    let changed =
+        crate::parallel::run_in_parallel(&parts, jobs, |_, part| changed_among(dir, part));
+    let changed: Vec<Vec<TreePath>> = changed.into_iter().collect::<Result<_, _>>()?;
+    Ok(changed.into_iter().flatten().collect())
+}
+
+/// An index that has nothing but `files` knows no stat and no mark, so git reads each.
+fn changed_among(dir: &Path, files: &FilesOnDisk) -> Result<Vec<TreePath>, VcsError> {
     let index = OfItsOwn::with(dir, files)?;
     refresh(dir, &index.at)?;
     let args = ["diff-files", "--name-only", "-z"];

@@ -372,24 +372,11 @@ fn clear_all_of(was: &Path, new: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// How often a folder is made again that goes with the last file of another taken beside
-/// this one.
-const FOLDER_IS_MADE: usize = 100;
-
 /// [`put`] of a file with the mode it has, in the folders it needs.
 pub(super) fn put_into(_: &Numbered, aside: &Path, at: &Path) -> Result<(), String> {
     let folder = at.parent().unwrap_or(Path::new("."));
-    for made in 1.. {
-        std::fs::create_dir_all(folder).map_err(|e| format!("{e:#}"))?;
-        match durable_file::move_where_nothing_stands(aside, at) {
-            Err(CreateNewError::Io(e))
-                if e.kind() == ErrorKind::NotFound
-                    && made < FOLDER_IS_MADE
-                    && matches!(exists(aside), Ok(true)) => {}
-            moved => return moved.map_err(|e| said(&e)),
-        }
-    }
-    unreachable!("the last try answers")
+    std::fs::create_dir_all(folder).map_err(|e| format!("{e:#}"))?;
+    durable_file::move_where_nothing_stands(aside, at).map_err(|e| said(&e))
 }
 
 /// The bytes of a file or a link by their digest, `None` where nothing stands.

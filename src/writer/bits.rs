@@ -191,7 +191,7 @@ impl Run<'_, '_> {
         if text.stands_at(&swap.new) != Ok(true) {
             self.lay_copy_of(&swap.at, &swap.new, side)?;
         }
-        swap.on(&self.effects)
+        swap.on(&self.effects, false)
     }
 
     /// What was taken is under its other name still, or it's kept where it

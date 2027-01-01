@@ -8,13 +8,12 @@
 //! how far the run came.
 
 use super::aside::{Aside, Side, Swap, Writes};
-use super::effects::Makes;
 use super::gits_file::GitsFile;
 use super::{disk, Laid, Run, Stands};
 use crate::parallel;
 use crate::plan::OfCheckout;
 use crate::tree_path::{NoSuchName, TreePath};
-use crate::vcs::{Files, Place, VcsError, WriteBit, WritesCheckouts};
+use crate::vcs::{Files, Place, VcsError, WriteBit};
 use crate::whose::change::{CheckoutAt, PathAt, StoreAt};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -81,28 +80,6 @@ impl OfPath {
         (told(from), told(to))
     }
 
-    /// Whether it stands afterwards, and whether only then. Those of one answer can
-    /// change beside each other: none of them needs room that another makes.
-    pub(super) fn comes(&self) -> (bool, bool) {
-        let [from, to] = &self.sides;
-        (to.is_some(), from.is_none())
-    }
-
-    pub(super) fn change(
-        &self,
-        files: &dyn WritesCheckouts,
-        effects: &impl Makes,
-        id: &str,
-        on: bool,
-    ) -> Result<(), String> {
-        let in_the_way = files.in_the_way(&self.at.checkout, &self.at.path);
-        in_the_way.map_or(Ok(()), Err)?;
-        match on {
-            true => self.swap(id).on(effects),
-            false => self.swap(id).back(effects),
-        }
-    }
-
     pub(super) fn swap(&self, id: &str) -> Swap<'_, Seen> {
         let root = &self.at.checkout.0;
         let name = self.at.name();
@@ -153,7 +130,7 @@ pub(super) fn pieces_of(it: &OfCheckout, on_disk: &OnDisk) -> (Vec<OfPath>, OfIn
         sides: sides.clone(),
     };
     let mut paths: Vec<OfPath> = on_disk.paths.iter().map(path).collect();
-    paths.sort_by_key(OfPath::comes);
+    paths.sort_by_key(|path| path.sides[1].is_some());
     let index = OfIndex {
         of: it.clone(),
         index: on_disk.index.clone(),

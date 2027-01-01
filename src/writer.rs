@@ -1022,6 +1022,18 @@ fn part_of(change: &Change) -> Option<&OfPart> {
     }
 }
 
+/// Those of `files` whose text lies aside as it's to stand, by their numbers. What is
+/// changed there after this is put in its place as it is, and nothing of it is lost.
+fn waiting(files: &[(usize, Piece)], id: &str, on: bool) -> BTreeSet<usize> {
+    let paths = files.iter().filter_map(|(n, piece)| match piece {
+        Piece::Path(it) => Some((*n, it)),
+        _ => None,
+    });
+    let paths: Vec<_> = paths.collect();
+    let waits = beside_each_other(&paths, |(n, it)| it.swap(id).waits(on).then_some(*n));
+    waits.into_iter().flatten().collect()
+}
+
 /// Clear what lies aside of `swap`, and answer what stays.
 fn empty<S: Side>(effects: &impl Makes, swap: &Swap<'_, S>, keeps_old: bool) -> Vec<PathBuf> {
     let clear = |at: &Path| {
@@ -2201,11 +2213,10 @@ impl Run<'_, '_> {
             Way::On => self.end_stops(&stops, told),
             Way::Neither => Ok(()),
             Way::Back => {
-                for run in self.runs_of(&steps.files) {
-                    let back = self.change_all(run, &id, false);
-                    for ((n, _), back) in run.iter().zip(back) {
-                        told[*n] = back.map_or_else(Became::Left, |()| Became::Written);
-                    }
+                let waits = waiting(&steps.files, &id, false);
+                for (n, piece) in &steps.files {
+                    let back = self.change(piece, &id, false, waits.contains(n));
+                    told[*n] = back.map_or_else(Became::Left, |()| Became::Written);
                 }
                 self.take_parts_back(&id, &steps.parts, told);
                 Ok(())
@@ -2310,7 +2321,8 @@ impl Run<'_, '_> {
         why.map_or(Ok(()), Err)
     }
 
-    fn change(&self, piece: &Piece, id: &str, on: bool) -> Result<(), String> {
+    /// `waits` is whether what is to stand there was read and is what it's to be.
+    fn change(&self, piece: &Piece, id: &str, on: bool, waits: bool) -> Result<(), String> {
         match piece {
             Piece::File(it) => {
                 if let Some(at) = it.sides.at.in_its_root() {
@@ -2318,13 +2330,18 @@ impl Run<'_, '_> {
                 }
                 if !on {
                     self.lay_what_stood(it, id)?;
-                    return swap(it, id).back(&self.effects);
+                    return swap(it, id).back(&self.effects, waits);
                 }
-                its_text_is_there(piece, id)?;
                 self.bring_folders(&it.sides.at.path(), &aside_of_file(it, id), it.folders)?;
-                swap(it, id).on(&self.effects)
+                swap(it, id).on(&self.effects, waits)
             }
-            Piece::Path(it) => it.change(self.writer.files, &self.effects, id, on),
+            Piece::Path(it) => {
+                self.nothing_is_in_the_way(&it.at)?;
+                match on {
+                    true => it.swap(id).on(&self.effects, waits),
+                    false => it.swap(id).back(&self.effects, waits),
+                }
+            }
             Piece::Index(it) if on => self.index_on(it, id),
             Piece::Index(it) => self.index_back(it, id),
             Piece::Bits(it) if on => self.bring_bits(it, id, it.of.sides.to),
@@ -2338,35 +2355,6 @@ impl Run<'_, '_> {
             Piece::Stop(_) => unreachable!("it goes after all else"),
             Piece::Part(_) => unreachable!("all parts of a file are one writing of it"),
         }
-    }
-
-    /// Those of `files` beside each other that can change side by side. Whoever sees each
-    /// effect has each by itself.
-    fn runs_of<'f>(&self, files: &'f [(usize, Piece)]) -> Vec<&'f [(usize, Piece)]> {
-        let go_together = |(_, one): &(usize, Piece), (_, next): &(usize, Piece)| {
-            let (Piece::Path(one), Piece::Path(next)) = (one, next) else {
-                return false;
-            };
-            !self.effects.sees_each()
-                && one.at.checkout == next.at.checkout
-                && one.comes() == next.comes()
-        };
-        files.chunk_by(go_together).collect()
-    }
-
-    /// Each of `run`, which is one of [`runs_of`](Self::runs_of).
-    fn change_all(&self, run: &[(usize, Piece)], id: &str, on: bool) -> Vec<Result<(), String>> {
-        if let [(_, piece)] = run {
-            return vec![self.change(piece, id, on)];
-        }
-        let paths = run.iter().filter_map(|(_, piece)| match piece {
-            Piece::Path(it) => Some(it),
-            _ => None,
-        });
-        let (paths, files) = (paths.collect::<Vec<_>>(), self.writer.files);
-        self.effects.make("have the files change places", |by| {
-            beside_each_other(&paths, |it| it.change(files, by, id, on))
-        })
     }
 
     /// Before the first ref has moved a file that fails leads back. After it
@@ -2387,18 +2375,19 @@ impl Run<'_, '_> {
         }
         let laid = self.lay_what_is_gone(&doing.entry, files);
         let mut put = Vec::new();
-        for run in self.runs_of(files) {
+        let waits = waiting(files, &id, true);
+        for (n, piece) in files {
             self.unless_stopped(doing, moved)?;
-            let went = match &laid {
-                Ok(()) => self.change_all(run, &id, true),
-                Err(why) => vec![Err(why.clone()); run.len()],
+            let named = |why| format!("{}: {why}", piece.thing());
+            let on = |()| {
+                self.change(piece, &id, true, waits.contains(n))
+                    .map_err(named)
             };
-            for ((n, piece), went) in run.iter().zip(went) {
-                match went.map_err(|why| format!("{}: {why}", piece.thing())) {
-                    Ok(()) => put.push(*n),
-                    Err(why) if moved => told[*n] = Became::Left(why),
-                    Err(why) => return Err(why),
-                }
+            let is_there = |()| its_text_is_there(piece, &id);
+            match laid.clone().and_then(is_there).and_then(on) {
+                Ok(()) => put.push(*n),
+                Err(why) if moved => told[*n] = Became::Left(why),
+                Err(why) => return Err(why),
             }
         }
         self.unless_stopped(doing, moved)?;
@@ -2670,10 +2659,12 @@ impl Run<'_, '_> {
         }
         let ended = self.writer.ended(&StoreAt(store.clone()));
         let ended = ended.map_err(|e| unread(format!("{e:#}")))?;
-        Ok(ended
-            .into_iter()
-            .flatten()
-            .find(|kept| kept.id() == entry.id()))
+        let kept = ended.into_iter().flatten();
+        let kept = kept.into_iter().find(|kept| kept.id() == entry.id());
+        Ok(kept.map(|kept| Entry {
+            on_disk: entry.on_disk.clone(),
+            ..kept
+        }))
     }
 
     fn stuck(&self, entry: &Entry, why: Vec<String>) -> NotWritten {
@@ -2696,7 +2687,12 @@ impl Run<'_, '_> {
         if let Some(why) = self.writer.store_out_of_reach(entry, store)? {
             return Err(format!("{}: {why}", store.display()));
         }
-        let text = TextToKeep::entry(entry, &self.entries.root);
+        // How its files stood serves whoever clears what lies aside, and is in its own file.
+        let kept = Entry {
+            on_disk: Vec::new(),
+            ..entry.clone()
+        };
+        let text = TextToKeep::entry(&kept, &self.entries.root);
         let text = text.map_err(|e| format!("{e:#}"))?;
         let (commits, beside) = self.to_hold(store, entry);
         self.ready_to_hold(store, &commits, &beside, &text)

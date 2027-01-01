@@ -12,7 +12,7 @@
 //! deleted is moved on to `going/`, whole, so what a kill leaves there is nobody's.
 
 use super::disk;
-use super::effects::Makes;
+use super::effects::Effects;
 use super::entry::is_id;
 use super::Stands;
 use crate::plan::snapshot::content_at;
@@ -253,7 +253,17 @@ impl<'s, S: Side> Swap<'s, S> {
         })
     }
 
-    pub(super) fn on(&self, effects: &impl Makes) -> Result<(), String> {
+    /// Whether what is to stand on that side lies aside.
+    pub(super) fn waits(&self, on: bool) -> bool {
+        let (side, aside) = match on {
+            true => (self.to, &self.new),
+            false => (self.from, &self.old),
+        };
+        side.is_some_and(|side| side.stands_at(aside) == Ok(true))
+    }
+
+    /// `waits` is what [`waits`](Self::waits) said, or that nobody asked.
+    pub(super) fn on(&self, effects: &Effects<'_>, waits: bool) -> Result<(), String> {
         if let Some((from, to)) = self.over() {
             self.is_still(from)?;
             return self.put_over(effects, to, &self.new);
@@ -265,7 +275,9 @@ impl<'s, S: Side> Swap<'s, S> {
             self.is_as_taken(effects, from, &self.old)?;
         }
         if let Some(to) = self.to {
-            self.is_as_taken(effects, to, &self.new)?;
+            if !waits {
+                self.is_as_taken(effects, to, &self.new)?;
+            }
             let went = self.from.map(|_| self.old.as_path());
             self.put(effects, &self.new, went)?;
         }
@@ -273,7 +285,7 @@ impl<'s, S: Side> Swap<'s, S> {
     }
 
     /// Where one is moved over the other, `old/` is to have what stood by then.
-    pub(super) fn back(&self, effects: &impl Makes) -> Result<(), String> {
+    pub(super) fn back(&self, effects: &Effects<'_>, waits: bool) -> Result<(), String> {
         if let Some((from, to)) = self.over() {
             self.is_still(to)?;
             return self.put_over(effects, from, &self.old);
@@ -285,7 +297,9 @@ impl<'s, S: Side> Swap<'s, S> {
             self.is_as_taken(effects, to, &self.new)?;
         }
         if let Some(from) = self.from {
-            self.is_as_taken(effects, from, &self.old)?;
+            if !waits {
+                self.is_as_taken(effects, from, &self.old)?;
+            }
             self.put(effects, &self.old, None)?;
         }
         Ok(())
@@ -298,7 +312,7 @@ impl<'s, S: Side> Swap<'s, S> {
         }
     }
 
-    fn put_over(&self, effects: &impl Makes, side: &S, aside: &Path) -> Result<(), String> {
+    fn put_over(&self, effects: &Effects<'_>, side: &S, aside: &Path) -> Result<(), String> {
         if !side.stands_at(aside)? {
             return Err(format!("what is to stand isn't at {}", aside.display()));
         }
@@ -311,7 +325,7 @@ impl<'s, S: Side> Swap<'s, S> {
 
     /// Whether it's still what it was is read once it lies aside, where nobody saves over
     /// it any more. That it's no folder is told before, so that none moves for a moment.
-    fn take(&self, effects: &impl Makes, aside: &Path) -> Result<(), String> {
+    fn take(&self, effects: &Effects<'_>, aside: &Path) -> Result<(), String> {
         if !disk::is_file(&self.at).map_err(|e| format!("{e:#}"))? {
             return Err("it was changed in between".to_owned());
         }
@@ -327,7 +341,7 @@ impl<'s, S: Side> Swap<'s, S> {
     }
 
     /// Whoever wrote between the look and the move finds it in its place again.
-    fn is_as_taken(&self, effects: &impl Makes, side: &S, aside: &Path) -> Result<(), String> {
+    fn is_as_taken(&self, effects: &Effects<'_>, side: &S, aside: &Path) -> Result<(), String> {
         if side.stands_at(aside) == Ok(true) {
             return Ok(());
         }
@@ -338,7 +352,7 @@ impl<'s, S: Side> Swap<'s, S> {
         })
     }
 
-    fn put(&self, effects: &impl Makes, aside: &Path, went: Option<&Path>) -> Result<(), String> {
+    fn put(&self, effects: &Effects<'_>, aside: &Path, went: Option<&Path>) -> Result<(), String> {
         effects.make("put it in its place", |by| match &self.writes {
             Writes::InCheckout(_) => disk::put_into(by, aside, &self.at),
             _ => disk::put(by, aside, &self.at, went),
