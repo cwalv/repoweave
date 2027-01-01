@@ -745,7 +745,10 @@ mod tests {
             write(&at.0, &[(path, text.as_bytes())]);
             let writer = weave.writer();
             let kept = writer.finished(&weave.store("a")).unwrap();
-            let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+            let undo = writer
+                .taking_back(kept[0].as_ref().unwrap())
+                .unwrap()
+                .unwrap();
             let left: Vec<_> = undo.left().iter().map(ToString::to_string).collect();
             assert!(left.concat().contains(path), "{left:?}");
             assert!(undo.changes().is_empty(), "{undo:?}");
