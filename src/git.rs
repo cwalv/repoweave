@@ -722,9 +722,8 @@ pub const GIT_DIR_ENTRY_NAME: &str = ".git";
 /// Where a checkout rooted at `dir` keeps its store.
 ///
 /// A construction, not a probe: the answer is the same whether or not `dir` is
-/// a repo at all. Callers comparing an observed store against where one
-/// *should* sit want this; callers asking whether a repo lives there want
-/// `has_git_dir`, andXX
+/// a repo at all, for a caller that holds an observed store against where one
+/// *should* sit.
 pub fn store_path_in(dir: &Path) -> PathBuf {
     dir.join(GIT_DIR_ENTRY_NAME)
 }
