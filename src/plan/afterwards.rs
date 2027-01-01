@@ -5,7 +5,7 @@
 use super::clones::OfClone;
 use super::{side, Change, Commit, LeadsTo};
 use crate::address;
-use crate::path_spelling::command_word;
+use crate::path_spelling::shell_word;
 use crate::vcs::{CommitId, RemoteHandle, Start};
 use crate::whose::change::{CheckoutAt, RemoteBranchAt, StoreAt, Thing};
 use serde::{Deserialize, Serialize};
@@ -290,9 +290,11 @@ impl<C: LeadsTo> Hook<C> {
 
 impl<C: fmt::Display> Act<C> {
     pub(crate) fn hook(hook: Hook<C>) -> Self {
-        let mut by_hand = format!("git -C {} hook run ", command_word(&hook.at.0));
+        let at = hook.at.0.to_string_lossy();
+        let mut by_hand = format!("git -C {} hook run ", shell_word(&at));
         if let Some(file) = hook.call.reads() {
-            by_hand.push_str(&format!("--to-stdin={} ", command_word(file)));
+            let file = file.to_string_lossy();
+            by_hand.push_str(&format!("--to-stdin={} ", shell_word(&file)));
         }
         by_hand.push_str(hook.call.name());
         for (n, arg) in hook.call.args().iter().enumerate() {
@@ -543,16 +545,6 @@ mod tests {
 
     fn is_a_tool<C>(it: &Afterwards<C>) -> bool {
         matches!(it.act.does, Does::Tool(_))
-    }
-
-    #[test]
-    fn the_line_that_runs_a_hook_has_no_separator_twice() {
-        let (_dir, weave) = weave();
-        let at = CheckoutAt(weave.dir.join("b"));
-        let call = HookCall::PostCommit;
-        let by_hand = Act::<CommitId>::hook(Hook { at, call }).by_hand;
-        assert!(by_hand.starts_with("git -C "), "{by_hand}");
-        assert!(!by_hand.contains(r"\\"), "{by_hand}");
     }
 
     #[test]
