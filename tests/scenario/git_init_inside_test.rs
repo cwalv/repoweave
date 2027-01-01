@@ -585,10 +585,15 @@ fn a_restore_names_each_file_it_does_not_bring_back_for_a_repository_there() {
     let app = weave.at(APP);
     std::fs::remove_file(app.join("README")).unwrap();
     weave.init(&app.join("README"), true);
+    let leaves_something = |restore: &[&str]| {
+        let told = weave.told(&weave.seat, restore);
+        assert_eq!(told.exit, 3, "{}", told.said);
+        told.said
+    };
     let mut first = None;
     for how in [&[][..], &["--whole"]] {
         let restore = [&["restore-point", "restore", APP, &point][..], how].concat();
-        let said = weave.ends(&weave.seat, &restore);
+        let said = leaves_something(&restore);
         assert_eq!(read(&app, "other"), "kept\n");
         let left = "left README: a repository of its own stands there";
         assert!(said.contains(left), "{said}");
@@ -599,7 +604,7 @@ fn a_restore_names_each_file_it_does_not_bring_back_for_a_repository_there() {
     let (_, made_since) = first.split_once("is kept as restore point ").unwrap();
     let made_since = made_since.split(' ').next().unwrap();
     let restore = ["restore-point", "restore", APP, made_since, "--whole"];
-    let said = weave.ends(&weave.seat, &restore);
+    let said = leaves_something(&restore);
     assert!(said.contains("left README: a repository"), "{said}");
     assert_eq!(read(&app.join("README"), "z"), "mine\n");
 }
