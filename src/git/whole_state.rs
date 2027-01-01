@@ -349,6 +349,8 @@ pub(super) fn snapshot_of(
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Beside<'a> {
     Nothing,
+    /// Commits that nothing else leads to, which whoever reads it back passes by.
+    Commits(&'a [CommitId]),
     Plan(&'a CommitId),
 }
 
@@ -369,6 +371,9 @@ pub(super) fn commit(
     if let Some(tree) = &snapshot.intent_to_add {
         record_parents.push(commit_tree(checkout, tree, &[], INTENT_TO_ADD)?);
     }
+    if let Beside::Commits(commits) = beside {
+        record_parents.extend(commits.iter().map(ToString::to_string));
+    }
     let record = commit_tree(
         checkout,
         &snapshot.next_commit,
@@ -382,7 +387,7 @@ pub(super) fn commit(
         trailers.push(UNBORN.to_owned());
     }
     match beside {
-        Beside::Nothing => {}
+        Beside::Nothing | Beside::Commits(_) => {}
         Beside::Plan(plan) => parents.push(plan.as_str().to_owned()),
     }
     let message = if trailers.is_empty() {
@@ -614,6 +619,30 @@ mod tests {
         git(d.path(), &["add", "."]);
         git(d.path(), &["commit", "-q", "-m", "base"]);
         d
+    }
+
+    #[test]
+    fn commits_that_go_along_are_led_to_and_read_back_as_nothing() {
+        let d = repo();
+        let p = d.path();
+        let base = GitVcs::ref_tip(p, "HEAD").unwrap().unwrap().id().clone();
+        git(p, &["commit", "-q", "--allow-empty", "-m", "alone"]);
+        let alone = commit_id(p, &git(p, &["rev-parse", "HEAD"])).unwrap();
+        git(p, &["reset", "-q", "--hard", base.as_str()]);
+        std::fs::write(p.join("a"), "staged").unwrap();
+        git(p, &["add", "a"]);
+        let now = snapshot(p, &[]).unwrap();
+        let kept = commit(
+            p,
+            Some(&base),
+            &now,
+            Beside::Commits(std::slice::from_ref(&alone)),
+        );
+        let kept = kept.unwrap().commit;
+        assert!(git(p, &["rev-list", kept.as_str()]).contains(alone.as_str()));
+        let without = commit(p, Some(&base), &now, Beside::Nothing).unwrap();
+        let without = read(p, &without.commit).unwrap();
+        assert_eq!(read(p, &kept).unwrap(), without);
     }
 
     fn keep(p: &Path, plan: Option<&CommitId>) -> Kept {

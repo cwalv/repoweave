@@ -92,9 +92,13 @@ looks at it again. One that somebody worked in stays in `old/` and is named, and
 does one whose end neither could note.
 
 A checkout whose folder somebody removed by hand leaves a record in its store. That is
-taken away by itself (`src/plan/records.rs`): what nothing else leads to goes into a
-restore point before the entry stands, and the record goes once the entry has ended.
-Nothing of it lies aside, and an undo doesn't bring it back.
+taken away by itself (`src/plan/records.rs`), also with an operation of git's stopped in
+it or with the stores of its submodules. Before the entry stands, one commit is made that
+leads to all that nothing else leads to, but for what is in those stores, and the entry
+says what restore point it's to be. Once the entry has ended and the record is still as
+it was planned, the restore point is made and the record is moved to `going/` in
+`.rwv-<entry>/` in its store, whole, and deleted there. One that changed or was locked in
+between stays, is named, and gets no restore point. An undo doesn't bring a record back.
 
 A root that goes (`src/plan/roots.rs`) is no change of its own. What the run takes
 away in it lies in a folder aside beside the root, as deep in `old/` as it lay in the

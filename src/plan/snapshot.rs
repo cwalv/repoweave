@@ -1480,7 +1480,9 @@ impl fmt::Display for Relied {
                     found,
                     |found| match found {
                         AtCheckout::Nothing(None) => "not there".to_owned(),
-                        AtCheckout::Nothing(Some(_)) => "gone, with a record left".to_owned(),
+                        AtCheckout::Nothing(Some(_)) => {
+                            "gone, with its record as it was read".to_owned()
+                        }
                         AtCheckout::Linked(seen) => {
                             format!("at {}, as it was read", seen.on.commit.short())
                         }

@@ -181,13 +181,20 @@ impl GitVcs {
             source: source.clone(),
         };
         if !is_there {
-            let absent = "0".repeat(full.len());
-            Self::run(
-                ["update-ref", &backup_ref(&made.name), full, &absent],
-                &repo,
-            )?;
+            Self::keep_as(&repo, &made.name, tip.id())?;
         }
         Ok(made)
+    }
+
+    /// Have `commit` be the restore point `name`, which isn't there.
+    pub(super) fn keep_as(
+        repo: &Path,
+        name: &BackupName,
+        commit: &CommitId,
+    ) -> Result<(), VcsError> {
+        let (name, commit) = (backup_ref(name), commit.as_str());
+        let absent = "0".repeat(commit.len());
+        Self::run(["update-ref", &name, commit, &absent], repo).map(drop)
     }
 
     /// The shortest name for a restore point at `tip` that no other commit has,

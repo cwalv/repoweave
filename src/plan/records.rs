@@ -3,7 +3,7 @@
 
 use super::snapshot::{checkout_named, folder_named, Snapshot};
 use super::Left;
-use crate::vcs::{AtCheckout, GoneRecord};
+use crate::vcs::{AllInIt, AtCheckout, GoneRecord, ToKeep};
 use crate::whose::change::{CheckoutAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
 use std::collections::BTreeSet;
@@ -25,6 +25,9 @@ pub struct OfRecord {
     pub(crate) id: String,
     /// The folders above it that go along, the outermost first.
     pub(crate) makes: Vec<PathBuf>,
+    pub(crate) holds: AllInIt,
+    /// What only it leads to. Only the writer can tell.
+    pub(crate) kept: Option<ToKeep>,
 }
 
 impl OfRecord {
@@ -38,18 +41,15 @@ impl OfRecord {
     }
 }
 
-/// What to say of `gone`, whose checkout stood at `at`, once it goes, or why it stays.
-pub(super) fn said_of(at: &CheckoutAt, gone: &GoneRecord) -> Result<Option<Left>, String> {
-    if let Some(why) = &gone.stays {
-        return Err(format!("its folder is gone, and of {at}: {why}"));
-    }
-    Ok(gone.keeps.as_ref().map(|keeps| Left {
+/// What to say of `gone`, whose checkout stood at `at`, once it goes.
+pub(super) fn said_of(at: &CheckoutAt, gone: &GoneRecord) -> Option<Left> {
+    gone.keeps.as_ref().map(|keeps| Left {
         thing: Thing::Checkout(at.clone()),
         why: format!(
             "its folder was gone, and only its old record led to {keeps}; that is in a restore \
              point now, which `rwv restore-point list` shows"
         ),
-    }))
+    })
 }
 
 impl Snapshot<'_> {
@@ -78,15 +78,14 @@ pub(super) fn made(
         AtCheckout::Linked(_) => return Ok(Err(format!("a checkout is at {at}"))),
         AtCheckout::Stays(why) => return Ok(Err(format!("{at}: {why}"))),
     };
-    let left = match said_of(&at, &gone) {
-        Ok(left) => left,
-        Err(why) => return Ok(Err(why)),
-    };
+    let left = said_of(&at, &gone);
     let record = OfRecord {
         at,
         store,
         id: gone.id,
         makes: Vec::new(),
+        holds: gone.holds,
+        kept: None,
     };
     Ok(Ok((record, left)))
 }

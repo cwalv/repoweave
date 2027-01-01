@@ -189,6 +189,15 @@ pub(super) fn has_taken_in(it: &Start, tip: &CommitId) -> Result<bool, VcsError>
     }
 }
 
+/// The commits that what is stopped in the checkout with the git directory `own` is to
+/// bring in, which may be on no branch.
+pub(super) fn brings_in(own: &Path) -> Result<Vec<CommitId>, VcsError> {
+    let merged = text_of(&own.join("MERGE_HEAD"))?.unwrap_or_default();
+    let merged = merged.lines().filter_map(|line| CommitId::parse(line).ok());
+    let taken = commits_of(own, ["CHERRY_PICK_HEAD", "REVERT_HEAD"])?;
+    Ok(merged.chain(taken.into_iter().flatten()).collect())
+}
+
 /// What each of `refs`, which are a checkout's own, names.
 fn commits_of<const N: usize>(
     dir: &Path,

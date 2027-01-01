@@ -510,7 +510,8 @@ impl Run<'_, '_> {
         let linked = self.rest_of(entry).into_iter();
         let linked = linked.filter_map(|rest| match rest {
             Rest::Delete(_, lies) => Some(lies),
-            Rest::Forget(_) | Rest::Fill(_) => None,
+            Rest::Forget(it) => Some(it.going),
+            Rest::Fill(_) => None,
         });
         let lie = clones.chain(linked);
         lie.filter_map(|lies| Aside::around(&lies)).collect()
@@ -524,7 +525,7 @@ impl Run<'_, '_> {
         clones.any(|(it, lies)| !self.is_a_changed_clone(it, lies))
             || self.rest_of(entry).iter().any(|rest| match rest {
                 Rest::Delete(it, lies) => !self.is_a_changed_checkout(it, lies, entry.id()),
-                Rest::Forget(_) => true,
+                Rest::Forget(it) => self.has_changed(it).is_none(),
                 Rest::Fill(_) => false,
             })
     }
@@ -700,6 +701,7 @@ impl Run<'_, '_> {
             afterwards,
             file_stays: file_stays.or(first_stays),
             still_aside,
+            restore_points: self.restore_points_of(entry),
             ..super::ended(entry, kept)
         })
     }

@@ -129,7 +129,7 @@ impl WholeClones for GitVcs {
         for (root, own) in folders.chain(records.iter().map(|record| (record, record))) {
             let part = Part {
                 root,
-                store: own,
+                store: Some(own),
                 own: CanonicalPath::of(&store.0.join("worktrees")),
                 told: &|_| Tells::Below,
                 others: Others::HaveItStay,
@@ -530,12 +530,13 @@ fn told_as(root: &Path, outputs: &BTreeSet<TreePath>, how: Outputs) -> BTreeMap<
 
 /// Whether git writes `at`, in the folder `own` that it keeps for one checkout,
 /// without anything of a person's in it that nothing else tells: what the index has
-/// is told by what it lists.
+/// is told by what it lists. What a killed rwv worked out there is as little.
 fn is_written_anew(own: &Path, at: &Path) -> bool {
     let name = at.file_name().and_then(|name| name.to_str());
     at.parent() == Some(own)
         && name.is_some_and(|name| {
-            [INDEX, "FETCH_HEAD"].contains(&name) || name.starts_with("sharedindex.")
+            let begins = ["sharedindex.", crate::git::scratch::PREFIX];
+            [INDEX, "FETCH_HEAD"].contains(&name) || begins.iter().any(|of| name.starts_with(of))
         })
 }
 
@@ -556,7 +557,7 @@ fn clone_files(
     let outputs = told_as(clone, outputs, how);
     let part = Part {
         root: clone,
-        store: &store,
+        store: Some(&store),
         own: CanonicalPath::of(clone),
         told: &|at| match outputs.get(at) {
             Some(tells) => *tells,
@@ -581,8 +582,8 @@ enum Tells {
 
 struct Part<'a> {
     root: &'a Path,
-    /// Where the VCS's own files are.
-    store: &'a Path,
+    /// Where the VCS's own files are, `None` where no VCS is waited for to be through.
+    store: Option<&'a Path>,
     /// A repository in it is part of it if its store is in here.
     own: CanonicalPath,
     told: &'a dyn Fn(&Path) -> Tells,
@@ -665,7 +666,7 @@ fn walk(telling: &mut Telling, part: &Part<'_>) -> Result<Walked, VcsError> {
                 }
                 Err(e) => return Err(read_failed(&at)(e)),
             };
-            let in_store = folder.strip_prefix(store).is_ok();
+            let in_store = store.is_some_and(|store| folder.strip_prefix(store).is_ok());
             if in_store && entry.file_name() == crate::writer::CLAIM {
                 continue;
             }

@@ -87,6 +87,17 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_record_with_a_stop_or_a_store_in_it_killed_anywhere_goes_whole_or_stays_so() {
+        in_files(|template| {
+            records::tests::make_with_more(template);
+            for dies in [Dies::Rwv, Dies::GitToo] {
+                let stopped = killed_everywhere(template, RECORDS_WITH_MORE, dies);
+                assert!(stopped > 15, "{stopped} effects");
+            }
+        });
+    }
+
+    #[test]
     fn a_root_killed_anywhere_goes_with_all_in_it_and_comes_back() {
         in_files(|template| {
             root_goes::tests::make(template);

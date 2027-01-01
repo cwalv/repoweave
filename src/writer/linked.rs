@@ -7,6 +7,7 @@ use super::aside::Aside;
 use super::clones::{changed, is_left, is_whole, name_in};
 use super::effects::Numbered;
 use super::entry::Entry;
+use super::records::{Gone, ToForget};
 use super::{disk, Became, Ended, Laid, Piece, Run, Stands, Way};
 use crate::durable_file::CreateNewError;
 use crate::path_spelling::CanonicalPath;
@@ -55,8 +56,7 @@ fn lies(it: &OfLinked, id: &str) -> PathBuf {
 /// What is still to do for an entry that went on.
 pub(super) enum Rest {
     Delete(OfLinked, PathBuf),
-    /// The record that a checkout which is gone left.
-    Forget(PathBuf),
+    Forget(ToForget),
     Fill(OfLinked),
 }
 
@@ -573,7 +573,7 @@ impl Run<'_, '_> {
                 }
                 continue;
             }
-            rest.extend(self.record_left(&it).map(Rest::Forget));
+            rest.extend(self.record_left(&it, entry).map(Rest::Forget));
             if it.submodules && at.join(".gitmodules").is_file() {
                 rest.push(Rest::Fill(it));
             }
@@ -584,10 +584,10 @@ impl Run<'_, '_> {
 
     /// The record of the one that stood there before, as long as it isn't that of
     /// the one that stands there.
-    fn record_left(&self, it: &OfLinked) -> Option<PathBuf> {
-        let record = self.record_at(&it.store, it.gone.as_ref()?, &it.sides.at)?;
+    fn record_left(&self, it: &OfLinked, entry: &Entry) -> Option<ToForget> {
         let own = self.writer.untouched.record_of(&it.sides.at.0).ok()??;
-        (CanonicalPath::of(&own) != CanonicalPath::of(&record)).then_some(record)
+        let is_own = |record: &Path| CanonicalPath::of(&own) == CanonicalPath::of(record);
+        self.to_forget(&Gone::left_by(it)?, entry, is_own)
     }
 
     /// Whole, and with something in it that nobody had when it was taken away. It's the
@@ -609,12 +609,7 @@ impl Run<'_, '_> {
                     self.delete_checkout(&self.store_now(&it, entry.id()), &lies)
                         .map_err(|why| format!("what is left of {} {why}", it.sides.at))?;
                 }
-                Rest::Forget(record) => self
-                    .effects
-                    .make("remove the record of a checkout that was gone", |by| {
-                        disk::delete_record(by, &record)
-                    })
-                    .map_err(|e| format!("{}: {e:#}", record.display()))?,
+                Rest::Forget(it) => self.forget_record(&it, ended)?,
                 Rest::Fill(it) => {
                     let files = self.writer.files;
                     let left = self.effects.make("fill its submodules", |by| {

@@ -60,7 +60,7 @@ mod tests {
     use crate::writer::on_disk::sample::{
         below, git, has_a_third_side, one_of_each_kind, that_go_back, ActKind, Kind, Side, Weave,
     };
-    use crate::writer::root_goes;
+    use crate::writer::{records, root_goes};
     use crate::writer::{Became, Ended, NotWritten, Told, Typed, Way, Went, Writer};
     use std::cell::{Cell, RefCell};
     use std::path::{Path, PathBuf};
@@ -80,6 +80,7 @@ mod tests {
     const GOES_WITH_THEIRS: &str = "goes to a branch with theirs";
     const FOLDERS: &str = "folders";
     const ROOT_GOES: &str = "a root goes";
+    const RECORDS_WITH_MORE: &str = "records with more in them";
     const KEPT_OUT: &str = "kept out";
     const INDEX_ALONE: &str = "index alone";
     const FILE_ALONE: &str = "file alone";
@@ -383,6 +384,9 @@ mod tests {
         if name == ROOT_GOES {
             let now = weave.writer().snapshot();
             return weave.plan(|draft| root_goes::tests::takes_all(weave, &now, draft));
+        }
+        if name == RECORDS_WITH_MORE {
+            return weave.plan(|draft| records::tests::with_more_go(weave, draft));
         }
         if name == KEPT_OUT {
             return weave.plan(|draft| kept_out::tests::writes(weave, draft));

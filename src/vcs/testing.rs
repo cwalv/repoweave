@@ -763,6 +763,15 @@ impl crate::vcs::WholeCheckouts for FakeVcs {
         unsupported("branch_on")
     }
 
+    fn record_still_holds(
+        &self,
+        _store: &crate::whose::change::StoreAt,
+        _id: &str,
+        _was: &crate::vcs::AllInIt,
+    ) -> Result<Still, VcsError> {
+        unsupported("record_still_holds")
+    }
+
     fn head_in(&self, _folder: &Path) -> Result<(Option<RawRefName>, Option<CommitId>), VcsError> {
         unsupported("head_in")
     }

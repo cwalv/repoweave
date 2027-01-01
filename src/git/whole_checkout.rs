@@ -7,8 +7,8 @@ use super::{git_command, ref_writes, FileMode, GitVcs, IndexEntry, UNWRITTEN_REG
 use crate::share::{self, FilePlacement, Filesystem, Other};
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    Bit, CommitId, OnCommit, Placed, Placer, Placing, StoreSeen, VcsError, Which, WholeCheckouts,
-    WriteBit, WritesWholeCheckouts,
+    Bit, CommitId, OnCommit, Placed, Placer, Placing, StoreSeen, ToKeep, VcsError, Which,
+    WholeCheckouts, WriteBit, WritesWholeCheckouts,
 };
 use crate::views::Views;
 use crate::whose::change::{CheckoutAt, StoreAt};
@@ -201,8 +201,28 @@ impl WritesWholeCheckouts for GitVcs {
         }
     }
 
-    fn keep_of_gone(&self, _: &Numbered, store: &StoreAt, at: &CheckoutAt) -> Result<(), VcsError> {
-        super::linked::keep_of_gone(&store.0, &at.0).map(drop)
+    fn commit_of_gone(
+        &self,
+        _: &Numbered,
+        store: &StoreAt,
+        at: &CheckoutAt,
+    ) -> Result<Option<ToKeep>, VcsError> {
+        let Some((source, tip)) = super::linked::commit_of_gone(&store.0, &at.0)? else {
+            return Ok(None);
+        };
+        let run_in = Self::work_dir_for_store(&store.0);
+        let (name, _) = Self::name_for(&run_in, &source, &tip, None)?;
+        let commit = tip.id().clone();
+        Ok(Some(ToKeep { name, commit }))
+    }
+
+    fn keep(&self, _: &Numbered, store: &StoreAt, it: &ToKeep) -> Result<(), VcsError> {
+        let run_in = Self::work_dir_for_store(&store.0);
+        let stands = Self::ref_tip(&run_in, &super::backup::backup_ref(&it.name))?;
+        match stands.is_some_and(|tip| *tip.id() == it.commit) {
+            true => Ok(()),
+            false => Self::keep_as(&run_in, &it.name, &it.commit),
+        }
     }
 
     fn fill_submodules(

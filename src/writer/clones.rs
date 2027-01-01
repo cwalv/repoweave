@@ -378,19 +378,30 @@ impl Run<'_, '_> {
         lies: &Path,
         record: Option<&Path>,
     ) -> Result<(), String> {
-        let stays = |at: &Path, e: std::io::Error| format!("lies at {}: {e:#}", at.display());
         let going = Aside::to_go(lies)
             .ok_or_else(|| format!("lies at {}, which no run made", lies.display()))?;
-        if is_whole(lies) {
+        self.delete_by_way_of(&going, what, is_whole(lies).then_some(lies), record)
+    }
+
+    /// Delete what is moved to `going` from where it `lies`, or was already.
+    pub(super) fn delete_by_way_of(
+        &self,
+        going: &Path,
+        what: &str,
+        lies: Option<&Path>,
+        record: Option<&Path>,
+    ) -> Result<(), String> {
+        let stays = |at: &Path, e: std::io::Error| format!("lies at {}: {e:#}", at.display());
+        if let Some(lies) = lies {
             self.effects
                 .make("put it where it's deleted", |by| {
-                    disk::put_to_go(by, lies, &going)
+                    disk::put_to_go(by, lies, going)
                 })
                 .map_err(|e| stays(lies, e))?;
         }
         self.effects
-            .make(what, |by| disk::delete_gone(by, &going, record))
-            .map_err(|e| stays(&going, e))
+            .make(what, |by| disk::delete_gone(by, going, record))
+            .map_err(|e| stays(going, e))
     }
 
     /// No folder with an open file in it moves on Windows, and what holds an

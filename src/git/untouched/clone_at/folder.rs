@@ -103,9 +103,10 @@ fn in_one(told: &Told) -> String {
 }
 
 fn part_of(root: &Path, tells: Tells, goes: &Path) -> Result<Files, VcsError> {
+    let store = store_path_in(root);
     let part = Part {
         root,
-        store: &store_path_in(root),
+        store: Some(&store),
         own: CanonicalPath::of(root),
         told: &|_| tells,
         others: Others::Told(goes),

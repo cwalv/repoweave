@@ -2,7 +2,8 @@
 //! keeps of it, which lead to each other by path.
 
 use super::{
-    AllInIt, CommitId, LinkText, Outputs, RawRefName, Still, StoreSeen, VcsError, WriteBit,
+    AllInIt, BackupName, CommitId, LinkText, Outputs, RawRefName, Still, StoreSeen, VcsError,
+    WriteBit,
 };
 use crate::share::FilePlacement;
 use crate::whose::change::{CheckoutAt, StoreAt};
@@ -54,8 +55,17 @@ pub struct GoneRecord {
     /// What only it leads to: what is ready to commit there, or a commit that is
     /// on no branch.
     pub(crate) keeps: Option<String>,
-    /// Why it can't be replaced.
-    pub(crate) stays: Option<String>,
+    /// Why no new checkout takes its place, though it can go by itself.
+    pub(crate) has_more: Option<String>,
+    pub(crate) holds: AllInIt,
+}
+
+/// A restore point that is still to be made of a commit that is there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToKeep {
+    pub(crate) name: BackupName,
+    pub(crate) commit: CommitId,
 }
 
 /// Reads of linked checkouts as wholes, each of which leaves every byte as it
@@ -82,6 +92,15 @@ pub trait WholeCheckouts {
 
     /// The branch that the checkout whose folder is `folder` is on, be it there or not.
     fn branch_on(&self, folder: &Path) -> Result<Option<RawRefName>, VcsError>;
+
+    /// Whether the record `id` of a checkout whose folder is gone has in it what it
+    /// had, and nobody locked it.
+    fn record_still_holds(
+        &self,
+        store: &StoreAt,
+        id: &str,
+        was: &AllInIt,
+    ) -> Result<Still, VcsError>;
 
     /// What the checkout whose folder is `folder` is on; of a branch that isn't
     /// there yet no commit.
@@ -151,10 +170,18 @@ pub trait WritesWholeCheckouts {
         why: &str,
     ) -> Result<(), VcsError>;
 
-    /// Keep in a restore point what the record of the checkout at `at` leads to,
-    /// whose folder is gone.
-    fn keep_of_gone(&self, by: &Numbered, store: &StoreAt, at: &CheckoutAt)
-        -> Result<(), VcsError>;
+    /// Have one commit lead to all that only the record of the checkout at `at` leads
+    /// to, whose folder is gone. No ref names it yet. What is in the stores of its
+    /// submodules isn't in it. `None` where there is nothing to keep.
+    fn commit_of_gone(
+        &self,
+        by: &Numbered,
+        store: &StoreAt,
+        at: &CheckoutAt,
+    ) -> Result<Option<ToKeep>, VcsError>;
+
+    /// Make the restore point, unless it's there.
+    fn keep(&self, by: &Numbered, store: &StoreAt, it: &ToKeep) -> Result<(), VcsError>;
 
     /// Fill the submodules of the checkout at `at` from what its clone has, and
     /// answer which are left, and which have a hook that failed there, each with that.

@@ -756,24 +756,33 @@ pub(super) fn repair(run_in: &Path, repair: RegistrationRepair<'_>) -> Result<Re
     }
 }
 
-/// Keep what `store`'s record of `checkout`, whose folder is gone, has marked for
-/// the next commit, with the commit it stood on; `None` where there is no record.
+/// Keep what [`commit_of_gone`] has; `None` where that is nothing.
 pub(super) fn keep_of_gone(store: &Path, checkout: &Path) -> Result<Option<Backup>, VcsError> {
+    let Some((source, tip)) = commit_of_gone(store, checkout)? else {
+        return Ok(None);
+    };
+    GitVcs::write_backup_ref(store, &source, &tip, None).map(Some)
+}
+
+/// A commit that has what `store`'s record of `checkout`, whose folder is gone, has
+/// marked for the next commit or in conflict, and leads to the commit it stood on and
+/// to all that only the record leads to. `None` where there is no such thing.
+pub(super) fn commit_of_gone(
+    store: &Path,
+    checkout: &Path,
+) -> Result<Option<(BackupSource, ResolvedRevisionId)>, VcsError> {
     let Some(record) = GitVcs::registration_dir(store, checkout)? else {
         return Ok(None);
     };
     let snapshot = whole_state::snapshot_of_record(&record)?;
-    let source = source_of(branch_of(&record).as_ref());
-    let at = head_of(&record);
-    let nothing = whole_state::Beside::Nothing;
-    let kept =
-        whole_state::keep_whole_state(&record, &source, None, at.as_ref(), &snapshot, nothing);
-    let (backup, _) = kept?;
-    for commit in super::untouched::only_there(&record, store, false)? {
-        let tip = ResolvedRevisionId::from(commit);
-        GitVcs::write_backup_ref(&record, &source_of(None), &tip, None)?;
+    let (on, at) = (branch_of(&record), head_of(&record));
+    let alone = super::untouched::only_there(&record, store, on.is_none())?;
+    if alone.is_empty() && snapshot.is_clean(&record, at.as_ref())? {
+        return Ok(None);
     }
-    Ok(Some(backup))
+    let beside = whole_state::Beside::Commits(&alone);
+    let kept = whole_state::commit(&record, at.as_ref(), &snapshot, beside)?;
+    Ok(Some((source_of(on.as_ref()), kept.commit.into())))
 }
 
 fn link(git_dir: &Path, dir: &Path) -> Result<(), VcsError> {

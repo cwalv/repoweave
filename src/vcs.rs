@@ -107,7 +107,8 @@ pub use view::{
     NotCompared, On, Operation, Progress, Standing, StepFailed, Stopped, StoppedKind, Unknown,
 };
 pub use whole_checkout::{
-    AtCheckout, CheckoutSeen, GoneRecord, OnCommit, Which, WholeCheckouts, WritesWholeCheckouts,
+    AtCheckout, CheckoutSeen, GoneRecord, OnCommit, ToKeep, Which, WholeCheckouts,
+    WritesWholeCheckouts,
 };
 
 /// The key the operation `op` writes the checkout at `dir` under: one key
@@ -1558,7 +1559,10 @@ pub enum BackupSource {
 
 /// The name a restore point is listed and dropped by: the branch it backs up and an
 /// id, in the backend's spelling.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(transparent)]
 pub struct BackupName(String);
 
 impl BackupName {

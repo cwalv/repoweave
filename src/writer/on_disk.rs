@@ -346,6 +346,10 @@ next = 0
             ("gone", "seat-of-its-own/github/one/gone"),
         ];
 
+        /// Those that only some tests make, whose folder is gone and whose record has more
+        /// in it than an index.
+        pub(crate) const WITH_MORE: [&'static str; 3] = ["rebases", "merges", "has-a-store"];
+
         /// A checkout that goes, two whose folder is gone, and a branch no checkout
         /// is on.
         fn make_linked(&self, clone: &Path) {
@@ -359,10 +363,17 @@ next = 0
             self.make_output("leaves", Self::OUTPUTS[0]);
             std::fs::remove_dir_all(self.dir.join("seat/deep")).unwrap();
             let by_hand = self.dir.join(Self::BY_HAND);
-            std::fs::write(by_hand.join("staged"), Self::ONLY_THERE).unwrap();
-            git(&by_hand, &["add", "staged"]);
+            self.stage_what_only_it_has(&by_hand);
             std::fs::remove_dir_all(by_hand).unwrap();
             git(clone, &["branch", "joins", "refs/x/three"]);
+        }
+
+        /// The checkout's record has the name of its folder.
+        pub(crate) fn stage_what_only_it_has(&self, checkout: &Path) {
+            let name = checkout.file_name().unwrap().to_string_lossy();
+            let text = format!("{} {name}", Self::ONLY_THERE);
+            std::fs::write(checkout.join("staged"), text).unwrap();
+            git(checkout, &["add", "staged"]);
         }
 
         /// What tools write in the checkout and in the clone that go, a repository too.
@@ -382,7 +393,9 @@ next = 0
         fn lead_linked(&self) {
             let dir = crate::path_spelling::CanonicalPath::of(&self.dir).into_path_buf();
             let slashed = |at: PathBuf| at.display().to_string().replace('\\', "/");
-            for (name, at) in Self::LINKED.into_iter().chain(Self::IN_A_ROOT) {
+            let with_more = Self::WITH_MORE.map(|name| (name, name));
+            let all = Self::LINKED.into_iter().chain(Self::IN_A_ROOT);
+            for (name, at) in all.chain(with_more) {
                 let record = dir.join("b/.git/worktrees").join(name);
                 if !record.is_dir() {
                     continue;
@@ -1369,23 +1382,33 @@ next = 0
             }
         }
 
-        /// Gone only where a restore point has what nothing else led to.
+        /// There only whole, and gone only where one restore point has what nothing else
+        /// led to.
         fn side_of_record(&self, it: &OfRecord) -> Side {
             if let Ok(theirs) = std::fs::read_to_string(it.at.0.join("theirs")) {
                 return Side::Neither(Some(theirs));
             }
             if it.store.0.join("worktrees").join(&it.id).is_dir() {
-                return Side::From;
+                let untouched = self.writer().untouched;
+                let still = untouched.record_still_holds(&it.store, &it.id, &it.holds);
+                return match matches!(still, Ok(crate::vcs::Still::AsItWas)) {
+                    true => Side::From,
+                    false => Side::Neither(None),
+                };
             }
-            let points = ["rev-list", "--objects", "--glob=refs/rwv/backup"];
+            let points = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup"];
             let points = git(&it.store.0, &points);
-            let mut names = points.lines().filter_map(|line| line.split_once(' '));
-            let is_kept = |(id, name): (&str, &str)| {
-                name == "staged" && git(&it.store.0, &["cat-file", "blob", id]) == Self::ONLY_THERE
+            let has_it = |point: &str| {
+                let listed = git(&it.store.0, &["rev-list", "--objects", point]);
+                let mut names = listed.lines().filter_map(|line| line.split_once(' '));
+                names.any(|(id, name)| {
+                    let text = || git(&it.store.0, &["cat-file", "blob", id]);
+                    name == "staged" && text() == format!("{} {}", Self::ONLY_THERE, it.id)
+                })
             };
-            match names.any(is_kept) {
-                true => Side::To,
-                false => Side::Neither(None),
+            match points.lines().filter(|at| has_it(at)).count() {
+                1 => Side::To,
+                _ => Side::Neither(None),
             }
         }
 

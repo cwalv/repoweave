@@ -6,7 +6,7 @@ use super::{
     store_path_in, told_as, walk, Files, GitVcs, Others, Part, Telling, Tells, Walked, LEADS,
 };
 use crate::git::untouched::{branch_in, checkout_state, output, record_of, stores, tips_of};
-use crate::git::{commondir_target, module_stores, VcsError};
+use crate::git::{commondir_target, module_stores, stopped, VcsError};
 use crate::liveness::has_no_text;
 use crate::path_spelling::CanonicalPath;
 use crate::tree_path::TreePath;
@@ -90,7 +90,7 @@ impl WholeCheckouts for GitVcs {
         let stays = |why: &str| Ok(AtCheckout::Stays(why.to_owned()));
         let id = match self.id_at(at, store)? {
             Ok(Some(id)) => id,
-            Ok(None) => return gone(at, store).map(AtCheckout::Nothing),
+            Ok(None) => return gone(at, store),
             Err(why) => return Ok(AtCheckout::Stays(why)),
         };
         let record = record(store, &id);
@@ -149,6 +149,17 @@ impl WholeCheckouts for GitVcs {
             Some(HeadWritten::On(branch)) => Ok(Some(branch)),
             None => branch_in(folder),
         }
+    }
+
+    fn record_still_holds(
+        &self,
+        store: &StoreAt,
+        id: &str,
+        was: &AllInIt,
+    ) -> Result<Still, VcsError> {
+        let record = record(store, id);
+        let files = record_files(&record)?;
+        is_still(&record, &record, files, was, Outputs::Searched)
     }
 
     fn head_in(&self, folder: &Path) -> Result<(Option<RawRefName>, Option<CommitId>), VcsError> {
@@ -333,14 +344,14 @@ pub(super) fn checkout_files(
     let parts = [
         Part {
             root: folder,
-            store: &link,
+            store: Some(&link),
             own: own(),
             told: &of_folder,
             others,
         },
         Part {
             root: record,
-            store: record,
+            store: Some(record),
             own: own(),
             told: &of_record,
             others,
@@ -358,24 +369,51 @@ pub(super) fn checkout_files(
     })
 }
 
-fn gone(at: &CheckoutAt, store: &StoreAt) -> Result<Option<GoneRecord>, VcsError> {
+/// Every name in the record of a checkout whose folder is gone, with those that lead
+/// to that or lock it: nobody has a reason to write one.
+fn record_files(record: &Path) -> Result<Files, VcsError> {
+    let part = Part {
+        root: record,
+        store: None,
+        own: CanonicalPath::of(record),
+        told: &|at| match is_written_anew(record, at) {
+            true => Tells::Nothing,
+            false => Tells::All,
+        },
+        others: Others::Told(record),
+    };
+    once_git_is_through(|| walk(&mut Telling::default(), &part))
+}
+
+fn gone(at: &CheckoutAt, store: &StoreAt) -> Result<AtCheckout, VcsError> {
+    let nothing = || Ok(AtCheckout::Nothing(None));
+    let stays = |why: String| {
+        let why = format!("its folder is gone, and of its record: {why}");
+        Ok(AtCheckout::Stays(why))
+    };
     if metadata_of(&store.0)?.is_none() {
-        return Ok(None);
+        return nothing();
     }
     let Some(record) = record_of(&at.0, &store.0)? else {
-        return Ok(None);
+        return nothing();
     };
     let id = record.file_name().and_then(|id| id.to_str());
     let id = id.ok_or_else(|| VcsError::unreadable(&record, "its name isn't UTF-8"))?;
     let (state, _) = checkout_state(&at.0, Some(&store.0))?;
+    if let Some(reason) = &state.locked {
+        return stays(locked_line(&at.0, store, reason));
+    }
+    let (index, _) = index_holds(&record, &record)?;
+    let told = match record_files(&record)? {
+        Ok(told) => told,
+        Err(why) => return stays(why),
+    };
     let holds = stores::record_holds(&at.0, &store.0)?;
     let staged = holds.as_ref().map_or(0, |holds| holds.staged.len());
     let has_submodules = holds.is_some_and(|holds| !holds.submodule_stores.is_empty());
-    let stays = match (&state.locked, &state.stopped) {
-        (Some(reason), _) => Some(locked_line(&at.0, store, reason)),
-        (None, Some(_)) => Some("an operation of git's is stopped in it".to_owned()),
-        (None, None) if has_submodules => Some("the stores of its submodules are in it".to_owned()),
-        (None, None) => None,
+    let has_more = match state.stopped.is_some() {
+        true => Some("an operation of git's is stopped in it".to_owned()),
+        false => has_submodules.then(|| "the stores of its submodules are in it".to_owned()),
     };
     let alone = only_there(&record, &store.0, state.on.is_none())?;
     let commits = alone.split_first().map(|(first, more)| match more.len() {
@@ -390,15 +428,22 @@ fn gone(at: &CheckoutAt, store: &StoreAt) -> Result<Option<GoneRecord>, VcsError
         (Some(staged), Some(commits)) => Some(format!("{staged}, and {commits}")),
         (staged, commits) => staged.or(commits),
     };
-    Ok(Some(GoneRecord {
+    Ok(AtCheckout::Nothing(Some(GoneRecord {
         id: id.to_owned(),
         keeps,
-        stays,
-    }))
+        has_more,
+        holds: AllInIt {
+            files: told.files,
+            inside: told.inside,
+            index: Some(index),
+            outputs: BTreeSet::new(),
+        },
+    })))
 }
 
 /// The commits that what only `record` names alone leads to, each a tip: its HEAD where
-/// that is on no branch, the places its operations began and its own refs.
+/// that is on no branch, the places its operations began, what they are to bring in and
+/// its own refs.
 pub(in crate::git) fn only_there(
     record: &Path,
     store: &Path,
@@ -406,6 +451,8 @@ pub(in crate::git) fn only_there(
 ) -> Result<Vec<CommitId>, VcsError> {
     let named = tips_of(None, record, store)?;
     let mut tips: Vec<String> = named.iter().map(|(_, commit)| commit.to_string()).collect();
+    let brought = stopped::brings_in(record)?;
+    tips.extend(brought.iter().map(ToString::to_string));
     tips.extend(head.then(|| "HEAD".to_owned()));
     let mut alone = Vec::new();
     for tip in tips {

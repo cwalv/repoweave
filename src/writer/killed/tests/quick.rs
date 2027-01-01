@@ -129,6 +129,14 @@ mod tests {
     }
 
     #[test]
+    fn a_record_with_more_in_it_killed_at_a_few_effects_ends_on_one_side() {
+        in_files(|template| {
+            records::tests::make_with_more(template);
+            killed_at_a_few(template, RECORDS_WITH_MORE);
+        });
+    }
+
+    #[test]
     fn a_linked_checkout_killed_at_a_few_effects_ends_on_one_side() {
         of_the_kind(Kind::Linked);
     }

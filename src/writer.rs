@@ -54,7 +54,8 @@ use crate::plan::{
 use crate::share::FilePlacement;
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    Bits, CommitId, ConfigFile, Logged, MadeHold, OnCommit, PreparedRefs, RefMove, RefWrites,
+    BackupName, Bits, CommitId, ConfigFile, Logged, MadeHold, OnCommit, PreparedRefs, RefMove,
+    RefWrites,
     RemoteWrites, Untouched, VcsError, Which, WritesCheckouts,
 };
 use crate::whose::change::{CheckoutAt, PathAt, RefAt, StoreAt, Thing};
@@ -176,6 +177,9 @@ pub struct Ended {
     pub still_aside: Vec<PathBuf>,
     /// What it did without once it had ended.
     pub left: Vec<Left>,
+    /// The restore point that has what only a store's record of a checkout led to whose
+    /// folder was gone, by where that stood. One whose record stays has none.
+    pub restore_points: BTreeMap<CheckoutAt, BackupName>,
     /// What was to come after it, where it went on. Whoever says so to the
     /// person says it to [`Writer::told`] too.
     pub afterwards: Vec<After>,
@@ -1275,6 +1279,7 @@ impl Run<'_, '_> {
             }
         }
         self.clear_folders_of_records(entry);
+        asides.extend(self.asides_of_records(entry));
         let pieces = entry.pieces();
         let parts = pieces.iter().enumerate();
         let parts = parts.filter_map(|(n, piece)| match piece {
@@ -1570,7 +1575,7 @@ impl Run<'_, '_> {
             .map_err(refused)?;
         entry.afterwards = afterwards.iter().map(|it| it.act.clone()).collect();
         self.ready_the_waiting(&mut entry).map_err(refused)?;
-        self.keep_what_is_gone(&entry).map_err(refused)?;
+        self.keep_what_is_gone(&mut entry).map_err(refused)?;
         self.make_indexes(laid, &entry.on_disk).map_err(refused)?;
         entry.text(&self.entries.root).map_err(refused)?;
         self.hold(&entry).map_err(refused)?;
@@ -1681,8 +1686,11 @@ impl Run<'_, '_> {
         let ends =
             of_store.flat_map(|it| [it.from.clone(), it.to.clone().filter(|_| !is_its(&it.at))]);
         let acts = entry.afterwards.iter();
+        let of_gone = records::gone_in(entry).filter(|it| it.store.0 == store);
+        let of_gone = of_gone.map(|it| it.kept.map(|kept| kept.commit.clone()));
         let commits = ends
             .chain(stays)
+            .chain(of_gone)
             .flatten()
             .chain(acts.flat_map(|act| act.commits_in(store)))
             .collect();
@@ -2575,6 +2583,7 @@ fn ended(entry: &Entry, kept: Result<Option<StoreAt>, String>) -> Ended {
         left: (folders::roots_that_stay(entry).into_iter())
             .chain(records::that_stay(entry))
             .collect(),
+        restore_points: BTreeMap::new(),
         afterwards: Vec::new(),
         placed: BTreeMap::new(),
         moved: BTreeMap::new(),

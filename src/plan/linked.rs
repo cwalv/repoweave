@@ -6,7 +6,8 @@ use super::snapshot::{checkout_named, folder_named, place_of, Snapshot};
 use super::{Between, Commit, HeadAt, Left};
 use crate::git::store_path_in;
 use crate::vcs::{
-    AllInIt, AtCheckout, CheckoutSeen, CommitId, OnCommit, Untouched, VcsError, Which, WriteBit,
+    AllInIt, AtCheckout, CheckoutSeen, CommitId, OnCommit, ToKeep, Untouched, VcsError, Which,
+    WriteBit,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt, Thing};
 use crate::whose::facts::{Folder, Stands, Unread};
@@ -160,6 +161,8 @@ pub struct OfLinked {
     pub(crate) holds: Option<AllInIt>,
     /// What the store calls the one that stood there before and has no folder.
     pub(crate) gone: Option<String>,
+    /// What only the record of that leads to. Only the writer can tell.
+    pub(crate) kept: Option<ToKeep>,
 }
 
 impl OfLinked {
@@ -261,13 +264,12 @@ pub(super) fn made(
         AtCheckout::Linked(_) => return Ok(Err(format!("a checkout is at {at} already"))),
         AtCheckout::Stays(why) => return Ok(Err(format!("{at}: {why}"))),
     };
-    let mut left = Vec::new();
-    if let Some(gone) = &gone {
-        match super::records::said_of(&at, gone) {
-            Ok(said) => left.extend(said),
-            Err(why) => return Ok(Err(why)),
-        }
+    if let Some(why) = gone.as_ref().and_then(|gone| gone.has_more.as_ref()) {
+        return Ok(Err(format!("its folder is gone, and of {at}: {why}")));
     }
+    let left = gone.iter();
+    let left = left.filter_map(|gone| super::records::said_of(&at, gone));
+    let left = left.collect();
     let to = OnCommit {
         branch: new.on.branch().map(|at| at.branch.clone()),
         commit,
@@ -288,6 +290,7 @@ pub(super) fn made(
         which: None,
         holds: None,
         gone: gone.map(|gone| gone.id),
+        kept: None,
     };
     Ok(Ok((change, left)))
 }
@@ -308,6 +311,7 @@ fn taken(at: &CheckoutAt, store: &StoreAt, seen: CheckoutSeen) -> OfLinked {
         which: Some(seen.which),
         holds: Some(seen.holds),
         gone: None,
+        kept: None,
     }
 }
 

@@ -18,7 +18,7 @@ use crate::state_file::OwnFile;
 use crate::tree_path::TreePath;
 use crate::vcs::{
     AllInIt, BackupName, CommitId, HeldBy, Linked, LinkedAt, OnCommit, Place, Process, RawRefName,
-    RemoteHandle, RestorePointMark, Start, Stop, StoreSeen, Which, Work, WriteBit,
+    RemoteHandle, RestorePointMark, Start, Stop, StoreSeen, ToKeep, Which, Work, WriteBit,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, EntryAt, PathAt, RefAt};
 use crate::whose::change::{ConfigAt, LineAt, Region, RegionAt, RemoteBranchAt, RootAt, StoreAt};
@@ -282,12 +282,15 @@ enum Spelled {
         which: Option<Which>,
         holds: Option<AllInIt>,
         gone: Option<String>,
+        kept: Option<ToKeep>,
     },
     GoneRecord {
         checkout: PathBuf,
         store: PathBuf,
         record: String,
         makes: Vec<PathBuf>,
+        holds: AllInIt,
+        kept: Option<ToKeep>,
     },
     WriteBits {
         checkout: PathBuf,
@@ -438,6 +441,7 @@ impl From<Change> for Spelled {
                     which,
                     holds,
                     gone,
+                    kept,
                 } = it;
                 return Self::LinkedCheckout {
                     checkout: sides.at.0,
@@ -452,6 +456,7 @@ impl From<Change> for Spelled {
                     which,
                     holds,
                     gone,
+                    kept,
                 };
             }
             Change::Record(it) => {
@@ -460,6 +465,8 @@ impl From<Change> for Spelled {
                     store: it.store.0,
                     record: it.id,
                     makes: it.makes,
+                    holds: it.holds,
+                    kept: it.kept,
                 };
             }
             Change::Bits(it) => {
@@ -605,12 +612,16 @@ impl From<Spelled> for Change {
                 store,
                 record,
                 makes,
+                holds,
+                kept,
             } => {
                 return Self::Record(OfRecord {
                     at: CheckoutAt(checkout),
                     store: StoreAt(store),
                     id: record,
                     makes,
+                    holds,
+                    kept,
                 });
             }
             Spelled::LinkedCheckout {
@@ -626,6 +637,7 @@ impl From<Spelled> for Change {
                 which,
                 holds,
                 gone,
+                kept,
             } => {
                 let at = CheckoutAt(checkout);
                 return Self::Linked(OfLinked {
@@ -639,6 +651,7 @@ impl From<Spelled> for Change {
                     which,
                     holds,
                     gone,
+                    kept,
                 });
             }
             Spelled::Clone {
@@ -1361,6 +1374,13 @@ mod tests {
     use crate::state_file::StateFile;
     use crate::vcs::{IndexAsRead, Tracked};
 
+    fn kept() -> ToKeep {
+        ToKeep {
+            name: BackupName::new("side/kept"),
+            commit: CommitId::parse(&"7".repeat(40)).unwrap(),
+        }
+    }
+
     fn holds() -> AllInIt {
         AllInIt {
             files: "all".to_owned(),
@@ -1570,6 +1590,7 @@ mod tests {
                 }),
                 holds: (!is_made).then(holds),
                 gone: is_made.then(|| "linked1".to_owned()),
+                kept: is_made.then(kept),
             }));
         }
         changes.push(Change::Record(OfRecord {
@@ -1577,6 +1598,8 @@ mod tests {
             store: store(),
             id: "gone1".to_owned(),
             makes: vec![PathBuf::from("/weave/above")],
+            holds: holds(),
+            kept: Some(kept()),
         }));
         Entry {
             head: Head {

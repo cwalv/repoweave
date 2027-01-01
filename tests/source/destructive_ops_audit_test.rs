@@ -354,9 +354,11 @@ const ALLOWLIST: &[Allowed] = &[
             the same verb each additionally hold their own DestroyProof (R3); \
             this entry covers the directory removal only. \
             (2) delete_tree, whose callers are the writer's delete_gone and \
-            delete_record: a clone, a checkout or a folder in `going/` of a \
-            folder .rwv-<entry>, and what a store has of such a checkout. \
-            put_to_go moves it there from `old/`, whole. The plan names it to \
+            delete_record: a clone, a checkout, a folder or a store's record \
+            of a checkout whose folder is gone, in `going/` of a folder \
+            .rwv-<entry>, and what a store has of a checkout there. \
+            put_to_go moves it there from `old/`, or a record from its store, \
+            whole. The plan names it to \
             be taken away, which its verb asks judge about first; what counts \
             in it (AllInIt) was the same when it was planned, under the \
             claims, once it lay aside, and right before that move; and its \
