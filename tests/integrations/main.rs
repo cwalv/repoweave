@@ -42,6 +42,7 @@ mod integration_verbs_tool_test;
 mod integration_warning_pass_test;
 mod integrations_test;
 mod intent_verb_atomicity_test;
+mod linked_entries_test;
 mod malformed_settings_refusal_test;
 mod materialize_surfacing_convergence_test;
 mod materialize_verb_test;

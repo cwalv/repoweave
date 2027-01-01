@@ -955,7 +955,9 @@ impl<'a> ProjectFiles<'a> {
                 let files = self.in_context(n, self.will_be, None, |ctx| {
                     integration.generated_files(ctx)
                 });
-                generated.extend(files.into_iter().map(SurfacedFile::into_parts));
+                let files = files.into_iter();
+                let files = files.filter(|file| file.author() == SurfacedAuthor::Integration);
+                generated.extend(files.map(SurfacedFile::into_parts));
             }
         }
         generated
