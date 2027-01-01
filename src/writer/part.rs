@@ -83,18 +83,9 @@ impl<'c> Whole<'c> {
         format!("{}: {why}", self.at.display())
     }
 
-    /// Where what was taken lies that nothing has come to stand for yet. A
-    /// deletion of a person's after the new text came to stand leaves none.
-    fn taken(&self) -> Result<Option<&Path>, String> {
-        if stands(&self.at)? || !stands(&self.new)? {
-            return Ok(None);
-        }
-        for aside in [&self.back, &self.old] {
-            if stands(aside)? {
-                return Ok(Some(aside));
-            }
-        }
-        Ok(None)
+    /// Whether an empty text at `taken` says that nothing stood.
+    fn says_none_stood(&self, taken: &Path) -> Result<bool, String> {
+        Ok(self.no_file_stood() && text_at(taken)?.is_none_or(|text| text.is_empty()))
     }
 
     fn no_file_stood(&self) -> bool {
@@ -113,21 +104,49 @@ impl Run<'_, '_> {
         part_in(self.writer.config, file, at)
     }
 
+    /// Where what was taken lies that the new text has not come to stand for yet,
+    /// whatever somebody put there meanwhile. A deletion of a person's after it came
+    /// to stand leaves none.
+    fn taken<'w>(&self, whole: &'w Whole<'_>) -> Result<Option<&'w Path>, String> {
+        let is_empty = !stands(&whole.at)?;
+        if !stands(&whole.new)? || (whole.of_git.is_some() && !is_empty) {
+            return Ok(None);
+        }
+        if stands(&whole.back)? {
+            return Ok(Some(&whole.back));
+        }
+        if !stands(&whole.old)? {
+            return Ok(None);
+        }
+        // The way back lays its new text while `old/` is still full.
+        let mut goes_on = is_empty;
+        for (_, it) in &whole.parts {
+            goes_on = goes_on || self.is_from(it, &whole.was)?;
+        }
+        Ok(goes_on.then_some(&whole.old))
+    }
+
+    fn is_from(&self, it: &OfPart, text: &Path) -> Result<bool, String> {
+        let part = self.part_in(text, &it.sides.at)?;
+        Ok(part.as_ref() == Some(&it.sides.from))
+    }
+
     pub(super) fn part_stands(&self, it: &OfPart, id: &str) -> Result<Stands, String> {
         let sides = &it.sides;
-        let whole = Whole::of(&(0, it), sides.at.file(), id);
-        if whole.taken()?.is_some() {
-            return Ok(Stands::Between);
+        let whole = Whole::all(&[(0, it)], id).remove(0);
+        if let Some(taken) = self.taken(&whole)? {
+            if !stands(&whole.at)? {
+                return Ok(Stands::Between);
+            }
+            if !whole.says_none_stood(taken)? {
+                return Ok(Stands::Theirs("something came to stand there".to_owned()));
+            }
         }
         let now = self.part_in(&whole.at, &sides.at)?;
         // Git's file is copied to `old/` before the new one moves over it. The
         // way back lays a new one too, but makes that from the run's own.
-        let is_from = |text: &Path| {
-            let part = self.part_in(text, &sides.at)?;
-            Ok::<_, String>(part.as_ref() == Some(&sides.from))
-        };
-        let waits = stands(&whole.new)? && stands(&whole.was)? && is_from(&whole.was)?;
-        let ours = !waits && stands(&whole.old)? && is_from(&whole.old)?;
+        let waits = stands(&whole.new)? && stands(&whole.was)? && self.is_from(it, &whole.was)?;
+        let ours = !waits && stands(&whole.old)? && self.is_from(it, &whole.old)?;
         let is_put = ours && !stands(&whole.new)? && !stands(&whole.back)?;
         Ok(match now {
             Some(now) if now == sides.to => Stands::To { ours },
@@ -285,7 +304,7 @@ impl Run<'_, '_> {
         }
         self.effects
             .make("take the text aside", |by| {
-                disk::take_over(by, &whole.at, aside)
+                disk::take_text(by, &whole.at, aside)
             })
             .map_err(said)?;
         let taken = std::fs::read(aside).map_err(said)?;
@@ -305,11 +324,10 @@ impl Run<'_, '_> {
     }
 
     fn put_back_what_was_taken(&self, whole: &Whole<'_>) -> Result<(), String> {
-        let Some(taken) = whole.taken()? else {
+        let Some(taken) = self.taken(whole)? else {
             return Ok(());
         };
-        // Nothing stood where nothing was taken.
-        if whole.no_file_stood() && text_at(taken)?.is_none_or(|text| text.is_empty()) {
+        if whole.says_none_stood(taken)? {
             let cleared = self.clear_if_there(taken);
             return cleared.map_err(|e| whole.named(format!("{e:#}")));
         }
@@ -320,7 +338,8 @@ impl Run<'_, '_> {
     }
 
     /// Remove what lies aside for `whole`, and answer each text that was
-    /// taken and didn't go on into the file, and `old/`'s where it `keeps_old`.
+    /// taken and didn't go on into the file nor stands there again, and `old/`'s
+    /// where it `keeps_old`.
     pub(super) fn empty_parts_aside(&self, whole: &Whole<'_>, keeps_old: bool) -> Vec<PathBuf> {
         if let Some(file) = &whole.of_git {
             file.unlock(&self.effects);
@@ -337,7 +356,14 @@ impl Run<'_, '_> {
         let went_back = lies(&whole.back);
         // The way back begins only once the run's own text has come to stand.
         let old_went_on = went_back || went_on(&whole.old);
-        if lies(&whole.old) && (is_a_copy || (!keeps_old && old_went_on)) {
+        let is_nobodys = || {
+            let stands_again = || {
+                matches!((text_at(&whole.old), text_at(&whole.at)),
+                (Ok(Some(old)), Ok(Some(now))) if old == now)
+            };
+            whole.says_none_stood(&whole.old) == Ok(true) || stands_again()
+        };
+        if lies(&whole.old) && (is_a_copy || (!keeps_old && old_went_on) || is_nobodys()) {
             let _ = self.clear_if_there(&whole.old);
         }
         if went_back && (is_a_copy || went_on(&whole.back)) {

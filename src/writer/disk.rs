@@ -452,19 +452,17 @@ pub(super) fn lay_lock(_: &Numbered, laid: &Path, says: &[u8]) -> std::io::Resul
     write_own(laid, says)
 }
 
-/// Move what stands at `at` to `aside`, over what lies there. Where nothing
+/// Move what stands at `at` to `aside`, where nothing may lie. Where nothing
 /// stands an empty text says so.
-pub(super) fn take_over(_: &Numbered, at: &Path, aside: &Path) -> std::io::Result<()> {
-    match exists(at)? {
-        true => durable_file::rename_over(at, aside)?,
-        false => {
-            if exists(aside)? {
-                durable_file::remove_named(aside)?;
-            }
-            write_own(aside, b"")?;
-        }
+pub(super) fn take_text(_: &Numbered, at: &Path, aside: &Path) -> std::io::Result<()> {
+    if exists(aside)? {
+        let lies = format!("a text taken before lies at {}", aside.display());
+        return Err(std::io::Error::new(ErrorKind::AlreadyExists, lies));
     }
-    Ok(())
+    match exists(at)? {
+        true => durable_file::rename_over(at, aside),
+        false => write_own(aside, b""),
+    }
 }
 
 /// Lay a copy of what stands at `at` aside, over what lies there. `was` is where

@@ -1138,7 +1138,8 @@ fn empty<S: Side>(effects: &impl Makes, swap: &Swap<'_, S>, keeps_old: bool) -> 
     let mut stay = Vec::new();
     if !matches!(disk::is_file(&swap.old), Ok(false)) {
         // What a kill cut off while it was kept is no whole text.
-        match !keeps_old && (is(swap.from, &swap.old) || swap.over().is_some()) {
+        let goes = !keeps_old || is(swap.from, &swap.at);
+        match goes && (is(swap.from, &swap.old) || swap.over().is_some()) {
             true => clear(&swap.old),
             false => stay.push(swap.old.clone()),
         }
@@ -1449,18 +1450,20 @@ impl Run<'_, '_> {
 
     /// Remove what lies aside for `entry`, and answer what stays in `old/`: the
     /// texts of somebody's, and what stood where a file is left, if no store
-    /// `keeps` the entry or a person ended it.
+    /// `keeps` the entry with its text or a person ended it.
     fn empty_asides(&self, entry: &Entry, became: &[Became], keeps: bool) -> Vec<PathBuf> {
         let root = &self.entries.root;
         let (mut asides, mut stay) = (BTreeSet::new(), Vec::new());
         let by_word = matches!(&entry.ended, Some(how) if how.way == Way::Neither);
         let to_delete = self.to_delete(entry);
         let (pieces, id) = (entry.pieces(), entry.id());
-        let keeps_old = |became: &Became| by_word || !keeps && matches!(became, Became::Left(_));
+        let keeps_old = |became: &Became, has_text: bool| {
+            by_word || !(keeps && has_text) && matches!(became, Became::Left(_))
+        };
         let of_paths = pieces.iter().zip(became);
         let of_paths = of_paths.filter_map(|(piece, became)| match piece {
             Piece::Path(it) if !entry.head.is_elsewhere(&it.at.checkout.0, root) => {
-                Some((it, keeps_old(became)))
+                Some((it, keeps_old(became, !it.is_kept_out)))
             }
             _ => None,
         });
@@ -1469,7 +1472,10 @@ impl Run<'_, '_> {
             match piece {
                 Piece::File(it) if !entry.head.is_elsewhere(&it.sides.at.path(), root) => {
                     self.clear_folders_of_file(it, id);
-                    stay.extend(empty(&self.effects, &swap(it, id), keeps_old(became)));
+                    let from = it.sides.from.as_ref();
+                    let has_text = !from.is_some_and(Content::is_by_digest);
+                    let keeps_old = keeps_old(became, has_text);
+                    stay.extend(empty(&self.effects, &swap(it, id), keeps_old));
                     asides.insert(aside_of_file(it, id));
                 }
                 Piece::Path(it) if !entry.head.is_elsewhere(&it.at.checkout.0, root) => {
