@@ -767,15 +767,15 @@ mod tests {
             let nobodys = |file: &PathBuf| self.dies == Dies::GitToo && !noted.contains(file);
             assert!(left.iter().all(nobodys), "{at}: {left:?}");
             let mut left = self.weave.left_by_rwv();
-            // The rest of a person's file is nowhere else once they saved
-            // another text in its place.
-            left.retain(|left| !aside.contains(&left.join("old/manifest")));
+            // What a person had is nowhere else once they saved another text in its
+            // place, and is named.
+            left.retain(|left| !aside.iter().any(|lies| lies.starts_with(left.join("old"))));
             // A claim goes along with a store that somebody moves.
             let elsewhere = self.weave.dir.join("elsewhere");
             left.retain(|left| left.strip_prefix(&elsewhere).is_err());
             assert_eq!(left, Vec::<PathBuf>::new(), "{at}");
             for (name, text) in taken {
-                let is_there = in_the_gap::tests::is_anywhere(&self.weave, &text);
+                let is_there = in_the_gap::tests::is_kept(&self.weave, &name, &text);
                 assert!(is_there, "{at}: what was taken from {name:?} is lost");
             }
             told

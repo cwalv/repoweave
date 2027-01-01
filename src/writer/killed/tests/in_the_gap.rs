@@ -152,7 +152,8 @@ pub(super) mod tests {
         }
     }
 
-    /// Each text that a run took from a name and has put nothing for, and the name.
+    /// Each text that a run took from a name and has put nothing for, and the name. An
+    /// empty one says that nothing stood there.
     fn taken(weave: &Weave) -> Vec<(PathBuf, Vec<u8>)> {
         let of_it = |file: PathBuf| {
             let is_aside = |at: &&Path| {
@@ -177,7 +178,8 @@ pub(super) mod tests {
             let is_gits = ["config", "index"].iter().any(|own| name == Path::new(own));
             let waits = lies("new", &name).symlink_metadata().is_ok();
             let at = aside.parent()?.join(name);
-            (waits && !went_on && !is_gits).then_some((at, text))
+            let is_one = waits && !went_on && !is_gits && !text.is_empty();
+            is_one.then_some((at, text))
         };
         below(&weave.dir).into_iter().filter_map(of_it).collect()
     }
@@ -189,10 +191,16 @@ pub(super) mod tests {
         taken
     }
 
-    /// In a file, in an entry that a store keeps, or in an object that a ref leads to.
-    pub(in super::super) fn is_anywhere(weave: &Weave, text: &[u8]) -> bool {
-        let mut files = below(&weave.dir).into_iter();
-        if files.any(|file| std::fs::read(file).is_ok_and(|it| it == text)) {
+    /// At `name` or aside from there, in an entry that a store keeps, or in an object
+    /// that a ref leads to. Another file may have the same text and is no copy of it.
+    pub(in super::super) fn is_kept(weave: &Weave, name: &Path, text: &[u8]) -> bool {
+        let asides = weave.asides().into_iter();
+        let aside = asides.filter_map(|aside| {
+            let name = name.strip_prefix(aside.parent()?).ok()?;
+            Some(aside.join("old").join(name))
+        });
+        let mut places = aside.chain([name.to_path_buf()]);
+        if places.any(|at| std::fs::read(at).is_ok_and(|it| it == text)) {
             return true;
         }
         let clones = ["a", "b"].map(|clone| weave.store(clone));
@@ -455,7 +463,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_part_that_was_taken_outlives_a_kill_of_the_next_command_too() {
-        no_kill_after_it_loses_one(Of::Region);
+        no_kill_after_it_loses_one(Of::LineThatComes);
     }
 
     #[test]
