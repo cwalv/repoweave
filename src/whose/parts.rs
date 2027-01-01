@@ -95,6 +95,19 @@ impl<'a> ProjectFiles<'a> {
         Self { members, ..self }
     }
 
+    /// The same, where the project's files hold `texts`: one that isn't there yet may
+    /// be one that an integration has a part of.
+    pub(super) fn once_they_hold(
+        &self,
+        texts: &BTreeMap<String, Option<Vec<u8>>>,
+    ) -> anyhow::Result<Self> {
+        let folder = folder_of(texts.iter().map(|(path, text)| (path, text.as_deref())))?;
+        let then = Self::new(self.vcs, self.session, self.project, self.was, self.will_be);
+        let then = then.reading(self.members);
+        let shared = OnceCell::from(then.shared_in(Some(folder.path())));
+        Ok(Self { shared, ..then })
+    }
+
     /// The members' files as they stand, whatever a plan read of them.
     pub(crate) fn on_the_disk(&self) -> MemberFiles<'a> {
         self.session.member_files(&OnDisk)
@@ -200,22 +213,25 @@ impl<'a> ProjectFiles<'a> {
     /// The files an integration has a part of, or would write one into, each
     /// with the integration.
     fn shared_files(&self) -> &BTreeMap<String, usize> {
-        self.shared.get_or_init(|| {
-            let mut shared = BTreeMap::new();
-            for (n, integration) in self.integrations.iter().enumerate() {
-                self.in_context(n, self.will_be, None, |ctx| {
-                    let owned = integration.owned_paths_on_disk(ctx).into_iter();
-                    shared.extend(owned.filter_map(|path| match path {
-                        OwnedPath::MarkedRegion(name) => Some((name, n)),
-                        OwnedPath::WholeFile(_) => None,
-                    }));
-                    let whole = names(integration.generated_files(ctx));
-                    let written = names(integration.managed_files(ctx)).into_iter();
-                    shared.extend(written.filter(|name| !whole.contains(name)).map(|f| (f, n)));
-                });
-            }
-            shared
-        })
+        self.shared.get_or_init(|| self.shared_in(None))
+    }
+
+    /// [`Self::shared_files`], where the integrations look for them in `instead`.
+    fn shared_in(&self, instead: Option<&Path>) -> BTreeMap<String, usize> {
+        let mut shared = BTreeMap::new();
+        for (n, integration) in self.integrations.iter().enumerate() {
+            self.in_context(n, self.will_be, instead, |ctx| {
+                let owned = integration.owned_paths_on_disk(ctx).into_iter();
+                shared.extend(owned.filter_map(|path| match path {
+                    OwnedPath::MarkedRegion(name) => Some((name, n)),
+                    OwnedPath::WholeFile(_) => None,
+                }));
+                let whole = names(integration.generated_files(ctx));
+                let written = names(integration.managed_files(ctx)).into_iter();
+                shared.extend(written.filter(|name| !whole.contains(name)).map(|f| (f, n)));
+            });
+        }
+        shared
     }
 
     /// Run `f` with what an integration is given: the weave as it stands, and

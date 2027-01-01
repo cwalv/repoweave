@@ -59,6 +59,7 @@ mod settings_wrong_type_is_reported_test;
 mod skipped_effects_test;
 mod surfacing_verify_test;
 mod sweep_registry_segment_descent_test;
+mod switched_off_and_on_test;
 mod tool_written_lock_adoption_test;
 mod undeclared_root_links_test;
 mod zero_repo_convergence_test;

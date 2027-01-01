@@ -83,7 +83,8 @@ pub(crate) fn as_authored<'a>(
     left: &'a [PartLeft],
     texts: &'a BTreeMap<String, Option<Vec<u8>>>,
 ) -> anyhow::Result<impl FnOnce(&mut OwnTexts) + 'a> {
-    let standing = files.standing_with(&|path| Ok(texts.get(path).cloned().flatten()))?;
+    let then = files.once_they_hold(texts)?;
+    let standing = then.standing_with(&|path| Ok(texts.get(path).cloned().flatten()))?;
     Ok(noting(files, left, standing, |path| {
         texts.contains_key(path)
     }))
