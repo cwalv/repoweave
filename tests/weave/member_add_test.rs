@@ -175,6 +175,45 @@ fn run_with_path(args: &[&str], root: &Path, path: &std::ffi::OsStr) -> std::pro
     cmd.output().unwrap()
 }
 
+/// Each role is where `rwv workweave create` has it, by the branch that the workweave is
+/// on, and no other branch is made.
+#[test]
+fn a_member_that_is_added_in_a_workweave_is_on_the_branch_of_that() {
+    let onto = |flags: &[&str], role: &str| {
+        let weave = Weave::new();
+        cli::succeed(
+            &[&["workweave", "create", "feat"], flags].concat(),
+            &weave.ws,
+        );
+        let at = weave.tmp.path().join(".workweaves/demo--feat");
+        cli::succeed(&["member", "add", &weave.url, "--role", role], &at);
+        let (lib, clone) = (common::under(&at, LIB), common::under(&weave.ws, LIB));
+        let all = ["branch", "--format=%(refname:short)"];
+        let branches = common::git_in(&clone, &all).replace("main", "");
+        let on = common::git_in(&lib, &["branch", "--show-current"]);
+        assert_eq!(branches.trim(), on, "{flags:?} {role}");
+        let tip = common::git_in(&clone, &["rev-parse", "main"]);
+        assert_eq!(common::git_in(&lib, &["rev-parse", "HEAD"]), tip);
+        let said = cli::describe(&cli::succeed(&["update"], &at));
+        assert_eq!(
+            common::git_in(&lib, &["branch", "--show-current"]),
+            on,
+            "{said}"
+        );
+        on
+    };
+
+    assert_eq!(onto(&[], "owned"), "demo--feat");
+    assert_eq!(onto(&["--new-branch", "fix"], "owned"), "fix");
+    assert_eq!(onto(&["--new-branch", "fix"], "fork"), "fix");
+    assert_eq!(onto(&["--new-branch", "fix"], "dependency"), "");
+    assert_eq!(
+        onto(&["--new-branch", "release", "--declared"], "owned"),
+        ""
+    );
+    assert_eq!(onto(&["--detach", "main"], "owned"), "");
+}
+
 /// Killed while the clone comes, nothing of it is in the member's place, and the
 /// same line adds it.
 #[cfg(unix)]

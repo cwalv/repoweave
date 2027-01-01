@@ -412,6 +412,9 @@ the next `rwv` command that writes there finishes it and says so. What else is d
   It left it uncommitted.
 - In a workweave, an add that is refused leaves no checkout behind. It leaves the clone
   it fetched, as before, and names it.
+- In a workweave made with `--branch` or `--new-branch`, an owned or fork member comes onto
+  that branch, as with `rwv workweave create`, or onto none where that is a declared branch. It
+  came onto a branch named after the workweave.
 - `--new` refuses over a clone of another remote in the new member's place, as `<url>`
   does. It took that clone for the new one.
 - A `post-checkout` hook of yours runs once the member is added, before any tool. One that

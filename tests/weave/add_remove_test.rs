@@ -2003,6 +2003,12 @@ fn setup_workweave_for_add_tests(
     write_manifest(&workweave_project_dir, &[]);
     git_run(&["add", "rwv.toml"], &workweave_project_dir);
     git_run(&["commit", "-m", "init"], &workweave_project_dir);
+    common::record_trunk(&workweave_project_dir);
+    git_run(
+        &["switch", "-c", "test-project--feat"],
+        &workweave_project_dir,
+    );
+    common::record_feature(&workweave_project_dir, "test-project--feat", "main");
 
     (primary, workweave_dir)
 }

@@ -1,6 +1,7 @@
 //! `rwv member add` and `rwv member remove` — manage repos in a project manifest.
 
 use crate::activate::{activate_intent_for, ActivateOptions, ActivationFailure, RestorePoint};
+use crate::alignment::{Accounting, Aligner, Mode};
 use crate::brought::Brought;
 use crate::integration_runner::missing_active_members;
 use crate::manifest::{
@@ -9,7 +10,6 @@ use crate::manifest::{
 };
 use crate::member_files::Coming;
 use crate::member_removal::Taken;
-use crate::naming::WorkweaveId;
 use crate::path_spelling::{shell_word, CanonicalPath};
 use crate::plan::linked::{self as plan, NewCheckout};
 use crate::plan::snapshot::Snapshot;
@@ -656,7 +656,8 @@ impl<'a> Adding<'a> {
     }
 
     /// The checkout that the workweave lacks: of an owned or a fork member on the
-    /// workweave's own branch, where it stands if there is one already.
+    /// feature that the workweave is on, where that stands if there is one already, and of
+    /// any other on no branch.
     fn checkout(
         &self,
         views: &Views,
@@ -669,18 +670,11 @@ impl<'a> Adding<'a> {
             false => None,
         };
         let store = store.unwrap_or_else(|| StoreAt(crate::git::store_path_in(&self.place)));
-        let on = match (&self.ctx.checkout, role) {
-            (
-                Checkout::Workweave {
-                    name, dir, project, ..
-                },
-                Role::Owned | Role::Fork,
-            ) => {
-                let id = WorkweaveId {
-                    project: project.clone(),
-                    name: name.require(dir.as_path(), project)?.clone(),
-                };
-                let branch = EphemeralRefName::mint(&id.flat());
+        let root = self.ctx.active_path();
+        let aligner = Aligner::open(&Views::new(), root, &self.project, Accounting::default())?;
+        let on = match (aligner.mode, role) {
+            (Mode::Feature { branch }, Role::Owned | Role::Fork) => {
+                let branch = EphemeralRefName::chosen(&branch);
                 let vcs = self.vcs.as_ref();
                 crate::workweave::refuse_names_below(vcs, views, stands, &branch)?;
                 let branch = branch.to_raw();

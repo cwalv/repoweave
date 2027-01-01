@@ -185,11 +185,11 @@ honored; `--adopt` and `--new` fetch nothing, and so does a new member added wit
 #### Workweave-aware worktree materialization
 
 When `rwv member add` is invoked from inside a workweave, it also creates a
-linked checkout (for git, `git worktree`) for the new repo inside the workweave directory. The
-ephemeral branch follows the standard `{project}--{workweave}` naming
-convention (matching `rwv workweave create`) — flat, with no third component
-derived from the source branch. `rwv workweave delete` deletes it along with the rest of the workweave's
-branches once it has landed. If the canonical clone has no commits yet (from `--new`), the worktree
+linked checkout (for git, `git worktree`) for the new repo inside the workweave directory. An
+owned or fork member is on the feature that the workweave is on, as `rwv workweave create`
+has it: the minted `{project}--{workweave}`, or the branch that `--branch` or
+`--new-branch` named. Any other member, and any member of a workweave on a declared
+branch or on none, is on no branch, at its pin. If the canonical clone has no commits yet (from `--new`), the worktree
 creation is skipped; after the first commit, run `rwv member pin <repo> HEAD`
 then `rwv doctor --fix` here to materialize it.
 
