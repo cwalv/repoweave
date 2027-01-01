@@ -6,13 +6,15 @@ use crate::git::kept_texts;
 use crate::manifest::{LockFile, ProjectName, RepoEntry, RepoPath, Role, SubmoduleRecursion};
 use crate::member_selection::MemberSelection;
 use crate::open_entries::tell_stays;
-use crate::path_spelling::CanonicalPath;
+use crate::path_spelling::{weave_relative, CanonicalPath};
 use crate::placement::PlacementOutput;
 use crate::plan::linked::{NewCheckout, On as PutOn};
 use crate::plan::snapshot::{checkout_named, Snapshot};
 use crate::plan::{Bytes, Commit, Content, Draft, HeadAt, Left, Otherwise, WhyNot};
 use crate::setter::{leads_to, takes_in_from};
-use crate::share::{populate_submodules, FilePlacement, Filesystem, SubmodulePopulation};
+use crate::share::{
+    populate_submodules, FilePlacement, Filesystem, SubmoduleFollowing, SubmodulePopulation,
+};
 use crate::tree_path::TreePath;
 use crate::uncommitted::{DriftReading, JudgedCheckout};
 use crate::vcs::{
@@ -588,6 +590,9 @@ impl Came {
             crate::exit_status::something_stays();
         }
         let placed = ended.map(|ended| self.shares(verb, ended));
+        if let Some(ended) = ended {
+            self.tells_submodules(views, verb, ended)?;
+        }
         self.follows(views, ctx, project_dir, verb, ended)?;
         Ok(placed.unwrap_or_default())
     }
@@ -624,6 +629,24 @@ impl Came {
             }
         }
         placed
+    }
+
+    /// Name each submodule that came along with its member in the plan itself.
+    fn tells_submodules(&self, views: &Views, verb: &str, ended: &Ended) -> anyhow::Result<()> {
+        for (path, dir, _) in &self.brings {
+            let member = CanonicalPath::of(dir);
+            let mut came = SubmoduleFollowing::default();
+            for at in ended.moved.keys() {
+                let below = at.0.strip_prefix(member.as_path()).unwrap_or(Path::new(""));
+                if below != Path::new("") {
+                    let commit = views.head(crate::vcs::project_vcs().as_ref(), &at.0)?;
+                    came.moved
+                        .push((weave_relative(below), commit.id().clone()));
+                }
+            }
+            came.report(&format!("rwv {verb}: "), path);
+        }
+        Ok(())
     }
 
     fn follows(

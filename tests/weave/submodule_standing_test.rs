@@ -388,6 +388,26 @@ fn a_submodule_with_an_operation_in_progress_is_left_and_only_ending_it_is_named
     }
 }
 
+#[test]
+fn a_switch_names_each_submodule_that_comes_along_with_its_member() {
+    let seat = seat();
+    let (weave, member) = (&seat.weave, &seat.member);
+    let one = weave.canonical(member).join(ONE);
+    let on_main = git(&one, &["rev-parse", "HEAD"]);
+    rwv(&weave.primary, &["branch", "create", "dev"]);
+    let on_dev = git(&one, &["rev-parse", "HEAD~1"]);
+    primary_records(weave, member, &on_dev);
+
+    for (branch, recorded) in [("main", on_main), ("dev", on_dev)] {
+        let said = rwv(&weave.primary, &["switch", branch]);
+
+        assert_eq!(git(&one, &["rev-parse", "HEAD"]), recorded, "{said}");
+        let moved = format!("rwv switch: {member}/{ONE}: submodule moved to");
+        assert_eq!(said.matches(&moved).count(), 1, "{said}");
+        assert!(!said.contains(TWO), "{said}");
+    }
+}
+
 /// A seat made while its member recorded a published commit, `at`, that the
 /// member's canonical clone has since left for the one before.
 struct TakenBack {
