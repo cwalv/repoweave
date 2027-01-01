@@ -89,7 +89,8 @@ impl RemoteWrites for GitVcs {
     }
 }
 
-/// What a `git push --porcelain` wrote.
+/// What a `git push --porcelain` wrote. All that a person is shown of it comes by
+/// [`Told::by`].
 pub(super) struct Told {
     /// A line for each ref.
     report: String,
@@ -105,13 +106,13 @@ impl Told {
                 || *line == "Done"
                 || line.get(1..2) == Some("\t") && " +-*=!".contains(&line[..1])
         };
-        let listed = in_words(&out.stdout);
+        let listed = String::from_utf8_lossy(&out.stdout);
         let (report, beside): (Vec<&str>, Vec<&str>) = listed.lines().partition(is_reported);
         let text = |lines: Vec<&str>| lines.into_iter().map(|line| format!("{line}\n")).collect();
         Self {
             report: text(report),
             beside: text(beside),
-            errors: in_words(&out.stderr),
+            errors: String::from_utf8_lossy(&out.stderr).into_owned(),
         }
     }
 
@@ -137,9 +138,4 @@ impl Told {
     pub(super) fn heard(&self) -> String {
         format!("{}{}", self.beside, self.errors)
     }
-}
-
-/// What git, a hook or a remote wrote, as a person may be shown it.
-fn in_words(written: &[u8]) -> String {
-    String::from_utf8_lossy(written).into_owned()
 }

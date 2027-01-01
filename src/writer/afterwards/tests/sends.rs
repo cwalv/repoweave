@@ -21,17 +21,18 @@ mod tests {
         (dir, weave.with_remotes_of(&["a", "b", "c"]))
     }
 
-    fn sends_two(weave: &Weave, clone: &str, draft: &mut Draft<CommitId>, only_if: Vec<Ground>) {
-        let to = Sent::OnTop(weave.commit(clone, "two"));
-        draft.sends(weave.at_origin(clone, "on"), to, None, clone, only_if);
+    /// To a new branch, and no other there has that commit.
+    fn sends_new(weave: &Weave, clone: &str, draft: &mut Draft<CommitId>, only_if: Vec<Ground>) {
+        let to = Sent::OnTop(weave.commit(clone, "apart"));
+        draft.sends(weave.at_origin(clone, "made"), to, None, clone, only_if);
     }
 
     /// By a name of the store that isn't the one a plan has for it.
-    fn has_two(weave: &Weave, clone: &str) -> Ground {
+    fn has_it(weave: &Weave, clone: &str) -> Ground {
         Ground::Has {
             store: StoreAt(weave.dir.join("notes/..").join(clone).join(".git")),
             remote: crate::vcs::RemoteHandle::new("origin"),
-            commit: weave.commit(clone, "two"),
+            commit: weave.commit(clone, "apart"),
         }
     }
 
@@ -82,6 +83,10 @@ mod tests {
     #[test]
     fn a_hook_before_a_push_looks_at_the_checkout_the_act_names() {
         let (_dir, weave) = made(&[]);
+        // A path in it is looked for from wherever git runs.
+        let url = weave.origin("a");
+        let url = ["config", "remote.origin.url", url.to_str().unwrap()];
+        git(&weave.dir.join("a"), &url);
         let says = "echo \"in $(git rev-parse --show-toplevel) at $(git rev-parse HEAD)\"";
         before_a_push(&weave, "a", says);
         let own = CheckoutAt(weave.dir.join("a"));
@@ -193,9 +198,9 @@ mod tests {
         let plan = weave.plan(|draft| {
             draft.runs(weave.tool("first"), "first", Vec::new());
             for clone in ["a", "b"] {
-                sends_two(&weave, clone, draft, Vec::new());
+                sends_new(&weave, clone, draft, Vec::new());
             }
-            sends_two(&weave, "c", draft, vec![has_two(&weave, "b")]);
+            sends_new(&weave, "c", draft, vec![has_it(&weave, "b")]);
         });
         let went = weave.watched(&hears).write(&plan, &weave.typed("write"));
         let ended = went.this.unwrap().unwrap();
@@ -247,11 +252,11 @@ mod tests {
         };
         let plan = weave.plan(|draft| {
             for clone in ["a", "b", "c"] {
-                sends_two(&weave, clone, draft, Vec::new());
+                sends_new(&weave, clone, draft, Vec::new());
             }
-            let has = ["a", "b", "c"].map(|clone| has_two(&weave, clone));
-            let to = Sent::OnTop(weave.commit("c", "three"));
-            let at = weave.at_origin("c", "made");
+            let has = ["a", "b", "c"].map(|clone| has_it(&weave, clone));
+            let to = Sent::OnTop(weave.commit("c", "two"));
+            let at = weave.at_origin("c", "on");
             draft.sends(at, to, None, "last", has.to_vec());
         });
         let went = write_at_once(&weave, &hears, 3, &plan);
@@ -269,9 +274,9 @@ mod tests {
         let (_dir, weave) = of_three();
         let plan = weave.plan(|draft| {
             for clone in ["a", "b", "c"] {
-                sends_two(&weave, clone, draft, Vec::new());
-                let to = Sent::OnTop(weave.commit(clone, "three"));
-                let at = weave.at_origin(clone, "made");
+                sends_new(&weave, clone, draft, Vec::new());
+                let to = Sent::OnTop(weave.commit(clone, "two"));
+                let at = weave.at_origin(clone, "on");
                 draft.sends(at, to, None, clone, Vec::new());
             }
         });
@@ -315,7 +320,7 @@ mod tests {
         };
         let plan = weave.plan(|draft| {
             for clone in ["a", "b", "c"] {
-                sends_two(&weave, clone, draft, Vec::new());
+                sends_new(&weave, clone, draft, Vec::new());
             }
         });
         let writer = Writer {

@@ -29,10 +29,10 @@ pub(super) mod tests {
             let has = |clone: &str| Ground::Has {
                 store: weave.store(clone),
                 remote: RemoteHandle::new("origin"),
-                commit: weave.commit(clone, "two"),
+                commit: weave.commit(clone, "apart"),
             };
-            let members = MEMBERS.map(|clone| sends(clone, "on", "two", clone, Vec::new()));
-            let last = sends("c", "made", "three", LAST, MEMBERS.map(has).to_vec());
+            let members = MEMBERS.map(|clone| sends(clone, "made", "apart", clone, Vec::new()));
+            let last = sends("c", "on", "two", LAST, MEMBERS.map(has).to_vec());
             for (at, to, by_hand, only_if) in members.into_iter().chain([last]) {
                 draft.sends(at, to, None, &by_hand, only_if);
             }
