@@ -982,6 +982,8 @@ mod tests {
     #[test]
     fn a_repository_in_a_clone_moves_along_unless_another_run_is_at_work_in_it() {
         let (_dir, weave) = made();
+        let own = weave.dir.join("goes/tooled/own");
+        git(&own, &["commit", "-q", "--allow-empty", "-m", "own"]);
         borrows(&weave.dir, "goes/tooled/own", "a");
         let store = weave.dir.join("goes/tooled/own/.git");
         let moves = || {
@@ -1006,8 +1008,7 @@ mod tests {
         write(&weave, &weave.writer(), &plan);
 
         let own = weave.dir.join("to/tooled/own");
-        assert!(own.join(".git/HEAD").is_file());
-        assert_eq!(git(&own, &["cat-file", "-t", "HEAD:"]), "tree");
+        assert_eq!(git(&own, &["log", "--format=%s"]), "own");
     }
 
     /// What was done to the weave, what is asked then, and what it's refused by.
