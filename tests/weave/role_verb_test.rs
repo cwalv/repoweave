@@ -426,7 +426,7 @@ fn with_one_file_the_other_way(beta: &Path, others_read_only: bool) {
 
 #[cfg(unix)]
 #[test]
-fn files_that_already_hold_the_role_are_no_part_of_the_work_left() {
+fn files_that_already_hold_owned_are_no_part_of_the_work_left() {
     let tmp = common::tempdir().unwrap();
     let weave = make_weave(tmp.path());
     let beta = weave.ws.join(&weave.beta);
@@ -437,7 +437,14 @@ fn files_that_already_hold_the_role_are_no_part_of_the_work_left() {
     assert_eq!(out.status.code(), Some(0), "{}", describe(&out));
     assert_writable(&beta, "after the role");
     assert!(!String::from_utf8_lossy(&out.stderr).contains("warning"));
+}
 
+#[cfg(unix)]
+#[test]
+fn files_that_already_hold_reference_are_no_part_of_the_work_left() {
+    let tmp = common::tempdir().unwrap();
+    let weave = make_weave(tmp.path());
+    let beta = weave.ws.join(&weave.beta);
     let toml = weave.project_dir(&weave.ws).join("rwv.toml");
     let edited = std::fs::read_to_string(&toml).unwrap();
     let (head, tail) = edited.split_at(edited.find(&weave.beta).unwrap());
