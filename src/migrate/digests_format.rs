@@ -1,9 +1,9 @@
-use super::{hold, locate, Arm, Earlier, Standing, Unmigrated};
+use super::{hold, locate, put_right, Arm, Earlier, Standing, Unmigrated};
 use crate::manifest::Manifest;
 use crate::owned_state::{accepted_by_earlier, complete_ledger, ledger_path};
 use crate::whose::notes::{told, Told};
 use crate::whose::parts::ProjectFiles;
-use crate::workspace::WorkspaceSession;
+use crate::workspace::{WorkspaceSession, WorkweaveMarker};
 use std::path::Path;
 
 /// A ledger that says nothing of what rwv last wrote, by the name of each
@@ -34,12 +34,50 @@ pub(super) fn sites(
         .collect()
 }
 
-/// Returns whether anything was written. A project with no ledger gets one
-/// where something of rwv's stands uncommitted in it: nothing else tells that
-/// an earlier rwv wrote it.
-pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Result<bool> {
-    let mut wrote = false;
-    for checkout in locate::checkouts(views, primary, &crate::reach::Reach::Weave) {
+const KEEPS: &str = "before rwv writes there, it asks or keeps a restore point";
+
+/// Name each checkout whose manifest doesn't read, and those that wait for it: rwv
+/// 0.28.4 doesn't read what is written here, so none is written then.
+fn is_held_back(checkouts: &[locate::Checkout], primary: &Path) -> bool {
+    let earlier = |checkout: &&locate::Checkout| {
+        let text = ledger_path(&checkout.dir).read_to_string();
+        text.is_ok_and(|text| recognizes(&text)) && hold::ending(&checkout.workspace).is_none()
+    };
+    let read: Vec<_> = checkouts
+        .iter()
+        .filter(earlier)
+        .map(|checkout| {
+            let file = checkout.dir.join(Manifest::FILE_NAME);
+            let fault = Manifest::from_path(&file).err();
+            (ledger_path(&checkout.dir).reported(), file, fault)
+        })
+        .collect();
+    let Some((_, unread, _)) = read.iter().find(|(.., fault)| fault.is_some()) else {
+        return false;
+    };
+    for (ledger, file, fault) in &read {
+        let (why, line) = match fault {
+            Some(e) => (format!("{e:#}"), put_right(primary, file)),
+            None => (
+                format!("waiting on {}", unread.display()),
+                super::MIGRATE.to_owned(),
+            ),
+        };
+        super::withheld(Arm::DigestsFormat, ledger, &why, &line);
+    }
+    true
+}
+
+/// Returns whether anything was written; `None` where a checkout still lacks its
+/// record. A project with no ledger gets one where something of rwv's stands
+/// uncommitted in it: nothing else tells that an earlier rwv wrote it.
+pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> Option<bool> {
+    let checkouts = locate::checkouts(views, primary, &crate::reach::Reach::Weave);
+    if is_held_back(&checkouts, primary) {
+        return None;
+    }
+    let mut wrote = Some(false);
+    for checkout in checkouts {
         let path = ledger_path(&checkout.dir);
         let text = match path.read_to_string() {
             Ok(text) if recognizes(&text) => Some(text),
@@ -55,12 +93,8 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
             withheld("an operation holds this workspace", &clear);
             continue;
         }
-        let manifest = match Manifest::from_path(&checkout.dir.join(Manifest::FILE_NAME)) {
-            Ok(manifest) => manifest,
-            Err(e) => {
-                withheld(&format!("{e:#}"), "rwv doctor --migrate");
-                continue;
-            }
+        let Ok(manifest) = Manifest::from_path(&checkout.dir.join(Manifest::FILE_NAME)) else {
+            continue;
         };
         let vcs = crate::vcs::project_vcs();
         let session = WorkspaceSession::new(&checkout.workspace);
@@ -72,29 +106,28 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
             &manifest,
         );
         let accepted = text.as_deref().and_then(accepted_by_earlier);
-        let told = match told(
+        let accepted = accepted.unwrap_or_default();
+        let mut untold = None;
+        let mut told = told(
             vcs.as_ref(),
             views,
             &files,
             &manifest,
             &checkout.workspace,
-            accepted.unwrap_or_default(),
-        ) {
-            Ok(told) => told,
-            Err(e) => {
-                withheld(&format!("{e:#}"), "rwv doctor --migrate");
-                continue;
-            }
-        };
+            accepted.clone(),
+        )
+        .unwrap_or_else(|e| {
+            untold = Some(e);
+            Told::of_accepted(accepted)
+        });
         if text.is_none() && !told.uncommitted {
             continue;
         }
         let kept = match keep_changed(vcs.as_ref(), views, &checkout.dir, &told) {
             Ok(kept) => kept,
             Err(e) => {
-                let why = not_kept(&told, &e);
-                withheld(&why, "rwv doctor --migrate");
-                continue;
+                told.leave_changed_to_the_person();
+                vec![format!("no restore point could be made: {e:#}")]
             }
         };
         let (maybe_theirs, left_out) = (told.maybe_theirs, told.left_out);
@@ -106,10 +139,22 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
             told.own,
         ) {
             Ok(true) => {
-                wrote = true;
+                wrote = wrote.map(|_| true);
                 outln!("[migrated] digests-format: {path}: records what rwv last wrote");
+                if let Some(why) = untold {
+                    let marker = WorkweaveMarker::path_in(&checkout.workspace);
+                    let why = match WorkweaveMarker::read(&checkout.workspace) {
+                        Err(_) => format!("{marker} doesn't read"),
+                        Ok(_) => format!("{why:#}"),
+                    };
+                    outln!(
+                        "  begun anew: rwv can't tell which files it wrote here, for {why}. What \
+                         differs from its commit counts as yours: {KEEPS}"
+                    );
+                }
                 if !maybe_theirs.is_empty() {
-                    outln!("  taken for yours: {}", maybe_theirs.join(", "));
+                    let theirs = maybe_theirs.join(", ");
+                    outln!("  taken for yours, so {KEEPS}: {theirs}");
                 }
                 for path in left_out {
                     outln!(
@@ -118,24 +163,20 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
                     );
                 }
             }
-            Ok(false) => withheld("another rwv wrote it meanwhile", "rwv doctor --migrate"),
-            Err(e) => withheld(&format!("{e:#}"), "rwv doctor --migrate"),
+            Ok(false) => {
+                wrote = None;
+                withheld("another rwv wrote it meanwhile", super::MIGRATE);
+            }
+            Err(e) => {
+                wrote = None;
+                withheld(&format!("{e:#}"), &put_right(primary, &path.reported()));
+            }
         }
         for line in kept {
             outln!("  {line}");
         }
     }
-    Ok(wrote)
-}
-
-/// Why a checkout whose changed files could not be kept is left as it is.
-fn not_kept(told: &Told, failure: &anyhow::Error) -> String {
-    let changed: Vec<&str> = told.changed().collect();
-    format!(
-        "{}: changed since rwv wrote it and in no commit, and no restore point could be made of \
-         it: {failure:#}. What a commit has needs none",
-        changed.join(", ")
-    )
+    wrote
 }
 
 /// Keep the texts that aren't as rwv has them, before they count as its own.

@@ -822,7 +822,7 @@ exist nowhere else.
 
 State an earlier release wrote, which this release does not read until `rwv doctor --migrate` has migrated it. Every site in the part of the weave the run reads is reported: a bare run reads the active project in the workspace it runs in, `--all` the weave. Each sub-kind is an arm of [the migration reference](./migrations.md); `below-floor` is state older than any arm migrates.
 
-**What to do:** run `rwv doctor --migrate`. It runs from the primary or from inside any workweave, and `rwv doctor --fix` never runs it. A place it cannot migrate by itself it prints as `[withheld]` or `[choice]` with the line that settles it: run that line as printed, then `--migrate` again. That is the adoption of a `marker-name` marker no index records, the discard of an `op-record-schema` record or lease, which everything else waits for, and the `branch set-history` value of `history-unset`. `below-floor` is refused by `--migrate`, which writes nothing while it stands: run the bridge line the finding names with that release first.
+**What to do:** run `rwv doctor --migrate`. It runs from the primary or from inside any workweave, and `rwv doctor --fix` never runs it. A place it cannot migrate by itself it prints as `[withheld]` or `[choice]` with the line that settles it, or what to put right: do that, then run `--migrate` again. Among the lines are the adoption of a `marker-name` marker no index records, the discard of an `op-record-schema` record or lease, which everything else waits for, and the `branch set-history` value of `history-unset`. `below-floor` is refused by `--migrate`, which writes nothing while it stands: run the bridge line the finding names with that release first.
 
 #### `marker-name`
 
@@ -852,10 +852,6 @@ State an earlier release wrote, which this release does not read until `rwv doct
 
 **Error. Migrated by `rwv doctor --migrate`.** `.gitattributes` assigns `rwv.lock` `merge=rwv-ours`, or the clone's config defines `merge.rwv-ours` for it, or defines `merge.rwv-lock.driver` as another command than this release's. See [`lock-driver`](./migrations.md#lock-driver).
 
-#### `digests-format`
-
-**Error. Migrated by `rwv doctor --migrate`.** A project's `.rwv-owned-digests`, in a workspace's project directory, that records which generated files rwv accepted and not what rwv last wrote: it has no `last-wrote` field. See [`digests-format`](./migrations.md#digests-format).
-
 #### `starting-state-refs`
 
 **Error. Migrated by `rwv doctor --migrate`.** A starting-state ref in rwv's `pre-abort` namespace, or one in its `pre-op` namespace with nothing below the operation's key, in a project's store or a member's. See [`starting-state-refs`](./migrations.md#starting-state-refs).
@@ -863,6 +859,10 @@ State an earlier release wrote, which this release does not read until `rwv doct
 #### `branch-records`
 
 **Error. Migrated by `rwv doctor --migrate`.** A branch that a workspace of the weave stands on, and that holds no record of how it lands: the branch each project's primary checkout stands on, or the branch of a workweave its project's index records. See [`branch-records`](./migrations.md#branch-records).
+
+#### `digests-format`
+
+**Error. Migrated by `rwv doctor --migrate`.** A project's `.rwv-owned-digests`, in a workspace's project directory, that records which generated files rwv accepted and not what rwv last wrote: it has no `last-wrote` field. See [`digests-format`](./migrations.md#digests-format).
 
 #### `history-unset`
 

@@ -31,8 +31,8 @@ pub(super) fn sites(
 pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Result<()> {
     let vcs = crate::vcs::project_vcs();
     for checkout in locate::checkouts(views, primary, &crate::reach::Reach::Weave) {
-        let Some(setup) = crate::lock_driver::driver_state(vcs.as_ref(), views, &checkout.dir)?
-        else {
+        let setup = crate::lock_driver::driver_state(vcs.as_ref(), views, &checkout.dir);
+        let Some(setup) = setup.ok().flatten() else {
             continue;
         };
         if !recognizes(setup) {
@@ -73,10 +73,11 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
             );
         }
         if let Some(why) = done.withheld {
-            super::withheld(Arm::LockDriver, &checkout.dir, &why, "rwv doctor --migrate");
+            let line = super::after_the_operation(vcs.as_ref(), views, &checkout.dir);
+            super::withheld(Arm::LockDriver, &checkout.dir, &why, &line);
         }
         for why in done.outranked {
-            super::withheld(Arm::LockDriver, &checkout.dir, &why, "rwv doctor --migrate");
+            super::withheld(Arm::LockDriver, &checkout.dir, &why, super::MIGRATE);
         }
     }
     Ok(())

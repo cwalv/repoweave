@@ -223,7 +223,13 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
                 Arm::BranchRecords,
                 &dir,
                 &format!("`{}` was not recorded: {e:#}", site.branch),
-                "rwv doctor --migrate",
+                &["feature --target <branch>", "declared"]
+                    .map(|mode| {
+                        let (branch, project) = (&site.branch, &site.project);
+                        let set = format!("branch set-mode {branch} {mode} --project {project}");
+                        crate::workspace::rwv_line(&site.workspace, &set)
+                    })
+                    .join("\n  or\n  "),
             ),
         }
     }

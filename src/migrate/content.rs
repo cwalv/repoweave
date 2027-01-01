@@ -1,4 +1,6 @@
-use super::{dropped_key, gita, hold, locate, member_keys, Arm, Earlier, Standing, Unmigrated};
+use super::{
+    dropped_key, gita, hold, locate, member_keys, put_right, Arm, Earlier, Standing, Unmigrated,
+};
 use crate::manifest::Manifest;
 use std::cell::RefCell;
 use std::path::Path;
@@ -55,8 +57,8 @@ pub(super) fn sites(
         .collect()
 }
 
-/// Every transform over every checkout's `rwv.toml`, composed into one write
-/// and one commit each.
+/// Every transform of each of [`ARMS`] over every checkout's `rwv.toml`, composed into
+/// one write and one commit each.
 pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Result<()> {
     let vcs = crate::vcs::project_vcs();
     for checkout in locate::checkouts(views, primary, &crate::reach::Reach::Weave) {
@@ -101,17 +103,29 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
                 false => current,
             }))
         };
-        views.finish_own_in(vcs.as_ref(), &checkout.dir, crate::vcs::Operation::Commit)?;
+        let finished =
+            views.finish_own_in(vcs.as_ref(), &checkout.dir, crate::vcs::Operation::Commit);
         crate::test_pause::point("migrate:member-keys:manifest");
-        let done = crate::check::fix_manifest(
-            vcs.as_ref(),
-            views,
-            &path,
-            &composed,
-            "nothing to rewrite",
-            "chore: migrate what an earlier release wrote in rwv.toml (rwv doctor --migrate)",
-            false,
-        )?;
+        let done = finished.map_err(Into::into).and_then(|_| {
+            crate::check::fix_manifest(
+                vcs.as_ref(),
+                views,
+                &path,
+                &composed,
+                "nothing to rewrite",
+                "chore: migrate what an earlier release wrote in rwv.toml (rwv doctor --migrate)",
+                false,
+            )
+        });
+        let done = match done {
+            Ok(done) => done,
+            Err(e) => {
+                for arm in arms {
+                    super::withheld(arm, &path, &format!("{e:#}"), &put_right(primary, &path));
+                }
+                continue;
+            }
+        };
         let refused = refused.into_inner();
         match done {
             crate::check::ManifestFix::Rewritten { committed, .. } => {
@@ -131,14 +145,16 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
                 }
             }
             crate::check::ManifestFix::Withheld(reason) if refused.is_empty() => {
+                let line = super::after_the_operation(vcs.as_ref(), views, &checkout.dir);
                 for arm in &arms {
-                    super::withheld(*arm, &path, &reason, "rwv doctor --migrate");
+                    super::withheld(*arm, &path, &reason, &line);
                 }
             }
             crate::check::ManifestFix::Withheld(_) => {}
         }
         for why in refused {
-            super::withheld(Arm::MemberKeys, &path, &why, "rwv doctor --migrate");
+            let why = format!("{why}, in the file and in its last commit");
+            super::withheld(Arm::MemberKeys, &path, &why, &put_right(primary, &path));
         }
     }
     Ok(())

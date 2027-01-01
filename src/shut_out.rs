@@ -49,6 +49,13 @@ pub(crate) fn is_it(text: &str) -> bool {
         .is_some_and(|schema| schema >= SCHEMA)
 }
 
+/// Whether it stands in `workspace`.
+pub(crate) fn stands(workspace: &Path) -> bool {
+    path_in(workspace)
+        .read_to_string()
+        .is_ok_and(|text| is_it(&text))
+}
+
 /// Lay it in `workspace` where nothing stands under its name. Returns whether it was
 /// laid now.
 pub(crate) fn lay(workspace: &Path) -> anyhow::Result<bool> {

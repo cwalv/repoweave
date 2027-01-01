@@ -198,6 +198,25 @@ pub(crate) struct Told {
 }
 
 impl Told {
+    /// Where nothing can be told but what such an rwv wrote down itself.
+    pub(crate) fn of_accepted(accepted: BTreeMap<String, String>) -> Self {
+        let mut told = Self::default();
+        told.own.files = accepted;
+        told
+    }
+
+    /// Take no changed text for rwv's, where none of them could be kept.
+    pub(crate) fn leave_changed_to_the_person(&mut self) {
+        for path in &self.changed_files {
+            self.own.files.remove(path);
+        }
+        for path in &self.changed_regions {
+            self.own.regions.remove(path);
+        }
+        self.maybe_theirs.append(&mut self.changed_regions);
+        self.maybe_theirs.append(&mut self.changed_files);
+    }
+
     /// Every file with a text that is to be kept first.
     pub(crate) fn changed(&self) -> impl Iterator<Item = &str> {
         let changed = self.changed_regions.iter().chain(&self.changed_files);

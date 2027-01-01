@@ -93,8 +93,8 @@ const OP_RECORD: u8 = 2;
 const REFS: u8 = 3;
 const CONTENT: u8 = 4;
 const DRIVER: u8 = 5;
-const LEDGER: u8 = 6;
-const RECORDS: u8 = 7;
+const RECORDS: u8 = 6;
+const LEDGER: u8 = 7;
 const HISTORY: u8 = 8;
 
 const NAMES: [&str; ARMS as usize] = [
@@ -104,8 +104,8 @@ const NAMES: [&str; ARMS as usize] = [
     "starting-state-refs",
     "member-keys",
     "lock-driver",
-    "digests-format",
     "branch-records",
+    "digests-format",
     "history-unset",
 ];
 
@@ -146,8 +146,8 @@ impl Shape {
         Shape::RefsAfterRecords,
         Shape::CommittedContent,
         Shape::Config,
-        Shape::UncommittedContent,
         Shape::Record,
+        Shape::UncommittedContent,
         Shape::ChoiceWithNeeds,
     ];
 
@@ -367,9 +367,6 @@ fn withheld(cfg: &Cfg, s: &S, arm: u8, i: usize) -> bool {
     let m = &cfg.mutants;
     let hold = s.ws[i].hold;
     if m.resolution_withheld && hold != Hold::None && (arm == MARKER || arm == INDEX) {
-        return true;
-    }
-    if arm == LEDGER && s.ws[i].marker != Marker::Current {
         return true;
     }
     match hold {

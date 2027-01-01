@@ -129,13 +129,17 @@ pub(super) fn withhold_unnamed(views: &crate::views::Views, primary: &Path) -> u
             &PathBuf::from(WorkweaveMarker::path_in(dir).to_string()),
             "it names no workweave, and no workweave index records one for its directory; \
              adopting it under a name you choose keeps what it holds",
-            &crate::workspace::rwv_line(
-                &held.parent,
-                &format!(
-                    "workweave create <name> --project {} --dir {}",
-                    held.project,
-                    crate::workspace::quoted(dir)
+            &format!(
+                "{}\n  or {}",
+                crate::workspace::rwv_line(
+                    &held.parent,
+                    &format!(
+                        "workweave create <name> --project {} --dir {}",
+                        held.project,
+                        crate::workspace::quoted(dir)
+                    ),
                 ),
+                super::moved_away(dir)
             ),
         );
     }

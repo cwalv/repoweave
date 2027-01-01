@@ -1396,9 +1396,9 @@
         "discard-unrecognized",
         "gita-integration",
         "lock-driver",
-        "digests-format",
         "starting-state-refs",
         "branch-records",
+        "digests-format",
         "history-unset",
         "below-floor"
       ]

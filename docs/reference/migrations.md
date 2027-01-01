@@ -114,18 +114,6 @@ left anywhere in the weave. All but the first two wait on
 
 **Refused by** every verb that writes the project repo or its lock.
 
-### `digests-format`
-
-**Written by** rwv 0.14.0 to 0.28.4. **Waits on** `member-keys`, `discard-unrecognized`, `gita-integration`.
-
-**State.** A project's `.rwv-owned-digests`, in a workspace's project directory, that records which generated files rwv accepted and not what rwv last wrote: it has no `last-wrote` field.
-
-**Why it changed.** A file, or rwv's part of one, that is as rwv last wrote it may be written again without a question, and one that is not may hold an edit of yours. The record tells the two apart.
-
-**What `--migrate` does.** Adds `last-wrote`, in every workspace for every project, and asks nothing. rwv's part of a file, a generated file and a `[workweave]` copy count as rwv's where they are as committed, as rwv would write them now, or as the file they were copied from; an uncommitted pin where it is the commit the member stands on. A generated file of an enabled integration, or rwv's part of a file, that is none of these is kept as a restore point first. Everything else is taken for yours and left as it is. One list names what was kept and what was taken for yours. Every digest recorded before is kept. It activates nothing and installs no hooks. A project with no record gets one where something of rwv's stands uncommitted in it.
-
-**Refused by** every verb that writes, in a workspace where a project has such a record; what ends a stopped operation, `rwv doctor` and the `--dry-run` of `rwv push` run.
-
 ### `starting-state-refs`
 
 **Written by** rwv 0.5.0 to 0.25.0. **Waits on** `op-record-schema`.
@@ -149,6 +137,18 @@ left anywhere in the weave. All but the first two wait on
 **What `--migrate` does.** Writes the record: the primary's branch `declared`, and each workweave's branch a feature onto the branch its recorded parent workspace stands on, as `rwv workweave create` records a new seat. It writes only where the branch holds no record, so it never replaces one, and records nothing for a branch no workspace stands on.
 
 **Refused by** every verb that reads the record of the branch it stands on.
+
+### `digests-format`
+
+**Written by** rwv 0.14.0 to 0.28.4. **Waits on** `member-keys`, `discard-unrecognized`, `gita-integration`.
+
+**State.** A project's `.rwv-owned-digests`, in a workspace's project directory, that records which generated files rwv accepted and not what rwv last wrote: it has no `last-wrote` field.
+
+**Why it changed.** A file, or rwv's part of one, that is as rwv last wrote it may be written again without a question, and one that is not may hold an edit of yours. The record tells the two apart.
+
+**What `--migrate` does.** Adds `last-wrote`, in every workspace for every project, and asks nothing. rwv's part of a file, a generated file and a `[workweave]` copy count as rwv's where they are as committed, as rwv would write them now, or as the file they were copied from; an uncommitted pin where it is the commit the member stands on. A generated file of an enabled integration, or rwv's part of a file, that is none of these is kept as a restore point first. Everything else is taken for yours and left as it is. One list names what was kept and what was taken for yours, and rwv asks before it writes there. Every digest recorded before is kept. It activates nothing and installs no hooks. A project with no record gets one where something of rwv's stands uncommitted in it. Where rwv can't tell the files of a checkout apart, its record begins anew with the digests recorded before, and the line says so. rwv 0.28.4 doesn't read this record, so every checkout gets it or, where an `rwv.toml` doesn't read, none does; then the `.rwv-op-lease` that keeps 0.28.4 out is laid at the root of each workspace.
+
+**Refused by** every verb that writes, in a workspace where a project has such a record; what ends a stopped operation, `rwv doctor` and the `--dry-run` of `rwv push` run.
 
 ### `history-unset`
 

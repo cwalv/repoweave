@@ -84,9 +84,9 @@ impl Arm {
         Arm::DiscardUnrecognized,
         Arm::GitaIntegration,
         Arm::LockDriver,
-        Arm::DigestsFormat,
         Arm::StartingStateRefs,
         Arm::BranchRecords,
+        Arm::DigestsFormat,
         Arm::HistoryUnset,
     ];
 
@@ -270,9 +270,15 @@ impl Arm {
                          generated file of an enabled integration, or rwv's part of a file, \
                          that is none of these is kept as a restore point first. Everything \
                          else is taken for yours and left as it is. One list names what was \
-                         kept and what was taken for yours. Every digest recorded before is \
+                         kept and what was taken for yours: before rwv writes there, it asks \
+                         or keeps a restore point. Every digest recorded before is \
                          kept. It activates nothing and installs no hooks. A project with no \
-                         record gets one where something of rwv's stands uncommitted in it.",
+                         record gets one where something of rwv's stands uncommitted in it. \
+                         Where rwv can't tell the files of a checkout apart, its record begins \
+                         anew with the digests recorded before, and the line says so. rwv \
+                         0.28.4 doesn't read this record, so every checkout gets it or, where \
+                         an `rwv.toml` doesn't read, none does; then the `.rwv-op-lease` that \
+                         keeps 0.28.4 out is laid at the root of each workspace.",
                 refused_by: "every verb that writes, in a workspace where a project has such a \
                              record; what ends a stopped operation, `rwv doctor` and the \
                              `--dry-run` of `rwv push` run",
@@ -1269,27 +1275,32 @@ fn run_in(ledger: &'static [Row], primary: &Path) -> anyhow::Result<crate::check
     let mut had = Arm::ALL
         .iter()
         .any(|arm| !arm_sites(&views, primary, *arm, &Reach::Weave).is_empty());
+    let mut unshut = 0;
     for arm in Arm::ALL {
-        let blocker = waiting_on(&views, primary, arm);
-        match blocker {
+        let ran = match waiting_on(&views, primary, arm) {
             Some(dep) => {
                 for site in arm_sites(&views, primary, arm, &Reach::Weave) {
-                    outln!(
-                        "[withheld] {}: {}: waiting on {}\n  rwv doctor --migrate",
-                        arm.token(),
-                        site.place.as_str(),
-                        dep.token()
-                    );
+                    let place = crate::path_spelling::printed_path(site.place.as_str());
+                    let why = format!("waiting on {}", dep.token());
+                    withheld(arm, &place, &why, MIGRATE);
                 }
+                Ok(())
             }
             None => match arm {
-                Arm::MarkerName => marker_name::migrate(&views, primary)?,
-                Arm::IndexPath => index_path::migrate(&views, primary)?,
-                Arm::MemberKeys | Arm::DiscardUnrecognized | Arm::GitaIntegration => {
-                    content::migrate(&views, primary)?
+                Arm::MarkerName => marker_name::migrate(&views, primary),
+                Arm::IndexPath => index_path::migrate(&views, primary),
+                Arm::MemberKeys => content::migrate(&views, primary),
+                Arm::DiscardUnrecognized | Arm::GitaIntegration => Ok(()),
+                Arm::LockDriver => lock_driver::migrate(&views, primary),
+                Arm::DigestsFormat => {
+                    if let Some(wrote) = digests_format::migrate(&views, primary) {
+                        let views = crate::views::Views::new();
+                        let (laid, left_open) = shut_out::lay_everywhere(&views, primary);
+                        had |= wrote || laid;
+                        unshut = left_open;
+                    }
+                    Ok(())
                 }
-                Arm::LockDriver => lock_driver::migrate(&views, primary)?,
-                Arm::DigestsFormat => had |= digests_format::migrate(&views, primary)?,
                 Arm::OpRecordSchema => {
                     let standing = op_record::name_standing(&views, primary);
                     if standing > 0 {
@@ -1300,27 +1311,90 @@ fn run_in(ledger: &'static [Row], primary: &Path) -> anyhow::Result<crate::check
                         );
                         return Ok(crate::check::Verdict::Fail);
                     }
+                    Ok(())
                 }
-                Arm::StartingStateRefs => starting_state_refs::migrate(&views, primary)?,
-                Arm::BranchRecords => branch_records::migrate(&views, primary)?,
-                Arm::HistoryUnset => history_unset::migrate(&views, primary)?,
+                Arm::StartingStateRefs => starting_state_refs::migrate(&views, primary),
+                Arm::BranchRecords => branch_records::migrate(&views, primary),
+                Arm::HistoryUnset => history_unset::migrate(&views, primary),
             },
+        };
+        if let Err(e) = ran {
+            let left = arm_sites(&crate::views::Views::new(), primary, arm, &Reach::Weave);
+            if left.is_empty() {
+                return Err(e);
+            }
+            for site in left {
+                let place = crate::path_spelling::printed_path(site.place.as_str());
+                withheld(arm, &place, &format!("{e:#}"), &put_right(primary, &place));
+            }
         }
     }
-    had |= shut_out::lay_everywhere(&crate::views::Views::new(), primary)?;
     let unnamed = marker_name::withhold_unnamed(&crate::views::Views::new(), primary);
-    let remaining = scan_in(ledger, &crate::views::Views::new(), primary, &Reach::Weave);
-    if remaining.is_empty() && unnamed == 0 {
+    let remaining = scan_in(ledger, &crate::views::Views::new(), primary, &Reach::Weave).len()
+        + unnamed
+        + unshut;
+    if remaining == 0 {
         if !had {
             outln!("rwv doctor --migrate: nothing from an earlier release to migrate");
         }
         return Ok(crate::check::Verdict::Pass);
     }
     outln!(
-        "rwv doctor --migrate: {} place(s) remain, listed above",
-        remaining.len() + unnamed
+        "rwv doctor --migrate: {remaining} place(s) remain, listed above. Type it again once \
+         they are settled"
     );
+    if shut_out::nobody(&crate::views::Views::new(), primary) {
+        outln!("Nothing was changed for rwv 0.28.4, which goes on working in this weave as before");
+    }
     Ok(crate::check::Verdict::Fail)
+}
+
+const MIGRATE: &str = "rwv doctor --migrate";
+
+/// What to do about a fault at `place` that only a person can mend.
+fn put_right(primary: &Path, place: &Path) -> String {
+    let own = crate::workspace::enclosing_weaves(place, crate::workspace::WeaveSearch::AbovePath)
+        .next()
+        .filter(|root| !crate::path_spelling::CanonicalPath::of(root).same_directory(primary));
+    match own {
+        None => format!("put that right, then {MIGRATE}"),
+        Some(workweave) => format!(
+            "put that right, then {MIGRATE}; or {}",
+            moved_away(workweave)
+        ),
+    }
+}
+
+fn moved_away(workweave: &Path) -> String {
+    let beside = workweave.parent().unwrap_or(workweave);
+    format!(
+        "move the folder {} out of {} first: a workweave that isn't there is left out, and is \
+         migrated once it is back",
+        workweave.display(),
+        beside.display()
+    )
+}
+
+/// The lines that end the operation of the VCS's own that stands in `dir`, and the
+/// one that migrates it then.
+fn after_the_operation(
+    vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
+    dir: &Path,
+) -> String {
+    use crate::vcs::Action::{CancelStopped, ContinueStopped};
+    let stopped = views.checkout(vcs, dir).ok();
+    let stopped = stopped.and_then(|seen| Some(seen.mid_operation()?.stopped()));
+    let ends = stopped
+        .into_iter()
+        .flat_map(|kind| [ContinueStopped(kind), CancelStopped(kind)])
+        .filter_map(|action| vcs.advice(&action))
+        .map(|line| line.0.replace("<checkout>", &crate::workspace::quoted(dir)))
+        .collect::<Vec<_>>();
+    match ends.is_empty() {
+        true => MIGRATE.to_owned(),
+        false => format!("{}\n  then\n  {MIGRATE}", ends.join("\n  or\n  ")),
+    }
 }
 
 /// A line saying `arm` left the site at `place` as it was, and the line that
@@ -1455,8 +1529,8 @@ pub fn finding_entry() -> String {
          arm migrates.\n\n**What to do:** run `rwv doctor --migrate`. It runs from the \
          primary or from inside any workweave, and `rwv doctor --fix` never runs it. A place \
          it cannot migrate by itself it prints as `[withheld]` or `[choice]` with the line \
-         that settles it: run that line as printed, then `--migrate` again. That is the \
-         adoption of a `marker-name` marker no index records, the discard of an \
+         that settles it, or what to put right: do that, then run `--migrate` again. Among the \
+         lines are the adoption of a `marker-name` marker no index records, the discard of an \
          `op-record-schema` record or lease, which everything else waits for, and the `branch set-history` value of \
          `history-unset`. `{BELOW_FLOOR}` is refused by `--migrate`, which writes nothing \
          while it stands: run the bridge line the finding names with that release first.\n{sub_kinds}\n\

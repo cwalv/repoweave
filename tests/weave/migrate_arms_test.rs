@@ -11,24 +11,24 @@ use std::process::Output;
 
 use crate::common;
 
-struct Weave {
+pub(super) struct Weave {
     _tmp: tempfile::TempDir,
-    root: PathBuf,
-    project: PathBuf,
-    seat: PathBuf,
-    nested: PathBuf,
+    pub(super) root: PathBuf,
+    pub(super) project: PathBuf,
+    pub(super) seat: PathBuf,
+    pub(super) nested: PathBuf,
 }
 
-fn rwv_at(dir: &Path, args: &[&str]) -> Output {
+pub(super) fn rwv_at(dir: &Path, args: &[&str]) -> Output {
     common::rwv().args(args).current_dir(dir).output().unwrap()
 }
 
-fn succeeded(out: Output) -> Output {
+pub(super) fn succeeded(out: Output) -> Output {
     assert!(out.status.success(), "{}", common::cli::describe(&out));
     out
 }
 
-fn said(out: &Output) -> String {
+pub(super) fn said(out: &Output) -> String {
     format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -37,7 +37,7 @@ fn said(out: &Output) -> String {
 }
 
 /// A weave with seat `w` and, nested in it, `n`, every file current.
-fn weave() -> Weave {
+pub(super) fn weave() -> Weave {
     let tmp = common::tempdir().unwrap();
     let root = tmp.path().join("ws");
     std::fs::create_dir_all(&root).unwrap();
@@ -56,11 +56,11 @@ fn weave() -> Weave {
     }
 }
 
-fn project_of(workspace: &Path) -> PathBuf {
+pub(super) fn project_of(workspace: &Path) -> PathBuf {
     workspace.join("projects/web")
 }
 
-fn migrate(from: &Path) -> Output {
+pub(super) fn migrate(from: &Path) -> Output {
     rwv_at(from, &["doctor", "--migrate"])
 }
 
@@ -134,7 +134,7 @@ fn restore_points(project: &Path) -> Vec<String> {
 
 /// Have `npm-workspaces` write `package-lock.json` in `w`'s primary, and change
 /// what is committed of it.
-fn changed_package_lock(w: &Weave) {
+pub(super) fn changed_package_lock(w: &Weave) {
     let project = project_of(&w.root);
     let manifest = project.join("rwv.toml");
     let listed = std::fs::read_to_string(&manifest).unwrap();
@@ -199,7 +199,7 @@ fn a_changed_generated_file_no_record_names_is_kept_alone_and_the_second_run_doe
 }
 
 #[test]
-fn a_checkout_whose_change_cannot_be_kept_is_withheld_alone_until_a_commit_has_it() {
+fn a_change_that_cannot_be_kept_is_taken_for_the_persons_and_holds_nobody_back() {
     let w = weave();
     let project = project_of(&w.root);
     changed_package_lock(&w);
@@ -209,32 +209,21 @@ fn a_checkout_whose_change_cannot_be_kept_is_withheld_alone_until_a_commit_has_i
     std::fs::write(&ledger, earlier).unwrap();
     common::git_in(&project, &["update-ref", "refs/rwv/backup", "HEAD"]);
 
-    let out = migrate(&w.root);
-    let text = said(&out);
-    assert!(!out.status.success(), "{text}");
-    assert_eq!(
-        text.matches("[withheld] digests-format").count(),
-        1,
+    let text = said(&succeeded(migrate(&w.root)));
+    assert!(text.contains("no restore point could be made"), "{text}");
+    let taken = text.lines().find(|line| line.contains("taken for yours"));
+    assert!(
+        taken.is_some_and(
+            |line| line.contains("package-lock.json") && line.contains("restore point")
+        ),
         "{text}"
     );
-    assert!(text.contains("package-lock.json"), "{text}");
-    assert_eq!(std::fs::read_to_string(&ledger).unwrap(), earlier);
-    assert!(
-        text.contains("[migrated] digests-format"),
-        "the workweave is migrated all the same: {text}"
-    );
-
-    let withheld = text.split("[withheld]").nth(1).unwrap();
-    assert!(
-        withheld.contains("\n  rwv doctor --migrate\n") && !withheld.contains("commit -m"),
-        "{text}"
-    );
-    common::git_in(&project, &["add", "package-lock.json"]);
-    common::git_in(&project, &["commit", "-qm", "changed"]);
-    succeeded(migrate(&w.root));
     let held: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&ledger).unwrap()).unwrap();
-    assert!(held["last-wrote"]["files"]["package-lock.json"].is_string());
+    assert!(
+        held["last-wrote"].is_object()
+            && held["last-wrote"]["files"]["package-lock.json"].is_null()
+    );
 }
 
 #[test]
@@ -664,14 +653,14 @@ fn a_lease_of_this_release_whose_workspace_is_gone_is_withheld_with_a_line_that_
 }
 
 /// Whether what stands where 0.28.4 looks for a lease makes it refuse there.
-fn shuts_out(workspace: &Path) -> bool {
+pub(super) fn shuts_out(workspace: &Path) -> bool {
     std::fs::read_to_string(workspace.join(common::SHUT_OUT)).is_ok_and(|text| {
         let held: serde_json::Value = serde_json::from_str(&text).unwrap();
         held["schema"] == 2 && held["id"].is_string() && held["owner"].is_string()
     })
 }
 
-fn is_let_in_again(workspace: &Path) {
+pub(super) fn is_let_in_again(workspace: &Path) {
     std::fs::remove_file(workspace.join(common::SHUT_OUT)).unwrap();
 }
 
@@ -869,7 +858,7 @@ fn the_discard_line_runs_beside_an_rwv_toml_this_release_refuses_and_names_its_m
     assert!(after.contains("[migrated] gita-integration"), "{after}");
 }
 
-fn old_ref(w: &Weave, name: &str) {
+pub(super) fn old_ref(w: &Weave, name: &str) {
     let head = common::git_in(&w.project, &["rev-parse", "HEAD"]);
     common::git_in(
         &w.project,
@@ -931,11 +920,11 @@ fn the_refs_wait_while_an_old_operation_record_stands_anywhere() {
     );
 }
 
-fn unrecord_branches(w: &Weave) {
+pub(super) fn unrecord_branches(w: &Weave) {
     common::git_in(&w.project, &["update-ref", "-d", "refs/heads/rwv-records"]);
 }
 
-fn branch_of(workspace: &Path) -> String {
+pub(super) fn branch_of(workspace: &Path) -> String {
     common::git_in(project_of(workspace), &["branch", "--show-current"])
 }
 
@@ -1464,7 +1453,7 @@ fn every_text_arm_migrates_a_crlf_working_file_and_leaves_it_crlf() {
 /// The primary as an earlier release left it: `table` and one member in a
 /// committed `rwv.toml`, and beside it the two lists of gita's with their
 /// weave-root links, the one with paths of this weave ignored.
-fn with_gita(w: &Weave, table: &str, more: &str) -> PathBuf {
+pub(super) fn with_gita(w: &Weave, table: &str, more: &str) -> PathBuf {
     let manifest = w.project.join("rwv.toml");
     let held = std::fs::read_to_string(&manifest).unwrap();
     let member = "[repositories.\"local/owner/lib\"]\ntype = \"git\"\n\
