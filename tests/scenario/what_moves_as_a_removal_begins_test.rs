@@ -16,9 +16,13 @@ fn needs_pause() -> bool {
 }
 
 /// How `removal` ends where `meanwhile` is done once it has looked and before it begins.
-fn told_with(weave: &Weave, removal: Command, name: &str, meanwhile: impl FnOnce()) -> Told {
-    let at = weave.sb.root.join(format!("held-{name}"));
+fn told_with(weave: &Weave, mut removal: Command, name: &str, meanwhile: impl FnOnce()) -> Told {
+    let [at, asked] = ["held", "asked"].map(|of| weave.sb.root.join(format!("{of}-{name}")));
+    removal.env("RWV_TEST_GIT_TRACE", &asked);
     let held = Paused::spawn(removal, "effect-1", &at).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let asked = std::fs::read_to_string(asked).unwrap();
+    let has_looked = asked.lines().any(|line| line.ends_with(" refs/"));
+    assert!(has_looked, "{name} is held before it looks:\n{asked}");
     meanwhile();
     Told::of(&held.release())
 }
@@ -65,6 +69,20 @@ fn removals(weave: &Weave, of: &str) -> Vec<(String, Command, String)> {
     ]
 }
 
+/// Each verb with its exit and the line that says why the app's branch stays.
+fn why_each_stays(all: &[(String, String, Told)]) -> Vec<(&str, i32, String)> {
+    let each = all.iter().map(|(verb, branch, told)| {
+        let begins = format!("left: {APP} {branch}: ");
+        let why = told
+            .said
+            .lines()
+            .find_map(|line| line.strip_prefix(&begins));
+        let why = why.map_or_else(|| told.said.clone(), str::to_owned);
+        (verb.as_str(), told.exit, why)
+    });
+    each.collect()
+}
+
 fn tip_of(weave: &Weave, clone: &Path, branch: &str) -> Option<String> {
     let named = format!("refs/heads/{branch}");
     let out = weave
@@ -82,6 +100,7 @@ fn a_branch_whose_target_goes_back_as_a_removal_begins_stays() {
     let weave = Weave::new();
     let app = weave.clone_of(APP);
     let before = weave.git(&app, &["rev-parse", "main"]);
+    let mut all = Vec::new();
     for (n, (verb, removal, branch)) in removals(&weave, "back").into_iter().enumerate() {
         let now = weave.git(&app, &["rev-parse", "main"]);
         let mut tip = None;
@@ -91,12 +110,18 @@ fn a_branch_whose_target_goes_back_as_a_removal_begins_stays() {
         });
         assert!(tip.is_some(), "{verb}");
         assert_eq!(tip_of(&weave, &app, &branch), tip, "{verb}: {}", told.said);
-        assert_ne!(told.exit, 0, "{verb}: {}", told.said);
-        assert!(told.said.contains(&branch), "{verb}: {}", told.said);
+        all.push((verb.clone(), branch, told));
         if verb != "land --retire" {
             weave.git(&app, &["reset", "-q", "--hard", &now]);
         }
     }
+    // The primary's lock still pins what the other two have.
+    let expected = [
+        ("branch delete", 3, "pinned".to_owned()),
+        ("workweave delete", 3, "unlanded".to_owned()),
+        ("land --retire", 3, "pinned".to_owned()),
+    ];
+    assert_eq!(why_each_stays(&all), expected);
 }
 
 #[test]
@@ -115,8 +140,11 @@ fn a_branch_somebody_checks_out_as_a_removal_begins_stays() {
         let head = weave.git(&elsewhere, &["rev-parse", "HEAD"]);
         let tip = tip_of(&weave, &app, &branch);
         assert_eq!(tip, Some(head), "{verb}: {}", told.said);
-        assert_ne!(told.exit, 0, "{verb}: {}", told.said);
-        assert!(told.said.contains(&branch), "{verb}: {}", told.said);
+        told.is(1, &[&format!("nothing was written: branch {branch} in ")]);
+        let at = elsewhere.file_name().unwrap().to_str().unwrap();
+        let mut said = told.said.lines();
+        let is_named = said.any(|line| line.contains("is in use in ") && line.ends_with(at));
+        assert!(is_named, "{verb}: {}", told.said);
     }
 }
 

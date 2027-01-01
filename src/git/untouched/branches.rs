@@ -388,6 +388,16 @@ mod tests {
                 let told = super::super::clone_at::head_of(&own, &store);
                 assert!(told.is_err(), "{says:?}: {told:?}");
             }
+            let folder = match own == store {
+                true => c.clone(),
+                false => weave.dir.join("linked"),
+            };
+            for broken in ["broken", "empty"] {
+                let says = format!("ref: refs/heads/{broken}\n");
+                std::fs::write(own.join("HEAD"), says).unwrap();
+                let told = crate::vcs::WholeCheckouts::branch_on(&GitVcs, &folder);
+                assert!(told.is_err(), "{broken}: {told:?}");
+            }
             std::fs::write(own.join("HEAD"), stood).unwrap();
             super::super::clone_at::head_of(&own, &store).unwrap();
         }

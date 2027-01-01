@@ -255,10 +255,11 @@ fn a_create_asks_each_thing_once_before_its_first_plan_and_once_after_it() {
     );
 }
 
-/// Of what each removal asks of one checkout or store before it writes, the look asks a
-/// thing once and the look again under the claims once more. Beside that the status is
-/// asked twice in the first: for what tools made, before all that stands is read, and for
-/// what a person has, after it, so that nothing comes in between unseen.
+/// Before a removal writes, its look asks a checkout or a store a thing once. What the plan
+/// relies on is asked once more under the claims: the index, the refs and the status, and
+/// that twice in the look, for what tools made before all that stands is read and for what
+/// a person has after it, so that nothing comes in between unseen. The project's store is
+/// read twice more to find what the command is about.
 #[test]
 fn a_removal_asks_one_place_the_same_thing_once_in_a_look() {
     if needs_trace() {
@@ -278,12 +279,16 @@ fn a_removal_asks_one_place_the_same_thing_once_in_a_look() {
         let until = all.iter().position(writes).unwrap();
         let mut asked = std::collections::BTreeMap::new();
         for (dir, args) in &all[..until] {
-            *asked.entry((*dir, *args)).or_insert(0) += 1;
+            // Of these the trace has the arguments and not the question.
+            if !args.contains(" --batch") && !args.contains(" --stdin") {
+                *asked.entry((*dir, *args)).or_insert(0) += 1;
+            }
         }
-        let over = |(dir, args): &(&str, &str)| match args.contains(" status ") {
-            true => 3,
-            false if dir.ends_with("projects/proj") => 3,
-            false => 2,
+        let over = |(dir, args): &(&str, &str)| match args {
+            args if args.contains(" status ") => 3,
+            _ if dir.ends_with("projects/proj") => 3,
+            args if args.starts_with("ls-files") || args.ends_with(" refs/") => 2,
+            _ => 1,
         };
         let more: Vec<_> = asked
             .iter()
