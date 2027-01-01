@@ -42,7 +42,7 @@ pub(super) mod tests {
     /// The clone "b" one commit behind rwv's change, and one behind a commit that
     /// has none of [`FILES`], with the person's in them. After each commit there
     /// is one that only changes "f".
-    fn make(weave: &Weave) -> PathBuf {
+    pub(in super::super) fn make(weave: &Weave) -> PathBuf {
         let b = weave.dir.join("b");
         let commits = |name: &str, text: &str| {
             for (path, _) in FILES {

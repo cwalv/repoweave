@@ -45,7 +45,7 @@ pub(super) mod tests {
         format!("refs/rwv/backup/{name}")
     }
 
-    fn make(weave: &Weave, way: &str) -> PathBuf {
+    pub(in super::super) fn make(weave: &Weave, way: &str) -> PathBuf {
         let b = weave.dir.join("b");
         let commit = |name: &str| {
             git(&b, &["add", "-A"]);

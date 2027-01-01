@@ -290,4 +290,11 @@ mod tests {
             afterwards::tests::named_after_a_kill_at(&template, &plan, n);
         }
     }
+
+    /// By every way a person has, for each place in the code that leaves a name empty.
+    #[test]
+    fn what_a_person_puts_where_a_kill_left_nothing_costs_no_text() {
+        use in_the_gap::tests::{no_text_is_lost, Of};
+        Of::ALL.into_iter().for_each(no_text_is_lost);
+    }
 }

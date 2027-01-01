@@ -1,0 +1,336 @@
+//! A name that changes by two moves has nothing under it between them. A kill there
+//! leaves it so, and a person who sees their file gone puts something there.
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::super::*;
+    use crate::writer::stopped::tests::git_ends;
+
+    const THEIRS: &str = "theirs, from before\n";
+
+    /// A name by the code that moves what stands there.
+    #[derive(Debug, Clone, Copy)]
+    pub(in super::super) enum Of {
+        Region,
+        Excluded,
+        FileGitHasNot,
+        EditedInCheckout,
+        IgnoredInCheckout,
+    }
+
+    /// Where the kill comes, and where the next command leads.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Gap {
+        On,
+        OnThenCalledOff,
+        /// The run was called off once the new text stood.
+        Back,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Puts {
+        Restored,
+        ByAnEditor,
+        /// The very text that the run was to put there.
+        Built,
+        Folder,
+    }
+
+    impl Of {
+        pub(in super::super) const ALL: [Self; 5] = [
+            Self::Region,
+            Self::Excluded,
+            Self::FileGitHasNot,
+            Self::EditedInCheckout,
+            Self::IgnoredInCheckout,
+        ];
+
+        fn make(self, template: &Weave) {
+            let add = |at: PathBuf| {
+                let text = std::fs::read_to_string(&at).unwrap();
+                std::fs::write(at, format!("{text}\n# {THEIRS}")).unwrap();
+            };
+            match self {
+                Self::Region => {
+                    template.has_git_track_the_notes();
+                    add(template.manifest());
+                }
+                Self::Excluded => add(template.excluded("b")),
+                Self::FileGitHasNot => kept_out::tests::make(template),
+                Self::EditedInCheckout => drop(beside::tests::make(template)),
+                Self::IgnoredInCheckout => {
+                    let b = restored::tests::make(template, "edits");
+                    std::fs::write(template.excluded("b"), "comes\n").unwrap();
+                    std::fs::write(b.join("comes"), THEIRS).unwrap();
+                }
+            }
+        }
+
+        fn plan(self) -> String {
+            match self {
+                Self::Region => name_of(&[Kind::Ref, Kind::Region]),
+                Self::Excluded => name_of(&[Kind::Ref, Kind::Excluded]),
+                Self::FileGitHasNot => KEPT_OUT.to_owned(),
+                Self::EditedInCheckout => BESIDE.to_owned(),
+                Self::IgnoredInCheckout => format!("{RESTORED}named"),
+            }
+        }
+
+        fn at(self, weave: &Weave) -> PathBuf {
+            match self {
+                Self::Region => weave.manifest(),
+                Self::Excluded => weave.excluded("b"),
+                Self::FileGitHasNot => weave.note("replaced.env"),
+                Self::EditedInCheckout => weave.dir.join("b/edited"),
+                Self::IgnoredInCheckout => weave.dir.join("b/comes"),
+            }
+        }
+
+        /// What lies aside for it in the folder `of`, which an entry is open for.
+        fn lies(self, weave: &Weave, of: &str, end: &str) -> Option<PathBuf> {
+            let at = self.at(weave);
+            let (folder, name) = (at.parent()?, at.file_name()?.to_str()?);
+            let mut asides = weave.asides();
+            asides.retain(|aside| aside.parent() == Some(folder));
+            let mut lie = asides
+                .iter()
+                .map(|aside| aside.join(of).join(format!("{name}{end}")));
+            lie.find(|lies| lies.is_file() && !weave.entry_files().is_empty())
+        }
+
+        fn taken(self, weave: &Weave) -> Option<PathBuf> {
+            if self.at(weave).symlink_metadata().is_ok() {
+                return None;
+            }
+            self.lies(weave, "new", "")?;
+            let taken = self.lies(weave, "was", ".back");
+            taken.or_else(|| self.lies(weave, "old", ""))
+        }
+
+        fn is_put(self, weave: &Weave) -> bool {
+            let (old, new) = (self.lies(weave, "old", ""), self.lies(weave, "new", ""));
+            self.at(weave).is_file() && old.is_some() && new.is_none()
+        }
+    }
+
+    impl Puts {
+        const ALL: [Self; 4] = [Self::Restored, Self::ByAnEditor, Self::Built, Self::Folder];
+
+        fn put(self, of: Of, weave: &Weave, older: &[u8]) {
+            let at = of.at(weave);
+            let (folder, name) = (at.parent().unwrap(), at.file_name().unwrap());
+            let name = name.to_str().unwrap();
+            match self {
+                // Where a lock of the run's stops git, they have it print the text.
+                Self::Restored if git_ends(folder, &["restore", "--", name]) => {}
+                Self::Restored => {
+                    let committed = format!("HEAD:./{name}");
+                    let text = match git_ends(folder, &["cat-file", "-e", &committed]) {
+                        true => git(folder, &["cat-file", "blob", &committed]).into_bytes(),
+                        false => older.to_vec(),
+                    };
+                    std::fs::write(&at, text).unwrap();
+                }
+                Self::ByAnEditor => {
+                    let new = folder.join("an-editor-saves");
+                    std::fs::write(&new, "typed anew\n").unwrap();
+                    std::fs::rename(new, &at).unwrap();
+                }
+                Self::Built => {
+                    let new = of.lies(weave, "new", "").unwrap();
+                    std::fs::write(&at, std::fs::read(new).unwrap()).unwrap();
+                }
+                Self::Folder => {
+                    std::fs::create_dir(&at).unwrap();
+                    std::fs::write(at.join("in-it"), "in a folder\n").unwrap();
+                }
+            }
+        }
+    }
+
+    fn call_off(weave: &Weave) {
+        let file = weave.entry_files().remove(0);
+        let text = std::fs::read(&file).unwrap();
+        let mut entry: serde_json::Value = serde_json::from_slice(&text).unwrap();
+        entry["called_off"] = true.into();
+        std::fs::write(file, entry.to_string()).unwrap();
+    }
+
+    fn all_at(at: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let files = match at.is_dir() {
+            true => below(at),
+            false => vec![at.to_path_buf()],
+        };
+        let read = |file: PathBuf| (file.clone(), std::fs::read(file).unwrap());
+        files.into_iter().map(read).collect()
+    }
+
+    /// The effects that leave the name empty, by which any number of cases is made.
+    struct Cut<'t> {
+        template: &'t Weave,
+        of: Of,
+        gap: Gap,
+        first: usize,
+        second: Option<usize>,
+    }
+
+    impl<'t> Cut<'t> {
+        fn find(template: &'t Weave, of: Of, gap: Gap) -> Self {
+            let plan = of.plan();
+            let is_it = |case: &Case| match gap {
+                Gap::On | Gap::OnThenCalledOff => of.taken(&case.weave).is_some(),
+                Gap::Back => of.is_put(&case.weave),
+            };
+            let (first, (_dir, case)) = first_killed_where(template, &plan, Dies::Rwv, is_it);
+            let mut cut = Self {
+                template,
+                of,
+                gap,
+                first,
+                second: None,
+            };
+            if gap == Gap::Back {
+                call_off(&case.weave);
+                let is_it = || of.taken(&case.weave).is_some();
+                let next = |watch: &dyn Watch| drop(case.weave.next(&case.weave.watched(watch)));
+                let from = first_where(is_it, next).unwrap_or(1);
+                cut.second = (from..).find(|second| {
+                    let (_dir, case) = cut.killed_twice(*second);
+                    of.taken(&case.weave).is_some()
+                });
+            }
+            cut
+        }
+
+        fn killed_twice(&self, second: usize) -> (tempfile::TempDir, Case) {
+            let (dir, case) = killed_at(self.template, &self.of.plan(), Dies::Rwv, self.first);
+            call_off(&case.weave);
+            assert!(case.killed(Deed::Next, second), "{:?}", self.of);
+            case.wait_for_git();
+            (dir, case)
+        }
+
+        /// With the older text that lies aside.
+        fn case(&self) -> (tempfile::TempDir, Case, Vec<u8>) {
+            let (dir, case) = match self.second {
+                Some(second) => self.killed_twice(second),
+                None => killed_at(self.template, &self.of.plan(), Dies::Rwv, self.first),
+            };
+            if self.gap == Gap::OnThenCalledOff {
+                call_off(&case.weave);
+            }
+            let taken = self.of.taken(&case.weave).unwrap();
+            let older = std::fs::read(taken).unwrap();
+            (dir, case, older)
+        }
+    }
+
+    /// After a gc of every store: what nothing holds is as good as gone.
+    fn is_in_the_store(weave: &Weave, of: Of, older: &[u8]) -> bool {
+        if !matches!(of, Of::EditedInCheckout) {
+            return false;
+        }
+        let b = weave.dir.join("b");
+        git(&b, &["gc", "-q", "--prune=now"]);
+        has_in_store(&b, std::str::from_utf8(older).unwrap())
+    }
+
+    fn types(line: &str) -> std::process::Output {
+        let mut shell = crate::test_env::command("sh");
+        shell.args(["-c", line]).output().unwrap()
+    }
+
+    /// The person reads where it lies, and what they are told to type shows both.
+    fn is_named(ended: &Ended, lies: &Path, at: &Path, says: &str) {
+        let left = crate::open_entries::left_by(ended);
+        let named = lies.display().to_string();
+        let of_it = left.iter().find(|it| it.why.contains(&named));
+        let of_it = of_it.unwrap_or_else(|| panic!("{says}: {left:?}"));
+        assert_eq!(of_it.at.as_deref(), Some(at), "{says}");
+        if at.is_dir() {
+            return;
+        }
+        let compares = "To compare the two: ";
+        let line = of_it.why.lines().find_map(|it| it.strip_prefix(compares));
+        let shown = types(line.unwrap_or_else(|| panic!("{says}: {of_it:?}")));
+        assert_eq!(shown.status.code(), Some(1), "{says}: {shown:?}");
+        assert!(!shown.stdout.is_empty(), "{says}");
+    }
+
+    pub(in super::super) fn no_text_is_lost(of: Of) {
+        in_files(|template| {
+            of.make(template);
+            for gap in [Gap::On, Gap::OnThenCalledOff, Gap::Back] {
+                let cut = Cut::find(template, of, gap);
+                for puts in Puts::ALL {
+                    let says = format!("{of:?}, {gap:?}, {puts:?}");
+                    let (_dir, case, older) = cut.case();
+                    let (weave, at) = (&case.weave, of.at(&case.weave));
+                    puts.put(of, weave, &older);
+                    let put = all_at(&at);
+
+                    let went = weave.next(&weave.writer());
+
+                    assert!(went.this.is_ok(), "{says}: {went:?}");
+                    assert_eq!(all_at(&at), put, "{says}");
+                    let ended = &went.before[0];
+                    let has_it = |lies: &&PathBuf| std::fs::read(lies).is_ok_and(|it| it == older);
+                    let lies = ended.still_aside.iter().find(has_it);
+                    match lies {
+                        Some(lies) => is_named(ended, lies, &at, &says),
+                        None => assert!(
+                            std::fs::read(&at).is_ok_and(|now| now == older)
+                                || is_in_the_store(weave, of, &older),
+                            "{says}: lost, {ended:?}"
+                        ),
+                    }
+                    let again = weave.next(&weave.writer());
+                    assert!(again.this.is_ok(), "{says}: {again:?}");
+                    assert!(lies.is_none_or(|lies| has_it(&lies)), "{says}: swept");
+                }
+            }
+        });
+    }
+
+    /// The command that finds it so is killed too.
+    fn no_kill_after_it_loses_one(of: Of) {
+        in_files(|template| {
+            of.make(template);
+            for gap in [Gap::On, Gap::Back] {
+                let cut = Cut::find(template, of, gap);
+                let stopped = until_through(|n| {
+                    let says = format!("{of:?}, {gap:?}, effect {n}");
+                    let (_dir, case, older) = cut.case();
+                    let (weave, at) = (&case.weave, of.at(&case.weave));
+                    Puts::ByAnEditor.put(of, weave, &older);
+                    let put = all_at(&at);
+                    let killed = case.killed(Deed::Next, n);
+                    case.wait_for_git();
+                    let went = weave.next(&weave.writer());
+                    assert!(went.this.is_ok(), "{says}: {went:?}");
+                    assert_eq!(all_at(&at), put, "{says}");
+                    let mut all = below(&weave.dir).into_iter();
+                    let is_there = all.any(|it| std::fs::read(it).is_ok_and(|it| it == older));
+                    assert!(is_there, "{says}: lost");
+                    killed
+                });
+                assert!(stopped > 5, "{of:?}, {gap:?}: {stopped} effects");
+            }
+        });
+    }
+
+    #[test]
+    fn a_part_that_was_taken_outlives_a_kill_of_the_next_command_too() {
+        no_kill_after_it_loses_one(Of::Region);
+    }
+
+    #[test]
+    fn a_file_git_has_not_outlives_a_kill_of_the_next_command_too() {
+        no_kill_after_it_loses_one(Of::FileGitHasNot);
+    }
+
+    #[test]
+    fn an_ignored_file_of_a_checkout_outlives_a_kill_of_the_next_command_too() {
+        no_kill_after_it_loses_one(Of::IgnoredInCheckout);
+    }
+}
