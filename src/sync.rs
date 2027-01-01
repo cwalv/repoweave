@@ -8787,7 +8787,7 @@ fn align_after_landing(op: &OpContext<'_>, ctx: &WorkspaceContext, moved: Option
     let run = crate::update::align_after_landing(views, ctx, op.jobs, output, moved);
     let left = match run {
         Ok(run) => {
-            for placement in run.envelope.placements {
+            for placement in run.placements {
                 op.handler.record_placement(placement);
             }
             run.tail.err()

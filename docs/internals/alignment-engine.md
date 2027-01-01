@@ -123,7 +123,11 @@ no branch backward: the engine fast-forwards or detaches, never resets.
 7. the move itself runs only with a `Departure`, the proof that every commit
    the checkout holds stays reachable from a ref after the move.
    `Departure::of_move` backs a detached HEAD up first when the destination
-   does not reach it; `Departure` has no other constructor outside `cfg(test)`.
+   does not reach it; `Aligner::apply` mints one once `blocked` found nothing
+   in the way.
+
+`src/alignment/one_by_one.rs` has the move and what `sync`, `land` and `cherry-pick` align
+with, which put one member after the other in place.
 
 A verb whose writes are one plan applies nothing this way. `Stands` in
 `src/alignment/planned.rs` is one member as such a plan has it: it asks the `Aligner` for
@@ -168,8 +172,8 @@ the weave, once per verb.
 
 ## Pins
 
-- `Departure` is minted only in `src/alignment.rs` (and under `cfg(test)`), so
-  no other module moves a member off its attachment without the stray set having
+- `Departure` is minted only in `src/alignment.rs` and `src/alignment/one_by_one.rs`
+  (and under `cfg(test)`), so no other module moves a member off its attachment without the stray set having
   been read.
 - `branch::require_recorded` is the gate the verbs that align, lock, land or
   publish call before they change anything.

@@ -5,6 +5,7 @@
 //! lock say. The engine reads the refs and the workspace's own pointer state
 //! and nothing else; uncommitted edits only stop it from moving a checkout.
 
+pub(crate) mod one_by_one;
 pub(crate) mod planned;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1008,24 +1009,6 @@ pub struct Member<'a> {
     pub vcs: &'a dyn Vcs,
 }
 
-/// The member's branch, and its files, forward to `pin`.
-fn advance(
-    views: &crate::views::Views,
-    m: &Member<'_>,
-    pin: &ResolvedRevisionId,
-) -> anyhow::Result<()> {
-    views.bring_to(
-        m.vcs,
-        m.dir,
-        crate::vcs::BringTo::Advance {
-            to: pin.id().clone(),
-            warrant: crate::vcs::MoveWarrant::FastForward,
-        },
-        None,
-    )?;
-    Ok(())
-}
-
 pub(crate) fn reaches(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -1624,77 +1607,7 @@ pub enum Off {
     },
 }
 
-/// What aligning one member did.
-#[derive(Debug)]
-pub enum Applied {
-    Aligned {
-        moved_from: Option<String>,
-        facts: Vec<Fact>,
-        /// Lines that report the state the member was put in.
-        notes: Vec<Judged>,
-    },
-    /// Not moved; the lines say why and what the operator can run.
-    Left { judged: Vec<Judged> },
-}
-
 impl Aligner {
-    /// Put the member in its expected state when it may move there.
-    pub fn apply(
-        &self,
-        views: &crate::views::Views,
-        m: &Member<'_>,
-        plan: &Plan,
-        repo: &dyn std::fmt::Display,
-    ) -> anyhow::Result<Applied> {
-        self.refuse_stand_in(views, m, repo)?;
-        if views.at_rest(m.vcs, m.dir)?.is_none() {
-            views.finish_own_in(m.vcs, m.dir, crate::vcs::Operation::Switch)?;
-        }
-        let (facts, notes) = self.said_of(views, m, plan, repo)?;
-        if let Some(foreign) = Self::takes_in_from_another(m, plan, repo) {
-            return Ok(Applied::Left {
-                judged: vec![foreign],
-            });
-        }
-        if let Target::Branch {
-            found: Found::LocalGivenUpstream { upstream, .. },
-            name,
-            ..
-        } = &plan.target
-        {
-            views.store_write(m.vcs, m.dir, |store, seen| {
-                Ok((
-                    (),
-                    store.set_takes_in_from(name, seen.takes_in_from(name), Some(upstream))?,
-                ))
-            })?;
-        }
-        if self.is_aligned(views, m, plan)? {
-            self.finish_in_place(views, m, plan)?;
-            return Ok(Applied::Aligned {
-                moved_from: None,
-                facts,
-                notes,
-            });
-        }
-        let blocked = self.blocked(views, m, plan, repo)?;
-        if !blocked.is_empty() {
-            return Ok(Applied::Left { judged: blocked });
-        }
-        let off = self.standing_of(views, m, plan)?;
-        let departure = Departure(());
-        let moved_from = match &off {
-            Off::OnBranch { branch, .. } => self.is_unexplained(m, branch).then(|| branch.clone()),
-            _ => None,
-        };
-        self.move_to(views, m, plan, &departure)?;
-        Ok(Applied::Aligned {
-            moved_from,
-            facts,
-            notes,
-        })
-    }
-
     /// What there is to say of the member once it is where the plan puts it.
     pub(crate) fn said_of(
         &self,
@@ -1962,105 +1875,6 @@ impl Aligner {
             } => vec![not_on_declared_branch(views, m, repo, branch, at)?.judge(m.vcs)],
             _ => Vec::new(),
         })
-    }
-
-    fn finish_in_place(
-        &self,
-        views: &crate::views::Views,
-        m: &Member<'_>,
-        plan: &Plan,
-    ) -> anyhow::Result<()> {
-        if let Target::Branch {
-            fast_forward_to: Some(pin),
-            ..
-        } = &plan.target
-        {
-            if views.on(m.vcs, m.dir)?.attached().is_some() {
-                advance(views, m, pin)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn move_to(
-        &self,
-        views: &crate::views::Views,
-        m: &Member<'_>,
-        plan: &Plan,
-        departure: &Departure,
-    ) -> anyhow::Result<()> {
-        let head = views.on(m.vcs, m.dir)?;
-        match &plan.target {
-            Target::AsFound => {}
-            Target::Detached { at, .. } => match head {
-                On::Branch { tip: Some(_), .. } | On::Detached { .. } => {
-                    views.bring_to(
-                        m.vcs,
-                        m.dir,
-                        crate::vcs::BringTo::Detach {
-                            at: at.id().clone(),
-                            departure: *departure,
-                        },
-                        None,
-                    )?;
-                }
-                On::Branch { tip: None, .. } => {
-                    return Err(crate::untokened!(
-                        InternalInvariant,
-                        "{}: an unborn branch cannot be detached",
-                        m.path
-                    ))
-                }
-            },
-            Target::Branch {
-                name,
-                found,
-                fast_forward_to,
-            } => {
-                match found {
-                    Found::OnRemote { upstream, tip } => {
-                        let at = match &plan.pin {
-                            Pin::At(pin) if reaches(m.vcs, views, m.dir, pin, tip)? => pin.clone(),
-                            _ => tip.clone(),
-                        };
-                        views.store_write(m.vcs, m.dir, |store, _| {
-                            Ok((
-                                (),
-                                crate::vcs::create_branch(store, name, at.id(), Some(upstream))?,
-                            ))
-                        })?;
-                    }
-                    Found::Nowhere => {
-                        let Pin::At(pin) = &plan.pin else {
-                            return Ok(());
-                        };
-                        views.store_write(m.vcs, m.dir, |store, _| {
-                            Ok(((), crate::vcs::create_branch(store, name, pin.id(), None)?))
-                        })?;
-                    }
-                    _ => {}
-                }
-                let tip: ResolvedRevisionId = views
-                    .store(m.vcs, m.dir)?
-                    .branches
-                    .get(name)
-                    .map(|facts| facts.tip.clone().into())
-                    .ok_or_else(|| {
-                        crate::untokened!(
-                            InternalInvariant,
-                            "{}: branch {name} is absent after it was created",
-                            m.path
-                        )
-                    })?;
-                views.switch_to(m.vcs, m.dir, name, &tip, *departure)?;
-                if let Some(pin) = fast_forward_to {
-                    if views.on(m.vcs, m.dir)?.attached().is_some() {
-                        advance(views, m, pin)?;
-                    }
-                }
-            }
-        }
-        Ok(())
     }
 
     fn judge_off(

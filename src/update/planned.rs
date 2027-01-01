@@ -213,7 +213,9 @@ impl Updating<'_> {
             .flatten()
             .find_map(|lock| lock.get_entry(member));
         let says = |line: &str| outln!("{line}");
-        super::clone_member(verb, vcs, views, member, entry, &place, birth, &says)?;
+        crate::alignment::one_by_one::clone_member(
+            verb, vcs, views, member, entry, &place, birth, &says,
+        )?;
         let (role, recurse) = (entry.role, entry.recurse_submodules);
         let prefix = format!("rwv {verb}: ");
         crate::workweave::fetch_member_submodules(
@@ -290,7 +292,7 @@ impl Updating<'_> {
             has_submodules_follow: self.has_submodules_follow,
         };
         let mut report = Report::default();
-        let mut members = moving.judges_by(by, &onto, &mut report, lacks)?;
+        let mut members = moving.judges_by(views, by, &onto, &mut report, lacks)?;
         report.into_result()?;
         lacks.retain(|(member, ..)| !self.asked.contains(member));
         members.leave(stay, brought.has_come);

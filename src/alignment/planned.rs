@@ -11,7 +11,7 @@ use crate::plan::linked::{NewCheckout, On as PutOn};
 use crate::plan::snapshot::{checkout_named, Snapshot};
 use crate::plan::{Bytes, Commit, Content, Draft, HeadAt, Left, Otherwise, WhyNot};
 use crate::setter::{leads_to, takes_in_from};
-use crate::share::FilePlacement;
+use crate::share::{FilePlacement, SubmodulePopulation};
 use crate::tree_path::TreePath;
 use crate::uncommitted::{DriftReading, JudgedCheckout};
 use crate::vcs::{
@@ -499,6 +499,7 @@ impl Lacks {
             files: None,
             relink,
             branch: branch.cloned(),
+            submodules: SubmodulePopulation::default(),
         };
         came.makes.push((path, place, made));
         Ok(())
