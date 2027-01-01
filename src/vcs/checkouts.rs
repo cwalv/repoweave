@@ -352,13 +352,12 @@ pub trait ReadsCheckouts: Sync {
     /// there does for it, with whatever is in it.
     fn in_a_submodules_way(&self, at: &CheckoutAt, path: &TreePath) -> Option<String>;
 
-    /// How the submodule at `path`, which is recorded at the one of `sides`, stands
-    /// to being at the other.
+    /// How the submodule at `path` stands to being recorded at `to`.
     fn submodule_at(
         &self,
         at: &CheckoutAt,
         path: &TreePath,
-        sides: [Option<&Tracked>; 2],
+        to: Option<&Tracked>,
     ) -> Result<SubmoduleAt, VcsError>;
 }
 

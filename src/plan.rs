@@ -599,52 +599,52 @@ enum OfSubmodule<C> {
 
 /// What becomes of the submodule at `path` of what `it` changes. One that a person
 /// is at work in stays, and no plan relies on that, for it keeps no entry from
-/// moving.
+/// moving. Where a plan before this one brings it along, it's judged by where it stands
+/// till then, for it leaves that by both.
 fn submodule<C: LeadsTo>(
     asking: &Snapshot<'_>,
     it: &OfCheckout<C>,
     path: &TreePath,
-    sides: [Option<&Tracked>; 2],
+    to: Option<&Tracked>,
 ) -> Result<OfSubmodule<C>, Unread> {
     let Some(at) = folder_of(it, path) else {
         return Ok(OfSubmodule::Nothing);
     };
     let recorded = |id: &str| CommitId::parse(id).ok();
-    let (store, commit) = match (asking.is_brought_alone(&at), sides[1]) {
-        (Some(store), Some(to)) => (store.clone(), recorded(&to.id)),
-        _ => match asking.submodule_at(&it.at, path, sides) {
-            SubmoduleAt::Nothing => return Ok(OfSubmodule::Nothing),
-            SubmoduleAt::Apart(why) => {
-                return Ok(OfSubmodule::Stays(Some(why), Lacking::default()));
-            }
-            SubmoduleAt::Behind(it_is) => {
-                let stays = it_is.stays.map(|why| match it.bit {
-                    WriteBit::Writable => format!(
-                        "{why}\nUntil then git commit --all in {} records the commit it stands on",
-                        it.at
-                    ),
-                    WriteBit::ReadOnly => why,
+    let brought = asking.is_brought_alone(&at).zip(to);
+    let (store, commit) = match (asking.submodule_at(&it.at, path, to), brought) {
+        (SubmoduleAt::Behind(it_is), _) => {
+            let stays = it_is.stays.map(|why| match it.bit {
+                WriteBit::Writable => format!(
+                    "{why}\nUntil then git commit --all in {} records the commit it stands on",
+                    it.at
+                ),
+                WriteBit::ReadOnly => why,
+            });
+            let mut lacking = Lacking::default();
+            if let Some(lacks) = it_is.lacks {
+                let of = match lacks.is_there {
+                    true => &mut lacking.to_bring,
+                    false => &mut lacking.to_fetch,
+                };
+                of.push(ToBring {
+                    at: at.clone(),
+                    store: it_is.store.clone(),
+                    commit: it_is.commit.clone(),
+                    from: lacks.from,
+                    follows: !lacks.is_kept,
                 });
-                let mut lacking = Lacking::default();
-                if let Some(lacks) = it_is.lacks {
-                    let of = match lacks.is_there {
-                        true => &mut lacking.to_bring,
-                        false => &mut lacking.to_fetch,
-                    };
-                    of.push(ToBring {
-                        at: at.clone(),
-                        store: it_is.store.clone(),
-                        commit: it_is.commit.clone(),
-                        from: lacks.from,
-                        follows: !lacks.is_kept,
-                    });
-                }
-                if stays.is_some() || lacking != Lacking::default() {
-                    return Ok(OfSubmodule::Stays(stays, lacking));
-                }
-                (it_is.store, Some(it_is.commit))
             }
-        },
+            if stays.is_some() || lacking != Lacking::default() {
+                return Ok(OfSubmodule::Stays(stays, lacking));
+            }
+            (it_is.store, Some(it_is.commit))
+        }
+        (_, Some((store, to))) => (store.clone(), recorded(&to.id)),
+        (SubmoduleAt::Nothing, None) => return Ok(OfSubmodule::Nothing),
+        (SubmoduleAt::Apart(why), None) => {
+            return Ok(OfSubmodule::Stays(Some(why), Lacking::default()));
+        }
     };
     let Some(to) = commit.and_then(|commit| C::of(Commit::There(commit))) else {
         return Ok(OfSubmodule::Nothing);
@@ -699,14 +699,14 @@ fn with_submodules<C: LeadsTo>(
         let mut come = Vec::new();
         if let Change::Checkout(it) = &changes[next] {
             for (path, sides) in &*it.paths {
-                let [Place::Submodule(from), Place::Submodule(to)] = sides else {
+                let [Place::Submodule(_), Place::Submodule(to)] = sides else {
                     continue;
                 };
                 if folder_of(it, path).is_none_or(|at| given.contains(&at)) {
                     continue;
                 }
-                let sides = [from.as_ref(), to.as_ref()];
-                if let OfSubmodule::Comes(brought) = submodule(asking, it, path, sides)? {
+                let comes = submodule(asking, it, path, to.as_ref())?;
+                if let OfSubmodule::Comes(brought) = comes {
                     given.insert(brought.at.clone());
                     come.push(Change::Checkout(brought));
                 }
@@ -724,23 +724,29 @@ fn left_beside<C: LeadsTo>(
     weave: &Snapshot<'_>,
     changes: &[Change<C>],
 ) -> Result<(Vec<Left>, Lacking), Unread> {
-    let given = checkouts_in(changes);
+    let comes_to = |at: &CheckoutAt, to: &Tracked| {
+        changes.iter().any(|change| match change {
+            Change::Checkout(it) => {
+                let commit = CommitId::parse(&to.id).ok();
+                let commit = commit.and_then(|commit| C::of(Commit::There(commit)));
+                it.at == *at && commit.as_ref() == Some(&it.head.to.commit)
+            }
+            _ => false,
+        })
+    };
     let (mut left, mut lacking) = (Vec::new(), Lacking::default());
     for change in changes {
         let Change::Checkout(it) = change else {
             continue;
         };
-        for (path, [from, to]) in &*it.paths {
+        for (path, [_, to]) in &*it.paths {
             let why = match (to, path.on_disk()) {
                 (Place::Submodule(to), _) => {
-                    if folder_of(it, path).is_some_and(|at| given.contains(&at)) {
+                    let at = folder_of(it, path).zip(to.as_ref());
+                    if at.is_some_and(|(at, to)| comes_to(&at, to)) {
                         continue;
                     }
-                    let from = match from {
-                        Place::Submodule(from) => from.as_ref(),
-                        _ => None,
-                    };
-                    match submodule(weave, it, path, [from, to.as_ref()])? {
+                    match submodule(weave, it, path, to.as_ref())? {
                         OfSubmodule::Nothing | OfSubmodule::Comes(_) => None,
                         OfSubmodule::Stays(why, lacks) => {
                             lacking.to_bring.extend(lacks.to_bring);

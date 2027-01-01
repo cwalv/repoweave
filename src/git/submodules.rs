@@ -182,17 +182,12 @@ pub(super) fn is_to_be_updated(workspace: &Path, path: &TreePath) -> Result<bool
     Ok(update.as_deref() != Some("none"))
 }
 
-/// The submodule checked out at `dest`, which was recorded at `was`, beside
-/// `commit`. The one it was recorded at needs no other name.
-pub(super) fn behind(
-    dest: &Path,
-    was: Option<&str>,
-    commit: CommitId,
-) -> Result<Option<SubmoduleBehind>, VcsError> {
-    let Some(mut standing) = standing(dest, &commit)? else {
+/// The submodule checked out at `dest`, beside `commit`. That its member records the one
+/// it stands at is no name for that: once it has moved, its store may drop it.
+pub(super) fn behind(dest: &Path, commit: CommitId) -> Result<Option<SubmoduleBehind>, VcsError> {
+    let Some(standing) = standing(dest, &commit)? else {
         return Ok(None);
     };
-    standing.is_named |= was == Some(standing.at.as_str());
     let store = open_store(dest)?.shared_dir().to_path_buf();
     let copy = canonical_copy_of(&topology::of(dest)?.git_dir);
     let from = copy.filter(|copy| copy.is_dir());

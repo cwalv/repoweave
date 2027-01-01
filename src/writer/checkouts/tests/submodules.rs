@@ -5,6 +5,7 @@
 #[cfg(test)]
 mod tests {
     use super::super::*;
+    use crate::plan::linked::On;
     use crate::plan::{snapshot, HeadAt, ToBring};
     use crate::whose::change::StoreAt;
     use crate::writer::on_disk::sample::copy;
@@ -718,22 +719,122 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_submodule_comes_along_from_a_commit_that_only_its_member_records() {
-        let (_dir, weave) = made();
-        let commits = source(&weave);
-        let (at, to) = moves(&weave, Some(&commits[1]), Some(&commits[0]));
+    /// "b" with its submodule at a commit that was never pushed and that only "b" records,
+    /// and a commit of "b" that has it at `to` of the source's.
+    fn at_a_lone_commit(weave: &Weave, to: usize) -> (CheckoutAt, CommitId, [String; 3], String) {
+        let commits = source(weave);
+        let (at, _) = moves(weave, Some(&commits[0]), Some(&commits[0]));
         check_out(&at.0);
+        let lone = commits_in(&at.0.join(FOLDER));
+        let (at, to) = moves(weave, Some(&lone), Some(&commits[to]));
+        (at, to, commits, lone)
+    }
+
+    /// Also once git has thrown out all that nothing leads to.
+    fn stays_at_the_lone_one(at: &CheckoutAt, lone: &str, left: &[String]) {
         let sub = at.0.join(FOLDER);
-        let refs = git(&sub, &["for-each-ref", "--format=delete %(refname)"]);
-        for line in refs.lines() {
-            let name = line.strip_prefix("delete ").unwrap();
-            git(&sub, &["update-ref", "--no-deref", "-d", name]);
+        assert_eq!(head(&sub), lone, "{left:?}");
+        let names_it = format!("branch <branch> {lone}");
+        assert!(left.len() == 1 && left[0].contains(&names_it), "{left:?}");
+        git(&sub, &["reflog", "expire", "--expire=now", "--all"]);
+        git(&sub, &["gc", "-q", "--prune=now"]);
+        git(&sub, &["cat-file", "-e", lone]);
+    }
+
+    fn write_it(weave: &Weave, plan: &Plan) -> Vec<String> {
+        let went = weave.writer().write(plan, &weave.typed("write"));
+        went.this.unwrap();
+        went.left.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn a_submodule_stays_at_a_commit_that_only_its_member_records_until_it_has_a_name() {
+        for switches in [false, true] {
+            let (_dir, weave) = made();
+            let (at, to, commits, lone) = at_a_lone_commit(&weave, 1);
+            git(&at.0, &["branch", "other", to.as_str()]);
+            let other = BranchAt {
+                store: weave.store("b"),
+                branch: RawRefName::new("other"),
+            };
+            let plan = |from: BranchAt, to: CommitId| {
+                weave.plan(|draft| match switches {
+                    true => {
+                        let on = On::Standing(other.clone());
+                        draft.switches(at.clone(), from.clone(), on, WriteBit::Writable);
+                    }
+                    false => {
+                        let (from, to) = (from.clone(), to.clone());
+                        draft.brings(at.clone(), from, to, WriteBit::Writable, &[]);
+                    }
+                })
+            };
+            let left = write_it(&weave, &plan(main_of_b(&weave), to.clone()));
+            assert_eq!(head(&at.0), to.as_str());
+            stays_at_the_lone_one(&at, &lone, &left);
+            assert_eq!(undone(&weave), Vec::<String>::new());
+            assert_eq!(status(&at.0), "");
+
+            git(&at.0.join(FOLDER), &["branch", "kept", &lone]);
+            let left = write_it(&weave, &plan(main_of_b(&weave), to));
+            assert_eq!(left, Vec::<String>::new());
+            assert_eq!(head(&at.0.join(FOLDER)), commits[1]);
+            assert_eq!(undone(&weave), Vec::<String>::new());
+            assert_eq!(head(&at.0.join(FOLDER)), lone);
         }
+    }
+
+    #[test]
+    fn an_undo_leaves_a_submodule_at_a_commit_that_only_its_member_records() {
+        let (_dir, weave) = made();
+        let (at, _, commits, lone) = at_a_lone_commit(&weave, 1);
+        git(&at.0.join(FOLDER), &["checkout", "-q", &commits[1]]);
+        let (at, to) = moves(&weave, Some(&commits[1]), Some(&lone));
         brought(&weave, &at, &to);
-        assert_eq!(head(&sub), commits[0]);
-        assert_eq!(undone(&weave), Vec::<String>::new());
-        assert_eq!(head(&sub), commits[1]);
+        assert_eq!(head(&at.0.join(FOLDER)), lone);
+        let left = undone(&weave);
+        assert_ne!(head(&at.0), to.as_str());
+        stays_at_the_lone_one(&at, &lone, &left);
+    }
+
+    /// Each of the two alone would take it on, the first to one built on it.
+    #[test]
+    fn a_submodule_is_moved_off_a_commit_without_a_name_by_no_plan_that_follows_another() {
+        let (_dir, weave) = made();
+        let (at, _, commits, lone) = at_a_lone_commit(&weave, 1);
+        let sub = at.0.join(FOLDER);
+        git(&sub, &["commit", "-q", "--allow-empty", "-m", "on it"]);
+        let on_it = head(&sub);
+        git(&sub, &["checkout", "-q", &lone]);
+        let then = head(&at.0);
+        let first = commit(&at.0, Some(&on_it), &[("f", b"two")]);
+        let last = commit(&at.0, Some(&commits[1]), &[("f", b"three")]);
+        git(&at.0, &["reset", "-q", "--hard", &then]);
+        assert_eq!((head(&at.0), status(&at.0)), (then, String::new()));
+        let now = weave.writer().snapshot();
+        let Planned::Plan(one) = plan_to(&weave, &at, &first) else {
+            panic!("no plan");
+        };
+        assert_eq!(left_of(&one), Vec::<String>::new());
+        let next = planned_after(&now.after(&one), &|_, mut draft| {
+            let (at, to) = (at.clone(), last.clone());
+            draft.brings(at, main_of_b(&weave), to, WriteBit::Writable, &[]);
+            Ok(Planned::Plan(draft))
+        });
+        let Ok(Planned::Plan(next)) = next else {
+            panic!("{next:?}");
+        };
+        let Ok(Planned::Plan(both)) = one.and(&now, next) else {
+            panic!("no plan");
+        };
+        let left = write_it(&weave, &both);
+        assert_eq!(head(&at.0), last.as_str());
+        assert_eq!(head(&sub), on_it, "{left:?}");
+        assert!(
+            left.len() == 1 && left[0].contains("copy holds"),
+            "{left:?}"
+        );
+        git(&sub, &["merge-base", "--is-ancestor", &lone, "HEAD"]);
     }
 
     #[test]

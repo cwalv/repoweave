@@ -365,7 +365,7 @@ impl ReadsCheckouts for GitVcs {
         &self,
         at: &CheckoutAt,
         path: &TreePath,
-        [from, to]: [Option<&Tracked>; 2],
+        to: Option<&Tracked>,
     ) -> Result<SubmoduleAt, VcsError> {
         let Ok(folder) = path.on_disk() else {
             return Ok(SubmoduleAt::Nothing);
@@ -389,8 +389,7 @@ impl ReadsCheckouts for GitVcs {
         if !submodules::is_to_be_updated(&at.0, path)? {
             return Ok(SubmoduleAt::Nothing);
         }
-        let was = from.map(|from| from.id.as_str());
-        submodules::behind(&folder, was, commit)
+        submodules::behind(&folder, commit)
             .map(|it| it.map_or(SubmoduleAt::Nothing, SubmoduleAt::Behind))
     }
 }

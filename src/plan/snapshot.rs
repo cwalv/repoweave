@@ -208,9 +208,6 @@ pub(super) type Moved = Result<BTreeMap<TreePath, [Place; 2]>, String>;
 /// The places a checkout was asked about, and what was answered.
 type StoodAs = (Places, Result<Stand, String>);
 
-/// What a submodule was recorded at, and is to be.
-type SubmoduleSides = [Option<Tracked>; 2];
-
 type OnBranches = Result<Vec<(CheckoutAt, Result<Vec<RawRefName>, String>)>, String>;
 
 /// What is done with an answer that was read beside others.
@@ -231,7 +228,7 @@ struct Read {
     linked: BTreeMap<(CheckoutAt, StoreAt, BTreeSet<String>), Result<AtCheckout, String>>,
     kept: BTreeMap<CheckoutAt, Result<Option<String>, String>>,
     midst: BTreeMap<(CheckoutAt, Looks), Result<Midst, String>>,
-    submodules: BTreeMap<(CheckoutAt, TreePath), (SubmoduleSides, SubmoduleAt)>,
+    submodules: BTreeMap<(CheckoutAt, TreePath), (Option<Tracked>, SubmoduleAt)>,
     /// What the plans before bring paths to.
     brought: BTreeMap<CheckoutAt, Places>,
 }
@@ -1046,25 +1043,27 @@ impl<'w> Snapshot<'w> {
         Some(WhyUnread::CouldNotRead(why.to_owned()))
     }
 
-    /// How the submodule at `path` stands to being recorded at the second of `sides`.
-    /// It isn't noted as asked.
+    /// How the submodule at `path` stands to being recorded at `to`. It isn't noted as asked.
     pub(super) fn submodule_at(
         &self,
         at: &CheckoutAt,
         path: &TreePath,
-        sides: [Option<&Tracked>; 2],
+        to: Option<&Tracked>,
     ) -> SubmoduleAt {
         let of = (at.clone(), path.clone());
-        let is = sides.map(Option::<&Tracked>::cloned);
         let mut read = self.read.borrow_mut();
-        if let Some((_, known)) = read.submodules.get(&of).filter(|known| known.0 == is) {
+        if let Some((_, known)) = read
+            .submodules
+            .get(&of)
+            .filter(|known| known.0.as_ref() == to)
+        {
             return known.clone();
         }
-        let stands = self.sources.files.submodule_at(at, path, sides);
+        let stands = self.sources.files.submodule_at(at, path, to);
         let stands = stands.unwrap_or_else(|e| {
             SubmoduleAt::Apart(format!("where the submodule stands can't be read: {e:#}"))
         });
-        read.submodules.insert(of, (is, stands.clone()));
+        read.submodules.insert(of, (to.cloned(), stands.clone()));
         stands
     }
 
