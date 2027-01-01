@@ -610,6 +610,7 @@ pub(super) mod tests {
         assert_eq!(stand, all);
     }
 
+    #[cfg(unix)]
     #[test]
     fn whoever_ends_a_killed_run_tells_the_one_restore_point_it_made_or_was_to_make() {
         let moments = [
@@ -680,6 +681,7 @@ pub(super) mod tests {
         assert_eq!(points(&weave), told[0].1);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_run_owes_nothing_to_a_store_that_is_gone_since() {
         let (_dir, weave) = made();
