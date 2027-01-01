@@ -218,13 +218,7 @@ In a workweave, `rwv sync` removes the workweave's own checkout of a member the 
 
 ## If a delete or a retire was cut short
 
-A `rwv workweave delete`, or `rwv land --retire`, killed partway leaves the workweave half removed. `rwv doctor` reports it as [`workweave-tree-integrity` `unfinished-delete`](../reference/doctor-findings.md#unfinished-delete), and a tree the removal had already moved aside as [`abandoned-trash`](../reference/doctor-findings.md#abandoned-trash). Each finding names its repair, and `rwv doctor --fix` runs both: it finishes the delete the finding names (`rwv workweave delete payments --project web-app`) and empties the trash.
-
-```bash
-rwv doctor --fix
-```
-
-The delete refuses, as it always does, where anything unlanded is at stake, and its refusal names what to do.
+A `rwv workweave delete`, or the removal at the end of `rwv land --retire`, that is killed leaves the workweave whole or gone. The next `rwv` command that writes in that weave ends what was begun and says so. Where the workweave still stands, run the delete again, or `rwv land --continue` in it.
 
 ## If the workweave is left
 

@@ -392,8 +392,8 @@ nothing of it goes then. Push the commits to their remote, or merge them somewhe
 survives; take back edits set aside and commit them; then run the line again. Work that is
 genuinely unwanted is deleted with the VCS, or let go whole with `--discard-unpublished`,
 which lists what went and keeps no restore point of it. A repository that does not read goes
-by no flag: mend it or move it out. A directory that is only closed to its owner is opened and
-listed; another user's refuses as [`unremovable-entries`](#unremovable-entries). A `rwv
+by no flag: mend it or move it out. A directory that cannot be
+listed refuses as [`unremovable-entries`](#unremovable-entries). A `rwv
 land --retire` this stands in the way of lands, leaves the workweave in place and prints
 the `rwv workweave delete` line that goes on.
 
@@ -1345,16 +1345,17 @@ asking, save for a repository in them that holds what no remote is confirmed to 
 **Condition.** A workweave being removed, by `rwv workweave delete` or by
 `rwv land --retire`, holds a directory another user owns that denies this one
 the read, write or search access emptying it needs: a cache a container
-wrote as root, say. A checkout being removed by itself, by `rwv member remove
+wrote as root, say. Or it holds one of yours that is closed to you too (mode
+`000`). A checkout being removed by itself, by `rwv member remove
 --delete` or a prune, refuses the same over one that it cannot list.
 
-**Why.** Removal is checked before anything is taken apart. A removal that
-stopped partway would leave a directory with its checkouts and marker gone and
-the rest still there, which no verb addresses. A read-only directory this user
-owns is not refused: rwv grants itself the access and removes it, since the
-tree is going anyway.
+**Why.** Removal is checked before anything is taken apart. Nobody can say what
+a directory holds that cannot be listed, and it may be something you would be
+asked about. A directory of yours that is only read-only is not refused: it is
+listed and judged, and goes.
 
-**Exits.** Remove the named directories, or give them to this user, then run
+**Exits.** For a directory of your own, run the `chmod` line printed. Remove
+another user's directories, or give them to this user. Then run
 the command the refusal names: `rwv workweave delete <name>` or `rwv member
 remove <repo> --delete` again.
 

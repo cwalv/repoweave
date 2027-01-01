@@ -46,6 +46,8 @@ Examples in the current tree:
   keep what they consent to losing as a restore point first (rule 3). A branch of the
   workweave that has not landed is not deleted at all: the deletion rule keeps
   it, and `--discard-unlanded` is the override that backs it up and deletes it.
+  All of it goes in one step, or none of it, and what somebody saves there meanwhile
+  stays.
 - `rwv land --retire` applies the same checks and the same rule, with no
   override. What a commit would settle refuses before the landing; over anything else the
   landing is done and the workweave is left, with status 3.

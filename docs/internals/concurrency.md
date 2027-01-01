@@ -262,7 +262,7 @@ Other rwv verbs respect a live claim (`refuse_moving_claimed` in
 opens, and each member branch its alignment would switch a member onto:
 `Aligner::refuse_claimed` in `src/alignment.rs`, which a verb judging a move
 it has not begun calls; an op's own alignment under its claim does not), `rwv branch delete` and `rwv workweave delete` (through
-`deletion::Rule::open`), `rwv branch rename` (both names), `rwv branch
+`deletion::Rule::over`), `rwv branch rename` (both names), `rwv branch
 set-mode`, `rwv member set-branch` (the project branch it commits to and the
 member branch it re-points), `rwv push` (each branch it publishes) and the
 refs `rwv update --remote` moves or settles each check, before they write,

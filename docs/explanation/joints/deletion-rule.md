@@ -117,7 +117,8 @@ changes, a detached HEAD holding commits no branch reaches, a checkout somebody 
 anything that does not read.
 It also refuses when the workweave's marker, the project clone's index and its project
 checkout's link to that clone disagree, restoring nothing and naming `rwv doctor --fix`.
-Then it removes the workweave and applies the rule to its branch when that is a feature.
+Then the workweave and the branches the rule gives up, where its branch is a feature, go in
+one step.
 This covers every checkout under the workweave, one no manifest names included. What goes
 and is kept nowhere, the ignored files in a checkout first, is counted and named.
 A workweave whose recorded directory is gone is a full deletion as well: the

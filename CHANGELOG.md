@@ -79,7 +79,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv member add --new`: where a clone of another remote stands in the new member's place.
 - `rwv member place`: over a clone that is a link or that git is at work in, one that borrows objects from a relative path, and one with a `git worktree` that has a submodule.
 - `rwv init --adopt-project-repo`: over a repository without a commit; the output prints the line that makes one.
-- `rwv workweave delete`, and `rwv land --retire` before or after it lands: over an edit hidden from git, a checkout locked with `git worktree lock`, a member's folder without its `.git`, something that can't be read, and a clone or submodule whose commits may be the last copy.
+- `rwv workweave delete`, and `rwv land --retire` before or after it lands: over an edit hidden from git, a checkout locked with `git worktree lock`, a member's folder without its `.git`, something that can't be read, a folder you can't list, a clone, a link or another clone's checkout in a member's place, and a clone or submodule whose commits may be the last copy.
 - `rwv workweave create --dir`: over a workweave that lost its marker and lacks a member too.
 - `rwv workweave create` on another branch than before: where the clone's record of a deleted checkout in its place holds a stopped operation or does not read.
 - `rwv doctor --fix --forget-gone-workspace`: over a record locked with `git worktree lock`, one that does not read, and one with commits only a submodule of it has.
@@ -1072,6 +1072,30 @@ The submodule now has the remote-tracking branches the primary has fetched, and 
 others. `git switch <branch>` there no longer finds a branch that only the primary has;
 `git switch --detach <commit>` still reaches its commits.
 
+### Changed: a workweave goes whole or not at all, and a file you save meanwhile isn't lost
+
+`rwv workweave delete`, and the removal at the end of `rwv land --retire`, took the checkouts
+away one after the other, then the rest, then the branches. Ctrl-C or a kill in between left
+half a workweave. Now all of it goes in one step, with its index entry, the branches that
+landed and the record: a kill leaves it whole, or the next `rwv` command that writes there
+ends it and says so.
+
+- What you save in it while it runs stays. Saved before anything went, it's judged like
+  everything else. Later, the checkout or folder it's in stays where it is and is named under
+  `left:`, with exit 3. That folder is no workweave any more; what is in it is yours. With
+  `--discard-unpublished` or `--discard-unrecognized`, which discard for good, the delete
+  stops where something changed while it ran, and prints the line again.
+- A refused delete has changed nothing, not even the mode of a folder.
+- A workweave made from this one gets its new parent in the same step.
+- A branch at a remote goes after the one here, not before it, as with `rwv branch delete`.
+- A file at the workweave's root is no longer read to be deleted, so a dump of many GB goes at
+  once; a pipe and a socket go too.
+- No `.rwv-trash` is made beside your workweaves any more.
+- `--json` has `left`, a line for each thing that came or changed meanwhile and stays.
+- `rwv doctor` has no `unfinished-delete` any more. A workweave that an earlier release left
+  half deleted shows as `project-checkout-gone` or with members missing: run `rwv workweave
+  delete` on it again, with `--discard-uncommitted` where it asks about a missing folder.
+
 ### Changed: `rwv workweave delete` and `rwv land --retire` ask about more, and about less
 
 Both now judge everything in the workweave in one go before they change anything, and
@@ -1090,8 +1114,11 @@ say what they found and the line that leads on. A refused delete leaves no trace
 - Over a repository with work in it in a folder at the workweave's root, one declared
   `disposable` or generated (`target/`) too. A full clone that no `rwv.toml` names is an
   entry nothing declares.
-- Over work in a clone or a checkout of another clone that stands in a member's place,
-  whatever flags you give: move it out.
+- Over a clone, a checkout of another clone or a link that stands in a member's place,
+  whatever is in it and whatever flags you give: move it out. An untouched clone and a clean
+  checkout went. One refusal names what to move and the line that ends the delete then.
+- Over a folder you can't list (mode 000), with the `chmod` line that opens it: it was
+  opened and its files went. A folder that is only read-only goes as before.
 - Over the last copy of a branch in the submodule of a workweave made before this release,
   where it stands as `origin/<branch>`. A branch you had deleted or amended in the primary
   went without a word with the workweave. What the primary's submodule still has is not
@@ -1115,8 +1142,7 @@ say what they found and the line that leads on. A refused delete leaves no trace
 
 - Over a `Cargo.lock`, or another file rwv or an integration generated, that a build
   changed. Yours is kept as a restore point, and `rwv restore-point prune` clears it away.
-- Over a link in a checkout's place or at the root. The link goes, named with where it led;
-  what it leads to stays.
+- Over a link at the root. The link goes, named with where it led; what it leads to stays.
 - Over a file or folder at the root that the `copy` list had copied, that you never changed,
   when its original changed since. In a workweave made before the upgrade it still asks.
 - Over a branch that others land into, or that another checkout is on: the branch stays and
@@ -1127,7 +1153,8 @@ say what they found and the line that leads on. A refused delete leaves no trace
 
 **They say what goes and is kept nowhere:** how many ignored files went with each checkout
 and the first few, single files such as `.env` before folders; every repository that went
-with a checkout, the commits in it that only its log still named, and tags of its own; the hooks and settings a clone was set up with; a link you had made lead
+with a checkout, the commits in it that only its log still named, and tags of its own; the hooks and settings a clone was set up with; what git was told for one
+checkout alone (`git config --worktree`); a link you had made lead
 elsewhere. Commits that only a bisect or a tool's refs in one checkout held are kept as a
 restore point. Beside edits and commits that were kept stands the command that brings them
 back.

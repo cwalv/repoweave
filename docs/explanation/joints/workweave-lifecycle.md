@@ -174,11 +174,10 @@ the recorded one leaves the branches unlanded as far as the rule can see.
 ### What retire deletes
 
 On success, retire deletes the workweave as `rwv workweave delete`
-does without its `--discard-*` overrides:
+does without its `--discard-*` overrides, all in one step:
 
-- Every member-repo worktree is removed (`git worktree remove`), whatever
+- Every member-repo worktree is removed with its registration, whatever
   its role.
-- Stale `.git/worktrees/` entries are pruned.
 - Each branch of the workweave (`{project}--{name}`) that the deletion rule
   finds landed is deleted, in the project repo and in each member that holds
   one.

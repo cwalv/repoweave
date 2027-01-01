@@ -99,7 +99,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `dangling-parent`, `unregistered-workweave`, `stale-registry-entry` | Warning | Auto-fixable |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `parent-chain-anomaly`, `unregistered-dir`, `foreign-primary`, `foreign-primary-other-workspace`, `unreadable-marker`, `misnamed-dir`, `nested-workweave-dir` | Warning | Report-only |
 | [`workweave-tree-integrity`](#workweave-tree-integrity) / `duplicate-name` | Warning | Report-only |
-| [`workweave-tree-integrity`](#workweave-tree-integrity) / `unfinished-delete`, `project-checkout-gone` | Warning | Auto-fixable |
+| [`workweave-tree-integrity`](#workweave-tree-integrity) / `project-checkout-gone` | Warning | Auto-fixable |
 | [`workweave-drift`](#workweave-drift) / `missing`, `dangling-link` | Error | Auto-fixable |
 | [`workweave-drift`](#workweave-drift) / `missing-unfetched`, `link-in-place` | Error | Report-only |
 | [`workweave-drift`](#workweave-drift) / `dangling-link-unfetched` | Error | Report-only by default (`--abandon-lost-pins`) |
@@ -1124,25 +1124,10 @@ name, rename it to the `<project>--<name>` you intend, or remove the
 directory. Never auto-fixed: a directory rename under live checkouts is not
 rwv's to perform, and in the unrecoverable case the target is not derivable.
 
-#### `unfinished-delete`
-
-**Warning. Auto-fixable.** A registered workweave whose project checkout is
-gone: a `rwv workweave delete`, or a landing run with `--retire`, was cut short
-after it removed the workweave's checkouts and before the workweave itself was
-gone. The note it wrote before it removed anything says so; without one it is
-[`project-checkout-gone`](#project-checkout-gone). Its marker and its index entry still name it. A workweave an operation is
-stopped in is not reported: that operation's own `--continue` or `rwv abort`
-ends it, and `op-stopped` names them.
-
-**What to do:** `rwv workweave delete <name> --project <project>` finishes it,
-and `rwv doctor --fix` runs that delete. The delete refuses, as it always does,
-where anything unlanded is at stake, and its refusal names what to do.
-
 #### `project-checkout-gone`
 
 **Warning. Auto-fixable.** A registered workweave whose project checkout, `projects/<project>`
-in it, is gone though no delete of the workweave began: rwv notes one in the workweave
-before it removes anything. Somebody deleted that directory. The members' checkouts and
+in it, is gone. Somebody deleted that directory. The members' checkouts and
 every other file stand, and the project's repository still records which commit and branch
 the checkout was on and what was staged there. Until the checkout is back, the verbs that
 read the project's `rwv.toml` there fail.
@@ -1556,10 +1541,11 @@ In `--json`, `linked_checkouts` lists those checkouts, and `link` is that link o
 `null`.
 
 **As a refusal.** `rwv workweave delete` refuses with this token when a full
-clone in a member's place holds what nothing else does: an edit, a commit no
-remote is confirmed to have, or a checkout linked to it, which
-deleting it would orphan. No flag waives it: move the clone out of the workweave, then run
-the delete again. This entry is the one `rwv explain standalone-in-workweave`
+clone, a checkout of another clone or a link stands in a member's place, whatever
+is in it. No flag waives it: move it out of the workweave, then run the line the
+refusal prints. It carries `--discard-uncommitted`, since the member's own
+checkout is missing then, and keeps what the member's clone still has of it as a
+restore point. This entry is the one `rwv explain standalone-in-workweave`
 serves.
 
 #### `disconnected-weave-clone`
