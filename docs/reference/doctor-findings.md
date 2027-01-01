@@ -2355,13 +2355,13 @@ A create or remove of a checkout linked to a store stopped part way, killed or f
 
 **Error. Report-only.** A create or remove of a checkout that a step of an operation began stopped part way: rwv was killed, or the VCS failed, in the middle of it. Its marker names the operation, and the finding names it and the workspace that holds its record.
 
-**What to do:** that operation's own `--continue` or `rwv abort`, run in the workspace the finding names. Each first finishes the write by the per-path rule, keeping first as a restore point it names whatever was written there since; an abort then makes again any checkout the operation removed. `rwv doctor --fix` leaves it, from any workspace.
+**What to do:** that operation's own `--continue` or `rwv abort`, run in the workspace the finding names. Each first finishes the write by the per-path rule, keeping first as a restore point it names whatever was written there since; an abort then makes again any checkout the operation removed. `rwv doctor --fix` leaves it, from any workspace. Where no workspace holds that record any more, it reads as the create or remove of no operation.
 
 #### `remove-in-an-operation`
 
 **Error. Report-only.** A create or remove of a checkout that a step of an operation began stopped part way: rwv was killed, or the VCS failed, in the middle of it. Its marker names the operation, and the finding names it and the workspace that holds its record.
 
-**What to do:** that operation's own `--continue` or `rwv abort`, run in the workspace the finding names. Each first finishes the write by the per-path rule, keeping first as a restore point it names whatever was written there since; an abort then makes again any checkout the operation removed. `rwv doctor --fix` leaves it, from any workspace.
+**What to do:** that operation's own `--continue` or `rwv abort`, run in the workspace the finding names. Each first finishes the write by the per-path rule, keeping first as a restore point it names whatever was written there since; an abort then makes again any checkout the operation removed. `rwv doctor --fix` leaves it, from any workspace. Where no workspace holds that record any more, it reads as the create or remove of no operation.
 
 ### `cargo-version-skew`
 

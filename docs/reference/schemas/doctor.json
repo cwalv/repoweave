@@ -220,14 +220,14 @@
       "description": "Whose write a kill or a failed step cut short in a checkout.",
       "oneOf": [
         {
-          "description": "No operation's: the verb that makes writes of its kind there finishes it, and `--fix --abandon-interrupted` ends it.",
+          "description": "No operation's, or one's whose record is gone: `--fix --abandon-interrupted` ends it, and one no operation made is finished by the verb that makes writes of its kind there.",
           "type": "string",
           "enum": [
             "keyless"
           ]
         },
         {
-          "description": "A step of an operation: only that operation's `--continue` or `rwv abort` finishes it.",
+          "description": "A step of an operation whose record stands or may stand: only that operation's `--continue` or `rwv abort` finishes it.",
           "type": "string",
           "enum": [
             "in-an-operation"
@@ -773,7 +773,7 @@
       ],
       "properties": {
         "held_in": {
-          "description": "The workspace that holds its record; absent where none does.",
+          "description": "The workspace that holds its record; absent where none is known to.",
           "anyOf": [
             {
               "$ref": "#/definitions/WirePath"
@@ -785,6 +785,13 @@
         },
         "id": {
           "type": "string"
+        },
+        "unread": {
+          "description": "The line to run first, where its record, or a workspace that may hold it, cannot be read. With neither this nor `held_in`, the operation is gone.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "verb": {
           "$ref": "#/definitions/OpVerb"
