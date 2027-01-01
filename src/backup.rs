@@ -123,6 +123,8 @@ pub enum LeftWhyOutput {
     Submodule,
     /// A repository of its own stands in the file's place.
     RepositoryThere,
+    /// An ignored file stands there that the restore does not name.
+    Ignored,
 }
 
 impl From<crate::vcs::LeftWhy> for LeftWhyOutput {
@@ -132,6 +134,7 @@ impl From<crate::vcs::LeftWhy> for LeftWhyOutput {
             LeftWhy::NotCompared => Self::NotCompared,
             LeftWhy::Submodule => Self::Submodule,
             LeftWhy::RepositoryThere => Self::RepositoryThere,
+            LeftWhy::Ignored => Self::Ignored,
         }
     }
 }

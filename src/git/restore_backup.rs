@@ -914,7 +914,21 @@ pub(super) fn to_restore(
         may_change.retain(|path| is_named(named, path));
     }
     let [ignored, hidden] = passed_over(dir, &may_change)?;
-    let standing = whole_state::snapshot_with(dir, &ignored, &hidden)?;
+    let asked = match what {
+        BackupRestore::Paths {
+            paths: Some(asked), ..
+        } => &asked[..],
+        _ => &[],
+    };
+    let writes_any_file = match what {
+        BackupRestore::Paths { version, .. } => *version == Version::Working,
+        BackupRestore::Whole => true,
+    };
+    let (unasked, kept): (Vec<_>, Vec<_>) = ignored
+        .iter()
+        .cloned()
+        .partition(|path| writes_any_file && !is_named(asked, path) && b.files.contains_key(path));
+    let standing = whole_state::snapshot_with(dir, &kept, &hidden)?;
     let mut now = state_of_snapshot(dir, &standing)?;
     let mut named = &[][..];
     let mut writes_files = true;
@@ -934,6 +948,18 @@ pub(super) fn to_restore(
         }
     }
     let mut comes = target(dir, what, &held, [&b, &now], [&base, &committed], &standing)?;
+    let unasked: BTreeSet<TreePath> = unasked.into_iter().collect();
+    let stands = crate::git::kept_texts().name_each(&CheckoutAt(dir.to_path_buf()), &unasked)?;
+    let mut left_ignored = BTreeSet::new();
+    for (path, stands) in stands {
+        let Some(file) = stands.file else { continue };
+        let text = file.text();
+        let stands_as = (text.mode.clone(), text.id.clone());
+        if comes.files.get(&path) != Some(&stands_as) {
+            left_ignored.insert(path.clone());
+        }
+        comes.files.remove(&path);
+    }
     // A point has no word of an ignored file, so it can't say that one is to go.
     for path in ignored.iter().filter(|path| !b.files.contains_key(path)) {
         put(&mut comes.files, path, now.files.get(path));
@@ -961,6 +987,11 @@ pub(super) fn to_restore(
     }
     out_of_its_way(dir, &now, &comes, if writes_files { named } else { &[] })?;
     let mut left = passed_by(dir, seen, (name, what), [&now, &comes])?;
+    left.extend(
+        left_ignored
+            .into_iter()
+            .map(|path| (path, LeftWhy::Ignored)),
+    );
     let is_asked = !named.is_empty()
         || matches!(what, BackupRestore::Paths { .. })
             && super::backup::taken_back_name(name).is_some();

@@ -247,7 +247,11 @@ pub fn run_restore(
     let look =
         |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| here.look(asking, draft, name, &what);
     let restored = restored(&writer, operand, &typed, &look)?;
-    tell(operand, name, &what, &restored, output)
+    tell(operand, name, &what, &restored, output)?;
+    match restored.left.values().any(|why| *why == LeftWhy::Ignored) {
+        true => Err(crate::exit_status::CompletedWithRemainder.into()),
+        false => Ok(()),
+    }
 }
 
 /// What `look` found, once it is written. Where the plan of it is refused, `look` is
@@ -378,6 +382,14 @@ fn tell(
             LeftWhy::RepositoryThere => outln!(
                 "left {path}: a repository of its own stands there; move it out of the way to \
                  have the file back"
+            ),
+            LeftWhy::Ignored => outln!(
+                "left {path}: an ignored file stands there, and no path of this restore names \
+                 it; to have the restore point's version, keeping this one first: {}",
+                spelled_here(format!(
+                    "rwv restore-point restore {operand} {name} -- {}",
+                    quoted(Path::new(&path.to_lossy()))
+                ))
             ),
         }
     }

@@ -107,6 +107,13 @@
           "enum": [
             "repository-there"
           ]
+        },
+        {
+          "description": "An ignored file stands there that the restore does not name.",
+          "type": "string",
+          "enum": [
+            "ignored"
+          ]
         }
       ]
     }

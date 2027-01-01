@@ -147,6 +147,8 @@ pub enum LeftWhy {
     Submodule,
     /// A repository of its own stands in the file's place.
     RepositoryThere,
+    /// An ignored file stands there that no path of the restore names.
+    Ignored,
 }
 
 /// What [`super::StoreOps::guard_backups`] says of one restore point.
