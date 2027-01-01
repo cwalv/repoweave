@@ -95,7 +95,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 
 **A command goes on where it stopped:**
 
-- `rwv branch set-history`, `rwv integration`, `rwv member` and the other commands that commit a setting: in a project repo on no branch. The output says that no branch leads to the commit.
+- `rwv branch set-history`, `rwv integration`, `rwv workweave set-link`, `set-copy` and `set-disposable`, and `rwv member add`, `remove`, `move`, `place`, `set-role` and `set-recurse-submodules`: in a project repo on no branch. The output says that no branch leads to the commit.
 - `rwv pull --reset-to-upstream` and `rwv update --remote --reset-to-upstream`: over an edit in a file the move doesn't write. The edit stays.
 - `rwv switch`, `rwv update`, with `--remote` too, and `rwv pull`: over a new file with the very bytes the move brings.
 - `rwv update`, with `--remote` too: a member moves along though a submodule in it has an edit, a new file or a commit of its own. The submodule stays where it is, and the output names it. In a member with `recurse-submodules = false`, a submodule you filled yourself stays as well; the second move refused over it.
@@ -129,577 +129,230 @@ What a script or a colleague notices, one line each. The entries below say more.
 ### Added: `rwv doctor --end-where-it-stands <id>` ends a cut-short run that goes neither on nor back
 
 A command that was killed in the middle is finished or taken back by the next command that
-writes. Where it could do neither, because something the run was to change stands at a third
-value, or because the record of the run can't be read, every command that writes refused and
-nothing led out. Now the refusal prints the line `rwv doctor --end-where-it-stands <id>`, and
-that line ends the run with everything where it stands. It names each thing it left, what git
-still has locked, what was moved aside, what never ran and where the run's text is kept, with
-exit 3. Where not even the start of the record can be read, it says that nobody can tell what
-the run was at; every command that writes in the weave stops until the line is run.
+writes. Where it can do neither, because something it was to change is neither as it was nor
+as it was to be, or because its record can't be read, every command that writes refuses. The
+refusal prints the line `rwv doctor --end-where-it-stands <id>`, which ends the run with
+everything where it stands. It names each thing it left, what git still has locked, what was
+moved aside, what never ran and where its record is kept, with exit 3. Where not even the
+start of the record can be read, it says that nobody can tell what the run was at; every
+command that writes in the weave stops until the line is run.
 
-### Changed: `rwv member set-role` writes all of its change or none
+### Added: `rwv doctor` names what a clone that was cut short left
 
-The role, `rwv`'s part of `Cargo.toml` and the like, the write bits of the member's files and
-the commit were written one after another, and a kill or a failure in between left some of
-them done and the rest not; "its files could not be settled" could stand beside a commit. Now
-the role, the generated files and the write bits go together and the commit follows, or no
-file is touched. If it's killed in the middle, the next `rwv` command that writes there
-finishes it and says so; one that only reads tells you. If it's killed later, while an
-install hook runs or before the commit, the next `rwv` command names the line that makes the
-commit, which is the same command again.
+`rwv clone`, `rwv member add`, `rwv update` and `rwv init` fill a hidden folder,
+`.rwv-brought-…`, before anything stands in its place. Where a kill or Ctrl-C leaves
+something in one, `rwv doctor` names it as `interrupted-clone`, with its size and the line
+that removes it. `rwv doctor --fix` leaves it, and the folder of a clone that still runs
+isn't named. An empty one goes with the next command that clones.
 
-A role you typed into `rwv.toml` and didn't commit gives way to the one you name, and the
-output says so. A role that stands already still settles the member's files and makes the
-generated files anew; it no longer says how many files it settled. A file you edit in the
-member while an install hook runs stays writable and is named; the commit is made. If somebody
-sets the role to something else meanwhile, theirs stays and nothing is committed, exit 3.
+### Removed: the gita integration
 
-### Changed: a new role starts `cargo` only where it changes what `cargo` reads
+`rwv` no longer writes `gita/repos.csv` and `gita/groups.csv`. `rwv each` runs a command in
+every repo of the project and `rwv status` shows where each one stands. gita itself goes on
+working by hand: `gita add` puts repos on its list.
 
-`rwv member set-role` ran `cargo fetch` for every role, also from `owned` to `dependency`,
-which changes nothing for `cargo`. Now it doesn't, and nor do `rwv member remove`, `move` and
-the `rwv integration` commands, where the change leaves all that `cargo` reads as it is and
-the commit has `Cargo.lock` as it stands. If your `Cargo.lock` was out of date before, such a
-command no longer brings it up to date by the way: `rwv doctor` names it, and `rwv
-materialize` does it.
+A project with a table `[integrations.gita]` in its `rwv.toml`, on or off, is refused, and
+the refusal names `rwv doctor --migrate`. That takes the table out, and commits only that.
+It also takes away the links `gita/repos.csv` and `gita/groups.csv` at the root of the weave
+and of each workweave, and the project's `gita/repos.csv` where it is as `rwv` wrote it. One
+you changed stays, and so does `gita/groups.csv`, which is committed and from now on yours.
 
-### Changed: `rwv member set-recurse-submodules` writes all of its change or none
+### Changed: a command that writes makes all of its change or none
 
-The setting, `rwv`'s part of `Cargo.toml` and the like, and the end of tracking for what
-each weave generates for itself went in with two commits, and a kill or a hook that refused
-left the files changed with nothing committed. Now it is one commit, and where that can't be
-made no file is touched. If it's killed in the middle, the next `rwv` command that writes
-there finishes it and says so; one that only reads tells you.
+Such a command wrote its files, moved its members and made its commit one after another. A
+kill, a failure or a commit hook that refused left some of that done and the rest not: an
+edited `rwv.toml` with nothing committed, the project on a new branch with members on the
+old one, half a workweave. Now all of it comes together, or nothing is changed. It is so
+for:
 
-It runs no install hook, so it no longer waits for `cargo`, `npm` or `uv`. A lock file that
-is now older than the part beside it is named, and so is one that a tool left at the root
-where a link belongs: it stays, exit 3, and `rwv materialize` takes it in. A value you typed
-into `rwv.toml` and didn't commit gives way to the one you name, and the output says so; it
-was silent before. A file that each weave generates for itself and that was committed or
-marked for commit with settings of yours in it stays tracked and is named, exit 3; it was
-untracked, and what you had marked was gone. A weave-root link whose place lies behind a
-link of yours, such as one from `.claude` to your dotfiles, is named and left, exit 3; it was
-made in the folder your link leads to, where it led nowhere. In a project repo on no branch
-the change is committed there, and the output says that no branch leads to that commit; it
-was refused. A project repo without a first commit is refused, where it went on before.
+- `rwv activate` and `rwv materialize`: the links, the files and the commit. The tools run
+  after that.
+- `rwv branch create`, `delete`, `set-history` and `set-mode`, and `rwv switch`, `--detach`
+  too: the project, every member and the branch's record.
+- `rwv integration set-enabled`, `swap` and `set`, in one commit with the lock file the tool
+  made; it was up to two.
+- `rwv lock`, with `--commit` too.
+- `rwv member add`, `remove`, `move`, `place`, `pin`, `set-branch`, `split-branch`,
+  `set-role`, `set-recurse-submodules` and `set-url`: the files, the member and the commit,
+  for `move` in both projects.
+- `rwv restore-point restore`: the restore point of what stood, the files, what is staged
+  and, with `--whole`, the move of `HEAD`.
+- `rwv update`, `rwv pull` and `rwv activate --update`: every member that can go. A missing
+  clone comes before that, each by itself, so those that came stay.
+- `rwv workweave create` and `rwv workweave delete`, the removal at the end of `rwv land
+  --retire`, and `rwv workweave set-link`, `set-copy`, `set-disposable` and
+  `set-default-create-basedir`.
+- `rwv init`, with `--adopt-project-repo` too; and `rwv clone` for the project and each
+  member by itself: each is made in a hidden folder and moved to its place once it is whole.
 
-As before, every file keeps the line endings you gave it, whatever `core.autocrlf` says. But
-where git would write other ones and a hook of yours changes the same file as the commit is
-made, the command now refuses and writes nothing; it went through before.
+**If such a command is killed in the middle**, the next `rwv` command that writes there
+finishes it or takes it back, and says so; one that only reads tells you. Where a command
+runs an install hook between its files and its commit, as `rwv member add`, `remove`,
+`move`, `place`, `set-role` and `set-branch` and `rwv integration` can, a kill after the
+files stand leaves the commit to you: the next `rwv` command names the line that makes it,
+which is the same command again. If a commit hook refuses after such an install hook has
+run, the files stay changed too, and the output names that line.
 
-### Changed: `rwv branch create` makes the branch everywhere or nowhere
+For the commands that change a setting (`rwv member set-role`, `set-recurse-submodules`,
+`add`, `remove`, `move` and `place`, `rwv integration`, `rwv branch set-history` and `rwv
+workweave set-link`, `set-copy` and `set-disposable`) this holds as well:
 
-The project's branch, its record and each member's branch were made one after another, and a
-kill or a failure in between left the project on the new branch with members on the old one,
-or a branch without a record. Now they come together or not at all. If it's killed in the
-middle, the next `rwv` command that writes there finishes it or takes it back, and says so.
+- A value you typed into `rwv.toml` and didn't commit gives way to the one you name, and the
+  output says so; it was silent before. `rwv member set-role` names the role you typed as
+  the old one, as it did.
+- In a project repo on no branch the change is committed there, and the output says that no
+  branch leads to that commit; it was refused. `rwv member pin`, `set-branch`,
+  `split-branch` and `set-url` still refuse there.
+- An `rwv.toml` or `rwv.lock` that you marked for commit and that does not parse stays
+  marked and is named, exit 3. It went into a restore point, and the new text was marked in
+  its place.
+- A lock file that a tool left at the weave's root where a link belongs stays there and is
+  named, exit 3; `rwv materialize` takes it in.
+- A weave-root link whose place lies behind a link of yours, such as one from `.claude` to
+  your dotfiles, is named and left, exit 3; it was made in the folder your link leads to,
+  where it led nowhere.
+- A file that each weave generates for itself and that was committed or marked for commit
+  with settings of yours in it stays tracked and is named, exit 3; it was untracked, and
+  what you had marked was gone.
+- A `post-commit` hook of the project repo runs once, after everything the command writes is
+  written. One that fails is named with the line that runs it again, and the exit status
+  stays 0; it was said nowhere. If the command is killed before the hook has ended, the next
+  `rwv` command there names it and doesn't run it.
+- Every file keeps the line endings you gave it, whatever `core.autocrlf` says, as before.
+  But where git would write other ones and a hook of yours changes the same file as the
+  commit is made, the command now refuses and writes nothing; it went through before.
+
+### Changed: what `rwv activate` and `rwv materialize` leave to you
+
+`rwv activate` exits 3 where the project is active and something is left for you to settle,
+and names what settles it:
+
+- a file, folder or link of yours stands in a link's place: move it;
+- a tool wrote its lock file at the weave's root: `rwv materialize` takes it in. The message
+  named `rwv doctor --fix`, which does it too;
+- the project tracks a file that each weave makes for itself: `rwv materialize` takes it out
+  of the commits, and the file stays;
+- you changed the part of a file that `rwv` fits to this machine: take the change out of
+  that part.
+
+A change of yours in another part of `rwv`'s, such as the `members` of `Cargo.toml`, is
+named as a warning, and the exit status stays 0.
+
+- A setting in `rwv.toml` that does not read, or two integrations that rule each other out,
+  stop `rwv activate` before it changes anything. It moved the links and then failed.
+- `rwv materialize` over a file with an edit of yours takes `rwv`'s part out of the commit
+  too, and leaves the edit uncommitted. It left the whole file for your commit.
+
+### Changed: what you put at the weave's root stays, and stops nothing
+
+A file, folder or link of yours at a name `rwv` links made `rwv activate` and every setter
+refuse, unless it was a link into some folder of `projects/`: that was taken for one of
+`rwv`'s, and was replaced or taken away without a word. What you put there stays now and is
+named, and all else is done. `rwv` takes away the links it has a record of, and those that
+lead where it would link. A `go.work` of your own at the root was read into the project's,
+and removed; it stays, for `rwv` no longer edits `go.work` through the `go` tool.
+
+### Changed: the tools go on from a lock file you changed, and `rwv` keeps what stood there
+
+After a `cargo update` of yours, `rwv materialize` refused, and `rwv activate`, `rwv member
+add` and the like ran no integration's tool at all until you chose between `--adopt-drifted`
+and `--regenerate-drifted`. The second threw your lock away for good. `package-lock.json`,
+`pnpm-lock.yaml`, `uv.lock` and `go.work.sum` weren't asked about: the tool ran over your
+change without a word. For all of them alike, the tool goes on from the file as it stands
+now, your versions included. What you changed is kept as a restore point first, and where
+the tool changes the file, the output gives the line that brings yours back. `rwv
+materialize --regenerate` makes the lock files from nothing. `rwv doctor` no longer reports
+a `Cargo.lock` that cargo rewrote. Where a tool left its lock file at the weave's root
+instead of behind the link, and you had changed the project's copy, that is kept the same
+way and the tool's taken in: `rwv` left both, and `rwv activate` refused to switch.
+
+### Changed: a tool's lock file goes into a commit only where the same command made it
+
+`rwv member set-role` and the other commands that change `rwv.toml`, and `rwv lock --commit`
+with an edited one, committed `Cargo.lock`, `package-lock.json` and the like as they stood,
+with whatever a build or a `cargo update` of yours had changed. Now such a file goes in only
+where the command ran the tool itself, over a file that was as committed or as `rwv` last
+wrote it. Else it stays as it is and is named. `rwv lock --commit` runs no tool, so it takes
+in none. A lock made with an edit of yours in `Cargo.toml` goes in, and the output says so.
+
+Where a commit has a new part of `Cargo.toml` beside a `Cargo.lock` that is older, a build
+with `--locked` can fail, and until now the first to say so was a red build elsewhere. The
+command says it now, with the two lines that make a new lock and commit it, or with the
+setting that keeps `rwv` from making one. So does a command that changes `rwv.toml` in a
+workweave, where it runs no tool. It is the same for npm, pnpm and uv.
+
+### Changed: a commit of rwv's holds its own part of a file, and never yours
+
+`rwv member set-role`, `rwv integration set` and every other command that changes
+`rwv.toml`, and `rwv lock --commit` beside an edited one, committed `Cargo.toml`,
+`package.json`, `pyproject.toml` or the `.code-workspace` whole: a `[profile.release]` you
+were trying out went in under "member set-role". Now rwv's part of the file goes in and
+yours stays uncommitted, or marked for commit where you had marked it, and is named. Beside
+another edit of yours in `rwv.toml`, rwv's part was rewritten on disk and left out of the
+commit without a word. It goes in now, made from the `rwv.toml` that is committed.
+
+### Changed: `rwv branch create`
 
 In a workweave, a commit that `rwv.lock` pins and no clone here has is fetched first, and
 where nobody gives it, nothing is made; the branch stood there before the error came. A
 project that the weave doesn't present, and that shares a member with the one it does, is
 refused before anything is made too.
 
-### Changed: `rwv switch` moves the project and every member together or not at all
-
-The project repo went to the branch first and each member after it, so a kill or a failure in
-between left the project on the new branch with members on the old one. Now they come together
-or not at all, `--detach` too. If it's killed in the middle, the next `rwv` command that writes
-there finishes it or takes it back, and says so. "switched to" is printed once everything has
-moved.
-
-A switch that changes very many files takes longer for it: 1.4 to 1.6 times as long with
-20,000 changed files in one repo, and nearly twice as long with 2,000 in each of ten. With 2,000
-in one repo alone it takes as long as before. What you get for that: each file is noted and
-laid aside before it changes, so after a kill every one of them goes on or back, and none is lost
-in between.
-
-With many members of which few files change it's quicker: they are looked at and moved side by
-side, up to eight at a time. With 30 that all move, `rwv switch`, `rwv update`, `rwv branch
-create` and `rwv branch set-mode` take between half and three quarters of the time they took.
-
-In a workweave, a commit that `rwv.lock` pins and no clone here has is fetched before anything
-moves, and where nobody gives it, the switch refuses; the project had moved by then. The switch
-also refuses before anything moves, where the project had moved already, over a member that the
-project the weave presents lists too, and over one that would have to go to a branch that takes
-in from a branch of another name.
-
-`rwv branch create --at` onto a commit where a member is a `reference`, or no longer one, left
-the write permissions of that member's files as they were. They follow the role now. A file with
-an edit of yours stays writable where its member becomes a `reference`; `rwv switch` made it
-read-only.
-
-### Changed: `rwv update` moves every member that can go, together
-
-Each member was moved by itself, so a kill left some of them moved and one perhaps
-half-way. Now `rwv update`, `rwv pull` and `rwv activate --update` move the members
-together or not at all. If it's killed in the middle, the next `rwv` command that writes
-there finishes it or takes it back, and says so. A missing clone comes before that, each
-by itself, so those that came stay, and one cut short leaves nothing in its place.
-
-What keeps one member no longer keeps the others. A clone its remote doesn't give ended
-the run with nothing moved; now that member is named and the rest move. With any member
-left the exit status is 3, and the output has the line that takes it along later.
-
-- An edit that the move doesn't touch goes along. Any edit held a member that had to
-  change its branch, and what you had marked for the next commit in a checkout that was
-  deleted by hand stayed off its branch.
-- In a workweave, a member without a pin gets its checkout, at the tip of its declared
-  branch as last fetched. `rwv update` said it was done and made none.
-- In a workweave made with `--branch`, a missing checkout comes straight onto that
-  branch. It was made on a branch named after the workweave first, which stayed behind.
-- With no project active, `rwv update --project <name>` activates the weave's only
-  project too, as plain `rwv update` does. So a clone that was cut short goes on.
-- `--json` gives a member that couldn't come along as `failed` with the reason, or in
-  `judged`; the envelope comes also where a clone failed, with the others' results.
-
-### Changed: `rwv branch set-history`, `rwv workweave set-link`, `set-copy`, `set-disposable` and `set-default-create-basedir` write all of their change or none
-
-The first four wrote `rwv.toml`, the files `rwv` writes beside it and the end of tracking
-for what each weave generates for itself, and then made up to two commits; a kill left the
-files changed with nothing committed. They go as `rwv member set-recurse-submodules` does
-now: one commit, or no file is touched, a kill in the middle is finished by the next `rwv`
-command that writes there, and a link of yours at the weave root, a change of yours inside
-`rwv`'s part of a file or a file each weave generates for itself with settings of yours in
-it is named and stays, exit 3. The output says what it said. A file that `rwv` writes beside `rwv.toml` and that no commit has yet, such as `<project>.code-workspace`, goes into the same commit.
-
-They no longer ask which branch the project repo is on or whether its branch has a record:
-in a project repo on no branch, or on a branch no record names, the change is committed
-there, and the output says that no branch leads to that commit; they were refused. A value
-you typed into `rwv.toml` and didn't commit gives way to the one you name, and the output
-says so; it was silent before.
-
-`rwv workweave set-default-create-basedir` writes the workweave index in one step, and a kill
-in the middle leaves the old index or the new one. A `rwv workweave create` recording at the
-same moment still waits for it, and its entry is not lost.
-
-### Changed: `rwv member remove` writes all of its change or none
-
-The entry in `rwv.toml`, the pin in `rwv.lock`, `rwv`'s part of `Cargo.toml` and the like and
-the commit were written one after another. A kill in between, or a commit hook that refused,
-left the files changed with nothing committed. Now the files go together and the commit
-follows, or no file is touched. If it's killed in the middle, the next `rwv` command that
-writes there finishes it and says so; one that only reads tells you. If it's killed later,
-while an install hook runs or before the commit, the next `rwv` command names the line that
-makes the commit, which is the same command again. With `--delete` in that line it deletes the
-clone then too. If a commit hook refuses after an install hook has run, the files stay changed
-and the output names that same line.
-
-- Where nobody had committed an `rwv.lock`, a removal no longer commits an empty one.
-- An `rwv.toml` or `rwv.lock` that you marked for commit and that does not parse stays marked
-  and is named, exit 3. It went into a restore point, and the new text was marked in its place.
-- If somebody puts the member back into `rwv.toml` while an install hook runs, it stays on the
-  list, nothing is committed, and `--delete` leaves the clone, exit 3.
-- A project repo without a first commit is refused. In one on no branch the change is
-  committed there, and the output says that no branch leads to that commit.
-- Where the project's folder is a link to a repository elsewhere, the command is refused and
-  nothing changes. Run it in the weave that has the repository.
-
-### Fixed: `rwv member remove --delete` keeps what you made in the clone while it ran
-
-`--delete` looks at the clone before it writes, and once more before it deletes. The second
-look passed over what `git status` doesn't show: an ignored file such as `.env`, an edit under
-`skip-worktree`, a hook, a setting, a tag, a commit that only the reflog names. Made between
-the two looks, such a thing went with the clone, exit 0. Now the clone stays, the output says
-that it changed after it was judged, exit 3.
-
-### Changed: `rwv member move` changes both projects or neither
-
-The destination's commit came first and the source's after it, so a hook that refused in the
-source, or a kill, left the member in both. Now both commits are made or neither, and a hook that
-refuses in either project leaves nothing written. A move that is killed is ended by the next `rwv`
-command that writes there. If it's killed while an install hook runs, the next `rwv` command names
-the line that makes both commits, which is the same command again.
-
-- `rwv member move --continue` and `--abandon-interrupted` are gone, and `rwv abort` has nothing to
-  put back. The operation's `verb` in the `--json` of `rwv status`, `rwv abort` and `rwv doctor` is
-  never `member-move`.
-- A move that 0.28.4 or an earlier release left stopped is refused with the ways to end it: that
-  release finishes or aborts it, or `rwv abort --discard-unreadable-record` ends it here. That moves
-  nothing back, and says for each project whether it lists the member.
-- If the member's entry in the source's `rwv.toml` has a change that isn't committed, the move is
-  refused as `member-entry-uncommitted`. The committed entry went over, and the change was lost.
-- A `post-commit` hook of either project runs once both are written. One that fails is named with
-  the line that runs it again, and the exit status stays 0; it was said nowhere.
-- Where the folder of either project is a link to a repository elsewhere, or its repository has no
-  commit yet, the command is refused and nothing changes.
-
-### Changed: `rwv lock` writes all of its change or none
-
-`rwv lock --commit` wrote `rwv.lock`, settled what a hand edit of `rwv.toml` asked for, and
-committed last. A hook that refused, or a kill in between, left the new lock in the file, and
-sometimes a branch switched or a pin moved, with nothing committed. Now the lock, the commit
-and all that goes with it are there together or not at all: after a refusing hook `rwv.lock`
-is as it was. If it's killed in the middle, the next `rwv` command that writes finishes it or
-takes it back, and says so.
-
-If you change a member's `branch` in `rwv.toml` by hand, plain `rwv lock` too takes the member
-there and pins it at the branch's tip; it refused and named `rwv update`. A pin you set by name
-stays where the new branch has its commit, exit 3; where it hasn't, `rwv lock` refuses and prints
-the `rwv member set-branch` line that moves both. It used to move such a pin with the branch and
-say nothing.
-
-### Changed: `rwv member pin`, `rwv member set-branch` and `rwv branch set-mode` do all of their work or none
-
-`rwv member pin --commit` and `rwv member set-branch` wrote the files, moved the member and
-committed last, so a commit hook that said no left the lock changed, or the member on its new
-branch, with nothing committed. Now after such a hook everything is as it was. A
-`rwv member set-branch` with an install hook to run writes the files first, runs it and then
-commits; where that commit is refused, the output has the line that makes it.
-
-The member branches that `rwv branch create` and `rwv workweave create` set with `--set-branch`
-and `--set-new-branch` go the same way, once the new branch is there: all of them or none.
-
-`rwv branch set-mode` wrote the record and moved the members afterwards, and a kill in between
-left them where the old record had them, which nothing named. Now the record and the members go
-together. If any of the three is killed in the middle, the next `rwv` command that writes there
-finishes it or takes it back, and says so.
-
-A project folder that is no repository is refused by plain `rwv lock` too, as by the commands
-that commit: rwv keeps what it is about to do in the project's store. Type `git init` in that
-folder and commit `rwv.toml` once; `rwv init` and `rwv clone` always make one.
-
-`rwv lock` no longer writes into the project's `rwv-records` branch what was fetched for it.
-It reads the two together, and the next command that writes a record puts them into one.
-
-### Changed: `rwv member split-branch` splits every member you name or none
-
-Where a commit hook said no, `rwv member split-branch` had already put the first member on
-its new branch and edited `rwv.toml` and `rwv.lock`; the shared branch never went back, and
-the same line then refused. Now nothing has changed, and the same line works once the hook is
-content. The same holds where an edit, or a new branch that takes in from one of another name,
-is in the way: no branch is left behind. Several members named in one line go in one commit,
-which names each; it was one commit for each.
-
-### Fixed: `rwv update` sees the `rwv.toml` that another checkout committed
-
-When git moved the project's branch from another checkout, `rwv update` went by the `rwv.toml` that still stood in the folder and said it was done, and
-a member the move had added was never made. Now it takes the project's files along first, as
-`rwv switch` and `rwv pull` do.
-
-### Changed: `rwv restore-point restore` writes all of it or nothing
-
-The restore point of what stood, the files, what is staged and, with `--whole`, the move of
-`HEAD` come in one change now. A restore that was killed in the middle had to be typed again,
-and until then every other command stopped there. The next command that writes there ends it
-now, and says so. A filter that failed, such as Git LFS without its server, left some files
-restored and some not; now nothing is written.
-
-- A file you save while the restore runs was left as it is and named. The restore reads it
-  again now, so your text is in the restore point and the file comes back. If something
-  writes there each time, nothing is written, and the line to type again is printed.
-- An ignored file in a folder that stood where a file comes back was deleted, and no restore
-  point had it. The restore is refused now and names the folder.
-- An ignored file that stood where a file comes back was written over, and no restore point
-  had it. It is in the restore point now.
-- A file with an edit that git was told not to look at (`git update-index --assume-unchanged`)
-  was left as it was and named. It comes back now, and your edit is in the restore point.
-- Where nothing differs, no restore point is made; there was one each time.
-- `--whole` does what `git switch --detach` does: a file committed since the restore point goes,
-  unless you edited it, where it stayed behind as a new file; and git's `post-checkout` hook runs.
-- A submodule comes back with what was staged for it, if it has no edits, and is named where only
-  its own `HEAD` differs.
-- `--whole` brings a file that you had marked with `git add -N` back without the mark, and prints
-  the line that marks it again.
-- Restores are quicker, by about a third where few files change.
-
-**If an earlier release was killed in a restore**, `rwv status` names it, and
-`rwv doctor --fix --abandon-interrupted` ends it: the files stay as they are and are kept in a
-restore point. Then type the restore again.
-
-### Changed: `rwv member set-url` writes all of its change or none
-
-Where a commit hook said no, `rwv.toml` and `rwv.lock` stood edited and uncommitted, and the
-member's branch took in from the new remote already. Now nothing has changed then, and a
-`set-url` that is killed is ended by the next `rwv` command that writes there.
-
-- A url that names the same place in another spelling is written and committed, `https://` for
-  `git@` say. It was "already has that url; nothing to change", and `rwv.toml` kept the old one.
-  The clone's remote keeps its url, and the output has the `git` line that changes it there. It
-  says so for the project's own url too.
-- A url you typed into `rwv.toml` by hand is committed when you set the same one, and the branch
-  is relinked. It stayed uncommitted.
-- An `rwv.toml` marked for commit that does not parse stays marked and is named, exit 3, as with
-  the other commands that change a setting. It went into a restore point.
-- No install hook runs, and `--no-materialize` is gone: no file that `rwv` or a tool makes depends
-  on a member's url.
-- A user name or password in the url is printed as `***`, in the commit's message too, and so it
-  is where another command reports the changed url and where a remote's name is taken. It was
-  printed whole. In `rwv.toml` and `rwv.lock` it stands as you typed it, and they are committed.
-
-### Changed: `rwv member place` moves the clone and its entry together or not at all
-
-The clone moved first, and `rwv.toml`, `rwv.lock` and the commit came after it. A commit hook that
-refused, or a kill, left the clone at its new path and the change uncommitted. Now a hook that
-refuses leaves everything where it was, and a place that is killed is ended by the next `rwv`
-command that writes there. If it's killed while an install hook runs, the next `rwv` command names
-the line that makes the commit, which is the same command again.
-
-- A clone that is a link, one that borrows objects from a path written relative to it, and one with
-  a `git worktree` that has a submodule are refused before anything changes, for they would not work
-  after the move. They were moved. Move such a clone yourself, and the same line changes the entry.
-  So is a clone with another repository inside that has a `git worktree`, borrows objects so, or
-  has its store elsewhere. Any other repository inside goes along, as it did.
-- A clone with a `*.lock` file of git's in it is refused too: git is at work there, or was cut
-  short.
-- The commit says `member place <path>`; it said `member move <path>`.
-- The folders above the old path stay, empty as they may be.
-- In a project repo on no branch the change is committed there, and the output says that no branch
-  leads to that commit; it was refused.
-
-### Changed: `rwv member add` adds all of a member or nothing
-
-The clone, a workweave's checkout, the entry in `rwv.toml`, the first pin and the files
-that follow from it now come in one step and one commit. If `rwv` is killed meanwhile,
-the next `rwv` command that writes there finishes it and says so. What else is different:
-
-- `Ctrl-C` while it clones leaves nothing in the member's place. It left part of a clone
-  there, and the same command then refused. What is left in a hidden folder beside it, `rwv
-  doctor` names.
-- What a killed or stopped run had written and not committed, the same command commits.
-  It left it uncommitted.
-- In a workweave, an add that is refused leaves no checkout behind. It leaves the clone
-  it fetched, as before, and names it.
-- In a workweave made with `--branch` or `--new-branch`, an owned or fork member comes onto
-  that branch, as with `rwv workweave create`, or onto none where that is a declared branch. It
-  came onto a branch named after the workweave.
-- `--new` refuses over a clone of another remote in the new member's place, as `<url>`
-  does. It took that clone for the new one.
-- A `post-checkout` hook of yours runs once the member is added, before any tool. One that
-  fails is named with the line that runs it again, and the exit status is 3. It took the
-  clone away, and nothing was added.
-- `--role reference` leaves a file you had edited in the clone writable, names it and
-  ends with 3. It made the file read-only and said nothing.
-- A lock file that a tool left at the weave root where a link belongs stays there and is named,
-  exit 3, as with the other commands that change a setting; `rwv materialize` takes it in. The
-  add took it in by the way.
-- Where a file such as `Cargo.toml` has rwv's part in it, isn't committed, and rwv has no notes
-  of what it last wrote there, the add leaves that file as it is, names it and ends with 3, as
-  the other commands do; the new part is in the commit. It wrote over the part.
-- A clone with a stopped rebase that is taken with `--role reference` keeps its files writable,
-  is named, and ends with 3. They became read-only.
-- A user name or password in the URL is printed as `***`. It was printed whole. In
-  `rwv.toml` it stands as you typed it.
-- A member that is listed already is told as `Repository already exists in manifest at
-  '<path>'`, and no longer with `; re-running its activation`.
-
-### Fixed: a `git worktree` of a clone works on after `rwv member place`
-
-`rwv member place` moved the clone and left every `git worktree` of it behind: git said `fatal: not
-a git repository` in each, whether it stood inside the clone or elsewhere. Now each is led to the
-new path, and what was edited in it is as it was. One whose folder isn't there is named, exit 3.
-
-### Changed: `rwv activate` and `rwv materialize` write all of their change or none
-
-`rwv activate` took the links away, made the new ones, ran the tools and wrote
-`.rwv-active` last. Killed in between, it left a weave root with the links of one
-project and the name of another. `rwv materialize` took the files of a turned-off
-integration away one by one, and could make two commits.
-
-Now each writes its links, files and commit as one change, and the tools run after
-it. Killed anywhere, the weave root shows the old project or the new one, and the
-next command ends what was cut short.
-
-`rwv activate` exits 3 where the project is active and something is left for you to
-settle, and names what settles it:
-
-- a file, folder or link of yours stands in a link's place: move it;
-- a tool wrote its lock file at the weave's root: `rwv materialize` takes it in. The
-  message named `rwv doctor --fix`, which does it too;
-- the project tracks a file that each weave makes for itself: `rwv materialize` takes
-  it out of the commits, and the file stays;
-- you changed `rwv`'s part of a file: take the change out of that part.
-
-A script that goes on after `rwv activate` only where it exits 0 stops there.
-
-- A setting in `rwv.toml` that does not read, or two integrations that rule each
-  other out, stop `rwv activate` before it changes anything. It moved the links and
-  then failed.
-- `rwv materialize` over a file with an edit of yours takes `rwv`'s part out of the
-  commit too, and leaves the edit uncommitted. It left the whole file for your commit.
-
-### Changed: `rwv integration` makes one commit, after its tools have run
-
-`rwv integration set-enabled`, `swap` and `set` wrote `rwv.toml` and the generated files,
-ran `cargo`, `npm`, `pnpm` or `uv`, and committed in up to two commits. A kill on the way
-left the files changed and nothing said so. Now there is one commit, with the lock file
-the tool made in it. If the command is killed before that, the next `rwv` command there
-says so and names the line to run, which is the same command again. Your own uncommitted
-edits stay out of the commit either way.
-
-- A tool that fails is named with what the commit has: "the commit has the old
-  Cargo.lock", or no such file. The exit status stays 0. Where it said `(exit status: 101)`
-  it says `: cargo ended with exit status: 101`.
-- A `pnpm-lock.yaml` that `pnpm` changed goes into the commit, as the other tools' lock
-  files did. It was left uncommitted unless it was new.
-- A lock file you had changed stays out of the commit as before, and the output now has
-  the two lines that commit it.
-- The very key set to something else while a tool runs stays as it was set, nothing is
-  committed, and the exit status is 3. It was committed over, exit 0.
-- A manifest that changes while a tool reads it keeps the lock file out of the commit and
-  is named, exit 3, with the setting committed. The command was refused, exit 1.
-- A file that `static-files` newly lists and that is committed already keeps your
-  uncommitted edit of it out of the commit. The edit went in.
-- Two rivals turned on by hand, or a table of any integration that doesn't read, refuse
-  before anything is written.
-- A value of the key that you typed and didn't commit gives way to the one you name, and
-  the output says so. In a project repo on no branch the change is committed there, and
-  the output says that no branch leads to that commit.
-
-### Changed: `rwv init` makes a project whole or not at all
-
-`rwv init` wrote its files into `projects/<name>/` one after another, and a commit hook that
-refused, or a kill in the middle, left a project without its commit there. The same line was
-then refused, for the folder stood. Now the project is made in a hidden folder beside its
-place and moved there once it is whole. Where something fails or a hook refuses, nothing of
-it is left, and the same line makes it. A kill leaves the hidden folder, which `rwv doctor`
-names then. A commit hook of
-yours runs in that folder, so one that prints or checks its path sees another than
-`projects/<name>/`.
-
-### Added: `rwv doctor` names what a clone that was cut short left
-
-`rwv clone`, `rwv member add`, `rwv update` and `rwv init` fill a hidden folder,
-`.rwv-brought-…`, before anything stands in its place. Where a kill or Ctrl-C leaves something
-in one, `rwv doctor` names it as `interrupted-clone`, with its size and the line that removes
-it. `rwv doctor --fix` leaves it, and the folder of a clone that still runs isn't named. An
-empty one goes with the next command that clones.
-
-### Changed: `rwv clone` puts the project and each member in its place whole or not at all
-
-`rwv clone` cloned each repo straight into its place. Ctrl-C or a kill in the middle left part
-of a clone there, which every later command took for the whole one. Now each is brought to a
-hidden folder first and moved once it is whole, the project before its members and each member
-as it has come. A clone that is cut short keeps those, and `rwv update --project <name>`
-brings the rest. A kill, or Ctrl-C while a submodule comes, leaves the hidden folder, which `rwv
-doctor` names then.
-
-A member that could not be cloned, whatever its role, made the clone end with exit 1 and no
-way on. Now it is named with why, everything else stands, and the output ends with two lines:
-`rwv update --project <name>` clones it once it can be reached, and `rwv activate <name>` works
-without it. The project isn't activated until then, as before, and the exit status is 3. In
-`--json` the member's outcome is `failed`, as it was.
+`rwv branch create --at` onto a commit where a member is a `reference`, or no longer one,
+left the write permissions of that member's files as they were. They follow the role now.
+
+The member branches that `rwv branch create` and `rwv workweave create` set with
+`--set-branch` and `--set-new-branch` follow once the new branch is there: all of them or
+none.
+
+### Changed: `rwv branch delete` takes a branch from all repos in one step, and from the remotes after that
+
+With `--delete-remote`, the branch goes here first and then at the remotes, the project's
+last. Where a remote doesn't take the delete, the branch is gone here and stays there; it
+stayed here too before. It's named with that remote, exit 3, its record stays, and the line
+printed deletes it once the remote takes it. If somebody pushed to it meanwhile, their work
+stays: the delete only ever takes what it looked at, and the later run asks again. If its
+work hasn't landed at the remote, it stays there, and so does its record, which went before.
+
+The copy of a branch that its remote no longer has goes together with the branch, and stays
+where the branch stays. A delete of one branch no longer brings the others' copies up to
+date unless it needs them.
+
+Several deletes at once in one project wait for each other, but not for each other's
+remotes. All of this holds for `rwv workweave delete` and `rwv land --retire`.
+
+- A branch whose work is in its target here goes with the network down.
+- A branch others land into, or a checkout is on, stays and is named with the way on. It was
+  refused, and the line printed for a checkout removed that checkout.
+- A branch that a `git bisect` in another checkout goes back to, or that another checkout
+  may be on whose `HEAD` can't be read, stays too, and the output names that checkout with
+  the line that ends the bisect there, or the file that can't be read. It was deleted.
+- A name that has only a record left is taken: the record goes.
+- It asked the remotes with a fetch that also took away the copies of other branches the
+  remote had dropped, a colleague's you had fetched among them. It takes no copy but that of
+  the branch you delete.
+- It cleared away the records of every other branch that exists nowhere. `rwv doctor` lists
+  those now (`stale-branch-record`), and `rwv doctor --fix` drops them.
+
+### Changed: `rwv clone` ends with what it got
+
+Ctrl-C or a kill in the middle left part of a clone in its place, which every later command
+took for the whole one. A clone that is cut short now keeps the project and the members that
+had come, and `rwv update --project <name>` brings the rest. A kill, or Ctrl-C while a
+submodule comes, leaves a hidden folder, which `rwv doctor` names then.
+
+A member that could not be cloned, whatever its role, made the clone end with exit 1, and
+the output named no way on. Now it is named with why, everything else stands, and the output
+ends with two lines: `rwv update --project <name>` clones it once it can be reached, and
+`rwv activate <name>` works without it. The project isn't activated until then, as before,
+and the exit status is 3. In `--json` the member's outcome is `failed`, as it was.
 
 A clone that is refused, that fails to get the project, or whose first commit with
 `--init-manifest` a hook refuses, leaves nothing on disk, the folder it made included. A
 password in an address is no longer printed. A `post-checkout` hook of yours, from a git
-template or `core.hooksPath`, runs once the project or the member stands in its place. One that
-fails no longer takes the clone away: it is named with the line that runs it again, all else is
-done, and the exit status is 3. So it is where `rwv update` clones a member.
-
-### Fixed: `rwv init --adopt-project-repo` commits none of your own uncommitted lines
-
-It commits `rwv`'s line in `.gitattributes` and its part of `<name>.code-workspace`, and lines
-of your own there that you had not committed went into the same commit. Now the commit takes
-`rwv`'s part alone, and yours stay staged or unstaged as they were; the output names what is
-still uncommitted. The files, the commit, the branch's record and the lock's merge driver are
-written together or not at all, so a commit hook that refuses leaves the repository as it was;
-it left the files behind. An `rwv.lock` that stands there with changes no commit has is kept as
-a restore point before the first lock takes its place, and the output says how to bring it
-back; it was lost. A repository without a commit is refused, where it went on before.
-The refusal prints the line that makes one, which works in an empty repository too, and the
-same line now stands wherever `rwv` refuses a project repo for having no commit.
-
-### Changed: a `post-commit` hook of the project repo runs once a setting is written whole
-
-`rwv branch set-history`, `rwv integration`, `rwv member set-recurse-submodules` and `rwv
-workweave set-link`, `set-copy` and `set-disposable` ran it as they made their commit, and
-said nothing where it failed. Now it runs once, after everything the command writes is
-written. One that fails is named with the line that runs it again, and the exit status stays
-0. If the command is killed before the hook has ended, the next `rwv` command there names it
-and doesn't run it.
-
-### Fixed: a command that waits for another's claim no longer slows it down
-
-A command waiting for a claim another holds wrote and flushed a claim file of its own at
-every poll, and only then found that one stood; with three commands at once in one weave
-that was up to some 900 ms of flushing a run, and it slowed the one waited for. Now it looks
-first, and writes only where no claim stands.
-
-### Fixed: a submodule whose `post-checkout` hook fails stays checked out
-
-Where `rwv` checks out a submodule in a workweave from what the clone has, a `post-checkout`
-hook in it that failed took the submodule away again, and it was called uninitialized. Now
-it stays, as after `git submodule update`, those in it are checked out too, and the hook is
-named with the line that runs it again. The exit status is as before.
-
-### Removed: the gita integration
-
-`rwv` no longer writes `gita/repos.csv` and `gita/groups.csv`. `rwv each` runs a command
-in every repo of the project and `rwv status` shows where each one stands. gita itself
-goes on working by hand: `gita add` puts repos on its list.
-
-A project with a table `[integrations.gita]` in its `rwv.toml`, on or off, is refused, and
-the refusal names `rwv doctor --migrate`. That takes the table out, and commits only
-that. It also takes away the links `gita/repos.csv` and `gita/groups.csv` at the root of
-the weave and of each workweave, and the project's `gita/repos.csv` where it is as `rwv`
-wrote it. One you changed stays, and so does `gita/groups.csv`, which is committed and
-from now on yours.
-
-### Fixed: on Windows, `rwv workweave delete` no longer refuses a workweave over what rwv linked itself
-
-In a project named with a slash, such as `team/app`, `rwv workweave delete` refused on Windows and said the workweave held `.cargo` and `.tool`, which nothing declares disposable. They held only links rwv had made. It now takes the workweave away, as it does elsewhere.
-
-### Fixed: a landing or a sync over a link that becomes a folder no longer names a file behind the link
-
-When a member tracks a symlink to a folder and the move puts a folder of that name there, `rwv land` and `rwv sync` go on: the link goes, and the file the same name would have had behind it is not in the way, tracked or not. Where a link of yours that git doesn't track stands in the way, the refusal names the link, not a file behind it, so that removing what it names takes only the link.
-
-### Fixed: `rwv push` over many unpublished project commits no longer sits silent for minutes
-
-With thousands of project commits its remote didn't have, `rwv push` (and `--dry-run`) started a dozen git processes and more for each of them, twice, and said nothing meanwhile: for one project of 3900 such commits that was over ten minutes on a busy machine, and is a few seconds now. The commits' `rwv.toml` and `rwv.lock` are read together, once; what refuses a push is the same. `rwv push` says at the start, on stderr, how many commits of the project it is looking at, and which remotes it asks what they have. `rwv update --remote` reads the same commits the same way.
-
-### Fixed: `rwv push` shows what a pre-push hook and the remote print when the push goes through
-
-A `pre-push` hook's words, and the lines a remote sends back (`remote: ...`), were shown only when the push failed; a push that went through showed none, though plain `git push` does. They now reach stderr once the push has gone through, for each repo, under its `[<repo>]` prefix where pushes run side by side, and with `--json` as well. A push that fails says what it said before, once.
-
-### Changed: `rwv push` no longer names older project commits whose lock points at a commit no branch holds
-
-`rwv push` used to list, under `pin` `held by no branch`, each commit that an older project commit of the range pins and that no branch reaches, with the choice to publish it under a branch name. That notice is gone, from the text and from `--json`'s `reported`. What the pushed lock itself points at is still made sure of: the project branch is withheld until every pin it holds is reached. An older commit's pin that no remote has shows only when somebody checks that commit out elsewhere; a branch pushed under any name holds it.
-
-### Fixed: `rwv lock` and `rwv status` work from inside a project named with a slash
-
-In a project named `team/app`, run from its folder or from one below it, `rwv lock` refused: it took the project to be `team`, which does not exist, and told you to pass `--project team`. `rwv status` warned the same. The project is now the folder at or above where you stand that holds an `rwv.toml`, so `team/app` and `team/lib` side by side are told apart. A folder under `projects/` with no `rwv.toml` is no project, and gives no hint.
-
-### Changed: `rwv workweave create` makes a whole workweave or none
-
-A create that one member refused took itself back by hand, and could leave a directory,
-branches or restore points behind. Now the checkouts, their branches, the record, the
-marker and the index entry are made together or not at all. All members whose branch name is
-taken are looked at before anything is written.
-
-- Killed in the middle, a create left a directory that you had to clear yourself. Now the
-  next `rwv` command that writes ends it and names the `rwv workweave create` line that does
-  the rest, such as copies and generated files. A file you put where a copy goes meanwhile
-  stays, and is named.
-- A `post-checkout` hook runs once all checkouts stand. One that fails no longer takes the
-  workweave away: it is named with the line that runs it again, and the exit status is 3.
-  With `--hook-mode` and `--claude-hook` it is 0, as after an install hook that fails.
-- A new workweave no longer begins with a commit of `rwv`'s own that untracks a file each
-  workspace makes for itself, `.cargo/config.toml` say. The file stays as it is committed,
-  and one line names it with the `git rm --cached` that takes it out.
-- A member that isn't on the feature's branch is always on none, at its pin. It was put on
-  its declared branch where the workspace you made the workweave from had another one
-  checked out.
-- An empty directory is taken. `--dir` over a workweave that lost its marker gives it a new
-  one only where every member stands.
-- A command that waits for another one that is changing the project's workweaves says so
-  after a moment, and who holds it up.
-- Where a create of an earlier release was cut short before it recorded where the new branch
-  lands, the same line typed again no longer writes that record: `rwv land` refuses there, and
-  `rwv doctor --migrate`, which it names, writes it.
-
-### Changed: a workweave of a sparse clone has the folders you chose, as with `git worktree add`
-
-Of a clone made sparse with `git sparse-checkout`, `rwv workweave create` wrote every file
-into the new checkout. Git's list of the folders you chose was copied into it, but nothing
-went by it. Now the checkout has those folders and no others. To have one more there, run
-`git sparse-checkout add <folder>` in it; `git sparse-checkout disable` brings everything.
-
-**In a workweave you already have, files will go.** One that an earlier release made of a
-sparse clone still has every file. The first command that brings such a member to another
-commit takes the files outside your folders away, as `git switch` does there. Only files that
-are as they were committed go: one you edited stays, or the command refuses and names it
-where the other commit has it changed, and a new file of yours stays too. To keep them all,
-run `git sparse-checkout disable` in that checkout first; run later, it brings them back.
+template or `core.hooksPath`, runs once the project or the member stands in its place. One
+that fails no longer takes the clone away: it is named with the line that runs it again, all
+else is done, and the exit status is 3. So it is where `rwv update` clones a member.
 
 ### Changed: what a partial clone lacks is fetched in one go, before anything is written
 
@@ -718,104 +371,424 @@ repo, and the output has what git said and the command that fetches them.
 clone made with `--filter=tree:0` can lack folders too: those `rwv` doesn't fetch, and the
 output has the git command that does.
 
-### Changed: `rwv workweave create` under its old name brings a deleted workweave back
+### Changed: `rwv doctor --fix` leaves a clone that stands in a checkout's place
 
-After you deleted a workweave's folder by hand, `rwv workweave create` under the same
-name refused, and the line it printed refused too. Now it brings the workweave back where
-it stood: each checkout on the commit and branch it was on, with its staged files. Doctor's
-`workweave-directory-gone` finding prints that line. What was not staged went with the
-folder.
+Where a full clone stood in a workweave in place of a member's linked checkout, `rwv doctor
+--fix` renamed it to `.<repo>.rwv-replaced` and made a new checkout. git's record of the
+checkout that had stood there before went with that, and with it what you had staged there,
+and a commit on no branch, without a word. Now the clone stays where it is, whatever it
+holds, and so does the record. Move the clone out of the workweave and `rwv doctor --fix`
+brings the checkout back, staged files and all. Where checkouts of its own are linked to the
+clone, `rwv doctor` prints the `git worktree repair` line that links them to it again after
+the move. While the clone stands there, `rwv doctor --fix` exits 1, also where it holds
+nothing of its own; it exited 0 after renaming one.
+
+In such a clone, and in a checkout of another clone, `rwv doctor --fix` took the write
+permission off the files of a `reference` member and left a note of its own in `.git`, also
+where a link led to it. In a checkout of another clone it checked out empty submodules too.
+It leaves both as they are, and `rwv doctor` no longer reports their permissions or
+submodules, only what stands there.
 
 ### Changed: what you put in the place of a member's checkout stays
 
 A link at a member's place in a workweave was taken away by `rwv doctor --fix` and `rwv
 update`, and where it led to something, `rwv member add` took that for the checkout and set
 the write bits of its files. Over a checkout that is linked to another clone, or a clone,
-`rwv update`, `rwv switch` and `rwv branch create` made a branch in that clone and moved what
-stands there onto it. Now all of these leave it as it is, write nothing behind it, name it with
-what to do, and go on with the other members. `rwv sync`, `rwv land` and `rwv pull` refuse
-over one they would have to move, and say what stands there; they sent you to `rwv update`
-before, which did not help. Move it out of the workweave, and `rwv update` makes the
-checkout. The same holds where a folder above the members is a link into the primary or another
-workspace: `rwv update` and `rwv switch` put the primary's own checkout on the workweave's
-branch there. A folder linked to a disk no workspace has is used as before.
+`rwv update`, `rwv switch` and `rwv branch create` made a branch in that clone and moved
+what stands there onto it. Now all of these leave it as it is, write nothing behind it, name
+it with what to do, and go on with the other members. `rwv sync`, `rwv land` and `rwv pull`
+refuse over one, and say what stands there; they sent you to `rwv update` before, which did
+not help. Move it out of the workweave, and `rwv update` makes the checkout. The same holds
+where a folder above the members is a link into the primary or another workspace: `rwv
+update` and `rwv switch` put the primary's own checkout on the workweave's branch there. A
+folder linked to a disk no workspace has is used as before.
 
-### Fixed: `rwv member add` and `rwv clone` leave what isn't theirs
+### Changed: only `rwv fetch` takes a repo's tags, and what it deletes is kept
 
-Where a link at a member's place leads into another weave, `rwv member add` took the
-clone there as this weave's member, set the write bits of its files and made checkouts of
-it. It refuses now and names the link. A link to a clone no weave has is used as before,
-and `rwv member add --adopt` takes one by the link's path, which it refused. When `rwv
-clone` or `rwv member add --new` fails and takes back the repo it made, a file that
-something else put into it meanwhile stays, with the repo, and is named; it was deleted.
+`rwv pull`, `rwv push`, `rwv update --remote` and the other commands that fetch brought
+every tag of the server into your clone. In a clone set to prune tags (git:
+`fetch.pruneTags` or `remote.<name>.pruneTags`), they also deleted each tag only you had,
+without a word, and a commit that only such a tag held was then held by nothing. Now `rwv
+fetch` alone brings a repo's tags, moves them or deletes them. It names each tag it deletes
+and first keeps a commit that nothing else holds in a restore point, which `rwv
+restore-point list` shows. So it does with the commit of a tag that the server has
+elsewhere, which `rwv fetch` moves: until now your own tag of that name just went. A tag on
+something other than a commit stays.
 
-### Fixed: a new workweave starts with what git tracks as it was committed
+In a submodule, new tags still come with any command that fetches: a release may have no
+other name, and a submodule moves on only from a commit that has one. No command moves or
+deletes a tag there any more.
 
-`rwv workweave create` copied a `Cargo.lock` you had changed and not committed over the
-committed one in the new workweave, so that began with an edit nobody made in it, while
-the output said that your changes stay where they are. A file of a member named in
-`[workweave]` `copy` went the same way where git tracks it. Now a tracked file is as its
-commit has it, your change stays in the workspace you made the workweave from and is
-named there, and a file no commit has comes along as before. And where a create fails
-and takes itself back, it leaves a file of yours whose name begins with `.rwv`.
+### Changed: `rwv init` leaves nothing where it fails
 
-### Fixed: what only git's record of a deleted checkout has is kept before the record goes
+A commit hook that refused, or a kill in the middle, left a project without its commit in
+`projects/<name>/`, and the same line was then refused, for the folder stood. Now nothing of
+the project is left where something fails or a hook refuses, and the same line makes it. A
+kill leaves the hidden folder it is made in, which `rwv doctor` names then. A commit hook of
+yours runs in that folder, so one that prints or checks its path sees another than
+`projects/<name>/`.
 
-Delete a checkout's folder by hand, and the clone still has what you staged there, the
-commit it was on and a rebase stopped in it. `rwv workweave create` in the same place,
-`rwv doctor --fix` over a `git worktree` of your own, `rwv update` and
-`rwv doctor --fix --forget-gone-workspace` dropped that record without a word. Now what
-is staged there and each commit no branch has go into a restore point first, and the
-output names it. A record with a rebase, merge, cherry-pick, revert or bisect stopped in it stays,
-as does one that does not read or has commits only a submodule of it has. The output
-prints the lines that bring the checkout back and go on with it, and for a stopped
-operation the one that drops it: `rwv doctor --fix --forget-gone-workspace <path>`.
-`create` asks for every member and the project before it writes anything, where a lock
-on the project's was found after the members were made. `update` and `member add` leave
-such a member, do the rest and exit 3. `--forget-gone-workspace` no longer unlocks what
-you locked with `git worktree lock`; `rwv doctor` names a locked record as
-`record-held`, and the `git worktree unlock` line it prints works for a checkout
-reached through a link too. One `rwv doctor --fix` now brings back the project's
-checkout and the members' together, where it took two. `rwv workweave delete` and `rwv
-member remove` dropped, with nothing kept, the record of a checkout you had made inside
-one they removed and then deleted by hand; it stays, and `rwv doctor` names it.
+### Changed: `rwv integration` says what its commit has where a tool fails
 
-### Changed: `rwv switch` asks about every file in its way before anything moves
+- A tool that fails is named with what the commit has: "the commit has the old Cargo.lock",
+  or no such file. The exit status stays 0. Where it said `(exit status: 101)` it says `:
+  cargo ended with exit status: 101`.
+- A `pnpm-lock.yaml` that `pnpm` changed goes into the commit, as the other tools' lock
+  files did. It was left uncommitted unless it was new.
+- A lock file you had changed stays out of the commit as before, and the output now has the
+  two lines that commit it.
+- The very key set to something else while a tool runs stays as it was set, nothing is
+  committed, and the exit status is 3. It was committed over, exit 0.
+- A manifest that changes while a tool reads it keeps the lock file out of the commit and is
+  named, exit 3, with the setting committed. The command was refused, exit 1.
+- A file that `static-files` newly lists and that is committed already keeps your
+  uncommitted edit of it out of the commit. The edit went in.
+- Two rivals turned on by hand, or a table of any integration that doesn't read, refuse
+  before anything is written.
+
+### Changed: a `rwv land --retire` that can't remove the workweave is done, and says "left"
+
+It stopped with the landing done and waited for `rwv land --continue`. Now the landing ends,
+what holds the workweave is named with the `rwv workweave delete` line that goes on, and the
+exit status is 3. An edit in a member, a commit on no branch, a locked checkout and a
+missing folder still refuse before anything lands, and what else will hold the workweave is
+named beforehand.
+
+### Changed: `rwv lock` leaves a pin you set by name where you put it
+
+After `rwv member pin <member> <rev>` the next `rwv lock` moved the pin on to what was
+checked out, and so did `rwv update --remote`, `--commit` or not, without a word that it was
+yours. A pin typed into `rwv.lock` went the same way. Now such a pin stays, whatever is
+checked out later, and every run names it, with `rwv member pin <member> HEAD --commit`,
+which pins what is checked out and lets the pin go on with it. The other members are
+recorded as before. The run exits 3 where the checkout is at another commit than the pin it
+left. In a clone of the project made with `--depth`, where the commit that set a pin may be
+missing, that pin stays too, with the line that fetches the rest. A first pin, and one at
+the commit that is checked out, go on with the checkout. A pin you set without `--commit`
+keeps its record in whichever lock commit takes it in. Where rwv's notes of its own writes
+do not read, that record says that nobody can say who set the pin, and it stays with these
+words until you type that line. `rwv status`, `rwv push`, `rwv land`, `rwv cherry-pick` and
+`rwv doctor` say of such a pin whose it is, and offer the line that moves it where they
+offered `rwv lock --commit`, which left it where it was. For `rwv push --branch <b>`, with
+`<b>` not checked out, each line that writes the lock now stands behind `rwv switch <b>`; it
+would have written the lock of the branch you were on.
+
+If you change a member's `branch` in `rwv.toml` by hand, plain `rwv lock` too takes the
+member there and pins it at the branch's tip; it refused and named `rwv update`. A pin you
+set by name stays where the new branch has its commit, exit 3; where it hasn't, `rwv lock`
+refuses and prints the `rwv member set-branch` line that moves both. `rwv lock --commit`
+used to move such a pin with the branch.
+
+### Changed: `rwv lock` refuses a lock that does not parse
+
+Over an `rwv.lock` with conflict marks in it, or cut short, `rwv lock` wrote a new lock
+without a single pin and exited 0, and `--commit` committed it. It now refuses and leaves
+the file, as every other command that writes the lock did already, and says how to get the
+pins back: restore the file from version control, or, where no commit has one that reads,
+move it away and pin each member again with `rwv member pin <member> HEAD --commit`.
+
+A project folder that is no repository is refused by plain `rwv lock` too, as by the
+commands that commit: rwv keeps what it is about to do in the project's store. Type `git
+init` in that folder and commit `rwv.toml` once; `rwv init` and `rwv clone` always make one.
+
+`rwv lock` no longer writes into the project's `rwv-records` branch what was fetched for it.
+It reads the two together, and the next command that writes a record puts them into one.
+
+### Changed: `rwv member add`
+
+- `Ctrl-C` while it clones leaves nothing in the member's place. It left part of a clone
+  there, and the same command then refused. What is left in a hidden folder beside it, `rwv
+  doctor` names.
+- What a killed or stopped run had written and not committed, the same command commits. It
+  left it uncommitted.
+- In a workweave, an add that is refused leaves no checkout behind. It leaves the clone it
+  fetched, as before, and names it.
+- In a workweave made with `--branch` or `--new-branch`, an owned or fork member comes onto
+  that branch, as with `rwv workweave create`, or onto none where that is a declared branch.
+  It came onto a branch named after the workweave.
+- `--new` refuses over a clone of another remote in the new member's place, as `<url>` does.
+  It took that clone for the new one.
+- A `post-checkout` hook of yours runs once the member is added, before any tool. One that
+  fails is named with the line that runs it again, exit 3. It took the clone away, and
+  nothing was added.
+- `--role reference` leaves a file you had edited in the clone writable, names it and ends
+  with 3. It made the file read-only and said nothing.
+- Where a file such as `Cargo.toml` has rwv's part in it, isn't committed, and rwv has no
+  notes of what it last wrote there, the add leaves that file as it is, names it and ends
+  with 3, as the other commands do; the new part is in the commit. It wrote over the part.
+- A clone with a stopped rebase that is taken with `--role reference` keeps its files
+  writable, is named, and ends with 3. They became read-only.
+- A user name or password in the URL is printed as `***`. It was printed whole. In
+  `rwv.toml` it stands as you typed it.
+- A member that is listed already is told as `Repository already exists in manifest at
+  '<path>'`, and no longer with `; re-running its activation`.
+
+### Changed: `rwv member move` and a stopped move of an earlier release
+
+- A move that 0.28.4 or an earlier release left stopped is refused with the ways to end it:
+  that release finishes or aborts it, or `rwv abort --discard-unreadable-record` ends it
+  here. That moves nothing back, and says for each project whether it lists the member.
+- If the member's entry in the source's `rwv.toml` has a change that isn't committed, the
+  move is refused as `member-entry-uncommitted`. The committed entry went over, and the
+  change was lost.
+- Where the folder of either project is a link to a repository elsewhere, or its repository
+  has no commit yet, the command is refused and nothing changes.
+
+### Changed: `rwv member pin --commit` commits the pin alone
+
+It took every uncommitted edit of `rwv.toml` along, and did nothing of what that edit asks
+for: a role set to `reference` by hand was committed and the files stayed writable. It also
+took along every other pin in `rwv.lock`. Now only the member's own pin goes in, and the
+rest stays and is named. `rwv lock --commit` commits all of it.
+
+### Changed: `rwv member place` refuses over a clone it can't move whole
+
+- A clone that is a link, one that borrows objects from a path written relative to it, and
+  one with a `git worktree` that has a submodule are refused before anything changes, for
+  they would not work after the move. They were moved. Move such a clone yourself, and the
+  same line changes the entry. So is a clone with another repository inside that has a `git
+  worktree`, borrows objects so, or has its store elsewhere. Any other repository inside
+  goes along, as it did.
+- A clone with a `*.lock` file of git's in it is refused too: git is at work there, or was
+  cut short.
+- The commit says `member place <path>`; it said `member move <path>`.
+- The folders above the old path stay, empty as they may be.
+
+### Changed: `rwv member remove --delete` always takes the member off the list, and leaves a clone that holds something
+
+It refused over an edit, a commit no remote has or a workweave that uses the clone, and
+changed nothing; and it deleted ignored files (`.env`), your own hooks and git settings and
+edits hidden from git with the only clone there was. Now the member goes off the list, and
+that is committed. The clone, or in a workweave the checkout, goes only where nothing is
+only in it and nothing needs it. Else it stays, the output says where and names each thing
+that holds it, and the exit status is 3. Once nothing does, the same line deletes it. [What
+holds a checkout](docs/reference/cli.md#what-holds-a-checkout) lists it all; what `target`,
+`node_modules` and the like hold doesn't count where the integration is enabled.
+
+- A clone you want gone with what only it holds is yours to delete by hand; that breaks each
+  checkout that stands on it.
+- `user.name` and `user.email` set in a clone go with it and are printed, to be typed again.
+  Any other setting of yours keeps it, and only its name is printed.
+- No fetch goes before it: your remote-tracking branches stay as they were, where the old
+  command pruned them and could then refuse.
+- A checkout on no branch goes where another branch of the clone has its commit; it used to
+  be asked about.
+- What changes in the clone while the command runs, an ignored file, a hook, a setting or a
+  tag too, keeps it, and the output says so, exit 3. A removal that began and failed ends
+  with 1.
+- In the place of a workweave's checkout, a link goes and what it leads to stays; a checkout
+  of another clone stays, named, where all its files were deleted and the command then
+  failed.
+- A checkout whose folder is missing is named, with what git's record of it holds.
+- `rwv doctor --all` reports a clone that no project lists as a warning, and exits 0 over
+  it. With `--fix` it clears what operations left in such a clone, as it does in a member's.
+
+The same answer now meets the workweave's checkout of a member that `rwv sync`, `rwv land`
+or `rwv pull` drops: an ignored file (`.env`) or a hidden edit, which went with it without a
+word, keeps it, and the command exits 3 over a checkout that stays, where it exited 1. The
+price is that a file such as `.idea/` or `dist/` that git ignores and no enabled integration
+writes keeps it too. `rwv land --retire` says nothing of such a checkout by itself: it goes
+with the workweave.
+
+With or without `--delete`:
+
+- Where nobody had committed an `rwv.lock`, a removal no longer commits an empty one.
+- If somebody puts the member back into `rwv.toml` while an install hook runs, it stays on
+  the list, nothing is committed, and `--delete` leaves the clone, exit 3.
+- Where the project's folder is a link to a repository elsewhere, the command is refused and
+  nothing changes. Run it in the weave that has the repository.
+
+### Changed: `rwv member set-role`
+
+A role that stands already still settles the member's files and makes the generated files
+anew; it no longer says how many files it settled. A file you edit in the member while an
+install hook runs stays writable and is named; the commit is made. If somebody sets the role
+to something else meanwhile, theirs stays and nothing is committed, exit 3.
+
+### Changed: a new role starts `cargo` only where it changes what `cargo` reads
+
+`rwv member set-role` ran `cargo fetch` for every role, also from `owned` to `dependency`,
+which changes nothing for `cargo`. Now it doesn't, and nor do `rwv member remove`, `move`
+and the `rwv integration` commands, where the change leaves all that `cargo` reads as it is
+and the commit has `Cargo.lock` as it stands. If your `Cargo.lock` was out of date before,
+such a command no longer brings it up to date by the way: `rwv doctor` names it, and `rwv
+materialize` does it.
+
+### Changed: `rwv member set-recurse-submodules` and the commands that set a branch's history or a workweave's defaults
+
+`rwv member set-recurse-submodules` runs no install hook, so it no longer waits for `cargo`,
+`npm` or `uv`. A lock file that is now older than the part beside it is named.
+
+`rwv branch set-history` and `rwv workweave set-link`, `set-copy` and `set-disposable` no
+longer ask whether the project repo's branch has a record. A file that `rwv` writes beside
+`rwv.toml` and that no commit has yet, such as `<project>.code-workspace`, goes into the
+same commit.
+
+`rwv workweave set-default-create-basedir` writes the workweave index in one step, and a
+kill in the middle leaves the old index or the new one. A `rwv workweave create` recording
+at the same moment still waits for it, and its entry is not lost.
+
+### Changed: `rwv member set-url`
+
+- A url that names the same place in another spelling is written and committed, `https://`
+  for `git@` say. It was "already has that url; nothing to change", and `rwv.toml` kept the
+  old one. The clone's remote keeps its url, and the output has the `git` line that changes
+  it there. It says so for the project's own url too.
+- A url you typed into `rwv.toml` by hand is committed when you set the same one, and the
+  branch is relinked. It stayed uncommitted.
+- No install hook runs: no file that `rwv` or a tool makes depends on a member's url.
+- A user name or password in the url is printed as `***`, in the commit's message too, and
+  so it is where another command reports the changed url and where a remote's name is taken.
+  It was printed whole. In `rwv.toml` and `rwv.lock` it stands as you typed it, and they are
+  committed.
+
+### Changed: `rwv member split-branch` takes several members in one commit
+
+Several members named in one line go in one commit, which names each; it was one commit for
+each. Where a commit hook says no, the same line works once the hook is content; it refused
+then, for the first member was on its new branch already. Where an edit, or a new branch
+whose upstream has another name, is in the way, no branch is left behind.
+
+### Changed: `rwv push` names the tags it publishes
+
+With `push.followTags` on, git sends your annotated tags along with a branch, and `rwv push`
+said nothing of them. It names each one now, `rwv push --dry-run` names them before anything
+goes.
+
+### Changed: `rwv push` no longer names older project commits whose lock points at a commit no branch holds
+
+`rwv push` used to list, under `pin` `held by no branch`, each commit that an older project
+commit of the range pins and that no branch reaches, with the choice to publish it under a
+branch name. That notice is gone, from the text and from `--json`'s `reported`. What the
+pushed lock itself points at is still made sure of: the project branch is withheld until
+every pin it holds is reached. An older commit's pin that no remote has shows only when
+somebody checks that commit out elsewhere; a branch pushed under any name holds it.
+
+### Changed: what `rwv restore-point restore` brings back, and what it leaves
+
+A filter that failed, such as Git LFS without its server, left some files restored and some
+not; now nothing is written.
+
+- A file you save while the restore runs was left as it is and named. The restore reads it
+  again now, so your text is in the restore point and the file comes back. If something
+  writes there each time, nothing is written, and the line to type again is printed.
+- An ignored file in a folder that stood where a file comes back was deleted, and no restore
+  point had it. The restore is refused now and names the folder.
+- An ignored file that stood where a file comes back was written over, and its text kept
+  nowhere. It stays now and is named, exit 3, `--whole` and `--merge` too, and the output
+  prints `rwv restore-point restore <repo> <name> -- <path>`, which keeps the file in a
+  restore point and brings the restore point's version.
+- A file with an edit that git was told not to look at (`git update-index
+  --assume-unchanged`) was left as it was and named. It comes back now, and your edit is in
+  the restore point.
+- Where nothing differs, no restore point is made; there was one each time.
+- `--whole` does what `git switch --detach` does: a file committed since the restore point
+  goes, unless you edited it, where it stayed behind as a new file; and git's
+  `post-checkout` hook runs.
+- A submodule comes back with what was staged for it, if it has no edits, and is named where
+  only its own `HEAD` differs.
+- `--whole` brings a file that you had marked with `git add -N` back without the mark, and
+  prints the line that marks it again.
+- Restores are quicker, by about a third where few files change.
+
+**If an earlier release was killed in a restore**, `rwv status` names it, and `rwv doctor
+--fix --abandon-interrupted` ends it: the files stay as they are and are kept in a restore
+point. Then type the restore again.
+
+### Changed: a workweave of a sparse clone has the folders you chose, as with `git worktree add`
+
+Of a clone made sparse with `git sparse-checkout`, `rwv workweave create` wrote every file
+into the new checkout. Git's list of the folders you chose was copied into it, but nothing
+went by it. Now the checkout has those folders and no others. To have one more there, run
+`git sparse-checkout add <folder>` in it; `git sparse-checkout disable` brings everything.
+
+**In a workweave you already have, files will go.** One that an earlier release made of a
+sparse clone still has every file. The first command that brings such a member to another
+commit takes the files outside your folders away, as `git switch` does there. Only files
+that are as they were committed go: one you edited stays, or the command refuses and names
+it where the other commit has it changed, and a new file of yours stays too. To keep them
+all, run `git sparse-checkout disable` in that checkout first; run later, it brings them
+back.
+
+### Changed: `rwv status` brings no files along
+
+Where a branch had moved without a checkout's files, `rwv status` brought the files along.
+It names them and leaves them; `rwv doctor --fix` brings them along. One thing it still
+writes, as every command does: in a workweave you moved by hand, the record of where that
+workweave is.
+
+### Changed: `rwv switch` asks about everything in its way before anything moves
 
 A new or ignored file that stood where a member's branch brings one stopped `rwv switch`
-only once the project was on the new branch: the project was on one branch and that
-member on another. `rwv switch` and `rwv branch create` now look at every member first,
-and refuse whole. A new file with the very bytes the branch brings is no longer in the
-way, for `rwv update` and `rwv pull` neither.
+only once the project was on the new branch: the project was on one branch and that member
+on another. `rwv switch` and `rwv branch create` now look at every member first, and refuse
+whole. A new file with the very bytes the branch brings is no longer in the way, nor is it
+for `rwv update` and `rwv pull`.
 
-A changed `Cargo.lock`, or another tool's lock file, no longer stops a switch or a pull. What stood
-there is kept in a restore point, the output names it with the line that brings it back,
-and the lock file of the commit it moves to comes. One that `rwv` wrote itself is written over as it
-is.
+A changed `Cargo.lock`, or another tool's lock file, no longer stops a switch or a pull.
+What stood there is kept in a restore point, the output names it with the line that brings
+it back, and the lock file of the commit it moves to comes. One that `rwv` wrote itself is
+written over as it is.
 
-Where git fails at a move that nothing was in the way of, because a hook of yours refused
-it or a file's contents can't be fetched into a partial clone, `rwv` now says what git
-said. It said that the checkout "moved since it was read".
+Where git fails at a move that nothing was in the way of, because a hook of yours refused it
+or a file's contents can't be fetched into a partial clone, `rwv` now says what git said. It
+said that the checkout "moved since it was read".
+
+In a workweave, a commit that `rwv.lock` pins and no clone here has is fetched before
+anything moves, and where nobody gives it, the switch refuses; the project had moved by
+then. The switch also refuses before anything moves, where the project had moved already,
+over a member that the project the weave presents lists too, and over one that would have to
+go to a branch whose upstream has another name.
+
+A file with an edit of yours stays writable where its member becomes a `reference`; `rwv
+switch` made it read-only.
+
+A switch that changes very many files takes longer for it: 1.4 to 1.6 times as long with
+20,000 changed files in one repo, and nearly twice as long with 2,000 in each of ten. With 2,000
+in one repo alone it takes as long as before. What you get for that: each file is noted and
+laid aside before it changes, so after a kill every one of them goes on or back, and none is lost
+in between.
+
+With many members of which few files change it's quicker: they are looked at and moved side by
+side, up to eight at a time. With 30 that all move, `rwv switch`, `rwv update`, `rwv branch
+create` and `rwv branch set-mode` take between half and three quarters of the time they took.
+
+### Changed: what keeps one member from `rwv update` no longer keeps the others
+
+A clone its remote doesn't give ended the run with nothing moved; now that member is named
+and the rest move. With any member left the exit status is 3, and the output has the line
+that takes it along later.
+
+- An edit that the move doesn't touch goes along. Any edit held a member that had to change
+  its branch, and what you had marked for the next commit in a checkout that was deleted by
+  hand stayed off its branch.
+- In a workweave, a member without a pin gets its checkout, at the tip of its declared
+  branch as last fetched. `rwv update` said it was done and made none.
+- In a workweave made with `--branch`, a missing checkout comes straight onto that branch.
+  It was made on a branch named after the workweave first, which stayed behind.
+- With no project active, `rwv update --project <name>` activates the weave's only project
+  too, as plain `rwv update` does. So a clone that was cut short goes on.
 
 ### Changed: `rwv update` takes a member along whose submodule has work of yours in it
 
 An edit, a new file or a commit of your own in a submodule kept its whole member where it
-was, though the move changes only the commit the member records for it. Now the member
-moves and the submodule stays where it is. The output names it, and warns that until it
-is moved `git commit --all` in the member records the commit the submodule stands on.
+was, though the move changes only the commit the member records for it. Now the member moves
+and the submodule stays where it is. The output names it, and warns that until it is moved
+`git commit --all` in the member records the commit the submodule stands on.
 
 ### Changed: `rwv update --remote` no longer stops half-way over an edit
 
-With an uncommitted edit anywhere in a member, `rwv update --remote` moved the member and then
-refused to write the lock, unless you gave `--dirty`. Now the edit stays as it is, the member
-moves, and the lock records the commit it is at; `--dirty` is gone.
+With an uncommitted edit anywhere in a member, `rwv update --remote` moved the member and
+then refused to write the lock, unless you gave `--dirty`. Now the edit stays as it is, the
+member moves, and the lock records the commit it is at; `--dirty` is gone.
 
 Where an edit is in a file the move would write, that member stays where it is, as before.
 But the others had moved by then, and the lock wasn't written, exit 1. Now every member is
 asked before one moves: the output names the one that stays and what is in its way, the lock
 gets the new pins of the others and keeps its old one, and the exit status is 3. Once the
 edit is out of the way, the same command takes that member along. It is the same for a
-member that `--merge-upstream` or `--reset-to-upstream` would move; they refused the whole run.
+member that `--merge-upstream` or `--reset-to-upstream` would move; they refused the whole
+run.
 
 A member whose branch was moved from another checkout, with an edit in a file that move
 changed, is refused before any member moves; it was after.
@@ -823,380 +796,65 @@ changed, is refused before any member moves; it was after.
 ### Changed: a reset to the upstream leaves edits that aren't in its way
 
 `rwv pull --reset-to-upstream` and `rwv update --remote --reset-to-upstream` refused over
-any edit in the checkout. Now only an edit in a file the move writes is in the way, and the others
-stay as they are. `rwv pull` refuses over one; `rwv update --remote` leaves that member and
-goes on.
-
-### Fixed: a comment in `rwv.toml` no longer makes `Cargo.lock` read as out of date
-
-`rwv doctor` said that a `Cargo.lock` may no longer match (`derived-state-stale`) after any
-change of `rwv.toml`: a comment, `rwv branch set-history`, `rwv workweave set-link`, a
-member's `recurse-submodules`. It says so now only after a change that such a file is made
-from: a member more or less, one that becomes a `reference` or no longer is one, a pin, or a
-setting of the integration that makes the file. A file that was up to date before `rwv doctor --migrate` is so after it,
-and one that was not still is not.
-
-### Fixed: `rwv cherry-pick` leaves a pin you set by name yours
-
-After you picked a project commit in which you had set a pin with `rwv member pin`, the new
-commit no longer said that the pin was yours, and the next `rwv lock` moved it on. The new
-commit now says so, and it says as well where nobody can tell who set a pin.
-
-### Changed: only `rwv fetch` takes a repo's tags, and what it deletes is kept
-
-`rwv pull`, `rwv push`, `rwv update --remote` and the other commands that fetch brought
-every tag of the server into your clone. In a clone set to prune tags (git:
-`fetch.pruneTags` or `remote.<name>.pruneTags`), they also deleted each tag only you
-had, without a word, and a commit that only such a tag held was then held by nothing.
-Now `rwv fetch` alone brings a repo's tags, moves them or deletes them. It names each tag
-it deletes and first keeps a commit that nothing else holds in a restore point, which
-`rwv restore-point list` shows. So it does with the commit of a tag that the server has
-elsewhere, which `rwv fetch` moves: until now your own tag of that name just went. A tag on something other than a commit stays. In the
-`--json` of `rwv fetch`, `moved_tags` lists the deleted ones as `pruned`. A script that
-reads a new release's tag after `rwv pull` needs `rwv fetch` now.
-
-In a submodule, new tags still come with any command that fetches: a release may have
-no other name, and a submodule moves on only from a commit that has one. No command
-moves or deletes a tag there any more.
-
-### Changed: `rwv push` names the tags it publishes
-
-With `push.followTags` on, git sends your annotated tags along with a branch, and `rwv
-push` said nothing of them. It names each one now, `rwv push --dry-run` names them before
-anything goes, and `--json` lists them as `tags`.
+any edit in the checkout. Now only an edit in a file the move writes is in the way, and the
+others stay as they are. `rwv pull` refuses over one; `rwv update --remote` leaves that
+member and goes on.
 
 ### Changed: `rwv pull` and `rwv update` exit 3 where a pinned commit doesn't come
 
-A lock can pin a commit that no branch of the member's server has, only a tag, or none
-at all. `rwv pull`, and `rwv update` in a workweave, now ask the server once for exactly
-that commit. It comes without the tag. Where the server doesn't give it, the other
-members are aligned, that member stays where it is, and the output names it with git's
-words, with `rwv fetch`, which also brings tags, and with the `rwv member pin` line that
-pins a commit the server has. The run then exits 3. **For a script:** in the primary both
-commands exited 0 there, and in a workweave they exited 1, before they had aligned the
-other members.
-
-In the `--json` of `rwv pull`, `fetched` has one record for each repo of its first fetch
-and no more. The entry of 0.28.4 on a member that is listed again says that the second
-fetch "stands among the others in `fetched`". That second fetch is now this question for
-one commit, which moves no branch and no tag, so it has no record. A member that it
-brought nothing for is in `judged`, and `rwv pull` exits 3 there where it exited 1.
-
-### Fixed: a clone that mirrors its server keeps rwv's restore points
-
-In a clone whose fetch line writes every ref (`remote.<name>.fetch` is `+refs/*:refs/*`),
-a command that fetches could delete all of rwv's restore points in that clone, with the
-work they alone held, and said nothing. That happened while no checkout of the clone was
-on a branch the server has: with each one detached, for example, or on a branch of your
-own. Restore points now stay. By that same line git also deletes your own branches that
-the server lacks and sets the others to the server's commits. It still does, and each
-branch that goes, or leaves commits behind, is now named with the commit it was at. While
-a checkout is on a branch the server has, git refuses the fetch and nothing goes. The
-command says so.
-
-### Changed: what you put at the weave's root stays, and stops nothing
-
-A file, folder or link of yours at a name `rwv` links made `rwv activate` and every
-setter refuse, unless it was a link into some folder of `projects/`: that was taken for
-one of `rwv`'s, and was replaced or taken away without a word. What you put there stays
-now and is named, and all else is done. `rwv` takes away the links it has a record of,
-and those that lead where it would link. A `go.work` of your own at the root was read
-into the project's, and removed; it stays, for `rwv` no longer edits `go.work` through
-the `go` tool.
-
-### Fixed: a member's missing folder no longer drops it from the generated files
-
-With a member's folder gone, `rwv doctor --fix` wrote the member list of `Cargo.toml`,
-`package.json` and the like without it and committed that, and so did the commit of a
-setter. These files stay as they are now, and the output names the folder and the
-command that brings it back.
-
-### Fixed: what you had marked for commit in `rwv.toml` or `.gitattributes` is kept
-
-`rwv doctor --fix` and `--migrate`, which rewrite those files in a commit of their own,
-replaced a version you had staged and then changed again on disk. They keep it as a
-restore point first and name it.
-
-### Changed: `rwv status` writes nothing
-
-Where a branch had moved without a checkout's files, `rwv status` brought the files along.
-It names them and leaves them; `rwv doctor --fix` brings them along.
-
-### Changed: `rwv branch delete` asks what `rwv workweave delete` asks
-
-- A branch whose work is in its target here goes with the network down.
-- A branch others land into, or a checkout is on, stays and is named with the way on. It was
-  refused, and the line printed for a checkout removed that checkout.
-- A name that has only a record left is taken: the record goes.
-- It asked the remotes with a fetch that also took away the copies of other branches the
-  remote had dropped, a colleague's you had fetched among them. It takes no copy but that of
-  the branch you delete. The same holds for `rwv workweave delete`.
-- It cleared away the records of every other branch that exists nowhere. `rwv doctor` lists
-  those now (`stale-branch-record`), and `rwv doctor --fix` drops them.
-
-### Changed: `rwv branch delete` takes a branch from all repos in one step, and from the remotes after that
-
-It went from repo to repo, so a kill or a failure in between left the branch gone in some
-and standing in others. Now it goes everywhere here in one step, with its settings and its
-record, or nowhere. If it's killed in the middle, the next `rwv` command that writes there finishes it and says so.
-
-With `--delete-remote`, the branch goes here first and then at the remotes, the project's last.
-Where a remote doesn't take the delete, the branch is gone here and stays there; it stayed here
-too before. It's named with that remote, exit 3, its record stays, and the line printed deletes
-it once the remote takes it. If somebody pushed to it meanwhile, their work stays: the delete
-only ever takes what it looked at, and the later run asks again. If its work hasn't landed at
-the remote, it stays there, and so does its record, which went before.
-
-The copy of a branch that its remote no longer has goes together with the branch, and stays
-where the branch stays. A delete of one branch no longer brings the others' copies up to date
-unless it needs them.
-
-Several deletes at once in one project wait for each other, but not for each other's remotes.
-All of this holds for `rwv workweave delete` and `rwv land --retire`.
-
-### Fixed: `rwv workweave delete` leaves a branch that a bisect goes back to
-
-It deleted a branch that a `git bisect` in another checkout goes back to, and one that
-another checkout may be on whose `HEAD` can't be read. It leaves the branch now, and names
-the checkout with the line that ends the bisect there, or the file that can't be read.
-
-### Fixed: rwv holds its git settings against `git -c` as well
-
-A git alias that runs `rwv` as `git -c submodule.recurse=true <alias>` got past what rwv
-sets aside, and `rwv abort`, `switch` and the like then moved a submodule over the
-edits, ignored files and commits in it. So did `-c branch.<name>.mergeOptions=...` over
-a merge, which then brought less than it reported. What rwv sets aside now holds against
-`-c` as well as against your config files and `GIT_CONFIG_*`, for the gits git starts
-too, and for a branch named with an `=` in it.
-
-### Fixed: `rwv cherry-pick` no longer calls a different picture "already here"
-
-Where `diff.<driver>.textconv` (or `diff.external`) shows two different binary files
-alike, `rwv cherry-pick` compared the shown text, took the commit for one already held
-and copied nothing. It compares what the commits hold now.
-
-### Fixed: `core.safecrlf=true` with `core.autocrlf=true` no longer keeps rwv from committing `rwv.lock`
-
-`rwv lock --commit`, `rwv sync` and `rwv member add` stopped at git's "LF would be replaced
-by CRLF" over the file rwv itself writes, and `rwv abort` and `rwv restore-point` could not
-keep the edits they were about to discard. rwv sets the check aside for those writes only;
-where you commit, it stays yours.
-
-### Changed: `rwv lock` leaves a pin you set by name where you put it
-
-After `rwv member pin <member> <rev>` the next `rwv lock` moved the pin on to what was
-checked out, and so did `rwv update --remote`, `--commit` or not, without a word that
-it was yours. A pin typed into `rwv.lock` went the same way. Now such a pin stays,
-whatever is checked out later, and every run names it, with `rwv member pin <member>
-HEAD --commit`, which pins what is checked out and lets the pin go on with it. The other
-members are recorded as before. The run exits 3 where the checkout is at another commit
-than the pin it left. In a clone of the project made with `--depth`, where the commit
-that set a pin may be missing, that pin stays too, with the line that fetches the rest.
-A first pin, and one at the commit that is checked out, go on with the checkout. A pin
-you set without `--commit` keeps its record in whichever lock commit takes it in. Where
-rwv's notes of its own writes do not read, that record says that nobody can say who set
-the pin, and it stays with these words until you type that line. In the
-`--json` of `rwv update --remote`, `left_pins` lists the pins left. `rwv status`, `rwv push`,
-`rwv land`, `rwv cherry-pick` and `rwv doctor` say of such a pin whose it is, and offer the
-line that moves it where they offered `rwv lock --commit`, which left it where it was. For
-`rwv push --branch <b>`, with `<b>` not checked out, each line that writes the lock now
-stands behind `rwv switch <b>`; it would have written the lock of the branch you were on.
-
-### Fixed: a commit you reword, amend or rebase no longer stops `rwv lock`, `rwv sync` and `rwv land`
-
-After a commit of yours was in the lock, `git commit --amend`, a reword or a `git rebase
-main` in that member made all three refuse with `pin backwards`, and the way out was to
-pin the member by name. Now the lock follows your branch, and one line names the commit
-it pinned before: `app: the lock follows your rewritten branch (it pinned
-1a2b3c4d5e6f)`. It says as well which other branch's lock still pins that commit. Git
-keeps the old commit for a while, as after every amend.
-
-They still ask where nothing stands in the old commit's place: where the branch was
-reset back behind it, or to what the target has. The refusal prints two lines to choose
-from, the one that brings the commit back (`git merge --ff-only` or `git reset --keep`)
-and `rwv member pin <member> HEAD --commit`, which says that you meant it. The pin then
-goes on with the checkout. They ask too where the target has the old commit, where you
-set the pin by name (`rwv lock` leaves that one and goes on), and where git no longer
-knows that your branch once stood there. `rwv sync` and `rwv land` printed `<rev>` for
-you to fill in; the line can be typed as it stands.
-
-### Changed: a commit of rwv's holds its own part of a file, and never yours
-
-`rwv member set-role`, `rwv integration set` and every other command that changes
-`rwv.toml`, and `rwv lock --commit` beside an edited one, committed `Cargo.toml`,
-`package.json`, `pyproject.toml` or the `.code-workspace` whole: a `[profile.release]`
-you were trying out went in under "member set-role". Now rwv's part of the file goes in
-and yours stays uncommitted, or marked for commit where you had marked it, and is named.
-Beside another edit of yours in `rwv.toml`, rwv's part was rewritten on disk and left out
-of the commit without a word. It goes in now, made from the `rwv.toml` that is committed.
-
-### Changed: a tool's lock file goes into a commit only where the same command made it
-
-`rwv member set-role` and the other commands that change `rwv.toml`, and `rwv lock
---commit` with an edited one, committed `Cargo.lock`, `package-lock.json` and the like as
-they stood, with whatever a build or a `cargo update` of yours had changed. Now such a
-file goes in only where the command ran the tool itself, over a file that was as committed
-or as `rwv` last wrote it. Else it stays as it is and is named. `rwv lock --commit` runs no
-tool, so it takes in none. A lock made with an edit of yours in `Cargo.toml` goes in, and
-the output says so.
-
-Where a commit has a new part of `Cargo.toml` beside a `Cargo.lock` that is older, a build
-with `--locked` can fail, and until now the first to say so was a red build elsewhere. The
-command says it now, with the two lines that make a new lock and commit it, or with the
-setting that keeps `rwv` from making one. So does a command that changes `rwv.toml` in a
-workweave, where it runs no tool. It is the same for npm, pnpm and uv.
-
-### Changed: the tools go on from a lock file you changed, and `rwv` keeps what stood there
-
-After a `cargo update` of yours, `rwv materialize` refused, and `rwv activate`,
-`rwv member add` and the like ran no integration's tool at all until you chose
-between `--adopt-drifted` and `--regenerate-drifted`. The second threw your lock away for
-good. `package-lock.json`, `pnpm-lock.yaml`, `uv.lock` and `go.work.sum` weren't asked
-about: the tool ran over your change without a word. For all of them alike, the tool goes
-on from the file as it stands now, your versions included. What you changed is kept as a
-restore point first, and where the tool changes the file, the output gives the line that
-brings yours back. `rwv materialize --regenerate` makes the lock files from nothing.
-`rwv doctor` no longer reports a `Cargo.lock` that cargo rewrote. Where a tool left its
-lock file at the weave's root instead of behind the link, and you had changed the
-project's copy, that is kept the same way and the tool's taken in: `rwv` left both, and
-`rwv activate` refused to switch.
-
-### Fixed: turning an integration off keeps what you had changed in its files
-
-`rwv integration set-enabled <x> false`, `rwv integration swap`, and `rwv materialize`
-after the same edit by hand removed `Cargo.lock`, `package-lock.json` and the like, and
-took `rwv`'s part out of `Cargo.toml`, with a `cargo update` or a line of yours in them
-and no word of it. What isn't as `rwv` last wrote it is kept as a restore point first now,
-and the output gives the line that brings it back. A file git ignores goes as before,
-unless the integration was off already and you changed the file since. What nothing says
-is `rwv`'s stays, is named, and the command ends with status 3. `rwv lock --commit` after
-such an edit by hand committed `Cargo.toml` without `rwv`'s part and left the part in your
-file; it takes it out there too, and the lock file with it.
-
-### Fixed: a line of yours inside `rwv`'s part of a file stays
-
-A path you put into the marked `members` of `Cargo.toml`, or any other change inside the
-part `rwv` writes of a file, was written over by the next command that changes `rwv.toml`
-and by `rwv doctor --fix`, without a word. It stays now while it is uncommitted. The
-command goes on with everything else and names the line, and the members that are not in
-the file because of it; the committed file gets `rwv`'s part without your line. Where you
-mark a part as `rwv`'s yourself, what stood there is kept as a restore point first. Where
-`rwv` has no notes of what it wrote, because they were deleted or did not read, it says
-that nobody can say whose the change is, and leaves it until you commit the file as it is
-or take the line out.
-
-### Fixed: `rwv lock --commit` puts right a file left behind by a hand edit
-
-A command run beside a hand edit of `rwv.toml` writes `Cargo.toml` and the like for the
-edited `rwv.toml`. With the edit taken back, `rwv lock --commit` left them that way and
-called them your edits. It writes them for the `rwv.toml` it commits now, and says so.
-
-### Fixed: `rwv lock` after a landing no longer stops the next one on Windows
-
-Under `core.autocrlf=true`, which Git for Windows sets, git writes `rwv.lock` with CRLF
-when a landing moves it. The next `rwv lock` wrote the same pins with LF: `git status`
-showed the file as modified with an empty diff, and the next `rwv land` refused. A lock
-that differs in line endings alone is left as it is now, and `rwv lock` says that it is
-unchanged.
-
-### Changed: `rwv member pin --commit` commits the pin alone
-
-It took every uncommitted edit of `rwv.toml` along, and did nothing of what that edit
-asks for: a role set to `reference` by hand was committed and the files stayed writable.
-It also took along every other pin in `rwv.lock`. Now only the member's own pin goes in,
-and the rest stays and is named. `rwv lock --commit` commits all of it.
-
-### Fixed: a command that changes `rwv.toml` keeps what you had staged
-
-Where `rwv.toml` or `rwv.lock` was staged with one text and the file held another, the
-staged text was gone after the command. It stays staged now, with the command's change
-in it. And where a hook of yours refused the commit, everything you had staged in the
-files the command writes was unstaged; now it is as it was. An edit of `rwv.toml` that
-git is told not to look at (`--assume-unchanged`) goes into `rwv lock --commit` like any
-other, where it said "nothing to commit".
-
-### Changed: `rwv lock` refuses a lock that does not parse
-
-Over an `rwv.lock` with conflict marks in it, or cut short, `rwv lock` wrote a new lock
-without a single pin and exited 0, and `--commit` committed it. It now refuses and
-leaves the file, as every other command that writes the lock did already, and says how
-to get the pins back: restore the file from version control, or, where no commit has one
-that reads, move it away and pin each member again with `rwv member pin <member> HEAD
---commit`.
-
-### Fixed: `rwv lock` takes a pin only from the member's own checkout
-
-In a workweave where a full clone, a link or another clone's checkout stood in the place
-of a member's checkout, `rwv lock` recorded its commit without a word, also one that the
-weave's own clone does not have, so a landing stopped over it later. It also recorded the
-commit a stopped rebase, or an rwv that was killed, had left a checkout at. Where the pin
-would move, both are refused now, naming what is there. `rwv update --remote` does the
-same.
-
-### Fixed: `rwv lock --commit` no longer drops what only you had staged
-
-Where `rwv.toml` or `rwv.lock` was staged with one text and the file held another, the
-commit took the file and the staged text was gone. It is now kept as a restore point
-first, and named. `rwv lock --commit` also names the untracked files it leaves, and
-refuses while the project repo is in a `git bisect`, before it writes anything.
-
-### Fixed: `rwv land` no longer offers to take the target's pin back where a member lagged
-
-Where the project here held what `main` had, and a member did not, the pin here was older
-than `main`'s, though nobody had chosen it. `rwv land` refused, and the lines it printed
-kept the older commit: one of them, typed as it stood, took `main`'s pin back. It says
-`target` `not taken in` now, names each such member, and prints `rwv sync`, which brings it
-along; `--allow-member-change` doesn't land it. A pin put back with `rwv member pin` is
-offered what it was.
-
-### Fixed: `rwv land --continue` ends a retire that was killed near its end
-
-Where `rwv land --retire` was killed after it had removed the workweave's last checkout,
-every `rwv land --continue` failed with "has no object store to hold a landing claim in".
-Nothing was lost, and `rwv workweave delete` ended it, but nothing said so. `rwv land
---continue` now takes away the rest.
-
-### Fixed: a workweave's submodule has the branches of its remote, not the primary's own
-
-rwv makes a workweave's submodule from the primary's. git then showed the primary's own
-branches there as `origin/<branch>`, so one that nobody had published looked published.
-The submodule now has the remote-tracking branches the primary has fetched, and no
-others. `git switch <branch>` there no longer finds a branch that only the primary has;
-`git switch --detach <commit>` still reaches its commits.
-
-### Changed: a workweave goes whole or not at all, and a file you save meanwhile isn't lost
-
-`rwv workweave delete`, and the removal at the end of `rwv land --retire`, took the checkouts
-away one after the other, then the rest, then the branches. Ctrl-C or a kill in between left
-half a workweave. Now all of it goes in one step, with its index entry, the branches that
-landed and the record: a kill leaves it whole, or the next `rwv` command that writes there
-ends it and says so.
-
-- What you save in it while it runs stays. Saved before anything went, it's judged like
-  everything else. Later, the checkout or folder it's in stays where it is and is named, with
-  exit 3. That folder is no workweave any more; what is in it is yours. With
-  `--discard-unpublished` or `--discard-unrecognized`, which discard for good, the delete
-  stops where something changed while it ran, and prints the line again.
-- A refused delete has changed nothing, not even the mode of a folder.
-- A workweave made from this one gets its new parent in the same step.
-- A branch at a remote goes after the one here, not before it, as with `rwv branch delete`.
-- A file at the workweave's root is no longer read to be deleted, so a dump of many GB goes at
-  once; a pipe and a socket go too.
-- No `.rwv-trash` is made beside your workweaves any more.
-- `--json` has `left`, a line for each thing that came or changed meanwhile and stays.
-- `rwv doctor` has no `unfinished-delete` any more. A workweave that an earlier release left
-  half deleted shows as `project-checkout-gone` or with members missing: run `rwv workweave
-  delete` on it again, with `--discard-uncommitted` where it asks about a missing folder.
+A lock can pin a commit that no branch of the member's server has, only a tag, or none at
+all. `rwv pull`, and `rwv update` in a workweave, now ask the server once for exactly that
+commit. It comes without the tag. Where the server doesn't give it, the other members are
+aligned, that member stays where it is, and the output names it with git's words, with `rwv
+fetch`, which also brings tags, and with the `rwv member pin` line that pins a commit the
+server has. The run then exits 3. **For a script:** in the primary both commands exited 0
+there, and in a workweave they exited 1, before they had aligned the other members.
+
+That question moves no branch and no tag, so in the `--json` of `rwv pull` it has no record
+in `fetched`, where the second fetch of 0.28.4 had one. A member it brought nothing for is
+in `judged`.
+
+### Changed: what else is new in `rwv workweave create`
+
+- A create that one member refused, or that was killed, could leave a directory, branches or
+  restore points behind that you had to clear yourself. After a kill, the next `rwv` command
+  that writes names the `rwv workweave create` line that does the rest, such as copies and
+  generated files. A file you put where a copy goes meanwhile stays, and is named.
+- A `post-checkout` hook runs once all checkouts stand. One that fails no longer takes the
+  workweave away: it is named with the line that runs it again, and the exit status is 3.
+  With `--hook-mode` and `--claude-hook` it is 0, as after an install hook that fails.
+- A new workweave no longer begins with a commit of `rwv`'s own that untracks a file each
+  workspace makes for itself, `.cargo/config.toml` say. The file stays as it is committed,
+  and one line names it with the `git rm --cached` that takes it out.
+- A member that isn't on the feature's branch is always on none, at its pin. It was put on
+  its declared branch where the workspace you made the workweave from had another one
+  checked out.
+- An empty directory is taken. `--dir` over a workweave that lost its marker gives it a new
+  one only where every member stands.
+- A command that waits for another one that is changing the project's workweaves says so
+  after a moment, and who holds it up.
+- Where a create of an earlier release was cut short before it recorded where the new branch
+  lands, the same line typed again no longer writes that record: `rwv land` refuses there,
+  and `rwv doctor --migrate`, which it names, writes it.
+
+### Changed: `rwv workweave create` under its old name brings a deleted workweave back
+
+After you deleted a workweave's folder by hand, `rwv workweave create` under the same name
+refused, and the line it printed refused too. Now it brings the workweave back where it
+stood: each checkout on the commit and branch it was on, with its staged files. Doctor's
+`workweave-directory-gone` finding prints that line. What was not staged went with the
+folder.
 
 ### Changed: `rwv workweave delete` and `rwv land --retire` ask about more, and about less
 
-Both now judge everything in the workweave in one go before they change anything, and
-say what they found and the line that leads on. A refused delete leaves no trace.
+Both now judge everything in the workweave in one go before they change anything, and say
+what they found and the line that leads on. A refused delete has changed nothing, not even
+the mode of a folder.
 
 **They now ask, and didn't:**
 
-- Over an edit git was told not to look at (`skip-worktree`, `assume-unchanged`), and over
-  a line you wrote in your part of a file rwv shares with you.
+- Over an edit git was told not to look at (`skip-worktree`, `assume-unchanged`), and over a
+  line you wrote in your part of a file rwv shares with you.
 - Over a checkout you locked with `git worktree lock` (`locked-checkout`), before anything
   is removed or landed. The line that unlocks it is printed.
 - Over a folder of a member that lost its `.git` file, whoever lists the member.
@@ -1217,8 +875,8 @@ say what they found and the line that leads on. A refused delete leaves no trace
   asked about, offline either.
 - Over the remote-tracking branches of a clone that git's log no longer says came from a
   server, as after 90 days: its remotes are asked, and where one doesn't answer, it stays.
-- Over the remote-tracking branches of a remote that is a folder on this machine, in a
-  clone inside that came from a server, too.
+- Over the remote-tracking branches of a remote that is a folder on this machine, in a clone
+  inside that came from a server, too.
 - Over a tag with a message of its own (`git tag -a`) in a repository inside, where neither
   the store it was made from nor a remote has that tag. The commit under it stayed; the
   message went. A tag that is only a name goes, named, also where another tag of that name
@@ -1245,117 +903,364 @@ say what they found and the line that leads on. A refused delete leaves no trace
 
 **They say what goes and is kept nowhere:** how many ignored files went with each checkout
 and the first few, single files such as `.env` before folders; every repository that went
-with a checkout, the commits in it that only its log still named, and tags of its own; the hooks and settings a clone was set up with; what git was told for one
-checkout alone (`git config --worktree`); a link you had made lead
-elsewhere. Commits that only a bisect or a tool's refs in one checkout held are kept as a
-restore point. Beside edits and commits that were kept stands the command that brings them
-back.
+with a checkout, the commits in it that only its log still named, and tags of its own; the
+hooks and settings a clone was set up with; what git was told for one checkout alone (`git
+config --worktree`); a link you had made lead elsewhere. Commits that only a bisect or a
+tool's refs in one checkout held are kept as a restore point. Beside edits and commits that
+were kept stands the command that brings them back.
 
 The record of another branch that exists nowhere any more stays: a delete takes the record
 of its own branch alone. `rwv doctor` lists such records, and `rwv doctor --fix` drops them.
 
-Where a single member's folder is missing, a second line is printed that says it is meant
-to be gone.
+Where a single member's folder is missing, a second line is printed that says it is meant to
+be gone.
 
 Where the project's folder was deleted while a rebase of `rwv sync` or `rwv land` stood
 stopped in it, the branches that have not landed are named now, and the exit status is 3.
 
-### Changed: `rwv member remove --delete` always takes the member off the list, and leaves a clone that holds something
+**What else is different:**
 
-It refused over an edit, a commit no remote has or a workweave that uses the clone, and
-changed nothing; and it deleted ignored files (`.env`), your own hooks and git settings
-and edits hidden from git with the only clone there was. Now the member goes off the
-list, and that is committed. The clone, or in a workweave the checkout, goes only where
-nothing is only in it and nothing needs it. Else it stays, the output says where and names
-each thing that holds it, and the exit status is 3. Once nothing does, the same line
-deletes it. [What holds a checkout](docs/reference/cli.md#what-holds-a-checkout) lists
-it all; what `target`, `node_modules` and the like hold doesn't count where the
-integration is enabled.
+- What you save in the workweave while the delete runs stays. Saved before anything went,
+  it's judged like everything else. Later, the checkout or folder it's in stays where it is
+  and is named, with exit 3. That folder is no workweave any more; what is in it is yours.
+  With `--discard-unpublished` or `--discard-unrecognized`, which discard for good, the
+  delete stops where something changed while it ran, and prints the line again.
+- A workweave made from this one gets its new parent in the same step.
+- A branch at a remote goes after the one here, not before it, as with `rwv branch delete`.
+- A file at the workweave's root is no longer read to be deleted, so a dump of many GB goes
+  at once; a pipe and a socket go too.
+- No `.rwv-trash` is made beside your workweaves any more.
+- `rwv doctor` has no `unfinished-delete` any more. A workweave that an earlier release left
+  half deleted shows as `project-checkout-gone` or with members missing: run `rwv workweave
+  delete` on it again, with `--discard-uncommitted` where it asks about a missing folder.
 
-- `--delete-shared-clone` and `--discard-unpublished` are gone from this command. A clone
-  you want gone with what only it holds is yours to delete by hand; that breaks each
-  checkout that stands on it.
-- `user.name` and `user.email` set in a clone go with it and are printed, to be typed again.
-  Any other setting of yours keeps it, and only its name is printed.
-- No fetch goes before it: your remote-tracking branches stay as they were, where the old
-  command pruned them and could then refuse.
-- A checkout on no branch goes where another branch of the clone has its commit; it used
-  to be asked about.
-- What changed after it was judged and before it was removed stays, named with that, and the
-  exit status is 3. A removal that began and failed ends with 1.
-- In the place of a workweave's checkout, a link goes and what it leads to stays; a
-  checkout of another clone stays, named, where all its files were deleted and the command
-  then failed.
-- A checkout whose folder is missing is named, with what git's record of it holds.
-- `rwv doctor --all` reports a clone that no project lists as a warning, and exits 0 over it.
-  With `--fix` it clears what operations left in such a clone, as it does in a member's.
+### Fixed: `rwv update` sees the `rwv.toml` that another checkout committed
 
-The same answer now meets the workweave's checkout of a member that `rwv sync`, `rwv land`
-or `rwv pull` drops: an ignored file (`.env`) or a hidden edit, which went with it without a
-word, keeps it, and the command exits 3 over a checkout that stays, where it exited 1. The
-price is that a file such as `.idea/` or `dist/` that git ignores and no enabled integration
-writes keeps it too. In `--json`, a `prune-refused` member has the fields of a `left` one
-(`holds`, `listed_by`, `remove`) in place of `refusal`, `refused` and `message`. `rwv land
---retire` says nothing of such a checkout by itself: it goes with the workweave.
+When git moved the project's branch from another checkout, `rwv update` went by the
+`rwv.toml` that still stood in the folder and said it was done, and a member the move had
+added was never made. Now it takes the project's files along first, as `rwv switch` and `rwv
+pull` do.
 
-### Changed: a `rwv land --retire` that can't remove the workweave is done, and says "left"
+### Fixed: a `git worktree` of a clone works on after `rwv member place`
 
-It stopped with the landing done and waited for `rwv land --continue`. Now the landing
-ends, what holds the workweave is named with the `rwv workweave delete` line that goes
-on, and the exit status is 3. An edit in a member, a commit on no branch, a locked
-checkout and a missing folder still refuse before anything lands, and what else will
-hold the workweave is named beforehand. `rwv land --continue` no longer takes
-`--discard-unlanded`, `--discard-unpublished` and `--discard-unrecognized`: a script that
-passes them runs the printed `rwv workweave delete` line instead.
+`rwv member place` moved the clone and left every `git worktree` of it behind: git said
+`fatal: not a git repository` in each, whether it stood inside the clone or elsewhere. Now
+each is led to the new path, and what was edited in it is as it was. One whose folder isn't
+there is named, exit 3.
 
-### Fixed: `rwv workweave delete --json` and `rwv branch delete --json` name three more reasons
+### Fixed: `rwv init --adopt-project-repo` commits none of your own uncommitted lines
 
-`survivors` can carry `dependents`, `checked-out` and `unread` beside the reasons it had.
+It commits `rwv`'s line in `.gitattributes` and its part of `<name>.code-workspace`, and
+lines of your own there that you had not committed went into the same commit. Now the commit
+takes `rwv`'s part alone, and yours stay staged or unstaged as they were; the output names
+what is still uncommitted. The files, the commit, the branch's record and the lock's merge
+driver are written together or not at all, so a commit hook that refuses leaves the
+repository as it was; it left the files behind. An `rwv.lock` that stands there with changes
+no commit has is kept as a restore point before the first lock takes its place, and the
+output says how to bring it back; it was lost. A repository without a commit is refused,
+where it went on before. The refusal prints the line that makes one, which works in an empty
+repository too, and the same line now stands wherever `rwv` refuses a project repo for
+having no commit.
+
+### Fixed: a command that waits for another one no longer slows it down
+
+A command that waited until another had finished wrote a small file and had it flushed to
+the disk each time it looked; with three commands at once in one weave that was up to some
+900 ms of flushing a run, and it slowed the one waited for. Now it only looks while it
+waits.
+
+### Fixed: a submodule whose `post-checkout` hook fails stays checked out
+
+Where `rwv` checks out a submodule in a workweave from what the clone has, a `post-checkout`
+hook in it that failed took the submodule away again, and it was called uninitialized. Now
+it stays, as after `git submodule update`, those in it are checked out too, and the hook is
+named with the line that runs it again. The exit status is as before.
+
+### Fixed: on Windows, `rwv workweave delete` no longer refuses a workweave over what rwv linked itself
+
+In a project named with a slash, such as `team/app`, `rwv workweave delete` refused on
+Windows and said the workweave held `.cargo` and `.tool`, which nothing declares disposable.
+They held only links rwv had made. It now takes the workweave away, as it does elsewhere.
+
+### Fixed: a landing or a sync over a link that becomes a folder no longer names a file behind the link
+
+When a member tracks a symlink to a folder and the move puts a folder of that name there,
+`rwv land` and `rwv sync` go on: the link goes, and the file the same name would have had
+behind it is not in the way, tracked or not. Where a link of yours that git doesn't track
+stands in the way, the refusal names the link, not a file behind it, so that removing what
+it names takes only the link.
+
+### Fixed: `rwv push` over many unpublished project commits no longer sits silent for minutes
+
+With thousands of project commits its remote didn't have, `rwv push` (and `--dry-run`)
+started a dozen git processes and more for each of them, twice, and said nothing meanwhile:
+for one project of 3900 such commits that was over ten minutes on a busy machine, and is a
+few seconds now. The commits' `rwv.toml` and `rwv.lock` are read together, once; what
+refuses a push is the same. `rwv push` says at the start, on stderr, how many commits of the
+project it is looking at, and which remotes it asks what they have. `rwv update --remote`
+reads the same commits the same way.
+
+### Fixed: `rwv push` shows what a pre-push hook and the remote print when the push goes through
+
+A `pre-push` hook's words, and the lines a remote sends back (`remote: ...`), were shown
+only when the push failed; a push that went through showed none, though plain `git push`
+does. They now reach stderr once the push has gone through, for each repo, under its
+`[<repo>]` prefix where pushes run side by side, and with `--json` as well. A push that
+fails says what it said before, once.
+
+### Fixed: `rwv lock` and `rwv status` work from inside a project named with a slash
+
+In a project named `team/app`, run from its folder or from one below it, `rwv lock` refused:
+it took the project to be `team`, which does not exist, and told you to pass `--project
+team`. `rwv status` warned the same. The project is now the folder at or above where you
+stand that holds an `rwv.toml`, so `team/app` and `team/lib` side by side are told apart. A
+folder under `projects/` with no `rwv.toml` is no project, and gives no hint.
+
+### Fixed: `rwv member add` and `rwv clone` leave what isn't theirs
+
+Where a link at a member's place leads into another weave, `rwv member add` took the clone
+there as this weave's member, set the write bits of its files and made checkouts of it. It
+refuses now and names the link. A link to a clone no weave has is used as before, and `rwv
+member add --adopt` takes one by the link's path, which it refused. When `rwv clone` or `rwv
+member add --new` fails and takes back the repo it made, a file that something else put into
+it meanwhile stays, with the repo, and is named; it was deleted.
+
+### Fixed: a new workweave starts with what git tracks as it was committed
+
+`rwv workweave create` copied a `Cargo.lock` you had changed and not committed over the
+committed one in the new workweave, so that began with an edit nobody made in it, while the
+output said that your changes stay where they are. A file of a member named in `[workweave]`
+`copy` went the same way where git tracks it. Now a tracked file is as its commit has it,
+your change stays in the workspace you made the workweave from and is named there, and a
+file no commit has comes along as before. And where a create fails and takes itself back, it
+leaves a file of yours whose name begins with `.rwv`.
+
+### Fixed: what only git's record of a deleted checkout has is kept before the record goes
+
+Delete a checkout's folder by hand, and the clone still has what you staged there, the
+commit it was on and a rebase stopped in it. `rwv workweave create` in the same place, `rwv
+doctor --fix` over a `git worktree` of your own, `rwv update` and `rwv doctor --fix
+--forget-gone-workspace` dropped that record without a word. Now what is staged there and
+each commit no branch has go into a restore point first, and the output names it. A record
+with a rebase, merge, cherry-pick, revert or bisect stopped in it stays, as does one that
+does not read or has commits only a submodule of it has. The output prints the lines that
+bring the checkout back and go on with it, and for a stopped operation the one that drops
+it: `rwv doctor --fix --forget-gone-workspace <path>`. `create` asks for every member and
+the project before it writes anything, where a lock on the project's was found after the
+members were made. `update` and `member add` leave such a member, do the rest and exit 3.
+`--forget-gone-workspace` no longer unlocks what you locked with `git worktree lock`; `rwv
+doctor` names a locked record as `record-held`, and the `git worktree unlock` line it prints
+works for a checkout reached through a link too. One `rwv doctor --fix` now brings back the
+project's checkout and the members' together, where it took two. `rwv workweave delete` and
+`rwv member remove` dropped, with nothing kept, the record of a checkout you had made inside
+one they removed and then deleted by hand; it stays, and `rwv doctor` names it.
+
+### Fixed: a comment in `rwv.toml` no longer makes `Cargo.lock` read as out of date
+
+`rwv doctor` said that a `Cargo.lock` may no longer match (`derived-state-stale`) after any
+change of `rwv.toml`: a comment, `rwv branch set-history`, `rwv workweave set-link`, a
+member's `recurse-submodules`. It says so now only after a change that such a file is made
+from: a member more or less, one that becomes a `reference` or no longer is one, a pin, or a
+setting of the integration that makes the file. A file that was up to date before `rwv
+doctor --migrate` is so after it, and one that was not still is not.
+
+### Fixed: `rwv cherry-pick` leaves a pin you set by name yours
+
+After you picked a project commit in which you had set a pin with `rwv member pin`, the new
+commit no longer said that the pin was yours, and the next `rwv lock` moved it on. The new
+commit now says so, and it says as well where nobody can tell who set a pin.
+
+### Fixed: a clone that mirrors its server keeps rwv's restore points
+
+In a clone whose fetch line writes every ref (`remote.<name>.fetch` is `+refs/*:refs/*`), a
+command that fetches could delete all of rwv's restore points in that clone, with the work
+they alone held, and said nothing. That happened while no checkout of the clone was on a
+branch the server has: with each one detached, for example, or on a branch of your own.
+Restore points now stay. By that same line git also deletes your own branches that the
+server lacks and sets the others to the server's commits. It still does, and each branch
+that goes, or leaves commits behind, is now named with the commit it was at. While a
+checkout is on a branch the server has, git refuses the fetch and nothing goes. The command
+says so.
+
+### Fixed: a member's missing folder no longer drops it from the generated files
+
+With a member's folder gone, `rwv doctor --fix` wrote the member list of `Cargo.toml`,
+`package.json` and the like without it and committed that, and so did the commit of a
+setter. These files stay as they are now, and the output names the folder and the command
+that brings it back.
+
+### Fixed: what you had marked for commit in `rwv.toml` or `.gitattributes` is kept
+
+`rwv doctor --fix` and `--migrate`, which rewrite those files in a commit of their own,
+replaced a version you had staged and then changed again on disk. They keep it as a restore
+point first and name it.
+
+### Fixed: rwv holds its git settings against `git -c` as well
+
+A git alias that runs `rwv` as `git -c submodule.recurse=true <alias>` got past what rwv
+sets aside, and `rwv abort`, `switch` and the like then moved a submodule over the edits,
+ignored files and commits in it. So did `-c branch.<name>.mergeOptions=...` over a merge,
+which then brought less than it reported. What rwv sets aside now holds against `-c` as well
+as against your config files and `GIT_CONFIG_*`, for the gits git starts too, and for a
+branch named with an `=` in it.
+
+### Fixed: `rwv cherry-pick` no longer calls a different picture "already here"
+
+Where `diff.<driver>.textconv` (or `diff.external`) shows two different binary files alike,
+`rwv cherry-pick` compared the shown text, took the commit for one already held and copied
+nothing. It compares what the commits hold now.
+
+### Fixed: `core.safecrlf=true` with `core.autocrlf=true` no longer keeps rwv from committing `rwv.lock`
+
+`rwv lock --commit`, `rwv sync` and `rwv member add` stopped at git's "LF would be replaced
+by CRLF" over the file rwv itself writes, and `rwv abort` and `rwv restore-point` could not
+keep the edits they were about to discard. rwv sets the check aside for those writes only;
+where you commit, it stays yours.
+
+### Fixed: a commit you reword, amend or rebase no longer stops `rwv lock`, `rwv sync` and `rwv land`
+
+After a commit of yours was in the lock, `git commit --amend`, a reword or a `git rebase
+main` in that member made all three refuse with `pin backwards`, and the way out was to pin
+the member by name. Now the lock follows your branch, and one line names the commit it
+pinned before: `app: the lock follows your rewritten branch (it pinned 1a2b3c4d5e6f)`. It
+says as well which other branch's lock still pins that commit. Git keeps the old commit for
+a while, as after every amend.
+
+They still ask where nothing stands in the old commit's place: where the branch was reset
+back behind it, or to what the target has. The refusal prints two lines to choose from, the
+one that brings the commit back (`git merge --ff-only` or `git reset --keep`) and `rwv
+member pin <member> HEAD --commit`, which says that you meant it. The pin then goes on with
+the checkout. They ask too where the target has the old commit, where you set the pin by
+name (`rwv lock` leaves that one and goes on), and where git no longer knows that your
+branch once stood there. `rwv sync` and `rwv land` printed `<rev>` for you to fill in; the
+line can be typed as it stands.
+
+### Fixed: turning an integration off keeps what you had changed in its files
+
+`rwv integration set-enabled <x> false`, `rwv integration swap`, and `rwv materialize` after
+the same edit by hand removed `Cargo.lock`, `package-lock.json` and the like, and took
+`rwv`'s part out of `Cargo.toml`, with a `cargo update` or a line of yours in them and no
+word of it. What isn't as `rwv` last wrote it is kept as a restore point first now, and the
+output gives the line that brings it back. A file git ignores goes as before, unless the
+integration was off already and you changed the file since. What nothing says is `rwv`'s
+stays, is named, and the command ends with status 3. `rwv lock --commit` after such an edit
+by hand committed `Cargo.toml` without `rwv`'s part and left the part in your file; it takes
+it out there too, and the lock file with it.
+
+### Fixed: a line of yours inside `rwv`'s part of a file stays
+
+A path you put into the marked `members` of `Cargo.toml`, or any other change inside the
+part `rwv` writes of a file, was written over by the next command that changes `rwv.toml`
+and by `rwv doctor --fix`, without a word. It stays now while it is uncommitted. The command
+goes on with everything else and names the line, and the members that are not in the file
+because of it; the committed file gets `rwv`'s part without your line. Where you mark a part
+as `rwv`'s yourself, what stood there is kept as a restore point first. Where `rwv` has no
+notes of what it wrote, because they were deleted or did not read, it says that nobody can
+say whose the change is, and leaves it until you commit the file as it is or take the line
+out.
+
+### Fixed: what you had staged in `rwv.toml` or `rwv.lock` is kept
+
+Where `rwv.toml` or `rwv.lock` was staged with one text and the file held another, the
+staged text was gone after a command that commits them. A command that changes a setting
+leaves it staged now, with the command's change in it. `rwv lock --commit`, which commits
+the file, keeps it as a restore point first and names it.
+
+Where a hook of yours refused the commit, everything you had staged in the files the command
+writes was unstaged; now it is as it was. An edit of `rwv.toml` that git is told not to look
+at (`--assume-unchanged`) goes into `rwv lock --commit` like any other, where it said
+"nothing to commit".
+
+`rwv lock --commit` also names the untracked files it leaves.
+
+### Fixed: `rwv lock --commit` puts right a file left behind by a hand edit
+
+A command run beside a hand edit of `rwv.toml` writes `Cargo.toml` and the like for the
+edited `rwv.toml`. With the edit taken back, `rwv lock --commit` left them that way and
+called them your edits. It writes them for the `rwv.toml` it commits now, and says so.
+
+### Fixed: `rwv lock` after a landing no longer stops the next one on Windows
+
+Under `core.autocrlf=true`, which Git for Windows sets, git writes `rwv.lock` with CRLF when
+a landing moves it. The next `rwv lock` wrote the same pins with LF: `git status` showed the
+file as modified with an empty diff, and the next `rwv land` refused. A lock that differs in
+line endings alone is left as it is now, and `rwv lock` says that it is unchanged.
+
+### Fixed: `rwv lock` takes a pin only from the member's own checkout
+
+In a workweave where a full clone, a link or another clone's checkout stood in the place of
+a member's checkout, `rwv lock` recorded its commit without a word, also one that the
+weave's own clone does not have, so a landing stopped over it later. It also recorded the
+commit a stopped rebase, or an rwv that was killed, had left a checkout at. Where the pin
+would move, both are refused now, naming what is there. `rwv update --remote` does the same.
+
+### Fixed: `rwv land` no longer offers to take the target's pin back where a member lagged
+
+Where the project here held what `main` had, and a member did not, the pin here was older
+than `main`'s, though nobody had chosen it. `rwv land` refused, and the lines it printed
+kept the older commit: one of them, typed as it stood, took `main`'s pin back. It says
+`target` `not taken in` now, names each such member, and prints `rwv sync`, which brings it
+along; `--allow-member-change` doesn't land it. A pin put back with `rwv member pin` is
+offered what it was.
+
+### Fixed: `rwv land --continue` ends a retire that was killed near its end
+
+Where `rwv land --retire` was killed after it had removed the workweave's last checkout,
+every `rwv land --continue` failed with "has no object store to hold a landing claim in".
+Nothing was lost, and `rwv workweave delete` ended it, but nothing said so. `rwv land
+--continue` now takes away the rest.
+
+### Fixed: a workweave's submodule has the branches of its remote, not the primary's own
+
+rwv makes a workweave's submodule from the primary's. git then showed the primary's own
+branches there as `origin/<branch>`, so one that nobody had published looked published. The
+submodule now has the remote-tracking branches the primary has fetched, and no others. `git
+switch <branch>` there no longer finds a branch that only the primary has; `git switch
+--detach <commit>` still reaches its commits.
 
 ### Fixed: an operation comes to its end over a folder in which you ran `git init`
 
-Where an untracked folder in a repo was itself a git repository without a commit yet,
-`rwv abort` failed there with "does not have a commit checked out", exit 1, and again
-every time, until you moved the folder or made a commit in it. Everything else that
-keeps your edits in a restore point failed the same way: `rwv restore-point restore`,
-`rwv workweave delete --discard-uncommitted` over an empty one, `rwv doctor --fix`
-where it rewrites `rwv.toml`. They now come to their end. The folder stays, but for
-`rwv workweave delete`, which removes the whole checkout and names the folder.
+Where an untracked folder in a repo was itself a git repository without a commit yet, `rwv
+abort` failed there with "does not have a commit checked out", exit 1, and again every time,
+until you moved the folder or made a commit in it. Everything else that keeps your edits in
+a restore point failed the same way: `rwv restore-point restore`, `rwv workweave delete
+--discard-uncommitted` over an empty one, `rwv doctor --fix` where it rewrites `rwv.toml`.
+They now come to their end. The folder stays, but for `rwv workweave delete`, which removes
+the whole checkout and names the folder.
 
-A repository of your own inside a repo, with or without a commit, is no longer part of
-a restore point. One with a commit was in it by the id of that commit alone, and
-bringing it back made an empty folder.
+A repository of your own inside a repo, with or without a commit, is no longer part of a
+restore point. One with a commit was in it by the id of that commit alone, and bringing it
+back made an empty folder.
 
 ### Fixed: a repository of yours that stands in the way of a file is never deleted
 
-Where you had cloned or run `git init` in a place that rwv writes a file to, three
-commands deleted that repository with its commits, exit 0, and said that what stood there
-was kept: `rwv abort`, `rwv restore-point restore` and
-`rwv doctor --fix --set-aside-edited-drift`. They now refuse before they write anything,
-exit 1, and name the repository to move out of the way first; an ignored one too, and one
-you had staged. The same holds when one of them is run again after it was killed. For
-`rwv abort` it holds for every repo of the operation: none is put back until the
-repository has moved.
+Where you had cloned or run `git init` in a place that rwv writes a file to, three commands
+deleted that repository with its commits, exit 0, and said that what stood there was kept:
+`rwv abort`, `rwv restore-point restore` and `rwv doctor --fix --set-aside-edited-drift`.
+They now refuse before they write anything, exit 1, and name the repository to move out of
+the way first; an ignored one too, and one you had staged. The same holds when one of them
+is run again after it was killed. For `rwv abort` it holds for every repo of the operation:
+none is put back until the repository has moved.
 
 A submodule in such a place is in the way only where something of it would go with its
-folder. One with edits or files no commit holds, ignored ones too, is refused, where
-`rwv abort` deleted them; for ignored files alone the refusal names the command that
-deletes them. So is one whose commits lie in its own folder, as after `git submodule add`
-of a clone that was there already; the refusal names the `git submodule absorbgitdirs`
-command that moves them into the repo around it. The commits of any other submodule stay.
-One whose recorded commit only moves, or that the other side does not have, is in nobody's
-way: its folder stays as it is, with your edits and ignored files.
+folder. One with edits or files no commit holds, ignored ones too, is refused, where `rwv
+abort` deleted them; for ignored files alone the refusal names the command that deletes
+them. So is one whose commits lie in its own folder, as after `git submodule add` of a clone
+that was there already; the refusal names the `git submodule absorbgitdirs` command that
+moves them into the repo around it. The commits of any other submodule stay. One whose
+recorded commit only moves, or that the other side does not have, is in nobody's way: its
+folder stays as it is, with your edits and ignored files.
 
 `rwv restore-point restore`, with `--whole` or no path named, says of a file it leaves
 because a repository of yours stands in its place that it is left.
 
 ### Fixed: `rwv abort` comes to its end over a clone or a submodule you had staged
 
-Where a clone of yours was staged (`git add -A` does that), `rwv abort` stopped halfway
-with "could not lookup name for submodule", exit 1, and again every time. It now takes the
-clone out of what is staged and leaves its folder. A submodule you had just added kept its
-folder in some repos and lost it, edits included, in others; it now stays in all of them.
-Abort also stopped for good over a file whose edit was staged while the file itself was as
+Where a clone of yours was staged (`git add -A` does that), `rwv abort` stopped halfway with
+"could not lookup name for submodule", exit 1, and again every time. It now takes the clone
+out of what is staged and leaves its folder. A submodule you had just added kept its folder
+in some repos and lost it, edits included, in others; it now stays in all of them. Abort
+also stopped for good over a file whose edit was staged while the file itself was as
 committed.
 
 ### Fixed: `rwv abort` takes no other file away with a new one named like a pattern
@@ -1366,15 +1271,15 @@ committed `i.tsx` or `d.tsx` beside it.
 ### Fixed: `rwv abort` keeps an edit in a file git was told not to look at
 
 Where `rwv abort` went over a file you had marked assume-unchanged or skip-worktree, your
-edit in it was lost, or the abort stopped halfway, exit 1, and again every time. The edit
-is now in the restore point with your others. The file has lost its mark afterwards; abort
+edit in it was lost, or the abort stopped halfway, exit 1, and again every time. The edit is
+now in the restore point with your others. The file has lost its mark afterwards; abort
 names it, with the command that sets the mark again once the edit is back.
 
 ### Fixed: what `rwv abort` keeps of a repo is all in one restore point
 
-Where you had edited one file and another stood in the way of a file abort puts back,
-the restore point held the second only: what it had kept first was written over. So
-did an ignored file you had taken out of what git tracks: it was in none. Abort now keeps
+Where you had edited one file and another stood in the way of a file abort puts back, the
+restore point held the second only: what it had kept first was written over. So did an
+ignored file you had taken out of what git tracks: it was in none. Abort now keeps
 everything once, before it writes in that repo.
 
 ### Fixed: an edit outside a sparse checkout's folders was lost, though `rwv` said it was kept
@@ -1384,8 +1289,8 @@ you chose, for example one you wrote there by hand. If git tracked it and you ha
 `rwv workweave delete --discard-uncommitted` said that your edits were kept, and deleted the
 checkout. The restore point had that file as it was committed, so **your edit was lost for
 good**. What `rwv restore-point restore` and `rwv doctor --fix --set-aside-edited-drift` and
-`--merge-edited-drift` keep first lacked it as well, without a word. Where the file was new to
-git, `rwv abort` and the other commands that keep edits stopped with git's error instead.
+`--merge-edited-drift` keep first lacked it as well, without a word. Where the file was new
+to git, `rwv abort` and the other commands that keep edits stopped with git's error instead.
 
 Restore points now hold such files, edited or new. One that an earlier release made still
 lacks them.
@@ -1398,34 +1303,6 @@ brings back what the restore point holds in it, and `.` everything. A name that 
 restore point nor the repo has is refused before anything is written, exit 1. Paths are
 still read from the repo's top; where you stand in a folder of the repo and the name would
 fit there, the refusal says which path that is. Where nothing differs, it says so.
-
-### Changed: `rwv doctor --fix` leaves a clone that stands in a checkout's place
-
-Where a full clone stood in a workweave in place of a member's linked checkout,
-`rwv doctor --fix` renamed it to `.<repo>.rwv-replaced` and made a new checkout. git's
-record of the checkout that had stood there before went with that, and with it what you
-had staged there, and a commit on no branch, without a word. Now the clone stays where it
-is, whatever it holds, and so does the record. Move the clone out of the workweave and
-`rwv doctor --fix` brings the checkout back, staged files and all. Where checkouts of its
-own are linked to the clone, `rwv doctor` prints the `git worktree repair` line that links
-them to it again after the move. While the clone stands there, `rwv doctor --fix` exits 1,
-also where it holds nothing of its own; it exited 0 after renaming one. In `--json` the
-finding has two new fields, `linked_checkouts` and `link`.
-
-### Fixed: `rwv doctor --fix` writes nothing in a repository that isn't the workweave's
-
-In a clone that stood in a checkout's place, and in a checkout of another clone, `rwv
-doctor --fix` took the write permission off the files of a `reference` member and left a
-note of its own in `.git`, also where a link led to it. In a checkout of another clone it
-checked out empty submodules too. It leaves both as they are, and `rwv doctor` no longer
-reports their permissions or submodules, only what stands there.
-
-### Fixed: a `commit.gpgSign` that git can't read no longer makes `rwv` commit unsigned
-
-Where `commit.gpgSign` had a value that is neither yes nor no, such as a mistyped `ture`,
-`git commit` refuses, but `rwv` took it for no: `rwv lock --commit` and the other commands
-that commit for you made their commit unsigned, without a word. They refuse now, in git's
-own words, which name the value.
 
 ## 0.28.4
 
