@@ -1260,12 +1260,7 @@ fn switches(
             Err(earlier)
         }
     };
-    let folded = RecordsTo {
-        writes: Vec::new(),
-        drops: Vec::new(),
-        unchanged: Unchanged::Skip,
-    };
-    let began = records.leads(draft, &folded)?.began;
+    let began = records.takes_in(draft)?;
     said.extend(began.map(|began| began.to_string()));
     Ok(Switched { at, said, members })
 }

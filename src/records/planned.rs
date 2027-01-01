@@ -1,7 +1,7 @@
 //! The records as part of a plan: read as the plan's look finds them, and moved
 //! with everything else it changes.
 
-use super::{Fold, RecordsTo, RemoteTips, Store, View, WriteError, Written};
+use super::{Began, Fold, RecordsTo, RemoteTips, Store, Unchanged, View, WriteError, Written};
 use crate::plan::snapshot::{said, Snapshot};
 use crate::plan::{Commit, Draft};
 use crate::vcs::{RawRefName, RemoteHandle, Vcs, VcsError};
@@ -83,6 +83,17 @@ impl<'a> RecordsAt<'a> {
             draft.moves(self.branch, tip.map(Commit::There));
         }
         Ok(written)
+    }
+
+    /// Have `draft` take in what the remotes' records have beyond those here, and
+    /// answer how these began then.
+    pub fn takes_in(self, draft: &mut Draft<Commit>) -> Result<Option<Began>, WriteError> {
+        let as_they_are = RecordsTo {
+            writes: Vec::new(),
+            drops: Vec::new(),
+            unchanged: Unchanged::Skip,
+        };
+        Ok(self.leads(draft, &as_they_are)?.began)
     }
 }
 

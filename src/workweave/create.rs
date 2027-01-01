@@ -705,7 +705,8 @@ impl<'a> Making<'a> {
         self.manifest.workweave.as_ref()
     }
 
-    /// Have `draft` record its branch, as the target's mode stands then, and answer
+    /// Have `draft` record its branch, as the target's mode stands then, or take in
+    /// the remotes' records for one that was opened by its own, and answer
     /// what there is to say of that once it is written.
     fn records(
         &self,
@@ -715,8 +716,14 @@ impl<'a> Making<'a> {
         draft: &mut Draft<Commit>,
         (project, store): (&Path, &StoreAt),
     ) -> anyhow::Result<Vec<String>> {
-        let Its::New(branch, Some(record)) = self.branch else {
-            return Ok(Vec::new());
+        let (branch, record) = match self.branch {
+            Its::New(branch, Some(record)) => (branch, record),
+            Its::Opened(_) => {
+                let records = RecordsAt::asked(asking, vcs, views, project, store)?;
+                let began = records.takes_in(draft)?;
+                return Ok(Vec::from_iter(began.map(|began| began.to_string())));
+            }
+            Its::None | Its::New(_, None) => return Ok(Vec::new()),
         };
         let refused = |why| match Store::open(vcs, views, project) {
             Ok(of) => {
