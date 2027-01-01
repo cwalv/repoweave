@@ -362,8 +362,9 @@ mod tests {
     use crate::plan::back::{NotBack, WhyNotBack};
     use crate::plan::{Between, Bytes, Change, Commit, Content, FileAt, Planned};
     use crate::tree_path::TreePath;
-    use crate::vcs::RawRefName;
+    use crate::vcs::{RawRefName, Said};
     use crate::whose::change::{BranchAt, CheckoutAt, EntryAt, PathAt, RefAt, RootAt, StoreAt};
+    use crate::writer::afterwards::Did;
     use crate::writer::on_disk::sample::git;
     use crate::writer::{Kept, Typed};
 
@@ -623,6 +624,7 @@ mod tests {
                 by_hand: by_hand.to_owned(),
             },
             did: Did::Not(why.to_owned()),
+            said: Said::default(),
         };
         let (fails, to_type) = (hook(SAID, "a line"), hook("it failed", SAID));
         let all = [

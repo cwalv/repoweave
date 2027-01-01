@@ -5,6 +5,7 @@ use super::ref_writes::own_folder;
 use super::store_view::split_remote;
 use super::untouched::refs;
 use super::{git_command, GitVcs, LOCAL_BRANCH_NAMESPACE};
+use crate::address;
 use crate::plan::afterwards::AtRemote;
 use crate::vcs::{Answered, CommitId, RemoteHandle, RemoteWrites, Said, VcsError};
 use crate::whose::change::StoreAt;
@@ -89,8 +90,7 @@ impl RemoteWrites for GitVcs {
     }
 }
 
-/// What a `git push --porcelain` wrote. All that a person is shown of it comes by
-/// [`Told::by`].
+/// What a `git push --porcelain` wrote, without the secret of any address in it.
 pub(super) struct Told {
     /// A line for each ref.
     report: String,
@@ -107,12 +107,13 @@ impl Told {
                 || line.get(1..2) == Some("\t") && " +-*=!".contains(&line[..1])
         };
         let listed = String::from_utf8_lossy(&out.stdout);
+        let listed = address::hidden(&listed);
         let (report, beside): (Vec<&str>, Vec<&str>) = listed.lines().partition(is_reported);
         let text = |lines: Vec<&str>| lines.into_iter().map(|line| format!("{line}\n")).collect();
         Self {
             report: text(report),
             beside: text(beside),
-            errors: String::from_utf8_lossy(&out.stderr).into_owned(),
+            errors: address::hidden(&String::from_utf8_lossy(&out.stderr)).into_owned(),
         }
     }
 

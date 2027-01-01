@@ -137,7 +137,8 @@ mod tests {
         let a = weave.dir.join("a");
         git(&a, &["config", "push.followTags", "true"]);
         git(&a, &["tag", "-a", "-m", "v1", "v1", "refs/x/two"]);
-        let says = "echo on stdout\necho on stderr >&2";
+        let says = "echo on stdout\necho on stderr >&2\n\
+                    echo https://u:secret@host/x && echo https://u:secret@host/x >&2";
         before_a_push(&weave, "a", says);
         hook(
             &weave.origin("a").join("hooks/post-receive"),
@@ -152,6 +153,8 @@ mod tests {
             assert!(after.said.words.contains(said), "{said}: {after:?}");
         }
         assert!(!after.said.words.contains("refs/heads/on"), "{after:?}");
+        let hidden = after.said.words.matches("https://***@host/x\n");
+        assert_eq!(hidden.count(), 2, "{after:?}");
         let tags = &after.said.tags;
         assert!(tags.contains(&"v1".to_owned()), "{tags:?}");
 
@@ -160,10 +163,13 @@ mod tests {
         let plan = sends(&weave, "on", Sent::OnTop(three));
         let ended = write(&weave.writer(), &weave, &plan);
         let after = &ended.afterwards[0];
-        assert_eq!(after.said.words, "on stdout\n");
+        assert_eq!(after.said.words, "on stdout\nhttps://***@host/x\n");
         assert_eq!(after.said.tags, Vec::<String>::new());
         let told = why(&ended);
-        assert!(told[0].contains("on stderr"), "{told:?}");
+        assert!(
+            told[0].contains("on stderr\nhttps://***@host/x"),
+            "{told:?}"
+        );
         assert!(!told[0].contains("on stdout"), "{told:?}");
     }
 
