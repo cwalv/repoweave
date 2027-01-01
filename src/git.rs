@@ -1228,27 +1228,15 @@ fn is_file_of_mode(
     mode: &str,
     file_mode: &mut Option<bool>,
 ) -> bool {
-    let there = std::fs::symlink_metadata(repo.join(path));
-    let Some(file) = there.ok().filter(|there| there.is_file()) else {
-        return false;
+    let mut reads_exec_bit = || {
+        *file_mode.get_or_insert_with(|| {
+            GitVcs::run_trimmed(["config", "--type=bool", "core.fileMode"], repo)
+                .map_or(true, |v| v != "false")
+        })
     };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let is_program = file.permissions().mode() & 0o100 != 0;
-        let mut reads_exec_bit = || {
-            *file_mode.get_or_insert_with(|| {
-                GitVcs::run_trimmed(["config", "--type=bool", "core.fileMode"], repo)
-                    .map_or(true, |v| v != "false")
-            })
-        };
-        is_program == (mode == "100755") || !reads_exec_bit()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (file, mode, file_mode);
-        true
-    }
+    std::fs::symlink_metadata(repo.join(path)).is_ok_and(|file| {
+        file.is_file() && (executable_bit_matches(&file, mode == "100755") || !reads_exec_bit())
+    })
 }
 
 /// Have git look again at each of `paths` it was told not to look at.
