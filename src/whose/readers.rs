@@ -168,7 +168,9 @@ pub(crate) fn opened(vcs: &dyn Vcs, at: &StoreAt, home: Option<&Path>) -> Result
 
 impl Holders {
     pub fn read(vcs: &dyn Vcs, at: &StoreAt) -> Result<Self, VcsError> {
-        Self::as_seen(vcs, at, vcs.open_store(&at.0)?.view()?)
+        // It's let go of here: opened through its own files it would be given again as it is.
+        let seen = vcs.open_store(&at.0)?.view()?;
+        Self::as_seen(vcs, at, seen)
     }
 
     /// [`read`](Self::read) where the same look has `seen` the store already.

@@ -284,13 +284,14 @@ fn every_ref(args: &[&str], dir: &Path) -> Result<Vec<u8>, VcsError> {
 /// What git lists of its refs for `args`, and what it warned of and left out.
 pub(super) fn refs_listed(args: &[&str], dir: &Path) -> Result<(String, Option<String>), VcsError> {
     let out = output(args, dir, &[])?;
-    let warned = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+    let stderr = String::from_utf8_lossy(&out.stderr);
     if !out.status.success() {
-        return Err(failed(args, dir, &warned));
+        return Err(failed(args, dir, &stderr));
     }
+    let warned = (!out.stderr.is_empty()).then(|| stderr.trim().to_owned());
     let listed = String::from_utf8(out.printed);
     let listed = listed.map_err(|_| failed(args, dir, "git output not valid UTF-8"))?;
-    Ok((listed, Some(warned).filter(|warned| !warned.is_empty())))
+    Ok((listed, warned))
 }
 
 /// What git's status prints. A folder it may not open it warns of, leaves out

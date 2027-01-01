@@ -137,6 +137,13 @@ const SEAM: &[Trait] = &[
                 Extra("where a remote would be fetched from, looked at before a store goes"),
             ),
             (
+                "linked_writes",
+                Extra(
+                    "what a kill cut short of the making or the removal of a checkout, asked once \
+                     a workweave has gone, where the whole store would be read for it",
+                ),
+            ),
+            (
                 "stood_at",
                 Extra("the commits a branch's own log says it stood at, which no view holds"),
             ),

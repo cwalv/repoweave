@@ -1048,9 +1048,10 @@ impl<'w> Snapshot<'w> {
         let store = store.clone();
         let branch = named(&RefAt::Branch(BranchAt { store, branch }));
         let tip = self.reads_tip(&mut self.read.borrow_mut(), &branch);
-        match tip.map_err(|e| format!("{e:#}"))? == Some(on.commit.clone()) {
-            true => Ok(()),
-            false => Err(format!("{branch} moves while rwv looks at it")),
+        match tip {
+            Ok(Some(tip)) if tip == on.commit => Ok(()),
+            Ok(_) => Err(format!("{branch} moves while rwv looks at it")),
+            Err(e) => Err(format!("{e:#}")),
         }
     }
 

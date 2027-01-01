@@ -94,6 +94,7 @@ Designed: `id`, `view`, `history`, `display_names`, `move_branch`, `set_takes_in
 - `fetched_from`: where a remote would be fetched from by the url the VCS makes of the one recorded, and what stands there, which only the VCS's own settings say.
 - `stood_at`: the commits a branch's own log says it stood at, less what an abort
   took back, which no view holds; a backend that keeps no such log answers none.
+- `linked_writes`: what a kill cut short of the making or the removal of a checkout, asked once a workweave has gone, where the whole store would be read for it.
 - `ask_remote`: what a remote's refs name now, asked before a store goes.
 - `name_kept_as`: the name of a restore point that a plan is to make, which only the backend can spell.
 - `branches_at`: where a remote has the branches named, or all of them, with no ref moved.
