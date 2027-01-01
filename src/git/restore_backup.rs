@@ -915,7 +915,7 @@ pub(super) fn to_restore(
     }
     let [ignored, hidden] = passed_over(dir, &may_change)?;
     let standing = whole_state::snapshot_with(dir, &ignored, &hidden)?;
-    let now = state_of_snapshot(dir, &standing)?;
+    let mut now = state_of_snapshot(dir, &standing)?;
     let mut named = &[][..];
     let mut writes_files = true;
     if let BackupRestore::Paths {
@@ -947,27 +947,19 @@ pub(super) fn to_restore(
     if !unresolved.is_empty() {
         return Err(refused(dir, Why::EditsHeld(unresolved), None));
     }
-    out_of_its_way(dir, &now, &comes, if writes_files { named } else { &[] })?;
-    if let BackupRestore::Paths { .. } = what {
-        let changed = changed_between(&now, &comes);
-        let left_out = GitVcs.left_out(&CheckoutAt(dir.to_path_buf()), &changed)?;
-        for path in left_out.into_iter().filter(|path| is_free(dir, path)) {
-            if writes_files && !comes.files.contains_key(&path) {
-                put(&mut comes.files, &path, now.files.get(&path));
-                put(&mut comes.recs, &path, now.recs.get(&path));
-                continue;
-            }
-            let by_hand = writes_files.then(|| {
-                format!(
-                    "git -C {} --literal-pathspecs restore --source={} -- {}",
-                    quoted(dir),
-                    super::backup::backup_ref(name),
-                    quoted(Path::new(&path.to_lossy()))
-                )
-            });
-            return Err(refused(dir, Why::LeftOut { path, by_hand }, None));
+    let changed = changed_between(&now, &comes);
+    let left_out = GitVcs.left_out(&CheckoutAt(dir.to_path_buf()), &changed)?;
+    for path in left_out.iter().filter(|path| is_free(dir, path)) {
+        now.files.remove(path);
+        let indexed = match comes.recs.get(path) {
+            Some(Rec::Entry(blob)) => Some(blob) == comes.files.get(path),
+            _ => false,
+        };
+        if indexed || !writes_files {
+            comes.files.remove(path);
         }
     }
+    out_of_its_way(dir, &now, &comes, if writes_files { named } else { &[] })?;
     let mut left = passed_by(dir, seen, (name, what), [&now, &comes])?;
     let is_asked = !named.is_empty()
         || matches!(what, BackupRestore::Paths { .. })
@@ -975,8 +967,7 @@ pub(super) fn to_restore(
     let not_compared =
         |(path, why): (&TreePath, &LeftWhy)| (*why == LeftWhy::NotCompared).then(|| path.clone());
     if let Some(path) = left.iter().find_map(not_compared).filter(|_| is_asked) {
-        let by_hand = None;
-        return Err(refused(dir, Why::LeftOut { path, by_hand }, None));
+        return Err(refused(dir, Why::LeftOut { path }, None));
     }
     for path in left.keys() {
         put(&mut comes.files, path, now.files.get(path));

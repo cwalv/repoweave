@@ -813,23 +813,16 @@ fn restore_refused(
             "{operand}: an operation stopped in this checkout; finish or cancel it first (a \
              `--whole` of restore point {name} is refused too while a stop waits on what stands)"
         ),
-        Why::LeftOut { path, by_hand } => {
+        Why::LeftOut { path } => {
             let shown = crate::workspace::quoted(std::path::Path::new(&path.to_lossy()));
             let show = crate::workspace::spelled_here(format!(
                 "rwv restore-point show {operand} {name} -- {shown}"
             ));
-            let else_do = match by_hand {
-                Some(line) => {
-                    format!("Nothing stands there, so this puts it there: `{line}`")
-                }
-                None => "Nothing is changed there".to_owned(),
-            };
             crate::untokened!(
                 Owed,
-                "{operand}: {path}: the VCS is told to leave it out of this checkout, and rwv \
-                 writes at no such path, so nothing was restored. This \
-                 prints what the restore point has there: `{show}`. {else_do}. The other files \
-                 come back by name, after `--`"
+                "{operand}: {path}: the VCS is told to leave it out of this checkout, so nothing \
+                 is changed there. This prints what the restore point has there: `{show}`. The \
+                 other files come back by name, after `--`"
             )
         }
         Why::Unsupported => crate::untokened!(

@@ -314,8 +314,6 @@ pub enum Why {
     /// The VCS is told to leave this path out of the checkout.
     LeftOut {
         path: crate::tree_path::TreePath,
-        /// The command by which the VCS itself puts the asked version there, where it can.
-        by_hand: Option<String>,
     },
     /// The write is done, and a step after it failed: what the VCS said. The
     /// refusal's effect is what the write did.
