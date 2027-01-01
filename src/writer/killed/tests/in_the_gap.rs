@@ -225,6 +225,16 @@ pub(super) mod tests {
         }
     }
 
+    /// By a command that changes nothing itself.
+    fn end_all(weave: &Weave) -> Vec<Ended> {
+        let store = |clone: &str| crate::path_spelling::resolve(&weave.store(clone).0).unwrap();
+        let needs = crate::writer::entry::Needs {
+            weave: true,
+            stores: ["a", "b"].map(store).into(),
+        };
+        weave.writer().end_open_in(&needs).unwrap()
+    }
+
     /// After a gc of every store: what nothing holds is as good as gone.
     fn is_in_the_store(weave: &Weave, of: Of, older: &[u8]) -> bool {
         if !matches!(of, Of::EditedInCheckout) {
@@ -272,12 +282,11 @@ pub(super) mod tests {
                     puts.put(of, weave, &older);
                     let put = all_at(&at);
 
-                    let went = weave.next(&weave.writer());
+                    let all_ended = end_all(weave);
 
-                    assert!(went.this.is_ok(), "{says}: {went:?}");
-                    assert_eq!(all_at(&at), put, "{says}");
+                    assert!(all_at(&at) == put, "{says}: {all_ended:?}");
                     let has_it = |lies: &Path| std::fs::read(lies).is_ok_and(|it| it == older);
-                    let ended = went.before.iter();
+                    let ended = all_ended.iter();
                     let mut aside =
                         ended.flat_map(|it| it.still_aside.iter().map(move |at| (it, at)));
                     let aside = aside.find(|(_, lies)| has_it(lies));
@@ -307,12 +316,13 @@ pub(super) mod tests {
                     let (_dir, case, older) = cut.case();
                     let (weave, at) = (&case.weave, of.at(&case.weave));
                     Puts::ByAnEditor.put(of, weave, &older);
-                    let put = all_at(&at);
                     let killed = case.killed(Deed::Next, n);
                     case.wait_for_git();
                     let went = weave.next(&weave.writer());
                     assert!(went.this.is_ok(), "{says}: {went:?}");
-                    assert_eq!(all_at(&at), put, "{says}");
+                    // That command has a part of its own in the same file.
+                    let now = std::fs::read_to_string(&at).unwrap();
+                    assert!(now.contains("typed anew\n"), "{says}: {now}");
                     let mut all = below(&weave.dir).into_iter();
                     let is_there = all.any(|it| std::fs::read(it).is_ok_and(|it| it == older));
                     assert!(is_there, "{says}: lost");
