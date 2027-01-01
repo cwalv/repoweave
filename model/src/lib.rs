@@ -25,4 +25,3 @@ pub mod tables;
 pub mod threaded;
 pub mod trash;
 pub mod update;
-pub mod workweave_delete;

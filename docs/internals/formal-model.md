@@ -271,33 +271,6 @@ A violation prints the shortest trace from an initial state, and for
   arm (`--mut-old-op-withholds`); the working file overwritten with HEAD's
   transform (`--mut-working-from-head`); and a restore point made without
   looking for one holding the commit (`--mut-second-restore-point`).
-- `workweave_delete.rs`: `rwv workweave delete`, and the same steps run by
-  a landing retiring its seat (`--retiring-landing`). A run empties the
-  trash an earlier one left, asks of all that would go, and writes nothing
-  until every answer is in. What holds the workweave ends the run there: a
-  delete refuses, a landing is over and leaves the workweave to the delete.
-  Else it writes `.rwv-deleting` naming the feature and its target, removes
-  the checkouts, the project's last, moves every entry but the marker and
-  the journal into a trash slot (a retiring landing's op record with them,
-  which ends that operation), takes the feature's branch where it was landed
-  as asked and still is, then its branch record, removes the directory, and
-  forgets the index entry. rwv is killed between any two steps. A rerun
-  reads the feature from the journal once the project checkout is gone.
-  `rwv land --continue` goes on with a workweave whose op record stands. A
-  delete refuses it while that checkout stands and finishes it once it is
-  gone, as `rwv doctor --fix` does where no op record stands either.
-  While a checkout stands the operator commits on the feature, and the commit
-  may land (`--edits`); between runs something comes to stand in the workweave
-  that nobody gave a word for (`--puts`). What is saved there while a run
-  removes it is not in the model. A feature branch deleted holding work the
-  target lacks is `LOSS`; a workweave gone from the index and disk with its
-  delete unfinished (a landed feature's branch kept and not named), or a
-  journal left by a run that took nothing, is `WRONG-WRITE`; a rerun that
-  cannot finish it is `RECOVERY-FAILS`. Mutants: the journal written after
-  the checkouts are removed (`--mut-journal-late`) or before everything is
-  asked (`--mut-journal-first`), the branch taken on the answer alone, not
-  looked at again (`--mut-rule-unchecked`), and the index entry forgotten
-  before the directory goes (`--mut-forget-first`).
 - `hold.rs`: one checkout's hold and marker as other processes see them.
   A writer runs a bracketed write whose VCS step is a child it leads (the
   marker names the child's group before the handshake byte lets it run
@@ -686,7 +659,6 @@ The bounds each explorer reaches there:
 | `claim` | 2 waiters, budget 4, 4 record changes, 2 kills, 2 pins, a lost record, with and without locks | |
 | `trash` | 8 kills, 4 edits | |
 | `migrate` | 3 workspaces: all starting dimensions across six lines, kills 2 to 10, edits 0 to 2, concurrent | marker, hold, file, ledger and record at kills 3, edits 2: 26.8M states, 945 MB |
-| `workweave-delete` | 10 kills, 3 edits, deleted or retired by a landing | |
 | `clear` | 8 kills, 4 edits | |
 | `checkouts` | create at edits 12, commits 8, kills 12; remove at edits 10, commits 6, kills 10, with and without consent; each concurrent | remove with consent 25.8M states, 1.7 GB, 6 minutes |
 | `recovers` | 4 calls | |

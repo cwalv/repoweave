@@ -10,7 +10,7 @@
 use rwv_model::explore::{explore, Limits, Outcome};
 use rwv_model::{
     adopt, birth, bracket, carry, checkouts, claim, clear, hold, housekeep, integrate, linked,
-    migrate, one_run, partial_abort, seats, threaded, trash, update, workweave_delete,
+    migrate, one_run, partial_abort, seats, threaded, trash, update,
 };
 
 const USAGE: &str = "usage:
@@ -66,9 +66,6 @@ const USAGE: &str = "usage:
                   [--mut-resolution-withheld] [--mut-old-op-withholds] [--mut-working-from-head]
                   [--mut-second-restore-point] [COMMON]
                   LETTERS: m marker, h hold, f file, l ledger, r record, y history, x refs, i index, d driver, p floor
-  rwv-model workweave-delete [--retiring-landing] [--kills N] [--edits N] [--puts N]
-                             [--mut-journal-late] [--mut-rule-unchecked] [--mut-forget-first]
-                             [--mut-journal-first] [COMMON]
   rwv-model adopt [--members N] [--cross-fs] [--kills N] [--edits N] [--mut-both-unchecked]
                   [--mut-staging-trusted] [--mut-abort-skips-repoint] [--mut-remove-before-rename] [COMMON]
   rwv-model seats [--ops N] [--no-compare] [--no-reread]
@@ -541,26 +538,6 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
             println!("migrate {cfg:?}");
             explore(&migrate::MigrateModel { cfg }, &limits)
         }
-        Some("workweave-delete") => {
-            let cfg = workweave_delete::Cfg {
-                shape: if a.has("--retiring-landing") {
-                    workweave_delete::Shape::RetiringLanding
-                } else {
-                    workweave_delete::Shape::Delete
-                },
-                kills: a.num("--kills", 2)? as u8,
-                edits: a.num("--edits", 1)? as u8,
-                puts: a.num("--puts", 1)? as u8,
-                mutants: workweave_delete::Mutants {
-                    journal_late: a.has("--mut-journal-late"),
-                    rule_unchecked: a.has("--mut-rule-unchecked"),
-                    forget_first: a.has("--mut-forget-first"),
-                    journal_first: a.has("--mut-journal-first"),
-                },
-            };
-            println!("workweave-delete {cfg:?}");
-            explore(&workweave_delete::WorkweaveDeleteModel { cfg }, &limits)
-        }
         Some("adopt") => {
             let cfg = adopt::Cfg {
                 members: a.num("--members", 2)? as u8,
@@ -901,8 +878,6 @@ const RELEASE: &[&str] = &[
     "claim --waiters 2 --budget 4 --progress 4 --kills 2 --pins 2 --record-loss",
     "claim --waiters 2 --budget 2 --dead-claim --pins 2",
     "trash --kills 8 --edits 4",
-    "workweave-delete --kills 10 --edits 3 --puts 3",
-    "workweave-delete --retiring-landing --kills 10 --edits 3 --puts 3",
     "clear --kills 8 --edits 4",
     "adopt --cross-fs --kills 2 --edits 2 --check-reduction",
     "linked align --placement placed --edits 15 --kills 15 --concurrent",
@@ -954,10 +929,6 @@ const RELEASE: &[&str] = &[
     "claim --waiters 1 --budget 1 --progress 0 --kills 0 --record-loss --mut-record-over-lock --expect WRONG-WRITE",
     "trash --kills 0 --edits 1 --mut-no-recheck --expect LOSS",
     "trash --kills 1 --edits 0 --mut-trash-before-commit --expect WRONG-WRITE",
-    "workweave-delete --kills 1 --edits 0 --mut-journal-late --expect WRONG-WRITE",
-    "workweave-delete --kills 0 --edits 1 --mut-rule-unchecked --expect LOSS",
-    "workweave-delete --kills 1 --edits 0 --mut-forget-first --expect RECOVERY-FAILS",
-    "workweave-delete --kills 0 --edits 0 --puts 1 --mut-journal-first --expect WRONG-WRITE",
     "clear --kills 0 --edits 1 --mut-clear-unchecked --expect LOSS",
     "clear --kills 1 --edits 0 --mut-clear-unrecorded --expect WRONG-WRITE",
     "adopt --cross-fs --kills 1 --edits 0 --mut-staging-trusted --expect WRONG-WRITE",

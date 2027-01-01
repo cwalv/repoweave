@@ -5,7 +5,6 @@
 //! judges afresh whatever still stands at its path, or by `rwv doctor
 //! --fix`, which deletes abandoned trash. The operator commits in the
 //! clone, and pushes, at any time before the verb's last read of it.
-//! `rwv workweave delete` is `workweave_delete.rs`'s.
 
 use crate::explore::{Budget, Model, Violation};
 
