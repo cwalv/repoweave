@@ -6673,6 +6673,7 @@ pub fn everyday_with_a_tool() -> Scenario {
             Step::commit_file(&a(), Repo::App, "its-source", "lib.rs", ""),
             Step::commit_file(&a(), Repo::App, "its-package", "Cargo.toml", package),
             Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::rwv(&a(), &["doctor", "--fix"]).expect(Exit::Succeeds),
             Step::rwv(&a(), &["materialize"]).expect(Exit::Succeeds),
             Step::rwv(&a(), &["activate", "proj"]).expect(Exit::Succeeds),
             Step::git(&a(), Repo::Proj, &["add", "Cargo.toml"]),
