@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::add_remove::find_project;
-use crate::alignment::planned::Room;
+use crate::alignment::planned::{Beside, Room};
 use crate::diagnosis::{Form, Judged, Judging, Report, State};
 use crate::manifest::{Manifest, ProjectName, RepoPath, Role};
 use crate::names::{judge_feature_names, require_feature_names, NameScan};
@@ -771,7 +771,7 @@ fn leads_members(
     let judge = |views: &crate::views::Views| {
         let behind = JudgedCheckout::here(&repo, dir).left_by_a_move(vcs, views)?;
         let behind = behind.map_err(|held| held.project_repo().judge(vcs).refused())?;
-        Ok((behind, Vec::new(), ()))
+        Ok((behind, Beside::default(), ()))
     };
     let (room, ()) = Room::judged(&repo, &CheckoutAt(dir.to_path_buf()), views, &judge)?;
     let head = views.head(vcs, dir)?;

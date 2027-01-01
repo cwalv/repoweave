@@ -92,6 +92,13 @@ pub trait KeepsTexts {
         paths: &BTreeSet<TreePath>,
     ) -> Result<BTreeMap<TreePath, Stands>, VcsError>;
 
+    /// [`keep_each`](Self::keep_each), and no text is kept.
+    fn name_each(
+        &self,
+        at: &CheckoutAt,
+        paths: &BTreeSet<TreePath>,
+    ) -> Result<BTreeMap<TreePath, Stands>, VcsError>;
+
     /// How each of `paths` stands in the checkout at `at`, and whatever is in conflict
     /// there, with the texts of their files kept. A folder is no file.
     fn keep_as_it_stands(

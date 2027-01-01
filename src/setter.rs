@@ -1709,6 +1709,14 @@ mod tests {
             self.asked("keep_each").keep_each(at, paths)
         }
 
+        fn name_each(
+            &self,
+            at: &CheckoutAt,
+            paths: &BTreeSet<TreePath>,
+        ) -> Result<BTreeMap<TreePath, Stands>, VcsError> {
+            self.asked("name_each").name_each(at, paths)
+        }
+
         fn keep_as_it_stands(
             &self,
             at: &CheckoutAt,

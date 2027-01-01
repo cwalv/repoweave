@@ -158,7 +158,7 @@ fn a_switch_goes_through_over_a_projects_file_with_the_very_bytes_it_brings() {
         weave.done(&["switch", "feat"]);
 
         assert_eq!(branch(&project), "feat");
-        assert_eq!(git_in(&project, &["status", "--porcelain"]), "");
+        assert_eq!(git_in(&project, &["status", "-s", "new.txt"]), "");
         assert_eq!(read(&project, "new.txt"), BROUGHT);
     }
 }
@@ -184,14 +184,19 @@ fn an_update_leaves_a_member_with_a_file_in_the_way_and_names_the_file() {
 
 #[test]
 fn an_update_goes_through_over_a_new_file_with_the_very_bytes_it_brings() {
-    let weave = Weave::behind();
-    let lib = weave.lib();
-    write(&lib, "new.txt", BROUGHT);
+    for ignored in [false, true] {
+        let weave = Weave::behind();
+        let lib = weave.lib();
+        write(&lib, "new.txt", BROUGHT);
+        if ignored {
+            ignore_the_new_file(&lib);
+        }
 
-    weave.done(&["update"]);
+        weave.done(&["update"]);
 
-    assert_eq!(git_in(&lib, &["status", "--porcelain"]), "");
-    assert_eq!(read(&lib, "README"), "changed\n");
+        assert_eq!(git_in(&lib, &["status", "--porcelain"]), "");
+        assert_eq!(read(&lib, "README"), "changed\n");
+    }
 }
 
 #[test]

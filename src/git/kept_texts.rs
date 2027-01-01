@@ -86,7 +86,7 @@ impl KeepsTexts for GitVcs {
         let mut paths: BTreeSet<_> = of_the_commit.map(TreePath::of_bytes).collect();
         paths.extend(noted.keys().cloned());
         paths.retain(is_below);
-        each_kept(at, &paths, &noted)
+        each_named(at, &paths, &noted, Texts::Kept)
     }
 
     fn keep_each(
@@ -96,7 +96,18 @@ impl KeepsTexts for GitVcs {
     ) -> Result<BTreeMap<TreePath, Stands>, VcsError> {
         match paths.is_empty() {
             true => Ok(BTreeMap::new()),
-            false => each_kept(at, paths, &entries_in(&at.0, None)?),
+            false => each_named(at, paths, &entries_in(&at.0, None)?, Texts::Kept),
+        }
+    }
+
+    fn name_each(
+        &self,
+        at: &CheckoutAt,
+        paths: &BTreeSet<TreePath>,
+    ) -> Result<BTreeMap<TreePath, Stands>, VcsError> {
+        match paths.is_empty() {
+            true => Ok(BTreeMap::new()),
+            false => each_named(at, paths, &entries_in(&at.0, None)?, Texts::Named),
         }
     }
 
@@ -114,7 +125,7 @@ impl KeepsTexts for GitVcs {
             at.is_ok_and(|at| at.symlink_metadata().is_ok_and(|there| !there.is_dir()))
         };
         let there = paths.iter().filter(|path| is_a_file(path)).cloned();
-        let mut files = files_kept(at, &there.collect())?;
+        let mut files = files_named(at, &there.collect(), Texts::Kept)?;
         let (mut stand, mut in_conflict) = InTheMiddle::default();
         for path in paths {
             let file = files.remove(&path);
@@ -189,12 +200,21 @@ impl KeepsTexts for GitVcs {
 }
 
 /// Each of `paths` as it stands, where the index has what is `noted`.
-fn each_kept(
+/// What becomes of the texts of the files that are looked at.
+#[derive(Clone, Copy, PartialEq)]
+enum Texts {
+    Kept,
+    /// The store gets none of them.
+    Named,
+}
+
+fn each_named(
     at: &CheckoutAt,
     paths: &BTreeSet<TreePath>,
     noted: &BTreeMap<TreePath, Noted>,
+    texts: Texts,
 ) -> Result<BTreeMap<TreePath, Stands>, VcsError> {
-    let files = files_kept(at, paths)?;
+    let files = files_named(at, paths, texts)?;
     let stands = |path: &TreePath| {
         let file = files.get(path).cloned().map(OnDisk::Recorded);
         let index = noted.get(path).and_then(|noted| noted.entry.clone());
@@ -242,9 +262,10 @@ pub(super) fn passed_over(
 }
 
 /// The files at `paths` that are there, with their texts kept.
-fn files_kept(
+fn files_named(
     at: &CheckoutAt,
     paths: &BTreeSet<TreePath>,
+    texts: Texts,
 ) -> Result<BTreeMap<TreePath, Tracked>, VcsError> {
     if paths.is_empty() {
         return Ok(BTreeMap::new());
@@ -252,7 +273,9 @@ fn files_kept(
     let scratch = Scratch::take(&at.0)?;
     let index = scratch.path("files-of-a-checkout");
     let index = Path::new(&index);
-    let args = ["update-index", "--add", "--remove", "-z", "--stdin"];
+    let mut args = vec!["update-index", "--add", "--remove"];
+    args.extend((texts == Texts::Named).then_some("--info-only"));
+    args.extend(["-z", "--stdin"]);
     in_index(&args, &at.0, &listed(paths.iter()), index)?;
     let files = entries_in(&at.0, Some(index))?.into_iter();
     Ok(files

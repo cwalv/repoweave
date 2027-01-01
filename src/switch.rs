@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 
 use crate::add_remove::find_project;
-use crate::alignment::planned::Room;
+use crate::alignment::planned::{Beside, Room};
 use crate::alignment::Aligned;
 use crate::branch::{
     checked_out, feature_record, judge_lookup, judge_name_taken, label, target_recorded_lines,
@@ -239,10 +239,12 @@ impl JudgedMove {
     }
 
     /// Every file that makes room for what the move brings.
-    fn makes_room(self) -> Vec<String> {
+    fn makes_room(self) -> Beside {
         let rwvs = self.rwvs.into_iter().map(|(path, _)| path);
-        let changed = self.generated.into_iter().chain(rwvs);
-        changed.chain(self.same).collect()
+        Beside {
+            changed: self.generated.into_iter().chain(rwvs).collect(),
+            same: self.same,
+        }
     }
 
     /// The files [`JudgedMove::clear`] removes, for a caller that journals
