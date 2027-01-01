@@ -94,6 +94,9 @@ impl WholeClones for GitVcs {
             holds: (look != Look::Moves).then_some(holds),
             linked,
             missing,
+            on: (look == Look::Puts)
+                .then(|| crate::git::linked::head_of(at))
+                .flatten(),
         }))
     }
 
@@ -143,6 +146,7 @@ impl WholeClones for GitVcs {
             holds: None,
             linked,
             missing,
+            on: None,
         }))
     }
 

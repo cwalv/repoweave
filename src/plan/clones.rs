@@ -6,7 +6,7 @@
 use super::linked::Going;
 use super::snapshot::{folder_named, is_in, meet, place_of, LookedAt, Snapshot};
 use super::Between;
-use crate::vcs::{AllInIt, AtPlace, HeldBy, Linked, Look, StoreSeen};
+use crate::vcs::{AllInIt, AtPlace, CommitId, HeldBy, Linked, Look, StoreSeen};
 use crate::whose::change::{CheckoutAt, EntryAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
 use std::collections::BTreeSet;
@@ -232,9 +232,16 @@ pub(super) fn missing_above(to: &Path) -> Vec<PathBuf> {
     missing
 }
 
-/// A change of a clone, with the checkouts linked to it that can't be led to
-/// its new place, or why there is none.
-pub(super) type Made = Result<(OfClone, Vec<CheckoutAt>), String>;
+/// What a plan says of a clone that changes, beside the change.
+pub(super) struct Beside {
+    /// The checkouts linked to it that can't be led to its new place.
+    pub(super) missing: Vec<CheckoutAt>,
+    /// The commit that one that comes has checked out.
+    pub(super) on: Option<CommitId>,
+}
+
+/// A change of a clone, or why there is none.
+pub(super) type Made = Result<(OfClone, Beside), String>;
 
 /// `beside` are the checkouts that come or go in the same plan.
 pub(super) fn made(
@@ -311,7 +318,8 @@ pub(super) fn made(
         folders: None,
         leaves: 0,
     };
-    Ok(Ok((change, missing)))
+    let on = seen.on;
+    Ok(Ok((change, Beside { missing, on })))
 }
 
 /// What takes `was` back, by how all of it stands now, or why it's left.
@@ -330,7 +338,7 @@ pub(super) fn back(
         outputs: BTreeSet::new(),
         to: was.sides.from.as_ref().map(|at| at.0.clone()),
     };
-    Ok(made(weave, &goes, beside)?.and_then(|(now, missing)| {
+    Ok(made(weave, &goes, beside)?.and_then(|(now, beside)| {
         if was.sides.at.is_some() && was.sides.at != now.sides.at {
             return Err("another one stands there".to_owned());
         }
@@ -341,7 +349,7 @@ pub(super) fn back(
             leaves: was.folders.unwrap_or(0),
             ..now
         };
-        Ok((now, missing))
+        Ok((now, beside))
     }))
 }
 

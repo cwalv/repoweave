@@ -165,7 +165,9 @@ nothing removes the entry.
 Which hooks are owed follows from what the plan makes and from what the planner
 says git would do for a branch to move so (`By` in `src/plan/afterwards.rs`). A
 checkout that goes to another branch, and a submodule that comes along with its
-member, need no such word. For a merge or a rebase the run has git's
+member, need no such word. Nor does a clone that is put in its place: none ran where
+it was brought, so its `post-checkout` is owed there as `git clone` runs it, and none
+where it has no commit. For a merge or a rebase the run has git's
 `ORIG_HEAD` name the old tip before anything moves, and nothing puts that back.
 Whether the person has set one is asked once all is written, for a commit may
 bring the folder of hooks along, and an entry that has ended lists none that

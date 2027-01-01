@@ -1,7 +1,7 @@
 //! A clone as a whole: which one it is, what lies in it, and what elsewhere
 //! leads to it by path.
 
-use super::VcsError;
+use super::{CommitId, VcsError};
 use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use serde::{Deserialize, Serialize};
@@ -143,6 +143,8 @@ pub struct CloneSeen {
     pub(crate) linked: Vec<Linked>,
     /// The folders of checkouts linked to it that aren't there.
     pub(crate) missing: Vec<PathBuf>,
+    /// What HEAD is at in one that [comes](Look::Puts), `None` where that is no commit.
+    pub(crate) on: Option<CommitId>,
 }
 
 /// A checkout linked to a store, which leads to it by path and is led to.

@@ -1446,6 +1446,7 @@ fn following<C: LeadsTo>(
     let first = first.unwrap_or(leads.len());
     leads.splice(first..first, branches);
     let (mut said, mut roots) = (BTreeMap::new(), BTreeSet::new());
+    let mut afterwards = Vec::new();
     for leads in leads {
         let (change, stays) = match leads {
             Leads::Ref(at @ RefAt::Head { .. }, _) => {
@@ -1519,8 +1520,10 @@ fn following<C: LeadsTo>(
                 continue;
             }
             Leads::Clone(goes) => match clones::made(asking, &goes, &linked)? {
-                Ok((it, missing)) => {
-                    left.extend(missing.into_iter().map(not_led_there));
+                Ok((it, beside)) => {
+                    left.extend(beside.missing.into_iter().map(not_led_there));
+                    let hook = beside.on.and_then(|on| Afterwards::once_it_came(&it, on));
+                    afterwards.extend(hook);
                     (Change::Clone(it), false)
                 }
                 Err(why) => return Ok(Planned::Refused(why)),
@@ -1584,7 +1587,7 @@ fn following<C: LeadsTo>(
         return Ok(Planned::Refused(why));
     }
     with_submodules(asking, &mut changes)?;
-    let mut afterwards = Afterwards::hooks_after(&changes, said);
+    afterwards.extend(Afterwards::hooks_after(&changes, said));
     for (at, (store, to)) in bits {
         match bits::made(asking, &at, &store, to, &changes)? {
             Ok((it, named)) => {
@@ -2490,8 +2493,8 @@ pub fn taking_back(
             }
             Change::Clone(it) => {
                 match clones::back(&asking, it, &linked)? {
-                    Ok((it, missing)) => {
-                        left.extend(missing.into_iter().map(not_led_there));
+                    Ok((it, beside)) => {
+                        left.extend(beside.missing.into_iter().map(not_led_there));
                         back.push(Change::Clone(it));
                     }
                     Err(why) => left.push(Left {

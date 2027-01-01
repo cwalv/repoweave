@@ -40,6 +40,7 @@ pub(super) fn at(at: &Path, held_by: HeldBy) -> Result<AtPlace, VcsError> {
             }),
             linked: Vec::new(),
             missing: Vec::new(),
+            on: None,
         }),
     })
 }

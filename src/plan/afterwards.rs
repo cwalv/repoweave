@@ -2,6 +2,7 @@
 //! plan does, a person's tools, then branches at remotes, or else the command's
 //! own next step. Each act stands by itself, and none is ever taken back.
 
+use super::clones::OfClone;
 use super::{side, Change, Commit, LeadsTo};
 use crate::path_spelling::shell_word;
 use crate::vcs::{CommitId, RemoteHandle, Start};
@@ -265,6 +266,9 @@ impl<C: LeadsTo> Hook<C> {
                     by_rebase: false,
                 })
             }
+            (call, Change::Clone(it)) if it.comes() && it.sides.to.as_ref() == Some(&self.at) => {
+                Some(call.clone())
+            }
             (call, Change::Checkout(it)) if it.at == self.at && it.head.from != it.head.to => {
                 Some(match call {
                     HookCall::PostCheckout { by_rebase, .. } => HookCall::PostCheckout {
@@ -307,6 +311,18 @@ impl<C: LeadsTo> Afterwards<C> {
             act: Act::hook(Hook { at, call }),
             only_if: vec![Ground::Written(after)],
         }
+    }
+
+    /// The one that git runs at the end of a clone, for one that was brought without it
+    /// and stands `on` a commit.
+    pub(super) fn once_it_came(it: &OfClone, on: CommitId) -> Option<Self> {
+        let call = HookCall::PostCheckout {
+            from: None,
+            to: C::of(Commit::There(on))?,
+            by_rebase: false,
+        };
+        let at = it.sides.to.as_ref()?;
+        Some(Self::hook(at, call, it.thing()))
     }
 
     /// Those that git runs after `changes`, where a planner `said` by what each checkout
