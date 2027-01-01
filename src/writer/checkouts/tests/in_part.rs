@@ -5,7 +5,9 @@ mod tests {
     use super::super::*;
     use crate::plan::linked::{NewCheckout, On};
     use crate::vcs::{Files, OnDisk};
+    use crate::writer::entry::Entry;
     use crate::writer::on_disk::sample::copy;
+    use crate::writer::Writer;
     use std::collections::BTreeSet;
 
     const FROM: [(&str, &[u8]); 3] = [("in/a", b"one\n"), ("out/x", b"x\n"), ("top", b"top\n")];
@@ -293,13 +295,27 @@ mod tests {
         }
     }
 
+    fn not_back(writer: &Writer<'_>, entry: &Entry) -> String {
+        let Err(NoneBack::For(not_back)) = writer.taking_back(entry).unwrap() else {
+            panic!("it goes back");
+        };
+        not_back.iter().map(ToString::to_string).collect()
+    }
+
     #[test]
     fn what_a_person_no_longer_has_left_out_keeps_the_way_back_from_it() {
-        let ways: [Does<'_>; 2] = [
-            &|b| drop(git(b, &["sparse-checkout", "add", "out"])),
-            &|b| drop(git(b, &["update-index", "--no-skip-worktree", "out/x"])),
+        let ways: [(&str, Does<'_>); 3] = [
+            ("out/x: git no longer leaves it out", &|b| {
+                git(b, &["sparse-checkout", "add", "out"]);
+            }),
+            ("out/x: git no longer leaves it out", &|b| {
+                git(b, &["update-index", "--no-skip-worktree", "out/x"]);
+            }),
+            ("in/a: it has no file since", &|b| {
+                sparse(b, &["--cone", "far"]);
+            }),
         ];
-        for does in ways {
+        for (why, does) in ways {
             let (_dir, weave) = made();
             let (at, to) = between_all(&weave);
             sparse(&at.0, RULES[0]);
@@ -308,16 +324,8 @@ mod tests {
             let before = (files(&at.0), entries(&at.0));
             let writer = weave.writer();
             let kept = writer.finished(&weave.store("a")).unwrap();
-            let undo = writer
-                .taking_back(kept[0].as_ref().unwrap())
-                .unwrap()
-                .unwrap();
-            let went = writer.write(&undo, &weave.typed("undo")).this;
-            let said = format!("{:?}", went.unwrap_err());
-            assert!(
-                said.contains("out/x: git no longer leaves it out"),
-                "{said}"
-            );
+            let said = not_back(&writer, kept[0].as_ref().unwrap());
+            assert!(said.contains(why), "{said}");
             assert_eq!((files(&at.0), entries(&at.0)), before);
         }
     }
@@ -490,12 +498,7 @@ mod tests {
                 let before = (files(&at.0), entries(&at.0));
                 let writer = weave.writer();
                 let kept = writer.finished(&weave.store("a")).unwrap();
-                let undo = writer
-                    .taking_back(kept[0].as_ref().unwrap())
-                    .unwrap()
-                    .unwrap();
-                let went = writer.write(&undo, &weave.typed("undo")).this;
-                let said = format!("{:?}", went.unwrap_err());
+                let said = not_back(&writer, kept[0].as_ref().unwrap());
                 assert!(said.contains(path), "{has_every}: {said}");
                 let is = (files(&at.0), entries(&at.0));
                 assert_eq!(is, before, "{has_every}: {path}");

@@ -35,8 +35,8 @@ pub enum WhyNotBack {
     Gone,
     /// This checkout is on it, and does not leave it in the same plan.
     InUse(RefAt, CheckoutAt),
-    /// This one, which the run made on the branch it made too, stays, whatever it's on
-    /// by now.
+    /// This one stays. The run made it on the branch it made too, whatever it's on by
+    /// now, or had it come to the branch, or the restore point holds what stood in it.
     StillOn(CheckoutAt),
     /// It's not as the run left it.
     Changed,
@@ -84,7 +84,12 @@ impl NotBack {
             WhyNotBack::NotOn(at) => format!("it's no longer on {at}"),
             WhyNotBack::Gone => "its folder is gone".to_owned(),
             WhyNotBack::InUse(at, by) => format!("{at} is in use in {by}"),
-            WhyNotBack::StillOn(at) => format!("{at}, which came with it, stays"),
+            WhyNotBack::StillOn(at) => match &self.change {
+                Change::Ref(it) if matches!(it.at, RefAt::RestorePoint { .. }) => {
+                    format!("it may hold what stood in {at}, which isn't brought back")
+                }
+                _ => format!("{at}, which came with it, stays"),
+            },
             WhyNotBack::Changed => "it was changed since".to_owned(),
             WhyNotBack::Another => "another one stands there".to_owned(),
             WhyNotBack::Hidden(_, before) => format!(
@@ -180,7 +185,8 @@ pub(super) fn all<C: LeadsTo>(
         _ => None,
     });
     let mut come: BTreeSet<CheckoutAt> = brought.flatten().collect();
-    let mut stay = BTreeMap::new();
+    // By the branch that each is on, and by its store.
+    let (mut stay, mut ended) = (BTreeMap::new(), BTreeMap::new());
     let mut changes: Vec<(_, Change<C>)> = Vec::new();
     let (mut left, mut not_back) = (Vec::new(), Vec::new());
     for of in taken {
@@ -190,7 +196,8 @@ pub(super) fn all<C: LeadsTo>(
         let judged = match of.change() {
             Change::Linked(it) => {
                 let judged = linked::back(asking, it, &moves);
-                if let (Err(_), Some(branch)) = (&judged, it.branch()) {
+                let stands = it.branch().filter(|_| !it.is_taken_away());
+                if let (Err(_), Some(branch)) = (&judged, stands) {
                     stay.insert(RefAt::Branch(branch), it.sides.at.clone());
                 }
                 judged
@@ -212,12 +219,24 @@ pub(super) fn all<C: LeadsTo>(
                 if comes_along || matches!(judged, Ok(Some(_))) {
                     come.extend(submodules_of(it));
                 }
+                if judged == Err(WhyNotBack::NotKept) {
+                    stay.insert(it.led_by(&it.head.to), it.at.clone());
+                    ended.insert(it.store().clone(), it.at.clone());
+                }
                 judged
             }
-            Change::Ref(it) => match stay.get(&it.at).filter(|_| it.from.is_none()) {
-                Some(at) => Err(WhyNotBack::StillOn(at.clone())),
-                None => of_ref(asking, it, others),
-            },
+            Change::Ref(it) => {
+                let stays = match &it.at {
+                    RefAt::RestorePoint { store, .. } => {
+                        ended.get(store).filter(|_| it.to.is_some())
+                    }
+                    at => stay.get(at),
+                };
+                match stays {
+                    Some(at) => Err(WhyNotBack::StillOn(at.clone())),
+                    None => of_ref(asking, it, others),
+                }
+            }
             Change::File(it) => file(asking, it),
             Change::Part(it) => part(asking, it),
             Change::Record(_) => Err(WhyNotBack::NotKept),
@@ -402,8 +421,16 @@ fn paths_stand(
     let stand = asking.stand(&was.at, was.store(), &paths)?;
     match stand.closed {
         Some(why) => Err(WhyNotBack::Stays(why)),
-        None if !stand.differ.is_empty() => Err(WhyNotBack::Paths(stand.differ)),
-        None => Ok(stand.conflicts),
+        None => {
+            let mut differ = stand.differ;
+            let left_out = stand.left_out.into_iter();
+            let why = "it has no file since, for git is told to leave it out";
+            differ.extend(left_out.map(|path| (path, why.to_owned())));
+            match differ.is_empty() {
+                true => Ok(stand.conflicts),
+                false => Err(WhyNotBack::Paths(differ)),
+            }
+        }
     }
 }
 
@@ -562,7 +589,11 @@ mod tests {
 
     #[test]
     fn a_change_of_every_kind_goes_back_to_the_weave_as_it_was() {
-        let each = Kind::ALL.iter().map(std::slice::from_ref);
+        // No store keeps the entry of a run that changes none.
+        let each = Kind::ALL.iter().map(|kind| match kind {
+            Kind::File => &[Kind::Ref, Kind::File][..],
+            other => std::slice::from_ref(other),
+        });
         for kinds in each.chain([Kind::ALL]) {
             let (_dir, weave) = made();
             let plan = weave.plan_of_all(kinds);
@@ -655,6 +686,8 @@ mod tests {
             match kind {
                 // Its write bits go back, and the edit stays.
                 Kind::Bits => assert_eq!(after, []),
+                // These went for good, whatever stands there since.
+                Kind::Folder | Kind::Record => assert_eq!(after, []),
                 Kind::Clone => assert_eq!(after.len(), 1),
                 Kind::Linked => assert!(after.len() == 2 && after.iter().all(is_it), "{after:?}"),
                 _ => assert!(after.len() == 1 && after.iter().all(is_it), "{after:?}"),
@@ -796,7 +829,7 @@ mod tests {
     #[test]
     fn a_thing_that_is_led_and_taken_back_in_one_plan_has_two_ends() {
         let (_dir, weave) = made();
-        write(&weave, &weave.plan_of_all(&[Kind::File]));
+        write(&weave, &weave.plan_of_all(&[Kind::Ref, Kind::File]));
         let writer = weave.writer();
         let taken = last(&writer, &weave);
         let planned = crate::plan::planned(&writer.snapshot(), &|_, mut draft: Draft| {

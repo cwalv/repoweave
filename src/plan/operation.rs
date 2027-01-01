@@ -707,6 +707,37 @@ pub(crate) mod tests {
         });
     }
 
+    fn kept(stage: &Stopped) -> String {
+        let args = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup"];
+        git(&stage.at.0, &args)
+    }
+
+    /// No undo brings a stop back. What it was kept by has to stay with that.
+    #[test]
+    fn an_undo_of_the_way_back_leaves_the_checkout_and_what_was_kept_of_it() {
+        each(&[Op::Merge], |weave, stage, op| {
+            let at = &stage.at.0;
+            written(weave, &hands_over(weave, stage, op));
+            stage.half_answered(op);
+            aborts(weave);
+            let (stood, had) = (kept(stage), git(at, &["status", "--porcelain"]));
+            assert!(!stood.is_empty());
+            let writer = weave.writer();
+            let last = writer.finished(&weave.store("a")).unwrap().swap_remove(0);
+            let undo = writer.taking_back(&last.unwrap()).unwrap().unwrap();
+            let left: Vec<_> = undo.left().iter().map(ToString::to_string).collect();
+            let says = |why: &str| left.iter().any(|left| left.contains(why));
+            assert!(says("what was stopped in it is gone"), "{left:?}");
+            assert!(says("may hold what stood in"), "{left:?}");
+            writer.write(&undo, &weave.typed("undo")).this.unwrap();
+            assert_eq!(kept(stage), stood);
+            assert_eq!(git(at, &["status", "--porcelain"]), had);
+            stage.is_as_before_the_start(weave, op, "undone");
+            aborts(weave);
+            is_all_gone(weave, stage);
+        });
+    }
+
     #[test]
     fn a_path_that_git_is_told_to_skip_is_named_and_nothing_goes_back_over_it() {
         each(&[Op::Rebase, Op::Merge], |weave, stage, op| {
