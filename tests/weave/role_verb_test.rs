@@ -417,7 +417,8 @@ fn with_one_file_the_other_way(beta: &Path, others_read_only: bool) {
     let files = tracked_regular_files(beta);
     let (one, others) = files.split_first().unwrap();
     assert!(!others.is_empty(), "fixture: a member of two files or more");
-    let mode = |read_only: bool| std::fs::Permissions::from_mode(if read_only { 0o444 } else { 0o644 });
+    let mode =
+        |read_only: bool| std::fs::Permissions::from_mode(if read_only { 0o444 } else { 0o644 });
     std::fs::set_permissions(one, mode(!others_read_only)).unwrap();
     for file in others {
         std::fs::set_permissions(file, mode(others_read_only)).unwrap();

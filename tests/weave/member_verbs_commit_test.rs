@@ -507,7 +507,10 @@ fn a_push_that_is_only_shown_names_a_killed_setter_and_writes_nothing_over_it() 
     let shown = run(&w, &["push", "--dry-run"]);
 
     let said = String::from_utf8_lossy(&shown.stderr).into_owned();
-    assert!(said.contains("was cut short, so what is read now"), "{said}");
+    assert!(
+        said.contains("was cut short, so what is read now"),
+        "{said}"
+    );
     assert!(!said.contains("was cut short and"), "{said}");
     let after = files_under(&w.workspace);
     let changed: Vec<_> = before
