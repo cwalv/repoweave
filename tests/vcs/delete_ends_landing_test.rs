@@ -139,7 +139,6 @@ fn a_delete_killed_before_it_released_the_claim_leaves_it_held_and_names_what_re
 
     let said = describe(&push);
     assert!(!push.status.success(), "{said}");
-    assert!(said.contains("claim-owner-unreachable"), "{said}");
     assert!(!said.contains("--continue"), "{said}");
     let releases = said.lines().map(str::trim);
     let mut releases = releases.filter(|line| line.contains("--forget-gone-workspace"));

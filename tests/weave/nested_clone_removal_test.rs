@@ -1315,8 +1315,8 @@ fn a_workweave_goes_by_no_word_while_its_root_cannot_be_listed() {
     let outs = [&[][..], &["--discard-unrecognized"]].map(|flags| weave.delete(flags));
     set_mode(&weave.seat, 0o755);
     for out in outs {
-        let named = format!("failed to list {}", weave.seat.display());
-        weave.stays(&out, &weave.seat, &[&named, "Permission denied"]);
+        let named = format!("`chmod u+rwx {}`", weave.seat.display());
+        weave.stays(&out, &weave.seat, &[&named]);
         assert_eq!(std::fs::read_to_string(&typed).unwrap(), TYPED);
         assert!(weave.app().exists());
     }

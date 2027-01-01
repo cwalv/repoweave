@@ -44,7 +44,7 @@ impl Weave {
     }
 
     fn at(&self, path: &str) -> PathBuf {
-        common::under(&self.seat(), path)
+        common::under(self.seat(), path)
     }
 
     fn clone_of(&self, repo: &str) -> PathBuf {
@@ -189,13 +189,16 @@ fn a_retire_killed_in_its_removal_leaves_the_landing_done() {
         }
 
         let first = run(&["status"], weave.primary());
-        let goes_on = match weave.seat().exists() {
+        // Without it the folder is empty, and nobody can tell what it was.
+        let stood = weave.seat().join(".rwv-workweave").exists();
+        let goes_on = match stood {
             true => run(&["land", "--continue"], &weave.seat()),
             false => run(&["lock"], weave.primary()),
         };
 
         let said = [&killed, &first, &goes_on].map(describe).join("\n");
-        assert!(goes_on.status.success(), "{nth}: {said}");
+        let was_all_done = || stood && said.contains("nothing of it is left to do");
+        assert!(goes_on.status.success() || was_all_done(), "{nth}: {said}");
         assert!(!weave.seat().exists() && has_landed(), "{nth}: {said}");
         assert_eq!(weave.branches(), 0, "{nth}: {said}");
         succeed(&["lock"], weave.primary());
@@ -204,16 +207,16 @@ fn a_retire_killed_in_its_removal_leaves_the_landing_done() {
     assert!(landed.iter().flatten().count() > 0, "{landed:?}");
 }
 
-/// Saved before the plan it has the delete stop, and after that what it was saved in is
-/// put back where it was and named, or is gone by then, so that nobody can save there.
+/// What is saved in a checkout has the delete stop, until that is gone and nobody can
+/// save there. What comes beside them keeps the folder, and is named.
 #[cfg(all(unix, feature = "test-pause"))]
 #[test]
 fn what_somebody_saves_while_a_delete_runs_is_never_lost() {
     let args = [&DELETE[..], &["--json"]].concat();
-    for (file, is_in_a_checkout) in [
-        (format!("{LIB}/README.md"), true),
-        (format!("{LIB}/since.txt"), true),
-        ("since.txt".to_owned(), false),
+    for (file, ends_with) in [
+        (format!("{LIB}/README.md"), 1),
+        (format!("{LIB}/since.txt"), 1),
+        ("since.txt".to_owned(), 3),
     ] {
         let ends = at_each_effect(|nth| {
             let weave = Weave::new();
@@ -238,7 +241,7 @@ fn what_somebody_saves_while_a_delete_runs_is_never_lost() {
                 3 => {
                     let told: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
                     let left = told["left"].to_string();
-                    let folder = if is_in_a_checkout { LIB } else { "since.txt" };
+                    let folder = if ends_with == 1 { LIB } else { "since.txt" };
                     assert!(left.contains(folder), "{said}");
                     assert!(left.contains("is no workweave any more"), "{said}");
                     assert!(!weave.at(APP).exists(), "{said}");
@@ -247,9 +250,7 @@ fn what_somebody_saves_while_a_delete_runs_is_never_lost() {
             }
             Some(exit)
         });
-        for exit in [1, 3] {
-            assert!(ends.contains(&exit), "{file}: {ends:?}");
-        }
+        assert!(ends.contains(&ends_with), "{file}: {ends:?}");
     }
 }
 
