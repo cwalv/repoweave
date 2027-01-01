@@ -394,10 +394,8 @@ impl CheckoutHold {
     /// call that is gone still runs: it holds nothing, and goes on writing.
     pub(super) fn take_now(dir: &Path, private_dir: &Path) -> Result<Self, VcsError> {
         let hold = Self::take_within(dir, private_dir, Duration::ZERO)?;
-        match observe(private_dir).1 {
-            Some(busy) => Err(refused(dir, Why::Busy(busy.by))),
-            None => Ok(hold),
-        }
+        nobody_writes(dir, private_dir)?;
+        Ok(hold)
     }
 
     fn take_within(dir: &Path, private_dir: &Path, wait: Duration) -> Result<Self, VcsError> {
@@ -486,6 +484,14 @@ fn busy_by_holder(private_dir: &Path) -> Option<BusyBy> {
             operation: m.operation,
             holder: m.holder(),
         })
+}
+
+/// Refuse `Busy` where another call, or what one that is gone started, still writes.
+pub(super) fn nobody_writes(dir: &Path, private_dir: &Path) -> Result<(), VcsError> {
+    match observe(private_dir).1 {
+        Some(busy) => Err(refused(dir, Why::Busy(busy.by))),
+        None => Ok(()),
+    }
 }
 
 /// What a reader learns of rwv's own writes in a checkout: busy while a live

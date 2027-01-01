@@ -285,10 +285,13 @@ fn an_rwv_that_a_hook_starts_in_a_held_checkout_is_refused_and_keeps_nobody_wait
 #[cfg(unix)]
 #[test]
 fn nothing_is_written_where_a_git_of_a_killed_pull_still_runs() {
-    for args in [
-        &["switch", "fresh"][..],
-        &["branch", "create", "more"],
-        &["lock", "--commit"],
+    // Before its merge has written anything, and once it has all but the branch.
+    let (before, late) = ("ORIG_HEAD", "refs/heads/main");
+    for (args, place) in [
+        (&["switch", "fresh"][..], before),
+        (&["branch", "create", "more"], before),
+        (&["lock", "--commit"], before),
+        (&["pull"], late),
     ] {
         let (weave, seat) = with_seat();
         (OLDER[0].ready)(&weave, &seat);
@@ -296,7 +299,7 @@ fn nothing_is_written_where_a_git_of_a_killed_pull_still_runs() {
         let beside = weave.at.parent().unwrap();
         let [runs, go] = ["runs", "go"].map(|name| beside.join(name));
         let does = format!(
-            "[ \"$1\" = prepared ] && [ ! -e '{runs}' ] || exit 0\n\
+            "[ \"$1\" = prepared ] && [ ! -e '{runs}' ] && grep -q '{place}$' || exit 0\n\
              echo $PPID > '{runs}.new'; mv '{runs}.new' '{runs}'\n\
              n=0; while [ ! -e '{go}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done",
             runs = runs.display(),
@@ -322,10 +325,10 @@ fn nothing_is_written_where_a_git_of_a_killed_pull_still_runs() {
         let case = format!("{args:?}: {}", describe(&out));
         assert_eq!(out.status.code(), Some(1), "{case}");
         let names_it = format!(
-            "{}: the VCS process {} that a killed rwv call (Advance) started still runs there; \
-             run this again when it has ended",
+            "{}: the VCS process {git}, which a killed rwv command started, still runs there; \
+             wait until it has ended, or end it (`kill {git}`), and run this again",
             weave.project().display(),
-            git.trim()
+            git = git.trim()
         );
         assert!(case.contains(&names_it), "{names_it}\n{case}");
         assert_eq!(stands, stood, "{case}");

@@ -544,6 +544,9 @@ impl CheckoutOps for GitCheckout {
         &self,
         changes: &[(&Path, &[u8])],
     ) -> Result<(Vec<crate::vcs::DiscardOutcome>, CheckoutView), VcsError> {
+        if !changes.is_empty() {
+            super::bracket::nobody_writes(&self.dir, self.private_dir()?)?;
+        }
         let outcomes = changes
             .iter()
             .map(|(path, captured)| GitVcs::discard_captured_change(&self.dir, path, captured))

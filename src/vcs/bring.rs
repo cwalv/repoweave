@@ -350,10 +350,10 @@ impl std::fmt::Display for Why {
                 "another rwv call ({operation:?}, pid {} on {}) is writing it",
                 holder.pid, holder.host
             ),
-            Self::Busy(BusyBy::LeftRunning { operation, process }) => write!(
+            Self::Busy(BusyBy::LeftRunning { process, .. }) => write!(
                 f,
-                "the VCS process {process} that a killed rwv call ({operation:?}) started still \
-                 runs there; run this again when it has ended"
+                "the VCS process {process}, which a killed rwv command started, still runs there; \
+                 wait until it has ended, or end it (`kill {process}`), and run this again"
             ),
             Self::Busy(BusyBy::VcsMark) => f.write_str("the VCS marks it in use"),
             Self::Busy(BusyBy::Run {
