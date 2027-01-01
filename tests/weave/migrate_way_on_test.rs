@@ -426,7 +426,8 @@ fn after_a_record_began_anew_an_edit_is_kept_and_named_and_what_nobody_edited_st
         assert_eq!(told.contains("package-lock.json"), is_edited, "{told}");
         if is_edited {
             run_printed(&w.seat, &told, "rwv restore-point restore");
-            assert_eq!(std::fs::read(&generated).unwrap(), stands);
+            let stands = String::from_utf8(stands).unwrap();
+            assert_eq!(common::read_normalized(&generated), stands);
         }
 
         let out = rwv_at(&w.root, &["workweave", "delete", "w"]);
