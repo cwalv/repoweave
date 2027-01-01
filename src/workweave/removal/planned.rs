@@ -234,15 +234,22 @@ impl<'r> Run<'r> {
         Rule::over(goes.views, request, plan)
     }
 
-    /// A lost operation ends with its workweave, whatever of it is missing.
+    /// A lost operation ends with its workweave, whatever of it is missing, and nobody
+    /// is asked about a folder that rwv was taking away.
     fn judged(&self, plan: Removal, facts: Facts, is_lost: bool) -> Judged {
         let mut words = plan.words(&self.goes.discards.said(), &facts);
-        if is_lost {
-            let all = plan.checkouts.iter();
-            let all = all.map(|goes| RecordAt::Checkout(goes.at.clone()));
-            words.records.extend(all);
-        }
+        let is_meant = |goes: &&CheckoutGoes| is_lost || self.was_cut_short(&goes.at);
+        let meant = plan.checkouts.iter().filter(is_meant);
+        let meant = meant.map(|goes| RecordAt::Checkout(goes.at.clone()));
+        words.records.extend(meant);
         Judged::of(plan, facts, words)
+    }
+
+    /// Whether a kill cut short what another verb was doing to the checkout as a whole.
+    fn was_cut_short(&self, at: &CheckoutAt) -> bool {
+        let (vcs, clone) = (self.vcs.as_ref(), self.goes.clone_of(at));
+        let cut = cut_short_at(vcs, self.goes.views, &clone, &at.0);
+        cut.is_ok_and(|cut| cut.is_some())
     }
 
     /// Ask the remotes all that the judging may want of them, once nothing else holds
@@ -316,6 +323,10 @@ impl<'r> Run<'r> {
         let (views, dir) = (goes.views, goes.dir);
         views.waited();
         let stands = dir.exists();
+        if stands {
+            let what = format!("workweave `{}`", goes.name);
+            refuse_closed(dir, &what, &goes.again(&[]))?;
+        }
         if let Landing::Done(_) = goes.landing {
             let primary = CanonicalPath::of(goes.primary);
             refuse_a_linked_workweave(goes.primary, goes.project, goes.name)?;
@@ -327,10 +338,6 @@ impl<'r> Run<'r> {
         let told = self.of_branches.borrow();
         let gone = told.as_ref().map(|told| told.gone.clone());
         let plan = Removal::planned_without(views, &asked, gone.unwrap_or_default())?;
-        if stands {
-            let what = format!("workweave `{}`", goes.name);
-            refuse_closed(dir, &what, &goes.again(&[]))?;
-        }
         let there = self.asks(asking, &plan, &asked.tool_outputs())?;
         let facts = plan.facts(views, &asked);
         Ok(Seen {
@@ -814,6 +821,7 @@ impl<'r> Run<'r> {
             );
         }
         self.lets_go_elsewhere(takes.lost_operation.as_ref())?;
+        self.forgets_what_was_cut_short()?;
         let rule = match takes.branches {
             Some((rule, taken)) => Some(rule.ends(goes.views, taken, ended.as_ref())?),
             None => None,
@@ -900,6 +908,22 @@ impl<'r> Run<'r> {
                 let kept = kept.name.to_string();
                 let work = self.goes.kept_commit(at, kept, vec![name.clone()], commit);
                 done.detached_commits.push(work);
+            }
+        }
+        Ok(())
+    }
+
+    /// Nothing is left that the mark of another verb's killed work is of.
+    fn forgets_what_was_cut_short(&self) -> anyhow::Result<()> {
+        let goes = self.goes;
+        let listed = load_manifest(goes.primary, goes.project)?;
+        let members = listed.iter_repo_paths().map(|path| path.as_path());
+        for place in members.chain([project_rel_dir(goes.project)]) {
+            let at = CheckoutAt(goes.dir.join(&place));
+            if !stands_at(&at.0) && self.was_cut_short(&at) {
+                let (vcs, clone) = (self.vcs.as_ref(), goes.clone_of(&at));
+                let how = crate::vcs::RecoverHow::Abandon;
+                goes.views.recover_linked(vcs, &clone, &at.0, how)?;
             }
         }
         Ok(())
