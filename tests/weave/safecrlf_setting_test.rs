@@ -17,7 +17,7 @@ fn a_lock_is_committed_where_git_refuses_a_line_ending_it_converts() {
     let weave = weave();
     let app = weave.canonical(&weave.add());
     common::git_in(&app, &["commit", "-q", "--allow-empty", "-m", "a new pin"]);
-    let lock = || common::git_in(&weave.project_dir(), &["show", "HEAD:rwv.lock"]);
+    let lock = || common::git_in(weave.project_dir(), &["show", "HEAD:rwv.lock"]);
     let before = lock();
 
     let (done, said) =
