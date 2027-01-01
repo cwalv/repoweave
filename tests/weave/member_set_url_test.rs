@@ -2,7 +2,7 @@
 //! in from go together or stay, a place spelled otherwise is written, and a password in
 //! a url is in nothing but the files that are to have it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::common;
 use common::{cli::describe, git_in};
@@ -205,20 +205,43 @@ fn the_projects_remote_keeps_its_url_where_the_place_is_spelled_otherwise() {
     assert!(line.contains(HTTPS), "{said}");
 }
 
+/// Each object of the store of `repo` that has the password, as its kind and text.
+fn with_the_password(repo: &Path) -> Vec<(String, String)> {
+    let format = "--batch-check=%(objecttype) %(objectname)";
+    let all = git_in(repo, &["cat-file", "--batch-all-objects", format]);
+    let all = all.lines().map(|line| line.split_once(' ').unwrap());
+    let read = all.map(|(kind, id)| {
+        let mut git = common::git();
+        let git = git.args(["cat-file", kind, id]).current_dir(repo);
+        let out = git.output().unwrap().stdout;
+        (kind.to_owned(), String::from_utf8_lossy(&out).into_owned())
+    });
+    read.filter(|(_, text)| text.contains("made-up-secret"))
+        .collect()
+}
+
 #[test]
-fn a_password_in_a_url_is_in_the_files_as_typed_and_in_nothing_that_is_said() {
+fn a_password_in_a_members_url_is_in_the_two_files_alone() {
     let weave = Weave::new();
     weave.done(&["update"]);
+    let url = common::file_url(&weave.of.manifest_bares[0].1);
 
     let said = weave.set(SECRET) + &weave.done(&["update"]);
 
     assert_eq!(weave.have(SECRET), [true; 4]);
+    assert!(!said.contains("made-up-secret"), "{said}");
+    let changed = format!("member-changed url: {url} -> {SHOWN}");
+    assert!(said.contains(&changed), "{said}");
     let message = git_in(weave.project(), &["log", "-1", "--format=%B"]);
-    for text in [&said, &message] {
-        assert!(!text.contains("made-up-secret"), "{text}");
-        assert!(text.contains(SHOWN), "{text}");
+    assert!(message.contains(SHOWN), "{message}");
+    let on_disk = |name| std::fs::read_to_string(weave.project().join(name)).unwrap();
+    let files = ["rwv.toml", "rwv.lock"].map(on_disk);
+    let stored = with_the_password(&weave.project());
+    assert_eq!(stored.len(), 2, "{stored:?}");
+    for (kind, text) in stored {
+        assert!(kind == "blob" && files.contains(&text), "{kind}: {text}");
     }
-    assert!(said.contains("member-changed url: "), "{said}");
+    assert_eq!(with_the_password(&weave.lib()), []);
 
     let plain = SECRET.replace("me:made-up-secret@", "");
     git_in(weave.lib(), &["remote", "add", "acme", &plain]);
@@ -226,10 +249,20 @@ fn a_password_in_a_url_is_in_the_files_as_typed_and_in_nothing_that_is_said() {
     let taken = weave.run(&["member", "set-url", LIB, SECRET]);
     let taken = common::cli::refused(&taken, repoweave::diagnosis::State::NameTaken);
     assert!(!taken.contains("made-up-secret"), "{taken}");
+}
 
-    let of_project = weave.done(&["member", "set-url", "projects/p", SECRET]);
-    assert!(!of_project.contains("made-up-secret"), "{of_project}");
-    assert!(of_project.contains(SHOWN), "{of_project}");
+#[test]
+fn a_password_in_the_projects_url_is_in_its_remote_alone() {
+    let weave = Weave::new();
+
+    let said = weave.done(&["member", "set-url", "projects/p", SECRET]);
+
+    assert!(said.contains(SHOWN), "{said}");
+    assert!(!said.contains("made-up-secret"), "{said}");
+    let remote = git_in(weave.project(), &["config", "rwv.url-remote"]);
+    let url = ["remote", "get-url", &remote];
+    assert_eq!(git_in(weave.project(), &url), SECRET);
+    assert_eq!(with_the_password(&weave.project()), []);
 }
 
 #[cfg(unix)]
