@@ -435,7 +435,7 @@ fn lay_first_lock(
     manifest: &Manifest,
 ) -> anyhow::Result<impl FnOnce(&mut crate::owned_state::OwnTexts)> {
     let lock = crate::lock::generate_lock(views, manifest, root, None, true)?;
-    crate::lock::lay_lock_in(views, &lock, project_dir)
+    crate::lock::lay_first_lock_in(views, &lock, project_dir)
 }
 
 /// Commit `written` (relative to `project_dir`) and nothing else, as far as
