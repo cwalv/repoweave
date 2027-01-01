@@ -11,7 +11,7 @@ use crate::path_spelling::CanonicalPath;
 use crate::plan::linked::OfLinked;
 use crate::plan::records::OfRecord;
 use crate::plan::{Change, Left};
-use crate::vcs::{AllInIt, BackupName, Still, ToKeep};
+use crate::vcs::{AllInIt, BackupName, Still, ToKeep, VcsError};
 use crate::whose::change::{CheckoutAt, RefAt, StoreAt, Thing};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -149,7 +149,10 @@ impl Run<'_, '_> {
         let stands = self.record_at(it.store, it.id, &stood);
         let has_it_stay = stands.as_deref().is_some_and(stays);
         let going = self.aside_of_record(it, entry.id()).going().join(it.id);
-        let is_owed = || !has_it_stay && it.kept.is_some() && self.restore_point_of(it).is_none();
+        let is_owed = || {
+            let isnt_made = || matches!(self.restore_point_of(it), Ok(None));
+            !has_it_stay && it.kept.is_some() && isnt_made()
+        };
         let record = stands.filter(|_| !has_it_stay);
         let is_left = record.is_some() || is_whole(&going) || is_owed();
         is_left.then(|| ToForget {
@@ -227,19 +230,21 @@ impl Run<'_, '_> {
     /// Those that were made for `entry`, as the store says.
     pub(super) fn restore_points_of(&self, entry: &Entry) -> BTreeMap<CheckoutAt, BackupName> {
         let made = gone_in(entry);
-        made.filter_map(|it| Some((it.at.clone(), self.restore_point_of(&it)?)))
+        made.filter_map(|it| Some((it.at.clone(), self.restore_point_of(&it).ok()??)))
             .collect()
     }
 
-    fn restore_point_of(&self, it: &Gone<'_>) -> Option<BackupName> {
-        let ToKeep { name, commit } = it.kept?;
+    fn restore_point_of(&self, it: &Gone<'_>) -> Result<Option<BackupName>, VcsError> {
+        let Some(ToKeep { name, commit }) = it.kept else {
+            return Ok(None);
+        };
         let at = RefAt::RestorePoint {
             store: it.store.clone(),
             name: name.clone(),
             mark: None,
         };
-        let stands = self.writer.refs.stands(&at).ok()??;
-        (stands == *commit).then(|| name.clone())
+        let stands = self.writer.refs.stands(&at)?;
+        Ok(stands.filter(|tip| tip == commit).map(|_| name.clone()))
     }
 
     /// The folder that `store` has as the record `id`, if that is of a checkout at `at`.
@@ -673,6 +678,22 @@ pub(super) mod tests {
         let told = told_points(&ended.unwrap().unwrap());
         assert_eq!(told.len(), 1);
         assert_eq!(points(&weave), told[0].1);
+    }
+
+    #[test]
+    fn a_run_owes_nothing_to_a_store_that_is_gone_since() {
+        let (_dir, weave) = made();
+        removed(&weave, "side", true);
+        weave.cut_short_before(&plan(&weave, "side"), "make a restore point of it", 1);
+        std::fs::rename(weave.dir.join("b"), weave.dir.join("elsewhere")).unwrap();
+        let ended = weave.writer().end_open_in(&crate::writer::entry::Needs {
+            weave: true,
+            stores: Default::default(),
+        });
+        let ended = ended.unwrap();
+        assert_eq!(ended[0].file_stays, None, "{ended:?}");
+        assert_eq!(told_points(&ended[0]), []);
+        assert_eq!(weave.entry_files(), Vec::<PathBuf>::new());
     }
 
     #[test]
