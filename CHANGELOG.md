@@ -468,8 +468,7 @@ yours runs in that folder, so one that prints or checks its path sees another th
   cargo ended with exit status: 101`.
 - A lock file that a tool wrote before it failed stays in the file, uncommitted, and the
   output names it: a new `uv.lock`, say, where `uv` had settled the versions and then
-  couldn't build a package. It went into the commit. This holds for `rwv member add`,
-  `remove` and the others that run a tool as well.
+  couldn't build a package. It went into the commit. `rwv member remove` does the same.
 - A `pnpm-lock.yaml` that `pnpm` changed goes into the commit, as the other tools' lock
   files did. It was left uncommitted unless it was new.
 - A lock file you had changed stays out of the commit as before, and the output now has the
@@ -818,10 +817,6 @@ was, though the move changes only the commit the member records for it. Now the 
 and the submodule stays where it is. The output names it, and warns that until it is moved
 `git commit --all` in the member records the commit the submodule stands on.
 
-In a workweave, `rwv update` fills an empty submodule of the member's clone in the primary
-only where the workweave's own checkout of that member has submodules. It filled one there
-in any case; `rwv update` in the primary does it still.
-
 ### Changed: `rwv update --remote` no longer stops half-way over an edit
 
 With an uncommitted edit anywhere in a member, `rwv update --remote` moved the member and
@@ -941,6 +936,9 @@ the mode of a folder.
 - Over a link at the root. The link goes, named with where it led; what it leads to stays.
 - Over a file or folder at the root that the `copy` list had copied, that you never changed,
   when its original changed since. In a workweave made before the upgrade it still asks.
+- Over a link at the root that the `copy` list had copied, in a workweave this release made:
+  it goes with the workweave. In one made before the upgrade `rwv land --retire` lands,
+  leaves the workweave and ends with 3.
 - Over a branch that others land into, or that another checkout is on: the branch stays and
   is named, the rest goes, and the exit status is 3.
 - Over a branch whose work is in its target here, when the remote doesn't answer.
