@@ -3231,9 +3231,16 @@ mod tests {
                 let elsewhere = weave.dir.join("elsewhere");
                 let mut left = weave.left_by_rwv();
                 left.retain(|file| !file.ancestors().any(|at| at == elsewhere));
-                if matches!(change, Change::Part(_)) {
-                    left.retain(|left| !when.contains(left.to_str().unwrap()));
-                }
+                // What stood where they wrote between the two moves stays, by its name.
+                let named = match &went {
+                    Ok(ended) => ended.iter().flat_map(|it| &it.still_aside).collect(),
+                    Err(NotWritten::WentBack(ended)) => ended.still_aside.iter().collect(),
+                    Err(_) => Vec::new(),
+                };
+                left.retain(|left| {
+                    let old = left.join("old");
+                    !named.iter().any(|lies| lies.strip_prefix(&old).is_ok())
+                });
                 assert_eq!(left, Vec::<PathBuf>::new(), "{when}");
             }
             assert!(at > 10);
