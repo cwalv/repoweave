@@ -289,8 +289,8 @@ pub enum NotWritten {
     /// from writing in what it needs.
     Stuck {
         id: String,
-        /// Of the weave that has it.
-        root: PathBuf,
+        /// The command that ends it where everything stands.
+        to_end: String,
         run: String,
         why: Vec<String>,
         told: Vec<Told>,
@@ -2902,7 +2902,7 @@ fn root_that_is_back(entry: &Entry, way: Way) -> Option<RootIsBack> {
 fn stuck(entry: &Entry, root: &Path, why: Vec<String>, told: Vec<Told>) -> NotWritten {
     NotWritten::Stuck {
         id: entry.id().to_owned(),
-        root: root.to_path_buf(),
+        to_end: command_that_ends(root, entry.id()),
         run: entry.head.run(),
         why,
         told,
@@ -2972,11 +2972,11 @@ impl NotWritten {
                 }
             }
             Self::Stuck {
-                id,
-                root,
+                to_end,
                 run,
                 why,
                 told,
+                ..
             } => {
                 writeln!(
                     f,
@@ -2988,8 +2988,7 @@ impl NotWritten {
                 write!(
                     f,
                     "Or end it with everything where it stands, giving up what it was still to \
-                     write: `{}`",
-                    command_that_ends(root, id)
+                     write: `{to_end}`"
                 )
             }
             Self::Unreadable(unreadable) => write!(f, "{unreadable}"),
