@@ -20,14 +20,19 @@ pub(super) struct Scratch {
 
 impl Scratch {
     pub(super) fn take(repo: &Path) -> Result<Self, VcsError> {
+        let owner = printed_path(GitVcs::run_trimmed(
+            ["rev-parse", "--path-format=absolute", "--git-path", PREFIX],
+            repo,
+        )?);
+        Self::take_in(owner.parent().unwrap_or(Path::new("")))
+    }
+
+    /// [`take`](Self::take) where the git dir itself is known.
+    pub(super) fn take_in(git_dir: &Path) -> Result<Self, VcsError> {
         static TAKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = TAKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let stem = format!("{PREFIX}{}-{n}", std::process::id());
-        let owner = printed_path(GitVcs::run_trimmed(
-            ["rev-parse", "--path-format=absolute", "--git-path", &stem],
-            repo,
-        )?);
-        let dir = owner.parent().map(Path::to_path_buf).unwrap_or_default();
+        let (dir, owner) = (git_dir.to_path_buf(), git_dir.join(&stem));
         let io = |e: std::io::Error| VcsError::io(format!("failed to hold {}", owner.display()), e);
         let abandoned: Vec<String> = std::fs::read_dir(&dir)
             .map_err(io)?

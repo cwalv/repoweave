@@ -121,10 +121,13 @@ pub(crate) fn report_standing(
 ) -> anyhow::Result<()> {
     let (path, dir, vcs) = (member.path, member.dir, member.vcs);
     let head = views.head(vcs, dir)?;
-    let live =
-        crate::pins::live_pins_sharing(views, ctx.primary_path(), ctx.active_path(), project)?;
-    let held = live.get(path).map(Vec::as_slice).unwrap_or_default();
-    let standing = crate::pins::standing(vcs, views, dir, &head, pin, held)?;
+    let mut standing = crate::pins::standing(vcs, views, dir, &head, pin, &[])?;
+    if matches!(standing, crate::pins::Standing::Unpinned(_)) {
+        let (primary, root) = (ctx.primary_path(), ctx.active_path());
+        let live = crate::pins::live_pins_sharing(views, primary, root, project)?;
+        let held = live.get(path).map(Vec::as_slice).unwrap_or_default();
+        standing = crate::pins::standing(vcs, views, dir, &head, pin, held)?;
+    }
     let whose = WhosePins::of(Some(ctx.active_path()), project, manifest);
     let offers = crate::pins::Offers::default();
     let line = crate::pins::judge(member, views, &standing, (&head, pin), &whose, &offers);

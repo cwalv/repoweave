@@ -535,7 +535,7 @@ impl<'a> ProjectAt<'a> {
             return Ok(Comes::ItsTip);
         }
         let paths: Vec<TreePath> = goes_in.keys().cloned().collect();
-        let tree = self.keeps.keep_tree(&self.store, &self.tip, &goes_in)?;
+        let tree = self.keeps.keep_tree(&self.store, &self.in_tip, &goes_in)?;
         let new = draft.commit(NewCommit {
             store: self.store.clone(),
             parents: vec![Commit::There(self.tip.clone())],

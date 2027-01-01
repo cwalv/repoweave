@@ -436,6 +436,8 @@ fn is_setter(command: Option<&Commands>) -> bool {
             action,
             MemberAction::Add { .. }
                 | MemberAction::SetRole { .. }
+                | MemberAction::SetBranch { .. }
+                | MemberAction::Pin { commit: true, .. }
                 | MemberAction::Move { .. }
                 | MemberAction::Place { .. }
                 | MemberAction::SetRecurseSubmodules { .. }

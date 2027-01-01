@@ -72,8 +72,9 @@ pub trait KeepsTexts {
         text: &[u8],
     ) -> Result<(String, Vec<u8>), VcsError>;
 
-    /// The tree of `of` with `paths` as they say, whose texts the store has.
-    fn keep_tree(&self, store: &StoreAt, of: &CommitId, paths: &Paths) -> Result<TreeId, VcsError>;
+    /// The tree of all that is in `of`, with `paths` as they say, whose texts the
+    /// store has.
+    fn keep_tree(&self, store: &StoreAt, of: &Paths, paths: &Paths) -> Result<TreeId, VcsError>;
 
     /// Each path below one of `folders` that `of` or the index of the checkout at
     /// `at` has, as it stands there, with the text of its file kept.

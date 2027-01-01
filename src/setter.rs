@@ -1737,7 +1737,7 @@ mod tests {
         fn keep_tree(
             &self,
             store: &StoreAt,
-            of: &CommitId,
+            of: &Paths,
             paths: &Paths,
         ) -> Result<TreeId, VcsError> {
             self.asked("keep_tree").keep_tree(store, of, paths)

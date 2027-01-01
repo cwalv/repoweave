@@ -1485,11 +1485,11 @@ pub(super) fn write_commit(
     may_sign: bool,
 ) -> Result<CommitId, VcsError> {
     use crate::vcs::{Authorship, MessageFrom, TreeFrom};
-    let scratch = super::Scratch::take(run_in)?;
-    let index = scratch.path("write-commit-index");
     let tree = match commit.tree {
         TreeFrom::Tree(id) => id.as_str().to_owned(),
         TreeFrom::Changed { of, changes } => {
+            let scratch = super::Scratch::take(run_in)?;
+            let index = scratch.path("write-commit-index");
             super::records::tree_with(run_in, &index, Some(of.as_str()), changes)?
         }
     };

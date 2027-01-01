@@ -2,7 +2,6 @@
 
 use super::argv::FETCHES_NOTHING;
 use super::checkouts::{entries_in, in_index, listed, Noted};
-use super::partial;
 use super::records::failed;
 use super::restore_backup::{snapshot_aside, source_of, state_aside};
 use super::{listed_fields, whole_state, GitVcs, Scratch};
@@ -42,28 +41,23 @@ impl KeepsTexts for GitVcs {
         Ok((id, text))
     }
 
-    fn keep_tree(&self, store: &StoreAt, of: &CommitId, paths: &Paths) -> Result<TreeId, VcsError> {
-        let scratch = Scratch::take(&store.0)?;
+    fn keep_tree(&self, store: &StoreAt, of: &Paths, paths: &Paths) -> Result<TreeId, VcsError> {
+        let scratch = Scratch::take_in(&store.0)?;
         let index = scratch.path("tree-of-a-plan");
         let in_index = |args: &[&str], input: &[u8]| {
             let env = [&FETCHES_NOTHING[..], &[("GIT_INDEX_FILE", &index)]].concat();
             GitVcs::run_bytes_in(args, &store.0, input, &env)
         };
-        in_index(&["read-tree", of.as_str()], &[])?;
-        let nothing = "0".repeat(of.as_str().len());
+        let stays = of.iter().filter(|(path, _)| !paths.contains_key(*path));
         let mut lines = Vec::new();
-        for (path, is) in paths {
-            let told = match is {
-                Some(is) => format!("{} {}\t", is.mode, is.id),
-                None => format!("0 {nothing}\t"),
-            };
-            lines.extend_from_slice(told.as_bytes());
+        for (path, is) in stays.chain(paths) {
+            let Some(is) = is else { continue };
+            lines.extend_from_slice(format!("{} {}\t", is.mode, is.id).as_bytes());
             lines.extend(listed([path].into_iter()));
         }
-        if !lines.is_empty() {
-            in_index(&["update-index", "-z", "--index-info"], &lines)?;
-        }
-        let tree = in_index(partial::write_tree(&store.0)?, &[])?;
+        in_index(&["update-index", "-z", "--index-info"], &lines)?;
+        // What nobody changes here may be damaged, or not in a partial clone.
+        let tree = in_index(&["write-tree", "--missing-ok"], &[])?;
         Ok(TreeId::from_object_name(
             String::from_utf8_lossy(&tree).trim(),
         ))
@@ -289,6 +283,7 @@ fn files_named(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::vcs::{Files, ReadsCheckouts};
     use crate::writer::on_disk::sample::{git, made, note};
 
     /// Git calls the checkout clean each time.
@@ -397,7 +392,8 @@ mod tests {
             assert_eq!(text.as_deref(), is_there.then_some("a person's"), "{path}");
         }
         let goes = below.keys().map(|path| (path.clone(), None)).collect();
-        let tree = GitVcs.keep_tree(&store, &of, &goes).unwrap();
+        let all = GitVcs.all(&store, &Files::Of(of)).unwrap();
+        let tree = GitVcs.keep_tree(&store, &all, &goes).unwrap();
         let left = git(&b, &["ls-tree", "-r", "--name-only", tree.as_str()]);
         assert!(!left.contains("made"), "{left}");
     }

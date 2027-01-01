@@ -822,7 +822,9 @@ mod tests {
         lose(&at.0, &git(&at.0, &["rev-parse", "to:out/x"]));
         let goes = [("top".into(), None)].into();
         let kept = crate::git::kept_texts();
-        let tree = kept.keep_tree(&weave.store("b"), &to, &goes).unwrap();
+        let store = weave.store("b");
+        let all = crate::git::checkouts().all(&store, &Files::Of(to)).unwrap();
+        let tree = kept.keep_tree(&store, &all, &goes).unwrap();
         let has = git(&at.0, &["ls-tree", "-r", "--name-only", tree.as_str()]);
         assert!(has.contains("out/x") && !has.contains("top"), "{has}");
         assert_eq!(fetches(&told), 0);

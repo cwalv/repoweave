@@ -309,6 +309,42 @@ fn a_verb_that_moves_members_reads_each_ones_store_and_the_projects_once() {
     }
 }
 
+/// One status before the plan and one of what stays uncommitted. The pin leaves the
+/// checkout ahead by a commit that is pushed, so no other lock is asked about it.
+#[test]
+fn a_setter_that_commits_reads_the_project_once_and_has_git_repeat_nothing_it_knows() {
+    let w = weave();
+    let ws = &w.workspace;
+    let project = ws.join("projects").join(PROJECT);
+    let lib = ws.join(MEMBERS[0]);
+    let older = common::git_in(&lib, &["rev-parse", "HEAD"]);
+    common::git_in(&lib, &["commit", "-q", "--allow-empty", "-m", "newer"]);
+    common::git_in(&lib, &["push", "-q", "origin", "main"]);
+    common::rwv()
+        .args(["lock", "--commit"])
+        .current_dir(ws)
+        .assert()
+        .success();
+
+    let setters: [(&[&str], usize); 2] = [
+        (&["member", "set-role", MEMBERS[0], "dependency"], 0),
+        (&["member", "pin", MEMBERS[0], &older, "--commit"], 1),
+    ];
+    for (n, (args, lists_checkouts)) in setters.into_iter().enumerate() {
+        let tip = common::git_in(&project, &["rev-parse", "HEAD"]);
+
+        let all = traced(args, ws, &w._tmp.path().join(format!("trace-{n}.json")));
+
+        let verb = args[1];
+        assert_eq!(common::git_in(&project, &["rev-parse", "HEAD^"]), tip);
+        assert_eq!(ran(&all, &project, "status"), 2, "{verb}");
+        assert_eq!(ran(&all, &project, "worktree"), lists_checkouts, "{verb}");
+        let args = all.iter().flat_map(|started| &started.argv);
+        let known = args.filter(|arg| *arg == "read-tree" || arg.starts_with("rwv-scratch-"));
+        assert_eq!(Vec::from_iter(known), Vec::<&String>::new(), "{verb}");
+    }
+}
+
 /// Stands before git: the first of a kind in one member waits for one in another, and
 /// says so where none comes.
 #[cfg(unix)]
