@@ -17,37 +17,37 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// One that an entry has go, by itself or for a new checkout in its place.
-pub(super) struct Gone<'e> {
-    pub(super) at: &'e CheckoutAt,
-    pub(super) store: &'e StoreAt,
-    pub(super) kept: Option<&'e ToKeep>,
-    id: &'e str,
-    holds: Option<&'e AllInIt>,
+pub(super) struct Gone {
+    at: CheckoutAt,
+    pub(super) store: StoreAt,
+    id: String,
+    holds: Option<AllInIt>,
+    pub(super) kept: Option<ToKeep>,
 }
 
-impl<'e> Gone<'e> {
-    fn of(it: &'e OfRecord) -> Self {
+impl Gone {
+    fn of(it: &OfRecord) -> Self {
         Self {
-            at: &it.at,
-            store: &it.store,
-            kept: it.kept.as_ref(),
-            id: &it.id,
-            holds: Some(&it.holds),
+            at: it.at.clone(),
+            store: it.store.clone(),
+            id: it.id.clone(),
+            holds: Some(it.holds.clone()),
+            kept: it.kept.clone(),
         }
     }
 
-    pub(super) fn left_by(it: &'e OfLinked) -> Option<Self> {
+    pub(super) fn left_by(it: &OfLinked) -> Option<Self> {
         Some(Self {
-            at: &it.sides.at,
-            store: &it.store,
-            kept: it.kept.as_ref(),
-            id: it.gone.as_ref()?,
+            at: it.sides.at.clone(),
+            store: it.store.clone(),
+            id: it.gone.clone()?,
             holds: None,
+            kept: it.kept.clone(),
         })
     }
 }
 
-pub(super) fn gone_in(entry: &Entry) -> impl Iterator<Item = Gone<'_>> {
+pub(super) fn gone_in(entry: &Entry) -> impl Iterator<Item = Gone> + '_ {
     entry.changes.iter().filter_map(|change| match change {
         Change::Record(it) => Some(Gone::of(it)),
         change => linked_of(change).and_then(Gone::left_by),
@@ -56,11 +56,7 @@ pub(super) fn gone_in(entry: &Entry) -> impl Iterator<Item = Gone<'_>> {
 
 /// A record on its way out, or what is left of it.
 pub(super) struct ToForget {
-    at: CheckoutAt,
-    store: StoreAt,
-    id: String,
-    holds: Option<AllInIt>,
-    kept: Option<ToKeep>,
+    of: Gone,
     /// `None` once it was moved to where it's deleted.
     record: Option<PathBuf>,
     pub(super) going: PathBuf,
@@ -141,33 +137,30 @@ impl Run<'_, '_> {
     /// cleared that away meanwhile, the restore point is still owed.
     pub(super) fn to_forget(
         &self,
-        it: &Gone<'_>,
+        it: Gone,
         entry: &Entry,
         stays: impl Fn(&Path) -> bool,
     ) -> Option<ToForget> {
-        let stood = stood(it.at, entry, &self.entries.root);
-        let stands = self.record_at(it.store, it.id, &stood);
+        let stood = stood(&it.at, entry, &self.entries.root);
+        let stands = self.record_at(&it.store, &it.id, &stood);
         let has_it_stay = stands.as_deref().is_some_and(stays);
-        let going = self.aside_of_record(it, entry.id()).going().join(it.id);
+        let going = self.aside_of_record(&it, entry.id());
+        let going = going.going().join(&it.id);
         let is_owed = || {
-            let isnt_made = || matches!(self.restore_point_of(it), Ok(None));
+            let isnt_made = || matches!(self.restore_point_of(&it), Ok(None));
             !has_it_stay && it.kept.is_some() && isnt_made()
         };
         let record = stands.filter(|_| !has_it_stay);
         let is_left = record.is_some() || is_whole(&going) || is_owed();
-        is_left.then(|| ToForget {
-            at: it.at.clone(),
-            store: it.store.clone(),
-            id: it.id.to_owned(),
-            holds: it.holds.cloned(),
-            kept: it.kept.cloned(),
+        is_left.then_some(ToForget {
+            of: it,
             record,
             going,
         })
     }
 
-    fn aside_of_record(&self, it: &Gone<'_>, id: &str) -> Aside {
-        let lock = self.writer.untouched.lock_of(it.store, it.id);
+    fn aside_of_record(&self, it: &Gone, id: &str) -> Aside {
+        let lock = self.writer.untouched.lock_of(&it.store, &it.id);
         let records = lock.ancestors().nth(2).unwrap_or(&it.store.0);
         Aside::beside(records, id)
     }
@@ -187,13 +180,13 @@ impl Run<'_, '_> {
             places.all(|at| !entry.head.is_elsewhere(at, root))
         };
         let gone = that_go(entry).filter(is_here);
-        gone.filter_map(|it| self.to_forget(&Gone::of(it), entry, |_| is_back(it)))
+        gone.filter_map(|it| self.to_forget(Gone::of(it), entry, |_| is_back(it)))
             .collect()
     }
 
     /// Why it stays where something in it isn't as it was. It's the last look.
-    pub(super) fn has_changed(&self, it: &ToForget) -> Option<Left> {
-        it.record.as_ref()?;
+    pub(super) fn has_changed(&self, ToForget { of: it, record, .. }: &ToForget) -> Option<Left> {
+        record.as_ref()?;
         let untouched = self.writer.untouched;
         let still = untouched.record_still_holds(&it.store, &it.id, it.holds.as_ref()?);
         let still = still.map_err(|e| format!("{e:#}"));
@@ -206,11 +199,12 @@ impl Run<'_, '_> {
         })
     }
 
-    pub(super) fn forget_record(&self, it: &ToForget, ended: &mut Ended) -> Result<(), String> {
-        if let Some(left) = self.has_changed(it) {
+    pub(super) fn forget_record(&self, gone: &ToForget, ended: &mut Ended) -> Result<(), String> {
+        if let Some(left) = self.has_changed(gone) {
             ended.left.push(left);
             return Ok(());
         }
+        let it = &gone.of;
         let of_it = |why: String| format!("what is left of the record of {} {why}", it.at);
         if let Some(kept) = &it.kept {
             let files = self.writer.files;
@@ -223,7 +217,7 @@ impl Run<'_, '_> {
             ended.restore_points.insert(at, name);
         }
         let what = "remove the record of a checkout that was gone";
-        self.delete_by_way_of(&it.going, what, it.record.as_deref(), None)
+        self.delete_by_way_of(&gone.going, what, gone.record.as_deref(), None)
             .map_err(of_it)
     }
 
@@ -234,8 +228,8 @@ impl Run<'_, '_> {
             .collect()
     }
 
-    fn restore_point_of(&self, it: &Gone<'_>) -> Result<Option<BackupName>, VcsError> {
-        let Some(ToKeep { name, commit }) = it.kept else {
+    fn restore_point_of(&self, it: &Gone) -> Result<Option<BackupName>, VcsError> {
+        let Some(ToKeep { name, commit }) = &it.kept else {
             return Ok(None);
         };
         let at = RefAt::RestorePoint {

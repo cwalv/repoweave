@@ -1687,7 +1687,7 @@ impl Run<'_, '_> {
             of_store.flat_map(|it| [it.from.clone(), it.to.clone().filter(|_| !is_its(&it.at))]);
         let acts = entry.afterwards.iter();
         let of_gone = records::gone_in(entry).filter(|it| it.store.0 == store);
-        let of_gone = of_gone.map(|it| it.kept.map(|kept| kept.commit.clone()));
+        let of_gone = of_gone.map(|it| it.kept.map(|kept| kept.commit));
         let commits = ends
             .chain(stays)
             .chain(of_gone)

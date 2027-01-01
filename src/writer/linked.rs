@@ -587,7 +587,7 @@ impl Run<'_, '_> {
     fn record_left(&self, it: &OfLinked, entry: &Entry) -> Option<ToForget> {
         let own = self.writer.untouched.record_of(&it.sides.at.0).ok()??;
         let is_own = |record: &Path| CanonicalPath::of(&own) == CanonicalPath::of(record);
-        self.to_forget(&Gone::left_by(it)?, entry, is_own)
+        self.to_forget(Gone::left_by(it)?, entry, is_own)
     }
 
     /// Whole, and with something in it that nobody had when it was taken away. It's the
