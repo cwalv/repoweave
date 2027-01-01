@@ -11,11 +11,13 @@ pub(super) mod tests {
         BackupName, BackupRestore, CheckoutView, Keeps, Place, ToRestore, Version, WriteBit,
     };
     use crate::whose::change::CheckoutAt;
+    use crate::writer::on_disk::sample::LEFT_OUT;
     use crate::writer::stopped::tests::git_ends;
 
     const EDITS: &str = "edits";
     const MERGED: &str = "merged";
     const WHOLE: &str = "whole";
+    const OUTSIDE: &str = "outside";
     const POINT: &str = "main/set-aside-0123";
     const BACK: &str = "main/set-aside-taken-back-0123";
     const KEPT: &str = "main/kept-before-restore-0123";
@@ -85,7 +87,16 @@ pub(super) mod tests {
             commit("since");
             conflicts("half of ours since");
         }
-        write(&b, &[("edited", Some("mine")), ("untracked", Some("mine"))]);
+        if way == OUTSIDE {
+            git(
+                &b,
+                &["sparse-checkout", "set", "--no-cone", "/*", "!/edited"],
+            );
+            std::fs::write(weave.dir.join(LEFT_OUT), "0 edited\n").unwrap();
+            write(&b, &[("untracked", Some("mine"))]);
+        } else {
+            write(&b, &[("edited", Some("mine")), ("untracked", Some("mine"))]);
+        }
         // Made anew it would have another id each second.
         git(&b, &["update-ref", "refs/x/kept", &of(&b)]);
         list(weave);
@@ -121,7 +132,7 @@ pub(super) mod tests {
             whole.record = Some(b"set back".to_vec());
         }
         restores.kept.as_mut().unwrap().0 = BackupName::new(KEPT);
-        assert_eq!(restores.renamed.is_some(), way == EDITS);
+        assert_eq!(restores.renamed.is_some(), way == EDITS || way == OUTSIDE);
         if way == MERGED {
             let [_, comes] = restores.paths.get_mut(&"edited".into()).unwrap();
             let Place::InConflict { file, .. } = comes else {
@@ -154,8 +165,17 @@ pub(super) mod tests {
         let texts = named.map(|name| std::fs::read_to_string(b.join(name)).ok());
         let is_on_a_branch = b.join(".git/HEAD");
         let is_on_a_branch = std::fs::read_to_string(is_on_a_branch).unwrap();
+        let marked = git(b, &["ls-files", "-v"]);
+        let marked: Vec<&str> = marked
+            .lines()
+            .filter(|line| line.starts_with("S "))
+            .collect();
         (
-            git(b, &["status", "--porcelain"]),
+            format!(
+                "{}{}",
+                git(b, &["status", "--porcelain"]),
+                marked.join("\n")
+            ),
             texts.to_vec(),
             is_on_a_branch.starts_with("ref: "),
         )
@@ -205,6 +225,29 @@ pub(super) mod tests {
         }
     }
 
+    #[test]
+    fn a_restore_outside_the_sparse_part_comes_there_marked_and_an_undo_takes_it_back() {
+        let dir = crate::tempdir().unwrap();
+        let weave = Weave::make(&dir.path().join("weave"), &[]);
+        let b = make(&weave, OUTSIDE);
+        let had = stands(&b);
+        assert!(!b.join("edited").exists() && had.0.contains("S edited"));
+        let writer = weave.writer();
+        let plan = weave.plan(|draft| plan(&weave, draft, OUTSIDE));
+        writer.write(&plan, &weave.typed("write")).this.unwrap();
+        let (status, texts, _) = stands(&b);
+        assert_eq!(texts[0].as_deref(), Some("two"));
+        assert!(
+            status.contains("M edited") && !status.contains("S edited"),
+            "{status}"
+        );
+
+        let kept = writer.finished(&weave.store("a")).unwrap();
+        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        writer.write(&undo, &weave.typed("undo")).this.unwrap();
+        assert_eq!(stands(&b), had);
+    }
+
     fn killed_on_and_back(way: &str) {
         in_files(|template| {
             make(template, way);
@@ -225,6 +268,11 @@ pub(super) mod tests {
     #[test]
     fn a_restore_that_leaves_a_conflict_killed_anywhere_on_and_back_ends_on_one_side() {
         killed_on_and_back(MERGED);
+    }
+
+    #[test]
+    fn a_restore_outside_the_sparse_part_killed_anywhere_on_and_back_ends_on_one_side() {
+        killed_on_and_back(OUTSIDE);
     }
 
     #[test]

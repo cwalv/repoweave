@@ -108,9 +108,7 @@ fn an_edit_outside_the_sparse_part_is_in_the_restore_point_of_every_verb_that_ke
         });
         let clone = common::under(&weave.root, APP);
         for (path, text) in [(edited.get(), TRACKED), ("out/new", UNTRACKED)] {
-            // A restore writes nothing where it would have to write outside.
-            let stays = verb == "restore" && told.exit == 1 && read(&weave.at(APP), path) == text;
-            if !stays && holding(&weave, &clone, path, text).is_empty() {
+            if holding(&weave, &clone, path, text).is_empty() {
                 lost.push(format!(
                     "{verb}: {path}, exit {}:\n{}",
                     told.exit, told.said
@@ -168,7 +166,7 @@ fn a_carry_over_an_edit_outside_the_sparse_part_leaves_it_and_so_does_the_way_ba
 }
 
 #[test]
-fn an_edit_set_aside_outside_the_sparse_part_comes_back_by_the_line_its_restore_names() {
+fn an_edit_set_aside_outside_the_sparse_part_comes_back_by_the_restore_it_names() {
     let weave = Weave::new();
     let at = weave.drifted();
     let tracked = "both";
@@ -186,11 +184,10 @@ fn an_edit_set_aside_outside_the_sparse_part_comes_back_by_the_line_its_restore_
     let point = point.trim_start_matches("refs/rwv/backup/");
     let back = ["restore-point", "restore", APP, point, "--merge"];
     assert!(told.said.contains(&back.join(" ")), "{}", told.said);
-    let refused = weave.told(&weave.root, &back);
-    assert_eq!(refused.exit, 1, "{}", refused.said);
-    let mut lines = refused.said.split('`');
-    let line = lines.find_map(|line| line.strip_prefix("git "));
-    let line: Vec<&str> = line.expect("a line of git's").split(' ').collect();
-    weave.sb.git_ok(at, &line);
-    assert_eq!(read(at, tracked), TRACKED);
+    weave.ends(&weave.root, &back);
+    let merged = read(at, tracked);
+    assert!(
+        merged.contains(TRACKED) && merged.contains("<<<<<<<"),
+        "{merged}"
+    );
 }

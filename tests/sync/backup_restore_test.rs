@@ -872,41 +872,74 @@ fn a_conflict_that_a_merge_leaves_is_walked_away_from_and_comes_back_as_it_was_h
 
 #[cfg(unix)]
 #[test]
-fn a_restore_of_what_a_sparse_checkout_leaves_out_is_refused_with_lines_that_bring_it() {
+fn a_restore_of_what_a_sparse_checkout_leaves_out_brings_it() {
     for sets_aside in [false, true] {
-        let weave = Weave::new();
-        let kept = match sets_aside {
-            true => weave.set_aside(),
-            false => weave.backup_of_edits(),
-        };
-        weave.git(&["reset", "-q", "--hard"]);
-        let edited = "one edited\ntwo\nthree\nfour\nfive\n";
-        weave.git(&["sparse-checkout", "set", "--no-cone", "/*", "!/b.txt"]);
-        assert!(!weave.alpha().join("b.txt").exists());
-
         for how in [&["--merge"][..], &[], &["--", "b.txt"]] {
-            let args = [&[&kept[..]], how].concat();
-            refuses_and_writes_nothing(&weave, &args, "b.txt: the VCS is told to leave it out");
-        }
-        let restore = ["restore-point", "restore", ALPHA, &kept, "--merge"];
-        let said = refused(&restore, &weave.ws);
-        let line = |begins: &str| {
-            let mut lines = said.split('`').filter(|part| part.starts_with(begins));
-            lines.next().unwrap().to_owned()
-        };
-        let show = line("rwv restore-point show");
-        let show: Vec<&str> = show.split(' ').skip(1).collect();
-        assert_eq!(succeed(&show, &weave.ws), edited);
-        let brings = line("git -C");
-        let brings = brings.strip_prefix("git ").unwrap();
-        let brings: Vec<&str> = brings.split(' ').collect();
-        weave.git(&brings);
-        assert_eq!(weave.read("b.txt"), edited);
-        if !sets_aside {
-            weave.restore(&[&kept, "--", "a.txt"]);
-            assert_eq!(weave.read("a.txt"), "working\n");
+            let weave = Weave::new();
+            let kept = match sets_aside {
+                true => weave.set_aside(),
+                false => weave.backup_of_edits(),
+            };
+            weave.git(&["reset", "-q", "--hard"]);
+            let edited = "one edited\ntwo\nthree\nfour\nfive\n";
+            weave.git(&["sparse-checkout", "set", "--no-cone", "/*", "!/b.txt"]);
+            assert!(!weave.alpha().join("b.txt").exists());
+
+            weave.restore(&[&[&kept[..]], how].concat());
+            assert_eq!(weave.read("b.txt"), edited, "{how:?}");
+            assert!(weave.git(&["ls-files", "-v", "b.txt"]).starts_with("H "));
         }
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_whole_restore_in_a_sparse_checkout_writes_no_file_outside_the_part() {
+    let weave = Weave::new();
+    weave.write("a.txt", "working\n");
+    let base = weave.git(&["rev-parse", "HEAD"]);
+    let tip = format!("main/{}", &base[..12]);
+    weave.git(&["update-ref", &format!("refs/rwv/backup/{tip}"), &base]);
+    let kept = kept_name(&succeed(
+        &["restore-point", "restore", ALPHA, &tip],
+        &weave.ws,
+    ));
+    weave.git(&["reset", "-q", "--hard"]);
+    weave.write("b.txt", "moved\n");
+    weave.git(&["commit", "-qam", "moved"]);
+    weave.git(&["sparse-checkout", "set", "--no-cone", "/*", "!/b.txt"]);
+    assert!(!weave.alpha().join("b.txt").exists());
+
+    weave.restore(&[&kept, "--whole"]);
+
+    assert!(!weave.alpha().join("b.txt").exists());
+    assert_eq!(weave.read("a.txt"), "working\n");
+    assert_eq!(weave.git(&["rev-parse", "HEAD"]), base);
+    assert_eq!(weave.staged("b.txt"), "one\ntwo\nthree\nfour\nfive");
+    assert!(weave.git(&["ls-files", "-v", "b.txt"]).starts_with("S "));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_next_commit_restore_outside_the_sparse_part_changes_the_index_alone() {
+    let weave = Weave::new();
+    weave.write("b.txt", "one staged\ntwo\nthree\nfour\nfive\n");
+    weave.git(&["add", "b.txt"]);
+    let base = weave.git(&["rev-parse", "HEAD"]);
+    let tip = format!("main/{}", &base[..12]);
+    weave.git(&["update-ref", &format!("refs/rwv/backup/{tip}"), &base]);
+    let kept = kept_name(&succeed(
+        &["restore-point", "restore", ALPHA, &tip],
+        &weave.ws,
+    ));
+    weave.git(&["reset", "-q", "--hard"]);
+    weave.git(&["sparse-checkout", "set", "--no-cone", "/*", "!/b.txt"]);
+
+    weave.restore(&[&kept, "--next-commit", "--", "b.txt"]);
+
+    assert!(!weave.alpha().join("b.txt").exists());
+    assert_eq!(weave.staged("b.txt"), "one staged\ntwo\nthree\nfour\nfive");
+    assert!(weave.git(&["ls-files", "-v", "b.txt"]).starts_with("S "));
 }
 
 #[test]
