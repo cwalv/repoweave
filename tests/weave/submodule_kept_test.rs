@@ -75,6 +75,7 @@ impl Filled {
             lock.replace(commit, &self.commits[n])
         });
         assert_ne!(is, was);
+        // raw lock bytes: one pin of a lock that rwv wrote is another, and all else stays.
         std::fs::write(&lock, is).unwrap();
         git(&project, &["commit", "-m", "pin", "--", "rwv.lock"]);
     }

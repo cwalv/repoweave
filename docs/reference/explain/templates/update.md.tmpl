@@ -174,8 +174,8 @@ nested ones included, and a commit a checkout records that the canonical clone's
 copy lacks is fetched into that copy without moving its checkout. A member whose
 manifest entry says `recurse-submodules = false` is left alone: a submodule
 somebody filled there stays where it is when a verb moves the member to another
-commit, and `git submodule update` in the member moves it. So is a submodule
-git's `submodule.<name>.update = none` declines. A submodule that
+commit, and you move it yourself (git: `git submodule update`, in the member). So is
+a submodule git's `submodule.<name>.update = none` declines. A submodule that
 cannot be fetched is a warning. One that stays where it stands, because a person is at
 work in it or the move would leave commits without a name, is named, and the run exits 3.
 

@@ -425,7 +425,7 @@ fn a_submodule_comes_along_but_where_its_member_does_not_recurse() {
     git(&sub, &["init", "-q", "-b", "main"]);
     let [then, now] = ["then", "now"].map(|file| commits(&sub, file));
     let records = |commit: &CommitId| {
-        let mut lock = std::fs::read_to_string(project.join("rwv.lock")).unwrap();
+        let mut lock = git(&project, &["show", "HEAD:rwv.lock"]);
         for member in [one, docs, two] {
             let dir = seat.main.join(member);
             let pinned = head(&dir);
