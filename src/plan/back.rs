@@ -617,8 +617,12 @@ mod tests {
     #[test]
     fn a_change_of_every_kind_goes_back_to_the_weave_as_it_was() {
         let each = Kind::ALL.iter().map(std::slice::from_ref);
+        let mut differ = Vec::new();
         for kinds in each.chain([Kind::ALL]) {
             let (_dir, weave) = made();
+            // What a tool wrote in a checkout that goes isn't brought back with it.
+            let output = weave.dir.join("leaves").join(Weave::OUTPUTS[0]);
+            std::fs::remove_dir_all(output).unwrap();
             let mut plan = weave.plan_of_all(kinds);
             if !plan.changes_a_store() {
                 // No store would keep its entry.
@@ -664,11 +668,16 @@ mod tests {
             }
             let after = looks(&weave);
             for at in before.keys().chain(after.keys()) {
-                let [was, is] = [&before, &after].map(|looks| looks.get(at));
-                assert_eq!(was, is, "{kinds:?}: {}", at.display());
+                let sides = [&before, &after].map(|looks| looks.get(at).map_or("", String::as_str));
+                let [was, is] = sides.map(|text| text.lines().collect::<BTreeSet<_>>());
+                if before.get(at) != after.get(at) {
+                    let lines: Vec<_> = was.symmetric_difference(&is).collect();
+                    differ.push(format!("{kinds:?}: {}: {lines:?}", at.display()));
+                }
             }
             assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
         }
+        assert_eq!(differ, Vec::<String>::new());
     }
 
     #[test]
