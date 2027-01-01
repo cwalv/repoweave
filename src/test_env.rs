@@ -142,6 +142,18 @@ mod tests {
         assert_eq!(inside_weave(bare.path()), None);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_program_is_started_by_the_path_its_own_path_has_for_it() {
+        assert!(Path::new(command("git").get_program()).is_absolute());
+        let dir = crate::tempdir().unwrap();
+        let own = dir.path().join("git");
+        crate::write_executable(&own, "#!/bin/sh\necho own\n");
+        let mut git = command_on(dir.path(), "git");
+        assert_eq!(git.get_program(), own);
+        assert_eq!(git.output().unwrap().stdout, b"own\n");
+    }
+
     #[test]
     fn a_thread_home_is_removed_when_its_thread_ends() {
         let home = std::thread::spawn(fresh_home).join().unwrap();
