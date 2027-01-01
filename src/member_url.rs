@@ -251,8 +251,9 @@ pub fn run_set_url(repo: &str, url: &str, ctx: &WorkspaceContext) -> anyhow::Res
     let (place, shown) = (&clone_url(new)?, &shown(new));
     let checkout = ctx.checkout_of(member);
     let dir = checkout.path();
-    let last = RefCell::new(None);
-    crate::setter::set(ctx, (VERB, &[repo, shown]), &|declared| {
+    let told = RefCell::default();
+    crate::setter::set_listed(ctx, (VERB, &[repo, shown]), &|listed| {
+        let (views, declared) = (listed[0].views(), &listed[0].declared);
         let Some(entry) = declared.file.get_entry(member) else {
             crate::refuse!(
                 crate::refusal::RefusalKind::RepoNotInManifest,
@@ -260,17 +261,22 @@ pub fn run_set_url(repo: &str, url: &str, ctx: &WorkspaceContext) -> anyhow::Res
                 member.as_str()
             );
         };
-        let views = crate::views::Views::new();
-        crate::branch::require_recorded_unwritten(&views, ctx)?;
-        Loaded::of(&views, ctx, declared.file.clone(), None)?;
+        crate::branch::require_recorded_unwritten(views, ctx)?;
+        Loaded::of(views, ctx, declared.file.clone(), None)?;
         let committed = declared.committed.as_ref();
         let committed = committed.and_then(|it| Some(&it.get_entry(member)?.url));
         let was = committed.unwrap_or(&entry.url);
         let vcs = crate::vcs::vcs_for(entry.vcs_type);
-        let relink = match dir.exists() {
-            true => relinking(vcs.as_ref(), &views, (member, dir), was, (new, place))?,
-            false => Relinking::Stays,
-        };
+        let (mut relink, mut lines) = (Relinking::Stays, Vec::new());
+        if dir.exists() {
+            relink = relinking(vcs.as_ref(), views, (member, dir), was, (new, place))?;
+            lines.extend(relink.describe(vcs.as_ref(), member));
+            lines.extend(spelled_otherwise(vcs.as_ref(), views, member, dir, place)?);
+        } else {
+            lines.push(format!(
+                "{member}: no clone on disk; `rwv update` clones it"
+            ));
+        }
         let replaced = match &entry.url {
             file if file == new || file == was => String::new(),
             file => format!("; your uncommitted {} is replaced", self::shown(file)),
@@ -279,8 +285,8 @@ pub fn run_set_url(repo: &str, url: &str, ctx: &WorkspaceContext) -> anyhow::Res
             true => format!("rwv {VERB}: {member} already has that url"),
             false => format!("rwv {VERB}: {member}: url {} -> {shown}", self::shown(was)),
         };
-        last.replace(Some((entry.vcs_type, relink.clone())));
-        Ok(Edit {
+        told.replace(lines);
+        Ok(vec![Edit {
             makes: Box::new(move |manifest| {
                 if let Some(mut held) = manifest.get_entry(member).cloned() {
                     held.url = new.clone();
@@ -297,19 +303,11 @@ pub fn run_set_url(repo: &str, url: &str, ctx: &WorkspaceContext) -> anyhow::Res
                 })
             }),
             ..Edit::default()
-        })
+        }])
     })?;
-    let last = last.into_inner();
-    let (vcs, relink) = last.expect("a setter is asked for its edit before anything is written");
-    let vcs = crate::vcs::vcs_for(vcs);
-    if let Some(lines) = relink.describe(vcs.as_ref(), member) {
-        eprintln!("rwv {VERB}: {lines}");
-    }
-    if !dir.exists() {
-        eprintln!("rwv {VERB}: {member}: no clone on disk; `rwv update` clones it");
-        return Ok(());
-    }
-    tell_spelled_otherwise(vcs.as_ref(), member, dir, place)
+    let told: Vec<String> = told.into_inner();
+    told.iter().for_each(|line| eprintln!("rwv {VERB}: {line}"));
+    Ok(())
 }
 
 /// What the branch that the clone of a member at a place is on takes in from, once
@@ -334,36 +332,36 @@ fn relinking(
     Ok(relink)
 }
 
-/// Say that the clone at `dir` spells the place of `url` otherwise, and goes on so.
-fn tell_spelled_otherwise(
+/// What to say where the clone at `dir` spells the place of `url` otherwise, for it
+/// goes on so.
+fn spelled_otherwise(
     vcs: &dyn Vcs,
+    views: &crate::views::Views,
     repo: impl std::fmt::Display,
     dir: &Path,
     url: &CloneUrl,
-) -> anyhow::Result<()> {
-    let views = &crate::views::Views::new();
+) -> anyhow::Result<Option<String>> {
     let UrlRemote::Present(remote) = crate::url_remote::of(vcs, views, dir, url)? else {
-        return Ok(());
+        return Ok(None);
     };
     let recorded = views.store(vcs, dir)?.recorded_urls();
     let Some(held) = recorded.into_iter().find(|it| it.remote == remote) else {
-        return Ok(());
+        return Ok(None);
     };
     let as_written = held.url.parse::<RepoUrl>()?.to_string();
-    if as_written == url.as_str() || held.url == url.as_str() {
-        return Ok(());
+    if held.url == url.as_str() || as_written == url.as_str() {
+        return Ok(None);
     }
     let shown = without_secret(url.as_str());
     let (name, url) = ("<r>", "<url>");
     let line = crate::vcs::spelled_in(vcs, Action::RepointRemote { name, url }, dir)
         .replace(name, &shell_word(remote.name()))
         .replace(url, &shell_word(&shown));
-    eprintln!(
-        "rwv {VERB}: {repo}: the clone's remote {remote} keeps its url, {}; to change it there \
-         too:\n    {line}",
+    Ok(Some(format!(
+        "{repo}: the clone's remote {remote} keeps its url, {}; to change it there too:\n    \
+         {line}",
         without_secret(&held.url)
-    );
-    Ok(())
+    )))
 }
 
 /// Record `url`'s remote as the project repo's url remote, adding the remote
@@ -413,12 +411,14 @@ fn run_set_project_url(
         let (key, value) = crate::git::url_remote_setting(&found.remote);
         let store = store.clone();
         draft.sets(ConfigAt { store, key }, vec![Bytes(value.into_bytes())]);
-        Ok(found.remote)
+        let line = spelled_otherwise(vcs, &views, &operand, dir, url)?;
+        Ok((found.remote, line))
     })?;
     crate::setter::tell_left_by_the_plan(written.ended.as_ref(), []);
-    let remote = written.came;
+    let (remote, line) = written.came;
     eprintln!("rwv {VERB}: {operand}: url remote {remote} ({shown})");
-    tell_spelled_otherwise(vcs, operand, dir, url)
+    line.iter().for_each(|line| eprintln!("rwv {VERB}: {line}"));
+    Ok(())
 }
 
 pub(crate) fn merge_refusal(refusals: &mut Report, error: anyhow::Error) -> anyhow::Result<()> {

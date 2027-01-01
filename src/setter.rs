@@ -157,6 +157,15 @@ pub(crate) fn set(
     set_keeping(ctx, typed, crate::git::kept_texts(), setter)
 }
 
+/// [`set`] for a setter that looks at more of the project than what it declares.
+pub(crate) fn set_listed(
+    ctx: &WorkspaceContext,
+    typed: (&str, &[&str]),
+    setter: &SetterOfEach<'_, '_>,
+) -> anyhow::Result<bool> {
+    set_listed_keeping(ctx, typed, crate::git::kept_texts(), setter)
+}
+
 /// [`set`] for a setting that what the integrations' tools make may depend on:
 /// where one is to run, the files come first and are committed once it has run,
 /// in a plan that is made anew from what stands then. What a tool does is never
@@ -342,8 +351,17 @@ fn set_keeping(
     keeps: &dyn KeepsTexts,
     setter: &Setter<'_>,
 ) -> anyhow::Result<bool> {
+    set_listed_keeping(ctx, typed, keeps, &of_one(setter))
+}
+
+fn set_listed_keeping(
+    ctx: &WorkspaceContext,
+    typed: (&str, &[&str]),
+    keeps: &dyn KeepsTexts,
+    setter: &SetterOfEach<'_, '_>,
+) -> anyhow::Result<bool> {
     let projects = Projects::of(&[ctx], keeps)?;
-    let written = projects.writes(typed, &|_| Step::Alone, None, &of_one(setter))?;
+    let written = projects.writes(typed, &|_| Step::Alone, None, setter)?;
     let mut looks = written.came;
     projects.settle(typed.0, &mut looks, written.ended.as_ref());
     let committed = looks.iter().any(|it| matches!(it.comes, Comes::ACommit(_)));
