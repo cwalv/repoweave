@@ -8,6 +8,8 @@ pub(super) mod tests {
     use crate::vcs::RemoteHandle;
     use crate::writer::afterwards::{After, Did};
     use crate::writer::on_disk::sample::until;
+    use std::collections::BTreeSet;
+    use std::io::Read;
     use std::os::unix::process::ExitStatusExt;
 
     const SENDS_IN: &str = "RWV_TEST_WRITER_SENDS_IN";
@@ -123,10 +125,23 @@ pub(super) mod tests {
     fn received(case: &Case) -> Vec<String> {
         let noted = MEMBERS.map(|clone| {
             let noted = case.weave.origin(clone).join("received");
-            std::fs::read_to_string(noted).unwrap_or_default()
+            let noted = std::fs::read_to_string(noted).unwrap_or_default();
+            let lines = noted.lines().map(|line| format!("{clone} {line}"));
+            lines.collect::<Vec<_>>()
         });
-        let lines = noted.iter().flat_map(|noted| noted.lines());
-        lines.map(str::to_owned).collect()
+        noted.concat()
+    }
+
+    /// Run `child` until it and every process it started, which hold the end of a pipe
+    /// that it was given, are gone.
+    fn to_the_last(mut child: std::process::Command) -> std::process::Output {
+        use nix::fcntl::{fcntl, FcntlArg, FdFlag};
+        let (mut ends, held) = std::io::pipe().unwrap();
+        fcntl(&held, FcntlArg::F_SETFD(FdFlag::empty())).unwrap();
+        let out = child.output().unwrap();
+        drop(held);
+        ends.read_to_end(&mut Vec::new()).unwrap();
+        out
     }
 
     fn acts() -> Vec<String> {
@@ -173,13 +188,13 @@ pub(super) mod tests {
             let at = format!("word {stop}");
             let dir = crate::tempdir().unwrap();
             let case = Case::of(&template, dir.path(), SENDS, Dies::Rwv);
-            let out = child(&case, stop).output().unwrap();
+            let out = to_the_last(child(&case, stop));
             let heard = std::fs::read_to_string(dir.path().join("heard")).unwrap();
             let of = |word: &str| -> Vec<String> {
                 let of = heard.lines().filter_map(|line| line.strip_prefix(word));
                 of.map(str::to_owned).collect()
             };
-            let (mut began, ended) = (of("begins "), of("ends "));
+            let (began, ended) = (of("begins "), of("ends "));
             if stop > all {
                 let said = String::from_utf8_lossy(&out.stderr);
                 assert!(dir.path().join(OUTCOME).exists(), "{at}: {said}");
@@ -188,19 +203,17 @@ pub(super) mod tests {
                 continue;
             }
             assert_eq!(out.status.signal(), Some(9), "{at}");
-            if heard.lines().last().unwrap().starts_with("begins ") {
-                let never_sent = began.pop().unwrap();
-                assert!(!is_done(&case, &never_sent), "{at}: {never_sent}");
+            let (done, others): (Vec<_>, Vec<_>) =
+                acts().into_iter().partition(|of| is_done(&case, of));
+            assert!(ended.iter().all(|of| done.contains(of)), "{at}: {done:?}");
+            assert!(done.iter().all(|of| began.contains(of)), "{at}: {done:?}");
+            if let Some(last) = heard.lines().last().unwrap().strip_prefix("begins ") {
+                assert!(others.iter().any(|of| of == last), "{at}: {last}");
             }
-            until("those on their way are through", || {
-                began.iter().all(|of| is_done(&case, of))
-            });
             the_next_names_all_but(&case, &ended, &at);
-            let mut took = received(&case);
-            let times = took.len();
-            took.sort();
-            took.dedup();
-            assert_eq!((times, took.len()), (began.len(), began.len()), "{at}");
+            let took = received(&case);
+            let once: BTreeSet<&String> = took.iter().collect();
+            assert_eq!((took.len(), once.len()), (done.len(), done.len()), "{at}");
         }
     }
 
