@@ -55,6 +55,8 @@ pub(super) struct Goes {
     pub(super) is: Is,
     /// It was brought to where it stands and is no clone of the weave's yet.
     pub(super) is_new: bool,
+    /// Git made it by a clone, so its `post-checkout` is owed once it stands there.
+    pub(super) owes_its_hook: bool,
     /// The names of what tools write in it.
     pub(super) outputs: BTreeSet<String>,
     pub(super) to: Option<PathBuf>,
@@ -110,6 +112,7 @@ impl Snapshot<'_> {
             stands,
             is,
             is_new: false,
+            owes_its_hook: false,
             outputs: outputs.clone(),
             to: None,
         };
@@ -335,6 +338,7 @@ pub(super) fn back(
         stands: stands.0.clone(),
         is: was.is.clone(),
         is_new: false,
+        owes_its_hook: false,
         outputs: BTreeSet::new(),
         to: was.sides.from.as_ref().map(|at| at.0.clone()),
     };

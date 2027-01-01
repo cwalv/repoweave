@@ -1264,12 +1264,24 @@ impl<C: LeadsTo> Draft<C> {
         self.leads.push(Leads::Part(PartAt::Excluded(at), to));
     }
 
-    /// Have the clone that was brought to `waits` be the one at `to`.
+    /// Have the clone that was brought to `waits` be the one at `to`, where its
+    /// `post-checkout` runs.
     pub fn puts_clone(&mut self, waits: PathBuf, to: CheckoutAt) {
+        self.puts(waits, to, true);
+    }
+
+    /// Have the repository that was made at `waits` be the one at `to`. No hook runs, as
+    /// none does where git makes one.
+    pub fn puts_new(&mut self, waits: PathBuf, to: CheckoutAt) {
+        self.puts(waits, to, false);
+    }
+
+    fn puts(&mut self, waits: PathBuf, to: CheckoutAt, owes_its_hook: bool) {
         self.leads.push(Leads::Clone(Goes {
             stands: waits,
             is: Is::Clone,
             is_new: true,
+            owes_its_hook,
             outputs: BTreeSet::new(),
             to: Some(to.0),
         }));
@@ -1280,6 +1292,7 @@ impl<C: LeadsTo> Draft<C> {
             stands: from.0,
             is: Is::Clone,
             is_new: false,
+            owes_its_hook: false,
             outputs: BTreeSet::new(),
             to: Some(to.0),
         }));
@@ -1292,6 +1305,7 @@ impl<C: LeadsTo> Draft<C> {
             stands: from.0,
             is: Is::CheckoutOf(store),
             is_new: false,
+            owes_its_hook: false,
             outputs: BTreeSet::new(),
             to: Some(to.0),
         }));
@@ -1522,7 +1536,8 @@ fn following<C: LeadsTo>(
             Leads::Clone(goes) => match clones::made(asking, &goes, &linked)? {
                 Ok((it, beside)) => {
                     left.extend(beside.missing.into_iter().map(not_led_there));
-                    let hook = beside.on.and_then(|on| Afterwards::once_it_came(&it, on));
+                    let on = beside.on.filter(|_| goes.owes_its_hook);
+                    let hook = on.and_then(|on| Afterwards::once_it_came(&it, on));
                     afterwards.extend(hook);
                     (Change::Clone(it), false)
                 }

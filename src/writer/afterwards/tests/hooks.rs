@@ -167,6 +167,20 @@ mod tests {
     }
 
     #[test]
+    fn a_repository_that_was_made_and_not_cloned_comes_without_its_hook() {
+        let (_dir, weave) = hooked(&[], "");
+        let plan = weave.plan(|draft| {
+            let place = CheckoutAt(weave.dir.join("made"));
+            draft.puts_new(weave.dir.join("brought/new"), place);
+        });
+        let ended = write(&weave.writer(), &weave, &plan);
+
+        assert_eq!(ended.owed().count(), 0, "{ended:?}");
+        assert!(weave.dir.join("made/.git").is_dir());
+        assert_eq!(weave.hooks_ran(), Vec::<String>::new());
+    }
+
+    #[test]
     fn a_hook_that_says_no_to_a_clone_is_named_with_its_line_and_the_clone_stays() {
         let (_dir, weave) = hooked(&[], "[ -e \"$store/yes\" ] || exit 7");
         let plan = weave.plan(|draft| puts(&weave, draft));
