@@ -254,6 +254,8 @@ enum Spelled {
         bit: WriteBit,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ends: Option<Stop>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        others: BTreeMap<PathBuf, RawRefName>,
     },
     Config {
         store: PathBuf,
@@ -383,6 +385,7 @@ impl From<Change> for Spelled {
                 paths,
                 bit,
                 ends,
+                others,
             }) => {
                 return Self::Checkout {
                     checkout: at.0,
@@ -392,6 +395,7 @@ impl From<Change> for Spelled {
                     paths,
                     bit,
                     ends,
+                    others: others.into_iter().map(|(at, on)| (at.0, on)).collect(),
                 };
             }
             Change::Part(OfPart { sides, file }) => {
@@ -568,14 +572,17 @@ impl From<Spelled> for Change {
                 paths,
                 bit,
                 ends,
+                others,
             } => {
                 let at = StoreAt(store);
+                let others = others.into_iter();
                 return Self::Checkout(OfCheckout {
                     at: CheckoutAt(checkout),
                     head: Between { at, from, to },
                     paths,
                     bit,
                     ends,
+                    others: others.map(|(at, on)| (CheckoutAt(at), on)).collect(),
                 });
             }
             Spelled::Config {
@@ -1020,6 +1027,9 @@ impl Entry {
             Change::Checkout(mut it) => {
                 it.at.0 = spelled(it.at.0);
                 it.head.at = StoreAt(spelled(it.head.at.0));
+                let others = it.others.into_iter();
+                let others = others.map(|(at, on)| (CheckoutAt(spelled(at.0)), on));
+                it.others = others.collect();
                 Change::Checkout(it)
             }
             Change::Bits(mut it) => {
@@ -1610,6 +1620,7 @@ mod tests {
                 onto: None,
                 at: vec![id('a').unwrap()],
             }),
+            others: [(CheckoutAt(PathBuf::from("/weave/c")), RawRefName::new("b"))].into(),
         }));
         let at = |name: &str| Some(CheckoutAt(Path::new("/weave").join(name)));
         let linked = [

@@ -377,7 +377,8 @@ fn checkout<C: LeadsTo>(
             if !comes_there && tip.as_ref() != Some(&was.head.from.commit) {
                 return Err(WhyNotBack::Moved(left, tip));
             }
-            if let Some(by) = asking.in_use(&left)?.into_iter().next() {
+            let was_there = |by: &CheckoutAt| was.shared(was.head.from.branch.as_ref(), by);
+            if let Some(by) = asking.in_use(&left)?.into_iter().find(|by| !was_there(by)) {
                 return Err(WhyNotBack::InUse(left, by));
             }
         }
@@ -396,6 +397,7 @@ fn checkout<C: LeadsTo>(
         paths: Arc::new(paths),
         bit: was.bit,
         ends: None,
+        others: was.others.clone(),
     }))
 }
 
@@ -434,7 +436,8 @@ fn is_alone_on(asking: &Snapshot<'_>, was: &OfCheckout, on: &OnCommit) -> Result
     if !on_it.iter().any(is_it) {
         return Err(WhyNotBack::NotOn(of));
     }
-    match on_it.into_iter().find(|at| !is_it(at)) {
+    let may_be = |at: &CheckoutAt| is_it(at) || was.shared(on.branch.as_ref(), at);
+    match on_it.into_iter().find(|at| !may_be(at)) {
         Some(by) => Err(WhyNotBack::InUse(of, by)),
         None => Ok(()),
     }

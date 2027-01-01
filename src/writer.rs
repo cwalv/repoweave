@@ -57,8 +57,8 @@ use crate::plan::{
 use crate::share::FilePlacement;
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    BackupName, Bits, CommitId, ConfigFile, Logged, MadeHold, OnCommit, PreparedRefs, RefMove,
-    RefWrites, RemoteWrites, Untouched, VcsError, Which, WriteBit, WritesCheckouts,
+    BackupName, Bits, CommitId, ConfigFile, Logged, MadeHold, OnCommit, PreparedRefs, RawRefName,
+    RefMove, RefWrites, RemoteWrites, Untouched, VcsError, Which, WriteBit, WritesCheckouts,
 };
 use crate::whose::change::{CheckoutAt, PathAt, RefAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
@@ -402,8 +402,13 @@ fn moving(refs: &[Together], which: impl Fn(&RefMove) -> bool) -> Vec<(RefAt, Op
 #[derive(Clone)]
 enum Piece {
     Ref(Between<RefAt, Option<CommitId>>, Option<CheckoutAt>),
-    /// The HEAD of a checkout that goes to another branch, or onto none.
-    Head(Between<RefAt, OnCommit>, CheckoutAt),
+    /// The HEAD of a checkout that goes to another branch, or onto none, and who else
+    /// was on which as it left that.
+    Head(
+        Between<RefAt, OnCommit>,
+        CheckoutAt,
+        BTreeMap<CheckoutAt, RawRefName>,
+    ),
     File(OfFile),
     Path(OfPath),
     Index(OfIndex),
@@ -418,7 +423,7 @@ impl Piece {
     fn thing(&self) -> Thing {
         match self {
             Self::Ref(it, _) => Thing::Ref(it.at.clone()),
-            Self::Head(it, _) => Thing::Ref(it.at.clone()),
+            Self::Head(it, ..) => Thing::Ref(it.at.clone()),
             Self::File(it) => it.sides.at.thing(),
             Self::Path(it) => Thing::Path(it.at.clone()),
             Self::Index(it) => Thing::Checkout(it.checkout().clone()),
@@ -434,7 +439,7 @@ impl Piece {
     fn sides(&self) -> (String, String) {
         match self {
             Self::Ref(it, _) => Change::Ref(it.clone()).sides(),
-            Self::Head(it, _) => (heads::said(&it.from), heads::said(&it.to)),
+            Self::Head(it, ..) => (heads::said(&it.from), heads::said(&it.to)),
             Self::File(it) => Change::<CommitId>::File(it.clone()).sides(),
             Self::Path(it) => it.told(),
             Self::Part(it) => Change::<CommitId>::Part(it.clone()).sides(),
@@ -463,7 +468,7 @@ impl Piece {
     fn leads(&self) -> Option<(&RefAt, Option<&CommitId>)> {
         match self {
             Self::Ref(it, _) => Some((&it.at, it.to.as_ref())),
-            Self::Head(it, _) => Some((&it.at, Some(&it.to.commit))),
+            Self::Head(it, ..) => Some((&it.at, Some(&it.to.commit))),
             _ => None,
         }
     }
@@ -531,7 +536,7 @@ impl Entry {
                         from: it.head.from.clone(),
                         to: it.head.to.clone(),
                     };
-                    pieces.push(Piece::Head(sides, it.at.clone()));
+                    pieces.push(Piece::Head(sides, it.at.clone(), it.others.clone()));
                 } else if it.head.from != it.head.to {
                     let sides = Between {
                         at: it.moves(),
@@ -669,7 +674,7 @@ impl<'a> Writer<'a> {
                 None if is_gone(&it.at) => Ok(Some("its folder is gone".to_owned())),
                 why => Ok(why),
             },
-            Piece::Head(it, at) => match self.store_out_of_reach(entry, &it.at.store().0)? {
+            Piece::Head(it, at, _) => match self.store_out_of_reach(entry, &it.at.store().0)? {
                 None if is_gone(at) => Ok(Some("its folder is gone".to_owned())),
                 why => Ok(why),
             },
@@ -2058,7 +2063,7 @@ impl Run<'_, '_> {
             Piece::Linked(it) => return named(self.linked_stands(it, entry.id())),
             Piece::Bits(it) => return self.bits_stand(it, entry.id()),
             Piece::Stop(it) => return named(self.stop_stands(it, entry.id())),
-            Piece::Head(it, at) => return named(self.head_stands(it, at, logged(&it.at)?)),
+            Piece::Head(it, at, _) => return named(self.head_stands(it, at, logged(&it.at)?)),
             Piece::Ref(it, _) => it,
         };
         let tip = read.now.tip_as(&it.at).map_err(|e| why_unread(&e))?;
@@ -2151,7 +2156,10 @@ impl Run<'_, '_> {
             match piece.clone() {
                 Piece::Part(it) => steps.parts.push((n, it)),
                 Piece::Stop(it) => steps.stops.push((n, it)),
-                Piece::Head(it, at) => heads::turn_of(&mut steps.turns, at).head = Some((n, it)),
+                Piece::Head(it, at, others) => {
+                    let turn = heads::turn_of(&mut steps.turns, at);
+                    (turn.head, turn.others) = (Some((n, it)), others);
+                }
                 Piece::Index(it) if it.is_of_a_switch() => {
                     let turn = heads::turn_of(&mut steps.turns, it.checkout().clone());
                     turn.index = Some((n, it));

@@ -8,15 +8,17 @@
 use super::checkouts::OfIndex;
 use super::{Became, Piece, Run, Stands, Together, Way};
 use crate::plan::Between;
-use crate::vcs::{Logged, OnCommit, RefMove};
+use crate::vcs::{Logged, OnCommit, RawRefName, RefMove};
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What of a checkout's HEAD and index is still to be brought to a side.
 pub(super) struct Turn {
     pub(super) at: CheckoutAt,
     pub(super) head: Option<(usize, Between<RefAt, OnCommit>)>,
     pub(super) index: Option<(usize, OfIndex)>,
+    /// Who else was on a branch as it left that, by the branch.
+    pub(super) others: BTreeMap<CheckoutAt, RawRefName>,
 }
 
 pub(super) fn turn_of(turns: &mut Vec<Turn>, at: CheckoutAt) -> &mut Turn {
@@ -26,6 +28,7 @@ pub(super) fn turn_of(turns: &mut Vec<Turn>, at: CheckoutAt) -> &mut Turn {
             at,
             head: None,
             index: None,
+            others: BTreeMap::new(),
         });
         turns.len() - 1
     });
@@ -54,7 +57,7 @@ fn branch_of(head: &RefAt, on: &OnCommit) -> Option<RefAt> {
 /// The checkouts whose HEAD stands where it did before.
 pub(super) fn to_turn(pieces: &[Piece], standing: &[Stands]) -> BTreeSet<CheckoutAt> {
     let to_turn = pieces.iter().zip(standing).filter_map(|it| match it {
-        (Piece::Head(_, at), Stands::From) => Some(at.clone()),
+        (Piece::Head(_, at, _), Stands::From) => Some(at.clone()),
         _ => None,
     });
     to_turn.collect()
@@ -146,14 +149,14 @@ impl Run<'_, '_> {
                 Way::Back | Way::Neither => [&it.to, &it.from],
             });
             if let (Some((_, it)), Some(ends)) = (head, ends) {
-                self.may_turn(&turn.at, &it.at, ends, way).map_err(named)?;
+                self.may_turn(&turn, &it.at, ends, way).map_err(named)?;
             }
             if let (Way::On, Some((n, index))) = (way, index) {
                 self.put_index(index, id).map_err(named)?;
                 told[n] = Became::Written;
             }
             if let (Some((n, it)), Some(ends)) = (head, ends) {
-                self.may_turn(&turn.at, &it.at, ends, way).map_err(named)?;
+                self.may_turn(&turn, &it.at, ends, way).map_err(named)?;
                 self.turn_head(&turn.at, ends, why).map_err(named)?;
                 told[n] = Became::Written;
             }
@@ -169,7 +172,7 @@ impl Run<'_, '_> {
     /// written by itself.
     fn may_turn(
         &self,
-        at: &CheckoutAt,
+        Turn { at, others, .. }: &Turn,
         head: &RefAt,
         [from, to]: [&OnCommit; 2],
         way: Way,
@@ -190,8 +193,12 @@ impl Run<'_, '_> {
         let Some(branch) = branch_of(head, to) else {
             return Ok(());
         };
-        let not_its = BTreeSet::from([crate::plan::snapshot::checkout_named(at)]);
-        self.in_their_checkouts(&[(branch.clone(), None)], &not_its)?;
+        let were_there = others
+            .iter()
+            .filter(|(_, on)| Some(*on) == to.branch.as_ref());
+        let may_be = were_there.map(|(by, _)| by).chain([at]);
+        let may_be = may_be.map(crate::plan::snapshot::checkout_named).collect();
+        self.in_their_checkouts(&[(branch.clone(), None)], &may_be)?;
         let tip = self.writer.refs.stands(&branch);
         match tip.map_err(|e| format!("{e:#}"))? {
             Some(tip) if way == Way::On && tip != to.commit => {
@@ -405,6 +412,12 @@ pub(super) mod tests {
                 weave.writer().write(&plan, &weave.typed("other")).this?;
             }
             Ok(())
+        }
+
+        /// The clone that the linked checkout is of comes to be on the same branch.
+        pub(in crate::writer) fn shares_own(&self, weave: &Weave) {
+            let clone = weave.dir.join("a");
+            git(&clone, &["switch", "-q", "--ignore-other-worktrees", OWN]);
         }
 
         fn branches(&self) -> String {
@@ -1030,6 +1043,79 @@ pub(super) mod tests {
             });
             assert!(matches!(both.unwrap(), Planned::Refused(_)), "{n}");
         }
+    }
+
+    fn taken_back(weave: &Weave) -> Result<Plan, NoneBack> {
+        let writer = weave.writer();
+        let kept = writer.finished(&weave.store("a")).unwrap();
+        writer.taking_back(kept[0].as_ref().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_checkout_leaves_a_branch_that_another_is_on_comes_back_and_goes_again() {
+        for way in [Way::OntoNone, Way::ToAnother, Way::ToANewOne] {
+            let (_dir, weave) = made();
+            let stage = Stage::of(&weave, true);
+            stage.set(way);
+            stage.shares_own(&weave);
+            let other = Stage {
+                at: CheckoutAt(weave.dir.join("a")),
+                ..stage.clone()
+            };
+            let (before, others) = (stage.state(), other.state());
+            let plan = weave.plan(|draft| stage.switches(way, draft));
+            write(&weave, &plan);
+            let went = stage.state();
+            assert_eq!(stage.name(), way.comes_to().unwrap_or("HEAD"), "{way:?}");
+            assert_eq!(other.name(), OWN, "{way:?}");
+
+            undo(&weave);
+            assert_eq!(stage.state(), before, "{way:?}");
+            assert_eq!(other.state(), others, "{way:?}");
+
+            undo(&weave);
+            assert_eq!(stage.state(), went, "{way:?}");
+        }
+    }
+
+    #[test]
+    fn who_takes_a_branch_that_others_were_on_after_it_was_left_keeps_the_undo_from_it() {
+        let (dir, weave) = made();
+        let stage = Stage::of(&weave, true);
+        stage.set(Way::ToAnother);
+        stage.shares_own(&weave);
+        write(
+            &weave,
+            &weave.plan(|draft| stage.switches(Way::ToAnother, draft)),
+        );
+        let taken = dir.path().join("taken");
+        let takes = ["worktree", "add", "-q", "--force", taken.to_str().unwrap()];
+        git(&stage.at.0, &[&takes[..], &[OWN]].concat());
+
+        let Err(NoneBack::For(not_back)) = taken_back(&weave) else {
+            panic!("it goes back");
+        };
+
+        let why = &not_back[0].why;
+        let is_it = matches!(why, WhyNotBack::InUse(_, by) if by.0.ends_with("taken"));
+        assert!(is_it && not_back.len() == 1, "{not_back:?}");
+    }
+
+    #[test]
+    fn a_branch_that_another_is_on_is_not_moved_as_a_checkout_leaves_it() {
+        let (_dir, weave) = made();
+        let stage = Stage::of(&weave, true);
+        let way = Way::ToAnotherAsOwnMoves;
+        stage.set(way);
+        stage.shares_own(&weave);
+        let before = stage.state();
+        let plan = weave.plan(|draft| stage.switches(way, draft));
+
+        let went = weave.writer().write(&plan, &weave.typed("write")).this;
+
+        let why = went.unwrap_err().to_string();
+        assert!(why.contains("is in use in"), "{why}");
+        assert_eq!(stage.state(), before);
     }
 
     #[test]

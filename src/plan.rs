@@ -19,8 +19,8 @@ use crate::address;
 use crate::state_file::OwnFile;
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    CommitId, Files, FilesOnDisk, Looks, OnCommit, OnDisk, Place, Places, Stages, Stands, Start,
-    Stop, SubmoduleAt, Tracked, TreeId, WriteBit,
+    CommitId, Files, FilesOnDisk, Looks, OnCommit, OnDisk, Place, Places, RawRefName, Stages,
+    Stands, Start, Stop, SubmoduleAt, Tracked, TreeId, WriteBit,
 };
 use crate::whose::change::{
     BranchAt, CheckoutAt, ConfigAt, EntryAt, LineAt, PathAt, RecordAt, RefAt, RegionAt,
@@ -281,6 +281,9 @@ pub struct OfCheckout<C = CommitId> {
     /// What the VCS has stopped in it, which is gone once all else is written. No plan
     /// brings that back.
     pub(crate) ends: Option<Stop>,
+    /// Who else was on a branch as it left that, by the branch. They don't keep it from
+    /// coming back there.
+    pub(crate) others: BTreeMap<CheckoutAt, RawRefName>,
 }
 
 impl<C> OfCheckout<C> {
@@ -297,7 +300,14 @@ impl<C> OfCheckout<C> {
             ),
             bit: self.bit,
             ends: None,
+            others: self.others,
         }
+    }
+
+    /// Whether `by` was on `branch` too as it left that.
+    pub(crate) fn shared(&self, branch: Option<&RawRefName>, by: &CheckoutAt) -> bool {
+        let with = self.others.get(&snapshot::checkout_named(by));
+        with.is_some() && with == branch
     }
 
     pub(crate) fn store(&self) -> &StoreAt {
@@ -992,12 +1002,14 @@ impl<C: LeadsTo> Change<C> {
                 };
                 let ends = one.ends.or(next.ends);
                 let stays = head.from == head.to && paths.is_empty() && ends.is_none();
+                let others = one.others.into_iter().chain(next.others).collect();
                 (!stays).then_some(Self::Checkout(OfCheckout {
                     at: next.at,
                     head,
                     paths: Arc::new(paths),
                     bit: next.bit,
                     ends,
+                    others,
                 }))
             }
             (Self::Part(OfPart { sides, file }), Self::Part(next)) => {
@@ -1973,14 +1985,29 @@ fn alone_on<C: LeadsTo>(
     at: &CheckoutAt,
     head: &HeadAt,
 ) -> Result<Result<C, String>, Unread> {
+    Ok(
+        stands_on(asking, at, head)?.and_then(|(from, others)| match others.first() {
+            Some(other) => Err(format!("{} is in use in {other}", head.of(at))),
+            None => Ok(from),
+        }),
+    )
+}
+
+/// The commit that the checkout at `at` is on, as `head` says, and who else is on it.
+fn stands_on<C: LeadsTo>(
+    asking: &Snapshot<'_>,
+    at: &CheckoutAt,
+    head: &HeadAt,
+) -> Result<Result<(C, Vec<CheckoutAt>), String>, Unread> {
     let of = head.of(at);
     let Some(from) = asking.tip_as::<C>(&of)? else {
         return Ok(Err(format!("{of} {}", snapshot::isnt_there(&of))));
     };
-    let on_it = asking.in_use(&of)?;
-    Ok(match snapshot::isnt_there_alone(&of, &on_it, at) {
+    let on_it = asking.in_use(&of)?.into_iter();
+    let (own, others): (Vec<_>, _) = on_it.partition(|on| snapshot::checkout_named(on) == *at);
+    Ok(match snapshot::isnt_there_alone(&of, &own, at) {
         Some(why) => Err(format!("{of} {why}")),
-        None => Ok(from),
+        None => Ok((from, others)),
     })
 }
 
@@ -2002,8 +2029,8 @@ fn switched<C: LeadsTo>(
     if to == leaves {
         return Ok(Err(format!("it's to leave {} for itself", leaves.of(&at))));
     }
-    let from = match alone_on::<C>(asking, &at, &leaves)? {
-        Ok(from) => from,
+    let (from, others) = match stands_on::<C>(asking, &at, &leaves)? {
+        Ok(it) => it,
         Err(why) => return Ok(Err(why)),
     };
     let commit = match on.commit(asking, &at, None)? {
@@ -2016,7 +2043,11 @@ fn switched<C: LeadsTo>(
         }
     }
     let ends = [leaves.with(from), to.with(C::there(commit))];
-    taken_there(asking, at, store, ends, otherwise)
+    let left = ends[0].branch.clone();
+    let others = others.iter().map(snapshot::checkout_named);
+    let others = others.filter_map(|by| Some((by, left.clone()?))).collect();
+    let switched = taken_there(asking, at, store, ends, otherwise)?;
+    Ok(switched.map(|it| OfCheckout { others, ..it }))
 }
 
 /// What takes the checkout from the one end to the other, where nothing in it is
@@ -2065,6 +2096,7 @@ fn taken_there<C: LeadsTo>(
         paths: Arc::new(paths),
         bit: WriteBit::Writable,
         ends: otherwise.ends.clone(),
+        others: BTreeMap::new(),
     }))
 }
 
@@ -2147,7 +2179,7 @@ impl OfCheckout<Commit> {
         asking: &Snapshot<'_>,
         made: &[CommitId],
     ) -> Result<Result<OfCheckout, String>, Unread> {
-        let (at, bit, ends) = (self.at, self.bit, self.ends);
+        let (at, bit, ends, others) = (self.at, self.bit, self.ends, self.others);
         let mut paths = Arc::unwrap_or_clone(self.paths);
         let store = &self.head.at;
         let mut news = BTreeMap::new();
@@ -2208,6 +2240,7 @@ impl OfCheckout<Commit> {
             paths: Arc::new(paths),
             bit,
             ends,
+            others,
         }))
     }
 }

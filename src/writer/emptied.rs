@@ -15,7 +15,7 @@ impl Run<'_, '_> {
         let refs = self.writer.refs;
         for (_, piece) in entry.pieces_but_paths() {
             let (at, stood) = match &piece {
-                Piece::Head(it, at) => (at, it.from.clone()),
+                Piece::Head(it, at, _) => (at, it.from.clone()),
                 Piece::Linked(it) if !it.is_taken_away() => {
                     let commit = it.on().commit.clone();
                     let laid_on = OnCommit {
