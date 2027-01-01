@@ -200,7 +200,7 @@ Each member was moved by itself, so a kill left some of them moved and one perha
 half-way. Now `rwv update`, `rwv pull` and `rwv activate --update` move the members
 together or not at all. If it's killed in the middle, the next `rwv` command that writes
 there finishes it or takes it back, and says so. A missing clone comes before that, each
-by itself, so those that came stay.
+by itself, so those that came stay, and one cut short leaves nothing in its place.
 
 What keeps one member no longer keeps the others. A clone its remote doesn't give ended
 the run with nothing moved; now that member is named and the rest move. With any member

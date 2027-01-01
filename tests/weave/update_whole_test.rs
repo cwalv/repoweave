@@ -194,6 +194,39 @@ fn a_clone_that_nobody_gives_is_named_with_3_and_the_others_move() {
     assert!(lib.join("new.txt").exists(), "{said}");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_ctrl_c_between_two_clones_leaves_the_one_that_came_and_the_same_line_brings_the_other() {
+    let weave = Weave::with_both_behind();
+    let members = weave.members();
+    let url = git_in(&members[1], &["remote", "get-url", "origin"]);
+    let pins = members
+        .each_ref()
+        .map(|dir| git_in(dir, &["rev-parse", "origin/main"]));
+    for dir in &members {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    let tmp = common::tempdir().unwrap();
+    let stops = format!(
+        "case \" $* \" in *\" clone \"*\"{url}\"*)\n  for at; do :; done\n  \
+         mkdir -p \"$at/.git\"\n  kill -INT $PPID\n  sleep 1\n  exit 1;;\nesac"
+    );
+    let path = super::member_add_test::stands_in_for(&tmp.path().join("bin"), "git", &stops);
+
+    let mut cmd = common::rwv_std();
+    cmd.args(["update", "-j", "1"]).current_dir(&weave.at);
+    let out = cmd.env("PATH", path).output().unwrap();
+
+    let said = describe(&out);
+    assert_eq!(out.status.code(), None, "{said}");
+    assert_eq!(head(&members[0]), pins[0], "{said}");
+    assert!(!members[1].exists(), "{said}");
+
+    let said = weave.done(&["update"]);
+
+    assert_eq!(members.each_ref().map(|dir| head(dir)), pins, "{said}");
+}
+
 #[test]
 fn a_member_without_a_pin_gets_its_checkout_in_a_workweave() {
     for role in ["owned", "dependency"] {

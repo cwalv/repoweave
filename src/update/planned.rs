@@ -7,6 +7,7 @@ use crate::alignment::planned::{tells_made, Says};
 use crate::alignment::{Accounting, Aligner, Member};
 use crate::diagnosis::{FactOutput, Report};
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role};
+use crate::member_clone::Clones;
 use crate::member_selection::MemberSelection;
 use crate::parallel::{run_in_parallel, OutputMode};
 use crate::plan::snapshot::Snapshot;
@@ -94,9 +95,7 @@ impl Updating<'_> {
             let views = first.take().unwrap_or_default();
             self.updates(&moving, &views, &brought, (asking, draft), lacks)
         };
-        let args = self.selection.filter().typed();
-        let args = args.flat_map(|(flag, value)| [flag.to_owned(), value.to_owned()]);
-        let ((manifest, came), ended) = moving.written(args.collect(), &look)?;
+        let ((manifest, came), ended) = moving.written(self.args(), &look)?;
         let views = &Views::new();
         let finished = moving.finishes(views, &came, ended.as_ref())?;
         let mut skipped = Vec::from_iter(finished.skipped);
@@ -120,6 +119,13 @@ impl Updating<'_> {
             resolution: Some(ctx.resolution()),
             skipped,
         })
+    }
+
+    /// The arguments as a person types them.
+    fn args(&self) -> Vec<String> {
+        let typed = self.selection.filter().typed();
+        let args = typed.flat_map(|(flag, value)| [flag.to_owned(), value.to_owned()]);
+        args.collect()
     }
 
     fn covers(&self, member: &RepoPath, role: Role) -> bool {
@@ -185,14 +191,17 @@ impl Updating<'_> {
             .into_iter()
             .partition(|(member, _)| !primary.join(member.as_path()).exists());
         let births = super::shared_store_lock(ctx, moving.project)?;
-        let born = [births.as_ref(), lock];
+        let clones = Clones::of(primary, (self.verb, &self.args()));
         let came = run_in_parallel(&no_clone, self.jobs, |_, (member, entry)| {
-            self.clones(primary, member, entry, &born)
+            let born = [births.as_ref(), lock].into_iter().flatten();
+            let birth = born.filter_map(|lock| lock.get_entry(member)).next();
+            let place = primary.join(member.as_path());
+            clones.brings(member, entry, birth, &place, &|line| outln!("{line}"))
         });
         for ((member, _), came) in no_clone.into_iter().zip(came) {
             match came {
                 // In a workweave it's the checkout made from it that comes.
-                Ok(()) => brought.has_come |= root == primary,
+                Ok(_) => brought.has_come |= root == primary,
                 Err(why) => brought.stay.push(Stay::of(member, &why).has_none()),
             }
         }
@@ -209,31 +218,6 @@ impl Updating<'_> {
             }
         }
         Ok(brought)
-    }
-
-    fn clones(
-        &self,
-        primary: &Path,
-        member: &RepoPath,
-        entry: &RepoEntry,
-        births: &[Option<&LockFile>],
-    ) -> anyhow::Result<()> {
-        let (place, vcs) = (primary.join(member.as_path()), vcs_for(entry.vcs_type));
-        let (verb, vcs, views) = (self.verb, vcs.as_ref(), &Views::new());
-        let birth = births
-            .iter()
-            .flatten()
-            .find_map(|lock| lock.get_entry(member));
-        let says = |line: &str| outln!("{line}");
-        crate::alignment::one_by_one::clone_member(
-            verb, vcs, views, member, entry, &place, birth, &says,
-        )?;
-        let (role, recurse) = (entry.role, entry.recurse_submodules);
-        let prefix = format!("rwv {verb}: ");
-        crate::workweave::fetch_member_submodules(
-            vcs, views, &place, member, role, recurse, &prefix,
-        );
-        crate::settle::settle(vcs, &place, role).map(drop)
     }
 
     /// Bring back the checkout of a member whose folder is gone, or whose link leads

@@ -746,7 +746,7 @@ pub(crate) fn bring_lacking(
 /// branch where it starts: a branch made at the remote's tip and then moved
 /// back to an older pin would be a rewind, whose tip must be kept first.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn clone_member(
+fn clone_member(
     verb: &'static str,
     vcs: &dyn Vcs,
     views: &crate::views::Views,

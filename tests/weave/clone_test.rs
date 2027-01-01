@@ -1252,8 +1252,12 @@ fn a_clone_killed_between_two_members_leaves_what_had_come() {
     assert!(!second.exists());
     let again = clone_output(&source.url, &ws, &[]);
     let again = cli::refused(&again, repoweave::refusal::RefusalKind::ProjectDirOccupied);
+    let active = ws.join(".rwv-active");
+    assert!(!active.exists());
     run_line(&cli::printed_rwv_command(&again, "update", &[]), &ws);
     assert_eq!(rev(&second), tip(&second_bare, "main"));
+    let active = std::fs::read_to_string(active).unwrap();
+    assert_eq!(active.trim(), "project");
 }
 
 /// Killed before each thing that puts a member in its place, the member is whole or
