@@ -1129,7 +1129,7 @@ pub(crate) fn scan_member_depth_repos(root: &Path) -> Vec<RepoPath> {
 
 /// The top-level directories of `root` a member checkout could occupy, under
 /// the exclusions [`scan_unknown_segment_repos`] states.
-fn candidate_segments(root: &Path) -> Vec<String> {
+pub(crate) fn candidate_segments(root: &Path) -> Vec<String> {
     const ECOSYSTEM_TOOL_STATE_DIRS: &[&str] = &["target", "node_modules"];
 
     let Ok(entries) = std::fs::read_dir(root) else {

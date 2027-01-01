@@ -72,7 +72,7 @@ Before anything is written, `init` refuses when no commit author is
 configured, naming the setting. Where a step before the 11th fails, a commit
 hook that declines the commit included, nothing of the project is left. An
 `init` that is killed there leaves no project either, and the same line makes
-it.
+it; `rwv doctor` names the hidden folder (`interrupted-clone`).
 
 ## Invocation
 

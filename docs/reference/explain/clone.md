@@ -21,7 +21,8 @@ The project repo comes first and is in its place only once it is whole; then eac
 member is, as it has come. A clone that is cut short, by Ctrl-C or a kill, keeps
 the project and every member that had come, and `rwv update --project <name>`
 brings the rest. The same `rwv clone` again is refused (`project-dir-occupied`)
-and names that line. A `post-checkout` hook of yours runs for the
+and names that line. What the cut-short clone had brought of the one that was
+coming stays in a hidden folder that `rwv doctor` names (`interrupted-clone`). A `post-checkout` hook of yours runs for the
 project and for each member once it is in its place, with what it is given at the end of
 a clone (for git, `git clone`). One that
 fails is named with the line that runs it again, and keeps nothing else from being done.

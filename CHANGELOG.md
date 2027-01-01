@@ -404,7 +404,8 @@ that follow from it now come in one step and one commit. If `rwv` is killed mean
 the next `rwv` command that writes there finishes it and says so. What else is different:
 
 - `Ctrl-C` while it clones leaves nothing in the member's place. It left part of a clone
-  there, and the same command then refused.
+  there, and the same command then refused. What is left in a hidden folder beside it, `rwv
+  doctor` names.
 - What a killed or stopped run had written and not committed, the same command commits.
   It left it uncommitted.
 - In a workweave, an add that is refused leaves no checkout behind. It leaves the clone
@@ -498,9 +499,18 @@ edits stay out of the commit either way.
 refused, or a kill in the middle, left a project without its commit there. The same line was
 then refused, for the folder stood. Now the project is made in a hidden folder beside its
 place and moved there once it is whole. Where something fails or a hook refuses, nothing of
-it is left, and the same line makes it. A kill leaves the hidden folder. A commit hook of
+it is left, and the same line makes it. A kill leaves the hidden folder, which `rwv doctor`
+names then. A commit hook of
 yours runs in that folder, so one that prints or checks its path sees another than
 `projects/<name>/`.
+
+### Added: `rwv doctor` names what a clone that was cut short left
+
+`rwv clone`, `rwv member add`, `rwv update` and `rwv init` fill a hidden folder,
+`.rwv-brought-…`, before anything stands in its place. Where a kill or Ctrl-C leaves something
+in one, `rwv doctor` names it as `interrupted-clone`, with its size and the line that removes
+it. `rwv doctor --fix` leaves it, and the folder of a clone that still runs isn't named. An
+empty one goes with the next command that clones.
 
 ### Changed: `rwv clone` puts the project and each member in its place whole or not at all
 
@@ -508,7 +518,8 @@ yours runs in that folder, so one that prints or checks its path sees another th
 of a clone there, which every later command took for the whole one. Now each is brought to a
 hidden folder first and moved once it is whole, the project before its members and each member
 as it has come. A clone that is cut short keeps those, and `rwv update --project <name>`
-brings the rest. A kill leaves the hidden folder.
+brings the rest. A kill, or Ctrl-C while a submodule comes, leaves the hidden folder, which `rwv
+doctor` names then.
 
 A member that could not be cloned, whatever its role, made the clone end with exit 1 and no
 way on. Now it is named with why, everything else stands, and the output ends with two lines:

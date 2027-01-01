@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 #[cfg(feature = "test-pause")]
 use std::process::Stdio;
 
+#[cfg(feature = "test-pause")]
+use super::brought_clone_test::is_unnamed_where_a_clone_still_goes;
 #[cfg(unix)]
 use super::member_add_test::stands_in_for;
 use crate::common;
@@ -1281,14 +1283,17 @@ fn a_clone_killed_as_it_puts_a_member_in_its_place_leaves_it_whole_or_not_there(
         assert!(!stood || lib.join("README").is_file(), "{nth}");
         assert!(ws.join("projects/project/rwv.toml").is_file(), "{nth}");
 
-        cli::succeed(&["update", "--project", "project"], &ws);
+        let was_unnamed = is_unnamed_where_a_clone_still_goes(&ws, || {
+            cli::succeed(&["update", "--project", "project"], &ws);
+        });
 
         assert_eq!(rev(&lib), tip(&bare, "main"), "{nth}");
         assert_eq!(common::git_in(&lib, &["status", "--porcelain"]), "");
-        Some(stood)
+        Some((stood, was_unnamed))
     };
-    let stood: Vec<bool> = (1..).map_while(killed_before).collect();
+    let (stood, unnamed): (Vec<_>, Vec<_>) = (1..).map_while(killed_before).unzip();
     assert!(stood.contains(&false) && stood.contains(&true), "{stood:?}");
+    assert!(unnamed.contains(&true), "{unnamed:?}");
 }
 
 /// Killed before each thing that puts the project in its place, in a folder that was

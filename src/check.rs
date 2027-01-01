@@ -190,6 +190,10 @@ pub enum CheckViolation {
     /// was killed before deleting. `--fix` deletes them.
     AbandonedTrash { trash: PathBuf, trees: Vec<PathBuf> },
 
+    /// A run that was cut short while it brought a clone, or made a project, left
+    /// the folder it did that in, with what had come by then.
+    InterruptedClone { folder: PathBuf, bytes: u64 },
+
     /// A directory under `projects/` that holds an `rwv.toml` but whose path
     /// relative to `projects/` is not a name [`ProjectName::new`] accepts.
     /// The manifest is there and no verb can address it, because every verb
@@ -892,6 +896,7 @@ impl CheckViolation {
             | CheckViolation::LockMergeDriverUnreadable { .. }
             | CheckViolation::HeadUnreadable { .. }
             | CheckViolation::ProjectsDirUnreadable { .. }
+            | CheckViolation::InterruptedClone { .. }
             | CheckViolation::UnnameableProject { .. }
             | CheckViolation::IgnoredManifestKey { .. }
             | CheckViolation::ListedKnownKey { .. }
@@ -1042,6 +1047,7 @@ impl CheckViolation {
             | CheckViolation::LockMergeDriverUnreadable { .. }
             | CheckViolation::ProjectlessDir { .. }
             | CheckViolation::AbandonedTrash { .. }
+            | CheckViolation::InterruptedClone { .. }
             | CheckViolation::UnnameableProject { .. }
             | CheckViolation::IgnoredManifestKey { .. }
             | CheckViolation::ListedKnownKey { .. }
@@ -1118,6 +1124,7 @@ impl CheckViolation {
             CheckViolation::ProjectsDirUnreadable { .. } => ViolationKind::ProjectsDirUnreadable,
             CheckViolation::ProjectlessDir { .. } => ViolationKind::ProjectlessDir,
             CheckViolation::AbandonedTrash { .. } => ViolationKind::AbandonedTrash,
+            CheckViolation::InterruptedClone { .. } => ViolationKind::InterruptedClone,
             CheckViolation::UnnameableProject { .. } => ViolationKind::UnnameableProject,
             CheckViolation::IgnoredManifestKey { .. } => ViolationKind::IgnoredManifestKey,
             CheckViolation::ListedKnownKey { .. } => ViolationKind::ListedKnownKey,
@@ -1198,6 +1205,7 @@ pub enum ViolationKind {
     ProjectsDirUnreadable,
     ProjectlessDir,
     AbandonedTrash,
+    InterruptedClone,
     UnnameableProject,
     IgnoredManifestKey,
     ListedKnownKey,
@@ -1241,7 +1249,7 @@ pub enum ViolationKind {
 }
 
 impl ViolationKind {
-    pub const ALL: [Self; 57] = [
+    pub const ALL: [Self; 58] = [
         Self::OrphanedClone,
         Self::UnknownSegmentClone,
         Self::DanglingReference,
@@ -1259,6 +1267,7 @@ impl ViolationKind {
         Self::ProjectsDirUnreadable,
         Self::ProjectlessDir,
         Self::AbandonedTrash,
+        Self::InterruptedClone,
         Self::UnnameableProject,
         Self::IgnoredManifestKey,
         Self::ListedKnownKey,
@@ -2862,6 +2871,11 @@ pub enum ViolationOutput {
         /// The trees left in it, each an absolute path.
         trees: Vec<WirePath>,
     },
+    InterruptedClone {
+        absolute_path: WirePath,
+        /// The size of all files in it together.
+        bytes: u64,
+    },
     UnnameableProject {
         absolute_path: WirePath,
         derived: String,
@@ -3457,6 +3471,10 @@ impl ViolationOutput {
             CheckViolation::AbandonedTrash { trash, trees } => Self::AbandonedTrash {
                 absolute_path: WirePath::of(&trash),
                 trees: trees.iter().map(|tree| WirePath::of(tree)).collect(),
+            },
+            CheckViolation::InterruptedClone { folder, bytes } => Self::InterruptedClone {
+                absolute_path: WirePath::of(&folder),
+                bytes,
             },
             CheckViolation::UnnameableProject {
                 dir,
@@ -9010,6 +9028,7 @@ impl CheckViolation {
             }
             | Self::InterruptedCheckoutWrite { checkout: at, .. }
             | Self::AbandonedTrash { trash: at, .. }
+            | Self::InterruptedClone { folder: at, .. }
             | Self::ProjectlessDir { dir: at, .. }
             | Self::UnnameableProject { dir: at, .. }
             | Self::ProjectsDirUnreadable { path: at, .. }
@@ -9417,6 +9436,13 @@ impl CheckViolation {
                     .map(|tree| tree.display().to_string())
                     .collect::<Vec<_>>()
                     .join(", ")
+            ),
+            CheckViolation::InterruptedClone { folder, bytes } => format!(
+                "{} holds {} of a clone or a new project that was cut short before it stood in \
+                 its place; no command reads it. To remove it: rm -rf {}",
+                folder.display(),
+                crate::brought::size_in_words(bytes),
+                crate::workspace::quoted(&folder)
             ),
             CheckViolation::ProjectlessDir {
                 dir,
@@ -14748,6 +14774,18 @@ fn collect_doctor_violations(
     };
     for (trash, trees) in crate::trash::abandoned(trash_roots, &trash_workweaves) {
         violations.push(CheckViolation::AbandonedTrash { trash, trees });
+    }
+    if !matches!(reach, Reach::Seat { .. }) {
+        let root = ctx.primary_path();
+        let places = input.projects.iter().flat_map(|project| {
+            let members = project.manifest.iter_repo_paths();
+            let members = members.map(|member| root.join(member.as_path()));
+            members.chain([project_dir(root, &project.name)])
+        });
+        let left = crate::brought::left_below(root, &places.collect::<Vec<_>>());
+        let left = left.into_iter();
+        violations
+            .extend(left.map(|(folder, bytes)| CheckViolation::InterruptedClone { folder, bytes }));
     }
     for dir in &world.project_scan.projectless {
         let mut names: Vec<String> = std::fs::read_dir(dir)

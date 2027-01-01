@@ -179,7 +179,7 @@ pub fn init(
         );
     }
 
-    let aside = Brought::beside(&project_dir)
+    let aside = Brought::beside(ctx.primary_path(), &project_dir)
         .with_context(|| format!("failed to make a folder beside {}", project_dir.display()))?;
     let committed = made(vcs.as_ref(), &aside, name, history, remote_url.as_ref())
         .with_context(|| format!("project '{name}' is not created, and nothing of it is left"))?;

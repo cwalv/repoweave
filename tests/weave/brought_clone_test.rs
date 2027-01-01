@@ -19,13 +19,29 @@ struct Ready {
 
 impl Ready {
     /// The project `demo` with the member `LIB`, published, and an empty folder.
-    fn published() -> (tempfile::TempDir, PathBuf, [String; 2]) {
+    fn published(has_submodule: bool) -> (tempfile::TempDir, PathBuf, [String; 2]) {
         let tmp = common::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        let config = "[user]\nname = a\nemail = a@b.test\n[init]\ndefaultBranch = main\n\
+                      [protocol \"file\"]\nallow = always\n";
+        std::fs::write(home.join(".gitconfig"), config).unwrap();
         let lib = super::member_place_test::origin(tmp.path(), "acme/lib");
+        if has_submodule {
+            let sub = super::member_place_test::origin(tmp.path(), "acme/sub");
+            let fills = tmp.path().join("fills");
+            let git = |dir: &Path, args: &[&str]| {
+                common::git_in_configured(dir, &[("protocol.file.allow", "always")], args)
+            };
+            git(tmp.path(), &["clone", "-q", &lib, fills.to_str().unwrap()]);
+            git(&fills, &["submodule", "--quiet", "add", &sub, "sub"]);
+            git(&fills, &["commit", "-qm", "sub"]);
+            git(&fills, &["push", "-q", "origin", "HEAD"]);
+        }
         let made = tmp.path().join("made");
         std::fs::create_dir_all(&made).unwrap();
-        cli::succeed(&["init", "demo", "--history", "linear"], &made);
-        cli::succeed(&["member", "add", &lib], &made);
+        succeeds(tmp.path(), &made, &["init", "demo", "--history", "linear"]);
+        succeeds(tmp.path(), &made, &["member", "add", &lib]);
         let (of, to) = ("made/projects/demo", "origins/acme/demo.git");
         common::git_in(tmp.path(), &["clone", "-q", "--bare", of, to]);
         let demo = common::file_url(common::under(tmp.path(), to));
@@ -34,8 +50,8 @@ impl Ready {
         (tmp, ws, [demo, lib])
     }
 
-    fn clone() -> Self {
-        let (tmp, ws, [demo, _]) = Self::published();
+    fn clone(has_submodule: bool) -> Self {
+        let (tmp, ws, [demo, _]) = Self::published(has_submodule);
         Self {
             tmp,
             ws,
@@ -44,9 +60,9 @@ impl Ready {
         }
     }
 
-    fn update() -> Self {
-        let Self { tmp, ws, args, .. } = Self::clone();
-        cli::succeed(&["clone", &args[1]], &ws);
+    fn update(has_submodule: bool) -> Self {
+        let Self { tmp, ws, args, .. } = Self::clone(has_submodule);
+        succeeds(tmp.path(), &ws, &["clone", &args[1]]);
         std::fs::remove_dir_all(common::under(&ws, LIB)).unwrap();
         Self {
             tmp,
@@ -56,9 +72,9 @@ impl Ready {
         }
     }
 
-    fn member_add() -> Self {
-        let (tmp, ws, [_, lib]) = Self::published();
-        cli::succeed(&["init", "demo", "--history", "linear"], &ws);
+    fn member_add(has_submodule: bool) -> Self {
+        let (tmp, ws, [_, lib]) = Self::published(has_submodule);
+        succeeds(tmp.path(), &ws, &["init", "demo", "--history", "linear"]);
         Self {
             tmp,
             ws,
@@ -68,10 +84,26 @@ impl Ready {
     }
 
     fn command(&self) -> Command {
-        let mut cmd = common::rwv_std();
-        cmd.args(&self.args).current_dir(&self.ws);
-        cmd
+        let args: Vec<&str> = self.args.iter().map(String::as_str).collect();
+        rwv(self.tmp.path(), &self.ws, &args)
     }
+}
+
+fn rwv(tmp: &Path, dir: &Path, args: &[&str]) -> Command {
+    let home = tmp.join("home");
+    let mut cmd = common::rwv_std();
+    cmd.args(args).current_dir(dir);
+    if home.is_dir() {
+        cmd.env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join("xdg"));
+    }
+    cmd
+}
+
+fn succeeds(tmp: &Path, dir: &Path, args: &[&str]) -> String {
+    let out = rwv(tmp, dir, args).output().unwrap();
+    assert!(out.status.success(), "{args:?}: {}", cli::describe(&out));
+    cli::describe(&out)
 }
 
 /// A `post-checkout` hook for every repository, which notes where it runs and with what.
@@ -161,25 +193,250 @@ fn runs_its_hook_in_its_place(ready: impl Fn() -> Ready) {
         assert!(typed.unwrap().success(), "{line}");
     }
     assert_eq!(hook.ran(&ready.ws), ran);
-    let after = cli::succeed(&["update"], &ready.ws);
-    assert!(!cli::describe(&after).contains("post-checkout"));
+    let after = succeeds(ready.tmp.path(), &ready.ws, &["update"]);
+    assert!(!after.contains("post-checkout"), "{after}");
     assert_eq!(hook.ran(&ready.ws), []);
 }
 
 #[cfg(unix)]
 #[test]
 fn a_project_that_is_cloned_and_its_member_run_their_hook_in_their_places() {
-    runs_its_hook_in_its_place(Ready::clone);
+    runs_its_hook_in_its_place(|| Ready::clone(false));
 }
 
 #[cfg(unix)]
 #[test]
 fn a_member_that_is_added_runs_its_hook_in_its_place() {
-    runs_its_hook_in_its_place(Ready::member_add);
+    runs_its_hook_in_its_place(|| Ready::member_add(false));
 }
 
 #[cfg(unix)]
 #[test]
 fn a_member_that_an_update_clones_runs_its_hook_in_its_place() {
-    runs_its_hook_in_its_place(Ready::update);
+    runs_its_hook_in_its_place(|| Ready::update(false));
+}
+
+/// Every `.rwv-brought-` folder in the weave, each with whether a file is in it.
+fn brought_folders(ws: &Path) -> Vec<(PathBuf, bool)> {
+    fn holds_a_file(dir: &Path) -> bool {
+        let mut entries = std::fs::read_dir(dir).unwrap().map(|it| it.unwrap());
+        entries.any(|it| !it.file_type().unwrap().is_dir() || holds_a_file(&it.path()))
+    }
+    let mut found = Vec::new();
+    let mut folders = vec![ws.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap().map(|it| it.unwrap()) {
+            let (name, at) = (entry.file_name(), entry.path());
+            if name.to_str().unwrap().starts_with(".rwv-brought-") {
+                found.push((at.clone(), holds_a_file(&at)));
+            } else if entry.file_type().unwrap().is_dir() && name != ".git" {
+                folders.push(at);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The lines that doctor has of folders that a run which was cut short left.
+fn named_by_doctor(tmp: &Path, ws: &Path, more: &[&str]) -> Vec<String> {
+    let args = [&["doctor"], more].concat();
+    let out = rwv(tmp, ws, &args).output().unwrap();
+    let said = cli::describe(&out);
+    let named = said
+        .lines()
+        .filter(|line| line.contains("interrupted-clone"));
+    named.map(str::to_owned).collect()
+}
+
+/// A folder that holds a file is named by doctor until its person types the line that
+/// removes it; the next command that clones takes one that holds none away.
+#[cfg(unix)]
+fn is_named_or_goes(ready: &Ready, moment: &str, then: &[&str], holds_a_file: bool) {
+    let left = brought_folders(&ready.ws);
+    let [(folder, holds)] = &left[..] else {
+        panic!("{moment}: {left:?}");
+    };
+    assert_eq!(*holds, holds_a_file, "{moment}");
+    let doctor = |more: &[&str]| named_by_doctor(ready.tmp.path(), &ready.ws, more);
+    let named = doctor(&[]);
+    assert_eq!(named.len(), usize::from(*holds), "{moment}: {named:?}");
+
+    succeeds(ready.tmp.path(), &ready.ws, then);
+
+    let stays = if *holds { left.clone() } else { Vec::new() };
+    assert_eq!(brought_folders(&ready.ws), stays, "{moment}");
+    if let [line] = &named[..] {
+        assert!(line.contains(folder.to_str().unwrap()), "{line}");
+        assert_eq!(doctor(&["--fix"]), named, "{moment}");
+        assert_eq!(brought_folders(&ready.ws), stays, "{moment}");
+        let (_, removes) = line.split_once("To remove it: ").unwrap();
+        let typed = common::cleared_env::command("sh")
+            .args(["-c", removes])
+            .status();
+        assert!(typed.unwrap().success(), "{removes}");
+        assert_eq!(brought_folders(&ready.ws), []);
+        assert_eq!(doctor(&[]), [""; 0]);
+    }
+}
+
+/// Git's side of a clone that waits as it is to send the objects of one repository.
+#[cfg(unix)]
+struct Waits {
+    began: PathBuf,
+    goes_on: PathBuf,
+}
+
+#[cfg(unix)]
+impl Waits {
+    fn to_send(ready: &Ready, repository: &str) -> Self {
+        let tmp = ready.tmp.path();
+        let [began, goes_on, hook] = ["began", "goes on", "sends"].map(|name| tmp.join(name));
+        let waits = format!(
+            "#!/bin/sh\ncase \"$PWD\" in */{repository}.git)\n  : > '{}'\n  while [ ! -e '{}' ] && [ \
+             -d '{}' ]; do sleep 0.02; done;;\nesac\nexec \"$@\"\n",
+            began.display(),
+            goes_on.display(),
+            tmp.display()
+        );
+        common::write_executable(&hook, waits);
+        let config = tmp.join("home/.gitconfig");
+        let mut text = std::fs::read_to_string(&config).unwrap();
+        text += &format!("[uploadpack]\npackObjectsHook = \"{}\"\n", hook.display());
+        std::fs::write(config, text).unwrap();
+        Self { began, goes_on }
+    }
+
+    fn until_it_began(&self, child: &mut std::process::Child) {
+        while !self.began.exists() {
+            assert_eq!(child.try_wait().unwrap(), None, "it ended before");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+}
+
+/// Git goes on for a moment where rwv is killed or interrupted.
+#[cfg(unix)]
+fn until_all_of_it_ended(job: &std::process::Child) {
+    let group = nix::unistd::Pid::from_raw(i32::try_from(job.id()).unwrap());
+    while nix::sys::signal::killpg(group, None).is_ok() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// The one that still runs isn't named, whatever is in its folder by then.
+#[cfg(unix)]
+#[test]
+fn what_an_interrupted_or_killed_clone_left_is_named_or_goes() {
+    use common::job::{as_foreground_job, interrupt_foreground_job};
+    let clone: fn(bool) -> Ready = Ready::clone;
+    let cases = [
+        // Git clears what it had written where it's interrupted too.
+        (clone, "demo", false, false),
+        (clone, "demo", true, true),
+        (Ready::update, "lib", false, false),
+        (Ready::member_add, "lib", true, true),
+        (Ready::member_add, "sub", false, true),
+    ];
+    let case =
+        |(ready, repository, is_killed, holds_a_file): (fn(bool) -> Ready, &str, bool, bool)| {
+            let ready = ready(true);
+            let moment = format!("{:?}, {repository}, {is_killed}", ready.args);
+            let waits = Waits::to_send(&ready, repository);
+            let mut cmd = ready.command();
+            let mut run = as_foreground_job(&mut cmd).spawn().unwrap();
+            waits.until_it_began(&mut run);
+            assert!(brought_folders(&ready.ws)[0].1, "{moment}");
+            assert_eq!(
+                named_by_doctor(ready.tmp.path(), &ready.ws, &[]),
+                [""; 0],
+                "{moment}"
+            );
+            match is_killed {
+                true => run.kill().unwrap(),
+                false => interrupt_foreground_job(&run),
+            }
+            run.wait().unwrap();
+            std::fs::write(&waits.goes_on, "").unwrap();
+            until_all_of_it_ended(&run);
+            let again: Vec<&str> = ready.args.iter().map(String::as_str).collect();
+            is_named_or_goes(&ready, &moment, &again, holds_a_file);
+        };
+    std::thread::scope(|all| {
+        for of in cases {
+            all.spawn(move || case(of));
+        }
+    });
+}
+
+/// Another command that clones beside it leaves it, also before git has written a file.
+#[cfg(unix)]
+#[test]
+fn the_folder_of_a_clone_that_still_comes_stays() {
+    let ready = Ready::member_add(false);
+    let tmp = ready.tmp.path();
+    let [began, goes_on] = ["began", "goes on"].map(|name| tmp.join(name));
+    let path = super::member_add_test::stands_in_for(
+        &tmp.join("bin"),
+        "git",
+        &format!(
+            "case \" $* \" in *\" clone \"*)\n  : > '{}'\n  while [ ! -e '{}' ] && [ -d '{}' ]; do \
+             sleep 0.02; done;;\nesac",
+            began.display(),
+            goes_on.display(),
+            tmp.display()
+        ),
+    );
+    let mut run = ready.command().env("PATH", path).spawn().unwrap();
+    Waits {
+        began,
+        goes_on: goes_on.clone(),
+    }
+    .until_it_began(&mut run);
+    let waits = brought_folders(&ready.ws);
+    assert!(matches!(&waits[..], [(_, false)]), "{waits:?}");
+
+    let other = super::member_place_test::origin(tmp, "acme/other");
+    succeeds(tmp, &ready.ws, &["member", "add", &other]);
+
+    assert_eq!(brought_folders(&ready.ws), waits);
+    std::fs::write(goes_on, "").unwrap();
+    assert!(run.wait().unwrap().success());
+    assert_eq!(brought_folders(&ready.ws), []);
+}
+
+/// Made and not yet in its place, what an init has is named too.
+#[cfg(all(unix, feature = "test-pause"))]
+#[test]
+fn what_a_killed_init_left_is_named() {
+    let (tmp, ws, _) = Ready::published(false);
+    let args = ["init", "new", "--history", "linear"].map(str::to_owned);
+    let places = Vec::new();
+    let args = args.to_vec();
+    let ready = Ready {
+        tmp,
+        ws,
+        args,
+        places,
+    };
+    let pause = ready.tmp.path().join("pause");
+    let held = common::pause::Paused::spawn(ready.command(), "records-write", &pause);
+    held.unwrap_or_else(|e| panic!("{e}")).kill();
+    let again: Vec<&str> = ready.args.iter().map(String::as_str).collect();
+    is_named_or_goes(&ready, "init", &again, true);
+}
+
+/// Whether `next` takes nothing that doctor named before it, and whether a folder with
+/// something in it was there and had no name.
+#[cfg(feature = "test-pause")]
+pub(super) fn is_unnamed_where_a_clone_still_goes(ws: &Path, next: impl FnOnce()) -> bool {
+    let held = brought_folders(ws).into_iter().filter(|(_, holds)| *holds);
+    let held: Vec<_> = held.collect();
+    let named = named_by_doctor(ws.parent().unwrap(), ws, &[]);
+    next();
+    let is_named = !named.is_empty();
+    if is_named {
+        assert_eq!(brought_folders(ws), held, "{named:?}");
+    }
+    !is_named && !held.is_empty()
 }

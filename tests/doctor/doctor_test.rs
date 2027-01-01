@@ -1260,6 +1260,10 @@ mod doctor_json {
             absolute_path: String,
             trees: Vec<String>,
         },
+        InterruptedClone {
+            absolute_path: String,
+            bytes: u64,
+        },
         UnnameableProject {
             absolute_path: String,
             derived: String,

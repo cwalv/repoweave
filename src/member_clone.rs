@@ -75,7 +75,7 @@ impl Clones {
             "rwv {verb}: cloning {member} from {shown} (role: {role})"
         ));
         let bring = || -> anyhow::Result<(Brought, PinOutcome)> {
-            let aside = Brought::beside(place)?;
+            let aside = Brought::beside(&self.typed.workspace, place)?;
             let (at, views) = (aside.at(), aside.views());
             let remote = vcs.clone_repo(&url, at, CloneCheckout::Unborn)?;
             let (start, pin) = birth_point(vcs, views, at, &remote, entry, birth)?;

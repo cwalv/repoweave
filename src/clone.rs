@@ -190,7 +190,7 @@ pub fn run_clone(
     }
     output.say(&format!("rwv clone: cloning project '{name}'"));
 
-    let aside = Brought::beside(&project_dir)
+    let aside = Brought::beside(workspace_root, &project_dir)
         .with_context(|| format!("failed to make a folder beside {}", project_dir.display()))?;
     let waits = crate::workspace::project_dir(aside.at(), &name);
     let remote = vcs

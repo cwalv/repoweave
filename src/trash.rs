@@ -163,7 +163,7 @@ pub fn empty(trash: &Path) -> std::io::Result<usize> {
     Ok(slots.len())
 }
 
-fn undotted_dirs(dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn undotted_dirs(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };

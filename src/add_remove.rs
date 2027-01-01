@@ -440,7 +440,7 @@ impl<'a> Adding<'a> {
     /// project refuses the change that is to come.
     fn brings(&self, fills: impl FnOnce(&Path) -> anyhow::Result<()>) -> anyhow::Result<Brought> {
         self.first(&|_| {})?;
-        let brought = Brought::beside(&self.place)
+        let brought = Brought::beside(self.ctx.primary_path(), &self.place)
             .with_context(|| format!("failed to make a folder beside {}", self.place.display()))?;
         fills(brought.at())?;
         Ok(brought)

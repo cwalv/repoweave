@@ -81,6 +81,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`projects-dir-unreadable`](#projects-dir-unreadable) | Error | Report-only |
 | [`projectless-dir`](#projectless-dir) | Warning | Auto-fixable |
 | [`abandoned-trash`](#abandoned-trash) | Warning | Auto-fixable |
+| [`interrupted-clone`](#interrupted-clone) | Warning | Report-only |
 | [`unnameable-project`](#unnameable-project) | Warning | Report-only |
 | [`missing-lock-merge-driver`](#missing-lock-merge-driver) (`attribute-absent`, `config-absent`) | Warning | Auto-fixable |
 | [`lock-merge-driver-unreadable`](#lock-merge-driver-unreadable) | Warning | Report-only |
@@ -611,6 +612,21 @@ is deleted where it stands, and the verb says so.
 run again, and the next removal beside it, delete them too. A file of yours in that
 directory stays, and the directory with it; where it is in a workweave, the removal of
 the workweave refuses over it as over any other file there.
+
+### `interrupted-clone`
+
+**Warning. Report-only.** A folder `.rwv-brought-<pid>-<random>` holds what a command
+had brought when it was cut short. `rwv clone`, `rwv member add` and `rwv update` clone
+into such a folder, beside the place the clone is to have, and `rwv init` makes the
+project in one; what is whole moves to its place from there. Ctrl-C or a kill leaves the
+folder, with a part of a clone or a whole one in it. No command reads it, and the same
+command starts over. While the command still runs, its folder is no finding. One with
+no file in it isn't either: the next command that clones there removes it.
+
+**What to do:** run the command that was cut short again, if you still want what it was to
+bring. Then remove the folder with the line that the finding ends with. `rwv doctor
+--fix` leaves it. The finding carries `absolute_path` and `bytes`, the size of all files
+in it.
 
 ### `projectless-dir`
 

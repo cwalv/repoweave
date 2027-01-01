@@ -177,6 +177,7 @@ pub fn case_token(v: &CheckViolation) -> String {
         CheckViolation::ProjectsDirUnreadable { .. } => "projects-dir-unreadable".into(),
         CheckViolation::ProjectlessDir { .. } => "projectless-dir".into(),
         CheckViolation::AbandonedTrash { .. } => "abandoned-trash".into(),
+        CheckViolation::InterruptedClone { .. } => "interrupted-clone".into(),
         CheckViolation::UnnameableProject { .. } => "unnameable-project".into(),
         CheckViolation::IgnoredManifestKey { .. } => "ignored-manifest-key".into(),
         CheckViolation::ListedKnownKey { .. } => "listed-known-key".into(),
@@ -542,6 +543,10 @@ pub fn corpus() -> Vec<CheckViolation> {
         CheckViolation::AbandonedTrash {
             trash: path("/ws/.rwv-trash"),
             trees: vec![path("/ws/.rwv-trash/lib-1-2")],
+        },
+        CheckViolation::InterruptedClone {
+            folder: path("/ws/github/.rwv-brought-17-a1b2c3"),
+            bytes: 3_100_000,
         },
         CheckViolation::ProjectlessDir {
             dir: path("/ws/projects/scaffold"),
