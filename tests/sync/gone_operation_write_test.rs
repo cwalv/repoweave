@@ -119,12 +119,12 @@ impl Weave {
     }
 }
 
-/// The printed line that ends the write, as the arguments of a run.
-fn printed(said: &str) -> Vec<String> {
+/// The printed line that has `words`, as the arguments of a run.
+fn printed(said: &str, words: &str) -> Vec<String> {
     let line = said
         .split('`')
-        .find(|span| span.starts_with("rwv ") && span.ends_with(ENDS))
-        .unwrap_or_else(|| panic!("no line that ends the write in:\n{said}"));
+        .find(|span| span.starts_with("rwv ") && span.contains(words))
+        .unwrap_or_else(|| panic!("no line with {words} in:\n{said}"));
     line.split_whitespace().skip(1).map(str::to_owned).collect()
 }
 
@@ -169,7 +169,7 @@ fn status_and_doctor_print_the_line_that_ends_a_gone_syncs_write() {
             let repo = of(&w.s1);
             w.sync_killed_in(&repo);
             std::fs::remove_file(w.record()).unwrap();
-            let line = printed(&describe(&run(verb, &w.s1)));
+            let line = printed(&describe(&run(verb, &w.s1)), ENDS);
             ends(&line, &w.s1, &repo);
             goes_through(&w, &["sync"]);
         }
@@ -182,7 +182,7 @@ fn the_line_printed_in_the_primary_names_the_workweave_and_works_from_there() {
     let repo = lib(&w.s1);
     w.sync_killed_in(&repo);
     std::fs::remove_file(w.record()).unwrap();
-    let line = printed(&describe(&run(&["doctor", "--all"], &w.primary)));
+    let line = printed(&describe(&run(&["doctor", "--all"], &w.primary)), ENDS);
     assert_eq!(line[0], "-C", "{line:?}");
     ends(&line, &w.primary, &repo);
     goes_through(&w, &["sync"]);
@@ -202,7 +202,7 @@ fn a_sync_and_its_abort_print_the_line_that_ends_a_gone_syncs_write() {
                 ["abort"] => run(then, &w.s1),
                 _ => sync,
             };
-            ends(&printed(&describe(&said)), &w.s1, &repo);
+            ends(&printed(&describe(&said), ENDS), &w.s1, &repo);
             succeed(then, &w.s1);
             goes_through(&w, &["sync"]);
         }
@@ -221,7 +221,7 @@ fn an_abort_over_a_keyless_commit_prints_a_line_that_runs_beside_the_operation()
     commit_left_by_an_earlier_release(&repo, "commit-made");
     let sync = run(&["sync"], &w.s1);
     assert!(!sync.status.success(), "{}", describe(&sync));
-    let line = printed(&describe(&run(&["abort"], &w.s1)));
+    let line = printed(&describe(&run(&["abort"], &w.s1)), ENDS);
     ends(&line, &w.s1, &repo);
     succeed(&["abort"], &w.s1);
     goes_through(&w, &["sync"]);
@@ -252,7 +252,8 @@ fn the_discard_of_a_record_ends_the_writes_of_its_operation() {
 
 /// The record of the sync stands in `s2`, readable, in a schema this release
 /// does not read, or naming nothing it reads, and then in a folder that is not
-/// there: the write is left each time, and ended once the record is gone.
+/// there: the write is left each time, and ended once that workweave is deleted
+/// by the line printed.
 #[test]
 fn a_write_whose_operation_may_stand_in_any_workspace_is_left_to_it() {
     let w = weave(lib);
@@ -281,13 +282,13 @@ fn a_write_whose_operation_may_stand_in_any_workspace_is_left_to_it() {
         left("abort --discard-unreadable-record`");
     }
     std::fs::write(&stands, &text).unwrap();
-    let away = w.s2.with_extension("away");
-    std::fs::rename(&w.s2, &away).unwrap();
-    left("workweave delete s2");
-    std::fs::rename(&away, &w.s2).unwrap();
+    std::fs::rename(&w.s2, w._tmp.path().join("away")).unwrap();
+    let delete = "workweave delete s2";
+    left(delete);
 
-    std::fs::remove_file(&stands).unwrap();
-    let line = printed(&describe(&run(&["status"], &w.s1)));
-    ends(&line, &w.s1, &repo);
+    let status = || describe(&run(&["status"], &w.s1));
+    let deleted = types(&printed(&status(), delete), &w.s1);
+    assert!(deleted.status.success(), "{}", describe(&deleted));
+    ends(&printed(&status(), ENDS), &w.s1, &repo);
     goes_through(&w, &["sync"]);
 }
