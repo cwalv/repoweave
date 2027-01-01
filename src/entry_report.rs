@@ -4,9 +4,9 @@
 //! previous and the new value until the push branch carries it or it is
 //! restored.
 
+use crate::address::hidden;
 use crate::alignment::{Aligner, Mode};
 use crate::manifest::{Manifest, RepoEntry, RepoPath, Role};
-use crate::registry::without_secret;
 use crate::vcs::{RawRefName, ResolvedRevisionId, Vcs};
 use crate::workspace::WorkspaceContext;
 use std::collections::BTreeMap;
@@ -246,7 +246,7 @@ pub(crate) fn render(
             .fields
             .iter()
             .map(|field| {
-                let [was, now] = [&field.was, &field.now].map(|it| without_secret(it));
+                let [was, now] = [&field.was, &field.now].map(|it| hidden(it));
                 format!("{}: {was} -> {now}", field.name)
             })
             .collect();
@@ -331,7 +331,7 @@ pub(crate) fn render(
                 _ => (Form::C11SetRecurseSubmodules, "<bool>"),
             };
             forms.push(form);
-            bindings.insert(key, without_secret(&field.was).into_owned());
+            bindings.insert(key, hidden(&field.was).into_owned());
             restores.push_str(&format!("{key}={}\n", field.was));
         }
         let _ = restores;

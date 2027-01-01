@@ -1,8 +1,9 @@
 //! A member's clone, brought aside and put in its place by a plan of its own.
 
+use crate::address::hidden;
 use crate::brought::Brought;
 use crate::manifest::{LockEntry, RepoEntry, RepoPath, SubmoduleRecursion};
-use crate::registry::{resolve_to_clone_info, without_secret};
+use crate::registry::resolve_to_clone_info;
 use crate::settle::{role_held, settle};
 use crate::share::fetch_submodules;
 use crate::update::{birth_point, born_line};
@@ -69,7 +70,7 @@ impl Clones {
         let vcs = vcs.as_ref();
         let url = resolve_to_clone_info(&entry.url);
         let url = url.with_context(|| member.to_string())?.url;
-        let (verb, shown) = (&self.typed.verb, without_secret(url.as_str()));
+        let (verb, shown) = (&self.typed.verb, hidden(url.as_str()));
         let role = entry.role;
         says(&format!(
             "rwv {verb}: cloning {member} from {shown} (role: {role})"

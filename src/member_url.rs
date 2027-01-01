@@ -2,12 +2,13 @@
 //! member sits on, taking in from the old url's remote, takes in from the new
 //! url's remote instead.
 
+use crate::address::hidden;
 use crate::diagnosis::{Report, State};
 use crate::manifest::{LockEntry, RepoPath, RepoUrl};
 use crate::member_branch::Loaded;
 use crate::path_spelling::shell_word;
 use crate::plan::Bytes;
-use crate::registry::{without_secret, CloneUrl};
+use crate::registry::CloneUrl;
 use crate::setter::{Carries, Edit};
 use crate::url_remote::Found;
 use crate::vcs::{Action, RawRefName, RemoteHandle, Upstream, UrlRemote, Vcs};
@@ -123,7 +124,7 @@ impl Relinking {
 
 /// `url` for a person to read: no secret part of it.
 pub(crate) fn shown(url: &RepoUrl) -> String {
-    without_secret(&url.to_string()).into_owned()
+    hidden(&url.to_string()).into_owned()
 }
 
 fn clone_url(url: &RepoUrl) -> anyhow::Result<CloneUrl> {
@@ -353,7 +354,7 @@ fn spelled_otherwise(
     if held.url == url.as_str() || as_written == url.as_str() {
         return Ok(None);
     }
-    let shown = without_secret(url.as_str());
+    let shown = hidden(url.as_str());
     let (name, url) = ("<r>", "<url>");
     let line = crate::vcs::spelled_in(vcs, Action::RepointRemote { name, url }, dir)
         .replace(name, &shell_word(remote.name()))
@@ -361,7 +362,7 @@ fn spelled_otherwise(
     Ok(Some(format!(
         "{repo}: the clone's remote {remote} keeps its url, {}; to change it there too:\n    \
          {line}",
-        without_secret(&held.url)
+        hidden(&held.url)
     )))
 }
 
@@ -376,7 +377,7 @@ fn run_set_project_url(
     let dir = &crate::workspace::project_dir(ctx.active_path(), project);
     let operand = crate::manifest::RepoOperand::Project(project.clone());
     let url = &clone_url(&url.parse()?)?;
-    let shown = without_secret(url.as_str());
+    let shown = hidden(url.as_str());
     let vcs = crate::vcs::project_vcs();
     let vcs = vcs.as_ref();
     let store = match dir.exists() {

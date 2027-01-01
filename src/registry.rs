@@ -10,7 +10,6 @@ use crate::manifest::{RepoPath, RepoUrl, VcsType};
 use crate::path_spelling::{file_url_suggestion, is_absolute_spelling, mint_file_url};
 use crate::refusal::RefusalKind;
 use crate::vcs::{RemoteHandle, Vcs, VcsError};
-use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 /// A short name for a code host or directory that serves as the first path
@@ -447,7 +446,7 @@ impl CloneUrl {
 
     /// `why` a command that was given the url failed, without its secret part.
     pub(crate) fn unsaid_in(&self, why: anyhow::Error) -> anyhow::Error {
-        let shown = without_secret(&self.0);
+        let shown = crate::address::hidden(&self.0);
         if shown == self.0 {
             return why;
         }
@@ -480,24 +479,6 @@ impl CloneUrl {
         body.trim_end_matches('/')
             .trim_end_matches(".git")
             .to_ascii_lowercase()
-    }
-}
-
-/// `url` with `***` for the part that may be a secret: the password of an ssh
-/// address, and all that stands before the `@` of any other.
-pub(crate) fn without_secret(url: &str) -> Cow<'_, str> {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return url.into();
-    };
-    let host = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
-    let Some((user, _)) = host.rsplit_once('@') else {
-        return url.into();
-    };
-    let rest = &rest[user.len()..];
-    match (scheme.contains("ssh"), user.split_once(':')) {
-        (true, None) => url.into(),
-        (true, Some((name, _))) => format!("{scheme}://{name}:***{rest}").into(),
-        (false, _) => format!("{scheme}://***{rest}").into(),
     }
 }
 
@@ -845,23 +826,6 @@ mod tests {
     // -----------------------------------------------------------------------
     // DomainRegistry::matches edge cases
     // -----------------------------------------------------------------------
-
-    #[test]
-    fn an_address_is_shown_without_what_is_secret_in_it() {
-        for (url, shown) in [
-            ("https://me:pw@host/a/b.git", "https://***@host/a/b.git"),
-            ("https://token@host/a", "https://***@host/a"),
-            ("https://me:p@w@host/a", "https://***@host/a"),
-            ("ssh://me:pw@host/a", "ssh://me:***@host/a"),
-            ("ssh://git@host/a", "ssh://git@host/a"),
-            ("git@host:a/b.git", "git@host:a/b.git"),
-            ("https://host/a@b", "https://host/a@b"),
-            ("https://host?x=a@b", "https://host?x=a@b"),
-            ("a/b", "a/b"),
-        ] {
-            assert_eq!(without_secret(url), shown, "{url}");
-        }
-    }
 
     #[test]
     fn what_git_says_of_an_address_is_told_without_its_secret() {

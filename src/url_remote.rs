@@ -1,9 +1,10 @@
 //! The url remote of a member: found before a verb fetches into the member's
 //! clone, or the remote that is added first.
 
+use crate::address::hidden;
 use crate::diagnosis::{Judged, Report, State};
 use crate::plan::{Bytes, Commit, Draft};
-use crate::registry::{without_secret, CloneUrl};
+use crate::registry::CloneUrl;
 use crate::vcs::{AbsentRemote, RemoteHandle, RemoteNameTaken, UrlRemote, Vcs, VcsError};
 use crate::whose::change::{ConfigAt, StoreAt};
 use std::fmt;
@@ -98,14 +99,14 @@ pub(crate) fn judge_taken(
     dir: &Path,
     taken: &RemoteNameTaken,
 ) -> Judged {
-    let wanted = without_secret(taken.wanted.as_str());
+    let wanted = hidden(taken.wanted.as_str());
     State::NameTaken
         .of(repo)
         .subject(format!("remote {}", taken.remote))
         .listing([format!(
             "{} holds {}, not {wanted}",
             taken.remote,
-            without_secret(&taken.holds)
+            hidden(&taken.holds)
         )])
         .checkout(dir)
         .bind("<url>", &wanted)

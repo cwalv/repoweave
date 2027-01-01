@@ -1,6 +1,7 @@
 //! `rwv member add` and `rwv member remove` — manage repos in a project manifest.
 
 use crate::activate::{activate_intent_for, ActivateOptions, ActivationFailure, RestorePoint};
+use crate::address::hidden;
 use crate::alignment::{Accounting, Aligner, Mode};
 use crate::brought::Brought;
 use crate::integration_runner::missing_active_members;
@@ -16,8 +17,8 @@ use crate::plan::snapshot::Snapshot;
 use crate::plan::{Commit, Draft};
 use crate::refusal::{refusal, RefusalKind};
 use crate::registry::{
-    builtin_registries, recorded_remotes, resolve_to_clone_info, without_secret, CloneUrl,
-    CreationParamError, ParamKind, ParamMap, RecordedRemote, RegistryName, Upstream,
+    builtin_registries, recorded_remotes, resolve_to_clone_info, CloneUrl, CreationParamError,
+    ParamKind, ParamMap, RecordedRemote, RegistryName, Upstream,
 };
 use crate::setter::{has_its_role, Carries, Declared, Edit, Listed, Relocks};
 use crate::vcs::{
@@ -881,7 +882,7 @@ pub fn run_add(
     ctx: &WorkspaceContext,
     opts: ActivateOptions,
 ) -> anyhow::Result<()> {
-    let shown = without_secret(url);
+    let shown = hidden(url);
     let parsed_url: RepoUrl = url.parse()?;
     let repo_path = match crate::registry::placement_result(&parsed_url) {
         Ok(repo_path) => repo_path,
@@ -936,7 +937,7 @@ pub fn run_add(
                     "'{member}' already maps to '{}' in the manifest; this add would map it to \
                      '{shown}' instead. Re-run with the manifest's URL to finish that entry. If \
                      replacing it is what's intended, first run {replace}.",
-                    without_secret(&existing.url.to_string()),
+                    hidden(&existing.url.to_string()),
                 );
             }
             declared
@@ -969,7 +970,7 @@ pub fn run_add(
             cloned.map(drop).map_err(|e| {
                 let context = format!(
                     "failed to clone '{}' into {}",
-                    without_secret(from.as_str()),
+                    hidden(from.as_str()),
                     adding.place.display()
                 );
                 from.unsaid_in(e.into()).context(context)
@@ -1052,7 +1053,7 @@ pub fn run_add_adopt(
                 says: format!(
                     "Added '{}' to manifest (url: {})",
                     adding.member,
-                    without_secret(url.as_str())
+                    hidden(url.as_str())
                 ),
             })
         }
@@ -1087,7 +1088,7 @@ fn only_remote(
             count = several.len(),
             listed = several
                 .iter()
-                .map(|(remote, url)| format!("{remote} = {}", without_secret(&url.to_string())))
+                .map(|(remote, url)| format!("{remote} = {}", hidden(&url.to_string())))
                 .collect::<Vec<_>>()
                 .join(", "),
         ),
@@ -1218,12 +1219,12 @@ fn refuse_foreign_clone_at_placement(
     }
     let found = match recorded.as_slice() {
         [] => "a clone with no remote".to_owned(),
-        [(_, only)] => format!("a clone of '{}'", without_secret(&only.to_string())),
+        [(_, only)] => format!("a clone of '{}'", hidden(&only.to_string())),
         several => format!(
             "a clone of {}",
             several
                 .iter()
-                .map(|(_, r)| format!("'{}'", without_secret(&r.to_string())))
+                .map(|(_, r)| format!("'{}'", hidden(&r.to_string())))
                 .collect::<Vec<_>>()
                 .join(" and ")
         ),
@@ -1234,7 +1235,7 @@ fn refuse_foreign_clone_at_placement(
          clone under the URL it records: `rwv member add --adopt {path}`. To add '{wanted}', \
          move the existing clone aside first.",
         path = repo_path.as_str(),
-        wanted = without_secret(clone_url.as_str()),
+        wanted = hidden(clone_url.as_str()),
     )
 }
 
@@ -1384,7 +1385,7 @@ fn present_url_remote(
             format!(
                 "'{}' has no remote with the url '{}'",
                 dest.display(),
-                without_secret(url.as_str())
+                hidden(url.as_str())
             ),
         )),
     }
@@ -1853,7 +1854,7 @@ pub fn run_add_new(
                 "'{member}' already maps to '{}' in the manifest; this creation would map it to \
                  '{}' instead. Placement is a function of the identity, not of `--param root` \
                  — two roots cannot both live at the same path.",
-                without_secret(&existing.url.to_string()),
+                hidden(&existing.url.to_string()),
                 plan.url
             );
         }

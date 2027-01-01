@@ -197,7 +197,7 @@ pub fn run_clone(
     let remote = vcs
         .clone_repo(&url, &waits, CloneCheckout::BroughtAside)
         .map_err(|why| {
-            let shown = registry::without_secret(url.as_str());
+            let shown = crate::address::hidden(url.as_str());
             url.unsaid_in(why.into())
                 .context(format!("failed to clone project source '{shown}'"))
         })?;
@@ -309,7 +309,7 @@ fn typed_args(
     init_manifest: Option<History>,
     activation: ActivateOptions,
 ) -> Vec<String> {
-    let mut args = vec![registry::without_secret(source).into_owned()];
+    let mut args = vec![crate::address::hidden(source).into_owned()];
     if let Some(history) = init_manifest {
         args.extend(["--init-manifest".to_owned(), format!("--history={history}")]);
     }
