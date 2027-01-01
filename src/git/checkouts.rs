@@ -7,8 +7,8 @@ use super::nested::{holds_a_repository, is_repository_folder};
 use super::partial;
 use super::stopped;
 use super::submodules;
-use super::untouched::{changed_between, objects, raw_changes, whole_status, Entry};
-use super::{git_dir_link, topology, GitVcs};
+use super::untouched::{changed_between, objects, whole_status, Entry};
+use super::{git_dir_link, is_file_of_mode, topology, GitVcs};
 use crate::path_spelling::CanonicalPath;
 use crate::tree_path::{NoSuchName, TreePath};
 use crate::vcs::{
@@ -20,7 +20,7 @@ use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::workspace::quoted;
 use crate::writer::effects::Numbered;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{ErrorKind, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const LINK: &str = "120000";
@@ -914,44 +914,45 @@ fn changed_since(dir: &Path, files: &FilesOnDisk) -> Result<Vec<TreePath>, VcsEr
     Ok(changed)
 }
 
-/// Whether one is a program is git's to say, since a disk may not know. An index
-/// that was never refreshed has git tell that and run no filter.
+/// A file that has the id has the text.
 fn changed_to_the_byte(
     dir: &Path,
     files: &BTreeMap<&TreePath, &Tracked>,
 ) -> Result<Vec<TreePath>, VcsError> {
-    if files.is_empty() {
-        return Ok(Vec::new());
-    }
-    let recorded = |(path, text): (&&TreePath, &&Tracked)| {
-        let file = OnDisk::Recorded((*text).clone());
-        (TreePath::clone(path), Some(file))
-    };
-    let index = OfItsOwn::with(dir, &files.iter().map(recorded).collect())?;
-    let args = ["diff-files", "--raw", "--no-abbrev", "-z"];
-    let told = raw_changes(&args, dir, &index.git(&args, dir, &[])?)?;
-    let has_its_mode = |path: &TreePath| match told.get(path) {
-        Some([was, is]) => {
-            let mode = |of: &Option<Entry>| of.as_ref().map(|of| of.mode.clone());
-            mode(was) == mode(is)
+    let mut file_mode = None;
+    let holding = holding_their_ids(dir, files, |path, text| {
+        let named = path.on_disk();
+        named.is_ok_and(|named| is_file_of_mode(dir, named, &text.mode, &mut file_mode))
+    })?;
+    let changed = files.keys().filter(|path| !holding.contains(*path));
+    Ok(changed.map(|path| TreePath::clone(path)).collect())
+}
+
+/// Those of `files` that `stands` and have the very bytes. Git ends at a file it can't
+/// open, so where one went meanwhile the others are asked about again.
+fn holding_their_ids<'f>(
+    dir: &Path,
+    files: &BTreeMap<&'f TreePath, &'f Tracked>,
+    mut stands: impl FnMut(&TreePath, &Tracked) -> bool,
+) -> Result<BTreeSet<&'f TreePath>, VcsError> {
+    let mut asked: Vec<_> = files.iter().map(|(path, text)| (*path, *text)).collect();
+    asked.retain(|(path, text)| stands(path, text));
+    let ids = loop {
+        let paths: Vec<_> = asked.iter().map(|(path, _)| path).collect();
+        match GitVcs::unfiltered_hashes(dir, &paths) {
+            Ok(ids) => break ids,
+            Err(why) => {
+                let before = asked.len();
+                asked.retain(|(path, text)| stands(path, text));
+                if asked.len() == before {
+                    return Err(why);
+                }
+            }
         }
-        None => true,
     };
-    let mut changed = Vec::new();
-    for (path, text) in stored(dir, files)? {
-        let unread = |e| VcsError::io(format!("failed to read {path}"), e);
-        let at = dir.join(path.on_disk().map_err(|why| unread(why.into()))?);
-        let is_as_stored = has_its_mode(path)
-            && match std::fs::read(&at) {
-                Ok(stands) => stands == text,
-                Err(e) if e.kind() == ErrorKind::NotFound => false,
-                Err(e) => return Err(unread(e)),
-            };
-        if !is_as_stored {
-            changed.push(path.clone());
-        }
-    }
-    Ok(changed)
+    let holding = asked.into_iter().zip(ids);
+    let holding = holding.filter(|((_, text), id)| text.id == *id);
+    Ok(holding.map(|((path, _), _)| path).collect())
 }
 
 /// From as many files on another git that reads them beside this one is worth its start.
@@ -1089,6 +1090,44 @@ mod tests {
         assert_eq!(workers_for(FILES_FOR_WORKERS - 1, &c), [""; 0]);
         git(&c, &["config", "checkout.workers", "1"]);
         assert_eq!(workers_for(FILES_FOR_WORKERS, &c), [""; 0]);
+    }
+
+    #[test]
+    fn a_file_that_goes_as_git_reads_is_changed_and_the_others_are_still_told() {
+        let (_dir, weave) = made();
+        let c = weave.dir.join("c");
+        let is = crate::writer::on_disk::sample::kept(&c, "100644", "its text");
+        let mut named = vec![TreePath::from("gone"), "changed".into(), "stays".into()];
+        #[cfg(unix)]
+        named.extend([
+            TreePath::from("\"quoted\\"),
+            "two\nlines".into(),
+            "ends in\r".into(),
+        ]);
+        #[cfg(all(unix, not(target_vendor = "apple")))]
+        named.push(TreePath::of_bytes(*b"no text \xff"));
+        for path in &named {
+            std::fs::write(c.join(path.on_disk().unwrap()), "its text").unwrap();
+        }
+        std::fs::write(c.join("changed"), "another").unwrap();
+        let files: BTreeMap<_, _> = named.iter().map(|path| (path, &is)).collect();
+        let goes_once_it_was_seen = |path: &TreePath, _: &Tracked| {
+            let at = c.join(path.on_disk().unwrap());
+            let stands = at.exists();
+            if stands && path.as_bytes() == b"gone" {
+                std::fs::remove_file(at).unwrap();
+            }
+            stands
+        };
+        let holding = holding_their_ids(&c, &files, goes_once_it_was_seen).unwrap();
+        let expected = named.iter().filter(|path| {
+            let path = path.as_bytes();
+            path != b"gone" && path != b"changed"
+        });
+        assert_eq!(holding, expected.collect());
+
+        std::fs::create_dir(c.join("gone")).unwrap();
+        assert!(holding_their_ids(&c, &files, |_, _| true).is_err());
     }
 
     #[test]

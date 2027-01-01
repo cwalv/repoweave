@@ -6,12 +6,12 @@
 mod tests {
     use crate::plan::snapshot::Snapshot;
     use crate::plan::{Draft, Otherwise, Planned};
-    use crate::vcs::{CommitId, RawRefName, WriteBit};
+    use crate::vcs::{CommitId, OnDisk, RawRefName, Stands, WriteBit};
     use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt};
     use crate::writer::effects::SeesEach;
     use crate::writer::entry::Needs;
     use crate::writer::making::tests::Project;
-    use crate::writer::on_disk::sample::{git, Kind, Weave};
+    use crate::writer::on_disk::sample::{git, kept, Kind, Weave};
     use std::path::{Path, PathBuf};
 
     const DIR: &str = "RWV_TEST_COUNTED_DIR";
@@ -143,6 +143,31 @@ mod tests {
             "files" => {
                 let plan = weave.plan_of_all(&[Kind::File]);
                 writer.write(&plan, &typed).this.unwrap().unwrap();
+            }
+            "to the byte" => {
+                let b = CheckoutAt(weave.dir.join("b"));
+                let stands = |text: &str| {
+                    let text = kept(&b.0, "100644", text);
+                    Stands {
+                        index: Some(text.clone()),
+                        file: Some(OnDisk::Bytes(text)),
+                    }
+                };
+                let mut otherwise = Otherwise::default();
+                otherwise.taken_up.insert("f".into(), stands("three"));
+                otherwise.comes_to.insert("f".into(), stands("theirs"));
+                let main = BranchAt {
+                    store: weave.store("b"),
+                    branch: RawRefName::new("main"),
+                };
+                let to = weave.commit("b", "three");
+                let plan = weave.plan(|draft| {
+                    let (at, main, to) = (b.clone(), main.clone(), to.clone());
+                    let side = WriteBit::Writable;
+                    draft.brings_otherwise(at, main, to, side, &[], otherwise.clone());
+                });
+                writer.write(&plan, &typed).this.unwrap().unwrap();
+                assert_eq!(std::fs::read(b.0.join("f")).unwrap(), b"theirs");
             }
             "undo" => {
                 let last = writer.finished(&store(&weave, 0)).unwrap().swap_remove(0);
@@ -312,6 +337,24 @@ mod tests {
         let asks = gits.iter().filter(|(_, args)| args != "--exec-path");
         // Whether git has any of them.
         assert_eq!(asks.count(), 1, "{gits:#?}");
+    }
+
+    #[test]
+    fn each_look_at_files_to_the_byte_asks_git_once_for_their_ids_and_for_no_text() {
+        let counted = Counted::new(Size { stores: 1, refs: 1 }, &[]);
+        let gits = counted.gits("to the byte");
+        let of = |what: &str| {
+            let looks = gits.iter().filter(|(doing, _)| doing == LOOKS);
+            looks.filter(|(_, args)| args.ends_with(what)).count()
+        };
+        let of_all = [
+            "hash-object --no-filters --stdin-paths",
+            "update-index -z --index-info",
+            "diff-files --raw --no-abbrev -z",
+            "cat-file --batch",
+        ];
+        // As it's planned, and under the claims.
+        assert_eq!(of_all.map(of), [2, 0, 0, 0], "{gits:#?}");
     }
 
     #[test]

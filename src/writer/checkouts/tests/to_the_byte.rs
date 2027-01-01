@@ -137,7 +137,12 @@ mod tests {
 
     impl Theirs {
         fn made(way: &Way) -> Self {
-            let (dir, weave) = made();
+            Self::made_in(way, &[])
+        }
+
+        fn made_in(way: &Way, storage: &[&str]) -> Self {
+            let dir = crate::tempdir().unwrap();
+            let weave = Weave::make(&dir.path().join("weave"), storage);
             let b = weave.dir.join("b");
             write(&b, &[("run", TEXTS[0].as_bytes())]);
             #[cfg(unix)]
@@ -247,6 +252,36 @@ mod tests {
             of.stands_with(&way, TEXTS[1]);
             of.take_back().unwrap();
             of.stands_with(&way, TEXTS[0]);
+        }
+    }
+
+    #[test]
+    fn a_store_of_longer_ids_has_its_files_to_the_byte_as_any_other() {
+        let way = &LF_WHERE_GIT_WRITES_CRLF;
+        let of = Theirs::made_in(way, &["--object-format=sha256"]);
+        assert_eq!(of.to.as_str().len(), 64);
+        of.stands_with(way, TEXTS[0]);
+        of.write(&of.planned()).unwrap();
+        of.stands_with(way, TEXTS[1]);
+        of.take_back().unwrap();
+        of.stands_with(way, TEXTS[0]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_bit_is_an_edit_only_where_git_reads_it_from_the_disk() {
+        for (reads_it, stays) in [("true", true), ("false", false)] {
+            let of = Theirs::made(&LF_WHERE_GIT_WRITES_CRLF);
+            set(&of.at.0, "core.fileMode", reads_it);
+            let plan = of.planned();
+            make_a_program(&of.at.0.join("in/keeps"));
+            let went = of.write(&plan);
+            assert_eq!(went.is_err(), stays, "{reads_it}: {went:?}");
+            assert_eq!(of.read("in/keeps"), TEXTS[usize::from(!stays)]);
+            if let Err(why) = went {
+                let why = why.to_string();
+                assert!(why.contains("in/keeps: it was changed or removed"), "{why}");
+            }
         }
     }
 

@@ -15,7 +15,6 @@ use crate::vcs::{
 };
 use crate::vcs::{Attribution, CheckoutRestorePlan, Integrates, OwnStep, RefRestorePlan};
 use crate::vcs::{Checkout, Identity, Store};
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -1219,25 +1218,35 @@ fn files_holding(repo: &Path, candidates: &[(&str, &str)]) -> BTreeSet<String> {
         .collect()
 }
 
-/// Whether a regular file's exec bit on disk is the one `mode` records. On a
-/// platform without one, and in a checkout whose `core.fileMode` is false, so
-/// git reads no exec bit from disk, always. `file_mode` caches that setting
-/// across the paths of one reading.
-fn exec_bit_matches(repo: &Path, path: &str, mode: &str, file_mode: &mut Option<bool>) -> bool {
+/// Whether a regular file stands at `path` with the exec bit `mode` records.
+/// On a platform without one, and in a checkout whose `core.fileMode` is
+/// false, git reads none from disk, and any file will do. `file_mode` caches
+/// that setting across the paths of one reading.
+fn is_file_of_mode(
+    repo: &Path,
+    path: impl AsRef<Path>,
+    mode: &str,
+    file_mode: &mut Option<bool>,
+) -> bool {
+    let there = std::fs::symlink_metadata(repo.join(path));
+    let Some(file) = there.ok().filter(|there| there.is_file()) else {
+        return false;
+    };
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let reads_exec_bit = *file_mode.get_or_insert_with(|| {
-            GitVcs::run_trimmed(["config", "--type=bool", "core.fileMode"], repo)
-                .map_or(true, |v| v != "false")
-        });
-        !reads_exec_bit
-            || std::fs::symlink_metadata(repo.join(path))
-                .is_ok_and(|m| (m.permissions().mode() & 0o100 != 0) == (mode == "100755"))
+        let is_program = file.permissions().mode() & 0o100 != 0;
+        let mut reads_exec_bit = || {
+            *file_mode.get_or_insert_with(|| {
+                GitVcs::run_trimmed(["config", "--type=bool", "core.fileMode"], repo)
+                    .map_or(true, |v| v != "false")
+            })
+        };
+        is_program == (mode == "100755") || !reads_exec_bit()
     }
     #[cfg(not(unix))]
     {
-        let _ = (repo, path, mode, file_mode);
+        let _ = (file, mode, file_mode);
         true
     }
 }
@@ -1293,10 +1302,7 @@ fn unwatched_entries(repo: &Path) -> Result<BTreeMap<String, HidingMarks>, VcsEr
             skipped: tag.eq_ignore_ascii_case("s"),
         };
         unwatched.insert(path.to_owned(), marks);
-        let is_file = std::fs::symlink_metadata(repo.join(path)).is_ok_and(|m| m.is_file());
-        if matches!(mode, "100644" | "100755")
-            && is_file
-            && exec_bit_matches(repo, path, mode, &mut file_mode)
+        if matches!(mode, "100644" | "100755") && is_file_of_mode(repo, path, mode, &mut file_mode)
         {
             regular.push((path.to_owned(), object.to_owned(), mode.to_owned()));
         }
@@ -1461,10 +1467,7 @@ fn standing_as_entries(repo: &Path, candidates: &[(&str, &RawChange)]) -> BTreeS
         };
         let object = entry.rev_object.as_str();
         match entry.rev_mode.as_str() {
-            "100644" | "100755"
-                if meta.is_file()
-                    && exec_bit_matches(repo, path, &entry.rev_mode, &mut file_mode) =>
-            {
+            "100644" | "100755" if is_file_of_mode(repo, path, &entry.rev_mode, &mut file_mode) => {
                 regular.push((*path, object))
             }
             "120000" if meta.is_symlink() => {
@@ -4404,25 +4407,26 @@ impl IndexEntry {
     }
 }
 
-/// `--stdin-paths` reads a line per path, drops a CR before the newline, and
-/// C-unquotes a line opening with `"`; a path any of that would alter is
-/// sent quoted.
-fn as_stdin_path_line(path: &str) -> Cow<'_, str> {
-    if !(path.starts_with('"') || path.contains('\n') || path.ends_with('\r')) {
-        return Cow::Borrowed(path);
+/// The line that names `path` to `--stdin-paths`, which drops a CR before the
+/// newline and C-unquotes a line opening with `"`; a path any of that would
+/// alter is sent quoted.
+fn as_stdin_path_line(path: impl AsRef<[u8]>) -> Vec<u8> {
+    let path = path.as_ref();
+    if !(path.starts_with(b"\"") || path.contains(&b'\n') || path.ends_with(b"\r")) {
+        return [path, b"\n"].concat();
     }
-    let mut quoted = String::from("\"");
-    for c in path.chars() {
-        match c {
-            '"' => quoted.push_str("\\\""),
-            '\\' => quoted.push_str("\\\\"),
-            '\n' => quoted.push_str("\\n"),
-            '\r' => quoted.push_str("\\r"),
-            c => quoted.push(c),
+    let mut quoted = b"\"".to_vec();
+    for byte in path {
+        match byte {
+            b'"' => quoted.extend(b"\\\""),
+            b'\\' => quoted.extend(b"\\\\"),
+            b'\n' => quoted.extend(b"\\n"),
+            b'\r' => quoted.extend(b"\\r"),
+            byte => quoted.push(*byte),
         }
     }
-    quoted.push('"');
-    Cow::Owned(quoted)
+    quoted.extend(b"\"\n");
+    quoted
 }
 
 fn nul_terminated<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<u8> {
@@ -4721,13 +4725,16 @@ impl GitVcs {
     }
 
     /// The object id each file's bytes would have, with no conversion.
-    fn unfiltered_hashes(workspace: &Path, paths: &[&str]) -> Result<Vec<String>, VcsError> {
-        let input: String = paths
-            .iter()
-            .map(|p| format!("{}\n", as_stdin_path_line(p)))
-            .collect();
+    fn unfiltered_hashes(
+        workspace: &Path,
+        paths: &[impl AsRef<[u8]>],
+    ) -> Result<Vec<String>, VcsError> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let input: Vec<u8> = paths.iter().flat_map(as_stdin_path_line).collect();
         let args = ["hash-object", "--no-filters", "--stdin-paths"];
-        let hashes: Vec<String> = Self::run_with_stdin(args, workspace, input.as_bytes())?
+        let hashes: Vec<String> = Self::run_with_stdin(args, workspace, &input)?
             .lines()
             .map(str::to_owned)
             .collect();

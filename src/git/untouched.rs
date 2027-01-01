@@ -943,7 +943,7 @@ pub(super) fn changed_between_lossily(
 }
 
 /// What `args` had git print as `--raw -z` has it.
-pub(super) fn raw_changes(
+fn raw_changes(
     args: &[&str],
     dir: &Path,
     printed: &[u8],
@@ -1468,10 +1468,8 @@ fn ids_of(dir: &Path, paths: &[&str]) -> Result<Vec<Result<String, String>>, Vcs
     let mut ids: Vec<Result<String, String>> = Vec::new();
     while ids.len() < paths.len() {
         let lines = paths[ids.len()..].iter();
-        let asked: String = lines
-            .map(|path| as_stdin_path_line(path).into_owned() + "\n")
-            .collect();
-        let out = output(&args, dir, asked.as_bytes())?;
+        let asked: Vec<u8> = lines.flat_map(|path| as_stdin_path_line(path)).collect();
+        let out = output(&args, dir, &asked)?;
         let printed = String::from_utf8_lossy(&out.printed);
         ids.extend(printed.lines().map(|id| Ok(id.to_owned())));
         if out.status.success() && ids.len() != paths.len() {
