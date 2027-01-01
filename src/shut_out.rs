@@ -85,7 +85,8 @@ pub(crate) fn lay_telling(workspace: &Path, has_written: bool) -> anyhow::Result
              laid again. If an older rwv wrote here meanwhile, check with `rwv doctor`"
         ),
         false => eprintln!(
-            "rwv: wrote {path}: rwv 0.28.4 and earlier are kept from writing here from now on"
+            "rwv: wrote {path}: rwv 0.28.4 and earlier are kept from writing here from now on; \
+             `rwv explain doctor` says how to go back"
         ),
     }
     Ok(())

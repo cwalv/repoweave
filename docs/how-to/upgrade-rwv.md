@@ -7,6 +7,7 @@ A weave an older release made is upgraded in five steps, in this order, whicheve
 An operation records its state in a form only the release that wrote it reads. Before replacing the binaries, in every workspace that holds an operation, finish it or end it with the **old** binary:
 
 ```bash
+rwv doctor      # in the primary, lists the stopped operation of every workweave
 rwv status      # names the operation a workspace holds
 rwv abort       # in each workspace whose operation is in progress, or finish it with the verb's --continue
 ```
@@ -14,6 +15,8 @@ rwv abort       # in each workspace whose operation is in progress, or finish it
 An operation an old binary left stopped is not lost to the new one: `rwv doctor --migrate` prints the line that discards its record, and step 3 runs it.
 
 ## 2. Install both binaries
+
+Upgrade every `rwv` that reaches the weave before step 3: another terminal's, an agent's, a container's. An older one left behind writes nothing there afterwards.
 
 Upgrade through the channel the `rwv` you run came from. Two channels installed side by side leave two `rwv` binaries on `PATH`, and the one earlier on `PATH` is the one that runs, whichever you just upgraded.
 

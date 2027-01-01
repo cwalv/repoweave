@@ -61,6 +61,12 @@ rwv doctor --end-where-it-stands <id>
 - `--migrate` migrates state an earlier release wrote, weave-wide, from the
   primary or from inside any workweave, and takes no other flag: not `--all`,
   `--project`, `-w` or any `--fix` consent. `--fix` never runs it. See `rwv explain unmigrated`.
+  It also lays `.rwv-op-lease` at the root of every workspace, which keeps rwv
+  0.28.4 and earlier from writing there. To go back to one of them, end every
+  stopped command and operation with this release, delete that file at each root
+  and `.rwv-owned-digests` in each project folder there, and don't use this
+  release there afterwards: its next command that writes lays the file again.
+  What is lost is rwv's own record of what it last wrote.
 
 - `--all` runs checks across every project under `projects/` and enables
   weave-wide orphan detection (repos on disk that belong to no project).

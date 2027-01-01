@@ -65,13 +65,13 @@ Each workspace also keeps files and refs that are not shared between machines: `
 | `refs/rwv/*` | A ref whose name the older rwv does not recognize is reported as [`unrecognized-starting-state-ref`](../../reference/doctor-findings.md#unrecognized-starting-state-ref) and left; only `rwv doctor --fix --drop-unrecognized-refs` removes it, keeping its commit as a restore point first. |
 | `.rwv-active` | [`unreadable-active-project`](../../reference/doctor-findings.md#unreadable-active-project); `rwv doctor --fix` removes it and `rwv activate` replaces it. |
 
-rwv 0.28.4 and earlier write nothing in a workspace where this release has written: [`.rwv-op-lease`](../../reference/formats.md#rwv-op-lease--what-keeps-rwv-0284-and-earlier-out) makes each of their commands that writes refuse. Their `rwv doctor --fix` still runs. To go back to one of them in the same weave, end every operation and every stopped command with this release first, then delete that file and `.rwv-owned-digests` in the primary and in each workweave. At the primary's root, with the workweaves in `../.workweaves`:
+rwv 0.28.4 and earlier write nothing in a workspace where this release has written: [`.rwv-op-lease`](../../reference/formats.md#rwv-op-lease--what-keeps-rwv-0284-and-earlier-out) makes each of their commands that writes refuse. Their `rwv doctor --fix` still runs. To go back to one of them in the same weave, end every operation and every stopped command with this release first, then delete that file and `.rwv-owned-digests` in the primary and in each workweave. At the primary's root, with every folder that holds workweaves named: `../.workweaves`, and each workweave made elsewhere with `--dir`:
 
 ```bash
-find . ../.workweaves -maxdepth 5 \( -name .rwv-op-lease -o -name .rwv-owned-digests \) -delete
+find . ../.workweaves -maxdepth 6 \( -name .rwv-op-lease -o -name .rwv-owned-digests \) -delete
 ```
 
-Don't use this release there afterwards: its next command that writes lays the file again, and the older one is shut out once more. What is lost is rwv's own record of what it last wrote: this release then takes every uncommitted generated file and pin for yours.
+Leave `../.workweaves` out where there is none: `find` ends with 1 over a folder that is missing, though it deletes the rest. Don't use this release there afterwards: its next command that writes lays the file again, and the older one is shut out once more. What is lost is rwv's own record of what it last wrote: this release then takes every uncommitted generated file and pin for yours.
 
 The refusal of the older release prints a line with `abort --discard-unreadable-record`. It takes the file away in that workspace alone, and the older `rwv` writes there beside this one. Don't type it.
 

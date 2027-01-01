@@ -534,7 +534,10 @@ fn a_command_that_writes_shuts_earlier_releases_out_again_and_says_whether_they_
     let w = weave();
     let ledger = project_of(&w.seat).join(".rwv-owned-digests");
     assert!(ledger.exists());
-    let (again, new) = ("was gone and is laid again", "from now on");
+    let (again, new) = (
+        "was gone and is laid again",
+        "from now on; `rwv explain doctor` says how to go back",
+    );
     for (taken, told, other) in [(None, again, new), (Some(&ledger), new, again)] {
         is_let_in_again(&w.seat);
         taken.map(std::fs::remove_file).transpose().unwrap();
