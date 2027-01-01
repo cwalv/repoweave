@@ -43,10 +43,10 @@ const MESSAGE_LOCALE: &str = "C";
 /// over the edits, ignored files and unnamed commits in it.
 const BRINGS_OR_PUBLISHES: &[&str] = &["clone", "fetch", "push"];
 
-/// The command rwv records its own files and keeps a person's edits with.
-/// `core.safecrlf` would have it fail over a line ending git then converts
+/// The commands rwv records its own files and keeps a person's edits with.
+/// `core.safecrlf` would have them fail over a line ending git then converts
 /// anyway, and rwv could neither commit its lock nor keep the edits.
-const WRITES_RWV_OWN_FILES_OR_KEEPS_EDITS: &[&str] = &["add"];
+const WRITES_RWV_OWN_FILES_OR_KEEPS_EDITS: &[&str] = &["add", "hash-object"];
 
 /// What every rebase rwv starts or continues is held at, whatever the
 /// operator's config says: each of these would otherwise move refs the rebase
