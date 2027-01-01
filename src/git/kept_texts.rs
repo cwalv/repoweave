@@ -332,32 +332,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_tree_is_written_of_a_commit_whose_texts_a_partial_clone_lacks() {
-        let (_dir, weave) = made();
-        let (b, told) = (weave.dir.join("b"), weave.dir.join("told"));
-        for name in ["lacks", "goes"] {
-            std::fs::write(b.join(name), name).unwrap();
-        }
-        git(&b, &["add", "lacks", "goes"]);
-        git(&b, &["commit", "-q", "-m", "two"]);
-        let of = CommitId::parse(&git(&b, &["rev-parse", "HEAD"])).unwrap();
-        let lost = git(&b, &["rev-parse", "HEAD:lacks"]);
-        let objects = b.join(".git/objects");
-        std::fs::remove_file(objects.join(&lost[..2]).join(&lost[2..])).unwrap();
-        let asked = format!("touch '{}'; git-upload-pack", told.display());
-        git(&b, &["config", "remote.o.url", "/nowhere"]);
-        git(&b, &["config", "remote.o.uploadpack", &asked]);
-        git(&b, &["config", "remote.o.promisor", "true"]);
-
-        let goes = [("goes".into(), None)].into();
-        let tree = GitVcs.keep_tree(&weave.store("b"), &of, &goes).unwrap();
-
-        let has = git(&b, &["ls-tree", "--name-only", tree.as_str()]);
-        assert_eq!(has, "f\nlacks");
-        assert!(!told.exists());
-    }
-
     /// On a disk that can't have such a name it has no file, and is in the index.
     #[test]
     fn what_stands_below_a_folder_is_kept_whatever_its_name() {

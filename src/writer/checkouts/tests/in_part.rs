@@ -815,6 +815,19 @@ mod tests {
         assert_eq!(holding.fetched.get(), 1);
     }
 
+    #[test]
+    fn a_tree_is_written_of_a_commit_whose_texts_a_partial_clone_lacks() {
+        let (_dir, weave) = made();
+        let (at, to, told) = with_attributes(&weave);
+        lose(&at.0, &git(&at.0, &["rev-parse", "to:out/x"]));
+        let goes = [("top".into(), None)].into();
+        let kept = crate::git::kept_texts();
+        let tree = kept.keep_tree(&weave.store("b"), &to, &goes).unwrap();
+        let has = git(&at.0, &["ls-tree", "-r", "--name-only", tree.as_str()]);
+        assert!(has.contains("out/x") && !has.contains("top"), "{has}");
+        assert_eq!(fetches(&told), 0);
+    }
+
     /// As where a restore point has it otherwise.
     #[test]
     fn what_stood_where_a_file_is_written_by_its_name_is_fetched_first() {

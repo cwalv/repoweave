@@ -270,12 +270,11 @@ fn what_another_command_set_while_texts_are_fetched_is_kept_by_a_setter() {
     let said = describe(&out);
     assert!(out.status.success(), "{said}");
     let project = weave.at(PROJECT);
-    let manifest = std::fs::read_to_string(project.join("rwv.toml")).unwrap();
+    let manifest = git_in(&project, &["show", "HEAD:rwv.toml"]);
     assert!(manifest.contains("reference"), "{said}: {manifest}");
     let lock = git_in(&project, &["show", "HEAD:rwv.lock"]);
     assert!(lock.contains(&tip), "{said}: {lock}");
-    let edited = git_in(&project, &["diff", "--name-only", "HEAD"]);
-    assert_eq!(edited, "rwv.toml", "{said}");
+    assert_eq!(git_in(&project, &["status", "--porcelain"]), "", "{said}");
     assert_eq!(git_in(weave.at(LIB), &["rev-parse", "HEAD"]), tip, "{said}");
     assert_eq!(git_in(weave.at(LIB), &["status", "--porcelain"]), "");
 }
