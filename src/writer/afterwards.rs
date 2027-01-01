@@ -9,6 +9,7 @@ use super::aside::Aside;
 use super::entry::{Entry, How, Needs};
 use super::linked::Rest;
 use super::{checkout_of, disk, Became, Ended, Outcome, Run, Told, Typed, Way, Writer};
+use crate::git::store_path_in;
 use crate::liveness::{Running, Runs};
 use crate::plan::afterwards::{Act, Afterwards, AtRemote, Does, Ground, Hook, HookCall};
 use crate::plan::Plan;
@@ -288,8 +289,9 @@ impl Run<'_, '_> {
     }
 
     /// What `entry` owes now that all of it `became` what it is: which hooks there are
-    /// may have changed by it, and none is owed where all it was to follow was left.
-    /// One that can't be asked about is left to its turn.
+    /// may have changed by it, and none is owed where all it was to follow was left, or
+    /// where no checkout stands any more. One that can't be asked about is left to its
+    /// turn.
     pub(super) fn owed_of(&self, entry: &Entry, became: &[Became]) -> Vec<Act> {
         let pieces = entry.pieces();
         let was_left = |at: &CheckoutAt| {
@@ -302,7 +304,8 @@ impl Run<'_, '_> {
         };
         let is_owed = |act: &&Act| match &act.does {
             Does::Hook(hook) => {
-                !was_left(&hook.at) && self.writer.files.has_hook(hook).unwrap_or(true)
+                let stands = store_path_in(&hook.at.0).symlink_metadata().is_ok();
+                stands && !was_left(&hook.at) && self.writer.files.has_hook(hook).unwrap_or(true)
             }
             Does::Tool(_) | Does::Remote(_) | Does::Start(_) | Does::GoesOn => true,
         };
