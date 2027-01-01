@@ -2079,7 +2079,7 @@ fn an_init_leaves_the_state_of_its_weave_as_made_in_place_and_nothing_reads_it_a
 
     let state = std::fs::read_to_string(ws.join("projects/app/.git/rwv-workspace-state")).unwrap();
     let written: serde_json::Value = serde_json::from_str(&state).unwrap();
-    let root = std::fs::canonicalize(&ws).unwrap();
+    let root = repoweave::path_spelling::resolve(&ws).unwrap();
     assert_eq!(
         written["root"],
         serde_json::json!(root),
