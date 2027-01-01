@@ -365,7 +365,7 @@ Both files are written and removed only by the verbs above. Nothing else should 
 
 Lives at the root of every workspace: the primary's and each workweave's. Releases up to 0.28.4 keep the lease of an operation under this name. They take this file for one that a newer rwv wrote, and refuse there every command that writes as `unreadable-op-lease`, naming the upgrade. `rwv doctor --fix` of such a release runs all the same.
 
-`rwv init`, `rwv clone`, `rwv workweave create` and `rwv doctor --migrate` write it. Where it is missing, the next command that writes in the workspace writes it again and says so, so deleting it is how to go back to such a release: [Releases across machines](../explanation/joints/releases-across-machines.md#machine-local-state) gives the line. A lease that such a release wrote is no such file: it refuses as `unmigrated` [`op-record-schema`](./migrations.md#op-record-schema) until its operation is ended.
+`rwv init`, `rwv clone`, `rwv workweave create` and `rwv doctor --migrate` write it. Where it is missing, the next command that writes in the workspace writes it again and says so. [Releases across machines](../explanation/joints/releases-across-machines.md#machine-local-state) says how to go back to such a release. A lease that such a release wrote is no such file: it refuses as `unmigrated` [`op-record-schema`](./migrations.md#op-record-schema) until its operation is ended.
 
 ## Directory layout
 

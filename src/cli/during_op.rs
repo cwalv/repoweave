@@ -205,8 +205,8 @@ pub(crate) fn shut_out_or_refuse(spelling: &str, workspace: &Path) -> anyhow::Re
     match during_an_operation(spelling) {
         DuringAnOperation::Runs => Ok(()),
         DuringAnOperation::Refused => {
-            crate::migrate::refuse_unmigrated_workspace(workspace)?;
-            crate::shut_out::lay_telling(workspace)
+            let has_written = crate::migrate::refuse_unmigrated_workspace(workspace)?;
+            crate::shut_out::lay_telling(workspace, has_written)
         }
     }
 }

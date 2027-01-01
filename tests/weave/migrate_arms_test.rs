@@ -499,6 +499,12 @@ fn a_migration_shuts_earlier_releases_out_of_every_workspace_and_names_where_it_
         assert!(shuts_out(workspace), "{}", workspace.display());
         is_let_in_again(workspace);
     }
+    let text = said(&succeeded(migrate(&w.seat)));
+    assert_eq!(text.matches(common::SHUT_OUT).count(), all.len(), "{text}");
+    for workspace in all {
+        assert!(shuts_out(workspace), "{}", workspace.display());
+        is_let_in_again(workspace);
+    }
     let gone = w.nested.with_file_name("elsewhere");
     std::fs::rename(&w.nested, &gone).unwrap();
     std::fs::write(w.seat.join(".rwv-op"), old_record("1779769917405921588")).unwrap();
@@ -524,23 +530,23 @@ fn a_migration_shuts_earlier_releases_out_of_every_workspace_and_names_where_it_
 }
 
 #[test]
-fn a_command_that_writes_shuts_earlier_releases_out_again_and_says_how_to_go_back() {
+fn a_command_that_writes_shuts_earlier_releases_out_again_and_says_whether_they_were() {
     let w = weave();
-    is_let_in_again(&w.seat);
+    let ledger = project_of(&w.seat).join(".rwv-owned-digests");
+    assert!(ledger.exists());
+    let (again, new) = ("was gone and is laid again", "from now on");
+    for (taken, told, other) in [(None, again, new), (Some(&ledger), new, again)] {
+        is_let_in_again(&w.seat);
+        taken.map(std::fs::remove_file).transpose().unwrap();
 
-    let read = said(&succeeded(rwv_at(&w.seat, &["status"])));
-    assert!(!shuts_out(&w.seat), "{read}");
-    let wrote = said(&succeeded(rwv_at(&w.seat, &["lock"])));
-    assert!(shuts_out(&w.seat), "{wrote}");
-    for told in [
-        "rwv 0.28.4 and earlier write nothing",
-        "To go back",
-        ".rwv-owned-digests",
-    ] {
-        assert!(wrote.contains(told), "{told}: {wrote}");
+        let read = said(&succeeded(rwv_at(&w.seat, &["status"])));
+        assert!(!shuts_out(&w.seat), "{read}");
+        let wrote = said(&succeeded(rwv_at(&w.seat, &["fetch"])));
+        assert!(shuts_out(&w.seat), "{wrote}");
+        assert!(wrote.contains(told) && !wrote.contains(other), "{wrote}");
+        let silent = said(&succeeded(rwv_at(&w.seat, &["fetch"])));
+        assert!(!silent.contains("0.28.4"), "{silent}");
     }
-    let again = said(&succeeded(rwv_at(&w.seat, &["lock"])));
-    assert!(!again.contains("0.28.4"), "{again}");
 }
 
 #[test]

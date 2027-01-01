@@ -71,6 +71,8 @@ rwv 0.28.4 and earlier write nothing in a workspace where this release has writt
 find . ../.workweaves -maxdepth 5 \( -name .rwv-op-lease -o -name .rwv-owned-digests \) -delete
 ```
 
-What is lost is rwv's own record of what it last wrote. The next `rwv doctor --migrate` then takes every uncommitted generated file and pin for yours.
+Don't use this release there afterwards: its next command that writes lays the file again, and the older one is shut out once more. What is lost is rwv's own record of what it last wrote: this release then takes every uncommitted generated file and pin for yours.
+
+The refusal of the older release prints a line with `abort --discard-unreadable-record`. It takes the file away in that workspace alone, and the older `rwv` writes there beside this one. Don't type it.
 
 These refusals bind only releases that make them; a release before them may rebuild or rewrite such state instead. Going back is safest in a weave the newer one has not run in: clone the project afresh with the older `rwv`. The one supported step to an older release is to the bridge a below-floor refusal of `rwv doctor --migrate` names, before the newer release has written to the weave: [Upgrade rwv](../../how-to/upgrade-rwv.md#4-below-the-floor) says how.

@@ -12,8 +12,10 @@ pub(crate) const FILE: &str = ".rwv-op-lease";
 /// They wrote a lease in schema 1, or in none.
 const SCHEMA: u64 = 2;
 
-/// Those releases print it after "rwv", as the release that wrote the lease.
-const WRITER: &str = "of a later release than 0.28.4, to which this weave was migrated,";
+/// Those releases print it between "rwv" and "wrote it", above the line that takes this
+/// file away.
+const WRITER: &str = "newer than 0.28.4, which keeps this weave now (use that rwv, and do NOT \
+                      type the line below: it would let this older rwv write here),";
 
 const WHAT: &str = "It keeps rwv 0.28.4 and earlier from writing in this workspace, where a \
                     newer rwv works. It is no lease of an operation.";
@@ -70,16 +72,21 @@ pub(crate) fn lay(workspace: &Path) -> anyhow::Result<bool> {
     }
 }
 
-/// [`lay`] it before a command writes in `workspace`, and say so where it was missing.
-pub(crate) fn lay_telling(workspace: &Path) -> anyhow::Result<()> {
-    if lay(workspace)? {
-        eprintln!(
-            "rwv: wrote {}: rwv 0.28.4 and earlier write nothing in this workspace from now \
-             on. To go back to such a release, delete that file and each \
-             projects/<project>/{} here",
-            path_in(workspace),
-            crate::owned_state::OWNED_DIGESTS_FILE,
-        );
+/// [`lay`] it before a command writes in `workspace`, and say so where it was missing:
+/// taken away where this release `has_written` there before, else new.
+pub(crate) fn lay_telling(workspace: &Path, has_written: bool) -> anyhow::Result<()> {
+    if !lay(workspace)? {
+        return Ok(());
+    }
+    let path = path_in(workspace);
+    match has_written {
+        true => eprintln!(
+            "rwv: {path}, which keeps rwv 0.28.4 and earlier from writing here, was gone and is \
+             laid again. If an older rwv wrote here meanwhile, check with `rwv doctor`"
+        ),
+        false => eprintln!(
+            "rwv: wrote {path}: rwv 0.28.4 and earlier are kept from writing here from now on"
+        ),
     }
     Ok(())
 }
