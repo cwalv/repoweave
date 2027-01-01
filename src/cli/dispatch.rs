@@ -769,6 +769,14 @@ fn continues(
     }
 }
 
+/// Whether `command` says what it would do and writes nothing.
+fn only_shows(command: Option<&Commands>) -> bool {
+    match command {
+        Some(Commands::Push { dry_run, .. }) => *dry_run,
+        _ => false,
+    }
+}
+
 /// Whether `command` commits the project repo. Each operation's own
 /// `--continue` is not counted: it concludes the operation that stopped.
 fn commits_project(command: Option<&Commands>) -> bool {
@@ -1256,7 +1264,9 @@ pub fn run() -> anyhow::Result<()> {
 
     let enclosing = crate::workspace::enclosing_root(origin_dir);
     if let Some(root) = &enclosing {
-        crate::open_entries::meet(root, !super::during_op::only_reads(&spelling))?;
+        let only_reads =
+            super::during_op::only_reads(&spelling) || only_shows(cli.command.as_ref());
+        crate::open_entries::meet(root, !only_reads)?;
     }
     super::during_op::refuse_where_held(
         views,
