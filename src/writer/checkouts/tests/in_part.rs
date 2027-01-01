@@ -676,6 +676,26 @@ mod tests {
         assert!(why.contains("couldn't fetch it: fatal"), "{why}");
     }
 
+    #[test]
+    fn for_a_move_that_is_only_asked_about_nothing_is_fetched() {
+        let (_dir, weave) = made();
+        let (at, to, told) = with_attributes(&weave);
+        lose(&at.0, &git(&at.0, &["rev-parse", "to:in/a"]));
+        let planner = |now: &Snapshot<'_>, draft: Draft<CommitId>| {
+            let why = now.why_not(&at, &|draft: &mut Draft<CommitId>| {
+                let (on, to) = (main_of_b(&weave), to.clone());
+                draft.brings(at.clone(), on, to, WriteBit::Writable, &[]);
+            });
+            assert_eq!(why, None);
+            Ok(Planned::Plan(draft))
+        };
+        let went = weave
+            .writer()
+            .write_planned(&planner, &weave.typed("write"));
+        assert!(matches!(went.this, Ok(Planned::Plan(None))), "{went:?}");
+        assert_eq!(fetches(&told), 0);
+    }
+
     /// Each with what the clone is set to, and what is said of it.
     const PROMISED_OTHERWISE: [(&[(&str, &str)], &str); 2] = [
         (
@@ -720,6 +740,8 @@ mod tests {
     fn a_clone_that_lacks_folders_is_told_so_and_the_line_has_them_fetched() {
         let (_dir, weave) = made();
         let (at, to, _) = with_attributes(&weave);
+        let all = "+refs/*:refs/remotes/origin/*";
+        git(&at.0, &["config", "remote.origin.fetch", all]);
         lose(&at.0, &git(&at.0, &["rev-parse", "to:in"]));
         let at_new = weave.dir.join("new");
         let makes = weave.writer().snapshot();

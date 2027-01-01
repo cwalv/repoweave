@@ -84,11 +84,10 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv workweave create` on another branch than before: where the clone's record of a deleted checkout in its place holds a stopped operation or does not read.
 - `rwv doctor --fix --forget-gone-workspace`: over a record locked with `git worktree lock`, one that does not read, and one with commits only a submodule of it has.
 - `rwv abort`, `rwv restore-point restore` and `rwv doctor --fix --set-aside-edited-drift`: over a repository of yours that stands where a file has to go.
-- `rwv restore-point restore`: in a partial clone, where a file that changes has contents that git never fetched. The refusal has the git command that fetches them.
 - `rwv restore-point restore`: over a file that git is told by hand to leave out of the checkout (`skip-worktree`, with no rule of a sparse checkout saying so), where you name it or the restore point is a set-aside. It was 0, with the file "left" and your edit not back. The refusal has the line that prints your version. A file outside a sparse checkout's part comes back.
 - `rwv restore-point restore`: over a path marked by `git add -N`, a submodule where the restore point has a file, an empty folder or one with ignored files where a file comes back, and in a repo without a commit. The other files come back by name, after `--`.
 - `rwv switch` and `rwv branch create`: before anything moves, where a new or ignored file is in a member's way. They stopped half-way, exit 1 too, with the project on the new branch and that member on the old one.
-- `rwv branch create`: over a member's sparse checkout where a new file of yours stands outside the folders you chose and the branch has one there, or where a submodule out there is at another commit on the branch. Over a partial clone that lacks the text of a file the branch changes.
+- `rwv branch create`: over a member's sparse checkout where a new file of yours stands outside the folders you chose and the branch has one there, or where a submodule out there is at another commit on the branch.
 
 **A command goes on where it stopped:**
 
@@ -625,6 +624,22 @@ commit takes the files outside your folders away, as `git switch` does there. On
 are as they were committed go: one you edited stays, or the command refuses and names it
 where the other commit has it changed, and a new file of yours stays too. To keep them all,
 run `git sparse-checkout disable` in that checkout first; run later, it brings them back.
+
+### Changed: what a partial clone lacks is fetched in one go, before anything is written
+
+A clone made with `git clone --filter=blob:none` has the contents of a file only once git
+needed them. `rwv workweave create` left it to git to fetch them as it wrote the files, one
+connection for each file: TIMES.
+
+Now `rwv` looks beforehand which contents are missing, says how many it fetches and for
+which repo, and fetches them at once. It keeps no other command waiting meanwhile, and
+writes only when all of them are there. Where they don't come, nothing is written in that
+repo, and the output has what git said and the command that fetches them.
+
+`rwv` fetches them from the one remote that the clone is set to get them from
+(`remote.<name>.promisor`); where two are set, it names both and leaves the repo as it is. A
+clone made with `--filter=tree:0` can lack folders too: those `rwv` doesn't fetch, and the
+output has the git command that does.
 
 ### Changed: `rwv workweave create` under its old name brings a deleted workweave back
 

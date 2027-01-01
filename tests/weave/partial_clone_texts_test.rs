@@ -262,21 +262,20 @@ fn what_another_command_set_while_texts_are_fetched_is_kept_by_a_setter() {
     let tip = git_in(weave.at(LIB), &["rev-parse", "origin/main"]);
     let pin = ["member", "pin", LIB, &tip, "--commit"];
     let first = weave.hanging(&pin);
-    succeed(
-        &["member", "set-role", APP, "reference", "--commit"],
-        weave.root(),
-    );
+    let set_role = ["member", "set-role", APP, "reference"];
+    succeed(&set_role, weave.root());
 
     let out = weave.goes_on(first);
 
     let said = describe(&out);
     assert!(out.status.success(), "{said}");
     let project = weave.at(PROJECT);
-    let manifest = git_in(&project, &["show", "HEAD:rwv.toml"]);
+    let manifest = std::fs::read_to_string(project.join("rwv.toml")).unwrap();
     assert!(manifest.contains("reference"), "{said}: {manifest}");
     let lock = git_in(&project, &["show", "HEAD:rwv.lock"]);
     assert!(lock.contains(&tip), "{said}: {lock}");
-    assert_eq!(git_in(&project, &["status", "--porcelain"]), "", "{said}");
+    let edited = git_in(&project, &["diff", "--name-only", "HEAD"]);
+    assert_eq!(edited, "rwv.toml", "{said}");
     assert_eq!(git_in(weave.at(LIB), &["rev-parse", "HEAD"]), tip, "{said}");
     assert_eq!(git_in(weave.at(LIB), &["status", "--porcelain"]), "");
 }
