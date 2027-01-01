@@ -1729,12 +1729,12 @@ mod tests {
             self.asked("name_each").name_each(at, paths)
         }
 
-        fn keep_as_it_stands(
+        fn name_as_it_stands(
             &self,
             at: &CheckoutAt,
             paths: &BTreeSet<TreePath>,
         ) -> Result<InTheMiddle, VcsError> {
-            self.asked("keep_as_it_stands").keep_as_it_stands(at, paths)
+            self.asked("name_as_it_stands").name_as_it_stands(at, paths)
         }
 
         fn keep_state(

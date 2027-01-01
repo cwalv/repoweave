@@ -126,7 +126,7 @@ impl Snapshot<'_> {
         moves: &BTreeSet<TreePath>,
         written: &BTreeSet<TreePath>,
     ) -> Result<Otherwise, Unread> {
-        let (stand, in_conflict) = self.kept_as_it_stands(keeps, at, written)?;
+        let (stand, in_conflict) = self.named_as_it_stands(keeps, at, written)?;
         let committed = self.has(store, from, &stand.keys().collect())?;
         let is_a_submodule = |of: &Option<Tracked>| of.as_ref().is_some_and(Tracked::is_submodule);
         let mut taken_up = stand;

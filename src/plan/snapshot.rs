@@ -868,15 +868,15 @@ impl<'w> Snapshot<'w> {
         changed.map_err(|e| unread::<Brings>(store, WhyUnread::CouldNotRead(format!("{e:#}"))))
     }
 
-    /// `paths`, and what is in conflict, as [`KeepsTexts::keep_as_it_stands`] has
+    /// `paths`, and what is in conflict, as [`KeepsTexts::name_as_it_stands`] has
     /// them. A plan that names one relies on it.
-    pub(super) fn kept_as_it_stands(
+    pub(super) fn named_as_it_stands(
         &self,
         keeps: &dyn KeepsTexts,
         at: &CheckoutAt,
         paths: &BTreeSet<TreePath>,
     ) -> Result<InTheMiddle, Unread> {
-        let kept = keeps.keep_as_it_stands(at, paths);
+        let kept = keeps.name_as_it_stands(at, paths);
         kept.map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(format!("{e:#}"))))
     }
 

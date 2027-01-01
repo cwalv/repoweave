@@ -111,7 +111,7 @@ impl KeepsTexts for GitVcs {
         }
     }
 
-    fn keep_as_it_stands(
+    fn name_as_it_stands(
         &self,
         at: &CheckoutAt,
         paths: &BTreeSet<TreePath>,
@@ -125,7 +125,7 @@ impl KeepsTexts for GitVcs {
             at.is_ok_and(|at| at.symlink_metadata().is_ok_and(|there| !there.is_dir()))
         };
         let there = paths.iter().filter(|path| is_a_file(path)).cloned();
-        let mut files = files_named(at, &there.collect(), Texts::Kept)?;
+        let mut files = files_named(at, &there.collect(), Texts::Named)?;
         let (mut stand, mut in_conflict) = InTheMiddle::default();
         for path in paths {
             let file = files.remove(&path);

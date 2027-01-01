@@ -100,8 +100,9 @@ pub trait KeepsTexts {
     ) -> Result<BTreeMap<TreePath, Stands>, VcsError>;
 
     /// How each of `paths` stands in the checkout at `at`, and whatever is in conflict
-    /// there, with the texts of their files kept. A folder is no file.
-    fn keep_as_it_stands(
+    /// there. No text of a file is kept, for the state they are in was before. A folder
+    /// is no file.
+    fn name_as_it_stands(
         &self,
         at: &CheckoutAt,
         paths: &BTreeSet<TreePath>,
