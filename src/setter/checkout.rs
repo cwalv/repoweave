@@ -15,9 +15,11 @@ use crate::vcs::{
     ReadsCheckouts, Recorded, Stands, Tracked, Upstream, Vcs, WriteBit,
 };
 use crate::views::Views;
-use crate::whose::change::{BranchAt, CheckoutAt, ConfigAt, LineAt, PathAt, RefAt, StoreAt};
+use crate::whose::change::{
+    BranchAt, CheckoutAt, ConfigAt, LineAt, PathAt, RefAt, RegionAt, StoreAt,
+};
 use crate::whose::facts::Unread;
-use crate::whose::Kept;
+use crate::whose::{Kept, Persons};
 use anyhow::Context;
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
@@ -545,26 +547,52 @@ fn generated_alone(what: &[Kept]) -> Option<Vec<String>> {
 /// from the commit.
 pub(crate) fn restore_point_of(
     draft: &mut Draft<Commit>,
-    keeps: &dyn KeepsTexts,
+    texts: &dyn KeepsTexts,
     (at, store): (&CheckoutAt, &StoreAt),
     seen: &CheckoutView,
     what: &[Kept],
 ) -> anyhow::Result<Option<BackupName>> {
     let generated = generated_alone(what);
+    // The VCS may be told not to look at one of them.
+    let writing = what.iter().filter_map(path_of).collect();
     let what = match &generated {
         Some(paths) => Keeps::Generated(seen, paths),
-        None => Keeps::Edits(seen),
+        None => Keeps::Before {
+            writing: &writing,
+            had: &Vec::from_iter(seen.on.commit()),
+        },
     };
-    let state = keeps.keep_state(at, what)?;
+    let state = texts.keep_state(at, what)?;
     Ok(state.map(|(name, commit)| {
-        let restore_point = RefAt::RestorePoint {
-            store: store.clone(),
-            name: name.clone(),
-            mark: None,
-        };
-        draft.moves(restore_point, Some(Commit::There(commit)));
+        keeps(draft, store, &name, commit);
         name
     }))
+}
+
+fn path_of(kept: &Kept) -> Option<TreePath> {
+    match kept {
+        Kept::GeneratedFile(at)
+        | Kept::Region(RegionAt { file: at, .. })
+        | Kept::Persons(Persons::Edit(at) | Persons::StagedText(at) | Persons::Ignored(at)) => {
+            Some(at.path.clone())
+        }
+        Kept::Persons(_) => None,
+    }
+}
+
+/// Have the draft make a restore point `name` of `commit`.
+pub(crate) fn keeps(
+    draft: &mut Draft<Commit>,
+    store: &StoreAt,
+    name: &BackupName,
+    commit: CommitId,
+) {
+    let restore_point = RefAt::RestorePoint {
+        store: store.clone(),
+        name: name.clone(),
+        mark: None,
+    };
+    draft.moves(restore_point, Some(Commit::There(commit)));
 }
 
 pub(crate) fn unread(it: Unread) -> anyhow::Error {

@@ -2607,33 +2607,17 @@ fn operation_lost_its_project_checkout(
 /// Merge baselines for a workweave: workspace roots whose lineage counts as
 /// "this work has landed". The recorded parent (the workspace the workweave
 /// was forked from, and the default land target) comes first when the
-/// marker is readable and the path still exists; then `landed_into`, the
-/// workspace the op deleting this workweave has just synced it into; the
-/// primary weave root is always included, last. With stacked workweaves a
+/// marker is readable and the path still exists; the primary weave root is
+/// always included, last. With stacked workweaves a
 /// child workweave's work lands in its parent workweave and may reach primary
-/// only after further land hops — checking primary alone would refuse
-/// every child retire. Each workspace is listed once, however it is spelled.
-fn merge_baselines(
-    workweave_dir: &Path,
-    ws_root: &CanonicalPath,
-    landed_into: Option<&CanonicalPath>,
-) -> Vec<PathBuf> {
-    let parent = WorkweaveMarker::read(workweave_dir)
-        .ok()
-        .flatten()
-        .map(|marker| marker.parent().clone())
-        .filter(|parent| parent.as_path().exists());
-    let mut baselines: Vec<CanonicalPath> = Vec::new();
-    for held in parent.into_iter().chain(landed_into.cloned()) {
-        if held != *ws_root && !baselines.contains(&held) {
-            baselines.push(held);
-        }
-    }
-    baselines.push(ws_root.clone());
-    baselines
-        .into_iter()
-        .map(CanonicalPath::into_path_buf)
-        .collect()
+/// only after further land hops. Each workspace is listed once, however it is
+/// spelled.
+fn merge_baselines(workweave_dir: &Path, ws_root: &CanonicalPath) -> Vec<PathBuf> {
+    let marker = WorkweaveMarker::read(workweave_dir).ok().flatten();
+    let parent = marker.map(|marker| marker.parent().clone());
+    let parent = parent.filter(|parent| parent.as_path().exists() && parent != ws_root);
+    let baselines = parent.into_iter().chain([ws_root.clone()]);
+    baselines.map(CanonicalPath::into_path_buf).collect()
 }
 
 /// Resolve the canonical store path that owns a workweave checkout, for the
@@ -2859,7 +2843,7 @@ impl WorkweaveCheckout {
         path: PathBuf,
         rel: &Path,
     ) -> Self {
-        let baselines = merge_baselines(workweave_dir, &CanonicalPath::of(primary_root), None);
+        let baselines = merge_baselines(workweave_dir, &CanonicalPath::of(primary_root));
         Self::new(vcs, views, store, path, workweave, &baselines, rel)
     }
 }
@@ -3703,7 +3687,7 @@ pub(crate) struct AtRoot {
 /// `copied` is what `create` noted of each copy, and one without a note is
 /// compared with its source alone. `beside` are the checkouts told as a
 /// member's though no manifest lists them. Nothing is judged by age, size or
-/// name. A file Finder writes again is left out.
+/// name.
 pub(crate) fn what_stands_at_root(
     workweave_dir: &Path,
     project: &ProjectName,
@@ -3800,7 +3784,8 @@ fn is_finders_own(at: &Path) -> bool {
 
 /// What `rel` below `root` is by `declared`, or, where only something below it
 /// is declared, what each entry in it is. What holds no file but links rwv
-/// surfaced is rwv's.
+/// surfaced is rwv's, and so is what nobody would miss: an empty folder, or the
+/// file Finder writes again.
 fn by_declaration(
     root: &Path,
     rel: &str,
@@ -3808,13 +3793,18 @@ fn by_declaration(
 ) -> anyhow::Result<Vec<AtRoot>> {
     let at = root.join(rel);
     let stands = metadata_at(&at)?;
-    let Some(stands) = stands.filter(|_| !is_finders_own(&at)) else {
+    let Some(stands) = stands else {
         return Ok(Vec::new());
     };
     let one = |entry| {
         let name = rel.to_owned();
         Ok(vec![AtRoot { name, entry }])
     };
+    let depth = Path::new(rel).components().count();
+    let is_above = declared.iter().any(|(path, _)| {
+        let same = path.components().zip(Path::new(rel).components());
+        same.filter(|(a, b)| a == b).count() == depth
+    });
     let link = std::fs::read_link(&at).ok();
     let found = declared.iter().find(|(path, _)| path == Path::new(rel));
     match (found, link) {
@@ -3834,18 +3824,14 @@ fn by_declaration(
         {
             return one(RootEntry::CopyAsMade);
         }
-        _ if holds_only_surfaced(root, rel) => return one(RootEntry::Rwvs),
+        _ if is_finders_own(&at) => return one(RootEntry::Rwvs),
+        (_, None) if !is_above && holds_only_surfaced(root, rel) => return one(RootEntry::Rwvs),
         (Some((_, Declared::CopyOf { .. })), _) => return one(RootEntry::CopyChanged),
         (_, Some(_)) if is_surfaced(root, rel) => return one(RootEntry::Rwvs),
         (_, Some(to)) => return one(RootEntry::PersonsLink { to }),
         (Some((_, Declared::Link(_))), None) => return one(RootEntry::Undeclared),
         (None, None) => {}
     }
-    let depth = Path::new(rel).components().count();
-    let is_above = declared.iter().any(|(path, _)| {
-        let same = path.components().zip(Path::new(rel).components());
-        same.filter(|(a, b)| a == b).count() == depth
-    });
     if !is_above || !stands.is_dir() {
         return one(RootEntry::Undeclared);
     }
@@ -3853,7 +3839,10 @@ fn by_declaration(
     for name in names_in(&at)? {
         found.extend(by_declaration(root, &format!("{rel}/{name}"), declared)?);
     }
-    Ok(found)
+    match found.is_empty() {
+        true => one(RootEntry::Rwvs),
+        false => Ok(found),
+    }
 }
 
 /// Whether all there is at `at` is what `digest` was made of.
@@ -4972,7 +4961,7 @@ mod tests {
             "precondition: the detoured spelling resolves to the primary"
         );
 
-        let baselines = merge_baselines(&workweave_dir, &CanonicalPath::of(&detoured), None);
+        let baselines = merge_baselines(&workweave_dir, &CanonicalPath::of(&detoured));
 
         assert_eq!(
             baselines,
@@ -4991,7 +4980,7 @@ mod tests {
         crate::symlink::create(tmp.path(), &link, crate::symlink::LinkTarget::Directory).unwrap();
         let symlinked = link.join(primary.file_name().unwrap());
 
-        let baselines = merge_baselines(&workweave_dir, &CanonicalPath::of(&symlinked), None);
+        let baselines = merge_baselines(&workweave_dir, &CanonicalPath::of(&symlinked));
 
         assert_eq!(
             baselines,
@@ -5002,39 +4991,12 @@ mod tests {
     }
 
     #[test]
-    fn merge_baselines_lists_a_retiring_op_s_target_once() {
-        let (tmp, primary, workweave_dir) = forked_from_primary();
-        let root = CanonicalPath::of(&primary);
-        assert_eq!(
-            merge_baselines(&workweave_dir, &root, Some(&root)),
-            merge_baselines(&workweave_dir, &root, None),
-            "a bare retire's target is the recorded parent, so it adds nothing"
-        );
-
-        let elsewhere = tmp.path().join("p2");
-        std::fs::create_dir_all(&elsewhere).unwrap();
-        let target = CanonicalPath::of(&elsewhere);
-        assert_eq!(
-            merge_baselines(&workweave_dir, &root, Some(&target)),
-            vec![target.as_path().to_path_buf(), root.as_path().to_path_buf()],
-        );
-
-        // Seen from a primary that is not the recorded parent, the parent is a
-        // baseline of its own; a target that is that parent is not a second one.
-        assert_eq!(
-            merge_baselines(&workweave_dir, &target, Some(&root)),
-            merge_baselines(&workweave_dir, &target, None),
-            "a target that is the recorded parent is listed once"
-        );
-    }
-
-    #[test]
     fn merge_baselines_keeps_a_parent_that_is_a_different_workspace() {
         let (tmp, _primary, workweave_dir) = forked_from_primary();
         let elsewhere = tmp.path().join("other");
         std::fs::create_dir_all(&elsewhere).unwrap();
 
-        let baselines = merge_baselines(&workweave_dir, &CanonicalPath::of(&elsewhere), None);
+        let baselines = merge_baselines(&workweave_dir, &CanonicalPath::of(&elsewhere));
 
         assert_eq!(
             baselines.len(),

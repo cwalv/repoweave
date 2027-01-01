@@ -432,7 +432,7 @@ impl<'a> Rule<'a> {
             mark: None,
         };
         if taken.kept.insert(at.clone()) {
-            draft.moves(at.clone(), Some(Commit::There(tip.clone())));
+            crate::setter::keeps(draft, &repo.store, &name, tip.clone());
         }
         Ok((at, name.to_string()))
     }

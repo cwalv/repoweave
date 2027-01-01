@@ -1724,12 +1724,6 @@ pub fn run() -> anyhow::Result<()> {
                         let ctx = workweave_context(origin_dir, project, binding)?;
                         let project = ctx.require_active_project_on_disk()?;
                         let named = WorkweaveName::spelled_in(project, name)?;
-                        let gone = crate::workweave_index::lookup_raw(
-                            ctx.primary_path(),
-                            project,
-                            &named,
-                        )?
-                        .filter(|recorded| recorded.as_path().symlink_metadata().is_err());
                         let deletion = crate::workweave::delete_workweave(
                             ctx.primary_path(),
                             project,
@@ -1744,15 +1738,6 @@ pub fn run() -> anyhow::Result<()> {
                                 unlanded: delete_remote_unlanded,
                             },
                         )?;
-                        if let Some(gone) = &gone {
-                            for line in check::release_holds_of_gone(
-                                views,
-                                ctx.primary_path(),
-                                gone.as_path(),
-                            )? {
-                                eprintln!("rwv workweave delete: {line}");
-                            }
-                        }
                         crate::workweave::report_deletion(
                             &deletion,
                             project,

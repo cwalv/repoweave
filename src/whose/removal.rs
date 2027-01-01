@@ -1401,7 +1401,7 @@ mod tests {
         let checkouts: Vec<PathBuf> = plan.checkouts.iter().map(|c| c.at.0.clone()).collect();
         let places = [ADDED, LIB, "projects/app"].map(|place| two.feat().join(place));
         assert_eq!(checkouts, places);
-        assert!(plan.entries.contains_key(&"scratch".to_owned()));
+        assert!(plan.entries.contains_key("scratch"));
         let into = |of: &str, target: &str| (of.to_owned(), vec![RawRefName::new(target)]);
         let expected = [
             into("projects/app", "main"),
@@ -1519,7 +1519,7 @@ mod tests {
             let inside = &facts.inside.of(&folder).unwrap().0;
             inside.keys().map(|at| at.0.clone()).collect::<Vec<_>>()
         };
-        assert!(plan.entries.contains_key(&"scratch".to_owned()));
+        assert!(plan.entries.contains_key("scratch"));
         assert_eq!(told("scratch"), [clones[0].clone()]);
         for (name, at) in [("clone", &clones[1]), ("theirs", &theirs)] {
             let name = format!("github/acme/{name}");

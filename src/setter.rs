@@ -42,7 +42,7 @@ use crate::writer::{Ended, NotWritten, Typed, Writer};
 pub(crate) use adopted::adopts;
 use anyhow::Context;
 use authored::Authored;
-pub(crate) use checkout::{leads_to, restore_point_of, takes_in_from, unread};
+pub(crate) use checkout::{keeps, leads_to, restore_point_of, takes_in_from, unread};
 use checkout::{Comes, InEach, ProjectAt, Texts, Turn};
 use ledger::LedgerHeld;
 use lock::BrokenLock;

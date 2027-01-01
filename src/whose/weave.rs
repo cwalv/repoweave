@@ -809,7 +809,9 @@ pub(super) mod tests {
         write(&feat, "out/kept", "kept\n");
         write(&feat, "todo", "todo\n");
         write(&feat, ".DS_Store", "");
+        std::fs::create_dir_all(feat.join("github/empty/deep")).unwrap();
         let expected = [
+            (".DS_Store", RootEntry::Rwvs),
             (".env", RootEntry::CopyAsMade),
             (".rwv-workweave", RootEntry::Rwvs),
             (
@@ -825,6 +827,7 @@ pub(super) mod tests {
                 },
             ),
             (LIB, RootEntry::Rwvs),
+            ("github/empty", RootEntry::Rwvs),
             ("mine", RootEntry::PersonsLink { to: elsewhere }),
             ("notes", RootEntry::CopyChanged),
             ("out/kept", RootEntry::Undeclared),

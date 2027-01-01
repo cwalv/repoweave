@@ -7,10 +7,10 @@ use crate::plan::linked::Going;
 use crate::plan::records::GoingRecord;
 use crate::plan::snapshot::{said as said_unread, Snapshot};
 use crate::plan::{clones::GoingWhole, Bytes, Commit, Content, Draft, FileAt, Left};
-use crate::setter::restore_point_of;
+use crate::setter::{keeps, restore_point_of};
 use crate::state_file::OwnFile;
-use crate::vcs::{Backup, BackupName, BackupSource, CommitId, HeldBy, Keeps};
-use crate::whose::change::{EntryAt, RecordAt, RefAt, Thing};
+use crate::vcs::{Backup, BackupName, BackupSource, CommitId, HeldBy};
+use crate::whose::change::{EntryAt, RecordAt, Thing};
 use crate::whose::facts::{Facts, GoneRecord, RootEntry, Unread};
 use crate::whose::{Kept, Noted, Persons};
 use crate::workspace::WorkweaveMarker;
@@ -94,9 +94,8 @@ struct Takes<'r> {
     /// Each made out of this one, with what it's made out of from now on.
     children: Vec<(crate::manifest::WorkweaveId, PathBuf, PathBuf)>,
     branches: Option<(Rule<'r>, Taken)>,
-    lost_operation: Option<crate::op_state::OwnerRecord>,
     /// The restore points that the draft has by now.
-    kept: BTreeSet<RefAt>,
+    kept: BTreeSet<BackupName>,
 }
 
 /// What a clone has of a checkout whose folder is gone, and the restore points it had
@@ -119,7 +118,7 @@ struct Seen {
     all: Judged,
     there: There,
     feature: Option<(BranchName, BranchName)>,
-    lost_operation: Option<crate::op_state::OwnerRecord>,
+    lost_operation: bool,
 }
 
 enum ThereAt {
@@ -138,36 +137,6 @@ fn unread(why: Unread) -> anyhow::Error {
 
 fn stands_at(at: &Path) -> bool {
     at.symlink_metadata().is_ok()
-}
-
-/// Whether nothing is in the folder or the file at `at` that a person would miss: what
-/// is told of a root leaves it out.
-fn holds_nothing(at: &Path) -> bool {
-    if is_finders_own(at) {
-        return true;
-    }
-    let is_folder = at.symlink_metadata().is_ok_and(|meta| meta.is_dir());
-    let entries = std::fs::read_dir(at).ok().filter(|_| is_folder);
-    entries.is_some_and(|mut entries| {
-        entries.all(|entry| entry.is_ok_and(|entry| holds_nothing(&entry.path())))
-    })
-}
-
-/// What in the folder `root` is none of `known`, holds none of them and is in none.
-fn beside(root: &Path, known: &BTreeSet<PathBuf>) -> anyhow::Result<Vec<PathBuf>> {
-    let mut found = Vec::new();
-    for name in names_in(root)? {
-        let at = root.join(name);
-        if known.contains(&at) {
-            continue;
-        }
-        match known.iter().any(|known| known.starts_with(&at)) {
-            true if at.is_dir() => found.extend(beside(&at, known)?),
-            true => {}
-            false => found.push(at),
-        }
-    }
-    Ok(found)
 }
 
 impl<'r> Run<'r> {
@@ -264,7 +233,7 @@ impl<'r> Run<'r> {
         let plan = Removal::planned(views, &asked)?;
         let facts = plan.facts(views, &asked);
         self.answered.may_wait.set(false);
-        let judged = self.judged(plan, facts, lost_operation.is_some());
+        let judged = self.judged(plan, facts, lost_operation);
         self.goes.refuse_held(&judged)?;
         if let Some(feature) = feature {
             let rule = self.rule(feature, &judged.plan)?;
@@ -341,7 +310,7 @@ impl<'r> Run<'r> {
         let there = self.asks(asking, &plan, &asked.tool_outputs())?;
         let facts = plan.facts(views, &asked);
         Ok(Seen {
-            all: self.judged(plan, facts, lost_operation.is_some()),
+            all: self.judged(plan, facts, lost_operation),
             there,
             feature,
             lost_operation,
@@ -391,14 +360,13 @@ impl<'r> Run<'r> {
             );
         }
         let is_missing = |goes: &CheckoutGoes| !stands_at(&goes.at.0);
-        if lost_operation.is_some() && judged.plan.checkouts.iter().any(is_missing) {
+        if lost_operation && judged.plan.checkouts.iter().any(is_missing) {
             takes.of_all.push(
                 "the record of a missing folder went unasked, as this ends the operation that \
                  stood here, too"
                     .to_owned(),
             );
         }
-        takes.lost_operation = lost_operation;
         for (checkout, there) in judged.plan.checkouts.iter().zip(there.checkouts) {
             let there = there.map_err(unread)?;
             self.takes_checkout(draft, &judged, checkout, there, &mut takes)?;
@@ -421,13 +389,13 @@ impl<'r> Run<'r> {
 
     /// An operation that is open in it is refused whatever is let go, except one whose
     /// project checkout is gone: `abort` can't restore that, so this ends it.
-    fn lost_operation(&self, stands: bool) -> anyhow::Result<Option<crate::op_state::OwnerRecord>> {
+    fn lost_operation(&self, stands: bool) -> anyhow::Result<bool> {
         let dir = self.goes.dir;
         if !(stands && matches!(self.goes.landing, Landing::None)) {
-            return Ok(None);
+            return Ok(false);
         }
-        let lost = operation_lost_its_project_checkout(dir)?;
-        if lost.is_none() {
+        let lost = operation_lost_its_project_checkout(dir)?.is_some();
+        if !lost {
             crate::op_state::check_no_op_in_progress(&[dir])?;
         }
         Ok(lost)
@@ -459,21 +427,15 @@ impl<'r> Run<'r> {
             _ => None,
         });
         let going: Vec<&Going> = going.collect();
-        let mut known: BTreeSet<PathBuf> = plan
-            .checkouts
-            .iter()
-            .map(|goes| goes.at.0.clone())
-            .collect();
         let root = RootAt(dir.to_path_buf());
         let mut entries = Vec::new();
         for (name, entry) in &plan.entries {
             let at = dir.join(crate::path_spelling::native_relative(name));
             // A checkout goes as one, and what is above one goes with the last in it.
             let mut checkouts = plan.checkouts.iter();
-            if checkouts.any(|goes| goes.at.0.starts_with(&at)) {
+            if checkouts.any(|goes| goes.at.0.strip_prefix(&at).is_ok()) {
                 continue;
             }
-            known.insert(at.clone());
             let held_by = match entry {
                 RootEntry::Disposable | RootEntry::ToolOutput => HeldBy::Repositories,
                 _ => HeldBy::AnythingInIt,
@@ -484,16 +446,6 @@ impl<'r> Run<'r> {
             };
             let there = self.asks_entry(asking, &entry, &at, held_by, (outputs, &going));
             entries.push((entry, there));
-        }
-        for at in beside(dir, &known)? {
-            if holds_nothing(&at) {
-                let entry = EntryAt {
-                    root: root.clone(),
-                    name: said::below(dir, &at),
-                };
-                let there = asking.entry_that_goes(&entry, HeldBy::AnythingInIt);
-                entries.push((entry, there.map(Entry::Whole)));
-            }
         }
         Ok(There { checkouts, entries })
     }
@@ -588,31 +540,8 @@ impl<'r> Run<'r> {
     ) -> anyhow::Result<BackupName> {
         let at = &checkout.at;
         let keeps = crate::git::kept_texts();
-        let of_a_persons = edits.iter().filter_map(|kept| match kept {
-            Kept::Persons(Persons::Edit(at) | Persons::StagedText(at)) => Some(at.path.clone()),
-            Kept::Region(at) => Some(at.file.path.clone()),
-            _ => None,
-        });
-        let writing: BTreeSet<_> = of_a_persons.collect();
         let seen = self.goes.views.checkout(self.vcs.as_ref(), &at.0)?;
-        let name = match writing.is_empty() {
-            true => restore_point_of(draft, keeps, (at, &checkout.of), &seen, edits)?,
-            // The VCS may be told not to look at one of them.
-            false => {
-                let (writing, had) = (&writing, &Vec::from_iter(seen.on.commit())[..]);
-                let state = keeps.keep_state(at, Keeps::Before { writing, had })?;
-                state.map(|(name, commit)| {
-                    let store = checkout.of.clone();
-                    let restore_point = RefAt::RestorePoint {
-                        store,
-                        name: name.clone(),
-                        mark: None,
-                    };
-                    draft.moves(restore_point, Some(Commit::There(commit)));
-                    name
-                })
-            }
-        };
+        let name = restore_point_of(draft, keeps, (at, &checkout.of), &seen, edits)?;
         name.with_context(|| {
             format!(
                 "{}: no restore point takes in {}, so nothing was removed",
@@ -627,17 +556,12 @@ impl<'r> Run<'r> {
         draft: &mut Draft<Commit>,
         checkout: &CheckoutGoes,
         commit: &CommitId,
-        kept: &mut BTreeSet<RefAt>,
+        kept: &mut BTreeSet<BackupName>,
     ) -> anyhow::Result<BackupName> {
         let store = self.vcs.open_store(&checkout.at.0)?;
         let name = store.name_kept_as(&BackupSource::DetachedHead, commit, None)?;
-        let restore_point = RefAt::RestorePoint {
-            store: checkout.of.clone(),
-            name: name.clone(),
-            mark: None,
-        };
-        if kept.insert(restore_point.clone()) {
-            draft.moves(restore_point, Some(Commit::There(commit.clone())));
+        if kept.insert(name.clone()) {
+            keeps(draft, &checkout.of, &name, commit.clone());
         }
         Ok(name)
     }
@@ -820,7 +744,7 @@ impl<'r> Run<'r> {
                 parent.display()
             );
         }
-        self.lets_go_elsewhere(takes.lost_operation.as_ref())?;
+        self.lets_go_elsewhere()?;
         self.forgets_what_was_cut_short()?;
         let rule = match takes.branches {
             Some((rule, taken)) => Some(rule.ends(goes.views, taken, ended.as_ref())?),
@@ -929,23 +853,15 @@ impl<'r> Run<'r> {
         Ok(())
     }
 
-    /// End the claims and leases of a workweave that is gone, which no plan holds.
-    fn lets_go_elsewhere(
-        &self,
-        lost_operation: Option<&crate::op_state::OwnerRecord>,
-    ) -> anyhow::Result<()> {
+    /// End the claims and leases of a workweave that is gone, which no plan holds. A
+    /// landing ends its own.
+    fn lets_go_elsewhere(&self) -> anyhow::Result<()> {
         let goes = self.goes;
-        if let Some(record) = lost_operation {
-            release_leases_of(record, goes.dir);
-        }
         if let Landing::None = goes.landing {
             crate::test_pause::point("workweave-delete-folder-removed");
-            crate::landing_claim::LandingClaim::release_owned_by(
-                self.vcs.as_ref(),
-                goes.views,
-                &project_dir(goes.primary, goes.project),
-                goes.dir,
-            )?;
+            for line in crate::check::release_holds_of_gone(goes.views, goes.primary, goes.dir)? {
+                eprintln!("rwv workweave delete: {line}");
+            }
         }
         Ok(())
     }
@@ -990,20 +906,5 @@ impl Goes<'_> {
             holds,
             back: back.replace("<commit>", commit.as_str()),
         }
-    }
-}
-
-/// End the leases of an operation whose record goes with its workweave.
-fn release_leases_of(record: &crate::op_state::OwnerRecord, owner: &Path) {
-    let target = record
-        .target
-        .iter()
-        .map(|target| target.as_path().to_path_buf());
-    let in_place = record
-        .take_in
-        .iter()
-        .flat_map(crate::op_state::TakeInRecord::in_place_workspaces);
-    for leased in target.chain(in_place) {
-        crate::op_state::clear_lease_owned_by(&leased, owner);
     }
 }
