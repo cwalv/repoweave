@@ -10,7 +10,7 @@ use crate::vcs::{
     WriteBit,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt, Thing};
-use crate::whose::facts::{Folder, Stands, Unread};
+use crate::whose::facts::{Folder, PathTexts, Stands, Unread};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -386,21 +386,25 @@ pub(crate) fn own_in(
     if state.stopped.is_some() {
         return Ok(Some("an operation of git's is stopped in it".to_owned()));
     }
-    if let Some(path) = untouched.every_difference(at, files_at)?.keys().next() {
+    let differs = |at: &CheckoutAt, files_at| {
+        let mut all = untouched.every_difference(at, files_at)?.into_iter();
+        let of_somebody = all.find(|(_, texts)| *texts != PathTexts::Sparse);
+        Ok::<_, VcsError>(of_somebody.map(|(path, _)| path))
+    };
+    if let Some(path) = differs(at, files_at)? {
         return Ok(Some(format!(
             "somebody has {path} in it as no commit has it"
         )));
     }
     let inside = untouched.repositories_inside(&Folder(at.0.clone()), false)?;
     for (at, inside) in inside.0 {
-        let has_edits = || Ok::<_, VcsError>(!untouched.every_difference(&at, None)?.is_empty());
         let is_worked_in = matches!(inside.work, crate::whose::facts::WorkInside::Possible);
         let is_its_own = !inside.submodule
             || !matches!(
                 untouched.checkout_state(&at, None)?.0.stands,
                 Stands::Linked { .. } | Stands::HomeOf { .. }
             );
-        if is_its_own || is_worked_in || has_edits()? {
+        if is_its_own || is_worked_in || differs(&at, None)?.is_some() {
             return Ok(Some(format!("somebody works in {at}")));
         }
     }
