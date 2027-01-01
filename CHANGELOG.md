@@ -466,6 +466,10 @@ yours runs in that folder, so one that prints or checks its path sees another th
 - A tool that fails is named with what the commit has: "the commit has the old Cargo.lock",
   or no such file. The exit status stays 0. Where it said `(exit status: 101)` it says `:
   cargo ended with exit status: 101`.
+- A lock file that a tool wrote before it failed stays in the file, uncommitted, and the
+  output names it: a new `uv.lock`, say, where `uv` had settled the versions and then
+  couldn't build a package. It went into the commit. This holds for `rwv member add`,
+  `remove` and the others that run a tool as well.
 - A `pnpm-lock.yaml` that `pnpm` changed goes into the commit, as the other tools' lock
   files did. It was left uncommitted unless it was new.
 - A lock file you had changed stays out of the commit as before, and the output now has the
@@ -813,6 +817,10 @@ An edit, a new file or a commit of your own in a submodule kept its whole member
 was, though the move changes only the commit the member records for it. Now the member moves
 and the submodule stays where it is. The output names it, and warns that until it is moved
 `git commit --all` in the member records the commit the submodule stands on.
+
+In a workweave, `rwv update` fills an empty submodule of the member's clone in the primary
+only where the workweave's own checkout of that member has submodules. It filled one there
+in any case; `rwv update` in the primary does it still.
 
 ### Changed: `rwv update --remote` no longer stops half-way over an edit
 
