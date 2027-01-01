@@ -118,10 +118,10 @@ nothing could be landed into. Then, under an op record:
    beforehand and does not stop the landing: the landing is done, the workweave is
    **left**, with what holds it and the `rwv workweave delete` line that goes on,
    and the exit status is 3. What you save in a checkout while the removal runs
-   stops it with nothing removed (`changed-since-judged`, exit status 1): `rwv
-   land --continue` goes on from what stands there, and `rwv abort` takes the
-   landing back. Saved in the place of a checkout that is gone by then, it stays
-   and is named, and the exit status is 3. Generated output a
+   stops it with nothing removed and the exit status 1: `rwv land --continue`
+   goes on from what stands there, and `rwv abort` takes the landing back. Saved
+   in the place of a checkout that is gone by then, it stays and is named, and the
+   exit status is 3. Generated output a
    repo should never hold goes in that repo's `.gitignore`.
 
 Before anything is judged, `rwv land` reads the checked-out branch's record,
