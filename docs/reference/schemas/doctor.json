@@ -3847,32 +3847,7 @@
           "additionalProperties": false
         },
         {
-          "description": "A registered workweave whose project checkout is gone, as a `rwv workweave delete` or retiring landing cut short after removing its checkouts leaves it. `--fix` runs the delete, which refuses where anything unlanded is at stake.",
-          "type": "object",
-          "required": [
-            "unfinished-delete"
-          ],
-          "properties": {
-            "unfinished-delete": {
-              "type": "object",
-              "required": [
-                "project",
-                "workweave_name"
-              ],
-              "properties": {
-                "project": {
-                  "type": "string"
-                },
-                "workweave_name": {
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "additionalProperties": false
-        },
-        {
-          "description": "A registered workweave whose project checkout is gone, no delete begun. Auto-fixable.",
+          "description": "A registered workweave whose project checkout is gone. Auto-fixable.",
           "type": "object",
           "required": [
             "project-checkout-gone"

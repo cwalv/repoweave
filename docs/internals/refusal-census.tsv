@@ -339,7 +339,7 @@ src/setter.rs	(untokened:environment-passthrough)	-	2
 src/setter.rs	(untokened:internal-invariant)	-	1
 src/setter/adopted.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	1
 src/setter/checkout.rs	(untokened:environment-passthrough)	-	2
-src/setter/checkout.rs	(untokened:owed)	-	1
+src/setter/checkout.rs	(untokened:owed)	-	2
 src/setter/checkout.rs	repo-without-commits	tests/weave/init_test.rs	1
 src/setter/pin.rs	(untokened:owed)	-	1
 src/setter/pin.rs	name no-such-branch	tests/scenario/scenario_harness_test/scenarios.rs	1
