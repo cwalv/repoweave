@@ -965,6 +965,7 @@ pub fn activate_aligning(
     let root = ctx.primary_path();
     crate::shared_members::refuse_edits(views, root, project)?;
     crate::update::align_for_activation(&WorkspaceContext::resolve_for_project(root, project)?)?;
+    let views = &crate::views::Views::new();
     crate::shared_members::refuse_for_activation(views, root, project)?;
     present(project, primary, opts)
 }

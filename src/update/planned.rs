@@ -34,25 +34,20 @@ pub(crate) struct Updating<'a> {
     pub(crate) has_submodules_follow: bool,
 }
 
-/// What the files have that the plan is made from.
-struct Recorded {
-    manifest: Manifest,
-    lock: Option<LockFile>,
-}
-
-impl Recorded {
-    fn read(vcs: &dyn Vcs, views: &Views, dir: &Path) -> anyhow::Result<Self> {
-        let has_a_commit = views.on(vcs, dir)?.commit().is_some();
-        let (manifest, lock) = match has_a_commit {
-            true => crate::switch::project_files(vcs, views, dir, &views.head(vcs, dir)?)?,
-            false => (
-                Manifest::from_path(&dir.join(Manifest::FILE_NAME)),
-                crate::lock::read_old_lock(dir)?,
-            ),
-        };
-        let manifest = manifest?;
-        Ok(Self { manifest, lock })
-    }
+/// What `rwv.toml` and `rwv.lock` have in the checkout of the project at `dir`.
+fn project_files(
+    vcs: &dyn Vcs,
+    views: &Views,
+    dir: &Path,
+) -> anyhow::Result<(Manifest, Option<LockFile>)> {
+    let (manifest, lock) = match views.on(vcs, dir)?.commit() {
+        Some(_) => crate::switch::project_files(vcs, views, dir, &views.head(vcs, dir)?)?,
+        None => {
+            let manifest = Manifest::from_path(&dir.join(Manifest::FILE_NAME));
+            (manifest, crate::lock::read_old_lock(dir)?)
+        }
+    };
+    Ok((manifest?, lock))
 }
 
 /// What came before the plan.
@@ -168,10 +163,10 @@ impl Updating<'_> {
             let at = root.join(member.as_path());
             !at.exists() || crate::workweave::is_dangling_link(&at)
         };
-        let of = Recorded::read(moving.vcs, views, moving.dir)?;
-        let lock = of.lock.as_ref();
-        super::warns_of_orphans(self.verb, &of.manifest, lock);
-        let absent = of.manifest.iter_entries();
+        let (manifest, lock) = project_files(moving.vcs, views, moving.dir)?;
+        let lock = lock.as_ref();
+        super::warns_of_orphans(self.verb, &manifest, lock);
+        let absent = manifest.iter_entries();
         let absent: Vec<_> = absent
             .filter(|(member, entry)| self.covers(member, entry.role) && is_absent(member))
             .collect();
@@ -227,8 +222,9 @@ impl Updating<'_> {
         crate::settle::settle(vcs, &place, role).map(drop)
     }
 
-    /// The checkout of a member whose folder is gone, or whose link leads nowhere, as
-    /// its clone's record has it. Where that is of no use the plan makes a new one.
+    /// Bring back the checkout of a member whose folder is gone, or whose link leads
+    /// nowhere, by what its clone still has of it. Where that is nothing the plan makes
+    /// a new one, `false`.
     fn comes_back(
         &self,
         moving: &Moves<'_>,
@@ -242,37 +238,26 @@ impl Updating<'_> {
         let (root, primary) = (ctx.active_path(), ctx.primary_path());
         let [at, clone] = [root, primary].map(|root| root.join(member.as_path()));
         let (vcs, views) = (vcs_for(entry.vcs_type), &Views::new());
-        let (vcs, of) = (vcs.as_ref(), (primary, project));
+        let vcs = vcs.as_ref();
         if crate::workweave::stand_in(vcs, views, &at, &clone).is_some() {
             return Ok(false);
         }
-        let mut made = crate::workweave::comes_back(vcs, views, of, member, &clone, &at)?;
-        if made.is_none() && at.exists() {
-            let pin = lock.and_then(|lock| lock.get_entry(member));
-            let start = match pin {
-                Some(pin) => pin.version.clone(),
-                None => views.head(vcs, &clone)?.id().clone(),
-            };
-            let (role, recurse) = (entry.role, entry.recurse_submodules);
-            let name = name.require(dir.as_path(), project)?;
-            made = Some(crate::workweave::materialize_member(
-                vcs,
-                views,
-                primary,
-                root,
-                project,
-                name,
-                member,
-                role,
-                recurse,
-                start.as_str(),
-                None,
-            )?);
+        let has_record = views.store(vcs, &clone)?.registration(&at).is_some();
+        if !has_record && !at.exists() {
+            return Ok(false);
         }
-        if let Some(made) = &made {
-            tells_made(self.verb, member, made, made.files);
-        }
-        Ok(made.is_some())
+        let pin = lock.and_then(|lock| lock.get_entry(member));
+        let start = match pin {
+            Some(pin) => pin.version.clone(),
+            None => views.head(vcs, &clone)?.id().clone(),
+        };
+        let (role, recurse, start) = (entry.role, entry.recurse_submodules, start.as_str());
+        let name = name.require(dir.as_path(), project)?;
+        let made = crate::workweave::materialize_member(
+            vcs, views, primary, root, project, name, member, role, recurse, start, None,
+        )?;
+        tells_made(self.verb, member, &made, made.files);
+        Ok(true)
     }
 
     fn updates(
@@ -286,7 +271,7 @@ impl Updating<'_> {
         moving.asks(asking, views)?;
         let aligner = self.aligner(moving, views)?;
         let of_project = moving.stays_on_its_branch(views)?;
-        let Recorded { manifest, lock } = Recorded::read(moving.vcs, views, moving.dir)?;
+        let (manifest, lock) = project_files(moving.vcs, views, moving.dir)?;
         let record = aligner.record.clone();
         let onto = Onto {
             of_project,

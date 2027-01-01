@@ -1142,9 +1142,22 @@ pub(crate) fn materialize_member(
             branch,
         })
     };
-    let of = (primary_root, project);
-    if let Some(back) = comes_back(vcs, views, of, repo_path, &canonical, &dest)? {
-        return made(back.at, None, back.relink, back.branch);
+    if in_place || dest.symlink_metadata().is_err() {
+        let recorded = crate::vcs::RegistrationRepair::Reattach { checkout: &dest };
+        let reattached = views.repair_registrations(vcs, &canonical, recorded);
+        if reattached.with_context(|| format!("cannot relink {repo_path}"))?
+            == crate::vcs::Repaired::Done
+        {
+            let branch = views.on(vcs, &dest)?.branch().cloned();
+            return made(views.head(vcs, &dest)?, None, Relink::Repaired, branch);
+        }
+    }
+    if !in_place {
+        let records = Records::of(vcs, views, primary_root, project);
+        let kept = records.let_go(&canonical, &dest);
+        for line in kept.with_context(|| repo_path.to_string())? {
+            eprintln!("rwv: {line}");
+        }
     }
 
     let resolve_start = || -> anyhow::Result<ResolvedRevisionId> {
@@ -1200,42 +1213,6 @@ pub(crate) fn materialize_member(
         files
     };
     made(at, files, relink, Some(raw))
-}
-
-/// Bring the checkout of `repo_path` at `dest` back as the record has it that the
-/// `canonical` clone keeps of it. A record that doesn't bring it back is dropped where
-/// its folder is gone too, what only it holds kept in restore points, unless it stays.
-pub(crate) fn comes_back(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    (primary_root, project): (&Path, &ProjectName),
-    repo_path: &RepoPath,
-    canonical: &Path,
-    dest: &Path,
-) -> anyhow::Result<Option<Materialized>> {
-    let in_place = is_dangling_link(dest);
-    if in_place || dest.symlink_metadata().is_err() {
-        let recorded = crate::vcs::RegistrationRepair::Reattach { checkout: dest };
-        let reattached = views.repair_registrations(vcs, canonical, recorded);
-        if reattached.with_context(|| format!("cannot relink {repo_path}"))?
-            == crate::vcs::Repaired::Done
-        {
-            return Ok(Some(Materialized {
-                at: views.head(vcs, dest)?,
-                files: None,
-                relink: Relink::Repaired,
-                branch: views.on(vcs, dest)?.branch().cloned(),
-            }));
-        }
-    }
-    if !in_place {
-        let records = Records::of(vcs, views, primary_root, project);
-        let kept = records.let_go(canonical, dest);
-        for line in kept.with_context(|| repo_path.to_string())? {
-            eprintln!("rwv: {line}");
-        }
-    }
-    Ok(None)
 }
 
 /// Register the files standing at `dest` as a worktree on `branch`: attached

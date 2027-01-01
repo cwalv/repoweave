@@ -472,7 +472,7 @@ impl Moves<'_> {
             let lacking = Lacks::planned(&views, aligner, (path, entry), (clone, dir), lock)?;
             one.lacks = lacked(&lacking.plan.pin);
             one.is = match lacking.held() {
-                Some(why) => Is::Staying(Stay::without(path, why)),
+                Some(why) => Is::Staying(Stay::without(path, why.clone())),
                 None => Is::Lacking(Box::new((views, lacking))),
             };
             return Ok(one);

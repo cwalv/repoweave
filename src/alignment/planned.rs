@@ -1,6 +1,6 @@
 //! A member's checkout put where it belongs, in the plan of the verb that has it so.
 
-use super::{find_e, Aligner, Found, Member, Pin, Plan, Target};
+use super::{Aligner, Found, Member, Pin, Plan, Target};
 use crate::diagnosis::{fact_text, Fact, Judged, Report, State};
 use crate::git::kept_texts;
 use crate::manifest::{LockFile, ProjectName, RepoEntry, RepoPath, Role, SubmoduleRecursion};
@@ -308,7 +308,10 @@ impl Stands {
         };
         let to = Aligner::destination(views, member, plan)?;
         let to = to.as_ref().map(|to| to.id());
-        let on = to.and_then(|to| put_on(draft, &store, plan, to));
+        let on = to.and_then(|to| put_on(&store, plan, to));
+        if on.is_some() {
+            sets_upstream(draft, &store, plan);
+        }
         let is_aligned = aligner.is_aligned(views, member, plan)?;
         let stays = is_aligned && !goes_forward(plan);
         let (Some(to), Some(on), false) = (to, on, stays) else {
@@ -356,8 +359,9 @@ pub(crate) struct Lacks {
     place: PathBuf,
     vcs: Box<dyn Vcs>,
     pub(crate) plan: Plan,
-    /// Where its declared branch is, by the last fetch where one brought it.
-    declared: Option<ResolvedRevisionId>,
+    store: StoreAt,
+    /// Where it comes to be, or why it can be nowhere.
+    on: Result<(ResolvedRevisionId, PutOn), String>,
 }
 
 impl Lacks {
@@ -369,41 +373,62 @@ impl Lacks {
         (clone, place): (PathBuf, PathBuf),
         lock: Option<&LockFile>,
     ) -> anyhow::Result<Self> {
-        let vcs = vcs_for(entry.vcs_type);
+        let boxed = vcs_for(entry.vcs_type);
+        let vcs = boxed.as_ref();
         let member = Member {
             path,
             entry,
             dir: &clone,
-            vcs: vcs.as_ref(),
+            vcs,
         };
         let plan = aligner.plan_at(views, &member, lock, &place)?;
         aligner.refuse_claimed(views, &member, &plan)?;
         let (wanted, is_declared) = aligner.wanted(entry.role, entry);
         if !is_declared {
             let wanted = EphemeralRefName::chosen(wanted.as_str());
-            crate::workweave::refuse_names_below(vcs.as_ref(), views, &clone, &wanted)?;
+            crate::workweave::refuse_names_below(vcs, views, &clone, &wanted)?;
         }
-        let branch = RawRefName::new(entry.branch.local_counterpart().as_str());
-        let remote = crate::url_remote::present(vcs.as_ref(), views, &clone, &entry.url)?;
-        let store = views.store(vcs.as_ref(), &clone)?;
-        let fetched = remote.and_then(|remote| store.on_remote(&remote, &branch));
-        let declared = match fetched {
-            Some(tip) => Some(tip),
-            None => match find_e(vcs.as_ref(), views, &clone, entry, &branch)? {
-                Found::Local { tip }
-                | Found::LocalGivenUpstream { tip, .. }
-                | Found::OnRemote { tip, .. } => Some(tip),
-                Found::Foreign { .. } | Found::Nowhere => None,
-            },
+        let store = StoreAt(views.store_handle(vcs, &clone)?.shared_dir().into());
+        let to = match (&plan.target, &plan.pin) {
+            (Target::AsFound, Pin::At(pin)) => Some(pin.clone()),
+            (Target::AsFound, Pin::None) => declared_tip(views, &member)?,
+            _ => Aligner::destination(views, &member, &plan)?,
+        };
+        let on = match (to, &plan.target, &plan.pin) {
+            (Some(to), ..) => {
+                let on = match put_on(&store, &plan, to.id()) {
+                    // It goes forward once it's there.
+                    Some(PutOn::Forward(branch, _)) => PutOn::Standing(branch),
+                    Some(on) => on,
+                    None if plan.unaligned => {
+                        let (store, branch) = (store.clone(), wanted);
+                        PutOn::New(BranchAt { store, branch }, to.id().clone())
+                    }
+                    None => PutOn::None(store.clone(), to.id().clone()),
+                };
+                Ok((to, on))
+            }
+            (None, Target::Branch { name, .. }, _) => {
+                Err(format!("{name} takes in from a branch of another name"))
+            }
+            (None, _, Pin::Unreachable) => {
+                Err("its clone lacks the commit that rwv.lock pins it at".to_owned())
+            }
+            (None, ..) => Err(
+                "it has no pin, and its clone has no branch of the name that \
+                               rwv.toml declares"
+                    .to_owned(),
+            ),
         };
         Ok(Self {
             path: path.clone(),
             entry: entry.clone(),
             clone,
             place,
-            vcs,
+            vcs: boxed,
             plan,
-            declared,
+            store,
+            on,
         })
     }
 
@@ -415,87 +440,15 @@ impl Lacks {
         CheckoutAt(self.place.clone())
     }
 
+    /// Why it can be nowhere, where that is so.
+    pub(crate) fn held(&self) -> Option<&String> {
+        self.on.as_ref().err()
+    }
+
     /// Whether its branch is behind the pin, so that the checkout has to be there
     /// before it can go forward with it.
     pub(crate) fn is_behind(&self) -> bool {
         goes_forward(&self.plan)
-    }
-
-    fn member(&self) -> Member<'_> {
-        Member {
-            path: &self.path,
-            entry: &self.entry,
-            dir: &self.clone,
-            vcs: self.vcs.as_ref(),
-        }
-    }
-
-    /// Why it can be nowhere, where that is so.
-    pub(crate) fn held(&self) -> Option<String> {
-        let why = match (&self.plan.target, &self.plan.pin, &self.declared) {
-            (
-                Target::Branch {
-                    name,
-                    found: Found::Foreign { upstream },
-                    ..
-                },
-                ..,
-            ) => {
-                return Some(format!(
-                    "{name} takes in from {}/{}",
-                    upstream.remote, upstream.branch
-                ))
-            }
-            (Target::Branch { .. }, ..) => return None,
-            (_, Pin::Unreachable, _) => "its clone lacks the commit that rwv.lock pins it at",
-            (Target::AsFound, Pin::None, None) => {
-                "it has no pin, and its clone has no branch of the name that rwv.toml declares"
-            }
-            _ => return None,
-        };
-        Some(why.to_owned())
-    }
-
-    /// Where it comes to be, `None` where it is [`held`](Self::held).
-    fn on(
-        &self,
-        views: &Views,
-        draft: &mut Draft<Commit>,
-        aligner: &Aligner,
-        store: &StoreAt,
-    ) -> anyhow::Result<Option<(ResolvedRevisionId, PutOn)>> {
-        let plan = &self.plan;
-        let on = |name: &RawRefName| BranchAt {
-            store: store.clone(),
-            branch: name.clone(),
-        };
-        if let Target::Branch {
-            name,
-            found: Found::Local { tip } | Found::LocalGivenUpstream { tip, .. },
-            fast_forward_to: Some(_),
-        } = &plan.target
-        {
-            return Ok(Some((tip.clone(), PutOn::Standing(on(name)))));
-        }
-        if let Some(to) = Aligner::destination(views, &self.member(), plan)? {
-            let on = put_on(draft, store, plan, to.id());
-            return Ok(on.map(|on| (to, on)));
-        }
-        let to = match (&plan.target, &plan.pin) {
-            (Target::AsFound, Pin::At(pin)) => Some(pin),
-            (Target::AsFound, Pin::None) => self.declared.as_ref(),
-            _ => None,
-        };
-        Ok(to.map(|to| {
-            let on = match plan.unaligned {
-                true => PutOn::New(
-                    on(&aligner.wanted(self.entry.role, &self.entry).0),
-                    to.id().clone(),
-                ),
-                false => PutOn::None(store.clone(), to.id().clone()),
-            };
-            (to.clone(), on)
-        }))
     }
 
     /// Have `draft` make the checkout where it belongs, which nothing keeps from it, and
@@ -507,45 +460,59 @@ impl Lacks {
         aligner: &Aligner,
         came: &mut Came,
     ) -> anyhow::Result<()> {
-        let (plan, vcs, role) = (&self.plan, self.vcs.as_ref(), self.entry.role);
-        let store = StoreAt(views.store_handle(vcs, &self.clone)?.shared_dir().into());
-        let Some((at, on)) = self.on(views, draft, aligner, &store)? else {
+        let Ok((at, on)) = &self.on else {
             return Ok(());
         };
-        let branch = match on.head() {
-            HeadAt::Branch(at) => Some(at.branch),
-            HeadAt::Lone(_) => None,
-        };
-        let relink = match &on {
-            PutOn::Standing(_) => Relink::Attached,
-            _ => Relink::Created,
+        let (plan, role) = (&self.plan, self.entry.role);
+        sets_upstream(draft, &self.store, plan);
+        let (branch, relink) = match on {
+            PutOn::Standing(it) => (Some(&it.branch), Relink::Attached),
+            PutOn::New(it, _) | PutOn::Forward(it, _) => (Some(&it.branch), Relink::Created),
+            PutOn::None(..) => (None, Relink::Created),
         };
         let recurses = self.entry.recurse_submodules != SubmoduleRecursion::Skip;
         draft.makes_checkout(NewCheckout {
             at: self.place(),
-            on,
+            on: on.clone(),
             bit: crate::settle::bit_of(role),
             submodules: recurses,
         });
-        let (facts, notes) = aligner.said_of(views, &self.member(), plan, &self.path)?;
+        let member = Member {
+            path: &self.path,
+            entry: &self.entry,
+            dir: &self.clone,
+            vcs: self.vcs.as_ref(),
+        };
+        let (facts, notes) = aligner.said_of(views, &member, plan, &self.path)?;
         came.says_of(&self.path, facts.into_iter().map(Says::Fact));
-        let notes = notes.into_iter();
         // It is on that branch then.
-        let notes = notes.filter(|line| line.state() != State::AlignmentUnaligned);
+        let notes = notes
+            .into_iter()
+            .filter(|line| line.state() != State::AlignmentUnaligned);
         notes.for_each(|line| came.notes.add(line));
         let (path, place) = (self.path.clone(), self.place.clone());
         if recurses {
             came.recurses.push((path.clone(), place.clone(), role));
         }
         let made = Materialized {
-            at,
+            at: at.clone(),
             files: None,
             relink,
-            branch,
+            branch: branch.cloned(),
         };
         came.makes.push((path, place, made));
         Ok(())
     }
+}
+
+/// Where the branch that the member declares is, by the last fetch where that brought it.
+fn declared_tip(views: &Views, member: &Member<'_>) -> anyhow::Result<Option<ResolvedRevisionId>> {
+    let (vcs, entry) = (member.vcs, member.entry);
+    let branch = RawRefName::new(entry.branch.local_counterpart().as_str());
+    let remote = crate::url_remote::present(vcs, views, member.dir, &entry.url)?;
+    let store = views.store(vcs, member.dir)?;
+    let fetched = remote.and_then(|remote| store.on_remote(&remote, &branch));
+    Ok(fetched.or_else(|| store.resolved_tip(&branch)))
 }
 
 /// Have `draft` make a restore point of the commits that no branch leads to and that
@@ -731,9 +698,21 @@ fn goes_forward(plan: &Plan) -> bool {
     to.is_some()
 }
 
-/// Where the member comes to be by `plan`, at `to`, with what its branch takes in
-/// from where that is to be set. `None` where it stays.
-fn put_on(draft: &mut Draft<Commit>, store: &StoreAt, plan: &Plan, to: &CommitId) -> Option<PutOn> {
+/// Have `draft` set what the member's branch takes in from, where `plan` gives it that.
+fn sets_upstream(draft: &mut Draft<Commit>, store: &StoreAt, plan: &Plan) {
+    if let Target::Branch {
+        name,
+        found: Found::LocalGivenUpstream { upstream, .. } | Found::OnRemote { upstream, .. },
+        ..
+    } = &plan.target
+    {
+        let (store, branch) = (store.clone(), name.clone());
+        takes_in_from(draft, &BranchAt { store, branch }, upstream);
+    }
+}
+
+/// Where the member comes to be by `plan`, at `to`. `None` where it stays.
+fn put_on(store: &StoreAt, plan: &Plan, to: &CommitId) -> Option<PutOn> {
     let (name, found) = match &plan.target {
         Target::AsFound => return None,
         Target::Detached { .. } => return Some(PutOn::None(store.clone(), to.clone())),
@@ -743,9 +722,6 @@ fn put_on(draft: &mut Draft<Commit>, store: &StoreAt, plan: &Plan, to: &CommitId
         store: store.clone(),
         branch: name.clone(),
     };
-    if let Found::LocalGivenUpstream { upstream, .. } | Found::OnRemote { upstream, .. } = found {
-        takes_in_from(draft, &branch, upstream);
-    }
     match found {
         Found::Local { .. } | Found::LocalGivenUpstream { .. } if goes_forward(plan) => {
             Some(PutOn::Forward(branch, to.clone()))

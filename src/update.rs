@@ -150,34 +150,8 @@ enum MemberStep {
     Failed(anyhow::Error),
 }
 
-/// Clone the members of the active project that are missing from the
-/// current workspace, and align the rest to `rwv.lock`.
-///
-/// The repair for a dangling reference: it resolves the workspace from CWD,
-/// iterates the active project's manifest, and clones any repo whose
-/// canonical clone directory is missing, at the commit the lock pins, or at
-/// the declared branch's tip where it pins none.
-///
-/// A clone that is already present is realigned rather than skipped: when the
-/// lock covers it, `bring_one` resolves the locked revision in that clone's
-/// own object store and `realign_present_clone` advances the checkout to it
-/// — fast-forwarding the tracking branch's local counterpart, or refusing
-/// unless `detach_checkouts` carries a consent. When the lock has no entry for
-/// the repo, or there is no lock, the clone is left alone. The lock is not
-/// written.
-///
-/// Clone-topology (I1): the canonical clone always lives at primary's
-/// `<weave>/<repo_path>`, even when this verb is invoked from inside a
-/// workweave. It therefore materializes into
-/// [`WorkspaceContext::primary_path`] first; from a workweave it then creates
-/// the worktree for each member the workweave's `rwv.lock` pins and the
-/// workweave lacks, as `rwv doctor --fix` would once the revision is local.
-///
-/// When the primary has no project selected and the invocation named none,
-/// the weave's only project is updated and then activated; with zero or
-/// several projects there is nothing to select and the run refuses, naming
-/// `--project`.
-#[allow(clippy::too_many_arguments)]
+/// `rwv update` without `--remote`: each member of the active project where the branch
+/// that is checked out has it, cloned where it isn't there. Nothing writes the lock.
 pub fn run_update(
     ctx: &WorkspaceContext,
     selection: &MemberSelection,
