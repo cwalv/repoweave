@@ -397,13 +397,11 @@ impl Laid {
     ) -> Result<Result<ToMake, String>, VcsError> {
         let hooks = hooks_for(&at.0, &commit)?;
         let shown = below.map_or(self, |below| &below.laid);
-        let store = match below {
-            Some(below) => below.store.clone(),
-            None => topology::of(&at.0)?.common_dir.clone(),
-        };
+        let own = topology::of(&at.0)?.common_dir.clone();
+        let store = below.map_or(&own, |below| &below.store);
         let (source, merging) = match commit.parents.get(1..) {
             None | Some([]) => ("message", None),
-            Some(theirs) => ("merge", Some(Merging::of(at, shown, &store, theirs)?)),
+            Some(theirs) => ("merge", Some(Merging::of(at, shown, store, theirs)?)),
         };
         let message = match &merging {
             Some(merging) => merging.laid.git_dir.join("MERGE_MSG"),
@@ -439,8 +437,7 @@ impl Laid {
         if left.is_empty() {
             return Ok(Err("its hooks left no message".to_owned()));
         }
-        let common = topology::of(&at.0)?.common_dir.clone();
-        let tree = self.git(partial::write_tree(&common)?, &[])?;
+        let tree = self.git(partial::write_tree(&own)?, &[])?;
         Ok(Ok(ToMake {
             tree: TreeId::from_object_name(&String::from_utf8_lossy(&tree)),
             message: String::from_utf8_lossy(&left).into_owned(),

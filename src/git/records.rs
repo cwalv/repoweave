@@ -3,10 +3,7 @@
 //! compare-and-swap of its ref.
 
 use super::argv::FETCHES_NOTHING;
-use super::{
-    git_command, partial, remote_tracking, topology, Absent, Argv, GitVcs, Scratch,
-    LOCAL_BRANCH_NAMESPACE,
-};
+use super::{git_command, remote_tracking, Absent, Argv, GitVcs, Scratch, LOCAL_BRANCH_NAMESPACE};
 use crate::vcs::{
     CommitId, FileChange, RecordsAdvance, RecordsPublish, RecordsSite, RemoteHandle, VcsError,
 };
@@ -95,7 +92,9 @@ pub(super) fn tree_with(
     if !info.is_empty() {
         in_index(&["update-index", "-z", "--index-info"], &info)?;
     }
-    in_index(partial::write_tree(&topology::of(repo)?.common_dir)?, &[])
+    // All that it names was written here or is of a commit, whose texts a partial clone
+    // may lack.
+    in_index(&["write-tree", "--missing-ok"], &[])
 }
 
 /// The tree of `commit` with `changes` made to it, which nothing leads to.
@@ -312,7 +311,8 @@ impl GitVcs {
         changes: &[FileChange],
         message: &str,
     ) -> Result<CommitId, VcsError> {
-        let tree = tree_with(repo, index, parents.first().map(CommitId::as_str), changes)?;
+        let of = parents.first().map(CommitId::as_str);
+        let tree = tree_with(repo, index, of, changes)?;
         let mut args: Vec<String> = vec!["commit-tree".to_owned(), tree];
         for parent in parents {
             args.push("-p".to_owned());
