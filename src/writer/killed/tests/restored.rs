@@ -314,6 +314,16 @@ pub(super) mod tests {
                 panic!("{not_back:?}");
             };
             assert!(paths[&"comes".into()].contains("the restore point"));
+            let (reached, _) = writer.within_reach(kept[0].as_ref().unwrap());
+            let takes = |draft: &mut Draft<CommitId>| {
+                for change in &reached {
+                    draft.takes_back(change.clone());
+                }
+            };
+            let all = writer.snapshot().why_not_back(&takes).unwrap();
+            let is_the_set_aside =
+                |it: &NotBack| matches!(it.change, Change::Ref(_)) && it.why == WhyNotBack::NotKept;
+            assert_eq!(all.iter().filter(|it| is_the_set_aside(it)).count(), 1);
             assert_eq!(comes(), "comes");
         }
     }
