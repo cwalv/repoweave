@@ -129,7 +129,7 @@ pub enum Look {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AtPlace {
     Nothing,
-    Clone(CloneSeen),
+    Clone(Box<CloneSeen>),
     /// Something rwv leaves where it is, and why.
     Stays(String),
 }

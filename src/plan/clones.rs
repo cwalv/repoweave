@@ -258,7 +258,7 @@ pub(super) fn made(
         (Some(_), false) => Look::Moves,
     };
     let seen = match weave.clone_at(&goes.looked_at(look, beside))? {
-        AtPlace::Clone(seen) => seen,
+        AtPlace::Clone(seen) => *seen,
         AtPlace::Nothing => {
             let nothing = match is {
                 Is::Clone => "no clone",

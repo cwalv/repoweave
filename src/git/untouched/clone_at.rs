@@ -89,7 +89,7 @@ impl WholeClones for GitVcs {
                 return stays("it borrows objects from a path written relative to it".to_owned());
             }
         }
-        Ok(AtPlace::Clone(CloneSeen {
+        Ok(AtPlace::Clone(Box::new(CloneSeen {
             store: seen,
             holds: (look != Look::Moves).then_some(holds),
             linked,
@@ -97,7 +97,7 @@ impl WholeClones for GitVcs {
             on: (look == Look::Puts)
                 .then(|| crate::git::linked::head_of(at))
                 .flatten(),
-        }))
+        })))
     }
 
     fn moving_checkout_at(
@@ -141,13 +141,13 @@ impl WholeClones for GitVcs {
                 return stays(why);
             }
         }
-        Ok(AtPlace::Clone(CloneSeen {
+        Ok(AtPlace::Clone(Box::new(CloneSeen {
             store: seen,
             holds: None,
             linked,
             missing,
             on: None,
-        }))
+        })))
     }
 
     fn store_at(&self, at: &Path) -> Result<Option<StoreSeen>, VcsError> {

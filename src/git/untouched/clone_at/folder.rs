@@ -30,14 +30,14 @@ pub(super) fn at(at: &Path, held_by: HeldBy) -> Result<AtPlace, VcsError> {
     };
     Ok(match files_in(at, held_by)? {
         Err(why) => AtPlace::Stays(why),
-        Ok(told) => AtPlace::Clone(CloneSeen {
+        Ok(told) => AtPlace::Clone(Box::new(CloneSeen {
             store: seen,
             holds: Some(AllInIt {
                 files: told.files,
                 inside: told.inside,
                 index: None,
                 outputs: BTreeSet::new(),
-            }),
+            })),
             linked: Vec::new(),
             missing: Vec::new(),
             on: None,
