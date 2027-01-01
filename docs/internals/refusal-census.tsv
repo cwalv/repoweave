@@ -266,7 +266,8 @@ src/op_state.rs	op-in-progress	tests/docs/refusal_arrival_test.rs	2
 src/op_state.rs	resume-contradicts-record	tests/kill_matrix/kill_matrix_test.rs	1
 src/op_state.rs	unreadable-op-lease	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/op_state.rs	unreadable-op-record	tests/doctor/unreadable_op_record_test.rs	1
-src/open_entries.rs	(untokened:owed)	-	2
+src/open_entries.rs	(untokened:owed)	-	1
+src/open_entries.rs	no-such-workweave	-	1
 src/owned_state.rs	derivation-inputs-moved	tests/integrations/derivation_inputs_moved_repair_test.rs	1
 src/owned_state.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/owned_state.rs	unreadable-owned-state	-	2
