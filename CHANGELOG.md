@@ -473,19 +473,23 @@ named beforehand.
 After `rwv member pin <member> <rev>` the next `rwv lock` moved the pin on to what was
 checked out, and so did `rwv update --remote`, `--commit` or not, without a word that it was
 yours. A pin typed into `rwv.lock` went the same way. Now such a pin stays, whatever is
-checked out later, and every run names it, with `rwv member pin <member> HEAD --commit`,
-which pins what is checked out and lets the pin go on with it. The other members are
+checked out later, and every run names it, with the line that pins what is checked out and
+lets the pin go on with it: `rwv member pin <member> HEAD --commit`. The other members are
 recorded as before. The run exits 3 where the checkout is at another commit than the pin it
-left. In a clone of the project made with `--depth`, where the commit that set a pin may be
-missing, that pin stays too, with the line that fetches the rest. A first pin, and one at
-the commit that is checked out, go on with the checkout. A pin you set without `--commit`
-keeps its record in whichever lock commit takes it in. Where rwv's notes of its own writes
-do not read, that record says that nobody can say who set the pin, and it stays with these
-words until you type that line. `rwv status`, `rwv push`, `rwv land`, `rwv cherry-pick` and
-`rwv doctor` say of such a pin whose it is, and offer the line that moves it where they
-offered `rwv lock --commit`, which left it where it was. For `rwv push --branch <b>`, with
-`<b>` not checked out, each line that writes the lock now stands behind `rwv switch <b>`; it
-would have written the lock of the branch you were on.
+left.
+
+- A first pin, and one at the commit that is checked out, go on with the checkout.
+- A pin you set without `--commit` keeps its record in whichever lock commit takes it in.
+- In a clone of the project made with `--depth`, where the commit that set a pin may be
+  missing, that pin stays too, with the line that fetches the rest.
+- Where rwv's notes of its own writes do not read, the lock commit says that nobody can say
+  who set the pin, and it stays with these words until you type that line.
+- `rwv status`, `rwv push`, `rwv land`, `rwv cherry-pick` and `rwv doctor` say of such a pin
+  whose it is, and offer the line that moves it where they offered `rwv lock --commit`,
+  which left it where it was.
+- For `rwv push --branch <b>`, with `<b>` not checked out, each line that writes the lock
+  now stands behind `rwv switch <b>`; it would have written the lock of the branch you were
+  on.
 
 If you change a member's `branch` in `rwv.toml` by hand, plain `rwv lock` too takes the
 member there and pins it at the branch's tip; it refused and named `rwv update`. A pin you
@@ -1054,20 +1058,25 @@ leaves a file of yours whose name begins with `.rwv`.
 Delete a checkout's folder by hand, and the clone still has what you staged there, the
 commit it was on and a rebase stopped in it. `rwv workweave create` in the same place, `rwv
 doctor --fix` over a `git worktree` of your own, `rwv update` and `rwv doctor --fix
---forget-gone-workspace` dropped that record without a word. Now what is staged there and
-each commit no branch has go into a restore point first, and the output names it. A record
-with a rebase, merge, cherry-pick, revert or bisect stopped in it stays, as does one that
-does not read or has commits only a submodule of it has. The output prints the lines that
-bring the checkout back and go on with it, and for a stopped operation the one that drops
-it: `rwv doctor --fix --forget-gone-workspace <path>`. `create` asks for every member and
-the project before it writes anything, where a lock on the project's was found after the
-members were made. `update` and `member add` leave such a member, do the rest and exit 3.
-`--forget-gone-workspace` no longer unlocks what you locked with `git worktree lock`; `rwv
-doctor` names a locked record as `record-held`, and the `git worktree unlock` line it prints
-works for a checkout reached through a link too. One `rwv doctor --fix` now brings back the
-project's checkout and the members' together, where it took two. `rwv workweave delete` and
-`rwv member remove` dropped, with nothing kept, the record of a checkout you had made inside
-one they removed and then deleted by hand; it stays, and `rwv doctor` names it.
+--forget-gone-workspace` dropped that record without a word.
+
+- Now what is staged there and each commit no branch has go into a restore point first, and
+  the output names it.
+- A record with a rebase, merge, cherry-pick, revert or bisect stopped in it stays, as does
+  one that does not read or has commits only a submodule of it has. The output prints the
+  lines that bring the checkout back and go on with it, and for a stopped operation the one
+  that drops it: `rwv doctor --fix --forget-gone-workspace <path>`.
+- `rwv workweave create` asks for every member and the project before it writes anything,
+  where a lock on the project's was found after the members were made.
+- `rwv update` and `rwv member add` leave such a member, do the rest and exit 3.
+- `--forget-gone-workspace` no longer unlocks what you locked with `git worktree lock`; `rwv
+  doctor` names a locked record as `record-held`, and the `git worktree unlock` line it
+  prints works for a checkout reached through a link too.
+- One `rwv doctor --fix` now brings back the project's checkout and the members' together,
+  where it took two.
+- `rwv workweave delete` and `rwv member remove` dropped, with nothing kept, the record of a
+  checkout you had made inside one they removed and then deleted by hand; it stays, and `rwv
+  doctor` names it.
 
 ### Fixed: a comment in `rwv.toml` no longer makes `Cargo.lock` read as out of date
 
