@@ -7,7 +7,7 @@ use super::{
 };
 use crate::git::checkouts::listed_in;
 use crate::git::untouched::is_a_store;
-use crate::git::{commondir_target, module_stores, nested, GIT_DIR_ENTRY_NAME};
+use crate::git::{commondir_target, module_stores, nested, GIT_DIR_ENTRY_NAME, HOLD_FILE};
 use crate::liveness::{Running, Runs};
 use crate::path_spelling::{weave_relative, wire_path, CanonicalPath};
 use crate::tree_path::TreePath;
@@ -574,13 +574,15 @@ fn told_as(root: &Path, outputs: &BTreeSet<TreePath>, how: Outputs) -> BTreeMap<
 
 /// Whether git writes `at`, in the folder `own` that it keeps for one checkout,
 /// without anything of a person's in it that nothing else tells: what the index has
-/// is told by what it lists. What a killed rwv worked out there is as little.
+/// is told by what it lists. What a killed rwv worked out there is as little, and so is
+/// the empty file that it holds.
 fn is_written_anew(own: &Path, at: &Path) -> bool {
     let name = at.file_name().and_then(|name| name.to_str());
     at.parent() == Some(own)
         && name.is_some_and(|name| {
             let begins = ["sharedindex.", crate::git::scratch::PREFIX];
-            [INDEX, "FETCH_HEAD"].contains(&name) || begins.iter().any(|of| name.starts_with(of))
+            [INDEX, "FETCH_HEAD", HOLD_FILE].contains(&name)
+                || begins.iter().any(|of| name.starts_with(of))
         })
 }
 

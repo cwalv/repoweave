@@ -414,7 +414,8 @@ mod tests {
         for folder in [folder("--git-dir"), folder("--git-common-dir")] {
             for one in folder.read_dir().unwrap() {
                 let name = one.unwrap().file_name().into_string().unwrap();
-                left.extend((name != "COMMIT_EDITMSG").then_some(name));
+                let tells = !["COMMIT_EDITMSG", crate::git::HOLD_FILE].contains(&&*name);
+                left.extend(tells.then_some(name));
             }
         }
         left.sort();

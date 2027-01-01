@@ -2,6 +2,7 @@
 //! writer that puts both in place by itself.
 
 use super::{CommitId, FileChange, Forget, Looks, Midst, Start, TreeId, VcsError};
+use crate::path_spelling::CanonicalPath;
 use crate::plan::afterwards::Hook;
 use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, StoreAt};
@@ -503,7 +504,7 @@ pub struct Stand {
 /// No other rwv writes in the checkout for as long as this lives.
 #[derive(Debug)]
 pub struct HeldCheckout {
-    pub(crate) private_dir: PathBuf,
+    pub(crate) private_dir: CanonicalPath,
     pub(crate) _hold: Box<dyn std::fmt::Debug>,
 }
 

@@ -480,21 +480,16 @@ impl WritesCheckouts for GitVcs {
         all: &BTreeSet<CheckoutAt>,
     ) -> Result<Vec<HeldCheckout>, VcsError> {
         // By its own folder: a second hold of one, by another spelling, would be refused.
-        let mut stand = BTreeMap::new();
-        for CheckoutAt(dir) in all {
-            // Above a folder with no link of its own git finds another checkout, and one
-            // that it can't read no other rwv writes in.
-            if let (Some(_), Ok(topology)) = (git_dir_link(dir), topology::of(dir)) {
-                let private_dir = CanonicalPath::of(&topology.git_dir).into_path_buf();
-                stand.insert(private_dir, dir);
-            }
-        }
+        let stand = all.iter().filter_map(|CheckoutAt(dir)| {
+            let private_dir = CanonicalPath::of(git_dir_link(dir)?.git_dir());
+            let stands = private_dir.as_path().is_dir();
+            stands.then_some((private_dir, dir))
+        });
+        let stand: BTreeMap<_, _> = stand.collect();
         let held = stand.into_iter().map(|(private_dir, dir)| {
-            let hold = CheckoutHold::take_within(dir, &private_dir, Duration::ZERO)?;
-            Ok(HeldCheckout {
-                private_dir,
-                _hold: Box::new(hold),
-            })
+            let hold = CheckoutHold::take_within(dir, private_dir.as_path(), Duration::ZERO)?;
+            let _hold = Box::new(hold);
+            Ok(HeldCheckout { private_dir, _hold })
         });
         held.collect()
     }

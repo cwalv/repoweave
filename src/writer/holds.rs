@@ -43,6 +43,6 @@ impl Run<'_, '_> {
 
     pub(super) fn let_go_of_checkouts_in(&self, store: &CanonicalPath) {
         let mut held = self.held_checkouts.borrow_mut();
-        held.retain(|held| !held.private_dir.starts_with(store.as_path()));
+        held.retain(|held| !store.contains(&held.private_dir));
     }
 }
