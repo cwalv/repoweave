@@ -355,7 +355,7 @@ fn head_file(at: &CheckoutAt) -> Option<PathBuf> {
 const ITSELF: &str = "option no-deref\0";
 
 /// The folder of git's own for the checkout at `at`, which is one of `store`.
-fn own_folder(store: &StoreAt, at: &Path) -> Result<PathBuf, VcsError> {
+pub(super) fn own_folder(store: &StoreAt, at: &Path) -> Result<PathBuf, VcsError> {
     let of = topology::of(at)?;
     if CanonicalPath::of(&of.common_dir) != CanonicalPath::of(&store.0) {
         // The checkout of a weave that was copied still leads to the first.

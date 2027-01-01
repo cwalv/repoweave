@@ -228,7 +228,7 @@ impl<'a> Rule<'a> {
         }
         for it in &taken.sends {
             let (at, by_hand) = (it.at.clone(), self.once_more());
-            draft.sends(at, Sent::Gone, &by_hand, it.only_if.clone());
+            draft.sends(at, Sent::Gone, None, &by_hand, it.only_if.clone());
         }
         taken.stays = taken.outcome.left_something();
         if !taken.stays && taken.sends.is_empty() {
@@ -496,7 +496,8 @@ impl<'a> Rule<'a> {
                             self.once_more()
                         ));
                     }
-                    draft.sends(last.at.clone(), Sent::Gone, &self.once_more(), Vec::new());
+                    let by_hand = self.once_more();
+                    draft.sends(last.at.clone(), Sent::Gone, None, &by_hand, Vec::new());
                     Ok(())
                 };
                 let ((), ended) = self.write(&look)?;
@@ -587,7 +588,9 @@ impl<'a> Rule<'a> {
                     "{remote} has {branch} elsewhere than when it was judged, or no more, so \
                      somebody pushed to it or deleted it; nothing was deleted there"
                 ),
-                Did::Not(why) => format!("{remote} did not take the delete: {why}"),
+                Did::Not(why) | Did::HeldBack(why) => {
+                    format!("{remote} did not take the delete: {why}")
+                }
                 Did::Unknown(why) => {
                     format!("whether {remote} took the delete can't be told: {why}")
                 }

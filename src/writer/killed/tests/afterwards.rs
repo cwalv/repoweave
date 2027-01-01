@@ -402,7 +402,7 @@ pub(super) mod tests {
                 }
                 _ => {
                     let at = weave.at_origin("a", "on");
-                    draft.sends(at, Sent::OnTop(two.clone()), "type it", Vec::new());
+                    draft.sends(at, Sent::OnTop(two.clone()), None, "type it", Vec::new());
                 }
             });
             std::thread::scope(|scope| {

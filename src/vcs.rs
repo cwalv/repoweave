@@ -86,7 +86,7 @@ pub use reach::{
 pub use ref_writes::{
     ListedRefs, Logged, MadeHold, PreparedRefs, Process, RefMove, RefWrites, StandingRefs,
 };
-pub use remote_writes::{Answered, RemoteWrites};
+pub use remote_writes::{Answered, RemoteWrites, Said};
 pub(crate) use restore::RestoreStep;
 pub use restore::{
     Attached, LineOutcome, LostWithIt, RepositoryInTheWay, RestoreConsent, RestoreLine,

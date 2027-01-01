@@ -786,6 +786,7 @@ enum SpelledAct {
         from: Option<CommitId>,
         to: Option<CommitId>,
         rewritten: bool,
+        checkout: Option<PathBuf>,
         by_hand: String,
     },
     Start {
@@ -814,13 +815,19 @@ impl From<Act> for SpelledAct {
                 dir,
                 by_hand,
             },
-            Does::Remote(AtRemote { at, from, to }) => Self::RemoteBranch {
+            Does::Remote(AtRemote {
+                at,
+                from,
+                to,
+                run_in,
+            }) => Self::RemoteBranch {
                 store: at.store.0,
                 remote: at.remote.name().to_owned(),
                 branch: at.branch,
                 from,
                 to: to.commit().cloned(),
                 rewritten: matches!(to, Sent::Over(_)),
+                checkout: run_in.map(|run_in| run_in.0),
                 by_hand,
             },
             Does::Start(it) => Self::Start {
@@ -859,6 +866,7 @@ impl From<SpelledAct> for Act {
                 from,
                 to,
                 rewritten,
+                checkout,
                 by_hand,
             } => {
                 let at = RemoteBranchAt {
@@ -872,7 +880,12 @@ impl From<SpelledAct> for Act {
                     (None, _) => Sent::Gone,
                 };
                 Self {
-                    does: Does::Remote(AtRemote { at, from, to }),
+                    does: Does::Remote(AtRemote {
+                        at,
+                        from,
+                        to,
+                        run_in: checkout.map(CheckoutAt),
+                    }),
                     by_hand,
                 }
             }
@@ -1722,17 +1735,28 @@ mod tests {
     fn acts() -> Vec<Act> {
         let (a, b) = (|| id('a').unwrap(), || id('b').unwrap());
         let sent = [
-            (None, Sent::OnTop(a())),
-            (Some(a()), Sent::OnTop(b())),
-            (Some(a()), Sent::Over(b())),
-            (Some(a()), Sent::Gone),
+            (
+                None,
+                Sent::OnTop(a()),
+                Some(CheckoutAt("/weave/web".into())),
+            ),
+            (Some(a()), Sent::OnTop(b()), None),
+            (Some(a()), Sent::Over(b()), None),
+            (Some(a()), Sent::Gone, None),
         ];
         let at = || RemoteBranchAt {
             store: StoreAt(PathBuf::from("/weave/a/.git")),
             remote: RemoteHandle::new("origin"),
             branch: RawRefName::new("topic/x"),
         };
-        let sent = sent.map(|(from, to)| Does::Remote(AtRemote { at: at(), from, to }));
+        let sent = sent.map(|(from, to, run_in)| {
+            Does::Remote(AtRemote {
+                at: at(),
+                from,
+                to,
+                run_in,
+            })
+        });
         let tool = Does::Tool(Tool {
             program: "a-tool".to_owned(),
             args: vec!["--now".to_owned()],
@@ -1965,7 +1989,10 @@ mod tests {
                     && act.by_hand.contains(&lie) == reads
             }
             Does::Tool(tool) => tool.dir == moved.join("web"),
-            Does::Remote(it) => it.at.store.0 == there,
+            Does::Remote(it) => {
+                let mut run_in = it.run_in.iter();
+                it.at.store.0 == there && run_in.all(|at| at.0 == moved.join("web"))
+            }
             Does::Start(it) => it.store.0 == there && it.at.0 == moved.join("web"),
             Does::GoesOn => true,
         }));

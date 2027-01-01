@@ -37,7 +37,7 @@ use crate::whose::change::StoreAt;
 use crate::whose::parts::ProjectFiles;
 use crate::workspace::{Checkout, WeaveRoot};
 use crate::workspace::{WorkspaceContext, WorkspaceSession};
-use crate::writer::afterwards::{Did, GoesOn};
+use crate::writer::afterwards::GoesOn;
 use crate::writer::{Ended, NotWritten, Typed, Writer};
 pub(crate) use adopted::adopts;
 use anyhow::Context;
@@ -324,9 +324,8 @@ pub(crate) fn ran(to_run: Vec<ToRun>, ended: Option<&Ended>) -> Vec<Ran> {
     let how = |it: &ToRun| {
         let mut all = ended.iter().flat_map(|ended| &ended.afterwards);
         let after = all.find(|after| after.act.does == Does::Tool(it.tool.clone()));
-        match after.map(|after| &after.did) {
-            Some(Did::Done) => None,
-            Some(Did::Not(why) | Did::Unknown(why)) => Some(why.clone()),
+        match after {
+            Some(after) => after.did.why().map(str::to_owned),
             None => Some("it was not run".to_owned()),
         }
     };

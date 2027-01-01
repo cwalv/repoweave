@@ -1161,7 +1161,7 @@ enum Leads<C> {
 #[derive(Debug, Clone)]
 enum Asked<C> {
     Tool(Tool),
-    Remote(RemoteBranchAt, Sent<C>),
+    Remote(RemoteBranchAt, Sent<C>, Option<CheckoutAt>),
     Start(Start),
     GoesOn,
 }
@@ -1196,15 +1196,19 @@ impl<C: LeadsTo> Draft<C> {
     }
 
     /// Have the remote's branch `at` led to `to`, as [`runs`](Self::runs). That
-    /// it stands there already is for the planner to see, or for the remote.
+    /// it stands there already is for the planner to see, or for the remote. What
+    /// the person has run before a push runs in the checkout `run_in`, or where they
+    /// would type if none is named. One that depends on what a remote [has](Ground::Has)
+    /// waits for what is sent there before it.
     pub fn sends(
         &mut self,
         at: RemoteBranchAt,
         to: Sent<C>,
+        run_in: Option<CheckoutAt>,
         by_hand: &str,
         only_if: Vec<Ground<C>>,
     ) {
-        let asked = Asked::Remote(at, to);
+        let asked = Asked::Remote(at, to, run_in);
         self.acts.push((asked, by_hand.to_owned(), only_if));
     }
 
@@ -1879,7 +1883,7 @@ fn act<C: LeadsTo>(
             dir: snapshot::folder_named(&tool.dir),
             ..tool
         }),
-        Asked::Remote(at, to) => {
+        Asked::Remote(at, to, run_in) => {
             let at = snapshot::remote_named(at);
             let from = weave.tip_as(&RefAt::RemoteCopy(at.clone()))?;
             if from.is_none() && !matches!(to, Sent::OnTop(_)) {
@@ -1889,7 +1893,12 @@ fn act<C: LeadsTo>(
                      refspec covers)"
                 )));
             }
-            Does::Remote(AtRemote { at, from, to })
+            Does::Remote(AtRemote {
+                at,
+                from,
+                to,
+                run_in: run_in.as_ref().map(snapshot::checkout_named),
+            })
         }
         Asked::Start(it) => Does::Start(it),
         Asked::GoesOn => Does::GoesOn,
@@ -1916,7 +1925,15 @@ fn act<C: LeadsTo>(
                 }
                 Ground::Written(thing)
             }
-            has @ Ground::Has { .. } => has,
+            Ground::Has {
+                store,
+                remote,
+                commit,
+            } => Ground::Has {
+                store: StoreAt(snapshot::folder_named(&store.0)),
+                remote,
+                commit,
+            },
         });
     }
     let act = Act { does, by_hand };

@@ -93,6 +93,9 @@ pub struct AtRemote<C = CommitId> {
     pub(crate) at: RemoteBranchAt,
     pub(crate) from: Option<C>,
     pub(crate) to: Sent<C>,
+    /// The checkout the VCS runs in, and with it what a hook before a push looks at.
+    /// `None` for wherever a person would move the refs of the store from.
+    pub(crate) run_in: Option<CheckoutAt>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -393,6 +396,7 @@ impl<C: LeadsTo> Afterwards<C> {
                 at: it.at,
                 from: it.from.map(commit),
                 to: it.to.map(commit),
+                run_in: it.run_in,
             }),
             Does::Start(it) => Does::Start(it),
             Does::GoesOn => Does::GoesOn,
@@ -752,7 +756,7 @@ mod tests {
                 commit: new.clone(),
             };
             let at = weave.at_origin("a", "over");
-            draft.sends(at, Sent::Over(new), "type it", vec![has]);
+            draft.sends(at, Sent::Over(new), None, "type it", vec![has]);
         });
         assert!(plan.to_string().contains("to new commit 1, rewritten"));
         let two = weave.commit("a", "two");

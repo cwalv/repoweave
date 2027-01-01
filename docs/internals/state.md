@@ -177,6 +177,15 @@ works, because the filesystem has no advisory locks and the process the file
 names isn't known to be gone, every command names the list with that, and
 nothing removes the entry.
 
+Branches at remotes go side by side, as many at once as the command has the writer
+send (`Writer::sends_at_once`, one without a word). One store's go one after the
+other, and one that depends on what a remote has (`Ground::Has`) waits for what is
+sent there before it. The thread that runs the writer alone writes the entry, as
+each ends. So after a kill with several on their way the entry names these, whose
+pushes may go on without rwv, those that had not begun, and none that had ended
+well. A send names the checkout git runs in, for a `pre-push` hook of the person's
+looks at the files there; it's sent from none that is another store's.
+
 Which hooks are owed follows from what the plan makes and from what the planner
 says git would do for a branch to move so (`By` in `src/plan/afterwards.rs`). A
 checkout that goes to another branch, and a submodule that comes along with its

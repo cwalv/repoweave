@@ -1,3 +1,4 @@
+use super::remote_writes::Told;
 use super::{
     git_dir_link, handle, local_branch, ref_savepoint_ref, Absent, FiledSavepoint, GitDirLink,
     GitVcs, RwvRef, Saved, SavedCheckout, LOCAL_BRANCH_NAMESPACE,
@@ -906,34 +907,16 @@ impl GitVcs {
             .current_dir(run_in)
             .output()
             .map_err(|e| VcsError::io(format!("failed to spawn git {args:?}"), e))?;
-        let listed = String::from_utf8_lossy(&output.stdout);
-        let of = |flag: &'static str| {
-            listed.lines().filter_map(move |line| {
-                let mut fields = line.strip_prefix(flag)?.splitn(2, '\t');
-                let (_, to) = fields.next()?.rsplit_once(':')?;
-                Some((to, fields.next()?))
-            })
-        };
-        let porcelain = |line: &&str| {
-            line.starts_with("To ")
-                || *line == "Done"
-                || line.get(1..2) == Some("\t") && " +-*=!".contains(&line[..1])
-        };
-        let mut heard: String = listed
-            .lines()
-            .filter(|l| !porcelain(l))
-            .fold(String::new(), |said, line| said + line + "\n");
-        heard.push_str(&String::from_utf8_lossy(&output.stderr));
+        let told = Told::by(&output);
         if output.status.success() {
-            let tags = of("*\t").filter_map(|(to, _)| to.strip_prefix("refs/tags/"));
             return Ok(Pushed {
-                tags: tags.map(str::to_owned).collect(),
-                said: heard,
+                tags: told.tags(),
+                said: told.heard(),
             });
         }
-        let went = of("*\t").chain(of("!\t"));
+        let went = told.refs("*").chain(told.refs("!"));
         let mut said: String = went.map(|(to, why)| format!("{why} {to}\n")).collect();
-        said.push_str(&heard);
+        said.push_str(&told.heard());
         Err(VcsError::command_failed(args.into_words(), run_in, said))
     }
 

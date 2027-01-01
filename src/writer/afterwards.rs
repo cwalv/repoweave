@@ -6,20 +6,23 @@
 //! itself ever does an act.
 
 use super::aside::Aside;
+use super::effects::Numbered;
 use super::entry::{Entry, How, Needs};
 use super::linked::Rest;
 use super::{checkout_of, disk, Became, Ended, Outcome, Run, Told, Typed, Way, Writer};
 use crate::address;
 use crate::git::store_path_in;
 use crate::liveness::{Running, Runs};
+use crate::parallel::Turns;
 use crate::plan::afterwards::{Act, Afterwards, AtRemote, Does, Ground, Hook, HookCall};
 use crate::plan::Plan;
-use crate::vcs::{Answered, CommitId, VcsError};
+use crate::vcs::{Answered, CommitId, Said, VcsError};
 use crate::whose::change::{CheckoutAt, StoreAt, Thing};
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+const STOPPED: &str = "it was stopped";
 const CUT_SHORT: &str = "rwv was cut short before this was known to be done";
 
 /// One act and what came of it.
@@ -27,6 +30,8 @@ const CUT_SHORT: &str = "rwv was cut short before this was known to be done";
 pub struct After {
     pub act: Act,
     pub did: Did,
+    /// Only what a remote was asked for has any, and after a kill nobody knows it.
+    pub said: Said,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,8 +39,20 @@ pub enum Did {
     Done,
     /// It isn't, and nobody will.
     Not(String),
+    /// Likewise, and it was never begun, for something it depends on isn't so.
+    HeldBack(String),
     /// Nothing here says whether it is.
     Unknown(String),
+}
+
+impl Did {
+    /// Why it isn't known to be done.
+    pub fn why(&self) -> Option<&str> {
+        match self {
+            Self::Done => None,
+            Self::Not(why) | Self::HeldBack(why) | Self::Unknown(why) => Some(why),
+        }
+    }
 }
 
 /// Whether the run of an entry that has ended still works on what comes after
@@ -72,6 +89,23 @@ pub(super) struct ToDo {
     afterwards: Vec<Afterwards>,
     running: Option<Running>,
 }
+
+/// This run as it does what comes afterwards.
+struct Working<'d, 'r, 'a> {
+    run: &'d Run<'r, 'a>,
+    afterwards: &'d [Afterwards],
+    ended: &'d mut Ended,
+    /// The entry, `None` where none was written.
+    owed: Option<Entry>,
+}
+
+/// Those of them, from the one at `first` on, that go to remotes.
+struct Sending<'s, 'd, 'r, 'a> {
+    working: &'s mut Working<'d, 'r, 'a>,
+    first: usize,
+}
+
+type Answer = Result<(Answered, Said), VcsError>;
 
 impl Ended {
     /// What a person is to be told of, with what does it.
@@ -116,9 +150,10 @@ impl Act {
                 tool.dir = spelled(tool.dir);
                 Does::Tool(tool)
             }
-            Does::Remote(AtRemote { mut at, from, to }) => {
-                at.store = StoreAt(spelled(at.store.0));
-                Does::Remote(AtRemote { at, from, to })
+            Does::Remote(mut it) => {
+                it.at.store = StoreAt(spelled(it.at.store.0));
+                it.run_in = it.run_in.map(|at| CheckoutAt(spelled(at.0)));
+                Does::Remote(it)
             }
             Does::Start(mut it) => {
                 it.at = CheckoutAt(spelled(it.at.0));
@@ -155,6 +190,7 @@ impl Entry {
         let named = |act: &Act| After {
             act: act.clone(),
             did: did(why.to_owned()),
+            said: Said::default(),
         };
         self.afterwards.iter().map(named).collect()
     }
@@ -422,21 +458,31 @@ impl Run<'_, '_> {
         Ok(ended)
     }
 
-    /// Do what `ended` owes, one after the other. An act whose end can't be
-    /// noted is named after a kill though it was done. What the command itself is
-    /// to do stays owed, and is the command's from then on.
+    /// Do what `ended` owes, one after the other but for what goes to remotes. An
+    /// act whose end can't be noted is named after a kill though it was done. What
+    /// the command itself is to do stays owed, and is the command's from then on.
     pub(super) fn do_afterwards(&self, ended: &mut Ended) -> Option<GoesOn> {
-        let ToDo {
-            entry: mut owed,
-            afterwards,
-            running,
-            ..
-        } = self.to_do_of(&ended.id)?;
+        let to_do = self.to_do_of(&ended.id)?;
+        let (afterwards, running) = (&to_do.afterwards[..], to_do.running);
         if !afterwards.is_empty() {
             self.effects.let_go();
         }
-        for (n, it) in afterwards.iter().enumerate() {
-            let Some(did) = self.does(it, &ended.told) else {
+        let mut working = Working {
+            run: self,
+            afterwards,
+            ended,
+            owed: to_do.entry,
+        };
+        let mut n = 0;
+        while let Some(it) = afterwards.get(n) {
+            if let Does::Remote(_) = &it.act.does {
+                n += working.sends_from(n);
+                continue;
+            }
+            if let Some(did) = working.kept_from(n) {
+                working.is_over(n, did, Said::default());
+            } else if it.act.does == Does::GoesOn {
+                let Working { ended, owed, .. } = working;
                 ended.afterwards.truncate(n);
                 if let Some(owed) = &owed {
                     let why = self.delete_what_went(owed, ended).err();
@@ -446,22 +492,13 @@ impl Run<'_, '_> {
                     id: ended.id.clone(),
                     _running: running,
                 });
-            };
-            ended.afterwards[n].did = did;
-            if ended.afterwards[n].did == Did::Done {
-                if let Some(owed) = &mut owed {
-                    owed.afterwards = ended.owed().map(|after| after.act.clone()).collect();
-                    let _ = self.write_over(owed);
-                }
-                let read = match &it.act.does {
-                    Does::Hook(hook) => hook.call.reads(),
-                    _ => None,
-                };
-                if let Some(file) = read {
-                    let _ = self.clear_if_there(file);
-                }
+            } else {
+                self.writer.watch.begins(&it.act);
+                working.is_over(n, self.does(&it.act.does), Said::default());
             }
+            n += 1;
         }
+        let Working { ended, owed, .. } = working;
         if let Some(owed) = owed {
             self.delete_for(&owed, running, ended);
         }
@@ -552,24 +589,14 @@ impl Run<'_, '_> {
         Some(all.swap_remove(n))
     }
 
-    /// `None` for what isn't the writer's to do.
-    fn does(&self, it: &Afterwards, told: &[Told]) -> Option<Did> {
-        let stopped = || (self.writer.stopped)();
-        if stopped() {
-            return Some(Did::Not("it was stopped".to_owned()));
-        }
-        for ground in &it.only_if {
-            if let Err(why) = self.stands_on(ground, told) {
-                return Some(Did::Not(why));
-            }
-        }
+    /// What is neither a remote's nor the command's own.
+    fn does(&self, does: &Does) -> Did {
         let ended = |ran: Result<(), String>| match ran {
             Ok(()) => Did::Done,
-            Err(_) if stopped() => Did::Not("it was stopped".to_owned()),
+            Err(_) if (self.writer.stopped)() => Did::Not(STOPPED.to_owned()),
             Err(why) => Did::Not(why),
         };
-        Some(match &it.act.does {
-            Does::GoesOn => return None,
+        match does {
             Does::Start(it) => self.starts(it),
             Does::Hook(hook) => {
                 let files = self.writer.files;
@@ -579,23 +606,8 @@ impl Run<'_, '_> {
                 )
             }
             Does::Tool(tool) => ended(self.effects.make("run a tool", |by| disk::run(by, tool))),
-            Does::Remote(send) => {
-                let remotes = self.writer.remotes;
-                let (to, only_from) = (send.to.commit(), send.only_from());
-                let answered = self.effects.make("ask a remote to move a branch", |by| {
-                    remotes.send(by, &send.at, to, only_from)
-                });
-                match answered {
-                    Ok(Answered::Yes) => Did::Done,
-                    Ok(Answered::No(why)) => Did::Not(why),
-                    Ok(Answered::Nothing(why)) => {
-                        let remote = &send.at.remote;
-                        Did::Unknown(format!("git ended without an answer of {remote}: {why}"))
-                    }
-                    Err(e) => Did::Not(format!("{e:#}")),
-                }
-            }
-        })
+            Does::Remote(_) | Does::GoesOn => unreachable!("it's done elsewhere"),
+        }
     }
 
     fn stands_on(&self, ground: &Ground, told: &[Told]) -> Result<(), String> {
@@ -753,11 +765,109 @@ impl Run<'_, '_> {
     }
 }
 
+impl Working<'_, '_, '_> {
+    /// What comes of the `n`th where it isn't to begin.
+    fn kept_from(&self, n: usize) -> Option<Did> {
+        if (self.run.writer.stopped)() {
+            return Some(Did::Not(STOPPED.to_owned()));
+        }
+        let mut grounds = self.afterwards[n].only_if.iter();
+        let why = grounds.find_map(|ground| self.run.stands_on(ground, &self.ended.told).err());
+        why.map(Did::HeldBack)
+    }
+
+    fn is_over(&mut self, n: usize, did: Did, said: Said) {
+        let (run, after) = (self.run, &mut self.ended.afterwards[n]);
+        (after.did, after.said) = (did, said);
+        if after.did == Did::Done {
+            if let Some(owed) = &mut self.owed {
+                owed.afterwards = self.ended.owed().map(|after| after.act.clone()).collect();
+                let _ = run.write_over(owed);
+            }
+            let read = match &self.afterwards[n].act.does {
+                Does::Hook(hook) => hook.call.reads(),
+                _ => None,
+            };
+            if let Some(file) = read {
+                let _ = run.clear_if_there(file);
+            }
+        }
+        run.writer.watch.ends(&self.ended.afterwards[n]);
+    }
+
+    /// Send what is to go to remotes from the one at `first` on, and say how many
+    /// those were. Two pushes from one store would wait for the same locks, so there
+    /// one waits for the other.
+    fn sends_from(&mut self, first: usize) -> usize {
+        let sends = self.afterwards[first..].iter().map_while(|it| {
+            let Does::Remote(send) = &it.act.does else {
+                return None;
+            };
+            Some((send, &it.only_if[..]))
+        });
+        let sends: Vec<(&AtRemote, &[Ground])> = sends.collect();
+        let waits_for = |(send, only_if): &(&AtRemote, &[Ground]),
+                         before: &(&AtRemote, &[Ground])| {
+            let store = &before.0.at.store;
+            let asks =
+                |ground: &Ground| matches!(ground, Ground::Has { store: of, .. } if of == store);
+            send.at.store == *store || only_if.iter().any(asks)
+        };
+        let writer = self.run.writer;
+        let at_once = match self.run.effects.sees_each() {
+            true => 1,
+            false => writer.sends_at_once,
+        };
+        let remotes = writer.remotes;
+        let asks = |(send, _): &(&AtRemote, &[Ground]), by: Numbered| {
+            let answer = remotes.send(&by, send);
+            (by, answer)
+        };
+        let mut sending = Sending {
+            working: self,
+            first,
+        };
+        crate::parallel::in_turns(&sends, at_once, waits_for, asks, &mut sending);
+        sends.len()
+    }
+}
+
+impl Turns<Numbered, (Numbered, Answer)> for Sending<'_, '_, '_, '_> {
+    fn begins(&mut self, n: usize) -> Option<Numbered> {
+        let (n, working) = (self.first + n, &mut *self.working);
+        if let Some(did) = working.kept_from(n) {
+            working.is_over(n, did, Said::default());
+            return None;
+        }
+        working.run.writer.watch.begins(&working.afterwards[n].act);
+        Some(working.run.effects.begin("ask a remote to move a branch"))
+    }
+
+    fn ends(&mut self, n: usize, (by, answer): (Numbered, Answer)) {
+        let (n, working) = (self.first + n, &mut *self.working);
+        working.run.effects.end(by);
+        let (did, said) = match answer {
+            Ok((Answered::Yes, said)) => (Did::Done, said),
+            Ok((Answered::No(why), said)) => (Did::Not(why), said),
+            Ok((Answered::Nothing(why), said)) => {
+                let Does::Remote(send) = &working.afterwards[n].act.does else {
+                    unreachable!("only those are sent");
+                };
+                let remote = &send.at.remote;
+                let why = format!("git ended without an answer of {remote}: {why}");
+                (Did::Unknown(why), said)
+            }
+            Err(e) => (Did::Not(format!("{e:#}")), Said::default()),
+        };
+        working.is_over(n, did, said);
+    }
+}
+
 impl fmt::Display for After {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (did, why) = match &self.did {
             Did::Done => return write!(f, "{}: done", self.act),
-            Did::Not(why) => ("not done", why),
+            Did::Not(why) | Did::HeldBack(why) => ("not done", why),
             Did::Unknown(why) => ("maybe not done", why),
         };
         let by_hand = &self.act.by_hand;
@@ -810,13 +920,13 @@ mod tests {
     fn sends(weave: &Weave, name: &str, to: Sent) -> Plan {
         weave.plan(|draft| {
             let at = weave.at_origin("a", name);
-            draft.sends(at, to.clone(), "type it", Vec::new());
+            draft.sends(at, to.clone(), None, "type it", Vec::new());
         })
     }
 
     fn why(ended: &Ended) -> Vec<String> {
         let owed = ended.owed().map(|after| match &after.did {
-            Did::Not(why) => why.clone(),
+            Did::Not(why) | Did::HeldBack(why) => why.clone(),
             other => panic!("{other:?}"),
         });
         owed.collect()
@@ -940,7 +1050,7 @@ mod tests {
             let now = writer.snapshot();
             let refused = planned::<CommitId>(&now, &|_, mut draft: Draft<_>| {
                 let at = weave.at_origin("a", "made");
-                draft.sends(at, to.clone(), "type it", Vec::new());
+                draft.sends(at, to.clone(), None, "type it", Vec::new());
                 Ok(Planned::Plan(draft))
             });
             match refused.unwrap() {
@@ -1592,7 +1702,7 @@ mod tests {
                 git(&at, &["push", "-q", "origin", &push]);
                 let plan = weave.plan(|draft| {
                     let lone = weave.at_origin(clone, "lone");
-                    draft.sends(lone, Sent::Gone, "type it", Vec::new());
+                    draft.sends(lone, Sent::Gone, None, "type it", Vec::new());
                 });
                 let ended = write(&weave.writer(), &weave, &plan);
                 assert_eq!(ended.owed().count(), 0);

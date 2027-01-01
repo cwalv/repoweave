@@ -1,11 +1,13 @@
 //! Every change the writer makes to a disk, one after the other and numbered
 //! by the run itself. What changes anything asks for a [`Numbered`], which only
-//! `Effects::make` has.
+//! `Effects` has.
 
+use super::afterwards::After;
+use crate::plan::afterwards::Act;
 use std::cell::{Cell, RefCell};
 
-/// That the change about to be made is numbered.
-pub struct Numbered(());
+/// That the change about to be made is numbered, and how.
+pub struct Numbered(usize);
 
 /// Who has a deed done: [`Effects`] as an effect of its own, a [`Numbered`] as part of
 /// the one that is being made.
@@ -33,7 +35,7 @@ pub trait Watch {
 
     /// Whether each deed is to be an effect of its own, one after the other and
     /// in the same order in every run. Else what can be done side by side is, as
-    /// one effect.
+    /// one effect, or as several of which the next begins before the last has ended.
     fn sees_each(&self) -> bool {
         false
     }
@@ -50,6 +52,17 @@ pub trait Watch {
     /// afterwards is about to begin, which may take long. Not called where nothing
     /// does.
     fn let_go(&self) {}
+
+    /// `act`, which comes afterwards, is begun. Others may be at work by then.
+    fn begins(&self, act: &Act) {
+        let _ = act;
+    }
+
+    /// What came of one, which may never have begun. By now no command names it
+    /// after a kill if it's done. They end as they come, not in the plan's order.
+    fn ends(&self, after: &After) {
+        let _ = after;
+    }
 }
 
 pub struct Unwatched;
@@ -97,12 +110,23 @@ impl<'a> Effects<'a> {
     }
 
     pub(super) fn make<T>(&self, what: &str, deed: impl FnOnce(&Numbered) -> T) -> T {
+        let by = self.begin(what);
+        let done = deed(&by);
+        self.end(by);
+        done
+    }
+
+    /// One that others begin or end beside, as [`make`](Self::make) until its
+    /// [end](Self::end).
+    pub(super) fn begin(&self, what: &str) -> Numbered {
         let n = self.made.get() + 1;
         self.made.set(n);
         self.watch.before(n, what, &self.git.borrow());
-        let done = deed(&Numbered(()));
+        Numbered(n)
+    }
+
+    pub(super) fn end(&self, Numbered(n): Numbered) {
         self.watch.after(n);
-        done
     }
 
     pub(super) fn sees_each(&self) -> bool {

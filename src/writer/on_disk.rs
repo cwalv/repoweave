@@ -860,7 +860,11 @@ next = 0
         /// A bare repository of its own for each of the first two clones, which
         /// finds it from wherever the weave is copied to.
         pub(crate) fn with_remotes(self) -> Weave {
-            for clone in ["a", "b"] {
+            self.with_remotes_of(&["a", "b"])
+        }
+
+        pub(crate) fn with_remotes_of(self, clones: &[&str]) -> Weave {
+            for clone in clones {
                 let (at, origin) = (self.dir.join(clone), self.origin(clone));
                 std::fs::create_dir_all(&origin).unwrap();
                 git(&origin, &["init", "-q", "--bare", "--template="]);
@@ -980,7 +984,8 @@ next = 0
                         let of_a = |text| self.commit("a", text);
                         let mut sends = |clone, name, to, only_if| {
                             let by_hand = format!("type {clone} {name}");
-                            draft.sends(self.at_origin(clone, name), to, &by_hand, only_if);
+                            let at = self.at_origin(clone, name);
+                            draft.sends(at, to, None, &by_hand, only_if);
                         };
                         sends("a", "on", Sent::OnTop(of_a("two")), Vec::new());
                         sends("a", "over", Sent::Over(of_a("apart")), Vec::new());
@@ -1688,6 +1693,7 @@ next = 0
                 untouched: VCS.get_or_init(git_vcs).untouched(),
                 refs: ref_writes(),
                 remotes: remote_writes(),
+                sends_at_once: 1,
                 files: checkouts(),
                 config: config_file(),
                 watch,

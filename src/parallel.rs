@@ -253,6 +253,59 @@ where
     guard.iter_mut().map(|slot| slot.take().unwrap()).collect()
 }
 
+/// What is asked and told of each that is done [in turns](in_turns), on the thread
+/// of the caller alone.
+pub(crate) trait Turns<B, D> {
+    /// What the `n`th begins with. One that doesn't begin is over by that.
+    fn begins(&mut self, n: usize) -> Option<B>;
+    fn ends(&mut self, n: usize, did: D);
+}
+
+/// Do `work` on `items` in their order, up to `jobs` at once, each once all before
+/// it that it `waits_for` are over.
+pub(crate) fn in_turns<T: Sync, B: Send, D: Send>(
+    items: &[T],
+    jobs: usize,
+    waits_for: impl Fn(&T, &T) -> bool,
+    work: impl Fn(&T, B) -> D + Sync,
+    turns: &mut impl Turns<B, D>,
+) {
+    let mut waiting: Vec<usize> = (0..items.len()).collect();
+    let mut at_work: Vec<usize> = Vec::new();
+    let (tells, told) = std::sync::mpsc::channel();
+    thread::scope(|scope| loop {
+        while at_work.len() < jobs.max(1) {
+            let is_free = |n: &usize| {
+                let before = at_work.iter().chain(&waiting).filter(|m| *m < n);
+                !before
+                    .into_iter()
+                    .any(|m| waits_for(&items[*n], &items[*m]))
+            };
+            let Some(next) = waiting.iter().position(is_free) else {
+                break;
+            };
+            let n = waiting.remove(next);
+            let Some(begun) = turns.begins(n) else {
+                continue;
+            };
+            at_work.push(n);
+            let (tells, work) = (tells.clone(), &work);
+            scope.spawn(move || {
+                // Without an answer the caller would wait for ever.
+                let work = std::panic::AssertUnwindSafe(|| work(&items[n], begun));
+                let _ = tells.send((n, std::panic::catch_unwind(work)));
+            });
+        }
+        if at_work.is_empty() {
+            break;
+        }
+        let (n, did) = told.recv().expect("this end has a sender too");
+        let did = did.unwrap_or_else(|panicked| std::panic::resume_unwind(panicked));
+        at_work.retain(|one| *one != n);
+        turns.ends(n, did);
+    });
+}
+
 /// Do `work` on `items`, up to `jobs` at once and never two that have the same
 /// `at`, and answer in their order. `goes_on` is asked on the caller's thread
 /// before each. After its first no, or a failure, none is begun: those at work
@@ -264,39 +317,32 @@ pub(crate) fn side_by_side<T: Sync, K: PartialEq, R: Send, E: Send>(
     goes_on: impl Fn() -> bool,
     work: impl Fn(&T) -> Result<R, E> + Sync,
 ) -> Vec<Option<Result<R, E>>> {
-    let mut done: Vec<_> = items.iter().map(|_| None).collect();
-    let mut waiting: Vec<usize> = (0..items.len()).collect();
-    let mut at_work: Vec<usize> = Vec::new();
-    let mut is_on = true;
-    let (tells, told) = std::sync::mpsc::channel();
-    thread::scope(|scope| loop {
-        while is_on && at_work.len() < jobs.max(1) {
-            let is_free = |n: &usize| at_work.iter().all(|m| at(&items[*m]) != at(&items[*n]));
-            let Some(next) = waiting.iter().position(is_free) else {
-                break;
-            };
-            is_on = goes_on();
-            if is_on {
-                let n = waiting.remove(next);
-                at_work.push(n);
-                let (tells, work) = (tells.clone(), &work);
-                scope.spawn(move || {
-                    // Without an answer the caller would wait for ever.
-                    let work = std::panic::AssertUnwindSafe(|| work(&items[n]));
-                    let _ = tells.send((n, std::panic::catch_unwind(work)));
-                });
-            }
+    struct UntilOneFails<G, D> {
+        goes_on: G,
+        is_on: bool,
+        done: Vec<Option<D>>,
+    }
+
+    impl<G: Fn() -> bool, R, E> Turns<(), Result<R, E>> for UntilOneFails<G, Result<R, E>> {
+        fn begins(&mut self, _: usize) -> Option<()> {
+            self.is_on = self.is_on && (self.goes_on)();
+            self.is_on.then_some(())
         }
-        if at_work.is_empty() {
-            break;
+
+        fn ends(&mut self, n: usize, did: Result<R, E>) {
+            self.is_on &= did.is_ok();
+            self.done[n] = Some(did);
         }
-        let (n, did) = told.recv().expect("this end has a sender too");
-        let did = did.unwrap_or_else(|panicked| std::panic::resume_unwind(panicked));
-        at_work.retain(|one| *one != n);
-        is_on &= did.is_ok();
-        done[n] = Some(did);
-    });
-    done
+    }
+
+    let mut turns = UntilOneFails {
+        goes_on,
+        is_on: true,
+        done: items.iter().map(|_| None).collect(),
+    };
+    let same = |one: &T, other: &T| at(one) == at(other);
+    in_turns(items, jobs, same, |one, ()| work(one), &mut turns);
+    turns.done
 }
 
 #[cfg(test)]

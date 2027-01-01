@@ -535,6 +535,7 @@ pub(crate) mod tests {
             let [After {
                 act,
                 did: Did::Not(why),
+                ..
             }] = &did[..]
             else {
                 panic!("{did:?}");

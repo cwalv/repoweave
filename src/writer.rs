@@ -103,6 +103,9 @@ pub struct Writer<'a> {
     pub untouched: &'a dyn Untouched,
     pub refs: &'a dyn RefWrites,
     pub remotes: &'a dyn RemoteWrites,
+    /// How many branches at remotes may be on their way side by side. Those of one
+    /// store never are.
+    pub sends_at_once: usize,
     pub files: &'a dyn WritesCheckouts,
     pub config: &'a dyn ConfigFile,
     pub watch: &'a dyn Watch,

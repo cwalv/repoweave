@@ -8,7 +8,7 @@ use crate::plan::Left;
 use crate::vcs::Vcs;
 use crate::whose::change::Thing;
 use crate::workspace::{every_manifest, project_dir, scan_projects, WeaveRoot};
-use crate::writer::afterwards::{After, Did, GoesOn};
+use crate::writer::afterwards::{After, GoesOn};
 use crate::writer::effects::{Unwatched, Watch};
 use crate::writer::entry::Needs;
 use crate::writer::{Became, ByWord, Ended, NotWritten, Way, Writer};
@@ -22,6 +22,7 @@ pub(crate) fn writer<'a>(root: WeaveRoot, vcs: &'a dyn Vcs, watch: &'a dyn Watch
         untouched: vcs.untouched(),
         refs: crate::git::ref_writes(),
         remotes: crate::git::remote_writes(),
+        sends_at_once: 1,
         files: crate::git::checkouts(),
         config: crate::git::config_file(),
         watch,
@@ -202,8 +203,8 @@ fn said_of_owed(run: &str, owed: &[&After]) -> String {
     let mut said = format!(
         "rwv: {run} was cut short; what it wrote stands, and not all that comes after it:\n"
     );
-    for After { act, did } in owed {
-        let (Did::Not(why) | Did::Unknown(why)) = did else {
+    for After { act, did, .. } in owed {
+        let Some(why) = did.why() else {
             continue;
         };
         said += &format!("  {act}: {}\n", address::hidden(why));
@@ -229,8 +230,8 @@ pub(crate) fn tell_hooks(ended: &Ended) -> bool {
 
 fn said_of_hooks(owed: &[&After]) -> String {
     let mut said = String::new();
-    for After { act, did } in owed {
-        let (Did::Not(why) | Did::Unknown(why)) = did else {
+    for After { act, did, .. } in owed {
+        let Some(why) = did.why() else {
             continue;
         };
         let why = address::hidden(why);
