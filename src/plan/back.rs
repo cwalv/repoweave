@@ -15,6 +15,7 @@ use crate::writer::Reached;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
 /// A change that can't be taken back.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -392,7 +393,7 @@ fn checkout<C: LeadsTo>(
             from: there(&was.head.to),
             to: there(&was.head.from),
         },
-        paths,
+        paths: Arc::new(paths),
         bit: was.bit,
         ends: None,
     }))
@@ -479,7 +480,7 @@ fn stands_as_it_was_left(
     let conflicts = paths_stand(asking, was, left.collect())?;
     let mut otherwise = BTreeMap::new();
     let mut paths = BTreeMap::new();
-    for (path, [before, left]) in &was.paths {
+    for (path, [before, left]) in &*was.paths {
         let stages = conflicts.get(path);
         if stages.is_some_and(|stages| Some(stages) != left.stages()) {
             let why = "it's in conflict, and not as it was left".to_owned();
