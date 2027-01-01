@@ -1352,7 +1352,7 @@ mod tests {
 
     #[test]
     fn a_move_takes_paths_of_any_length() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::tempdir().unwrap();
         let deep = dir.path().join("d".repeat(150)).join("e".repeat(150));
         std::fs::create_dir_all(&deep).unwrap();
         let [from, to] = ["from", "to"].map(|name| deep.join(name));
