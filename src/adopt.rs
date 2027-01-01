@@ -328,6 +328,7 @@ fn judge(dest: &Path, args: &[PathBuf]) -> anyhow::Result<AdoptPlan> {
             project_dir(&source, &first.project).display()
         );
     }
+    crate::migrate::refuse_unmigrated_workspace(&source)?;
     let projects: Vec<ProjectName> = sources.into_iter().map(|s| s.project).collect();
     for project in &projects {
         let here = project_dir(dest, project);

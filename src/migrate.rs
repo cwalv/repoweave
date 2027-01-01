@@ -273,8 +273,9 @@ impl Arm {
                          kept and what was taken for yours. Every digest recorded before is \
                          kept. It activates nothing and installs no hooks. A project with no \
                          record gets one where something of rwv's stands uncommitted in it.",
-                refused_by: "every verb that decides from the record of accepted generations, \
-                             `rwv materialize` and `rwv activate` included",
+                refused_by: "every verb that writes, in a workspace where a project has such a \
+                             record; what ends a stopped operation, `rwv doctor` and the \
+                             `--dry-run` of `rwv push` run",
             },
             Arm::OpRecordSchema => &ArmEntry {
                 state: "A `.rwv-op` operation record, or an `.rwv-op-lease`, that an earlier \
@@ -670,6 +671,23 @@ fn recognize_in(ledger: &'static [Row], subject: Subject) -> Option<Earlier> {
             })
             .map(Earlier::BelowFloor),
     }
+}
+
+/// Refuse where a project of the workspace at `root` has a record of generated files
+/// that an earlier release wrote: it tells that the weave isn't migrated, for that
+/// release and every one before it wrote one.
+pub(crate) fn refuse_unmigrated_workspace(root: &Path) -> anyhow::Result<()> {
+    for project in crate::workspace::discover_projects(root) {
+        let dir = crate::workspace::project_dir(root, &project);
+        let ledger = crate::owned_state::ledger_path(&dir);
+        let Ok(text) = ledger.read_to_string() else {
+            continue;
+        };
+        if let Some(earlier) = recognize(Subject::Ledger(&text)) {
+            return Err(earlier.refusal(&ledger.reported()));
+        }
+    }
+    Ok(())
 }
 
 /// Whether `held` is a lock with an entry whose `version` is not a commit id,

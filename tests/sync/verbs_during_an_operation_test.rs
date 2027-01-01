@@ -191,7 +191,7 @@ fn snapshot(workspace: &Path) -> BTreeMap<String, String> {
     seen
 }
 
-fn sweep(workspaces: &[&Path]) {
+fn sweep(workspaces: &[&Path], kind: RefusalKind) {
     let spellings = refused_spellings();
     assert!(spellings.contains(&"member set-role"));
     for spelling in spellings {
@@ -208,7 +208,7 @@ fn sweep(workspaces: &[&Path]) {
                 workspace.display(),
                 describe(&out)
             );
-            refused(&out, RefusalKind::OpInProgress);
+            refused(&out, kind);
             assert_eq!(
                 snapshot(workspace),
                 before,
@@ -227,7 +227,7 @@ fn every_writing_verb_refuses_in_a_stopped_landings_source_and_leased_target() {
     assert!(!out.status.success(), "{}", describe(&out));
     assert!(weave.seat.join(".rwv-op").exists());
     assert!(weave.primary.join(".rwv-op-lease").exists());
-    sweep(&[&weave.seat, &weave.primary]);
+    sweep(&[&weave.seat, &weave.primary], RefusalKind::OpInProgress);
 }
 
 #[test]
@@ -236,7 +236,80 @@ fn every_writing_verb_refuses_in_a_stopped_sync() {
     let out = run(&["sync", "--history", "linear"], &weave.seat);
     assert!(!out.status.success(), "{}", describe(&out));
     assert!(weave.seat.join(".rwv-op").exists(), "{}", describe(&out));
-    sweep(&[&weave.seat]);
+    sweep(&[&weave.seat], RefusalKind::OpInProgress);
+}
+
+/// What 0.28.4 leaves of the record of generated files in `workspace`'s `project`.
+fn not_migrated(workspace: &Path, project: &str) {
+    let dir = workspace.join("projects").join(project);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join(".rwv-owned-digests"),
+        "{\"generated\": {}, \"surfaced-links\": []}",
+    )
+    .unwrap();
+}
+
+#[test]
+fn every_writing_verb_refuses_in_a_weave_that_is_not_migrated() {
+    let weave = weave_where(false);
+    for workspace in [&weave.primary, &weave.seat] {
+        not_migrated(workspace, PROJECT);
+    }
+    sweep(&[&weave.primary, &weave.seat], RefusalKind::Unmigrated);
+
+    for args in [
+        &["status"][..],
+        &["log"],
+        &["doctor"],
+        &["doctor", "--fix"],
+        &["restore-point", "list"],
+        &["branch", "list"],
+        &["workweave", "list"],
+        &["push", "--dry-run"],
+        &["abort"],
+    ] {
+        let out = run(args, &weave.primary);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.stdout.is_empty() || !stderr.contains("rwv explain unmigrated"),
+            "`rwv {}` must run:\n{}",
+            args.join(" "),
+            describe(&out)
+        );
+    }
+}
+
+#[test]
+fn another_project_that_is_not_migrated_refuses_the_verbs_of_this_one_until_it_is() {
+    let weave = weave_where(false);
+    not_migrated(&weave.primary, "other");
+    let other = weave.primary.join("projects/other");
+    common::git_in(&other, &["init", "-b", "main"]);
+    std::fs::write(other.join("rwv.toml"), "").unwrap();
+    common::git_in(&other, &["add", "rwv.toml"]);
+    common::git_in(&other, &["commit", "-m", "initial"]);
+
+    let said = refused(
+        &run(&["switch", "main"], &weave.primary),
+        RefusalKind::Unmigrated,
+    );
+    assert!(said.contains("projects/other/.rwv-owned-digests"), "{said}");
+    run(&["doctor", "--migrate"], &weave.primary);
+    succeed(&["switch", "main"], &weave.primary);
+}
+
+#[test]
+fn a_stopped_operation_is_named_before_the_migration_that_waits_for_it() {
+    let weave = weave();
+    let out = run(&["sync", "--history", "linear"], &weave.seat);
+    assert!(!out.status.success(), "{}", describe(&out));
+    not_migrated(&weave.seat, PROJECT);
+    refused(
+        &run(&["switch", "main"], &weave.seat),
+        RefusalKind::OpInProgress,
+    );
+    succeed(&["abort"], &weave.seat);
 }
 
 #[test]

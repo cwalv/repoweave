@@ -404,6 +404,24 @@ fn link_to(points_at: &Path, link: &Path) {
 }
 
 #[test]
+fn nothing_moves_out_of_a_weave_that_is_not_migrated() {
+    let tmp = common::tempdir().unwrap();
+    let url = origin(tmp.path(), "acme/lib");
+    let source = weave(tmp.path(), "src", "tools", &[(LIB, &url)]);
+    let dest = weave(tmp.path(), "dest", "app", &[]);
+    let tools = source.join("projects/tools");
+    std::fs::write(
+        tools.join(".rwv-owned-digests"),
+        "{\"generated\": {}, \"surfaced-links\": []}",
+    )
+    .unwrap();
+
+    refused(&adopt(&dest, &[&tools]), RefusalKind::Unmigrated);
+    assert!(source.join(LIB).is_dir() && tools.join("rwv.toml").is_file());
+    assert!(!dest.join("projects/tools").exists() && !dest.join(".rwv-op").exists());
+}
+
+#[test]
 fn a_third_weaves_clone_behind_a_link_does_not_move() {
     for at in ["local", "local/acme", LIB] {
         let tmp = common::tempdir().unwrap();

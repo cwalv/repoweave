@@ -1263,9 +1263,8 @@ pub fn run() -> anyhow::Result<()> {
     };
 
     let enclosing = crate::workspace::enclosing_root(origin_dir);
+    let only_reads = super::during_op::only_reads(&spelling) || only_shows(cli.command.as_ref());
     if let Some(root) = &enclosing {
-        let only_reads =
-            super::during_op::only_reads(&spelling) || only_shows(cli.command.as_ref());
         crate::open_entries::meet(root, !only_reads)?;
     }
     super::during_op::refuse_where_held(
@@ -1278,6 +1277,9 @@ pub fn run() -> anyhow::Result<()> {
             .and_then(|root| gone_workweave_deleted(cli.command.as_ref(), root))
             .as_deref(),
     )?;
+    if let (Some(root), false) = (&enclosing, only_reads) {
+        super::during_op::refuse_where_unmigrated(&spelling, root)?;
+    }
 
     // Step 3: the root's marker against the index and the worktree relation,
     // before the verb resolves the root it runs in. A verb that destroys the
