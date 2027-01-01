@@ -115,9 +115,8 @@ mod tests {
         let (at, to) = many(&weave);
         let plan = planned(&weave, &at, &to);
         weave.cut_short_before(&plan, "clear a text aside", 1);
-        let [aside] = &weave.asides()[..] else {
-            panic!("{:?}", weave.asides());
-        };
+        let mut asides = weave.asides().into_iter();
+        let aside = asides.find(|aside| aside.join("old/in").exists()).unwrap();
         for n in (0..MANY - 100).step_by(3) {
             std::fs::remove_file(aside.join("old").join(name(n))).unwrap();
         }
@@ -158,7 +157,8 @@ mod tests {
             std::fs::write(&theirs, "a person's").unwrap();
         });
         let why = went.unwrap_err();
-        assert!(why.contains("g: it was changed in between"), "{why}");
+        assert!(why.starts_with("it was taken back: g in"), "{why}");
+        assert!(why.contains(": it was changed in between"), "{why}");
         assert_eq!(std::fs::read(&theirs).unwrap(), b"a person's");
         assert_eq!(std::fs::read(at.0.join("f")).unwrap(), b"one");
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
@@ -171,8 +171,8 @@ mod tests {
         let went = written_as_it_begins(&weave, &plan, || {
             let asides = weave.asides().into_iter();
             let waits = asides.map(|aside| aside.join("new/g"));
-            let waits = waits.filter(|waits| waits.exists());
-            std::fs::write(waits.last().unwrap(), "a person's").unwrap();
+            let mut waits = waits.filter(|waits| waits.exists());
+            std::fs::write(waits.next().unwrap(), "a person's").unwrap();
         });
         assert_eq!(went, Ok(()));
         assert_eq!(std::fs::read(at.0.join("g")).unwrap(), b"a person's");

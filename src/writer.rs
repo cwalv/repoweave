@@ -1058,14 +1058,18 @@ fn part_of(change: &Change) -> Option<&OfPart> {
     }
 }
 
-/// Those of `files` whose text lies aside as it's to stand, by their numbers. What is
-/// changed there after this is put in its place as it is, and nothing of it is lost.
-fn waiting(files: &[(usize, Piece)], id: &str, on: bool) -> BTreeSet<usize> {
+/// Those of `files` whose text lies aside as it's to stand, by their numbers. This run
+/// has read them where it began the entry itself. What is changed there after that is put
+/// in its place as it is, and nothing of it is lost.
+fn waiting(files: &[(usize, Piece)], id: &str, on: bool, begins: bool) -> BTreeSet<usize> {
     let paths = files.iter().filter_map(|(n, piece)| match piece {
         Piece::Path(it) => Some((*n, it)),
         _ => None,
     });
     let paths: Vec<_> = paths.collect();
+    if begins {
+        return paths.into_iter().map(|(n, _)| n).collect();
+    }
     let waits = beside_each_other(&paths, |(n, it)| it.swap(id).waits(on).then_some(*n));
     waits.into_iter().flatten().collect()
 }
@@ -2229,7 +2233,8 @@ impl Run<'_, '_> {
             }
         };
         let stops = std::mem::take(&mut steps.stops);
-        if way == Way::On && !doing.published {
+        let begins = way == Way::On && !doing.published;
+        if begins {
             self.keep_old_tips(&doing.entry)?;
         }
         let id = doing.entry.id().to_owned();
@@ -2237,7 +2242,8 @@ impl Run<'_, '_> {
         self.prepare_all(&before, &why, prepared)?;
         self.publish(doing, prepared)?;
         if way == Way::On {
-            self.write_files(doing, &steps.files, steps.refs_moved, told)?;
+            let waits = waiting(&steps.files, &id, true, begins);
+            self.write_files(doing, &steps.files, &waits, steps.refs_moved, told)?;
             self.write_parts(doing, &steps.parts, steps.refs_moved, told)?;
         }
         self.move_refs(prepared, before, &steps.linked, told)?;
@@ -2249,7 +2255,7 @@ impl Run<'_, '_> {
             Way::On => self.end_stops(&stops, told),
             Way::Neither => Ok(()),
             Way::Back => {
-                let waits = waiting(&steps.files, &id, false);
+                let waits = waiting(&steps.files, &id, false, false);
                 for (n, piece) in &steps.files {
                     let back = self.change(piece, &id, false, waits.contains(n));
                     told[*n] = back.map_or_else(Became::Left, |()| Became::Written);
@@ -2399,6 +2405,7 @@ impl Run<'_, '_> {
         &self,
         doing: &mut Doing,
         files: &[(usize, Piece)],
+        waits: &BTreeSet<usize>,
         moved: bool,
         told: &mut [Became],
     ) -> Result<(), String> {
@@ -2411,7 +2418,6 @@ impl Run<'_, '_> {
         }
         let laid = self.lay_what_is_gone(&doing.entry, files);
         let mut put = Vec::new();
-        let waits = waiting(files, &id, true);
         for (n, piece) in files {
             self.unless_stopped(doing, moved)?;
             let named = |why| format!("{}: {why}", piece.thing());
