@@ -158,35 +158,111 @@ fn whatever_is_linked_stops_no_migration() {
     weave.goes_on();
 }
 
-/// As over any other file of theirs that isn't committed as it stands.
-#[test]
-fn what_a_person_changed_in_a_linked_file_stops_a_delete_and_a_switch() {
-    let weave = Weave::new();
-    weave.lists_them();
-    weave.goes(&["integration", "set-enabled", "static-files", "true"]);
-    let seat = weave.root().with_file_name(".workweaves").join("proj--w");
-    let linked = seat.join("projects/proj/own-file");
-    let edits = || std::fs::write(&linked, "a person's\n").unwrap();
-    let deletes = || std::fs::remove_file(&linked).unwrap();
-    for changes in [&edits as &dyn Fn(), &deletes] {
-        weave.goes(&["workweave", "create", "w"]);
-        changes();
-        let line = ["workweave", "delete", "w"];
-        let said = common::cli::refused(&common::cli::run(&line, weave.root()), State::EditsDirty);
-        assert!(said.contains("own-file"), "{said}");
-        let stands = std::fs::read_to_string(&linked).ok();
-        assert!(stands.is_none_or(|text| text == "a person's\n"), "{said}");
-        succeed(
-            &[&line[..], &["--discard-uncommitted"]].concat(),
-            weave.root(),
-        );
+/// What a person did to a linked file and has not committed.
+#[derive(Debug, Clone, Copy)]
+enum Change {
+    Edited,
+    Staged,
+    Deleted,
+}
+
+impl Change {
+    const ALL: [Self; 3] = [Self::Edited, Self::Staged, Self::Deleted];
+
+    fn made_in(self, project: &Path) -> (Option<String>, String) {
+        let linked = project.join("own-file");
+        match self {
+            Self::Edited | Self::Staged => std::fs::write(&linked, "a person's\n").unwrap(),
+            Self::Deleted => std::fs::remove_file(&linked).unwrap(),
+        }
+        if matches!(self, Self::Staged) {
+            git_in(project, &["add", "own-file"]);
+        }
+        stands(project)
     }
-    weave.goes(&["branch", "create", "feat"]);
-    let linked = weave.project().join("own-file");
-    std::fs::write(&linked, "of feat\n").unwrap();
-    git_in(weave.project(), &["commit", "-qam", "of feat"]);
-    std::fs::write(&linked, "a person's\n").unwrap();
-    let out = common::cli::run(&["switch", "main"], weave.root());
-    common::cli::refused(&out, State::EditsDirty);
-    assert_eq!(std::fs::read_to_string(&linked).unwrap(), "a person's\n");
+}
+
+/// The linked file's text, and how it stands to the commit.
+fn stands(project: &Path) -> (Option<String>, String) {
+    let text = std::fs::read_to_string(project.join("own-file")).ok();
+    (text, git_in(project, &["status", "--porcelain"]))
+}
+
+impl Weave {
+    fn with_the_links_on() -> Self {
+        let weave = Self::new();
+        weave.lists_them();
+        weave.goes(&["integration", "set-enabled", "static-files", "true"]);
+        weave
+    }
+
+    fn stops_over(&self, line: &[&str]) {
+        let out = common::cli::run(line, self.root());
+        let said = common::cli::refused(&out, State::EditsDirty);
+        assert!(said.contains("own-file"), "{line:?}: {said}");
+    }
+
+    fn commits_another_text(&self, project: &Path) {
+        std::fs::write(project.join("own-file"), "another\n").unwrap();
+        git_in(project, &["commit", "-qam", "another"]);
+    }
+}
+
+#[test]
+fn a_delete_stops_over_what_a_person_changed_in_a_linked_file() {
+    let weave = Weave::with_the_links_on();
+    let seat = weave.root().with_file_name(".workweaves").join("proj--w");
+    let project = seat.join("projects/proj");
+    for change in Change::ALL {
+        weave.goes(&["workweave", "create", "w"]);
+        let was = change.made_in(&project);
+        weave.stops_over(&["workweave", "delete", "w"]);
+        assert_eq!(stands(&project), was, "{change:?}");
+        let discards = ["workweave", "delete", "w", "--discard-uncommitted"];
+        succeed(&discards, weave.root());
+    }
+}
+
+/// A file that is gone stands in no move's way.
+#[test]
+fn a_switch_and_a_pull_stop_over_what_a_person_changed_in_a_linked_file() {
+    for change in [Change::Edited, Change::Staged] {
+        let weave = Weave::with_the_links_on();
+        let project = weave.project();
+        weave.goes(&["branch", "create", "feat"]);
+        weave.commits_another_text(&project);
+        weave.goes(&["switch", "main"]);
+        let was = change.made_in(&project);
+        weave.stops_over(&["switch", "feat"]);
+        assert_eq!(stands(&project), was, "switch, {change:?}");
+
+        let weave = Weave::with_the_links_on();
+        let project = weave.project();
+        let others = weave.root().with_file_name("others");
+        git_in(&project, &["push", "-q", "origin", "main"]);
+        let [url, clone] = [&weave.0.project_bare, &others].map(|at| at.to_str().unwrap());
+        git_in(weave.root(), &["clone", "-q", url, clone]);
+        weave.commits_another_text(&others);
+        git_in(&others, &["push", "-q", "origin", "main"]);
+        let was = change.made_in(&project);
+        weave.stops_over(&["pull"]);
+        assert_eq!(stands(&project), was, "pull, {change:?}");
+    }
+}
+
+#[test]
+fn no_commit_of_a_verb_takes_in_what_a_person_changed_in_a_linked_file() {
+    for change in Change::ALL {
+        let weave = Weave::new();
+        weave.lists_them();
+        let project = weave.project();
+        let was = change.made_in(&project);
+        for line in [
+            &["integration", "set-enabled", "static-files", "true"][..],
+            &["member", "set-role", APP, "reference"],
+        ] {
+            weave.goes(line);
+            assert_eq!(stands(&project), was, "{line:?}, {change:?}");
+        }
+    }
 }
