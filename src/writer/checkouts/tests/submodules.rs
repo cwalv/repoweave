@@ -945,6 +945,72 @@ mod tests {
         assert_eq!(status(&at.0), "?? theirs");
     }
 
+    #[test]
+    fn a_checkout_that_keeps_its_submodules_moves_without_them_and_none_is_named_or_lacks_anything()
+    {
+        let both = |weave: &Weave, [first, next]: [&CommitId; 2], at: &CheckoutAt, on: HeadAt| {
+            let now = weave.writer().snapshot();
+            let leads = |draft: &mut Draft, to: &CommitId| {
+                draft.keeps_submodules(at);
+                draft.brings(at.clone(), on.clone(), to.clone(), WriteBit::Writable, &[]);
+            };
+            let first = weave.plan(|draft| leads(draft, first));
+            let next = planned_after(&now.after(&first), &|_, mut draft| {
+                leads(&mut draft, next);
+                Ok(Planned::Plan(draft))
+            });
+            let Ok(Planned::Plan(next)) = next else {
+                panic!("{next:?}");
+            };
+            let Ok(Planned::Plan(both)) = first.clone().and(&now, next) else {
+                panic!("no plan");
+            };
+            [first, both]
+        };
+        let stays = |weave: &Weave, plan: &Plan, at: &CheckoutAt| {
+            let own = of_the_submodule(&at.0);
+            assert_eq!(left_of(plan), Vec::<String>::new());
+            assert_eq!((plan.to_bring(), plan.to_fetch()), (&[][..], &[][..]));
+            assert_eq!(write_it(weave, plan), Vec::<String>::new());
+            assert_eq!(of_the_submodule(&at.0), own);
+        };
+        for (_, does) in [CHECKED_OUT, EDITED, WITH_A_COMMIT, ELSEWHERE] {
+            for n in [0, 1] {
+                let (_dir, weave) = made();
+                let commits = source(&weave);
+                let (at, to) = moves(&weave, Some(&commits[0]), Some(&commits[1]));
+                git(&at.0, &["checkout", "-q", "--detach", to.as_str()]);
+                let last = commit(&at.0, Some(&commits[2]), &[("f", b"three")]);
+                git(&at.0, &["checkout", "-q", "main"]);
+                does(&at.0);
+                let plans = both(&weave, [&to, &last], &at, main_of_b(&weave).into());
+                stays(&weave, &plans[n], &at);
+                assert_eq!(head(&at.0), [to, last][n].as_str());
+            }
+        }
+
+        let (_dir, weave) = made();
+        let (at, to, [_, of_inner]) = nested(&weave);
+        let inner = at.0.join(FOLDER).join(FOLDER);
+        let plan = weave.plan(|draft| {
+            draft.keeps_submodules(&at);
+            let on = main_of_b(&weave);
+            draft.brings(at.clone(), on, to.clone(), WriteBit::Writable, &[]);
+        });
+        stays(&weave, &plan, &at);
+        assert_eq!(head(&inner), of_inner[0]);
+
+        let (_dir, weave) = made();
+        let (at, to, _) = in_a_workweave(&weave);
+        assert_eq!(to_that(&weave, &at, &to).to_fetch().len(), 1);
+        let plan = weave.plan(|draft| {
+            draft.keeps_submodules(&at);
+            let on = on_with_sub(&weave);
+            draft.brings(at.clone(), on, to.clone(), WriteBit::Writable, &[]);
+        });
+        stays(&weave, &plan, &at);
+    }
+
     /// The member of the workweave with the submodule at the first commit, its
     /// clone "a" with its own copy, and a commit that has it at one that neither
     /// has yet.

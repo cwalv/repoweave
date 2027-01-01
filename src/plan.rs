@@ -698,16 +698,22 @@ fn checkouts_in<C>(changes: &[Change<C>]) -> BTreeSet<CheckoutAt> {
     checkouts.collect()
 }
 
-/// Have the submodules of the checkouts in `changes` come along, and those in them.
+/// Have the submodules of the checkouts in `changes` come along, and those in them, but
+/// for the checkouts that `keep` theirs where they are.
 fn with_submodules<C: LeadsTo>(
     asking: &Snapshot<'_>,
     changes: &mut Vec<Change<C>>,
+    keep: &BTreeSet<CheckoutAt>,
 ) -> Result<(), Unread> {
     let mut given = checkouts_in(changes);
     let mut next = 0;
     while next < changes.len() {
         let mut come = Vec::new();
-        if let Change::Checkout(it) = &changes[next] {
+        let it = match &changes[next] {
+            Change::Checkout(it) if !keep.contains(&it.at) => Some(it),
+            _ => None,
+        };
+        if let Some(it) = it {
             for (path, sides) in &*it.paths {
                 let [Place::Submodule(_), Place::Submodule(to)] = sides else {
                     continue;
@@ -729,10 +735,12 @@ fn with_submodules<C: LeadsTo>(
 }
 
 /// What the files won't be as `changes` have the commit: submodules that don't come
-/// along, and names no file here can have, which git then calls deleted.
+/// along though their checkout doesn't `keep` them, and names no file here can have,
+/// which git then calls deleted.
 fn left_beside<C: LeadsTo>(
     weave: &Snapshot<'_>,
     changes: &[Change<C>],
+    keep: &BTreeSet<CheckoutAt>,
 ) -> Result<(Vec<Left>, Lacking), Unread> {
     let comes_to = |at: &CheckoutAt, to: &Tracked| {
         changes.iter().any(|change| match change {
@@ -751,6 +759,7 @@ fn left_beside<C: LeadsTo>(
         };
         for (path, [_, to]) in &*it.paths {
             let why = match (to, path.on_disk()) {
+                (Place::Submodule(_), _) if keep.contains(&it.at) => None,
                 (Place::Submodule(to), _) => {
                     let at = folder_of(it, path).zip(to.as_ref());
                     if at.is_some_and(|(at, to)| comes_to(&at, to)) {
@@ -1152,6 +1161,7 @@ pub struct Draft<C: LeadsTo = CommitId> {
     leads: Vec<Leads<C>>,
     pub left: Vec<Left>,
     acts: Vec<(Asked<C>, String, Vec<Ground<C>>)>,
+    keep_their_submodules: BTreeSet<CheckoutAt>,
 }
 
 #[derive(Debug, Clone)]
@@ -1275,6 +1285,13 @@ impl<C: LeadsTo> Draft<C> {
     ) {
         let leads = Leads::Switch(at, leaves.into(), on, bit, otherwise);
         self.leads.push(leads);
+    }
+
+    /// Have each submodule of the checkout at `at` stay where it is, whatever commit
+    /// that comes to record for it. None is among what is [`left`](Plan::left).
+    pub fn keeps_submodules(&mut self, at: &CheckoutAt) {
+        self.keep_their_submodules
+            .insert(snapshot::checkout_named(at));
     }
 
     /// Have the key say `to` in the store's own config, one value after the
@@ -1418,6 +1435,7 @@ pub struct Plan<C: LeadsTo = CommitId> {
     left: Vec<Left>,
     lacking: Lacking,
     afterwards: Vec<Afterwards<C>>,
+    keep_their_submodules: BTreeSet<CheckoutAt>,
 }
 
 /// A plan made on top of another, which holds only once that one is written.
@@ -1533,6 +1551,7 @@ fn worked_out<C: LeadsTo>(
         leads: Vec::new(),
         left: Vec::new(),
         acts: Vec::new(),
+        keep_their_submodules: BTreeSet::new(),
     };
     let draft = match planner(asking, empty)? {
         Planned::Plan(draft) => draft,
@@ -1721,7 +1740,7 @@ fn worked_out<C: LeadsTo>(
         changes.push(change);
     }
     keep_out_what_the_person_does(asking, &mut changes);
-    with_submodules(asking, &mut changes)?;
+    with_submodules(asking, &mut changes, &draft.keep_their_submodules)?;
     afterwards.extend(Afterwards::hooks_after(&changes, said));
     for (at, (store, to)) in bits {
         match bits::made(asking, &at, &store, to, &changes)? {
@@ -1752,7 +1771,7 @@ fn worked_out<C: LeadsTo>(
         return Ok(Planned::Refused(why));
     }
     let (relies_on, by_the_one_before) = asking.relied_on();
-    let (beside, mut lacking) = left_beside(asking, &changes)?;
+    let (beside, mut lacking) = left_beside(asking, &changes, &draft.keep_their_submodules)?;
     left.extend(beside);
     lacking.to_get = asking.to_get();
     let plan = Plan {
@@ -1762,6 +1781,7 @@ fn worked_out<C: LeadsTo>(
         left,
         lacking,
         afterwards,
+        keep_their_submodules: draft.keep_their_submodules,
     };
     Ok(Planned::Plan(Following {
         plan,
@@ -2759,8 +2779,8 @@ impl<C: LeadsTo> Plan<C> {
         next: Following<C>,
     ) -> Result<Planned<Self>, Unread> {
         let next = next.plan;
-        let (mut on_the_way, _) = left_beside(weave, &self.changes)?;
-        on_the_way.extend(left_beside(weave, &next.changes)?.0);
+        let (mut on_the_way, _) = left_beside(weave, &self.changes, &self.keep_their_submodules)?;
+        on_the_way.extend(left_beside(weave, &next.changes, &next.keep_their_submodules)?.0);
         for change in next.changes {
             let kind = std::mem::discriminant::<Change<C>>;
             let same =
@@ -2783,7 +2803,9 @@ impl<C: LeadsTo> Plan<C> {
         self.to_make = next.to_make;
         self.left.extend(next.left);
         self.left.retain(|left| !on_the_way.contains(left));
-        let (beside, lacking) = left_beside(weave, &self.changes)?;
+        self.keep_their_submodules
+            .extend(next.keep_their_submodules);
+        let (beside, lacking) = left_beside(weave, &self.changes, &self.keep_their_submodules)?;
         self.left.extend(beside);
         let mut to_get = std::mem::take(&mut self.lacking.to_get);
         for (store, texts) in next.lacking.to_get {
@@ -2865,6 +2887,7 @@ impl Plan<Commit> {
             afterwards: afterwards
                 .map(|it| it.map(&|commit: Commit| commit.once_made(made)))
                 .collect(),
+            keep_their_submodules: self.keep_their_submodules,
         }))
     }
 }
