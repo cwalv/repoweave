@@ -170,11 +170,21 @@ fn left_in(place: Place) -> Left {
     if place == Place::PrimarysProject {
         let repo = w.landing_killed("advance-marked");
         let here = w.primary.clone();
-        return Left { w, repo, here, verb: "update" };
+        return Left {
+            w,
+            repo,
+            here,
+            verb: "update",
+        };
     }
     let (repo, here) = (of(&w.s1), w.s1.clone());
     w.killed("sync", "integrate-marked", &repo);
-    Left { w, repo, here, verb: "sync" }
+    Left {
+        w,
+        repo,
+        here,
+        verb: "sync",
+    }
 }
 
 /// The printed line that has `words`, as the arguments of a run.
@@ -323,7 +333,10 @@ fn the_discard_of_a_record_ends_the_writes_of_its_operation() {
 fn a_moved_checkout_whose_landing_stands_is_left_to_the_landing() {
     let w = weave(project, "linear");
     let repo = w.landing_killed("advance-moved");
-    let said = describe(&run(&["doctor", "--fix", "--abandon-interrupted"], &w.primary));
+    let said = describe(&run(
+        &["doctor", "--fix", "--abandon-interrupted"],
+        &w.primary,
+    ));
     assert!(marker(&repo).exists(), "{said}");
     succeed(&["land", "--continue"], &w.s1);
     assert_eq!(head(&project(&w.s1)), head(&repo));

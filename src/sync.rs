@@ -9515,7 +9515,9 @@ fn apply_project_strategy(
     ) {
         Ok(_) => Ok(()),
         Err(crate::cause::Cause::Conflicted { repo, op }) => Err(conflict(&repo, op)),
-        Err(e) if is_interrupted(&e, &step) => Err(interrupted_project(verb, owner, cwd_project_dir)),
+        Err(e) if is_interrupted(&e, &step) => {
+            Err(interrupted_project(verb, owner, cwd_project_dir))
+        }
         Err(e) => Err(crate::untokened!(
             EnvironmentPassthrough,
             "project repo rebase failed: {e:#}"
