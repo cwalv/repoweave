@@ -520,3 +520,39 @@ fn a_sparse_member_at_its_pin_comes_onto_the_new_branch() {
 
     assert_eq!(weave.on(), ["feat"; 3].map(str::to_owned), "{said}");
 }
+
+#[test]
+fn a_member_stopped_in_a_merge_is_judged_on_that_alone() {
+    for (on, args, ends) in [
+        ("main", &["branch", "create", "new"][..], 1),
+        ("main", &["switch", "--detach", "HEAD"], 1),
+        ("feat", &["branch", "set-mode", "feat", "declared"], 3),
+    ] {
+        let weave = Weave::new();
+        if on == "feat" {
+            weave.done(&["branch", "create", "feat"]);
+        }
+        let lib = weave.lib();
+        for (branch, text) in [("side", "theirs\n"), (on, "ours\n")] {
+            let to = if branch == "side" { "-qc" } else { "-q" };
+            git_in(&lib, &["switch", to, branch]);
+            write(&lib, "README", text);
+            git_in(&lib, &["commit", "-qam", text]);
+            if branch == "side" {
+                git_in(&lib, &["branch", "-q", "-f", on, "side~1"]);
+            }
+        }
+        assert!(!git_out(&lib, &["merge", "side"]).status.success());
+        let stood = git_in(&lib, &["status", "--porcelain=2", "--branch"]);
+
+        let out = weave.run(args);
+
+        let said = describe(&out);
+        assert_eq!(out.status.code(), Some(ends), "{args:?}: {said}");
+        let judged = format!("{LIB}: edits mid-operation");
+        assert!(said.contains(&judged), "{args:?}: {said}");
+        assert!(!said.contains("unresolved"), "{args:?}: {said}");
+        let stands = git_in(&lib, &["status", "--porcelain=2", "--branch"]);
+        assert_eq!(stands, stood, "{args:?}: {said}");
+    }
+}

@@ -175,6 +175,13 @@ impl Stands {
         }
         let judge = |views: &Views| {
             let at = JudgedCheckout::here(member.path, member.dir);
+            let stopped = at.held_by_operation(member.vcs, views)?;
+            let stopped = stopped
+                .filter(|it| it.judged_state() == crate::diagnosis::State::EditsMidOperation);
+            if let Some(stopped) = stopped {
+                let line = vec![stopped.judge(member.vcs)];
+                return Ok((DriftReading::default(), Vec::new(), line));
+            }
             let behind = match at.left_by_a_move(member.vcs, views)? {
                 Ok(behind) => behind,
                 Err(held) => {
