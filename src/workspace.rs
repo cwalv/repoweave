@@ -31,6 +31,7 @@ use crate::path_spelling::{native_relative, CanonicalPath};
 use crate::refusal::RefusalKind;
 use crate::registry::builtin_registry_names;
 use crate::state_file::{StateFile, StatePath};
+use crate::whose::rehearsal::Rehearsal;
 use anyhow::Context;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -1344,6 +1345,7 @@ pub struct WorkspaceSession {
     container_kind: ContainerKind,
     project_paths: Vec<ProjectName>,
     coming: Option<Coming>,
+    rehearsal: Rehearsal,
 }
 
 impl WorkspaceSession {
@@ -1358,6 +1360,7 @@ impl WorkspaceSession {
             container_kind,
             project_paths,
             coming: None,
+            rehearsal: Rehearsal::default(),
         }
     }
 
@@ -1368,6 +1371,10 @@ impl WorkspaceSession {
 
     pub(crate) fn member_files<'a>(&'a self, reads: &'a dyn ReadsFiles) -> MemberFiles<'a> {
         MemberFiles::new(&self.root, reads, self.coming.as_ref())
+    }
+
+    pub(crate) fn rehearsal(&self) -> &Rehearsal {
+        &self.rehearsal
     }
 
     /// The root this session observed.

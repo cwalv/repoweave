@@ -18,6 +18,7 @@ pub mod parts;
 pub(crate) mod pins;
 pub mod readers;
 pub(crate) mod regions;
+pub(crate) mod rehearsal;
 pub mod removal;
 mod repositories;
 pub(crate) mod said;

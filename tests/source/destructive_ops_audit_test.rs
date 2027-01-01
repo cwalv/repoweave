@@ -366,6 +366,17 @@ const ALLOWLIST: &[Allowed] = &[
             before.",
     },
     Allowed {
+        file: "whose/rehearsal.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "leaves_alone: a copy of a text, or what an integration \
+            made beside it, in the temporary folder that Rehearsal::holding \
+            made itself and lends to one question at a time. No file of the \
+            weave lies there, and no path is joined to it: what goes is what \
+            the folder lists.",
+    },
+    Allowed {
         file: "member_removal.rs",
         pattern: "symlink::remove(",
         count: 1,

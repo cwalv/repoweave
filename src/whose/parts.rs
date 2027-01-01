@@ -5,6 +5,7 @@ use super::change::{CheckoutAt, PathAt, Region, RegionAt};
 use super::facts::{
     Digest, Integration, LastWrote, Parts, Staged, Text, TextKind, Versions, WouldWrite, Written,
 };
+use super::rehearsal::Held;
 use crate::integration::{
     self, is_enabled, IntegrationContext, IntegrationContextBase, Issue, OwnedPath, SurfacedAuthor,
     SurfacedFile, SurfacedSource,
@@ -101,7 +102,7 @@ impl<'a> ProjectFiles<'a> {
         &self,
         texts: &BTreeMap<String, Option<Vec<u8>>>,
     ) -> anyhow::Result<Self> {
-        let folder = folder_of(texts.iter().map(|(path, text)| (path, text.as_deref())))?;
+        let folder = self.folder_of(texts.iter().map(|(path, text)| (path, text.as_deref())))?;
         let then = Self::new(self.vcs, self.session, self.project, self.was, self.will_be);
         let then = then.reading(self.members);
         let shared = OnceCell::from(then.shared_in(Some(folder.path())));
@@ -268,6 +269,13 @@ impl<'a> ProjectFiles<'a> {
         f(&base.build_context(&config, manifest))
     }
 
+    fn folder_of<'t>(
+        &self,
+        texts: impl IntoIterator<Item = (impl AsRef<str>, Option<&'t [u8]>)>,
+    ) -> anyhow::Result<Held<'a>> {
+        self.session.rehearsal().holding(texts)
+    }
+
     /// What an integration makes of `path` where it holds `standing`, looked at
     /// in a folder of its own.
     fn rehearsed(
@@ -276,7 +284,7 @@ impl<'a> ProjectFiles<'a> {
         path: &str,
         standing: Option<&[u8]>,
     ) -> anyhow::Result<Option<Vec<u8>>> {
-        let folder = folder_with(path, standing)?;
+        let folder = self.folder_of([(path, standing)])?;
         let issues = self.in_context(integration, self.will_be, Some(folder.path()), |ctx| {
             self.integrations[integration].activate(ctx)
         })?;
@@ -294,7 +302,7 @@ impl<'a> ProjectFiles<'a> {
         texts: &BTreeMap<String, Option<Vec<u8>>>,
     ) -> anyhow::Result<BTreeMap<String, Option<Vec<u8>>>> {
         let standing = texts.iter().map(|(path, text)| (path, text.as_deref()));
-        let folder = folder_of(standing)?;
+        let folder = self.folder_of(standing)?;
         let members = self.will_be.iter_entries();
         let is_whole = missing_members(self.on_the_disk(), members).is_empty();
         for (n, integration) in self.integrations.iter().enumerate() {
@@ -343,7 +351,7 @@ impl<'a> ProjectFiles<'a> {
         texts: &BTreeMap<String, Option<Vec<u8>>>,
     ) -> anyhow::Result<Fitted> {
         let standing = texts.iter().map(|(path, text)| (path, text.as_deref()));
-        let folder = folder_of(standing)?;
+        let folder = self.folder_of(standing)?;
         let told = RefCell::default();
         let mut fitted = Fitted::default();
         for (n, integration) in self.integrations.iter().enumerate() {
@@ -430,7 +438,7 @@ impl<'a> ProjectFiles<'a> {
         texts: &BTreeMap<String, Option<Vec<u8>>>,
         ask: &dyn Fn(&dyn integration::Integration, &IntegrationContext) -> T,
     ) -> anyhow::Result<Vec<T>> {
-        let folder = folder_of(texts.iter().map(|(path, text)| (path, text.as_deref())))?;
+        let folder = self.folder_of(texts.iter().map(|(path, text)| (path, text.as_deref())))?;
         let all = self.integrations.iter().enumerate();
         let on = all.filter(|(_, own)| self.is_on(own.name()));
         Ok(on
@@ -450,7 +458,7 @@ impl<'a> ProjectFiles<'a> {
     /// Whether `path` is one of [`Self::per_weave`] where it holds `text`, and
     /// not a person's own.
     pub(crate) fn is_per_weave_with(&self, path: &str, text: &[u8]) -> anyhow::Result<bool> {
-        let folder = folder_with(path, Some(text))?;
+        let folder = self.folder_of([(path, Some(text))])?;
         Ok(self.per_weave_in(folder.path()).contains(path))
     }
 
@@ -565,7 +573,7 @@ impl<'a> ProjectFiles<'a> {
             stands.insert(path, text);
         }
         let texts = stands.iter().map(|(path, text)| (path, text.as_deref()));
-        let folder = folder_of(texts)?;
+        let folder = self.folder_of(texts)?;
         let issues = self.in_context(n, self.will_be, Some(folder.path()), act)?;
         if !issues.is_empty() {
             return Ok(issues);
@@ -682,7 +690,7 @@ impl<'a> ProjectFiles<'a> {
         path: &str,
         content: &[u8],
     ) -> anyhow::Result<Option<Option<Vec<u8>>>> {
-        let folder = folder_with(path, Some(content))?;
+        let folder = self.folder_of([(path, Some(content))])?;
         let owned = self.in_context(integration, self.will_be, Some(folder.path()), |ctx| {
             self.integrations[integration].owned_paths_on_disk(ctx)
         });
@@ -1103,27 +1111,6 @@ fn read_in(folder: &Path, path: &str) -> anyhow::Result<Option<Vec<u8>>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e).with_context(|| format!("failed to read {}", full.display())),
     }
-}
-
-fn folder_with(path: &str, content: Option<&[u8]>) -> anyhow::Result<tempfile::TempDir> {
-    folder_of([(path, content)])
-}
-
-fn folder_of<'t>(
-    texts: impl IntoIterator<Item = (impl AsRef<str>, Option<&'t [u8]>)>,
-) -> anyhow::Result<tempfile::TempDir> {
-    let folder = crate::path_spelling::resolve(&std::env::temp_dir())
-        .and_then(tempfile::TempDir::new_in)
-        .context("failed to make a temporary folder")?;
-    for (path, content) in texts {
-        let Some(content) = content else { continue };
-        let full = folder.path().join(native_relative(path.as_ref()));
-        let above = full.parent().unwrap_or(folder.path());
-        std::fs::create_dir_all(above)
-            .and_then(|()| std::fs::write(&full, content))
-            .with_context(|| format!("failed to write {}", full.display()))?;
-    }
-    Ok(folder)
 }
 
 /// `versions` of a lock, each text told that has conflict marks. No line of a
