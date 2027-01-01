@@ -317,3 +317,81 @@ fn the_only_project_is_activated_also_where_the_command_names_it() {
         assert_eq!(active.unwrap().trim(), PROJECT, "{said}");
     }
 }
+
+impl Weave {
+    /// A checkout that a person made with git alone, on the branch that the second member
+    /// is on.
+    pub(super) fn with_a_raw_worktree_on_libs_branch(&self) -> PathBuf {
+        let stray = self.at.with_file_name("stray");
+        let [.., on] = self.on();
+        let adds = ["worktree", "add", "-q", "--force"];
+        git_in(
+            self.lib(),
+            &[&adds[..], &[stray.to_str().unwrap(), &on]].concat(),
+        );
+        stray
+    }
+}
+
+#[test]
+fn a_member_whose_branch_a_raw_worktree_is_on_too_goes_to_its_pin_and_the_landing_goes_through() {
+    let mut weave = Weave::new();
+    weave.done(&["workweave", "create", "w"]);
+    let primary = weave.at.clone();
+    weave.goes_into("w");
+    let stray = weave.with_a_raw_worktree_on_libs_branch();
+    let pin = head(&weave.lib());
+
+    for _ in 0..2 {
+        let said = weave.done(&["update"]);
+
+        assert_eq!(weave.on(), [OWN_BRANCH, OWN_BRANCH, ""], "{said}");
+        assert_eq!(head(&weave.lib()), pin, "{said}");
+        let why = format!("stays at its pin on no branch, as {OWN_BRANCH} is checked out in");
+        assert!(said.contains(&why), "{said}");
+        let on = git_in(&stray, &["branch", "--show-current"]);
+        assert_eq!(on, OWN_BRANCH, "{said}");
+    }
+
+    let said = weave.ends_in_3(&["land", "--retire"]);
+
+    let left = format!("left: {LIB} {OWN_BRANCH}: checked-out");
+    assert!(said.contains(&left), "{said}");
+    assert!(!weave.at.exists(), "{said}");
+    let tip = git_in(primary.join(LIB), &["rev-parse", OWN_BRANCH]);
+    assert_eq!(tip, pin, "{said}");
+}
+
+#[test]
+fn a_member_of_the_primary_whose_branch_a_raw_worktree_is_on_too_goes_to_its_pin() {
+    let weave = Weave::new();
+    let stray = weave.with_a_raw_worktree_on_libs_branch();
+    let pin = head(&weave.lib());
+
+    let said = weave.done(&["update"]);
+
+    assert_eq!(weave.on(), ["main", "main", ""], "{said}");
+    assert_eq!(head(&weave.lib()), pin, "{said}");
+    assert_eq!(git_in(&stray, &["branch", "--show-current"]), "main");
+}
+
+#[test]
+fn a_member_on_the_branch_that_another_workweave_has_it_on_goes_to_its_own() {
+    let mut weave = Weave::new();
+    for name in ["one", "two"] {
+        weave.done(&["workweave", "create", name]);
+    }
+    let primary = weave.at.clone();
+    weave.goes_into("two");
+    git_in(
+        weave.lib(),
+        &["switch", "-q", "--ignore-other-worktrees", "p--one"],
+    );
+
+    let said = weave.done(&["update"]);
+
+    assert_eq!(weave.on(), ["p--two"; 3], "{said}");
+    weave.at = primary;
+    weave.goes_into("one");
+    assert_eq!(weave.on(), ["p--one"; 3], "{said}");
+}

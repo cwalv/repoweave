@@ -34545,7 +34545,7 @@ pub fn j20_a_colleague_moves_a_nested_repository() -> Journey {
     let start = path.len();
     path.extend([
         Step::rwv(&a(), &["pull"])
-            .expect(Exit::Succeeds)
+            .expect(Exit::Code(3))
             .claim(Claim::OutputContains("it is on branch main")),
         Step::rwv_printed_quoted(&a(), "git -C ", "checkout --detach").expect(Exit::Succeeds),
         Step::rwv(&a(), &["branch", "set-history", "linear"]).expect(Exit::Succeeds),

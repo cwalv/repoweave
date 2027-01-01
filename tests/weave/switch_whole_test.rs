@@ -436,6 +436,33 @@ fn a_set_mode_leaves_a_member_on_a_branch_without_a_commit_which_an_update_bring
 }
 
 #[test]
+fn a_switch_takes_a_member_off_a_branch_that_a_raw_worktree_is_on_too_and_back_to_its_commit() {
+    for in_a_workweave in [false, true] {
+        let mut weave = Weave::with_feat();
+        let mut from = "main";
+        if in_a_workweave {
+            weave.done(&["workweave", "create", "w"]);
+            weave.goes_into("w");
+            from = "p--w";
+        }
+        let stray = weave.with_a_raw_worktree_on_libs_branch();
+        let stood = git_in(weave.lib(), &["rev-parse", "HEAD"]);
+
+        let said = weave.done(&["switch", "feat"]);
+
+        weave.is_on("feat", &said);
+        assert!(weave.lib().join("new.txt").exists(), "{said}");
+
+        let said = weave.done(&["switch", from]);
+
+        assert_eq!(weave.on(), [from, from, ""], "{said}");
+        let stands = git_in(weave.lib(), &["rev-parse", "HEAD"]);
+        assert_eq!(stands, stood, "{said}");
+        assert_eq!(git_in(&stray, &["branch", "--show-current"]), from);
+    }
+}
+
+#[test]
 fn a_branch_that_is_checked_out_has_its_members_come_along() {
     let weave = Weave::with_feat();
     git_in(weave.project(), &["switch", "-q", "feat"]);
