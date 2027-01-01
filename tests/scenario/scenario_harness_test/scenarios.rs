@@ -6664,6 +6664,45 @@ pub fn lock_commit_whole_file() -> Scenario {
     )
 }
 
+/// A member that cargo builds, so that every verb that settles files runs a tool.
+pub fn everyday_with_a_tool() -> Scenario {
+    let package = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n";
+    scenario(
+        "the everyday verbs in a weave where cargo runs",
+        vec![
+            Step::commit_file(&a(), Repo::App, "its-source", "src/lib.rs", ""),
+            Step::commit_file(&a(), Repo::App, "its-package", "Cargo.toml", package),
+            Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
+            Step::rwv(&a(), &["materialize"]).expect(Exit::Succeeds),
+            Step::rwv(&a(), &["activate", "proj"]).expect(Exit::Succeeds),
+            create("seat"),
+            Step::rwv(&ww("seat"), &["status"]).expect(Exit::Succeeds),
+            Step::commit(&ww("seat"), Repo::App, "seat-app"),
+            Step::rwv(&ww("seat"), &["land", "--retire"])
+                .expect(Exit::Succeeds)
+                .claim(Claim::WorkweaveGone(ww("seat"))),
+            Step::rwv(
+                &a(),
+                &[
+                    "workweave",
+                    "create",
+                    "--project",
+                    "proj",
+                    "at",
+                    "--detach",
+                    "HEAD",
+                ],
+            )
+            .expect(Exit::Succeeds),
+            Step::rwv(&a(), &["branch", "create", "feat", "--target", "main"])
+                .expect(Exit::Succeeds),
+            create("onto-feat"),
+            Step::rwv(&a(), &["switch", "main"]).expect(Exit::Succeeds),
+            Step::rwv(&a(), &["workweave", "delete", "onto-feat"]).expect(Exit::Succeeds),
+        ],
+    )
+}
+
 /// `feat-x` in A's primary, onto `main`, published with its members; `stable`
 /// recorded `declared` and published from B.
 fn feat_x_published_beside_stable() -> Vec<Step> {

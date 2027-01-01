@@ -295,6 +295,14 @@ impl Action {
                 | Action::CloneProject(..)
         )
     }
+
+    /// Whether an rwv, or what it runs, is stopped or ended by it before it's through.
+    fn cuts_short(&self) -> bool {
+        matches!(
+            self,
+            Action::RwvPaused { .. } | Action::Kill(_) | Action::RwvKillingVcs { .. }
+        )
+    }
 }
 
 /// What a scenario writes as a lock entry's `version`.
@@ -1763,11 +1771,13 @@ fn run_watched(
     let mut before = scenario_invariants::snapshot(sandbox);
     let mut losses = Vec::new();
     let mut held_from = 0;
+    let mut was_cut_short = false;
     let steps: Vec<Step> = steps.collect();
     for (index, step) in steps.iter().cloned().enumerate() {
         if run.held.is_empty() {
             held_from = index;
         }
+        was_cut_short |= step.action.cuts_short();
         watch.before_step(
             index,
             &step.label,
@@ -1814,6 +1824,12 @@ fn run_watched(
                     unmet.push((
                         step.label.clone(),
                         format!("a printed line holds a placeholder the judgment binds:\n{line}"),
+                    ));
+                }
+                if let Some(line) = cut_short_line(&output).filter(|_| !was_cut_short) {
+                    unmet.push((
+                        step.label.clone(),
+                        format!("nothing was cut short, and rwv says so:\n{line}"),
                     ));
                 }
             }
@@ -1918,6 +1934,12 @@ fn unbound_placeholder_line(output: &str) -> Option<&str> {
             && !line.starts_with("cd ")
             && BOUND_PLACEHOLDERS.iter().any(|p| line.contains(p))
     })
+}
+
+fn cut_short_line(output: &str) -> Option<&str> {
+    let says = ["was cut short", "is still writing"];
+    let mut lines = output.lines();
+    lines.find(|line| says.iter().any(|it| line.contains(it)))
 }
 
 /// How a step ended, as its expected [`Exit`] reads it.

@@ -2521,6 +2521,7 @@ every_scenario!(
     history_set_unset,
     history_disagreement,
     history_member_override,
+    everyday_with_a_tool,
     lock_commit_whole_file,
     sync_takes_in_the_target,
     follow_never_backward,
@@ -6639,6 +6640,55 @@ fn url_change_raw_merge() {
 #[test]
 fn history_set_unset() {
     runner::run(scenarios::history_set_unset()).assert_fully_decided_green();
+}
+
+#[test]
+fn everyday_verbs_that_run_a_tool_do_not_say_that_they_were_cut_short() {
+    runner::run(scenarios::everyday_with_a_tool()).assert_fully_decided_green();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_run_that_says_it_was_cut_short_where_no_step_cut_one_short_is_unmet() {
+    let sandbox = Sandbox::new(Seed::default());
+    runner::run_in(
+        &sandbox,
+        Scenario {
+            name: "a weave",
+            seed: Seed::default(),
+            steps: Vec::new(),
+        },
+    )
+    .assert_green();
+    let gits_parent = "\"$(ps -o ppid= -p $PPID | tr -d ' ')\"";
+    let kills = common::ends_its_own::ends_its_own(gits_parent, "rwv");
+    let hooks = sandbox
+        .weave_root(Machine::A)
+        .join("projects/proj/.git/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    common::write_executable(
+        &hooks.join("reference-transaction"),
+        format!(
+            "#!/bin/sh\n[ \"$1\" = committed ] || exit 0\ngrep -q refs/heads/proj--seat || exit 0\n\
+             rm -f \"$0\"\n{kills}\n"
+        ),
+    );
+    let at = Place::Primary(Machine::A);
+    let dies = Step::rwv(&at, &["workweave", "create", "--project", "proj", "seat"]);
+
+    let report = runner::check_in(
+        &sandbox,
+        "a create that dies, and no step says so",
+        vec![dies, Step::rwv(&at, &["lock"])],
+    );
+
+    assert!(!report.ran[0].succeeded, "{report}");
+    let (label, why) = report.unmet.first().expect("what lock says is unmet");
+    assert_eq!(label, &report.ran[1].label, "{report}");
+    assert!(
+        why.contains("nothing was cut short, and rwv says so"),
+        "{why}"
+    );
 }
 
 #[test]
