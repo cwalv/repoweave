@@ -1689,7 +1689,6 @@ mod tests {
 
     /// One declared `reference` may share its files by hard links where the disk
     /// copies none. A copy is told by its time, which git doesn't set.
-    #[cfg(unix)]
     /// The places of two checkouts of a reference member at `commit`, the second made
     /// after what happens `in_between`.
     fn made_one_by_one(weave: &Weave, commit: &CommitId, in_between: impl Fn()) -> [PathBuf; 2] {
@@ -1713,6 +1712,7 @@ mod tests {
         [first, makes_one("second")]
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_reference_members_files_are_those_of_another_checkout_of_it() {
         use std::os::unix::fs::MetadataExt;
