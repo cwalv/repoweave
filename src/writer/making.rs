@@ -379,7 +379,6 @@ pub(super) mod tests {
     }
 
     #[cfg(unix)]
-    #[cfg(unix)]
     #[test]
     fn hooks_are_shown_a_commit_without_what_is_left_out_and_nothing_is_fetched_for_it() {
         let (_dir, weave) = made();
@@ -407,6 +406,7 @@ pub(super) mod tests {
         assert!(has.lines().any(|name| name == "new"), "{has}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn what_a_hook_waits_for_is_let_go_of_while_it_runs_and_held_again() {
         use crate::writer::effects::Watch;
