@@ -4825,11 +4825,15 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
     ) -> Result<SubmoduleFollow, VcsError> {
         let dest = workspace.join(&submodule.path);
         if dest.join(".git").symlink_metadata().is_err() {
-            return Ok(SubmoduleFollow::Standing);
+            return Ok(SubmoduleFollow::Empty);
         }
+        let there = |is_moved| SubmoduleFollow::There {
+            module_data: module_repository(module_data, submodule),
+            is_moved,
+        };
         let head = GitVcs::run_trimmed(["rev-parse", "--verify", "-q", "HEAD"], &dest)?;
         if head == submodule.commit.as_str() {
-            return Ok(SubmoduleFollow::Standing);
+            return Ok(there(false));
         }
         let held = submodules::has(&dest, &submodule.commit)
             || module_data_holds(module_data, submodule) && {
@@ -4844,7 +4848,7 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
                 true
             };
         let Some(standing) = self.standing(workspace, submodule)? else {
-            return Ok(SubmoduleFollow::Standing);
+            return Ok(there(false));
         };
         let in_it = format!("git -C {}", crate::workspace::quoted(&dest));
         let left = |why: String| {
@@ -4892,9 +4896,7 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
         if let Err(e) = GitVcs::run(Argv::from(checkout).text(to), &dest) {
             return standing.overwrites().map_or(Err(e), left);
         }
-        Ok(SubmoduleFollow::Moved {
-            module_data: module_repository(module_data, submodule),
-        })
+        Ok(there(true))
     }
 
     fn discard(&self, workspace: &Path, submodule: &RecordedSubmodule) -> Result<(), VcsError> {

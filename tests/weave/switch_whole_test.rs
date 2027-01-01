@@ -69,12 +69,12 @@ impl Weave {
     }
 
     #[track_caller]
-    fn is_on(&self, branch: &str, said: &str) {
+    pub(super) fn is_on(&self, branch: &str, said: &str) {
         assert_eq!(self.on(), [branch; 3].map(str::to_owned), "{said}");
     }
 
     #[track_caller]
-    fn ends_in_3(&self, args: &[&str]) -> String {
+    pub(super) fn ends_in_3(&self, args: &[&str]) -> String {
         let out = self.run(args);
         let said = describe(&out);
         assert_eq!(out.status.code(), Some(3), "{said}");

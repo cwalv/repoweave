@@ -621,9 +621,14 @@ pub(crate) fn follow_submodules(
             }
             let shown = format!("{shown_as}{}", submodule.path);
             match nested.follow(&workspace, &submodule, &module_data) {
-                Ok(SubmoduleFollow::Standing) => {}
-                Ok(SubmoduleFollow::Moved { module_data }) => {
-                    done.moved.push((shown.clone(), submodule.commit.clone()));
+                Ok(SubmoduleFollow::Empty) => {}
+                Ok(SubmoduleFollow::There {
+                    module_data,
+                    is_moved,
+                }) => {
+                    if is_moved {
+                        done.moved.push((shown.clone(), submodule.commit.clone()));
+                    }
                     pending.push((
                         workspace.join(&submodule.path),
                         format!("{shown}/"),

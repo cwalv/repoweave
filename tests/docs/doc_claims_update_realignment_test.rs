@@ -129,6 +129,7 @@ fn setup(repo_paths: &[&str]) -> Fixture {
         ));
     }
     std::fs::write(project_dir.join("rwv.toml"), &manifest).unwrap();
+    common::make_project_repo(&project_dir);
     std::fs::write(workspace.join(".rwv-active"), "my-app\n").unwrap();
 
     Fixture {

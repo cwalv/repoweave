@@ -122,6 +122,7 @@ fn setup_workspace_with_locked_project(repo_paths: &[&str]) -> Setup {
         .map(|(p, u, s)| (p.as_str(), u.as_str(), s.as_str()))
         .collect();
     common::fixture_lock(&project_dir, &entries);
+    common::make_project_repo(&project_dir);
 
     // Activate the project.
     std::fs::write(workspace.join(".rwv-active"), "my-app\n").unwrap();
@@ -636,6 +637,7 @@ impl Pair {
         if lock_a {
             common::fixture_lock(&project_dir, &[(MEMBER_A, &url_a, &first_a)]);
         }
+        common::make_project_repo(&project_dir);
         std::fs::write(workspace.join(".rwv-active"), "my-app\n").unwrap();
 
         Pair {
@@ -1176,22 +1178,21 @@ fn update_from_workweave_materializes_at_primary() {
     // Set up a workweave marker pointing at primary.
     let workweave_dir = s.workspace.join(".workweaves/my-app--dev");
     std::fs::create_dir_all(&workweave_dir).unwrap();
-    // A projects/<name>/rwv.toml + rwv.lock is per-workspace state; the
-    // workweave gets its own copy (mirrors how rwv workweave create/rwv
-    // activate populate this). Copy the primary's project files into the
-    // workweave so `require_active_project_on_disk` finds them.
-    std::fs::create_dir_all(workweave_dir.join("projects/my-app")).unwrap();
     let primary_project = s.workspace.join("projects/my-app");
-    std::fs::copy(
-        primary_project.join("rwv.toml"),
-        workweave_dir.join("projects/my-app/rwv.toml"),
-    )
-    .unwrap();
-    std::fs::copy(
-        primary_project.join("rwv.lock"),
-        workweave_dir.join("projects/my-app/rwv.lock"),
-    )
-    .unwrap();
+    let own_project = workweave_dir.join("projects/my-app");
+    let own_branch = "my-app--dev";
+    common::git_in(
+        &primary_project,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            own_branch,
+            own_project.to_str().unwrap(),
+        ],
+    );
+    common::record_feature(&primary_project, own_branch, "main");
 
     // Write the workweave marker. Format: JSON with `primary`, `project`, `parent`.
     let marker_yaml = common::workweave_marker(&s.workspace, "my-app", "dev", &s.workspace);
@@ -1245,19 +1246,14 @@ fn update_from_workweave_materializes_at_primary() {
         "the workweave's worktree must share primary's canonical store (clone-topology I1)"
     );
     assert_eq!(
-        common::checkout_ref(&workweave_dest),
-        None,
-        "the project is no repo, so the workspace is declared: the primary holds `main`, \
-         so the worktree sits detached at the pin"
+        common::checkout_ref(&workweave_dest).as_deref(),
+        Some(own_branch),
+        "{combined}"
     );
     assert_eq!(
         common::git_in(&workweave_dest, &["rev-parse", "HEAD"]),
         *first_sha,
         "the worktree sits at the revision the workweave's lock pins"
-    );
-    assert!(
-        combined.contains("checkout: stays at its pin on no branch, as main is checked out in"),
-        "the detach names the checkout holding the branch; got:\n{combined}"
     );
 }
 
@@ -1280,6 +1276,7 @@ fn add_second_project(s: &Setup) -> std::path::PathBuf {
     )
     .unwrap();
     common::fixture_lock(&project_dir, &[("github/acme/b", &url, &first)]);
+    common::make_project_repo(&project_dir);
     s.workspace.join("github/acme/b")
 }
 
@@ -1336,8 +1333,9 @@ fn update_project_flag_targets_that_project_without_selecting_it() {
 }
 
 #[test]
-fn update_project_flag_does_not_activate_the_only_project() {
+fn update_project_flag_activates_no_project_of_several() {
     let s = setup_workspace_with_locked_project(&["github/acme/a"]);
+    add_second_project(&s);
     std::fs::remove_file(s.workspace.join(".rwv-active")).unwrap();
 
     rwv()
@@ -1347,8 +1345,5 @@ fn update_project_flag_does_not_activate_the_only_project() {
         .success();
 
     assert!(s.workspace.join("github/acme/a/.git").exists());
-    assert!(
-        !s.workspace.join(".rwv-active").exists(),
-        "--project does not change .rwv-active, even with one project"
-    );
+    assert!(!s.workspace.join(".rwv-active").exists());
 }

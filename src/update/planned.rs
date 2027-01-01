@@ -60,7 +60,9 @@ impl Recorded {
 struct Brought {
     /// Those that stay without what they lack.
     stay: Vec<Stay>,
-    has_any: bool,
+    /// Something was written, and what was read before is no more so.
+    is_read_anew: bool,
+    has_come: bool,
 }
 
 impl Updating<'_> {
@@ -92,10 +94,10 @@ impl Updating<'_> {
             ..moving
         };
         let brought = self.brings(&moving, &first)?;
-        let first = RefCell::new(Some(first).filter(|_| !brought.has_any));
+        let first = RefCell::new(Some(first).filter(|_| !brought.is_read_anew));
         let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>, lacks: &mut LackedPins| {
             let views = first.take().unwrap_or_default();
-            self.updates(&moving, &views, &brought.stay, (asking, draft), lacks)
+            self.updates(&moving, &views, &brought, (asking, draft), lacks)
         };
         let args = self.selection.filter().typed();
         let args = args.flat_map(|(flag, value)| [flag.to_owned(), value.to_owned()]);
@@ -177,7 +179,7 @@ impl Updating<'_> {
             return Ok(brought);
         }
         self.aligner(moving, views)?;
-        brought.has_any = true;
+        brought.is_read_anew = true;
         let (no_clone, gone): (Vec<_>, Vec<_>) = absent
             .into_iter()
             .partition(|(member, _)| !primary.join(member.as_path()).exists());
@@ -187,13 +189,16 @@ impl Updating<'_> {
             self.clones(primary, member, entry, &born)
         });
         for ((member, _), came) in no_clone.into_iter().zip(came) {
-            brought
-                .stay
-                .extend(came.err().map(|why| Stay::of(member, &why).has_none()));
+            match came {
+                // In a workweave it's the checkout made from it that comes.
+                Ok(()) => brought.has_come |= root == primary,
+                Err(why) => brought.stay.push(Stay::of(member, &why).has_none()),
+            }
         }
         for of in gone {
-            if let Err(why) = self.comes_back(moving, of, lock) {
-                brought.stay.push(Stay::of(of.0, &why).has_none());
+            match self.comes_back(moving, of, lock) {
+                Ok(has_come) => brought.has_come |= has_come,
+                Err(why) => brought.stay.push(Stay::of(of.0, &why).has_none()),
             }
         }
         Ok(brought)
@@ -229,17 +234,17 @@ impl Updating<'_> {
         moving: &Moves<'_>,
         (member, entry): (&RepoPath, &RepoEntry),
         lock: Option<&LockFile>,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<bool> {
         let (ctx, project) = (moving.ctx, moving.project);
         let Checkout::Workweave { name, dir, .. } = &ctx.checkout else {
-            return Ok(());
+            return Ok(false);
         };
         let (root, primary) = (ctx.active_path(), ctx.primary_path());
         let [at, clone] = [root, primary].map(|root| root.join(member.as_path()));
         let (vcs, views) = (vcs_for(entry.vcs_type), &Views::new());
         let (vcs, of) = (vcs.as_ref(), (primary, project));
         if crate::workweave::stand_in(vcs, views, &at, &clone).is_some() {
-            return Ok(());
+            return Ok(false);
         }
         let mut made = crate::workweave::comes_back(vcs, views, of, member, &clone, &at)?;
         if made.is_none() && at.exists() {
@@ -267,14 +272,14 @@ impl Updating<'_> {
         if let Some(made) = &made {
             tells_made(self.verb, member, made, made.files);
         }
-        Ok(())
+        Ok(made.is_some())
     }
 
     fn updates(
         &self,
         moving: &Moves<'_>,
         views: &Views,
-        stay: &[Stay],
+        brought: &Brought,
         (asking, draft): (&Snapshot<'_>, &mut Draft<Commit>),
         lacks: &mut LackedPins,
     ) -> anyhow::Result<(Manifest, Came)> {
@@ -290,6 +295,7 @@ impl Updating<'_> {
             manifest: &manifest,
             lock: lock.as_ref(),
         };
+        let stay = &brought.stay;
         let stays = |member: &RepoPath| stay.iter().any(|stay| stay.member == *member);
         let by = By {
             aligner,
@@ -302,7 +308,7 @@ impl Updating<'_> {
         let mut members = moving.judges_by(by, &onto, &mut report, lacks)?;
         report.into_result()?;
         lacks.retain(|(member, ..)| !self.asked.contains(member));
-        members.leave(stay);
+        members.leave(stay, brought.has_come);
         let came = moving.leads(views, (asking, draft), &onto, members)?;
         Ok((manifest, came))
     }

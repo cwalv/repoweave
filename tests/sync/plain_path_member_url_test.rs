@@ -93,12 +93,13 @@ impl Weave {
 #[test]
 fn update_names_the_refusal_on_the_members_line_and_in_its_record() {
     let weave = Weave::with_url(|bare| bare.to_str().unwrap().to_owned());
+    weave.committed();
 
     let out = run(&["update"], &weave.ws);
     let stderr = String::from_utf8_lossy(&out.stderr);
     let member_line = stderr
         .lines()
-        .position(|l| l.starts_with(&format!("rwv update: error: {MEMBER}:")))
+        .position(|l| l.starts_with(&format!("rwv update: left without a checkout: {MEMBER}:")))
         .unwrap_or_else(|| panic!("{}", text(&out)));
     assert_eq!(
         stderr.lines().nth(member_line + 1),
@@ -106,7 +107,7 @@ fn update_names_the_refusal_on_the_members_line_and_in_its_record() {
         "{}",
         text(&out)
     );
-    assert!(!out.status.success());
+    assert_eq!(out.status.code(), Some(3), "{}", text(&out));
 
     let out = run(&["update", "--json", "-j", "1"], &weave.ws);
     let envelope: serde_json::Value =

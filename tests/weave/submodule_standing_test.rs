@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::submodule_update_test::{git, init_repo, rwv, rwv_output, weave, Weave};
+use super::submodule_update_test::{git, init_repo, leaves_some, rwv, rwv_output, weave, Weave};
 use crate::common;
 
 pub(super) const ONE: &str = "libs/one";
@@ -270,7 +270,7 @@ fn a_submodule_on_a_commit_only_the_recorded_one_holds_is_moved_and_not_moved_ba
     git(&seat.app, &["update-index", "--cacheinfo", &gitlink]);
     git(&seat.app, &["commit", "-m", "take it back"]);
 
-    let said = rwv(&seat.workweave(), &["update"]);
+    let said = leaves_some(&seat.workweave(), &["update"]);
 
     assert_eq!(git(&one, &["rev-parse", "HEAD"]), recorded, "{said}");
     let unnamed = format!("no branch, tag or remote's copy holds {}", &recorded[..12]);
@@ -294,7 +294,7 @@ fn a_commit_only_a_ref_that_comes_and_goes_holds_has_no_name() {
         let held = git(&one, &["for-each-ref", "--contains", &made]);
         assert!(held.contains(holder), "{held}");
 
-        let updated = rwv(&seat.workweave(), &["update"]);
+        let updated = leaves_some(&seat.workweave(), &["update"]);
         let said = seat.refused_delete();
 
         assert_eq!(git(&one, &["rev-parse", "HEAD"]), made, "{updated}");
@@ -367,7 +367,7 @@ fn a_submodule_with_an_operation_in_progress_is_left_and_only_ending_it_is_named
         let at = git(&one, &["rev-parse", "HEAD"]);
         assert_ne!(at, recorded);
 
-        let updated = rwv(&seat.workweave(), &["update"]);
+        let updated = leaves_some(&seat.workweave(), &["update"]);
         let said = seat.refused_delete();
 
         assert_eq!(git(&one, &["rev-parse", "HEAD"]), at, "{updated}");
@@ -759,7 +759,7 @@ fn an_update_takes_the_member_along_and_leaves_a_submodule_with_work_of_a_person
 
         let (done, said) = rwv_output(&seat.weave.primary, verb);
 
-        assert!(done, "{said}");
+        assert_eq!(done, verb == remote, "{said}");
         assert_eq!(git(&canonical, &["rev-parse", "HEAD"]), recorded, "{said}");
         assert_eq!(git(&one, &["rev-parse", "HEAD"]), stood, "{said}");
         if let Some(file) = work {

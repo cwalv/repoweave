@@ -47,11 +47,12 @@ go to its expected state, and one for which members move:
   branch it leaves, when it is on a declared branch, on a branch named after a
   recorded weave branch, or on any other branch whose commits all sit on some other
   branch, remote-tracking branch or restore point (reported `moved from <branch>`);
-- a member holding commits only its branch holds, uncommitted changes, or an
-  operation in progress does not move. `rwv update` reports it and the verbs that
-  need it aligned refuse it, each with the choices that clear that state;
-- `rwv switch` and `rwv branch create` carry uncommitted edits as the VCS's own
-  switch does, and refuse when an edit would be overwritten.
+- an uncommitted edit or a new file goes along, as with the VCS's own switch, unless
+  the move would overwrite it;
+- a member holding commits only its branch holds, an edit in the way of its move, or an
+  operation in progress does not move. `rwv update` and `rwv branch set-mode` name it
+  and move the others; `rwv switch`, `rwv branch create` and the verbs that need it
+  aligned refuse, each with the choices that clear that state.
 
 `rwv lock`, `rwv push`, `rwv sync`, `rwv land` and `rwv cherry-pick` refuse an
 acted-on member that is not aligned while it could be (`alignment`, choices

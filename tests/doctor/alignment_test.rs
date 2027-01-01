@@ -312,7 +312,7 @@ fn update_never_writes_the_lock() {
         .arg("update")
         .current_dir(&w.workspace)
         .assert()
-        .success();
+        .code(3);
 
     assert_eq!(
         (std::fs::read(&lock).unwrap(), identity(&lock)),

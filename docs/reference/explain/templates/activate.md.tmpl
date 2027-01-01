@@ -57,7 +57,9 @@ the ones missing and moving the ones whose commits stay on some branch — and
 then activates. A shared member with uncommitted changes refuses first, before
 anything moves. A shared member the alignment leaves where it is, because it
 holds commits no other branch or restore point reaches, refuses the activation
-afterward, with the commits listed and the choices that keep them.
+afterward, with the commits listed and the choices that keep them. Over any other
+member that is left, a clone its remote does not give for one, the activation goes on
+and exits 3.
 
 A project the weave root presents is not refused over its own members, and a
 weave root that presents no project has nothing shared.
@@ -192,6 +194,8 @@ that runs them:
     back, or take away the line `# managed by rwv` above it, which makes it yours.
   - An install hook was not run over a lock file that was changed and can't be
     kept as a restore point.
+  - With `--update`, a member was left where it is: the line beside it says why, and
+    `rwv update` takes it along once that is out of the way.
 - `1` — nothing was changed: the workspace could not be resolved, the project
   cannot be loaded or has settings that do not read, or `activate` was called from
   inside a workweave.

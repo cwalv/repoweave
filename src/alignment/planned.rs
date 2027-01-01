@@ -15,8 +15,8 @@ use crate::share::FilePlacement;
 use crate::tree_path::TreePath;
 use crate::uncommitted::{DriftReading, JudgedCheckout};
 use crate::vcs::{
-    refuse_interrupted, vcs_for, BackupSource, CommitId, On, Operation, RawRefName,
-    ResolvedRevisionId, Stands as StandsThere, Vcs,
+    refuse_interrupted, vcs_for, BackupSource, CommitId, EphemeralRefName, On, Operation,
+    RawRefName, ResolvedRevisionId, Stands as StandsThere, Vcs,
 };
 use crate::views::Views;
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt, Thing};
@@ -378,6 +378,11 @@ impl Lacks {
         };
         let plan = aligner.plan_at(views, &member, lock, &place)?;
         aligner.refuse_claimed(views, &member, &plan)?;
+        let (wanted, is_declared) = aligner.wanted(entry.role, entry);
+        if !is_declared {
+            let wanted = EphemeralRefName::chosen(wanted.as_str());
+            crate::workweave::refuse_names_below(vcs.as_ref(), views, &clone, &wanted)?;
+        }
         let branch = RawRefName::new(entry.branch.local_counterpart().as_str());
         let remote = crate::url_remote::present(vcs.as_ref(), views, &clone, &entry.url)?;
         let store = views.store(vcs.as_ref(), &clone)?;

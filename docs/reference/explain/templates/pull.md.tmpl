@@ -142,8 +142,9 @@ Schema:
 ## Exit codes
 
 - `0` — every step completed.
-- `3` — every step completed, and a member was left at a pin that did not come: the
-  other members are aligned, and it is listed (`judged`) with `rwv fetch`.
+- `3` — every step completed, and a member was left where it is, for what `rwv update`
+  leaves one: the other members are aligned, and it is listed (`judged`, or `failed` in
+  `outcomes`), one at a pin that did not come with `rwv fetch`.
 - `1` — a refusal stopped the pull: a repo the fetch could not complete, a
   project branch that has diverged, an upstream whose `rwv.toml` does not
   parse, uncommitted changes the fast-forward would disturb, or any refusal of

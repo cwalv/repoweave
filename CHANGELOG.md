@@ -42,6 +42,8 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv doctor --fix`: 1 while a clone stands in a checkout's place; it was 0 after renaming one that held nothing of its own.
 - `rwv clone`: 3 where a member could not be cloned; the others and the project stand, and the output names what brings the rest. It was 1.
 - `rwv pull` and `rwv update`: 3 where a commit the lock pins doesn't come for a member; it was 0 in the primary, and 1 in a workweave.
+- `rwv update` and `rwv pull`: 3 where a member that has to move stays, for an edit in the way, for commits that only it has or for an operation stopped in it; it was 0. 3 where a member's clone doesn't come, where its branch takes in from one of another name and where a `post-checkout` hook fails, with the other members moved; it was 1, with none moved where a clone didn't come. 3 where a submodule stays where it stands; it was 0.
+- `rwv activate <project> --update`: 3, with the project active, where a member that the presented project doesn't share stays or doesn't come; it was 0 for one that stays, and 1 with nothing activated for a clone that doesn't come.
 - `rwv update`, `rwv switch`, `rwv branch create` and `rwv member add` in a workweave: 3 where a link, a clone or a checkout of another clone stands in the place of a member's checkout; it was 0, after the link was taken away, or a branch made in that clone.
 - `rwv branch create`: 3 where a member stays because the branch it declares takes in from one of another name; it was 1, with the new branch made all the same. 3 where a pin isn't in a member's clone in the primary; it was 0.
 - `rwv branch set-mode`: 3 where a member stays, for an edit or a commit of its own; the record is written and the output names the member. 3 where a pin isn't in a member's clone in the primary. It was 0 for both.
@@ -69,6 +71,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 **A command refuses, exit 1, where it went on:**
 
 - `rwv lock`: over an `rwv.lock` that does not parse, and in a project folder that is no repository.
+- `rwv update`, `rwv pull` and `rwv activate --update`: in a project folder that is no repository.
 - `rwv lock --commit`: over a member's `branch` changed by hand in `rwv.toml` where you set the member's pin by name and the new branch doesn't have that commit; the `rwv member set-branch` line it prints moves both.
 - `rwv member pin`: in a project repository that has no commit yet.
 - `rwv lock` and `rwv update --remote`, where the pin would move: over a full clone, a link or another clone's checkout in a member's place, and over a checkout with a stopped operation.
@@ -190,6 +193,30 @@ in from a branch of another name.
 the write permissions of that member's files as they were. They follow the role now. A file with
 an edit of yours stays writable where its member becomes a `reference`; `rwv switch` made it
 read-only.
+
+### Changed: `rwv update` moves every member that can go, together
+
+Each member was moved by itself, so a kill left some of them moved and one perhaps
+half-way. Now `rwv update`, `rwv pull` and `rwv activate --update` move the members
+together or not at all. If it's killed in the middle, the next `rwv` command that writes
+there finishes it or takes it back, and says so. A missing clone comes before that, each
+by itself, so those that came stay.
+
+What keeps one member no longer keeps the others. A clone its remote doesn't give ended
+the run with nothing moved; now that member is named and the rest move. With any member
+left the exit status is 3, and the output has the line that takes it along later.
+
+- An edit that the move doesn't touch goes along. Any edit held a member that had to
+  change its branch, and what you had marked for the next commit in a checkout that was
+  deleted by hand stayed off its branch.
+- In a workweave, a member without a pin gets its checkout, at the tip of its declared
+  branch as last fetched. `rwv update` said it was done and made none.
+- In a workweave made with `--branch`, a missing checkout comes straight onto that
+  branch. It was made on a branch named after the workweave first, which stayed behind.
+- With no project active, `rwv update --project <name>` activates the weave's only
+  project too, as plain `rwv update` does. So a clone that was cut short goes on.
+- `--json` gives a member that couldn't come along as `failed` with the reason, or in
+  `judged`; the envelope comes also where a clone failed, with the others' results.
 
 ### Changed: `rwv branch set-history`, `rwv workweave set-link`, `set-copy`, `set-disposable` and `set-default-create-basedir` write all of their change or none
 

@@ -176,6 +176,8 @@ pub(crate) struct Came {
     missing: Vec<RepoPath>,
     ready: usize,
     stores_state: bool,
+    /// Checkouts have come beside those of the plan.
+    has_others: bool,
     /// What changed elsewhere since the workspace last saw it.
     changed: String,
     entries: Standing,
@@ -201,9 +203,16 @@ pub(crate) struct Finished {
 }
 
 impl Members {
-    /// Name those too that stay for what was found before.
-    pub(crate) fn leave(&mut self, stay: &[Stay]) {
-        self.came.stay.extend(stay.iter().cloned());
+    /// Name those too that stay for what was found before, and those that lack what
+    /// was to be there by now. `has_come` says that others came before the plan.
+    pub(crate) fn leave(&mut self, stay: &[Stay], has_come: bool) {
+        let came = &mut self.came;
+        came.stay.extend(stay.iter().cloned());
+        let why = "what its checkout is made from isn't there";
+        let missing = std::mem::take(&mut came.missing);
+        came.stay
+            .extend(missing.iter().map(|it| Stay::without(it, why.to_owned())));
+        came.has_others = has_come;
     }
 
     /// Report each that would have to go to a branch it can't be put on, for a verb
@@ -445,7 +454,7 @@ impl Moves<'_> {
             return Ok(one);
         }
         let is_cut_off = crate::workweave::is_dangling_link(&dir);
-        if is_cut_off || !dir.exists() {
+        if (is_cut_off && !is_primary) || !dir.exists() {
             let clone = primary.join(path.as_path());
             if is_primary || !clone.exists() {
                 return Ok(one);
@@ -620,6 +629,10 @@ impl Moves<'_> {
         for line in &came.stay {
             eprintln!("rwv {verb}: {line}");
         }
+        let kinds: BTreeSet<_> = came.stay.iter().flat_map(|stay| &stay.refusal).collect();
+        kinds
+            .iter()
+            .for_each(|kind| eprintln!("rwv explain {kind}"));
         if !members.notes.is_empty() {
             let notes = members.notes.render_completed(verb);
             outln!("{}", notes.trim_end_matches('\n'));
@@ -647,8 +660,8 @@ impl Moves<'_> {
         if self.then != Then::Rest {
             outln!("rwv {verb}: done ({ready} repo(s) ready)");
         }
-        let has_others = !members.brings.is_empty() || !members.makes.is_empty();
-        let has_others = has_others && self.then != Then::Tools;
+        let is_same = members.brings.is_empty() && members.makes.is_empty();
+        let has_others = (came.has_others || !is_same) && self.then != Then::Tools;
         let skipped = has_others.then(|| crate::update::says_no_hook_ran(self.ctx, self.project));
         Ok(Finished {
             placements,

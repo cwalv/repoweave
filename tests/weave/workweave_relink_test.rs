@@ -574,7 +574,8 @@ fn a_commit_no_branch_has_in_a_deleted_checkout_comes_back() {
 }
 
 /// On the branch where it stands now, what is staged would take back what the
-/// branch gained.
+/// branch gained. `rwv update` takes the checkout along to its branch then, and
+/// what is staged with it.
 #[test]
 fn what_was_staged_comes_back_on_its_own_commit_where_the_branch_moved_or_is_gone() {
     let was = std::cell::RefCell::new(String::new());
@@ -595,6 +596,11 @@ fn what_was_staged_comes_back_on_its_own_commit_where_the_branch_moved_or_is_gon
                 };
             },
             |w, said| {
+                if said.contains("rwv update:") {
+                    let there = format!("## {BRANCH}\nA  new\n");
+                    assert_eq!(status(&w.checkout()), there, "{said}");
+                    return;
+                }
                 let there = (
                     was.borrow().clone(),
                     "## HEAD (no branch)\nA  new\n".to_owned(),
@@ -688,11 +694,11 @@ fn assert_came_back(checkout: &Path, was: &str, logged: Logged, staged: bool, sa
     assert!(has.contains("A  new"), "{case}");
     assert!(said.contains("diff --cached` "), "{case}");
     if logged == Logged::NoNewId {
-        assert_eq!(
-            (has.as_str(), head(checkout).as_str()),
-            ("A  new", was),
-            "{case}"
-        );
+        assert_eq!(has, "A  new", "{case}");
+        match said.contains("rwv update:") {
+            true => assert!(checkout.join("moved.txt").exists(), "{case}"),
+            false => assert_eq!(head(checkout), was, "{case}"),
+        }
     }
 }
 
@@ -1152,7 +1158,8 @@ fn a_delete_over_a_checkout_whose_folder_is_gone_takes_nothing_and_names_what_br
         assert!(!w.workweave.join(".rwv-deleting").exists());
         if place == MEMBER && is_listed {
             assert_names(&said, &[" update`"]);
-            rwv(&w.workweave, &["update"]);
+            let updated = run(&w.workweave, &["update"]);
+            assert_eq!(updated.status.code(), Some(3), "{}", text(&updated));
         } else {
             by_git(&said, &clone, &gone);
         }

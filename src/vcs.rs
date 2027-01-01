@@ -3508,11 +3508,14 @@ impl std::fmt::Display for NestedStanding {
 /// What [`NestedCheckouts::follow`] came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubmoduleFollow {
-    /// Its checkout stands at the recorded commit, or it has none.
-    Standing,
-    /// Its checkout was moved, detached, to the recorded commit; its own
-    /// submodules' copies are under `module_data`.
-    Moved { module_data: PathBuf },
+    /// It has no checkout of its own.
+    Empty,
+    /// Its checkout is at the recorded commit, where it was moved to, detached, if it
+    /// `is_moved`; its own submodules' copies are under `module_data`.
+    There {
+        module_data: PathBuf,
+        is_moved: bool,
+    },
     /// Its checkout was left where it stands: `why`, and `by_hand`, the VCS
     /// line that moves it, that first gives its commits a name where the move
     /// would leave them none, or that says how the operation in progress in

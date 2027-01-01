@@ -145,6 +145,11 @@ pub(super) fn rwv_output_with(
     settings: &[(&str, &str)],
     args: &[&str],
 ) -> (bool, String) {
+    let (status, text) = ends_with(cwd, settings, args);
+    (status == Some(0), text)
+}
+
+fn ends_with(cwd: &Path, settings: &[(&str, &str)], args: &[&str]) -> (Option<i32>, String) {
     let output = common::rwv()
         .envs(common::git_config_env(settings))
         .env("GIT_AUTHOR_NAME", "Test")
@@ -160,13 +165,20 @@ pub(super) fn rwv_output_with(
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    (output.status.success(), text)
+    (output.status.code(), text)
 }
 
 pub(super) fn rwv(cwd: &Path, args: &[&str]) -> String {
     let (ok, text) = rwv_output(cwd, args);
     assert!(ok, "rwv {args:?} in {} failed:\n{text}", cwd.display());
     text
+}
+
+/// What `rwv` says that ends with part of the work left to a person.
+pub(super) fn leaves_some(cwd: &Path, args: &[&str]) -> String {
+    let (status, said) = ends_with(cwd, FILE_PROTOCOL, args);
+    assert_eq!(status, Some(3), "rwv {args:?}: {said}");
+    said
 }
 
 /// The `uninitialized-submodule` findings doctor reports, run in `cwd`.

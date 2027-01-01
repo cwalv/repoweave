@@ -117,7 +117,7 @@ fn killed_at(ws: &Path, tmp: &Path, args: &[&str], point: &str) {
     held.kill();
 }
 
-/// The checkout of the member that `rwv update` was making in a workweave as it was
+/// The checkout of the member that `rwv doctor --fix` was making in a workweave as it was
 /// killed at `point`.
 fn killed_as_it_makes_the_member(ws: &Path, point: &str) -> PathBuf {
     let pin = ["member", "pin", "github/org/repo", "main", "--commit"];
@@ -129,7 +129,7 @@ fn killed_as_it_makes_the_member(ws: &Path, point: &str) -> PathBuf {
     let checkout = seat.join("github/org/repo");
     let remove = ["worktree", "remove", checkout.to_str().unwrap()];
     common::git_in(ws.join("github/org/repo"), &remove);
-    killed_at(&seat, beside, &["update"], point);
+    killed_at(&seat, beside, &["doctor", "--fix"], point);
     assert_eq!(marked_checkout(ws), checkout);
     checkout
 }

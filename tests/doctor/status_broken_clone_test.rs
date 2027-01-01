@@ -411,6 +411,7 @@ fn make_workspace_with_bare_remote(parent: &Path) -> (PathBuf, PathBuf, PathBuf,
     );
     std::fs::write(project_dir.join("rwv.toml"), &manifest).unwrap();
     write_lock(&project_dir, "github/org/repo", &url, &sha);
+    common::make_project_repo(&project_dir);
 
     std::fs::write(ws.join(".rwv-active"), "alpha\n").unwrap();
 
