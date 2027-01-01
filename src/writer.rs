@@ -55,8 +55,7 @@ use crate::share::FilePlacement;
 use crate::tree_path::TreePath;
 use crate::vcs::{
     BackupName, Bits, CommitId, ConfigFile, Logged, MadeHold, OnCommit, PreparedRefs, RefMove,
-    RefWrites,
-    RemoteWrites, Untouched, VcsError, Which, WritesCheckouts,
+    RefWrites, RemoteWrites, Untouched, VcsError, Which, WritesCheckouts,
 };
 use crate::whose::change::{CheckoutAt, PathAt, RefAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
