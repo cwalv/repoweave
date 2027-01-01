@@ -224,9 +224,7 @@ struct Read {
     bits: BTreeMap<CheckoutAt, Result<Bits, String>>,
     linked: BTreeMap<(CheckoutAt, StoreAt, BTreeSet<String>), Result<AtCheckout, String>>,
     kept: BTreeMap<CheckoutAt, Result<Option<String>, String>>,
-    left_out: BTreeMap<(CheckoutAt, BTreeSet<TreePath>), Result<BTreeSet<TreePath>, String>>,
     outside: BTreeMap<CheckoutAt, Result<BTreeMap<TreePath, Tracked>, String>>,
-    lacks: BTreeMap<(StoreAt, Wanted), Result<Lacks, String>>,
     midst: BTreeMap<(CheckoutAt, Looks), Result<Midst, String>>,
     submodules: BTreeMap<(CheckoutAt, TreePath), (Option<Tracked>, SubmoduleAt)>,
     /// What the plans before bring paths to.
@@ -260,9 +258,7 @@ impl Read {
             bits,
             linked,
             kept,
-            left_out,
             outside,
-            lacks,
             midst,
             submodules,
             brought: _,
@@ -286,9 +282,7 @@ impl Read {
         self.bits.extend(bits);
         self.linked.extend(linked);
         self.kept.extend(kept);
-        self.left_out.extend(left_out);
         self.outside.extend(outside);
-        self.lacks.extend(lacks);
         self.midst.extend(midst);
         self.submodules.extend(submodules);
     }
@@ -310,6 +304,8 @@ pub struct Snapshot<'w> {
     /// The checkouts that they make or take away, as those.
     linked_by_plan: Vec<PathBuf>,
     to_make: NewCommits,
+    /// It asks for another beside it, and nothing whose answer that one wouldn't find.
+    is_ahead: bool,
 }
 
 /// `at` as every answer about it is kept: whichever way its store is spelled,
@@ -485,6 +481,7 @@ impl<'w> Snapshot<'w> {
             clones_by_plan: Vec::new(),
             linked_by_plan: Vec::new(),
             to_make: NewCommits::default(),
+            is_ahead: false,
         }
     }
 
@@ -689,19 +686,15 @@ impl<'w> Snapshot<'w> {
         store: &StoreAt,
         paths: BTreeSet<TreePath>,
     ) -> Result<BTreeSet<TreePath>, Unread> {
-        let of = (at.clone(), paths);
-        let known = self.read.borrow().left_out.get(&of).cloned();
-        let read = || {
-            let left_out = self.sources.files.left_out(at, &of.1);
-            left_out.map_err(|e| format!("{e:#}"))
-        };
-        let left_out = known.unwrap_or_else(read);
-        let mut kept = self.read.borrow_mut();
-        kept.left_out.insert(of.clone(), left_out.clone());
-        drop(kept);
-        let answer = Answer(left_out.clone());
-        self.note(Relied::LeftOut(of.0, store.clone(), of.1, answer));
-        left_out.map_err(|why| unread::<Stood>(at, WhyUnread::CouldNotRead(why)))
+        if self.is_ahead {
+            return Err(unread::<Stood>(at, WhyUnread::NotAsked));
+        }
+        let left_out = self.sources.files.left_out(at, &paths);
+        let left_out =
+            left_out.map_err(|e| unread::<Stood>(at, WhyUnread::CouldNotRead(format!("{e:#}"))));
+        let answer = noted(&left_out);
+        self.note(Relied::LeftOut(at.clone(), store.clone(), paths, answer));
+        left_out
     }
 
     /// What has the checkout at `at` leave `path` out, and how it's taken back.
@@ -927,18 +920,13 @@ impl<'w> Snapshot<'w> {
         if !is_partial {
             return Ok(Lacks::new());
         }
-        let of = (store.clone(), wanted.clone());
-        let known = self.read.borrow().lacks.get(&of).cloned();
-        let read = || {
-            let lacks = files.lacks_for(store, wanted);
-            lacks.map_err(|e| why_unread(&self.cannot_list(store, &wanted.sides(), &e)))
-        };
-        let lacks = known.unwrap_or_else(read);
-        let mut kept = self.read.borrow_mut();
-        kept.lacks.insert(of.clone(), lacks.clone());
-        drop(kept);
-        self.note(Relied::Texts(of.0, of.1, Answer(lacks.clone())));
-        lacks.map_err(|why| unread::<Brings>(store, WhyUnread::CouldNotRead(why)))
+        if self.is_ahead {
+            return Err(unread::<Brings>(store, WhyUnread::NotAsked));
+        }
+        let lacks = files.lacks_for(store, wanted);
+        let lacks = lacks.map_err(|e| self.cannot_list(store, &wanted.sides(), &e));
+        self.note(Relied::Texts(store.clone(), wanted.clone(), noted(&lacks)));
+        lacks
     }
 
     /// That the files of `sides` can't be listed, for `why`: a clone may lack folders
@@ -1302,6 +1290,7 @@ impl<'w> Snapshot<'w> {
             clones_by_plan: self.clones_by_plan.clone(),
             linked_by_plan: self.linked_by_plan.clone(),
             to_make: self.to_make.clone(),
+            is_ahead: self.is_ahead,
         }
     }
 
@@ -1336,7 +1325,11 @@ impl<'w> Snapshot<'w> {
         for (store, one) in all {
             by_store.entry(store).or_default().push(one);
         }
-        let of_its_own = |all| (Mutex::new(Some(self.asked_anew())), all);
+        let of_its_own = |all| {
+            let mut asking = self.asked_anew();
+            asking.is_ahead = true;
+            (Mutex::new(Some(asking)), all)
+        };
         let each: Vec<_> = by_store.into_values().map(of_its_own).collect();
         let jobs = crate::parallel::resolve_jobs(None);
         let read = crate::parallel::run_in_parallel(&each, jobs, |_, (asking, all)| {

@@ -204,7 +204,7 @@ impl Place {
 }
 
 /// The files of a commit, or of the tree of one that isn't made yet.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Files {
     Of(CommitId),
     Planned(TreeId),
@@ -220,7 +220,7 @@ impl Files {
 }
 
 /// What the texts of a store are wanted for.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Wanted {
     /// To lead these paths of a checkout from the one to the other, and back.
     Led([Files; 2], BTreeSet<TreePath>),

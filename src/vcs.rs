@@ -1876,7 +1876,7 @@ impl Replayed {
 }
 
 /// A tree of files, named by the backend's object name.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeId(String);
 
 impl TreeId {
