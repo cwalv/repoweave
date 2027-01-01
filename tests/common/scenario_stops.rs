@@ -95,7 +95,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use crate::common::known_failures as known;
-use crate::common::put_back::{copy_tree, put_back};
+use crate::common::put_back::AsItStood;
 use crate::common::scenario_content;
 use crate::common::scenario_invariants::{self, Allowance, Record, Snapshot, Violation};
 use crate::common::scenario_sandbox::{Place, Repo, Sandbox};
@@ -453,14 +453,12 @@ pub fn trials(
     if stops.is_empty() {
         return Vec::new();
     }
-    let aside = crate::common::tempdir().expect("a directory for the stop's copy");
-    let copy = aside.path().join("stop");
-    copy_tree(&sandbox.root, &copy);
+    let at_the_stop = AsItStood::of(&sandbox.root);
     let mut done = Vec::new();
     for stop in &stops {
         let writes = [Way::Continue, Way::Abort].map(|way| {
             let writes = Writes::of(sandbox, stop, way);
-            put_back(&copy, &sandbox.root);
+            at_the_stop.put_back();
             writes
         });
         for act in ACTS {
@@ -470,7 +468,7 @@ pub fn trials(
                     stop.kind, stop.place
                 );
                 let ran = trial(sandbox, stop, act, way, writes, allowed, at_stop, &label);
-                put_back(&copy, &sandbox.root);
+                at_the_stop.put_back();
                 if let Some(ran) = ran {
                     done.push(Trial {
                         kind: stop.kind.clone(),

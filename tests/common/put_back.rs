@@ -1,12 +1,29 @@
 //! A fixture's folder copied aside, and put back as it stood.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// Puts the tree that was copied to `copy` back at `root`, where it was.
-pub fn put_back(copy: &Path, root: &Path) {
-    writable(root);
-    std::fs::remove_dir_all(root).expect("the tree is cleared to be put back");
-    copy_tree(copy, root);
+/// A folder as it stood, which is put back where it was: git has absolute paths in a
+/// weave, so a copy of one is of no use elsewhere. Nor is a copy of one in which a run
+/// of the writer was cut short: that knows what it moved by the folder itself, and not by
+/// its name.
+pub struct AsItStood {
+    root: PathBuf,
+    aside: tempfile::TempDir,
+}
+
+impl AsItStood {
+    pub fn of(root: &Path) -> Self {
+        let aside = crate::common::tempdir().unwrap();
+        let root = root.to_path_buf();
+        copy_tree(&root, &aside.path().join("copy"));
+        Self { root, aside }
+    }
+
+    pub fn put_back(&self) {
+        writable(&self.root);
+        std::fs::remove_dir_all(&self.root).expect("the folder is cleared to be put back");
+        copy_tree(&self.aside.path().join("copy"), &self.root);
+    }
 }
 
 /// Make every directory under `dir` writable by its owner, so a directory a
@@ -32,7 +49,7 @@ fn writable(dir: &Path) {
 /// Copy the tree at `from` to `to`: files with their permissions and
 /// modification times, links as links, each directory's permissions set once
 /// it is filled.
-pub fn copy_tree(from: &Path, to: &Path) {
+fn copy_tree(from: &Path, to: &Path) {
     let meta = std::fs::symlink_metadata(from).expect("a path the tree lists");
     let kind = meta.file_type();
     if kind.is_symlink() {

@@ -5,7 +5,7 @@
 use crate::common;
 use crate::common::cli::{describe, run, succeed};
 #[cfg(all(unix, feature = "test-pause"))]
-use crate::common::put_back::{copy_tree, put_back};
+use crate::common::put_back::AsItStood;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
@@ -94,29 +94,26 @@ impl Weave {
     }
 }
 
-/// A weave with a copy of it from when it was made. Git has absolute paths in it, so it
-/// is of use only where it was made.
+/// A weave that is made once and serves many rounds.
 #[cfg(all(unix, feature = "test-pause"))]
 struct PutBack {
     weave: Weave,
-    aside: tempfile::TempDir,
+    made: AsItStood,
 }
 
 #[cfg(all(unix, feature = "test-pause"))]
 impl PutBack {
     fn new(weave: Weave) -> Self {
-        let aside = common::tempdir().unwrap();
-        copy_tree(weave.outside(), &aside.path().join("as-made"));
-        Self { weave, aside }
+        let made = AsItStood::of(weave.outside());
+        Self { weave, made }
     }
 
     fn as_made(&self) -> &Weave {
-        put_back(&self.aside.path().join("as-made"), self.weave.outside());
+        self.made.put_back();
         &self.weave
     }
 }
 
-/// Weaves that are each made once and serve many rounds, one at a time.
 #[cfg(all(unix, feature = "test-pause"))]
 struct Rounds(Vec<PutBack>);
 
@@ -134,11 +131,20 @@ impl Rounds {
         &self,
         held_before: impl Fn(&Weave, usize) -> Option<T> + Sync,
     ) -> Vec<T> {
+        self.at_each(1.., held_before)
+    }
+
+    fn at_each<T: Send>(
+        &self,
+        effects: impl Iterator<Item = usize> + Clone + Send,
+        held_before: impl Fn(&Weave, usize) -> Option<T> + Sync,
+    ) -> Vec<T> {
         let (held_before, weaves) = (&held_before, self.0.len());
-        let each = (1..).zip(&self.0).map(|(first, weave)| {
+        let each = self.0.iter().enumerate().map(|(first, weave)| {
+            let its_own = effects.clone().skip(first).step_by(weaves);
             move || -> Vec<T> {
-                let all = (first..).step_by(weaves);
-                all.map_while(|nth| held_before(weave.as_made(), nth))
+                its_own
+                    .map_while(|nth| held_before(weave.as_made(), nth))
                     .collect()
             }
         });
@@ -406,16 +412,20 @@ fn a_retire_killed_in_its_removal_leaves_the_landing_done_and_the_workweave_whol
 #[cfg(all(unix, feature = "test-pause"))]
 #[test]
 fn a_retire_taken_back_by_a_command_in_the_workweave_names_a_line_for_anywhere() {
-    let said = (1..).find_map(|nth| {
-        let weave = Weave::new();
-        held(&["land", "--retire"], &weave.seat(), (&weave, nth))
+    let is_found = std::sync::atomic::AtomicBool::new(false);
+    let found = Rounds::in_weaves(Weave::new).at_each_effect(|weave, nth| {
+        if is_found.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+        held(&["land", "--retire"], &weave.seat(), (weave, nth))
             .expect("it takes the workweave away at some effect")
             .kill();
         let is_whole = weave.has_all_its_checkouts();
         let goes_back = is_whole && weave.says_it_goes_back() == Some(true);
-        goes_back.then(|| describe(&run(&["land", "--continue"], &weave.seat())))
+        is_found.fetch_or(goes_back, std::sync::atomic::Ordering::Relaxed);
+        Some(goes_back.then(|| describe(&run(&["land", "--continue"], &weave.seat()))))
     });
-    let said = said.unwrap();
+    let said = found.into_iter().flatten().next().unwrap();
     let line = line_that_deletes(&said);
     assert!(line.starts_with("rwv -C "), "{said}");
     assert!(line.ends_with(" land --continue"), "{said}");
@@ -427,22 +437,30 @@ fn a_retire_taken_back_by_a_command_in_the_workweave_names_a_line_for_anywhere()
 #[test]
 fn what_somebody_put_in_the_place_of_a_delete_cut_short_stays_beside_what_it_took() {
     let rounds = Rounds::in_weaves(Weave::with_what_is_nowhere_else);
+    let killed = rounds.at_each_effect(|weave, nth| {
+        held(&WITH_ALL, weave.primary(), (weave, nth))?.kill();
+        let goes_back = weave.says_it_goes_back() == Some(true);
+        let has_room_for_a_branch = goes_back && weave.tip_of(LIB).is_none();
+        let has_room_for_a_folder = goes_back && !weave.at(LIB).exists();
+        Some((nth, has_room_for_a_branch, has_room_for_a_folder))
+    });
     for put in ["a folder", "a clone", "a branch", "a workweave", "a lock"] {
-        let ends = rounds.at_each_effect(|weave, nth| {
+        let has_room = killed
+            .iter()
+            .filter(|(_, for_a_branch, for_a_folder)| match put {
+                "a branch" | "a lock" => *for_a_branch,
+                _ => *for_a_folder,
+            });
+        let has_room: Vec<usize> = has_room.map(|(nth, ..)| *nth).collect();
+        assert!(!has_room.is_empty(), "{put}: {killed:?}");
+        rounds.at_each(has_room.into_iter(), |weave, nth| {
             let before = of_a_person(&weave.seat());
             let tips = [APP, LIB, PROJECT].map(|repo| weave.tip_of(repo));
-            held(&WITH_ALL, weave.primary(), (weave, nth))?.kill();
-            let goes_back = weave.says_it_goes_back();
+            let held = held(&WITH_ALL, weave.primary(), (weave, nth));
+            held.expect("the same delete does as much").kill();
             let at = weave.at(LIB);
             let clone = weave.clone_of(LIB);
             let theirs = [&at.join("theirs.txt"), &weave.at("theirs.txt")];
-            let is_free = match put {
-                "a branch" | "a lock" => weave.tip_of(LIB).is_none(),
-                _ => !at.exists(),
-            };
-            if goes_back != Some(true) || !is_free {
-                return Some(false);
-            }
             if put == "a workweave" {
                 let create = ["workweave", "create", "seat", "--project", "proj"];
                 let create = run(&create, weave.primary());
@@ -450,7 +468,7 @@ fn what_somebody_put_in_the_place_of_a_delete_cut_short_stays_beside_what_it_too
                 assert!(!create.status.success(), "{said}");
                 assert!(said.contains("is taken back now"), "{said}");
                 assert_eq!(of_a_person(&weave.seat()), before, "{said}");
-                return Some(true);
+                return Some(());
             }
             if put == "a lock" {
                 let lock = clone.join(".git/refs/heads/proj--seat.lock");
@@ -463,7 +481,7 @@ fn what_somebody_put_in_the_place_of_a_delete_cut_short_stays_beside_what_it_too
                 let next = describe(&succeed(&["lock"], weave.primary()));
                 assert!(next.contains("is taken back now"), "{said}\n{next}");
                 assert_eq!(of_a_person(&weave.seat()), before, "{said}\n{next}");
-                return Some(true);
+                return Some(());
             }
             let one = common::git_in(&clone, &["commit-tree", "HEAD^{tree}", "-m", "theirs"]);
             match put {
@@ -522,9 +540,8 @@ fn what_somebody_put_in_the_place_of_a_delete_cut_short_stays_beside_what_it_too
                 );
                 assert!(!said.contains("to delete it after all"), "{said}");
             }
-            Some(true)
+            Some(())
         });
-        assert!(ends.contains(&true), "{put}: {ends:?}");
     }
 }
 
@@ -579,9 +596,8 @@ fn what_somebody_saves_while_a_delete_runs_is_never_lost() {
 #[cfg(all(unix, feature = "test-pause"))]
 #[test]
 fn a_root_left_with_folders_alone_is_told_as_one_to_remove() {
-    let ends = at_each_effect(|nth| {
-        let weave = Weave::new();
-        let held = held(&DELETE, weave.primary(), (&weave, nth))?;
+    let ends = Rounds::in_weaves(Weave::new).at_each_effect(|weave, nth| {
+        let held = held(&DELETE, weave.primary(), (weave, nth))?;
         let is_made = std::fs::create_dir(weave.at("empty")).is_ok();
         let out = held.release();
 
@@ -779,12 +795,10 @@ fn what_is_saved_in_a_checkout_that_lies_aside_is_left_and_the_exit_status_says_
             let mut asides = container.map(|entry| entry.unwrap().path().join("old"));
             let lies = asides.find(|old| old.exists());
             let Some(lies) = lies.filter(|old| !all_in(old).is_empty()) else {
-                held.release();
                 return Some(None);
             };
             let mut readmes = all_in(&lies).into_iter().map(|(at, ..)| at);
             let Some(readme) = readmes.find(|at| at.ends_with(format!("{LIB}/README"))) else {
-                held.release();
                 return Some(None);
             };
             std::fs::write(&readme, MINE).unwrap();
