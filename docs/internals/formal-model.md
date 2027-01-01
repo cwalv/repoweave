@@ -244,8 +244,8 @@ A violation prints the shortest trace from an initial state, and for
   workweave and a workweave nested under it) and the weave they share (the
   old index file, the new index, the lock-driver config, a below-floor row).
   A current-schema operation holds its workspace's sites except the marker
-  and index arms; an old-schema operation withholds only its starting-state
-  refs. rwv is killed between any two steps; running the verb again, and
+  and index arms; while an old-schema operation stands in any workspace, no
+  arm but those two writes anywhere. rwv is killed between any two steps; running the verb again, and
   each line it printed, finishes. The operator edits and stages the tracked
   file, continues or aborts a current operation, discards an old one, runs
   `branch set-mode`, the bridge release's line, or an adopt of a workweave
@@ -267,8 +267,8 @@ A violation prints the shortest trace from an initial state, and for
   the new index is written (`--mut-old-file-first`); the floor read after
   earlier arms wrote (`--mut-floor-per-arm`); holds not read
   (`--mut-held-written`); holds withholding the marker
-  (`--mut-resolution-withheld`); an old operation withholding the content
-  arm (`--mut-old-op-withholds`); the working file overwritten with HEAD's
+  (`--mut-resolution-withheld`); an old operation that no arm waits for
+  (`--mut-old-op-beside`); the working file overwritten with HEAD's
   transform (`--mut-working-from-head`); and a restore point made without
   looking for one holding the commit (`--mut-second-restore-point`).
 - `hold.rs`: one checkout's hold and marker as other processes see them.

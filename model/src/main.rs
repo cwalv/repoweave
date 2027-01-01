@@ -63,7 +63,7 @@ const USAGE: &str = "usage:
   rwv-model trash [--kills N] [--edits N] [--mut-no-recheck] [--mut-trash-before-commit] [COMMON]
   rwv-model migrate [--vary LETTERS] [--nameless] [--concurrent] [--kills N] [--edits N]
                   [--mut-list-order] [--mut-old-file-first] [--mut-floor-per-arm] [--mut-held-written]
-                  [--mut-resolution-withheld] [--mut-old-op-withholds] [--mut-working-from-head]
+                  [--mut-resolution-withheld] [--mut-old-op-beside] [--mut-working-from-head]
                   [--mut-second-restore-point] [COMMON]
                   LETTERS: m marker, h hold, f file, l ledger, r record, y history, x refs, i index, d driver, p floor
   rwv-model adopt [--members N] [--cross-fs] [--kills N] [--edits N] [--mut-both-unchecked]
@@ -530,7 +530,7 @@ fn explore_one(a: &Args, expect: Option<&'static str>) -> Result<Outcome, String
                     floor_per_arm: a.has("--mut-floor-per-arm"),
                     held_written: a.has("--mut-held-written"),
                     resolution_withheld: a.has("--mut-resolution-withheld"),
-                    old_op_withholds: a.has("--mut-old-op-withholds"),
+                    old_op_beside: a.has("--mut-old-op-beside"),
                     working_from_head: a.has("--mut-working-from-head"),
                     second_restore_point: a.has("--mut-second-restore-point"),
                 },
@@ -1019,7 +1019,7 @@ const RELEASE: &[&str] = &[
     "migrate --vary p --kills 0 --edits 0 --mut-floor-per-arm --expect WRONG-WRITE",
     "migrate --vary h --kills 0 --edits 0 --mut-held-written --expect WRONG-WRITE",
     "migrate --vary h --kills 0 --edits 0 --mut-resolution-withheld --expect RECOVERY-FAILS",
-    "migrate --vary h --kills 0 --edits 0 --mut-old-op-withholds --expect RECOVERY-FAILS",
+    "migrate --vary h --kills 0 --edits 0 --mut-old-op-beside --expect WRONG-WRITE",
     "migrate --vary f --kills 0 --edits 1 --mut-working-from-head --expect LOSS",
     "migrate --kills 1 --edits 0 --mut-second-restore-point --expect DUPLICATE-BACKUP",
     "birth --kills 6",

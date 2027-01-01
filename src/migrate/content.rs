@@ -68,7 +68,7 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
             continue;
         }
         let path = checkout.dir.join(Manifest::FILE_NAME);
-        if let Some(clear) = hold::current(&checkout.workspace) {
+        if let Some(clear) = hold::ending(&checkout.workspace) {
             for arm in arms {
                 super::withheld(arm, &path, "an operation holds this workspace", &clear);
             }
@@ -142,26 +142,4 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
         }
     }
     Ok(())
-}
-
-/// The arm whose sites stand in the checkouts of `workspace` that no VCS
-/// operation holds: what a printed line that reads the project waits on.
-pub(super) fn pending_in(
-    views: &crate::views::Views,
-    primary: &Path,
-    workspace: &Path,
-) -> Option<Arm> {
-    let vcs = crate::vcs::project_vcs();
-    locate::checkouts(views, primary, &crate::reach::Reach::Weave)
-        .into_iter()
-        .filter(|checkout| checkout.workspace == workspace)
-        .filter(|checkout| {
-            !views
-                .checkout(vcs.as_ref(), &checkout.dir)
-                .is_ok_and(|seen| seen.mid_operation().is_some())
-        })
-        .find_map(|checkout| {
-            ARMS.into_iter()
-                .find(|arm| holding(views, &checkout.dir, *arm))
-        })
 }

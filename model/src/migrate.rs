@@ -4,8 +4,9 @@
 //! verb again. Three workspaces (the primary, a workweave and a workweave
 //! nested under it) share one weave: the old index file, the new index, the
 //! lock-driver config and a below-floor row. A current-schema operation
-//! holds a workspace's sites except the two resolution arms; an old-schema
-//! operation withholds only its starting-state refs. The operator edits and
+//! holds a workspace's sites except the two resolution arms; while an
+//! old-schema operation stands in any workspace, no arm but those two writes
+//! anywhere. The operator edits and
 //! stages the tracked file, runs the lines the verb prints, continues or
 //! aborts a current operation, discards an old one and runs `branch
 //! set-mode`, between runs and, with `concurrent`, during one.
@@ -26,8 +27,8 @@ pub struct Mutants {
     pub held_written: bool,
     /// Any hold withholds the marker and index arms.
     pub resolution_withheld: bool,
-    /// An old operation's hold withholds the content arm.
-    pub old_op_withholds: bool,
+    /// An old operation is not waited for: every arm runs beside it.
+    pub old_op_beside: bool,
     /// The working file is overwritten with HEAD's transform.
     pub working_from_head: bool,
     /// The refs arm makes a restore point without looking for one holding
@@ -120,8 +121,8 @@ pub enum Shape {
     Names,
     /// The index moved to where it is kept now.
     Index,
-    /// A choice printed for an old operation record, once the workspace's
-    /// content is migrated, and withheld from the refs until none stands.
+    /// A choice printed for an old operation record. Every shape but the two
+    /// before it waits until none stands.
     ChoiceAfterHolds,
     /// Starting-state refs kept as restore points, after the records.
     RefsAfterRecords,
@@ -240,12 +241,12 @@ impl Shape {
 /// The arms whose sites must be clear before the arm runs, transitively.
 fn after(arm: u8) -> u16 {
     match arm {
-        MARKER | CONTENT | DRIVER => 0,
+        MARKER => 0,
         INDEX => bit(MARKER),
-        LEDGER => bit(MARKER) | bit(CONTENT),
-        OP_RECORD | RECORDS => bit(MARKER) | bit(INDEX),
-        REFS => bit(MARKER) | bit(INDEX) | bit(OP_RECORD),
-        _ => bit(MARKER) | bit(INDEX) | bit(CONTENT) | bit(DRIVER) | bit(LEDGER) | bit(RECORDS),
+        OP_RECORD => bit(MARKER) | bit(INDEX),
+        CONTENT | DRIVER | RECORDS | REFS => after(OP_RECORD) | bit(OP_RECORD),
+        LEDGER => after(CONTENT) | bit(CONTENT),
+        _ => after(LEDGER) | bit(DRIVER) | bit(LEDGER) | bit(RECORDS),
     }
 }
 
@@ -253,8 +254,7 @@ fn after(arm: u8) -> u16 {
 /// needs none.
 fn needs(arm: u8) -> u16 {
     match arm {
-        MARKER | INDEX | REFS | CONTENT | DRIVER | LEDGER | RECORDS => 0,
-        OP_RECORD => bit(CONTENT),
+        MARKER | INDEX | OP_RECORD | REFS | CONTENT | DRIVER | LEDGER | RECORDS => 0,
         _ => bit(CONTENT) | bit(DRIVER) | bit(LEDGER) | bit(RECORDS),
     }
 }
@@ -363,10 +363,6 @@ fn resolves(s: &S, i: usize) -> bool {
     s.ws[i].marker == Marker::Current && !s.old_index
 }
 
-fn content_clear_at(s: &S, i: usize) -> bool {
-    !remaining(s, CONTENT, i)
-}
-
 fn withheld(cfg: &Cfg, s: &S, arm: u8, i: usize) -> bool {
     let m = &cfg.mutants;
     let hold = s.ws[i].hold;
@@ -378,8 +374,7 @@ fn withheld(cfg: &Cfg, s: &S, arm: u8, i: usize) -> bool {
     }
     match hold {
         Hold::Current => !m.held_written && arm != MARKER && arm != INDEX && arm != DRIVER,
-        Hold::Old => arm == REFS || (m.old_op_withholds && arm == CONTENT),
-        Hold::None => false,
+        Hold::Old | Hold::None => false,
     }
 }
 
@@ -390,13 +385,8 @@ fn wrote(_cfg: &Cfg, s: &mut S, arm: u8, i: usize) {
     }
 }
 
-fn print_choice(cfg: &Cfg, s: &mut S, arm: u8, i: usize) {
-    let clear = if arm == OP_RECORD {
-        content_clear_at(s, i)
-    } else {
-        !any_remaining(s, needs(arm))
-    };
-    if !clear && cfg.mutants.list_order {
+fn print_choice(cfg: &Cfg, s: &mut S, arm: u8) {
+    if any_remaining(s, needs(arm)) && cfg.mutants.list_order {
         s.bad_line = true;
     }
 }
@@ -452,7 +442,7 @@ fn site(cfg: &Cfg, s: &mut S, arm: u8, i: usize, sub: u8) -> Site {
             }
         }
         OP_RECORD => {
-            print_choice(cfg, s, arm, i);
+            print_choice(cfg, s, arm);
             Site::Skip
         }
         REFS => {
@@ -533,7 +523,7 @@ fn site(cfg: &Cfg, s: &mut S, arm: u8, i: usize, sub: u8) -> Site {
             Site::Wrote(format!("{place}: {}", Shape::Record.steps()[0]), None)
         }
         _ => {
-            print_choice(cfg, s, arm, i);
+            print_choice(cfg, s, arm);
             Site::Skip
         }
     }
@@ -559,7 +549,8 @@ fn step(cfg: &Cfg, s: &mut S) -> String {
                         s.proc = None;
                         return "below-floor row found after earlier arms wrote: refused".into();
                     }
-                    if !cfg.mutants.list_order && any_remaining(s, after(arm)) {
+                    let beside = bit(OP_RECORD) * u16::from(cfg.mutants.old_op_beside);
+                    if !cfg.mutants.list_order && any_remaining(s, after(arm) & !beside) {
                         s.proc = Some(Pc::At(arm + 1, 0, 0));
                         continue;
                     }
@@ -605,7 +596,7 @@ fn lines(s: &S) -> Vec<(S, String)> {
                 format!("operator continues or aborts workspace {i}'s operation"),
             ));
         }
-        if w.hold == Hold::Old && resolves(s, i) && content_clear_at(s, i) {
+        if w.hold == Hold::Old && resolves(s, i) {
             let mut t = s.clone();
             t.ws[i].hold = Hold::None;
             out.push((t, format!("operator discards workspace {i}'s old record")));

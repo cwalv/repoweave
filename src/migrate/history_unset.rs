@@ -92,7 +92,7 @@ pub(super) fn sites_found(
 pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Result<()> {
     for site in sites(views, primary, &crate::reach::Reach::Weave) {
         let place = site.dir.join(Manifest::FILE_NAME);
-        if let Some(clear) = hold::current(&site.workspace) {
+        if let Some(clear) = hold::ending(&site.workspace) {
             super::withheld(
                 Arm::HistoryUnset,
                 &place,

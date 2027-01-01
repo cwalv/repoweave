@@ -1,5 +1,12 @@
-use super::{content, locate, Arm, Earlier, Standing, Unmigrated};
-use crate::op_state::{discard_unreadable_record_at, OwnerRecord};
+use super::{Arm, Earlier, Unmigrated};
+use crate::op_state::{
+    discard_unreadable_record_at, leased_to, read_lease, read_owner, OwnerRecord,
+};
+use crate::path_spelling::CanonicalPath;
+use crate::reach::Reach;
+use crate::refusal::{kind_of, RefusalKind};
+use crate::state_file::StatePath;
+use crate::views::Views;
 use std::path::{Path, PathBuf};
 
 /// The record schemas earlier releases wrote: 8 by 0.26, 9 by 0.27, 10 and 11 by 0.28.
@@ -43,105 +50,156 @@ pub(super) fn recognizes_lease(json: &str) -> bool {
     })
 }
 
-struct Site {
+/// An operation or a lease that this release can neither go on with nor roll back.
+struct Standing {
+    /// Where its record is, and where the line that ends it is typed.
     workspace: PathBuf,
     place: PathBuf,
+    refusal: anyhow::Error,
+    /// The workspace that a lease names, where none of the weave has its operation's record.
+    began_in: Option<CanonicalPath>,
+    /// The other workspaces that the same line releases.
+    releases: Vec<PathBuf>,
 }
 
-fn workspaces(
-    views: &crate::views::Views,
-    primary: &Path,
-    reach: &crate::reach::Reach,
-) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    if reach.includes_primary() {
-        found.push(primary.to_path_buf());
+impl Standing {
+    fn at(workspace: &Path, place: StatePath, refusal: anyhow::Error) -> Self {
+        Standing {
+            workspace: workspace.to_path_buf(),
+            place: place.reported(),
+            refusal,
+            began_in: None,
+            releases: Vec::new(),
+        }
     }
-    for checkout in locate::checkouts(views, primary, reach) {
-        if !found.contains(&checkout.workspace) {
-            found.push(checkout.workspace);
+
+    fn is_of_an_earlier_release(&self) -> bool {
+        kind_of(&self.refusal) == Some(RefusalKind::Unmigrated)
+    }
+
+    fn recorded_elsewhere(&self) -> Option<&Path> {
+        let owner = self.began_in.as_ref()?.as_path();
+        OwnerRecord::path_in(owner).exists().then_some(owner)
+    }
+
+    /// What ends it, in an order in which each of them runs.
+    fn lines(&self) -> String {
+        std::iter::once(self.workspace.as_path())
+            .chain(self.recorded_elsewhere())
+            .map(discard_unreadable_record_at)
+            .collect::<Vec<_>>()
+            .join("\n  ")
+    }
+}
+
+/// Each of the weave's once: a lease belongs to the record it names, where a workspace of
+/// the weave has it.
+fn standing(views: &Views, primary: &Path) -> Vec<Standing> {
+    let workspaces = Reach::Weave.workspaces(views, primary);
+    let mut found: Vec<Standing> = workspaces
+        .iter()
+        .filter_map(|at| {
+            Some(Standing::at(
+                at,
+                OwnerRecord::path_in(at),
+                read_owner(at).err()?,
+            ))
+        })
+        .collect();
+    for at in &workspaces {
+        let owner = leased_to(at);
+        let record = found
+            .iter_mut()
+            .find(|held| owner.as_ref() == Some(&CanonicalPath::of(&held.workspace)));
+        if let Some(record) = record {
+            record.releases.push(at.clone());
+        } else if let Err(refusal) = read_lease(at) {
+            let mut lease = Standing::at(at, crate::shut_out::path_in(at), refusal);
+            lease.began_in = owner;
+            found.push(lease);
         }
     }
     found
 }
 
-fn found_in(workspace: &Path) -> Vec<Site> {
-    let record = OwnerRecord::path_in(workspace);
-    let lease = crate::shut_out::path_in(workspace);
-    let mut sites = Vec::new();
-    if record
-        .read_to_string()
-        .is_ok_and(|json| recognizes_record(&json))
-    {
-        sites.push(Site {
-            workspace: workspace.to_path_buf(),
-            place: record.reported(),
-        });
-    }
-    if lease
-        .read_to_string()
-        .is_ok_and(|json| recognizes_lease(&json))
-    {
-        sites.push(Site {
-            workspace: workspace.to_path_buf(),
-            place: lease.reported(),
-        });
-    }
-    sites
-}
-
-fn all(views: &crate::views::Views, primary: &Path, reach: &crate::reach::Reach) -> Vec<Site> {
-    workspaces(views, primary, reach)
-        .iter()
-        .flat_map(|workspace| found_in(workspace))
-        .collect()
-}
-
 /// What the release that wrote an operation record can still do with it, said
 /// before the discard that only this release offers.
 pub(super) const WRITER_ENDS_IT: &str = "the release that wrote it can still end it whole, with \
-    `--continue` or `rwv abort`; where that release cannot be had, this line discards it and \
-    moves nothing back:";
+    `--continue` or `rwv abort` in that workspace; where that release cannot be had, this line \
+    discards it and moves nothing back:";
 
-pub(super) fn sites(
-    views: &crate::views::Views,
-    primary: &Path,
-    reach: &crate::reach::Reach,
-) -> Vec<Unmigrated> {
-    all(views, primary, reach)
+pub(super) fn sites(views: &Views, primary: &Path, reach: &Reach) -> Vec<Unmigrated> {
+    let read = reach.workspaces(views, primary);
+    standing(views, primary)
         .into_iter()
-        .map(|site| {
+        .filter(Standing::is_of_an_earlier_release)
+        .filter(|held| {
+            read.contains(&held.workspace) || held.releases.iter().any(|at| read.contains(at))
+        })
+        .map(|held| {
             Unmigrated::at(
                 Earlier::Arm(Arm::OpRecordSchema),
-                &site.place,
-                Standing::Choice {
-                    line: discard_unreadable_record_at(&site.workspace),
-                },
+                &held.place,
+                super::Standing::Choice { line: held.lines() },
             )
         })
         .collect()
 }
 
-/// Print each line that ends an old operation, for the workspaces whose
-/// manifests no longer wait on `member-keys`.
-pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Result<()> {
-    for site in all(views, primary, &crate::reach::Reach::Weave) {
-        if let Some(blocker) = content::pending_in(views, primary, &site.workspace) {
-            super::withheld(
-                Arm::OpRecordSchema,
-                &site.place,
-                &format!("waiting on {}", blocker.token()),
-                "rwv doctor --migrate",
-            );
+/// Name each of them with what ends it. Returns how many there are: while one stands
+/// nothing else is written, so that the release it is of can still end it.
+pub(super) fn name_standing(views: &Views, primary: &Path) -> usize {
+    let found = standing(views, primary);
+    for held in &found {
+        if !held.is_of_an_earlier_release() {
+            outln!("[choice] {:#}", held.refusal);
             continue;
         }
         outln!(
-            "[choice] op-record-schema: {}: {WRITER_ENDS_IT}\n  {}",
-            site.place.display(),
-            discard_unreadable_record_at(&site.workspace)
+            "[choice] op-record-schema: {}: {}\n  {}",
+            held.place.display(),
+            why(held),
+            held.lines()
         );
+        if !held.releases.is_empty() {
+            let more: Vec<String> = held
+                .releases
+                .iter()
+                .map(|at| at.display().to_string())
+                .collect();
+            outln!(
+                "  it holds {} too, and lets go of it either way",
+                more.join(", ")
+            );
+        }
     }
-    Ok(())
+    found.len()
+}
+
+fn why(held: &Standing) -> String {
+    let Some(owner) = &held.began_in else {
+        return WRITER_ENDS_IT.to_owned();
+    };
+    let (owner, name) = (owner.as_path(), owner.as_path().display());
+    if held.recorded_elsewhere().is_some() {
+        format!(
+            "the operation that holds this workspace is recorded in {name}, where the release \
+             that wrote it can still end it whole, with `--continue` or `rwv abort`; where that \
+             release cannot be had, these lines discard it and move nothing back:"
+        )
+    } else if owner.is_dir() {
+        format!(
+            "the operation that holds this workspace began in {name}, which has no record of it, \
+             so nothing can go on with it. This line lets this workspace go and moves nothing \
+             back:"
+        )
+    } else {
+        format!(
+            "the operation that holds this workspace began in {name}, which is not there. Bring \
+             it back, and the release that wrote this can still end it whole; if it is gone for \
+             good, this line lets this workspace go and moves nothing back:"
+        )
+    }
 }
 
 #[cfg(test)]

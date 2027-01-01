@@ -9890,13 +9890,8 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
         .and_then(|text| crate::member_move::Stopped::read(&text));
     let header = op_state::read_owner_header_of_any_schema(owner.as_path());
     let mut workspaces = vec![owner.clone()];
-    let others = std::iter::once(CanonicalPath::of(ctx.primary_path())).chain(
-        workweaves_an_operation_here_may_hold(ctx)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(_, root)| root),
-    );
-    for other in others {
+    let others = crate::reach::Reach::Weave.workspaces(views, ctx.primary_path());
+    for other in others.iter().map(|other| CanonicalPath::of(other)) {
         if !workspaces.contains(&other)
             && op_state::leased_to(other.as_path()).is_some_and(|held_by| held_by == owner)
         {
@@ -9925,14 +9920,11 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
                 owner.as_path(),
             )?);
             let mut repos = vec![(dir.clone(), project_vcs())];
-            if let Ok(loaded) = Project::from_dir_skip_lock(&dir, project.clone()) {
-                repos.extend(loaded.manifest.iter_entries().map(|(path, entry)| {
-                    (
-                        workspace.as_path().join(path.as_path()),
-                        vcs_for(entry.vcs_type),
-                    )
-                }));
-            }
+            repos.extend(
+                crate::manifest::members_named_in(&dir)
+                    .into_iter()
+                    .map(|(path, vcs)| (workspace.as_path().join(path.as_path()), vcs_for(vcs))),
+            );
             for (repo, vcs) in repos {
                 if !views.handle(&*vcs, &repo).is_ok() {
                     continue;

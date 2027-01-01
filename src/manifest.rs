@@ -707,6 +707,25 @@ impl<'de> Deserialize<'de> for Role {
     }
 }
 
+/// The members that the `rwv.toml` in `dir` names, in a file this release refuses to
+/// load too.
+pub(crate) fn members_named_in(dir: &std::path::Path) -> Vec<(RepoPath, VcsType)> {
+    let table = std::fs::read_to_string(dir.join(Manifest::FILE_NAME))
+        .ok()
+        .and_then(|text| text.parse::<toml::Table>().ok());
+    let Some(toml::Value::Table(members)) = table.and_then(|mut held| held.remove("repositories"))
+    else {
+        return Vec::new();
+    };
+    members
+        .into_iter()
+        .filter_map(|(path, entry)| {
+            let vcs = entry.get("type")?.clone().try_into().ok()?;
+            Some((RepoPath::new(path).ok()?, vcs))
+        })
+        .collect()
+}
+
 // ---------------------------------------------------------------------------
 // Repo entry — one item in `repositories:`
 // ---------------------------------------------------------------------------

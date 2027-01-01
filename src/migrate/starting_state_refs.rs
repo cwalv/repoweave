@@ -57,7 +57,7 @@ pub(super) fn sites(
 }
 
 pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Result<()> {
-    let held = hold::current(primary);
+    let held = hold::ending(primary);
     for (dir, vcs) in repos(primary, &crate::reach::Reach::Weave) {
         let refs = earlier_in(views, &dir, vcs.as_ref());
         if refs.is_empty() {

@@ -1888,9 +1888,8 @@ pub fn read_owner(workspace_dir: &Path) -> anyhow::Result<Option<OwnerRecord>> {
     if !path.exists() {
         return Ok(None);
     }
-    let json = path
-        .read_to_string()
-        .with_context(|| format!("failed to read owner record from {path}"))?;
+    let json =
+        text_at(&path).with_context(|| format!("failed to read owner record from {path}"))?;
     refuse_other_schema(&path, &json, OP_RECORD_SCHEMA)?;
     let whole_error = match serde_json::from_str::<OwnerRecord>(&json) {
         Ok(record) => return Ok(Some(record)),
@@ -1909,6 +1908,11 @@ pub fn read_owner(workspace_dir: &Path) -> anyhow::Result<Option<OwnerRecord>> {
         ),
     };
     Err(unreadable_record(&path, &why))
+}
+
+/// What `path` holds, bytes that are no text included: they are damage like any other.
+fn text_at(path: &StatePath) -> std::io::Result<String> {
+    Ok(String::from_utf8_lossy(&path.read()?).into_owned())
 }
 
 /// The verb that ends an operation whose record cannot be read, run in the
@@ -1991,6 +1995,9 @@ pub fn holding(workspace: &Path) -> Option<Holding> {
             resume: resume_command_at(record.verb, &owner),
             abort: abort_command_at(&owner),
         },
+        Ok(None) if !owner.is_dir() => {
+            Holding::EndedBy(vec![forget_gone_workspace_line(workspace, &owner)])
+        }
         Ok(None) => Holding::EndedBy(vec![doctor_fix_in(workspace)]),
         Err(e) if crate::refusal::kind_of(&e) == Some(RefusalKind::Unmigrated) => {
             Holding::EndedBy(vec!["rwv doctor --migrate".to_owned()])
@@ -2624,9 +2631,7 @@ pub fn read_lease(workspace_dir: &Path) -> anyhow::Result<Option<LeaseRecord>> {
     if !path.exists() {
         return Ok(None);
     }
-    let json = path
-        .read_to_string()
-        .with_context(|| format!("failed to read lease from {path}"))?;
+    let json = text_at(&path).with_context(|| format!("failed to read lease from {path}"))?;
     let value = serde_json::from_str::<serde_json::Value>(&json).ok();
     let key_is_text = |key: &str| {
         value
@@ -2681,7 +2686,7 @@ fn unreadable_lease(path: &StatePath, why: &str) -> anyhow::Error {
 /// them out.
 fn earlier_lease(workspace_dir: &Path) -> anyhow::Result<Option<(StatePath, String)>> {
     let path = crate::shut_out::path_in(workspace_dir);
-    match path.read_to_string() {
+    match text_at(&path) {
         Ok(text) => Ok((!crate::shut_out::is_it(&text)).then_some((path, text))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(anyhow::Error::new(e).context(format!("failed to read {path}"))),

@@ -185,7 +185,7 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
     let vcs = crate::vcs::project_vcs();
     for site in sites(views, primary, &crate::reach::Reach::Weave) {
         let dir = crate::workspace::project_dir(&site.workspace, &site.project);
-        if let Some(clear) = hold::current(&site.workspace) {
+        if let Some(clear) = hold::ending(&site.workspace) {
             super::withheld(
                 Arm::BranchRecords,
                 &dir,

@@ -94,7 +94,9 @@ It prints one line per place it migrated, and one line, with the line that clear
 
 A `[choice]` is a value only you can give, such as how a branch accepts landings; the line to run follows it, with the choices spelled `<linear|merge|ff-only>`.
 
-A `[withheld]` place waits on something to be settled first, such as the discard of an operation an earlier release left stopped, `rwv -C <workspace> abort --discard-unreadable-record`, which moves nothing back and lists what it leaves, or the adoption of a workweave whose marker no record names (`rwv -C <parent> workweave create <name> --project <project> --dir <workweave>`, where `<parent>` is the workspace the workweave was made from: the primary, for a workweave made there). Run each printed line as printed, substituting its `<...>` value, then run `rwv doctor --migrate` again, until it reports nothing to migrate and exits 0. A kill anywhere in a run is finished by running it again.
+While an operation that an earlier release left stopped stands in any workspace, `--migrate` migrates nothing else anywhere in the weave, so that the release that wrote it can still end it. It names each one once, in the workspace that holds its record: end it there with that release, by its `--continue` or `rwv abort`, or, where that release can't be had, run the line printed, `rwv -C <workspace> abort --discard-unreadable-record`. That moves nothing back, lists what it leaves, and releases every workspace the operation held. A record or lease that nobody can read is named the same way.
+
+A `[withheld]` place waits on something to be settled first, such as the adoption of a workweave whose marker no record names (`rwv -C <parent> workweave create <name> --project <project> --dir <workweave>`, where `<parent>` is the workspace the workweave was made from: the primary, for a workweave made there). Run each printed line as printed, substituting its `<...>` value, then run `rwv doctor --migrate` again, until it reports nothing to migrate and exits 0. A kill anywhere in a run is finished by running it again.
 
 ## 4. Below the floor
 

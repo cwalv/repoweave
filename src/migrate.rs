@@ -79,12 +79,12 @@ impl Arm {
     const ALL: [Arm; 11] = [
         Arm::MarkerName,
         Arm::IndexPath,
+        Arm::OpRecordSchema,
         Arm::MemberKeys,
         Arm::DiscardUnrecognized,
         Arm::GitaIntegration,
         Arm::LockDriver,
         Arm::DigestsFormat,
-        Arm::OpRecordSchema,
         Arm::StartingStateRefs,
         Arm::BranchRecords,
         Arm::HistoryUnset,
@@ -116,7 +116,7 @@ impl Arm {
             Arm::IndexPath => &[Arm::MarkerName],
             Arm::OpRecordSchema => &[Arm::MarkerName, Arm::IndexPath],
             Arm::StartingStateRefs => &[Arm::OpRecordSchema],
-            Arm::BranchRecords => &[Arm::MarkerName, Arm::IndexPath],
+            Arm::BranchRecords => &[Arm::OpRecordSchema],
             Arm::HistoryUnset => &[
                 Arm::MemberKeys,
                 Arm::DiscardUnrecognized,
@@ -126,13 +126,12 @@ impl Arm {
                 Arm::BranchRecords,
             ],
             Arm::DigestsFormat => &[
-                Arm::MarkerName,
                 Arm::MemberKeys,
                 Arm::DiscardUnrecognized,
                 Arm::GitaIntegration,
             ],
             Arm::MemberKeys | Arm::DiscardUnrecognized | Arm::GitaIntegration | Arm::LockDriver => {
-                &[]
+                &[Arm::OpRecordSchema]
             }
         }
     }
@@ -141,7 +140,6 @@ impl Arm {
     #[cfg(test)]
     fn needs(self) -> &'static [Arm] {
         match self {
-            Arm::OpRecordSchema => &[Arm::MemberKeys],
             Arm::HistoryUnset => &[
                 Arm::MemberKeys,
                 Arm::DiscardUnrecognized,
@@ -152,6 +150,7 @@ impl Arm {
             ],
             Arm::MarkerName
             | Arm::IndexPath
+            | Arm::OpRecordSchema
             | Arm::MemberKeys
             | Arm::DiscardUnrecognized
             | Arm::GitaIntegration
@@ -290,10 +289,11 @@ impl Arm {
                          that discards the record, `rwv -C <workspace> abort \
                          --discard-unreadable-record`, for where that release cannot be had, \
                          and runs nothing: the discard moves nothing back, so it is the \
-                         operator's to choose. The line is printed \
-                         once the workspace's `rwv.toml` is migrated, so the discard names \
-                         every member it leaves. `starting-state-refs` waits until no such \
-                         record stands anywhere.",
+                         operator's to choose. An operation that holds several workspaces is \
+                         named once, where its record is, and the one line releases them all. \
+                         While one stands in any workspace of the weave, or a record or lease \
+                         nobody can read, nothing below is migrated anywhere, so that the \
+                         release that wrote it can still end it.",
                 refused_by: "every verb that finds the workspace held by the operation, and \
                              `rwv abort`",
             },
@@ -306,9 +306,7 @@ impl Arm {
                       release filed hold one commit each and no more.",
                 effect: "Keeps each commit no branch reaches as a restore point, reusing the \
                          one that already holds it, then drops the ref. Nothing is lost: \
-                         `rwv restore-point list` names what was kept. It waits until no old \
-                         operation record stands anywhere, because such a record's starting \
-                         states are those refs.",
+                         `rwv restore-point list` names what was kept.",
                 refused_by: "no verb; `rwv doctor` reports it",
             },
             Arm::BranchRecords => &ArmEntry {
@@ -1292,7 +1290,17 @@ fn run_in(ledger: &'static [Row], primary: &Path) -> anyhow::Result<crate::check
                 }
                 Arm::LockDriver => lock_driver::migrate(&views, primary)?,
                 Arm::DigestsFormat => had |= digests_format::migrate(&views, primary)?,
-                Arm::OpRecordSchema => op_record::migrate(&views, primary)?,
+                Arm::OpRecordSchema => {
+                    let standing = op_record::name_standing(&views, primary);
+                    if standing > 0 {
+                        outln!(
+                            "rwv doctor --migrate: {standing} operation(s) to end first, listed \
+                             above. Until then nothing else is migrated anywhere in the weave; \
+                             type it again after them"
+                        );
+                        return Ok(crate::check::Verdict::Fail);
+                    }
+                }
                 Arm::StartingStateRefs => starting_state_refs::migrate(&views, primary)?,
                 Arm::BranchRecords => branch_records::migrate(&views, primary)?,
                 Arm::HistoryUnset => history_unset::migrate(&views, primary)?,
@@ -1449,7 +1457,7 @@ pub fn finding_entry() -> String {
          it cannot migrate by itself it prints as `[withheld]` or `[choice]` with the line \
          that settles it: run that line as printed, then `--migrate` again. That is the \
          adoption of a `marker-name` marker no index records, the discard of an \
-         `op-record-schema` record or lease, and the `branch set-history` value of \
+         `op-record-schema` record or lease, which everything else waits for, and the `branch set-history` value of \
          `history-unset`. `{BELOW_FLOOR}` is refused by `--migrate`, which writes nothing \
          while it stands: run the bridge line the finding names with that release first.\n{sub_kinds}\n\
          #### `{BELOW_FLOOR}`\n\n**Error. Report-only.** A retired name an earlier release \

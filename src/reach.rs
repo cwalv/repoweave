@@ -1,4 +1,5 @@
 use crate::manifest::{ProjectName, WorkweaveId};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The part of a weave a scan reads: what decides which checkouts, registries
@@ -60,6 +61,16 @@ impl Reach {
                     .collect()
             }
         }
+    }
+
+    /// Every workspace whose own files this reads, whether a folder is there or not.
+    pub fn workspaces(&self, views: &crate::views::Views, primary: &Path) -> BTreeSet<PathBuf> {
+        self.projects(primary)
+            .iter()
+            .flat_map(|project| self.workspaces_of(views, primary, project))
+            .filter(|workspace| workspace == primary || self.reads_workweave_checkouts())
+            .chain(self.includes_primary().then(|| primary.to_path_buf()))
+            .collect()
     }
 
     pub fn workspaces_of(

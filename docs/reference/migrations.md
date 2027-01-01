@@ -27,7 +27,8 @@ whose sub-kind is the arm's token below.
 ## Arms
 
 Arms run in the order given here, each only once every arm it waits on has no site
-left anywhere in the weave.
+left anywhere in the weave. All but the first two wait on
+[`op-record-schema`](#op-record-schema).
 
 ### `marker-name`
 
@@ -53,9 +54,21 @@ left anywhere in the weave.
 
 **Refused by** every verb that reads the workweave index.
 
+### `op-record-schema`
+
+**Written by** rwv 0.6.0 to 0.28.4. **Waits on** `marker-name`, `index-path`.
+
+**State.** A `.rwv-op` operation record, or an `.rwv-op-lease`, that an earlier release wrote: a record with no schema or in schema 8, 9, 10 or 11, a lease with no schema or in schema 1.
+
+**Why it changed.** An operation record is read only by the release that wrote its schema: this release can neither resume an earlier one nor roll it back, so what it holds is released by discarding it.
+
+**What `--migrate` does.** Says that the release that wrote the record can still end the operation whole, with `--continue` or `rwv abort`. Prints the line that discards the record, `rwv -C <workspace> abort --discard-unreadable-record`, for where that release cannot be had, and runs nothing: the discard moves nothing back, so it is the operator's to choose. An operation that holds several workspaces is named once, where its record is, and the one line releases them all. While one stands in any workspace of the weave, or a record or lease nobody can read, nothing below is migrated anywhere, so that the release that wrote it can still end it.
+
+**Refused by** every verb that finds the workspace held by the operation, and `rwv abort`.
+
 ### `member-keys`
 
-**Written by** rwv 0.17.0 to 0.25.0. **Waits on** nothing.
+**Written by** rwv 0.17.0 to 0.25.0. **Waits on** `op-record-schema`.
 
 **State.** A member entry of `rwv.toml` that names `version` where `branch` is now expected, or `submodules` where `recurse-submodules` is.
 
@@ -67,7 +80,7 @@ left anywhere in the weave.
 
 ### `discard-unrecognized`
 
-**Written by** rwv 0.27.1 to 0.27.1. **Waits on** nothing.
+**Written by** rwv 0.27.1 to 0.27.1. **Waits on** `op-record-schema`.
 
 **State.** A `discard-unrecognized` key in the `[workweave]` table of `rwv.toml`, and any `ignore-if-unknown` entry that names it.
 
@@ -79,7 +92,7 @@ left anywhere in the weave.
 
 ### `gita-integration`
 
-**Written by** rwv 0.1.0 to 0.28.4. **Waits on** nothing.
+**Written by** rwv 0.1.0 to 0.28.4. **Waits on** `op-record-schema`.
 
 **State.** A table `[integrations.gita]` in `rwv.toml`, on or off, for an integration rwv no longer has.
 
@@ -91,7 +104,7 @@ left anywhere in the weave.
 
 ### `lock-driver`
 
-**Written by** rwv 0.13.0 to 0.28.2. **Waits on** nothing.
+**Written by** rwv 0.13.0 to 0.28.2. **Waits on** `op-record-schema`.
 
 **State.** `.gitattributes` assigns `rwv.lock` `merge=rwv-ours`, or the clone's config defines `merge.rwv-ours` for it, or defines `merge.rwv-lock.driver` as another command than this release's.
 
@@ -103,7 +116,7 @@ left anywhere in the weave.
 
 ### `digests-format`
 
-**Written by** rwv 0.14.0 to 0.28.4. **Waits on** `marker-name`, `member-keys`, `discard-unrecognized`, `gita-integration`.
+**Written by** rwv 0.14.0 to 0.28.4. **Waits on** `member-keys`, `discard-unrecognized`, `gita-integration`.
 
 **State.** A project's `.rwv-owned-digests`, in a workspace's project directory, that records which generated files rwv accepted and not what rwv last wrote: it has no `last-wrote` field.
 
@@ -113,18 +126,6 @@ left anywhere in the weave.
 
 **Refused by** every verb that writes, in a workspace where a project has such a record; what ends a stopped operation, `rwv doctor` and the `--dry-run` of `rwv push` run.
 
-### `op-record-schema`
-
-**Written by** rwv 0.6.0 to 0.28.4. **Waits on** `marker-name`, `index-path`.
-
-**State.** A `.rwv-op` operation record, or an `.rwv-op-lease`, that an earlier release wrote: a record with no schema or in schema 8, 9, 10 or 11, a lease with no schema or in schema 1.
-
-**Why it changed.** An operation record is read only by the release that wrote its schema: this release can neither resume an earlier one nor roll it back, so what it holds is released by discarding it.
-
-**What `--migrate` does.** Says that the release that wrote the record can still end the operation whole, with `--continue` or `rwv abort`. Prints the line that discards the record, `rwv -C <workspace> abort --discard-unreadable-record`, for where that release cannot be had, and runs nothing: the discard moves nothing back, so it is the operator's to choose. The line is printed once the workspace's `rwv.toml` is migrated, so the discard names every member it leaves. `starting-state-refs` waits until no such record stands anywhere.
-
-**Refused by** every verb that finds the workspace held by the operation, and `rwv abort`.
-
 ### `starting-state-refs`
 
 **Written by** rwv 0.5.0 to 0.25.0. **Waits on** `op-record-schema`.
@@ -133,13 +134,13 @@ left anywhere in the weave.
 
 **Why it changed.** A starting state is filed one ref per thing it saved, under its operation's key, so it can be listed and put back; the refs an earlier release filed hold one commit each and no more.
 
-**What `--migrate` does.** Keeps each commit no branch reaches as a restore point, reusing the one that already holds it, then drops the ref. Nothing is lost: `rwv restore-point list` names what was kept. It waits until no old operation record stands anywhere, because such a record's starting states are those refs.
+**What `--migrate` does.** Keeps each commit no branch reaches as a restore point, reusing the one that already holds it, then drops the ref. Nothing is lost: `rwv restore-point list` names what was kept.
 
 **Refused by** no verb; `rwv doctor` reports it.
 
 ### `branch-records`
 
-**Written by** rwv 0.9.0 to 0.25.0. **Waits on** `marker-name`, `index-path`.
+**Written by** rwv 0.9.0 to 0.25.0. **Waits on** `op-record-schema`.
 
 **State.** A branch that a workspace of the weave stands on, and that holds no record of how it lands: the branch each project's primary checkout stands on, or the branch of a workweave its project's index records.
 

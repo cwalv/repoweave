@@ -38,7 +38,7 @@ pub(super) fn migrate(views: &crate::views::Views, primary: &Path) -> anyhow::Re
         if !recognizes(setup) {
             continue;
         }
-        let held = hold::current(&checkout.workspace);
+        let held = hold::ending(&checkout.workspace);
         if let (Some(clear), LockDriverPart::Superseded) = (&held, setup.declaration) {
             super::withheld(
                 Arm::LockDriver,

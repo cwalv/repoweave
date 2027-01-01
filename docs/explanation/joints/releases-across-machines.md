@@ -71,7 +71,7 @@ rwv 0.28.4 and earlier write nothing in a workspace where this release has writt
 find . ../.workweaves -maxdepth 6 \( -name .rwv-op-lease -o -name .rwv-owned-digests \) -delete
 ```
 
-Leave `../.workweaves` out where there is none: `find` ends with 1 over a folder that is missing, though it deletes the rest. Don't use this release there afterwards: its next command that writes lays the file again, and the older one is shut out once more. What is lost is rwv's own record of what it last wrote: this release then takes every uncommitted generated file and pin for yours.
+Leave `../.workweaves` out where there is none: `find` ends with 1 over a folder that is missing, though it deletes the rest. Don't use this release there afterwards: its next command that writes lays the file again, and the older one is shut out once more. Where the older one has written a generated file meanwhile, that command refuses instead and names `rwv doctor --migrate`, which shuts it out. The older `rwv doctor` reports `refs/rwv/entries/log`, this release's log, as [`unrecognized-starting-state-ref`](../../reference/doctor-findings.md#unrecognized-starting-state-ref) in each project; that is harmless. What is lost is rwv's own record of what it last wrote: this release then takes every uncommitted generated file and pin for yours.
 
 The refusal of the older release prints a line with `abort --discard-unreadable-record`. It takes the file away in that workspace alone, and the older `rwv` writes there beside this one. Don't type it.
 
