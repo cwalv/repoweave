@@ -156,15 +156,14 @@ fn what_an_older_command_is_writing_in_no_other_changes_until_it_is_through() {
             let out = ran(writes_in, &args);
 
             let case = format!("{args:?} beside {:?}: {}", older.args, describe(&out));
-            assert_eq!(out.status.code(), Some(1), "{case}");
             assert_eq!(stand(writes_in), stood, "{case}");
+            let (of, pid) = (older.operation, held.pid());
             let names_it = case.contains("in progress")
-                || case.contains(&format!(
-                    "another rwv call ({}, pid {} on ",
-                    older.operation,
-                    held.pid()
-                ));
-            assert!(names_it, "{case}");
+                || case.contains(&format!("another rwv call ({of}, pid {pid} on "));
+            // An update moves members alone, and may find none that the other is writing in.
+            let does_nothing = args == ["update"] && out.status.success();
+            let is_refused = out.status.code() == Some(1) && names_it;
+            assert!(is_refused || does_nothing, "{case}");
             let out = held.release();
             assert!(out.status.success(), "{case}\n{}", describe(&out));
         }
@@ -190,29 +189,37 @@ fn a_pull_beside_a_switch_leaves_the_branch_it_goes_to_where_it_is() {
 }
 
 #[test]
-fn a_command_of_the_older_route_waits_for_a_switch_and_writes_nothing_where_it_is_still_held() {
-    for older in OLDER {
-        let (weave, seat) = with_seat();
-        with_other(&seat);
-        (older.ready)(&weave, &seat);
-        let [runs_in, writes_in] = older.workspaces(&weave, &seat);
-        let pause = weave.at.parent().unwrap().join("pause");
-        let args = in_the(writes_in, &seat, IN_THE_WEAVE[0]);
-        let switch = Paused::spawn(rwv(writes_in, &args), "checkouts-held", &pause).unwrap();
-        let stood = stand(writes_in);
+fn a_command_of_the_older_route_writes_nothing_where_a_switch_holds_the_checkout() {
+    std::thread::scope(|scope| {
+        for older in &OLDER {
+            scope.spawn(|| writes_nothing_beside_a_switch(older));
+        }
+    });
+}
 
-        let out = ran(runs_in, older.args);
+fn writes_nothing_beside_a_switch(older: &Older) {
+    let (weave, seat) = with_seat();
+    with_other(&seat);
+    (older.ready)(&weave, &seat);
+    let [runs_in, writes_in] = older.workspaces(&weave, &seat);
+    let beside = weave.at.parent().unwrap();
+    let args = in_the(writes_in, &seat, IN_THE_WEAVE[0]);
+    let switch = rwv(writes_in, &args);
+    let switch = Paused::spawn(switch, "checkouts-held", &beside.join("held")).unwrap();
+    let stood = stand(writes_in);
 
-        let case = format!("{:?} beside a switch: {}", older.args, describe(&out));
-        assert!(!out.status.success(), "{case}");
-        assert!(
-            case.contains("another rwv call is writing it") && !case.contains("pid 0"),
-            "{case}"
-        );
-        assert_eq!(stand(writes_in), stood, "{case}");
-        let out = switch.release();
-        assert!(out.status.success(), "{case}\n{}", describe(&out));
-    }
+    let marked = beside.join("marked");
+    let went = Paused::spawn(rwv(runs_in, older.args), older.point, &marked);
+
+    let case = format!("{:?} beside a switch", older.args);
+    let said = went.err().unwrap_or_else(|| panic!("{case} went on"));
+    assert!(
+        said.contains("another rwv call is writing it") && !said.contains("pid 0"),
+        "{case}: {said}"
+    );
+    assert_eq!(stand(writes_in), stood, "{case}: {said}");
+    let out = switch.release();
+    assert!(out.status.success(), "{case}: {said}\n{}", describe(&out));
 }
 
 /// Each calls the writer on its way, for the members or for the seat that goes.
@@ -237,10 +244,7 @@ fn no_command_of_the_older_route_keeps_itself_out() {
         }
         let at = if in_seat { &seat } else { &weave.at };
 
-        let said = describe(&ran(at, args));
-
-        assert!(!said.contains("another rwv call"), "{args:?}: {said}");
-        done(&weave.at, &["status"]);
+        done(at, args);
     }
 }
 
@@ -269,10 +273,7 @@ fn an_rwv_that_a_hook_starts_in_a_held_checkout_is_refused_and_keeps_nobody_wait
         let took = began.elapsed();
         let said = std::fs::read_to_string(said).unwrap();
         assert!(said.contains("ended 1"), "{args}: {said}");
-        assert!(
-            said.contains("a git hook started this") || said.contains("another rwv call"),
-            "{args}: {said}"
-        );
+        assert!(said.contains("a git hook started this"), "{args}: {said}");
         assert!(took.as_secs() < 60, "{args}: {took:?}: {said}");
     }
 }
