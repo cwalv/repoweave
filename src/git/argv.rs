@@ -46,7 +46,7 @@ const BRINGS_OR_PUBLISHES: &[&str] = &["clone", "fetch", "push"];
 /// The commands rwv records its own files and keeps a person's edits with.
 /// `core.safecrlf` would have them fail over a line ending git then converts
 /// anyway, and rwv could neither commit its lock nor keep the edits.
-const WRITES_RWV_OWN_FILES_OR_KEEPS_EDITS: &[&str] = &["add", "hash-object"];
+const WRITES_RWV_OWN_FILES_OR_KEEPS_EDITS: &[&str] = &["add", "hash-object", "update-index"];
 
 /// What every rebase rwv starts or continues is held at, whatever the
 /// operator's config says: each of these would otherwise move refs the rebase

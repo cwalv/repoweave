@@ -332,6 +332,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_edit_is_kept_where_git_refuses_a_line_ending_it_converts() {
+        let (_dir, weave) = made();
+        let b = weave.dir.join("b");
+        git(&b, &["config", "core.autocrlf", "true"]);
+        git(&b, &["config", "core.safecrlf", "true"]);
+        let paths = ["f", "new"].map(TreePath::of_text);
+        for path in &paths {
+            std::fs::write(b.join(path.on_disk().unwrap()), "a person's\n").unwrap();
+        }
+
+        let kept = GitVcs.keep_each(&CheckoutAt(b.clone()), &paths.clone().into());
+
+        for (path, stands) in &kept.unwrap() {
+            let Some(OnDisk::Recorded(is)) = &stands.file else {
+                panic!("{path}: {stands:?}");
+            };
+            let text = git(&b, &["cat-file", "blob", &is.id]);
+            assert_eq!(text, "a person's", "{path}");
+        }
+    }
+
     /// On a disk that can't have such a name it has no file, and is in the index.
     #[test]
     fn what_stands_below_a_folder_is_kept_whatever_its_name() {
