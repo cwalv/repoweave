@@ -1959,13 +1959,7 @@ pub(crate) fn is_unreadable_state(failure: &anyhow::Error) -> bool {
 /// holds in the weave `workspace` belongs to: the delete of the workweave an
 /// index records there, else the release of a workspace no index records.
 pub fn forget_gone_workspace_line(workspace: &Path, gone: &Path) -> String {
-    let primary = crate::workspace::WorkweaveMarker::read(workspace)
-        .ok()
-        .flatten()
-        .map_or_else(
-            || workspace.to_path_buf(),
-            |marker| marker.primary().as_path().to_path_buf(),
-        );
+    let primary = crate::workspace::primary_of(workspace);
     for project in crate::workspace::discover_projects(&primary) {
         if let Ok(Some(index)) = crate::workweave_index::read(&primary, &project) {
             if let Some((name, _)) = index.entry_at(gone) {

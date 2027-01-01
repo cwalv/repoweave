@@ -154,7 +154,9 @@ be put back; `rwv status` reports it.
 record or in one the operation leases, ends the operation: it removes the
 record, the leases it holds on other workspaces and its landing claims, and
 moves nothing back, since only the record says which tips are the
-operation's. It lists each repo left stopped in a VCS operation and each
+operation's. A write of the operation that was cut short in a checkout is ended
+with it: the checkout is left as it stands, and what it held is kept as a restore
+point. It lists each repo left stopped in a VCS operation and each
 starting state and restore point the repos hold. Once no record claims a starting state,
 `rwv doctor --fix` keeps each tip it holds that no branch reaches as a restore point
 and drops it. Where the record reads, the flag is refused.

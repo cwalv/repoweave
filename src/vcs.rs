@@ -169,11 +169,12 @@ pub fn refuse_interrupted(dir: &Path, seen: CheckoutView) -> Result<(), VcsError
     })
 }
 
-/// The verb that finishes `interrupted`: its own operation's for a keyed
-/// write, and for a keyless one the verb that makes writes of its row.
+/// What ends `interrupted`: its own operation's verbs for a keyed write, or the
+/// abandon where that operation is gone, and for a keyless one the verb that
+/// makes writes of its row.
 pub fn recovering_verb(interrupted: &Interrupted, checkout: &std::path::Path) -> String {
     match (&interrupted.key, interrupted.operation) {
-        (Some(_), _) => "the operation's own `--continue` or `rwv abort`",
+        (Some(key), _) => return crate::check::ends_cut_short(Some(key), checkout),
         (None, Operation::BringUp) => "`rwv doctor --fix`",
         (None, Operation::Advance | Operation::Switch | Operation::Detach) => {
             "`rwv switch` or `rwv update`"
@@ -198,7 +199,7 @@ pub fn recovering_verb(interrupted: &Interrupted, checkout: &std::path::Path) ->
             | Operation::Restore
             | Operation::RestoreBackup
             | Operation::Rewritten,
-        ) => "`rwv doctor --fix --abandon-interrupted`",
+        ) => return crate::check::ends_cut_short(None, checkout),
     }
     .to_owned()
 }
@@ -1259,7 +1260,7 @@ impl fmt::Display for VcsError {
                 match (&refusal.why, &refusal.now) {
                     (Why::Interrupted, Some(Now::Checkout(view))) => match &view.interrupted {
                         Some(interrupted) => {
-                            write!(f, "; {} finishes it", recovering_verb(interrupted, repo))
+                            write!(f, "; {} ends it", recovering_verb(interrupted, repo))
                         }
                         None => Ok(()),
                     },

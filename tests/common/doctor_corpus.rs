@@ -1098,6 +1098,7 @@ pub fn corpus() -> Vec<CheckViolation> {
                 id: "7".into(),
                 verb: OpVerb::Land,
                 held_in: Some(repoweave::path_spelling::WirePath::of(&path("/ws/w"))),
+                unread: None,
             }),
         },
         CheckViolation::CheckoutUnrecordedClean {
@@ -1129,6 +1130,7 @@ pub fn corpus() -> Vec<CheckViolation> {
                     id: "0123456789abcdef".into(),
                     verb: repoweave::op_state::OpVerb::Land,
                     held_in: None,
+                    unread: Some("rwv -C /ws workweave delete w --project app".into()),
                 }
             }),
             failed: None,

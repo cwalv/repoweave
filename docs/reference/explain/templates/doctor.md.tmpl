@@ -144,7 +144,8 @@ rwv doctor --end-where-it-stands <id>
 - `--abandon-interrupted` (refused without `--fix`) ends each write of rwv's
   own that a kill or a failed step cut short in a checkout of this workspace
   and that can no longer be finished, because the checkout or its branch
-  moved after it. It abandons only the interruption: the checkout is left as
+  moved after it, or because no workspace holds the record of its operation any
+  more. It abandons only the interruption: the checkout is left as
   it stands, everything it holds is kept as a restore point first (`rwv restore-point
   list`), and the next reading takes it from there. Nothing is lost. Without
   it, `--fix` finishes what it can and names the rest with this flag.

@@ -603,8 +603,9 @@ pub enum CheckViolation {
 
     /// A checkout an rwv write was cut short in, by a kill or a failed step,
     /// its marker standing with no process left to finish it. The verb that
-    /// finishes it is named; a keyless one `--fix --abandon-interrupted`
-    /// ends, leaving the checkout as it stands and keeping what it held.
+    /// finishes it is named; one of no operation that stands `--fix
+    /// --abandon-interrupted` ends, leaving the checkout as it stands and
+    /// keeping what it held.
     CheckoutInterrupted {
         workweave: Option<WorkweaveId>,
         repo: RepoPath,
@@ -1743,7 +1744,8 @@ impl InterruptedCheckoutWriteKind {
                  workspace the finding names. Each first finishes the write by the per-path \
                  rule, keeping first as a restore point it names whatever was written there since; an \
                  abort then makes again any checkout the operation removed. `rwv doctor --fix` \
-                 leaves it, from any workspace."
+                 leaves it, from any workspace. Where no workspace holds that record any more, \
+                 it reads as the create or remove of no operation."
             }
         }
     }
@@ -1779,11 +1781,12 @@ impl CheckoutBusyKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum CheckoutInterruptedKind {
-    /// No operation's: the verb that makes writes of its kind there finishes
-    /// it, and `--fix --abandon-interrupted` ends it.
+    /// No operation's, or one's whose record is gone: `--fix
+    /// --abandon-interrupted` ends it, and one no operation made is finished
+    /// by the verb that makes writes of its kind there.
     Keyless,
-    /// A step of an operation: only that operation's `--continue` or `rwv
-    /// abort` finishes it.
+    /// A step of an operation whose record stands or may stand: only that
+    /// operation's `--continue` or `rwv abort` finishes it.
     InAnOperation,
 }
 
@@ -1807,21 +1810,9 @@ pub(crate) fn finishing_verbs(
 ) -> String {
     use crate::vcs::Operation as O;
     if let Some(op) = op {
-        return match &op.held_in {
-            Some(workspace) => {
-                let workspace = &crate::path_spelling::printed_path(workspace.as_str());
-                format!(
-                    "a step of operation {}, held in {}: its `{}` or `{}` finishes it",
-                    op.id,
-                    workspace.display(),
-                    crate::op_state::resume_command_at(op.verb, workspace),
-                    crate::op_state::abort_command_at(workspace)
-                )
-            }
-            None => format!(
-                "a step of operation {}, whose record no workspace of this weave holds",
-                op.id
-            ),
+        return match op.is_gone() {
+            true => with_abandon(&op.says(), checkout),
+            false => op.says(),
         };
     }
     let rwv = |args: &str| crate::workspace::rwv_line_for(checkout, args);
@@ -1859,10 +1850,33 @@ pub(crate) fn finishing_verbs(
 
 fn with_abandon(by: &str, checkout: &Path) -> String {
     format!(
-        "{by}; `{}` ends it instead, leaving the checkout as it stands and keeping what it \
-         held as a restore point",
-        crate::workspace::rwv_line_for(checkout, "doctor --fix --abandon-interrupted")
+        "{by}; `{}` ends it, leaving the checkout as it stands and keeping what it held as a \
+         restore point",
+        abandon_line(checkout)
     )
+}
+
+fn abandon_line(checkout: &Path) -> String {
+    crate::workspace::rwv_line_for(checkout, "doctor --fix --abandon-interrupted")
+}
+
+/// The line that ends the write keyed `key` that was cut short in the checkout at
+/// `checkout`, whatever else holds that workspace; for an operation that stands,
+/// each of the two that do.
+pub(crate) fn ends_cut_short(key: Option<&crate::vcs::RecordKey>, checkout: &Path) -> String {
+    use crate::workspace::{enclosing_weaves, primary_of, WeaveSearch};
+    let workspace = enclosing_weaves(checkout, WeaveSearch::AbovePath).next();
+    let lines = match (key, workspace) {
+        (Some(crate::vcs::RecordKey::Op { op, .. }), Some(workspace)) => {
+            let views = &crate::views::Views::new();
+            op_of_write(views, &primary_of(workspace), op.clone(), None).ended_by()
+        }
+        _ => Vec::new(),
+    };
+    match lines.is_empty() {
+        true => format!("`{}`", abandon_line(checkout)),
+        false => format!("`{}`", lines.join("` or `")),
+    }
 }
 
 /// What a checkout another process is writing reads as, and what to do.
@@ -2038,13 +2052,15 @@ pub(crate) fn read_hold(
         .clone()
         .filter(|i| InterruptedCheckoutWriteKind::of(i.operation, false).is_none())?;
     let op = match &interrupted.key {
-        Some(crate::vcs::RecordKey::Op { op, .. }) => Some(op_of_write(views, primary, op.clone())),
+        Some(crate::vcs::RecordKey::Op { op, .. }) => {
+            Some(op_of_write(views, primary, op.clone(), None))
+        }
         _ => None,
     };
     Some(Hold::Interrupted {
-        sub_kind: match op {
-            Some(_) => CheckoutInterruptedKind::InAnOperation,
-            None => CheckoutInterruptedKind::Keyless,
+        sub_kind: match op.as_ref().is_some_and(|op| !op.is_gone()) {
+            true => CheckoutInterruptedKind::InAnOperation,
+            false => CheckoutInterruptedKind::Keyless,
         },
         operation: interrupted.operation,
         op,
@@ -10270,26 +10286,7 @@ impl CheckViolation {
                         "run `{fix}` to {}",
                         crate::diagnosis::ChoiceId::FinishCheckoutWrite.row().phrase
                     ),
-                    Some(OpOfWrite {
-                        id,
-                        verb,
-                        held_in: Some(workspace),
-                    }) => {
-                        let workspace = &crate::path_spelling::printed_path(workspace.as_str());
-                        format!(
-                            "a step of operation {id}, held in {}: its `{}` or `{}` finishes \
-                             it, and `{fix}` leaves it",
-                            workspace.display(),
-                            crate::op_state::resume_command_at(*verb, workspace),
-                            crate::op_state::abort_command_at(workspace)
-                        )
-                    }
-                    Some(OpOfWrite {
-                        id, held_in: None, ..
-                    }) => format!(
-                        "a step of operation {id}, whose record no workspace of this weave \
-                         holds; `{fix}` leaves it"
-                    ),
+                    Some(op) => format!("{}, and `{fix}` leaves it", op.says()),
                 };
                 format!(
                     "{}: interrupted-checkout-write {}: {}{failed} ({ending})",
@@ -10520,17 +10517,35 @@ fn moved_prefix(moved: &Option<MovedUnder>) -> String {
         .unwrap_or_default()
 }
 
-/// End the keyless write of rwv's own interrupted in `repo`, leaving the
-/// checkout as it stands and keeping what it held: the restore points' names, or
-/// `None` where nothing is interrupted there.
+/// [`end_cut_short`] for a write of no operation that stands in the weave at
+/// `primary`.
 fn abandon_interrupted(
     vcs: &dyn crate::vcs::Vcs,
     views: &crate::views::Views,
+    primary: &Path,
     repo: &Path,
     _consent: crate::cli::consent::AbandonInterruptedConsent,
 ) -> Result<Option<Vec<String>>, VcsError> {
+    end_cut_short(vcs, views, repo, |op| {
+        op.is_none_or(|op| op_of_write(views, primary, op.clone(), None).is_gone())
+    })
+}
+
+/// End the write of rwv's own interrupted in `repo` where `ends` takes its
+/// operation, leaving the checkout as it stands and keeping what it held: the
+/// restore points' names, or `None` where no such write is interrupted there.
+pub(crate) fn end_cut_short(
+    vcs: &dyn crate::vcs::Vcs,
+    views: &crate::views::Views,
+    repo: &Path,
+    ends: impl FnOnce(Option<&crate::op_state::OpId>) -> bool,
+) -> Result<Option<Vec<String>>, VcsError> {
     let now = views.checkout(vcs, repo)?;
-    if now.interrupted.as_ref().is_none_or(|i| i.key.is_some()) {
+    let ends = now.interrupted.as_ref().is_some_and(|cut| match &cut.key {
+        Some(crate::vcs::RecordKey::Op { op, .. }) => ends(Some(op)),
+        _ => ends(None),
+    });
+    if !ends {
         return Ok(None);
     }
     match views.recover(vcs, repo, crate::vcs::RecoverHow::Abandon)? {
@@ -11684,48 +11699,72 @@ fn interrupted_checkout_writes(
         .filter(|write| write.busy.is_none())
         .filter_map(|write| {
             let stopped = write.interrupted?;
+            let op = match stopped.key {
+                Some(crate::vcs::RecordKey::Op { op, .. }) => {
+                    Some(op_of_write(views, primary, op, None))
+                }
+                _ => None,
+            };
+            let op = op.filter(|op| !op.is_gone());
             Some(CheckViolation::InterruptedCheckoutWrite {
                 store: repo.to_path_buf(),
                 checkout: write.dir,
-                sub_kind: InterruptedCheckoutWriteKind::of(
-                    stopped.operation,
-                    matches!(stopped.key, Some(crate::vcs::RecordKey::Op { .. })),
-                )?,
+                sub_kind: InterruptedCheckoutWriteKind::of(stopped.operation, op.is_some())?,
                 failed: stopped.failed.map(|failed| failed.vcs_said),
-                op: match stopped.key {
-                    Some(crate::vcs::RecordKey::Op { op, .. }) => {
-                        Some(op_of_write(views, primary, op))
-                    }
-                    _ => None,
-                },
+                op,
             })
         })
         .collect()
 }
 
+/// Whether no workspace of the weave at `primary` but `dropped` holds, or may
+/// hold, the record of `op`.
+pub(crate) fn stands_nowhere_but(
+    views: &crate::views::Views,
+    primary: &Path,
+    dropped: &Path,
+    op: &crate::op_state::OpId,
+) -> bool {
+    op_of_write(views, primary, op.clone(), Some(dropped)).is_gone()
+}
+
 /// The operation `id`, and the workspace of the weave at `primary` whose
-/// record it is.
+/// record it is, whichever release wrote that; the record at `dropped` is
+/// not counted.
 fn op_of_write(
     views: &crate::views::Views,
     primary: &Path,
     id: crate::op_state::OpId,
+    dropped: Option<&Path>,
 ) -> OpOfWrite {
-    let mut workspaces = vec![primary.to_path_buf()];
-    workspaces.extend(
-        crate::workweave::list_workweave_dirs(views, primary)
-            .into_iter()
-            .map(|(_, dir)| dir),
-    );
-    let held = workspaces.into_iter().find_map(|workspace| {
-        let header = crate::op_state::read_owner_header(&workspace).ok()??;
-        (header.id == id).then_some((header.verb, workspace))
+    use crate::op_state::{discard_unreadable_record_at, holding, records_op, Holding};
+    let mut holders = OpHolders::of(crate::vcs::project_vcs().as_ref(), views, primary);
+    let dropped = dropped.map(CanonicalPath::of);
+    holders
+        .dirs
+        .retain(|dir| dropped.as_ref() != Some(&CanonicalPath::of(dir)));
+    let unread = |dir: &PathBuf| match holding(dir) {
+        Some(Holding::EndedBy(lines)) => lines.into_iter().next(),
+        _ => None,
+    };
+    let held = holders.dirs.iter().find_map(|dir| {
+        let header = crate::op_state::read_owner_header_of_any_schema(dir)?;
+        (header.id == id).then_some((header.verb, dir))
     });
+    let unread = match held {
+        Some((_, dir)) => unread(dir),
+        None => {
+            let mut dirs = holders.dirs.iter();
+            dirs.find(|dir| records_op(dir, &id).is_none())
+                .map(|dir| unread(dir).unwrap_or_else(|| discard_unreadable_record_at(dir)))
+                .or_else(|| holders.unknown.into_iter().next().map(|holder| holder.line))
+        }
+    };
     OpOfWrite {
         id: id.to_string(),
-        verb: held
-            .as_ref()
-            .map_or(crate::op_state::OpVerb::Sync, |(verb, _)| *verb),
-        held_in: held.map(|(_, workspace)| WirePath::of(&workspace)),
+        verb: held.map_or(crate::op_state::OpVerb::Sync, |(verb, _)| verb),
+        held_in: held.map(|(_, workspace)| WirePath::of(workspace)),
+        unread,
     }
 }
 
@@ -11734,9 +11773,57 @@ fn op_of_write(
 pub struct OpOfWrite {
     pub id: String,
     pub verb: crate::op_state::OpVerb,
-    /// The workspace that holds its record; absent where none does.
+    /// The workspace that holds its record; absent where none is known to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub held_in: Option<WirePath>,
+    /// The line to run first, where its record, or a workspace that may hold it,
+    /// cannot be read. With neither this nor `held_in`, the operation is gone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unread: Option<String>,
+}
+
+impl OpOfWrite {
+    fn is_gone(&self) -> bool {
+        self.held_in.is_none() && self.unread.is_none()
+    }
+
+    /// The lines one of which ends the write; none where the operation is gone.
+    fn ended_by(&self) -> Vec<String> {
+        match (&self.unread, &self.held_in) {
+            (Some(line), _) => vec![line.clone()],
+            (None, Some(workspace)) => {
+                let workspace = &crate::path_spelling::printed_path(workspace.as_str());
+                vec![
+                    crate::op_state::resume_command_at(self.verb, workspace),
+                    crate::op_state::abort_command_at(workspace),
+                ]
+            }
+            (None, None) => Vec::new(),
+        }
+    }
+
+    fn says(&self) -> String {
+        let held = self.held_in.as_ref().map(|workspace| {
+            let workspace = crate::path_spelling::printed_path(workspace.as_str());
+            format!("held in {}", workspace.display())
+        });
+        let whose = match (held, &self.unread) {
+            (Some(held), None) => {
+                format!(
+                    "{held}: its `{}` finishes it",
+                    self.ended_by().join("` or `")
+                )
+            }
+            (Some(held), Some(line)) => {
+                format!("{held}, in a record this rwv cannot read: `{line}` comes first")
+            }
+            (None, Some(line)) => format!(
+                "whose record may stand in a workspace that cannot be read: `{line}` comes first"
+            ),
+            (None, None) => "whose record no workspace of this weave holds".to_owned(),
+        };
+        format!("a step of operation {}, {whose}", self.id)
+    }
 }
 
 /// The state of each create or remove of a checkout linked to the stores
@@ -11941,6 +12028,9 @@ fn apply_finding_repairs(
     let location_of = |workweave: &Option<WorkweaveId>, repo: &RepoPath| match workweave {
         Some(ww) => format!("{ww}/{repo}"),
         None => format!("{repo}"),
+    };
+    let abandons = |dir: &Path, consent| {
+        abandon_interrupted(&*backends.at(dir), views, ctx.primary_path(), dir, consent)
     };
 
     let (registrations, violations): (Vec<_>, Vec<_>) = violations.into_iter().partition(|v| {
@@ -12206,8 +12296,7 @@ fn apply_finding_repairs(
                 Some(repo_abs) => {
                     let location = location_of(workweave, repo);
                     if let Some(consent) = held.abandoning {
-                        match abandon_interrupted(&*backends.at(repo_abs), views, repo_abs, consent)
-                        {
+                        match abandons(repo_abs, consent) {
                             Ok(Some(kept)) => outln!(
                                 "[fixed] core: interrupted write in {location}: abandoned; the \
                                  checkout stands as it was left{}",
@@ -12625,8 +12714,7 @@ fn apply_finding_repairs(
                 None => views
                     .checkout(&*backends.at(dir), dir)
                     .is_ok_and(|now| now.interrupted.is_none() && now.busy.is_none()),
-                Some(consent) => match abandon_interrupted(&*backends.at(dir), views, dir, consent)
-                {
+                Some(consent) => match abandons(dir, consent) {
                     Ok(Some(kept)) => {
                         outln!(
                             "[fixed] core: checkout-interrupted keyless at {}: abandoned; the \

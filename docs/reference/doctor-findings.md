@@ -2261,8 +2261,10 @@ checkout and does not finish such writes refuses naming that verb.
 
 #### `keyless`
 
-**Error. Report-only by default.** A write no operation
-owns. The verb that makes writes of its kind finishes it:
+**Error. Report-only by default.** A write no operation owns, or a step of an
+operation whose record no workspace of the weave holds any more. `rwv doctor --fix
+--abandon-interrupted` ends either one. The verb that makes writes of its kind
+finishes one that no operation made:
 
 | Write | Finished by |
 |---|---|
@@ -2273,18 +2275,20 @@ owns. The verb that makes writes of its kind finishes it:
 | setting edits aside | `rwv doctor --fix --set-aside-edited-drift <checkout>` |
 | restoring a restore point, begun by rwv 0.28 or earlier | nothing: `rwv doctor --fix --abandon-interrupted` ends it, and the restore is typed again |
 
-**What to do:** run the verb the finding names. Where it cannot finish the
-write, because the checkout has moved on since, `rwv doctor --fix
---abandon-interrupted` ends it instead: the checkout is left as it stands, and
+**What to do:** run the line the finding names. Where the verb cannot finish the
+write, because the checkout has moved on since, or no verb does, `rwv doctor --fix
+--abandon-interrupted` ends it: the checkout is left as it stands, and
 what it held is kept as a restore point the run names.
 
 #### `in-an-operation`
 
 **Error. Report-only.** A step of an operation. Only that operation finishes
 it. The finding names the operation and the workspace that holds its record.
+Where that record, or a workspace that may hold it, cannot be read, the finding
+names the line that settles that first.
 
 **What to do:** run that operation's `--continue`, or `rwv abort`, in that
-workspace.
+workspace, or the line the finding names.
 
 ---
 

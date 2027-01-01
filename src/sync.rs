@@ -9929,6 +9929,28 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
                 if !views.handle(&*vcs, &repo).is_ok() {
                     continue;
                 }
+                let of_this = |op: Option<&op_state::OpId>| {
+                    op.is_some_and(|op| match &header {
+                        Some(header) => header.id == *op,
+                        None => {
+                            let (primary, owner) = (ctx.primary_path(), owner.as_path());
+                            crate::check::stands_nowhere_but(views, primary, owner, op)
+                        }
+                    })
+                };
+                match crate::check::end_cut_short(&*vcs, views, &repo, of_this) {
+                    Ok(None) => {}
+                    Ok(Some(kept)) => left.push(format!(
+                        "  {}: a write of it that was cut short there is ended, and the checkout \
+                         stands as it was left; what it held is kept as {}",
+                        repo.display(),
+                        kept.join(", ")
+                    )),
+                    Err(e) => left.push(format!(
+                        "  {}: a write of it that was cut short there could not be ended: {e:#}",
+                        repo.display()
+                    )),
+                }
                 let seen = match views.checkout(&*vcs, &repo) {
                     Ok(seen) => Some(seen),
                     Err(e) => {
@@ -14001,13 +14023,10 @@ fn report_line(
                     "  {label}: an rwv write there ({operation:?}) was cut short and is not this \
                      operation's; it is left as it is"
                 );
-                tally.blocked.push((
-                    named.clone(),
-                    format!(
-                        "finish or put back that write first:\n\trwv doctor --fix -C {shown}",
-                        shown = crate::workspace::quoted(dir)
-                    ),
-                ));
+                let ends = crate::check::ends_cut_short(key.as_ref(), dir);
+                tally
+                    .blocked
+                    .push((named.clone(), format!("end that write first: {ends}")));
             }
             None
         }

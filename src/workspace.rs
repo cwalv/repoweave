@@ -769,6 +769,15 @@ pub(crate) fn rwv_line_for(path: &Path, args: &str) -> String {
     }
 }
 
+/// The primary of the weave whose workspace stands at `workspace`.
+pub(crate) fn primary_of(workspace: &Path) -> PathBuf {
+    let marker = WorkweaveMarker::read(workspace).ok().flatten();
+    marker.map_or_else(
+        || workspace.to_path_buf(),
+        |marker| marker.primary().as_path().to_path_buf(),
+    )
+}
+
 /// `command`, an `rwv` command line, carrying `-C <workspace>` where the
 /// invocation was typed outside `workspace`.
 pub(crate) fn addressed(workspace: &Path, command: &str) -> String {

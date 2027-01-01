@@ -226,7 +226,12 @@ One rule, two cases by key (`Interrupted.key`, `src/vcs/view.rs`).
   write under the operation's own key and no other. A write of the operation's
   own that `recover` cannot finish (`Moved`, `Busy`) is named: the `--continue`
   refuses (`interrupted-write-moved`), naming `--abandon-interrupted` and `rwv
-  abort`.
+  abort`. Where no workspace of the weave holds the operation's record, nothing
+  finishes the write: `rwv doctor --fix --abandon-interrupted` ends it, and `rwv
+  doctor --fix` finishes a linked write as its marker says. `op_of_write`
+  (`src/check.rs`) decides that, and a record or a workspace that cannot be read
+  counts as one that may hold it. `rwv abort --discard-unreadable-record` ends
+  the writes of the operation it drops through the same `end_cut_short`.
 - **Keyless.** A write no core operation keys is recovered by a verb that makes
   writes of its kind there. `recovers_keyless` (`src/vcs.rs`) names the rows:
   every verb finishes a keyless `BringUp` as housekeeping, and `Advance`,
@@ -240,7 +245,7 @@ verb that recovers it. `recovering_verb` (`src/vcs.rs`) is that naming:
 
 | Interrupted operation | Named verb |
 |---|---|
-| any, keyed | the operation's own `--continue` or `rwv abort` |
+| any, keyed | the operation's own `--continue` or `rwv abort`; `rwv doctor --fix --abandon-interrupted` where its record is gone |
 | `BringUp`, keyless | `rwv doctor --fix` |
 | `Advance`, `Switch`, `Detach`, keyless | `rwv switch` or `rwv update` |
 | `Commit`, keyless | `rwv lock --commit` |

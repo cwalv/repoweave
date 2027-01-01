@@ -708,7 +708,7 @@ pub enum Commands {
         /// End a landing whose target something else has moved since (another landing built on it, a commit, a branch deleted or checked out): its source is restored and its whole target left as it stands, each tip the landing wrote there first kept as a restore point where no branch reaches it, its starting states dropped. Refused where abort can restore the target.
         #[arg(long = "leave-target")]
         leave_target: bool,
-        /// End the operation whose record this rwv cannot read: remove the record, the leases it holds on other workspaces and its landing claims, and move nothing back. Lists the repos it leaves stopped in a VCS operation and the starting states it leaves for `rwv doctor` to keep or drop. Refused where the record reads, which plain `rwv abort` restores from.
+        /// End the operation whose record this rwv cannot read: remove the record, the leases it holds on other workspaces and its landing claims, end its writes that were cut short, keeping what each checkout held as a restore point, and move nothing back. Lists the repos it leaves stopped in a VCS operation and the starting states it leaves for `rwv doctor` to keep or drop. Refused where the record reads, which plain `rwv abort` restores from.
         #[arg(long = "discard-unreadable-record", conflicts_with = "leave_target")]
         discard_unreadable_record: bool,
         /// End each write this operation began that a kill or a failed step
@@ -828,7 +828,8 @@ pub enum Commands {
         take_files_as_edits: Vec<Operand>,
         /// With `--fix`, end each write of rwv's own that a kill or a failed
         /// step cut short in a checkout of this workspace and that can no
-        /// longer be finished (the checkout or its branch moved since):
+        /// longer be finished (the checkout or its branch moved since, or no
+        /// workspace holds the record of its operation any more):
         /// leave the checkout as it stands, keep everything it held as a
         /// restore point (`rwv restore-point list`), and remove the interruption, so the
         /// next verb reads the checkout afresh. Nothing is lost. Without this

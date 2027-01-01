@@ -208,6 +208,34 @@ fn a_killed_create_is_reported_by_status_and_doctor_before_any_fix_finishes_it()
     assert!(!again.contains("interrupted-checkout-write"), "{again}");
 }
 
+/// The create is a step of an operation whose record no workspace holds.
+#[test]
+fn a_killed_create_of_an_operation_that_is_gone_is_finished_by_doctor_fix() {
+    let tmp = common::tempdir().unwrap();
+    let ws = weave(tmp.path());
+    let checkout = killed_as_it_makes_the_member(&ws, "create-added");
+    let _ = std::fs::remove_file(checkout.join("NOTES"));
+    let keys = std::fs::read_dir(ws.join("github/org/repo/.git/rwv-linked")).unwrap();
+    let marker = keys
+        .map(|key| key.unwrap().path().join("rwv-marker"))
+        .find(|marker| marker.exists())
+        .unwrap();
+    let text = std::fs::read_to_string(&marker).unwrap();
+    let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    json["key"] = serde_json::json!({ "op": { "op": "1798818893697812072", "n": 0 } });
+    std::fs::write(&marker, json.to_string()).unwrap();
+
+    let (_, status) = run(&ws, &["status"]);
+    assert!(status.contains("rwv doctor --fix"), "{status}");
+    let said = doctor_fix(&ws);
+    assert!(
+        said.contains("[fixed] core: interrupted-checkout-write create at"),
+        "{said}"
+    );
+    assert!(no_marker_stands(&ws), "{said}");
+    assert!(checkout.join("NOTES").exists(), "{said}");
+}
+
 #[test]
 fn a_killed_remove_is_reported_by_doctor_as_a_remove() {
     let tmp = common::tempdir().unwrap();
