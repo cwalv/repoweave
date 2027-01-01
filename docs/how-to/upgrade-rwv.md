@@ -78,6 +78,8 @@ rwv doctor --migrate
 
 It runs from anywhere in the weave, a workweave an older release made included: the first verb run inside such a workweave refuses, naming this command, and the command runs there. It is weave-wide: every project, every workweave, whatever shape their markers or workweave index are in. It takes no flag.
 
+Until it has run, every command that writes refuses, naming it, in each workspace where a project has state of an earlier release. Once it has run, rwv 0.28.4 and earlier write nothing in any workspace of the weave: [Releases across machines](../explanation/joints/releases-across-machines.md#machine-local-state) says how to go back.
+
 It prints one line per place it migrated, and one line, with the line that clears it, per place it left:
 
 ```text

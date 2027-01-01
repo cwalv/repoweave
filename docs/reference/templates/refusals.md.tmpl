@@ -1442,7 +1442,7 @@ refuses names that *do* dispatch.
 
 ### `unreadable-op-lease`
 
-**Condition.** A workspace holds an `.rwv-op-lease` this rwv cannot read, so
+**Condition.** A workspace holds an `.rwv-op-held` this rwv cannot read, so
 which operation holds the workspace, and where its record is, cannot be told.
 Every verb that reads op-state there refuses; `rwv status` reports it instead.
 

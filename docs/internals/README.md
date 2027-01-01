@@ -50,7 +50,7 @@ backstop unnecessary.
   and what it leaves in the VCS's own structures, with each one's owner,
   lifetime and what a kill leaves.
 - [op-state](./op-state.md) — field-level schemas of the `.rwv-op` owner record
-  and the `.rwv-op-lease` pointer, for someone changing sync's resume logic.
+  and the `.rwv-op-held` pointer, for someone changing sync's resume logic.
   Consumers call back into `rwv` instead of parsing them.
 - [sync-phase-machine](./sync-phase-machine.md) — the per-phase contract
   behind `rwv sync` and `rwv land`: what each phase persists, its re-entry

@@ -48,13 +48,13 @@ The records branch is published with the project and read by every machine (see 
 
 ## Machine-local state
 
-Each workspace also keeps files and refs that are not shared between machines: `.rwv-active`, the `.rwv-workweave` marker, the workweave index, the workspace's alignment state, `.rwv-owned-digests`, `.rwv-op`, its lease and the `.rwv-op.running` beside it, `rwv-one-run-takes`, claims, and the refs under `refs/rwv/`. [Formats](../../reference/formats.md) describes the files among them. They belong to the release that runs in that workspace.
+Each workspace also keeps files and refs that are not shared between machines: `.rwv-active`, the `.rwv-workweave` marker, the workweave index, the workspace's alignment state, `.rwv-owned-digests`, `.rwv-op`, its lease `.rwv-op-held`, the `.rwv-op-lease` that keeps rwv 0.28.4 and earlier out, and the `.rwv-op.running` beside it, `rwv-one-run-takes`, claims, and the refs under `refs/rwv/`. [Formats](../../reference/formats.md) describes the files among them. They belong to the release that runs in that workspace.
 
 **Downgrading is not supported.** Once a newer rwv has run in a weave, an older one there meets state it may not read. Where a file holds only fields or values the older rwv does not know, it refuses, naming the field and the upgrade, and writes nothing; where a file is damaged some other way, it keeps the repair that file has always had. Per file:
 
 | State | What an older rwv does with a newer release's |
 |---|---|
-| `.rwv-op`, `.rwv-op-lease` | `.rwv-op`: every verb that reads it refuses as [`unreadable-op-record`](../../reference/doctor-findings.md#unreadable-op-record). `.rwv-op-lease`: a lease written in another schema, or with a key this release does not know, refuses as [`unreadable-op-lease`](../../reference/refusals.md#unreadable-op-lease), naming the release that wrote it. Either way the refusal prints `rwv -C <workspace> abort --discard-unreadable-record`, which removes the record or lease, the leases it holds on other workspaces and its landing claims, and moves nothing back. A workspace gone for good is released by `rwv doctor --fix --forget-gone-workspace <dir>`. |
+| `.rwv-op`, its lease | `.rwv-op`: every verb that reads it refuses as [`unreadable-op-record`](../../reference/doctor-findings.md#unreadable-op-record). The lease: one written in another schema, or with a key this release does not know, refuses as [`unreadable-op-lease`](../../reference/refusals.md#unreadable-op-lease), naming the release that wrote it. Either way the refusal prints `rwv -C <workspace> abort --discard-unreadable-record`, which removes the record or lease, the leases it holds on other workspaces and its landing claims, and moves nothing back. A workspace gone for good is released by `rwv doctor --fix --forget-gone-workspace <dir>`. |
 | `.rwv-op.running`, `rwv-one-run-takes` | A release before them does not know them and ignores them, without a word: a plain `rwv sync` there replays what a branch took in for one run as it did before, and `rwv abort` there does not wait for a running verb. |
 | Landing claims | A landing into that target refuses as [`claim-unreadable`](../../reference/doctor-findings.md#claim-unreadable). `rwv doctor --fix --release-unreadable-claims-on <target>` releases the target's, `--release-unreadable-claims <path>` the claim or takeover guard file it names, one per value as the finding prints it, and `rwv abort --discard-unreadable-record` the claims of the operation it ends. |
 | A checkout's own records | A verb that would write the checkout refuses. |
@@ -65,4 +65,12 @@ Each workspace also keeps files and refs that are not shared between machines: `
 | `refs/rwv/*` | A ref whose name the older rwv does not recognize is reported as [`unrecognized-starting-state-ref`](../../reference/doctor-findings.md#unrecognized-starting-state-ref) and left; only `rwv doctor --fix --drop-unrecognized-refs` removes it, keeping its commit as a restore point first. |
 | `.rwv-active` | [`unreadable-active-project`](../../reference/doctor-findings.md#unreadable-active-project); `rwv doctor --fix` removes it and `rwv activate` replaces it. |
 
-These refusals bind only releases that make them; a release before them may rebuild or rewrite such state instead. To go back to an older release, use a weave the newer one has not run in: clone the project afresh with the older `rwv`. The one supported step to an older release is to the bridge a below-floor refusal of `rwv doctor --migrate` names, before the newer release has written to the weave: [Upgrade rwv](../../how-to/upgrade-rwv.md#4-below-the-floor) says how.
+rwv 0.28.4 and earlier write nothing in a workspace where this release has written: [`.rwv-op-lease`](../../reference/formats.md#rwv-op-lease--what-keeps-rwv-0284-and-earlier-out) makes each of their commands that writes refuse. Their `rwv doctor --fix` still runs. To go back to one of them in the same weave, end every operation and every stopped command with this release first, then delete that file and `.rwv-owned-digests` in the primary and in each workweave. At the primary's root, with the workweaves in `../.workweaves`:
+
+```bash
+find . ../.workweaves -maxdepth 5 \( -name .rwv-op-lease -o -name .rwv-owned-digests \) -delete
+```
+
+What is lost is rwv's own record of what it last wrote. The next `rwv doctor --migrate` then takes every uncommitted generated file and pin for yours.
+
+These refusals bind only releases that make them; a release before them may rebuild or rewrite such state instead. Going back is safest in a weave the newer one has not run in: clone the project afresh with the older `rwv`. The one supported step to an older release is to the bridge a below-floor refusal of `rwv doctor --migrate` names, before the newer release has written to the weave: [Upgrade rwv](../../how-to/upgrade-rwv.md#4-below-the-floor) says how.

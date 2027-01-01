@@ -343,7 +343,7 @@ Lives in the project repo's private directory for the checkout (`git rev-parse -
 
 Lives at `<workspace>/projects/<project>/.rwv-owned-digests` (with a transient `.rwv-owned-digests.lock` sibling while a write is in flight). Machine-local JSON state (excluded via `.git/info/exclude`) that records SHA-256 digests of ecosystem files produced by integration install hooks (such as `Cargo.lock`, `package-lock.json`, `pnpm-lock.yaml`, `uv.lock`) alongside digests of what of `rwv.toml` and `rwv.lock` they were made from.
 
-Used by `rwv doctor` (`derived-state-stale`) to tell whether the inputs of such a file changed since it was made. It also records the weave-root links `rwv` surfaced into the project directory, so a link `rwv` made at a name the project no longer declares can be told from one you made: the next verb that surfaces the project removes the first, and only reports the second. Under `last-wrote` it records what `rwv`, or a tool it ran, last wrote: the digest of each generated file and of `rwv.lock`, of `rwv`'s part of each file you edit too, of each `[workweave]` `copy` entry as it was copied, and the pins `rwv lock` and `rwv update --remote` took from the members, or `rwv member pin` set. What stands there now and is not in it counts as yours. One without `last-wrote` was written by an earlier rwv: every verb that writes the project refuses it as `unmigrated` [`digests-format`](./migrations.md#digests-format). One that does not parse refuses every verb that decides from it as `unreadable-owned-state`, and `rwv materialize` rebuilds it, noting of each pin in no commit yet that nobody can say who set it; one that names a field or a value this rwv does not know was written by a newer rwv, refuses the same way naming the upgrade, and is not rebuilt.
+Used by `rwv doctor` (`derived-state-stale`) to tell whether the inputs of such a file changed since it was made. It also records the weave-root links `rwv` surfaced into the project directory, so a link `rwv` made at a name the project no longer declares can be told from one you made: the next verb that surfaces the project removes the first, and only reports the second. Under `last-wrote` it records what `rwv`, or a tool it ran, last wrote: the digest of each generated file and of `rwv.lock`, of `rwv`'s part of each file you edit too, of each `[workweave]` `copy` entry as it was copied, and the pins `rwv lock` and `rwv update --remote` took from the members, or `rwv member pin` set. What stands there now and is not in it counts as yours. One without `last-wrote` was written by an earlier rwv: every verb that writes in a workspace with such a project refuses it as `unmigrated` [`digests-format`](./migrations.md#digests-format). One that does not parse refuses every verb that decides from it as `unreadable-owned-state`, and `rwv materialize` rebuilds it, noting of each pin in no commit yet that nobody can say who set it; one that names a field or a value this rwv does not know was written by a newer rwv, refuses the same way naming the upgrade, and is not rebuilt.
 
 ## `.rwv-op` — owner op record
 
@@ -355,11 +355,17 @@ While a verb runs the operation it holds `.rwv-op.running` beside the record, wh
 
 Lives in the directory the project clone's worktrees share, with a `rwv-one-run-takes.lock` claim beside it. Machine-local state, written by `rwv sync --target <b>` and `rwv land --target <b>`, by the landing of `<b>` that `rwv land` makes, and by `--taken-own` and `--taken-landed`. It records, per repo, the commits a branch shares with another weave branch it named for one run, so that once that branch lands, a plain `rwv sync` carries only the branch's own commits. Its field-level schema is an implementation detail; read it through the `pin` `taken for one run` and `off lineage` refusals.
 
-## `.rwv-op-lease` — thin lease pointer
+## `.rwv-op-held` — thin lease pointer
 
 Written at every **other workspace the op mutates** (never at the owner workspace), and cleared when the owning op completes or is aborted. It gives mutex semantics — a second op against the same workspace is refused while the lease is held — and points back at the owner's `.rwv-op` so `--continue` and `rwv abort` can find the full record from either end.
 
 Both files are written and removed only by the verbs above. Nothing else should parse or edit them: to learn whether an operation is in flight, read `rwv status --json` rather than the files. Their field-level schemas are an implementation detail of rwv's resume logic and are documented with the rest of the internals, out of this reference.
+
+## `.rwv-op-lease` — what keeps rwv 0.28.4 and earlier out
+
+Lives at the root of every workspace: the primary's and each workweave's. Releases up to 0.28.4 keep the lease of an operation under this name. They take this file for one that a newer rwv wrote, and refuse there every command that writes as `unreadable-op-lease`, naming the upgrade. `rwv doctor --fix` of such a release runs all the same.
+
+`rwv init`, `rwv clone`, `rwv workweave create` and `rwv doctor --migrate` write it. Where it is missing, the next command that writes in the workspace writes it again and says so, so deleting it is how to go back to such a release: [Releases across machines](../explanation/joints/releases-across-machines.md#machine-local-state) gives the line. A lease that such a release wrote is no such file: it refuses as `unmigrated` [`op-record-schema`](./migrations.md#op-record-schema) until its operation is ended.
 
 ## Directory layout
 

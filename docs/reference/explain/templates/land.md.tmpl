@@ -334,7 +334,7 @@ Op-state is written to this workspace and the target's before anything moves.
 The owner record (`.rwv-op`) here holds the landing's plan — the target, its tip
 and each receiving branch's tip it composes onto, and this workspace's project
 tip, and the tip of each member its lock was behind, read once before anything moved — and the current phase (replay → relock →
-advance-target → retire); the target's workspace holds a lease (`.rwv-op-lease`)
+advance-target → retire); the target's workspace holds a lease (`.rwv-op-held`)
 pointing back here. A verb that hits a workspace an op holds refuses, naming
 the op and its two exits: `rwv land --continue` from the owning workspace, or
 `rwv abort`.

@@ -2083,7 +2083,7 @@ could and could not tell of the run, and where its text is kept. See
 
 ### `dead-op-lease`
 
-**Warning. Auto-fixable.** A `.rwv-op-lease` whose recorded owner workspace
+**Warning. Auto-fixable.** A `.rwv-op-held` whose recorded owner workspace
 is there and has no matching `.rwv-op`. A lease whose owner is not there is
 [`unreadable-holder`](#unreadable-holder) instead. Unlike `op-stopped`, this one *is* auto-fixable,
 because the classification is structural rather than temporal: the lease

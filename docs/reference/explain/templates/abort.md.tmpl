@@ -14,7 +14,7 @@ get back to the last known-good position rather than continue forward.
 `abort` reads op-state to find the in-flight operation. The **owner record**
 (`.rwv-op`) lives at the initiating workspace (CWD for `rwv sync`; CWD for
 `rwv land`). Every other workspace the op mutates holds a **thin lease**
-(`.rwv-op-lease`) pointing back at the owner. `abort` can be invoked from
+(`.rwv-op-held`) pointing back at the owner. `abort` can be invoked from
 any involved workspace — from a leased workspace it follows the pointer to
 the owner record automatically. For `land` ops, both the initiating
 workspace and the recorded target are rolled back, whichever of the two
@@ -95,7 +95,7 @@ Once the plan is clear abort takes the claims it needs, plans again under them, 
 ### When `abort` refuses
 
 `abort` returns an error with `no operation in progress` when no `.rwv-op`
-owner record or `.rwv-op-lease` thin lease is found in CWD's workspace.
+owner record or `.rwv-op-held` thin lease is found in CWD's workspace.
 
 This can happen if:
 - No sync or land was ever started.

@@ -14,7 +14,7 @@ re-entry rule that makes `--continue` safe. The operator contract — the
 direction pair, what the phases mean to an operator, abort's guarantees and
 the history setting — is
 [`../explanation/joints/sync-semantics.md`](../explanation/joints/sync-semantics.md).
-The schemas of the `.rwv-op` owner record and the `.rwv-op-lease` pointer are
+The schemas of the `.rwv-op` owner record and the `.rwv-op-held` pointer are
 in [`op-state.md`](./op-state.md).
 
 ## Execution order and persistence
@@ -143,7 +143,7 @@ file.
 
 Time is never a decision input: crash between acquisition and Mark
 leaves records with no savepoints. That partial state is diagnosed by
-the doctor's structural dead-lease check (a `.rwv-op-lease` whose
+the doctor's structural dead-lease check (a `.rwv-op-held` whose
 recorded owner workspace has no matching `.rwv-op` for the same op id
 is provably dead — safe to auto-fix by removing the lease file).
 Elapsed time is surfaced to the operator as observability, never
