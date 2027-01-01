@@ -317,6 +317,8 @@ PATH=${PATH#*:}
 case " $* " in
   *" ls-files -s "*) does=look ;;
   *" symbolic-ref -m "*) does=turn ;;
+  *" update-ref "*" -m rwv ") does=hold ;;
+  *" hook list "* | *" hooks/post-checkout "*) does=hook ;;
   *) exec git "$@" ;;
 esac
 case "$PWD" in
@@ -371,7 +373,7 @@ fn a_verb_that_moves_members_asks_and_turns_several_at_once() {
         let said = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "`rwv {}`: {said}", args.join(" "));
         let stands = |name: &str| shim.join(name).exists();
-        for does in ["look", "turn"] {
+        for does in ["look", "hold", "turn", "hook"] {
             for member in ["lib", "app", "tool"] {
                 let (one, verb) = (format!("{does}-{member}"), args.join(" "));
                 assert!(stands(&one), "`rwv {verb}`: {one}");
