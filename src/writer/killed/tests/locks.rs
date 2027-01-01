@@ -135,7 +135,11 @@ pub(super) mod tests {
                         continue;
                     }
                     let why = went.this.unwrap_err().to_string();
-                    let said = format!("{} stands there, which can be removed", lock.display());
+                    let whose = match text.is_empty() {
+                        true => "which can be removed",
+                        false => "of another rwv command",
+                    };
+                    let said = format!("{} stands there, {whose}", lock.display());
                     assert!(why.contains(&said), "{at}: {why}");
                     assert_eq!(std::fs::read_to_string(lock).unwrap(), text, "{at}");
                 }

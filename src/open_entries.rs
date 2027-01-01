@@ -116,6 +116,18 @@ pub(crate) fn meet(workspace: &Path, writes: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Whether the in-use mark is gone from the checkout at `dir` that a run laid which
+/// was cut short before its entry came, so that [`meet`] found nothing of it.
+pub(crate) fn ends_a_mark_in(workspace: &Path, vcs: &dyn Vcs, dir: &Path) -> bool {
+    let store = crate::whose::removal::store_at(vcs, dir);
+    let store = store.ok().flatten();
+    let store = store.and_then(|it| crate::path_spelling::resolve(&it.0).ok());
+    let writer = writer(WeaveRoot::of(workspace), vcs, &Unwatched);
+    let stores = writer.left_locked(store.as_deref());
+    let weave = false;
+    !stores.is_empty() && writer.end_open_in(&Needs { weave, stores }).is_ok()
+}
+
 /// Stop, before it is shown what `verb`, called `what`, would do in the workspace at
 /// `root`, where an entry stands open in what it needs.
 pub(crate) fn stop_showing_over_open(
@@ -495,6 +507,34 @@ mod tests {
         meet(&weave.root, true).unwrap();
 
         assert_eq!(weave.open(), 1);
+    }
+
+    #[test]
+    fn a_mark_that_a_run_killed_before_its_entry_left_is_ended_where_it_is_met() {
+        let weave = Weave::with_an_open_entry(true);
+        meet(&weave.root, true).unwrap();
+        let mut gone = crate::test_env::command("git");
+        let gone = gone.arg("--version").stdout(std::process::Stdio::null());
+        let mut gone = gone.spawn().unwrap();
+        gone.wait().unwrap();
+        let (lib, vcs) = (weave.root.join(LIB), crate::vcs::project_vcs());
+        let lock = lib.join(".git/index.lock");
+        let of = |process| {
+            format!(
+                "rwv 0-0\n{}",
+                crate::liveness::body_of(process, &crate::liveness::host())
+            )
+        };
+        for (text, ends) in [
+            (String::new(), false),
+            (of(std::process::id()), false),
+            (of(gone.id()), true),
+        ] {
+            std::fs::write(&lock, &text).unwrap();
+            meet(&weave.root, true).unwrap();
+            assert_eq!(ends_a_mark_in(&weave.root, &*vcs, &lib), ends, "{text}");
+            assert_eq!(lock.exists(), !ends, "{text}");
+        }
     }
 
     #[test]

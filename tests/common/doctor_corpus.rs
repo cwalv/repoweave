@@ -312,6 +312,7 @@ pub fn case_token(v: &CheckViolation) -> String {
             CheckoutBusyKind::OtherHost => "checkout-busy/other-host".into(),
             CheckoutBusyKind::LeftRunning => "checkout-busy/left-running".into(),
             CheckoutBusyKind::VcsMark => "checkout-busy/vcs-mark".into(),
+            CheckoutBusyKind::CutShort => "checkout-busy/cut-short".into(),
         },
         CheckViolation::CheckoutInterrupted { sub_kind, .. } => match sub_kind {
             CheckoutInterruptedKind::Keyless => "checkout-interrupted/keyless".into(),
@@ -343,6 +344,10 @@ pub fn case_token(v: &CheckViolation) -> String {
 ///
 /// Rebuilt on each call rather than cloned: `CheckViolation` is deliberately
 /// not `Clone`, and both renderers consume what they are handed.
+fn is_a_mark(kind: CheckoutBusyKind) -> bool {
+    matches!(kind, CheckoutBusyKind::VcsMark | CheckoutBusyKind::CutShort)
+}
+
 pub fn corpus() -> Vec<CheckViolation> {
     let mut v = vec![
         CheckViolation::OrphanedClone {
@@ -1107,9 +1112,8 @@ pub fn corpus() -> Vec<CheckViolation> {
             repo: repo(),
             dir: path("/ws/github/owner/repo"),
             sub_kind,
-            operation: (sub_kind != CheckoutBusyKind::VcsMark)
-                .then_some(repoweave::vcs::Operation::Commit),
-            process: (sub_kind != CheckoutBusyKind::VcsMark).then_some(4242),
+            operation: (!is_a_mark(sub_kind)).then_some(repoweave::vcs::Operation::Commit),
+            process: (!is_a_mark(sub_kind)).then_some(4242),
             host: (sub_kind == CheckoutBusyKind::OtherHost).then(|| "elsewhere".into()),
         }),
     );

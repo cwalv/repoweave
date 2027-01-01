@@ -1761,10 +1761,18 @@ pub enum CheckoutBusyKind {
     LeftRunning,
     /// The VCS's own in-use mark.
     VcsMark,
+    /// The in-use mark that an rwv call laid which was cut short.
+    CutShort,
 }
 
 impl CheckoutBusyKind {
-    pub const ALL: [Self; 4] = [Self::Rwv, Self::OtherHost, Self::LeftRunning, Self::VcsMark];
+    pub const ALL: [Self; 5] = [
+        Self::Rwv,
+        Self::OtherHost,
+        Self::LeftRunning,
+        Self::VcsMark,
+        Self::CutShort,
+    ];
 }
 
 /// Whose write a kill or a failed step cut short in a checkout.
@@ -1869,7 +1877,10 @@ pub(crate) fn busy_text(
         || "an rwv call".to_owned(),
         |o| format!("a {} ", crate::wire_token::wire_token(&o)) + "write",
     );
-    let pid = process.map_or_else(String::new, |p| p.to_string());
+    let mut pid = process.map_or_else(String::new, |p| p.to_string());
+    if let (CheckoutBusyKind::Rwv, Some(host)) = (sub_kind, host) {
+        pid += &format!(" on {host}");
+    }
     match sub_kind {
         CheckoutBusyKind::Rwv => format!(
             "{what} by process {pid} is running in {}; run this again when it ends",
@@ -1890,6 +1901,11 @@ pub(crate) fn busy_text(
         CheckoutBusyKind::VcsMark => format!(
             "the VCS's in-use mark stands in {}; remove it once no VCS command runs there, \
              then run the same command",
+            dir.display()
+        ),
+        CheckoutBusyKind::CutShort => format!(
+            "an rwv call was cut short as it wrote in {}, and its in-use mark stands there; \
+             leave that to the next rwv command that writes there, which ends what was cut short",
             dir.display()
         ),
     }
@@ -1926,6 +1942,15 @@ fn busy_parts(
             None,
         ),
         crate::vcs::BusyBy::VcsMark => (CheckoutBusyKind::VcsMark, None, None, None),
+        crate::vcs::BusyBy::Run {
+            cut_short: true, ..
+        } => (CheckoutBusyKind::CutShort, None, None, None),
+        crate::vcs::BusyBy::Run { holder, .. } => (
+            CheckoutBusyKind::Rwv,
+            None,
+            Some(holder.pid),
+            (!holder.reachable).then(|| holder.host.clone()),
+        ),
     }
 }
 

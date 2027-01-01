@@ -3650,6 +3650,10 @@ fn refuse_busy_checkouts(
             .clone()
             .filter(|busy| !(set_back && busy.by == crate::vcs::BusyBy::VcsMark));
         if let Some(busy) = busy {
+            if crate::open_entries::ends_a_mark_in(workspace, vcs.as_ref(), &dir) {
+                views.may_have_moved(&dir);
+                continue;
+            }
             return Err(crate::refusal::refusal(
                 RefusalKind::CheckoutBusy,
                 crate::check::busy_by_text(&dir, &busy.by),

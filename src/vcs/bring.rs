@@ -352,6 +352,14 @@ impl std::fmt::Display for Why {
                 "the VCS process {process} a killed rwv call ({operation:?}) started still runs"
             ),
             Self::Busy(BusyBy::VcsMark) => f.write_str("the VCS marks it in use"),
+            Self::Busy(BusyBy::Run {
+                cut_short: true, ..
+            }) => f.write_str("an rwv call was cut short as it wrote there"),
+            Self::Busy(BusyBy::Run { holder, .. }) => write!(
+                f,
+                "another rwv call (pid {} on {}) is writing it",
+                holder.pid, holder.host
+            ),
             Self::EditsHeld(held) => {
                 let paths: Vec<&str> = held.iter().map(|h| h.path.as_str()).collect();
                 write!(

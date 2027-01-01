@@ -1222,9 +1222,18 @@ fn run_hooks(
         let failed = converge_over_failed_hooks(&hooks.issues);
         window.close()?;
         skipped.extend(failed);
-        let rerecorded = project_vcs
-            .open(ctx_base.output_dir())
-            .and_then(|checkout| checkout.stage(crate::vcs::Staging::Unchanged));
+        let rerecord = || {
+            project_vcs
+                .open(ctx_base.output_dir())
+                .and_then(|checkout| checkout.stage(crate::vcs::Staging::Unchanged))
+        };
+        let project = ctx_base.output_dir();
+        let ends_it =
+            || crate::open_entries::ends_a_mark_in(ctx_base.workspace_root(), project_vcs, project);
+        let rerecorded = rerecord().or_else(|e| match ends_it() {
+            true => rerecord(),
+            false => Err(e),
+        });
         if let Err(e) = rerecorded {
             eprintln!(
                 "[warning] core: {}: files the install hooks rewrote without changing may \

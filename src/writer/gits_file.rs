@@ -9,6 +9,7 @@ use super::effects::{Effects, Makes};
 use super::{disk, Run, Writer};
 use crate::liveness;
 use crate::plan::part::PartAt;
+use crate::vcs::{BusyBy, Holder};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -99,7 +100,14 @@ impl GitsFile {
         });
         let lock = self.lock.display();
         locked.map_err(|why| match disk::exists(&self.lock) {
-            Ok(true) => format!("{lock} stands there, which can be removed once no git runs there"),
+            Ok(true) => match holder(&self.lock) {
+                Some((_, process)) => format!(
+                    "{lock} stands there, of another rwv command ({}); run this again once \
+                     that has ended",
+                    process.trim()
+                ),
+                None => format!("{lock} stands there, which can be removed once no git runs there"),
+            },
             _ => format!("{lock}: {why}"),
         })
     }
@@ -110,6 +118,20 @@ fn holder(lock: &Path) -> Option<(String, String)> {
     let text = std::fs::read_to_string(lock).ok()?;
     let (id, process) = text.strip_prefix("rwv ")?.split_once('\n')?;
     Some((id.to_owned(), process.to_owned()))
+}
+
+/// The run that laid `lock`, `None` where it's the VCS's own.
+pub(crate) fn run_that_laid(lock: &Path) -> Option<BusyBy> {
+    let (_, process) = holder(lock)?;
+    let who = liveness::who(&process)?;
+    Some(BusyBy::Run {
+        holder: Holder {
+            pid: who.pid,
+            host: who.host,
+            reachable: liveness::names_this_host(&process),
+        },
+        cut_short: liveness::holder_is_gone(&process),
+    })
 }
 
 impl Run<'_, '_> {
@@ -160,6 +182,40 @@ mod tests {
     use crate::writer::on_disk::sample::{below, Weave};
 
     const NO_ENTRYS: &str = "0000000000001-0badcafe";
+
+    #[test]
+    fn a_lock_of_a_runs_is_told_from_gits_and_nobody_is_sent_to_remove_it() {
+        let mut gone = crate::test_env::command("git");
+        let gone = gone.arg("--version").stdout(std::process::Stdio::null());
+        let mut gone = gone.spawn().unwrap();
+        gone.wait().unwrap();
+        let (me, gone) = (std::process::id(), gone.id());
+        let of = |process: u32, host: &str| format!("rwv {NO_ENTRYS}\n{}", body_of(process, host));
+        let dir = crate::tempdir().unwrap();
+        let lock = dir.path().join("index.lock");
+        for (text, says) in [
+            (
+                String::new(),
+                "remove it once no VCS command runs there".to_owned(),
+            ),
+            (
+                of(gone, &host()),
+                "leave that to the next rwv command".to_owned(),
+            ),
+            (of(me, &host()), format!("by process {me} is running in")),
+            (
+                of(gone, "far"),
+                format!("by process {gone} on far is running in"),
+            ),
+        ] {
+            std::fs::write(&lock, &text).unwrap();
+            let by = run_that_laid(&lock);
+            assert_eq!(by.is_none(), text.is_empty(), "{by:?}");
+            let said = crate::check::busy_by_text(dir.path(), &by.unwrap_or(BusyBy::VcsMark));
+            assert!(said.contains(&says), "{said}");
+            assert_eq!(said.contains("remove"), text.is_empty(), "{said}");
+        }
+    }
 
     struct NothingIsDone;
 

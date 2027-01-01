@@ -206,6 +206,13 @@
           "enum": [
             "vcs-mark"
           ]
+        },
+        {
+          "description": "The in-use mark that an rwv call laid which was cut short.",
+          "type": "string",
+          "enum": [
+            "cut-short"
+          ]
         }
       ]
     },

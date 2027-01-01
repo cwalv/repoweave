@@ -137,7 +137,7 @@ Schema is `docs/reference/schemas/doctor.json`.
 | [`claim-unopenable`](#claim-unopenable) | Warning | Report-only |
 | [`interrupted-checkout-write`](#interrupted-checkout-write) / `create`, `remove` | Error | Auto-fixable |
 | [`interrupted-checkout-write`](#interrupted-checkout-write) / `create-in-an-operation`, `remove-in-an-operation` | Error | Report-only |
-| [`checkout-busy`](#checkout-busy) / `rwv`, `left-running`, `vcs-mark` | Warning | Report-only |
+| [`checkout-busy`](#checkout-busy) / `rwv`, `left-running`, `vcs-mark`, `cut-short` | Warning | Report-only |
 | [`checkout-busy`](#checkout-busy) / `other-host` | Warning | Report-only by default (`--release-unreachable-claims`) |
 | [`checkout-unrecorded-clean`](#checkout-unrecorded-clean) | Warning | Auto-fixable |
 | [`checkout-interrupted`](#checkout-interrupted) / `keyless` | Error | Report-only by default (`--abandon-interrupted`) |
@@ -2224,6 +2224,15 @@ checkout reads `checkout-interrupted`.
 
 **What to do:** if no VCS command runs there, remove the mark, then run the
 same command.
+
+#### `cut-short`
+
+**Warning. Report-only.** An rwv call was cut short as it wrote there, and the
+in-use mark it laid still stands (git's `index.lock`, which then begins with
+`rwv`). It keeps the VCS out of files that stand half written.
+
+**What to do:** leave the mark where it is. The next rwv command that writes
+there ends what was cut short, and takes the mark away.
 
 ### `checkout-unrecorded-clean`
 

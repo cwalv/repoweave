@@ -230,6 +230,12 @@ pub enum BusyBy {
     },
     /// The VCS's own in-use mark.
     VcsMark,
+    /// A mark of that kind that a run of rwv's laid, which keeps the VCS out until
+    /// the run has ended.
+    Run {
+        holder: Holder,
+        cut_short: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

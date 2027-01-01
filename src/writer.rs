@@ -76,6 +76,7 @@ pub(crate) use effects::Watch;
 use effects::{Effects, Makes, Numbered};
 use entry::{Entries, Entry, Head, HeldByGit, How, Needs, Open, TextToKeep, Unreadable, Who, Why};
 use folders::{aside_of_file, swap};
+pub(crate) use gits_file::run_that_laid;
 use heads::Turn;
 use lays::Laying;
 use linked::linked_of;

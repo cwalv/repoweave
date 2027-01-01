@@ -721,10 +721,11 @@ fn recording_off(dir: &Path) -> Result<bool, VcsError> {
 pub(super) fn busy(private_dir: &Path) -> Option<Busy> {
     let mark = private_dir.join("index.lock");
     let meta = mark.symlink_metadata().ok()?;
+    let run = crate::writer::run_that_laid(&mark);
     Some(Busy {
-        by: BusyBy::VcsMark,
         since: meta.modified().ok(),
-        mark: Some(mark),
+        mark: run.is_none().then_some(mark),
+        by: run.unwrap_or(BusyBy::VcsMark),
     })
 }
 
