@@ -290,12 +290,14 @@ pub(super) mod tests {
                     let mut aside =
                         ended.flat_map(|it| it.still_aside.iter().map(move |at| (it, at)));
                     let aside = aside.find(|(_, lies)| has_it(lies));
+                    let stands_there = has_it(&at);
+                    let is_told = aside.is_some_and(|(ended, lies)| is_named(ended, lies, &at));
                     let again = weave.next(&weave.writer());
                     let can_read = again.this.is_ok() || puts == Puts::Folder;
                     assert!(can_read, "{says}: {again:?}");
                     let is_kept = match aside {
-                        Some((ended, lies)) => has_it(lies) && is_named(ended, lies, &at),
-                        None => has_it(&at) || is_in_the_store(weave, of, &older),
+                        Some((_, lies)) => has_it(lies) && is_told,
+                        None => stands_there || is_in_the_store(weave, of, &older),
                     };
                     if !is_kept || !is_untouched {
                         lost.borrow_mut().push(says);
