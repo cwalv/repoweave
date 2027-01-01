@@ -348,25 +348,24 @@ impl Run<'_, '_> {
         // Git's file was never taken from its place.
         let is_a_copy = whole.of_git.is_some() && !is_put;
         let lies = |at: &Path| !matches!(disk::exists(at), Ok(false));
-        let went_on = |aside: &Path| {
-            is_put
-                && matches!((text_at(aside), text_at(&whole.was)),
-                    (Ok(Some(aside)), Ok(Some(was))) if aside == was)
+        let is_as = |aside: &Path, other: &Path| {
+            matches!((text_at(aside), text_at(other)),
+                (Ok(Some(aside)), Ok(Some(other))) if aside == other)
         };
+        let went_on = |aside: &Path| is_put && is_as(aside, &whole.was);
+        let stands_again = |aside: &Path| is_as(aside, &whole.at);
         let went_back = lies(&whole.back);
         // The way back begins only once the run's own text has come to stand.
-        let old_went_on = went_back || went_on(&whole.old);
-        let is_nobodys = || {
-            let stands_again = || {
-                matches!((text_at(&whole.old), text_at(&whole.at)),
-                (Ok(Some(old)), Ok(Some(now))) if old == now)
-            };
-            whole.says_none_stood(&whole.old) == Ok(true) || stands_again()
+        let old_goes = || {
+            is_a_copy
+                || (!keeps_old && (went_back || went_on(&whole.old)))
+                || whole.says_none_stood(&whole.old) == Ok(true)
+                || stands_again(&whole.old)
         };
-        if lies(&whole.old) && (is_a_copy || (!keeps_old && old_went_on) || is_nobodys()) {
+        if lies(&whole.old) && old_goes() {
             let _ = self.clear_if_there(&whole.old);
         }
-        if went_back && (is_a_copy || went_on(&whole.back)) {
+        if went_back && (is_a_copy || went_on(&whole.back) || stands_again(&whole.back)) {
             let _ = self.clear_if_there(&whole.back);
         } else if went_back && !lies(&whole.old) {
             // Whoever sweeps leaves only what is there.
