@@ -793,26 +793,65 @@ fn ignores(weave: &Weave, path: &str) {
     std::fs::write(exclude, format!("/{path}\n")).unwrap();
 }
 
+/// The restore point `said` names as keeping what stood holds no `path`.
+fn kept_first_lacks(weave: &Weave, said: &str, path: &str) -> bool {
+    let spec = format!("refs/rwv/backup/{}:{path}", kept_name(said));
+    !git_status(&weave.alpha(), &["cat-file", "-e", &spec])
+}
+
 #[test]
-fn an_edit_git_is_told_not_to_look_at_and_an_ignored_file_are_kept_before_a_restore_writes_there() {
+fn an_edit_git_is_told_not_to_look_at_is_kept_before_a_restore_writes_there() {
     let edits: [&[&str]; 2] = [&[], &["--whole"]];
     for args in edits {
         let weave = Weave::new();
-        weave.write("notes", "of the point\n");
         let point = weave.backup_of_edits();
         weave.git(&["reset", "-q", "--hard"]);
         weave.git(&["update-index", "--assume-unchanged", "b.txt"]);
         weave.write("b.txt", "hidden\n");
-        ignores(&weave, "notes");
-        weave.write("notes", "ignored\n");
-        assert_eq!(weave.git(&["status", "--porcelain"]), "");
 
         let said = weave.restore(&[&[&point[..]], args].concat());
 
         assert_eq!(weave.read("b.txt"), "one edited\ntwo\nthree\nfour\nfive\n");
-        assert_eq!(weave.read("notes"), "of the point\n");
         assert_eq!(kept_first(&weave, &said, "b.txt"), "hidden\n");
-        assert_eq!(kept_first(&weave, &said, "notes"), "ignored\n");
+    }
+}
+
+/// An ignored file that no path names is left, with the line that brings it, and is
+/// kept nowhere until that line is typed.
+#[test]
+fn an_ignored_file_that_no_path_names_is_left_and_the_line_it_prints_brings_it() {
+    let forms: [&[&str]; 3] = [&[], &["--whole"], &["--merge"]];
+    for args in forms {
+        let weave = Weave::new();
+        weave.write("notes", "of the point\n");
+        let point = weave.backup_of_edits();
+        weave.git(&["reset", "-q", "--hard"]);
+        ignores(&weave, "notes");
+        weave.write("notes", "ignored\n");
+        assert_eq!(weave.git(&["status", "--porcelain"]), "");
+
+        let all = [&["restore-point", "restore", ALPHA, &point[..]][..], args].concat();
+        let out = run(&all, &weave.ws);
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert_eq!(out.status.code(), Some(3), "{args:?}: {}", describe(&out));
+
+        assert_eq!(
+            weave.read("b.txt"),
+            "one edited\ntwo\nthree\nfour\nfive\n",
+            "{args:?}"
+        );
+        assert_eq!(weave.read("notes"), "ignored\n", "{args:?}");
+        assert!(said.contains("left notes"), "{said}");
+        assert!(kept_first_lacks(&weave, &said, "notes"), "{said}");
+        let line = said.lines().find_map(|line| line.split("first: ").nth(1));
+        let line = line.unwrap_or_else(|| panic!("no line in:\n{said}"));
+        let line: Vec<&str> = line.strip_prefix("rwv ").unwrap().split(' ').collect();
+        assert!(line.contains(&"--") && line.contains(&"notes"), "{line:?}");
+
+        let named = succeed(&line, &weave.ws);
+
+        assert_eq!(weave.read("notes"), "of the point\n", "{args:?}");
+        assert_eq!(kept_first(&weave, &named, "notes"), "ignored\n");
     }
 }
 

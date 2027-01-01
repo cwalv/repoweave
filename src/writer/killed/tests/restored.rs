@@ -18,6 +18,7 @@ pub(super) mod tests {
     const MERGED: &str = "merged";
     const WHOLE: &str = "whole";
     const OUTSIDE: &str = "outside";
+    const IGNORED: &str = "ignored";
     const POINT: &str = "main/set-aside-0123";
     const BACK: &str = "main/set-aside-taken-back-0123";
     const KEPT: &str = "main/kept-before-restore-0123";
@@ -68,6 +69,9 @@ pub(super) mod tests {
         conflicts("half of ours");
         write(&b, &[("edited", Some("two")), ("goes", None)]);
         write(&b, &[("comes", Some("comes"))]);
+        if way == IGNORED {
+            write(&b, &[("env", Some("of the point"))]);
+        }
         if way == WHOLE {
             write(&b, &[("staged", Some("two"))]);
             git(&b, &["add", "staged"]);
@@ -81,6 +85,10 @@ pub(super) mod tests {
         git(&b, &["update-ref", &point(POINT), &of(&b)]);
         git(&b, &["reset", "-q", "--hard"]);
         std::fs::remove_file(b.join("comes")).unwrap();
+        if way == IGNORED {
+            std::fs::write(b.join(".git/info/exclude"), "env\n").unwrap();
+            write(&b, &[("env", Some("mine"))]);
+        }
         if way == WHOLE {
             write(&b, &[("edited", Some("since")), ("since", Some("since"))]);
             write(&b, &[("clash", Some("ours since"))]);
@@ -171,6 +179,7 @@ pub(super) mod tests {
             "since",
             "clash",
             "untracked",
+            "env",
         ];
         let texts = named.map(|name| std::fs::read_to_string(b.join(name)).ok());
         let is_on_a_branch = b.join(".git/HEAD");
@@ -328,6 +337,31 @@ pub(super) mod tests {
         }
     }
 
+    #[test]
+    fn a_restore_leaves_an_ignored_file_no_path_names_and_an_undo_leaves_it_too() {
+        let dir = crate::tempdir().unwrap();
+        let weave = Weave::make(&dir.path().join("weave"), &[]);
+        let b = make(&weave, IGNORED);
+        let had = stands(&b);
+        let writer = weave.writer();
+        let plan = weave.plan(|draft| plan(&weave, draft, IGNORED));
+        writer.write(&plan, &weave.typed("write")).this.unwrap();
+        let (_, texts, _) = stands(&b);
+        assert_eq!(texts[0].as_deref(), Some("two"));
+        assert_eq!(texts[7].as_deref(), Some("mine"));
+        let kept = names(&b).into_iter().find(|name| name == KEPT).unwrap();
+        let held = git(&b, &["ls-tree", "-r", "--name-only", &point(&kept)]);
+        assert!(!held.lines().any(|line| line == "env"), "{held}");
+
+        let kept = writer.finished(&weave.store("a")).unwrap();
+        let undo = writer.taking_back(kept[0].as_ref().unwrap());
+        writer
+            .write(&undo.unwrap(), &weave.typed("undo"))
+            .this
+            .unwrap();
+        assert_eq!(stands(&b), had);
+    }
+
     fn killed_on_and_back(way: &str) {
         in_files(|template| {
             make(template, way);
@@ -348,6 +382,12 @@ pub(super) mod tests {
     #[test]
     fn a_restore_that_leaves_a_conflict_killed_anywhere_on_and_back_ends_on_one_side() {
         killed_on_and_back(MERGED);
+    }
+
+    #[test]
+    fn a_restore_leaves_an_ignored_file_no_path_names_and_all_else_killed_anywhere_ends_on_one_side(
+    ) {
+        killed_on_and_back(IGNORED);
     }
 
     #[test]
