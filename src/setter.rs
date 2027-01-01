@@ -1609,12 +1609,14 @@ mod tests {
 
     #[test]
     fn what_another_verb_notes_in_the_ledger_meanwhile_stands_beside_what_a_setter_notes() {
-        struct Another<'a>(&'a Path, std::sync::mpsc::Receiver<()>);
+        use std::sync::mpsc::{channel, Receiver, Sender};
+        struct Another<'a>(&'a Path, Sender<()>, Receiver<()>);
         impl Another<'_> {
             fn notes(self) {
                 LedgerClaim::hold(self.0, |claim| {
+                    self.1.send(())?;
                     let read = crate::owned_state::ledger_path(self.0).read_to_string()?;
-                    let _ = self.1.recv_timeout(std::time::Duration::from_secs(2));
+                    let _ = self.2.recv_timeout(std::time::Duration::from_secs(2));
                     let mut notes: serde_json::Value = serde_json::from_str(&read)?;
                     notes["surfaced-links"] = serde_json::json!(["one", "theirs"]);
                     let _ = claim;
@@ -1632,15 +1634,11 @@ mod tests {
         crate::symlink::create(target, &weave.root.join("theirs"), kind).unwrap();
 
         std::thread::scope(|threads| {
-            let (done, is_done) = std::sync::mpsc::channel();
-            let another = Another(&weave.project, is_done);
+            let (holds, is_held) = channel();
+            let (done, is_done) = channel();
+            let another = Another(&weave.project, holds, is_done);
             threads.spawn(move || another.notes());
-            let claim = weave
-                .project
-                .join(crate::owned_state::OWNED_DIGESTS_CLAIM_FILE);
-            while !claim.exists() {
-                std::thread::yield_now();
-            }
+            is_held.recv().unwrap();
             weave.set(false).unwrap();
             let _ = done.send(());
         });
