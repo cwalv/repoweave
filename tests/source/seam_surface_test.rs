@@ -229,6 +229,14 @@ const SEAM: &[Trait] = &[
                      member a status",
                 ),
             ),
+            (
+                "settled",
+                Extra(
+                    "whether HEAD and what is marked for the next commit are as they were at an \
+                     earlier look, told from the checkout's own files, since a setter that has a \
+                     tool run would otherwise read the whole project a second time",
+                ),
+            ),
             ("plan_bring", Designed),
             ("in_the_way", Designed),
             ("bring", Designed),
