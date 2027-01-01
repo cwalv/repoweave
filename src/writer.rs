@@ -3117,7 +3117,18 @@ mod tests {
                 .any(|of| code.contains(of))
                 && changes.iter().any(|change| code.contains(change))
         };
-        let tests = "#[cfg(test)]\nmod tests {";
+        let product = |file: &str| {
+            let lines: Vec<&str> = file.lines().collect();
+            let opens_tests = |n: &usize| {
+                let mut next = lines.iter().skip(n + 1).skip_while(|l| l.starts_with("#["));
+                lines[*n] == "#[cfg(test)]"
+                    && next
+                        .next()
+                        .is_some_and(|l| l.contains("mod ") && l.ends_with('{'))
+            };
+            let end = (0..lines.len()).find(opens_tests).unwrap_or(lines.len());
+            lines[..end].join("\n")
+        };
         let mut elsewhere = vec![
             include_str!("writer.rs").to_owned(),
             include_str!("plan/part.rs").to_owned(),
@@ -3131,9 +3142,12 @@ mod tests {
             for entry in std::fs::read_dir(&dir).unwrap() {
                 let at = entry.unwrap().path();
                 let is_tests = at
-                    .file_name()
+                    .file_stem()
                     .is_some_and(|name| name == "killed" || name == "tests");
-                if at.is_dir() && !is_tests {
+                if is_tests {
+                    continue;
+                }
+                if at.is_dir() {
                     dirs.push(at);
                 } else if at.extension().is_some_and(|ext| ext == "rs")
                     && at.file_name().is_some_and(|name| name != "disk.rs")
@@ -3144,7 +3158,7 @@ mod tests {
         }
         assert!(elsewhere.len() > 20, "{}", elsewhere.len());
         for file in elsewhere {
-            let made = file.split(tests).next().unwrap();
+            let made = product(&file);
             let found: Vec<_> = made.lines().filter(|line| named(line)).collect();
             assert!(found.is_empty(), "{found:?}");
         }
