@@ -458,7 +458,11 @@ impl WritesCheckouts for GitVcs {
         // Else git goes by the attributes of the commit the files stand at.
         let attributes = format!("--attr-source={to}");
         let prefix = format!("--prefix={inside}/");
-        let args = [&attributes, "checkout-index", "-z", "--stdin", &prefix];
+        let workers = workers_for(by_git.len(), &at.0);
+        let lays = ["checkout-index", "-z", "--stdin", &prefix];
+        let said_first = [attributes.as_str()].into_iter();
+        let args = said_first.chain(workers.iter().map(String::as_str));
+        let args: Vec<&str> = args.chain(lays).collect();
         let names = listed(by_git.keys());
         let own = GitArg::from_path(&index.at, "index")?;
         let env = [("GIT_INDEX_FILE", own.as_str())];
@@ -531,6 +535,20 @@ impl WritesCheckouts for GitVcs {
     fn forget(&self, _: &Numbered, at: &CheckoutAt, part: Forget) -> Result<(), VcsError> {
         stopped::forget(&at.0, part)
     }
+}
+
+/// From as many files on git itself takes its workers to be worth their start.
+const FILES_FOR_WORKERS: usize = 100;
+
+/// What has git lay `files` texts in `dir` with several workers, where the person has set
+/// no number of them.
+fn workers_for(files: usize, dir: &Path) -> Vec<String> {
+    let is_set = || git(&["config", "--get", "checkout.workers"], dir, &[]).is_ok();
+    if files < FILES_FOR_WORKERS || is_set() {
+        return Vec::new();
+    }
+    let workers = crate::parallel::resolve_jobs(None);
+    vec!["-c".to_owned(), format!("checkout.workers={workers}")]
 }
 
 /// Whether all that stands where a file comes to `path` goes with the same plan,
