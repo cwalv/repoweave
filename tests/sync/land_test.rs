@@ -1714,3 +1714,30 @@ fn a_landing_from_a_project_with_no_lock_is_cleared_by_the_pin_it_prints() {
         "the target's lock pins the work landed:\n{lock}"
     );
 }
+
+/// A command killed before the record of it stood has nothing that leads on, so the
+/// landing itself meets what it left.
+#[cfg(feature = "test-pause")]
+#[test]
+fn a_landing_goes_through_where_a_command_was_killed_before_its_record_stood() {
+    let w = common::build_workspace("p", &[("github/o/lib", "owned")]);
+    let create = ["workweave", "create", "--project", "p", "ww"];
+    common::cli::succeed(&create, &w.workspace);
+    let beside = w.workspace.parent().unwrap();
+    let seat = beside.join(".workweaves").join("p--ww");
+    let [project, target] = [&seat, &w.workspace].map(|root| root.join("projects").join("p"));
+    std::fs::write(project.join("notes.txt"), "x").unwrap();
+    common::git_in(&project, &["add", "notes.txt"]);
+    common::git_in(&project, &["commit", "-q", "-m", "notes"]);
+    let mut ended = common::git().arg("--version").spawn().unwrap();
+    ended.wait().unwrap();
+    common::wait_until_gone(ended.id());
+    let lock = target.join(".git").join("index.lock");
+    let process = repoweave::body_of_pid(ended.id());
+    std::fs::write(&lock, format!("rwv 0000000000001-0badcafe\n{process}")).unwrap();
+
+    common::cli::succeed(&["land"], &seat);
+
+    assert!(target.join("notes.txt").exists());
+    assert!(!lock.exists());
+}
