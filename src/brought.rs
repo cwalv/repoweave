@@ -31,7 +31,7 @@ impl Brought {
     pub(crate) fn beside(root: &Path, place: &Path) -> std::io::Result<Self> {
         for folder in above(root, place) {
             for left in left_in(folder) {
-                if files_below(&left).next().is_none() {
+                if files_below(&left).next().is_none() && !is_awaited(root, &left) {
                     let _ = std::fs::remove_file(left.join(IGNORES[0]));
                     remove_folders(&left);
                 }
@@ -82,24 +82,8 @@ pub(crate) fn left_below(root: &Path, places: &[PathBuf]) -> BTreeMap<PathBuf, u
     }
     let above = places.iter().flat_map(|place| above(root, place));
     folders.extend(above.map(Path::to_path_buf));
-    let open = Entries {
-        root: root.to_path_buf(),
-    };
-    let open = open.open();
-    let is_awaited = |left: &Path| {
-        let Ok(open) = &open else { return true };
-        let waits_there = |change: &Change| {
-            let waits = match change {
-                Change::Clone(it) => it.waits.as_ref(),
-                _ => None,
-            };
-            waits.is_some_and(|waits| waits.starts_with(left))
-        };
-        let mut changes = open.entries.iter().flat_map(Entry::changes);
-        !open.unreadable.is_empty() || changes.any(waits_there)
-    };
     let left = folders.iter().flat_map(|folder| left_in(folder));
-    let left = left.filter(|left| !is_awaited(left));
+    let left = left.filter(|left| !is_awaited(root, left));
     let with_bytes = left.filter_map(|left| {
         let mut files = files_below(&left).peekable();
         files.peek()?;
@@ -112,6 +96,21 @@ pub(crate) fn left_below(root: &Path, places: &[PathBuf]) -> BTreeMap<PathBuf, u
 fn above<'a>(root: &'a Path, place: &'a Path) -> impl Iterator<Item = &'a Path> {
     let above = place.ancestors().skip(1);
     above.take_while(move |folder| folder.starts_with(root))
+}
+
+/// Whether an open entry of the weave at `root` may still lead a clone out of `left` or
+/// back into it.
+fn is_awaited(root: &Path, left: &Path) -> bool {
+    let root = root.to_path_buf();
+    let Ok(open) = (Entries { root }).open() else {
+        return true;
+    };
+    let waits_there = |change: &Change| match change {
+        Change::Clone(it) => it.waits.as_ref().is_some_and(|at| at.starts_with(left)),
+        _ => false,
+    };
+    let mut changes = open.entries.iter().flat_map(Entry::changes);
+    !open.unreadable.is_empty() || changes.any(waits_there)
 }
 
 /// Those in `folder` whose run is over.

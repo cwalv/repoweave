@@ -6,9 +6,11 @@ use crate::common::cli;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[cfg(unix)]
 const LIB: &str = "local/acme/lib";
 
 /// A weave in which a command is about to bring clones.
+#[cfg(unix)]
 struct Ready {
     tmp: tempfile::TempDir,
     ws: PathBuf,
@@ -17,6 +19,7 @@ struct Ready {
     places: Vec<&'static str>,
 }
 
+#[cfg(unix)]
 impl Ready {
     /// The project `demo` with the member `LIB`, published, and an empty folder.
     fn published(has_submodule: bool) -> (tempfile::TempDir, PathBuf, [String; 2]) {
@@ -100,6 +103,7 @@ fn rwv(tmp: &Path, dir: &Path, args: &[&str]) -> Command {
     cmd
 }
 
+#[cfg(unix)]
 fn succeeds(tmp: &Path, dir: &Path, args: &[&str]) -> String {
     let out = rwv(tmp, dir, args).output().unwrap();
     assert!(out.status.success(), "{args:?}: {}", cli::describe(&out));
