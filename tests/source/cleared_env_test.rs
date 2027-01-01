@@ -20,6 +20,15 @@
 //! test that calls the library in-process, such as an integration's
 //! `activate_hook`, the library is built without `cfg(test)` and its git and
 //! tools inherit the test process's environment.
+//!
+//! The second scan holds that such a command starts its program by path, never
+//! by a bare name (`tests/common/by_path.rs` says why), and that it starts the
+//! one its own `PATH` has: `Command::new("name")` is never written, and a
+//! `PATH` set on a command the helpers made for a name goes to `command_on`.
+//! It reads the command's statement and, for one bound by `let`, each later
+//! statement of its block that names it. It does not see a name held in a
+//! variable, a `PATH` in a list given to `envs`, or a command another function
+//! returned, except `common::git()`.
 
 use crate::common::cleared_env;
 use crate::common::src_scan;
@@ -130,6 +139,20 @@ fn ends_a_statement(code: &str) -> bool {
     code.trim_end().ends_with([';', '{', '}'])
 }
 
+/// The lines of the statement line `i` of `code` is in.
+fn statement_around(code: &[String], i: usize) -> std::ops::RangeInclusive<usize> {
+    let start = (0..i)
+        .rev()
+        .take(STATEMENT_WINDOW)
+        .find(|&j| ends_a_statement(&code[j]))
+        .map_or(i.saturating_sub(STATEMENT_WINDOW), |j| j + 1);
+    let end = (i..code.len())
+        .take(STATEMENT_WINDOW)
+        .find(|&j| code[j].trim_end().ends_with(';'))
+        .unwrap_or((i + STATEMENT_WINDOW).min(code.len() - 1));
+    start..=end
+}
+
 /// The 1-based lines of `lines` holding a construction whose statement does
 /// not clear the environment.
 fn uncleared(lines: &[&str]) -> Vec<usize> {
@@ -139,16 +162,7 @@ fn uncleared(lines: &[&str]) -> Vec<usize> {
         if !constructs(line) {
             continue;
         }
-        let start = (0..i)
-            .rev()
-            .take(STATEMENT_WINDOW)
-            .find(|&j| ends_a_statement(&code[j]))
-            .map_or(i.saturating_sub(STATEMENT_WINDOW), |j| j + 1);
-        let end = (i..code.len())
-            .take(STATEMENT_WINDOW)
-            .find(|&j| code[j].trim_end().ends_with(';'))
-            .unwrap_or((i + STATEMENT_WINDOW).min(code.len() - 1));
-        let statement = code[start..=end].join("\n");
+        let statement = code[statement_around(&code, i)].join("\n");
         if !CLEARING.iter().any(|token| statement.contains(token)) {
             found.push(i + 1);
         }
@@ -158,6 +172,75 @@ fn uncleared(lines: &[&str]) -> Vec<usize> {
 
 fn construction_count(lines: &[&str]) -> usize {
     masked(lines).iter().filter(|line| constructs(line)).count()
+}
+
+/// Whether `line` gives `call`, which ends in `(`, a literal that is a bare
+/// program name.
+fn names_a_program(line: &str, code: &str, call: &str) -> bool {
+    code.contains(&format!("{call}\""))
+        && line
+            .split(&format!("{call}\""))
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .any(|name| !name.contains(['/', '\\']))
+}
+
+fn calls_git_helper(code: &str) -> bool {
+    let inside_a_name = |c: char| c.is_alphanumeric() || "_.:".contains(c);
+    code.match_indices("git()").any(|(i, _)| {
+        let before = &code[..i];
+        before.ends_with("common::")
+            || !(before.ends_with("fn ") || before.ends_with(inside_a_name))
+    })
+}
+
+/// The name a statement starting at `line` binds, where it is a `let`.
+fn bound(line: &str) -> Option<&str> {
+    let rest = line.trim_start().strip_prefix("let ")?;
+    let rest = rest.strip_prefix("mut ").unwrap_or(rest);
+    rest.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .next()
+}
+
+fn has_word(text: &str, word: &str) -> bool {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .any(|found| found == word)
+}
+
+/// The 1-based lines of `lines` holding a command that starts a program by
+/// its bare name, or one the helpers looked up on a `PATH` that the command
+/// does not keep.
+fn started_by_name(lines: &[&str]) -> Vec<usize> {
+    let code = masked(lines);
+    let sets_path = |j: usize| lines[j].contains("\"PATH\"") && code[j].contains("\"____\"");
+    let indent = |j: usize| code[j].len() - code[j].trim_start().len();
+    let mut found = Vec::new();
+    for i in 0..lines.len() {
+        if names_a_program(lines[i], &code[i], "Command::new(") {
+            found.push(i + 1);
+            continue;
+        }
+        let looked_up =
+            names_a_program(lines[i], &code[i], "_env::command(") || calls_git_helper(&code[i]);
+        if !looked_up {
+            continue;
+        }
+        let statement = statement_around(&code, i);
+        let (start, end) = (*statement.start(), *statement.end());
+        let block_end = (i + 1..code.len())
+            .find(|&j| code[j].trim_start().starts_with('}') && indent(j) < indent(start))
+            .unwrap_or(code.len());
+        let moved = statement.clone().any(|j| j < block_end && sets_path(j))
+            || bound(&code[start]).is_some_and(|name| {
+                (end + 1..block_end)
+                    .filter(|&j| sets_path(j))
+                    .any(|j| has_word(&code[statement_around(&code, j)].join("\n"), name))
+            });
+        if moved {
+            found.push(i + 1);
+        }
+    }
+    found
 }
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -174,11 +257,13 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 struct Census {
     constructions: usize,
     uncleared: Vec<String>,
+    started_by_name: Vec<String>,
 }
 
 fn census(root: &Path) -> Census {
     let mut constructions = 0;
     let mut uncleared_sites = Vec::new();
+    let mut by_name = Vec::new();
     let mut files = Vec::new();
     walk(&root.join("tests"), &mut files);
     files.sort();
@@ -194,7 +279,9 @@ fn census(root: &Path) -> Census {
         let text = std::fs::read_to_string(&path).unwrap();
         let lines: Vec<&str> = text.lines().collect();
         constructions += construction_count(&lines);
-        uncleared_sites.extend(uncleared(&lines).into_iter().map(|n| format!("{rel}:{n}")));
+        let site = |n: usize| format!("{rel}:{n}");
+        uncleared_sites.extend(uncleared(&lines).into_iter().map(site));
+        by_name.extend(started_by_name(&lines).into_iter().map(site));
     }
     let mut by_file: std::collections::BTreeMap<String, Vec<src_scan::SourceLine>> =
         std::collections::BTreeMap::new();
@@ -208,15 +295,14 @@ fn census(root: &Path) -> Census {
         }
         let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
         constructions += construction_count(&texts);
-        uncleared_sites.extend(
-            uncleared(&texts)
-                .into_iter()
-                .map(|n| format!("{rel}:{}", lines[n - 1].line)),
-        );
+        let site = |n: usize| format!("{rel}:{}", lines[n - 1].line);
+        uncleared_sites.extend(uncleared(&texts).into_iter().map(site));
+        by_name.extend(started_by_name(&texts).into_iter().map(site));
     }
     Census {
         constructions,
         uncleared: uncleared_sites,
+        started_by_name: by_name,
     }
 }
 
@@ -235,6 +321,79 @@ fn every_command_a_test_spawns_starts_from_a_cleared_environment() {
          same statement:\n{}",
         census.uncleared.join("\n")
     );
+}
+
+#[test]
+fn no_command_a_test_spawns_starts_its_program_by_a_bare_name() {
+    let census = census(&PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+    assert!(
+        census.started_by_name.is_empty(),
+        "each of these forks the whole test, or starts another program than its own PATH has; \
+         take common::cleared_env::command (src: crate::test_env), and command_on where the \
+         command has a PATH of its own:\n{}",
+        census.started_by_name.join("\n")
+    );
+}
+
+#[test]
+fn a_bare_name_is_seen_in_its_statement_and_a_path_set_on_it_later() {
+    let lines = [
+        "fn f() {",
+        "    let a = Command::new(\"git\").env_clear().output();",
+        "    let b = Command::new(\"/bin/sh\").env_clear().env(\"PATH\", p).output();",
+        "    let c = cleared_env::command(\"git\").output();",
+        "    let d = cleared_env::command(\"git\")",
+        "        .env(\"PATH\", p)",
+        "        .output();",
+        "    let mut e = common::git();",
+        "    e.arg(\"x\");",
+        "    e.env(\"PATH\", p);",
+        "    let mut g = test_env::command(\"sh\");",
+        "    rwv().env(\"PATH\", p).output();",
+        "    let h = cleared_env::command_on(p, \"git\").output();",
+        "    let i = \"cleared_env::command(\\\"git\\\").env(\\\"PATH\\\", p)\";",
+        "    git()",
+        "        .env(\"PATH\", p)",
+        "        .output()",
+        "}",
+        "fn k() {",
+        "    g.env(\"PATH\", p);",
+        "}",
+    ];
+    assert_eq!(started_by_name(&lines), [2, 5, 8, 15]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_is_started_by_the_path_its_own_path_has_for_it() {
+    let named = |command: &std::process::Command| PathBuf::from(command.get_program());
+    assert!(named(&crate::common::git()).is_absolute());
+    assert_eq!(
+        named(&cleared_env::command("/bin/sh")),
+        Path::new("/bin/sh")
+    );
+    assert_eq!(
+        named(&cleared_env::command("rwv-none")),
+        Path::new("rwv-none")
+    );
+
+    let dir = crate::common::tempdir().unwrap();
+    let own = dir.path().join("git");
+    crate::common::write_executable(&own, "#!/bin/sh\necho \"own $PATH\"\n");
+    let path = dir.path().to_str().unwrap();
+    let mut git = cleared_env::command_on(path, "git");
+    assert_eq!(named(&git), own);
+    let said = String::from_utf8(git.output().unwrap().stdout).unwrap();
+    assert_eq!(said, format!("own {path}\n"));
+
+    let relative_first = format!("bin:{path}");
+    assert_eq!(
+        named(&cleared_env::command_on(relative_first, "git")),
+        Path::new("git")
+    );
+
+    let told = cleared_env::command("sh").args(["-c", "echo $0"]).output();
+    assert_eq!(told.unwrap().stdout, b"sh\n");
 }
 
 #[cfg(unix)]
