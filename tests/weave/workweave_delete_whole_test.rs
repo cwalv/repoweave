@@ -355,6 +355,25 @@ fn a_retire_killed_in_its_removal_leaves_the_landing_done_and_the_workweave_whol
     }
 }
 
+/// Whoever reads it in the workweave has to leave that first, and types it elsewhere.
+#[cfg(all(unix, feature = "test-pause"))]
+#[test]
+fn a_retire_taken_back_by_a_command_in_the_workweave_names_a_line_for_anywhere() {
+    let said = (1..).find_map(|nth| {
+        let weave = Weave::new();
+        held(&["land", "--retire"], &weave.seat(), (&weave, nth))
+            .expect("it takes the workweave away at some effect")
+            .kill();
+        let is_whole = weave.has_all_its_checkouts();
+        let goes_back = is_whole && weave.says_it_goes_back() == Some(true);
+        goes_back.then(|| describe(&run(&["land", "--continue"], &weave.seat())))
+    });
+    let said = said.unwrap();
+    let line = line_that_deletes(&said);
+    assert!(line.starts_with("rwv -C "), "{said}");
+    assert!(line.ends_with(" land --continue"), "{said}");
+}
+
 /// Somebody who types no rwv between the kill and the next command: what they put there
 /// stays, a branch they made anew too, and what the delete had moved lies where it's said.
 #[cfg(all(unix, feature = "test-pause"))]
@@ -531,6 +550,44 @@ fn a_root_left_with_folders_alone_is_told_as_one_to_remove() {
     assert!(ends.contains(&true), "{ends:?}");
 }
 
+/// What keeps a member's folder in its place has all of it stay, and once that is settled
+/// the line to type takes it away, typed in the primary.
+#[cfg(unix)]
+#[test]
+fn a_member_whose_folder_cant_be_moved_keeps_the_workweave_and_the_line_to_type_is_named() {
+    use std::fs::{set_permissions, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+    for args in [&["land", "--retire"][..], &DELETE] {
+        let weave = Weave::new();
+        let at = match args[0] {
+            "land" => weave.seat(),
+            _ => weave.primary().to_path_buf(),
+        };
+        let above = weave.at(LIB).parent().unwrap().to_path_buf();
+        set_permissions(&above, Permissions::from_mode(0o555)).unwrap();
+        let out = run(args, &at);
+        set_permissions(&above, Permissions::from_mode(0o755)).unwrap();
+        let said = format!("{args:?}: {}", describe(&out));
+        assert_eq!(out.status.code(), Some(1), "{said}");
+        assert!(weave.has_all_its_checkouts(), "{said}");
+        let out = common::run_advised(&way_on(&said, args), weave.primary());
+        assert!(out.status.success(), "{said}\n{}", describe(&out));
+        assert!(!weave.seat().exists(), "{said}");
+    }
+}
+
+/// The line that takes the workweave away after all, which for a delete is the same again.
+fn way_on(said: &str, args: &[&str]) -> String {
+    match args[0] {
+        "land" => {
+            let line = said.split("Leave its folder first, then `").nth(1);
+            let line = line.and_then(|line| line.split('`').next());
+            line.unwrap_or_else(|| panic!("{said}")).to_owned()
+        }
+        _ => format!("rwv {}", args.join(" ")),
+    }
+}
+
 /// Held as the system holds the folder that a shell stands in, which it then neither
 /// renames nor removes.
 #[cfg(windows)]
@@ -574,6 +631,31 @@ fn a_workweave_goes_from_under_a_shell_that_stands_in_its_root() {
     }
 }
 
+/// It is waited for once, and not for each thing that goes or comes back.
+#[cfg(windows)]
+#[test]
+fn a_shell_that_stands_in_a_member_keeps_the_workweave_and_is_told_to_leave() {
+    for args in [&["land", "--retire"][..], &DELETE] {
+        let weave = Weave::new();
+        let at = match args[0] {
+            "land" => weave.seat(),
+            _ => weave.primary().to_path_buf(),
+        };
+        let shell = stood_in(&weave.at(LIB));
+        let began = std::time::Instant::now();
+        let out = run(args, &at);
+        let took = began.elapsed();
+        let said = format!("{args:?}, {took:?}: {}", describe(&out));
+        assert_eq!(out.status.code(), Some(1), "{said}");
+        assert!(weave.has_all_its_checkouts(), "{said}");
+        assert!(took < std::time::Duration::from_secs(19), "{said}");
+        drop(shell);
+        let out = common::run_advised(&way_on(&said, args), weave.primary());
+        assert!(out.status.success(), "{said}\n{}", describe(&out));
+        assert!(!weave.seat().exists(), "{said}");
+    }
+}
+
 /// A landing that retires stops over what is saved in a checkout, and is then taken back
 /// from either end; once the checkouts are gone it is done, and what is saved in the place
 /// of one stays there.
@@ -599,7 +681,10 @@ fn what_somebody_saves_while_a_retire_runs_stops_it_or_stays_where_the_checkout_
         match exit {
             1 => {
                 assert!(said.contains("the workweave was not deleted"), "{said}");
-                assert!(said.contains("rwv land --continue"), "{said}");
+                assert!(
+                    way_on(&said, &["land"]).ends_with("land --continue"),
+                    "{said}"
+                );
                 assert!(said.contains(LIB), "{said}");
                 assert!(weave.has_all_its_checkouts(), "{said}");
                 let from = match nth % 2 {

@@ -216,6 +216,12 @@ writes finishes it and says so. `rwv status` says whether one is unfinished.
 has the line that deletes it after all. Once all of it was taken away and only the deleting
 is left, that is finished.
 
+On Windows a folder that a Command Prompt or another program stands in can't be removed; Git
+Bash holds none. In the workweave's own folder all else goes, and the empty folder stays and is
+named, exit 3. In a member's or the project's folder the whole workweave stays, exit 1: leave
+it, then type the delete again or the line that `rwv land` printed. 0.28.4 emptied the member
+there and then could neither go on nor delete the workweave.
+
 **If another `rwv` is writing in a checkout** that the command would change, the command
 refuses at once, names that process and has written nothing. `rwv switch` refused as well,
 but had moved the project by then, with the members left on the old branch.

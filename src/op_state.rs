@@ -300,6 +300,15 @@ pub(crate) fn resume_command_at(verb: OpVerb, workspace: &std::path::Path) -> St
     crate::workspace::addressed(workspace, &resume_command(verb))
 }
 
+/// [`resume_command`] of a landing that is to take `workweave` away: typed from anywhere,
+/// for on Windows no folder goes that a shell stands in.
+pub(crate) fn resume_retire_of(workweave: &std::path::Path) -> String {
+    format!(
+        "rwv -C {} land --continue",
+        crate::workspace::quoted(workweave)
+    )
+}
+
 /// `rwv abort` as a line to run against `workspace`.
 pub(crate) fn abort_command_at(workspace: &std::path::Path) -> String {
     crate::workspace::rwv_line(workspace, "abort")

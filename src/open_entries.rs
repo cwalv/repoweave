@@ -2,7 +2,6 @@
 //! command reads the weave.
 
 use crate::address;
-use crate::op_state::OpVerb;
 use crate::path_spelling::shell_word;
 use crate::plan::afterwards::Does;
 use crate::plan::Left;
@@ -291,7 +290,7 @@ fn tell_root_is_back(back: &RootIsBack, is_whole: bool) {
         return;
     }
     let line = match is_landing {
-        true => crate::op_state::resume_command_at(OpVerb::Land, root),
+        true => crate::op_state::resume_retire_of(root),
         false => {
             let args = back.args.iter().map(|arg| shell_word(arg));
             let args: Vec<_> = args.collect();

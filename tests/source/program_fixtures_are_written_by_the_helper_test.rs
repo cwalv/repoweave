@@ -94,6 +94,16 @@ const NOT_A_PROGRAM: &[(&str, &str, &str)] = &[
         "makes a directory read-only, as Go's module cache is",
     ),
     (
+        "tests/weave/workweave_delete_whole_test.rs",
+        "set_permissions(&above, Permissions::from_mode(0o555))",
+        "makes a directory of a workweave unwritable, so no checkout in it can be moved",
+    ),
+    (
+        "tests/weave/workweave_delete_whole_test.rs",
+        "set_permissions(&above, Permissions::from_mode(0o755))",
+        "opens that directory again, so the line the message names can take it away",
+    ),
+    (
         "tests/docs/doc_claims_bazel_overlay_test.rs",
         "set_permissions(outputs.join(\"bin\"), std::fs::Permissions::from_mode(0o555))",
         "makes a directory of a build's output tree read-only, as Bazel leaves its outputs",
