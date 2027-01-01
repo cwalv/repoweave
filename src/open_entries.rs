@@ -98,13 +98,13 @@ pub(crate) fn meet(workspace: &Path, writes: bool) -> anyhow::Result<()> {
     let ended = writer.end_open_in(&needs).map_err(not_written)?;
     tell_all_ended(&writer, &ended);
     if !workspace.exists() {
-        return Err(crate::untokened!(
-            Owed,
+        crate::refuse!(
+            crate::refusal::RefusalKind::NoSuchWorkweave,
             "{} is gone: what was carried out now took that workweave away, and nothing of it is \
              left to do. Go on in {}",
             workspace.display(),
             crate::workspace::quoted(writer.root.as_path())
-        ));
+        );
     }
     Ok(())
 }

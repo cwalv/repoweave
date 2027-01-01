@@ -745,6 +745,7 @@ impl<'r> Run<'r> {
     /// Say what somebody put there or changed as this ran; a line for each, and where.
     fn left(&self, ended: Option<&Ended>) -> (Vec<String>, Vec<CanonicalPath>) {
         let (dir, mut lines, mut stay) = (self.goes.dir, Vec::new(), Vec::new());
+        let went = ended.map(|ended| &ended.restore_points);
         let changed = ended.iter().flat_map(|ended| &ended.told);
         let changed = changed.filter_map(|told| match &told.became {
             Became::Left(why) => {
@@ -756,6 +757,8 @@ impl<'r> Run<'r> {
         let since = ended.iter().flat_map(|ended| ended.left.iter().cloned());
         for (left, is_told) in changed.chain(since.map(|left| (left, false))) {
             let at = match &left.thing {
+                // Its restore point is named in its place.
+                Thing::Checkout(at) if went.is_some_and(|went| went.contains_key(at)) => continue,
                 Thing::Checkout(at) => at.0.clone(),
                 Thing::Entry(at) => at.root.0.join(&at.name),
                 Thing::Store(at) => at.0.parent().unwrap_or(&at.0).to_path_buf(),
