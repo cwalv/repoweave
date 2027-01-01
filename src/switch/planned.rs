@@ -8,9 +8,9 @@ use crate::entry_report::{self, Standing};
 use crate::git::kept_texts;
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role};
 use crate::member_selection::MemberSelection;
+use crate::placement::PlacementOutput;
 use crate::plan::linked::On as PutOn;
 use crate::plan::snapshot::Snapshot;
-use crate::placement::PlacementOutput;
 use crate::plan::{Commit, Draft, FileAt, HeadAt, WhyNot};
 use crate::records::{BranchName, Record};
 use crate::setter::{leads_to, restore_point_of, Written};
@@ -46,6 +46,17 @@ pub(crate) struct Moves<'a> {
     /// it.
     pub(crate) leaves_behind: bool,
     pub(crate) jobs: usize,
+    pub(crate) then: Then,
+}
+
+/// What comes after the members are where they go.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Then {
+    /// The verb is done, and no tool runs by itself.
+    Done,
+    Tools,
+    /// The rest of a run that says by itself what it did.
+    Rest,
 }
 
 /// What its members are judged by.
@@ -57,6 +68,8 @@ pub(crate) struct By<'b> {
     pub(crate) covers: &'b dyn Fn(&RepoPath, Role) -> bool,
     /// The workspace is noted as aligned then.
     pub(crate) stores_state: bool,
+    /// Submodules are seen to also in a member that stays at its commit.
+    pub(crate) has_submodules_follow: bool,
 }
 
 /// Where it goes, and what the commit there has.
@@ -106,6 +119,7 @@ enum Is {
 }
 
 /// A member that stays as it is, for what no state of it says.
+#[derive(Clone)]
 pub(crate) struct Stay {
     pub(crate) member: RepoPath,
     pub(crate) why: String,
@@ -116,12 +130,20 @@ pub(crate) struct Stay {
 }
 
 impl Stay {
-    fn of(member: &RepoPath, why: &anyhow::Error) -> Self {
+    pub(crate) fn of(member: &RepoPath, why: &anyhow::Error) -> Self {
         Self {
             member: member.clone(),
             why: format!("{why:#}"),
             refusal: crate::refusal::kind_of(why).map(|kind| kind.token()),
             is_without: false,
+        }
+    }
+
+    /// The same of one that has no checkout where it belongs.
+    pub(crate) fn has_none(self) -> Self {
+        Self {
+            is_without: true,
+            ..self
         }
     }
 
@@ -179,6 +201,11 @@ pub(crate) struct Finished {
 }
 
 impl Members {
+    /// Name those too that stay for what was found before.
+    pub(crate) fn leave(&mut self, stay: &[Stay]) {
+        self.came.stay.extend(stay.iter().cloned());
+    }
+
     /// Report each that would have to go to a branch it can't be put on, for a verb
     /// that leaves nobody on the branch it goes away from.
     pub(crate) fn go_or_refuse(&self, report: &mut Report) -> anyhow::Result<()> {
@@ -214,6 +241,7 @@ impl<'a> Moves<'a> {
             verb,
             leaves_behind: false,
             jobs: crate::parallel::resolve_jobs(None),
+            then: Then::Done,
         };
         Ok((moves, views))
     }
@@ -325,6 +353,7 @@ impl Moves<'_> {
             shared,
             covers: &|_, _| true,
             stores_state: true,
+            has_submodules_follow: true,
         };
         self.judges_by(views, by, onto, report, lacks)
     }
@@ -340,9 +369,7 @@ impl Moves<'_> {
     ) -> anyhow::Result<Members> {
         let entries = onto.manifest.iter_entries();
         let entries = entries.filter(|(path, entry)| (by.covers)(path, entry.role));
-        let entries: Vec<_> = entries
-            .map(|of| (of, by.shared.contains(of.0)))
-            .collect();
+        let entries: Vec<_> = entries.map(|of| (of, by.shared.contains(of.0))).collect();
         let aligner = by.aligner;
         let each = crate::parallel::run_in_parallel(&entries, self.jobs, |_, (of, is_shared)| {
             self.judges_one(views, &aligner, onto.lock, *of, *is_shared)
@@ -352,7 +379,7 @@ impl Moves<'_> {
             stores_state: by.stores_state,
             ..Came::default()
         };
-        came.members.has_all_follow = true;
+        came.members.has_all_follow = by.has_submodules_follow;
         for (((path, _), _), one) in entries.into_iter().zip(each) {
             let one = match one {
                 Err(why) if self.leaves_behind => {
@@ -602,10 +629,11 @@ impl Moves<'_> {
             crate::exit_status::something_stays();
         }
         if self.leaves_behind && !came.none_stays() {
+            let line = crate::diagnosis::for_spelled_project("rwv update".to_owned());
             eprintln!(
                 "rwv {verb}: once what keeps a member is out of the way, this puts it where it \
                  belongs:\n    {}",
-                crate::workspace::spelled_here("rwv update".to_owned())
+                crate::workspace::addressed(self.ctx.active_path(), &line)
             );
         }
         entry_report::relink(views, verb, self.ctx, &came.entries);
@@ -613,11 +641,14 @@ impl Moves<'_> {
         let placements = members.settles(views, self.ctx, self.dir, verb, ended)?;
         if !came.missing.is_empty() {
             let more = MemberSelection::only(&came.missing);
-            crate::update::align_carrying(views, self.ctx, verb, &more)?;
+            crate::update::align_carrying(self.ctx, verb, &more)?;
         }
         let ready = came.ready + came.missing.len();
-        outln!("rwv {verb}: done ({ready} repo(s) ready)");
+        if self.then != Then::Rest {
+            outln!("rwv {verb}: done ({ready} repo(s) ready)");
+        }
         let has_others = !members.brings.is_empty() || !members.makes.is_empty();
+        let has_others = has_others && self.then != Then::Tools;
         let skipped = has_others.then(|| crate::update::says_no_hook_ran(self.ctx, self.project));
         Ok(Finished {
             placements,

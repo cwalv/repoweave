@@ -12,17 +12,21 @@ use crate::plan::Left;
 use crate::refusal::RefusalKind;
 use crate::registry;
 use crate::skipped::{SkipReason, SkippedEffect};
+use crate::switch::planned::Then;
 use crate::vcs::{vcs_for, CommitId, PinOutcome, Spelled, Vcs, VcsError};
 use crate::whose::change::CheckoutAt;
 use crate::workspace::{
     observe_root, project_dir, Checkout, Resolution, RootObservation, WorkspaceContext,
 };
 use anyhow::Context;
+use planned::Updating;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+
+pub(crate) mod planned;
 
 /// Schema URL embedded in `rwv update --json` output. Pins to the committed
 /// artifact under `docs/reference/schemas/update.json`.
@@ -181,23 +185,14 @@ pub fn run_update(
     output: OutputMode,
     activation: ActivateOptions,
 ) -> anyhow::Result<()> {
-    let views = &crate::views::Views::new();
-    let run = update_members(
-        views,
-        ctx,
-        selection,
-        jobs,
-        output,
-        activation,
-        &BTreeSet::new(),
-    )?;
-    if output.is_json() {
-        run.envelope.print()?;
+    let updated = update_members(ctx, selection, jobs, output, activation, &BTreeSet::new())?;
+    match output.is_json() {
+        true => updated.print(),
+        false => Ok(()),
     }
-    run.tail
 }
 
-/// What [`update_members`] did: the envelope it would print, and how the run
+/// What [`update_members_for`] did: the envelope it would print, and how the run
 /// ended after it. A run that ends in a refusal after its report is complete
 /// still has the report to print first.
 pub(crate) struct UpdateRun {
@@ -207,99 +202,57 @@ pub(crate) struct UpdateRun {
     pub(crate) submodules: Vec<Left>,
 }
 
-/// The verb a run of the alignment engine reports as, and whether it moves a
-/// member that holds edits as the VCS carries them.
+/// The verb a run of the alignment engine reports as.
 #[derive(Clone, Copy)]
-pub(crate) struct Flavor {
-    pub(crate) verb: &'static str,
-    pub(crate) carry_edits: bool,
-    pub(crate) closes_the_run: bool,
+struct Flavor {
+    verb: &'static str,
+    closes_the_run: bool,
     /// Whether every member it isn't told of is where its entry has it, so that the
     /// workspace counts as aligned by all of them.
-    pub(crate) all_are_there: bool,
+    all_are_there: bool,
 }
 
-impl Flavor {
-    pub(crate) const UPDATE: Self = Self {
-        verb: "update",
-        carry_edits: false,
-        closes_the_run: true,
-        all_are_there: true,
-    };
-}
-
-/// What a run for a project that the weave root does not present does about the
-/// members that project shares with the one it does.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SharedMembers {
-    /// A member the run would move refuses the run: the project has no claim on
-    /// a checkout the presented project sits on.
-    Refuse,
-    /// The run aligns them: the project is about to be presented.
-    Align,
-}
-
-/// What a run does about a member at a pin that its clone lacks and its remote
-/// does not give.
-#[derive(Clone, Copy)]
-pub(crate) enum MissingPin<'a> {
-    /// The run fails before it aligns any member.
-    Fails,
-    /// The run leaves and names the member, aligns the others, and ends with part
-    /// of the work left. The remotes of `asked` have been asked already.
-    Left { asked: &'a BTreeSet<RepoPath> },
-}
-
-/// [`run_update`] without the printing of its envelope; `asked` as in
-/// [`MissingPin::Left`].
+/// [`run_update`] without the printing of its envelope. The remotes of `asked` have
+/// been asked for the pins of their members already.
 pub(crate) fn update_members(
-    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     selection: &MemberSelection,
     jobs: usize,
     output: OutputMode,
     activation: ActivateOptions,
     asked: &BTreeSet<RepoPath>,
-) -> anyhow::Result<UpdateRun> {
-    update_members_for(
-        views,
-        ctx,
+) -> anyhow::Result<UpdateJsonOutput> {
+    let updating = Updating {
+        verb: "update",
         selection,
         jobs,
         output,
         activation,
-        SharedMembers::Refuse,
-        MissingPin::Left { asked },
-        Flavor::UPDATE,
-    )
+        asked,
+        then: Then::Done,
+        has_submodules_follow: true,
+    };
+    updating.runs(ctx)
 }
 
-/// The alignment of the members of `selection` for a verb that has their branch moved:
-/// `rwv update`'s, reported under the verb's name, and moving a member that holds edits
-/// as the VCS carries them.
+/// The same for the members of `selection` alone, in the name of a `verb` whose own plan
+/// can't bring them.
 pub(crate) fn align_carrying(
-    views: &crate::views::Views,
     ctx: &WorkspaceContext,
     verb: &'static str,
     selection: &MemberSelection,
 ) -> anyhow::Result<()> {
-    update_members_for(
-        views,
-        ctx,
+    let updating = Updating {
+        verb,
         selection,
-        crate::parallel::resolve_jobs(None),
-        OutputMode::Text,
-        ActivateOptions::default(),
-        SharedMembers::Refuse,
-        MissingPin::Fails,
-        Flavor {
-            verb,
-            carry_edits: true,
-            closes_the_run: selection.names_every_member(),
-            all_are_there: true,
-        },
-    )?
-    .tail
+        jobs: crate::parallel::resolve_jobs(None),
+        output: OutputMode::Text,
+        activation: ActivateOptions::default(),
+        asked: &BTreeSet::new(),
+        then: Then::Rest,
+        has_submodules_follow: true,
+    };
+    updating.runs(ctx).map(drop)
 }
 
 /// Bring each commit in `lacking`, which the lock pins the member at, into the clone
@@ -317,13 +270,8 @@ pub(crate) fn brings_pins(
         let (vcs, clone) = (vcs_for(entry.vcs_type), primary.join(path.as_path()));
         let lines = std::cell::RefCell::new(Vec::new());
         let says = |line: &str| lines.borrow_mut().push(line.to_owned());
-        let (vcs, none_asked) = (vcs.as_ref(), BTreeSet::new());
-        let missing = match leaves {
-            true => MissingPin::Left { asked: &none_asked },
-            false => MissingPin::Fails,
-        };
-        let views = &crate::views::Views::new();
-        let brought = make_pin_local(verb, vcs, views, path, entry, &clone, pin, missing, &says);
+        let (vcs, views) = (vcs.as_ref(), &crate::views::Views::new());
+        let brought = make_pin_local(verb, vcs, views, path, entry, &clone, pin, leaves, &says);
         (lines.into_inner(), brought)
     });
     let mut failed = 0;
@@ -363,12 +311,8 @@ pub(crate) fn align_after_landing(
         &selection,
         jobs,
         output,
-        ActivateOptions::default(),
-        SharedMembers::Refuse,
-        MissingPin::Fails,
         Flavor {
             verb: "land",
-            carry_edits: false,
             closes_the_run: false,
             all_are_there: true,
         },
@@ -479,12 +423,8 @@ pub(crate) fn align_after(
         &selection,
         jobs,
         output,
-        ActivateOptions::default(),
-        SharedMembers::Refuse,
-        MissingPin::Fails,
         Flavor {
             verb,
-            carry_edits: false,
             closes_the_run: true,
             all_are_there,
         },
@@ -494,23 +434,18 @@ pub(crate) fn align_after(
 /// The alignment half of `rwv activate --update`: every member of the project
 /// `ctx` is bound to, cloned where missing and aligned as `rwv update` aligns
 /// them, the ones it shares with the presented project included.
-pub(crate) fn align_for_activation(
-    views: &crate::views::Views,
-    ctx: &WorkspaceContext,
-    activation: ActivateOptions,
-) -> anyhow::Result<()> {
-    update_members_for(
-        views,
-        ctx,
-        &MemberSelection::new(crate::selector::RepoFilter::parse(&[], &[])?),
-        crate::parallel::resolve_jobs(None),
-        OutputMode::Text,
-        activation,
-        SharedMembers::Align,
-        MissingPin::Fails,
-        Flavor::UPDATE,
-    )?
-    .tail
+pub(crate) fn align_for_activation(ctx: &WorkspaceContext) -> anyhow::Result<()> {
+    let updating = Updating {
+        verb: "update",
+        selection: &MemberSelection::new(crate::selector::RepoFilter::every_member()),
+        jobs: crate::parallel::resolve_jobs(None),
+        output: OutputMode::Text,
+        activation: ActivateOptions::default(),
+        asked: &BTreeSet::new(),
+        then: Then::Tools,
+        has_submodules_follow: true,
+    };
+    updating.runs(ctx).map(drop)
 }
 
 /// In a workweave, the primary's working lock, which says where the shared
@@ -536,21 +471,8 @@ fn update_members_for(
     selection: &MemberSelection,
     jobs: usize,
     output: OutputMode,
-    activation: ActivateOptions,
-    shared: SharedMembers,
-    missing: MissingPin<'_>,
     flavor: Flavor,
 ) -> anyhow::Result<UpdateRun> {
-    let invocation = ctx;
-    let sole = sole_unselected_project(invocation);
-    let bound;
-    let ctx = match &sole {
-        Some(project) => {
-            bound = WorkspaceContext::resolve_for_project(invocation.active_path(), project)?;
-            &bound
-        }
-        None => invocation,
-    };
     let name = ctx.require_active_project_on_disk()?.clone();
     crate::branch::require_recorded(views, ctx)?;
     let dir = crate::workspace::project_dir(ctx.active_path(), &name);
@@ -567,34 +489,10 @@ fn update_members_for(
         )?,
     )?;
     refuse_detached_project(views, &aligner, flavor.verb)?;
-    let aligner = if flavor.carry_edits {
-        aligner.carrying_edits()
-    } else {
-        aligner
-    };
-    let aligner = match (&ctx.checkout, shared) {
-        (Checkout::Primary { .. }, SharedMembers::Refuse) => {
-            crate::shared_members::refuse_moving(
-                views,
-                ctx.primary_path(),
-                &name,
-                &|path, role| selection.covers(path, role),
-            )?;
-            aligner
-        }
-        (Checkout::Primary { .. }, SharedMembers::Align) => {
-            match crate::shared_members::outgoing(ctx.primary_path(), &name) {
-                Some(outgoing) => aligner.leaving(Aligner::open(
-                    views,
-                    ctx.primary_path(),
-                    &outgoing,
-                    crate::alignment::Accounting::default(),
-                )?),
-                None => aligner,
-            }
-        }
-        (Checkout::Workweave { .. }, _) => aligner,
-    };
+    if matches!(ctx.checkout, Checkout::Primary { .. }) {
+        let covers = |path: &RepoPath, role| selection.covers(path, role);
+        crate::shared_members::refuse_moving(views, ctx.primary_path(), &name, &covers)?;
+    }
     if let Some(why) = &aligner.corrupt {
         eprintln!(
             "rwv {}: the workspace state of {} reads as absent: {why}",
@@ -617,7 +515,6 @@ fn update_members_for(
     let duty = match &ctx.checkout {
         Checkout::Workweave { .. } => CloneDuty::SharedStore {
             primary_lock: primary_lock.as_ref(),
-            missing,
         },
         Checkout::Primary { .. } => CloneDuty::Checkouts,
     };
@@ -742,26 +639,9 @@ fn update_members_for(
             Checkout::Workweave { .. } => created.as_ref().is_ok_and(|made| made.any),
             Checkout::Primary { .. } => moved_or_created,
         };
-    if let Some(project) = &sole {
-        let msg = format!(
-            "rwv {}: activating project '{project}', the only project in this weave \
-             (none was active)",
-            flavor.verb
-        );
-        output.say(&msg);
-        report
-            .skipped
-            .extend(crate::activate::activate_with_options(
-                views, project, invocation, activation,
-            )?);
-    } else if checkout_changed && shared == SharedMembers::Refuse {
+    if checkout_changed {
         report.skipped.extend(says_no_hook_ran(ctx, &name));
     }
-    let is_left = |judged: &JudgedOutput| {
-        let state = crate::diagnosis::State::PinUnreachable;
-        judged.axis == state.axis() && judged.state == state.name()
-    };
-    let leaves = matches!(missing, MissingPin::Left { .. });
     let tail = match created {
         Err(error) => Err(error),
         Ok(_) if !aligned.failures.is_empty() => Err(crate::refusal::refusal(
@@ -772,9 +652,6 @@ fn update_members_for(
                 aligned.failures.join("\n  ")
             ),
         )),
-        Ok(_) if leaves && aligned.judged.iter().any(is_left) => {
-            Err(crate::exit_status::CompletedWithRemainder.into())
-        }
         Ok(_) if left => Err(crate::exit_status::CompletedWithRemainder.into()),
         Ok(_) => Ok(()),
     };
@@ -805,18 +682,6 @@ pub(crate) fn says_no_hook_ran(
     };
     skip.report();
     Some(skip)
-}
-
-/// The project an update selects for itself: the weave's only one,
-/// when the primary has none selected and the invocation named none.
-fn sole_unselected_project(ctx: &WorkspaceContext) -> Option<crate::manifest::ProjectName> {
-    if !matches!(ctx.checkout, Checkout::Primary { project: None }) {
-        return None;
-    }
-    match crate::workspace::discover_projects(ctx.primary_path()).as_slice() {
-        [only] => Some(only.clone()),
-        _ => None,
-    }
 }
 
 /// Which of the checkouts a workweave lacked it has now.
@@ -954,6 +819,14 @@ fn materialize_workweave_members(
     )
 }
 
+/// Warn of what `lock` pins and `manifest` doesn't list.
+fn warns_of_orphans(verb: &str, manifest: &Manifest, lock: Option<&LockFile>) {
+    let pinned = lock.iter().flat_map(|lock| lock.iter_repo_paths());
+    for path in pinned.filter(|path| !manifest.contains_repo(path)) {
+        eprintln!("rwv {verb}: warning: orphan in lock: {path} (lock entry has no manifest entry)");
+    }
+}
+
 /// A run of [`bring_members`] that could not finish, and what it had to say
 /// about the members before it stopped. A run that stopped before it looked
 /// at any member has no report: its refusal is all there is to print.
@@ -986,13 +859,7 @@ pub(crate) fn declared_and_pinned(
     }
     let lock = LockFile::from_state(&lock_path)
         .with_context(|| format!("failed to read lock file at {lock_path}"))?;
-    for orphan in lock.iter_repo_paths() {
-        if !manifest.contains_repo(orphan) {
-            eprintln!(
-                "rwv {verb}: warning: orphan in lock: {orphan} (lock entry has no manifest entry)"
-            );
-        }
-    }
+    warns_of_orphans(verb, &manifest, Some(&lock));
     Ok((manifest, Some(lock)))
 }
 
@@ -1398,10 +1265,7 @@ pub(crate) enum CloneDuty<'a> {
     /// share. The workweave's pins are fetched into them and nothing they have
     /// checked out moves; the primary's lock, not the workweave's, says where a
     /// clone not on disk is born.
-    SharedStore {
-        primary_lock: Option<&'a LockFile>,
-        missing: MissingPin<'a>,
-    },
+    SharedStore { primary_lock: Option<&'a LockFile> },
 }
 
 /// Per-repo worker of [`bring_members`]: one iteration of its loop body.
@@ -1437,11 +1301,7 @@ fn bring_one(
 
     let lock_entry = existing_lock.and_then(|l| l.get_entry(repo_path).cloned());
 
-    if let CloneDuty::SharedStore {
-        primary_lock,
-        missing,
-    } = duty
-    {
+    if let CloneDuty::SharedStore { primary_lock } = duty {
         if !dest.exists() {
             let birth = primary_lock
                 .and_then(|l| l.get_entry(repo_path))
@@ -1461,7 +1321,7 @@ fn bring_one(
                 entry,
                 &dest,
                 &pin.version,
-                missing,
+                false,
                 &emit,
             ),
             None => MemberStep::Ok,
@@ -1692,13 +1552,10 @@ fn make_pin_local(
     entry: &RepoEntry,
     store: &Path,
     pin: &CommitId,
-    missing: MissingPin<'_>,
+    leaves: bool,
     emit: &dyn Fn(&str),
 ) -> MemberStep {
     if matches!(resolve_pin(vcs, views, store, pin), Ok(Some(_))) {
-        return MemberStep::Ok;
-    }
-    if matches!(missing, MissingPin::Left { asked } if asked.contains(repo_path)) {
         return MemberStep::Ok;
     }
     emit(&format!(
@@ -1749,7 +1606,7 @@ fn make_pin_local(
         pin: pin.clone(),
         declared: crate::vcs::RawRefName::new(entry.branch.on_remote().branch()),
     };
-    if let (Err(_), Some(why), MissingPin::Left { .. }) = (&found, &why, missing) {
+    if let (Err(_), Some(why), true) = (&found, &why, leaves) {
         let not_given = lacked.not_given(vcs, views, store, repo, &url_remote, why);
         eprintln!("rwv {verb}: {repo}: {not_given}");
         return MemberStep::Ok;

@@ -1,0 +1,367 @@
+//! The members of a workspace where the branch that is checked out has them: what no
+//! plan can make comes first, each whole by itself, and then all of them in one plan.
+
+use super::{MemberOutcomeOutput, MemberOutcomeStatus, UpdateJsonOutput, UPDATE_SCHEMA_URL};
+use crate::activate::ActivateOptions;
+use crate::alignment::planned::{tells_made, Says};
+use crate::alignment::{Accounting, Aligner};
+use crate::diagnosis::{FactOutput, Report};
+use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role};
+use crate::member_selection::MemberSelection;
+use crate::parallel::{run_in_parallel, OutputMode};
+use crate::plan::snapshot::Snapshot;
+use crate::plan::{Commit, Draft};
+use crate::stdout::Diverted;
+use crate::switch::planned::{By, Came, LackedPins, Moves, Onto, Stay, Then};
+use crate::vcs::{project_vcs, vcs_for, Vcs};
+use crate::views::Views;
+use crate::workspace::{project_dir, Checkout, WorkspaceContext};
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::path::Path;
+
+/// A run of `rwv update`, or the part of another verb that is the same.
+pub(crate) struct Updating<'a> {
+    pub(crate) verb: &'static str,
+    pub(crate) selection: &'a MemberSelection,
+    pub(crate) jobs: usize,
+    pub(crate) output: OutputMode,
+    pub(crate) activation: ActivateOptions,
+    /// The members whose remotes were asked for their pins already.
+    pub(crate) asked: &'a BTreeSet<RepoPath>,
+    pub(crate) then: Then,
+    /// Submodules are fetched, filled and put where their members record them.
+    pub(crate) has_submodules_follow: bool,
+}
+
+/// What the files have that the plan is made from.
+struct Recorded {
+    manifest: Manifest,
+    lock: Option<LockFile>,
+}
+
+impl Recorded {
+    fn read(vcs: &dyn Vcs, views: &Views, dir: &Path) -> anyhow::Result<Self> {
+        let has_a_commit = views.on(vcs, dir)?.commit().is_some();
+        let (manifest, lock) = match has_a_commit {
+            true => crate::switch::project_files(vcs, views, dir, &views.head(vcs, dir)?)?,
+            false => (
+                Manifest::from_path(&dir.join(Manifest::FILE_NAME)),
+                crate::lock::read_old_lock(dir)?,
+            ),
+        };
+        let manifest = manifest?;
+        Ok(Self { manifest, lock })
+    }
+}
+
+/// What came before the plan.
+#[derive(Default)]
+struct Brought {
+    /// Those that stay without what they lack.
+    stay: Vec<Stay>,
+    has_any: bool,
+}
+
+impl Updating<'_> {
+    pub(crate) fn runs(&self, typed_in: &WorkspaceContext) -> anyhow::Result<UpdateJsonOutput> {
+        let diverted = self.output.is_json().then(Diverted::begin);
+        let only = match self.then {
+            Then::Done => only_project(typed_in)?,
+            Then::Tools | Then::Rest => None,
+        };
+        let bound;
+        let ctx = match &only {
+            Some(project) => {
+                bound = WorkspaceContext::resolve_for_project(typed_in.active_path(), project)?;
+                &bound
+            }
+            None => typed_in,
+        };
+        let project = ctx.require_active_project_on_disk()?.clone();
+        let (dir, vcs) = (project_dir(ctx.active_path(), &project), project_vcs());
+        let vcs = vcs.as_ref();
+        let (moving, first) = Moves::begun(ctx, (&project, &dir), vcs, self.verb)?;
+        let moving = Moves {
+            leaves_behind: true,
+            jobs: self.jobs,
+            then: match &only {
+                Some(_) => Then::Tools,
+                None => self.then,
+            },
+            ..moving
+        };
+        let brought = self.brings(&moving, &first)?;
+        let first = RefCell::new(Some(first).filter(|_| !brought.has_any));
+        let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>, lacks: &mut LackedPins| {
+            let views = first.take().unwrap_or_default();
+            self.updates(&moving, &views, &brought.stay, (asking, draft), lacks)
+        };
+        let args = self.selection.filter().typed();
+        let args = args.flat_map(|(flag, value)| [flag.to_owned(), value.to_owned()]);
+        let ((manifest, came), ended) = moving.written(args.collect(), &look)?;
+        let views = &Views::new();
+        let finished = moving.finishes(views, &came, ended.as_ref())?;
+        let mut skipped = Vec::from_iter(finished.skipped);
+        if let Some(project) = &only {
+            outln!(
+                "rwv {}: activating project '{project}', the only project in this weave (none \
+                 was active)",
+                self.verb
+            );
+            let activation = self.activation;
+            let activated =
+                crate::activate::activate_with_options(views, project, typed_in, activation);
+            skipped.extend(activated?);
+        }
+        drop(diverted);
+        Ok(UpdateJsonOutput {
+            schema: UPDATE_SCHEMA_URL.to_owned(),
+            outcomes: self.outcomes(ctx, &manifest, &came),
+            judged: came.members.notes.output(),
+            placements: finished.placements,
+            resolution: Some(ctx.resolution()),
+            skipped,
+        })
+    }
+
+    fn covers(&self, member: &RepoPath, role: Role) -> bool {
+        self.selection.covers(member, role)
+    }
+
+    /// The aligner of the workspace as it is, or why it isn't one that can be aligned.
+    fn aligner(&self, moving: &Moves<'_>, views: &Views) -> anyhow::Result<Aligner> {
+        let (ctx, project) = (moving.ctx, moving.project);
+        let (root, primary) = (ctx.active_path(), ctx.primary_path());
+        crate::branch::require_recorded(views, ctx)?;
+        let accounting = Accounting::scan_sharing(views, primary, root, project)?;
+        let aligner = Aligner::open(views, root, project, accounting)?;
+        super::refuse_detached_project(views, &aligner, self.verb)?;
+        if matches!(ctx.checkout, Checkout::Workweave { .. }) {
+            return Ok(aligner.carrying_edits());
+        }
+        let outgoing = crate::shared_members::outgoing(primary, project);
+        let is_presented_next = self.then == Then::Tools;
+        Ok(match outgoing.filter(|_| is_presented_next) {
+            Some(outgoing) => {
+                let none = Accounting::default();
+                aligner.leaving(Aligner::open(views, primary, &outgoing, none)?)
+            }
+            None => {
+                let covers = |member: &RepoPath, role| self.covers(member, role);
+                crate::shared_members::refuse_moving(views, primary, project, &covers)?;
+                aligner
+            }
+        }
+        .carrying_edits())
+    }
+
+    /// Bring what no plan can make: the clones that aren't there, and the checkouts
+    /// that are gone and that a clone still has a record of. Nothing comes where the
+    /// run is refused.
+    fn brings(&self, moving: &Moves<'_>, views: &Views) -> anyhow::Result<Brought> {
+        let (ctx, mut brought) = (moving.ctx, Brought::default());
+        let (root, primary) = (ctx.active_path(), ctx.primary_path());
+        let is_absent = |member: &RepoPath| {
+            let at = root.join(member.as_path());
+            !at.exists() || crate::workweave::is_dangling_link(&at)
+        };
+        let of = Recorded::read(moving.vcs, views, moving.dir)?;
+        let lock = of.lock.as_ref();
+        super::warns_of_orphans(self.verb, &of.manifest, lock);
+        let absent = of.manifest.iter_entries();
+        let absent: Vec<_> = absent
+            .filter(|(member, entry)| self.covers(member, entry.role) && is_absent(member))
+            .collect();
+        if absent.is_empty() {
+            return Ok(brought);
+        }
+        self.aligner(moving, views)?;
+        brought.has_any = true;
+        let (no_clone, gone): (Vec<_>, Vec<_>) = absent
+            .into_iter()
+            .partition(|(member, _)| !primary.join(member.as_path()).exists());
+        let births = super::shared_store_lock(ctx, moving.project)?;
+        let born = [births.as_ref(), lock];
+        let came = run_in_parallel(&no_clone, self.jobs, |_, (member, entry)| {
+            self.clones(primary, member, entry, &born)
+        });
+        for ((member, _), came) in no_clone.into_iter().zip(came) {
+            brought
+                .stay
+                .extend(came.err().map(|why| Stay::of(member, &why).has_none()));
+        }
+        for of in gone {
+            if let Err(why) = self.comes_back(moving, of, lock) {
+                brought.stay.push(Stay::of(of.0, &why).has_none());
+            }
+        }
+        Ok(brought)
+    }
+
+    fn clones(
+        &self,
+        primary: &Path,
+        member: &RepoPath,
+        entry: &RepoEntry,
+        births: &[Option<&LockFile>],
+    ) -> anyhow::Result<()> {
+        let (place, vcs) = (primary.join(member.as_path()), vcs_for(entry.vcs_type));
+        let (verb, vcs, views) = (self.verb, vcs.as_ref(), &Views::new());
+        let birth = births
+            .iter()
+            .flatten()
+            .find_map(|lock| lock.get_entry(member));
+        let says = |line: &str| outln!("{line}");
+        super::clone_member(verb, vcs, views, member, entry, &place, birth, &says)?;
+        let (role, recurse) = (entry.role, entry.recurse_submodules);
+        let prefix = format!("rwv {verb}: ");
+        crate::workweave::fetch_member_submodules(
+            vcs, views, &place, member, role, recurse, &prefix,
+        );
+        crate::settle::settle(vcs, &place, role).map(drop)
+    }
+
+    /// The checkout of a member whose folder is gone, or whose link leads nowhere, as
+    /// its clone's record has it. Where that is of no use the plan makes a new one.
+    fn comes_back(
+        &self,
+        moving: &Moves<'_>,
+        (member, entry): (&RepoPath, &RepoEntry),
+        lock: Option<&LockFile>,
+    ) -> anyhow::Result<()> {
+        let (ctx, project) = (moving.ctx, moving.project);
+        let Checkout::Workweave { name, dir, .. } = &ctx.checkout else {
+            return Ok(());
+        };
+        let (root, primary) = (ctx.active_path(), ctx.primary_path());
+        let [at, clone] = [root, primary].map(|root| root.join(member.as_path()));
+        let (vcs, views) = (vcs_for(entry.vcs_type), &Views::new());
+        let (vcs, of) = (vcs.as_ref(), (primary, project));
+        if crate::workweave::stand_in(vcs, views, &at, &clone).is_some() {
+            return Ok(());
+        }
+        let mut made = crate::workweave::comes_back(vcs, views, of, member, &clone, &at)?;
+        if made.is_none() && at.exists() {
+            let pin = lock.and_then(|lock| lock.get_entry(member));
+            let start = match pin {
+                Some(pin) => pin.version.clone(),
+                None => views.head(vcs, &clone)?.id().clone(),
+            };
+            let (role, recurse) = (entry.role, entry.recurse_submodules);
+            let name = name.require(dir.as_path(), project)?;
+            made = Some(crate::workweave::materialize_member(
+                vcs,
+                views,
+                primary,
+                root,
+                project,
+                name,
+                member,
+                role,
+                recurse,
+                start.as_str(),
+                None,
+            )?);
+        }
+        if let Some(made) = &made {
+            tells_made(self.verb, member, made, made.files);
+        }
+        Ok(())
+    }
+
+    fn updates(
+        &self,
+        moving: &Moves<'_>,
+        views: &Views,
+        stay: &[Stay],
+        (asking, draft): (&Snapshot<'_>, &mut Draft<Commit>),
+        lacks: &mut LackedPins,
+    ) -> anyhow::Result<(Manifest, Came)> {
+        moving.asks(asking, views)?;
+        let aligner = self.aligner(moving, views)?;
+        let of_project = moving.stays_on_its_branch(views)?;
+        let Recorded { manifest, lock } = Recorded::read(moving.vcs, views, moving.dir)?;
+        let record = aligner.record.clone();
+        let onto = Onto {
+            of_project,
+            branch: record.as_ref().map(|(branch, record)| (branch, record)),
+            writes_record: false,
+            manifest: &manifest,
+            lock: lock.as_ref(),
+        };
+        let stays = |member: &RepoPath| stay.iter().any(|stay| stay.member == *member);
+        let by = By {
+            aligner,
+            shared: BTreeSet::new(),
+            covers: &|member, role| self.covers(member, role) && !stays(member),
+            stores_state: self.selection.stores_state(),
+            has_submodules_follow: self.has_submodules_follow,
+        };
+        let mut report = Report::default();
+        let mut members = moving.judges_by(by, &onto, &mut report, lacks)?;
+        report.into_result()?;
+        lacks.retain(|(member, ..)| !self.asked.contains(member));
+        members.leave(stay);
+        let came = moving.leads(views, (asking, draft), &onto, members)?;
+        Ok((manifest, came))
+    }
+
+    fn outcomes(
+        &self,
+        ctx: &WorkspaceContext,
+        manifest: &Manifest,
+        came: &Came,
+    ) -> Vec<MemberOutcomeOutput> {
+        let entries = manifest.iter_entries();
+        let entries = entries.filter(|(member, entry)| self.covers(member, entry.role));
+        let of = |(member, _): (&RepoPath, &RepoEntry)| {
+            let stays = came.stay.iter().find(|stay| stay.member == *member);
+            let says = came.members.says.iter().filter(|(of, _)| of == member);
+            let says: Vec<&Says> = says.map(|(_, says)| says).collect();
+            let at = ctx.primary_path().join(member.as_path());
+            MemberOutcomeOutput {
+                path: member.to_string(),
+                absolute_path: crate::path_spelling::WirePath::of(&at),
+                status: match stays {
+                    Some(_) => MemberOutcomeStatus::Failed,
+                    None => MemberOutcomeStatus::Ok,
+                },
+                message: stays.map(|stay| format!("{member}: {}", stay.why)),
+                refusal: stays.and_then(|stay| stay.refusal.clone()),
+                moved_from: says.iter().find_map(|says| match says {
+                    Says::MovedFrom(branch) => Some(branch.clone()),
+                    _ => None,
+                }),
+                facts: says
+                    .iter()
+                    .filter_map(|says| match says {
+                        Says::Fact(fact) => Some(FactOutput {
+                            fact: fact.kind,
+                            about: fact.about.clone(),
+                        }),
+                        _ => None,
+                    })
+                    .collect(),
+            }
+        };
+        entries.map(of).collect()
+    }
+}
+
+/// The weave's only project, where the weave presents none: also where the command
+/// names it.
+fn only_project(ctx: &WorkspaceContext) -> anyhow::Result<Option<ProjectName>> {
+    let Some(primary) = ctx.primary_identity() else {
+        return Ok(None);
+    };
+    let root = ctx.primary_path();
+    let presented = primary.pointer().selection()?;
+    if presented.is_some_and(|project| project_dir(root, project).is_dir()) {
+        return Ok(None);
+    }
+    Ok(match crate::workspace::discover_projects(root).as_slice() {
+        [only] if ctx.active_project().is_none_or(|named| named == only) => Some(only.clone()),
+        _ => None,
+    })
+}

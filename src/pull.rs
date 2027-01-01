@@ -282,21 +282,20 @@ pub fn run_pull(
     let end = crate::left_clone::end_over(&project.left);
     crate::test_pause::point("aligning-source");
     let asked = missing.into_keys().collect();
-    let run = update_members(views, ctx, selection, jobs, output, activation, &asked)?;
+    let updated = update_members(ctx, selection, jobs, output, activation, &asked)?;
     if output.is_json() {
         PullJsonOutput {
             schema: PULL_SCHEMA_URL.to_owned(),
             fetched: fetched.map(|fetched| fetched.records).unwrap_or_default(),
             project,
-            outcomes: run.envelope.outcomes,
-            judged: run.envelope.judged,
-            placements: run.envelope.placements,
+            outcomes: updated.outcomes,
+            judged: updated.judged,
+            placements: updated.placements,
             resolution: Some(ctx.resolution()),
-            skipped: run.envelope.skipped,
+            skipped: updated.skipped,
         }
         .print()?;
     }
-    run.tail?;
     end
 }
 

@@ -1385,7 +1385,9 @@ impl Aligner {
             },
             (Pin::None, _) => match &found {
                 Found::Foreign { .. } | Found::Nowhere => Target::AsFound,
-                _ if !checked_out_elsewhere(views, m, &branch, place)?.is_empty() => Target::AsFound,
+                _ if !checked_out_elsewhere(views, m, &branch, place)?.is_empty() => {
+                    Target::AsFound
+                }
                 _ => Target::Branch {
                     name: branch,
                     found,

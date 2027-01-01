@@ -7,14 +7,16 @@ use super::{
     Placement, CREATE,
 };
 use crate::activate::{own_copy_owned_paths, ActivateOptions, LinksToBe};
-use crate::alignment::{Accounting, Aligned, Aligner, Applied, Found, Member, Pin, Target};
+use crate::alignment::{Accounting, Aligned, Aligner, Found, Member, Pin, Target};
 use crate::manifest::{
     LockFile, Manifest, ProjectName, RepoEntry, RepoKey, RepoPath, Role, WorkweaveConfig,
     WorkweaveName,
 };
 use crate::member_branch::{Creation, EntryStep};
 use crate::member_files::InOneLook;
+use crate::member_selection::MemberSelection;
 use crate::owned_state::Generation;
+use crate::parallel::OutputMode;
 use crate::path_spelling::{native_relative, resolve, shell_word, CanonicalPath};
 use crate::placement::PlacementOutput;
 use crate::plan::linked::{NewCheckout, On};
@@ -30,8 +32,11 @@ use crate::setter::Written;
 use crate::share::FilePlacement;
 use crate::skipped::{SkipReason, SkippedEffect};
 use crate::state_file::StatePath;
+use crate::stdout::Diverted;
+use crate::switch::planned::Then;
 use crate::switch::{Opening, Spelling};
 use crate::tree_path::TreePath;
+use crate::update::planned::Updating;
 use crate::vcs::{
     project_vcs, vcs_for, CommitId, EphemeralRefName, RawRefName, ResolvedRevisionId, Upstream, Vcs,
 };
@@ -177,7 +182,7 @@ impl<'a> Making<'a> {
         if !self.steps.is_empty() {
             self.sets_entries()?;
         } else if self.branch.has_members_elsewhere() || comes.iter().any(|it| it.is_unaligned) {
-            self.aligns(&Views::new())?;
+            self.aligns()?;
         }
         Ok(Made {
             not_started,
@@ -203,7 +208,7 @@ impl<'a> Making<'a> {
         if !self.steps.is_empty() {
             self.sets_entries()?;
         } else if self.branch.has_members_elsewhere() {
-            self.aligns(&Views::new())?;
+            self.aligns()?;
         }
         Ok(not_started)
     }
@@ -912,8 +917,8 @@ impl<'a> Making<'a> {
                     self.again()
                 )
             })?;
+        self.aligns()?;
         let views = &Views::new();
-        self.aligns(views)?;
         let Some(branch) = self.branch.name() else {
             return Ok(());
         };
@@ -934,30 +939,25 @@ impl<'a> Making<'a> {
 
     /// Put the members that belong on a branch where `rwv update` would, and note the
     /// workspace as aligned.
-    fn aligns(&self, views: &Views) -> anyhow::Result<()> {
-        let (root, project, dir) = (self.root.as_path(), self.project, self.dir());
-        let manifest = Manifest::from_path(&dir.join(Manifest::FILE_NAME))?;
-        let lock = LockFile::from_state(&LockFile::path_in(&dir)).ok();
-        let accounting = Accounting::scan_sharing(views, self.primary_root, root, project)?;
-        let aligner = Aligner::open(views, root, project, accounting)?;
+    fn aligns(&self) -> anyhow::Result<()> {
+        let _stdout_is_the_path = Diverted::begin();
+        let seat = WorkspaceContext::resolve_for_project(&self.root, self.project)?;
+        let manifest = Manifest::from_path(&self.dir().join(Manifest::FILE_NAME))?;
         let is_on_one =
             |role| self.branch.has_members_elsewhere() || has_the_branch(self.branch, role);
-        for (path, entry) in manifest.iter_entries().filter(|(_, it)| is_on_one(it.role)) {
-            let (dir, vcs) = (root.join(path.as_path()), vcs_for(entry.vcs_type));
-            let member = Member {
-                path,
-                entry,
-                dir: &dir,
-                vcs: vcs.as_ref(),
-            };
-            let plan = aligner.plan(views, &member, lock.as_ref())?;
-            if let Applied::Left { judged } = aligner.apply(views, &member, &plan, path)? {
-                let mut report = crate::diagnosis::Report::default();
-                judged.into_iter().for_each(|line| report.add(line));
-                eprint!("{}", report.render(CREATE));
-            }
-        }
-        crate::alignment::record(views, root, project).map(|_| ())
+        let members = manifest.iter_entries().filter(|(_, it)| is_on_one(it.role));
+        let members: Vec<_> = members.map(|(path, _)| path.clone()).collect();
+        let updating = Updating {
+            verb: CREATE,
+            selection: &MemberSelection::only(&members),
+            jobs: crate::parallel::resolve_jobs(None),
+            output: OutputMode::Text,
+            activation: self.activation,
+            asked: &BTreeSet::new(),
+            then: Then::Rest,
+            has_submodules_follow: false,
+        };
+        updating.runs(&seat).map(drop)
     }
 
     /// Note what the tools made. No commit takes it in.

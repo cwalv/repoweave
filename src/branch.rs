@@ -21,7 +21,7 @@ use crate::records::{
     View, Write, WriteError,
 };
 use crate::refusal::{refusal, RefusalKind};
-use crate::switch::planned::{Came, LackedPins, Moves, Onto};
+use crate::switch::planned::{Came, LackedPins, Moves, Onto, Then};
 use crate::uncommitted::JudgedCheckout;
 use crate::vcs::{
     project_vcs, short_revision, vcs_for, RawRefName, RemoteHandle, ResolvedRevisionId, Upstream,
@@ -611,6 +611,7 @@ pub fn run_set_mode(
         verb: SET_MODE,
         leaves_behind: true,
         jobs: crate::parallel::resolve_jobs(None),
+        then: Then::Done,
     };
     let first = RefCell::new(Some(first));
     let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>, lacks: &mut LackedPins| {

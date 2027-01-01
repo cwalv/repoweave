@@ -11,6 +11,7 @@ use crate::plan::linked::{NewCheckout, On as PutOn};
 use crate::plan::snapshot::{checkout_named, Snapshot};
 use crate::plan::{Bytes, Commit, Content, Draft, HeadAt, Left, Otherwise, WhyNot};
 use crate::setter::{leads_to, takes_in_from};
+use crate::share::FilePlacement;
 use crate::tree_path::TreePath;
 use crate::uncommitted::{DriftReading, JudgedCheckout};
 use crate::vcs::{
@@ -622,9 +623,7 @@ impl Came {
         let mut placed = Vec::new();
         for (path, dir, made) in &self.makes {
             let files = ended.placed.get(&CheckoutAt(dir.clone())).copied();
-            let note = crate::share::files_note(files);
-            let summary = made.summary();
-            outln!("rwv {verb}: gave this workweave its checkout of {path}: {summary}{note}");
+            tells_made(verb, path, made, files);
             placed.extend(files.map(|files| PlacementOutput::new(path, dir, files)));
         }
         for (path, dir, role) in &self.brings {
@@ -690,6 +689,17 @@ impl Came {
         }
         Ok(())
     }
+}
+
+/// Say that the workweave has its checkout of `path` now.
+pub(crate) fn tells_made(
+    verb: &str,
+    path: &RepoPath,
+    made: &Materialized,
+    files: Option<FilePlacement>,
+) {
+    let (summary, note) = (made.summary(), crate::share::files_note(files));
+    outln!("rwv {verb}: gave this workweave its checkout of {path}: {summary}{note}");
 }
 
 fn is_in(dir: &Path, left: &Left) -> bool {
