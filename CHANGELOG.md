@@ -185,9 +185,9 @@ or not at all, `--detach` too. If it's killed in the middle, the next `rwv` comm
 there finishes it or takes it back, and says so. "switched to" is printed once everything has
 moved.
 
-A switch that changes very many files takes longer for it: about one and a half times as long
-with 20,000 changed files in one repo, and nearly twice as long with 2,000 in each of ten. With
-2,000 in one repo alone it takes as long as before. What you get for that: each file is noted and
+A switch that changes very many files takes longer for it: 1.4 to 1.6 times as long with
+20,000 changed files in one repo, and nearly twice as long with 2,000 in each of ten. With 2,000
+in one repo alone it takes as long as before. What you get for that: each file is noted and
 laid aside before it changes, so after a kill every one of them goes on or back, and none is lost
 in between.
 
