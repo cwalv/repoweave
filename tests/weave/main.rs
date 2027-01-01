@@ -12,6 +12,7 @@ mod branch_gate_test;
 mod branch_records_test;
 mod branch_rename_test;
 mod branch_set_history_test;
+#[cfg(any(unix, feature = "test-pause"))]
 mod brought_clone_test;
 mod case_equivalence_test;
 mod clone_json_test;
