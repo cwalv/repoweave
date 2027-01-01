@@ -1327,6 +1327,48 @@ mod tests {
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
+    fn what_a_killed_call_started_refuses_by_the_look_that_saw_it_though_it_has_ended_since() {
+        use crate::vcs::{refuse_interrupted, BusyBy, Vcs, VcsError, Why};
+        let dir = crate::tempdir().unwrap();
+        let init = crate::git::git_command_in_test()
+            .args(["init", "-q", "--initial-branch=main"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(init.status.success());
+        let mut leader = a_group_leader();
+        let start = super::Standpoint {
+            on: None,
+            tip: None,
+        };
+        let at = crate::vcs::CommitId::parse(&"0".repeat(40)).unwrap();
+        let intent = super::Intent::Detach { at };
+        let mut marker = super::Marker::new(crate::vcs::Operation::Advance, None, start, intent);
+        marker.holder = "pid 4294967295 host nowhere".to_owned();
+        marker.name_group(leader.id());
+        super::write_marker(&dir.path().join(".git"), &marker, false).unwrap();
+        let look = || {
+            let handle = crate::git::GitVcs.open(dir.path()).unwrap();
+            handle.view().unwrap()
+        };
+        let why = |seen| match refuse_interrupted(dir.path(), seen) {
+            Err(VcsError::Refused { refusal, .. }) => refusal.why,
+            other => panic!("{other:?}"),
+        };
+
+        let seen = look();
+        leader.kill().unwrap();
+        leader.wait().unwrap();
+
+        assert!(matches!(
+            why(seen),
+            Why::Busy(BusyBy::LeftRunning { process, .. }) if process == leader.id()
+        ));
+        assert!(matches!(why(look()), Why::Interrupted));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
     fn a_marker_naming_a_reused_group_reads_interrupted_not_busy() {
         let mut leader = a_group_leader();
         let dir = crate::tempdir().unwrap();

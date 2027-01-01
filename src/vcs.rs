@@ -154,16 +154,19 @@ pub fn recovers_keyless(interrupted: Operation, writing: Operation) -> bool {
     interrupted == Operation::BringUp || row(interrupted).is_some_and(|r| row(writing) == Some(r))
 }
 
-/// Refuse `Interrupted` where `seen`, the checkout at `dir`, holds an
-/// interrupted write.
+/// Refuse where `seen`, the checkout at `dir`, holds an interrupted write, and
+/// `Busy` where what that write started still ran: by the time the checkout is
+/// held it may have ended, and the write is an interrupted one.
 pub fn refuse_interrupted(dir: &Path, seen: CheckoutView) -> Result<(), VcsError> {
-    if seen.interrupted.is_none() {
-        return Ok(());
-    }
+    let why = match &seen.busy {
+        Some(Busy { by, .. }) if matches!(by, BusyBy::LeftRunning { .. }) => Why::Busy(by.clone()),
+        _ if seen.interrupted.is_some() => Why::Interrupted,
+        _ => return Ok(()),
+    };
     Err(VcsError::Refused {
         repo: dir.to_path_buf(),
         refusal: Box::new(Refusal {
-            why: Why::Interrupted,
+            why,
             now: Some(Now::Checkout(Box::new(seen))),
             effect: None,
         }),
