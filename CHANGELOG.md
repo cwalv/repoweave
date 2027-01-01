@@ -12,9 +12,22 @@ What a script or a colleague notices, one line each. The entries below say more.
 
 **All who push a project upgrade together.** A lock commit can now record that nobody can say who set a pin, and `rwv push` of an earlier release takes that record for a pin set by name.
 
-**Run `rwv doctor --migrate` once in each weave, from anywhere in it.** It adds what `rwv` last wrote to `.rwv-owned-digests`, in each project folder of the weave and of its workweaves. Until then every command that writes a project refuses there and names that command; nothing is lost by waiting. An earlier release refuses in a weave this one has migrated: to go back to it, delete that file in each of those folders. It is only `rwv`'s own record.
+**On the day, in this order**, once for the whole weave, however many workweaves it has:
 
-**Once after the upgrade:** type `rwv member pin <member> HEAD --commit` for each member you ever pinned with `rwv member pin` whose pin should follow its checkout again. Earlier releases recorded every such pin alike, so all of them count as set by name now.
+1. **End what runs and what is stopped, with 0.28.4.** Let the commands that run in the weave end, in every workweave, and end every stopped operation with its `--continue` or `rwv abort`. `rwv doctor` of 0.28.4, typed in the primary, lists the stopped ones of all workweaves as `op-stopped`. This release doesn't go on with one that 0.28.4 left: it refuses there and names the two ways, 0.28.4 itself or `rwv doctor --migrate`, which prints the line that discards it.
+2. **Upgrade `rwv` wherever that weave is worked in**: every person, agent and container that reaches it.
+3. **Run `rwv doctor --migrate` once, from anywhere in the weave.** It reaches the primary and every workweave, those in a folder of their own too: there is nothing to type in each, and no workweave has to be made anew. It adds what `rwv` last wrote to `.rwv-owned-digests`, in each project folder. Until then every command that writes refuses there and names that command, `rwv switch`, `rwv update`, `rwv push`, `rwv fetch` and `rwv restore-point` too; nothing is lost by waiting. A weave without such a file isn't refused; what the next paragraph says holds there from its first command that writes.
+4. **Let go the pins that should follow their checkouts again:** type `rwv member pin <member> HEAD --commit` for each member you ever pinned with `rwv member pin` and no longer mean to hold. Earlier releases recorded every such pin alike, so all of them count as set by name now.
+
+**0.28.4 and earlier write nothing in that weave any more.** `rwv doctor --migrate` puts a file `.rwv-op-lease` at the root of the primary and of each workweave, and each command of theirs that writes refuses over it. Only their `rwv doctor --fix` still runs: don't use it there. Their refusal prints a line with `abort --discard-unreadable-record`. Don't type it: it takes the file away, and the older `rwv` writes there again. Upgrade that `rwv` instead. This release puts a missing file back at its next command that writes, and says so.
+
+**To go back to 0.28.4**, end every stopped command and operation with this release. Then take `.rwv-op-lease` away at the root of the primary and of each workweave, and `.rwv-owned-digests` in each project folder there. At the primary's root, with the workweaves in `../.workweaves`:
+
+```
+find . ../.workweaves -maxdepth 6 \( -name .rwv-op-lease -o -name .rwv-owned-digests \) -delete
+```
+
+`rwv workweave list` shows where each workweave of a project is. Name the folder of one that lies elsewhere after `../.workweaves`, and leave `../.workweaves` out where there is none. Don't use this release there afterwards: its next command that writes lays the file again, and 0.28.4 is shut out once more. What is lost is `rwv`'s own record of what it last wrote: if you come back to this release, it takes every uncommitted generated file and pin for yours.
 
 **The gita integration is gone.** In a project whose `rwv.toml` has a table `[integrations.gita]`, on or off, each command refuses until `rwv doctor --migrate` has run, which takes the table out in a commit of its own; `rwv status` skips the project, says why and ends with 3. A script that runs `gita` in the weave uses `rwv each` and `rwv status`, or fills gita's list itself with `gita add`.
 
