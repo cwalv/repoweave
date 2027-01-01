@@ -129,6 +129,18 @@ const ALLOWLIST: &[Allowed] = &[
             log stays.",
     },
     Allowed {
+        file: "brought.rs",
+        pattern: "remove_file",
+        count: 1,
+        callers: &[],
+        justification: "Brought::beside: the .gitignore rwv itself put in a \
+            folder .rwv-brought-<pid>-<random>, where that process is gone, no \
+            open entry may lead a clone back there, and nothing else is in it \
+            but empty folders (files_below, asked right before, passes over \
+            that file only with the very text rwv wrote). remove_dir then \
+            takes the folders, which refuses one that isn't empty.",
+    },
+    Allowed {
         file: "writer/disk.rs",
         pattern: "remove_file",
         count: 2,
