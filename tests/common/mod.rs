@@ -12,6 +12,7 @@ pub mod json_schema;
 pub mod keyless;
 pub mod known_failures;
 pub mod pause;
+pub mod put_back;
 pub mod records;
 pub mod refusal_census;
 pub mod savepoint;

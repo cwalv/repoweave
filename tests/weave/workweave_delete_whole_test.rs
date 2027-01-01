@@ -4,6 +4,8 @@
 
 use crate::common;
 use crate::common::cli::{describe, run, succeed};
+#[cfg(all(unix, feature = "test-pause"))]
+use crate::common::put_back::{copy_tree, put_back};
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
@@ -92,24 +94,63 @@ impl Weave {
     }
 }
 
-/// What `held_before` comes to for each thing that a run of the writer does, until it
-/// answers that there is no such one.
+/// A weave with a copy of it from when it was made. Git has absolute paths in it, so it
+/// is of use only where it was made.
 #[cfg(all(unix, feature = "test-pause"))]
-fn at_each_effect<T: Send>(held_before: impl Fn(usize) -> Option<T> + Sync) -> Vec<T> {
-    const AT_ONCE: usize = 4;
-    let held_before = &held_before;
-    std::thread::scope(|scope| {
-        let each = |first: usize| {
+struct PutBack {
+    weave: Weave,
+    aside: tempfile::TempDir,
+}
+
+#[cfg(all(unix, feature = "test-pause"))]
+impl PutBack {
+    fn new(weave: Weave) -> Self {
+        let aside = common::tempdir().unwrap();
+        copy_tree(weave.outside(), &aside.path().join("as-made"));
+        Self { weave, aside }
+    }
+
+    fn as_made(&self) -> &Weave {
+        put_back(&self.aside.path().join("as-made"), self.weave.outside());
+        &self.weave
+    }
+}
+
+/// Weaves that are each made once and serve many rounds, one at a time.
+#[cfg(all(unix, feature = "test-pause"))]
+struct Rounds(Vec<PutBack>);
+
+#[cfg(all(unix, feature = "test-pause"))]
+impl Rounds {
+    fn in_weaves(made: impl Fn() -> Weave + Sync) -> Self {
+        const AT_ONCE: usize = 4;
+        let one = || PutBack::new(made());
+        Self(at_once([&one; AT_ONCE]))
+    }
+
+    /// What `held_before` comes to for each thing that a run of the writer does, until it
+    /// answers that there is no such one.
+    fn at_each_effect<T: Send>(
+        &self,
+        held_before: impl Fn(&Weave, usize) -> Option<T> + Sync,
+    ) -> Vec<T> {
+        let (held_before, weaves) = (&held_before, self.0.len());
+        let each = (1..).zip(&self.0).map(|(first, weave)| {
             move || -> Vec<T> {
-                let all = (first..).step_by(AT_ONCE);
-                all.map_while(held_before).collect()
+                let all = (first..).step_by(weaves);
+                all.map_while(|nth| held_before(weave.as_made(), nth))
+                    .collect()
             }
-        };
-        let runs = (1..=AT_ONCE).map(|first| scope.spawn(each(first)));
-        let runs: Vec<_> = runs.collect();
-        runs.into_iter()
-            .flat_map(|run| run.join().unwrap())
-            .collect()
+        });
+        at_once(each).into_iter().flatten().collect()
+    }
+}
+
+#[cfg(all(unix, feature = "test-pause"))]
+fn at_once<T: Send>(all: impl IntoIterator<Item = impl FnOnce() -> T + Send>) -> Vec<T> {
+    std::thread::scope(|scope| {
+        let runs: Vec<_> = all.into_iter().map(|one| scope.spawn(one)).collect();
+        runs.into_iter().map(|run| run.join().unwrap()).collect()
     })
 }
 
@@ -224,15 +265,18 @@ const WITH_ALL: [&str; 7] = [
 #[cfg(all(unix, feature = "test-pause"))]
 #[test]
 fn a_delete_killed_before_any_of_its_effects_is_taken_back_until_it_is_through() {
-    let mut went = at_each_effect(|nth| {
+    let rounds = Rounds::in_weaves(|| {
         let weave = Weave::with_what_is_nowhere_else();
         succeed(
             &["workweave", "create", "kid", "--target", "main"],
             &weave.seat(),
         );
+        weave
+    });
+    let mut went = rounds.at_each_effect(|weave, nth| {
         let before = of_a_person(&weave.seat());
         let tips = [APP, LIB, PROJECT].map(|repo| weave.tip_of(repo));
-        held(&WITH_ALL, weave.primary(), (&weave, nth))?.kill();
+        held(&WITH_ALL, weave.primary(), (weave, nth))?.kill();
         let goes_back = weave.says_it_goes_back();
 
         let told = describe(&succeed(&["lock"], weave.primary()));
@@ -301,7 +345,7 @@ fn a_delete_killed_before_any_of_its_effects_is_taken_back_until_it_is_through()
 #[cfg(all(unix, feature = "test-pause"))]
 #[test]
 fn a_retire_killed_in_its_removal_leaves_the_landing_done_and_the_workweave_whole() {
-    let went = at_each_effect(|nth| {
+    let rounds = Rounds::in_weaves(|| {
         let weave = Weave::new();
         std::fs::write(weave.at(APP).join("work.txt"), MINE).unwrap();
         common::git_in(weave.at(APP), &["add", "work.txt"]);
@@ -310,8 +354,11 @@ fn a_retire_killed_in_its_removal_leaves_the_landing_done_and_the_workweave_whol
         std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
         std::fs::write(exclude, ".env\n").unwrap();
         std::fs::write(weave.at(LIB).join(".env"), SECRET).unwrap();
+        weave
+    });
+    let went = rounds.at_each_effect(|weave, nth| {
         let before = of_a_person(&weave.at(LIB));
-        let killed = held(&["land", "--retire"], &weave.seat(), (&weave, nth))?.kill();
+        let killed = held(&["land", "--retire"], &weave.seat(), (weave, nth))?.kill();
         let has_landed = || weave.clone_of(APP).join("work.txt").exists();
         if !has_landed() {
             return Some(None);
@@ -379,12 +426,12 @@ fn a_retire_taken_back_by_a_command_in_the_workweave_names_a_line_for_anywhere()
 #[cfg(all(unix, feature = "test-pause"))]
 #[test]
 fn what_somebody_put_in_the_place_of_a_delete_cut_short_stays_beside_what_it_took() {
+    let rounds = Rounds::in_weaves(Weave::with_what_is_nowhere_else);
     for put in ["a folder", "a clone", "a branch", "a workweave", "a lock"] {
-        let ends = at_each_effect(|nth| {
-            let weave = Weave::with_what_is_nowhere_else();
+        let ends = rounds.at_each_effect(|weave, nth| {
             let before = of_a_person(&weave.seat());
             let tips = [APP, LIB, PROJECT].map(|repo| weave.tip_of(repo));
-            held(&WITH_ALL, weave.primary(), (&weave, nth))?.kill();
+            held(&WITH_ALL, weave.primary(), (weave, nth))?.kill();
             let goes_back = weave.says_it_goes_back();
             let at = weave.at(LIB);
             let clone = weave.clone_of(LIB);
@@ -487,14 +534,14 @@ fn what_somebody_put_in_the_place_of_a_delete_cut_short_stays_beside_what_it_too
 #[test]
 fn what_somebody_saves_while_a_delete_runs_is_never_lost() {
     let args = [&DELETE[..], &["--json"]].concat();
+    let rounds = Rounds::in_weaves(Weave::new);
     for (file, ends_with) in [
         (format!("{LIB}/README.md"), 1),
         (format!("{LIB}/since.txt"), 1),
         ("since.txt".to_owned(), 3),
     ] {
-        let ends = at_each_effect(|nth| {
-            let weave = Weave::new();
-            let held = held(&args, weave.primary(), (&weave, nth))?;
+        let ends = rounds.at_each_effect(|weave, nth| {
+            let held = held(&args, weave.primary(), (weave, nth))?;
             let at = weave.at(&file);
             let is_saved = std::fs::write(&at, MINE).is_ok();
             let out = held.release();
@@ -663,12 +710,15 @@ fn a_shell_that_stands_in_a_member_keeps_the_workweave_and_is_told_to_leave() {
 #[test]
 fn what_somebody_saves_while_a_retire_runs_stops_it_or_stays_where_the_checkout_was() {
     let file = format!("{LIB}/README.md");
-    let ends = at_each_effect(|nth| {
+    let rounds = Rounds::in_weaves(|| {
         let weave = Weave::new();
         std::fs::write(weave.at(APP).join("work.txt"), MINE).unwrap();
         common::git_in(weave.at(APP), &["add", "work.txt"]);
         common::git_in(weave.at(APP), &["commit", "-qm", "work"]);
-        let held = held(&["land", "--retire"], &weave.seat(), (&weave, 3 * nth - 2))?;
+        weave
+    });
+    let ends = rounds.at_each_effect(|weave, nth| {
+        let held = held(&["land", "--retire"], &weave.seat(), (weave, 3 * nth - 2))?;
         std::fs::create_dir_all(weave.at(LIB)).unwrap();
         std::fs::write(weave.at(&file), MINE).unwrap();
         let out = held.release();
@@ -717,14 +767,14 @@ fn what_somebody_saves_while_a_retire_runs_stops_it_or_stays_where_the_checkout_
 #[cfg(all(unix, feature = "test-pause"))]
 #[test]
 fn what_is_saved_in_a_checkout_that_lies_aside_is_left_and_the_exit_status_says_so() {
+    let rounds = Rounds::in_weaves(Weave::new);
     for args in [&["land", "--retire"][..], &DELETE] {
-        let ends = at_each_effect(|nth| {
-            let weave = Weave::new();
+        let ends = rounds.at_each_effect(|weave, nth| {
             let at = match args[0] {
                 "land" => weave.seat(),
                 _ => weave.primary().to_path_buf(),
             };
-            let held = held(args, &at, (&weave, nth))?;
+            let held = held(args, &at, (weave, nth))?;
             let container = std::fs::read_dir(weave.container()).unwrap();
             let mut asides = container.map(|entry| entry.unwrap().path().join("old"));
             let lies = asides.find(|old| old.exists());
