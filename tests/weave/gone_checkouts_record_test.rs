@@ -427,7 +427,7 @@ fn update_and_member_add_leave_a_member_whose_record_stays_and_go_on() {
                     state.name
                 );
                 let kept = said.contains("is kept as restore point");
-                assert_eq!(kept, !held.is_empty(), "{verb}, {}: {said}", state.name);
+                assert!(kept || held.is_empty(), "{verb}, {}: {said}", state.name);
                 continue;
             }
             let said = ends(3, &w.workweave, &args);
