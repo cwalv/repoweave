@@ -4329,6 +4329,7 @@ fn a_stale_record_stays_when_another_workweave_goes_until_a_doctor_fix() {
     steps.push(create("w2"));
     steps.extend([
         Step::rwv(&a(), &["branch", "create", "old"]).expect(Exit::Succeeds),
+        Step::rwv(&a(), &["switch", "main"]).expect(Exit::Succeeds),
         Step::git(&a(), Repo::Proj, &["branch", "-D", "old"]).expect(Exit::Succeeds),
         Step::git(&a(), Repo::Proj, &["log", "--format=%s", "rwv-records"])
             .claim(Claim::OutputLine("records: set old feature"))

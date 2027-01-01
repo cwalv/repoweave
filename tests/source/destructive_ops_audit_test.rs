@@ -333,16 +333,9 @@ const ALLOWLIST: &[Allowed] = &[
         pattern: "remove_dir_all",
         count: 1,
         callers: &[],
-        justification: "remove_tree_outlasting_child_handles, whose callers \
-            are: (1) delete_workweave: behind the \
-            dirty refusal unless --discard-uncommitted, and behind the \
-            detached-commits refusal unless the caller holds a \
-            DiscardUnlandedConsent — the token minted only from \
-            --discard-unlanded at CLI dispatch. \
-            Both list what is lost first. The branch deletions inside \
-            the same verb each additionally hold their own DestroyProof (R3); \
-            this entry covers the directory removal only. \
-            (2) delete_tree, whose callers are the writer's delete_gone and \
+        justification: "remove_tree_outlasting_child_handles, which each \
+            file with an entry of its own here calls for what that names, and \
+            delete_tree, whose callers are the writer's delete_gone and \
             delete_record: a clone, a checkout, a folder or a store's record \
             of a checkout whose folder is gone, in `going/` of a folder \
             .rwv-<entry>, and what a store has of a checkout there. \
@@ -364,17 +357,6 @@ const ALLOWLIST: &[Allowed] = &[
             nothing besides rwv's own part, and that part was judged not to \
             hold a change of the operator's: a file with one is left out \
             before.",
-    },
-    Allowed {
-        file: "workweave/removal.rs",
-        pattern: "symlink::remove(",
-        count: 1,
-        callers: &[],
-        justification: "take_checkout: unlinks a link standing in a checkout's \
-            place as its workweave goes, where the judge's verdict on that link \
-            is Named and the settling before the first write read it again. \
-            symlink::remove unlinks the link itself, never following it, so what \
-            it leads to stays; the report names where it led.",
     },
     Allowed {
         file: "member_removal.rs",
@@ -516,7 +498,7 @@ const ALLOWLIST: &[Allowed] = &[
         callers: &[
             ("remove_linked", 2),
             ("remove_linked_letting_go", 2),
-            ("keep_and_drop", 3),
+            ("keep_and_drop", 2),
         ],
         justification: "remove_checkout and its recover, under the bracket \
             in the store's shared state. NOTE the `--force`: git removes a \
@@ -530,23 +512,17 @@ const ALLOWLIST: &[Allowed] = &[
             first anything written since the keep-first restore point, path by \
             path, before deleting it. A repository nested in the checkout, \
             whose content no restore point keeps, refuses it while that \
-            holds what no remote has; only the callers of \
-            workweave::remove_linked_letting_go, (1) and (2) here, hand in \
-            the ones the operator was named and consented to lose. Every \
+            holds what no remote has; only (1) here hands in what each held \
+            as it was judged, by workweave::remove_linked_letting_go. Every \
             other caller reaches it through workweave::remove_linked, which \
             hands in none: (1) workweave::release_checkout, the \
             one release of a workweave's member checkout, from \
-            delete_workweave's member loop behind the dirty refusal unless \
-            --discard-uncommitted and the detached-commits refusal unless \
-            DiscardUnlandedConsent, after the tier-0 topology precondition, \
-            and from member_removal::Judged::take, where whose::judge found that \
-            nothing holds the checkout; \
-            (2) delete_workweave's project repo, behind the same refusals; \
-            (3) rwv \
+            member_removal::Judged::take, where whose::judge found that \
+            nothing holds the checkout; (2) rwv \
             abort's removal of a checkout the landing made \
             (sync::run_step, AbortStep::RemoveMade), only one the record \
             journals as made by this landing, holding no operation in \
-            progress, ignored file or uncommitted change; (4) \
+            progress, ignored file or uncommitted change; (3) \
             member_removal::release, for a linked checkout that stands at a \
             member's place in the primary, judged as in (1). \
             The fourth site is RegistrationRepair::DropGone, WITHOUT \
@@ -558,8 +534,7 @@ const ALLOWLIST: &[Allowed] = &[
             (materialize_member, for the slot it is about to fill, \
             remake_project_checkout, doctor's \
             repair of a stale-checkout-registration, \
-            `--forget-gone-workspace`, and the delete of a workweave, for a \
-            checkout whose folder is gone).",
+            and `--forget-gone-workspace`).",
     },
     Allowed {
         file: "git/linked.rs",

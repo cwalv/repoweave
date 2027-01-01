@@ -95,13 +95,6 @@ const SEAM: &[Trait] = &[
                 ),
             ),
             ("repositories_inside", Designed),
-            (
-                "work_in",
-                Extra(
-                    "whether anybody worked in one clone, asked of a clone that stands in a \
-                     checkout's place, which no walk of a folder comes by",
-                ),
-            ),
             ("logged", Designed),
             ("made_from", Designed),
             ("record_holds", Designed),

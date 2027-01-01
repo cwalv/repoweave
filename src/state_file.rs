@@ -126,7 +126,7 @@ impl StateFile {
             StateFile::OwnedDigests => crate::owned_state::OWNED_DIGESTS_FILE,
             StateFile::ActiveProject => crate::workspace::ACTIVE_PROJECT_FILE,
             StateFile::WorkweaveMarker => crate::workspace::WORKWEAVE_MARKER_FILE,
-            StateFile::DeleteJournal => ".rwv-deleting",
+            StateFile::DeleteJournal => crate::workweave::DELETING_FILE,
             StateFile::ProjectLock => crate::manifest::LockFile::FILE_NAME,
             StateFile::WorkweaveIndex => crate::workweave_index::INDEX_FILENAME,
             StateFile::OldPathWorkweaveIndex => crate::workweave_index::OLD_PATH_INDEX_FILENAME,

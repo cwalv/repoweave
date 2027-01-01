@@ -1354,6 +1354,9 @@ pub(crate) fn links_again(linked: &[PathBuf]) -> String {
     )
 }
 
+/// Where a delete of an earlier release was cut short.
+pub(crate) const DELETING_FILE: &str = ".rwv-deleting";
+
 const REPLACED: &str = ".rwv-replaced";
 
 /// Whether `at` has the name earlier releases gave a clone they moved aside.

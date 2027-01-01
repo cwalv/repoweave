@@ -39,7 +39,7 @@ use common::src_scan::{production_lines, SourceLine};
 /// Each sanctioned site: file, owning function, exact number of reads.
 const SANCTIONED: &[(&str, &str, usize)] = &[
     ("workspace.rs", "acquire_origin_dir", 1),
-    ("workweave/removal.rs", "empty_the_root", 1),
+    ("workweave/removal.rs", "step_out_of", 1),
 ];
 
 const NEEDLE: &str = "env::current_dir(";
