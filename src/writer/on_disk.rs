@@ -337,12 +337,14 @@ next = 0
         /// Where a checkout stood whose folder somebody removed, with what only the
         /// record leads to.
         pub(crate) const BY_HAND: &'static str = "by-hand";
-        const ONLY_THERE: &'static str = "only in the record";
+        pub(crate) const ONLY_THERE: &'static str = "only in the record";
 
-        /// One that only some tests make, in a root that goes. Its record has the name of
-        /// its folder.
-        pub(crate) const IN_A_ROOT: (&'static str, &'static str) =
-            ("in-root", "seat-of-its-own/github/one/in-root");
+        /// Two that only some tests make, in a root that goes, the second by hand. Their
+        /// records have the names of their folders.
+        pub(crate) const IN_A_ROOT: [(&'static str, &'static str); 2] = [
+            ("in-root", "seat-of-its-own/github/one/in-root"),
+            ("gone", "seat-of-its-own/github/one/gone"),
+        ];
 
         /// A checkout that goes, two whose folder is gone, and a branch no checkout
         /// is on.
@@ -380,7 +382,7 @@ next = 0
         fn lead_linked(&self) {
             let dir = crate::path_spelling::CanonicalPath::of(&self.dir).into_path_buf();
             let slashed = |at: PathBuf| at.display().to_string().replace('\\', "/");
-            for (name, at) in Self::LINKED.into_iter().chain([Self::IN_A_ROOT]) {
+            for (name, at) in Self::LINKED.into_iter().chain(Self::IN_A_ROOT) {
                 let record = dir.join("b/.git/worktrees").join(name);
                 if !record.is_dir() {
                     continue;

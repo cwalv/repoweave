@@ -4,9 +4,8 @@
 //! repository is taken away so too.
 
 use super::linked::Going;
-use super::snapshot::{folder_named, place_of, LookedAt, Snapshot};
+use super::snapshot::{folder_named, is_in, meet, place_of, LookedAt, Snapshot};
 use super::Between;
-use crate::path_spelling::CanonicalPath;
 use crate::vcs::{AllInIt, AtPlace, HeldBy, Linked, Look, StoreSeen};
 use crate::whose::change::{CheckoutAt, EntryAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
@@ -211,18 +210,12 @@ impl OfClone {
 
     /// Whether `at` is one of its folders, in one or around one.
     pub(super) fn meets(&self, at: &Path) -> bool {
-        let at = CanonicalPath::of(at);
-        self.places().any(|place| {
-            let place = CanonicalPath::of(place);
-            place.contains(&at) || at.contains(&place)
-        })
+        self.places().any(|place| meet(at, place))
     }
 
     /// Whether what stands at `at` goes along with it.
     pub(super) fn has(&self, at: &Path) -> bool {
-        let at = CanonicalPath::of(at);
-        self.places()
-            .any(|place| CanonicalPath::of(place).contains(&at))
+        self.places().any(|place| is_in(at, place))
     }
 }
 
@@ -270,7 +263,7 @@ pub(super) fn made(
         if !matches!(weave.clone_at(&at)?, AtPlace::Nothing) {
             return Ok(Err(format!("something stands at {}", to.display())));
         }
-        if CanonicalPath::of(&stands).contains(&CanonicalPath::of(to)) {
+        if is_in(to, &stands) {
             let (stands, to) = (stands.display(), to.display());
             return Ok(Err(format!("{to} lies in {stands} itself")));
         }

@@ -2211,11 +2211,12 @@ fn clash<C: LeadsTo>(
         }
     }
     for (n, change) in changes.iter().enumerate() {
-        let meets_it = |at: &Path| match change {
-            Change::Linked(it) => it.meets(at),
-            Change::Record(it) => it.meets(at),
-            _ => false,
+        let own = match change {
+            Change::Linked(it) => &it.sides.at.0,
+            Change::Record(it) => &it.at.0,
+            _ => continue,
         };
+        let meets_it = |at: &Path| snapshot::meet(at, own);
         let others = changes.iter().enumerate().filter(|(other, _)| *other != n);
         let mut meets = others.filter(|(_, other)| match other {
             Change::Ref(_) | Change::Clone(_) => false,

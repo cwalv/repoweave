@@ -4,7 +4,14 @@
 #[cfg(test)]
 pub(super) mod tests {
     use crate::plan::snapshot::Snapshot;
+    #[cfg(unix)]
+    use crate::plan::{
+        linked::{NewCheckout, On},
+        planned_after, Content,
+    };
     use crate::plan::{planned, Draft, FileAt, Plan, Planned};
+    #[cfg(unix)]
+    use crate::vcs::WriteBit;
     use crate::vcs::{CommitId, HeldBy};
     use crate::whose::change::{CheckoutAt, EntryAt, RootAt};
     use crate::workspace::WorkweaveMarker;
@@ -15,7 +22,20 @@ pub(super) mod tests {
     use std::path::PathBuf;
 
     const SIDE: &str = "github/one/in-root";
+    const GONE: &str = "github/one/gone";
     const CLONE: &str = "github/two/own";
+
+    /// Each with where it leads: past the root, into each thing that goes with it, and to
+    /// a folder around some.
+    #[cfg(unix)]
+    const LINKS: [(&str, &str); 6] = [
+        ("link", "../notes"),
+        ("into-checkout", "github/one/in-root/f"),
+        ("into-gone", "github/one/gone/f"),
+        ("into-clone", "github/two/own/ignored"),
+        ("into-folder", "copied/in/deep/out"),
+        ("around", "github/one"),
+    ];
 
     pub(in crate::writer) fn root(weave: &Weave) -> PathBuf {
         weave.dir.join("seat-of-its-own")
@@ -42,7 +62,8 @@ pub(super) mod tests {
         (dir, weave)
     }
 
-    /// A root with a marker, a checkout, a clone, a file, a link and two folders in it.
+    /// A root with a marker, a checkout, the place of one somebody removed, a clone, a
+    /// file, links and two folders in it.
     pub(in crate::writer) fn make(weave: &Weave) {
         let root = root(weave);
         for folder in ["scratch/in/deep", "copied/in/deep", "copied/empty"] {
@@ -52,14 +73,22 @@ pub(super) mod tests {
             std::fs::write(root.join(file), "ours").unwrap();
         }
         #[cfg(unix)]
-        std::os::unix::fs::symlink("../notes", root.join("link")).unwrap();
+        for (name, to) in LINKS {
+            std::os::unix::fs::symlink(to, root.join(name)).unwrap();
+        }
         let text = serde_json::to_vec(&weave.marker(&weave.dir)).unwrap();
         std::fs::write(marker(weave).path(), text).unwrap();
-        assert_eq!(Weave::IN_A_ROOT.1, format!("seat-of-its-own/{SIDE}"));
-        let side = root.join(SIDE);
-        let args = ["worktree", "add", "-q", "-b", Weave::IN_A_ROOT.0];
-        let to = [side.to_str().unwrap(), "refs/x/two"];
-        git(&weave.dir.join("b"), &[&args[..], &to].concat());
+        for ((branch, at), name) in Weave::IN_A_ROOT.into_iter().zip([SIDE, GONE]) {
+            assert_eq!(at, format!("seat-of-its-own/{name}"));
+            let side = root.join(name);
+            let args = ["worktree", "add", "-q", "-b", branch];
+            let to = [side.to_str().unwrap(), "refs/x/two"];
+            git(&weave.dir.join("b"), &[&args[..], &to].concat());
+        }
+        let gone = root.join(GONE);
+        std::fs::write(gone.join("staged"), Weave::ONLY_THERE).unwrap();
+        git(&gone, &["add", "staged"]);
+        std::fs::remove_dir_all(gone).unwrap();
         let own = root.join(CLONE);
         std::fs::create_dir_all(&own).unwrap();
         git(&own, &["init", "-q", "--template="]);
@@ -75,13 +104,19 @@ pub(super) mod tests {
         let none = BTreeSet::new();
         let side = now.checkout_that_goes(&at(SIDE), &weave.store("b"), &none);
         draft.takes_checkout_away(side.unwrap());
-        draft.moves(weave.branch("b", Weave::IN_A_ROOT.0), None);
+        let gone = now.record_that_goes(&at(GONE), &weave.store("b"));
+        draft.takes_record_away(gone.unwrap());
+        for (branch, _) in Weave::IN_A_ROOT {
+            draft.moves(weave.branch("b", branch), None);
+        }
         let own = now.clone_that_goes(&at(CLONE), &none, &[]);
         draft.takes_whole_away(own.unwrap());
         draft.writes(marker(weave), None);
         draft.writes(FileAt::AtRoot(named(weave, "plain")), None);
         #[cfg(unix)]
-        draft.writes(FileAt::AtRoot(named(weave, "link")), None);
+        for (name, _) in LINKS {
+            draft.writes(FileAt::AtRoot(named(weave, name)), None);
+        }
         for (name, held_by) in [
             ("scratch", HeldBy::Repositories),
             ("copied", HeldBy::AnythingInIt),
@@ -168,7 +203,7 @@ pub(super) mod tests {
         let undo = undo.unwrap();
         let left: Vec<_> = undo.left().iter().map(|left| &left.why).collect();
         let for_good = left.iter().filter(|why| why.contains("for good"));
-        assert_eq!((left.len(), for_good.count()), (5, 4), "{left:?}");
+        assert_eq!((left.len(), for_good.count()), (6, 4), "{left:?}");
         assert!(left.iter().any(|why| why.contains("git doesn't have")));
         let went = weave.writer().write(&undo, &weave.typed("undo"));
         went.this.unwrap().unwrap();
@@ -177,10 +212,76 @@ pub(super) mod tests {
         assert_eq!(on, "in-root");
         assert!(marker(&weave).path().is_file());
         #[cfg(unix)]
-        assert!(root.join("link").is_symlink());
+        for (name, to) in LINKS {
+            let leads = std::fs::read_link(root.join(name)).unwrap();
+            assert_eq!(leads, PathBuf::from(to), "{name}");
+        }
         let gone = [CLONE, "scratch", "copied", "dump", "plain"];
         assert!(!gone.into_iter().any(|name| root.join(name).exists()));
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_in_what_comes_or_goes_is_refused_beside_it_by_whichever_way_it_is_named() {
+        let (_dir, weave) = ready();
+        let now = weave.writer().snapshot();
+        for name in [
+            "github/one/in-root/f",
+            "around/in-root/f",
+            "github/one/gone/f",
+            "around/gone/f",
+            "github/one/new/f",
+            "around/new/f",
+            "github/two/own/ignored",
+            "copied/in/deep/out",
+        ] {
+            let planned = planned(&now, &|_, mut draft: Draft<CommitId>| {
+                takes_all(&weave, &now, &mut draft);
+                draft.makes_checkout(NewCheckout {
+                    at: CheckoutAt(root(&weave).join("github/one/new")),
+                    on: On::None(weave.store("b"), weave.commit("b", "one")),
+                    bit: WriteBit::Writable,
+                    submodules: false,
+                });
+                let text = crate::writer::on_disk::sample::text("new");
+                draft.writes(FileAt::AtRoot(named(&weave, name)), text);
+                Ok(Planned::Plan(draft))
+            });
+            let Planned::Refused(why) = planned.unwrap() else {
+                panic!("{name}");
+            };
+            let goes_with_it = ["made or taken away whole", "goes with the other's folder"];
+            let is_named = goes_with_it.iter().any(|said| why.contains(said));
+            assert!(is_named && why.contains(name), "{name}: {why}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_a_link_says_is_known_after_a_plan_that_changes_what_it_leads_into() {
+        let (_dir, weave) = ready();
+        let now = weave.writer().snapshot();
+        let first = weave.plan(|draft| {
+            let at = CheckoutAt(root(&weave).join(SIDE));
+            let none = BTreeSet::new();
+            let side = now.checkout_that_goes(&at, &weave.store("b"), &none);
+            draft.takes_checkout_away(side.unwrap());
+            let own = CheckoutAt(root(&weave).join(CLONE));
+            let own = now.clone_that_goes(&own, &none, &[]);
+            draft.takes_whole_away(own.unwrap());
+            let gone = CheckoutAt(root(&weave).join(GONE));
+            let gone = now.record_that_goes(&gone, &weave.store("b"));
+            draft.takes_record_away(gone.unwrap());
+        });
+        let after = planned_after(&now.after(&first), &|now, draft: Draft<CommitId>| {
+            for (name, to) in LINKS {
+                let says = now.content_of(&FileAt::AtRoot(named(&weave, name)))?;
+                assert_eq!(says, Some(Content::Link(to.into())), "{name}");
+            }
+            Ok(Planned::Plan(draft))
+        });
+        assert!(matches!(after, Ok(Planned::Plan(_))), "{:?}", after.err());
     }
 
     #[test]

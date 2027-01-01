@@ -3,12 +3,11 @@
 
 use super::snapshot::{checkout_named, folder_named, Snapshot};
 use super::Left;
-use crate::path_spelling::CanonicalPath;
 use crate::vcs::{AtCheckout, GoneRecord};
 use crate::whose::change::{CheckoutAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// A record as it was when [`Snapshot::record_that_goes`] was asked.
 #[derive(Debug, Clone)]
@@ -36,12 +35,6 @@ impl OfRecord {
     pub(crate) fn said(&self) -> (String, String) {
         let was = "the record of a checkout whose folder is gone";
         (was.to_owned(), "nothing".to_owned())
-    }
-
-    /// Whether `at` is where the checkout stood, in it or around it.
-    pub(super) fn meets(&self, at: &Path) -> bool {
-        let (at, own) = (CanonicalPath::of(at), CanonicalPath::of(&self.at.0));
-        own.contains(&at) || at.contains(&own)
     }
 }
 

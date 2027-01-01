@@ -246,7 +246,7 @@ pub struct Snapshot<'w> {
     /// until they are written.
     clones_by_plan: Vec<OfClone>,
     /// The checkouts that they make or take away, as those.
-    linked_by_plan: Vec<CanonicalPath>,
+    linked_by_plan: Vec<PathBuf>,
     to_make: Vec<NewCommit>,
 }
 
@@ -328,6 +328,17 @@ pub(super) fn place_of(at: &Path) -> PathBuf {
         (Some(folder), Some(name)) => CanonicalPath::of(folder).as_path().join(name),
         _ => at.to_path_buf(),
     }
+}
+
+/// Whether `at` stands in `folder` or is it. A link is where it stands itself,
+/// wherever it leads.
+pub(super) fn is_in(at: &Path, folder: &Path) -> bool {
+    place_of(at).strip_prefix(place_of(folder)).is_ok()
+}
+
+/// Whether one of the two is in the other.
+pub(super) fn meet(one: &Path, other: &Path) -> bool {
+    is_in(one, other) || is_in(other, one)
 }
 
 /// What was asked for by the time this was had. A look at the disk that is given
@@ -925,10 +936,9 @@ impl<'w> Snapshot<'w> {
     }
 
     fn goes_with(&self, at: &Path) -> Option<WhyUnread> {
-        let place = CanonicalPath::of(at);
         let why = if self.clones_by_plan.iter().any(|it| it.has(at)) {
             "a plan before this one changes the clone it's in"
-        } else if self.linked_by_plan.iter().any(|own| own.contains(&place)) {
+        } else if self.linked_by_plan.iter().any(|own| is_in(at, own)) {
             "a plan before this one makes the checkout it's in, or takes it away"
         } else {
             return None;
@@ -1069,8 +1079,8 @@ impl<'w> Snapshot<'w> {
                     read.parts.read(it.sides.at.clone(), part);
                 }
                 Change::Clone(it) => after.clones_by_plan.push(it.clone()),
-                Change::Linked(it) => after.linked_by_plan.push(CanonicalPath::of(&it.sides.at.0)),
-                Change::Record(it) => after.linked_by_plan.push(CanonicalPath::of(&it.at.0)),
+                Change::Linked(it) => after.linked_by_plan.push(it.sides.at.0.clone()),
+                Change::Record(it) => after.linked_by_plan.push(it.at.0.clone()),
                 Change::Bits(_) => {}
             }
             after.by_plan.insert(change.thing());

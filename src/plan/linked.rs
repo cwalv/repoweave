@@ -5,14 +5,13 @@ use super::clones::{missing_above, Goes};
 use super::snapshot::{checkout_named, folder_named, place_of, Snapshot};
 use super::{Between, Commit, HeadAt, Left};
 use crate::git::store_path_in;
-use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
     AllInIt, AtCheckout, CheckoutSeen, CommitId, OnCommit, Untouched, VcsError, Which, WriteBit,
 };
 use crate::whose::change::{BranchAt, CheckoutAt, RefAt, StoreAt, Thing};
 use crate::whose::facts::{Folder, Stands, Unread};
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// What a checkout comes to be on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -210,12 +209,6 @@ impl OfLinked {
             }
         };
         (side(&self.sides.from), side(&self.sides.to))
-    }
-
-    /// Whether `at` is in it or around it.
-    pub(super) fn meets(&self, at: &Path) -> bool {
-        let (at, own) = (CanonicalPath::of(at), CanonicalPath::of(&self.sides.at.0));
-        own.contains(&at) || at.contains(&own)
     }
 }
 
