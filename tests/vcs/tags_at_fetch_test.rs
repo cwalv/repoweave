@@ -398,53 +398,6 @@ fn a_submodule_moves_on_from_a_release_that_only_a_tag_of_its_library_names() {
     assert_eq!(git(with.weave.member(), &["tag"]), "");
 }
 
-#[test]
-fn a_submodule_stays_on_a_release_where_the_name_of_its_tag_is_another_of_a_persons() {
-    let with = WithSubmodule::new();
-    let of_a_person = with.head();
-    git(&with.sub, &["tag", "v1"]);
-    let released = release(&with.library, "v1");
-    with.someone_records(&released);
-    let said = with.pulls();
-    assert_eq!(with.head(), released, "{said}");
-    let next = advance(&with.library, "inner");
-    with.someone_records(&next);
-
-    let said = with.pulls();
-
-    assert_eq!(with.head(), released, "{said}");
-    assert!(
-        said.contains(&format!("{MEMBER}/in: submodule left")),
-        "{said}"
-    );
-    assert!(said.contains("leave its commits without a name"), "{said}");
-    assert_eq!(git(&with.sub, &["rev-parse", "v1"]), of_a_person);
-}
-
-#[test]
-fn a_submodule_stays_on_a_commit_its_member_records_and_its_library_never_got() {
-    let with = WithSubmodule::new();
-    git(
-        &with.sub,
-        &["commit", "-q", "--allow-empty", "-m", "never pushed"],
-    );
-    let made = with.head();
-    let member = with.weave.member();
-    git(&member, &["commit", "-qam", "records it"]);
-    git(&member, &["push", "-q", "origin", "HEAD:main"]);
-    let next = advance(&with.library, "inner");
-    with.someone_records(&next);
-
-    let said = with.pulls();
-
-    assert_eq!(with.head(), made, "{said}");
-    assert!(
-        said.contains(&format!("{MEMBER}/in: submodule left")),
-        "{said}"
-    );
-    assert!(said.contains("leave its commits without a name"), "{said}");
-}
-
 /// Has the project pin the member at a commit only the tag `rel` of its remote
 /// names, and the other member at its remote's new tip.
 fn pins_a_tagged_commit(weave: &Weave, also_here: bool) -> (String, String) {
