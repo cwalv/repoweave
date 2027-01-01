@@ -3,7 +3,7 @@
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::*;
-    use crate::plan::back::Back;
+    use crate::plan::led_back::Back;
     use crate::plan::operation::tests::operation;
     use crate::plan::Planned;
     use crate::writer::stopped::tests::{git_ends, Op, Stopped};
@@ -37,7 +37,7 @@ pub(super) mod tests {
                     let keeps = crate::git::kept_texts();
                     let operation = operation(weave, stage.target(Op::Pick));
                     let handed = stage.handed_over(weave);
-                    let back = draft.takes_back(asking, keeps, &operation, &handed)?;
+                    let back = draft.leads_back(asking, keeps, &operation, &handed)?;
                     assert_eq!(back, Back::Whole);
                 }
                 Ok(Planned::Plan(draft))

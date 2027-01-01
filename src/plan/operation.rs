@@ -323,7 +323,7 @@ impl<C: LeadsTo> Draft<C> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::plan::back::Back;
+    use crate::plan::led_back::Back;
     use crate::plan::{planned, Plan, Planned};
     use crate::writer::afterwards::{After, Did};
     use crate::writer::effects::SeesEach;
@@ -414,7 +414,7 @@ pub(crate) mod tests {
                 let keeps = crate::git::kept_texts();
                 whole.set(true);
                 for it in &operation.handed_over {
-                    let back = draft.takes_back(asking, keeps, &operation, it)?;
+                    let back = draft.leads_back(asking, keeps, &operation, it)?;
                     whole.set(whole.get() && back == Back::Whole);
                 }
                 if whole.get() {

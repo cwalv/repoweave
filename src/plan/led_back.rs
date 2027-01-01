@@ -27,7 +27,7 @@ impl<C: LeadsTo> Draft<C> {
     /// Have the branch that was handed over at its first tip again and its checkout on
     /// it, with nothing stopped, and with the files and the index of whatever bringing
     /// the target to it writes. All that stands there is kept first.
-    pub fn takes_back(
+    pub fn leads_back(
         &mut self,
         asking: &Snapshot<'_>,
         keeps: &dyn KeepsTexts,

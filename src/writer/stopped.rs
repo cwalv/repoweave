@@ -76,7 +76,7 @@ impl Run<'_, '_> {
 #[cfg(unix)]
 #[cfg(test)]
 pub(crate) mod tests {
-    use crate::plan::back::Back;
+    use crate::plan::led_back::Back;
     use crate::plan::operation::tests::operation;
     use crate::plan::operation::HandedOver;
     use crate::plan::{Draft, HeadAt, Plan, Planned};
@@ -260,7 +260,7 @@ pub(crate) mod tests {
             let planned = crate::plan::planned(&writer.snapshot(), &|asking, mut draft| {
                 let keeps = crate::git::kept_texts();
                 let operation = operation(weave, self.target(op));
-                let led = draft.takes_back(asking, keeps, &operation, &self.handed_over(weave))?;
+                let led = draft.leads_back(asking, keeps, &operation, &self.handed_over(weave))?;
                 back.set(Some(led));
                 Ok(Planned::Plan(draft))
             });
