@@ -4,6 +4,7 @@
 use crate::common;
 use common::cli::{describe, succeed};
 use common::{git_in, PushWorkspace};
+use repoweave::diagnosis::State;
 use repoweave::symlink::{self, LinkTarget};
 use std::path::{Path, PathBuf};
 
@@ -155,4 +156,37 @@ fn whatever_is_linked_stops_no_migration() {
     let said = describe(&migrated);
     assert!(said.contains("[migrated] digests-format"), "{said}");
     weave.goes_on();
+}
+
+/// As over any other file of theirs that isn't committed as it stands.
+#[test]
+fn what_a_person_changed_in_a_linked_file_stops_a_delete_and_a_switch() {
+    let weave = Weave::new();
+    weave.lists_them();
+    weave.goes(&["integration", "set-enabled", "static-files", "true"]);
+    let seat = weave.root().with_file_name(".workweaves").join("proj--w");
+    let linked = seat.join("projects/proj/own-file");
+    let edits = || std::fs::write(&linked, "a person's\n").unwrap();
+    let deletes = || std::fs::remove_file(&linked).unwrap();
+    for changes in [&edits as &dyn Fn(), &deletes] {
+        weave.goes(&["workweave", "create", "w"]);
+        changes();
+        let line = ["workweave", "delete", "w"];
+        let said = common::cli::refused(&common::cli::run(&line, weave.root()), State::EditsDirty);
+        assert!(said.contains("own-file"), "{said}");
+        let stands = std::fs::read_to_string(&linked).ok();
+        assert!(stands.is_none_or(|text| text == "a person's\n"), "{said}");
+        succeed(
+            &[&line[..], &["--discard-uncommitted"]].concat(),
+            weave.root(),
+        );
+    }
+    weave.goes(&["branch", "create", "feat"]);
+    let linked = weave.project().join("own-file");
+    std::fs::write(&linked, "of feat\n").unwrap();
+    git_in(weave.project(), &["commit", "-qam", "of feat"]);
+    std::fs::write(&linked, "a person's\n").unwrap();
+    let out = common::cli::run(&["switch", "main"], weave.root());
+    common::cli::refused(&out, State::EditsDirty);
+    assert_eq!(std::fs::read_to_string(&linked).unwrap(), "a person's\n");
 }

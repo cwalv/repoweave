@@ -372,15 +372,11 @@ impl<'a> ProjectFiles<'a> {
         manifest: &Manifest,
         instead: Option<&Path>,
     ) -> BTreeMap<String, SurfacedSource> {
-        let files = self.in_context(integration, manifest, instead, |ctx| {
+        self.in_context(integration, manifest, instead, |ctx| {
             let integration = &self.integrations[integration];
             let generated = integration.generated_files(ctx).into_iter();
-            let files = generated.chain(integration.managed_files(ctx));
-            files.collect::<Vec<_>>()
-        });
-        let files = files.into_iter();
-        let files = files.filter(|file| file.author() == SurfacedAuthor::Integration);
-        files.map(SurfacedFile::into_parts).collect()
+            no_persons(generated.chain(integration.managed_files(ctx)))
+        })
     }
 
     /// The files the integrations' tools write whole, each with the integration.
@@ -806,9 +802,9 @@ impl<'a> ProjectFiles<'a> {
                 Integration::WasOn | Integration::GoesOnInThisRun => self.will_be,
             };
             let generated = self.in_context(n, manifest, None, |ctx| {
-                names(self.integrations[n].generated_files(ctx))
+                no_persons(self.integrations[n].generated_files(ctx))
             });
-            generated.contains(path).then_some(state)
+            generated.contains_key(path).then_some(state)
         })
     }
 
@@ -952,12 +948,9 @@ impl<'a> ProjectFiles<'a> {
         let mut generated = BTreeMap::new();
         for (n, integration) in self.integrations.iter().enumerate() {
             if self.integration_state(n).is_some() {
-                let files = self.in_context(n, self.will_be, None, |ctx| {
-                    integration.generated_files(ctx)
-                });
-                let files = files.into_iter();
-                let files = files.filter(|file| file.author() == SurfacedAuthor::Integration);
-                generated.extend(files.map(SurfacedFile::into_parts));
+                generated.extend(self.in_context(n, self.will_be, None, |ctx| {
+                    no_persons(integration.generated_files(ctx))
+                }));
             }
         }
         generated
@@ -1068,6 +1061,13 @@ impl<'a> ProjectFiles<'a> {
 fn config_of(manifest: &Manifest, integration: &dyn integration::Integration) -> IntegrationConfig {
     let configs = &manifest.integrations;
     configs.get(integration.name()).cloned().unwrap_or_default()
+}
+
+/// `files` but for those that an integration only links.
+fn no_persons(files: impl IntoIterator<Item = SurfacedFile>) -> BTreeMap<String, SurfacedSource> {
+    let files = files.into_iter();
+    let files = files.filter(|file| file.author() == SurfacedAuthor::Integration);
+    files.map(SurfacedFile::into_parts).collect()
 }
 
 fn names(files: Vec<SurfacedFile>) -> BTreeSet<String> {
