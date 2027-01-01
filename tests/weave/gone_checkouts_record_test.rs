@@ -421,6 +421,13 @@ fn update_and_member_add_leave_a_member_whose_record_stays_and_go_on() {
                     assert!(refs.contains(id.as_str()), "{}: {id}: {said}", state.name);
                 }
                 assert!(gone.join(".git").is_file(), "{}: {said}", state.name);
+                assert!(
+                    !said.contains("left as it stands"),
+                    "{}: {said}",
+                    state.name
+                );
+                let kept = said.contains("is kept as restore point");
+                assert_eq!(kept, !held.is_empty(), "{verb}, {}: {said}", state.name);
                 continue;
             }
             let said = ends(3, &w.workweave, &args);
