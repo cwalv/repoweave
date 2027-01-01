@@ -333,7 +333,8 @@ fn nothing_is_written_where_a_git_of_a_killed_pull_still_runs() {
         assert!(case.contains(&names_it), "{names_it}\n{case}");
         assert_eq!(stands, stood, "{case}");
         let mut again = ran(&weave.at, args);
-        while describe(&again).contains("still runs there") {
+        // While that git goes through its last steps, a branch may move under a look.
+        while describe(&again).contains("run this again") {
             assert!(std::time::Instant::now() < until, "{}", describe(&again));
             again = ran(&weave.at, args);
         }
