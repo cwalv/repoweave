@@ -140,7 +140,7 @@ pub(super) mod tests {
         let org = weave.dir.join("projects/org");
         assert_eq!(
             org.exists(),
-            place.starts_with(&org) && way == Way::On,
+            place.parent() == Some(&*org) && way == Way::On,
             "{at}"
         );
         let mut lies = weave.left_by_rwv();
