@@ -24,6 +24,7 @@
 //! enumerates callers instead of naming a type gate also carries the
 //! measured caller count, repo-wide, in `callers`.
 
+use crate::common::src_scan::is_test_file;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -1264,7 +1265,7 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
         let path = entry.path();
         if path.is_dir() {
             rust_files(&path, out);
-        } else if path.extension().is_some_and(|e| e == "rs") {
+        } else if path.extension().is_some_and(|e| e == "rs") && !is_test_file(&path) {
             out.push(path);
         }
     }
@@ -1306,7 +1307,8 @@ fn next_item_opens_a_module_body(rest: &[&str]) -> bool {
 /// fixtures legitimately run `git checkout` / `git branch -D` to build the
 /// states the product code is asserted against. Counting them would force
 /// every fixture into the allowlist alongside the sites it exists to test,
-/// which is noise in exactly the place this file is trying to keep sharp.
+/// which is noise in exactly the place this file is trying to keep sharp. A
+/// file a `#[cfg(test)] mod <name>;` declaration names is not read at all.
 ///
 /// The exclusion relies on the convention this crate follows everywhere: a
 /// `#[cfg(test)] mod` body is the last item in its file, so scanning stops
@@ -1513,6 +1515,19 @@ fn enumerated_wrapper_callers_match_audited_counts() {
         "destructive-wrapper callers drifted from the audited justifications:\n  {}\n",
         problems.join("\n  ")
     );
+}
+
+#[test]
+fn a_file_is_left_out_only_where_a_gated_declaration_names_it() {
+    let mut read = Vec::new();
+    rust_files(&src_dir(), &mut read);
+    let reads = |file: &str| read.contains(&src_dir().join(file));
+    assert!(reads("vcs.rs") && reads("vcs/advice.rs"));
+    assert!(
+        !reads("vcs/testing.rs"),
+        "`vcs.rs` gates it as a test module"
+    );
+    assert!(reads("feature_sync/one_plan/screen.rs") && !reads("feature_sync/one_plan/tests.rs"));
 }
 
 /// Both passes read `src/vcs.rs` below the `mod <name>;` it gates its stub

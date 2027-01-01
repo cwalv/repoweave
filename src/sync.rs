@@ -1501,7 +1501,7 @@ pub(crate) fn compose_merge(
     Ok(true)
 }
 
-fn merge_message(onto: &CommitId) -> String {
+pub(crate) fn merge_message(onto: &CommitId) -> String {
     format!("Merge {} into this branch", onto.short())
 }
 

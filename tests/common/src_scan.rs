@@ -4,7 +4,7 @@
 //! claims to pin, and drifts with it silently. These helpers hand a test the
 //! production lines of `src/` — comment lines dropped, `#[cfg(test)]`-gated
 //! items skipped by brace depth so a fixture quoting a forbidden shape is not
-//! read as a live use.
+//! read as a live use. A file that is such an item as a whole is left out too.
 //!
 //! Residue, for anyone extending this: the comment filter is line-leading
 //! `//` only. A `/* … */` block and a trailing `// …` after code are both
@@ -47,6 +47,9 @@ pub fn production_lines() -> Vec<SourceLine> {
             .expect("walked path is under src/")
             .to_string_lossy()
             .replace('\\', "/");
+        if is_test_file(file) {
+            continue;
+        }
         let text = std::fs::read_to_string(file).expect("read source file");
         scan(&rel, &text, &mut out);
     }
@@ -71,6 +74,14 @@ pub fn test_region_lines() -> Vec<SourceLine> {
         let text = std::fs::read_to_string(file).expect("read source file");
         let lines: Vec<&str> = text.lines().collect();
         let mut i = 0;
+        if is_test_file(file) {
+            out.extend(lines.iter().enumerate().map(|(n, line)| SourceLine {
+                file: rel.clone(),
+                line: n + 1,
+                text: (*line).to_string(),
+            }));
+            continue;
+        }
         while i < lines.len() {
             let trimmed = lines[i].trim_start();
             if trimmed.starts_with("#[cfg(test)]") || trimmed.starts_with("#[cfg(all(test,") {
@@ -87,6 +98,33 @@ pub fn test_region_lines() -> Vec<SourceLine> {
         }
     }
     out
+}
+
+/// Whether `file` is a test module as a whole: its parent module declares it as
+/// `#[cfg(test)] mod <name>;`, or is such a file itself.
+pub fn is_test_file(file: &Path) -> bool {
+    let dir = file.parent().expect("a source file is in a directory");
+    let name = file.file_stem().unwrap().to_string_lossy();
+    let declared = [format!("mod {name};"), format!("pub(crate) mod {name};")];
+    let parents = [
+        dir.with_extension("rs"),
+        dir.join("mod.rs"),
+        dir.join("lib.rs"),
+    ];
+    parents
+        .iter()
+        .filter(|parent| *parent != file)
+        .any(|parent| {
+            let Ok(text) = std::fs::read_to_string(parent) else {
+                return false;
+            };
+            let lines: Vec<&str> = text.lines().map(str::trim).collect();
+            let declares = |line: &str| declared.iter().any(|declared| declared == line);
+            lines
+                .windows(2)
+                .any(|pair| pair[0] == "#[cfg(test)]" && declares(pair[1]))
+                || lines.iter().any(|line| declares(line)) && is_test_file(parent)
+        })
 }
 
 fn collect_rust_files(dir: &Path, out: &mut Vec<PathBuf>) {

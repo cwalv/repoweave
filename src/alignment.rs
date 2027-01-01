@@ -362,6 +362,35 @@ pub(crate) fn state_to_be(
     Ok(Some((path, bytes)))
 }
 
+/// The state file as [`record_took_in`] would leave it, for a plan to write.
+pub(crate) fn with_took_in(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+    branch: &str,
+    tips: BTreeMap<String, crate::vcs::CommitId>,
+) -> anyhow::Result<Option<(crate::state_file::OwnFile, Vec<u8>)>> {
+    state_with(vcs, views, project_dir, |state| {
+        let took_in = state.took_in.entry(branch.to_owned()).or_default();
+        took_in.extend(tips);
+    })
+}
+
+pub(crate) fn state_with(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+    change: impl FnOnce(&mut WorkspaceState),
+) -> anyhow::Result<Option<(crate::state_file::OwnFile, Vec<u8>)>> {
+    let StateReading { mut state, corrupt } = read_state(vcs, views, project_dir)?;
+    if corrupt.is_some() {
+        return Ok(None);
+    }
+    change(&mut state);
+    let to_be = state_to_be(vcs, views, project_dir, &state)?;
+    Ok(to_be.and_then(|(path, text)| Some((path.only_rwv_writes()?, text))))
+}
+
 /// Record `tips` as the commits each member of `branch` last took in from
 /// the branch it lands on, keeping what is recorded for other members. A
 /// state file that reads as absent is left as it is.

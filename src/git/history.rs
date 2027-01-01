@@ -764,7 +764,7 @@ impl<'a> Objects<'a> {
     }
 }
 
-fn output_in(dir: &Path, args: &[&str], input: &[u8]) -> Result<Output, VcsError> {
+pub(super) fn output_in(dir: &Path, args: &[&str], input: &[u8]) -> Result<Output, VcsError> {
     let mut command = git_command();
     command
         .args(Argv::from(args.iter().copied()))
@@ -787,6 +787,23 @@ fn output_in(dir: &Path, args: &[&str], input: &[u8]) -> Result<Output, VcsError
         written.map_err(|e| VcsError::io(format!("failed to feed git {args:?}"), e))?;
     }
     Ok(output)
+}
+
+/// The commits that only the log of where `checkout` stood names: no ref leads to them,
+/// nor does the log of a branch.
+pub(crate) fn only_logged(checkout: &Path) -> Result<Vec<CommitId>, VcsError> {
+    let logged = |of: &str| {
+        let args = ["log", "-g", "--no-show-signature", "--format=%H", of, "--"];
+        super::GitVcs::run(args, checkout)
+    };
+    let (here, on_branches) = (logged("HEAD")?, logged("--branches")?);
+    let args = ["rev-list", "--ignore-missing", "--stdin"];
+    let asks = format!("{here}--not\n--all\n{on_branches}");
+    let only = super::GitVcs::run_with_stdin(args, checkout, asks.as_bytes())?;
+    only.lines()
+        .map(CommitId::parse)
+        .collect::<Result<_, _>>()
+        .map_err(|e| failed(&args, checkout, format!("{e:#}")))
 }
 
 #[cfg(test)]

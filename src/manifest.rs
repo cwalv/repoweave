@@ -2698,7 +2698,7 @@ pub struct LockEntry {
 /// `deny_unknown_fields` here and on [`LockEntry`]: every field is derived
 /// from the members, so a binary that does not know one can neither keep it
 /// current nor drop it without loss, and refuses the lock instead.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LockFile {
     pub(crate) repositories: BTreeMap<RepoPath, LockEntry>,

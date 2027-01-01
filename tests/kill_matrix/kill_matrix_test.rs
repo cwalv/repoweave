@@ -3641,6 +3641,13 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "as drift-read.",
     },
     Row {
+        point: "dropped-judged",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "passed only by the sync that plans every repo at once, which no verb runs yet.",
+    },
+    Row {
         point: "durable-file-created",
         cells: &[("sync_taken_landed", Start), ("sync_linear_dropping", Start), ("land_linear_leaving_a_child", Start), ("sync_left_child_following", Start), ("sync_left_child_carrying", Start), ("workweave_delete", Start), ("member_remove_deleting", Start), ("adopt", Start), ("cherry_pick", Start), ("land_linear", Start), ("land_merge", Start), ("pull_merge_upstream", Start), ("pull_merge_upstream_adding", Start), ("pull_reset_to_upstream", Start), ("sync_linear", Start), ("sync_merge", Start), ("sync_merge_adding", Start), ("update_remote_merge_and_reset_to_upstream", Start), ("update_remote_merge_upstream", Start), ("update_remote_reset_to_upstream", Start), ("doctor_set_aside_edited_drift", Start), ("switch_to_stable", Start), ("doctor_merge_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_a_member", Start), ("sync_resetting_the_project", Start), ("update_from_an_unborn_branch", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start), ("doctor_migrate", Start), ("land_adding_a_member", Start), ("land_putting_a_pin_back", Start)],
         same_as: &["land_taken_own", "land_for_one_run", "adopt_copying", "doctor_take_files_as_edits", "land_linear_as_refs", "land_linear_carrying", "land_linear_clearing", "land_linear_in_place", "land_linear_in_place_drifted", "land_linear_manifest_stop", "land_linear_own_stop", "land_linear_retiring", "land_linear_waiting", "land_merge_carrying", "land_merge_own_stop", "sync_linear_carrying", "sync_linear_clearing", "sync_linear_following", "sync_linear_manifest_stop", "sync_linear_own_stop", "sync_merge_carrying", "sync_merge_own_stop", "update_remote_reset_to_upstream_as_refs"],

@@ -10,7 +10,8 @@ use crate::manifest::Manifest;
 use crate::op_state::OpVerb;
 use crate::op_state::{ManifestStop, ManifestStopKind, StopSides};
 use crate::path_spelling::shell_word;
-use crate::vcs::{Action, CommitId, ConflictSides, Vcs};
+use crate::vcs::{Action, CommitId, ConflictSides, Vcs, VcsError};
+use crate::works_out::Decided;
 use crate::workspace::rwv_line_for;
 use anyhow::Context;
 use std::path::Path;
@@ -85,6 +86,9 @@ pub(crate) struct EntryConflict {
     pub(crate) yours: Option<toml::Value>,
     pub(crate) incoming: Option<toml::Value>,
 }
+
+/// What is said of a repo that an open entry names.
+pub(crate) const WAITS: &str = "left as it is until rwv.toml is answered";
 
 #[allow(
     dead_code,
@@ -374,6 +378,114 @@ impl Sides {
             })
             .collect())
     }
+}
+
+/// Whose value stands in a merge where both sides changed an entry differently.
+#[derive(Clone, Copy)]
+pub(crate) enum Stands {
+    Incoming,
+    Yours,
+}
+
+/// `by_lines`, the texts of `sides` merged by lines, or the incoming one where that
+/// does not read, with each entry as the merge of its values has it; and each entry
+/// both changed differently, which is as the side that `stands` has it.
+pub(crate) fn merged_text(
+    sides: &ConflictSides,
+    by_lines: &str,
+    stands: Stands,
+) -> anyhow::Result<(String, Vec<EntryConflict>)> {
+    let read = read(sides).map_err(|(side, why)| {
+        crate::untokened!(EnvironmentPassthrough, "{side} does not read ({why})")
+    })?;
+    let [_, yours, incoming] = read.tables()?;
+    let conflicts = read.in_conflict(&yours, &incoming)?;
+    let merged = read.merged_with(incoming, None, |_, yours, incoming| {
+        let value = match stands {
+            Stands::Incoming => incoming,
+            Stands::Yours => yours,
+        };
+        value.cloned()
+    })?;
+    let edited =
+        |text: &str| Manifest::edit_text(&read.listing_every_side(text), |m| *m = merged.clone());
+    let incoming = sides.incoming.as_deref().unwrap_or_default();
+    let (text, _) = edited(by_lines).or_else(|_| edited(incoming))?;
+    Ok((text, conflicts))
+}
+
+/// `sides`, main's, the base and mine, with what turned `from` into `to` done on each.
+/// An entry that main has otherwise than `from` is open then, over what `from` has of
+/// it, for that is what whoever wrote `to` saw.
+fn changed_on_each(
+    [from, to, sides]: [&[String; 3]; 3],
+    by_lines: &dyn Fn([&str; 3]) -> String,
+) -> anyhow::Result<[String; 3]> {
+    let changed = |n: usize, stands| {
+        let texts = ConflictSides {
+            base: Some(from[n].clone()),
+            yours: Some(to[n].clone()),
+            incoming: Some(sides[n].clone()),
+        };
+        merged_text(&texts, &by_lines([&from[n], &to[n], &sides[n]]), stands)
+    };
+    let (main, both) = changed(0, Stands::Incoming)?;
+    let (base, _) = changed(1, Stands::Incoming)?;
+    let (mine, _) = changed(2, Stands::Yours)?;
+    let mut saw = Manifest::merge_side(&base)?.whole()?;
+    both.into_iter()
+        .for_each(|entry| put(&mut saw, &entry.path, entry.base));
+    let saw = Manifest::from_toml_str(&toml::to_string(&saw)?)?;
+    let (base, _) = Manifest::edit_text(&base, |it| *it = saw)?;
+    Ok([main, base, mine])
+}
+
+/// A text that all three sides have.
+pub(crate) fn alike(text: &str) -> [String; 3] {
+    [(); 3].map(|()| text.to_owned())
+}
+
+/// `onto`, the sides of the `rwv.toml` that `commit` comes to stand on, with each of
+/// `changes`, from which sides to which, done to it; an entry that both changed is left
+/// open. `by_lines` merges a base, yours and theirs. Made anew at each move, for what no
+/// author wrote would be taken for news.
+pub(crate) fn with_changes(
+    by_lines: &dyn Fn([&str; 3]) -> Result<String, VcsError>,
+    commit: &CommitId,
+    changes: &[[[String; 3]; 2]],
+    onto: [String; 3],
+) -> anyhow::Result<Decided> {
+    let unmerged = std::cell::RefCell::new(None);
+    let by_lines = |texts: [&str; 3]| {
+        by_lines(texts).unwrap_or_else(|e| {
+            unmerged.replace(Some(e));
+            texts[2].to_owned()
+        })
+    };
+    let mut changes = changes.iter();
+    let sides = changes.try_fold(onto, |sides, [from, to]| {
+        changed_on_each([from, to, &sides], &by_lines)
+    });
+    if let Some(e) = unmerged.take() {
+        return Err(e.into());
+    }
+    let sides = sides.with_context(|| {
+        format!(
+            "both sides changed it, and commit {} can't go along",
+            commit.short()
+        )
+    })?;
+    let [incoming, base, yours] = sides.clone().map(Some);
+    let texts = ConflictSides {
+        base,
+        yours,
+        incoming,
+    };
+    let (text, asks) = merged_text(&texts, &sides[0], Stands::Incoming)?;
+    Ok(match asks.is_empty() {
+        true => Decided::File(text),
+        false => Decided::Open(sides),
+    })
 }
 
 /// The `ignore-if-unknown` list, each of whose entries is one entry here, as
@@ -1632,6 +1744,172 @@ mod tests {
             }
             kept
         })
+    }
+
+    /// [`merged_text`] over `by_lines`, with the names of the entries in conflict.
+    fn text_of(texts: [&str; 3], by_lines: &str) -> (String, Vec<String>) {
+        let [base, yours, incoming] = texts.map(|text| Some(text.to_owned()));
+        let sides = ConflictSides {
+            base,
+            yours,
+            incoming,
+        };
+        let (text, conflicts) = merged_text(&sides, by_lines, Stands::Incoming).unwrap();
+        let names = conflicts.iter().map(|c| entry_name(&c.path));
+        (text, names.collect())
+    }
+
+    #[test]
+    fn a_merge_by_lines_that_holds_both_sides_is_left_as_it_is_with_its_comments() {
+        let base = member("lib", "main");
+        let added = |name: &str| format!("\n# why {name}\n{}", member(name, "main"));
+        let [yours, incoming] = ["mine", "theirs"].map(|name| base.clone() + &added(name));
+        let by_lines = base.clone() + &added("theirs") + &added("mine");
+        let (text, conflicts) = text_of([&base, &yours, &incoming], &by_lines);
+        assert_eq!((text, conflicts), (by_lines, vec![]));
+    }
+
+    #[test]
+    fn an_entry_a_merge_by_lines_lost_or_took_from_the_wrong_side_is_put_right_alone() {
+        let base = format!("# lib\n{}", member("lib", "main"));
+        let yours = base.replace("owned", "fork");
+        let incoming = base.replace("\"main\"", "\"next\" # since June");
+        for by_lines in [&incoming, &yours, &base] {
+            let (text, conflicts) = text_of([&base, &yours, &incoming], by_lines);
+            assert_eq!(conflicts, Vec::<String>::new());
+            assert!(text.starts_with("# lib\n"), "{text}");
+            let merged = Manifest::from_toml_str(&text).unwrap();
+            assert_eq!(branch_of(&merged, "lib"), "next");
+            assert!(text.contains("role = \"fork\""), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_incoming_value_stands_where_both_changed_an_entry_and_only_there() {
+        let base = member("lib", "main") + &member("docs", "main");
+        let yours = base.replace("owned", "fork") + "[workweave]\ncopy = [\"mine\"]\n";
+        let incoming = base.replacen("owned", "dependency", 1);
+        let (text, conflicts) = text_of([&base, &yours, &incoming], &incoming);
+        assert_eq!(conflicts, ["local/lib role"]);
+        for (part, times) in [("\"dependency\"", 1), ("\"fork\"", 1), ("\"mine\"", 1)] {
+            assert_eq!(text.matches(part).count(), times, "{part}: {text}");
+        }
+    }
+
+    #[test]
+    fn an_entry_in_conflict_has_all_three_values_and_says_what_each_side_made_of_it() {
+        let base = member("lib", "main") + &member("docs", "main");
+        let yours = base
+            .replacen("owned", "fork", 1)
+            .replace("docs.git", "mine.git");
+        let incoming = member("lib", "main").replace("owned", "dependency");
+        let [base, yours, incoming] = [base, yours, incoming].map(Some);
+        let sides = ConflictSides {
+            base,
+            yours,
+            incoming: incoming.clone(),
+        };
+        let (_, conflicts) = merged_text(&sides, &incoming.unwrap(), Stands::Incoming).unwrap();
+        let told: Vec<_> = conflicts.iter().map(|c| c.told("main")).collect();
+        let role = "the role of local/lib: main dependency, yours fork";
+        assert_eq!(told, ["local/docs: main removed, yours changed", role]);
+        let base = conflicts[1].base.as_ref().unwrap();
+        assert_eq!(base.as_str(), Some("owned"));
+    }
+
+    #[test]
+    fn a_member_removed_against_changed_is_as_the_incoming_side_has_it() {
+        let with = member("lib", "main") + &member("docs", "main");
+        let without = member("lib", "main");
+        let changed = member("lib", "main") + &member("docs", "next");
+        for (yours, incoming) in [(&changed, &without), (&without, &changed)] {
+            let (text, conflicts) = text_of([&with, yours, incoming], incoming);
+            assert_eq!(
+                (&text, &conflicts[..]),
+                (incoming, &["local/docs".to_owned()][..])
+            );
+        }
+    }
+
+    #[test]
+    fn a_member_both_added_that_reads_twice_by_lines_is_written_once() {
+        let base = member("lib", "main");
+        let yours = base.clone() + &member("docs", "mine") + &member("own", "main");
+        let incoming = base.clone() + "# theirs\n" + &member("docs", "theirs");
+        let by_lines = incoming.clone() + &member("docs", "mine") + &member("own", "main");
+        let (text, conflicts) = text_of([&base, &yours, &incoming], &by_lines);
+        assert_eq!(conflicts, ["local/docs"]);
+        assert!(text.starts_with(&incoming), "{text}");
+        let merged = Manifest::from_toml_str(&text).unwrap();
+        assert_eq!(branch_of(&merged, "docs"), "theirs");
+        assert_eq!(branch_of(&merged, "own"), "main");
+    }
+
+    #[test]
+    fn a_side_that_is_no_manifest_is_named_and_nothing_is_merged() {
+        let base = member("lib", "main");
+        let sides = ConflictSides {
+            base: Some(base.clone()),
+            yours: Some("<<<<<<< x\n".to_owned()),
+            incoming: Some(base.clone()),
+        };
+        let why = format!(
+            "{:#}",
+            merged_text(&sides, &base, Stands::Incoming).unwrap_err()
+        );
+        assert!(why.starts_with("yours does not read ("), "{why}");
+    }
+
+    /// The role of lib and of docs on each of `sides`.
+    fn roles(sides: [String; 3]) -> [[String; 2]; 3] {
+        sides.map(|side| {
+            let read = Manifest::from_toml_str(&side).unwrap();
+            ["lib", "docs"].map(|name| {
+                let path = RepoPath::new(format!("local/{name}")).unwrap();
+                read.get_entry(&path).unwrap().role.to_string()
+            })
+        })
+    }
+
+    #[test]
+    fn a_change_done_on_each_side_opens_what_main_changed_too_and_leaves_what_was_open() {
+        let of = |lib: &str, docs: &str| {
+            let [lib, docs] = [("lib", lib), ("docs", docs)]
+                .map(|(name, role)| member(name, "main").replace("owned", role));
+            lib + &docs
+        };
+        let done = |from: [&str; 2], to: [&str; 2], sides: [String; 3]| {
+            let [from, to] = [from, to].map(|[lib, docs]| [(); 3].map(|()| of(lib, docs)));
+            changed_on_each([&from, &to, &sides], &|[_, _, side]| side.to_owned()).unwrap()
+        };
+        let main = of("dependency", "reference");
+        let first = done(
+            ["owned", "owned"],
+            ["fork", "owned"],
+            [&main; 3].map(Clone::clone),
+        );
+        let is = [
+            ["dependency", "reference"],
+            ["owned", "reference"],
+            ["fork", "reference"],
+        ];
+        assert_eq!(roles(first.clone()), is);
+
+        let second = done(["fork", "owned"], ["fork", "fork"], first.clone());
+        let is = [
+            ["dependency", "reference"],
+            ["owned", "owned"],
+            ["fork", "fork"],
+        ];
+        assert_eq!(roles(second), is);
+
+        let again = done(["fork", "owned"], ["reference", "owned"], first);
+        let is = [
+            ["dependency", "reference"],
+            ["fork", "reference"],
+            ["reference", "reference"],
+        ];
+        assert_eq!(roles(again), is);
     }
 
     #[test]

@@ -1661,6 +1661,56 @@ fn resolve_pin(
         .resolve(&Spelled::in_lock(pin.as_str()))
 }
 
+/// What the primary lacks of the member at `path` for a workweave to have it at `pin`.
+pub(crate) fn lacking(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    (path, entry): (&RepoPath, &RepoEntry),
+    pin: Option<&CommitId>,
+) -> Option<&'static str> {
+    let clone = ctx.primary_path().join(path.as_path());
+    if let Checkout::Primary { .. } = ctx.checkout {
+        return None;
+    }
+    if !clone.exists() {
+        return Some("its clone");
+    }
+    let vcs = vcs_for(entry.vcs_type);
+    let has = |pin| matches!(resolve_pin(&*vcs, views, &clone, pin), Ok(Some(_)));
+    (!pin.is_none_or(has)).then_some("that commit")
+}
+
+/// Bring the primary what it [lacks](lacking) of the member at `path` for `lock`, which
+/// nothing on disk needs to name yet.
+pub(crate) fn bring_lacking(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    (path, entry): (&RepoPath, &RepoEntry),
+    lock: &LockFile,
+    verb: &'static str,
+) -> anyhow::Result<()> {
+    let primary_lock = shared_store_lock(ctx, ctx.require_bound_project()?)?;
+    let step = bring_one(
+        verb,
+        &*vcs_for(entry.vcs_type),
+        views,
+        path,
+        entry,
+        ctx.primary_path(),
+        Some(lock),
+        CloneDuty::SharedStore {
+            primary_lock: primary_lock.as_ref(),
+            missing: MissingPin::Fails,
+        },
+        &Reporter::serial(),
+        OutputMode::Quiet,
+    );
+    match step {
+        MemberStep::Ok { .. } => Ok(()),
+        MemberStep::Failed(why) => Err(why),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn make_pin_local(
     verb: &'static str,

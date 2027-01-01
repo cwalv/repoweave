@@ -6,6 +6,8 @@
 //! target's tip, and the relock records the three-way merge of pins with each
 //! moved member at its new tip.
 
+pub mod one_plan;
+
 use crate::diagnosis::{ChoiceId, Fact, FactKind, Form, Judged, Judging, Report, State};
 use crate::lineage::{Lineage, PinHistory, Verdict};
 use crate::lock_merge::{merge_pins, Held, Parent, PinMerge};
@@ -90,6 +92,8 @@ struct Member {
     /// clone lacks.
     absent: Vec<crate::lineage::HistoryPin>,
     already_holds: Option<CommitId>,
+    /// The branch it takes in, by its name.
+    lands_on: Option<String>,
 }
 
 struct Sync<'a> {
@@ -889,6 +893,8 @@ struct Planned {
     members: Vec<Member>,
     /// Those off their pin whose rewritten branch the lock follows.
     followed: Vec<crate::land::CheckoutAhead>,
+    /// Those that no take-in moves, for they are only read, or were till now.
+    by_role: BTreeSet<RepoPath>,
     /// The branches this one landed into for one run whose landing the target
     /// does not hold, where the sync replays what it landed there.
     as_own: BTreeSet<String>,
@@ -1472,6 +1478,7 @@ fn plan(sync: &Sync<'_>, as_mode: Option<Mode>, resets: &[RepoOperand]) -> anyho
         merged: project_merged,
         members,
         followed,
+        by_role,
         as_own: match sync.takes_in_its_target() {
             true => as_own,
             false => BTreeSet::new(),
@@ -1707,6 +1714,7 @@ fn plan_member(
         was: Some(head.clone()),
         merged: None,
         already_holds: None,
+        lands_on: None,
     };
     let mvcs = member.vcs.as_ref();
     let mdir = member.dir.clone();
@@ -1785,6 +1793,7 @@ fn plan_member(
     let Some(receiving) = receiving else {
         return Ok(Some(member));
     };
+    member.lands_on = Some(receiving.to_string());
     let home = crate::url_remote::present(mvcs, views, &mdir, &entry.url)
         .ok()
         .flatten();

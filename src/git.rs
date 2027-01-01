@@ -23,6 +23,7 @@ use std::process::Stdio;
 use submodules::Keeps;
 
 mod argv;
+mod attributes;
 mod backup;
 mod bracket;
 #[cfg(all(test, unix))]
@@ -30,6 +31,7 @@ pub(crate) use bracket::process_birth;
 pub(crate) use bracket::{HOLD_FILE, MARKER_FILE};
 pub(crate) use checkout_record::RECORD_FILE;
 mod bring;
+mod by_lines;
 mod carry_edits;
 mod carry_plan;
 mod checkout_record;
@@ -53,9 +55,15 @@ mod place;
 mod project;
 mod records;
 mod ref_writes;
+pub(crate) use attributes::filters;
+pub(crate) use backup::names_for as restore_point_names;
+pub(crate) use by_lines::merged_by_lines;
 pub use checkouts::checkouts;
 pub use config_file::config_file;
+pub(crate) use history::only_logged;
+pub(crate) use records::tree_with_changes;
 pub use ref_writes::ref_writes;
+pub(crate) use submodules::fetch_into;
 mod remote_writes;
 pub use remote_writes::{has_it_elsewhere, remote_writes};
 pub(crate) use store_view::upstream_settings;
@@ -274,7 +282,7 @@ const COPIES_OF_KEY: &str = "rwv.remote-branches-of";
 /// `out`, which git printed for `args`, as the commit id it must be.
 /// `message` with each annotation appended as a trailer, in a paragraph of
 /// its own so git reads them as the message's trailer block.
-fn with_trailers(message: &str, annotations: &[Annotation]) -> String {
+pub(crate) fn with_trailers(message: &str, annotations: &[Annotation]) -> String {
     if annotations.is_empty() {
         return message.to_owned();
     }

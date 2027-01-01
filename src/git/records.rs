@@ -93,6 +93,18 @@ pub(super) fn tree_with(
     in_index(&["write-tree"], &[])
 }
 
+/// The tree of `commit` with `changes` made to it, which nothing leads to.
+pub(crate) fn tree_with_changes(
+    checkout: &Path,
+    commit: &CommitId,
+    changes: &[FileChange],
+) -> Result<crate::vcs::TreeId, VcsError> {
+    let scratch = Scratch::take(checkout)?;
+    let index = scratch.path("tree-with");
+    let made = tree_with(checkout, &index, Some(commit.as_str()), changes)?;
+    Ok(crate::vcs::TreeId::from_object_name(&made))
+}
+
 impl GitVcs {
     fn rev_tip(repo: &Path, refname: &str) -> Result<Option<CommitId>, VcsError> {
         let spec = format!("{refname}^{{commit}}");

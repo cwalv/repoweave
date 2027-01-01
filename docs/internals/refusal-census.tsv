@@ -208,6 +208,7 @@ src/manifest.rs	(untokened:internal-invariant)	-	1
 src/manifest.rs	(untokened:owed)	-	1
 src/manifest/edit.rs	(untokened:internal-invariant)	-	6
 src/manifest_commit.rs	(untokened:owed)	-	1
+src/manifest_conflict.rs	(untokened:environment-passthrough)	-	1
 src/manifest_conflict.rs	op-parked	tests/kill_matrix/kill_matrix_test.rs	3
 src/member_branch.rs	(untokened:owed)	-	2
 src/member_branch.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	5

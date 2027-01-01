@@ -50,7 +50,7 @@ fn id_text(mark: Option<RestorePointMark>, hex: &str) -> String {
 
 /// The names a restore point of `tip` may have, of which it takes the first that
 /// is free or names `tip` already.
-fn names_for<'a>(
+pub(crate) fn names_for<'a>(
     source: &'a BackupSource,
     tip: &'a CommitId,
     mark: Option<RestorePointMark>,

@@ -2780,6 +2780,28 @@ fn baseline_tips_in_store(
     tips
 }
 
+/// Whether what lands a workweave's work has all of `tip`, a commit of its checkout
+/// at `rel`: the checkout there of its parent, or of the primary.
+pub(crate) fn landed_in_its_lineage(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    ctx: &crate::workspace::WorkspaceContext,
+    rel: &Path,
+    tip: &crate::vcs::CommitId,
+) -> Result<bool, VcsError> {
+    let (dir, primary) = (ctx.active_path(), CanonicalPath::of(ctx.primary_path()));
+    let store = store_behind(vcs, views, &dir.join(rel));
+    let baselines = merge_baselines(dir, &primary, None);
+    let tips = baseline_tips_in_store(vcs, views, &store, &baselines, rel);
+    let store = views.store_handle(vcs, &store)?;
+    for landed in tips {
+        if store.history().is_ancestor(tip, landed.id())? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Delete the branch a workweave was given in `store` when the baselines'
 /// checkouts reach it, and say so when they do not. Restore points, pins and the
 /// branch it lands into are the deletion rule's; this is the lineage judgment

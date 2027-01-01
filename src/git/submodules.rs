@@ -129,6 +129,14 @@ pub(super) fn fetch(store: &Path, commit: &CommitId) -> Result<(), VcsError> {
     )))
 }
 
+/// Fetch `commit` into `store`, a submodule's, from that one's own remotes.
+pub(crate) fn fetch_into(store: &Path, commit: &CommitId) -> Result<(), VcsError> {
+    match has(store, commit) {
+        true => Ok(()),
+        false => fetch(store, commit),
+    }
+}
+
 /// By the second protocol a store gives a commit that none of its refs has. A
 /// partial copy would ask its own remote for what it lacks, but for the two
 /// variables.

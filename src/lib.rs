@@ -265,6 +265,7 @@ pub mod views;
 pub mod weave_moved;
 pub mod whose;
 mod wire_token;
+pub mod works_out;
 pub mod workspace;
 pub mod workweave;
 pub mod workweave_carry;

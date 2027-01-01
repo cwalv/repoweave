@@ -98,6 +98,29 @@ pub(crate) fn meet(workspace: &Path, writes: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Stop, before it is shown what `verb`, called `what`, would do in the workspace at
+/// `root`, where an entry stands open in what it needs.
+pub(crate) fn stop_showing_over_open(
+    writer: &Writer<'_>,
+    needs: &Needs,
+    root: &Path,
+    [what, verb]: [&str; 2],
+) -> anyhow::Result<()> {
+    let open = writer.open()?;
+    let mut entries = open.entries.iter();
+    if !entries.any(|it| it.head.needs.meet(needs))
+        && !open.unreadable.iter().any(|it| it.stands_in(needs))
+    {
+        return Ok(());
+    }
+    eprintln!(
+        "rwv {verb}: what {what} would do can't be shown until that has ended. The next one ends \
+         it before it begins:\n    {}\nNothing is written.",
+        crate::workspace::rwv_line(root, verb)
+    );
+    Err(crate::exit_status::CompletedWithRemainder.into())
+}
+
 /// End the open entry `id` of the weave at `root` where it stands, and say what
 /// was left. It does not meet the other entries first: the entry it ends may be
 /// the one that stops them.

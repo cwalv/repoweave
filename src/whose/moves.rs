@@ -167,3 +167,11 @@ pub(crate) fn judged(
         same,
     })
 }
+
+/// That `held` keeps `what` from being written.
+pub(crate) fn in_the_way(held: &[Held], what: &str) -> String {
+    let has = if held.len() == 1 { "has" } else { "have" };
+    let paths: Vec<_> = held.iter().map(|held| held.path.as_str()).collect();
+    let paths = paths.join("`, `");
+    format!("`{paths}` {has} changes of yours that {what} would overwrite")
+}

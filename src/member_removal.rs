@@ -56,6 +56,27 @@ pub(crate) fn holds_as_fetched(
     Ok(judged.map(|judged| judged.holds).unwrap_or_default())
 }
 
+/// The names of what the tools of the enabled integrations write, which may change in a
+/// checkout as it goes.
+pub(crate) fn tool_outputs(
+    vcs: &dyn Vcs,
+    ctx: &WorkspaceContext,
+    project: &ProjectName,
+) -> BTreeSet<String> {
+    let primary = RootAt(ctx.primary_path().to_path_buf());
+    let root = RootAt(ctx.active_path().to_path_buf());
+    let asked = Asked {
+        vcs,
+        primary: &primary,
+        project,
+        workweave: Some(&root),
+        feature: None,
+        remote_deletes: &Default::default(),
+        goes_as_fetched: true,
+    };
+    asked.tool_outputs()
+}
+
 /// `None` where nothing stands there. Its remotes are asked.
 pub(crate) fn judged(
     vcs: &dyn Vcs,
