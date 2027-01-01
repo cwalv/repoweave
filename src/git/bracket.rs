@@ -387,12 +387,20 @@ impl CheckoutHold {
     /// Take the hold, waiting on a live holder within the claim budget, then
     /// refusing `Busy`.
     pub(super) fn take(dir: &Path, private_dir: &Path) -> Result<Self, VcsError> {
+        Self::take_within(dir, private_dir, crate::durable_file::CLAIM_WAIT)
+    }
+
+    pub(super) fn take_within(
+        dir: &Path,
+        private_dir: &Path,
+        wait: Duration,
+    ) -> Result<Self, VcsError> {
         let at = hold_at(private_dir);
         let file = liveness::LockedFile::new(
             at.open_to_hold()
                 .map_err(|e| io(format!("failed to open {at}"), e))?,
         );
-        let deadline = Instant::now() + crate::durable_file::CLAIM_WAIT;
+        let deadline = Instant::now() + wait;
         loop {
             let busy = match liveness::try_hold(&file, private_dir) {
                 liveness::Hold::Taken => {

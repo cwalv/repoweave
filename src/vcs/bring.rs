@@ -342,6 +342,9 @@ impl std::fmt::Display for Why {
             Self::HeldBy(dir) => write!(f, "the checkout at {} holds the branch", dir.display()),
             Self::Stopped => f.write_str("an operation is stopped there"),
             Self::Interrupted => f.write_str("an rwv write there was interrupted"),
+            Self::Busy(BusyBy::Rwv { holder, .. }) if holder.pid == 0 => {
+                f.write_str("another rwv call is writing it")
+            }
             Self::Busy(BusyBy::Rwv { operation, holder }) => write!(
                 f,
                 "another rwv call ({operation:?}, pid {} on {}) is writing it",

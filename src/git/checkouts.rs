@@ -2,17 +2,19 @@
 //! to git by its input and one after the other, never as patterns.
 
 use super::argv::{Argv, GitArg, FETCHES_NOTHING};
+use super::bracket::CheckoutHold;
 use super::nested::{holds_a_repository, is_repository_folder};
 use super::partial;
 use super::stopped;
 use super::submodules;
 use super::untouched::{changed_between, objects, raw_changes, whole_status, Entry};
-use super::{topology, GitVcs};
+use super::{git_dir_link, topology, GitVcs};
+use crate::path_spelling::CanonicalPath;
 use crate::tree_path::{NoSuchName, TreePath};
 use crate::vcs::{
-    Bit, Bits, CommitId, Files, FilesOnDisk, Forget, Lacks, Looks, Midst, OnDisk, Paths, Place,
-    Places, ReadsCheckouts, Stages, Stand, Start, SubmoduleAt, Tracked, VcsError, Wanted,
-    WritesCheckouts,
+    Bit, Bits, CommitId, Files, FilesOnDisk, Forget, HeldCheckout, Lacks, Looks, Midst, OnDisk,
+    Paths, Place, Places, ReadsCheckouts, Stages, Stand, Start, SubmoduleAt, Tracked, VcsError,
+    Wanted, WritesCheckouts,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::workspace::quoted;
@@ -20,6 +22,7 @@ use crate::writer::effects::Numbered;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const LINK: &str = "120000";
 const PROGRAM: &str = "100755";
@@ -469,6 +472,31 @@ impl WritesCheckouts for GitVcs {
         texts: &BTreeSet<String>,
     ) -> Result<(), VcsError> {
         partial::fetch(&store.0, texts)
+    }
+
+    fn hold(
+        &self,
+        _: &Numbered,
+        all: &BTreeSet<CheckoutAt>,
+    ) -> Result<Vec<HeldCheckout>, VcsError> {
+        // By its own folder: a second hold of one, by another spelling, would be refused.
+        let mut stand = BTreeMap::new();
+        for CheckoutAt(dir) in all {
+            // Above a folder with no link of its own git finds another checkout, and one
+            // that it can't read no other rwv writes in.
+            if let (Some(_), Ok(topology)) = (git_dir_link(dir), topology::of(dir)) {
+                let private_dir = CanonicalPath::of(&topology.git_dir).into_path_buf();
+                stand.insert(private_dir, dir);
+            }
+        }
+        let held = stand.into_iter().map(|(private_dir, dir)| {
+            let hold = CheckoutHold::take_within(dir, &private_dir, Duration::ZERO)?;
+            Ok(HeldCheckout {
+                private_dir,
+                _hold: Box::new(hold),
+            })
+        });
+        held.collect()
     }
 
     fn index_of(&self, at: &CheckoutAt) -> Result<PathBuf, VcsError> {

@@ -125,6 +125,11 @@ state.
   inherits it, so nothing a VCS command or its hooks start can keep it: an
   inherited descriptor stays held by a hook's background job, and by a detached
   garbage collection, after the command returns.
+- **The writer** (`src/writer.rs`) writes no marker. It takes the same hold, in
+  every checkout its plan or an open entry changes and in no other
+  (`src/writer/holds.rs`), after its stores' claims and before it looks again,
+  and never waits for it: a busy one refuses the command before anything is
+  written. It lets go once the entry is closed.
 - **Readers** take it shared (`liveness::try_hold_shared`) only when a marker
   stands, and release at once. Two readers never make each other read busy, and
   a reader never blocks a live call. An exclusive holder reads

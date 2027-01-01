@@ -1,0 +1,278 @@
+//! Of two commands at once in one checkout the second is refused before it writes, and
+//! no branch moves that nobody named.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use super::branch_create_whole_test::{write, Weave, LIB, PROJECT};
+use crate::common;
+use common::{cli::describe, git_in, pause::Paused};
+
+const IN_THE_WEAVE: [&[&str]; 3] = [&["switch", "fresh"], &["update"], &["lock", "--commit"]];
+
+fn rwv(at: &Path, args: &[&str]) -> Command {
+    let mut rwv = common::rwv_std();
+    rwv.args(args).current_dir(at);
+    rwv
+}
+
+fn ran(at: &Path, args: &[&str]) -> Output {
+    rwv(at, args).output().unwrap()
+}
+
+#[track_caller]
+fn done(at: &Path, args: &[&str]) -> String {
+    let out = ran(at, args);
+    assert!(out.status.success(), "rwv {args:?}: {}", describe(&out));
+    describe(&out)
+}
+
+fn commits(at: &Path, file: &str) {
+    write(at, file, "new\n");
+    git_in(at, &["add", file]);
+    git_in(at, &["commit", "-qm", file]);
+}
+
+/// The seat `two` beside the weave, and a branch `fresh` that is a commit behind `main`
+/// in the project.
+fn with_seat() -> (Weave, PathBuf) {
+    let weave = Weave::new();
+    weave.done(&["branch", "create", "fresh"]);
+    weave.done(&["switch", "main"]);
+    commits(&weave.project(), "first.txt");
+    weave.done(&["workweave", "create", "two"]);
+    let beside = weave.at.parent().unwrap().join(".workweaves");
+    let seat = beside.join(format!("{PROJECT}--two"));
+    (weave, seat)
+}
+
+/// What each checkout of the workspace at `at` is on, and its text, index and branches.
+fn stand(at: &Path) -> Vec<String> {
+    let project = at.join("projects").join(PROJECT);
+    let checkouts = [project, at.join("github/o/app"), at.join(LIB)];
+    let of = |dir: &PathBuf| {
+        let asks: [&[&str]; 4] = [
+            &["symbolic-ref", "-q", "HEAD"],
+            &["for-each-ref", "refs/heads"],
+            &["ls-files", "-s"],
+            &["status", "--porcelain"],
+        ];
+        asks.map(|args| git_in(dir, args)).join("\n")
+    };
+    checkouts.iter().map(of).collect()
+}
+
+/// A command of the older route, in the seat or in the weave, with where it's held and
+/// the workspace that it's writing in there.
+struct Older {
+    args: &'static [&'static str],
+    point: &'static str,
+    operation: &'static str,
+    in_seat: bool,
+    writes_in_seat: bool,
+    ready: fn(&Weave, &Path),
+}
+
+const OLDER: [Older; 4] = [
+    Older {
+        args: &["pull"],
+        point: "advance-marked",
+        operation: "Advance",
+        in_seat: false,
+        writes_in_seat: false,
+        ready: |weave, _| {
+            let project = weave.project();
+            commits(&project, "theirs.txt");
+            git_in(&project, &["push", "-q", "origin", "main"]);
+            git_in(&project, &["reset", "-q", "--hard", "HEAD~1"]);
+        },
+    },
+    Older {
+        args: &["land"],
+        point: "advance-marked",
+        operation: "Advance",
+        in_seat: true,
+        writes_in_seat: false,
+        ready: |_, seat| commits(&seat.join("projects").join(PROJECT), "landed.txt"),
+    },
+    Older {
+        args: &["sync"],
+        point: "advance-marked",
+        operation: "Advance",
+        in_seat: true,
+        writes_in_seat: true,
+        ready: |weave, _| commits(&weave.project(), "ahead.txt"),
+    },
+    Older {
+        args: &["cherry-pick", "main"],
+        point: "integrate-marked",
+        operation: "Copy",
+        in_seat: true,
+        writes_in_seat: true,
+        ready: |weave, _| commits(&weave.project(), "picked.txt"),
+    },
+];
+
+impl Older {
+    fn workspaces<'w>(&self, weave: &'w Weave, seat: &'w Path) -> [&'w Path; 2] {
+        let of = |in_seat| if in_seat { seat } else { &weave.at };
+        [of(self.in_seat), of(self.writes_in_seat)]
+    }
+}
+
+/// Another branch in the seat, as `fresh` is one in the weave.
+fn in_the(at: &Path, seat: &Path, args: &'static [&'static str]) -> Vec<&'static str> {
+    match (at == seat, args) {
+        (true, ["switch", _]) => vec!["switch", "other"],
+        _ => args.to_vec(),
+    }
+}
+
+fn with_other(seat: &Path) {
+    let was = git_in(
+        seat.join("projects").join(PROJECT),
+        &["branch", "--show-current"],
+    );
+    done(seat, &["branch", "create", "other"]);
+    done(seat, &["switch", &was]);
+}
+
+#[test]
+fn what_an_older_command_is_writing_in_no_other_changes_until_it_is_through() {
+    for older in OLDER {
+        for args in IN_THE_WEAVE {
+            let (weave, seat) = with_seat();
+            with_other(&seat);
+            (older.ready)(&weave, &seat);
+            let [runs_in, writes_in] = older.workspaces(&weave, &seat);
+            // Without one there's nothing to lock.
+            commits(&writes_in.join(LIB), "unlocked.txt");
+            let pause = weave.at.parent().unwrap().join("pause");
+            let held = Paused::spawn(rwv(runs_in, older.args), older.point, &pause);
+            let held = held.unwrap_or_else(|e| panic!("{:?}: {e}", older.args));
+            let stood = stand(writes_in);
+            let args = in_the(writes_in, &seat, args);
+
+            let out = ran(writes_in, &args);
+
+            let case = format!("{args:?} beside {:?}: {}", older.args, describe(&out));
+            assert_eq!(out.status.code(), Some(1), "{case}");
+            assert_eq!(stand(writes_in), stood, "{case}");
+            let names_it = case.contains("in progress")
+                || case.contains(&format!(
+                    "another rwv call ({}, pid {} on ",
+                    older.operation,
+                    held.pid()
+                ));
+            assert!(names_it, "{case}");
+            let out = held.release();
+            assert!(out.status.success(), "{case}\n{}", describe(&out));
+        }
+    }
+}
+
+#[test]
+fn a_pull_beside_a_switch_leaves_the_branch_it_goes_to_where_it_is() {
+    let (weave, seat) = with_seat();
+    (OLDER[0].ready)(&weave, &seat);
+    let fresh = || git_in(weave.project(), &["rev-parse", "fresh"]);
+    let stood = fresh();
+    let pause = weave.at.parent().unwrap().join("pause");
+    let pull = Paused::spawn(rwv(&weave.at, &["pull"]), "advance-marked", &pause).unwrap();
+
+    let out = ran(&weave.at, &["switch", "fresh"]);
+
+    let pulled = pull.release();
+    assert!(pulled.status.success(), "{}", describe(&pulled));
+    assert_eq!(fresh(), stood, "{}", describe(&out));
+    weave.done(&["switch", "fresh"]);
+    assert_eq!(fresh(), stood);
+}
+
+#[test]
+fn a_command_of_the_older_route_waits_for_a_switch_and_writes_nothing_where_it_is_still_held() {
+    for older in OLDER {
+        let (weave, seat) = with_seat();
+        with_other(&seat);
+        (older.ready)(&weave, &seat);
+        let [runs_in, writes_in] = older.workspaces(&weave, &seat);
+        let pause = weave.at.parent().unwrap().join("pause");
+        let args = in_the(writes_in, &seat, IN_THE_WEAVE[0]);
+        let switch = Paused::spawn(rwv(writes_in, &args), "checkouts-held", &pause).unwrap();
+        let stood = stand(writes_in);
+
+        let out = ran(runs_in, older.args);
+
+        let case = format!("{:?} beside a switch: {}", older.args, describe(&out));
+        assert!(!out.status.success(), "{case}");
+        assert!(
+            case.contains("another rwv call is writing it") && !case.contains("pid 0"),
+            "{case}"
+        );
+        assert_eq!(stand(writes_in), stood, "{case}");
+        let out = switch.release();
+        assert!(out.status.success(), "{case}\n{}", describe(&out));
+    }
+}
+
+/// Each calls the writer on its way, for the members or for the seat that goes.
+#[test]
+fn no_command_of_the_older_route_keeps_itself_out() {
+    for (args, in_seat) in [
+        (&["land"][..], true),
+        (&["land", "--retire"], true),
+        (&["sync"], true),
+        (&["pull"], true),
+        (&["pull"], false),
+        (&["update"], true),
+        (&["update", "--remote"], false),
+        (&["cherry-pick", "main"], true),
+    ] {
+        let (weave, seat) = with_seat();
+        commits(&weave.lib(), "ahead.txt");
+        weave.done(&["lock", "--commit"]);
+        if args[0] == "land" {
+            done(&seat, &["sync"]);
+            commits(&seat.join(LIB), "landed.txt");
+        }
+        let at = if in_seat { &seat } else { &weave.at };
+
+        let said = describe(&ran(at, args));
+
+        assert!(!said.contains("another rwv call"), "{args:?}: {said}");
+        done(&weave.at, &["status"]);
+    }
+}
+
+/// A hook's rwv is no other than the one that waits for the hook.
+#[cfg(unix)]
+#[test]
+fn an_rwv_that_a_hook_starts_in_a_held_checkout_is_refused_and_keeps_nobody_waiting() {
+    for args in ["lock --commit", "pull"] {
+        let (weave, _) = with_seat();
+        let said = weave.at.parent().unwrap().join("said");
+        let hook = weave.project().join(".git/hooks/reference-transaction");
+        let rwv = env!("CARGO_BIN_EXE_rwv");
+        let does = format!(
+            "[ \"$1\" = prepared ] || exit 0\n\
+             [ -e '{said}' ] && exit 0\n\
+             '{rwv}' -C '{at}' {args} > '{said}' 2>&1\n\
+             echo \"ended $?\" >> '{said}'",
+            said = said.display(),
+            at = weave.at.display(),
+        );
+        common::write_executable(&hook, &does);
+        let began = std::time::Instant::now();
+
+        weave.done(&["switch", "fresh"]);
+
+        let took = began.elapsed();
+        let said = std::fs::read_to_string(said).unwrap();
+        assert!(said.contains("ended 1"), "{args}: {said}");
+        assert!(
+            said.contains("a git hook started this") || said.contains("another rwv call"),
+            "{args}: {said}"
+        );
+        assert!(took.as_secs() < 60, "{args}: {took:?}: {said}");
+    }
+}

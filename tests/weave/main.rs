@@ -15,6 +15,8 @@ mod branch_set_history_test;
 #[cfg(any(unix, feature = "test-pause"))]
 mod brought_clone_test;
 mod case_equivalence_test;
+#[cfg(feature = "test-pause")]
+mod checkout_held_test;
 mod clone_json_test;
 mod clone_test;
 mod context_display_test;

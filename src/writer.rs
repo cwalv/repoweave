@@ -23,6 +23,7 @@ mod fetched;
 mod folders;
 mod gits_file;
 mod heads;
+mod holds;
 #[cfg(test)]
 mod killed;
 mod lays;
@@ -58,8 +59,9 @@ use crate::plan::{
 use crate::share::FilePlacement;
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    BackupName, Bits, CommitId, ConfigFile, Logged, MadeHold, OnCommit, PreparedRefs, RawRefName,
-    RefMove, RefWrites, RemoteWrites, Untouched, VcsError, Which, WriteBit, WritesCheckouts,
+    BackupName, Bits, CommitId, ConfigFile, HeldCheckout, Logged, MadeHold, OnCommit, PreparedRefs,
+    RawRefName, RefMove, RefWrites, RemoteWrites, Untouched, VcsError, Which, WriteBit,
+    WritesCheckouts,
 };
 use crate::whose::change::{CheckoutAt, PathAt, RefAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
@@ -362,6 +364,7 @@ struct Run<'r, 'a> {
     still_aside: RefCell<Vec<PathBuf>>,
     to_do: RefCell<Vec<ToDo>>,
     held: RefCell<Claims>,
+    held_checkouts: RefCell<Vec<HeldCheckout>>,
     /// How the files stand whose write bit changes, by the look under the
     /// claims, until this run changes the first.
     looked: RefCell<BTreeMap<CheckoutAt, Bits>>,
@@ -992,6 +995,7 @@ impl<'a> Writer<'a> {
             still_aside: RefCell::default(),
             to_do: RefCell::default(),
             held: RefCell::default(),
+            held_checkouts: RefCell::default(),
             looked: RefCell::default(),
         }
     }
@@ -1715,9 +1719,18 @@ impl Run<'_, '_> {
         }
     }
 
+    fn end_all(&self, open: Vec<Entry>, ended: &mut Vec<Ended>) -> Outcome<()> {
+        let to_end = open.iter().filter(|entry| entry.ended.is_none());
+        let all = to_end.flat_map(|entry| {
+            let all = entry.changes.iter().flat_map(holds::checkouts_in);
+            all.filter(|at| !entry.head.is_elsewhere(&at.0, &self.entries.root))
+        });
+        self.holding_checkouts(&all.collect(), || self.end_all_held(open, ended))
+    }
+
     /// One that goes on from another ends before it, and where it goes on that
     /// other is through and told of no more.
-    fn end_all(&self, open: Vec<Entry>, ended: &mut Vec<Ended>) -> Outcome<()> {
+    fn end_all_held(&self, open: Vec<Entry>, ended: &mut Vec<Ended>) -> Outcome<()> {
         let goes_on = |entry: &Entry| entry.goes_on_from.is_some();
         let (rests, others): (Vec<_>, Vec<_>) = open.into_iter().partition(goes_on);
         let first_of: BTreeMap<_, _> = rests
@@ -1782,11 +1795,14 @@ impl Run<'_, '_> {
         typed: &Typed,
         laid: &Laid,
     ) -> Outcome<Option<Ended>> {
-        let went = self.begin_held(plan, needs, typed, laid);
-        if !laid.entered.get() {
-            self.unlock_all(laid);
-        }
-        went
+        let all = plan.changes().iter().flat_map(holds::checkouts_in);
+        self.holding_checkouts(&all.collect(), || {
+            let went = self.begin_held(plan, needs, typed, laid);
+            if !laid.entered.get() {
+                self.unlock_all(laid);
+            }
+            went
+        })
     }
 
     fn begin_held(

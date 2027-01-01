@@ -3588,6 +3588,13 @@ pub(super) const POINTS: &[Row] = &[
         elsewhere: "as drift-read.",
     },
     Row {
+        point: "checkouts-held",
+        cells: &[],
+        same_as: &[],
+        timing_dependent: false,
+        elsewhere: "nothing is written between it and the entry, and the kernel lets go of what is held: the writer's own tests kill it before each thing it does.",
+    },
+    Row {
         point: "dropped-judged",
         cells: &[],
         same_as: &[],

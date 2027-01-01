@@ -500,6 +500,13 @@ pub struct Stand {
     pub left_out: BTreeSet<TreePath>,
 }
 
+/// No other rwv writes in the checkout for as long as this lives.
+#[derive(Debug)]
+pub struct HeldCheckout {
+    pub(crate) private_dir: PathBuf,
+    pub(crate) _hold: Box<dyn std::fmt::Debug>,
+}
+
 /// Several checkouts are written side by side.
 pub trait WritesCheckouts: ReadsCheckouts + MakesCommits + super::WritesWholeCheckouts {
     /// Have `store` hold `commit` and all it's made of, as `from` on this disk does:
@@ -520,6 +527,14 @@ pub trait WritesCheckouts: ReadsCheckouts + MakesCommits + super::WritesWholeChe
         store: &StoreAt,
         texts: &BTreeSet<String>,
     ) -> Result<(), VcsError>;
+
+    /// Each of `all` that stands, held, or `Busy` at once where another process writes
+    /// in one.
+    fn hold(
+        &self,
+        by: &Numbered,
+        all: &BTreeSet<CheckoutAt>,
+    ) -> Result<Vec<HeldCheckout>, VcsError>;
 
     /// Where the index of the checkout at `at` stands.
     fn index_of(&self, at: &CheckoutAt) -> Result<PathBuf, VcsError>;

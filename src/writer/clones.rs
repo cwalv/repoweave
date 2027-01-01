@@ -417,6 +417,7 @@ impl Run<'_, '_> {
     /// entry that has a clone in it is the claim on the weave's own files.
     fn let_go_in(&self, store: &Path) {
         let store = CanonicalPath::of(store);
+        self.let_go_of_checkouts_in(&store);
         let mut held = self.held.borrow_mut();
         let is_there = |claim: &mut crate::durable_file::ClaimFile| {
             let folder = claim.path().parent().map(CanonicalPath::of);
