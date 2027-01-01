@@ -5,7 +5,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 use crate::common;
 use crate::common::cleared_env;
@@ -64,7 +64,7 @@ impl Fixture {
     }
 
     fn build(&self, parent: &[(OsString, OsString)], wrapper: Option<&Path>) -> Output {
-        Command::new("cargo")
+        cleared_env::command("cargo")
             .env_clear()
             .envs(cleared_env::allowed_env_from(
                 parent,

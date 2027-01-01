@@ -229,9 +229,7 @@ fn the_lines_printed_over_untracked_work_in_an_unnamed_checkout_run_as_printed()
         for var in common::GIT_ENV_VARS {
             command.env_remove(var);
         }
-        command
-            .envs(common::git_config_env(&[]))
-            .env("PATH", common::path_finding_this_rwv());
+        command.envs(common::git_config_env(&[]));
         let ran = command.output().unwrap();
         assert!(
             ran.status.success(),

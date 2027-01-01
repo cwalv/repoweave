@@ -343,10 +343,9 @@ fn a_copy_whose_sides_are_not_two_heads_leaves_a_diverged_pin_conflicted() {
 /// Merge `feat`, which moved `app`, into `other`, which moved it elsewhere,
 /// with `path` as the `PATH` the driver's shell finds `rwv` on.
 fn merge_with_path(weave: &Weave, path: std::ffi::OsString) -> std::process::Output {
-    common::git()
+    common::cleared_env::command_on(path, "git")
         .args(["merge", "--no-edit", "feat"])
         .current_dir(weave.project())
-        .env("PATH", path)
         .env("GIT_AUTHOR_NAME", "Test")
         .env("GIT_AUTHOR_EMAIL", "test@test.com")
         .env("GIT_COMMITTER_NAME", "Test")
@@ -617,10 +616,9 @@ fn lock_driver_migration() {
     let a3 = weave.app_commit("main", "main", "a3");
     weave.project_branch("ahead", "feat", |w| w.pin(&a3));
     weave.project_branch("ours", "main", |w| w.pin(&a2));
-    let out = common::git()
+    let out = common::cleared_env::command_on(path_without_rwv(), "git")
         .args(["merge", "--no-edit", "ahead"])
         .current_dir(weave.project())
-        .env("PATH", path_without_rwv())
         .env("GIT_AUTHOR_NAME", "Test")
         .env("GIT_AUTHOR_EMAIL", "test@test.com")
         .env("GIT_COMMITTER_NAME", "Test")

@@ -350,9 +350,7 @@ fn refuses_where_the_seat_leads(how: &[&str], typed: &Path, weave: &Weave, to: &
 /// `command` as a person's shell runs it, standing in `dir`.
 fn run_in_a_shell(command: &str, dir: &Path) -> std::process::Output {
     let mut shell = common::cleared_env::command("sh");
-    let path = common::path_finding_this_rwv();
     shell.args(["-c", command]).current_dir(dir);
-    let shell = shell.envs(common::git_config_env(&[])).env("PATH", path);
     shell.output().unwrap()
 }
 

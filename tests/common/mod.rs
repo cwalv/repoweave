@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+pub mod by_path;
 pub mod cleared_env;
 pub mod cli;
 pub mod compile_probe;
@@ -1497,7 +1498,10 @@ pub fn run_advised_with_env(
             .current_dir(cwd)
             .output()
             .unwrap(),
-        "git" => git()
+        "git" => envs
+            .iter()
+            .find(|(name, _)| name == "PATH")
+            .map_or_else(git, |(_, path)| cleared_env::command_on(path, "git"))
             .args(argv)
             .envs(envs.iter().map(|(k, v)| (k, v)))
             .current_dir(cwd)

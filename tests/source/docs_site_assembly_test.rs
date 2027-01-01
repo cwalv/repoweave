@@ -189,15 +189,14 @@ impl Site {
             std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
         ))
         .unwrap();
-        let mut command = crate::common::cleared_env::command("python3");
+        let mut command = crate::common::cleared_env::command_on(path, "python3");
         command
             .arg(member_root().join(ASSEMBLER))
             .arg("--repo")
             .arg(repo)
             .args(["--site-path", SITE_PATH])
             .arg("--out")
-            .arg(&self.out)
-            .env("PATH", path);
+            .arg(&self.out);
         command
     }
 

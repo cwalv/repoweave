@@ -72,7 +72,7 @@ impl ThreadHome {
 }
 
 /// The home of the test that spawned this process, when it did so through
-/// [`cleared`]. The spawning test removes it, so this process must not.
+/// [`command`]. The spawning test removes it, so this process must not.
 fn inherited_home() -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME")?);
     (home.parent() == Some(homes_dir().as_path()) && home.is_dir()).then_some(home)
@@ -181,20 +181,24 @@ pub fn allowed_env_from(parent: &[(OsString, OsString)], home: &Path) -> Vec<(Os
     env
 }
 
-/// `cmd` with its environment cleared and the allowlist applied, under a
-/// [`fresh_home`]. A variable the test sets afterwards overrides the
-/// allowlist's.
-pub fn cleared(mut cmd: Command) -> Command {
-    cmd.env_clear().envs(allowed_env(&fresh_home()));
+/// A new command for `program` with its environment cleared and the allowlist
+/// applied, under a [`fresh_home`]. A variable the test sets afterwards
+/// overrides the allowlist's; a `PATH` of the test's own goes to
+/// [`command_on`].
+pub fn command(program: impl AsRef<OsStr>) -> Command {
+    command_on(super::path_finding_this_rwv(), program)
+}
+
+/// [`command`] with `path` as its `PATH`, on which `program` is found too.
+pub fn command_on(path: impl AsRef<OsStr>, program: impl AsRef<OsStr>) -> Command {
+    let mut cmd = super::by_path::command(path.as_ref(), program.as_ref());
+    cmd.env_clear()
+        .envs(allowed_env(&fresh_home()))
+        .env("PATH", path);
     cmd
 }
 
-/// [`cleared`] over a new command for `program`.
-pub fn command(program: impl AsRef<OsStr>) -> Command {
-    cleared(Command::new(program))
-}
-
-/// [`cleared`] for an `assert_cmd` command.
+/// The environment of [`command`] for an `assert_cmd` command.
 pub fn cleared_assert(mut cmd: assert_cmd::Command) -> assert_cmd::Command {
     cmd.env_clear().envs(allowed_env(&fresh_home()));
     cmd

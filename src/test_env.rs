@@ -112,9 +112,14 @@ pub(crate) fn clear(cmd: &mut Command) -> &mut Command {
 }
 
 /// A new command for `program` from the cleared environment.
-pub(crate) fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
-    let mut cmd = Command::new(program);
-    clear(&mut cmd);
+pub(crate) fn command(program: impl AsRef<OsStr>) -> Command {
+    command_on(std::env::var_os("PATH").unwrap_or_default(), program)
+}
+
+/// [`command`] with `path` as its `PATH`, on which `program` is found too.
+pub(crate) fn command_on(path: impl AsRef<OsStr>, program: impl AsRef<OsStr>) -> Command {
+    let mut cmd = crate::by_path::command(path.as_ref(), program.as_ref());
+    clear(&mut cmd).env("PATH", path);
     cmd
 }
 

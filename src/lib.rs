@@ -144,6 +144,9 @@ pub mod backup;
 pub mod branch;
 pub mod branch_ref;
 pub(crate) mod brought;
+#[cfg(test)]
+#[path = "../tests/common/by_path.rs"]
+pub(crate) mod by_path;
 pub mod cause;
 pub mod check;
 pub mod cherry_pick;
