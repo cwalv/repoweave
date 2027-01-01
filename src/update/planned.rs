@@ -94,7 +94,7 @@ impl Updating<'_> {
             ..moving
         };
         let brought = self.brings(&moving, &first)?;
-        let first = RefCell::new(Some(first).filter(|_| !brought.is_read_anew));
+        let first = RefCell::new((!brought.is_read_anew).then_some(first));
         let look = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>, lacks: &mut LackedPins| {
             let views = first.take().unwrap_or_default();
             self.updates(&moving, &views, &brought, (asking, draft), lacks)

@@ -433,15 +433,20 @@ impl Lacks {
     /// Why it can be nowhere, where that is so.
     pub(crate) fn held(&self) -> Option<String> {
         let why = match (&self.plan.target, &self.plan.pin, &self.declared) {
-            (Target::Branch { name, found, .. }, ..) => match found {
-                Found::Foreign { upstream } => {
-                    return Some(format!(
-                        "{name} takes in from {}/{}",
-                        upstream.remote, upstream.branch
-                    ))
-                }
-                _ => return None,
-            },
+            (
+                Target::Branch {
+                    name,
+                    found: Found::Foreign { upstream },
+                    ..
+                },
+                ..,
+            ) => {
+                return Some(format!(
+                    "{name} takes in from {}/{}",
+                    upstream.remote, upstream.branch
+                ))
+            }
+            (Target::Branch { .. }, ..) => return None,
             (_, Pin::Unreachable, _) => "its clone lacks the commit that rwv.lock pins it at",
             (Target::AsFound, Pin::None, None) => {
                 "it has no pin, and its clone has no branch of the name that rwv.toml declares"
