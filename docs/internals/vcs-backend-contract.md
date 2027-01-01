@@ -117,6 +117,7 @@ Designed: `dir`, `store`, `is_store_home`, `resolve`, `view`, `plan_bring`, `in_
 - `hidden_edits`: which of the files a view gives as not compared differ, since comparing them would cost every view the reading of each.
 - `at_rest`: where HEAD stands for a checkout nothing is stopped or held in, read without the edits a view lists, since deciding that a member need not move would otherwise cost every member a status.
 - `files_stand_at_head`: whether a checkout at rest has its files at the commit it stands on, by its own record of its moves and without the edits a view lists, since judging that a member needs no drift refresh would otherwise cost every member a status.
+- `settled`: where HEAD stands and a digest of what is marked for the next commit, told from the checkout's own files: two that are equal say that neither has changed between the looks, since a setter that has a tool run would otherwise read the whole project a second time. None where the checkout is not at rest with its files at HEAD, or the files alone can't tell.
 - `keep_generated`: a backup of the files rwv generates alone, marked as one: what is marked so may be taken away without a question, so nothing else that differs may be in it.
 - `picks`: a version of a conflicted path read region by region as the VCS marks them.
 - `uncompared`: the paths the VCS does not compare, asked of any path, which a view does not list.
