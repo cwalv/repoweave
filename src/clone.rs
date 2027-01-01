@@ -240,7 +240,7 @@ pub fn run_clone(
     crate::init::puts_project(vcs, workspace_root, &name, aside, ("clone", &typed))?;
     crate::init::tell_committed(&committed);
 
-    let clones = Clones::of(workspace_root, &project_dir, ("clone", &typed))?;
+    let clones = Clones::of(workspace_root, ("clone", &typed));
     let members = brings_members(
         &clones,
         workspace_root,

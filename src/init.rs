@@ -23,6 +23,7 @@
 
 use crate::brought::Brought;
 use crate::manifest::Manifest;
+use crate::member_clone::Puts;
 use crate::refusal::{refusal, RefusalKind};
 use crate::registry::{builtin_registries, CloneUrl, RepoId};
 use crate::vcs::project_vcs;
@@ -31,7 +32,6 @@ use crate::workspace::{
     enclosing_project, project_dir, projects_dir, require_workspace_or_empty,
     warn_confusable_project_siblings, WeaveRoot, WorkspaceContext,
 };
-use crate::writer::effects::Unwatched;
 use crate::writer::Typed;
 use anyhow::Context;
 use std::collections::BTreeSet;
@@ -235,11 +235,11 @@ pub(crate) fn puts_project(
         verb: verb.to_owned(),
         args: args.to_vec(),
         workspace: root.to_path_buf(),
-        kept_in: StoreAt(crate::git::store_path_in(&place)),
+        kept_in: Some(StoreAt(crate::git::store_path_in(&place))),
         takes_back: None,
         goes_on_from: None,
     };
-    let writer = crate::open_entries::writer(WeaveRoot::of(root), vcs, &Unwatched);
+    let writer = crate::open_entries::writer(WeaveRoot::of(root), vcs, &Puts("project"));
     let put = crate::setter::written(&writer, &typed, &|_, draft| {
         draft.puts_clone(project_dir(aside.at(), name), CheckoutAt(place.clone()));
         Ok(())

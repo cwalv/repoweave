@@ -6,7 +6,7 @@ use crate::registry::{resolve_to_clone_info, without_secret};
 use crate::settle::{role_held, settle};
 use crate::update::{birth_point, born_line};
 use crate::vcs::{vcs_for, CloneCheckout, PinOutcome, RawRefName, Upstream, Vcs};
-use crate::whose::change::CheckoutAt;
+use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::workspace::WeaveRoot;
 use crate::writer::effects::Watch;
 use crate::writer::Typed;
@@ -14,19 +14,16 @@ use anyhow::Context;
 use std::path::Path;
 use std::sync::Mutex;
 
-/// Looks on as a member is put in its place, for a test to stop it there.
-struct Puts;
+/// Looks on as a clone of the named kind is put in its place, for a test to stop it
+/// there.
+pub(crate) struct Puts(pub(crate) &'static str);
 
 impl Watch for Puts {
     fn before(&self, n: usize, _: &str, _: &[u32]) {
-        crate::test_pause::point(&format!("member-effect-{n}"));
+        crate::test_pause::point(&format!("{}-effect-{n}", self.0));
     }
 
     fn after(&self, _: usize) {}
-
-    fn sees_each(&self) -> bool {
-        false
-    }
 }
 
 /// The clones that one command brings, which its threads share.
@@ -37,30 +34,19 @@ pub(crate) struct Clones {
 }
 
 impl Clones {
-    /// Of the weave at `primary`, for the project at `project_dir` and the verb that
-    /// was `typed` with its arguments.
-    pub(crate) fn of(
-        primary: &Path,
-        project_dir: &Path,
-        (verb, args): (&str, &[String]),
-    ) -> anyhow::Result<Self> {
-        let vcs = crate::vcs::project_vcs();
-        let kept_in = crate::whose::removal::store_at(vcs.as_ref(), project_dir)?;
-        let kept_in = kept_in.ok_or_else(|| {
-            let dir = project_dir.display();
-            crate::untokened!(EnvironmentPassthrough, "{dir} is no checkout of its own")
-        })?;
-        Ok(Self {
+    /// Of the weave at `primary`, for the verb that was `typed` with its arguments.
+    pub(crate) fn of(primary: &Path, (verb, args): (&str, &[String])) -> Self {
+        Self {
             typed: Typed {
                 verb: verb.to_owned(),
                 args: args.to_vec(),
                 workspace: primary.to_path_buf(),
-                kept_in,
+                kept_in: None,
                 takes_back: None,
                 goes_on_from: None,
             },
             turn: Mutex::new(()),
-        })
+        }
     }
 
     /// Clone `member` to `place`, where nothing stands: on its declared branch, at
@@ -122,8 +108,12 @@ impl Clones {
     fn puts(&self, vcs: &dyn Vcs, aside: &Brought, place: &Path) -> anyhow::Result<()> {
         let _turn = self.turn.lock().unwrap_or_else(|e| e.into_inner());
         let root = WeaveRoot::of(&self.typed.workspace);
-        let writer = crate::open_entries::writer(root, vcs, &Puts);
-        let plan = crate::setter::written(&writer, &self.typed, &|_, draft| {
+        let writer = crate::open_entries::writer(root, vcs, &Puts("member"));
+        let typed = Typed {
+            kept_in: Some(StoreAt(crate::git::store_path_in(place))),
+            ..self.typed.clone()
+        };
+        let plan = crate::setter::written(&writer, &typed, &|_, draft| {
             draft.puts_clone(aside.at().to_path_buf(), CheckoutAt(place.to_path_buf()));
             Ok(())
         });
@@ -200,8 +190,7 @@ mod tests {
         }
 
         fn clones(&self) -> Clones {
-            let project = self.root.join("projects/demo");
-            Clones::of(&self.root, &project, ("clone", &[])).unwrap()
+            Clones::of(&self.root, ("clone", &[]))
         }
 
         fn place(&self, name: &str) -> PathBuf {

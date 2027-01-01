@@ -69,6 +69,7 @@ impl ProjectAt<'_> {
             notes: Vec::new(),
             file: manifest,
             carries_more: false,
+            came: None,
         };
         let says = format!(
             "Made the repository at {} project '{}'",
