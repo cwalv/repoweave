@@ -419,50 +419,64 @@ pub(super) mod tests {
         });
     }
 
-    /// Whatever kinds there are: a line more is no other side of a part, and another
-    /// text of a file.
+    /// A line more is no other side of a part, and another text of a file. Answers how
+    /// many names were filled.
+    fn fills_every_gap(template: &Weave, plan: &str, deed: Deed) -> usize {
+        let filled = AtomicUsize::new(0);
+        until_through(|n| {
+            let dir = crate::tempdir().unwrap();
+            let case = Case::of(template, dir.path(), plan, Dies::Rwv);
+            if deed == Deed::Undo {
+                assert!(!case.killed(Deed::Write, usize::MAX));
+            }
+            if !case.killed(deed, n) {
+                return false;
+            }
+            case.wait_for_git();
+            let mut taken = taken(&case.weave);
+            taken.retain(|(at, _)| at.symlink_metadata().is_err());
+            if case.weave.entry_files().is_empty() || taken.is_empty() {
+                return true;
+            }
+            for (at, text) in &taken {
+                let text = [&text[..], b"\n# put back\n"].concat();
+                std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+                std::fs::write(at, text).unwrap();
+                filled.fetch_add(1, Ordering::SeqCst);
+            }
+            let says = format!("{plan}, {deed:?}, effect {n}");
+            case.the_next_command_ends_it(&says);
+            for (at, _) in taken {
+                let now = std::fs::read(&at).unwrap_or_default();
+                let now = String::from_utf8_lossy(&now);
+                assert!(now.contains("# put back"), "{says}: {at:?}: {now}");
+            }
+            true
+        });
+        filled.into_inner()
+    }
+
     #[test]
-    fn every_name_a_kill_leaves_empty_can_be_filled_and_no_text_is_lost() {
+    fn every_name_a_kill_leaves_empty_can_be_filled_whatever_kinds_there_are() {
         in_files(|template| {
             for deed in [Deed::Write, Deed::Undo] {
-                let filled = AtomicUsize::new(0);
-                until_through(|n| {
-                    let dir = crate::tempdir().unwrap();
-                    let case = Case::new(template, dir.path(), Kind::ALL, Dies::Rwv);
-                    if deed == Deed::Undo {
-                        assert!(!case.killed(Deed::Write, usize::MAX));
-                    }
-                    if !case.killed(deed, n) {
-                        return false;
-                    }
-                    case.wait_for_git();
-                    let mut taken = taken(&case.weave);
-                    taken.retain(|(at, _)| at.symlink_metadata().is_err());
-                    if case.weave.entry_files().is_empty() || taken.is_empty() {
-                        return true;
-                    }
-                    for (at, text) in &taken {
-                        let text = [&text[..], b"\n# put back\n"].concat();
-                        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-                        std::fs::write(at, text).unwrap();
-                        filled.fetch_add(1, Ordering::SeqCst);
-                    }
-                    case.the_next_command_ends_it(&format!("{deed:?}, effect {n}"));
-                    for (at, _) in taken {
-                        let now = std::fs::read(&at).unwrap_or_default();
-                        let now = String::from_utf8_lossy(&now);
-                        assert!(now.contains("# put back"), "{deed:?}, {n}: {at:?}: {now}");
-                    }
-                    true
-                });
-                let filled = filled.into_inner();
+                let filled = fills_every_gap(template, &all(), deed);
                 assert!(filled > 3, "{deed:?}: {filled}");
             }
         });
     }
 
     #[test]
-    fn a_part_that_was_taken_outlives_a_kill_of_the_next_command_too() {
+    fn every_name_of_a_file_git_has_not_can_be_filled_where_a_kill_leaves_it_empty() {
+        in_files(|template| {
+            kept_out::tests::make(template);
+            let filled = fills_every_gap(template, KEPT_OUT, Deed::Write);
+            assert!(filled > 1, "{filled}");
+        });
+    }
+
+    #[test]
+    fn the_rest_of_a_file_a_line_comes_to_outlives_a_kill_of_the_next_command_too() {
         no_kill_after_it_loses_one(Of::LineThatComes);
     }
 
