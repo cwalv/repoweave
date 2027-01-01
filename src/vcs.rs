@@ -1158,6 +1158,17 @@ impl VcsError {
         }
     }
 
+    /// This, telling what ends the cut-short write in `seen` where its finishing
+    /// was refused since somebody went on there.
+    pub(crate) fn over(mut self, seen: &CheckoutView) -> Self {
+        if let Self::Refused { refusal, .. } = &mut self {
+            if refusal.why == Why::Moved && refusal.now.is_none() {
+                refusal.now = Some(Now::Checkout(Box::new(seen.clone())));
+            }
+        }
+        self
+    }
+
     /// The operation stopped in the checkout, where this write refused for
     /// that and the operation is one the VCS names.
     pub fn stopped_in(&self) -> Option<MidOperation> {
@@ -1267,6 +1278,15 @@ impl fmt::Display for VcsError {
                             write!(f, "; {} ends it", recovering_verb(interrupted, repo))
                         }
                         None => Ok(()),
+                    },
+                    (Why::Moved, Some(Now::Checkout(view))) => match &view.interrupted {
+                        Some(Interrupted { key: None, .. }) => write!(
+                            f,
+                            ", and a write was cut short there before that; {} ends it, leaving \
+                             the checkout as it stands",
+                            crate::check::ends_cut_short(None, repo)
+                        ),
+                        _ => Ok(()),
                     },
                     _ => Ok(()),
                 }

@@ -280,6 +280,22 @@ fn an_rwv_that_a_hook_starts_in_a_held_checkout_is_refused_and_keeps_nobody_wait
     }
 }
 
+/// The first git that moves the ref named `place` in the checkout `at` writes its number
+/// to the first of the two files, and waits for the second.
+#[cfg(unix)]
+fn a_git_waits(weave: &Weave, at: &Path, place: &str) -> [PathBuf; 2] {
+    let [runs, go] = ["runs", "go"].map(|name| weave.at.parent().unwrap().join(name));
+    let does = format!(
+        "[ \"$1\" = prepared ] && [ ! -e '{runs}' ] && grep -q '{place}$' || exit 0\n\
+         echo $PPID > '{runs}.new'; mv '{runs}.new' '{runs}'\n\
+         n=0; while [ ! -e '{go}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done",
+        runs = runs.display(),
+        go = go.display(),
+    );
+    common::write_executable(&at.join(".git/hooks/reference-transaction"), &does);
+    [runs, go]
+}
+
 /// What a killed rwv started goes on in the checkout, and would write the files and the
 /// index of the one branch under the other.
 #[cfg(unix)]
@@ -296,17 +312,7 @@ fn nothing_is_written_where_a_git_of_a_killed_pull_still_runs() {
         let (weave, seat) = with_seat();
         (OLDER[0].ready)(&weave, &seat);
         commits(&weave.lib(), "unlocked.txt");
-        let beside = weave.at.parent().unwrap();
-        let [runs, go] = ["runs", "go"].map(|name| beside.join(name));
-        let does = format!(
-            "[ \"$1\" = prepared ] && [ ! -e '{runs}' ] && grep -q '{place}$' || exit 0\n\
-             echo $PPID > '{runs}.new'; mv '{runs}.new' '{runs}'\n\
-             n=0; while [ ! -e '{go}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done",
-            runs = runs.display(),
-            go = go.display(),
-        );
-        let hook = weave.project().join(".git/hooks/reference-transaction");
-        common::write_executable(&hook, &does);
+        let [runs, go] = a_git_waits(&weave, &weave.project(), place);
         let mut pull = rwv(&weave.at, &["pull"]).spawn().unwrap();
         let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
         while !runs.exists() {
@@ -351,5 +357,71 @@ fn nothing_is_written_where_a_git_of_a_killed_pull_still_runs() {
             &["status", "--porcelain", "--untracked-files=no"],
         );
         assert_eq!(differs, "", "{args:?}: {}", describe(&again));
+    }
+}
+
+/// Whoever goes by what is printed alone comes through.
+#[cfg(unix)]
+#[test]
+fn after_a_killed_pull_and_a_commit_by_hand_the_printed_lines_lead_on() {
+    for (in_member, args) in [
+        (false, &["update"][..]),
+        (false, &["pull"]),
+        (false, &["switch", "main"]),
+        (false, &["lock", "--commit"]),
+        (true, &["update"]),
+        (true, &["switch", "main"]),
+    ] {
+        let (weave, seat) = with_seat();
+        (OLDER[0].ready)(&weave, &seat);
+        let (at, killed) = match in_member {
+            true => (weave.lib(), &["update", "--remote"][..]),
+            false => (weave.project(), &["pull"][..]),
+        };
+        if in_member {
+            commits(&at, "theirs.txt");
+            git_in(&at, &["push", "-q", "origin", "main"]);
+            git_in(&at, &["reset", "-q", "--hard", "HEAD~1"]);
+        }
+        let [runs, go] = a_git_waits(&weave, &at, "ORIG_HEAD");
+        let mut rwvs = rwv(&weave.at, killed).spawn().unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !runs.exists() {
+            assert!(
+                std::time::Instant::now() < until,
+                "no git of {killed:?} ran"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        rwvs.kill().unwrap();
+        rwvs.wait().unwrap();
+        std::fs::write(&go, "").unwrap();
+        while describe(&ran(&weave.at, &["status"])).contains("still runs") {
+            assert!(std::time::Instant::now() < until, "its git runs on");
+        }
+        commits(&at, "mine.txt");
+        let mine = git_in(&at, &["rev-parse", "HEAD"]);
+
+        let mut typed: Vec<String> = args.iter().map(ToString::to_string).collect();
+        let mut said = String::new();
+        for _ in 0..4 {
+            let words: Vec<&str> = typed.iter().map(String::as_str).collect();
+            let out = ran(&weave.at, &words);
+            said += &format!("{words:?}: {}\n", describe(&out));
+            if out.status.success() && words == args {
+                break;
+            }
+            typed = match describe(&out) {
+                _ if out.status.success() => args.iter().map(ToString::to_string).collect(),
+                now if now.contains("`rwv update` ends it") => vec!["update".to_owned()],
+                now => common::cli::printed_rwv_command(&now, "", &[]),
+            };
+        }
+
+        let done = ran(&weave.at, args);
+        assert!(done.status.success(), "{args:?}: {said}{}", describe(&done));
+        assert!(said.contains("--abandon-interrupted"), "{args:?}: {said}");
+        git_in(&at, &["merge-base", "--is-ancestor", &mine, "HEAD"]);
+        assert_eq!(git_in(&at, &["show", "HEAD:mine.txt"]), "new");
     }
 }

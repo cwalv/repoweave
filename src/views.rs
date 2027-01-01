@@ -997,8 +997,9 @@ impl Views {
     ) -> Result<Recovered, VcsError> {
         self.anchor_backups(vcs, dir)?;
         let handle = self.handle(vcs, dir)?;
-        let recovered = handle.recover(&*self.checkout(vcs, dir)?, how);
-        let recovered = self.took_refusal(vcs, dir, recovered)?;
+        let seen = self.checkout(vcs, dir)?;
+        let recovered = self.took_refusal(vcs, dir, handle.recover(&seen, how));
+        let recovered = recovered.map_err(|e| e.over(&seen))?;
         let effect = match &recovered {
             Recovered::Finished { effect, .. }
             | Recovered::LeftStopped { effect, .. }
