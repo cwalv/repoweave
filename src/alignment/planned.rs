@@ -588,28 +588,31 @@ impl Came {
         if self.leaves_work() {
             crate::exit_status::something_stays();
         }
-        let placed = ended.map(|ended| self.shares(views, verb, ended));
+        let placed = ended.map(|ended| self.shares(verb, ended));
         self.follows(views, ctx, project_dir, verb, ended)?;
         Ok(placed.unwrap_or_default())
     }
 
     /// Share what came with the other checkouts that have the same. Where that can't be,
     /// each file stands there all the same.
-    fn shares(&self, views: &Views, verb: &str, ended: &Ended) -> Vec<PlacementOutput> {
-        let vcs = crate::vcs::project_vcs();
+    fn shares(&self, verb: &str, ended: &Ended) -> Vec<PlacementOutput> {
         let mut placed = Vec::new();
         for (path, dir, made) in &self.makes {
             let files = ended.placed.get(&CheckoutAt(dir.clone())).copied();
             tells_made(verb, path, made, files);
             placed.extend(files.map(|files| PlacementOutput::new(path, dir, files)));
         }
-        for (path, dir, role) in &self.brings {
+        let jobs = crate::parallel::resolve_jobs(None);
+        let each = crate::parallel::run_in_parallel(&self.brings, jobs, |_, (_, dir, role)| {
             let Some(rewrote) = ended.moved.get(&CheckoutAt(dir.clone())) else {
-                continue;
+                return Ok(None);
             };
             let rewrote: Vec<String> = rewrote.iter().map(TreePath::to_lossy).collect();
-            let fs = &crate::share::Filesystem;
-            match crate::share::reshare(vcs.as_ref(), views, dir, *role, &rewrote, fs) {
+            let (vcs, fs) = (crate::vcs::project_vcs(), &crate::share::Filesystem);
+            crate::share::reshare(vcs.as_ref(), &Views::new(), dir, *role, &rewrote, fs)
+        });
+        for ((path, dir, _), files) in self.brings.iter().zip(each) {
+            match files {
                 Ok(Some(files)) => {
                     outln!("rwv {verb}: {path}: files {files}");
                     placed.push(PlacementOutput::new(path, dir, files));
@@ -637,7 +640,8 @@ impl Came {
         for (path, dir, role) in &self.recurses {
             let left = ended.iter().flat_map(|ended| &ended.left);
             let mut left = left.filter(|left| !self.is_of_bits(left));
-            if !self.has_all_follow && !left.any(|left| is_in(dir, left)) {
+            let follows = self.has_all_follow && dir.join(".gitmodules").exists();
+            if !follows && !left.any(|left| is_in(dir, left)) {
                 continue;
             }
             let clone = ctx.primary_path().join(path.as_path());
