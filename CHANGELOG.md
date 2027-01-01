@@ -300,6 +300,15 @@ folder and commit `rwv.toml` once; `rwv init` and `rwv clone` always make one.
 `rwv lock` no longer writes into the project's `rwv-records` branch what was fetched for it.
 It reads the two together, and the next command that writes a record puts them into one.
 
+### Changed: `rwv member split-branch` splits every member you name or none
+
+Where a commit hook said no, `rwv member split-branch` had already put the first member on
+its new branch and edited `rwv.toml` and `rwv.lock`; the shared branch never went back, and
+the same line then refused. Now nothing has changed, and the same line works once the hook is
+content. The same holds where an edit, or a new branch that takes in from one of another name,
+is in the way: no branch is left behind. Several members named in one line go in one commit,
+which names each; it was one commit for each.
+
 ### Fixed: `rwv update` sees the `rwv.toml` that another checkout committed
 
 When git moved the project's branch from another checkout, `rwv update` went by the `rwv.toml` that still stood in the folder and said it was done, and

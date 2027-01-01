@@ -492,7 +492,8 @@ impl<'a> Adding<'a> {
             told.replace(says);
             Ok(vec![edit])
         };
-        crate::setter::set_each_with_tools(&[self.ctx], (ADD, &self.typed()), self.opts, &edit)?;
+        let typed = self.typed();
+        crate::setter::set_each_with_tools(&[self.ctx], (ADD, &typed), None, self.opts, &edit)?;
         told.into_inner().tell(self);
         if let Some(why) = stays {
             eprintln!("rwv {ADD}: {} gets no checkout here: {why}", self.member);

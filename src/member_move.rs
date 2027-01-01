@@ -98,7 +98,7 @@ fn moved(ctx: &WorkspaceContext, args: MoveArgs) -> anyhow::Result<Option<Member
     };
     let each = [ctx_to, ctx];
     let typed = ("member move", &typed[..]);
-    let stands = crate::setter::set_each_with_tools(&each, typed, opts, &|listed| {
+    let stands = crate::setter::set_each_with_tools(&each, typed, None, opts, &|listed| {
         let [destination, source] = listed else {
             unreachable!("two projects are asked of");
         };

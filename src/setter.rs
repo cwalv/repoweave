@@ -168,7 +168,7 @@ pub(crate) fn set_with_tools(
     opts: ActivateOptions,
     setter: &Setter<'_>,
 ) -> anyhow::Result<bool> {
-    set_each_with_tools(&[ctx], typed, opts, &of_one(setter))
+    set_each_with_tools(&[ctx], typed, None, opts, &of_one(setter))
 }
 
 /// Write what `drafts` has before the change of the setter that was `typed`, once
@@ -190,10 +190,12 @@ pub(crate) fn first(
 
 /// [`set_with_tools`] in several projects of one workspace, all of them or none.
 /// The command is typed for the last: its store keeps what was done, and what its
-/// edit says is said last.
+/// edit says is said last. `commits` is what commits the change where that fails once
+/// the tools have run, and `None` where the same command does.
 pub(crate) fn set_each_with_tools(
     each: &[&WorkspaceContext],
     typed: (&str, &[&str]),
+    commits: Option<&str>,
     opts: ActivateOptions,
     setter: &SetterOfEach<'_, '_>,
 ) -> anyhow::Result<bool> {
@@ -205,7 +207,7 @@ pub(crate) fn set_each_with_tools(
     };
     let words = typed.1.iter().map(|arg| shell_word(arg));
     let again = words.fold(format!("rwv {}", typed.0), |line, word| line + " " + &word);
-    let again = crate::workspace::spelled_here(again);
+    let again = crate::workspace::spelled_here(commits.map_or(again, str::to_owned));
     let tools = Tools::new(not_run.clone(), &again);
     let Written {
         came: mut first,
@@ -237,9 +239,13 @@ pub(crate) fn set_each_with_tools(
     let edits = first.iter_mut().map(|first| first.edit.take());
     let edits: Option<Vec<Edit<'_>>> = edits.collect();
     let edits = edits.expect("a look with tools to run keeps it");
+    let stands_in = match first.iter().any(|first| first.carries_more) {
+        true => "the files and the members' clones",
+        false => "the files",
+    };
     let is_not_committed = |why: anyhow::Error| {
         why.context(format!(
-            "the change stands in the files and is not committed; once this is out of the way, \
+            "the change stands in {stands_in} and is not committed; once this is out of the way, \
              `{again}` commits it"
         ))
     };

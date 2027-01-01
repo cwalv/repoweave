@@ -222,7 +222,7 @@ guess or rewrite, because those commits do not all sit after what something
 else holds on the shared branch, a branch of the new name holds commits the
 checkout lacks or is checked out elsewhere, the shared branch is checked out
 in another workspace, or a remote's copy of the shared branch already holds
-commits no lock pins. The message names each member and why.
+commits no lock pins; or one with no checkout in this workspace. The message names each member and why.
 
 **Why.** Splitting moves the shared branch back to where something else holds
 it. Where that point is not one commit every holder agrees on, or where the
@@ -237,15 +237,16 @@ records its commits where they are. Nothing was written by this refusal.
 ### `changed-since-judged`
 
 **Condition.** A clone or workweave a removal judged changed before the removal
-reached it: a commit, a branch or an edit made meanwhile.
+reached it: a commit, a branch or an edit made meanwhile. Or the branch that
+`rwv member split-branch` was to put back moved after the member was judged.
 
 **Why.** A removal judges everything it would destroy before it changes
 anything, and reads the tree again just before it moves it out of its path. A
 tree that changed in between holds something nobody judged, so it stays where
 it is, untouched.
 
-**Exits.** Run the removal again: it judges the tree as it stands, and refuses
-or proceeds on what it finds there.
+**Exits.** Run the same command again: it judges what stands, and refuses or
+proceeds on what it finds there.
 
 ### `claim-left-standing`
 

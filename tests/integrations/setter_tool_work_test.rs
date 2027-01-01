@@ -247,6 +247,41 @@ fn a_pin_that_moves_starts_it_though_no_file_that_rwv_writes_for_it_changed() {
     assert_eq!(weave.git(&["status", "--porcelain"]), "", "{said}");
 }
 
+/// Every branch stands by then, so the line that is named is the one that commits.
+#[test]
+fn a_split_whose_commit_fails_once_cargo_ran_is_committed_by_the_line_it_names() {
+    let weave = Weave::new();
+    let app = weave.w.workspace.join(APP);
+    weave.done(&["branch", "create", "env", "--declared"]);
+    weave.has_version(APP, "0.2.0");
+    let hook = weave.project().join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    common::write_executable(&hook, "#!/bin/sh\nexit 1\n");
+    weave.starts();
+
+    let out = weave.run(&["member", "split-branch", APP]);
+
+    let said = common::cli::describe(&out);
+    assert!(!out.status.success(), "{said}");
+    assert_eq!(weave.starts(), ["cargo fetch"], "{said}");
+    assert!(
+        said.contains("stands in the files and the members' clones"),
+        "{said}"
+    );
+    let on = git_in(&app, &["branch", "--show-current"]);
+    let shared = git_in(&app, &["rev-parse", "main"]);
+    assert_eq!(
+        (on, shared),
+        ("env".to_owned(), git_in(&app, &["rev-parse", "env^"]))
+    );
+    std::fs::remove_file(hook).unwrap();
+    let line = common::cli::printed_rwv_command(&said, "lock --commit", &[]);
+    let line: Vec<&str> = line.iter().map(String::as_str).collect();
+    weave.done(&line);
+    assert!(weave.git(&["show", "HEAD:rwv.toml"]).contains("\"env\""));
+    assert_eq!(weave.git(&["status", "--porcelain"]), "");
+}
+
 #[test]
 fn where_it_cannot_be_told_that_the_lock_follows_cargo_is_started() {
     type Stands = fn(&Weave);

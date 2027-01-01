@@ -101,12 +101,16 @@ print the line that runs it where a member carries such commits. Each
 named member is given a branch named after the checked-out branch at its
 checkout's commit (a branch of that name the commit already holds, checked out
 nowhere, is moved forward to it), switched onto it, declared in its entry and
-pinned, each member in its own commit. The shared branch goes back to the newest commit
+pinned, and one commit holds that for every member named. The shared branch goes back to the newest commit
 something else holds (its upstream as last fetched, the committed pin, or a
-live lock's pin), and its old tip stays reachable from the new branch.
+live lock's pin), and its old tip stays reachable from the new branch. All of
+it happens for every member named, or none of it: a commit hook that says no
+leaves every branch and file as it stood.
 `rwv push` then publishes the new branch, and `rwv switch` between the
 configurations moves the member from one declared branch to the other. Every
-named member is judged before anything changes, and one that cannot be split
+named member is judged before anything changes, and an edit of a tracked file
+refuses (`edits`), as does a branch of the new name that takes in from one of
+another name (`push-branch`). One that cannot be split
 refuses (`branch-not-splittable`): it carries no commits only this branch
 holds on a shared branch, or splitting it would mean guessing, because those
 commits do not all sit after what something else holds, a branch of the new
@@ -872,16 +876,21 @@ which.
 
 ### Exit codes
 
-- `0` — each named member was split, or had nothing to split.
-- non-zero — a refusal, judged for every named member before anything changes.
+- `0` — each named member was split.
+- `1` — a refusal, with nothing changed; a member with nothing to split is one.
+  Where an install hook ran and the commit after it failed, the branches and
+  the files stand, and the output names the line that commits them.
+- `3` — each was split, and something stays for you to settle, which the output
+  names.
 
 ### Common errors
 
 - *`branch-not-splittable`* — the member carries no commits only this branch
   holds on a shared branch, or splitting it would mean guessing; a branch of
   the new name holds commits the checkout lacks or is checked out elsewhere;
-  the shared branch is checked out in another workspace; or a remote's copy of
-  the shared branch holds commits no lock pins.
+  the shared branch is checked out in another workspace; a remote's copy of
+  the shared branch holds commits no lock pins; or the member has no checkout
+  in this workspace.
 
 ## `rwv member set-url`
 

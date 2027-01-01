@@ -8,6 +8,7 @@ use crate::diagnosis::{ChoiceId, Report, State};
 use crate::manifest::{
     LockEntry, LockFile, Manifest, Project, ProjectName, RepoEntry, RepoPath, RepoUrl, Role,
 };
+use crate::member_split_branch::Splittable;
 use crate::member_url::Relinking;
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Commit, Draft};
@@ -161,6 +162,21 @@ impl Loaded {
         }
     }
 
+    /// Where the lock has `member`, if its clone has that commit.
+    fn pinned(
+        &self,
+        views: &crate::views::Views,
+        vcs: &dyn Vcs,
+        dir: &Path,
+        member: &RepoPath,
+    ) -> anyhow::Result<Option<ResolvedRevisionId>> {
+        let pin = crate::alignment::pin_of(vcs, views, dir, self.old.as_ref(), member)?;
+        Ok(match pin {
+            Pin::At(at) => Some(at),
+            Pin::None | Pin::Unreachable => None,
+        })
+    }
+
     pub(crate) fn in_feature(&self) -> bool {
         matches!(self.aligner.mode, Mode::Feature { .. })
     }
@@ -177,6 +193,8 @@ pub(crate) struct EntryStep {
     pub(crate) member: RepoPath,
     pub(crate) branch: TrackingRef,
     creates: Option<(RawRefName, ResolvedRevisionId)>,
+    /// How the branch is found that comes to the pin with the member.
+    comes_along: Option<Found>,
     pub(crate) pin: Option<ResolvedRevisionId>,
     pub(crate) was_pin: Option<ResolvedRevisionId>,
     pub(crate) ahead_of_rev: bool,
@@ -223,45 +241,17 @@ fn reaches_branch(
     }))
 }
 
-/// Judge one entry-setting step against the workspace, adding every refusal
-/// to `refusals` and changing nothing. `None` where it refused.
-pub(crate) fn judge_entry(
+/// The branch that `member` is to follow, where nothing keeps one from having that
+/// name. `None` where it refused.
+fn judge_name(
     views: &crate::views::Views,
     ctx: &WorkspaceContext,
     loaded: &Loaded,
     verb: &'static str,
-    request: &BranchEntry,
+    (vcs, member, branch): (&dyn Vcs, &RepoPath, &str),
     refusals: &mut Report,
-) -> anyhow::Result<Option<EntryStep>> {
-    let member = &request.member;
-    let Some(entry) = loaded.manifest.get_entry(member) else {
-        crate::refuse!(
-            RefusalKind::RepoNotInManifest,
-            "path '{}' not found in manifest",
-            member.as_str()
-        );
-    };
-    let vcs = vcs_for(entry.vcs_type);
-    let vcs = vcs.as_ref();
-    let located = loaded.checkout(ctx, member);
-    let dir = located.dir.as_path();
-    if !dir.exists() {
-        return Err(crate::untokened!(
-            Owed,
-            "{member}: clone missing on disk; run `rwv update` to re-materialize it, then re-run \
-         `rwv {verb}`"
-        ));
-    }
-    let owned_in_feature = loaded.in_feature() && matches!(entry.role, Role::Owned | Role::Fork);
-    if owned_in_feature && request.rev.is_some() {
-        crate::refuse!(
-            RefusalKind::InapplicableFlag,
-            "rwv {verb}: --at does not apply to an owned or fork member of a feature: its \
-             pin stays on the feature's branch, and only its entry changes"
-        );
-    }
-
-    let tracking = match TrackingRef::parse(RawRefName::new(request.branch.clone())) {
+) -> anyhow::Result<Option<TrackingRef>> {
+    let tracking = match TrackingRef::parse(RawRefName::new(branch)) {
         Ok(tracking) => tracking,
         Err(crate::naming::RefNameError::ShaShaped(name)) => {
             return Ok(refused_name(
@@ -289,7 +279,7 @@ pub(crate) fn judge_entry(
         }
         Err(other) => {
             return Err(anyhow::Error::new(other)
-                .context(format!("'{}' is not a usable branch name", request.branch)));
+                .context(format!("'{branch}' is not a usable branch name")));
         }
     };
     if matches!(
@@ -345,6 +335,51 @@ pub(crate) fn judge_entry(
             ));
         }
     }
+    Ok(Some(tracking))
+}
+
+/// Judge one entry-setting step against the workspace, adding every refusal
+/// to `refusals` and changing nothing. `None` where it refused.
+pub(crate) fn judge_entry(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    loaded: &Loaded,
+    verb: &'static str,
+    request: &BranchEntry,
+    refusals: &mut Report,
+) -> anyhow::Result<Option<EntryStep>> {
+    let member = &request.member;
+    let Some(entry) = loaded.manifest.get_entry(member) else {
+        crate::refuse!(
+            RefusalKind::RepoNotInManifest,
+            "path '{}' not found in manifest",
+            member.as_str()
+        );
+    };
+    let vcs = vcs_for(entry.vcs_type);
+    let vcs = vcs.as_ref();
+    let located = loaded.checkout(ctx, member);
+    let dir = located.dir.as_path();
+    if !dir.exists() {
+        return Err(crate::untokened!(
+            Owed,
+            "{member}: clone missing on disk; run `rwv update` to re-materialize it, then re-run \
+         `rwv {verb}`"
+        ));
+    }
+    let owned_in_feature = loaded.in_feature() && matches!(entry.role, Role::Owned | Role::Fork);
+    if owned_in_feature && request.rev.is_some() {
+        crate::refuse!(
+            RefusalKind::InapplicableFlag,
+            "rwv {verb}: --at does not apply to an owned or fork member of a feature: its \
+             pin stays on the feature's branch, and only its entry changes"
+        );
+    }
+
+    let named = (vcs, member, request.branch.as_str());
+    let Some(tracking) = judge_name(views, ctx, loaded, verb, named, refusals)? else {
+        return Ok(None);
+    };
     let raw = RawRefName::new(tracking.local_counterpart().as_str());
     let tip = branch_tip(vcs, views, dir, entry, &raw)?;
     let already_declared = entry.branch == tracking;
@@ -374,10 +409,7 @@ pub(crate) fn judge_entry(
         _ => {}
     }
 
-    let was_pin = match crate::alignment::pin_of(vcs, views, dir, loaded.old.as_ref(), member)? {
-        Pin::At(at) => Some(at),
-        Pin::None | Pin::Unreachable => None,
-    };
+    let was_pin = loaded.pinned(views, vcs, dir, member)?;
 
     if owned_in_feature {
         let creates = match (request.creation, &tip) {
@@ -394,6 +426,7 @@ pub(crate) fn judge_entry(
             member: member.clone(),
             branch: tracking,
             creates,
+            comes_along: None,
             pin: None,
             was_pin,
             ahead_of_rev: false,
@@ -486,6 +519,7 @@ pub(crate) fn judge_entry(
         member: member.clone(),
         branch: tracking,
         creates,
+        comes_along: None,
         pin: Some(pin),
         was_pin,
         ahead_of_rev,
@@ -502,7 +536,7 @@ fn refused_name(
     name: &str,
     listing: &[&str],
     only: ChoiceId,
-) -> Option<EntryStep> {
+) -> Option<TrackingRef> {
     refusals.add(
         state
             .of(member)
@@ -703,6 +737,7 @@ pub(crate) fn apply_entries(
         ctx,
         verb,
         typed,
+        None,
         opts,
         Some(&title),
         &|views, loaded, refusals| {
@@ -729,14 +764,25 @@ fn candidate_plan(
     step: &EntryStep,
     lock: &LockFile,
 ) -> anyhow::Result<Plan> {
-    let Some((name, at)) = step.creates.clone() else {
-        return aligner.plan(views, member, Some(lock));
+    let (name, found, at) = match (&step.creates, &step.comes_along, &step.pin) {
+        (Some((name, at)), ..) => (name.clone(), Found::Local { tip: at.clone() }, at.clone()),
+        (None, Some(found), Some(at)) => {
+            let name = RawRefName::new(step.branch.local_counterpart().as_str());
+            (name, found.clone(), at.clone())
+        }
+        _ => return aligner.plan(views, member, Some(lock)),
+    };
+    let goes_forward = match &found {
+        Found::Local { tip }
+        | Found::LocalGivenUpstream { tip, .. }
+        | Found::OnRemote { tip, .. } => *tip != at,
+        Found::Foreign { .. } | Found::Nowhere => false,
     };
     Ok(Plan {
         target: Target::Branch {
             name,
-            found: Found::Local { tip: at.clone() },
-            fast_forward_to: None,
+            found,
+            fast_forward_to: goes_forward.then(|| at.clone()),
         },
         pin: Pin::At(at),
         unfound: None,
@@ -756,6 +802,8 @@ pub(crate) struct Follows {
     /// `None` where its checkout stays where it is.
     stands: Option<Stands>,
     relink: Relinking,
+    /// What the branch it was on is without from then on.
+    splits: Option<Splittable>,
 }
 
 impl Follows {
@@ -815,6 +863,7 @@ impl Follows {
             dir: located.dir,
             stands: None,
             relink,
+            splits: None,
         };
         let owned_in_feature =
             loaded.in_feature() && matches!(follows.was.role, Role::Owned | Role::Fork);
@@ -835,6 +884,53 @@ impl Follows {
             follows.stands = Some(stands);
         }
         Ok(follows)
+    }
+
+    /// Judge what it comes to that the commits of `splits` go onto a branch of the
+    /// member's own. `None` where that branch refused.
+    pub(crate) fn split(
+        views: &crate::views::Views,
+        ctx: &WorkspaceContext,
+        loaded: &Loaded,
+        verb: &'static str,
+        splits: Splittable,
+        refusals: &mut Report,
+    ) -> anyhow::Result<Option<Self>> {
+        let Splittable {
+            member, dir, own, ..
+        } = &splits;
+        refuse_claimed(views, loaded, (member, own.as_str()))?;
+        let entry = loaded.manifest.get_entry(member);
+        let entry = entry.expect("a judged member is in the manifest");
+        let vcs = vcs_for(entry.vcs_type);
+        let vcs = vcs.as_ref();
+        let named = (vcs, member, own.as_str());
+        let Some(branch) = judge_name(views, ctx, loaded, verb, named, refusals)? else {
+            return Ok(None);
+        };
+        let head = views.head(vcs, dir)?;
+        let (creates, comes_along) = match crate::alignment::find_e(vcs, views, dir, entry, own)? {
+            Found::Nowhere => (Some((own.clone(), head.clone())), None),
+            found => (None, Some(found)),
+        };
+        let step = EntryStep {
+            member: member.clone(),
+            branch,
+            creates,
+            comes_along,
+            pin: Some(head),
+            was_pin: loaded.pinned(views, vcs, dir, member)?,
+            ahead_of_rev: false,
+        };
+        let mut follows = Self::by(views, ctx, loaded, verb, (step, None), refusals)?;
+        if let Some(stands) = &follows.stands {
+            // It would stay on the branch that goes back.
+            let (member, plan) = (stands.member(), &stands.plan);
+            let foreign = Aligner::takes_in_from_another(&member, plan, member.path);
+            foreign.into_iter().for_each(|line| refusals.add(line));
+        }
+        follows.splits = Some(splits);
+        Ok(Some(follows))
     }
 
     /// Whether the branch has the commit that the member was pinned at.
@@ -906,6 +1002,24 @@ impl Follows {
             }
             (None, None) => {}
         }
+        if let Some(splits) = &self.splits {
+            crate::test_pause::point("split-judged");
+            let store = views.store_handle(vcs.as_ref(), &self.dir)?;
+            let shared = RefAt::Branch(BranchAt {
+                store: StoreAt(store.shared_dir().to_path_buf()),
+                branch: splits.shared.clone(),
+            });
+            let stands = asking.tip(&shared).map_err(crate::setter::unread)?;
+            if stands != Some(Commit::There(splits.head.clone())) {
+                crate::refuse!(
+                    RefusalKind::ChangedSinceJudged,
+                    "{}: '{}' moved while this was judged; run this again",
+                    splits.member,
+                    splits.shared
+                );
+            }
+            draft.moves(shared, Some(Commit::There(splits.back_to.clone())));
+        }
         self.relink.planned(vcs.as_ref(), &self.dir, draft)
     }
 
@@ -938,9 +1052,13 @@ impl Follows {
         let (step, member) = (&self.step, &self.step.member);
         let (was, now) = (&self.was.branch, &step.branch);
         eprintln!("rwv {verb}: {member}: branch {was} -> {now}");
-        if let Some((name, at)) = &step.creates {
-            let at = at.id().short();
-            eprintln!("rwv {verb}: {member}: created {name} at {at}");
+        match (&self.splits, &step.creates) {
+            (Some(splits), _) => eprintln!("rwv {verb}: {member}: {}", splits.done()),
+            (None, Some((name, at))) => {
+                let at = at.id().short();
+                eprintln!("rwv {verb}: {member}: created {name} at {at}");
+            }
+            (None, None) => {}
         }
         let vcs = vcs_for(self.after.vcs_type);
         let vcs = vcs.as_ref();
@@ -988,16 +1106,6 @@ pub fn run_set_branch(
     ctx: &WorkspaceContext,
     opts: crate::activate::ActivateOptions,
 ) -> anyhow::Result<()> {
-    set_branch_as(VERB, request, ctx, opts)
-}
-
-/// `verb` is the one whose lines are said; what is typed to go on is set-branch's.
-pub(crate) fn set_branch_as(
-    verb: &'static str,
-    request: SetBranch<'_>,
-    ctx: &WorkspaceContext,
-    opts: crate::activate::ActivateOptions,
-) -> anyhow::Result<()> {
     let url: Option<RepoUrl> = request.url.map(str::parse).transpose()?;
     let entry = BranchEntry {
         member: RepoPath::new(request.repo)?,
@@ -1014,28 +1122,31 @@ pub(crate) fn set_branch_as(
     typed.extend(request.url.iter().flat_map(|url| ["--url", url]));
     follow_each(
         ctx,
-        verb,
+        VERB,
         (VERB, &typed),
+        None,
         opts,
         None,
         &|views, loaded, refusals| {
-            refuse_claimed(views, loaded, &entry)?;
+            refuse_claimed(views, loaded, (&entry.member, &entry.branch))?;
             let of = (&entry, url.as_ref());
-            let follows = Follows::judged(views, ctx, loaded, verb, of, refusals)?;
+            let follows = Follows::judged(views, ctx, loaded, VERB, of, refusals)?;
             Ok(follows.into_iter().collect())
         },
     )
 }
 
-type Judges<'j> =
+pub(crate) type Judges<'j> =
     dyn Fn(&crate::views::Views, &Loaded, &mut Report) -> anyhow::Result<Vec<Follows>> + 'j;
 
 /// Have the members that `judges` answers follow their branches, with one commit under
-/// `title`, or under the one member's name without that.
-fn follow_each(
+/// `title`, or under the one member's name without that. Where that commit fails once
+/// the tools ran, `commits` makes it, or what was `typed`.
+pub(crate) fn follow_each(
     ctx: &WorkspaceContext,
     verb: &'static str,
     typed: (&str, &[&str]),
+    commits: Option<&str>,
     opts: crate::activate::ActivateOptions,
     title: Option<&str>,
     judges: &Judges<'_>,
@@ -1089,7 +1200,7 @@ fn follow_each(
             ..Edit::default()
         }])
     };
-    let stands = crate::setter::set_each_with_tools(&[ctx], typed, opts, &setter)?;
+    let stands = crate::setter::set_each_with_tools(&[ctx], typed, commits, opts, &setter)?;
     let of = last.take().filter(|_| stands);
     let Some((loaded, each)) = of.as_deref() else {
         return Ok(());
@@ -1099,21 +1210,21 @@ fn follow_each(
         .try_for_each(|follows| follows.tell(views, verb, loaded))
 }
 
-/// Refuse where a landing of another run is to move the project's branch, or the one
-/// that `entry` names.
+/// Refuse where a landing of another run is to move the project's branch, or that one
+/// of `member`.
 fn refuse_claimed(
     views: &crate::views::Views,
     loaded: &Loaded,
-    entry: &BranchEntry,
+    (member, branch): (&RepoPath, &str),
 ) -> anyhow::Result<()> {
     use crate::manifest::RepoKey;
     let vcs = project_vcs();
     let on = crate::branch::checked_out(vcs.as_ref(), views, &loaded.project_dir)?;
-    let member = RepoKey::Member(entry.member.clone());
+    let member = RepoKey::Member(member.clone());
     let moved: Vec<_> = on
         .map(|on| (RepoKey::Project, on))
         .into_iter()
-        .chain([(member, entry.branch.clone())])
+        .chain([(member, branch.to_owned())])
         .collect();
     crate::landing_claim::refuse_moving_claimed(
         vcs.as_ref(),

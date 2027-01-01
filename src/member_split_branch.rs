@@ -4,6 +4,7 @@
 
 use crate::alignment::{Aligner, Mode};
 use crate::manifest::{LockFile, Manifest, RepoEntry, RepoPath, Role};
+use crate::member_branch::{Follows, Loaded};
 use crate::pins::{LivePin, Standing};
 use crate::refusal::RefusalKind;
 use crate::selector::RepoFilter;
@@ -25,9 +26,25 @@ pub(crate) struct Splittable {
     pub(crate) head: CommitId,
     /// Where `shared` goes back to: the newest commit something else holds.
     pub(crate) back_to: CommitId,
-    /// `own`'s tip, where the branch exists already behind `head`.
-    pub(crate) own_tip: Option<CommitId>,
     pub(crate) carried: usize,
+}
+
+impl Splittable {
+    fn commits(&self) -> String {
+        match self.carried {
+            1 => "1 commit".to_owned(),
+            carried => format!("{carried} commits"),
+        }
+    }
+
+    /// What is so once it is split.
+    pub(crate) fn done(&self) -> String {
+        let (commits, back_to) = (self.commits(), self.back_to.short());
+        format!(
+            "{commits} now on {}; {} back at {back_to}",
+            self.own, self.shared
+        )
+    }
 }
 
 /// How [`judge`] found a member.
@@ -138,8 +155,7 @@ pub(crate) fn judge(
              holds, so moving it back would take them off it"
         )));
     }
-    let own_tip = store.tip(&own).cloned();
-    if let Some(tip) = &own_tip {
+    if let Some(tip) = store.tip(&own) {
         if !reaches(head.id(), tip) {
             return Ok(Splitting::Withheld(format!(
                 "a branch '{own}' exists, holding commits the checkout does not"
@@ -176,7 +192,6 @@ pub(crate) fn judge(
         own,
         head: head.id().clone(),
         back_to,
-        own_tip,
         carried,
     }))
 }
@@ -190,14 +205,14 @@ fn survey(
     aligner: &Aligner,
     (manifest, lock): (&Manifest, Option<&LockFile>),
     selects: &dyn Fn(&RepoPath, Role) -> bool,
-) -> anyhow::Result<Vec<(RepoPath, crate::manifest::VcsType, Splitting)>> {
+) -> anyhow::Result<Vec<(RepoPath, Splitting)>> {
     let entries = manifest.iter_entries();
     let selected = entries.filter(|(member, entry)| selects(member, entry.role));
     let (sharing, alone): (Vec<_>, Vec<_>) =
         selected.partition(|(member, entry)| shares(aligner, member, entry).is_some());
     let alone = alone.into_iter();
     let mut found: Vec<_> = alone
-        .map(|(member, entry)| (member.clone(), entry.vcs_type, Splitting::Nothing))
+        .map(|(member, _)| (member.clone(), Splitting::Nothing))
         .collect();
     if sharing.is_empty() {
         return Ok(found);
@@ -219,7 +234,7 @@ fn survey(
         };
         let held = live.get(member).map(Vec::as_slice).unwrap_or_default();
         let splitting = judge(vcs.as_ref(), views, aligner, member, entry, dir, &pin, held)?;
-        found.push((member.clone(), entry.vcs_type, splitting));
+        found.push((member.clone(), splitting));
     }
     Ok(found)
 }
@@ -256,15 +271,11 @@ pub(crate) fn told(
         }
     };
     let mut told = Vec::new();
-    for (_, _, splitting) in &found {
+    for (_, splitting) in &found {
         let Splitting::Splittable(one) = splitting else {
             continue;
         };
-        let commits = if one.carried == 1 {
-            "1 commit".to_owned()
-        } else {
-            format!("{} commits", one.carried)
-        };
+        let commits = one.commits();
         told.push(match committing {
             true => format!(
                 "rwv lock: {}: {commits} only {} holds are recorded on '{}', which other weave \
@@ -285,21 +296,49 @@ pub(crate) fn told(
     told
 }
 
-/// Execute `rwv member split-branch <repo>...`: judge every named member,
-/// refuse before anything changes unless each one can be split, then split
-/// each.
+/// Execute `rwv member split-branch <repo>...`: every named member is judged, and
+/// unless each one can be split nothing changes. Then all go together, with one commit.
 pub fn run(
     ctx: &WorkspaceContext,
     repos: &[String],
     opts: crate::activate::ActivateOptions,
 ) -> anyhow::Result<()> {
-    let views = &crate::views::Views::new();
-    let loaded = crate::member_branch::Loaded::open(views, ctx)?;
-    let named: Vec<RepoPath> = repos
-        .iter()
-        .map(|repo| RepoPath::new(repo.as_str()))
-        .collect::<Result<_, _>>()?;
-    for member in &named {
+    let mut named: Vec<RepoPath> = Vec::new();
+    for repo in repos {
+        let member = RepoPath::new(repo.as_str())?;
+        if !named.contains(&member) {
+            named.push(member);
+        }
+    }
+    let typed: Vec<&str> = repos.iter().map(String::as_str).collect();
+    let several = format!("{VERB}: {} members", named.len());
+    let title = (named.len() > 1).then_some(several.as_str());
+    // By then nothing is left to split.
+    let commits = Some("rwv lock --commit");
+    crate::member_branch::follow_each(
+        ctx,
+        VERB,
+        (VERB, &typed),
+        commits,
+        opts,
+        title,
+        &|views, loaded, refusals| {
+            let each = splittable(views, ctx, loaded, &named)?.into_iter();
+            let each = each.map(|one| Follows::split(views, ctx, loaded, VERB, one, refusals));
+            let each: Vec<Option<Follows>> = each.collect::<anyhow::Result<_>>()?;
+            Ok(each.into_iter().flatten().collect())
+        },
+    )
+}
+
+/// How each of `named` is split, or why not every one of them can be.
+fn splittable(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    loaded: &Loaded,
+    named: &[RepoPath],
+) -> anyhow::Result<Vec<Splittable>> {
+    for member in named {
         if loaded.manifest.get_entry(member).is_none() {
             crate::refuse!(
                 RefusalKind::RepoNotInManifest,
@@ -312,31 +351,35 @@ pub fn run(
     let lock = committed.as_ref().or(loaded.old.as_ref());
     let of = (&loaded.manifest, lock);
     let selects = |member: &RepoPath, _| named.contains(member);
-    let found = survey(views, ctx, &loaded.aligner, of, &selects)?;
+    let mut found = survey(views, ctx, &loaded.aligner, of, &selects)?;
     let own = loaded
         .aligner
         .checked_out()
         .map_or_else(|| "this branch".to_owned(), |own| format!("'{own}'"));
     let mut refused = Vec::new();
     let mut splittable = Vec::new();
-    for member in &named {
+    for member in named {
         let shared = loaded
             .manifest
             .get_entry(member)
             .map(|entry| entry.branch.local_counterpart().as_str().to_owned())
             .unwrap_or_default();
-        match found.iter().position(|(m, _, _)| m == member) {
-            Some(at) => match &found[at].2 {
-                Splitting::Splittable(_) => splittable.push(at),
-                Splitting::Withheld(why) => refused.push(format!(
-                    "{member}: {why}; `rwv member set-branch {member} <branch> --new --at <rev>` \
-                     gives it a branch of its own and leaves '{shared}' as it is"
-                )),
-                Splitting::Nothing => refused.push(format!(
-                    "{member}: carries no commits only {own} holds on a branch another live \
-                     weave branch declares; `rwv lock --commit` records its commits where they are"
-                )),
-            },
+        let at = found.iter().position(|(m, _)| m == member);
+        match at.map(|at| found.swap_remove(at).1) {
+            Some(Splitting::Splittable(_)) if !loaded.checkout(ctx, member).aligns => {
+                refused.push(format!(
+                    "{member}: has no checkout in this workspace; `rwv update` makes it"
+                ));
+            }
+            Some(Splitting::Splittable(one)) => splittable.push(one),
+            Some(Splitting::Withheld(why)) => refused.push(format!(
+                "{member}: {why}; `rwv member set-branch {member} <branch> --new --at <rev>` \
+                 gives it a branch of its own and leaves '{shared}' as it is"
+            )),
+            Some(Splitting::Nothing) => refused.push(format!(
+                "{member}: carries no commits only {own} holds on a branch another live \
+                 weave branch declares; `rwv lock --commit` records its commits where they are"
+            )),
             None => refused.push(format!("{member}: has no pin to split from")),
         }
     }
@@ -347,98 +390,5 @@ pub fn run(
             refused.join("; ")
         );
     }
-    for at in splittable {
-        let (_, vcs_type, Splitting::Splittable(one)) = &found[at] else {
-            continue;
-        };
-        let vcs = vcs_for(*vcs_type);
-        split(vcs.as_ref(), views, ctx, one, opts)?;
-    }
-    Ok(())
-}
-
-fn split(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    ctx: &WorkspaceContext,
-    one: &Splittable,
-    opts: crate::activate::ActivateOptions,
-) -> anyhow::Result<()> {
-    let Splittable {
-        member,
-        dir,
-        shared,
-        own,
-        head,
-        back_to,
-        own_tip,
-        carried,
-    } = one;
-    views.store_write(vcs, dir, |store, _| {
-        Ok((
-            (),
-            store.move_branch(crate::vcs::BranchMove::Tip {
-                branch: own.clone(),
-                expect: own_tip
-                    .clone()
-                    .map_or(crate::vcs::Expect::Absent, crate::vcs::Expect::Tip),
-                to: head.clone(),
-                warrant: if own_tip.is_some() {
-                    crate::vcs::MoveWarrant::FastForward
-                } else {
-                    crate::vcs::MoveWarrant::Birth
-                },
-            })?,
-        ))
-    })?;
-    crate::member_branch::set_branch_as(
-        VERB,
-        crate::member_branch::SetBranch {
-            repo: member.as_str(),
-            branch: own.as_str(),
-            new: false,
-            at: None,
-            url: None,
-        },
-        ctx,
-        opts,
-    )?;
-    let kept = views.store_write(vcs, dir, |store, _| {
-        store.keep(
-            &crate::vcs::BackupSource::Branch(shared.clone()),
-            head,
-            None,
-        )
-    })?;
-    views.store_write(vcs, dir, |store, _| {
-        Ok((
-            (),
-            store.move_branch(crate::vcs::BranchMove::Tip {
-                branch: shared.clone(),
-                expect: crate::vcs::Expect::Tip(head.clone()),
-                to: back_to.clone(),
-                warrant: crate::vcs::MoveWarrant::Kept(kept.clone()),
-            })?,
-        ))
-    })?;
-    let view = views.store(vcs, dir)?;
-    let _ = crate::backup::drop_proved(vcs, views, dir, kept.backup(), |witness| {
-        crate::vcs::DestroyProof::redundant_backup(
-            vcs,
-            dir,
-            &view,
-            witness,
-            crate::vcs::RemoteTracking::Counted,
-        )
-    });
-    eprintln!(
-        "rwv {VERB}: {member}: {} now on {own}; {shared} back at {}",
-        if *carried == 1 {
-            "1 commit".to_owned()
-        } else {
-            format!("{carried} commits")
-        },
-        back_to.short()
-    );
-    Ok(())
+    Ok(splittable)
 }
