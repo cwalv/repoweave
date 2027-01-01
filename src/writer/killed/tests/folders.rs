@@ -109,6 +109,17 @@ pub(super) mod tests {
         });
     }
 
+    #[test]
+    fn a_root_whose_plan_says_so_comes_back_wherever_it_was_killed_until_it_is_through() {
+        in_files(|template| {
+            root_goes::tests::make(template);
+            for dies in [Dies::Rwv, Dies::GitToo] {
+                let stopped = killed_everywhere(template, ROOT_GOES_BACK, dies);
+                assert!(stopped > 30, "{stopped} effects");
+            }
+        });
+    }
+
     /// The folder comes with the checkout's own file too, and all lies in one
     /// folder aside, which somebody may have cleaned away since a kill.
     #[test]

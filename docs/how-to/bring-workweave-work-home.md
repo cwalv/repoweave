@@ -218,7 +218,9 @@ In a workweave, `rwv sync` removes the workweave's own checkout of a member the 
 
 ## If a delete or a retire was cut short
 
-A `rwv workweave delete`, or the removal at the end of `rwv land --retire`, that is killed leaves the workweave whole or gone. The next `rwv` command that writes in that weave ends what was begun and says so. Where the workweave still stands, run the delete again, or `rwv land --continue` in it.
+A `rwv workweave delete`, or the removal at the end of `rwv land --retire`, that is cut short (Ctrl-C, a kill, a closed terminal) is taken back by the next `rwv` command that writes in that weave: the workweave stands again with all that was in it, ignored files too. What a landing landed stands. Until then `rwv status` says so, and files may lie in a `.rwv-` folder beside the workweave. The output has the line to type next: the delete again, or after a landing `rwv land --continue`, which removes the workweave, and `rwv abort`, which takes the landing back. Only a delete that had taken all of it away, and was deleting the files, is carried through.
+
+Where somebody put something in the workweave's place in between, that stays, and the output names where the old files lie.
 
 ## If the workweave is left
 

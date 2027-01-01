@@ -212,6 +212,13 @@ own. Where it goes back, or the command ends without it, the first is named like
 any other. A command that finds nothing more to write says so itself
 (`Writer::through`).
 
+An entry that stands is carried on where it can be, and else taken back. One whose plan
+says so (`Draft::goes_back_where_cut_short` in `src/plan.rs`), or that a person stopped,
+is only ever taken back (`called_off`), and stays open where it can't be: carrying on a
+delete would lose what its person stopped it for. Of a retiring landing the one who
+takes it back records the retire as stopped (`mark_retire_stopped` in
+`src/op_state.rs`), so `rwv land --continue` and `rwv abort` go on from there.
+
 Where a run changes only a part of a file (a value in a store's `config`, a line
 in its `info/exclude`, a region of rwv's in a file a person edits), the folder
 aside also has `was/`, with the text the new one was made from. Where a person

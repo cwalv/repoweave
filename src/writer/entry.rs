@@ -59,7 +59,8 @@ pub struct Entry {
     /// one has gone on.
     pub(super) goes_on_from: Option<String>,
     pub(super) git: Vec<HeldByGit>,
-    /// The person stopped it, so whoever finds it goes back first.
+    /// The person stopped it, or its plan wants it so where it's cut short: whoever
+    /// finds it takes it back, and never goes on.
     pub(super) called_off: bool,
     /// In the text its store keeps, and in the file of one that no store is to keep
     /// or that has something to do afterwards: a run whose entry is kept has ended,

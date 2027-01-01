@@ -2,6 +2,7 @@
 //! command reads the weave.
 
 use crate::address;
+use crate::op_state::OpVerb;
 use crate::path_spelling::shell_word;
 use crate::plan::afterwards::Does;
 use crate::plan::Left;
@@ -11,7 +12,7 @@ use crate::workspace::{every_manifest, project_dir, scan_projects, WeaveRoot};
 use crate::writer::afterwards::{After, GoesOn};
 use crate::writer::effects::{Unwatched, Watch};
 use crate::writer::entry::Needs;
-use crate::writer::{Became, ByWord, Ended, NotWritten, Way, Writer};
+use crate::writer::{Became, ByWord, Ended, NotWritten, RootIsBack, Way, Writer};
 use anyhow::Context;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -73,9 +74,13 @@ pub(crate) fn meet(workspace: &Path, writes: bool) -> anyhow::Result<()> {
                 tell_owed(&entry.run(), &owed.iter().collect::<Vec<_>>());
                 continue;
             }
+            let how = match writer.is_to_go_back(entry) {
+                true => "takes it back",
+                false => "ends it",
+            };
             eprintln!(
                 "rwv: {} is still writing here or was cut short, so what is read now may be half \
-                 of it; the next command that writes ends it",
+                 of it; the next command that writes {how}",
                 entry.run()
             );
         }
@@ -253,7 +258,41 @@ pub(crate) fn tell_ended(ended: &Ended) {
         Way::Back | Way::Neither => "is taken back now",
     };
     eprintln!("rwv: {} was cut short and {how}", ended.run);
+    if let Some(back) = &ended.root_is_back {
+        tell_root_is_back(back, left_by(ended).is_empty());
+    }
     tell_left(ended);
+}
+
+/// What stands in the root by now may be somebody else's, unless it `is_whole`.
+fn tell_root_is_back(back: &RootIsBack, is_whole: bool) {
+    let root = &back.root;
+    let is_landing = back.verb == "land";
+    if is_landing {
+        eprintln!("  what it landed stands");
+        if let Err(marked) = crate::op_state::mark_retire_stopped(root, true) {
+            eprintln!("warning: {marked:#}");
+        }
+    }
+    if !is_whole {
+        return;
+    }
+    let line = match is_landing {
+        true => crate::op_state::resume_command_at(OpVerb::Land, root),
+        false => {
+            let args = back.args.iter().map(|arg| shell_word(arg));
+            let args: Vec<_> = args.collect();
+            let typed = format!("{} {}", back.verb, args.join(" "));
+            crate::workspace::rwv_line(&back.workspace, &typed)
+        }
+    };
+    eprintln!(
+        "  the workweave at {} is back with all that was in it; to delete it after all:\n    {line}",
+        root.display()
+    );
+    if is_landing {
+        eprintln!("  {}", crate::op_state::abort_rolls_back_at(root));
+    }
 }
 
 pub(crate) fn tell_left(ended: &Ended) {
@@ -546,6 +585,7 @@ mod tests {
             afterwards: Vec::new(),
             placed: std::collections::BTreeMap::new(),
             moved: std::collections::BTreeMap::new(),
+            root_is_back: None,
         };
 
         let left = left_by(&ended);

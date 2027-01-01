@@ -1162,6 +1162,7 @@ pub struct Draft<C: LeadsTo = CommitId> {
     pub left: Vec<Left>,
     acts: Vec<(Asked<C>, String, Vec<Ground<C>>)>,
     keep_their_submodules: BTreeSet<CheckoutAt>,
+    goes_back_where_cut_short: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1197,6 +1198,7 @@ impl<C: LeadsTo> Draft<C> {
             left: Vec::new(),
             acts: Vec::new(),
             keep_their_submodules: BTreeSet::new(),
+            goes_back_where_cut_short: false,
         }
     }
 
@@ -1303,6 +1305,12 @@ impl<C: LeadsTo> Draft<C> {
     pub fn keeps_submodules(&mut self, at: &CheckoutAt) {
         self.keep_their_submodules
             .insert(snapshot::checkout_named(at));
+    }
+
+    /// Have a run of this that is cut short be taken back by whoever finds it, and
+    /// not carried on.
+    pub fn goes_back_where_cut_short(&mut self) {
+        self.goes_back_where_cut_short = true;
     }
 
     /// Have the key say `to` in the store's own config, one value after the
@@ -1447,6 +1455,7 @@ pub struct Plan<C: LeadsTo = CommitId> {
     lacking: Lacking,
     afterwards: Vec<Afterwards<C>>,
     keep_their_submodules: BTreeSet<CheckoutAt>,
+    pub(crate) goes_back_where_cut_short: bool,
 }
 
 /// A plan made on top of another, which holds only once that one is written.
@@ -1781,6 +1790,7 @@ fn worked_out<C: LeadsTo>(
         lacking,
         afterwards,
         keep_their_submodules: draft.keep_their_submodules,
+        goes_back_where_cut_short: draft.goes_back_where_cut_short,
     };
     Ok(Planned::Plan(Following {
         plan,
@@ -2852,6 +2862,7 @@ impl<C: LeadsTo> Plan<C> {
         self.left.retain(|left| !on_the_way.contains(left));
         self.keep_their_submodules
             .extend(next.keep_their_submodules);
+        self.goes_back_where_cut_short |= next.goes_back_where_cut_short;
         let (beside, lacking) = left_beside(weave, &self.changes, &self.keep_their_submodules)?;
         self.left.extend(beside);
         let mut to_get = std::mem::take(&mut self.lacking.to_get);
@@ -2935,6 +2946,7 @@ impl Plan<Commit> {
                 .map(|it| it.map(&|commit: Commit| commit.once_made(made)))
                 .collect(),
             keep_their_submodules: self.keep_their_submodules,
+            goes_back_where_cut_short: self.goes_back_where_cut_short,
         }))
     }
 }

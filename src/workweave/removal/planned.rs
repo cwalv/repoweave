@@ -146,7 +146,9 @@ impl<'r> Run<'r> {
         let home = project_dir(goes.primary, goes.project);
         let (verb, args) = match goes.landing {
             Landing::None => {
+                let project = ["--project".to_owned(), goes.project.to_string()];
                 let mut args = vec![goes.name.to_string()];
+                args.extend(project);
                 args.extend(goes.discards.given().into_iter().map(str::to_owned));
                 let deletes = goes.remote_deletes;
                 args.extend(deletes.landed.then(|| "--delete-remote".to_owned()));
@@ -348,6 +350,7 @@ impl<'r> Run<'r> {
         rule: Option<Rule<'r>>,
     ) -> anyhow::Result<Takes<'r>> {
         let goes = self.goes;
+        draft.goes_back_where_cut_short();
         let Seen {
             all: judged,
             there,

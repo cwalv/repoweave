@@ -58,7 +58,7 @@ Whether a holder on another host still runs is a judgment about that holder, so 
 
 ## A run that was cut short and can go neither on nor back
 
-A command that writes can be killed in the middle, and the next command that writes finishes it or takes it back, and says so. Where it can do neither, because a ref, a file or a link it was to change now stands at something else, or because the record of the run cannot be read, every command that writes in the weave refuses and prints the line that ends that run, with its id:
+A command that writes can be killed in the middle, and the next command that writes finishes it or takes it back, and says so. A `rwv workweave delete` is only ever taken back. Where it can do neither, because a ref, a file or a link it was to change now stands at something else, or because the record of the run cannot be read, every command that writes in the weave refuses and prints the line that ends that run, with its id:
 
 ```text
 `rwv member set-recurse-submodules` of 02:49 UTC in <weave>/ didn't end, and this rwv can't read its record (<file>: <why>). Until it has ended, rwv writes nothing in <store>.

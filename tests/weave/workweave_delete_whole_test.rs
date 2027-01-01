@@ -121,31 +121,125 @@ fn held(args: &[&str], at: &Path, (weave, nth): (&Weave, usize)) -> Option<commo
     common::pause::Paused::spawn(cmd, &format!("effect-{nth}"), &pause).ok()
 }
 
-/// Killed before each thing that it does, the next command ends it: all of the
-/// workweave stands, or nothing does, and one made out of it is led on in both places
-/// that say so.
+/// Each file of a person's below `root`, and each folder that only they have files in,
+/// with its mode, when it was written and what it holds.
+#[cfg(all(unix, feature = "test-pause"))]
+fn of_a_person(root: &Path) -> Vec<(PathBuf, u32, std::time::SystemTime, Vec<u8>)> {
+    let mut all = all_in(root);
+    all.retain(|(at, ..)| {
+        let name = at.file_name().unwrap().to_string_lossy();
+        let is_theirs = at.is_file() || at.ends_with("cache") || at.ends_with("cache/deep");
+        is_theirs && name != ".git" && !name.starts_with(".rwv-")
+    });
+    let written = |at: &Path| at.symlink_metadata().unwrap().modified().unwrap();
+    all.into_iter()
+        .map(|(at, mode, holds)| {
+            let when = written(&at);
+            (at, mode, when, holds)
+        })
+        .collect()
+}
+
+#[cfg(all(unix, feature = "test-pause"))]
+const SECRET: &str = "only in this .env\n";
+
+#[cfg(all(unix, feature = "test-pause"))]
+impl Weave {
+    /// With an ignored file in a member and one at the root, an edit, a new file, and a
+    /// folder in which only ignored files stand.
+    fn with_what_is_nowhere_else() -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let weave = Self::new();
+        let exclude = weave.clone_of(LIB).join(".git/info/exclude");
+        std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+        std::fs::write(exclude, ".env\ncache/\n").unwrap();
+        let lib = weave.at(LIB);
+        std::fs::create_dir_all(lib.join("cache/deep")).unwrap();
+        for (file, text, mode) in [
+            (lib.join(".env"), SECRET, 0o600),
+            (weave.at(".env"), SECRET, 0o640),
+            (lib.join("cache/deep/module"), MINE, 0o444),
+            (lib.join("new.txt"), MINE, 0o755),
+            (lib.join("README.md"), MINE, 0o644),
+        ] {
+            std::fs::write(&file, text).unwrap();
+            let long_ago = std::time::SystemTime::UNIX_EPOCH;
+            let long_ago = long_ago + std::time::Duration::from_secs(1_000_000_000);
+            let opened = std::fs::File::open(&file).unwrap();
+            opened.set_modified(long_ago).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        weave
+    }
+
+    /// Whether a command that only reads says that the next one that writes takes the
+    /// delete back, or `None` where it says nothing of one.
+    fn says_it_goes_back(&self) -> Option<bool> {
+        let [status, doctor] = ["status", "doctor"].map(|verb| {
+            let told = describe(&run(&[verb], self.primary()));
+            let [back, on] = ["takes it back", "writes ends it"].map(|said| told.contains(said));
+            assert!(!(back && on), "{told}");
+            (back || on).then_some(back)
+        });
+        assert_eq!(status, doctor);
+        status
+    }
+
+    fn tip_of(&self, repo: &str) -> Option<String> {
+        let clone = self.clone_of(repo);
+        let tip = ["for-each-ref", "--format=%(objectname)"];
+        let tip = common::git_in(&clone, &[&tip[..], &["refs/heads/proj--seat"]].concat());
+        (!tip.is_empty()).then_some(tip)
+    }
+}
+
+#[cfg(all(unix, feature = "test-pause"))]
+const WITH_ALL: [&str; 7] = [
+    "workweave",
+    "delete",
+    "seat",
+    "--project",
+    "proj",
+    "--discard-uncommitted",
+    "--discard-unrecognized",
+];
+
+/// Killed before each thing that it does, the next command takes it back with all that was
+/// in it, until it was through: then nothing of it stands. One made out of it is led on in
+/// both places that say so.
 #[cfg(all(unix, feature = "test-pause"))]
 #[test]
-fn a_delete_killed_before_any_of_its_effects_is_ended_by_the_next_command() {
-    let went = at_each_effect(|nth| {
-        let weave = Weave::new();
+fn a_delete_killed_before_any_of_its_effects_is_taken_back_until_it_is_through() {
+    let mut went = at_each_effect(|nth| {
+        let weave = Weave::with_what_is_nowhere_else();
         succeed(
             &["workweave", "create", "kid", "--target", "main"],
             &weave.seat(),
         );
-        std::fs::write(weave.at(LIB).join("README.md"), MINE).unwrap();
-        let args = [&DELETE[..], &["--discard-uncommitted"]].concat();
-        held(&args, weave.primary(), (&weave, nth))?.kill();
+        let before = of_a_person(&weave.seat());
+        let tips = [APP, LIB, PROJECT].map(|repo| weave.tip_of(repo));
+        held(&WITH_ALL, weave.primary(), (&weave, nth))?.kill();
+        let goes_back = weave.says_it_goes_back();
 
         let told = describe(&succeed(&["lock"], weave.primary()));
 
         let said = format!("{nth}: {told}");
         let is_gone = !weave.seat().exists();
+        assert_eq!(is_gone, goes_back == Some(false), "{said}");
+        assert_eq!(
+            told.contains("is taken back now"),
+            goes_back == Some(true),
+            "{said}"
+        );
         if !is_gone {
             assert!(weave.has_all_its_checkouts(), "{said}");
-            let edited = std::fs::read_to_string(weave.at(LIB).join("README.md"));
-            assert_eq!(edited.unwrap(), MINE, "{said}");
-            assert_eq!(weave.branches(), 3, "{said}");
+            assert_eq!(of_a_person(&weave.seat()), before, "{said}");
+            assert_eq!(
+                [APP, LIB, PROJECT].map(|repo| weave.tip_of(repo)),
+                tips,
+                "{said}"
+            );
+            assert_eq!(weave.kept(LIB, "README.md"), Vec::<String>::new(), "{said}");
         }
         let kid = weave.container().join("proj--kid");
         let marker = std::fs::read_to_string(kid.join(".rwv-workweave")).unwrap();
@@ -156,7 +250,13 @@ fn a_delete_killed_before_any_of_its_effects_is_ended_by_the_next_command() {
         }
 
         if !is_gone {
-            let again = weave.delete(&["--discard-uncommitted"]);
+            let again = match goes_back {
+                Some(_) => {
+                    let line = common::advised_command(&told, "rwv workweave delete");
+                    common::run_advised(&line, weave.primary())
+                }
+                None => run(&WITH_ALL, weave.primary()),
+            };
             assert_eq!(again.status.code(), Some(0), "{nth}: {}", describe(&again));
         }
         assert_eq!(weave.branches(), 0, "{said}");
@@ -169,44 +269,167 @@ fn a_delete_killed_before_any_of_its_effects_is_ended_by_the_next_command() {
         assert_eq!(left, ["proj--kid"], "{said}");
         let worktrees = common::git_in(weave.clone_of(LIB), &["worktree", "list"]);
         assert!(!worktrees.contains("proj--seat"), "{said}\n{worktrees}");
-        Some(is_gone)
+        Some((nth, goes_back))
     });
-    let gone = went.iter().filter(|went| **went).count();
-    assert!(gone > 0 && gone < went.len(), "{went:?}");
+    went.sort_unstable_by_key(|(nth, _)| *nth);
+    let ends: Vec<_> = went.iter().map(|(_, goes_back)| *goes_back).collect();
+    let mut runs = ends.clone();
+    runs.dedup();
+    // The last is killed once its entry is gone too.
+    assert!(
+        runs.starts_with(&[None, Some(true), Some(false)]) && runs.len() <= 4,
+        "{ends:?}"
+    );
 }
 
-/// Killed in the removal, the landing stays done, and the workweave is whole or gone.
+/// Killed in the removal, the landing stays done and the workweave comes back, and then goes
+/// with `--continue` or the landing is taken back, from either end.
 #[cfg(all(unix, feature = "test-pause"))]
 #[test]
-fn a_retire_killed_in_its_removal_leaves_the_landing_done() {
-    let landed = at_each_effect(|nth| {
+fn a_retire_killed_in_its_removal_leaves_the_landing_done_and_the_workweave_whole() {
+    let went = at_each_effect(|nth| {
         let weave = Weave::new();
         std::fs::write(weave.at(APP).join("work.txt"), MINE).unwrap();
         common::git_in(weave.at(APP), &["add", "work.txt"]);
         common::git_in(weave.at(APP), &["commit", "-qm", "work"]);
+        let exclude = weave.clone_of(LIB).join(".git/info/exclude");
+        std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+        std::fs::write(exclude, ".env\n").unwrap();
+        std::fs::write(weave.at(LIB).join(".env"), SECRET).unwrap();
+        let before = of_a_person(&weave.seat());
         let killed = held(&["land", "--retire"], &weave.seat(), (&weave, nth))?.kill();
         let has_landed = || weave.clone_of(APP).join("work.txt").exists();
         if !has_landed() {
             return Some(None);
         }
+        let goes_back = weave.says_it_goes_back();
 
-        let first = run(&["status"], weave.primary());
-        // Without it the folder is empty, and nobody can tell what it was.
-        let stood = weave.seat().join(".rwv-workweave").exists();
-        let goes_on = match stood {
-            true => run(&["land", "--continue"], &weave.seat()),
-            false => run(&["lock"], weave.primary()),
-        };
+        let next = succeed(&["lock"], weave.primary());
 
-        let said = [&killed, &first, &goes_on].map(describe).join("\n");
-        let was_all_done = || stood && said.contains("nothing of it is left to do");
-        assert!(goes_on.status.success() || was_all_done(), "{nth}: {said}");
-        assert!(!weave.seat().exists() && has_landed(), "{nth}: {said}");
-        assert_eq!(weave.branches(), 0, "{nth}: {said}");
+        let said = [&killed, &next].map(describe).join("\n");
+        let said = format!("{nth}: {said}");
+        assert!(has_landed(), "{said}");
+        if goes_back == Some(true) {
+            assert!(weave.has_all_its_checkouts(), "{said}");
+            assert_eq!(of_a_person(&weave.seat()), before, "{said}");
+            assert!(said.contains("what it landed stands"), "{said}");
+            let typed = match nth % 3 {
+                0 => succeed(&["abort"], weave.primary()),
+                1 => succeed(&["abort"], &weave.seat()),
+                _ => {
+                    let line = common::advised_command(&said, "rwv ");
+                    common::run_advised(&line, weave.primary())
+                }
+            };
+            let typed_so = describe(&typed);
+            assert!(typed.status.success(), "{said}\n{typed_so}");
+            let is_aborted = nth % 3 != 2;
+            assert_eq!(has_landed(), !is_aborted, "{said}\n{typed_so}");
+            assert_eq!(weave.seat().exists(), is_aborted, "{said}\n{typed_so}");
+            if is_aborted {
+                assert_eq!(of_a_person(&weave.seat()), before, "{said}\n{typed_so}");
+            }
+        } else if goes_back == Some(false) {
+            assert!(!weave.seat().exists(), "{said}");
+            assert_eq!(weave.branches(), 0, "{said}");
+        }
         succeed(&["lock"], weave.primary());
-        Some(Some(()))
+        Some(goes_back)
     });
-    assert!(landed.iter().flatten().count() > 0, "{landed:?}");
+    for end in [true, false] {
+        assert!(went.contains(&Some(end)), "{went:?}");
+    }
+}
+
+/// Somebody who types no rwv between the kill and the next command: what they put there
+/// stays, a branch they made anew too, and what the delete had moved lies where it's said.
+#[cfg(all(unix, feature = "test-pause"))]
+#[test]
+fn what_somebody_put_in_the_place_of_a_delete_cut_short_stays_beside_what_it_took() {
+    let puts = ["a folder", "a checkout", "a branch"];
+    for put in puts {
+        let ends = at_each_effect(|nth| {
+            let weave = Weave::with_what_is_nowhere_else();
+            let tips = [APP, LIB, PROJECT].map(|repo| weave.tip_of(repo));
+            held(&WITH_ALL, weave.primary(), (&weave, nth))?.kill();
+            let goes_back = weave.says_it_goes_back();
+            let at = weave.at(LIB);
+            let clone = weave.clone_of(LIB);
+            let theirs = [&at.join("theirs.txt"), &weave.at("theirs.txt")];
+            let is_free = match put {
+                "a branch" => weave.tip_of(LIB).is_none(),
+                _ => !at.exists(),
+            };
+            if goes_back != Some(true) || !is_free {
+                return Some(false);
+            }
+            let one = common::git_in(&clone, &["commit-tree", "HEAD^{tree}", "-m", "theirs"]);
+            match put {
+                "a folder" => std::fs::create_dir_all(&at).unwrap(),
+                "a checkout" => {
+                    let add = [
+                        "worktree",
+                        "add",
+                        "-q",
+                        "--detach",
+                        at.to_str().unwrap(),
+                        &one,
+                    ];
+                    common::git_in(&clone, &add);
+                }
+                _ => {
+                    common::git_in(&clone, &["branch", "proj--seat", &one]);
+                }
+            }
+            if put != "a branch" {
+                for file in theirs {
+                    std::fs::write(file, "theirs").unwrap();
+                }
+            }
+
+            let next = run(&["lock"], weave.primary());
+
+            let said = format!("{put}, {nth}: {}", describe(&next));
+            assert!(said.contains("is taken back now"), "{said}");
+            let secrets = [".env", "cache/deep/module", "new.txt", "README.md"];
+            let lies = |file: &str| {
+                let texts = [SECRET, MINE];
+                let is_it = |at: &Path| {
+                    std::fs::read_to_string(at).is_ok_and(|text| texts.contains(&text.as_str()))
+                };
+                let aside = said
+                    .split_whitespace()
+                    .map(|word| word.trim_end_matches([':', ',']));
+                let aside = aside.filter(|word| word.contains("/old/")).map(Path::new);
+                is_it(&at.join(file)) || aside.into_iter().any(|aside| is_it(&aside.join(file)))
+            };
+            for file in secrets {
+                assert!(lies(file), "{file}: {said}");
+            }
+            assert_eq!(
+                std::fs::read_to_string(weave.at(".env")).unwrap(),
+                SECRET,
+                "{said}"
+            );
+            if put == "a branch" {
+                assert_eq!(weave.tip_of(LIB).as_deref(), Some(&one[..]), "{said}");
+                let others = [weave.tip_of(APP), weave.tip_of(PROJECT)];
+                assert_eq!(others, [tips[0].clone(), tips[2].clone()], "{said}");
+            } else {
+                for file in theirs {
+                    assert_eq!(std::fs::read_to_string(file).unwrap(), "theirs", "{said}");
+                }
+                assert_eq!(
+                    [APP, LIB, PROJECT].map(|repo| weave.tip_of(repo)),
+                    tips,
+                    "{said}"
+                );
+                assert!(!said.contains("to delete it after all"), "{said}");
+            }
+            Some(true)
+        });
+        assert!(ends.contains(&true), "{put}: {ends:?}");
+    }
 }
 
 /// What is saved in a checkout has the delete stop, until that is gone and nobody can

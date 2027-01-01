@@ -150,6 +150,16 @@ pub(super) mod tests {
         plan
     }
 
+    /// As [`plan`], and it goes back where it's cut short.
+    #[cfg(unix)]
+    pub(in crate::writer) fn plan_that_goes_back(weave: &Weave) -> Plan {
+        let now = weave.writer().snapshot();
+        weave.plan(|draft| {
+            takes_all(weave, &now, draft);
+            draft.goes_back_where_cut_short();
+        })
+    }
+
     struct Before<F: Fn(&str)>(F);
 
     impl<F: Fn(&str)> SeesEach for Before<F> {

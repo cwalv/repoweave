@@ -195,6 +195,17 @@ pub struct Ended {
     /// The paths this run rewrote in each checkout it moved, for whoever
     /// shares them once the entry has ended. Nothing waits for that.
     pub moved: BTreeMap<CheckoutAt, Vec<TreePath>>,
+    /// Where it was to take a whole root away and went back.
+    pub root_is_back: Option<RootIsBack>,
+}
+
+/// A root that stands again, and what was typed to have it go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RootIsBack {
+    pub root: PathBuf,
+    pub workspace: PathBuf,
+    pub verb: String,
+    pub args: Vec<String>,
 }
 
 impl Ended {
@@ -629,6 +640,12 @@ impl<'a> Writer<'a> {
         Ok(open)
     }
 
+    /// Whether the next command that writes takes `entry` back: one that its store
+    /// keeps has ended, though its file doesn't say so yet.
+    pub(crate) fn is_to_go_back(&self, entry: &Entry) -> bool {
+        entry.called_off && entry.ended.is_none() && matches!(self.run().kept(entry), Ok(None))
+    }
+
     /// What `store` keeps of the runs that ended, the newest first, with what
     /// another release wrote and this one can't read named in its place.
     pub fn ended(&self, store: &StoreAt) -> Result<Vec<Result<Entry, Why>>, VcsError> {
@@ -1009,7 +1026,7 @@ impl<'a> Writer<'a> {
             afterwards: Vec::new(),
             goes_on_from: typed.goes_on_from.clone(),
             git: Vec::new(),
-            called_off: false,
+            called_off: plan.goes_back_where_cut_short,
             ended: None,
         })
     }
@@ -1719,11 +1736,11 @@ impl Run<'_, '_> {
                 published: true,
                 afterwards: Vec::new(),
             };
-            let ways = match doing.entry.called_off {
-                true => [Way::Back, Way::On],
-                false => [Way::On, Way::Back],
+            let ways: &[Way] = match doing.entry.called_off {
+                true => &[Way::Back],
+                false => &[Way::On, Way::Back],
             };
-            ended.push(self.end(&mut doing, &ways, Vec::new())?);
+            ended.push(self.end(&mut doing, ways, Vec::new())?);
         }
         self.clear_nobodys_locks();
         Ok(())
@@ -2834,7 +2851,19 @@ fn ended(entry: &Entry, kept: Result<Option<StoreAt>, String>) -> Ended {
         afterwards: Vec::new(),
         placed: BTreeMap::new(),
         moved: BTreeMap::new(),
+        root_is_back: root_that_is_back(entry, how.way),
     }
+}
+
+fn root_that_is_back(entry: &Entry, way: Way) -> Option<RootIsBack> {
+    let mut roots = entry.changes.iter().filter_map(Change::root_that_goes);
+    let root = roots.next().filter(|_| way == Way::Back)?;
+    Some(RootIsBack {
+        root: root.to_path_buf(),
+        workspace: entry.head.who.workspace.clone(),
+        verb: entry.head.verb.clone(),
+        args: entry.args.clone(),
+    })
 }
 
 fn stuck(entry: &Entry, why: Vec<String>, told: Vec<Told>) -> NotWritten {

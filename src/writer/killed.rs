@@ -83,6 +83,7 @@ mod tests {
     const GOES_WITH_THEIRS: &str = "goes to a branch with theirs";
     const FOLDERS: &str = "folders";
     const ROOT_GOES: &str = "a root goes";
+    const ROOT_GOES_BACK: &str = "a root goes, or back";
     const RECORDS_WITH_MORE: &str = "records with more in them";
     const KEPT_OUT: &str = "kept out";
     const LINE_COMES: &str = "a line comes";
@@ -402,6 +403,9 @@ mod tests {
         }
         if name == ROOT_GOES {
             return root_goes::tests::plan(weave);
+        }
+        if name == ROOT_GOES_BACK {
+            return root_goes::tests::plan_that_goes_back(weave);
         }
         if name == RECORDS_WITH_MORE {
             return weave.plan(|draft| records::tests::with_more_go(weave, draft));
@@ -826,7 +830,7 @@ mod tests {
             if self.plan == FOLDERS {
                 folders::tests::are_at(&self.weave, side, at);
             }
-            if self.plan == ROOT_GOES {
+            if [ROOT_GOES, ROOT_GOES_BACK].contains(&self.plan.as_str()) {
                 let stands = root_goes::tests::root(&self.weave).exists();
                 assert_eq!(stands, *side == Side::From, "{at}");
             }
@@ -977,7 +981,8 @@ mod tests {
             return true;
         }
         case.all_stand_at_a_side(&at);
-        let to_end_at = case.is_to_end_at(Side::To);
+        let goes_back = plan == ROOT_GOES_BACK && !kept_and_not_removed(&case, Way::On);
+        let to_end_at = case.is_to_end_at(if goes_back { Side::From } else { Side::To });
         case.the_next_command_ends_it(&at);
         case.ended_at(to_end_at, &at);
         true
