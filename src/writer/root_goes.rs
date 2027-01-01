@@ -79,8 +79,7 @@ pub(super) mod tests {
             git(&weave.dir.join("b"), &[&args[..], &to].concat());
         }
         let gone = root.join(GONE);
-        std::fs::write(gone.join("staged"), Weave::ONLY_THERE).unwrap();
-        git(&gone, &["add", "staged"]);
+        weave.stage_what_only_it_has(&gone);
         std::fs::remove_dir_all(gone).unwrap();
         let own = root.join(CLONE);
         std::fs::create_dir_all(&own).unwrap();
