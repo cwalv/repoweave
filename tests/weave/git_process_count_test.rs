@@ -4,7 +4,9 @@
 //!   - a verb that needs no member's state starts none in any member;
 //!   - `member set-role` reads the member it names and no other;
 //!   - `status` asks each checkout's topology of git once;
-//!   - `workweave create` lists each member's checkouts once.
+//!   - `workweave create` lists each member's checkouts once;
+//!   - a verb that puts members on another branch reads the store of each once, and
+//!     the project's, however many members move.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -257,5 +259,43 @@ fn a_create_over_no_gone_checkout_lists_no_members_checkouts_for_one() {
             .count();
         let judges_and_shares = 2;
         assert_eq!(lists, judges_and_shares, "in {member}: {started:#?}");
+    }
+}
+
+#[test]
+fn a_verb_that_moves_members_reads_each_ones_store_and_the_projects_once() {
+    let w = weave();
+    let ws = &w.workspace;
+    let project = ws.join("projects").join(PROJECT);
+    let to_say_how_its_target_differs = 1;
+    let moves: [(&[&str], usize); 4] = [
+        (&["branch", "create", "f"], to_say_how_its_target_differs),
+        (&["branch", "set-mode", "f", "declared"], 0),
+        (
+            &["branch", "set-mode", "f", "feature", "--target", "main"],
+            to_say_how_its_target_differs,
+        ),
+        (&["switch", "main"], 0),
+    ];
+    for (n, (args, once_written)) in moves.into_iter().enumerate() {
+        let on = |member| common::git_in(ws.join(member), &["branch", "--show-current"]);
+        let stood = MEMBERS.map(on);
+
+        let all = traced(args, ws, &w._tmp.path().join(format!("trace-{n}.json")));
+
+        let came = MEMBERS.map(on);
+        let verb = args.join(" ");
+        for (member, (was, is)) in MEMBERS.iter().zip(stood.iter().zip(&came)) {
+            assert_ne!(was, is, "`rwv {verb}` moves {member}");
+            for read in ["--show-toplevel", "--get-regexp", "worktree"] {
+                let times = ran(&all, &ws.join(member), read);
+                assert_eq!(times, 1, "`rwv {verb}` in {member}: git {read}");
+            }
+        }
+        assert_eq!(
+            ran(&all, &project, "worktree"),
+            1 + once_written,
+            "`rwv {verb}` in the project: git worktree list"
+        );
     }
 }
