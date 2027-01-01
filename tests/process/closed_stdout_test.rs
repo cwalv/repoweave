@@ -64,6 +64,7 @@ impl Weave {
         let project = ws.join("projects/demo");
         std::fs::create_dir_all(&project).unwrap();
         std::fs::write(project.join("rwv.toml"), manifest).unwrap();
+        common::make_project_repo(&project);
         std::fs::write(ws.join(".rwv-active"), "demo\n").unwrap();
         Self { _tmp: tmp, ws }
     }

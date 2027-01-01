@@ -9,7 +9,7 @@ use crate::diagnosis::{FactOutput, Report};
 use crate::manifest::{LockFile, Manifest, ProjectName, RepoEntry, RepoPath, Role};
 use crate::member_clone::Clones;
 use crate::member_selection::MemberSelection;
-use crate::parallel::{run_in_parallel, OutputMode};
+use crate::parallel::{run_in_parallel, OutputMode, Reporter};
 use crate::plan::snapshot::Snapshot;
 use crate::plan::{Commit, Draft};
 use crate::stdout::Diverted;
@@ -20,6 +20,7 @@ use crate::workspace::{project_dir, Checkout, WorkspaceContext};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::Mutex;
 
 /// A run of `rwv update`, or the part of another verb that is the same.
 pub(crate) struct Updating<'a> {
@@ -192,11 +193,16 @@ impl Updating<'_> {
             .partition(|(member, _)| !primary.join(member.as_path()).exists());
         let births = super::shared_store_lock(ctx, moving.project)?;
         let clones = Clones::of(primary, (self.verb, &self.args()));
+        let writes = Mutex::new(());
         let came = run_in_parallel(&no_clone, self.jobs, |_, (member, entry)| {
             let born = [births.as_ref(), lock].into_iter().flatten();
             let birth = born.filter_map(|lock| lock.get_entry(member)).next();
             let place = primary.join(member.as_path());
-            clones.brings(member, entry, birth, &place, &|line| outln!("{line}"))
+            let reporter = match self.jobs > 1 {
+                true => Reporter::parallel(member.to_string(), &writes),
+                false => Reporter::serial(),
+            };
+            clones.brings(member, entry, birth, &place, &|line| reporter.out(line))
         });
         for ((member, _), came) in no_clone.into_iter().zip(came) {
             match came {
