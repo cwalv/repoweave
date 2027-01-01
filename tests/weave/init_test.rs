@@ -1072,6 +1072,41 @@ fn an_init_killed_before_its_project_is_whole_leaves_no_project_and_the_same_lin
     assert_eq!(commit_count(&ws.join("projects/cut")), "1");
 }
 
+/// Killed before each thing that puts the project in its place, in a folder that was
+/// empty, the project is whole or not there once the next command has run.
+#[cfg(feature = "test-pause")]
+#[test]
+fn an_init_killed_as_it_puts_its_project_in_place_leaves_it_whole_or_not_there() {
+    let tmp = common::tempdir().unwrap();
+    let line = ["init", "cut", "--history", "linear"];
+    let was_there_then = |nth: usize| {
+        let ws = tmp.path().join(format!("ws-{nth}"));
+        std::fs::create_dir(&ws).unwrap();
+        let mut cmd = common::rwv_std();
+        cmd.args(line).current_dir(&ws);
+        let (point, pause) = (format!("project-effect-{nth}"), format!("pause-{nth}"));
+        let held = common::pause::Paused::spawn(cmd, &point, &tmp.path().join(pause)).ok()?;
+        held.kill();
+        let project = ws.join("projects/cut");
+        assert!(!project.exists() || project.join("rwv.toml").is_file());
+
+        let again = common::cli::run(&line, &ws);
+
+        let was_there = !again.status.success();
+        if was_there {
+            let kind = repoweave::refusal::RefusalKind::ProjectDirOccupied;
+            common::cli::refused(&again, kind);
+        }
+        common::cli::succeed(&["activate", "cut"], &ws);
+        assert_eq!(commit_count(&project), "1", "{nth}");
+        assert_eq!(common::git_in(&project, &["status", "--porcelain"]), "");
+        Some(was_there)
+    };
+    let was_there: Vec<bool> = (1..).map_while(was_there_then).collect();
+    let both = was_there.contains(&false) && was_there.contains(&true);
+    assert!(both, "{was_there:?}");
+}
+
 #[test]
 fn init_without_a_commit_identity_refuses_before_writing_anything() {
     let tmp = common::tempdir().unwrap();

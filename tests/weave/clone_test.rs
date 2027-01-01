@@ -7,6 +7,8 @@ use assert_cmd::Command;
 use predicates::prelude::*;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+#[cfg(feature = "test-pause")]
+use std::process::Stdio;
 
 #[cfg(unix)]
 use super::member_add_test::stands_in_for;
@@ -1283,6 +1285,89 @@ fn a_clone_killed_as_it_puts_a_member_in_its_place_leaves_it_whole_or_not_there(
     };
     let stood: Vec<bool> = (1..).map_while(killed_before).collect();
     assert!(stood.contains(&false) && stood.contains(&true), "{stood:?}");
+}
+
+/// Killed before each thing that puts the project in its place, in a folder that was
+/// empty, the same line makes the weave, or the next command has the project whole.
+#[cfg(feature = "test-pause")]
+#[test]
+fn a_clone_killed_as_it_puts_the_project_in_its_place_leaves_it_whole_or_not_there() {
+    let tmp = common::tempdir().unwrap();
+    let (bare, url) = member_remote(tmp.path(), "lib");
+    let members = [Member::owned("local/team/lib", &url)];
+    let source = publish_project(tmp.path(), "project", &members, Lock::AtRemoteTips);
+    let was_there_then = |nth: usize| {
+        let ws = empty_workspace(tmp.path(), &format!("ws-{nth}"));
+        let mut cmd = common::rwv_std();
+        cmd.args(["clone", &source.url]).current_dir(&ws);
+        let (point, pause) = (format!("project-effect-{nth}"), format!("pause-{nth}"));
+        let held = common::pause::Paused::spawn(cmd, &point, &tmp.path().join(pause)).ok()?;
+        held.kill();
+        let project = ws.join("projects/project");
+        assert!(!project.exists() || project.join("rwv.toml").is_file());
+
+        let again = clone_output(&source.url, &ws, &[]);
+
+        let was_there = !again.status.success();
+        if was_there {
+            let kind = repoweave::refusal::RefusalKind::ProjectDirOccupied;
+            let again = cli::refused(&again, kind);
+            run_line(&cli::printed_rwv_command(&again, "update", &[]), &ws);
+        }
+        for (repo, bare) in [
+            (&project, &source.bare),
+            (&ws.join("local/team/lib"), &bare),
+        ] {
+            assert_eq!(rev(repo), tip(bare, "main"), "{nth}");
+            assert_eq!(common::git_in(repo, &["status", "--porcelain"]), "");
+        }
+        Some(was_there)
+    };
+    let was_there: Vec<bool> = (1..).map_while(was_there_then).collect();
+    let both = was_there.contains(&false) && was_there.contains(&true);
+    assert!(both, "{was_there:?}");
+}
+
+/// A clone that begins while another is at any step of putting a member in its place
+/// goes through, and so does that one.
+#[cfg(feature = "test-pause")]
+#[test]
+fn two_projects_cloned_into_one_weave_at_once_both_come_whole() {
+    let tmp = common::tempdir().unwrap();
+    let published = ["one", "two"].map(|name| {
+        let (bare, url) = member_remote(tmp.path(), &format!("lib-{name}"));
+        let member = format!("local/team/lib-{name}");
+        let members = [Member::owned(&member, &url)];
+        let source = publish_project(tmp.path(), name, &members, Lock::AtRemoteTips);
+        let places = [format!("projects/{name}"), member];
+        (source.url, places.into_iter().zip([source.bare, bare]))
+    });
+    let [(one, _), (two, _)] = &published;
+    let both_held_at = |nth: usize| {
+        let ws = empty_workspace(tmp.path(), &format!("ws-{nth}"));
+        let mut cmd = common::rwv_std();
+        cmd.args(["clone", one]).current_dir(&ws);
+        let (point, pause) = (format!("member-effect-{nth}"), format!("pause-{nth}"));
+        let held = common::pause::Paused::spawn(cmd, &point, &tmp.path().join(pause)).ok()?;
+
+        let mut beside = common::rwv_std();
+        beside.args(["clone", two]).current_dir(&ws);
+        beside.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let beside = beside.spawn().unwrap();
+        let held = held.release();
+        let beside = beside.wait_with_output().unwrap();
+
+        for out in [&beside, &held] {
+            assert!(out.status.success(), "{nth}: {}", cli::describe(out));
+        }
+        for (place, bare) in published.iter().flat_map(|(_, places)| places.clone()) {
+            assert_eq!(rev(&ws.join(&place)), tip(&bare, "main"), "{nth}: {place}");
+        }
+        let active = std::fs::read_to_string(ws.join(".rwv-active")).unwrap();
+        assert!(["one", "two"].contains(&active.trim()), "{active}");
+        Some(())
+    };
+    assert!((1..).map_while(both_held_at).count() > 1);
 }
 
 /// A hook of the person's finds no repository in the folder that a clone is brought
