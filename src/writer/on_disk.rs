@@ -2005,7 +2005,8 @@ next = 0
         Some(Content::Text(Bytes(text.as_bytes().to_vec())))
     }
 
-    /// Every file below `dir`.
+    /// Every file below `dir`, but for the empty one that a checkout is held by, which
+    /// stays wherever it was once made.
     pub(crate) fn below(dir: &Path) -> Vec<PathBuf> {
         let mut found = Vec::new();
         let mut folders = vec![dir.to_path_buf()];
@@ -2021,6 +2022,7 @@ next = 0
                 }
             }
         }
+        found.retain(|file| !file.ends_with(crate::git::HOLD_FILE));
         found.sort();
         found
     }
