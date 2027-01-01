@@ -37,11 +37,11 @@ pub(super) fn at(at: &Path, held_by: HeldBy) -> Result<AtPlace, VcsError> {
                 inside: told.inside,
                 index: None,
                 outputs: BTreeSet::new(),
-            })),
+            }),
             linked: Vec::new(),
             missing: Vec::new(),
             on: None,
-        }),
+        })),
     })
 }
 
