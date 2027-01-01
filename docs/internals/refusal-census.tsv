@@ -466,7 +466,7 @@ src/workweave/removal.rs	unrecognized-root-entries	tests/weave/workweave_delete_
 src/workweave/removal.rs	workweave-drift	tests/doctor/stopped_op_savepoints_test.rs	1
 src/workweave/removal/planned.rs	(untokened:environment-passthrough)	-	1
 src/workweave/removal/planned.rs	(untokened:internal-invariant)	-	1
-src/workweave/removal/planned.rs	changed-since-judged	tests/scenario/scenario_harness_test/scenarios.rs	2
+src/workweave/removal/planned.rs	changed-since-judged	tests/scenario/scenario_harness_test/scenarios.rs	3
 src/workweave/removal/planned.rs	standalone-in-workweave	tests/weave/workweave_idempotent_test.rs	1
 src/workweave_index.rs	project-dir-missing	tests/weave/refusal_repair_test.rs	1
 src/workweave_index.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1

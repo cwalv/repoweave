@@ -1847,7 +1847,8 @@ tree that changed in between holds something nobody judged, so it stays where
 it is, untouched.
 
 **Exits.** Run the same command again: it judges what stands, and refuses or
-proceeds on what it finds there.
+proceeds on what it finds there. After `rwv land --retire` that is `rwv land
+--continue`; or `rwv abort` takes the landing back.
 
 ### `claim-left-standing`
 
