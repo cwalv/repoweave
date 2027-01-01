@@ -54,6 +54,7 @@ src/alignment.rs	pin unreachable	tests/doctor/benign_staleness_test.rs	1
 src/alignment.rs	push-branch foreign upstream	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/alignment.rs	standalone-in-workweave	tests/weave/workweave_idempotent_test.rs	1
 src/alignment.rs	target record changed	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/alignment/planned.rs	edits mid-operation	tests/doctor/unreadable_op_record_test.rs	1
 src/backup.rs	(untokened:owed)	-	10
 src/backup.rs	checkout-busy	tests/doctor/checkout_hold_test.rs	1
 src/backup.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	1
