@@ -425,12 +425,7 @@ fn tell(
 }
 
 fn unread(it: crate::whose::facts::Unread) -> anyhow::Error {
-    crate::untokened!(
-        EnvironmentPassthrough,
-        "{} can't be read: {:?}",
-        it.of,
-        it.why
-    )
+    crate::untokened!(EnvironmentPassthrough, "{}", crate::writer::why_unread(&it))
 }
 
 #[cfg(unix)]
