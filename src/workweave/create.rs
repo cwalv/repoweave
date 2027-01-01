@@ -883,10 +883,12 @@ impl<'a> Making<'a> {
             })
         };
         let typed = self.typed(store, goes_on.as_ref());
-        let (settled, ended) = self.written(vcs, &typed, &second)?;
-        if let Some(goes_on) = goes_on {
-            crate::open_entries::is_through(WeaveRoot::of(self.primary_root), vcs, goes_on);
-        }
+        let Written {
+            came: settled,
+            ended,
+            goes_on: after_tools,
+        } = self.written(vcs, &typed, &second)?;
+        self.is_through(vcs, goes_on);
         let Settled {
             mut authored,
             to_run,
@@ -897,8 +899,9 @@ impl<'a> Making<'a> {
         }
         let ran = crate::setter::ran(to_run, ended.as_ref());
         if !ran.is_empty() {
-            self.takes_in(vcs, &at, store, &ran)?;
+            self.takes_in(vcs, &at, store, &ran, after_tools.as_ref())?;
         }
+        self.is_through(vcs, after_tools);
         authored.failed.extend(ran.iter().filter_map(Ran::failure));
         self.tells(authored);
         Ok(not_started)
@@ -967,6 +970,7 @@ impl<'a> Making<'a> {
         at: &CheckoutAt,
         store: &StoreAt,
         ran: &[Ran],
+        from: Option<&GoesOn>,
     ) -> anyhow::Result<()> {
         let third = |asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
             let keeps = crate::git::kept_texts();
@@ -995,8 +999,14 @@ impl<'a> Making<'a> {
             let recorded = links.as_ref().map(|links| &links.recorded);
             at.notes(asking, draft, &files, &authored, recorded)
         };
-        let typed = self.typed(store, None);
-        self.written(vcs, &typed, &third).map(|_| ())
+        self.written(vcs, &self.typed(store, from), &third)
+            .map(drop)
+    }
+
+    fn is_through(&self, vcs: &dyn Vcs, goes_on: Option<GoesOn>) {
+        if let Some(goes_on) = goes_on {
+            crate::open_entries::is_through(WeaveRoot::of(self.primary_root), vcs, goes_on);
+        }
     }
 
     fn written<T>(
@@ -1004,11 +1014,10 @@ impl<'a> Making<'a> {
         vcs: &dyn Vcs,
         typed: &Typed,
         look: &dyn Fn(&Snapshot<'_>, &mut Draft<Commit>) -> anyhow::Result<T>,
-    ) -> anyhow::Result<(T, Option<Ended>)> {
+    ) -> anyhow::Result<Written<T>> {
         let dir = self.dir();
         let of = (WeaveRoot::of(self.primary_root), vcs);
         crate::setter::written_holding(of, [dir.as_path()], typed, look)
-            .map(|written| (written.came, written.ended))
     }
 
     /// The files that no commit has: those the source had made, and those each weave

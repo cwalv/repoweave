@@ -474,6 +474,23 @@ fn records_a_target(project: &Path, branch: &str) -> bool {
     lines.any(|line| line.contains(branch) && line.contains("main"))
 }
 
+#[test]
+fn a_create_whose_tool_ran_is_through_and_neither_it_nor_the_next_command_says_otherwise() {
+    let weave = Weave::new();
+    weave.with_a_package();
+
+    let said = describe(&succeed(&CREATE, &weave.of.workspace));
+
+    assert!(!said.contains("cut short"), "{said}");
+    weave.assert_whole("seat");
+    let lock = common::under(weave.seat("seat"), PROJECT).join("Cargo.lock");
+    assert!(lock.is_file(), "cargo ran: {said}");
+    for after in [&["lock"][..], &CREATE] {
+        let after = describe(&succeed(after, &weave.of.workspace));
+        assert!(!after.contains("cut short"), "{after}");
+    }
+}
+
 /// The seat begins at the commit it was made from: rwv commits nothing in it.
 #[test]
 fn a_committed_file_that_each_weave_makes_for_itself_is_named_once_and_stays() {
