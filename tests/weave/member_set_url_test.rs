@@ -242,12 +242,18 @@ fn a_password_in_a_members_url_is_in_the_two_files_alone() {
         assert!(kind == "blob" && files.contains(&text), "{kind}: {text}");
     }
     assert_eq!(with_the_password(&weave.lib()), []);
+}
 
+#[test]
+fn a_password_is_not_said_where_the_remotes_name_is_taken() {
+    let weave = Weave::new();
     let plain = SECRET.replace("me:made-up-secret@", "");
     git_in(weave.lib(), &["remote", "add", "acme", &plain]);
-    weave.set(HTTPS);
+
     let taken = weave.run(&["member", "set-url", LIB, SECRET]);
     let taken = common::cli::refused(&taken, repoweave::diagnosis::State::NameTaken);
+
+    assert!(taken.contains(SHOWN), "{taken}");
     assert!(!taken.contains("made-up-secret"), "{taken}");
 }
 
