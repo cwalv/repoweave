@@ -1384,12 +1384,12 @@
       "enum": [
         "marker-name",
         "index-path",
+        "op-record-schema",
         "member-keys",
         "discard-unrecognized",
         "gita-integration",
         "lock-driver",
         "digests-format",
-        "op-record-schema",
         "starting-state-refs",
         "branch-records",
         "history-unset",
