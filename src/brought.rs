@@ -1,6 +1,6 @@
 //! A folder aside for what a verb brings before its plan: beside the place that
-//! the plan puts it in, and on the same disk. A run that is cut short leaves it, with
-//! what had come by then.
+//! the plan puts it in, on the same disk, and out of git's sight. A run that is cut short
+//! leaves it, with what had come by then.
 
 use crate::liveness::{body_of, holder_is_gone, host};
 use crate::plan::Change;
@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
 
 /// Its run's pid comes after this.
 const PREFIX: &str = ".rwv-brought-";
+
+/// The one file that is there before anything has come, and its text.
+const IGNORES: [&str; 2] = [".gitignore", "/*\n"];
 
 /// To work in until the plan takes what is in it. What it didn't take goes with
 /// this.
@@ -29,6 +32,7 @@ impl Brought {
         for folder in above(root, place) {
             for left in left_in(folder) {
                 if files_below(&left).next().is_none() {
+                    let _ = std::fs::remove_file(left.join(IGNORES[0]));
                     remove_folders(&left);
                 }
             }
@@ -38,6 +42,7 @@ impl Brought {
         let aside = tempfile::Builder::new()
             .prefix(&format!("{PREFIX}{}-", std::process::id()))
             .tempdir_in(above)?;
+        std::fs::write(aside.path().join(IGNORES[0]), IGNORES[1])?;
         let at = aside
             .path()
             .join(place.file_name().unwrap_or(OsStr::new("new")));
@@ -132,9 +137,14 @@ pub(crate) fn size_in_words(bytes: u64) -> String {
     }
 }
 
-/// The bytes of each thing below `folder` that is no folder. One that can't be read has
-/// something in it.
+/// The bytes of each thing that came below `folder` and is no folder. One that can't be
+/// read has something in it.
 fn files_below(folder: &Path) -> impl Iterator<Item = u64> {
+    let [name, text] = IGNORES;
+    let ignores = folder.join(name);
+    let is_ours = move |at: &Path| {
+        at == ignores && std::fs::read_to_string(at).is_ok_and(|stands| stands == text)
+    };
     let mut folders = vec![folder.to_path_buf()];
     let mut entries: Option<std::fs::ReadDir> = None;
     std::iter::from_fn(move || loop {
@@ -148,6 +158,7 @@ fn files_below(folder: &Path) -> impl Iterator<Item = u64> {
         let meta = entry.and_then(|entry| Ok((entry.path(), entry.metadata()?)));
         match meta {
             Ok((at, meta)) if meta.is_dir() => folders.push(at),
+            Ok((at, _)) if is_ours(&at) => {}
             Ok((_, meta)) => return Some(meta.len()),
             Err(_) => return Some(0),
         }

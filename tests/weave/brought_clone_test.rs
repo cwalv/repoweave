@@ -216,11 +216,13 @@ fn a_member_that_an_update_clones_runs_its_hook_in_its_place() {
     runs_its_hook_in_its_place(|| Ready::update(false));
 }
 
-/// Every `.rwv-brought-` folder in the weave, each with whether a file is in it.
+/// Every `.rwv-brought-` folder in the weave, each with whether a file has come into it.
 fn brought_folders(ws: &Path) -> Vec<(PathBuf, bool)> {
     fn holds_a_file(dir: &Path) -> bool {
-        let mut entries = std::fs::read_dir(dir).unwrap().map(|it| it.unwrap());
-        entries.any(|it| !it.file_type().unwrap().is_dir() || holds_a_file(&it.path()))
+        // What hides the folder from git is there from the first.
+        let entries = std::fs::read_dir(dir).unwrap().map(|it| it.unwrap());
+        let mut came = entries.filter(|it| it.file_name() != ".gitignore");
+        came.any(|it| !it.file_type().unwrap().is_dir() || holds_a_file(&it.path()))
     }
     let mut found = Vec::new();
     let mut folders = vec![ws.to_path_buf()];
@@ -439,4 +441,43 @@ pub(super) fn is_unnamed_where_a_clone_still_goes(ws: &Path, next: impl FnOnce()
         assert_eq!(brought_folders(ws), held, "{named:?}");
     }
     !is_named && !held.is_empty()
+}
+
+/// Where a member lies in another one, which ignores it, the folder that it's brought to
+/// is no edit of that one's.
+#[cfg(unix)]
+#[test]
+fn a_member_that_comes_inside_another_is_no_edit_there() {
+    let ready = Ready::clone(false);
+    let (tmp, ws) = (ready.tmp.path(), &ready.ws);
+    succeeds(tmp, ws, &["clone", &ready.args[1]]);
+    let lib = common::under(ws, LIB);
+    std::fs::write(lib.join(".gitignore"), "/inner/\n").unwrap();
+    common::git_in(&lib, &["add", "-A"]);
+    common::git_in(&lib, &["commit", "-qm", "ignores it"]);
+    let inner = super::member_place_test::origin(tmp, "acme/inner");
+    let file = ws.join("projects/demo/rwv.toml");
+    let mut text = std::fs::read_to_string(&file).unwrap();
+    text += &format!(
+        "\n[repositories.\"{LIB}/inner\"]\ntype = \"git\"\nurl = \"{inner}\"\nbranch = \"main\"\n\
+         role = \"owned\"\n"
+    );
+    std::fs::write(&file, text).unwrap();
+    let status = || succeeds(tmp, ws, &["status"]);
+    let before = status();
+    let waits = Waits::to_send(&ready, "inner");
+    let mut cmd = rwv(tmp, ws, &["update"]);
+    let mut run = common::job::as_foreground_job(&mut cmd).spawn().unwrap();
+    waits.until_it_began(&mut run);
+    let comes = status();
+    run.kill().unwrap();
+    run.wait().unwrap();
+    std::fs::write(&waits.goes_on, "").unwrap();
+    until_all_of_it_ended(&run);
+
+    assert!(matches!(&brought_folders(&lib)[..], [(_, true)]));
+    assert_eq!([comes, status()], [before.clone(), before]);
+    assert_eq!(common::git_in(&lib, &["status", "--porcelain"]), "");
+    succeeds(tmp, ws, &["update"]);
+    assert!(lib.join("inner/.git").is_dir());
 }
