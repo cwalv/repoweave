@@ -1,7 +1,7 @@
 //! A write rwv makes outside any operation, killed between its steps, is
 //! finished by the next verb that makes writes of its row: `rwv switch` and
-//! alignment for an advance, a switch or a detach, `rwv lock --commit` for a
-//! commit. Every other verb about to write that checkout refuses it as
+//! alignment for an advance, a switch or a detach, which earlier releases made
+//! so, `rwv lock --commit` for a commit. Every other verb about to write that checkout refuses it as
 //! interrupted, naming the verb that finishes it and `--abandon-interrupted`.
 //!
 //! The fixture is one weave: project `app` on `main`, pinning `lib` at
@@ -10,6 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::common;
+use common::keyless::{left_by_an_earlier_release, marker};
 
 const LIB: &str = "github/acme/lib";
 const PROJECT: &str = "app";
@@ -118,16 +119,6 @@ fn branch(repo: &Path) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
-fn marker(repo: &Path) -> PathBuf {
-    let args = [
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-path",
-        "rwv-marker",
-    ];
-    common::git_in(repo, &args).into()
-}
-
 fn marked(repo: &Path) -> bool {
     marker(repo).exists()
 }
@@ -191,33 +182,13 @@ fn a_lock_commit_killed_before_committing_is_finished_by_lock_commit() {
     a_lock_commit_killed_at("commit-marked");
 }
 
-/// The project as an `rwv switch --detach` of an earlier release left it, which was
-/// killed at `point`. An update still detaches a member so, and its marker is taken.
-fn a_detach_of_the_project_left_at(f: &Fixture, point: &str) {
-    let three = head(&f.lib);
-    ok(&f.run(&["switch", "--detach", "HEAD"]));
-    common::git_in(&f.lib, &["switch", "-q", "main"]);
-    f.killed_at(&["update"], point);
-    let left = std::fs::read_to_string(marker(&f.lib)).unwrap();
-    std::fs::remove_file(marker(&f.lib)).unwrap();
-    common::git_in(&f.lib, &["checkout", "-q", "--detach", &f.two]);
-    if point == "detach-marked" {
-        common::git_in(&f.project, &["switch", "-q", "main"]);
-    }
-    let of_project = head(&f.project);
-    let left = left
-        .replace(&three, &of_project)
-        .replace(&f.two, &of_project);
-    std::fs::write(marker(&f.project), left).unwrap();
-}
-
 /// A detach of the project killed at `point` is finished by `rwv switch`:
 /// back onto `main` with the members aligned, nothing left marked. Before
 /// that, `rwv lock --commit` refuses there naming `rwv switch`, and writes
 /// nothing, `rwv.lock` included.
 fn a_switch_detach_killed_at(point: &str, then: &[&str]) {
     let f = fixture();
-    a_detach_of_the_project_left_at(&f, point);
+    left_by_an_earlier_release(&f.project, point, "HEAD");
     let before = head(&f.project);
 
     let said = refused(&f.run(&["lock", "--commit"]));
@@ -273,19 +244,21 @@ fn a_detach_killed_once_moved_is_finished_by_detaching_again() {
 /// nothing left marked.
 fn an_update_killed_at(point: &str) {
     let f = fixture();
-    match point {
+    let to = match point {
         "advance-marked" | "advance-moved" => {
             let url = common::file_url(&f.lib);
             common::git_in(&f.lib, &["remote", "add", "origin", &url]);
             common::git_in(&f.lib, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
             common::git_in(&f.lib, &["branch", "-q", "-u", "origin/main"]);
             common::git_in(&f.lib, &["reset", "-q", "--hard", "HEAD~2"]);
+            f.two.as_str()
         }
         _ => {
             common::git_in(&f.lib, &["checkout", "-q", "--detach", &f.two]);
+            "main"
         }
-    }
-    f.killed_at(&["update"], point);
+    };
+    left_by_an_earlier_release(&f.lib, point, to);
     assert!(marked(&f.lib));
 
     let said = ok(&f.run(&["update"]));
@@ -323,7 +296,7 @@ fn a_killed_move_is_named_by_doctor_and_cleared_by_each_verb_it_names() {
     for finish in [&["switch", "main"][..], &["update"][..]] {
         let f = fixture();
         common::git_in(&f.lib, &["checkout", "-q", "--detach", &f.two]);
-        f.killed_at(&["update"], "switch-moved");
+        left_by_an_earlier_release(&f.lib, "switch-moved", "main");
 
         let report = common::cli::describe(&f.run(&["doctor"]));
         assert!(report.contains("checkout-interrupted keyless"), "{report}");
@@ -389,7 +362,7 @@ fn with_a_workweave() -> (Fixture, PathBuf) {
 fn a_landing_meeting_a_keyless_interrupted_switch_refuses_and_leaves_it() {
     let (f, ww) = with_a_workweave();
     common::git_in(&f.lib, &["checkout", "-q", "--detach", &f.two]);
-    f.killed_at(&["update"], "switch-moved");
+    left_by_an_earlier_release(&f.lib, "switch-moved", "main");
     let main_before = common::git_in(&f.lib, &["rev-parse", "main"]);
 
     let out = common::cli::run(&["land"], &ww);
@@ -414,11 +387,7 @@ fn a_cherry_pick_aligning_a_keyless_interrupted_switch_never_finishes_it() {
     let ww_lib = common::under(&ww, LIB);
     let tip = head(&ww_lib);
     common::git_in(&ww_lib, &["checkout", "-q", "--detach", &tip]);
-    let mut update = common::rwv_std();
-    update.args(["update"]).current_dir(&ww);
-    common::pause::Paused::spawn(update, "switch-moved", &f.scratch.join("pause-update"))
-        .unwrap_or_else(|e| panic!("rwv update reaches switch-moved: {e}"))
-        .kill();
+    left_by_an_earlier_release(&ww_lib, "switch-moved", "ww/project");
     assert!(marked(&ww_lib));
     let notes = commit_file(&f.project, "NOTES.md", "notes\n", "notes");
 
@@ -446,7 +415,7 @@ fn no_pin_is_taken_from_a_member_a_killed_advance_left_marked() {
         common::fixture_lock(&f.project, &[(LIB, &url, &three)]);
         common::git_in(&f.lib, &["reset", "-q", "--hard", "HEAD~2"]);
         let one = head(&f.lib);
-        f.killed_at(&["update"], point);
+        left_by_an_earlier_release(&f.lib, point, &three);
         common::fixture_lock(&f.project, &[(LIB, &url, &one)]);
         common::git_in(&f.project, &["commit", "-qam", "the pin before"]);
         let before = std::fs::read(&lock).unwrap();

@@ -8639,8 +8639,12 @@ pub fn dc01_mid_operation(stopped: Stopped) -> Scenario {
             .claim(Claim::OutputLacks("commit your edits"))
             .claim(Claim::LocalStateUnchanged(ww("w")))
     };
+    let ends = match stopped.update_moves_it() {
+        true => Exit::Code(3),
+        false => Exit::Succeeds,
+    };
     let update = Step::rwv(&ww("w"), &["update"])
-        .expect(Exit::Succeeds)
+        .expect(ends)
         .claim(Claim::OutputLacks("alignment"))
         .claim(Claim::LocalStateUnchanged(ww("w")));
     let update = if stopped.update_moves_it() {

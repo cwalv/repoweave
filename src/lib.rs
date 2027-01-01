@@ -188,9 +188,9 @@ pub(crate) mod test_env;
 #[path = "../tests/common/test_home.rs"]
 pub(crate) mod test_home;
 #[cfg(feature = "test-pause")]
-pub use liveness::pid_reads_gone;
-#[cfg(feature = "test-pause")]
 pub use liveness::{beside, Running, Runs, Who};
+#[cfg(feature = "test-pause")]
+pub use liveness::{body_of_pid, pid_reads_gone};
 pub mod lock;
 pub mod lock_driver;
 pub mod lock_merge;

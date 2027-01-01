@@ -459,10 +459,8 @@ fn a_fast_forward_killed_in_a_member_is_refused_until_its_verb_ends_it() {
     weave.commit_in(&seat.at(LIB), "next", "next\n");
     weave.rwv(&seat.dir, &["lock", "--commit"]);
     weave.git(&seat.at(LIB), &["reset", "-q", "--hard", "HEAD~1"]);
-    let update = weave.command(&seat.dir, &["update"]);
-    let pause = weave.sb.root.join("pause");
-    let held = Paused::spawn(update, "advance-marked", &pause);
-    held.unwrap().kill();
+    let pin = weave.git(&seat.at(LIB), &["rev-parse", "HEAD@{1}"]);
+    common::keyless::left_by_an_earlier_release(&seat.at(LIB), "advance-marked", &pin);
     is_refused_whole(&seat, &["rwv update"]);
     weave.rwv(&seat.dir, &["update"]);
     seat.delete(&["--discard-unlanded"]).is(0, &[]);

@@ -443,6 +443,13 @@ pub fn pid_reads_gone(pid: u32) -> bool {
     holder_is_gone(&format!("pid {pid} host {}\n", host()))
 }
 
+/// What the file of a holder with the process `pid` on this host reads: a test-only
+/// hook.
+#[cfg(feature = "test-pause")]
+pub fn body_of_pid(pid: u32) -> String {
+    body_of(pid, &host())
+}
+
 /// Whether the claim that reads `body` has no holder that may still run. One is
 /// published with its text and never forced to disk, so only a power loss leaves
 /// one without. Any other holder's file is written in place and may be a live

@@ -9,6 +9,7 @@ pub mod doctor_corpus;
 pub mod ends_its_own;
 pub mod job;
 pub mod json_schema;
+pub mod keyless;
 pub mod known_failures;
 pub mod pause;
 pub mod records;
