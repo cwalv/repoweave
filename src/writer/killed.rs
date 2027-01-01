@@ -681,6 +681,7 @@ mod tests {
                 assert!(unknown.is_empty(), "{at}: no entry notes {unknown:?}");
             }
             let writer = self.the_next_commands(at);
+            let taken = in_the_gap::tests::taken_where_something_stands(&self.weave);
             let next = || {
                 let mut went = self.weave.next(&writer);
                 let elsewhere = [
@@ -773,6 +774,10 @@ mod tests {
             let elsewhere = self.weave.dir.join("elsewhere");
             left.retain(|left| left.strip_prefix(&elsewhere).is_err());
             assert_eq!(left, Vec::<PathBuf>::new(), "{at}");
+            for (name, text) in taken {
+                let is_there = in_the_gap::tests::is_anywhere(&self.weave, &text);
+                assert!(is_there, "{at}: what was taken from {name:?} is lost");
+            }
             told
         }
 

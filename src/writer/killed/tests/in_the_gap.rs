@@ -152,6 +152,77 @@ pub(super) mod tests {
         }
     }
 
+    /// Each text that a run took from a name and has put nothing for, and the name.
+    fn taken(weave: &Weave) -> Vec<(PathBuf, Vec<u8>)> {
+        let of_it = |file: PathBuf| {
+            let is_aside = |at: &&Path| {
+                let name = at.file_name().unwrap_or_default().to_string_lossy();
+                name.starts_with(".rwv-")
+            };
+            let aside = file.ancestors().skip(1).find(is_aside)?;
+            let lies = |of: &str, name: &Path| aside.join(of).join(name);
+            let is_back = file.extension().is_some_and(|end| end == "back");
+            let name = match is_back {
+                true => file
+                    .strip_prefix(aside.join("was"))
+                    .ok()?
+                    .with_extension(""),
+                false => file.strip_prefix(aside.join("old")).ok()?.to_path_buf(),
+            };
+            let text = std::fs::read(&file).ok()?;
+            // The way back lays its text while that of the way there still lies in `old/`.
+            let made_from = std::fs::read(lies("was", &name)).ok();
+            let went_on = !is_back && made_from.is_some_and(|made_from| made_from != text);
+            // Git's own are copied, and never away from their names.
+            let is_gits = ["config", "index"].iter().any(|own| name == Path::new(own));
+            let waits = lies("new", &name).symlink_metadata().is_ok();
+            let at = aside.parent()?.join(name);
+            (waits && !went_on && !is_gits).then_some((at, text))
+        };
+        below(&weave.dir).into_iter().filter_map(of_it).collect()
+    }
+
+    /// Those whose name a person has filled since.
+    pub(in super::super) fn taken_where_something_stands(weave: &Weave) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut taken = taken(weave);
+        taken.retain(|(at, _)| at.symlink_metadata().is_ok());
+        taken
+    }
+
+    /// In a file, in an entry that a store keeps, or in an object that a ref leads to.
+    pub(in super::super) fn is_anywhere(weave: &Weave, text: &[u8]) -> bool {
+        let mut files = below(&weave.dir).into_iter();
+        if files.any(|file| std::fs::read(file).is_ok_and(|it| it == text)) {
+            return true;
+        }
+        let clones = ["a", "b"].map(|clone| weave.store(clone));
+        let writer = weave.writer();
+        let ended = clones.iter().flat_map(|store| writer.ended(store).unwrap());
+        let mut changes = ended.flatten().flat_map(|entry| entry.changes);
+        let has_it = |change: Change| {
+            let was = crate::plan::Content::Text(crate::plan::Bytes(text.to_vec()));
+            let Change::File(it) = change else {
+                return false;
+            };
+            // Its digest alone brings nothing back.
+            it.sides
+                .from
+                .is_some_and(|from| !from.is_by_digest() && from == was)
+        };
+        changes.any(has_it) || clones.iter().any(|store| is_led_to(&store.0, text))
+    }
+
+    fn is_led_to(store: &Path, text: &[u8]) -> bool {
+        let file = tempfile::NamedTempFile::new_in(store).unwrap();
+        std::fs::write(file.path(), text).unwrap();
+        let id = git(
+            store,
+            &["hash-object", "--no-filters", file.path().to_str().unwrap()],
+        );
+        let all = git(store, &["rev-list", "--objects", "--all"]);
+        all.lines().any(|line| line.starts_with(&id))
+    }
+
     fn call_off(weave: &Weave) {
         let file = weave.entry_files().remove(0);
         let text = std::fs::read(&file).unwrap();
@@ -336,6 +407,48 @@ pub(super) mod tests {
                     killed
                 });
                 assert!(stopped > 5, "{of:?}, {gap:?}: {stopped} effects");
+            }
+        });
+    }
+
+    /// Whatever kinds there are: a line more is no other side of a part, and another
+    /// text of a file.
+    #[test]
+    fn every_name_a_kill_leaves_empty_can_be_filled_and_no_text_is_lost() {
+        in_files(|template| {
+            for deed in [Deed::Write, Deed::Undo] {
+                let filled = AtomicUsize::new(0);
+                until_through(|n| {
+                    let dir = crate::tempdir().unwrap();
+                    let case = Case::new(template, dir.path(), Kind::ALL, Dies::Rwv);
+                    if deed == Deed::Undo {
+                        assert!(!case.killed(Deed::Write, usize::MAX));
+                    }
+                    if !case.killed(deed, n) {
+                        return false;
+                    }
+                    case.wait_for_git();
+                    let mut taken = taken(&case.weave);
+                    taken.retain(|(at, _)| at.symlink_metadata().is_err());
+                    if case.weave.entry_files().is_empty() || taken.is_empty() {
+                        return true;
+                    }
+                    for (at, text) in &taken {
+                        let text = [&text[..], b"\n# put back\n"].concat();
+                        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+                        std::fs::write(at, text).unwrap();
+                        filled.fetch_add(1, Ordering::SeqCst);
+                    }
+                    case.the_next_command_ends_it(&format!("{deed:?}, effect {n}"));
+                    for (at, _) in taken {
+                        let now = std::fs::read(&at).unwrap_or_default();
+                        let now = String::from_utf8_lossy(&now);
+                        assert!(now.contains("# put back"), "{deed:?}, {n}: {at:?}: {now}");
+                    }
+                    true
+                });
+                let filled = filled.into_inner();
+                assert!(filled > 3, "{deed:?}: {filled}");
             }
         });
     }
