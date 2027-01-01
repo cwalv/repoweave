@@ -285,6 +285,8 @@ fn a_lock_changed_at_the_root_and_in_the_project_goes_on_from_the_root_and_the_o
     assert!(weave.is_linked("Cargo.lock"), "{stderr}");
     let taken = weave.project_file("Cargo.lock").unwrap();
     assert!(taken.starts_with("# the tool's\n"), "{taken}");
+    let restores = stderr.matches("rwv restore-point restore ").count();
+    assert_eq!(restores, 1, "{stderr}");
     let mut lines = stderr.lines().map(str::trim);
     let back = lines.find(|line| line.starts_with("rwv restore-point restore "));
     let back = run_advised_in(&weave, back.unwrap());

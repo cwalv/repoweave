@@ -84,6 +84,8 @@ pub(crate) struct Site<'a> {
     seen: OnceCell<Arc<CheckoutView>>,
     /// The restore point of all that stands here, once the draft makes one.
     kept: OnceCell<Option<BackupName>>,
+    /// Those of generated files alone, each by the files in it.
+    kept_generated: RefCell<Vec<(Vec<String>, Option<BackupName>)>>,
 }
 
 /// The project's checkout, and the commit that `head` leads to.
@@ -137,6 +139,7 @@ impl<'a> Site<'a> {
             store,
             seen: OnceCell::new(),
             kept: OnceCell::new(),
+            kept_generated: RefCell::default(),
         }
     }
 
@@ -145,8 +148,8 @@ impl<'a> Site<'a> {
     }
 
     /// Have the draft make a restore point that holds `what`: of all that stands
-    /// here, once, or of the generated files alone where it is nothing else.
-    /// `None` where nothing differs from the commit, or there is no repository.
+    /// here, or of the generated files alone where it is nothing else, and of neither
+    /// twice. `None` where nothing differs from the commit, or there is no repository.
     pub(crate) fn restore_point(
         &self,
         draft: &mut Draft<Commit>,
@@ -158,6 +161,14 @@ impl<'a> Site<'a> {
         let Some(store) = &self.store else {
             return Ok(None);
         };
+        let generated = generated_alone(what);
+        if let Some(files) = &generated {
+            let all = self.kept_generated.borrow();
+            let mut all = all.iter();
+            if let Some((_, kept)) = all.find(|(of, _)| files.iter().all(|it| of.contains(it))) {
+                return Ok(kept.clone());
+            }
+        }
         let seen = match self.seen.get() {
             Some(seen) => Arc::clone(seen),
             None => Views::new().checkout(self.vcs, &self.at.0)?,
@@ -165,8 +176,12 @@ impl<'a> Site<'a> {
         let seen = self.seen.get_or_init(|| seen);
         let at = (&self.at, store);
         let kept = restore_point_of(draft, self.keeps, at, seen, what)?;
-        Ok(match generated_alone(what) {
-            Some(_) => kept,
+        Ok(match generated {
+            Some(files) => {
+                let mut all = self.kept_generated.borrow_mut();
+                all.push((files, kept.clone()));
+                kept
+            }
             None => self.kept.get_or_init(|| kept).clone(),
         })
     }
