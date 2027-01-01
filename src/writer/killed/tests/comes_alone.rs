@@ -177,6 +177,10 @@ pub(super) mod tests {
         for place in PLACES {
             let mut most = [0; 3];
             for asked in 1.. {
+                assert!(
+                    asked < 50,
+                    "{place}: no run that is asked so often gets through"
+                );
                 let dir = crate::tempdir().unwrap();
                 let case = case_of(&template, dir.path(), place, asked);
                 assert!(!case.killed(Deed::Stopped, usize::MAX));
