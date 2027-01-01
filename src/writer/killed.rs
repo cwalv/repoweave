@@ -769,7 +769,11 @@ mod tests {
             let mut left = self.weave.left_by_rwv();
             // What a person had is nowhere else once they saved another text in its
             // place, and is named.
-            left.retain(|left| !aside.iter().any(|lies| lies.starts_with(left.join("old"))));
+            left.retain(|left| {
+                !aside
+                    .iter()
+                    .any(|lies| lies.strip_prefix(left.join("old")).is_ok())
+            });
             // A claim goes along with a store that somebody moves.
             let elsewhere = self.weave.dir.join("elsewhere");
             left.retain(|left| left.strip_prefix(&elsewhere).is_err());
