@@ -6,7 +6,7 @@ use crate::registry::{CloneUrl, RecordedRemote};
 use crate::vcs::{
     AbsentRemote, Action, Annotation, Arg, BackupSource, BackupWitness, CommitId, ConflictOp,
     ContentIdentity, DerivedContentPolicy, DerivedContentResolution, DiscardOutcome, Holds,
-    InTheWay, LocalRefName, LockDriverPart, MidOperation, On, PathStanding, PruningFetch,
+    InTheWay, LocalRefName, LockDriverPart, MidOperation, NoCopy, On, PathStanding, PruningFetch,
     RawRefName, RecordedSubmodule, RefOrigin, RefRestoreOutcome, RefSavepoint, RefreshScope,
     RefreshWrite, RemoteHandle, RemoteNameTaken, ResolvedRevisionId, RestorePointMark,
     ShareableFile, Spelling, StoppedKind, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow,
@@ -4810,6 +4810,19 @@ impl crate::vcs::NestedCheckouts for handle::GitStore {
         module_data_holds(module_data, submodule)
     }
 
+    fn copy_of(&self, module_data: &Path, submodule: &RecordedSubmodule) -> PathBuf {
+        module_repository(module_data, submodule)
+    }
+
+    fn no_copy(
+        &self,
+        workspace: &Path,
+        submodule: &RecordedSubmodule,
+        module_data: &Path,
+    ) -> Result<Option<NoCopy>, VcsError> {
+        Ok(GitVcs::place_for_copy(workspace, submodule, module_data)?.err())
+    }
+
     fn standing(
         &self,
         workspace: &Path,
@@ -4969,6 +4982,23 @@ fn module_data_holds(module_data: &Path, submodule: &RecordedSubmodule) -> bool 
 }
 
 impl GitVcs {
+    /// Where the repository of a nested checkout goes that is made from the copy under
+    /// `module_data`, or why it can't be.
+    fn place_for_copy(
+        workspace: &Path,
+        submodule: &RecordedSubmodule,
+        module_data: &Path,
+    ) -> Result<Result<PathBuf, NoCopy>, VcsError> {
+        let repository = Self::submodule_repository(workspace, submodule)?;
+        Ok(match repository.exists() {
+            true => Err(NoCopy::RepositoryPresent {
+                existing: repository,
+            }),
+            false if module_data_holds(module_data, submodule) => Ok(repository),
+            false => Err(NoCopy::NotLocal),
+        })
+    }
+
     /// A nested checkout made from the copy under `module_data`, its files
     /// placed by `placer`.
     fn create_from_copy(
@@ -4978,15 +5008,10 @@ impl GitVcs {
         module_data: &Path,
         placer: &mut dyn crate::vcs::Placer,
     ) -> Result<SubmoduleBirth, VcsError> {
-        let repository = Self::submodule_repository(workspace, submodule)?;
-        if repository.exists() {
-            return Ok(SubmoduleBirth::RepositoryPresent {
-                existing: repository,
-            });
-        }
-        if !module_data_holds(module_data, submodule) {
-            return Ok(SubmoduleBirth::NotLocal);
-        }
+        let repository = match Self::place_for_copy(workspace, submodule, module_data)? {
+            Ok(repository) => repository,
+            Err(why) => return Ok(SubmoduleBirth::Not(why)),
+        };
         let source = module_repository(module_data, submodule);
         let dest = workspace.join(&submodule.path);
         for dir in [Some(dest.as_path()), repository.parent()]

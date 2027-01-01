@@ -22,7 +22,7 @@ use crate::path_spelling::CanonicalPath;
 use crate::plan::afterwards::By;
 use crate::plan::snapshot::{checkout_named, Snapshot};
 use crate::plan::{Commit, Draft, Lack, Otherwise, Planned, ToBring, WhyNot};
-use crate::share::is_empty_or_absent;
+use crate::share::{is_empty_or_absent, unfilled_submodules};
 use crate::tree_path::TreePath;
 use crate::uncommitted::JudgedCheckout;
 use crate::unmerged::held_at;
@@ -282,6 +282,7 @@ pub fn run(ctx: &WorkspaceContext, dry_run: bool, by: &dyn WorksOut) -> anyhow::
     }
     let told = Told { is_done: !dry_run };
     if dry_run {
+        seen.names_the_unfilled(told);
         outln!("This is what rwv sync would do. Nothing is written.\n");
         let (lines, _) = seen.lines(told, seen.rest_to_come(told));
         lines.iter().for_each(|line| outln!("{line}"));
@@ -292,6 +293,7 @@ pub fn run(ctx: &WorkspaceContext, dry_run: bool, by: &dyn WorksOut) -> anyhow::
     }
     crate::test_pause::point("aligning-source");
     let rest = seen.brings_the_rest(ctx, told)?;
+    seen.names_the_unfilled(told);
     let (lines, look) = seen.lines(told, rest.lines);
     lines.iter().for_each(|line| outln!("{line}"));
     outln!("\n{}", seen.last_lines(ctx.active_path(), by, look));
@@ -303,8 +305,7 @@ pub fn run(ctx: &WorkspaceContext, dry_run: bool, by: &dyn WorksOut) -> anyhow::
         let line = crate::workspace::rwv_line(ctx.active_path(), "materialize");
         outln!("\nFiles that tools make from what changed may be old now. To make them anew:\n    {line}");
     }
-    let is_all_there = rest.goes_on.is_none() && seen.undone.is_empty() && !is_hook_owed;
-    match seen.leaves_something() || !is_all_there {
+    match seen.leaves_something() || rest.goes_on.is_some() || is_hook_owed {
         true => Err(crate::exit_status::CompletedWithRemainder.into()),
         false => Ok(Ended::Whole),
     }
@@ -1108,6 +1109,48 @@ impl Seen {
         moved.map(|(member, _)| member.clone()).collect()
     }
 
+    /// Name each submodule with nothing in its folder, whichever run was to fill it. A repo
+    /// that is left, or waits for an answer, says already what comes before that.
+    fn names_the_unfilled(&mut self, told: Told) {
+        let is_held_up = |became: &Became| match became {
+            Became::Left { .. } | Became::Waits(_) => true,
+            Became::Goes(goes) => goes.is_open(),
+            _ => false,
+        };
+        let to_come = match told.is_done {
+            true => Vec::new(),
+            false => [&self.to_align[..], &self.to_fill()].concat(),
+        };
+        let views = &Views::new();
+        let unfilled = |vcs: &dyn Vcs, at: CheckoutAt, is_filled_next| {
+            unfilled_submodules(vcs, views, &at.0, is_filled_next).left_in(&at)
+        };
+        let mut all = Vec::new();
+        for (member, entry) in self.to_be.iter_entries() {
+            let became = self.members.iter().find(|(it, _)| it == member);
+            if entry.recurse_submodules == SubmoduleRecursion::Skip
+                || became.is_some_and(|(_, became)| is_held_up(became))
+            {
+                continue;
+            }
+            let at = CheckoutAt(self.root.join(member.as_path()));
+            let of_it = unfilled(&*vcs_for(entry.vcs_type), at, to_come.contains(member));
+            if became.is_none() && !of_it.is_empty() {
+                // So that it has a line to say this under.
+                self.members.push((member.clone(), Became::Stays(None)));
+            }
+            all.extend(of_it);
+        }
+        if !is_held_up(self.project.became().1) {
+            all.extend(unfilled(&*project_vcs(), self.project.at.clone(), false));
+        }
+        for it in all.iter().map(Stays::of) {
+            if !self.undone.iter().any(|said| said.at == it.at) {
+                self.undone.push(it);
+            }
+        }
+    }
+
     fn left_by_the_plan(&self, left: &crate::plan::Left) -> Stays {
         let stays = Stays::of(left);
         // Only what is shown and not done still lacks anything.
@@ -1259,6 +1302,7 @@ impl Seen {
             Became::Dropped(dropped) => dropped.goes().is_none(),
             Became::Left { .. } | Became::Waits(_) => true,
         };
-        !self.unbrought.is_empty() || self.all().any(is_left)
+        let is_open = !self.unbrought.is_empty() || !self.undone.is_empty();
+        is_open || self.all().any(is_left)
     }
 }

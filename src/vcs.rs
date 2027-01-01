@@ -3555,6 +3555,12 @@ pub enum SubmoduleBirth {
         /// checkout stands all the same.
         hooks_no: Option<String>,
     },
+    Not(NoCopy),
+}
+
+/// Why a nested checkout isn't made from a local copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoCopy {
     /// The module data holds no copy of the repository with the recorded
     /// commit.
     NotLocal,

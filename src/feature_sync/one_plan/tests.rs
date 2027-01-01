@@ -139,8 +139,7 @@ impl Seat {
         seat
     }
 
-    /// What the plan has become of `member`.
-    fn planned(&self, member: &str) -> Became {
+    fn seen(&self) -> Box<Seen> {
         let ctx = WorkspaceContext::resolve_invocation(&self.root, None).unwrap();
         let vcs = project_vcs();
         let writer = writer(ctx.weave_root(), &*vcs, &Points);
@@ -149,7 +148,12 @@ impl Seat {
         let Looked::Seen(seen) = looked.unwrap() else {
             panic!("nothing stops");
         };
-        let mut members = seen.members.into_iter();
+        seen
+    }
+
+    /// What the plan has become of `member`.
+    fn planned(&self, member: &str) -> Became {
+        let mut members = self.seen().members.into_iter();
         let of_it = members.find(|(path, _)| path.as_str() == member);
         of_it.expect("the plan looks at it").1
     }
@@ -399,6 +403,34 @@ fn a_reader_whose_clone_lacks_a_text_is_left_with_the_line_that_fetches_it() {
     assert!(crate::exit_status::is_remainder(&left), "{left:#}");
     assert_eq!(seat.head(docs), stood);
     for member in [one, two] {
+        assert!(seat.root.join(member).join("theirs").exists(), "{member}");
+    }
+}
+
+#[test]
+fn a_gone_folder_whose_record_somebody_locked_is_left_to_the_aligning_and_the_others_go() {
+    let seat = Seat::at_work();
+    let [one, three, two, _] = REPOS;
+    let (clone, dir) = (seat.main.join(one), seat.root.join(one));
+    let branch = git(&dir, &["symbolic-ref", "HEAD"]);
+    git(&dir, &["worktree", "lock", "--reason", "mine", "."]);
+    std::fs::remove_dir_all(&dir).unwrap();
+    let stood = || {
+        let record = git(&clone, &["worktree", "list", "--porcelain"]);
+        assert!(record.contains("locked mine"), "{record}");
+        git(&clone, &["rev-parse", &branch])
+    };
+    let tip = stood();
+    let seen = seat.seen();
+    let is_it = |member: &RepoPath| member.as_str() == one;
+    assert!(seen.to_align.iter().any(is_it) && !seen.members.iter().any(|(it, _)| is_it(it)));
+
+    let ended = seat.syncs(&MadeUp::default());
+
+    let left = ended.err().expect("a repo is left");
+    assert!(crate::exit_status::is_remainder(&left), "{left:#}");
+    assert_eq!(stood(), tip);
+    for member in [three, two] {
         assert!(seat.root.join(member).join("theirs").exists(), "{member}");
     }
 }

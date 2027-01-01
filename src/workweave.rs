@@ -963,43 +963,24 @@ pub(crate) fn fetch_member_submodules(
 /// submodule directory is assumed to be correctly initialized; this scanner
 /// does not verify the content against any remote.
 pub fn scan_uninitialized_submodules(worktree_path: &Path) -> Vec<String> {
-    let gitmodules = worktree_path.join(".gitmodules");
-    if !gitmodules.exists() {
-        return Vec::new();
-    }
-    let content = match std::fs::read_to_string(&gitmodules) {
-        Ok(c) => c,
-        Err(_) => return Vec::new(),
-    };
-    // Parse `path = <value>` lines from .gitmodules. We don't need a full INI
-    // parser — just extract the `path =` values.
-    let mut empty_paths = Vec::new();
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("path") {
-            let rest = rest.trim();
-            if let Some(value) = rest.strip_prefix('=') {
-                let sub_path = value.trim();
-                if sub_path.is_empty() {
-                    continue;
-                }
-                let sub_dir = worktree_path.join(sub_path);
-                // A submodule dir should be a non-empty directory. An absent
-                // dir or an empty dir means submodule init has not run.
-                let is_empty = if sub_dir.is_dir() {
-                    std::fs::read_dir(&sub_dir)
-                        .map(|mut rd| rd.next().is_none())
-                        .unwrap_or(true)
-                } else {
-                    true
-                };
-                if is_empty {
-                    empty_paths.push(sub_path.to_string());
-                }
-            }
-        }
-    }
-    empty_paths
+    let mut paths = listed_submodules(worktree_path);
+    paths.retain(|path| {
+        let inside = std::fs::read_dir(worktree_path.join(path));
+        inside.map_or(true, |mut inside| inside.next().is_none())
+    });
+    paths
+}
+
+/// Each `path =` value of `.gitmodules` in `checkout`, whether or not a commit records a
+/// submodule there.
+pub(crate) fn listed_submodules(checkout: &Path) -> Vec<String> {
+    let listed = std::fs::read_to_string(checkout.join(".gitmodules")).unwrap_or_default();
+    let values = listed.lines().filter_map(|line| {
+        let value = line.trim().strip_prefix("path")?.trim();
+        Some(value.strip_prefix('=')?.trim())
+    });
+    let values = values.filter(|value| !value.is_empty());
+    values.map(str::to_owned).collect()
 }
 
 /// How a birth went once its branch was found. What goes wrong before that is

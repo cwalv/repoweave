@@ -398,6 +398,8 @@ const SEAM: &[Trait] = &[
         &[
             ("recorded", Extra("the nested checkouts a workspace records")),
             ("holds", Extra("whether a store's copy holds a nested checkout's commit")),
+            ("copy_of", Extra("where a store's copy is, for those nested deeper")),
+            ("no_copy", Extra("why a nested checkout can't be made from the local copy")),
             ("create", Extra("a nested checkout made from the local copy or upstream")),
             (
                 "standing",

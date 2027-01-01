@@ -497,13 +497,16 @@ judged `edits` `submodule behind` or `submodule at another commit` by `dirty`
 in `src/uncommitted.rs`; what both say comes from `NestedCheckouts::standing`.
 
 **The capability.** `StoreOps::nested()` hands out `NestedCheckouts`, `None`
-for a backend that makes no nested checkouts. Its seven methods:
+for a backend that makes no nested checkouts. Its methods:
 
 - `recorded`: every submodule a workspace records, with its name, path,
   recorded commit, and whether git declines it. A name that could leave
   `modules/` is omitted.
 - `holds`: whether a store holds the recorded commit, the one read doctor
   needs as well.
+- `copy_of`: where that store keeps its copy, which is the store for those
+  nested in it.
+- `no_copy`: why `create` can't make the checkout from the local copy.
 - `create`: the checkout made either from the local copy
   (`NestedFrom::Local`), its files placed by a `Placer` as a create's are and
   the rest written, then given the remotes of the copy it was made from, or

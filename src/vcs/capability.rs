@@ -5,9 +5,9 @@
 
 use super::{
     Backup, Checkout, CheckoutView, CommitId, Effect, FileChange, FoundBranch, LockDriverSetup,
-    NestedStanding, RawRefName, RecordedSubmodule, RecordsAdvance, RecordsPublish, RecordsSite,
-    RecoverHow, RefOrigin, RegistrationPrune, RemoteHandle, ResolvedRevisionId, ShareableFile,
-    Store, SubmoduleBirth, SubmoduleFollow, VcsError,
+    NestedStanding, NoCopy, RawRefName, RecordedSubmodule, RecordsAdvance, RecordsPublish,
+    RecordsSite, RecoverHow, RefOrigin, RegistrationPrune, RemoteHandle, ResolvedRevisionId,
+    ShareableFile, Store, SubmoduleBirth, SubmoduleFollow, VcsError,
 };
 use std::path::{Path, PathBuf};
 
@@ -373,6 +373,19 @@ pub trait NestedCheckouts: Send + Sync {
     /// Whether `module_data` holds a copy of `nested`'s repository with its
     /// recorded commit, read without reaching any remote.
     fn holds(&self, module_data: &Path, nested: &RecordedSubmodule) -> bool;
+
+    /// Where `module_data` keeps its copy of `nested`'s repository, if it has one: the
+    /// `module_data` of those nested in that.
+    fn copy_of(&self, module_data: &Path, nested: &RecordedSubmodule) -> PathBuf;
+
+    /// Why [`create`](Self::create) makes no checkout of `nested` in `workspace` from the
+    /// copy under `module_data`, `None` where it can. Nothing is written.
+    fn no_copy(
+        &self,
+        workspace: &Path,
+        nested: &RecordedSubmodule,
+        module_data: &Path,
+    ) -> Result<Option<NoCopy>, VcsError>;
 
     /// Make `nested`'s directory in `workspace`, which must be empty, a
     /// checkout of it at its recorded commit, from `from`.

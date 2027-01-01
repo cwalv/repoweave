@@ -16,7 +16,7 @@ use crate::tree_path::TreePath;
 use crate::vcs::{spelled_in, Action};
 use crate::vcs::{Birth, CheckoutFiles, Holding, Placed, Placer, Placing};
 use crate::vcs::{
-    CommitId, FoundBranch, NestedCheckouts, NestedFrom, RecordedSubmodule, RefOrigin,
+    CommitId, FoundBranch, NestedCheckouts, NestedFrom, NoCopy, RecordedSubmodule, RefOrigin,
     ResolvedRevisionId, ShareableFile, SubmoduleBirth, SubmoduleCheckout, SubmoduleFollow, Vcs,
     VcsError,
 };
@@ -665,6 +665,126 @@ struct Level<'a> {
     sources: Vec<Source>,
 }
 
+impl Level<'_> {
+    /// What it records, or nothing where that can't be read, which is noted in `done`.
+    fn recorded(
+        &self,
+        nested: &dyn NestedCheckouts,
+        done: &mut SubmodulePopulation,
+    ) -> Vec<RecordedSubmodule> {
+        nested.recorded(self.workspace).unwrap_or_else(|e| {
+            let shown = self.shown_as.trim_end_matches('/');
+            let shown = if shown.is_empty() { "." } else { shown };
+            done.left.push(Unfilled {
+                path: shown.to_owned(),
+                why: format!("{e:#}"),
+                by_hand: None,
+            });
+            Vec::new()
+        })
+    }
+
+    fn unfilled(&self, vcs: &dyn Vcs, submodule: &RecordedSubmodule, why: String) -> Unfilled {
+        let line = spelled_in(vcs, Action::FillNested("<path>"), self.workspace);
+        Unfilled {
+            path: format!("{}{}", self.shown_as, submodule.path),
+            why,
+            by_hand: Some(line.replace("<path>", &shell_word(&submodule.path))),
+        }
+    }
+}
+
+fn said_of(no: &NoCopy, submodule: &RecordedSubmodule) -> String {
+    match no {
+        NoCopy::NotLocal => format!(
+            "commit {} is not in the canonical clone's copy of it",
+            submodule.commit.short()
+        ),
+        NoCopy::RepositoryPresent { existing } => format!(
+            "a repository for it already exists at {}",
+            existing.display()
+        ),
+    }
+}
+
+/// Each submodule of the checkout at `member`, at any depth, that is to be there and has
+/// nothing in its folder. `is_filled_next` leaves out what [`populate_submodules`] can
+/// fill. The VCS is asked only where a folder is empty, and no remote ever.
+pub(crate) fn unfilled_submodules(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    member: &Path,
+    is_filled_next: bool,
+) -> SubmodulePopulation {
+    let mut done = SubmodulePopulation::default();
+    if !has_empty_submodule(member) {
+        return done;
+    }
+    let Ok(handle) = views.store_handle(vcs, member) else {
+        return done;
+    };
+    let Some(nested) = handle.nested() else {
+        return done;
+    };
+    let level = Level {
+        workspace: member,
+        shown_as: String::new(),
+        module_data: handle.shared_dir(),
+        sources: Vec::new(),
+    };
+    unfilled_level(vcs, nested, &level, is_filled_next, &mut done);
+    done
+}
+
+fn unfilled_level(
+    vcs: &dyn Vcs,
+    nested: &dyn NestedCheckouts,
+    level: &Level<'_>,
+    is_filled_next: bool,
+    done: &mut SubmodulePopulation,
+) {
+    if !has_empty_submodule(level.workspace) {
+        return;
+    }
+    for submodule in level.recorded(nested, done) {
+        if submodule.checkout == SubmoduleCheckout::Declined {
+            continue;
+        }
+        let dest = level.workspace.join(&submodule.path);
+        if !is_empty_or_absent(&dest) {
+            let inner = Level {
+                workspace: &dest,
+                shown_as: format!("{}{}/", level.shown_as, submodule.path),
+                module_data: &nested.copy_of(level.module_data, &submodule),
+                sources: Vec::new(),
+            };
+            // One that is made already is not gone into to fill what is nested in it.
+            unfilled_level(vcs, nested, &inner, false, done);
+            continue;
+        }
+        let why = match nested.no_copy(level.workspace, &submodule, level.module_data) {
+            Ok(None) if is_filled_next => continue,
+            Ok(None) => "its folder is empty".to_owned(),
+            Ok(Some(no)) => said_of(&no, &submodule),
+            Err(e) => format!("{e:#}"),
+        };
+        done.left.push(level.unfilled(vcs, &submodule, why));
+    }
+}
+
+/// Whether a folder that `.gitmodules` lists is empty, in `checkout` or in one nested in it.
+fn has_empty_submodule(checkout: &Path) -> bool {
+    let at = CanonicalPath::of(checkout);
+    let listed = crate::workweave::listed_submodules(checkout);
+    listed.iter().any(|path| {
+        let inner = checkout.join(path);
+        let lies = CanonicalPath::of(&inner);
+        // `.gitmodules` can name any path, so only one further down is gone into.
+        let is_below = lies != at && at.contains(&lies);
+        is_empty_or_absent(&inner) || is_below && has_empty_submodule(&inner)
+    })
+}
+
 fn populate_level(
     vcs: &dyn Vcs,
     views: &crate::views::Views,
@@ -674,33 +794,13 @@ fn populate_level(
     fs: &dyn FilePrimitives,
     done: &mut SubmodulePopulation,
 ) {
-    let submodules = match nested.recorded(level.workspace) {
-        Ok(submodules) => submodules,
-        Err(e) => {
-            let shown = level.shown_as.trim_end_matches('/');
-            let shown = if shown.is_empty() { "." } else { shown };
-            done.left.push(Unfilled {
-                path: shown.to_owned(),
-                why: format!("{e:#}"),
-                by_hand: None,
-            });
-            return;
-        }
-    };
-    for submodule in submodules {
+    for submodule in level.recorded(nested, done) {
         let shown = format!("{}{}", level.shown_as, submodule.path);
         let dest = level.workspace.join(&submodule.path);
         if submodule.checkout == SubmoduleCheckout::Declined || !is_empty_or_absent(&dest) {
             continue;
         }
-        let unfilled = |why: String| {
-            let line = spelled_in(vcs, Action::FillNested("<path>"), level.workspace);
-            Unfilled {
-                path: shown.clone(),
-                why,
-                by_hand: Some(line.replace("<path>", &shell_word(&submodule.path))),
-            }
-        };
+        let unfilled = |why: String| level.unfilled(vcs, &submodule, why);
         let mut placer = SharePlacer::new(
             role,
             submodule_sources(vcs, views, &level.sources, &submodule),
@@ -720,18 +820,8 @@ fn populate_level(
                 placed,
                 hooks_no,
             }) => (source, placed, hooks_no),
-            Ok(SubmoduleBirth::NotLocal) => {
-                done.left.push(unfilled(format!(
-                    "commit {} is not in the canonical clone's copy of it",
-                    submodule.commit.short()
-                )));
-                continue;
-            }
-            Ok(SubmoduleBirth::RepositoryPresent { existing }) => {
-                done.left.push(unfilled(format!(
-                    "a repository for it already exists at {}",
-                    existing.display()
-                )));
+            Ok(SubmoduleBirth::Not(no)) => {
+                done.left.push(unfilled(said_of(&no, &submodule)));
                 continue;
             }
             Err(e) => {
