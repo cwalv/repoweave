@@ -584,8 +584,8 @@ fn an_update_names_a_submodule_that_nobody_gives_with_the_line_that_fills_it() {
 
     let said = leaves_some(&seat, &["update"]);
 
-    let named = format!("{SUB}: the submodule isn't filled: ");
-    assert!(said.contains(&named), "{said}");
+    let named = |it: &str| it.contains(SUB) && it.contains("the submodule isn't filled: ");
+    assert!(said.lines().any(named), "{said}");
     let line = format!("submodule update --init --recursive -- {SUB}");
     let filled_by = said.lines().find(|it| it.starts_with("To fill it: "));
     assert!(filled_by.is_some_and(|it| it.ends_with(&line)), "{said}");

@@ -38,7 +38,7 @@ src/adopt.rs	clone-topology	tests/doctor/provenance_test.rs	1
 src/adopt.rs	no-op-recorded	tests/docs/refusal_arrival_test.rs	1
 src/adopt.rs	op-in-progress	tests/docs/refusal_arrival_test.rs	1
 src/adopt.rs	project-dir-occupied	tests/docs/doc_claims_legacy_manifest_test.rs	1
-src/alignment.rs	(untokened:internal-invariant)	-	3
+src/alignment.rs	(untokened:internal-invariant)	-	1
 src/alignment.rs	alignment detached	tests/doctor/benign_staleness_test.rs	1
 src/alignment.rs	alignment detached with unpushed commits	tests/doctor/benign_staleness_test.rs	1
 src/alignment.rs	alignment on branch	tests/doctor/benign_staleness_test.rs	1
@@ -54,6 +54,8 @@ src/alignment.rs	pin unreachable	tests/doctor/benign_staleness_test.rs	1
 src/alignment.rs	push-branch foreign upstream	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/alignment.rs	standalone-in-workweave	tests/weave/workweave_idempotent_test.rs	1
 src/alignment.rs	target record changed	tests/scenario/scenario_harness_test/scenarios.rs	1
+src/alignment/one_by_one.rs	(untokened:internal-invariant)	-	2
+src/alignment/one_by_one.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	3
 src/alignment/planned.rs	alignment unaligned	-	1
 src/alignment/planned.rs	edits mid-operation	tests/doctor/unreadable_op_record_test.rs	1
 src/backup.rs	(untokened:owed)	-	10
@@ -404,7 +406,7 @@ src/uncommitted.rs	edits submodule at another commit	tests/scenario/scenario_har
 src/uncommitted.rs	edits submodule behind	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/uncommitted.rs	edits unresolved	tests/scenario/scenario_harness_test/scenarios.rs	2
 src/update.rs	(untokened:environment-passthrough)	-	1
-src/update.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	4
+src/update.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	1
 src/update_remote.rs	inapplicable-flag	tests/docs/refusal_arrival_test.rs	3
 src/update_remote.rs	partial-run-aborted	tests/docs/refusal_arrival_test.rs	2
 src/update_remote.rs	push-branch diverged	tests/scenario/scenario_harness_test/scenarios.rs	3
