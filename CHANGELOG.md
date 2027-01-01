@@ -356,6 +356,9 @@ date unless it needs them.
 Several deletes at once in one project wait for each other, but not for each other's
 remotes. All of this holds for `rwv workweave delete` and `rwv land --retire`.
 
+With thirty repos, deleting a branch takes about a third longer: 0.34 seconds where it took
+0.26. With one or three it's quicker than it was.
+
 - A branch whose work is in its target here goes with the network down.
 - A branch others land into, or a checkout is on, stays and is named with the way on. It was
   refused, and the line printed for a checkout removed that checkout.
@@ -502,6 +505,9 @@ lets the pin go on with it: `rwv member pin <member> HEAD --commit`. The other m
 recorded as before. The run exits 3 where the checkout is at another commit than the pin it
 left.
 
+- This holds for `rwv lock` and `rwv update --remote`. `rwv land` still records the landed
+  commit in place of the pin, and `rwv sync` the checkout's in the workweave's own lock, as
+  before; pin it again after the landing with `rwv member pin`.
 - A first pin, and one at the commit that is checked out, go on with the checkout.
 - A pin you set without `--commit` keeps its record in whichever lock commit takes it in.
 - In a clone of the project made with `--depth`, where the commit that set a pin may be
@@ -786,11 +792,12 @@ go to a branch whose upstream has another name.
 A file with an edit of yours stays writable where its member becomes a `reference`; `rwv
 switch` made it read-only.
 
-A switch that changes very many files takes longer for it: 1.4 to 1.6 times as long with
-20,000 changed files in one repo, and nearly twice as long with 2,000 in each of ten. With 2,000
-in one repo alone it takes as long as before. What you get for that: each file is noted and
-laid aside before it changes, so after a kill every one of them goes on or back, and none is lost
-in between.
+A switch or an `rwv update` that changes very many files takes longer for it. With 2,000
+changed files in one repo it takes as long as before. With 20,000 in one repo it takes about
+1.4 seconds where it took 0.8 to 0.9, and with 2,000 in each of ten repos about 1.2 where it
+took 0.4 to 0.6; it needs up to 350 MB of memory meanwhile, where 45 were enough. (Measured on
+Linux.) What you get for that: each file is noted and laid aside before it changes, so after a
+kill every one of them goes on or back, and none is lost in between.
 
 With many members of which few files change it's quicker: they are looked at and moved side by
 side, up to eight at a time. With 30 that all move, `rwv switch`, `rwv update`, `rwv branch
@@ -869,6 +876,8 @@ in `judged`.
 - A new workweave no longer begins with a commit of `rwv`'s own that untracks a file each
   workspace makes for itself, `.cargo/config.toml` say. The file stays as it is committed,
   and one line names it with the `git rm --cached` that takes it out.
+- A new workweave has the project's `.code-workspace` file also where `static-files` lists a
+  link to a folder. It was left out there.
 - A member that isn't on the feature's branch is always on none, at its pin. It was put on
   its declared branch where the workspace you made the workweave from had another one
   checked out.
