@@ -45,6 +45,14 @@ pub enum On {
     },
 }
 
+/// What a checkout at rest stands on and has marked for the next commit. Two that
+/// are alike were read with the same of both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settled {
+    pub on: On,
+    pub marked: crate::whose::facts::Digest,
+}
+
 /// Where the checkout's files were last brought, against the commit [`On`]
 /// names.
 #[derive(Debug, Clone, PartialEq, Eq)]

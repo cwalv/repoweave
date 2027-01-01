@@ -231,6 +231,77 @@ fn a_change_to_what_cargo_reads_starts_it() {
     }
 }
 
+/// The one status left is that of what stays uncommitted once all is written.
+#[test]
+fn what_cargo_cannot_have_changed_is_not_asked_again_once_it_ran() {
+    let weave = Weave::new();
+    let trace = weave.w.workspace.parent().unwrap().join("trace");
+    let before = trace.with_extension("before");
+    weave.cargo(&format!(
+        "{MAKES_THE_LOCK}\ncp '{}' '{}'",
+        trace.display(),
+        before.display()
+    ));
+
+    let out = weave
+        .rwv(TO_REFERENCE)
+        .env("GIT_TRACE2_EVENT", &trace)
+        .output();
+
+    let said = common::cli::describe(&out.expect("rwv runs"));
+    assert_eq!(weave.starts(), ["cargo fetch"], "{said}");
+    let starts = |of: &Path, git: &str| {
+        let text = std::fs::read_to_string(of).unwrap();
+        let events = text.lines().map(|line| serde_json::from_str(line).unwrap());
+        let starts = events.filter(|event: &serde_json::Value| event["event"] == "start");
+        let args = starts.map(|event| event["argv"].as_array().unwrap().clone());
+        args.filter(|args| args.iter().any(|arg| arg == git))
+            .count()
+    };
+    for (git, again) in [("status", 1), ("ls-tree", 0)] {
+        let first = starts(&before, git);
+        assert!(first > 0, "{git}: {said}");
+        assert_eq!(starts(&trace, git), first + again, "{git}: {said}");
+    }
+    assert!(!weave.git(&["show", "HEAD:Cargo.lock"]).contains(LIB));
+    assert_eq!(weave.git(&["status", "--porcelain"]), "", "{said}");
+}
+
+#[test]
+fn what_a_person_does_to_the_project_while_cargo_runs_is_seen() {
+    let meanwhile = |does: &str| {
+        let weave = Weave::new();
+        let project = weave.project();
+        weave.cargo(&format!(
+            "{MAKES_THE_LOCK}\ncd '{}' && {does}",
+            project.display()
+        ));
+        let out = weave.run(TO_REFERENCE);
+        assert_eq!(weave.starts(), ["cargo fetch"]);
+        (weave, out.status.success(), common::cli::describe(&out))
+    };
+    let role = "role = \"reference\"";
+
+    let (weave, is_done, said) = meanwhile("echo '# mine' >> rwv.toml && git add rwv.toml");
+    assert!(is_done, "{said}");
+    let committed = weave.git(&["show", "HEAD:rwv.toml"]);
+    let staged = weave.git(&["show", ":rwv.toml"]);
+    assert!(committed.contains(role) && !committed.contains("# mine"));
+    assert!(staged.contains(role) && staged.contains("# mine"));
+    assert_eq!(weave.git(&["status", "--porcelain"]), "M  rwv.toml");
+
+    let (weave, is_done, said) = meanwhile("git commit -q --allow-empty -m theirs");
+    assert!(is_done, "{said}");
+    assert_eq!(weave.git(&["log", "-1", "--format=%s", "HEAD~1"]), "theirs");
+    assert!(weave.git(&["show", "HEAD:rwv.toml"]).contains(role));
+    assert_eq!(weave.git(&["status", "--porcelain"]), "", "{said}");
+
+    let (weave, is_done, said) = meanwhile("git rev-parse HEAD > .git/MERGE_HEAD");
+    assert!(!is_done, "{said}");
+    assert!(said.contains("is not committed"), "{said}");
+    assert!(!weave.git(&["show", "HEAD:rwv.toml"]).contains(role));
+}
+
 #[test]
 fn a_pin_that_moves_starts_it_though_no_file_that_rwv_writes_for_it_changed() {
     let weave = Weave::new();

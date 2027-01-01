@@ -1,8 +1,9 @@
 use super::{git_command, head_log_newest_first, ids_among_words, Absent, GitVcs};
 use crate::vcs::{
     Busy, BusyBy, CheckoutView, CommitId, ConflictKind, Edit, EditKind, NotCompared, On, Operation,
-    RawRefName, Standing, Stopped, StoppedKind, Unknown, VcsError,
+    RawRefName, Settled, Standing, Stopped, StoppedKind, Unknown, VcsError,
 };
+use crate::whose::facts::Digest;
 use std::path::Path;
 
 /// The paths a checkout's view reads, resolved when its handle was opened.
@@ -628,6 +629,17 @@ pub(super) fn files_stand_at_head(at: &Layout) -> Result<bool, VcsError> {
     };
     let newest = files_last_brought_to(at, at.common_dir.join("reftable").is_dir(), &on)?;
     Ok(newest.as_ref() == Some(head))
+}
+
+pub(super) fn settled(at: &Layout) -> Option<Settled> {
+    let asks_git = at.common_dir.join("reftable").is_dir();
+    if asks_git || !files_stand_at_head(at).ok()? {
+        return None;
+    }
+    let on = at_rest(at).ok()??;
+    let mut index = std::fs::File::open(at.private_dir.join("index")).ok()?;
+    let (_, marked) = Digest::of_all(&mut index).ok()?;
+    Some(Settled { on, marked })
 }
 
 /// One entry of a checkout's `HEAD` log: the commit it moved from (`None`

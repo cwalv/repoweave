@@ -43,7 +43,7 @@ pub(crate) use adopted::adopts;
 use anyhow::Context;
 use authored::Authored;
 pub(crate) use checkout::{keeps, leads_to, restore_point_of, takes_in_from, unread};
-use checkout::{Comes, InEach, ProjectAt, Texts, Turn};
+use checkout::{Comes, HandedOn, InEach, ProjectAt, Texts, Turn};
 use ledger::LedgerHeld;
 use lock::BrokenLock;
 pub(crate) use member::{has_its_role, settles_files};
@@ -123,6 +123,8 @@ struct Look<'v> {
     carries_more: bool,
     /// What there is to say and to do of the members' checkouts.
     came: Option<Came>,
+    /// For the look once the tools have run.
+    hands_on: Option<HandedOn>,
 }
 
 /// What comes with a change to `rwv.toml`.
@@ -240,6 +242,7 @@ pub(crate) fn set_each_with_tools(
         let failed = ran.iter().filter_map(Ran::failure);
         first.beside.authored.failed.extend(failed);
         all_ran.push(ran);
+        project.handed.replace(first.hands_on.take());
     }
     if all_ran.iter().all(Vec::is_empty) {
         projects.tell(first);
@@ -397,6 +400,8 @@ struct Project<'a> {
     name: ProjectName,
     at: CheckoutAt,
     store: StoreAt,
+    /// Taken by the one look that comes next.
+    handed: RefCell<Option<HandedOn>>,
 }
 
 impl<'a> Project<'a> {
@@ -416,6 +421,7 @@ impl<'a> Project<'a> {
             name,
             at,
             store,
+            handed: RefCell::default(),
         })
     }
 
@@ -425,14 +431,15 @@ impl<'a> Project<'a> {
         views: Rc<Views>,
         commits: bool,
     ) -> anyhow::Result<ProjectAt<'_>> {
-        ProjectAt::open(
-            (self.vcs.as_ref(), self.keeps),
-            asking,
-            views,
-            (self.ctx.active_path(), &self.name),
-            (&self.at, &self.store),
-            commits,
-        )
+        let by = (self.vcs.as_ref(), self.keeps);
+        let of = (self.ctx.active_path(), &self.name);
+        let at = (&self.at, &self.store);
+        if let Some(handed) = self.handed.take() {
+            if let Some(known) = ProjectAt::handed(by, asking, of, at, handed)? {
+                return Ok(known);
+            }
+        }
+        ProjectAt::open(by, asking, views, of, at, commits)
     }
 }
 
@@ -824,6 +831,7 @@ fn set_each<'v>(
                 is_overtaken,
                 carries_more: false,
                 came: None,
+                hands_on: None,
             });
             return Ok(looks.collect());
         }
@@ -839,8 +847,11 @@ fn set_each<'v>(
         looks.push(project.turned(draft, turning, says, files_alone)?);
     }
     if waits {
-        let edits = asked.drain(..);
-        (looks.iter_mut().zip(edits)).for_each(|(look, edit)| look.edit = Some(edit));
+        let edits = asked.drain(..).zip(each);
+        for (look, (edit, project)) in looks.iter_mut().zip(edits) {
+            look.edit = Some(edit);
+            look.hands_on = project.hands_on();
+        }
     }
     Ok(looks)
 }
@@ -998,6 +1009,7 @@ impl ProjectAt<'_> {
             is_overtaken: false,
             carries_more,
             came,
+            hands_on: None,
         })
     }
 

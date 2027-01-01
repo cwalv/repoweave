@@ -202,8 +202,8 @@ impl ProjectAt<'_> {
         let links = self.links_among(&paths)?;
         let mut by_tools = in_commit.by_tools();
         by_tools.extend(on_disk.by_tools());
-        by_tools.retain(|_, integration| on_disk.goes_off(integration));
         let recorded = self.recorded(paths.iter().chain(by_tools.keys()))?;
+        by_tools.retain(|_, integration| on_disk.goes_off(integration));
         self.keeps_out(draft, &per_weave);
         let sets = (&per_weave, &links, &recorded);
         let mut from = self.own_of_each(asking, on_disk, sets, &mut authored)?;

@@ -11,8 +11,8 @@ use crate::refusal::RefusalKind;
 use crate::tree_path::TreePath;
 use crate::uncommitted::{DriftReading, JudgedCheckout, PathDrift};
 use crate::vcs::{
-    BackupName, CheckoutView, CommitId, Files, Keeps, KeepsTexts, On, OnDisk, Paths,
-    ReadsCheckouts, Recorded, Stands, Tracked, Upstream, Vcs, WriteBit,
+    BackupName, CheckoutView, CommitId, Edit, EditKind, Files, Keeps, KeepsTexts, On, OnDisk,
+    Paths, ReadsCheckouts, Recorded, Settled, Stands, Tracked, Upstream, Vcs, WriteBit,
 };
 use crate::views::Views;
 use crate::whose::change::{
@@ -105,6 +105,19 @@ pub(crate) struct ProjectAt<'a> {
     /// The id of each text that the store has, by the commit or since the plan
     /// put it there.
     ids: RefCell<BTreeMap<Vec<u8>, String>>,
+    /// Read before all else here.
+    settled: Option<Settled>,
+    recorded: RefCell<BTreeMap<String, Recorded>>,
+}
+
+/// What a look read of the commit and of what is marked for the next one, which
+/// holds for as long as the checkout is settled as it was.
+pub(crate) struct HandedOn {
+    settled: Settled,
+    in_tip: Paths,
+    seen: Arc<CheckoutView>,
+    behind: DriftReading,
+    recorded: BTreeMap<String, Recorded>,
 }
 
 /// What the plan comes to in the project.
@@ -240,6 +253,7 @@ impl<'a> ProjectAt<'a> {
         (at, store): (&CheckoutAt, &StoreAt),
         commits: bool,
     ) -> anyhow::Result<Self> {
+        let settled = views.handle(vcs, &at.0)?.settled();
         let seen = views.checkout(vcs, &at.0)?;
         let head = leads_to(&seen.on, at, store)?;
         let of = head.of(at);
@@ -274,6 +288,8 @@ impl<'a> ProjectAt<'a> {
                 seen: Arc::clone(&seen),
                 behind,
                 ids: RefCell::default(),
+                settled,
+                recorded: RefCell::default(),
             }),
             _ => Err(crate::untokened!(
                 EnvironmentPassthrough,
@@ -282,22 +298,86 @@ impl<'a> ProjectAt<'a> {
         }
     }
 
-    /// What the commit and the index have of each of `paths`.
+    /// The checkout by what an earlier look `handed` on, `None` where that may no
+    /// longer hold.
+    pub(super) fn handed(
+        (vcs, keeps): (&'a dyn Vcs, &'a dyn KeepsTexts),
+        asking: &Snapshot<'_>,
+        (root, project): (&'a Path, &'a ProjectName),
+        (at, store): (&CheckoutAt, &StoreAt),
+        handed: HandedOn,
+    ) -> anyhow::Result<Option<Self>> {
+        let views = Rc::<Views>::default();
+        let settled = views.handle(vcs, &at.0)?.settled();
+        if settled.as_ref() != Some(&handed.settled) {
+            return Ok(None);
+        }
+        let head = leads_to(&handed.settled.on, at, store)?;
+        let tip = asking.tip(&head.of(at)).map_err(unread)?;
+        let tip = match (tip, handed.settled.on.commit()) {
+            (Some(Commit::There(tip)), Some(stands)) if tip == *stands => tip,
+            _ => return Ok(None),
+        };
+        Ok(Some(Self {
+            site: Site::new(
+                (vcs, keeps),
+                (root, project),
+                at.clone(),
+                Some(store.clone()),
+            ),
+            store: store.clone(),
+            files: crate::git::checkouts(),
+            views,
+            head,
+            tip,
+            in_tip: handed.in_tip,
+            seen: handed.seen,
+            behind: handed.behind,
+            ids: RefCell::default(),
+            settled,
+            recorded: RefCell::new(handed.recorded),
+        }))
+    }
+
+    /// What a later look of the same command may go by. A file that is missing may
+    /// come back before that, and then is another edit.
+    pub(super) fn hands_on(&self) -> Option<HandedOn> {
+        let is_missing = |edit: &Edit| edit.kind == EditKind::Removed;
+        if self.behind.left.is_some() || self.seen.edits.iter().any(is_missing) {
+            return None;
+        }
+        let settled = self.settled.clone()?;
+        (settled.on == self.seen.on).then(|| HandedOn {
+            settled,
+            in_tip: self.in_tip.clone(),
+            seen: Arc::clone(&self.seen),
+            behind: self.behind.clone(),
+            recorded: self.recorded.borrow().clone(),
+        })
+    }
+
+    /// What the commit and the index have of each of `paths`, each asked for once.
     pub(crate) fn recorded<'p>(
         &self,
         paths: impl IntoIterator<Item = &'p String>,
     ) -> anyhow::Result<BTreeMap<String, Recorded>> {
-        let paths: Vec<&str> = paths.into_iter().map(String::as_str).collect();
+        let paths: BTreeSet<&String> = paths.into_iter().collect();
+        let mut known = self.recorded.borrow_mut();
+        let unread = paths.iter().filter(|path| !known.contains_key(**path));
+        let unread: Vec<&str> = unread.map(|path| path.as_str()).collect();
         let untouched = self.vcs.untouched();
-        let recorded = untouched.recorded_of_each(&self.at, &paths, Some(&self.tip))?;
-        let paths = paths.into_iter().map(str::to_owned);
-        Ok(paths.zip(recorded).collect())
+        let read = untouched.recorded_of_each(&self.at, &unread, Some(&self.tip))?;
+        known.extend(unread.into_iter().map(str::to_owned).zip(read));
+        let of_each = paths.into_iter();
+        Ok(of_each
+            .map(|path| (path.clone(), known[path].clone()))
+            .collect())
     }
 
     pub(crate) fn texts(&self, asking: &Snapshot<'_>, path: &str) -> anyhow::Result<Texts> {
-        let untouched = self.vcs.untouched();
-        let was = untouched.recorded(&self.at, path, Some(&self.tip))?;
-        self.texts_with(asking, path, &was)
+        let path = path.to_owned();
+        let was = self.recorded([&path])?;
+        self.texts_with(asking, &path, &was[&path])
     }
 
     /// `path` in its three places, where the commit and the index have it as it

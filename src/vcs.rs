@@ -104,7 +104,8 @@ pub use untouched::{
 };
 pub use view::{
     Busy, BusyBy, CheckoutView, ConflictKind, Edit, EditKind, Hold, Holder, Interrupted,
-    NotCompared, On, Operation, Progress, Standing, StepFailed, Stopped, StoppedKind, Unknown,
+    NotCompared, On, Operation, Progress, Settled, Standing, StepFailed, Stopped, StoppedKind,
+    Unknown,
 };
 pub use whole_checkout::{
     AtCheckout, CheckoutSeen, GoneRecord, OnCommit, ToKeep, Which, WholeCheckouts,

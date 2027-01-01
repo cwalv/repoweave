@@ -345,6 +345,10 @@ pub trait CheckoutOps: Send + Sync + std::fmt::Debug {
     /// `false` where only [`CheckoutOps::view`] can say.
     fn files_stand_at_head(&self) -> Result<bool, VcsError>;
 
+    /// `None` where [`CheckoutOps::files_stand_at_head`] is `false` or this can't be
+    /// told from files alone; [`CheckoutOps::view`] then says what there is.
+    fn settled(&self) -> Option<super::Settled>;
+
     /// What [`CheckoutOps::bring`] would write from `seen`, writing nothing.
     /// Refuses only a state no bring could start from.
     fn plan_bring(&self, seen: &CheckoutView, to: BringTo) -> Result<BringPlan, VcsError>;
