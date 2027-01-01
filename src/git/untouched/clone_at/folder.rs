@@ -235,7 +235,9 @@ mod tests {
     /// As a commit does of a text that is there, and as a look does that has the store for
     /// its alternate.
     #[test]
-    fn an_object_that_git_writes_again_changes_nothing_and_a_new_one_does() {
+    fn an_object_that_git_writes_again_changes_nothing_and_a_new_one_beside_it_does() {
+        /// What the id of the text "there" begins with.
+        const THERE: &str = "c7";
         for store in ["deep/clone/.git", "bare", "jjs/.jj/repo/store/git"] {
             for packed in [false, true] {
                 let (dir, at) = made();
@@ -255,7 +257,11 @@ mod tests {
                 writes("there");
                 let what = format!("{}, packed: {packed}", store.display());
                 assert!(still_holds(&at, &was, HeldBy::Repositories), "{what}");
-                writes("new");
+                let (folder, called) = match packed {
+                    true => ("pack", format!("pack-{}.pack", "1".repeat(40))),
+                    false => (THERE, "1".repeat(38)),
+                };
+                std::fs::write(store.join("objects").join(folder).join(called), "new").unwrap();
                 assert!(!still_holds(&at, &was, HeldBy::Repositories), "{what}");
             }
         }

@@ -674,7 +674,7 @@ pub(super) fn listed_of(own: &Path, dir: &Path) -> Result<Vec<u8>, VcsError> {
     let args = ["ls-files", "-s", "-v", "-z"];
     let (own, files) = (
         GitArg::from_path(own, "store")?,
-        GitArg::from_path(dir, "checkout")?,
+        GitArg::from_path(dir, "folder")?,
     );
     let env = [("GIT_DIR", own.as_str()), ("GIT_WORK_TREE", files.as_str())];
     heard(&args, dir, &[], &env).map(|(printed, _)| printed)

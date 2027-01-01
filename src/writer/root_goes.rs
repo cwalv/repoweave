@@ -213,7 +213,8 @@ pub(super) mod tests {
     /// Each once it's planned, and once all lies aside.
     #[test]
     fn a_new_object_or_an_edit_in_a_submodule_has_what_it_is_in_stay_and_is_named() {
-        let object = "objects/12/3456789012345678901234567890123456789a";
+        // Beside what has the text "there".
+        let object = "objects/c7/3456789012345678901234567890123456789a";
         let of_sub = "../b/.git/worktrees/in-root/modules/sub";
         for (goes, file) in [
             (SIDE, format!("{SUB}/f")),
