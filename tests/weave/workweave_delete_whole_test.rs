@@ -509,6 +509,71 @@ fn what_somebody_saves_while_a_delete_runs_is_never_lost() {
     }
 }
 
+/// Nothing of a person's is in folders alone.
+#[cfg(all(unix, feature = "test-pause"))]
+#[test]
+fn a_root_left_with_folders_alone_is_told_as_one_to_remove() {
+    let ends = at_each_effect(|nth| {
+        let weave = Weave::new();
+        let held = held(&DELETE, weave.primary(), (&weave, nth))?;
+        let is_made = std::fs::create_dir(weave.at("empty")).is_ok();
+        let out = held.release();
+
+        let said = format!("{nth}: {}", describe(&out));
+        if out.status.code() != Some(3) {
+            return Some(false);
+        }
+        assert!(is_made && weave.at("empty").is_dir(), "{said}");
+        assert!(said.contains("and no file is left in it"), "{said}");
+        assert!(!said.contains("what is left in it is yours"), "{said}");
+        Some(true)
+    });
+    assert!(ends.contains(&true), "{ends:?}");
+}
+
+/// Held as the system holds the folder that a shell stands in, which it then neither
+/// renames nor removes.
+#[cfg(windows)]
+fn stood_in(folder: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    const SHARES_READING_AND_WRITING: u32 = 0x1 | 0x2;
+    const OPENS_FOLDERS: u32 = 0x0200_0000;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(SHARES_READING_AND_WRITING)
+        .custom_flags(OPENS_FOLDERS)
+        .open(folder)
+        .unwrap()
+}
+
+/// All goes but the empty folder itself, which is no workweave to anything typed later.
+#[cfg(windows)]
+#[test]
+fn a_workweave_goes_from_under_a_shell_that_stands_in_its_root() {
+    for args in [&["land", "--retire"][..], &DELETE] {
+        let weave = Weave::new();
+        let at = match args[0] {
+            "land" => weave.seat(),
+            _ => weave.primary().to_path_buf(),
+        };
+        let shell = stood_in(&weave.seat());
+        let out = run(args, &at);
+        let said = format!("{args:?}: {}", describe(&out));
+        assert_eq!(out.status.code(), Some(3), "{said}");
+        assert!(said.contains("and no file is left in it"), "{said}");
+        let left = std::fs::read_dir(weave.seat()).unwrap().count();
+        assert_eq!(left, 0, "{said}");
+
+        succeed(&["doctor", "--fix"], weave.primary());
+        drop(shell);
+        succeed(
+            &["workweave", "create", "seat", "--project", "proj"],
+            weave.primary(),
+        );
+        assert!(weave.has_all_its_checkouts(), "{said}");
+    }
+}
+
 /// A landing that retires stops over what is saved in a checkout, and is then taken back
 /// from either end; once the checkouts are gone it is done, and what is saved in the place
 /// of one stays there.

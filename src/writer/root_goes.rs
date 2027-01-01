@@ -220,6 +220,53 @@ pub(super) mod tests {
         }
     }
 
+    /// As on Windows, where no folder goes that a program stands in.
+    #[cfg(unix)]
+    #[test]
+    fn a_root_that_cant_be_removed_stays_empty_and_is_named_and_nothing_is_taken_back() {
+        use std::os::unix::fs::PermissionsExt;
+        struct Refuses<'w>(&'w Weave, std::cell::Cell<bool>);
+        impl Refuses<'_> {
+            fn has(&self, mode: u32) {
+                let mode = std::fs::Permissions::from_mode(mode);
+                std::fs::set_permissions(&self.0.dir, mode).unwrap();
+            }
+        }
+        impl SeesEach for Refuses<'_> {
+            fn before(&self, _: usize, what: &str, _: &[u32]) {
+                if what == "clear the folders it leaves empty" {
+                    self.has(0o555);
+                    self.1.set(true);
+                }
+            }
+            fn after(&self, _: usize) {
+                if self.1.replace(false) {
+                    self.has(0o755);
+                }
+            }
+        }
+        let (_dir, weave) = ready();
+        let plan = plan_that_goes_back(&weave);
+        let watch = Refuses(&weave, std::cell::Cell::default());
+        let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
+        let ended = went.this.unwrap().unwrap();
+        let mut told = ended.told.iter();
+        assert!(told.all(|it| it.became == Became::Written), "{ended:?}");
+        let left = names(&ended);
+        assert!(
+            left.len() == 1 && left[0].contains("it's empty and can't be removed"),
+            "{left:?}"
+        );
+        assert_eq!(std::fs::read_dir(root(&weave)).unwrap().count(), 0);
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        let next = weave.plan(|draft| {
+            let text = crate::writer::on_disk::sample::text("next");
+            draft.writes(weave.file("changes"), text);
+        });
+        let next = weave.writer().write(&next, &weave.typed("write"));
+        assert!(next.before.is_empty(), "{next:?}");
+    }
+
     /// Each once it's planned, and once all lies aside.
     #[test]
     fn a_new_object_or_an_edit_in_a_submodule_has_what_it_is_in_stay_and_is_named() {

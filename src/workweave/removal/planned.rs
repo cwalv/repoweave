@@ -795,10 +795,14 @@ impl<'r> Run<'r> {
             ));
         }
         if stands_at(dir) {
-            let whose = format!(
-                "{} is no workweave any more, and what is left in it is yours",
-                dir.display()
-            );
+            let rest = match holds_no_file(dir) {
+                true => {
+                    "no file is left in it; remove it once no terminal or other program is at \
+                     work there"
+                }
+                false => "what is left in it is yours",
+            };
+            let whose = format!("{} is no workweave any more, and {rest}", dir.display());
             eprintln!("rwv: {whose}");
             lines.push(whose);
         }
@@ -842,6 +846,16 @@ impl<'r> Run<'r> {
         }
         Ok(())
     }
+}
+
+/// Nor anything else but folders, however deep.
+fn holds_no_file(dir: &Path) -> bool {
+    let is_bare = |entry: std::io::Result<std::fs::DirEntry>| {
+        entry.is_ok_and(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_dir()) && holds_no_file(&entry.path())
+        })
+    };
+    std::fs::read_dir(dir).is_ok_and(|mut entries| entries.all(is_bare))
 }
 
 fn is_an_edit(kept: &&Kept) -> bool {
