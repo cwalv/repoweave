@@ -119,8 +119,9 @@ ignores under a name that an enabled integration declares as its tool's output, 
 for a repository in it. Of a folder at a root either everything in it counts or only
 the repositories in it (`HeldBy` in `src/vcs/clone_at.rs`), as its verb says. A
 repository in any of them that is none of its own is looked at whole, and told by
-itself, so that one that changed is named. A git that has a lock there is waited for up
-to a second.
+itself, so that one that changed is named. Once all lies aside, a link in it that is
+written relative, as git writes that of a submodule, is followed from where it stood. A
+git that has a lock there is waited for up to a second.
 
 A run that makes a checkout, puts or moves a clone, or makes a root that isn't there
 yet, says so before its first folder aside: `<id>.lays`

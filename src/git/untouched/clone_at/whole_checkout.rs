@@ -11,8 +11,8 @@ use crate::liveness::has_no_text;
 use crate::path_spelling::CanonicalPath;
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    AllInIt, AtCheckout, Bit, CheckoutSeen, CommitId, GoneRecord, LinkText, OnCommit, Outputs,
-    RawRefName, Still, StoreSeen, Which, WholeCheckouts, WriteBit,
+    AllInIt, AtCheckout, Bit, CheckoutSeen, CommitId, Goes, GoneRecord, LinkText, OnCommit,
+    Outputs, RawRefName, Still, StoreSeen, Which, WholeCheckouts, WriteBit,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::workspace::quoted;
@@ -110,7 +110,7 @@ impl WholeCheckouts for GitVcs {
         let bit = bit_of(&at.0, &listed)?;
         let submodules = !module_stores(&record.join("modules")).is_empty();
         let outputs = outputs_in(&at.0, outputs)?;
-        let others = Others::Told(&at.0);
+        let others = Others::Told(Goes::in_place(&at.0));
         let told = match checkout_files(&at.0, &record, &outputs, Outputs::Searched, others)? {
             Ok(told) => told,
             Err(why) => return Ok(AtCheckout::Stays(why)),
@@ -131,14 +131,14 @@ impl WholeCheckouts for GitVcs {
 
     fn checkout_still_holds(
         &self,
-        lies: &Path,
+        goes: Goes<'_>,
         store: &StoreAt,
         id: &str,
         was: &AllInIt,
         outputs: Outputs,
     ) -> Result<Still, VcsError> {
         let record = record(store, id);
-        let others = Others::Told(lies);
+        let (others, lies) = (Others::Told(goes), goes.lies);
         let files = checkout_files(lies, &record, &was.outputs, outputs, others)?;
         is_still(lies, &record, files, was, outputs)
     }
@@ -380,7 +380,7 @@ fn record_files(record: &Path) -> Result<Files, VcsError> {
             true => Tells::Nothing,
             false => Tells::All,
         },
-        others: Others::Told(record),
+        others: Others::Told(Goes::in_place(record)),
     };
     once_git_is_through(|| walk(&mut Telling::default(), &part))
 }

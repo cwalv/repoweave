@@ -15,7 +15,9 @@ use crate::plan::linked::{own_in, OfLinked};
 use crate::plan::snapshot::checkout_named;
 use crate::plan::Change;
 use crate::share::FilePlacement;
-use crate::vcs::{OnCommit, Outputs, RefMove, Still, StoreSeen, VcsError, Which, WritesCheckouts};
+use crate::vcs::{
+    Goes, OnCommit, Outputs, RefMove, Still, StoreSeen, VcsError, Which, WritesCheckouts,
+};
 use crate::whose::change::{CheckoutAt, RefAt, StoreAt};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -452,7 +454,9 @@ impl Run<'_, '_> {
         };
         let store = self.store_now(it, id);
         let untouched = self.writer.untouched;
-        let still = untouched.checkout_still_holds(folder, &store, &which.id, holds, outputs);
+        let (lies, stood) = (folder, it.sides.at.0.as_path());
+        let goes = Goes { lies, stood };
+        let still = untouched.checkout_still_holds(goes, &store, &which.id, holds, outputs);
         still.map_err(failed)
     }
 

@@ -3,13 +3,14 @@
 //! work there changes nothing.
 
 use super::{
-    clone_files, digest, line_of, listed_in, metadata_of, once_git_is_through, plain, read_failed,
-    store_path_in, walk, whole_checkout::checkout_files, Files, Others, Part, Telling, Tells, Told,
+    clone_files, digest, line_of, metadata_of, once_git_is_through, read_failed, store_path_in,
+    walk, whole_checkout::checkout_files, Files, Others, Part, Telling, Tells, Told,
 };
+use crate::git::checkouts::listed_of;
 use crate::git::untouched::is_a_store;
-use crate::git::{git_dir_link, GitDirLink, VcsError};
+use crate::git::VcsError;
 use crate::path_spelling::CanonicalPath;
-use crate::vcs::{AllInIt, AtPlace, CloneSeen, HeldBy, Outputs, StoreSeen};
+use crate::vcs::{AllInIt, AtPlace, CloneSeen, Goes, HeldBy, Outputs, StoreSeen};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -28,7 +29,7 @@ pub(super) fn at(at: &Path, held_by: HeldBy) -> Result<AtPlace, VcsError> {
     let Some(seen) = StoreSeen::at_root(at).map_err(read_failed(at))? else {
         return stays("nothing here tells it from another");
     };
-    Ok(match files_in(at, held_by)? {
+    Ok(match files_in(Goes::in_place(at), held_by)? {
         Err(why) => AtPlace::Stays(why),
         Ok(told) => AtPlace::Clone(Box::new(CloneSeen {
             store: seen,
@@ -45,8 +46,9 @@ pub(super) fn at(at: &Path, held_by: HeldBy) -> Result<AtPlace, VcsError> {
     })
 }
 
-/// What tells the folder or the file at `root` from any other state of it that matters.
-pub(super) fn files_in(root: &Path, held_by: HeldBy) -> Result<Files, VcsError> {
+/// What tells the folder or the file that goes from any other state of it that matters.
+pub(super) fn files_in(goes: Goes<'_>, held_by: HeldBy) -> Result<Files, VcsError> {
+    let root = goes.lies;
     let meta = root.symlink_metadata().map_err(read_failed(root))?;
     if !meta.is_dir() {
         let mut telling = Telling::default();
@@ -59,37 +61,40 @@ pub(super) fn files_in(root: &Path, held_by: HeldBy) -> Result<Files, VcsError> 
         HeldBy::AnythingInIt => Tells::All,
         HeldBy::Repositories => Tells::Repositories,
     };
-    part_of(root, tells, root)
+    part_of(root, tells, goes)
 }
 
 /// All that is in the repository whose files are at `at`, which goes with all that is
-/// in the folder `goes`.
-pub(super) fn whole(at: &Path, goes: &Path) -> Result<Result<String, String>, VcsError> {
+/// in the folder that `goes`.
+pub(super) fn whole(at: &Path, goes: Goes<'_>) -> Result<Result<String, String>, VcsError> {
     let none = BTreeSet::new();
     let others = Others::Told(goes);
-    let files = match git_dir_link(at) {
-        Some(GitDirLink::Owned(_)) => {
-            clone_files(at, &none, Outputs::PassedOver, &BTreeSet::new(), others)
+    let own = store_path_in(at);
+    let record = goes.led(at).filter(|record| is_elsewhere(record, goes));
+    let (files, own) = match record {
+        _ if own.is_dir() => {
+            let files = clone_files(at, &none, Outputs::PassedOver, &BTreeSet::new(), others)?;
+            (files, own)
         }
-        Some(GitDirLink::Linked(to)) if is_elsewhere(&plain(&at.join(&to)), goes) => {
-            let record = plain(&at.join(to));
-            checkout_files(at, &record, &none, Outputs::PassedOver, others)
+        Some(record) => {
+            let files = checkout_files(at, &record, &none, Outputs::PassedOver, others)?;
+            (files, record)
         }
         // Bare, or jj's: there is no index, and nobody only asks how its files stand.
-        _ => {
+        None => {
             let files = part_of(at, Tells::All, goes)?;
             return Ok(files.map(|told| in_one(&told)));
         }
-    }?;
+    };
     Ok(match files {
-        Ok(told) => Ok(in_one(&told) + &digest(&listed_in(at, None)?)),
+        Ok(told) => Ok(in_one(&told) + &digest(&listed_of(&own, at)?)),
         Err(why) => Err(why),
     })
 }
 
 /// One that goes along leads nowhere once it lies aside.
-fn is_elsewhere(record: &Path, goes: &Path) -> bool {
-    record.is_dir() && !CanonicalPath::of(goes).contains(&CanonicalPath::of(record))
+fn is_elsewhere(record: &Path, goes: Goes<'_>) -> bool {
+    record.is_dir() && !CanonicalPath::of(goes.lies).contains(&CanonicalPath::of(record))
 }
 
 fn in_one(told: &Told) -> String {
@@ -103,7 +108,7 @@ fn in_one(told: &Told) -> String {
     format!("{:x}", all.finalize())
 }
 
-fn part_of(root: &Path, tells: Tells, goes: &Path) -> Result<Files, VcsError> {
+fn part_of(root: &Path, tells: Tells, goes: Goes<'_>) -> Result<Files, VcsError> {
     let store = store_path_in(root);
     let part = Part {
         root,
@@ -159,7 +164,11 @@ mod tests {
     }
 
     fn still_holds(at: &Path, was: &AllInIt, held_by: HeldBy) -> bool {
-        compared(&files_in(at, held_by).unwrap(), was, Outputs::Searched) == Still::AsItWas
+        compared(
+            &files_in(Goes::in_place(at), held_by).unwrap(),
+            was,
+            Outputs::Searched,
+        ) == Still::AsItWas
     }
 
     type Deed = fn(&Path);
@@ -252,6 +261,30 @@ mod tests {
         }
     }
 
+    /// As git writes that of a submodule, and that of a checkout where it's told to.
+    #[test]
+    fn a_checkout_whose_link_is_relative_is_told_the_same_once_it_lies_aside() {
+        let (dir, at) = made();
+        let link = "gitdir: ../../beside/.git/worktrees/linked\n";
+        std::fs::write(at.join("linked/.git"), link).unwrap();
+        let was = holds(&at, HeldBy::Repositories);
+        let lies = dir.path().join("aside/old/scratch");
+        std::fs::create_dir_all(lies.parent().unwrap()).unwrap();
+        std::fs::rename(&at, &lies).unwrap();
+        let still = || {
+            let (lies, stood) = (&*lies, &*at);
+            let files = files_in(Goes { lies, stood }, HeldBy::Repositories);
+            compared(&files.unwrap(), &was, Outputs::Searched)
+        };
+        assert_eq!(still(), Still::AsItWas);
+        let record = dir.path().join("beside/.git/worktrees/linked");
+        let of_record = format!("--git-dir={}", record.display());
+        let lists = ["update-index", "--chmod=+x", "f"];
+        let lists = [&[&*of_record, "--work-tree=."], &lists[..]].concat();
+        git(&lies.join("linked"), &lists);
+        assert_eq!(still(), Still::Changed(Some("linked".into())));
+    }
+
     #[test]
     fn what_is_no_mere_folder_is_refused_by_name() {
         let (_dir, at) = made();
@@ -284,11 +317,14 @@ mod tests {
         std::fs::create_dir(&closed).unwrap();
         std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o555)).unwrap();
         for held_by in [HeldBy::AnythingInIt, HeldBy::Repositories] {
-            assert!(files_in(&at, held_by).unwrap().is_ok(), "{held_by:?}");
+            assert!(
+                files_in(Goes::in_place(&at), held_by).unwrap().is_ok(),
+                "{held_by:?}"
+            );
         }
         std::env::set_var("RWV_TEST_EUID", "4294967294");
         for held_by in [HeldBy::AnythingInIt, HeldBy::Repositories] {
-            let why = files_in(&at, held_by).unwrap().unwrap_err();
+            let why = files_in(Goes::in_place(&at), held_by).unwrap().unwrap_err();
             let named = format!("{} belongs to another user", closed.display());
             assert!(why.contains(&named), "{held_by:?}: {why}");
         }

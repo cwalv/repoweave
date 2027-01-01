@@ -2,7 +2,7 @@
 //! keeps of it, which lead to each other by path.
 
 use super::{
-    AllInIt, BackupName, CommitId, LinkText, Outputs, RawRefName, Still, StoreSeen, VcsError,
+    AllInIt, BackupName, CommitId, Goes, LinkText, Outputs, RawRefName, Still, StoreSeen, VcsError,
     WriteBit,
 };
 use crate::plan::Left;
@@ -80,11 +80,11 @@ pub trait WholeCheckouts {
         outputs: &BTreeSet<String>,
     ) -> Result<AtCheckout, VcsError>;
 
-    /// Whether the folder at `lies` and the record `id` have in them what they had,
+    /// Whether the folder that `goes` and the record `id` have in them what they had,
     /// but for what leads the two to each other.
     fn checkout_still_holds(
         &self,
-        lies: &Path,
+        goes: Goes<'_>,
         store: &StoreAt,
         id: &str,
         was: &AllInIt,

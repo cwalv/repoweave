@@ -11,7 +11,7 @@ use crate::durable_file::CreateNewError;
 use crate::path_spelling::CanonicalPath;
 use crate::plan::clones::{Is, OfClone};
 use crate::plan::Change;
-use crate::vcs::{HeldBy, LinkText, Outputs, Still, StoreSeen};
+use crate::vcs::{Goes, HeldBy, LinkText, Outputs, Still, StoreSeen};
 use crate::whose::change::StoreAt;
 use std::path::{Path, PathBuf};
 
@@ -60,10 +60,14 @@ pub(super) fn aside_of_folders(it: &OfClone, id: &str) -> Option<Aside> {
     Some(Aside::beside(it.makes.first().unwrap_or(&to.0), id))
 }
 
+fn stood(it: &OfClone) -> &Path {
+    let from = it.sides.from.as_ref().map(|at| at.0.as_path());
+    from.or(it.waits.as_deref()).unwrap_or(Path::new(""))
+}
+
 /// Where it stands before the run of entry `id`, and after.
 fn ends(it: &OfClone, id: &str) -> [PathBuf; 2] {
-    let from = it.sides.from.as_ref().map(|at| at.0.clone());
-    let from = from.or_else(|| it.waits.clone()).unwrap_or_default();
+    let from = stood(it).to_path_buf();
     let to = match (&it.sides.to, aside_of(it, id)) {
         (Some(to), _) => to.0.clone(),
         (None, Some(aside)) => aside.old_texts().join(name_in(&aside, &from)),
@@ -122,11 +126,13 @@ impl Run<'_, '_> {
             return Ok(Still::AsItWas);
         };
         let untouched = self.writer.untouched;
+        let (lies, stood) = (at, stood(it));
+        let goes = Goes { lies, stood };
         let still = match (&it.is, outputs) {
             // Nothing that is written there tells one from another.
             (Is::AtRoot(HeldBy::Repositories), Outputs::PassedOver) => Ok(Still::AsItWas),
-            (Is::AtRoot(held_by), _) => untouched.entry_still_holds(at, holds, *held_by),
-            (Is::Clone | Is::CheckoutOf(_), _) => untouched.still_holds(at, holds, outputs),
+            (Is::AtRoot(held_by), _) => untouched.entry_still_holds(goes, holds, *held_by),
+            (Is::Clone | Is::CheckoutOf(_), _) => untouched.still_holds(goes, holds, outputs),
         };
         still.map_err(failed)
     }

@@ -9,14 +9,18 @@ pub(super) mod tests {
     use crate::whose::change::{CheckoutAt, EntryAt, RootAt};
     use crate::workspace::WorkweaveMarker;
     use crate::writer::effects::SeesEach;
-    use crate::writer::on_disk::sample::{git, made, Weave};
-    use crate::writer::{Became, Ended};
+    use crate::writer::on_disk::sample::{below, git, made, Weave};
+    use crate::writer::{Became, Ended, NotWritten};
     use std::collections::BTreeSet;
     use std::path::PathBuf;
 
     const SIDE: &str = "github/one/in-root";
     const GONE: &str = "github/one/gone";
     const CLONE: &str = "github/two/own";
+    /// Git filled it, so its link is written relative and its store lies with the record
+    /// of its checkout.
+    const SUB: &str = "github/one/in-root/sub";
+    const JJS: &str = "scratch/jjs/.jj/repo/store/git";
 
     /// Each with where it leads: past the root, into each thing that goes with it, and to
     /// a folder around some.
@@ -85,6 +89,24 @@ pub(super) mod tests {
         std::fs::create_dir_all(&own).unwrap();
         git(&own, &["init", "-q", "--template="]);
         std::fs::write(own.join("ignored"), "own").unwrap();
+        git(&root, &["init", "-q", "--bare", "--template=", JJS]);
+        let c = weave.dir.join("c");
+        let add = ["submodule", "-q", "add", c.to_str().unwrap(), "sub"];
+        let allow = ["-c", "protocol.file.allow=always"];
+        git(&root.join(SIDE), &[&allow[..], &add].concat());
+        git(&root.join(SIDE), &["commit", "-q", "-m", "sub"]);
+        write_objects(weave, "there");
+    }
+
+    /// In each store that goes: git gives one that is there already a new time.
+    pub(in crate::writer) fn write_objects(weave: &Weave, text: &str) {
+        let file = weave.dir.join("text");
+        std::fs::write(&file, text).unwrap();
+        for store in [SUB, CLONE, JJS] {
+            let args = ["hash-object", "-w", file.to_str().unwrap()];
+            git(&root(weave).join(store), &args);
+        }
+        std::fs::remove_file(file).unwrap();
     }
 
     pub(in crate::writer) fn takes_all(
@@ -120,9 +142,12 @@ pub(super) mod tests {
         draft.takes_root_away(RootAt(root(weave)));
     }
 
-    fn plan(weave: &Weave) -> Plan {
+    /// With an object written again once it's made, as a look at a clone of jj's does.
+    pub(in crate::writer) fn plan(weave: &Weave) -> Plan {
         let now = weave.writer().snapshot();
-        weave.plan(|draft| takes_all(weave, &now, draft))
+        let plan = weave.plan(|draft| takes_all(weave, &now, draft));
+        write_objects(weave, "there");
+        plan
     }
 
     struct Before<F: Fn(&str)>(F);
@@ -182,6 +207,61 @@ pub(super) mod tests {
             assert!(!["scratch", "copied", "dump", "plain", "link", SIDE, CLONE]
                 .into_iter()
                 .any(stands));
+        }
+    }
+
+    /// Each once it's planned, and once all lies aside.
+    #[test]
+    fn a_new_object_or_an_edit_in_a_submodule_has_what_it_is_in_stay_and_is_named() {
+        let object = "objects/12/3456789012345678901234567890123456789a";
+        let of_sub = "../b/.git/worktrees/in-root/modules/sub";
+        for (goes, file) in [
+            (SIDE, format!("{SUB}/f")),
+            (SIDE, format!("{of_sub}/{object}")),
+            (CLONE, format!("{CLONE}/.git/{object}")),
+            ("scratch", format!("{JJS}/{object}")),
+        ] {
+            let (_dir, weave) = ready();
+            let plan = plan(&weave);
+            let save = |at: &PathBuf| {
+                std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+                std::fs::write(at, "theirs").unwrap();
+            };
+            save(&root(&weave).join(&file));
+            let went = weave.writer().write(&plan, &weave.typed("write")).this;
+            let Err(NotWritten::Moved(why)) = went else {
+                panic!("{file}: {went:?}");
+            };
+            assert!(why.iter().any(|why| why.contains(goes)), "{file}: {why:?}");
+
+            let (_dir, weave) = ready();
+            let plan = self::plan(&weave);
+            let watch = Before(|what: &str| {
+                if what == "move the refs" {
+                    let lies = weave.asides().into_iter().map(|at| at.join("old"));
+                    let places = lies.map(|old| match file.starts_with("..") {
+                        true => root(&weave).join(&file),
+                        false => old.join("seat-of-its-own").join(&file),
+                    });
+                    let mut places = places.filter(|at| at.ancestors().nth(3).unwrap().exists());
+                    save(&places.next().unwrap());
+                }
+            });
+            let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
+            let ended = went.this.unwrap().unwrap();
+            let left = ended.told.iter().filter_map(|it| match &it.became {
+                Became::Left(why) => Some(format!("{}: {why}", it.thing)),
+                _ => None,
+            });
+            let aside = ended.still_aside.iter().map(|at| at.display().to_string());
+            let left: Vec<String> = left.chain(aside).collect();
+            assert!(
+                left.len() == 1 && left[0].contains(goes),
+                "{file}: {left:?}"
+            );
+            let is_theirs = |at: &PathBuf| std::fs::read(at).unwrap() == b"theirs";
+            let theirs = below(&weave.dir).into_iter().filter(is_theirs);
+            assert_eq!(theirs.count(), 1, "{file}");
         }
     }
 

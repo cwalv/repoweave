@@ -7,14 +7,12 @@ use super::{
 };
 use crate::git::checkouts::listed_in;
 use crate::git::untouched::is_a_store;
-use crate::git::{
-    commondir_target, git_dir_link, module_stores, nested, GitDirLink, GIT_DIR_ENTRY_NAME,
-};
+use crate::git::{commondir_target, module_stores, nested, GIT_DIR_ENTRY_NAME};
 use crate::path_spelling::{weave_relative, wire_path, CanonicalPath};
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    AllInIt, AtPlace, CloneSeen, HeldBy, IndexAsRead, LinkText, Linked, LinkedAt, Look, Outputs,
-    Still, StoreSeen, VcsError, WholeClones,
+    AllInIt, AtPlace, CloneSeen, Goes, HeldBy, IndexAsRead, LinkText, Linked, LinkedAt, Look,
+    Outputs, Still, StoreSeen, VcsError, WholeClones,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::PathTexts;
@@ -62,7 +60,7 @@ impl WholeClones for GitVcs {
             return stays("nothing here tells its store from another".to_owned());
         };
         let others = match look {
-            Look::TakesAway => Others::Told(at),
+            Look::TakesAway => Others::Told(Goes::in_place(at)),
             Look::Puts | Look::Moves => Others::HaveItStay,
         };
         let holds = match clone_holds(at, outputs, beside, others)? {
@@ -161,10 +159,16 @@ impl WholeClones for GitVcs {
         holds.map_err(|why| VcsError::unreadable(at, why))
     }
 
-    fn still_holds(&self, at: &Path, was: &AllInIt, outputs: Outputs) -> Result<Still, VcsError> {
+    fn still_holds(
+        &self,
+        goes: Goes<'_>,
+        was: &AllInIt,
+        outputs: Outputs,
+    ) -> Result<Still, VcsError> {
+        let at = goes.lies;
         // A checkout that goes with it lies aside by then, and one that comes with it still does.
         let beside = BTreeSet::new();
-        let files = clone_files(at, &was.outputs, outputs, &beside, Others::Told(at))?;
+        let files = clone_files(at, &was.outputs, outputs, &beside, Others::Told(goes))?;
         is_still(at, &store_path_in(at), files, was, outputs)
     }
 
@@ -174,11 +178,11 @@ impl WholeClones for GitVcs {
 
     fn entry_still_holds(
         &self,
-        at: &Path,
+        goes: Goes<'_>,
         was: &AllInIt,
         held_by: HeldBy,
     ) -> Result<Still, VcsError> {
-        let files = folder::files_in(at, held_by)?;
+        let files = folder::files_in(goes, held_by)?;
         Ok(compared(&files, was, Outputs::Searched))
     }
 
@@ -413,8 +417,25 @@ type Files = Result<Told, String>;
 #[derive(Clone, Copy)]
 enum Others<'a> {
     HaveItStay,
-    /// It goes along, and is looked at whole. All that goes is in this folder.
-    Told(&'a Path),
+    /// It goes along, and is looked at whole.
+    Told(Goes<'a>),
+}
+
+impl Goes<'_> {
+    /// Where the link of the repository in `folder` led as all of it stood. Git writes
+    /// some relative, and those lead elsewhere from where it lies aside.
+    fn led(&self, folder: &Path) -> Option<PathBuf> {
+        let below = folder.strip_prefix(self.lies).ok();
+        let stood = below.map_or_else(|| folder.to_path_buf(), |below| self.stood.join(below));
+        let (led, _) = named_from(&store_path_in(folder), LEADS, &stood).ok()??;
+        let led = CanonicalPath::of(&plain(&led)).into_path_buf();
+        let stood = CanonicalPath::of(self.stood);
+        // What went along is where the rest of it is.
+        Some(match led.strip_prefix(stood.as_path()) {
+            Ok(below) => self.lies.join(below),
+            Err(_) => led,
+        })
+    }
 }
 
 /// What `look` finds once nothing is in motion any more: whoever only asks git how
@@ -599,8 +620,11 @@ struct Part<'a> {
 fn has_another(folder: &Path, names: &[std::fs::DirEntry], part: &Part<'_>, bare: bool) -> bool {
     let has = |name: &str| names.iter().any(|entry| entry.file_name() == name);
     if has(GIT_DIR_ENTRY_NAME) {
-        if let Some(GitDirLink::Linked(to)) = git_dir_link(folder) {
-            let to = plain(&folder.join(&to));
+        let goes = match part.others {
+            Others::Told(goes) => goes,
+            Others::HaveItStay => Goes::in_place(folder),
+        };
+        if let Some(to) = goes.led(folder) {
             // The link of a checkout leads nowhere once both lie aside.
             let is_checkout_told =
                 matches!(part.others, Others::Told(_)) && commondir_target(&to).is_some();

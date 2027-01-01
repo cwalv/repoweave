@@ -55,6 +55,20 @@ impl StoreSeen {
     }
 }
 
+/// A folder with all in it that goes, where it lies by now and where it stood.
+#[derive(Debug, Clone, Copy)]
+pub struct Goes<'a> {
+    pub(crate) lies: &'a Path,
+    pub(crate) stood: &'a Path,
+}
+
+impl<'a> Goes<'a> {
+    pub(crate) fn in_place(at: &'a Path) -> Self {
+        let (lies, stood) = (at, at);
+        Self { lies, stood }
+    }
+}
+
 /// All that is in a clone or a checkout with what the VCS has of it, as it stood,
 /// by which a change in any of it is seen. Two are the same whenever the files and
 /// what the index lists are.
@@ -200,16 +214,21 @@ pub trait WholeClones {
     /// What the clone at `at` has in it now.
     fn holds(&self, at: &Path) -> Result<AllInIt, VcsError>;
 
-    /// Whether the clone, which is at `at` now, has in it what it had.
-    fn still_holds(&self, at: &Path, was: &AllInIt, outputs: Outputs) -> Result<Still, VcsError>;
+    /// Whether the clone has in it what it had.
+    fn still_holds(
+        &self,
+        goes: Goes<'_>,
+        was: &AllInIt,
+        outputs: Outputs,
+    ) -> Result<Still, VcsError>;
 
     /// The folder at `at`, which isn't a repository itself.
     fn entry_at(&self, at: &Path, held_by: HeldBy) -> Result<AtPlace, VcsError>;
 
-    /// Whether the folder, which is at `at` now, has in it what it had.
+    /// Whether the folder has in it what it had.
     fn entry_still_holds(
         &self,
-        at: &Path,
+        goes: Goes<'_>,
         was: &AllInIt,
         held_by: HeldBy,
     ) -> Result<Still, VcsError>;

@@ -711,7 +711,7 @@ impl crate::vcs::WholeClones for FakeVcs {
 
     fn entry_still_holds(
         &self,
-        _at: &Path,
+        _goes: crate::vcs::Goes<'_>,
         _was: &crate::vcs::AllInIt,
         _held_by: crate::vcs::HeldBy,
     ) -> Result<Still, VcsError> {
@@ -720,7 +720,7 @@ impl crate::vcs::WholeClones for FakeVcs {
 
     fn still_holds(
         &self,
-        _at: &Path,
+        _goes: crate::vcs::Goes<'_>,
         _was: &crate::vcs::AllInIt,
         _outputs: crate::vcs::Outputs,
     ) -> Result<Still, VcsError> {
@@ -750,7 +750,7 @@ impl crate::vcs::WholeCheckouts for FakeVcs {
 
     fn checkout_still_holds(
         &self,
-        _lies: &Path,
+        _goes: crate::vcs::Goes<'_>,
         _store: &crate::whose::change::StoreAt,
         _id: &str,
         _was: &crate::vcs::AllInIt,

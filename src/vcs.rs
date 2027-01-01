@@ -61,8 +61,8 @@ pub use checkouts::{
     WritesCheckouts,
 };
 pub use clone_at::{
-    AllInIt, AtPlace, CloneSeen, HeldBy, IndexAsRead, LinkText, Linked, LinkedAt, Look, Outputs,
-    Still, StoreSeen, WholeClones,
+    AllInIt, AtPlace, CloneSeen, Goes, HeldBy, IndexAsRead, LinkText, Linked, LinkedAt, Look,
+    Outputs, Still, StoreSeen, WholeClones,
 };
 pub use config_file::ConfigFile;
 pub use handle::{Checkout, CheckoutOps, Identity, Staging, Store, StoreId, StoreOps};

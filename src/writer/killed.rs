@@ -382,8 +382,7 @@ mod tests {
             return weave.plan(|draft| folders::tests::writes(weave, draft));
         }
         if name == ROOT_GOES {
-            let now = weave.writer().snapshot();
-            return weave.plan(|draft| root_goes::tests::takes_all(weave, &now, draft));
+            return root_goes::tests::plan(weave);
         }
         if name == RECORDS_WITH_MORE {
             return weave.plan(|draft| records::tests::with_more_go(weave, draft));
