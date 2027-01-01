@@ -788,6 +788,12 @@ impl<'r> Run<'r> {
             lines.push(left.to_string());
             stay.push(CanonicalPath::of(&at));
         }
+        for (stood, lies) in ended.iter().flat_map(|ended| ended.aside()) {
+            let (stood, lies) = (stood.display(), lies.display());
+            lines.push(format!(
+                "{stood}: what was written there meanwhile lies at {lies}"
+            ));
+        }
         if stands_at(dir) {
             let whose = format!(
                 "{} is no workweave any more, and what is left in it is yours",

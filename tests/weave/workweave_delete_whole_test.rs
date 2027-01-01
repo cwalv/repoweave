@@ -557,6 +557,48 @@ fn what_somebody_saves_while_a_retire_runs_stops_it_or_stays_where_the_checkout_
     assert!(ends.contains(&1) && ends.contains(&3), "{ends:?}");
 }
 
+/// Who stands in a checkout's folder as that is moved aside saves there. Where that is
+/// kept, the command says so with its exit status too.
+#[cfg(all(unix, feature = "test-pause"))]
+#[test]
+fn what_is_saved_in_a_checkout_that_lies_aside_is_left_and_the_exit_status_says_so() {
+    for args in [&["land", "--retire"][..], &DELETE] {
+        let ends = at_each_effect(|nth| {
+            let weave = Weave::new();
+            let at = match args[0] {
+                "land" => weave.seat(),
+                _ => weave.primary().to_path_buf(),
+            };
+            let held = held(args, &at, (&weave, nth))?;
+            let container = std::fs::read_dir(weave.container()).unwrap();
+            let mut asides = container.map(|entry| entry.unwrap().path().join("old"));
+            let lies = asides.find(|old| old.exists());
+            let Some(lies) = lies.filter(|old| !all_in(old).is_empty()) else {
+                held.release();
+                return Some(None);
+            };
+            let mut readmes = all_in(&lies).into_iter().map(|(at, ..)| at);
+            let Some(readme) = readmes.find(|at| at.ends_with(format!("{LIB}/README"))) else {
+                held.release();
+                return Some(None);
+            };
+            std::fs::write(&readme, MINE).unwrap();
+
+            let out = held.release();
+
+            let said = format!("{args:?}, {nth}: {}", describe(&out));
+            let is_mine = |(_, _, text): &(PathBuf, u32, Vec<u8>)| text == MINE.as_bytes();
+            if !all_in(&weave.container()).iter().any(is_mine) {
+                return Some(None);
+            }
+            assert_ne!(out.status.code(), Some(0), "{said}");
+            assert!(said.contains(LIB), "{said}");
+            Some(out.status.code())
+        });
+        assert!(ends.contains(&Some(3)), "{args:?}: {ends:?}");
+    }
+}
+
 /// Every name below `root` with its mode and what it holds.
 #[cfg(unix)]
 fn all_in(root: &Path) -> Vec<(PathBuf, u32, Vec<u8>)> {
