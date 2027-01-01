@@ -1683,136 +1683,6 @@ fn a_pre_schema_tip_the_rule_acts_on_is_read_through_the_migration() {
     );
 }
 
-/// A retire killed once it has removed a checkout: `rwv abort` makes it again on
-/// the workweave's branch where it stood.
-#[test]
-#[cfg(feature = "test-pause")]
-fn abort_makes_again_the_checkouts_a_stopped_retire_removed() {
-    let w = weave(&[LIB]);
-    let ww = create_workweave(&w.workspace, "feat");
-    let tip = commit_in(&ww.join(LIB), "work.txt");
-    let project = project_dir(&ww);
-    let mut land = common::rwv_std();
-    land.args(["land", "--retire"]).current_dir(&ww);
-    let pause = w.workspace.parent().unwrap().join("pause");
-    common::pause::Paused::spawn(land, "remove-deleted", &pause)
-        .unwrap_or_else(|e| panic!("never reached remove-deleted: {e}"))
-        .kill();
-    assert!(!ww.join(LIB).exists());
-
-    let out = run(&["abort"], &ww);
-
-    assert!(out.status.success(), "{}", describe(&out));
-    let said = describe(&out);
-    assert!(said.contains("made again the checkout"), "{said}");
-    assert_eq!(
-        common::git_in(ww.join(LIB), &["rev-parse", "HEAD"]),
-        tip,
-        "{said}"
-    );
-    assert!(project.join("rwv.toml").exists(), "{said}");
-    let doctor = describe(&run(&["doctor", "--all"], &w.workspace));
-    assert!(!doctor.contains("interrupted-checkout-write"), "{doctor}");
-    assert!(!doctor.contains("workweave-drift"), "{doctor}");
-}
-
-/// A retire killed as it removes the member's checkout, then an edit the
-/// operator makes there, then `rwv abort`: the checkout is back at its
-/// pre-op tip, and the edit is in the restore point the abort reports.
-#[test]
-#[cfg(feature = "test-pause")]
-fn abort_after_a_killed_removal_keeps_an_edit_made_since_in_the_backup_it_names() {
-    let w = weave(&[LIB]);
-    let ww = create_workweave(&w.workspace, "feat");
-    let tip = commit_in(&ww.join(LIB), "work.txt");
-    let mut land = common::rwv_std();
-    land.args(["land", "--retire"]).current_dir(&ww);
-    let pause = w.workspace.parent().unwrap().join("pause");
-    let held = common::pause::Paused::spawn(land, "remove-marked", &pause)
-        .unwrap_or_else(|e| panic!("never reached remove-marked: {e}"));
-    held.kill();
-    let member = ww.join(LIB);
-    std::fs::write(member.join("work.txt"), "typed after the kill\n").unwrap();
-
-    let out = run(&["abort"], &ww);
-
-    let said = describe(&out);
-    assert!(out.status.success(), "{said}");
-    assert_eq!(
-        common::git_in(&member, &["rev-parse", "HEAD"]),
-        tip,
-        "{said}"
-    );
-    assert_eq!(
-        common::git_in(&member, &["status", "--porcelain"]),
-        "",
-        "{said}"
-    );
-    let backup = said
-        .lines()
-        .find(|line| line.contains("what was written there since is kept as restore point"))
-        .and_then(|line| line.split("kept as restore point ").nth(1))
-        .and_then(|rest| rest.split_whitespace().next())
-        .unwrap_or_else(|| panic!("no restore point named: {said}"));
-    let reference = format!("refs/rwv/backup/{backup}");
-    assert_eq!(
-        common::git_in(
-            w.workspace.join(LIB),
-            &["show", &format!("{reference}:work.txt")]
-        ),
-        "typed after the kill",
-        "{said}"
-    );
-}
-
-/// A retire killed as it removes the member's checkout leaves a marker
-/// keyed to its landing: `rwv doctor --fix` in another workspace reports it,
-/// naming the operation and the workspace that holds it, and leaves it for
-/// that landing's own `--continue` or `rwv abort`.
-#[test]
-#[cfg(feature = "test-pause")]
-fn doctor_fix_elsewhere_leaves_a_removal_another_operation_began() {
-    let w = weave(&[LIB]);
-    let ww = create_workweave(&w.workspace, "feat");
-    commit_in(&ww.join(LIB), "work.txt");
-    let mut land = common::rwv_std();
-    land.args(["land", "--retire"]).current_dir(&ww);
-    let pause = w.workspace.parent().unwrap().join("pause");
-    let held = common::pause::Paused::spawn(land, "remove-marked", &pause)
-        .unwrap_or_else(|e| panic!("never reached remove-marked: {e}"));
-    held.kill();
-    let header: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(ww.join(".rwv-op")).unwrap()).unwrap();
-    let op = header["id"].as_str().unwrap().to_owned();
-    let markers = || {
-        let linked = w.workspace.join(LIB).join(".git/rwv-linked");
-        std::fs::read_dir(linked)
-            .map(|keys| {
-                keys.filter(|k| k.as_ref().unwrap().path().join("rwv-marker").exists())
-                    .count()
-            })
-            .unwrap_or(0)
-    };
-    assert_eq!(markers(), 1);
-
-    let fixed = describe(&run(&["doctor", "--fix"], &w.workspace));
-
-    assert_eq!(markers(), 1, "{fixed}");
-    assert!(ww.join(LIB).join("work.txt").exists(), "{fixed}");
-    assert!(
-        fixed.contains("interrupted-checkout-write remove")
-            && fixed.contains(&format!(
-                "a step of operation {op}, held in {}",
-                ww.display()
-            )),
-        "{fixed}"
-    );
-    assert!(
-        !fixed.contains("[fixed] core: interrupted-checkout-write"),
-        "{fixed}"
-    );
-}
-
 /// The name a workweave's feature is published under.
 const TOPIC: &str = "topic";
 
@@ -2166,8 +2036,6 @@ fn sync_on_a_declared_branch_offers_pull_and_from_and_each_runs() {
 enum Meanwhile {
     Edits,
     AddsAFile,
-    Stages,
-    Commits,
 }
 
 #[cfg(feature = "test-pause")]
@@ -2181,12 +2049,6 @@ impl Meanwhile {
 
     fn happens_in(self, dir: &Path) {
         std::fs::write(dir.join(self.file()), "typed meanwhile\n").unwrap();
-        if matches!(self, Self::Stages | Self::Commits) {
-            common::git_in(dir, &["add", "."]);
-        }
-        if self == Self::Commits {
-            common::git_in(dir, &["commit", "-qm", "meanwhile"]);
-        }
     }
 }
 
@@ -2200,8 +2062,8 @@ const DELETE: [&str; 6] = [
     "--discard-unlanded",
 ];
 
-/// `rwv args` in `at`, held once it has kept and marked what the checkout of APP
-/// in `ww` holds and before that goes; let go once `meanwhile` ran.
+/// `rwv args` in `at`, held once all is judged and before anything is done; let go
+/// once `meanwhile` ran.
 #[cfg(feature = "test-pause")]
 fn with_a_deed_while_it_removes(
     args: &[&str],
@@ -2209,83 +2071,12 @@ fn with_a_deed_while_it_removes(
     meanwhile: impl FnOnce(),
 ) -> std::process::Output {
     let mut rwv = common::rwv_std();
-    rwv.args(args)
-        .current_dir(at)
-        .env("RWV_TEST_PAUSE_IN", ww.join(APP));
+    rwv.args(args).current_dir(at);
     let pause = ww.with_file_name("pause");
-    let held = common::pause::Paused::spawn(rwv, "remove-marked", &pause)
-        .unwrap_or_else(|e| panic!("never reached remove-marked: {e}"));
+    let held = common::pause::Paused::spawn(rwv, "effect-1", &pause)
+        .unwrap_or_else(|e| panic!("never reached its first effect: {e}"));
     meanwhile();
     held.release()
-}
-
-#[cfg(feature = "test-pause")]
-#[test]
-fn a_checkout_changed_while_a_removal_takes_another_stays_and_the_way_on_is_named() {
-    let ways: [(&[&str], &str); 2] = [
-        (&["land", "--retire"], "rwv land --continue"),
-        (
-            &DELETE,
-            "rwv workweave delete feat --project p --discard-unlanded",
-        ),
-    ];
-    for (verb, way_on) in ways {
-        for deed in [
-            Meanwhile::Edits,
-            Meanwhile::AddsAFile,
-            Meanwhile::Stages,
-            Meanwhile::Commits,
-        ] {
-            let w = weave(&[APP, LIB]);
-            let ww = create_workweave(&w.workspace, "feat");
-            let lib = ww.join(LIB);
-            commit_in(&lib, "work.txt");
-            let is_landing = verb[0] == "land";
-            let at = if is_landing { &ww } else { &w.workspace };
-
-            let out = with_a_deed_while_it_removes(verb, (at, &ww), || deed.happens_in(&lib));
-
-            let said = format!("{verb:?}, {deed:?}: {}", describe(&out));
-            assert_eq!(out.status.code(), Some(1), "{said}");
-            let typed = std::fs::read_to_string(lib.join(deed.file()));
-            assert_eq!(typed.ok().as_deref(), Some("typed meanwhile\n"), "{said}");
-            assert!(!ww.join(APP).exists(), "{said}");
-            assert!(project_dir(&ww).join("rwv.toml").exists(), "{said}");
-            let left = format!("{LIB} changed after it was judged");
-            assert!(said.contains(&left), "{said}");
-            assert!(said.contains(&format!("`{way_on}`")), "{said}");
-            assert_eq!(said.contains("the landing is done"), is_landing, "{said}");
-            if deed == Meanwhile::Commits {
-                continue;
-            }
-
-            let again: Vec<&str> = way_on.split(' ').skip(1).collect();
-            let out = run(&again, at);
-
-            let said = describe(&out);
-            assert_eq!(
-                out.status.code(),
-                Some(if is_landing { 3 } else { 1 }),
-                "{said}"
-            );
-            assert!(said.contains(&format!("{LIB}: edits dirty")), "{said}");
-            common::git_in(&lib, &["add", "."]);
-            common::git_in(&lib, &["commit", "-qm", "meanwhile"]);
-            let tip = common::git_in(&lib, &["rev-parse", "HEAD"]);
-
-            let out = run(if is_landing { &DELETE[..5] } else { &again }, &w.workspace);
-
-            assert!(!ww.exists(), "{}", describe(&out));
-            let points_at = format!("--points-at={tip}");
-            let names = ["for-each-ref", "--format=%(refname)", &points_at];
-            let kept = common::git_in(w.workspace.join(LIB), &names);
-            let by = match is_landing {
-                true => "refs/heads/p--feat",
-                false => "refs/rwv/backup/",
-            };
-            assert!(kept.contains(by), "{kept}: {}", describe(&out));
-        }
-    }
 }
 
 /// Consent to discard edits covers what was typed since only where the restore
@@ -2391,8 +2182,8 @@ fn a_stopped_deletes_printed_line_names_its_project() {
     let ww = create_workweave(&w.workspace, "feat");
     let theirs = beside_a_presented_project(&w);
 
-    let out = with_a_deed_while_it_removes(&DELETE, (&w.workspace, &ww), || {
-        commit_in(&ww.join(LIB), "work.txt");
+    let out = with_a_deed_while_it_removes(&DELETE[..5], (&w.workspace, &ww), || {
+        std::fs::write(ww.join(LIB).join("work.txt"), "typed meanwhile\n").unwrap();
     });
 
     assert_eq!(out.status.code(), Some(1), "{}", describe(&out));

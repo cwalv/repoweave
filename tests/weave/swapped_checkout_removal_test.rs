@@ -391,7 +391,7 @@ fn a_retire_continued_in_a_workweaves_place_that_leads_to_another_is_refused() {
     let mut retire = common::rwv_std();
     retire.args(["land", "--retire"]).current_dir(&to);
     let hold = to.with_file_name("hold");
-    common::pause::Paused::spawn(retire, "remove-marked", &hold)
+    common::pause::Paused::spawn(retire, "retire", &hold)
         .unwrap_or_else(|e| panic!("{e}"))
         .kill();
 

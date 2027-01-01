@@ -89,6 +89,7 @@ mod workweave_create_whole_or_none_test;
 mod workweave_delete_clean_members_test;
 mod workweave_delete_topology_test;
 mod workweave_delete_unlisted_checkout_test;
+mod workweave_delete_whole_test;
 mod workweave_flag_test;
 mod workweave_idempotent_test;
 mod workweave_identity_test;

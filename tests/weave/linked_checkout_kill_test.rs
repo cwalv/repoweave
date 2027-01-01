@@ -117,6 +117,13 @@ fn killed_at(ws: &Path, tmp: &Path, args: &[&str], point: &str) {
     held.kill();
 }
 
+fn killed_as_it_removes_the_member(ws: &Path) {
+    let beside = ws.parent().unwrap();
+    let remove = ["member", "remove", "github/org/repo", "--delete"];
+    let seat = beside.join(".workweaves/web-app--w");
+    killed_at(&seat, beside, &remove, "remove-marked");
+}
+
 /// The checkout of the member that `rwv doctor --fix` was making in a workweave as it was
 /// killed at `point`.
 fn killed_as_it_makes_the_member(ws: &Path, point: &str) -> PathBuf {
@@ -211,12 +218,7 @@ fn a_killed_remove_is_reported_by_doctor_as_a_remove() {
         .output()
         .unwrap();
     assert!(created.status.success(), "{created:?}");
-    killed_at(
-        &ws,
-        tmp.path(),
-        &["workweave", "delete", "--project", "web-app", "w"],
-        "remove-marked",
-    );
+    killed_as_it_removes_the_member(&ws);
     let checkout = marked_checkout(&ws);
 
     let (_, doctor) = run(&ws, &["doctor"]);
@@ -349,12 +351,7 @@ fn an_edit_made_in_a_killed_remove_is_kept_before_the_removal_finishes() {
         .output()
         .unwrap();
     assert!(created.status.success(), "{created:?}");
-    killed_at(
-        &ws,
-        tmp.path(),
-        &["workweave", "delete", "--project", "web-app", "w"],
-        "remove-marked",
-    );
+    killed_as_it_removes_the_member(&ws);
     let checkout = marked_checkout(&ws);
     std::fs::write(checkout.join("README"), "typed after the kill\n").unwrap();
 
@@ -378,12 +375,7 @@ fn a_killed_remove_whose_head_moved_is_left_for_the_operator() {
         .output()
         .unwrap();
     assert!(created.status.success(), "{created:?}");
-    killed_at(
-        &ws,
-        tmp.path(),
-        &["workweave", "delete", "--project", "web-app", "w"],
-        "remove-marked",
-    );
+    killed_as_it_removes_the_member(&ws);
     let checkout = marked_checkout(&ws);
     common::git_in(&checkout, &["config", "user.email", "test@test.com"]);
     common::git_in(&checkout, &["config", "user.name", "Test"]);
@@ -401,11 +393,9 @@ fn a_killed_remove_whose_head_moved_is_left_for_the_operator() {
     );
 }
 
-/// A workweave delete killed while it removed one of the workweave's
-/// checkouts is finished by running it again: the removal it began is its own
-/// row's write, and the rerun takes it up before it removes the rest.
+/// The removal of a member that a kill cut short ends with its workweave.
 #[test]
-fn a_delete_run_again_finishes_the_removal_a_kill_cut_short() {
+fn a_delete_finishes_the_removal_of_a_member_a_kill_cut_short() {
     let tmp = common::tempdir().unwrap();
     let ws = weave(tmp.path());
     let created = common::rwv_std()
@@ -414,47 +404,34 @@ fn a_delete_run_again_finishes_the_removal_a_kill_cut_short() {
         .output()
         .unwrap();
     assert!(created.status.success(), "{created:?}");
-    killed_at(
-        &ws,
-        tmp.path(),
-        &["workweave", "delete", "--project", "web-app", "w"],
-        "remove-marked",
-    );
+    killed_as_it_removes_the_member(&ws);
     let checkout = marked_checkout(&ws);
 
-    let (deleted, said) = run(&ws, &["workweave", "delete", "--project", "web-app", "w"]);
+    let delete = ["workweave", "delete", "--project", "web-app", "w"];
+    let (deleted, said) = run(&ws, &[&delete[..], &["--discard-unlanded"]].concat());
 
     assert!(deleted, "{said}");
     assert!(no_marker_stands(&ws), "{said}");
     assert!(!checkout.exists(), "{said}");
 }
 
-/// A person cleared the folder a killed removal left and started anew in it, so
-/// `verb`, run in the primary or the seat, is not to take it. Once it is moved
-/// away the same verb ends what the kill left.
-fn a_folder_started_anew_stays(killed: &[&str], verb: &[&str]) {
+/// A person cleared the folder a killed removal left and started anew in it, so the
+/// repair is not to take it. Once it is moved away it ends what the kill left.
+#[test]
+fn a_folder_started_anew_after_a_killed_removal_stays_for_doctor() {
     let tmp = common::tempdir().unwrap();
     let ws = weave(tmp.path());
     std::fs::write(ws.join(".rwv-active"), "web-app\n").unwrap();
-    common::pin_every_member(&ws);
-    let project = ws.join("projects/web-app");
-    common::git_in(&project, &["add", "rwv.lock"]);
-    common::commit_staged(&project, "pin members");
     let created = ["workweave", "create", "--project", "web-app", "w"];
     let (made, said) = run(&ws, &created);
     assert!(made, "{said}");
-    let seat = tmp.path().join(".workweaves/web-app--w");
-    let at = match killed[0] {
-        "land" => &seat,
-        _ => &ws,
-    };
-    killed_at(at, tmp.path(), killed, "remove-marked");
+    killed_as_it_removes_the_member(&ws);
     let checkout = marked_checkout(&ws);
     std::fs::remove_dir_all(&checkout).unwrap();
     std::fs::create_dir(&checkout).unwrap();
     std::fs::write(checkout.join("new.txt"), "typed after the kill\n").unwrap();
 
-    let (refused, said) = run(at, verb);
+    let (refused, said) = run(&ws, &["doctor", "--fix"]);
 
     assert!(!refused, "{said}");
     let kept = std::fs::read_to_string(checkout.join("new.txt"));
@@ -467,27 +444,10 @@ fn a_folder_started_anew_stays(killed: &[&str], verb: &[&str]) {
     assert!(said.contains(words), "{said}");
     assert!(common::names_path(&said, &checkout), "{said}");
     std::fs::rename(&checkout, tmp.path().join("moved")).unwrap();
-    let (ended, said) = run(at, verb);
-    assert!(ended || verb[0] == "doctor", "{said}");
+    let (_, said) = run(&ws, &["doctor", "--fix"]);
     assert!(no_marker_stands(&ws), "{said}");
     let (_, doctor) = run(&ws, &["doctor"]);
     assert!(!doctor.contains("interrupted"), "{doctor}");
-}
-
-#[test]
-fn a_folder_started_anew_after_a_killed_removal_stays_for_doctor() {
-    let delete = ["workweave", "delete", "--project", "web-app", "w"];
-    a_folder_started_anew_stays(&delete, &["doctor", "--fix"]);
-}
-
-#[test]
-fn a_folder_started_anew_after_a_killed_retire_stays_for_a_continued_land() {
-    a_folder_started_anew_stays(&["land", "--retire"], &["land", "--continue"]);
-}
-
-#[test]
-fn a_folder_started_anew_after_a_killed_retire_stays_for_an_abort() {
-    a_folder_started_anew_stays(&["land", "--retire"], &["abort"]);
 }
 
 /// A create killed between two placed paths: a reference member whose
@@ -555,76 +515,7 @@ fn a_create_killed_after_its_files_are_written_is_finished_as_its_record() {
     }
 }
 
-/// A workweave delete killed once the workweave held only its marker and
-/// the delete's journal is named by `rwv doctor`, and `rwv doctor --fix`
-/// finishes it from the journal: the directory, its index entry and its
-/// branch go, and nothing is left in the trash.
-#[test]
-fn doctor_fix_finishes_a_delete_killed_with_only_its_journal_left() {
-    let tmp = common::tempdir().unwrap();
-    let ws = weave(tmp.path());
-    let created = common::rwv_std()
-        .args(["workweave", "create", "--project", "web-app", "w"])
-        .current_dir(&ws)
-        .output()
-        .unwrap();
-    assert!(created.status.success(), "{created:?}");
-    let seat = tmp.path().join(".workweaves/web-app--w");
-    killed_at(
-        &ws,
-        tmp.path(),
-        &["workweave", "delete", "--project", "web-app", "w"],
-        "tree-trashed",
-    );
-    assert!(seat.join(".rwv-deleting").exists());
-
-    let (_, said) = run(&ws, &["doctor"]);
-    assert!(said.contains("unfinished-delete"), "{said}");
-    assert!(
-        said.contains("rwv workweave delete w --project web-app"),
-        "{said}"
-    );
-
-    let fixed = doctor_fix(&ws);
-    assert!(fixed.contains("finished deleting workweave `w`"), "{fixed}");
-    assert!(!seat.exists(), "{fixed}");
-    assert!(
-        !tmp.path().join(".workweaves/.rwv-trash").exists(),
-        "{fixed}"
-    );
-    let branches = common::git_in(
-        ws.join("projects/web-app"),
-        &["branch", "--list", "web-app--w"],
-    );
-    assert!(
-        branches.trim().is_empty(),
-        "the seat's branch goes too: {branches}"
-    );
-}
-
-/// So is one whose project checkout stands on no branch, which leaves the
-/// journal no branch to name.
-#[test]
-fn doctor_fix_finishes_a_killed_delete_of_a_workweave_on_no_branch() {
-    let tmp = common::tempdir().unwrap();
-    let ws = weave(tmp.path());
-    let create = ["workweave", "create", "--project", "web-app", "w"];
-    let (created, said) = run(&ws, &create);
-    assert!(created, "{said}");
-    let seat = tmp.path().join(".workweaves/web-app--w");
-    common::git_in(seat.join("projects/web-app"), &["checkout", "--detach"]);
-    let delete = ["workweave", "delete", "--project", "web-app", "w"];
-    killed_at(&ws, tmp.path(), &delete, "tree-trashed");
-    assert!(!seat.join("projects").exists());
-
-    let fixed = doctor_fix(&ws);
-
-    assert!(fixed.contains("finished deleting workweave `w`"), "{fixed}");
-    assert!(!seat.exists(), "{fixed}");
-}
-
-/// A project checkout somebody deleted is no delete of the workweave cut
-/// short: every file there stands, and the repair brings the checkout back
+/// Every file of the workweave stands, and the repair brings the checkout back
 /// with what only the repo's record of it holds.
 #[test]
 fn doctor_fix_brings_back_a_project_checkout_somebody_deleted() {
@@ -656,7 +547,6 @@ fn doctor_fix_brings_back_a_project_checkout_somebody_deleted() {
 
         let (_, said) = run(&ws, &["doctor"]);
         assert!(said.contains("project-checkout-gone"), "{said}");
-        assert!(!said.contains("unfinished-delete"), "{said}");
         let fixed = doctor_fix(&ws);
         assert!(member.join(".env").exists(), "{fixed}");
         assert!(fixed.contains("brought back"), "{fixed}");

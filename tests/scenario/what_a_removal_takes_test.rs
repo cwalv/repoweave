@@ -374,7 +374,6 @@ fn a_locked_checkout_is_met_before_anything_goes_and_a_refusal_leaves_no_trace()
     seat.delete(&[])
         .is(1, &["it is locked (leave this)", "worktree unlock"]);
     assert!(seat.at(APP).exists() && lib.exists());
-    assert!(!seat.dir.join(".rwv-deleting").exists());
 
     append(&lib, "README", "since\n");
     weave.git(&lib, &["worktree", "unlock", lib.to_str().unwrap()]);
@@ -389,48 +388,6 @@ fn a_locked_checkout_is_met_before_anything_goes_and_a_refusal_leaves_no_trace()
         .is(1, &["it is locked", "worktree unlock"])
         .says_none_of(&[LEFT, "fast-forwarded"]);
     assert!(seat.at(APP).exists());
-}
-
-#[test]
-fn a_delete_killed_half_way_asks_about_what_came_since() {
-    let weave = Weave::new();
-    append(&weave.clone_of(APP), ".git/info/exclude", "vendor/\n");
-    let cut = |name| {
-        let seat = weave.seat(name);
-        let from = weave.remote_of(Repo::Lib);
-        let nest = seat.clone_to(&from, "local/remotes/app/vendor/lib");
-        let command = weave.command(&weave.root, &["workweave", "delete", name]);
-        let pause = weave.sb.root.join(format!("pause-{name}"));
-        let held = Paused::spawn(command, "remove-marked", &pause);
-        held.unwrap().kill();
-        (seat, nest)
-    };
-    let (seat, _) = cut("edited");
-    write(&seat.at(APP), "since", "since\n");
-    seat.delete(&[]).is(1, &["edits dirty", "since"]);
-
-    let (seat, nest) = cut("broken");
-    weave.commit_in(&nest, "since", "since\n");
-    std::fs::remove_file(nest.join(".git/HEAD")).unwrap();
-    seat.delete(&[]).is(1, &["could not be read", "vendor/lib"]);
-}
-
-#[test]
-fn a_delete_killed_once_a_checkout_was_gone_is_ended_by_the_next_and_what_it_kept_is_named() {
-    let weave = Weave::new();
-    let seat = weave.seat("gone");
-    write(&seat.at(APP), "typed", "typed\n");
-    let words = ["workweave", "delete", "gone", "--discard-uncommitted"];
-    let command = weave.command(&weave.root, &words);
-    let pause = weave.sb.root.join("pause");
-    let held = Paused::spawn(command, "remove-deleted", &pause);
-    held.unwrap().kill();
-    assert!(!seat.at(APP).exists());
-    let told = seat.delete(&["--discard-uncommitted"]);
-    let told = told.is(0, &["when a removal was cut short"]);
-    assert_eq!(weave.kept_text(told, "typed"), "typed\n");
-    let doctor = weave.told(weave.command(&weave.root, &["doctor", "--all"]));
-    doctor.is(0, &[]).says_none_of(&["[error"]);
 }
 
 const EVERY_WORD: &[&str] = &[
@@ -448,7 +405,6 @@ fn is_refused_whole(seat: &Seat, says: &[&str]) {
         for file in [format!("{APP}/README"), format!("{PROJECT}/rwv.toml")] {
             assert!(seat.at(&file).exists(), "{file}: {}", told.said);
         }
-        assert!(!seat.dir.join(".rwv-deleting").exists(), "{}", told.said);
     }
 }
 
@@ -586,30 +542,6 @@ fn a_missing_folder_is_refused_and_a_missing_workweave_goes_with_what_only_its_r
 }
 
 #[test]
-fn a_link_in_a_checkouts_place_goes_and_what_it_leads_to_does_not() {
-    let weave = Weave::new();
-    for name in ["clean", "staged"] {
-        let seat = weave.seat(name);
-        let app = seat.at(APP);
-        if name == "staged" {
-            write(&app, "staged", "staged\n");
-            weave.git(&app, &["add", "staged"]);
-        }
-        let away = weave.sb.root.join(name);
-        std::fs::rename(&app, &away).unwrap();
-        link(&away, &app, LinkTarget::Directory);
-        let told = seat.delete(&[]);
-        match name {
-            "clean" => told
-                .is(0, &["the link went, and what it leads to stays"])
-                .says_none_of(&["its folder was gone"]),
-            _ => told.is(1, &["a link to ", "marked for the next commit"]),
-        };
-        assert!(away.join("README").exists());
-    }
-}
-
-#[test]
 fn a_commit_on_no_branch_is_asked_about_where_nothing_else_has_it() {
     let weave = Weave::new();
     weave.pushed_elsewhere(Repo::Lib, "other");
@@ -672,108 +604,6 @@ fn a_branch_moved_from_elsewhere_leaves_no_edits_and_the_commit_it_left_is_kept(
     let told = seat.delete(&["--discard-uncommitted"]);
     told.is(0, &["edited or untracked file (README)"]);
     assert_eq!(weave.kept_text(&told, "left"), "left\n");
-}
-
-#[test]
-fn a_clone_in_a_checkouts_place_is_asked_about_only_where_somebody_worked_in_it() {
-    let weave = Weave::new();
-    let from = weave.remote_of(Repo::App);
-    let every_word = [
-        "--discard-uncommitted",
-        "--discard-unlanded",
-        "--discard-unpublished",
-        "--discard-unrecognized",
-    ];
-    let seat = weave.seat("work");
-    let clone = seat.clone_instead(APP, &from);
-    weave.commit_in(&clone, "mine", "mine\n");
-    for words in [&[][..], &every_word] {
-        seat.delete(words).is(
-            1,
-            &["a clone of its own", "branch main", "Move the clone out"],
-        );
-    }
-
-    let seat = weave.seat("stands");
-    let clone = seat.clone_instead(APP, &from);
-    let linked = weave.sb.root.join("linked");
-    let add = ["worktree", "add", "-q", "--detach"];
-    weave.git(&clone, &[&add[..], &[linked.to_str().unwrap()]].concat());
-    seat.delete(&[]).is(1, &["linked stands on it"]);
-
-    let seat = weave.seat("published");
-    let clone = seat.clone_instead(APP, &from);
-    weave.publish_from(&clone);
-    weave.set_up(&clone);
-    seat.delete(&[]).is(0, &SET_UP);
-
-    let from_now_on = |clone: &Path, at: &str| {
-        weave.git(clone, &["remote", "set-url", "origin", at]);
-    };
-    let seat = weave.seat("fetched");
-    from_now_on(&seat.clone_instead(APP, &from), "ssh://127.0.0.1:1/x");
-    seat.delete(&[]).is(0, GOES);
-
-    let seat = weave.seat("folder");
-    let gone = weave.sb.root.join("gone.git");
-    weave.git(
-        &from,
-        &["clone", "-q", "--bare", ".", gone.to_str().unwrap()],
-    );
-    seat.clone_instead(APP, &gone);
-    std::fs::remove_dir_all(&gone).unwrap();
-    seat.delete(&[])
-        .is(1, &["branch main", "Move the clone out"]);
-}
-
-#[test]
-fn a_checkout_of_another_clone_goes_named_and_no_word_covers_what_is_in_it() {
-    let weave = Weave::new();
-    let other = weave.cloned_elsewhere(Repo::App);
-    append(&other, ".git/info/exclude", ".env\n");
-    let instead = |name| {
-        let seat = weave.seat(name);
-        let app = seat.at(APP);
-        let app = app.to_str().unwrap();
-        weave.git(&weave.clone_of(APP), &["worktree", "remove", app]);
-        weave.git(
-            &other,
-            &["worktree", "add", "-q", "-b", &seat.branch(), app],
-        );
-        seat
-    };
-    let elsewhere = other.to_str().unwrap();
-    let named = ["1 ignored went, kept nowhere: .env", elsewhere];
-    let seat = instead("ignored");
-    write(&seat.at(APP), ".env", "secret\n");
-    seat.delete(&[]).is(0, &named);
-    let list = weave.git(&other, &["worktree", "list", "--porcelain"]);
-    let as_git_says = seat.dir.to_str().unwrap().replace('\\', "/");
-    assert!(list.contains(&as_git_says), "{list}");
-
-    let seat = instead("retired");
-    write(&seat.at(APP), ".env", "secret\n");
-    seat.retire()
-        .is(0, &[&["retired workweave"][..], &named].concat());
-
-    let seat = instead("edited");
-    append(&seat.at(APP), "README", "mine\n");
-    for words in [&[][..], &["--discard-uncommitted"]] {
-        seat.delete(words).is(1, &["README", elsewhere]);
-    }
-
-    let seat = instead("alone");
-    weave.git(&seat.at(APP), &["checkout", "-q", "--detach"]);
-    weave.commit_in(&seat.at(APP), "alone", "alone\n");
-    for words in [&[][..], &["--discard-unlanded"]] {
-        seat.delete(words)
-            .is(1, &["the checked-out commit", elsewhere]);
-    }
-    assert_eq!(
-        weave.git(&other, &["for-each-ref", "refs/rwv/backup"]),
-        "",
-        "nothing of rwv's is written there"
-    );
 }
 
 #[test]
@@ -1052,7 +882,8 @@ pub(super) fn mode(at: &Path, mode: u32) {
 
 #[cfg(unix)]
 #[test]
-fn a_folder_closed_to_its_owner_goes_and_one_of_another_user_or_a_root_is_refused_by_its_path() {
+fn a_read_only_folder_goes_and_one_that_cannot_be_listed_or_is_another_users_is_refused_by_its_path(
+) {
     let weave = Weave::new();
     append(&weave.clone_of(APP), ".git/info/exclude", "cache/\n");
     let closed = |name, to| {
@@ -1064,7 +895,10 @@ fn a_folder_closed_to_its_owner_goes_and_one_of_another_user_or_a_root_is_refuse
     };
     let (seat, _) = closed("readonly", 0o555);
     seat.delete(&[]).is(0, GOES);
-    let (seat, _) = closed("shut", 0o000);
+    let (seat, cache) = closed("shut", 0o000);
+    let opens = format!("`chmod u+rwx {}`", cache.display());
+    seat.delete(&[]).is(1, &[&opens]);
+    mode(&cache, 0o755);
     seat.delete(&[]).is(0, GOES);
     let (_seat, cache) = closed("others", 0o000);
     let mut delete = weave.command(&weave.root, &["workweave", "delete", "others"]);
@@ -1079,11 +913,15 @@ fn a_folder_closed_to_its_owner_goes_and_one_of_another_user_or_a_root_is_refuse
     mode(&seat.dir, 0o311);
     let told = seat.delete(&[]);
     mode(&seat.dir, 0o755);
-    told.is(1, &[&format!("failed to list {}", seat.dir.display())]);
+    told.is(1, &[&format!("`chmod u+rwx {}`", seat.dir.display())]);
     write(&seat.dir, "data/file", "mine\n");
     write(&seat.dir, "local/remotes/notes", "mine\n");
     mode(&seat.at("data"), 0o000);
     mode(&seat.at("local/remotes"), 0o311);
+    let told = seat.delete(&[]);
+    told.is(1, &["2 folder(s)", "data`", "local/remotes`"]);
+    mode(&seat.at("data"), 0o755);
+    mode(&seat.at("local/remotes"), 0o755);
     seat.delete(&[])
         .is(1, &["disposable: data, local/remotes/notes."]);
 }
@@ -1353,41 +1191,6 @@ fn rwvs_part_of_a_generated_file_is_kept_unasked_and_the_persons_part_asked_abou
         std::fs::write(&at, text.replacen(had, now, 1)).unwrap();
         seat.delete(&[]).is(1, &["edits dirty", file]);
     }
-}
-
-/// Each run is killed as the checkout it removed went, till none is left.
-#[test]
-fn a_retire_with_no_checkout_left_ends_and_leaves_what_came_since_to_a_delete() {
-    let weave = Weave::new();
-    let seat = weave.seat("killed");
-    weave.commit_in(&seat.at(APP), "work", "work\n");
-    let mut kills = 0;
-    while seat.at(PROJECT).exists() {
-        let args: &[&str] = match kills {
-            0 => &["land", "--retire"],
-            _ => &["land", "--continue"],
-        };
-        let pause = weave.sb.root.join(format!("pause-{kills}"));
-        let held = Paused::spawn(weave.command(&seat.dir, args), "remove-deleted", &pause);
-        held.unwrap_or_else(|e| panic!("run {kills}: {e}")).kill();
-        kills += 1;
-        assert!(kills < 9);
-    }
-    std::fs::write(seat.dir.join("since"), "mine\n").unwrap();
-    let told = weave.told(weave.command(&seat.dir, &["land", "--continue"]));
-    assert_eq!(told.exit, 3, "{}", told.said);
-    for said in ["since", "workweave delete killed"] {
-        assert!(told.said.contains(said), "{said}: {}", told.said);
-    }
-    assert!(!told.said.contains("rwv update"), "{}", told.said);
-    assert!(seat.dir.join("since").exists());
-    assert!(!seat.dir.join(".rwv-op").exists(), "the landing is over");
-    let deleted = seat.delete(&["--discard-unrecognized"]);
-    assert_eq!(deleted.exit, 0, "{}", deleted.said);
-    assert!(!seat.dir.exists());
-    let doctor = weave.told(weave.command(&weave.root, &["doctor", "--all"]));
-    assert_eq!(doctor.exit, 0, "{}", doctor.said);
-    assert!(!doctor.said.contains("orphaned"), "{}", doctor.said);
 }
 
 /// Git keeps a branch for a bisect that goes back to it.

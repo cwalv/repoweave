@@ -1155,7 +1155,6 @@ fn a_delete_over_a_checkout_whose_folder_is_gone_takes_nothing_and_names_what_br
         assert_eq!(after, before);
         let stood = [MEMBER, "projects/demo"].map(|c| w.workweave.join(c).join(".git").exists());
         assert_eq!(stood, stay);
-        assert!(!w.workweave.join(".rwv-deleting").exists());
         if place == MEMBER && is_listed {
             assert_names(&said, &[" update`"]);
             let updated = run(&w.workweave, &["update"]);
@@ -1244,24 +1243,16 @@ fn a_record_of_a_gone_checkout_that_does_not_read_holds_a_delete_and_goes_by_the
 #[cfg(feature = "test-pause")]
 #[test]
 fn a_removal_cut_short_after_it_took_a_folder_is_no_folder_deleted_by_hand() {
-    for (cut, on) in [
-        (&DELETE[..], &DELETE[..]),
-        (&["land", "--retire"], &["land", "--continue"]),
-    ] {
-        let w = Weave::new();
-        let dir = match cut == DELETE {
-            true => &w.primary,
-            false => &w.workweave,
-        };
-        let mut cmd = common::rwv_std();
-        cmd.args(cut).current_dir(dir);
-        common::pause::Paused::spawn(cmd, "remove-marked", &w._tmp.path().join("pause"))
-            .unwrap_or_else(|e| panic!("{e}"))
-            .kill();
-        std::fs::remove_dir_all(w.checkout()).unwrap();
-        rwv(dir, on);
-        assert!(!w.workweave.exists());
-    }
+    let w = Weave::new();
+    let mut cmd = common::rwv_std();
+    cmd.args(["member", "remove", MEMBER, "--delete"])
+        .current_dir(&w.workweave);
+    common::pause::Paused::spawn(cmd, "remove-marked", &w._tmp.path().join("pause"))
+        .unwrap_or_else(|e| panic!("{e}"))
+        .kill();
+    std::fs::remove_dir_all(w.checkout()).unwrap();
+    rwv(&w.primary, &[&DELETE[..], &["--discard-unlanded"]].concat());
+    assert!(!w.workweave.exists());
 }
 
 // ---------------------------------------------------------------------------

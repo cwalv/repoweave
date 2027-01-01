@@ -147,10 +147,8 @@ fn canonical_store_resolves_to_linked_clone_under_correct_topology() {
 }
 
 /// Under inverted topology — the workweave checkout links to a DIFFERENT
-/// canonical store than `<ws_root>/<repo_path>` — `delete_workweave`
-/// must run `git worktree remove` in the RESOLVED parent (so the actual
-/// canonical store's registration is cleaned up) and leave no stale
-/// entry behind. The disconnected primary slot stays untouched.
+/// canonical store than `<ws_root>/<repo_path>` — a delete takes nothing away,
+/// whatever word is given, and writes nothing in that store.
 #[test]
 fn delete_writes_nothing_in_another_clone_a_checkout_is_linked_to_and_names_it() {
     let tmp = common::tempdir().unwrap();
@@ -197,29 +195,16 @@ fn delete_writes_nothing_in_another_clone_a_checkout_is_linked_to_and_names_it()
         "primary slot should NOT know about the workweave worktree:\n{primary_worktrees}"
     );
 
-    // Both waivers: this pins topology, not the dirty or merged gates.
     let out = delete(&ws, "ww", BOTH_WAIVERS);
-    assert!(
-        out.status.success(),
-        "delete should succeed via resolved parent; got:\n{}",
-        stderr_of(&out)
-    );
-    assert!(
-        !ww_dir.exists(),
-        "workweave dir should be gone after delete"
-    );
-
-    // rwv writes nothing in a clone that is not the weave's, and says so.
-    let real_after = common::git_in(&real_canonical, &["worktree", "list", "--porcelain"]);
-    assert_eq!(
-        real_after.replace("\nprunable gitdir file points to non-existent location", ""),
-        real_worktrees
-    );
     let said = stderr_of(&out);
+    assert!(!out.status.success(), "{said}");
     assert!(
-        said.contains("it was a checkout of the clone") && said.contains("real-canonical"),
+        said.contains("a checkout of another clone") && said.contains("real-canonical"),
         "{said}"
     );
+    let real_after = common::git_in(&real_canonical, &["worktree", "list", "--porcelain"]);
+    assert_eq!(real_after, real_worktrees);
+    assert!(ww_dir.join("github/org/repo/README").exists(), "{said}");
 }
 
 /// When a workweave checkout is itself a canonical store that OTHER
@@ -281,7 +266,7 @@ fn delete_refuses_when_checkout_hosts_foreign_worktrees_even_with_waivers() {
         "delete should refuse when a checkout hosts foreign worktrees:\n{msg}"
     );
     assert!(
-        msg.contains("a clone of its own stands") && msg.contains("Move the clone out"),
+        msg.contains("a clone of its own stands") && msg.contains("out of the workweave"),
         "refusal must name what it found and the way on. got:\n{msg}"
     );
     assert!(
@@ -311,132 +296,6 @@ fn delete_refuses_when_checkout_hosts_foreign_worktrees_even_with_waivers() {
     assert!(
         registrations.contains("foreign-checkout"),
         "foreign worktree registration must remain intact:\n{registrations}"
-    );
-}
-
-/// Companion sanity: when a checkout is a canonical store but has NO
-/// foreign dependents (only itself), delete proceeds normally — the
-/// precondition is "foreign dependents", not "is a canonical store".
-#[test]
-fn delete_proceeds_when_canonical_checkout_has_no_foreign_dependents() {
-    let tmp = common::tempdir().unwrap();
-    let (ws, primary_slot) = make_workspace(tmp.path(), "web-app");
-
-    let weaveroot = tmp.path().join(".workweaves");
-    let ww_dir = weaveroot.join("web-app--lone");
-    let ww_repo_slot = ww_dir.join("github/org/repo");
-    std::fs::create_dir_all(ww_repo_slot.parent().unwrap()).unwrap();
-    let status = common::git()
-        .args([
-            "clone",
-            primary_slot.to_str().unwrap(),
-            ww_repo_slot.to_str().unwrap(),
-        ])
-        .status()
-        .expect("git clone");
-    assert!(status.success(), "clone failed");
-    common::git_in(&ww_repo_slot, &["config", "user.email", "test@test.com"]);
-    common::git_in(&ww_repo_slot, &["config", "user.name", "Test"]);
-    // No foreign worktree.
-
-    let project_dir = ws.join("projects/web-app");
-    add_workweave_checkout(&project_dir, &ww_dir, "projects/web-app", "web-app--lone");
-    write_marker(&ww_dir, &ws, "web-app");
-
-    let out = delete(&ws, "lone", BOTH_WAIVERS);
-    assert!(
-        out.status.success(),
-        "delete should succeed when canonical checkout has no foreign dependents; got:\n{}",
-        stderr_of(&out)
-    );
-    assert!(!ww_dir.exists(), "workweave dir should be removed");
-
-    // §4.7, applied to `delete`. Delete is a DESTROY over the workweave's own
-    // refs; the checkouts that SURVIVE it are not part of the operation and
-    // must come out attached exactly as they went in. Nothing here asserted
-    // that before: "the directory is gone" is compatible with a delete that
-    // detached the canonical clone whose worktree it was pruning — and a
-    // detached canonical is the state §2.1's chain needs in order to turn the
-    // next landing into a data loss.
-    //
-    // The two lines are NOT equally strong, and the difference is worth
-    // knowing before trusting them. Mutation-tested: detaching `project_store`
-    // in delete's project-repo arm fails the first line and only it. The
-    // second line is weaker — this fixture's `github/org/repo` inside the
-    // workweave is a plain CLONE, not a worktree, so delete's manifest-repo
-    // arm never calls `remove_linked` for it and a detach injected there
-    // goes unobserved. It pins "delete did not wander into an unrelated
-    // canonical", not "delete's worktree pruning preserves attachment". A
-    // fixture whose manifest repo is a real worktree is what would close that.
-    common::assert_on_branch(&project_dir, "main");
-    common::assert_on_branch(&primary_slot, "main");
-}
-
-/// Under inverted topology the workweave's member checkout links into a store
-/// disconnected from the primary's. A delete that cannot tell which branch it
-/// is meant to judge deletes none: the member's branch, with the commit only
-/// that store holds, is still there afterwards.
-#[test]
-fn delete_keeps_the_commits_of_a_store_it_cannot_judge() {
-    let tmp = common::tempdir().unwrap();
-    let (ws, primary_slot) = make_workspace(tmp.path(), "web-app");
-
-    // Real canonical = a separate clone (disconnected DAG). After the
-    // initial clone both sides have the same SHA at HEAD.
-    let real_canonical = tmp.path().join("real-canonical/github/org/repo");
-    std::fs::create_dir_all(real_canonical.parent().unwrap()).unwrap();
-    let status = common::git()
-        .args([
-            "clone",
-            primary_slot.to_str().unwrap(),
-            real_canonical.to_str().unwrap(),
-        ])
-        .status()
-        .expect("git clone");
-    assert!(status.success(), "clone failed");
-    common::git_in(&real_canonical, &["config", "user.email", "test@test.com"]);
-    common::git_in(&real_canonical, &["config", "user.name", "Test"]);
-
-    // Now diverge: add a new commit to real_canonical's main so the
-    // workweave's tip carries a SHA that ONLY exists in the real-canonical
-    // DAG — never reachable from the primary slot's DAG.
-    std::fs::write(real_canonical.join("only-on-real"), "x\n").unwrap();
-    common::git_in(&real_canonical, &["add", "only-on-real"]);
-    common::git_in(&real_canonical, &["commit", "-m", "real-canonical unique"]);
-
-    let weaveroot = tmp.path().join(".workweaves");
-    let ww_dir = weaveroot.join("web-app--diverged");
-    // Worktree linked into the real_canonical DAG — carries the
-    // real-canonical-only commit.
-    add_workweave_checkout(
-        &real_canonical,
-        &ww_dir,
-        "github/org/repo",
-        "web-app--diverged",
-    );
-    let project_dir = ws.join("projects/web-app");
-    add_workweave_checkout(
-        &project_dir,
-        &ww_dir,
-        "projects/web-app",
-        "web-app--diverged",
-    );
-    write_marker(&ww_dir, &ws, "web-app");
-
-    let out = delete(&ws, "diverged", &["--discard-uncommitted"]);
-    let msg = stderr_of(&out);
-    assert!(
-        out.status.success(),
-        "delete should remove the workweave:\n{msg}"
-    );
-    assert!(!ww_dir.exists(), "workweave dir should be removed");
-    assert_eq!(
-        common::git_in(
-            &real_canonical,
-            &["log", "-1", "--format=%s", "web-app--diverged"]
-        ),
-        "real-canonical unique",
-        "the branch holding the commit only that store has must survive"
     );
 }
 

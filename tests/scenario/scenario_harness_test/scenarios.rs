@@ -9017,7 +9017,7 @@ fn seat_recorded(seat: &str, recorded: bool) -> Claim {
 
 /// `records-local-writers`: eight seats, every record kept; then retires whose
 /// drops race a create, each dropping only its own. Four seats then land
-/// `--retire` at once, three held once their checkouts went while the fourth
+/// `--retire` at once, three held before their workweaves go while the fourth
 /// lands and retires: each landing waits only on the claim on `main`, which a
 /// landing gives up once `main`'s workspace took its last fast-forward, so none
 /// refuses on another's lease, and every landing and every drop is kept.
@@ -9046,7 +9046,7 @@ pub fn records_local_writers() -> Scenario {
         steps.push(Step::rwv_paused(
             &ww(seat),
             &["land", "--history", "linear", "--retire"],
-            "workweave-delete-checkouts-gone",
+            "retire",
             Box::leak(format!("retire-{seat}").into_boxed_str()),
         ));
         if seat == "s1" {

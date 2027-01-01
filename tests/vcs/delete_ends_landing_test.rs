@@ -105,33 +105,26 @@ fn a_record_that_goes_unasked_with_a_landing_is_named() {
 
 #[cfg(feature = "test-pause")]
 #[test]
-fn a_delete_killed_where_it_ends_a_landing_is_run_again_and_releases_its_claim() {
-    let points = [
-        "tree-trashed",
-        "workweave-delete-folder-removed",
-        "workweave-delete-claim-released",
-    ];
-    for point in points {
-        let s = Stopped::new();
-        let mut delete = common::rwv_std();
-        delete
-            .args(Stopped::delete_args("seat"))
-            .current_dir(&s.w.workspace);
-        let at = s.w.workspace.parent().unwrap().join("held-delete");
-        let held = Paused::spawn(delete, point, &at).unwrap_or_else(|e| panic!("{e}"));
-        held.kill();
+fn a_delete_killed_before_it_wrote_anything_is_run_again_and_releases_the_claim() {
+    let s = Stopped::new();
+    let mut delete = common::rwv_std();
+    delete
+        .args(Stopped::delete_args("seat"))
+        .current_dir(&s.w.workspace);
+    let at = s.w.workspace.parent().unwrap().join("held-delete");
+    let held = Paused::spawn(delete, "effect-1", &at).unwrap_or_else(|e| panic!("{e}"));
+    held.kill();
 
-        let again = s.delete("seat");
+    let again = s.delete("seat");
 
-        assert!(again.status.success(), "{point}: {}", describe(&again));
-        assert!(!s.seat.exists(), "{point}");
-        s.primary_goes_on();
-    }
+    assert!(again.status.success(), "{}", describe(&again));
+    assert!(!s.seat.exists());
+    s.primary_goes_on();
 }
 
 #[cfg(feature = "test-pause")]
 #[test]
-fn a_delete_killed_before_it_released_the_claim_leaves_it_held_and_names_the_delete() {
+fn a_delete_killed_before_it_released_the_claim_leaves_it_held_and_names_what_releases_it() {
     let s = Stopped::new();
     let mut delete = common::rwv_std();
     delete
@@ -147,6 +140,10 @@ fn a_delete_killed_before_it_released_the_claim_leaves_it_held_and_names_the_del
     let said = describe(&push);
     assert!(!push.status.success(), "{said}");
     assert!(said.contains("claim-owner-unreachable"), "{said}");
-    assert!(said.contains("workweave delete seat"), "{said}");
     assert!(!said.contains("--continue"), "{said}");
+    let releases = said.lines().map(str::trim);
+    let mut releases = releases.filter(|line| line.contains("--forget-gone-workspace"));
+    let released = common::run_advised(releases.next().unwrap(), &s.w.workspace);
+    assert!(released.status.success(), "{}", describe(&released));
+    s.primary_goes_on();
 }
