@@ -198,7 +198,10 @@ impl Run<'_, '_> {
             };
             if let Err(why) = self.move_folder(what, from, to) {
                 let Way::Back = way else { return Err(why) };
-                let stays = format!("it lies at {}: {why}", from.display());
+                let stays = format!(
+                    "it stays at {}, for it can't be moved back: {why}",
+                    from.display()
+                );
                 let led = self.lead_to(it, to, from);
                 return Err(match led {
                     Ok(()) => stays,

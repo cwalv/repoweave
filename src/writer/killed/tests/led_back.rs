@@ -218,6 +218,39 @@ pub(super) mod tests {
         });
     }
 
+    /// Git's own words are followed, and what the run was to do is done by then.
+    #[test]
+    fn a_stop_that_a_person_called_off_after_a_kill_is_not_taken_for_the_runs_own_doing() {
+        for (op, calls_off) in [
+            (Op::Merge, ["merge", "--abort"]),
+            (Op::Pick, ["cherry-pick", "--abort"]),
+        ] {
+            in_files(|template| {
+                let name = format!("{LED_BACK}{op:?} false");
+                Stopped::of(template, false).set(op);
+                let only_entered = |case: &Case| {
+                    let stops = Stopped::of(&case.weave, false).stop(&case.weave).is_some();
+                    stops && !case.weave.entry_files().is_empty()
+                };
+                let (_dir, case) = killed_where(template, &name, Dies::Rwv, only_entered);
+                let stage = Stopped::of(&case.weave, false);
+                let at = &stage.at.0;
+                std::fs::remove_file(at.join(".git/index.lock")).unwrap();
+                // Git calls nothing off over a file it has to look at anew.
+                git(at, &["status"]);
+                git(at, &calls_off);
+
+                let went = case.weave.next(&case.weave.writer());
+
+                let ways: Vec<_> = went.before.iter().map(|ended| ended.way).collect();
+                assert_eq!(ways, [crate::writer::Way::Back], "{name}: {went:?}");
+                assert!(case.weave.entry_files().is_empty(), "{name}");
+                assert_eq!(stage.commit("own"), stage.commit("first-tip"), "{name}");
+                assert_eq!(git(at, &["status", "--porcelain"]), "", "{name}");
+            });
+        }
+    }
+
     /// The index is as it was, so only the commit tells the two apart.
     #[test]
     fn an_empty_pick_that_a_person_begins_after_the_kill_stays_stopped() {

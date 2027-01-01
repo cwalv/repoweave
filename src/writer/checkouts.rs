@@ -667,6 +667,29 @@ mod tests {
         went.unwrap().unwrap()
     }
 
+    #[test]
+    fn what_somebody_stages_once_the_lock_is_gone_is_not_written_over() {
+        let (_dir, weave) = made();
+        let (at, to) = between(&weave, &[("f", b"one")], |b| write(b, &[("f", b"two")]));
+        let Planned::Plan(plan) = plan_to(&weave, &at, &to) else {
+            panic!("no plan");
+        };
+        let watch = Before(|_, what: &str| {
+            if what == "keep a copy aside" {
+                std::fs::remove_file(at.0.join(".git/index.lock")).unwrap();
+                write(&at.0, &[("mine", b"mine")]);
+                git(&at.0, &["add", "mine"]);
+            }
+        });
+        let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
+        assert!(
+            matches!(went.this, Err(NotWritten::WentBack(_))),
+            "{went:?}"
+        );
+        assert_eq!(status(&at.0), "A  mine");
+        assert_eq!(std::fs::read(at.0.join("f")).unwrap(), b"one");
+    }
+
     fn refused(weave: &Weave, at: &CheckoutAt, to: &CommitId) -> String {
         let all = everything(&at.0);
         let Planned::Refused(why) = plan_to(weave, at, to) else {

@@ -671,9 +671,6 @@ fn submodule<C: LeadsTo>(
         Ok(from) => from,
         Err(why) => return Ok(stays(why)),
     };
-    if let Some(why) = asking.keeps_from_switching(&at, head.store())? {
-        return Ok(stays(why));
-    }
     let ends = [head.with(from), head.with(to)];
     let brought = taken_there(asking, at, head.store(), ends, &Otherwise::default(), false)?;
     Ok(match brought {
