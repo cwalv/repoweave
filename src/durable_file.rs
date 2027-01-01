@@ -490,9 +490,15 @@ fn replace_with(
 }
 
 pub(crate) fn rename_over(from: &Path, to: &Path) -> std::io::Result<()> {
+    outlasting_a_hold(|| std::fs::rename(from, to))
+}
+
+/// `deed`, tried again while it's refused as [`held_open`] says, for up to
+/// [`CLAIM_WAIT`].
+pub(crate) fn outlasting_a_hold<T>(deed: impl Fn() -> std::io::Result<T>) -> std::io::Result<T> {
     let deadline = std::time::Instant::now() + CLAIM_WAIT;
     loop {
-        match std::fs::rename(from, to) {
+        match deed() {
             Err(e) if held_open(&e) && std::time::Instant::now() < deadline => {
                 std::thread::sleep(CLAIM_POLL)
             }
@@ -1082,7 +1088,7 @@ impl Restage {
 /// Remove a lock file rwv created at `path` with [`create_new`]; one already
 /// gone is no error.
 pub(crate) fn remove_named(path: &Path) -> std::io::Result<()> {
-    match std::fs::remove_file(path) {
+    match outlasting_a_hold(|| std::fs::remove_file(path)) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     }

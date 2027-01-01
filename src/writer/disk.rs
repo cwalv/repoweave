@@ -154,7 +154,8 @@ pub(super) fn make_aside(_: &Numbered, dir: &Path, root: &Path) -> Result<ClaimF
 /// leaves, even with its claim alone, is taken for no edit of theirs. A comment
 /// says which weave it's of.
 fn hide(dir: &Path, root: &Path) -> std::io::Result<()> {
-    std::fs::write(dir.join(IGNORES), hides(root)?)
+    let hides = hides(root)?;
+    durable_file::outlasting_a_hold(|| std::fs::write(dir.join(IGNORES), &hides))
 }
 
 fn hides(root: &Path) -> std::io::Result<String> {
@@ -266,10 +267,10 @@ pub(super) fn take(_: &Numbered, at: &Path, aside: &Path) -> std::io::Result<()>
 
 /// Most files have their folder there already, made for one before them.
 fn move_aside(at: &Path, aside: &Path) -> std::io::Result<()> {
-    match std::fs::rename(at, aside) {
+    match durable_file::rename_over(at, aside) {
         Err(e) if e.kind() == ErrorKind::NotFound => {
             make_folder_of(aside)?;
-            std::fs::rename(at, aside)
+            durable_file::rename_over(at, aside)
         }
         moved => moved,
     }
@@ -441,7 +442,7 @@ fn write_own(at: &Path, text: &[u8]) -> std::io::Result<()> {
 }
 
 pub(super) fn write_copy(_: &Numbered, new: &Path, text: &[u8]) -> std::io::Result<()> {
-    std::fs::write(new, text)
+    durable_file::outlasting_a_hold(|| std::fs::write(new, text))
 }
 
 pub(super) fn lay_lock(_: &Numbered, laid: &Path, says: &[u8]) -> std::io::Result<()> {
@@ -486,7 +487,8 @@ fn copy_own(at: &Path, to: &Path) -> std::io::Result<()> {
         durable_file::remove_named(to)?;
     }
     std::fs::copy(at, to)?;
-    let copy = std::fs::OpenOptions::new().append(true).open(to)?;
+    let open = || std::fs::OpenOptions::new().append(true).open(to);
+    let copy = durable_file::outlasting_a_hold(open)?;
     copy.set_modified(at.metadata()?.modified()?)
 }
 
@@ -546,7 +548,7 @@ pub(super) fn is_clone(at: &Path) -> bool {
 /// Move what lies aside at `lies` to where it's deleted.
 pub(super) fn put_to_go(_: &Numbered, lies: &Path, going: &Path) -> std::io::Result<()> {
     make_folder_of(going)?;
-    std::fs::rename(lies, going)
+    durable_file::rename_over(lies, going)
 }
 
 /// Delete what was moved to `going`, and before it the `record` that a store has of it,
@@ -559,7 +561,7 @@ pub(super) fn delete_gone(
     for at in record.into_iter().chain([going]) {
         match at.symlink_metadata() {
             Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Ok(meta) if !meta.is_dir() => std::fs::remove_file(at)?,
+            Ok(meta) if !meta.is_dir() => durable_file::remove_named(at)?,
             _ => crate::workweave::delete_tree(at)?,
         }
     }
@@ -601,7 +603,7 @@ pub(super) fn clear(_: &Numbered, file: &Path) -> std::io::Result<()> {
 }
 
 pub(super) fn rename(_: &Numbered, file: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::rename(file, to)
+    durable_file::rename_over(file, to)
 }
 
 pub(super) fn make_folder(_: &Numbered, folder: &Path) -> std::io::Result<()> {
@@ -687,4 +689,64 @@ pub(super) fn claim_unless_held(_: &Numbered, file: &Path) -> Result<ClaimFile, 
 
 pub(super) fn release(_: &Numbered, claim: ClaimFile) -> std::io::Result<()> {
     claim.release()
+}
+
+#[cfg(test)]
+mod tests {
+    /// As scanners, indexers and editors' watchers hold one.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_for_a_moment_by_one_who_shares_reading_alone_is_waited_for() {
+        use super::*;
+        use crate::writer::effects::{Effects, Unwatched};
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 0x1;
+        const HOLD: std::time::Duration = std::time::Duration::from_millis(300);
+
+        type Deed<'d> = &'d dyn Fn(&Numbered, &Path, &Path) -> std::io::Result<()>;
+        let deeds: [(&str, Deed<'_>); 10] = [
+            ("take", &|by, at, to| take(by, at, to)),
+            ("take from a checkout", &|by, at, to| {
+                take_from(by, at, to, at.ancestors().nth(2).unwrap())
+            }),
+            ("take over what lies there", &|by, at, to| {
+                std::fs::write(to, "new")?;
+                take(by, to, at)
+            }),
+            ("rename", &|by, at, to| rename(by, at, to)),
+            ("put to go", &|by, at, to| put_to_go(by, at, to)),
+            ("put its folder to go", &|by, at, to| {
+                put_to_go(by, at.parent().unwrap(), to)
+            }),
+            ("delete", &|by, at, _| delete_gone(by, at, None)),
+            ("clear", &|by, at, _| clear(by, at)),
+            ("write again", &|by, at, _| write_copy(by, at, b"new")),
+            ("hide again", &|by, at, _| {
+                let dir = at.parent().unwrap();
+                fill_aside(by, dir, &dir.join("new"), dir)
+            }),
+        ];
+        let effects = Effects::new(&Unwatched);
+        let mut refused = Vec::new();
+        for (name, deed) in deeds {
+            let dir = crate::tempdir().unwrap();
+            let at = dir.path().join("in").join(IGNORES);
+            std::fs::create_dir(at.parent().unwrap()).unwrap();
+            std::fs::write(&at, "old").unwrap();
+            let holder = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ)
+                .open(&at)
+                .unwrap();
+            let done = std::thread::scope(|threads| {
+                threads.spawn(move || {
+                    std::thread::sleep(HOLD);
+                    drop(holder);
+                });
+                effects.make(name, |by| deed(by, &at, &dir.path().join("to")))
+            });
+            refused.extend(done.err().map(|e| format!("{name}: {e}")));
+        }
+        assert_eq!(refused, Vec::<String>::new());
+    }
 }
