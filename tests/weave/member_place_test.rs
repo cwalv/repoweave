@@ -796,6 +796,56 @@ fn a_place_killed_before_any_of_its_effects_is_ended_by_the_next_command() {
     }
 }
 
+/// The address that the first plan gives the clone is in `rwv.toml` and in the clone's
+/// own config, and nowhere else.
+#[test]
+fn a_user_name_and_a_password_in_the_address_are_in_no_object_that_rwv_writes() {
+    const SECRETS: [&str; 2] = ["made-up-user", "made-up-password"];
+    let tmp = common::tempdir().unwrap();
+    let (ws, url) = weave(tmp.path());
+    let project = ws.join(PROJECT);
+    let secret = format!(
+        "https://{}@git.example.test/acme/other.git",
+        SECRETS.join(":")
+    );
+    let file = project.join("rwv.toml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace(&url, &secret)).unwrap();
+    common::git_in(&project, &["commit", "-qam", "the address"]);
+
+    let out = place(&ws, OLD);
+
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert!(
+        stderr(&out).contains("added at the url"),
+        "{}",
+        stderr(&out)
+    );
+    let moved = common::under(&ws, "git.example.test/acme/other");
+    let remotes = common::git_in(&moved, &["remote", "-v"]);
+    assert!(remotes.contains(&secret), "{remotes}");
+    let holds_one = |text: &str| SECRETS.iter().any(|secret| text.contains(secret));
+    assert!(!holds_one(&cli::describe(&out)), "{}", cli::describe(&out));
+    let mut tells_of_it = 0;
+    for repo in [&project, &moved] {
+        let committed = common::git_in(repo, &["rev-list", "--objects", "--branches"]);
+        let all = [
+            "cat-file",
+            "--batch-all-objects",
+            "--batch-check=%(objectname)",
+        ];
+        for object in common::git_in(repo, &all).lines() {
+            if committed.contains(object) {
+                continue;
+            }
+            let text = common::git_in(repo, &["cat-file", "-p", object]);
+            assert!(!holds_one(&text), "{object} in {}:\n{text}", repo.display());
+            tells_of_it += usize::from(text.contains("git.example.test"));
+        }
+    }
+    assert!(tells_of_it > 0);
+}
+
 /// A crate that takes another by its path beside it is patched to the other as a
 /// member, though neither had its new place as the file was written.
 #[test]
