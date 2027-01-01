@@ -763,9 +763,10 @@ whole. A new file with the very bytes the branch brings is no longer in the way,
 for `rwv update` and `rwv pull`.
 
 A changed `Cargo.lock`, or another tool's lock file, no longer stops a switch, a pull or a
-`rwv workweave delete`. What stood there is kept in a restore point, the output names it with
-the line that brings it back, and on a switch or a pull the lock file of the commit it moves
-to comes. One that `rwv` wrote itself is written over as it is.
+`rwv workweave delete`, be it one you had before you turned the integration on, or a
+`go.work.sum`. What stood there is kept in a restore point, the output names it with the line
+that brings it back, and on a switch or a pull the lock file of the commit it moves to comes.
+One that `rwv` wrote itself is written over as it is.
 
 Where git fails at a move that nothing was in the way of, because a hook of yours refused it
 or a file's contents can't be fetched into a partial clone, `rwv` now says what git said. It
