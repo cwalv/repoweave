@@ -13,6 +13,8 @@ pub(super) mod tests {
     pub(in super::super) enum Of {
         Region,
         Excluded,
+        /// Any new file is as it was before this one.
+        LineThatComes,
         FileGitHasNot,
         EditedInCheckout,
         IgnoredInCheckout,
@@ -37,9 +39,10 @@ pub(super) mod tests {
     }
 
     impl Of {
-        pub(in super::super) const ALL: [Self; 5] = [
+        pub(in super::super) const ALL: [Self; 6] = [
             Self::Region,
             Self::Excluded,
+            Self::LineThatComes,
             Self::FileGitHasNot,
             Self::EditedInCheckout,
             Self::IgnoredInCheckout,
@@ -55,7 +58,7 @@ pub(super) mod tests {
                     template.has_git_track_the_notes();
                     add(template.manifest());
                 }
-                Self::Excluded => add(template.excluded("b")),
+                Self::Excluded | Self::LineThatComes => add(template.excluded("b")),
                 Self::FileGitHasNot => kept_out::tests::make(template),
                 Self::EditedInCheckout => drop(beside::tests::make(template)),
                 Self::IgnoredInCheckout => {
@@ -70,6 +73,7 @@ pub(super) mod tests {
             match self {
                 Self::Region => name_of(&[Kind::Ref, Kind::Region]),
                 Self::Excluded => name_of(&[Kind::Ref, Kind::Excluded]),
+                Self::LineThatComes => LINE_COMES.to_owned(),
                 Self::FileGitHasNot => KEPT_OUT.to_owned(),
                 Self::EditedInCheckout => BESIDE.to_owned(),
                 Self::IgnoredInCheckout => format!("{RESTORED}named"),
@@ -79,7 +83,7 @@ pub(super) mod tests {
         fn at(self, weave: &Weave) -> PathBuf {
             match self {
                 Self::Region => weave.manifest(),
-                Self::Excluded => weave.excluded("b"),
+                Self::Excluded | Self::LineThatComes => weave.excluded("b"),
                 Self::FileGitHasNot => weave.note("replaced.env"),
                 Self::EditedInCheckout => weave.dir.join("b/edited"),
                 Self::IgnoredInCheckout => weave.dir.join("b/comes"),

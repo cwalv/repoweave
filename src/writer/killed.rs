@@ -86,6 +86,7 @@ mod tests {
     const ROOT_GOES: &str = "a root goes";
     const RECORDS_WITH_MORE: &str = "records with more in them";
     const KEPT_OUT: &str = "kept out";
+    const LINE_COMES: &str = "a line comes";
     const INDEX_ALONE: &str = "index alone";
     const FILE_ALONE: &str = "file alone";
     const LONE: &str = "lone";
@@ -405,6 +406,12 @@ mod tests {
         }
         if name == RECORDS_WITH_MORE {
             return weave.plan(|draft| records::tests::with_more_go(weave, draft));
+        }
+        if name == LINE_COMES {
+            return weave.plan(|draft| {
+                draft.excludes(weave.line("b", "made/"), true);
+                draft.moves(weave.branch("b", "back"), Some(weave.commit("b", "one")));
+            });
         }
         if name == KEPT_OUT {
             return weave.plan(|draft| kept_out::tests::writes(weave, draft));
