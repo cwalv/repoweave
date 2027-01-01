@@ -88,7 +88,7 @@ impl OfPath {
     pub(super) fn line_back(&self) -> Option<String> {
         let does = match &self.sides[0] {
             _ if !self.was_committed => return None,
-            Some(_) => "restore --source=HEAD --staged --worktree",
+            Some(_) => "restore --source=HEAD",
             None => "clean -f -x",
         };
         let dir = command_word(&self.at.checkout.0);
