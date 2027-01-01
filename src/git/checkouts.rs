@@ -93,10 +93,7 @@ impl ReadsCheckouts for GitVcs {
         if paths.is_empty() || !is_sparse(&at.0, &topology::of(&at.0)?.git_dir)? {
             return Ok(BTreeSet::new());
         }
-        let args = ["sparse-checkout", "check-rules", "-z"];
-        let inside = git(&args, &at.0, &listed(paths.iter()))?;
-        let inside: BTreeSet<_> = inside.split(|b| *b == 0).map(TreePath::of_bytes).collect();
-        Ok(paths.difference(&inside).cloned().collect())
+        outside_the_rules(&at.0, paths)
     }
 
     fn why_left_out(&self, at: &CheckoutAt, path: &TreePath, by_rule: bool) -> String {
@@ -545,12 +542,7 @@ impl WritesCheckouts for GitVcs {
         let left_out = paths
             .iter()
             .filter(|(_, side)| matches!(side, Place::LeftOut(_)));
-        let left_out = listed(left_out.map(|(path, _)| path));
-        if !left_out.is_empty() {
-            let args = ["update-index", "--skip-worktree", "-z", "--stdin"];
-            in_index(&args, &at.0, &left_out, index)?;
-        }
-        Ok(())
+        mark_left_out(&at.0, left_out.map(|(path, _)| path), index)
     }
 
     fn refresh(&self, _: &Numbered, at: &CheckoutAt, index: &Path) -> Result<(), VcsError> {
@@ -619,13 +611,37 @@ fn names_a_promise(config: &str) -> bool {
 
 /// Whether the checkout at `dir`, whose own folder of git's is `git_dir`, leaves
 /// files out. Git goes by a file it writes there, and leaves none out without it.
-fn is_sparse(dir: &Path, git_dir: &Path) -> Result<bool, VcsError> {
+pub(super) fn is_sparse(dir: &Path, git_dir: &Path) -> Result<bool, VcsError> {
     if !git_dir.join("info").join("sparse-checkout").exists() {
         return Ok(false);
     }
     let sparse = "core.sparseCheckout";
     let args = ["config", "--type=bool", "--default=false", "--get", sparse];
     Ok(git(&args, dir, &[])?.trim_ascii() == b"true")
+}
+
+/// Those of `paths` that the rules of the sparse checkout at `dir` leave out.
+pub(super) fn outside_the_rules(
+    dir: &Path,
+    paths: &BTreeSet<TreePath>,
+) -> Result<BTreeSet<TreePath>, VcsError> {
+    let args = ["sparse-checkout", "check-rules", "-z"];
+    let inside = git(&args, dir, &listed(paths.iter()))?;
+    let inside: BTreeSet<_> = inside.split(|b| *b == 0).map(TreePath::of_bytes).collect();
+    Ok(paths.difference(&inside).cloned().collect())
+}
+
+pub(super) fn mark_left_out<'p>(
+    dir: &Path,
+    paths: impl Iterator<Item = &'p TreePath>,
+    index: &Path,
+) -> Result<(), VcsError> {
+    let paths = listed(paths);
+    if !paths.is_empty() {
+        let args = ["update-index", "--skip-worktree", "-z", "--stdin"];
+        in_index(&args, dir, &paths, index)?;
+    }
+    Ok(())
 }
 
 /// What an index has of a path. `entry` is `None` where it is in conflict, or

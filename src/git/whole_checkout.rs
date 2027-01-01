@@ -2,7 +2,7 @@
 //! and stays locked until it's led to its place.
 
 use super::argv::{Argv, GitArg};
-use super::checkouts::{entries_in, Noted};
+use super::checkouts::{entries_in, is_sparse, mark_left_out, outside_the_rules, Noted};
 use super::{git_command, ref_writes, FileMode, GitVcs, IndexEntry, UNWRITTEN_REGISTRATION_WAIT};
 use crate::share::{self, FilePlacement, Filesystem, Other};
 use crate::tree_path::TreePath;
@@ -57,15 +57,22 @@ fn lacked_bit(
 }
 
 /// Have all files of its HEAD in `lies` with that `bit`, those that `placer` can place
-/// by it. None is where a name isn't text: git writes all of them then.
+/// by it, but for what the rules that git gave its `record` leave out. None is where a
+/// name isn't text: git writes all of them then.
 fn write_files(
     lies: &Path,
+    record: &Path,
     placer: &mut dyn Placer,
     bit: WriteBit,
     gives: &GivesBit<'_>,
 ) -> Result<Option<Placed>, VcsError> {
     GitVcs::run(["read-tree", "HEAD"], lies)?;
-    let entries = entries_in(lies, None)?;
+    let mut entries = entries_in(lies, None)?;
+    if is_sparse(lies, record)? {
+        let left_out = outside_the_rules(lies, &entries.keys().cloned().collect())?;
+        mark_left_out(lies, left_out.iter(), &record.join("index"))?;
+        entries.retain(|path, _| !left_out.contains(path));
+    }
     let as_text = |(path, noted): (&TreePath, &Noted)| {
         let entry = noted.entry.as_ref()?;
         Some(IndexEntry {
@@ -159,9 +166,9 @@ impl WritesWholeCheckouts for GitVcs {
         let others = others_of(&store.0);
         let mut placer = share::placer(self, others, lies, commit, role_of(bit), &Filesystem);
         let gives = |file: &Path| set_write_bit(by, file, bit);
-        let placed = write_files(lies, &mut placer, bit, &gives)?;
         let record = self.record_of(lies)?;
         let record = record.ok_or_else(|| VcsError::unreadable(lies, "it has no record"))?;
+        let placed = write_files(lies, &record, &mut placer, bit, &gives)?;
         // No sooner on the disk than the rest that is laid.
         let (note, text) = crate::settle::as_settled(&record, commit, role_of(bit));
         note.lay(&text)
@@ -278,10 +285,10 @@ mod tests {
         let folder = lies.to_str().unwrap();
         let add = ["worktree", "add", "-q", "--detach", "--no-checkout", folder];
         git(&clone, &add);
-        let placed = write_files(&lies, &mut FromOneThatIsEdited, WriteBit::Writable, &|_| {
-            Ok(())
-        })
-        .unwrap();
+        let record = GitVcs.record_of(&lies).unwrap().unwrap();
+        let placer = &mut FromOneThatIsEdited;
+        let placed = write_files(&lies, &record, placer, WriteBit::Writable, &|_| Ok(()));
+        let placed = placed.unwrap();
         let (kept, written) = placed.map(|placed| (placed.kept, placed.written)).unwrap();
         assert_eq!((kept, written), (vec!["same".to_owned()], 1));
         let text = std::fs::read_to_string(lies.join("edited")).unwrap();
