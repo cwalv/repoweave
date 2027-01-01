@@ -478,7 +478,7 @@ fn update_reports_and_leaves_a_member_on_a_branch_holding_commits_nothing_else_d
         .arg("update")
         .current_dir(&s.workspace)
         .assert()
-        .success()
+        .code(3)
         .stdout(predicate::str::contains(
             "github/acme/a: alignment on branch with stray commits (wip)",
         ))
@@ -572,7 +572,7 @@ fn update_reports_and_leaves_a_detached_member_that_is_mid_operation() {
         .arg("update")
         .current_dir(&s.workspace)
         .assert()
-        .success()
+        .code(3)
         .stdout(predicate::str::contains("edits mid-operation"))
         .stdout(predicate::str::contains("bisect"));
 

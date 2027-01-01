@@ -392,7 +392,12 @@ impl Moves<'_> {
         for (((path, _), _), one) in entries.into_iter().zip(each) {
             let one = match one {
                 Err(why) if self.leaves_behind => {
-                    came.stay.push(Stay::of(path, &why));
+                    let stay = Stay::of(path, &why);
+                    came.stay
+                        .push(match self.ctx.active_path().join(path.as_path()).exists() {
+                            true => stay,
+                            false => stay.has_none(),
+                        });
                     continue;
                 }
                 one => one?,
@@ -476,6 +481,17 @@ impl Moves<'_> {
             one.is = Is::Staying(Stay::of(path, &why.into()));
             return Ok(one);
         }
+        let on = views.on(vcs, &dir)?;
+        let views = match on.commit().is_some() || !self.leaves_behind {
+            true => views,
+            // No plan leads away from a branch without a commit, on which a clone stands
+            // that an earlier release was killed in.
+            false => {
+                let plan = aligner.plan(&views, &member, lock)?;
+                aligner.apply(&views, &member, &plan, path)?;
+                Views::new()
+            }
+        };
         let plan = |member: &Member<'_>| aligner.plan(&views, member, lock);
         let mut stands = Stands::planned(&views, (path, entry), dir, plan)?;
         one.lacks = lacked(&stands.plan.pin);

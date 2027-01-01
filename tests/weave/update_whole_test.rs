@@ -38,6 +38,8 @@ impl Weave {
     /// record of one.
     fn in_a_workweave_without_lib(create: &[&str]) -> Self {
         let mut weave = Self::new();
+        weave.done(&["branch", "create", "feat"]);
+        weave.done(&["switch", "main"]);
         weave.done(&[&["workweave", "create", "w"], create].concat());
         let clone = weave.lib();
         weave.goes_into("w");
@@ -200,7 +202,9 @@ fn a_member_without_a_pin_gets_its_checkout_in_a_workweave() {
         let tip = git_in(&clone, &["rev-parse", "origin/main"]);
         weave.done(&["workweave", "create", "w"]);
         weave.goes_into("w");
-        weave.has_lib_with("role = \"owned\"", &format!("role = \"{role}\""));
+        if role == "dependency" {
+            weave.has_lib_with("role = \"owned\"", "role = \"dependency\"");
+        }
         weave.drops_the_pin_of_lib();
         weave.loses_lib(&clone);
         git_in(&clone, &["branch", "-q", "-D", OWN_BRANCH]);

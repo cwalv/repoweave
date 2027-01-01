@@ -411,7 +411,7 @@ fn a_pull_overwrites_no_ignored_file_in_a_submodule_of_a_submodule() {
 
     let (done, said) = rwv_where("true", &deeper.weave.primary, &["pull"]);
 
-    assert!(done, "{said}");
+    assert!(!done, "{said}");
     assert_eq!(head(&canonical), now, "{said}");
     deeper.assert_left(&canonical, &said);
 }

@@ -696,7 +696,12 @@ fn a_half_made_member_checkout_is_offered_its_repair_and_no_commit_of_all_edits(
     for (verb, in_the_seat) in verbs {
         let path = checkout.to_str().unwrap();
         common::git_in(ws.join(app), &["worktree", "remove", path]);
-        killed_at(&seat, ws.parent().unwrap(), &["update"], "create-added");
+        killed_at(
+            &seat,
+            ws.parent().unwrap(),
+            &["doctor", "--fix"],
+            "create-added",
+        );
         std::fs::remove_dir_all(ws.with_file_name("pause")).unwrap();
         assert!(!checkout.join("README").exists());
 

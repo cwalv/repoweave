@@ -977,7 +977,7 @@ fn a_hand_made_branch_in_the_pre_flat_shape_renamed_away_lets_the_create_run() {
 /// workweave's branch, refuses the same way when that member holds a branch
 /// in the pre-flat shape.
 #[test]
-fn a_branch_in_the_pre_flat_shape_refuses_an_update_placing_a_member() {
+fn a_branch_in_the_pre_flat_shape_leaves_its_member_without_a_checkout_and_is_named() {
     let tmp = common::tempdir().unwrap();
     let ws = make_workspace(tmp.path(), "web-app");
     rwv()
@@ -1027,6 +1027,12 @@ fn a_branch_in_the_pre_flat_shape_refuses_an_update_placing_a_member() {
         .current_dir(&ww_dir)
         .output()
         .unwrap();
-    let stderr = common::cli::refused(&out, RefusalKind::Unmigrated);
-    assert!(stderr.contains("unmigrated below-floor"), "{stderr}");
+    let said = common::cli::describe(&out);
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    assert!(
+        said.contains("left without a checkout: github/org/lib"),
+        "{said}"
+    );
+    assert!(said.contains("unmigrated below-floor"), "{said}");
+    assert!(said.contains("rwv explain unmigrated"), "{said}");
 }
