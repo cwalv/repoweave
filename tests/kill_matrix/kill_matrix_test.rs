@@ -3942,10 +3942,10 @@ pub(super) const POINTS: &[Row] = &[
     },
     Row {
         point: "scratch-taken",
-        cells: &[("sync_taken_landed", Start), ("sync_linear_dropping", Start), ("land_linear_leaving_a_child", Start), ("sync_left_child_carrying", Start), ("member_remove_deleting", Start), ("land_linear", Start), ("sync_linear", Start), ("doctor_merge_edited_drift", Start), ("doctor_set_aside_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_the_project", Start), ("update_remote_merge_upstream_as_refs", Start), ("sync_linear_carrying_its_own", Start), ("doctor_migrate", Start), ("land_adding_a_member", Start)],
+        cells: &[("sync_taken_landed", Start), ("sync_linear_dropping", Start), ("land_linear_leaving_a_child", Start), ("sync_left_child_carrying", Start), ("member_remove_deleting", Start), ("land_linear", Start), ("sync_linear", Start), ("doctor_merge_edited_drift", Start), ("doctor_set_aside_edited_drift", Start), ("land_following_a_declared_branch", Start), ("sync_resetting_the_project", Start), ("sync_linear_carrying_its_own", Start), ("doctor_migrate", Start), ("land_adding_a_member", Start)],
         same_as: &["land_taken_own", "land_for_one_run", "land_linear_as_refs", "land_linear_carrying", "land_linear_in_place", "land_linear_in_place_drifted", "land_linear_manifest_stop", "land_linear_own_stop", "land_linear_retiring", "land_linear_waiting", "sync_linear_carrying", "sync_linear_following", "sync_linear_manifest_stop", "sync_linear_own_stop"],
         timing_dependent: false,
-        elsewhere: "every verb that rebases or merges takes a scratch checkout; one shape of each verb and history stands for the rest.",
+        elsewhere: "every verb that rebases or merges in a checkout takes a scratch one; one shape of each verb and history stands for the rest.",
     },
     Row {
         point: "sync-member-followed",

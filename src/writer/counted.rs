@@ -297,7 +297,7 @@ mod tests {
         let of = |what: &str| gits.iter().filter(|(doing, _)| doing == what).count();
         assert_eq!(
             (of("write pins"), of("make a commit")),
-            (5, 2 * 4),
+            (5, 2 * 2),
             "{gits:#?}"
         );
     }
