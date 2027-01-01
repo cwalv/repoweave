@@ -206,6 +206,10 @@ pub(super) fn write(dir: &Path, file: &str, text: &str) {
     std::fs::write(dir.join(file), text).unwrap();
 }
 
+fn ignores_the_new_file(dir: &Path) {
+    write(&dir.join(".git").join("info"), "exclude", "new.txt\n");
+}
+
 /// Whether `text` is in an object or a file of the store at `dir`.
 fn holds(dir: &Path, text: &str) -> bool {
     let has = |bytes: &[u8]| bytes.windows(text.len()).any(|at| at == text.as_bytes());
@@ -311,7 +315,7 @@ fn a_create_leaves_every_edit_as_it_stands() {
 fn an_ignored_file_in_a_members_way_refuses_the_whole_create_and_is_put_in_no_store() {
     let weave = Weave::behind();
     let lib = weave.lib();
-    write(&lib.join(".git").join("info"), "exclude", "new.txt\n");
+    ignores_the_new_file(&lib);
     write(&lib, "new.txt", OWN);
 
     let out = weave.run(&["branch", "create", "feat"]);
@@ -325,33 +329,68 @@ fn an_ignored_file_in_a_members_way_refuses_the_whole_create_and_is_put_in_no_st
 }
 
 #[test]
-fn an_untracked_file_with_the_text_that_a_member_comes_to_is_in_nobodys_way() {
-    let weave = Weave::behind();
-    write(&weave.lib(), "new.txt", "brought\n");
+fn a_file_with_the_text_that_a_member_comes_to_is_in_nobodys_way() {
+    for ignored in [false, true] {
+        let weave = Weave::behind();
+        let lib = weave.lib();
+        write(&lib, "new.txt", "brought\n");
+        if ignored {
+            ignores_the_new_file(&lib);
+        }
 
-    let said = weave.done(&["branch", "create", "feat"]);
+        let said = weave.done(&["branch", "create", "feat"]);
 
-    assert_eq!(weave.has_feat(), [true; 4], "{said}");
-    assert_eq!(
-        git_in(weave.lib(), &["status", "--porcelain"]),
-        "",
-        "{said}"
-    );
+        assert_eq!(weave.has_feat(), [true; 4], "{said}");
+        assert_eq!(git_in(&lib, &["status", "--porcelain"]), "", "{said}");
+        assert_eq!(common::read_normalized(lib.join("new.txt")), "brought\n");
+    }
+}
+
+#[test]
+fn a_file_with_the_text_that_a_set_mode_brings_a_member_to_is_in_nobodys_way() {
+    for ignored in [false, true] {
+        let weave = Weave::new();
+        let lib = weave.lib();
+        write(&lib, "new.txt", "brought\n");
+        git_in(&lib, &["add", "-A"]);
+        git_in(&lib, &["commit", "-qm", "a new file"]);
+        weave.done(&["lock", "--commit"]);
+        weave.done(&["branch", "create", "feat"]);
+        git_in(&lib, &["reset", "-q", "--hard", "HEAD~1"]);
+        write(&lib, "new.txt", "brought\n");
+        if ignored {
+            ignores_the_new_file(&lib);
+        }
+
+        let said = weave.done(&["branch", "set-mode", "feat", "declared"]);
+
+        assert_eq!(weave.on(), ["feat", "main", "main"], "{said}");
+        assert_eq!(git_in(&lib, &["status", "--porcelain"]), "", "{said}");
+        assert_eq!(common::read_normalized(lib.join("new.txt")), "brought\n");
+    }
 }
 
 #[test]
 fn a_text_saved_over_a_members_file_that_makes_room_refuses_the_create_and_stays() {
-    let weave = Weave::behind();
-    let lib = weave.lib();
-    write(&lib, "new.txt", "brought\n");
+    for ignored in [false, true] {
+        let weave = Weave::behind();
+        let lib = weave.lib();
+        write(&lib, "new.txt", "brought\n");
+        if ignored {
+            ignores_the_new_file(&lib);
+        }
 
-    let args = ["branch", "create", "feat"];
-    let out = weave.keeps_what_is_saved_once_judged((&lib, "new.txt"), &args);
+        let args = ["branch", "create", "feat"];
+        let out = weave.keeps_what_is_saved_once_judged((&lib, "new.txt"), &args);
 
-    let said = describe(&out);
-    assert_eq!(out.status.code(), Some(1), "{said}");
-    assert!(said.contains("new.txt"), "{said}");
-    weave.made_nothing(&said);
+        let said = describe(&out);
+        assert_eq!(out.status.code(), Some(1), "{said}");
+        assert!(said.contains("new.txt"), "{said}");
+        weave.made_nothing(&said);
+        if ignored {
+            assert!(!holds(&lib, OWN) && !holds(&weave.project(), OWN));
+        }
+    }
 }
 
 #[test]

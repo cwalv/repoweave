@@ -126,15 +126,41 @@ fn a_switch_moves_nothing_where_a_file_of_a_persons_is_in_a_members_way() {
 
 #[test]
 fn a_switch_goes_through_over_a_new_file_with_the_very_bytes_it_brings() {
-    let weave = Weave::with_a_branch();
-    let lib = weave.lib();
-    write(&lib, "new.txt", BROUGHT);
+    for ignored in [false, true] {
+        let weave = Weave::with_a_branch();
+        let lib = weave.lib();
+        write(&lib, "new.txt", BROUGHT);
+        if ignored {
+            ignore_the_new_file(&lib);
+        }
 
-    weave.done(&["switch", "feat"]);
+        weave.done(&["switch", "feat"]);
 
-    assert_eq!(branch(&lib), "feat");
-    assert_eq!(git_in(&lib, &["status", "--porcelain"]), "");
-    assert_eq!(read(&lib, "new.txt"), BROUGHT);
+        assert_eq!(branch(&lib), "feat");
+        assert_eq!(git_in(&lib, &["status", "--porcelain"]), "");
+        assert_eq!(read(&lib, "new.txt"), BROUGHT);
+    }
+}
+
+#[test]
+fn a_switch_goes_through_over_a_projects_file_with_the_very_bytes_it_brings() {
+    for ignored in [false, true] {
+        let weave = Weave::new();
+        let project = weave.project();
+        weave.done(&["branch", "create", "feat"]);
+        commit_the_new_file(&project);
+        weave.done(&["switch", "main"]);
+        write(&project, "new.txt", BROUGHT);
+        if ignored {
+            ignore_the_new_file(&project);
+        }
+
+        weave.done(&["switch", "feat"]);
+
+        assert_eq!(branch(&project), "feat");
+        assert_eq!(git_in(&project, &["status", "--porcelain"]), "");
+        assert_eq!(read(&project, "new.txt"), BROUGHT);
+    }
 }
 
 #[test]
