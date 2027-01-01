@@ -361,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn what_stood_on_the_other_side_already_is_named_in_the_plan() {
+    fn what_stood_on_the_other_side_already_is_no_part_of_what_the_plan_leaves() {
         let (_dir, weave) = made();
         let (c, _) = with_files(&weave);
         write(&weave, &weave.writer(), &to(&weave, ReadOnly));
@@ -369,12 +369,7 @@ mod tests {
         git(&c, &["add", "new"]);
         git(&c, &["commit", "-qm", "new"]);
         let plan = to(&weave, ReadOnly).to_string();
-        assert!(
-        plan.contains(
-            "3 of its files stood read-only before, and a way back has them writable too: f, plain"
-        ),
-        "{plan}"
-    );
+        assert!(!plan.contains("stood read-only before"), "{plan}");
     }
 
     /// The clone's own move to a commit that changes, makes and takes away files,
