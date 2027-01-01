@@ -207,7 +207,8 @@ mod tests {
     fn a_server_that_runs_in_its_output_holds_no_checkout_no_clone_and_no_declared_folder() {
         for goes in WITH_OUTPUT {
             let (_dir, weave) = ready(goes);
-            let writes = "n=0; while [ $n -lt 20000 ] && : > out-$n; do n=$((n+1)); done";
+            let writes =
+                "n=0; while [ $n -lt 6000 ] && : > out-$n; do n=$((n+1)); sleep 0.005; done";
             let mut server = crate::test_env::command("sh");
             server
                 .args(["-c", writes])
