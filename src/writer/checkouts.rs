@@ -12,6 +12,7 @@ use super::effects::Makes;
 use super::gits_file::GitsFile;
 use super::{disk, Laid, Run, Stands};
 use crate::parallel;
+use crate::path_spelling::{command_word, shell_word};
 use crate::plan::OfCheckout;
 use crate::tree_path::{NoSuchName, TreePath};
 use crate::vcs::{Files, Paths, Place, VcsError, WriteBit};
@@ -80,6 +81,20 @@ impl OfPath {
             None => "nothing".to_owned(),
         };
         (told(from), told(to))
+    }
+
+    /// What git is given to have here again what the commit has that the checkout came
+    /// from, be it nothing.
+    pub(super) fn line_back(&self) -> Option<String> {
+        let does = match &self.sides[0] {
+            _ if !self.was_committed => return None,
+            Some(_) => "restore --source=HEAD --staged --worktree",
+            None => "clean -f -x",
+        };
+        let dir = command_word(&self.at.checkout.0);
+        let path = self.at.path.to_string();
+        let path = shell_word(&path);
+        Some(format!("git -C {dir} --literal-pathspecs {does} -- {path}"))
     }
 
     pub(super) fn swap(&self, id: &str) -> Swap<'_, Seen> {
@@ -1711,6 +1726,76 @@ mod tests {
         assert!(ended.why[0].contains("again"), "{ended:?}");
         assert_eq!(weave.sides_of(plan.changes()), [Side::From]);
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
+    /// Of four files one is new, and ignored, one changed, one lies aside just then, and
+    /// one is not come to yet.
+    #[cfg(unix)]
+    #[test]
+    fn what_could_not_be_put_back_is_told_as_rwvs_with_the_line_that_brings_the_older_back() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, weave) = made();
+        let old: [(&str, &[u8]); 4] = [
+            (".gitignore", b"a*\n"),
+            ("in/b [it's] changed", b"old\n"),
+            ("in/c half", b"old\n"),
+            ("in/d", b"old\n"),
+        ];
+        let (at, to) = between(&weave, &old, |b| {
+            write(b, &[("in/a new", b"new\n")]);
+            for (path, _) in &old[1..] {
+                write(b, &[(path, b"new\n")]);
+            }
+            git(b, &["add", "-A", "-f"]);
+        });
+        let before = everything(&at.0);
+        let Planned::Plan(plan) = plan_to(&weave, &at, &to) else {
+            panic!("no plan");
+        };
+        let folder = at.0.join("in");
+        let may = |mode| {
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let puts = Cell::new(0);
+        let watch = Before(|_, what: &str| {
+            puts.set(puts.get() + usize::from(what == "put it in its place"));
+            if puts.get() == 3 {
+                may(0o555);
+            }
+        });
+        let went = weave.watched(&watch).write(&plan, &weave.typed("write"));
+        let closed = std::fs::write(folder.join("probe"), "").is_err();
+        may(0o755);
+        if !closed {
+            return crate::report_skip("this user writes in every folder");
+        }
+        let why = went.this.unwrap_err();
+        assert!(matches!(why, NotWritten::WentBack(_)), "{why}");
+        assert!(weave.entry_files().is_empty());
+        assert_ne!(everything(&at.0), before);
+
+        let why = why.to_string();
+        let each: Vec<&str> = why.split("left: ").skip(1).collect();
+        let whose = [
+            "is rwv's, not yours. Once nothing is in the way there, this removes it",
+            "is rwv's, not yours. Once nothing is in the way there, this brings back",
+            "nothing stands there now. Once nothing is in the way there, this brings back",
+        ];
+        assert_eq!(each.len(), whose.len(), "{why}");
+        for (said, whose) in each.iter().zip(whose) {
+            assert!(said.contains(whose), "{why}");
+            let line = said.split('`').nth(1).unwrap();
+            let typed = crate::test_env::command("sh").args(["-c", line]).output();
+            let typed = typed.unwrap();
+            assert!(typed.status.success(), "{line}: {typed:?}");
+        }
+        let files = |all: BTreeMap<PathBuf, Vec<u8>>| all.into_keys().collect::<Vec<_>>();
+        assert_eq!(files(everything(&at.0)), files(before));
+        assert_eq!(status(&at.0), "");
+        for (path, text) in old {
+            assert_eq!(std::fs::read(at.0.join(path)).unwrap(), text, "{path}");
+        }
+        brought(&weave, &at, &to);
     }
 
     /// In a folder of a person's, whichever way the run goes from there.

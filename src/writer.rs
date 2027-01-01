@@ -2379,7 +2379,10 @@ impl Run<'_, '_> {
                 let waits = waiting(&steps.files, &id, false, false);
                 for (n, piece) in &steps.files {
                     let back = self.change(piece, &id, false, waits.contains(n));
-                    told[*n] = back.map_or_else(Became::Left, |()| Became::Written);
+                    told[*n] = match back {
+                        Ok(()) => Became::Written,
+                        Err(why) => Became::Left(self.not_put_back(piece, &id, why)),
+                    };
                 }
                 self.take_parts_back(&id, &steps.parts, told);
                 self.settle_since(steps.since, &doing.entry, told);
@@ -2588,11 +2591,42 @@ impl Run<'_, '_> {
         for whole in Whole::all(&parts, id) {
             match self.bring_parts(&whole, id, Way::Back, true) {
                 Ok(each) => each.into_iter().for_each(|(n, became)| told[n] = became),
-                Err(why) => whole
-                    .changes()
-                    .for_each(|n| told[n] = Became::Left(why.clone())),
+                Err(why) => whole.each().for_each(|(n, it)| {
+                    let piece = Piece::Part(it.clone());
+                    told[n] = Became::Left(self.not_put_back(&piece, id, why.clone()));
+                }),
             }
         }
+    }
+
+    /// `why`, with whose text stands there where it's the run's own, which the next
+    /// command takes for an edit, and with what brings the older one back.
+    fn not_put_back(&self, piece: &Piece, id: &str, why: String) -> String {
+        let (stands, line) = match piece {
+            Piece::File(it) => (swap(it, id).stands(), None),
+            Piece::Path(it) => (it.swap(id).stands(), it.line_back()),
+            Piece::Part(it) => (self.part_stands(it, id), None),
+            _ => return why,
+        };
+        let whose = match stands {
+            Ok(Stands::To { ours: true }) => "what stands there is rwv's, not yours",
+            Ok(Stands::Between) => "nothing stands there now",
+            _ => return why,
+        };
+        let (before, _) = piece.sides();
+        let none_stood = before == "nothing";
+        let back = match line {
+            Some(line) => {
+                let does = match none_stood {
+                    true => "removes it",
+                    false => "brings back what stood before",
+                };
+                format!(". Once nothing is in the way there, this {does}: `{line}`")
+            }
+            None if none_stood || matches!(piece, Piece::Part(_)) => format!(" (before: {before})"),
+            None => String::new(),
+        };
+        format!("{why}; {whose}{back}")
     }
 
     /// Somebody may have cleaned away what a killed run had laid. The entry has
@@ -3612,6 +3646,8 @@ mod tests {
         for said in [&ended.id, &store.to_string(), &"left: ".to_owned()] {
             assert!(why.to_string().contains(said), "{why}");
         }
+        let whose = "; what stands there is rwv's, not yours";
+        assert!(why.to_string().contains(whose), "{why}");
         let kept = weave.writer().ended(store).unwrap();
         let kept = kept[0].as_ref().unwrap();
         assert_eq!(kept.id(), ended.id);

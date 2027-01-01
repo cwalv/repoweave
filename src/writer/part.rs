@@ -75,6 +75,10 @@ impl<'c> Whole<'c> {
         self.parts.iter().map(|(n, _)| *n)
     }
 
+    pub(super) fn each(&self) -> impl Iterator<Item = (usize, &'c OfPart)> + '_ {
+        self.parts.iter().copied()
+    }
+
     pub(super) fn aside(&self, id: &str) -> Aside {
         Aside::beside(&self.at, id)
     }
