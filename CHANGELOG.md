@@ -1198,6 +1198,13 @@ stays, is named, and the command ends with status 3. `rwv lock --commit` after s
 by hand committed `Cargo.toml` without `rwv`'s part and left the part in your file; it takes
 it out there too, and the lock file with it.
 
+### Fixed: turning `static-files` on leaves your edit of a listed file to you
+
+With an edit of `CLAUDE.md` you hadn't committed, and `CLAUDE.md` in the `files` of
+`static-files`, `rwv integration set-enabled static-files true` committed that edit under its
+own message, and a deletion likewise. It stays uncommitted now, or marked for commit where
+you had marked it, and is named.
+
 ### Fixed: a line of yours inside `rwv`'s part of a file stays
 
 A path you put into the marked `members` of `Cargo.toml`, or any other change inside the
