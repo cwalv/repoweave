@@ -1014,7 +1014,7 @@ const RELEASE: &[&str] = &[
     "migrate --vary lryxid --kills 6 --edits 0 --concurrent",
     "migrate --vary hxidp --kills 5 --edits 1 --concurrent",
     "migrate --vary mhyxd --nameless --kills 2 --edits 1 --concurrent --max-states 60000000",
-    "migrate --vary h --kills 0 --edits 0 --mut-list-order --expect SPURIOUS-REFUSAL",
+    "migrate --vary hl --kills 0 --edits 0 --mut-list-order --expect SPURIOUS-REFUSAL",
     "migrate --kills 1 --edits 0 --mut-old-file-first --expect RECOVERY-FAILS",
     "migrate --vary p --kills 0 --edits 0 --mut-floor-per-arm --expect WRONG-WRITE",
     "migrate --vary h --kills 0 --edits 0 --mut-held-written --expect WRONG-WRITE",
