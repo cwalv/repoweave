@@ -68,6 +68,8 @@ Or end it with everything where it stands, giving up what it was still to write:
 
 The proper end comes first: a release that can read the record ends it properly, which carries it on or takes it back. The second line is there only where one can; where the record is of a later version it says to upgrade. Where not even the start of the record can be read, there is no such line, and the first says that nobody can tell what the run was at.
 
+A record, a file or a folder that can't be read for the moment is told as that, with the system's error. Give back the right to read it, or wait for the program that holds it: the next command that writes there then ends the run by itself.
+
 ```bash
 rwv -C <weave> doctor --end-where-it-stands <id>
 ```

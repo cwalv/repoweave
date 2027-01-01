@@ -336,7 +336,7 @@ impl Run<'_, '_> {
                 }
                 Ok(Stands::Theirs(why)) => (why, InTheWay::Theirs),
                 Ok(Stands::OutOfReach(why)) => (why, InTheWay::OutOfReach),
-                Err(why) => (why, InTheWay::Unread),
+                Ok(Stands::Unread(why)) | Err(why) => (why, InTheWay::Unread),
             };
             let (from, to) = piece.sides();
             let why = match self.taken_to(piece, entry.id()) {
@@ -432,6 +432,13 @@ pub(super) fn write_way_on(f: &mut impl fmt::Write, told: &[Told]) -> fmt::Resul
         writeln!(
             f,
             "Once that is out of the way, the next rwv command that writes here carries it on."
+        )?;
+    }
+    if blocked.iter().all(|(_, b)| b.by == InTheWay::Nothing) {
+        writeln!(
+            f,
+            "Once that is out of the way, the next rwv command that writes here ends the run by \
+             itself."
         )?;
     }
     let unread = blocked.iter().filter(|(_, b)| b.by == InTheWay::Unread);

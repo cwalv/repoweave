@@ -2065,8 +2065,8 @@ holds that no branch reaches as a restore point before dropping it.
 
 **Warning. Report-only.** A file in `.rwv-entries`, the record of a command that
 writes and was cut short, that this rwv does not read whole: a field it does
-not know, a kind of change another release wrote, or bytes that are not
-a record. While it stands, every command that writes in the stores it names
+not know, a kind of change another release wrote, bytes that are not
+a record, or a file that can't be opened. While it stands, every command that writes in the stores it names
 refuses, since nobody can tell what the run held; where not even its head can be read, every
 command that writes in the weave does. Commands that only read name it.
 
@@ -2077,7 +2077,9 @@ and `error`.
 properly where there is one (upgrade, where the record is of a later
 version). Then it prints the line that gives that up,
 `rwv -C <weave> doctor --end-where-it-stands <id>`, which ends it with everything where it
-stands; where nobody can tell what the run was, that is the only line. Nothing is written or removed but the entry; the output says what it
+stands; where nobody can tell what the run was, that is the only line. A file that
+can't be opened is named with the system's error: once it opens again, the next
+command that writes here ends the run by itself. Nothing is written or removed but the entry; the output says what it
 could and could not tell of the run, and where its text is kept. See
 [Release a hold nothing can end](../how-to/release-a-hold-nothing-can-end.md).
 

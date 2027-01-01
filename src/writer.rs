@@ -313,6 +313,8 @@ enum Stands {
     /// Nothing stands there, for this run took it and put nothing yet.
     Between,
     Theirs(String),
+    /// It can't be read, and counts as theirs until it can.
+    Unread(String),
     /// Nothing can be done there, on or back.
     OutOfReach(String),
 }
@@ -2146,7 +2148,7 @@ impl Run<'_, '_> {
             Ok(match stands {
                 Ok(Stands::Theirs(why)) => Stands::Theirs(named(why)),
                 Ok(stands) => stands,
-                Err(why) => Stands::Theirs(named(format!("it can't be read: {why}"))),
+                Err(why) => Stands::Unread(named(format!("it can't be read: {why}"))),
             })
         };
         let logged = |at: &RefAt| match read.logged.get(at) {
@@ -2271,8 +2273,12 @@ impl Run<'_, '_> {
                     told[n] = Became::Left("somebody changed it since".to_owned());
                     continue;
                 }
-                (Way::On, Stands::Theirs(why)) if is_ref || waits || !moved => return Err(why),
-                (_, Stands::Theirs(why) | Stands::OutOfReach(why)) => {
+                (Way::On, Stands::Theirs(why) | Stands::Unread(why))
+                    if is_ref || waits || !moved =>
+                {
+                    return Err(why)
+                }
+                (_, Stands::Theirs(why) | Stands::Unread(why) | Stands::OutOfReach(why)) => {
                     told[n] = Became::Left(why);
                     continue;
                 }
@@ -4203,6 +4209,8 @@ mod tests {
             )),
             "{said}"
         );
+        let goes_on = "the next rwv command that writes here ends the run by itself.\nOr end it";
+        assert!(said.contains(goes_on), "{said}");
         all_are(&weave, plan.changes(), &Side::From);
         assert_eq!(weave.end_open().unwrap()[0].way, Way::On);
         all_are(&weave, plan.changes(), &Side::To);

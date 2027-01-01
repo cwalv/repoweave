@@ -1192,6 +1192,8 @@ pub struct Why {
     pub(crate) head: Option<Box<Head>>,
     /// The release that wrote it, where it says so.
     pub(crate) release: Option<String>,
+    /// Whether the file could be read at all, be it no entry.
+    pub(crate) was_read: bool,
     pub(crate) detail: String,
 }
 
@@ -1249,6 +1251,9 @@ impl Unreadable {
     /// What stands and why this release can't read it, without a full stop.
     pub(crate) fn unread(&self) -> String {
         let (file, detail) = (self.file.display(), &self.why.detail);
+        if !self.why.was_read {
+            return format!("The record of an rwv run can't be read ({file}: {detail})");
+        }
         let Some(head) = &self.why.head else {
             let by = match &self.why.release {
                 Some(release) => format!(". It was written by rwv {release}"),
@@ -1280,6 +1285,13 @@ impl Unreadable {
             self.unread(),
             self.kept_from()
         )];
+        if !self.why.was_read {
+            lines.push(
+                "Once the file can be read again, the next rwv command that writes here ends the \
+                 run by itself."
+                    .to_owned(),
+            );
+        }
         if let Some(head) = &self.why.head {
             let release = &head.release;
             if head.version > VERSION {
@@ -1303,6 +1315,10 @@ impl Unreadable {
             head.version > VERSION || head.release != env!("CARGO_PKG_VERSION")
         });
         match (&self.why.head, proper) {
+            (None, _) if !self.why.was_read => {
+                "Or, where it stays unread, end it with everything where it stands, giving up what \
+                 it was still to write"
+            }
             (None, _) => "To end it with everything where it stands",
             (Some(_), true) => {
                 "Or end it with everything where it stands, giving up what it was still to write"
@@ -1332,6 +1348,7 @@ pub(crate) fn parse(bytes: &[u8], root: &Path) -> Result<Entry, Why> {
     let torn = |e: serde_json::Error| Why {
         head: None,
         release: None,
+        was_read: true,
         detail: address::hidden(&format!("{e:#}")).into_owned(),
     };
     let value: serde_json::Value = serde_json::from_slice(bytes).map_err(torn)?;
@@ -1342,6 +1359,7 @@ pub(crate) fn parse(bytes: &[u8], root: &Path) -> Result<Entry, Why> {
     let why = |head: Option<Head>, detail: String| Why {
         head: head.map(Box::new),
         release: release.clone(),
+        was_read: true,
         detail: address::hidden(&detail).into_owned(),
     };
     let head: Head =
@@ -1425,6 +1443,7 @@ impl Entries {
                     let why = Why {
                         head: None,
                         release: None,
+                        was_read: false,
                         detail: format!("{e:#}"),
                     };
                     open.unreadable.push(Unreadable { file, why });
@@ -1446,6 +1465,7 @@ fn of_its_name(entry: Entry, file: &Path) -> Result<Entry, Why> {
         false => Err(Why {
             head: None,
             release: Some(entry.head.release),
+            was_read: true,
             detail: format!("it holds entry {}", entry.head.id),
         }),
     }

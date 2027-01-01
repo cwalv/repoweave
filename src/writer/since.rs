@@ -108,7 +108,7 @@ impl Run<'_, '_> {
                 .has(it.store(), &Files::Of(commit.clone()), &paths);
             let otherwise = match stands {
                 Stands::From => Became::AlreadySo,
-                Stands::Theirs(why) => Became::Left(why.clone()),
+                Stands::Theirs(why) | Stands::Unread(why) => Became::Left(why.clone()),
                 _ => Became::Left("somebody changed it since".to_owned()),
             };
             let it = Since {

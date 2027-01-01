@@ -6,6 +6,7 @@ mod tests {
     use crate::whose::change::RefAt;
     use crate::writer::entry::{DIR as ENTRIES, VERSION};
     use crate::writer::{ByWord, Kept, Piece, Stays};
+    use std::collections::BTreeSet;
 
     type Entry = serde_json::Value;
 
@@ -608,6 +609,88 @@ mod tests {
             assert!(ways.contains(&ends), "{said}");
             std::fs::write(&branch, stood).unwrap();
             assert_eq!(weave.next(&weave.writer()).before[0].way, Way::On, "{said}");
+        });
+    }
+
+    fn kind_and_folder(piece: &Piece) -> (&'static str, PathBuf) {
+        let above = |file: PathBuf| file.parent().unwrap().to_path_buf();
+        match piece {
+            Piece::Ref(it, _) => ("ref", it.at.store().0.clone()),
+            Piece::Head(_, at, _) => ("head", at.0.clone()),
+            Piece::File(it) => ("file", above(it.sides.at.path())),
+            Piece::Path(it) => ("path", it.at.checkout.0.clone()),
+            Piece::Index(it) => ("index", it.checkout().0.clone()),
+            Piece::Part(it) => ("part", above(it.sides.at.file())),
+            Piece::Clone(it) => {
+                let stands = it.places().find(|at| at.exists());
+                ("clone", stands.unwrap_or(Path::new("")).to_path_buf())
+            }
+            Piece::Linked(it) => ("linked", it.sides.at.0.clone()),
+            Piece::Bits(it) => ("bits", it.of.sides.at.0.clone()),
+            Piece::Stop(it) => ("stop", it.at.0.clone()),
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_read_is_told_as_that_with_the_next_command_before_the_word() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |at: &Path, mode| {
+            std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        in_files(|template| {
+            let (_dir, case) = stuck(template);
+            let weave = &case.weave;
+            let file = weave.entry_files().remove(0);
+            let pieces = weave.writer().open().unwrap().entries[0].pieces();
+            let root = crate::path_spelling::resolve(&weave.dir).unwrap();
+            let folders = pieces.iter().map(|piece| kind_and_folder(piece).1);
+            let folders = folders.filter(|at| at.is_dir() && !root.starts_with(at));
+            let folders: BTreeSet<PathBuf> = folders.collect();
+            let word = "doctor --end-where-it-stands ";
+            let mut unread = BTreeSet::new();
+            for folder in folders {
+                mode(&folder, 0o000);
+                let opens = std::fs::read_dir(&folder).is_ok();
+                let went = weave.end_open();
+                mode(&folder, 0o755);
+                if opens {
+                    return crate::report_skip("this user reads every folder");
+                }
+                let why = went.unwrap_err();
+                let said = why.to_string();
+                let NotWritten::Stuck { told, .. } = why else {
+                    panic!("{}: {said}", folder.display());
+                };
+                let ways = said.split_once("\nOnce ").map_or("", |(_, ways)| ways);
+                let (goes_on, ends) = ways.split_once(word).unwrap_or_default();
+                assert!(!ends.is_empty(), "{said}");
+                for (piece, told) in pieces.iter().zip(&told) {
+                    let blocked = told.blocked.as_ref();
+                    if blocked.is_some_and(|it| it.why.contains("Permission denied")) {
+                        let thing = told.thing.to_string();
+                        assert!(goes_on.contains(&thing), "{thing}: {said}");
+                        assert!(!said.contains(&format!("Put {thing} back")), "{said}");
+                        unread.insert(kind_and_folder(piece).0);
+                    }
+                }
+            }
+            let all = [
+                "bits", "clone", "file", "index", "linked", "part", "path", "ref",
+            ];
+            assert_eq!(unread, BTreeSet::from(all));
+
+            mode(&file, 0o000);
+            let said = weave.end_open().unwrap_err().to_string();
+            mode(&file, 0o644);
+            let (goes_on, _) = said.split_once(word).unwrap();
+            for part in [
+                "can't be read (",
+                "Permission denied",
+                "Once the file can be read again, the next rwv command that writes here ends",
+            ] {
+                assert!(goes_on.contains(part), "{said}");
+            }
+            assert!(!said.contains("isn't whole"), "{said}");
         });
     }
 
