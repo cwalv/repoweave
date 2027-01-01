@@ -338,7 +338,9 @@ fn nothing_is_written_where_a_git_of_a_killed_pull_still_runs() {
             again = ran(&weave.at, args);
         }
         if args[0] == "lock" {
-            assert!(describe(&again).contains("`rwv switch` or `rwv update` ends it"));
+            let said = describe(&again);
+            let way = "`rwv switch` or `rwv update` ends it";
+            assert!(said.contains(way), "{said}");
             weave.done(&["update"]);
             again = ran(&weave.at, args);
         }
