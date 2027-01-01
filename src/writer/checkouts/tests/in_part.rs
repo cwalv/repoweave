@@ -722,6 +722,24 @@ mod tests {
     }
 
     #[test]
+    fn a_made_checkout_with_a_persons_file_outside_its_rules_stays_as_it_is_taken_back() {
+        for (path, text) in [("out/x", "mine\n"), ("out/theirs", "mine\n")] {
+            let (_dir, weave) = made();
+            let (b, to) = between_all(&weave);
+            sparse(&b.0, RULES[0]);
+            let at = made_of_b(&weave, to, WriteBit::Writable);
+            write(&at.0, &[(path, text.as_bytes())]);
+            let writer = weave.writer();
+            let kept = writer.finished(&weave.store("a")).unwrap();
+            let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+            let left: Vec<_> = undo.left().iter().map(ToString::to_string).collect();
+            assert!(left.concat().contains(path), "{left:?}");
+            assert!(undo.changes().is_empty(), "{undo:?}");
+            assert_eq!(files(&at.0)[Path::new(path)], text);
+        }
+    }
+
+    #[test]
     fn of_a_partial_clone_a_made_checkout_fetches_what_it_has_a_file_of_alone() {
         for (lost, is_fetched) in [("in/a", true), ("out/x", false)] {
             let (_dir, weave) = made();
