@@ -159,7 +159,7 @@ impl Weave {
             (lib.join(".env"), SECRET, 0o600),
             (weave.at(".env"), SECRET, 0o640),
             (lib.join("cache/deep/module"), MINE, 0o444),
-            (lib.join("new.txt"), MINE, 0o755),
+            (lib.join("new.txt"), MINE, 0o604),
             (lib.join("README.md"), MINE, 0o644),
             (lib.join("README"), MINE, 0o644),
         ] {

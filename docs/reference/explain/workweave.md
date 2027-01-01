@@ -278,7 +278,10 @@ nothing is changed. The delete refuses if:
 Then all of it goes in one step, or none of it: the checkouts with their
 registrations, the workweave directory, the branches that landed, the record and the
 entry in the list of workweaves. A workweave made from this one gets its parent in the same step. A
-delete that is killed is ended by the next `rwv` command that writes in the weave.
+delete that is cut short, by Ctrl-C, a kill or a closed terminal, is taken back by the
+next `rwv` command that writes in the weave, with every file at its place again, and the
+output has the line that deletes it after all. Only where all of it had gone already and
+its files were being deleted is it carried through.
 What somebody saves there while it runs is not lost: before anything went it is
 judged like the rest, or, with `--discard-unpublished` or `--discard-unrecognized`,
 has the delete stop and print its line again. Later, the checkout or folder it is in
