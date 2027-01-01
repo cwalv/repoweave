@@ -29,10 +29,9 @@ pub struct OnDisk;
 
 impl ReadsFiles for OnDisk {
     fn bytes(&self, at: &Path) -> io::Result<Option<Vec<u8>>> {
-        use io::ErrorKind::{NotADirectory, NotFound};
         match std::fs::read(at) {
             Ok(bytes) => Ok(Some(bytes)),
-            Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(None),
+            Err(e) if crate::io_says::nothing_there(&e) => Ok(None),
             Err(e) => Err(e),
         }
     }

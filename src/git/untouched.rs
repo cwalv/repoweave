@@ -6,6 +6,7 @@ use super::{
     as_stdin_path_line, commondir_target, git_command, nested, printed_path, same_location,
     store_above_worktree_dir, store_path_in, view, GitVcs, LOCAL_BRANCH_NAMESPACE,
 };
+use crate::io_says::nothing_there as is_absent;
 use crate::op_state::OpId;
 use crate::path_spelling::CanonicalPath;
 use crate::tree_path::TreePath;
@@ -298,10 +299,6 @@ fn failed(args: &[&str], dir: &Path, stderr: &str) -> VcsError {
 
 fn read_failed(path: &Path) -> impl Fn(std::io::Error) -> VcsError + '_ {
     move |e| VcsError::io(format!("failed to read {}", path.display()), e)
-}
-
-fn is_absent(e: &std::io::Error) -> bool {
-    matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 
 /// The text of a file, `None` only where no such file stands.

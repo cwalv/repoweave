@@ -2,12 +2,12 @@
 //! leads to it by path.
 
 use super::{CommitId, VcsError};
+use crate::io_says::nothing_there;
 use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs::Metadata;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -33,17 +33,15 @@ impl StoreSeen {
     }
 
     fn of(at: &Path, is_one: impl Fn(&Metadata) -> bool) -> std::io::Result<Option<Self>> {
-        let is_absent =
-            |e: &std::io::Error| matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory);
         let meta = match at.symlink_metadata() {
             Ok(meta) if is_one(&meta) => meta,
             Ok(_) => return Ok(None),
-            Err(e) if is_absent(&e) => return Ok(None),
+            Err(e) if nothing_there(&e) => return Ok(None),
             Err(e) => return Err(e),
         };
         let identity = match crate::liveness::identity_at(at) {
             Ok(identity) => identity,
-            Err(e) if is_absent(&e) => None,
+            Err(e) if nothing_there(&e) => None,
             Err(e) => return Err(e),
         };
         let born = meta.created().ok();

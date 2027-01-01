@@ -5,7 +5,6 @@ use super::{copies_of, topology, Absent, GitVcs, COPIES_OF_KEY, GIT_DIR_ENTRY_NA
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{FetchedFrom, MadeFrom, RemoteHandle, VcsError};
 use std::collections::BTreeSet;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 /// Of `remote`, for a git run in `run_in`.
@@ -179,9 +178,7 @@ fn standing_at(path: &Path) -> FetchedFrom {
 fn look(at: &Path) -> Result<Option<FetchedFrom>, String> {
     let is_file = match std::fs::metadata(at) {
         Ok(found) => found.is_file(),
-        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            return Ok(None);
-        }
+        Err(e) if crate::io_says::nothing_there(&e) => return Ok(None),
         Err(e) => return Err(format!("{e:#}")),
     };
     let at = CanonicalPath::of(at).as_path().to_path_buf();
