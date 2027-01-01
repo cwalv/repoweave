@@ -1195,6 +1195,11 @@ pub struct Why {
     pub(crate) detail: String,
 }
 
+/// Of the weave whose entry is in `file`.
+pub(crate) fn root_of(file: &Path) -> &Path {
+    file.ancestors().nth(2).unwrap_or(file)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unreadable {
     pub(crate) file: PathBuf,
@@ -1316,7 +1321,7 @@ impl std::fmt::Display for Unreadable {
             "{}\n{}: `{}`",
             self.reasons(),
             self.how_to_end(),
-            super::by_word::command_that_ends(self.id())
+            super::command_that_ends(root_of(&self.file), self.id())
         )
     }
 }

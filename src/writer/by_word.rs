@@ -16,10 +16,10 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-const TYPED_BEFORE_ITS_ID: &str = "rwv doctor --end-where-it-stands";
-
-pub(super) fn command_that_ends(id: &str) -> String {
-    format!("{TYPED_BEFORE_ITS_ID} {id}")
+/// As it works from wherever a person types it.
+pub(crate) fn command_that_ends(root: &Path, id: &str) -> String {
+    let root = crate::workspace::quoted(root);
+    format!("rwv -C {root} doctor --end-where-it-stands {id}")
 }
 
 /// What stands in the way of a thing that was left, as a person decides by it.
@@ -31,6 +31,8 @@ pub enum InTheWay {
     Theirs,
     /// It stands as the run left it.
     Nothing,
+    /// How it stands can't be read, so neither can whether it's done.
+    Unread,
 }
 
 /// A thing that was left, with the two sides it was to go between.
@@ -191,7 +193,7 @@ impl Run<'_, '_> {
         let kept = self.keep(&entry);
         let kept = kept.and_then(|store| store.ok_or("it changed nothing in one".to_owned()));
         let kept = self.put_away(&file, kept);
-        let kept = kept.map_err(|e| stuck(&entry, vec![e], told.clone()))?;
+        let kept = kept.map_err(|e| stuck(&entry, &self.entries.root, vec![e], told.clone()))?;
         let still_aside = self.empty_asides(&entry, &became, true);
         Ok(Stays {
             id: entry.id().to_owned(),
@@ -334,7 +336,7 @@ impl Run<'_, '_> {
                 }
                 Ok(Stands::Theirs(why)) => (why, InTheWay::Theirs),
                 Ok(Stands::OutOfReach(why)) => (why, InTheWay::OutOfReach),
-                Err(why) => (why, InTheWay::Nothing),
+                Err(why) => (why, InTheWay::Unread),
             };
             let (from, to) = piece.sides();
             let why = match self.taken_to(piece, entry.id()) {
@@ -384,16 +386,28 @@ fn still_locked(git: &[HeldByGit]) -> Vec<PathBuf> {
 
 /// How many are done, and each that isn't, a line each.
 pub(super) fn write_not_done(f: &mut impl fmt::Write, told: &[Told]) -> fmt::Result {
-    let left: Vec<&Told> = told
-        .iter()
-        .filter(|told| matches!(told.became, Became::Left(_)))
-        .collect();
-    write!(f, "{} of {} done.", told.len() - left.len(), told.len())?;
-    if left.is_empty() {
-        return writeln!(f);
+    let is_left = |told: &&Told| matches!(told.became, Became::Left(_));
+    let is_unread = |told: &&Told| {
+        let blocked = told.blocked.as_ref();
+        blocked.is_some_and(|b| b.by == InTheWay::Unread)
+    };
+    let (unread, left): (Vec<&Told>, Vec<_>) = told.iter().filter(is_left).partition(is_unread);
+    let done = told.len() - left.len() - unread.len();
+    writeln!(f, "{done} of {} done.", told.len())?;
+    for (said, those) in [
+        ("Not done:", left),
+        ("Whether these are done can't be read:", unread),
+    ] {
+        if !those.is_empty() {
+            writeln!(f, "{said}")?;
+        }
+        write_each(f, &those)?;
     }
-    writeln!(f, " Not done:")?;
-    for told in left {
+    Ok(())
+}
+
+fn write_each(f: &mut impl fmt::Write, those: &[&Told]) -> fmt::Result {
+    for told in those {
         match (&told.blocked, &told.became) {
             (Some(b), _) => writeln!(
                 f,
@@ -418,6 +432,15 @@ pub(super) fn write_way_on(f: &mut impl fmt::Write, told: &[Told]) -> fmt::Resul
         writeln!(
             f,
             "Once that is out of the way, the next rwv command that writes here carries it on."
+        )?;
+    }
+    let unread = blocked.iter().filter(|(_, b)| b.by == InTheWay::Unread);
+    let unread: Vec<_> = unread.map(|(thing, _)| thing.to_string()).collect();
+    if !unread.is_empty() {
+        writeln!(
+            f,
+            "Once {} can be read again, the next rwv command that writes here carries it on.",
+            unread.join(", ")
         )?;
     }
     let theirs: Vec<_> = blocked

@@ -2076,7 +2076,7 @@ and `error`.
 **What to do:** the finding names, first, the release that can end the run
 properly where there is one (upgrade, where the record is of a later
 version). Then it prints the line that gives that up,
-`rwv doctor --end-where-it-stands <id>`, which ends it with everything where it
+`rwv -C <weave> doctor --end-where-it-stands <id>`, which ends it with everything where it
 stands; where nobody can tell what the run was, that is the only line. Nothing is written or removed but the entry; the output says what it
 could and could not tell of the run, and where its text is kept. See
 [Release a hold nothing can end](../how-to/release-a-hold-nothing-can-end.md).

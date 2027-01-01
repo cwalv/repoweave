@@ -10129,10 +10129,13 @@ impl CheckViolation {
                 )
             }
             CheckViolation::EntryUnreadable {
-                id, error, to_end, ..
+                file,
+                id,
+                error,
+                to_end,
             } => format!(
                 "entry-unreadable — {error}\n{to_end}: `{}`",
-                rwv.line(&format!("doctor --end-where-it-stands {id}")),
+                crate::writer::command_that_ends(crate::writer::entry::root_of(&file), &id),
             ),
             CheckViolation::UnreadableOpRecord {
                 workspace_dir,

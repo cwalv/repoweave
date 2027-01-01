@@ -1078,7 +1078,9 @@ mod an_entry_that_stops_every_writing_command {
 
         let stopped = refused(&run(w, &["lock"]));
 
-        let typed = format!("rwv doctor --end-where-it-stands {id}");
+        let root = repoweave::path_spelling::resolve(&w.workspace).unwrap();
+        let root = root.display();
+        let typed = format!("rwv -C {root} doctor --end-where-it-stands {id}");
         assert!(stopped.contains(&format!("`{typed}`")), "{stopped}");
         let words: Vec<&str> = typed.split(' ').skip(1).collect();
         let ended = run(w, &words);

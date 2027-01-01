@@ -586,6 +586,32 @@ mod tests {
     }
 
     #[test]
+    fn a_ref_that_cant_be_read_is_not_called_undone_and_goes_on_once_it_can() {
+        in_files(|template| {
+            let (_dir, case) = killed_where(template, &all(), Dies::Rwv, halfway);
+            let weave = &case.weave;
+            let branch = weave.store("b").0.join("refs/heads/back");
+            let stood = git(&weave.dir.join("b"), &["rev-parse", "refs/heads/back"]);
+            std::fs::write(&branch, "nonsense").unwrap();
+
+            let said = weave.next(&weave.writer()).this.unwrap_err().to_string();
+
+            let (told, ways) = said.split_once("\nOnce branch back in ").unwrap();
+            let (_, unread) = told
+                .split_once("Whether these are done can't be read:\n")
+                .unwrap();
+            assert!(unread.starts_with("  branch back in "), "{said}");
+            let goes_on = "can be read again, the next rwv command that writes here carries it on.";
+            assert!(ways.contains(goes_on), "{said}");
+            let root = crate::workspace::quoted(&weave.dir);
+            let ends = format!("`rwv -C {root} doctor --end-where-it-stands ");
+            assert!(ways.contains(&ends), "{said}");
+            std::fs::write(&branch, stood).unwrap();
+            assert_eq!(weave.next(&weave.writer()).before[0].way, Way::On, "{said}");
+        });
+    }
+
+    #[test]
     fn what_a_word_left_aside_stays_when_the_next_command_removes_the_entry() {
         in_files(|template| {
             let is_between = |case: &Case| {

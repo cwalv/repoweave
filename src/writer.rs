@@ -67,6 +67,7 @@ use crate::workspace::WeaveRoot;
 use afterwards::{After, AtWork, GoesOn, ToDo};
 use aside::{Aside, Side, Swap};
 use bits::OfRest;
+pub(crate) use by_word::command_that_ends;
 pub use by_word::{Blocked, ByWord, InTheWay, Kept, Stays, Was};
 use checkouts::{beside_each_other, OfIndex, OfPath, OnDisk};
 use clones::{aside_of, aside_of_folders, clone_of};
@@ -288,6 +289,8 @@ pub enum NotWritten {
     /// from writing in what it needs.
     Stuck {
         id: String,
+        /// Of the weave that has it.
+        root: PathBuf,
         run: String,
         why: Vec<String>,
         told: Vec<Told>,
@@ -2805,7 +2808,12 @@ impl Run<'_, '_> {
     }
 
     fn stuck(&self, entry: &Entry, why: Vec<String>) -> NotWritten {
-        stuck(entry, why, self.told_where_it_stands(entry))
+        stuck(
+            entry,
+            &self.entries.root,
+            why,
+            self.told_where_it_stands(entry),
+        )
     }
 
     /// Have the store of `entry`, which has ended, keep it, and its own file say that
@@ -2891,9 +2899,10 @@ fn root_that_is_back(entry: &Entry, way: Way) -> Option<RootIsBack> {
     })
 }
 
-fn stuck(entry: &Entry, why: Vec<String>, told: Vec<Told>) -> NotWritten {
+fn stuck(entry: &Entry, root: &Path, why: Vec<String>, told: Vec<Told>) -> NotWritten {
     NotWritten::Stuck {
         id: entry.id().to_owned(),
+        root: root.to_path_buf(),
         run: entry.head.run(),
         why,
         told,
@@ -2962,7 +2971,13 @@ impl NotWritten {
                     None => Ok(()),
                 }
             }
-            Self::Stuck { id, run, why, told } => {
+            Self::Stuck {
+                id,
+                root,
+                run,
+                why,
+                told,
+            } => {
                 writeln!(
                     f,
                     "{run} was cut short and can go neither on nor back: {}.",
@@ -2974,7 +2989,7 @@ impl NotWritten {
                     f,
                     "Or end it with everything where it stands, giving up what it was still to \
                      write: `{}`",
-                    by_word::command_that_ends(id)
+                    command_that_ends(root, id)
                 )
             }
             Self::Unreadable(unreadable) => write!(f, "{unreadable}"),
@@ -4163,7 +4178,10 @@ mod tests {
         let begins = format!("`rwv {verb}` of ");
         assert!(said.starts_with(&begins) && said.contains(&was), "{said}");
         assert!(
-            said.contains("`rwv doctor --end-where-it-stands "),
+            said.contains(&format!(
+                "`rwv -C {} doctor --end-where-it-stands ",
+                crate::workspace::quoted(&weave.dir)
+            )),
             "{said}"
         );
         all_are(&weave, plan.changes(), &Side::From);

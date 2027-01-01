@@ -63,18 +63,18 @@ A command that writes can be killed in the middle, and the next command that wri
 ```text
 `rwv member set-recurse-submodules` of 02:49 UTC in <weave>/ didn't end, and this rwv can't read its record (<file>: <why>). Until it has ended, rwv writes nothing in <store>.
 The release that wrote it can end it properly: the next command that writes here, run with that version.
-Or end it with everything where it stands, giving up what it was still to write: `rwv doctor --end-where-it-stands 1735400000000-0badcafe`
+Or end it with everything where it stands, giving up what it was still to write: `rwv -C <weave> doctor --end-where-it-stands 1735400000000-0badcafe`
 ```
 
 The proper end comes first: a release that can read the record ends it properly, which carries it on or takes it back. The second line is there only where one can; where the record is of a later version it says to upgrade. Where not even the start of the record can be read, there is no such line, and the first says that nobody can tell what the run was at.
 
 ```bash
-rwv doctor --end-where-it-stands <id>
+rwv -C <weave> doctor --end-where-it-stands <id>
 ```
 
 It writes nothing but the end of that one run: whatever it was to change stays where it stands, and the output says it in a line each: what was done, each thing that was not with the two places it was to go between, what never ran, what git still has locked, what was moved aside and where the text of the run is kept. Where the run can be read and goes on or back after all, the line does that instead and says so. Where not even its head can be read, the id is the file's name in `.rwv-entries`, and the output says that nobody can tell what the run was at. Exit status 3 says that something stays.
 
-Run it inside the workspace whose command was cut short, and only once nothing of rwv's still runs there. A run of another release that this one cannot read is better ended by that release, which can finish it; the line gives that up. What the run was to write is then yours to finish by hand, or to leave.
+It works as printed from any directory. Run it only once nothing of rwv's still runs there. A run of another release that this one cannot read is better ended by that release, which can finish it; the line gives that up. What the run was to write is then yours to finish by hand, or to leave.
 
 ## Related
 
