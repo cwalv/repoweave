@@ -371,10 +371,11 @@ Schema:
 ## Exit codes
 
 - `0` — the sync completed, or there was nothing to take in.
-- `1` — it refused before anything moved, a conflict stopped it with its op
-  record kept, or it completed with a checkout it could not prune.
-- `3` — under `--recurse`, a branch of the tree did not take in its target;
-  each is listed at the end with why.
+- `1` — it refused before anything moved, or a conflict stopped it with its op
+  record kept.
+- `3` — it completed and left the checkout of a dropped member where it is, named
+  with what keeps it; or, under `--recurse`, a branch of the tree did not take in
+  its target, each listed at the end with why.
 
 ## Examples
 
