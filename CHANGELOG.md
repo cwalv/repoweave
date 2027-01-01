@@ -182,6 +182,11 @@ or not at all, `--detach` too. If it's killed in the middle, the next `rwv` comm
 there finishes it or takes it back, and says so. "switched to" is printed once everything has
 moved.
 
+A switch that changes very many files in one repo takes longer for it: about 1.4 times as long
+with 20,000 changed files, and as long as before with 2,000. What you get for that: each file is
+noted and laid aside before it changes, so after a kill every one of them goes on or back, and
+none is lost in between.
+
 In a workweave, a commit that `rwv.lock` pins and no clone here has is fetched before anything
 moves, and where nobody gives it, the switch refuses; the project had moved by then. The switch
 also refuses before anything moves, where the project had moved already, over a member that the
