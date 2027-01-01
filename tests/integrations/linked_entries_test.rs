@@ -1,5 +1,5 @@
 //! What `static-files` links at the root is a person's: a file, a folder, a link to
-//! either, or nothing at all stops no verb, and nothing of it is noted.
+//! either or to nothing, a file nobody may read, or nothing at all stops no verb, and nothing of it is noted.
 
 use crate::common;
 use common::cli::{describe, succeed};
@@ -8,7 +8,15 @@ use repoweave::symlink::{self, LinkTarget};
 use std::path::{Path, PathBuf};
 
 const APP: &str = "github/acme/app";
-const KINDS: [&str; 5] = ["file", "folder", "led-file", "led-folder", "gone"];
+const KINDS: [&str; 7] = [
+    "file",
+    "folder",
+    "led-file",
+    "led-folder",
+    "led-nowhere",
+    "shut",
+    "gone",
+];
 /// As rwv 0.28.4 writes it for such a project.
 const EARLIER: &str = r#"{ "generated": {}, "surfaced-links": ["own-file", "own-folder"] }"#;
 
@@ -27,11 +35,20 @@ impl Weave {
             for (kind, leads) in [
                 ("file", LinkTarget::File),
                 ("folder", LinkTarget::Directory),
+                ("nowhere", LinkTarget::File),
             ] {
                 let to = PathBuf::from(format!("{of}-{kind}"));
                 symlink::create(&to, &at(&format!("led-{kind}")), leads).unwrap();
             }
+            std::fs::write(at("shut"), "a secret\n").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let nobody = std::fs::Permissions::from_mode(0o000);
+                std::fs::set_permissions(at("shut"), nobody).unwrap();
+            }
         }
+        std::fs::write(project.join(".gitignore"), "*-shut\n").unwrap();
         git_in(&project, &["add", "-A"]);
         git_in(&project, &["commit", "-qm", "what is linked"]);
         weave
