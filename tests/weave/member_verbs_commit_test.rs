@@ -477,6 +477,49 @@ fn killed_as_the_branch_moves(w: &PushWorkspace) {
     assert_eq!(out.status.signal(), Some(9), "{said}");
 }
 
+/// Every file under `root`, git's and rwv's own with them, but an index, which
+/// git rewrites when it looks, and the record of a fetch, which a push asks for.
+#[cfg(unix)]
+fn files_under(root: &std::path::Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap().map(Result::unwrap) {
+            let (at, kind) = (entry.path(), entry.file_type().unwrap());
+            let name = entry.file_name();
+            if kind.is_dir() {
+                folders.push(at);
+            } else if kind.is_file() && name != "index" && name != "FETCH_HEAD" {
+                files.insert(at.clone(), std::fs::read(&at).unwrap());
+            }
+        }
+    }
+    files
+}
+
+#[cfg(unix)]
+#[test]
+fn a_push_that_is_only_shown_names_a_killed_setter_and_writes_nothing_over_it() {
+    let w = two_packages();
+    killed_as_the_branch_moves(&w);
+    let before = files_under(&w.workspace);
+
+    let shown = run(&w, &["push", "--dry-run"]);
+
+    let said = String::from_utf8_lossy(&shown.stderr).into_owned();
+    assert!(said.contains("was cut short, so what is read now"), "{said}");
+    assert!(!said.contains("was cut short and"), "{said}");
+    let after = files_under(&w.workspace);
+    let changed: Vec<_> = before
+        .keys()
+        .chain(after.keys())
+        .filter(|at| before.get(*at) != after.get(*at))
+        .collect();
+    assert!(changed.is_empty(), "{changed:?}\n{said}");
+    let named = String::from_utf8_lossy(&run(&w, &["status"]).stderr).into_owned();
+    assert!(named.contains("cut short"), "{named}");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_setter_that_was_killed_is_named_by_a_reading_command_and_ended_by_the_next_that_writes() {
