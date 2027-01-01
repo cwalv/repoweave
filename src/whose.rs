@@ -76,8 +76,6 @@ pub enum Noted {
     /// So many tags of a store that goes that a remote may have which was not
     /// asked.
     UnaskedTagsGo(usize),
-    /// The clone whose checkout goes, and which keeps its record of it.
-    CloneElsewhere(StoreAt),
     /// By the person's word, and no store stays that could keep it.
     GoesForGood(Persons),
     EntryGoesForGood(EntryAt),

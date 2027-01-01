@@ -53,58 +53,6 @@ pub fn move_out_and_delete(tree: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Empty the directory `dir` while keeping its path: move its entries, all
-/// but those named in `last`, into the trash beside it and delete them there.
-/// The caller removes `dir` itself, with `last`, once nothing else needs it.
-/// A shell standing in `dir` can still step out of it by a relative path, as
-/// it can after an in-place delete, and a kill leaves `dir` holding `last`,
-/// which tells a rerun what it was.
-pub fn move_entries_out(dir: &Path, last: &[&str]) -> std::io::Result<()> {
-    if dir.symlink_metadata().is_err() {
-        return Ok(());
-    }
-    let keeps = |name: &std::ffi::OsStr| last.iter().any(|kept| name == std::ffi::OsStr::new(kept));
-    let Some(trash) = beside(dir) else {
-        return delete_entries_in_place(dir, &keeps);
-    };
-    empty(&trash)?;
-    let slot = trash.join(slot_name(dir));
-    let made = std::fs::create_dir_all(slot.join(TREE))
-        .and_then(|()| std::fs::write(slot.join(FROM), dir.to_string_lossy().as_bytes()));
-    if let Err(e) = made {
-        let _ = empty(&trash);
-        eprintln!(
-            "rwv: {} could not be made ({e:#}), so what {} holds is deleted where it stands; a \
-             kill during that delete leaves part of it there",
-            trash.display(),
-            dir.display()
-        );
-        return delete_entries_in_place(dir, &keeps);
-    }
-    for entry in std::fs::read_dir(dir)?.flatten() {
-        let name = entry.file_name();
-        if keeps(&name) {
-            continue;
-        }
-        std::fs::rename(entry.path(), slot.join(TREE).join(&name))?;
-    }
-    crate::test_pause::point("tree-trashed");
-    empty(&trash)?;
-    Ok(())
-}
-
-fn delete_entries_in_place(
-    dir: &Path,
-    keeps: &dyn Fn(&std::ffi::OsStr) -> bool,
-) -> std::io::Result<()> {
-    for entry in std::fs::read_dir(dir)?.flatten() {
-        if !keeps(&entry.file_name()) {
-            delete(&entry.path())?;
-        }
-    }
-    Ok(())
-}
-
 /// Whether `at`, in a trash, is a slot as a removal names and fills one. A
 /// kill during the delete of one may have left [`TREE`] alone; one that is
 /// empty may be another run's, about to write into it.

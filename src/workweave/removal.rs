@@ -1,16 +1,19 @@
-//! Taking a whole workweave away. Everything that stands in it is judged
-//! before the first write, and goes, is kept first, or stays as it was judged.
+//! Taking a whole workweave away. Everything that stands in it is judged, and one
+//! plan has it go, or says what holds it and changes nothing.
 
 use super::*;
 use crate::diagnosis::{Report, State};
-use crate::gone_record::{keep_commit, Goes, Records};
+use crate::gone_record::Records;
 use crate::records::BranchName;
-use crate::vcs::{CommitId, NestedHolds, RestorePointMark};
-use crate::whose::change::{CheckoutAt, RecordAt, RootAt, Thing};
+use crate::whose::change::{CheckoutAt, RootAt};
 use crate::whose::facts::Stands;
-use crate::whose::removal::{Asked, CheckoutGoes, Judged, Removal, Said};
-use crate::whose::{said, Hold, Kept, Noted, Persons};
+use crate::whose::removal::{Answered, Asked, CheckoutGoes, Judged, Removal, Said};
+use crate::whose::{said, Hold};
 use std::collections::BTreeSet;
+
+mod planned;
+
+pub(crate) use planned::take_away;
 
 /// The flags given that let go of what is asked about.
 #[derive(Clone, Copy, Default)]
@@ -46,20 +49,20 @@ impl Discards {
     }
 }
 
-/// Who takes a workweave away.
-#[derive(Clone)]
-pub(crate) enum Deleter {
-    /// `rwv workweave delete`, which an op record in the workweave refuses.
-    Operator,
-    /// A landing not begun yet, which would retire it.
-    Landing,
-    /// The `land --retire` op that has just landed the workweave's branch
-    /// into this one, against which its branches are judged. It holds its
-    /// record there until its own cleanup phase, after the delete.
-    RetiringOp(BranchName),
+/// The landing that takes a workweave away once it's through.
+#[derive(Clone, Copy)]
+pub(crate) enum Landing<'a> {
+    /// A person deletes it.
+    None,
+    NotBegun,
+    /// Into this branch, by which its branches are judged.
+    Done(&'a BranchName),
 }
 
-pub(crate) struct Removing<'a> {
+/// A workweave on its way out. Its place on disk is known: whoever comes by a name
+/// asks the registry first ([`delete_workweave`]), and a landing has round-tripped
+/// the marker.
+pub(crate) struct Goes<'a> {
     pub(crate) views: &'a crate::views::Views,
     pub(crate) primary: &'a Path,
     pub(crate) project: &'a ProjectName,
@@ -67,7 +70,16 @@ pub(crate) struct Removing<'a> {
     pub(crate) dir: &'a Path,
     pub(crate) discards: Discards,
     pub(crate) remote_deletes: &'a crate::deletion::RemoteDeletes,
-    pub(crate) deleter: Deleter,
+    pub(crate) landing: Landing<'a>,
+    /// The entry of the run that this is the rest of.
+    pub(crate) goes_on_from: Option<&'a str>,
+}
+
+/// What became of a workweave that was to go.
+pub(crate) enum End {
+    Gone(WorkweaveDeletion),
+    /// Something holds it, and nothing was written.
+    Left(anyhow::Error),
 }
 
 /// What a removal is refused over: the lines judged of a repo's state, and
@@ -104,17 +116,23 @@ impl Refused {
     }
 }
 
-impl Removing<'_> {
+impl Goes<'_> {
     /// The line that does it again with `adding`. It repeats every flag this
     /// run was given, since one dropped brings back the refusal it waived.
     fn again(&self, adding: &[&'static str]) -> String {
-        let flags = crate::diagnosis::flags_after(&[&self.discards.given()[..], adding].concat());
-        match self.deleter {
-            Deleter::Operator | Deleter::RetiringOp(_) => {
+        let mut flags = self.discards.given();
+        flags.extend(
+            adding
+                .iter()
+                .filter(|flag| !self.discards.given().contains(flag)),
+        );
+        let flags = crate::diagnosis::flags_after(&flags);
+        match self.landing {
+            Landing::None | Landing::Done(_) => {
                 delete_line(self.primary, self.project, self.name, &flags)
             }
             // A landing not begun takes no word.
-            Deleter::Landing => crate::workspace::rwv_line(self.dir, "land --retire"),
+            Landing::NotBegun => crate::workspace::rwv_line(self.dir, "land --retire"),
         }
     }
 
@@ -143,6 +161,7 @@ impl Removing<'_> {
         vcs: &'b dyn Vcs,
         roots: &'b (RootAt, RootAt),
         feature: Option<(BranchName, BranchName)>,
+        answered: Option<&'b Answered>,
     ) -> Asked<'b> {
         Asked {
             vcs,
@@ -152,6 +171,7 @@ impl Removing<'_> {
             feature,
             remote_deletes: self.remote_deletes,
             goes_as_fetched: self.discards.unpublished.is_some(),
+            answered: answered.filter(|_| self.discards.unpublished.is_none()),
         }
     }
 
@@ -159,33 +179,14 @@ impl Removing<'_> {
         (RootAt(self.primary.into()), RootAt(self.dir.into()))
     }
 
-    /// What the stores nested in each checkout hold, read before they are judged:
-    /// their removal lets go of this and of nothing put there since.
-    fn nested(&self, plan: &Removal) -> HashMap<PathBuf, Vec<NestedHolds>> {
-        let vcs = project_vcs();
-        let mut found = HashMap::new();
-        for goes in &plan.checkouts {
-            let at = &goes.at.0;
-            // What cannot be read is told so where it is judged.
-            let _ = self.views.checkout(vcs.as_ref(), at);
-            let linked_to = resolved_worktree_parent(vcs.as_ref(), self.views, at, at);
-            let is_the_weaves = linked_to == CanonicalPath::of(&self.clone_of(&goes.at));
-            if let Ok(stores) = stores_in(vcs.as_ref(), at, !is_the_weaves) {
-                let holds = crate::vcs::read_each(vcs.as_ref(), at, &stores);
-                found.insert(at.clone(), holds);
-            }
-        }
-        found
-    }
-
     fn of_this_verb(&self, judging: crate::diagnosis::Judging) -> crate::diagnosis::Judging {
-        match self.deleter {
-            Deleter::Operator | Deleter::RetiringOp(_) => judging
+        match self.landing {
+            Landing::None | Landing::Done(_) => judging
                 .by_verb("workweave delete")
                 .given(&self.discards.given())
                 .bind("<ww>", self.name)
                 .bind("<project>", self.project),
-            Deleter::Landing => judging,
+            Landing::NotBegun => judging,
         }
     }
 
@@ -283,40 +284,15 @@ impl Removing<'_> {
             Some(Stands::Linked { .. }) => {
                 self.say_linked(refused, judged, &label, dir, &clone, by)?;
             }
-            Some(Stands::LinkedElsewhere { store }) => {
-                let holds = said::holds(dir, by).join("\n  ");
-                refused.say(
-                    RefusalKind::StandaloneInWorkweave,
-                    format!(
-                        "{label}: a checkout of another clone, {store}, stands there, and rwv \
-                         keeps nothing in that one. Only this checkout holds:\n  {holds}\nCommit it \
-                         in that clone, or move the checkout out of the workweave, then `{again}`"
-                    ),
-                );
-            }
-            Some(Stands::Link { to })
-                if by.iter().any(|hold| matches!(hold, Hold::FolderMissing(_))) =>
-            {
-                let record = judged.facts.gone_record.of(&goes.at).ok();
-                let holds = record.map(said::recorded).unwrap_or_default().join(", ");
-                let meant = match self.deleter {
-                    Deleter::Landing => format!(", then `{again}`"),
-                    Deleter::Operator | Deleter::RetiringOp(_) => format!(
-                        ". Or say that it is meant to be gone, and have that kept in a restore \
-                         point: `{}`",
-                        self.again(&[UNCOMMITTED])
-                    ),
-                };
-                refused.say(
-                    RefusalKind::WorkweaveDrift,
-                    format!(
-                        "{label}: a link to {} stands there, but its clone's record of the \
-                         checkout still has {holds}. Put the files back in the link's place{meant}",
-                        to.display()
-                    ),
-                );
-            }
-            Some(Stands::Missing { .. } | Stands::Link { .. }) => {
+            Some(Stands::LinkedElsewhere { store }) => refused.say(
+                RefusalKind::StandaloneInWorkweave,
+                self.another_there(&goes.at, &format!("a checkout of another clone, {store},")),
+            ),
+            Some(Stands::Link { to }) => refused.say(
+                RefusalKind::StandaloneInWorkweave,
+                self.another_there(&goes.at, &format!("a link to {}", to.display())),
+            ),
+            Some(Stands::Missing { .. }) => {
                 self.say_missing(refused, &label, dir, &clone, by);
             }
             Some(Stands::NoRepository) => refused.say(
@@ -334,21 +310,29 @@ impl Removing<'_> {
                 ),
             ),
             Some(Stands::CloneInstead { .. } | Stands::HomeOf { .. }) => {
-                let holds = said::holds(dir, by).join("\n  ");
                 let linked = linked_to(project_vcs().as_ref(), self.views, dir);
                 let linked = links_again(&linked.unwrap_or_default());
                 refused.say(
                     RefusalKind::StandaloneInWorkweave,
-                    format!(
-                        "{label}: a clone of its own stands in the checkout's place, and no \
-                         restore point outlives it. Only there:\n  {holds}\nMove the clone out of \
-                         the workweave, then `{again}`{linked}"
-                    ),
+                    self.another_there(&goes.at, "a clone of its own") + &linked,
                 );
             }
             None => {}
         }
         Ok(())
+    }
+
+    /// Once it is moved out the checkout's folder is missing, so the line that ends
+    /// this then lets go of what the clone still has of that.
+    fn another_there(&self, at: &CheckoutAt, what: &str) -> String {
+        format!(
+            "{}: {what} stands in the checkout's place, and no word lets it go with the \
+             workweave. Move {} out of the workweave; then `{}` ends this, and keeps what the \
+             member's clone still has of the checkout",
+            self.label(at),
+            at.0.display(),
+            self.again(&[UNCOMMITTED])
+        )
     }
 
     fn say_missing(
@@ -385,13 +369,13 @@ impl Removing<'_> {
                     dir.display()
                 ),
             };
-            let meant = match self.deleter {
-                Deleter::Operator | Deleter::RetiringOp(_) => format!(
+            let meant = match self.landing {
+                Landing::None | Landing::Done(_) => format!(
                     ". Or say that it is meant to be gone, and have that kept in a restore point: \
                      `{}`",
                     self.again(&[UNCOMMITTED])
                 ),
-                Deleter::Landing => format!(", then `{again}`"),
+                Landing::NotBegun => format!(", then `{again}`"),
             };
             return refused.say(
                 RefusalKind::WorkweaveDrift,
@@ -529,7 +513,7 @@ impl Removing<'_> {
                 state,
                 Some(State::EditsDriftLeftInPlace | State::EditsMovedAndEdited)
             );
-            if is_moved && !matches!(self.deleter, Deleter::Landing) {
+            if is_moved && !matches!(self.landing, Landing::NotBegun) {
                 self.note_once(
                     refused,
                     format!(
@@ -714,574 +698,6 @@ impl Removing<'_> {
     }
 }
 
-/// A removal nothing holds, and what it goes by.
-pub(crate) struct Settled<'a> {
-    judged: Judged,
-    nested: HashMap<PathBuf, Vec<NestedHolds>>,
-    rule: Option<crate::deletion::Rule<'a>>,
-    feature: Option<(BranchName, BranchName)>,
-    lost_operation: Option<crate::op_state::OwnerRecord>,
-    stands: bool,
-}
-
-impl<'a> Removing<'a> {
-    /// Ask of everything that would go, and take nothing. Its place on disk is
-    /// known: whoever comes by a name asks the registry first
-    /// ([`delete_workweave`]), and a retire has round-tripped the marker.
-    pub(crate) fn settle(&self) -> anyhow::Result<Settled<'a>> {
-        let (views, dir, project) = (self.views, self.dir, self.project);
-        let vcs = project_vcs();
-        let vcs = vcs.as_ref();
-        if let Some(trash) = crate::trash::beside(dir) {
-            crate::trash::empty(&trash)
-                .with_context(|| format!("failed to empty {}", trash.display()))?;
-        }
-        let stands = dir.exists();
-        // Refused whatever is let go, except an operation whose project checkout
-        // is gone: abort cannot restore that, so the workweave's end is its end.
-        let mut lost_operation = None;
-        if stands && matches!(self.deleter, Deleter::Operator) {
-            lost_operation = operation_lost_its_project_checkout(dir)?;
-            if lost_operation.is_none() {
-                crate::op_state::check_no_op_in_progress(&[dir])?;
-            }
-        }
-        let feature = standing_feature_of(views, self.primary, project, dir)?;
-        let feature = feature.map(|(branch, recorded)| match &self.deleter {
-            Deleter::RetiringOp(landed_into) => (branch, landed_into.clone()),
-            Deleter::Operator | Deleter::Landing => (branch, recorded),
-        });
-        let roots = self.roots();
-        let asked = self.asked(vcs, &roots, feature.clone());
-        let what = format!("workweave `{}`", self.name);
-        let open = |to| match stands {
-            true => open_for_removal(dir, to, &what, &self.again(&[])),
-            false => Ok(()),
-        };
-        open(Opened::ToRead)?;
-        let plan = Removal::planned(views, &asked)?;
-        let nested = self.nested(&plan);
-        let facts = plan.facts(views, &asked);
-        let mut words = plan.words(&self.discards.said(), &facts);
-        let is_meant = |goes: &&CheckoutGoes| {
-            let cut = cut_short_at(vcs, views, &self.clone_of(&goes.at), &goes.at.0);
-            lost_operation.is_some() || cut.is_ok_and(|cut| cut.is_some())
-        };
-        let meant = plan.checkouts.iter().filter(is_meant);
-        words
-            .records
-            .extend(meant.map(|goes| RecordAt::Checkout(goes.at.clone())));
-        let mut judged = Judged::of(plan, facts, words);
-        self.refuse_held(&judged)?;
-
-        let mut rule = match feature.clone() {
-            Some((branch, target)) => Some(crate::deletion::Rule::over(
-                views,
-                crate::deletion::Request {
-                    primary: self.primary,
-                    project,
-                    branch,
-                    target,
-                    discard_unlanded: self.discards.unlanded,
-                    remote_deletes: self.remote_deletes,
-                    verb: match self.deleter {
-                        Deleter::Operator => "workweave delete",
-                        Deleter::Landing | Deleter::RetiringOp(_) => "land",
-                    },
-                },
-                &judged.plan,
-            )?),
-            None => None,
-        };
-        let mut asked_one = self.discards.unpublished.is_none() && judged.asked_of_remotes();
-        if let Some(rule) = &mut rule {
-            let is_asked;
-            (judged, is_asked) = rule.settled(views, &asked, &self.discards.said(), judged)?;
-            asked_one |= is_asked;
-        }
-        if stands && asked_one {
-            self.judge_entries_since(&self.asked(vcs, &roots, None), &mut judged)?;
-        }
-        open(Opened::ToEmpty)?;
-        Ok(Settled {
-            judged,
-            nested,
-            rule,
-            feature,
-            lost_operation,
-            stands,
-        })
-    }
-
-    pub(crate) fn take_away(&self, settled: Settled<'a>) -> anyhow::Result<WorkweaveDeletion> {
-        let Settled {
-            judged,
-            nested,
-            rule,
-            feature,
-            lost_operation,
-            stands,
-        } = settled;
-        let (views, dir) = (self.views, self.dir);
-        self.begin(feature.as_ref(), stands)?;
-        let mut done = Discarded::default();
-        if self.discards.unpublished.is_some() && judged.asked_of_remotes() {
-            done.gone.push(
-                "what a remote elsewhere has of the repositories inside is told as last fetched"
-                    .to_owned(),
-            );
-        }
-        self.take_checkouts(&judged, &nested, &mut done)?;
-        crate::test_pause::point("workweave-delete-checkouts-gone");
-        if let Some(record) = &lost_operation {
-            release_leases_of(record, dir);
-            let mut all = judged.plan.checkouts.iter();
-            if all.any(|goes| matches!(judged.stands(goes), Some(Stands::Missing { .. }))) {
-                done.gone.push(
-                    "the record of a missing folder went unasked, as this ends the operation that \
-                     stood here, too"
-                        .to_owned(),
-                );
-            }
-        }
-        if stands {
-            self.empty_the_root(&judged, &mut done)?;
-            self.drop_records_behind_repositories(&judged, &mut done)?;
-        }
-        let vcs = project_vcs();
-        let roots = self.roots();
-        let asked = self.asked(vcs.as_ref(), &roots, feature);
-        let rule = rule
-            .map(|rule| rule.carried_out(views, &asked, &self.discards.said(), judged))
-            .transpose()?;
-        if stands {
-            remove_tree_outlasting_child_handles(dir)?;
-        }
-        self.forget()?;
-        views.waited();
-        Ok(WorkweaveDeletion {
-            discarded: done,
-            rule,
-        })
-    }
-
-    /// Judge what came to the root while remotes were asked, too.
-    fn judge_entries_since(&self, asked: &Asked, judged: &mut Judged) -> anyhow::Result<()> {
-        let mut plan = Removal::planned(self.views, asked)?;
-        plan.checkouts.clear();
-        let known = &judged.plan.entries;
-        plan.entries.retain(|name| !known.contains(name));
-        if plan.entries.is_empty() {
-            return Ok(());
-        }
-        let facts = plan.facts(self.views, asked);
-        let words = plan.words(&self.discards.said(), &facts);
-        let since = Judged::of(plan, facts, words);
-        self.refuse_held(&since)?;
-        let entries = since.verdicts.into_iter();
-        let entries = entries.filter(|(thing, _)| matches!(thing, Thing::Entry(_)));
-        judged.verdicts.extend(entries);
-        Ok(())
-    }
-
-    /// The first writes: what a workweave made of the branch again takes in
-    /// from, the note by which a delete cut short is known, and another parent
-    /// for the workweaves made out of this one, while its marker still names its
-    /// own.
-    fn begin(
-        &self,
-        feature: Option<&(BranchName, BranchName)>,
-        stands: bool,
-    ) -> anyhow::Result<()> {
-        if !stands {
-            return Ok(());
-        }
-        let vcs = project_vcs();
-        if let Some((branch, _)) = feature {
-            let checkout = project_dir(self.dir, self.project);
-            let took_in =
-                crate::alignment::took_in(vcs.as_ref(), self.views, &checkout, branch.as_str())?;
-            let clone = project_dir(self.primary, self.project);
-            let branch = branch.as_str();
-            crate::alignment::record_took_in(vcs.as_ref(), self.views, &clone, branch, &took_in)?;
-        }
-        let named = feature.map(|(branch, target)| format!("{branch}\n{target}\n"));
-        crate::state_file::StateFile::DeleteJournal
-            .in_dir(self.dir)
-            .publish(named.unwrap_or_default().as_bytes())?;
-        adopt_children_of(self.views, self.dir, self.primary, self.project);
-        Ok(())
-    }
-
-    /// Take away each checkout as it was judged, the project's last: a retire goes
-    /// on from what that one holds, so it stays while a member's does.
-    fn take_checkouts(
-        &self,
-        judged: &Judged,
-        nested: &HashMap<PathBuf, Vec<NestedHolds>>,
-        done: &mut Discarded,
-    ) -> anyhow::Result<()> {
-        let all = &judged.plan.checkouts;
-        let (projects, members): (Vec<_>, Vec<_>) =
-            all.iter().partition(|goes| self.is_projects(&goes.at));
-        let (mut failed, mut moved) = (0, 0);
-        for goes in members.into_iter().chain(projects) {
-            if failed > 0 && self.is_projects(&goes.at) {
-                break;
-            }
-            let went = said::goes(
-                &self.label(&goes.at),
-                &goes.at.0,
-                judged.checkout(goes).named(),
-            );
-            let let_go = nested.get(&goes.at.0).map_or(&[][..], Vec::as_slice);
-            match self.take_checkout(judged, goes, let_go, done)? {
-                Ok(()) => done.gone.extend(went),
-                Err(e) => {
-                    failed += 1;
-                    moved += usize::from(e.why() == Some(&crate::vcs::Why::Moved));
-                    let why = not_removed(self.label(&goes.at), &e);
-                    eprintln!("rwv workweave delete: error: {why}");
-                }
-            }
-        }
-        if failed == 0 {
-            return self.end_what_was_cut_short(done);
-        }
-        let resume = match self.deleter {
-            Deleter::RetiringOp(_) => {
-                crate::op_state::resume_command(crate::op_state::OpVerb::Land)
-            }
-            Deleter::Operator | Deleter::Landing => self.again(&[]),
-        };
-        let total = all.len();
-        let said = format!(
-            "workweave delete completed with {failed} failure(s) out of {total} repo(s); the \
-             workweave directory and its record are kept, with every checkout whose removal \
-             failed; `{resume}` judges what is left as it stands and goes on"
-        );
-        Err(match moved == failed {
-            true => crate::refusal::refusal(RefusalKind::ChangedSinceJudged, said),
-            false => crate::untokened!(Tally, "{said}"),
-        })
-    }
-
-    /// End each removal a kill cut short once its checkout was gone: nothing
-    /// is left there to judge.
-    fn end_what_was_cut_short(&self, done: &mut Discarded) -> anyhow::Result<()> {
-        let vcs = project_vcs();
-        let vcs = vcs.as_ref();
-        let listed = load_manifest(self.primary, self.project)?;
-        let members = listed.iter_repo_paths().map(|path| path.as_path());
-        for place in members.chain([project_rel_dir(self.project)]) {
-            let (at, clone) = (self.dir.join(&place), self.primary.join(&place));
-            if clone.exists() && cut_short_at(vcs, self.views, &clone, &at)?.is_some() {
-                let ended = self
-                    .views
-                    .recover_linked_letting_go(vcs, &clone, &at, &[])?;
-                self.name_what_it_kept(&CheckoutAt(at), ended, done);
-            }
-        }
-        Ok(())
-    }
-
-    /// Name what a removal cut short had kept, which it did not come to say.
-    fn name_what_it_kept(
-        &self,
-        at: &CheckoutAt,
-        ended: crate::vcs::LinkedRecovered,
-        done: &mut Discarded,
-    ) {
-        let crate::vcs::LinkedRecovered::Finished { kept, held } = ended else {
-            return;
-        };
-        for backup in held.map(|held| *held).into_iter().chain(kept) {
-            let holds = vec!["what stood there when a removal was cut short".to_owned()];
-            let work = self.kept_edits(at, backup.name.to_string(), holds);
-            done.edits.push(work);
-        }
-    }
-
-    fn take_checkout(
-        &self,
-        judged: &Judged,
-        goes: &CheckoutGoes,
-        let_go: &[NestedHolds],
-        done: &mut Discarded,
-    ) -> anyhow::Result<Result<(), VcsError>> {
-        let vcs = project_vcs();
-        let (vcs, at) = (vcs.as_ref(), &goes.at.0);
-        match judged.stands(goes) {
-            Some(Stands::Linked { .. }) => self.take_linked(judged, goes, let_go, done),
-            // Either goes with the workweave's folder.
-            Some(Stands::CloneInstead { .. } | Stands::LinkedElsewhere { .. }) => {
-                Ok(refuse_not_ours_since(vcs, at, let_go))
-            }
-            Some(Stands::Link { .. }) => {
-                crate::symlink::remove(at)
-                    .with_context(|| format!("failed to remove the link {}", at.display()))?;
-                Ok(self.take_record(judged, goes, done))
-            }
-            Some(Stands::Missing { .. }) => Ok(self.take_record(judged, goes, done)),
-            // Each of these is held whatever is let go.
-            Some(Stands::HomeOf { .. } | Stands::StoreGone { .. } | Stands::NoRepository)
-            | None => Ok(Err(VcsError::refused(at, crate::vcs::Why::Moved))),
-        }
-    }
-
-    fn take_linked(
-        &self,
-        judged: &Judged,
-        goes: &CheckoutGoes,
-        let_go: &[NestedHolds],
-        done: &mut Discarded,
-    ) -> anyhow::Result<Result<(), VcsError>> {
-        let vcs = project_vcs();
-        let (vcs, at) = (vcs.as_ref(), &goes.at.0);
-        let store = resolved_worktree_parent(vcs, self.views, at, &self.clone_of(&goes.at));
-        let store = store.into_path_buf();
-        let (mut edits, mut commits) = (Vec::new(), Vec::new());
-        let state = judged.facts.state.of(&goes.at).ok();
-        let is_on_a_branch = state.is_some_and(|state| state.on.is_some());
-        for kept in judged.checkout(goes).kept() {
-            match kept {
-                Kept::Persons(Persons::Commit(held, commit))
-                    if held.kind == crate::vcs::HeldKind::OfOneCheckout || is_on_a_branch =>
-                {
-                    let backup = keep_commit(vcs, self.views, &store, commit)?
-                        .name
-                        .to_string();
-                    let holds = said::kept(at, std::slice::from_ref(kept));
-                    let work = self.kept_commit(&goes.at, backup, holds, commit);
-                    done.detached_commits.push(work);
-                }
-                Kept::Persons(Persons::Commit(_, commit)) => {
-                    commits.push((kept.clone(), commit.clone()));
-                }
-                _ => edits.push(kept.clone()),
-            }
-        }
-        let is_projects = self.is_projects(&goes.at);
-        let member = RepoPath::below(self.dir, at).ok();
-        let listed = load_manifest(self.primary, self.project)?;
-        let is_listed = is_projects || member.as_ref().is_some_and(|m| listed.contains_repo(m));
-        let step = match self.deleter {
-            Deleter::RetiringOp(_) => {
-                let repo = match is_projects {
-                    true => Some(crate::manifest::RepoKey::Project),
-                    false => member.map(crate::manifest::RepoKey::Member),
-                };
-                let step = repo.map(|repo| removal_step(self.dir, repo, &store, at));
-                step.transpose()?.flatten()
-            }
-            Deleter::Operator | Deleter::Landing => None,
-        };
-        let ended = self
-            .views
-            .recover_linked_letting_go(vcs, &store, at, let_go)?;
-        if at.exists() && is_listed {
-            require_saved(vcs, self.views, at, step.as_ref())?;
-        }
-        let is_generated = |kept: &Kept| kept.mark() == Some(RestorePointMark::Generated);
-        let mark = (commits.is_empty() && !edits.is_empty() && edits.iter().all(is_generated))
-            .then_some(RestorePointMark::Generated);
-        let removed = remove_checkout(vcs, self.views, &store, at, let_go, mark, step.as_ref());
-        let kept = match removed {
-            Ok(kept) => kept,
-            Err(e) => return Ok(Err(e)),
-        };
-        self.name_what_it_kept(&goes.at, ended, done);
-        if let Some(step) = &step {
-            crate::op_state::linked_done(self.dir, step, kept.as_slice())?;
-        }
-        if let Some(backup) = kept {
-            if !edits.is_empty() {
-                let holds = said::kept(at, &edits);
-                done.edits
-                    .push(self.kept_edits(&goes.at, backup.clone(), holds));
-            }
-            for (held, commit) in &commits {
-                let holds = said::kept(at, std::slice::from_ref(held));
-                let work = self.kept_commit(&goes.at, backup.clone(), holds, commit);
-                done.detached_commits.push(work);
-            }
-        }
-        Ok(Ok(()))
-    }
-
-    fn kept_edits(&self, at: &CheckoutAt, backup: String, holds: Vec<String>) -> KeptWork {
-        let path = self.label(at);
-        let args = format!(
-            "restore-point restore {path} {backup} --project {}",
-            self.project
-        );
-        KeptWork {
-            back: crate::workspace::rwv_line(self.primary, &args),
-            path,
-            backup,
-            holds,
-        }
-    }
-
-    /// On a branch, which moves no checkout.
-    fn kept_commit(
-        &self,
-        at: &CheckoutAt,
-        backup: String,
-        holds: Vec<String>,
-        commit: &CommitId,
-    ) -> KeptWork {
-        let branch = crate::vcs::Action::CreateBranch {
-            name: "<name>",
-            at: "<commit>",
-        };
-        let vcs = project_vcs();
-        let back = crate::vcs::spelled_in(vcs.as_ref(), branch, &self.clone_of(at));
-        KeptWork {
-            path: self.label(at),
-            backup,
-            holds,
-            back: back.replace("<commit>", commit.as_str()),
-        }
-    }
-
-    /// Keep what only the clone's record of a missing folder holds, and drop the
-    /// record. A removal of rwv's own that a kill cut short had kept it.
-    fn take_record(
-        &self,
-        judged: &Judged,
-        goes: &CheckoutGoes,
-        done: &mut Discarded,
-    ) -> Result<(), VcsError> {
-        let vcs = project_vcs();
-        let (vcs, at, clone) = (vcs.as_ref(), &goes.at.0, self.clone_of(&goes.at));
-        if cut_short_at(vcs, self.views, &clone, at)?.is_some() {
-            let ended = self.views.recover_linked_letting_go(vcs, &clone, at, &[])?;
-            self.name_what_it_kept(&goes.at, ended, done);
-            return Ok(());
-        }
-        if self.views.store(vcs, &clone)?.registration(at).is_none() {
-            return Ok(());
-        }
-        let record = judged.facts.gone_record.of(&goes.at);
-        let record = record.map_err(|_| VcsError::refused(at, crate::vcs::Why::Moved))?;
-        let record = Goes::judged(clone, at.clone(), record.clone());
-        let mut kept = Vec::new();
-        let dropped = record.keep_and_drop(vcs, self.views, &mut kept);
-        for kept in kept {
-            let backup = kept.backup.name.to_string();
-            if let Some(staged) = kept.staged {
-                let work = self.kept_edits(&goes.at, backup.clone(), vec![staged]);
-                done.edits.push(work);
-            }
-            for (name, commit) in kept.commits {
-                let work = self.kept_commit(&goes.at, backup.clone(), vec![name], &commit);
-                done.detached_commits.push(work);
-            }
-        }
-        dropped
-    }
-
-    /// Move everything out of the workweave's folder and delete it, but for what
-    /// tells a rerun what the folder was.
-    fn empty_the_root(&self, judged: &Judged, done: &mut Discarded) -> anyhow::Result<()> {
-        let (mut declared, mut undeclared) = (Vec::new(), Vec::new());
-        for (name, verdict) in judged.entries() {
-            for noted in verdict.named() {
-                match noted {
-                    Noted::EntryGoes(at) => declared.push(at.name.clone()),
-                    Noted::EntryGoesForGood(at) => undeclared.push(at.name.clone()),
-                    _ => {}
-                }
-            }
-            done.gone
-                .extend(said::goes(name, self.dir, verdict.named()));
-        }
-        if !declared.is_empty() {
-            done.gone.push(format!(
-                "{} declared to go with the workweave went: {}",
-                entry_count(declared.len()),
-                listed_entries(&declared)
-            ));
-        }
-        if !undeclared.is_empty() {
-            eprintln!(
-                "rwv: discarding {} of {} that nothing declares disposable, with no backup: {}",
-                entry_count(undeclared.len()),
-                self.dir.display(),
-                listed_entries(&undeclared)
-            );
-        }
-        step_out_of(self.dir);
-        crate::trash::move_entries_out(
-            self.dir,
-            &[crate::workspace::WORKWEAVE_MARKER_FILE, DELETING_FILE],
-        )?;
-        Ok(())
-    }
-
-    /// The weave's clone still has a checkout on its branch where another
-    /// repository stood in that checkout's place, which has gone by now.
-    fn drop_records_behind_repositories(
-        &self,
-        judged: &Judged,
-        done: &mut Discarded,
-    ) -> anyhow::Result<()> {
-        let vcs = project_vcs();
-        self.views.waited();
-        let records = Records::of(vcs.as_ref(), self.views, self.primary, self.project);
-        for goes in &judged.plan.checkouts {
-            let stood = judged.stands(goes);
-            if let Some(Stands::CloneInstead { .. } | Stands::LinkedElsewhere { .. }) = stood {
-                let clone = self.clone_of(&goes.at);
-                if clone.exists() {
-                    done.gone.extend(records.let_go(&clone, &goes.at.0)?);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// End what names a workweave that is gone. The registry's entry is best
-    /// effort: a stale one is pruned by `rwv doctor --fix`, and the delete is
-    /// done.
-    fn forget(&self) -> anyhow::Result<()> {
-        if matches!(self.deleter, Deleter::Operator) {
-            crate::test_pause::point("workweave-delete-folder-removed");
-            crate::landing_claim::LandingClaim::release_owned_by(
-                project_vcs().as_ref(),
-                self.views,
-                &project_dir(self.primary, self.project),
-                self.dir,
-            )?;
-            crate::test_pause::point("workweave-delete-claim-released");
-        }
-        if let Err(e) = workweave_index::forget_workweave(self.primary, self.project, self.name) {
-            eprintln!(
-                "rwv workweave delete: warning: workweave directory removed but registry entry for \
-                 `{}` could not be updated ({e:#}); run `rwv doctor --fix` to prune the stale entry",
-                self.name
-            );
-        }
-        Ok(())
-    }
-}
-
-/// End the leases of an operation whose record goes with its workweave.
-fn release_leases_of(record: &crate::op_state::OwnerRecord, owner: &Path) {
-    let target = record
-        .target
-        .iter()
-        .map(|target| target.as_path().to_path_buf());
-    let in_place = record
-        .take_in
-        .iter()
-        .flat_map(crate::op_state::TakeInRecord::in_place_workspaces);
-    for leased in target.chain(in_place) {
-        crate::op_state::clear_lease_owned_by(&leased, owner);
-    }
-}
-
 /// Leave `dir` where this process stands in it: on Windows a working directory
 /// is an open handle, and `land --retire` runs inside the workweave. One that
 /// cannot be read cannot be told to be outside, and leaving it is harmless.
@@ -1310,27 +726,27 @@ fn any_inside(hold: &Hold, is: &dyn Fn(&Hold) -> bool) -> bool {
 /// a person's edits in a member, a lock, a missing folder. What else would hold
 /// it is named, for the landing goes on and leaves the workweave.
 pub(crate) fn judge_before_landing(
-    removing: &Removing,
+    goes: &Goes,
     refused_already: &[&str],
     report: &mut Report,
 ) -> anyhow::Result<Vec<String>> {
     let vcs = project_vcs();
-    let roots = removing.roots();
-    let asked = removing.asked(vcs.as_ref(), &roots, None);
-    let plan = Removal::planned(removing.views, &asked)?;
-    let facts = plan.facts(removing.views, &asked);
-    let words = plan.words(&removing.discards.said(), &facts);
+    let roots = goes.roots();
+    let asked = goes.asked(vcs.as_ref(), &roots, None, None);
+    let plan = Removal::planned(goes.views, &asked)?;
+    let facts = plan.facts(goes.views, &asked);
+    let words = plan.words(&goes.discards.said(), &facts);
     let judged = Judged::of(plan, facts, words);
     let mut refused = Refused::default();
     let mut has_edits = false;
     let held_entries = judged.entries().filter(|(_, verdict)| verdict.holds());
     let mut will_hold: Vec<String> = held_entries.map(|(name, _)| name.to_owned()).collect();
-    for goes in &judged.plan.checkouts {
-        let Some((by, unknown)) = judged.checkout(goes).held() else {
+    for checkout in &judged.plan.checkouts {
+        let Some((by, unknown)) = judged.checkout(checkout).held() else {
             continue;
         };
-        let label = removing.label(&goes.at);
-        let is_members = !removing.is_projects(&goes.at);
+        let label = goes.label(&checkout.at);
+        let is_members = !goes.is_projects(&checkout.at);
         let is_refused = |hold: &&Hold| match hold {
             Hold::Edit { .. } | Hold::Unsettled(_) | Hold::Region(_) | Hold::Pin(_) => is_members,
             Hold::Locked { .. } | Hold::FolderMissing(_) => true,
@@ -1343,7 +759,7 @@ pub(crate) fn judge_before_landing(
             has_edits |= refusing
                 .iter()
                 .any(|hold| matches!(hold, Hold::Edit { .. }));
-            removing.say_held(&mut refused, &judged, goes, &refusing, &[])?;
+            goes.say_held(&mut refused, &judged, checkout, &refusing, &[])?;
         } else if refusing.len() < by.len() || !unknown.is_empty() {
             will_hold.push(label);
         }

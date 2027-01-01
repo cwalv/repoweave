@@ -30,8 +30,8 @@ pub enum StateFile {
     ActiveProject,
     /// Replaced.
     WorkweaveMarker,
-    /// Written once by a workweave delete before it removes anything, and
-    /// removed with the workweave.
+    /// Left where a delete of an earlier release was cut short. Nothing writes or
+    /// reads it, and it goes with its workweave.
     DeleteJournal,
     /// Replaced.
     ProjectLock,
@@ -126,7 +126,7 @@ impl StateFile {
             StateFile::OwnedDigests => crate::owned_state::OWNED_DIGESTS_FILE,
             StateFile::ActiveProject => crate::workspace::ACTIVE_PROJECT_FILE,
             StateFile::WorkweaveMarker => crate::workspace::WORKWEAVE_MARKER_FILE,
-            StateFile::DeleteJournal => crate::workweave::DELETING_FILE,
+            StateFile::DeleteJournal => ".rwv-deleting",
             StateFile::ProjectLock => crate::manifest::LockFile::FILE_NAME,
             StateFile::WorkweaveIndex => crate::workweave_index::INDEX_FILENAME,
             StateFile::OldPathWorkweaveIndex => crate::workweave_index::OLD_PATH_INDEX_FILENAME,

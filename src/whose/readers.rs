@@ -76,10 +76,7 @@ pub fn checkout_state(
     let (mut state, started_by) = vcs.untouched().checkout_state(at, store)?;
     if let Belongs::LinkedTo(ours) = belongs {
         state.stands = match state.stands {
-            Stands::HomeOf { store } => Stands::CloneInstead {
-                work: vcs.untouched().work_in(&store),
-                store,
-            },
+            Stands::HomeOf { store } => Stands::CloneInstead { store },
             Stands::Linked { store } if !is_same_place(&store.0, &ours.0) => {
                 Stands::LinkedElsewhere { store }
             }
@@ -602,7 +599,7 @@ pub(super) fn is_same_place(a: &Path, b: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::facts::{Digest, Parts, Staged, Text, TextKind, Versions, WorkInside};
+    use super::super::facts::{Digest, Parts, Staged, Text, TextKind, Versions};
     use super::super::on_disk::*;
     use super::*;
     use crate::git::git_vcs;
@@ -1149,10 +1146,7 @@ mod tests {
         let store = StoreAt(feat.join(".git"));
         assert_eq!(
             weave.linked().unwrap().stands,
-            Stands::CloneInstead {
-                store,
-                work: WorkInside::Possible
-            }
+            Stands::CloneInstead { store }
         );
 
         std::fs::rename(&feat, weave.root.path().join("away")).unwrap();

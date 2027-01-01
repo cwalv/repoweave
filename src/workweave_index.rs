@@ -155,6 +155,19 @@ impl WorkweaveIndex {
         }
     }
 
+    /// Have the workweave at `dir` be made out of what is at `parent`. Whether an
+    /// entry records `dir` and said otherwise.
+    pub(crate) fn led_to(&mut self, dir: &Path, parent: CanonicalPath) -> bool {
+        let name = self.entry_at(dir).map(|(name, _)| name.clone());
+        match name.and_then(|name| self.workweaves.get_mut(&name)) {
+            Some(entry) if entry.parent != parent => {
+                entry.parent = parent;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The recorded entry whose directory is `dir`. Of several, it is the one
     /// put there, before those a link has come to stand for; and among those
     /// put there the one the marker names, or none where it names no one.
@@ -806,18 +819,10 @@ pub fn set_parent_of(
         let Some(mut index) = read_for_edit(claim)? else {
             return Ok(());
         };
-        let Some(name) = index.entry_at(dir).map(|(name, _)| name.clone()) else {
-            return Ok(());
-        };
-        let entry = index
-            .workweaves
-            .get_mut(&name)
-            .expect("the name was just read from this index");
-        if entry.parent == parent {
-            return Ok(());
+        match index.led_to(dir, parent) {
+            true => write(claim, &index),
+            false => Ok(()),
         }
-        entry.parent = parent;
-        write(claim, &index)
     })
 }
 

@@ -1917,7 +1917,7 @@ impl ExistingBranches {
         if existing.len() == asked.len() {
             return Ok(Self(existing));
         }
-        for state in states_of_workspaces(vcs, views, project, primary)? {
+        for state in states_of_workspaces(vcs, views, project, primary, None)? {
             let aligned = crate::alignment::read_state_at(&state)?.aligned_for();
             existing.extend(aligned.filter(|aligned| asked.contains(aligned)));
         }
@@ -1967,10 +1967,14 @@ pub(crate) fn states_of_workspaces(
     views: &crate::views::Views,
     project: &ProjectName,
     primary: &Path,
+    but: Option<&Path>,
 ) -> anyhow::Result<Vec<crate::state_file::StatePath>> {
     let dir = crate::workspace::project_dir(primary, project);
     let mut workspaces: Vec<std::path::PathBuf> = vec![dir.clone()];
     for (_, root) in crate::sync::recorded_workweaves_of(primary, std::slice::from_ref(project))? {
+        if but.is_some_and(|but| root.same_directory(but)) {
+            continue;
+        }
         workspaces.push(crate::workspace::project_dir(root.as_path(), project));
     }
     let store = views.store(vcs, &dir)?;

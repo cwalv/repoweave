@@ -29,7 +29,7 @@ const A_MEMBERS_STAYS_THERE: &str = "a member branch that belongs to it stays at
 
 /// What the plan of all that goes here came to.
 #[derive(Default)]
-struct Taken {
+pub(crate) struct Taken {
     outcome: Outcome,
     began: Option<String>,
     sends: Vec<Sending>,
@@ -107,14 +107,7 @@ impl<'a> Rule<'a> {
             if looked.replace(true) || !held.borrow().plan.stands(asking)? {
                 let anew = self.judged_anew(views, asked, said, &held.borrow())?;
                 held.replace(anew);
-                if !held.borrow().plan.stands(asking)? {
-                    return Err(crate::untokened!(
-                        EnvironmentPassthrough,
-                        "{} or what it lands into moves while rwv looks at it: nothing was \
-                         written, and the same line does it",
-                        self.branch_name
-                    ));
-                }
+                self.refuse_moved(&held.borrow().plan, asking)?;
             }
             let judged = held.borrow();
             let rule = self.of(&judged.plan);
@@ -123,6 +116,20 @@ impl<'a> Rule<'a> {
         let (taken, ended) = self.write(&look)?;
         let rule = self.of(&held.borrow().plan);
         rule.ends(views, taken, ended.as_ref())
+    }
+
+    /// Refuse where a ref by which the branches of `plan` were judged is no more where
+    /// it was then.
+    pub(crate) fn refuse_moved(&self, plan: &Removal, asking: &Snapshot<'_>) -> anyhow::Result<()> {
+        match plan.stands(asking)? {
+            true => Ok(()),
+            false => Err(crate::untokened!(
+                EnvironmentPassthrough,
+                "{} or what it lands into moves while rwv looks at it: nothing was written, and \
+                 the same line does it",
+                self.branch_name
+            )),
+        }
     }
 
     /// The rule over the clones of `plan`.
@@ -134,6 +141,7 @@ impl<'a> Rule<'a> {
             gone_at_remotes: plan.gone_at_remotes.clone(),
             unconfirmed: self.unconfirmed.clone(),
             w_record_mode: self.w_record_mode,
+            workweave: self.workweave.clone(),
         }
     }
 
@@ -182,7 +190,9 @@ impl<'a> Rule<'a> {
         ))
     }
 
-    fn takes(
+    /// Have `draft` take away the branches of `judged` that nothing holds. What came of
+    /// it is to be told to [`ends`](Self::ends) once that is written.
+    pub(crate) fn takes(
         &self,
         views: &Views,
         asking: &Snapshot<'_>,
@@ -223,7 +233,7 @@ impl<'a> Rule<'a> {
         taken.stays = taken.outcome.left_something();
         if !taken.stays && taken.sends.is_empty() {
             let store = &self.repos[0].store;
-            let going = &taken.going;
+            let going = (&taken.going[..], self.workweave.as_deref());
             let (dropped, began) = record_goes(asking, draft, views, self.named(), store, going)?;
             taken.outcome.records_dropped = dropped;
             taken.began = began;
@@ -457,7 +467,12 @@ impl<'a> Rule<'a> {
     }
 
     /// What came of `taken` once it was written, and of all that comes after it.
-    fn ends(&self, views: &Views, taken: Taken, ended: Option<&Ended>) -> anyhow::Result<Outcome> {
+    pub(crate) fn ends(
+        &self,
+        views: &Views,
+        taken: Taken,
+        ended: Option<&Ended>,
+    ) -> anyhow::Result<Outcome> {
         let Taken {
             mut outcome,
             began,
@@ -514,7 +529,7 @@ impl<'a> Rule<'a> {
                     views,
                     self.named(),
                     &self.repos[0].store,
-                    &[],
+                    (&[], None),
                 ),
                 false => Ok((Vec::new(), None)),
             }
@@ -670,16 +685,16 @@ fn settings_go(
     Ok(())
 }
 
-/// Have the record of the branch go, unless the project has the branch somewhere,
-/// but for what is `going`, or a workspace is aligned for it. The records dropped,
-/// and how their branch began again.
+/// Have the record of the branch go, unless the project has the branch somewhere, or
+/// a workspace is aligned for it, but for the refs and the workweave that are
+/// `going`. The records dropped, and how their branch began again.
 fn record_goes(
     asking: &Snapshot<'_>,
     draft: &mut Draft<Commit>,
     views: &Views,
     (primary, project, branch): (&Path, &ProjectName, &BranchName),
     store: &StoreAt,
-    going: &[RefAt],
+    (going, workweave): (&[RefAt], Option<&Path>),
 ) -> anyhow::Result<(Vec<String>, Option<String>)> {
     let vcs = project_vcs();
     let dir = project_dir(primary, project);
@@ -701,7 +716,9 @@ fn record_goes(
             return Ok((Vec::new(), None));
         }
     }
-    for state in crate::branch::states_of_workspaces(vcs.as_ref(), views, project, primary)? {
+    let states =
+        crate::branch::states_of_workspaces(vcs.as_ref(), views, project, primary, workweave)?;
+    for state in states {
         let Some(file) = state.clone().only_rwv_writes() else {
             continue;
         };
@@ -774,7 +791,7 @@ pub(crate) fn drop_record_alone(
             views,
             (primary, project, branch),
             &store,
-            &[],
+            (&[], None),
         )?;
         if gone.0.is_empty() {
             return Ok(gone);

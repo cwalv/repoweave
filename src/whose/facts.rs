@@ -469,7 +469,6 @@ pub enum Stands {
     /// A clone where a linked checkout belongs.
     CloneInstead {
         store: StoreAt,
-        work: WorkInside,
     },
     /// A link, to something that isn't this member's checkout.
     Link {
@@ -561,17 +560,6 @@ pub struct GoneRecord {
     pub own_refs: Vec<(String, CommitId)>,
     pub stopped: Option<StoppedKind>,
     pub submodule_stores: Vec<StoreAt>,
-}
-
-impl GoneRecord {
-    pub(super) fn holds_nothing(&self) -> bool {
-        let beside = self.beside.clone();
-        *self
-            == Self {
-                beside,
-                ..Self::default()
-            }
-    }
 }
 
 impl Fact for GoneRecord {

@@ -267,7 +267,7 @@ impl Holders {
 }
 
 /// What of a store its remotes are asked for.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct OfAStore {
     pub commits: BTreeSet<CommitId>,
     /// What is no commit.
@@ -284,6 +284,7 @@ impl OfAStore {
     }
 }
 
+#[derive(Debug, Clone)]
 pub struct RemotesTell {
     pub answers: Vec<(CommitAt, AtRemote)>,
     /// The tags of those that answered.
@@ -402,7 +403,6 @@ mod tests {
         assert_eq!(record.stopped, None);
         let sub = StoreAt(real(weave.record().join("modules").join("sub")));
         assert_eq!(record.submodule_stores, [sub]);
-        assert!(!record.holds_nothing());
     }
 
     #[test]
@@ -445,7 +445,13 @@ mod tests {
         assert_eq!(of("bare").unwrap(), Some(empty));
         assert_eq!(of("never").unwrap(), None);
         weave.remove_the_folder();
-        assert!(weave.gone().unwrap().holds_nothing());
+        let gone = weave.gone().unwrap();
+        let beside = gone.beside.clone();
+        let nothing = GoneRecord {
+            beside,
+            ..GoneRecord::default()
+        };
+        assert_eq!(gone, nothing);
 
         std::fs::write(weave.record().join("index"), "no index").unwrap();
         weave.gone().unwrap_err();

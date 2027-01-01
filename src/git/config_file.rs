@@ -13,6 +13,28 @@ pub fn config_file() -> &'static dyn ConfigFile {
     &GitVcs
 }
 
+/// The keys set for one checkout alone, whose own part of the store is `private_dir`,
+/// but for those git writes there itself.
+pub(crate) fn own_config_of(private_dir: &Path) -> Result<BTreeSet<String>, VcsError> {
+    let mut own = every_key(&private_dir.join("config.worktree"))?;
+    let is_gits = |key: &String| {
+        key.starts_with("core.sparsecheckout")
+            || ["core.bare", "core.worktree", "index.sparse"].contains(&key.as_str())
+    };
+    own.retain(|key| !is_gits(key));
+    Ok(own)
+}
+
+fn every_key(file: &Path) -> Result<BTreeSet<String>, VcsError> {
+    if !file.exists() {
+        return Ok(BTreeSet::new());
+    }
+    let (folder, name) = beside(file)?;
+    let args = ["config", "--file", &name, "-z", "--name-only", "--list"];
+    let listed = GitVcs::run(args, folder)?;
+    Ok(listed.split_terminator('\0').map(str::to_owned).collect())
+}
+
 impl ConfigFile for GitVcs {
     fn values(&self, file: &Path, key: &str) -> Result<Vec<Bytes>, VcsError> {
         if !file.exists() {
@@ -35,20 +57,15 @@ impl ConfigFile for GitVcs {
     }
 
     fn keys(&self, file: &Path, section: &str) -> Result<BTreeSet<String>, VcsError> {
-        if !file.exists() {
-            return Ok(BTreeSet::new());
-        }
-        let (folder, name) = beside(file)?;
-        let args = ["config", "--file", &name, "-z", "--name-only", "--list"];
         let is_its = |key: &&str| {
             let variable = key
                 .strip_prefix(section)
                 .and_then(|it| it.strip_prefix('.'));
             variable.is_some_and(|variable| !variable.contains('.'))
         };
-        let listed = Self::run(args, folder)?;
-        let its = listed.split_terminator('\0').filter(is_its);
-        Ok(its.map(str::to_owned).collect())
+        let mut its = every_key(file)?;
+        its.retain(|key| is_its(&key.as_str()));
+        Ok(its)
     }
 
     fn set_values(

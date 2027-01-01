@@ -910,10 +910,6 @@ impl crate::vcs::Untouched for FakeVcs {
         unsupported("repositories_inside")
     }
 
-    fn work_in(&self, _store: &crate::whose::change::StoreAt) -> crate::whose::facts::WorkInside {
-        crate::whose::facts::WorkInside::Possible
-    }
-
     fn logged(&self, _store: &crate::whose::change::StoreAt) -> Result<Vec<CommitId>, VcsError> {
         unsupported("logged")
     }

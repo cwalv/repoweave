@@ -402,20 +402,33 @@ pub fn record_took_in(
     branch: &str,
     tips: &BTreeMap<String, crate::vcs::CommitId>,
 ) -> anyhow::Result<()> {
+    if let Some(state) = with_took_in(vcs, views, project_dir, branch, tips)? {
+        store_state(vcs, views, project_dir, &state)?;
+    }
+    Ok(())
+}
+
+/// The state that [`record_took_in`] leaves, `None` where it changes nothing.
+pub(crate) fn with_took_in(
+    vcs: &dyn Vcs,
+    views: &crate::views::Views,
+    project_dir: &Path,
+    branch: &str,
+    tips: &BTreeMap<String, crate::vcs::CommitId>,
+) -> anyhow::Result<Option<WorkspaceState>> {
     if tips.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let StateReading { mut state, corrupt } = read_state(vcs, views, project_dir)?;
     if corrupt.is_some() {
-        return Ok(());
+        return Ok(None);
     }
     state
         .took_in
         .entry(branch.to_owned())
         .or_default()
         .extend(tips.iter().map(|(path, tip)| (path.clone(), tip.clone())));
-    store_state(vcs, views, project_dir, &state)?;
-    Ok(())
+    Ok(Some(state))
 }
 
 /// The key `took_in` holds `repo`'s commit under: the operand naming it.

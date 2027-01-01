@@ -33,6 +33,7 @@ use crate::wire_token::wire_token;
 use crate::workspace::{
     project_dir, project_rel_path, AdvisoryOutput, Checkout, Resolution, WorkspaceContext,
 };
+use crate::workweave::removal::{Discards, End, Goes, Landing};
 use anyhow::Context;
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -5507,18 +5508,19 @@ pub(crate) fn judge_retiring_checkouts(
     let is_edited =
         |found: &&Uncommitted| found.at().elsewhere.is_none() && !found.edits().is_empty();
     let edited = drifted.iter().map(|d| &d.found).filter(is_edited);
-    let removing = crate::workweave::removal::Removing {
+    let goes = Goes {
         views,
         primary: cwd_ctx.primary_path(),
         project,
         name: name.require(dir.as_path(), project)?,
         dir: dir.as_path(),
-        discards: crate::workweave::removal::Discards::default(),
+        discards: Discards::default(),
         remote_deletes: &crate::deletion::RemoteDeletes::default(),
-        deleter: crate::workweave::removal::Deleter::Landing,
+        landing: Landing::NotBegun,
+        goes_on_from: None,
     };
     let edited: Vec<&str> = edited.map(|found| found.at().repo.as_str()).collect();
-    crate::workweave::removal::judge_before_landing(&removing, &edited, report)
+    crate::workweave::removal::judge_before_landing(&goes, &edited, report)
 }
 
 pub(crate) const RETIRE_DIRTY_WAY_OUT: &str =
@@ -8873,19 +8875,23 @@ fn run_retire(ctx: &OpContext<'_>) -> anyhow::Result<()> {
             let remote_deletes = crate::deletion::RemoteDeletes::default();
             let primary = ctx.cwd_ctx.primary_path();
             let dir = dir.as_path();
-            let settled = crate::workweave::retiring(
+            release_records(views, ctx);
+            let goes = Goes {
                 views,
                 primary,
                 project,
                 name,
                 dir,
-                &remote_deletes,
-                target,
-            )
-            .and_then(|removing| Ok((removing.settle()?, removing)));
-            let (settled, removing) = match settled {
-                Ok(settled) => settled,
-                Err(held) => {
+                discards: Discards::default(),
+                remote_deletes: &remote_deletes,
+                landing: Landing::Done(&target),
+                goes_on_from: None,
+            };
+            let deletion = match crate::workweave::removal::take_away(&goes)
+                .context("--retire: the landing is done and the workweave was not deleted")?
+            {
+                End::Gone(deletion) => deletion,
+                End::Left(held) => {
                     eprintln!(
                         "rwv land: left: workweave {name} at {}, for the landing is done and what \
                          stands in it is not taken away unasked:\n{held:#}",
@@ -8896,12 +8902,9 @@ fn run_retire(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                     return Ok(());
                 }
             };
-            release_records(views, ctx);
             let retired = RetiredWorkweave {
                 name: name.clone(),
-                deletion: removing
-                    .take_away(settled)
-                    .context("--retire: the landing is done and the workweave was not deleted")?,
+                deletion,
             };
             views.waited();
             eprintln!("retired workweave {}", retired.name().as_str());

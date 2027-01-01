@@ -343,9 +343,6 @@ pub(crate) fn goes(label: &str, base: &Path, named: &[Noted]) -> Vec<String> {
                 counted(*count, "tag"),
                 if *count == 1 { "it" } else { "them" }
             )),
-            Noted::CloneElsewhere(store) => said.push(format!(
-                "{label}: it was a checkout of the clone {store}, which still lists it"
-            )),
             Noted::RecordGoes(_) if !is_link => said.push(format!(
                 "{label}: its folder was gone, and its clone's record of it went"
             )),

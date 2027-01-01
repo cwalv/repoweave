@@ -36,7 +36,8 @@ use crate::workspace::project_dir;
 mod planned;
 mod remotes;
 
-pub(crate) use planned::drop_record_alone;
+pub(crate) use planned::{drop_record_alone, Taken};
+pub(crate) use remotes::BranchAnswers;
 
 const LOCAL: &str = "local";
 
@@ -366,6 +367,8 @@ pub struct Rule<'a> {
     w_record_mode: Option<Mode>,
     gone_at_remotes: BTreeSet<RemoteBranchAt>,
     unconfirmed: Unconfirmed,
+    /// The workweave that goes along with the branch.
+    workweave: Option<PathBuf>,
 }
 
 /// The remotes that gave no answer, each with the cause, by the clone they
@@ -634,6 +637,7 @@ fn delete_branch_with(
         feature: Some((request.branch.clone(), request.target.clone())),
         remote_deletes: request.remote_deletes,
         goes_as_fetched: false,
+        answered: None,
     };
     let said = Said {
         commits: request.discard_unlanded.is_some(),
@@ -648,7 +652,7 @@ fn delete_branch_with(
     let words = plan.words(&said, &facts);
     let judged = Judged::of(plan, facts, words);
     let mut rule = Rule::over(views, request, &judged.plan)?;
-    let (judged, _) = rule.settled(views, &asked, &said, judged)?;
+    let judged = rule.settled(views, &asked, &said, judged)?;
     meanwhile();
     rule.carried_out(views, &asked, &said, judged)
 }
@@ -670,32 +674,48 @@ impl<'a> Rule<'a> {
             repos: plan.homes.iter().map(Repo::at).collect(),
             request,
             w_record_mode,
-            gone_at_remotes: BTreeSet::new(),
+            gone_at_remotes: plan.gone_at_remotes.clone(),
             unconfirmed: Unconfirmed::new(),
+            workweave: plan.root.clone().map(|root| root.0),
         };
         rule.judge_flags()?;
         Ok(rule)
     }
 
-    /// `judged` once more, and `true`, where a branch goes at a remote or stays
-    /// though its remotes may have taken it in since they were asked. One that
-    /// doesn't answer holds nothing back.
-    pub(crate) fn settled(
+    /// `judged` once more where a branch goes at a remote or stays though its remotes
+    /// may have taken it in since they were asked. One that doesn't answer holds
+    /// nothing back.
+    fn settled(
         &mut self,
         views: &crate::views::Views,
         asked: &Asked,
         said: &Said,
         judged: Judged,
-    ) -> anyhow::Result<(Judged, bool)> {
-        if !judged.waits_for_remotes() && !self.request.remote_deletes.any() {
-            return Ok((judged, false));
+    ) -> anyhow::Result<Judged> {
+        if !self.waits_for_remotes(&judged) {
+            return Ok(judged);
         }
+        let answers = self.asks(views)?;
+        let mut judged = judged;
+        judged.plan.gone_at_remotes = answers.gone.clone();
+        self.was_told(answers);
+        self.judged_anew(views, asked, said, &judged)
+    }
+
+    pub(crate) fn waits_for_remotes(&self, judged: &Judged) -> bool {
+        judged.waits_for_remotes() || self.request.remote_deletes.any()
+    }
+
+    /// Ask the remotes what they have of the branch and of what it lands into, and
+    /// take that in here.
+    pub(crate) fn asks(&self, views: &crate::views::Views) -> anyhow::Result<BranchAnswers> {
         let told = self.ask_remotes(views)?;
         self.takes_in(&told)?;
-        self.unconfirmed = told.unconfirmed;
-        let mut judged = judged;
-        judged.plan.gone_at_remotes = told.gone;
-        Ok((self.judged_anew(views, asked, said, &judged)?, true))
+        Ok(told.answers)
+    }
+
+    pub(crate) fn was_told(&mut self, answers: BranchAnswers) {
+        self.unconfirmed = answers.unconfirmed;
     }
 
     /// `judged` with its branches as they stand now.
@@ -706,19 +726,14 @@ impl<'a> Rule<'a> {
         said: &Said,
         judged: &Judged,
     ) -> anyhow::Result<Judged> {
-        match asked.workweave {
-            Some(_) => views.waited(),
-            // Any of the projects may declare the branch by now; a member that hasn't
-            // it stays as it was read.
-            None => {
-                let (primary, homes) = (self.request.primary, judged.plan.homes.iter());
-                let sharing = projects_sharing(primary, primary, self.request.project);
-                let projects = sharing.iter().map(|project| project_dir(primary, project));
-                let judged = homes.filter(|home| !home.stood.is_empty());
-                let judged = judged.map(|home| home.dir.clone());
-                views.waited_over(&projects.chain(judged).collect::<Vec<_>>());
-            }
-        }
+        // Any of the projects may declare the branch by now; a member that hasn't it
+        // stays as it was read.
+        let (primary, homes) = (self.request.primary, judged.plan.homes.iter());
+        let sharing = projects_sharing(primary, primary, self.request.project);
+        let projects = sharing.iter().map(|project| project_dir(primary, project));
+        let stood = homes.filter(|home| !home.stood.is_empty());
+        let stood = stood.map(|home| home.dir.clone());
+        views.waited_over(&projects.chain(stood).collect::<Vec<_>>());
         let Judged {
             mut plan,
             mut facts,

@@ -6,7 +6,7 @@ use crate::tree_path::TreePath;
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::{
     BranchMoved, CheckoutState, Folder, OwnInStore, PathTexts, RepositoriesInside, Standing,
-    Stands, WorkInside, Writes,
+    Stands, Writes,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -102,9 +102,6 @@ pub trait Untouched: super::WholeClones + super::WholeCheckouts {
         folder: &Folder,
         itself_too: bool,
     ) -> Result<RepositoriesInside, VcsError>;
-
-    /// Whether anybody worked in the clone whose store is `store`.
-    fn work_in(&self, store: &StoreAt) -> WorkInside;
 
     /// Every commit the logs of where the checkouts of `store` stood name.
     fn logged(&self, store: &StoreAt) -> Result<Vec<CommitId>, VcsError>;

@@ -49,12 +49,12 @@ use crate::whose::facts::RootEntry;
 use crate::workspace::{project_dir, project_rel_dir, project_rel_path, WorkweaveMarker};
 use crate::workweave_index;
 use anyhow::Context;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 mod create;
 pub(crate) mod removal;
-use removal::{Deleter, Discards};
+use removal::{Discards, End, Goes, Landing};
 
 /// Whether the checkout at `path` is a worktree whose link names a git
 /// directory that is not there: git cannot open it, though its files stand.
@@ -590,7 +590,7 @@ pub(crate) fn remove_tree_outlasting_child_handles(dir: &Path) -> std::io::Resul
 /// Remove `dir` with all in it, what is closed to this process and its own
 /// included.
 pub(crate) fn delete_tree(dir: &Path) -> std::io::Result<()> {
-    grant_under(dir, Opened::ToEmpty);
+    grant_under(dir);
     remove_tree_outlasting_child_handles(dir)
 }
 
@@ -615,62 +615,53 @@ pub(crate) fn outlasting_child_handles(
     Err(last.expect("loop exits early unless a retryable error was seen"))
 }
 
-/// What a directory is opened for.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Opened {
-    /// But for the one the walk begins at: whoever reads that is told it is
-    /// closed.
-    ToRead,
-    ToEmpty,
-}
-
-/// Make every directory under `dir` one this process can list, or empty, and
-/// return the ones it cannot, outermost only.
-///
-/// An entry is removed through the directory holding it, so a directory
-/// without owner write stops a recursive removal partway: Go's module cache is
-/// read-only by design. Granting the owner bits on a directory this process
-/// owns outlives nothing, since the tree is about to go. A directory another
-/// user owns cannot be granted them (a container's root-owned cache, say), and
-/// is returned unentered when it denies this process what it needs.
+/// Make every folder in `dir` that this process owns one it can empty: an entry is
+/// removed through the folder that holds it, and Go's module cache is read-only by
+/// design.
 #[cfg(unix)]
-fn grant_under(dir: &Path, to: Opened) -> Vec<PathBuf> {
-    grant_as(dir, crate::test_pause::effective_uid(), to)
+fn grant_under(dir: &Path) {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    walk_folders(dir, |folder| {
+        let Ok(meta) = folder.symlink_metadata() else {
+            return true;
+        };
+        let mode = meta.permissions().mode();
+        if meta.uid() == crate::test_pause::effective_uid() && mode & 0o700 != 0o700 {
+            let opened = std::fs::Permissions::from_mode(mode | 0o700);
+            let _ = std::fs::set_permissions(folder, opened);
+        }
+        true
+    });
 }
 
-/// On Windows an entry carrying the read-only attribute refuses deletion, and
-/// a directory whose ACL denies this process `DELETE` or listing cannot be
-/// emptied and removed. The attribute is cleared wherever this process may
-/// clear it, once the directory is to be emptied; one it cannot open for removal
-/// is returned unentered.
+/// On Windows an entry with the read-only attribute refuses its deletion.
 #[cfg(windows)]
-fn grant_under(dir: &Path, to: Opened) -> Vec<PathBuf> {
-    let clear_read_only = |path: &Path| {
-        if to == Opened::ToEmpty {
-            clear_read_only(path);
-        }
-    };
-    let mut denied = Vec::new();
-    let mut pending = vec![dir.to_path_buf()];
-    while let Some(current) = pending.pop() {
-        if !opens_for_removal(&current) {
-            denied.push(current);
-            continue;
-        }
-        clear_read_only(&current);
-        let Ok(entries) = std::fs::read_dir(&current) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            match entry.file_type() {
-                Ok(kind) if kind.is_dir() => pending.push(entry.path()),
-                Ok(_) => clear_read_only(&entry.path()),
-                Err(_) => {}
+fn grant_under(dir: &Path) {
+    walk_folders(dir, |folder| {
+        clear_read_only(folder);
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            if entry.file_type().is_ok_and(|kind| !kind.is_dir()) {
+                clear_read_only(&entry.path());
             }
         }
+        true
+    });
+}
+
+#[cfg(not(any(unix, windows)))]
+fn grant_under(_dir: &Path) {}
+
+/// Every folder in `dir`, itself first. One that `goes_in` says no of isn't entered.
+fn walk_folders(dir: &Path, mut goes_in: impl FnMut(&Path) -> bool) {
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(folder) = pending.pop() {
+        if !goes_in(&folder) {
+            continue;
+        }
+        let entries = std::fs::read_dir(&folder).into_iter().flatten().flatten();
+        let folders = entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
+        pending.extend(folders.map(|entry| entry.path()));
     }
-    denied.sort();
-    denied
 }
 
 #[cfg(windows)]
@@ -719,82 +710,107 @@ fn opens_for_removal(dir: &Path) -> bool {
     }
 }
 
-#[cfg(not(any(unix, windows)))]
-fn grant_under(_dir: &Path, _to: Opened) -> Vec<PathBuf> {
-    Vec::new()
+/// The folders that keep their entries from whoever would delete them, the
+/// outermost of each alone.
+#[derive(Default)]
+struct Closed {
+    /// Those that their owner, who runs this, can't list.
+    own: Vec<PathBuf>,
+    another_users: Vec<PathBuf>,
+}
+
+/// Those in `dir`. Nothing is opened: a folder that a person closed may hold what
+/// they would be asked about.
+fn closed_under(dir: &Path) -> Closed {
+    let mut closed = Closed::default();
+    walk_folders(dir, |folder| {
+        let into = match closed_to_this_user(folder) {
+            None => return true,
+            Some(ClosedBy::ItsOwner) => &mut closed.own,
+            Some(ClosedBy::AnotherUser) => &mut closed.another_users,
+        };
+        into.push(folder.to_path_buf());
+        false
+    });
+    closed.own.sort();
+    closed.another_users.sort();
+    closed
+}
+
+enum ClosedBy {
+    #[cfg_attr(not(unix), allow(dead_code))]
+    ItsOwner,
+    #[cfg_attr(not(any(unix, windows)), allow(dead_code))]
+    AnotherUser,
 }
 
 #[cfg(unix)]
-fn grant_as(dir: &Path, euid: u32, to: Opened) -> Vec<PathBuf> {
-    use nix::unistd::AccessFlags;
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let (owner, needs) = match to {
-        Opened::ToRead => (0o500, AccessFlags::R_OK | AccessFlags::X_OK),
-        Opened::ToEmpty => (0o700, AccessFlags::all()),
-    };
-    let mut denied = Vec::new();
-    let mut pending = vec![dir.to_path_buf()];
-    while let Some(current) = pending.pop() {
-        let Ok(meta) = std::fs::symlink_metadata(&current) else {
-            continue;
-        };
-        let mode = meta.permissions().mode();
-        if meta.uid() == euid {
-            if mode & owner != owner && (to == Opened::ToEmpty || current != dir) {
-                let _ = std::fs::set_permissions(
-                    &current,
-                    std::fs::Permissions::from_mode(mode | owner),
-                );
-            }
-        } else if nix::unistd::access(&current, needs).is_err() {
-            denied.push(current);
-            continue;
-        }
-        let Ok(entries) = std::fs::read_dir(&current) else {
-            continue;
-        };
-        pending.extend(
-            entries
-                .flatten()
-                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-                .map(|entry| entry.path()),
-        );
+fn closed_to_this_user(folder: &Path) -> Option<ClosedBy> {
+    use nix::unistd::{access, AccessFlags};
+    use std::os::unix::fs::MetadataExt;
+    let owner = folder.symlink_metadata().ok()?.uid();
+    match owner == crate::test_pause::effective_uid() {
+        true => access(folder, AccessFlags::R_OK | AccessFlags::X_OK)
+            .is_err()
+            .then_some(ClosedBy::ItsOwner),
+        false => access(folder, AccessFlags::all())
+            .is_err()
+            .then_some(ClosedBy::AnotherUser),
     }
-    denied.sort();
-    denied
 }
 
-/// Open what under `dir` is closed to its removal, or to the look before it,
-/// and refuse, having removed nothing of `what`, where another user's directory
-/// stays closed.
-pub(crate) fn open_for_removal(
-    dir: &Path,
-    to: Opened,
-    what: &str,
-    rerun: &str,
-) -> anyhow::Result<()> {
+#[cfg(windows)]
+fn closed_to_this_user(folder: &Path) -> Option<ClosedBy> {
+    (!opens_for_removal(folder)).then_some(ClosedBy::AnotherUser)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn closed_to_this_user(_folder: &Path) -> Option<ClosedBy> {
+    None
+}
+
+/// Refuse to take away `what`, all that is in `dir`, where a folder in it can't be
+/// listed or emptied.
+fn refuse_closed(dir: &Path, what: &str, rerun: &str) -> anyhow::Result<()> {
     const SHOWN: usize = 5;
-    let denied = grant_under(dir, to);
-    if denied.is_empty() {
+    let listed = |folders: &[PathBuf], said: &dyn Fn(&Path) -> String| {
+        let lines = folders.iter().take(SHOWN).map(|folder| said(folder));
+        let more = folders.len().saturating_sub(SHOWN);
+        let more = (more > 0).then(|| format!("and {more} more"));
+        lines.chain(more).collect::<Vec<_>>().join("\n  ")
+    };
+    let Closed { own, another_users } = closed_under(dir);
+    let mut why = Vec::new();
+    if !own.is_empty() {
+        let opens = |folder: &Path| {
+            let folder = crate::workspace::quoted(folder);
+            format!("`chmod u+rwx {folder}` opens it")
+        };
+        why.push(format!(
+            "{} folder(s) in it are closed to you too, so what is in them can't be told:\n  {}",
+            own.len(),
+            listed(&own, &|folder| format!(
+                "{}: {}",
+                folder.display(),
+                opens(folder)
+            ))
+        ));
+    }
+    if !another_users.is_empty() {
+        why.push(format!(
+            "{} folder(s) in it belong to another user and deny this one the write it needs to \
+             empty them:\n  {}\nRemove them, or give them to this user",
+            another_users.len(),
+            listed(&another_users, &|folder| folder.display().to_string())
+        ));
+    }
+    if why.is_empty() {
         return Ok(());
     }
-    let more = match denied.len().saturating_sub(SHOWN) {
-        0 => String::new(),
-        more => format!("\n  and {more} more"),
-    };
     crate::refuse!(
         RefusalKind::UnremovableEntries,
-        "cannot remove {what}: {} director(ies) in it belong to another \
-         user and deny this one the write it needs to empty them:\n  {}{more}\n\
-         Nothing was removed. Remove them, or give them to this user, then run \
-         `{rerun}`.",
-        denied.len(),
-        denied
-            .iter()
-            .take(SHOWN)
-            .map(|dir| dir.display().to_string())
-            .collect::<Vec<_>>()
-            .join("\n  "),
+        "cannot remove {what}: {}\nNothing was removed. Then run `{rerun}`.",
+        why.join("\n")
     );
 }
 
@@ -2684,79 +2700,6 @@ fn adoptive_parent_for_children(retiree_dir: &Path, primary_root: &Path) -> Path
         .into_path_buf()
 }
 
-/// Enumerate the live children of the workweave at `retiree_dir` and re-point
-/// each child's `.rwv-workweave` `parent:` to `new_parent`, printing one loud
-/// line per adopted child.
-///
-/// A "child" is any workweave under the same primary whose marker's `parent`
-/// field canonically resolves to `retiree_dir`. Branch names are creation-time
-/// namespaces, NOT lineage records, so they are deliberately left untouched —
-/// this is exactly why consumers must read parent from the marker, never from
-/// the branch name.
-///
-/// Shared by both the retire (`land --retire`) and `workweave delete` paths
-/// so the adoption semantics live in exactly one place. Runs BEFORE the retiree
-/// directory is removed (the enumeration reads on-disk markers, but the
-/// grandparent resolution in [`adoptive_parent_for_children`] must see the
-/// retiree's own marker while it still exists).
-///
-/// Best-effort per child: a marker that can't be rewritten is reported to
-/// stderr but does not abort the retire/delete (the alternative — leaving the
-/// retiree in place — is strictly worse, and `rwv doctor --fix` re-points any
-/// child left dangling by a partial failure).
-fn adopt_children_of(
-    views: &crate::views::Views,
-    retiree_dir: &Path,
-    primary_root: &Path,
-    project: &ProjectName,
-) {
-    let new_parent = adoptive_parent_for_children(retiree_dir, primary_root);
-
-    let retiree_canonical = CanonicalPath::of(retiree_dir);
-
-    // A retiree that IS its own adoptive parent (should not happen — the
-    // grandparent is a different workspace) would create a self-loop; guard
-    // against it defensively.
-    let new_parent_canonical = CanonicalPath::of(&new_parent);
-
-    for (child, child_dir) in
-        list_workweave_dirs_of(views, primary_root, std::slice::from_ref(project))
-    {
-        let child_canonical = CanonicalPath::of(&child_dir);
-        // Never re-point the retiree's own marker.
-        if child_canonical == retiree_canonical {
-            continue;
-        }
-        let marker = match WorkweaveMarker::read(&child_dir) {
-            Ok(Some(m)) => m,
-            _ => continue,
-        };
-        if *marker.parent() != retiree_canonical {
-            continue;
-        }
-        // Defensive: don't create a self-parent marker.
-        if new_parent_canonical == child_canonical {
-            eprintln!(
-                "warning: not adopting child workweave {child}: adoptive parent \
-                 {} is the child itself; run `rwv doctor --fix` to re-point to primary",
-                new_parent.display()
-            );
-            continue;
-        }
-        if let Err(e) = crate::workspace::reparent(primary_root, &child_dir, marker, &new_parent) {
-            eprintln!(
-                "warning: failed to adopt child workweave {child}: could not rewrite \
-                 marker ({e:#}); run `rwv doctor --fix` to re-point its parent"
-            );
-            continue;
-        }
-        eprintln!(
-            "adopted child workweave {child}: parent now {}",
-            new_parent.display()
-        );
-    }
-}
-
 /// The baselines the branch a workweave left in a store may be measured
 /// against, as tips, restricted to the ones sharing `store`'s object DAG.
 ///
@@ -2942,7 +2885,6 @@ pub(crate) fn release_checkout(
         &checkout.store,
         &checkout.path,
         &checkout.let_go,
-        None,
         key,
     );
     retire_lineage_branch(
@@ -2966,13 +2908,12 @@ fn remove_checkout(
     store: &Path,
     path: &Path,
     let_go: &[crate::vcs::NestedHolds],
-    mark: Option<crate::vcs::RestorePointMark>,
     key: Option<&crate::vcs::RecordKey>,
 ) -> Result<Option<String>, VcsError> {
     if !path.exists() {
         return Ok(None);
     }
-    remove_linked_letting_go(vcs, views, store, path, let_go, mark, key).map(|removed| {
+    remove_linked_letting_go(vcs, views, store, path, let_go, None, key).map(|removed| {
         removed.kept.map(|kept| {
             let name = kept.name.to_string();
             eprintln!(
@@ -3341,18 +3282,6 @@ pub(crate) fn same_op(
     )
 }
 
-/// Refuse the removal of what stands at `dir` and is no checkout of the weave's
-/// own clone, over what it, or a store nested in it, alone holds and `judged` did
-/// not read there.
-fn refuse_not_ours_since(
-    vcs: &dyn Vcs,
-    dir: &Path,
-    judged: &[crate::vcs::NestedHolds],
-) -> Result<(), VcsError> {
-    let stores = stores_in(vcs, dir, true)?;
-    crate::vcs::refuse_over_nested(vcs, dir, &stores, judged).map(|_| ())
-}
-
 /// The stores nested in the checkout at `dir`, and first the checkout itself
 /// where it goes `with_itself`.
 pub(crate) fn stores_in(
@@ -3370,37 +3299,6 @@ pub(crate) fn stores_in(
         .collect();
     stores.extend(nested.removed_with(dir)?);
     Ok(stores)
-}
-
-fn not_removed(repo: impl std::fmt::Display, why: &VcsError) -> String {
-    match why.why() {
-        Some(crate::vcs::Why::Moved) => format!(
-            "{repo} {}, so nothing of it was removed",
-            crate::sync::CHANGED_AFTER_JUDGED
-        ),
-        _ => format!("{repo}: {why:#}"),
-    }
-}
-
-/// The step of the retiring operation a removal of `dir` is, journaled
-/// before it.
-fn removal_step(
-    workweave_dir: &Path,
-    repo: crate::manifest::RepoKey,
-    store: &Path,
-    dir: &Path,
-) -> anyhow::Result<Option<crate::vcs::RecordKey>> {
-    crate::op_state::journal_linked(
-        workweave_dir,
-        crate::op_state::LinkedWrite {
-            repo,
-            store: store.to_path_buf(),
-            dir: dir.to_path_buf(),
-            kind: crate::op_state::LinkedKind::Remove,
-            done: false,
-            kept: Vec::new(),
-        },
-    )
 }
 
 /// What a workweave delete took away, by kind. Each edit and commit is kept as
@@ -3446,11 +3344,13 @@ pub struct WorkweaveDeletion {
     /// The deletion rule's outcome, when the workweave's aligned branch is a
     /// feature.
     pub rule: Option<crate::deletion::Outcome>,
+    /// What somebody put there or changed as it went, which stays, a line for each.
+    pub left: Vec<String>,
 }
 
 impl WorkweaveDeletion {
     pub fn left_something(&self) -> bool {
-        self.rule.as_ref().is_some_and(|r| r.left_something())
+        !self.left.is_empty() || self.rule.as_ref().is_some_and(|r| r.left_something())
     }
 
     /// The branches the rule deleted after backing them up first.
@@ -3479,6 +3379,9 @@ impl WorkweaveDeletion {
                 );
             }
             rule.print();
+        }
+        for left in &self.left {
+            eprintln!("left: {left}");
         }
     }
 }
@@ -3557,7 +3460,7 @@ pub fn delete_workweave(
             );
         }
     }
-    let removing = removal::Removing {
+    let goes = Goes {
         views,
         primary: ws_root,
         project,
@@ -3570,9 +3473,13 @@ pub fn delete_workweave(
             unrecognized: discard_unrecognized,
         },
         remote_deletes,
-        deleter: Deleter::Operator,
+        landing: Landing::None,
+        goes_on_from: None,
     };
-    removing.take_away(removing.settle()?)
+    match removal::take_away(&goes)? {
+        End::Gone(deletion) => Ok(deletion),
+        End::Left(held) => Err(held),
+    }
 }
 
 /// The checkout at `worktree` where its HEAD is detached holding commits no
@@ -3611,28 +3518,6 @@ fn judge_detached(
 /// into: the branch its project checkout is aligned for, or, where the
 /// checkout no longer stands, the branch its registration has checked out,
 /// when its record is a feature's. A detached or declared workspace has none.
-/// The file a workweave delete writes in the workweave before it removes
-/// anything: the feature branch and its target where there is one, which a rerun
-/// reads once the project checkout that named them is gone. It goes with the
-/// marker, last, so a workweave without it is none a delete began on.
-pub(crate) const DELETING_FILE: &str = ".rwv-deleting";
-
-/// The feature branch and target a cut-short delete journaled in
-/// `workweave_dir`.
-fn journaled_feature(
-    vcs: &dyn crate::vcs::Vcs,
-    workweave_dir: &Path,
-) -> Option<(crate::records::BranchName, crate::records::BranchName)> {
-    let journal = crate::state_file::StateFile::DeleteJournal
-        .in_dir(workweave_dir)
-        .read_to_string()
-        .ok()?;
-    let mut lines = journal.lines();
-    let branch = crate::records::BranchName::parse(vcs, lines.next()?).ok()?;
-    let target = crate::records::BranchName::parse(vcs, lines.next()?).ok()?;
-    Some((branch, target))
-}
-
 fn feature_of(
     views: &crate::views::Views,
     ws_root: &Path,
@@ -3649,7 +3534,7 @@ fn feature_of(
             .and_then(|registration| registration.holds.clone())
         {
             Some(branch) => branch.as_str().to_owned(),
-            None => return Ok(journaled_feature(vcs.as_ref(), workweave_dir)),
+            None => return Ok(None),
         }
     } else {
         if !views.handle(vcs.as_ref(), &checkout).is_ok() {
@@ -3720,6 +3605,8 @@ pub struct WorkweaveDeleteJsonOutput {
     pub schema_url: String,
     pub project: String,
     pub discarded: DiscardedOutput,
+    /// What somebody put there or changed as it went, which stays, one line for each.
+    pub left: Vec<String>,
     /// The deletion rule's outcome; empty when the workweave's aligned
     /// branch is not a feature.
     #[serde(flatten)]
@@ -3772,6 +3659,7 @@ pub fn report_deletion(
                     .collect(),
                 gone: deletion.discarded.gone.clone(),
             },
+            left: deletion.left.clone(),
             outcome: deletion.rule.clone().unwrap_or_default(),
         };
         outln!("{}", serde_json::to_string_pretty(&envelope)?);
@@ -3779,35 +3667,6 @@ pub fn report_deletion(
         deletion.print();
     }
     Ok(())
-}
-
-/// The removal of a workweave as the terminal step of the op that owns it (`land
-/// --retire`), which gives no word: what would be asked about holds it.
-///
-/// `dir` is the on-disk path resolved by the sync engine at op start, so no name
-/// is looked up; the marker, the index and the worktree relation must still
-/// agree on it, as for `workweave delete`, however long the op was parked.
-pub(crate) fn retiring<'a>(
-    views: &'a crate::views::Views,
-    primary: &'a Path,
-    project: &'a ProjectName,
-    name: &'a WorkweaveName,
-    dir: &'a Path,
-    remote_deletes: &'a crate::deletion::RemoteDeletes,
-    landed_into: crate::records::BranchName,
-) -> anyhow::Result<removal::Removing<'a>> {
-    refuse_a_linked_workweave(primary, project, name)?;
-    crate::workspace::require_agreement(views, &CanonicalPath::of(primary), project, dir)?;
-    Ok(removal::Removing {
-        views,
-        primary,
-        project,
-        name,
-        dir,
-        discards: Discards::default(),
-        remote_deletes,
-        deleter: Deleter::RetiringOp(landed_into),
-    })
 }
 
 /// What stands at `at`, a link for itself, `None` where nothing does.
@@ -4648,38 +4507,40 @@ mod tests {
         assert_eq!(digest_of_copy(tmp.path()).unwrap(), (without, vec![pipe]));
     }
 
-    /// A directory another user owns that denies this one write is named,
-    /// and the walk does not enter it; one this user owns is granted the
-    /// access instead. Ownership is read against a stand-in uid, since a test
-    /// cannot make a directory another user owns.
-    #[cfg(unix)]
+    /// Whoever isn't its owner is stood in for by another number of a user.
+    #[cfg(all(unix, feature = "test-pause"))]
     #[test]
-    fn removal_names_a_foreign_read_only_directory_and_grants_an_owned_one() {
+    fn a_closed_folder_is_told_by_whose_it_is_and_only_one_of_this_users_is_opened() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = crate::tempdir().unwrap();
-        let locked = tmp.path().join("cache");
-        std::fs::create_dir_all(locked.join("inner")).unwrap();
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let [cache, shut] = ["cache", "shut"].map(|name| tmp.path().join(name));
+        for (folder, mode) in [(&cache, 0o555), (&shut, 0o000)] {
+            std::fs::create_dir_all(folder.join("inner")).unwrap();
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        let modes = || {
+            [&cache, &shut].map(|folder| {
+                let meta = std::fs::metadata(folder).unwrap();
+                meta.permissions().mode() & 0o777
+            })
+        };
+        let closed = closed_under(tmp.path());
+        assert_eq!(closed.own, std::slice::from_ref(&shut));
+        assert_eq!(closed.another_users, Vec::<PathBuf>::new());
 
-        let me = nix::unistd::geteuid().as_raw();
-        assert_eq!(
-            grant_as(tmp.path(), me.wrapping_add(1), Opened::ToEmpty),
-            vec![locked.clone()],
-            "a read-only directory owned by someone else must be named, alone"
-        );
-
-        assert!(grant_as(tmp.path(), me, Opened::ToEmpty).is_empty());
-        let mode = std::fs::metadata(&locked).unwrap().permissions().mode();
-        assert_eq!(
-            mode & 0o700,
-            0o700,
-            "an owned directory is granted owner access"
-        );
+        std::env::set_var("RWV_TEST_EUID", "4294967294");
+        let closed = closed_under(tmp.path());
+        assert_eq!(closed.own, Vec::<PathBuf>::new());
+        assert_eq!(closed.another_users, [cache.clone(), shut.clone()]);
+        grant_under(tmp.path());
+        assert_eq!(modes(), [0o555, 0o000]);
+        std::env::remove_var("RWV_TEST_EUID");
+        grant_under(tmp.path());
+        assert_eq!(modes(), [0o755, 0o700]);
     }
 
     /// A tree holding a read-only file and a read-only directory is made
-    /// removable: nothing is named, each attribute is cleared, and the whole
-    /// tree then goes.
+    /// removable: each attribute is cleared, and the whole tree then goes.
     #[cfg(windows)]
     #[test]
     fn removal_clears_the_read_only_attribute_through_the_tree() {
@@ -4695,7 +4556,8 @@ mod tests {
             std::fs::set_permissions(path, permissions).unwrap();
         }
 
-        assert_eq!(grant_under(&tree, Opened::ToEmpty), Vec::<PathBuf>::new());
+        assert!(closed_under(&tree).another_users.is_empty());
+        grant_under(&tree);
         for path in [&file, &inner] {
             assert!(
                 !std::fs::metadata(path).unwrap().permissions().readonly(),

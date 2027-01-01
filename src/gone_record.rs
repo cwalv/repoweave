@@ -68,11 +68,6 @@ impl Kept {
 }
 
 impl Goes {
-    /// As a caller that judged it itself has it.
-    pub(crate) fn judged(clone: PathBuf, at: PathBuf, record: GoneRecord) -> Self {
-        Self { clone, at, record }
-    }
-
     /// Each restore point is in `kept` before the next step, which may fail.
     pub(crate) fn keep_and_drop(
         &self,
@@ -117,7 +112,7 @@ impl Goes {
     }
 }
 
-pub(crate) fn keep_commit(
+fn keep_commit(
     vcs: &dyn Vcs,
     views: &Views,
     clone: &Path,
@@ -182,6 +177,7 @@ impl<'a> Records<'a> {
                 feature: None,
                 remote_deletes: &RemoteDeletes::default(),
                 goes_as_fetched: true,
+                answered: None,
             },
         );
         let mut words = Words::default();

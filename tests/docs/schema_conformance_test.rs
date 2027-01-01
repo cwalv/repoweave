@@ -2573,6 +2573,7 @@ fn workweave_corpus() -> Vec<(&'static str, Value)> {
                     }],
                     gone: vec![format!("{REPO}: 1 ignored went, kept nowhere: .env")],
                 },
+                left: vec!["/ws/.workweaves/proj--hotfix: notes.md is in it".into()],
                 outcome: Outcome {
                     deleted: deleted_by_every_ground(),
                     survivors: survivors_of_every_reason(),
@@ -2593,6 +2594,7 @@ fn workweave_corpus() -> Vec<(&'static str, Value)> {
                     unlanded_branches: Vec::new(),
                     gone: Vec::new(),
                 },
+                left: Vec::new(),
                 outcome: Outcome::default(),
             }),
         ),

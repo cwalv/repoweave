@@ -108,6 +108,7 @@ fn read(
         feature: None,
         remote_deletes: &Default::default(),
         goes_as_fetched: as_fetched,
+        answered: None,
     };
     let plan = Removal::of_member(&asked, member, leaving)?;
     let is_a_clone = !plan.clones.is_empty();

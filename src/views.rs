@@ -542,20 +542,6 @@ impl Views {
         self.recovered_linked(vcs, store, dir, |linked| linked.recover(dir, how))
     }
 
-    /// [`Self::recover_linked`] finishing it, with consent to lose what the
-    /// stores `let_go`, nested in the checkout, were judged to hold.
-    pub fn recover_linked_letting_go(
-        &self,
-        vcs: &dyn Vcs,
-        store: &Path,
-        dir: &Path,
-        let_go: &[crate::vcs::NestedHolds],
-    ) -> Result<crate::vcs::LinkedRecovered, VcsError> {
-        self.recovered_linked(vcs, store, dir, |linked| {
-            linked.recover_letting_go(dir, let_go)
-        })
-    }
-
     fn recovered_linked(
         &self,
         vcs: &dyn Vcs,

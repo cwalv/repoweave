@@ -13,9 +13,14 @@ use std::sync::Arc;
 
 #[derive(Default)]
 pub(super) struct Told {
-    /// The copies of the branch whose remote has no such branch.
-    pub(super) gone: BTreeSet<RemoteBranchAt>,
+    pub(super) answers: BranchAnswers,
     news: Vec<News>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct BranchAnswers {
+    /// The copies of the branch whose remote has no such branch.
+    pub(crate) gone: BTreeSet<RemoteBranchAt>,
     pub(super) unconfirmed: Unconfirmed,
 }
 
@@ -109,14 +114,18 @@ impl Rule<'_> {
             let has = match answer? {
                 Ok(has) => has,
                 Err(why) => {
-                    let of = told.unconfirmed.entry(it.repo.dir.clone()).or_default();
+                    let of = told
+                        .answers
+                        .unconfirmed
+                        .entry(it.repo.dir.clone())
+                        .or_default();
                     of.insert(it.remote.to_string(), why);
                     continue;
                 }
             };
             let name = &self.branch_name;
             if it.copy(name).is_some() && !has.contains_key(name) {
-                told.gone.insert(it.at(name));
+                told.answers.gone.insert(it.at(name));
             }
             for (name, BranchAtRemote { tip, .. }) in has {
                 let was = it.copy(&name).cloned();

@@ -62,6 +62,7 @@ pub use checkouts::checkouts;
 pub use config_file::config_file;
 pub(crate) use history::only_logged;
 pub(crate) use records::tree_with_changes;
+pub(crate) use config_file::own_config_of;
 pub use ref_writes::ref_writes;
 pub(crate) use submodules::fetch_into;
 mod remote_writes;

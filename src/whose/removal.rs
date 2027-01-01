@@ -9,7 +9,7 @@ use super::change::{
 };
 use super::facts::{
     AtRemote, BranchMoved, CommitAt, Facts, Folder, Landed, LastWrote, OnlyHere, Parts, PathTexts,
-    Stands, Texts, WorkInside, WouldWrite, Written,
+    RootEntry, Stands, Texts, WorkInside, WouldWrite, Written,
 };
 use super::parts::ProjectFiles;
 use super::readers::{checkout_state, texts, Belongs, Holders};
@@ -31,7 +31,7 @@ use crate::vcs::{
 use crate::views::Views;
 use crate::workspace::{project_dir, project_rel_dir, WorkspaceSession};
 use anyhow::Context;
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -107,6 +107,26 @@ pub struct Asked<'a> {
     pub remote_deletes: &'a RemoteDeletes,
     /// Whether a word given covers whatever they would answer.
     pub(crate) goes_as_fetched: bool,
+    /// What they answered before, for a look that may not wait for them.
+    pub(crate) answered: Option<&'a Answered>,
+}
+
+type Answer = Result<RemotesTell, String>;
+
+/// What remotes answered of the clones that go. One that wasn't asked yet isn't
+/// waited for unless that is said.
+#[derive(Default)]
+pub(crate) struct Answered {
+    told: RefCell<BTreeMap<(StoreAt, OfAStore), Answer>>,
+    lacks: Cell<bool>,
+    pub(crate) may_wait: Cell<bool>,
+}
+
+impl Answered {
+    /// Whether an answer was wanted since this was last asked that nobody has.
+    pub(crate) fn lacked_any(&self) -> bool {
+        self.lacks.take()
+    }
 }
 
 impl Asked<'_> {
@@ -146,8 +166,8 @@ pub struct Removal {
     pub checkouts: Vec<CheckoutGoes>,
     /// The clones of the weave's own that go whole.
     pub clones: Vec<CheckoutGoes>,
-    /// The names of what stands at the root.
-    pub entries: Vec<String>,
+    /// What stands at the root, by name.
+    pub entries: BTreeMap<String, RootEntry>,
     /// The clones the feature may have a branch in.
     pub(crate) homes: Vec<Home>,
     /// The members in which live branches of the weave declare the feature's
@@ -162,8 +182,7 @@ pub struct Removal {
     pub rebased: Vec<RefAt>,
     /// The record of the branch, where no copy of it stays at a remote.
     pub records: Vec<RecordAt>,
-    /// The notes outside the root that name what goes, and are written anew,
-    /// and the one at the root that says it is on its way.
+    /// The notes outside the root that name what goes, and are written anew.
     pub notes: Vec<PathBuf>,
 }
 
@@ -256,7 +275,7 @@ impl Removal {
     fn entries(&self) -> impl Iterator<Item = EntryAt> + '_ {
         let root = self.root.iter();
         root.flat_map(|root| {
-            self.entries.iter().map(|name| EntryAt {
+            self.entries.keys().map(|name| EntryAt {
                 root: root.clone(),
                 name: name.clone(),
             })
@@ -294,16 +313,26 @@ impl Removal {
 
     /// The plan of what `asked` wants, as the weave stands.
     pub fn planned(views: &Views, asked: &Asked) -> anyhow::Result<Self> {
+        Self::planned_without(views, asked, BTreeSet::new())
+    }
+
+    /// [`planned`](Self::planned), where the remotes said that the copies `gone` are
+    /// of a branch they haven't any more.
+    pub(crate) fn planned_without(
+        views: &Views,
+        asked: &Asked,
+        gone: BTreeSet<RemoteBranchAt>,
+    ) -> anyhow::Result<Self> {
         let mut plan = Self {
             root: asked.workweave.cloned(),
+            gone_at_remotes: gone,
             ..Self::default()
         };
         if let Some(root) = asked.workweave {
             plan.checkouts = checkouts_below(asked, root)?;
             if exists(&root.0)? {
                 let found = weave::root_entries(root, asked.project, asked.primary)?;
-                plan.entries = found.0.into_keys().collect();
-                plan.notes.push(journal_in(root));
+                plan.entries = found.0;
             }
             plan.notes.extend(notes_naming(views, asked, root)?);
         }
@@ -575,12 +604,6 @@ fn stood(
     stood
 }
 
-/// The note that a removal of what stands at `root` is on its way, by which one
-/// cut short is told and ended.
-fn journal_in(root: &RootAt) -> PathBuf {
-    place(&StateFile::DeleteJournal.in_dir(&root.0))
-}
-
 fn place(of: &StatePath) -> PathBuf {
     of.dir().join(of.file().file_name())
 }
@@ -790,14 +813,9 @@ impl<'a> Reader<'a> {
             self.facts.leads.take(around, leads);
         }
         match &state.stands {
-            Stands::Linked { store } | Stands::LinkedElsewhere { store } => {
+            Stands::Linked { store } => {
                 self.texts_of(at);
                 self.only_here(&Thing::Checkout(at.clone()), store);
-                self.repositories_in(&folder, false);
-            }
-            Stands::CloneInstead { store, work } => {
-                self.texts_of(at);
-                self.clone_goes(store, at, *work);
                 self.repositories_in(&folder, false);
             }
             Stands::Missing { .. } | Stands::Link { .. } => {
@@ -818,7 +836,11 @@ impl<'a> Reader<'a> {
                 self.clone_goes(store, at, WorkInside::Possible);
                 self.repositories_in(&folder, false);
             }
-            Stands::StoreGone { .. } | Stands::NoRepository => {}
+            // It stays, whatever is in it.
+            Stands::CloneInstead { .. }
+            | Stands::LinkedElsewhere { .. }
+            | Stands::StoreGone { .. }
+            | Stands::NoRepository => {}
         }
     }
 
@@ -1004,16 +1026,37 @@ impl<'a> Reader<'a> {
 
     /// What the remotes of each store have of what is beside it, all asked
     /// side by side.
-    fn answers(
+    fn answers(&mut self, of: &[(StoreAt, OfAStore)], by: Instant) -> Vec<Answer> {
+        let Some(answered) = self.asked.answered else {
+            return self.asks_remotes(of, by, self.asked.goes_as_fetched);
+        };
+        let is_new = |of: &&(StoreAt, OfAStore)| !answered.told.borrow().contains_key(of);
+        let new: Vec<_> = of.iter().filter(is_new).cloned().collect();
+        let may_wait = answered.may_wait.get();
+        let told = self.asks_remotes(&new, by, !may_wait);
+        if !may_wait {
+            answered.lacks.set(answered.lacks.get() || !new.is_empty());
+        }
+        let known = answered.told.borrow().clone();
+        let new: BTreeMap<_, _> = new.into_iter().zip(told).collect();
+        if may_wait {
+            answered.told.borrow_mut().extend(new.clone());
+        }
+        let of_each = of.iter().map(|of| known.get(of).or(new.get(of)));
+        of_each.flatten().cloned().collect()
+    }
+
+    fn asks_remotes(
         &mut self,
         of: &[(StoreAt, OfAStore)],
         by: Instant,
-    ) -> Vec<Result<RemotesTell, String>> {
+        as_fetched: bool,
+    ) -> Vec<Answer> {
         for (store, _) in of {
             // What fails here is told below.
             let _ = self.in_store(store, |_| Ok::<_, VcsError>(()));
         }
-        let (vcs, as_fetched) = (self.asked.vcs, self.asked.goes_as_fetched);
+        let vcs = self.asked.vcs;
         let (stores, going) = (&self.stores, &self.going);
         let jobs = crate::parallel::resolve_jobs(None);
         crate::parallel::run_in_parallel(of, jobs, |_, (store, asked)| {
@@ -1177,6 +1220,7 @@ mod tests {
             feature: Some((name("app--feat"), name("main"))),
             remote_deletes,
             goes_as_fetched: false,
+            answered: None,
         };
         let views = Views::new();
         let plan = Removal::planned(&views, &asked).unwrap();
@@ -1206,7 +1250,7 @@ mod tests {
                 at: CheckoutAt(place("feat/app")),
                 of: store.clone(),
             }],
-            entries: vec!["scratch".to_owned()],
+            entries: [("scratch".to_owned(), RootEntry::Disposable)].into(),
             leaving: Leaving::default(),
             clones: Vec::new(),
             homes: Vec::new(),
@@ -1357,7 +1401,7 @@ mod tests {
         let checkouts: Vec<PathBuf> = plan.checkouts.iter().map(|c| c.at.0.clone()).collect();
         let places = [ADDED, LIB, "projects/app"].map(|place| two.feat().join(place));
         assert_eq!(checkouts, places);
-        assert!(plan.entries.contains(&"scratch".to_owned()));
+        assert!(plan.entries.contains_key(&"scratch".to_owned()));
         let into = |of: &str, target: &str| (of.to_owned(), vec![RawRefName::new(target)]);
         let expected = [
             into("projects/app", "main"),
@@ -1429,6 +1473,7 @@ mod tests {
                 feature: None,
                 remote_deletes: &nothing,
                 goes_as_fetched: false,
+                answered: None,
             };
             Vec::from_iter(asked.tool_outputs())
         };
@@ -1474,11 +1519,11 @@ mod tests {
             let inside = &facts.inside.of(&folder).unwrap().0;
             inside.keys().map(|at| at.0.clone()).collect::<Vec<_>>()
         };
-        assert!(plan.entries.contains(&"scratch".to_owned()));
+        assert!(plan.entries.contains_key(&"scratch".to_owned()));
         assert_eq!(told("scratch"), [clones[0].clone()]);
         for (name, at) in [("clone", &clones[1]), ("theirs", &theirs)] {
             let name = format!("github/acme/{name}");
-            assert!(plan.entries.contains(&name), "{:?}", plan.entries);
+            assert!(plan.entries.contains_key(&name), "{:?}", plan.entries);
             assert_eq!(told(&name), std::slice::from_ref(at));
         }
     }
@@ -1499,7 +1544,7 @@ mod tests {
     }
 
     #[test]
-    fn no_remote_is_asked_about_a_clone_nobody_worked_in() {
+    fn no_remote_is_asked_about_a_clone_nobody_worked_in_or_one_in_a_checkouts_place() {
         let two = Two::new();
         let app = two.feat().join(LIB);
         for (nest, works) in [("fetched", false), ("worked", true)] {
@@ -1523,6 +1568,7 @@ mod tests {
         );
         let away = ["config", "remote.origin.url", "ssh://127.0.0.1:1/x"];
         git(&home, &away);
+        commit(&home, "mine", "mine\n");
         let (_, facts) = planned(&two);
         let state = facts.state.of(&CheckoutAt(home.clone())).unwrap();
         assert!(matches!(&state.stands, Stands::CloneInstead { .. }));
