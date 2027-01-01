@@ -277,11 +277,12 @@ pub fn run_set_url(repo: &str, url: &str, ctx: &WorkspaceContext) -> anyhow::Res
                 "{member}: no clone on disk; `rwv update` clones it"
             ));
         }
+        let is_spelled_as = |one: &RepoUrl, other: &RepoUrl| one.to_string() == other.to_string();
         let replaced = match &entry.url {
-            file if file == new || file == was => String::new(),
+            file if is_spelled_as(file, new) || is_spelled_as(file, was) => String::new(),
             file => format!("; your uncommitted {} is replaced", self::shown(file)),
         };
-        let says = match committed == Some(new) {
+        let says = match committed.is_some_and(|it| is_spelled_as(it, new)) {
             true => format!("rwv {VERB}: {member} already has that url"),
             false => format!("rwv {VERB}: {member}: url {} -> {shown}", self::shown(was)),
         };
@@ -374,21 +375,18 @@ fn run_set_project_url(
 ) -> anyhow::Result<()> {
     let dir = &crate::workspace::project_dir(ctx.active_path(), project);
     let operand = crate::manifest::RepoOperand::Project(project.clone());
-    if !dir.exists() {
-        return Err(crate::untokened!(
-            Owed,
-            "{operand}: no project repo on disk at {}",
-            dir.display()
-        ));
-    }
     let url = &clone_url(&url.parse()?)?;
     let shown = without_secret(url.as_str());
     let vcs = crate::vcs::project_vcs();
     let vcs = vcs.as_ref();
-    let Some(store) = crate::whose::removal::store_at(vcs, dir)? else {
+    let store = match dir.exists() {
+        true => crate::whose::removal::store_at(vcs, dir)?,
+        false => None,
+    };
+    let Some(store) = store else {
         return Err(crate::untokened!(
             Owed,
-            "{operand}: {} is no repository of its own",
+            "{operand}: no project repo on disk at {}",
             dir.display()
         ));
     };

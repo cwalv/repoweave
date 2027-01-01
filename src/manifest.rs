@@ -479,7 +479,7 @@ pub use crate::naming::{
 /// `Display` reconstructs the canonical clone URL or shorthand form. For
 /// inputs the registry list does not recognize, [`RepoUrl::Unknown`]
 /// preserves the raw string verbatim.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum RepoUrl {
     /// `https://{host}/{owner}/{repo}.git` — host matched a domain registry.
     Https {

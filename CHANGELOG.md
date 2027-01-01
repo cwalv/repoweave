@@ -391,6 +391,8 @@ member's branch took in from the new remote already. Now nothing has changed the
   says so for the project's own url too.
 - A url you typed into `rwv.toml` by hand is committed when you set the same one, and the branch
   is relinked. It stayed uncommitted.
+- An `rwv.toml` marked for commit that does not parse stays marked and is named, exit 3, as with
+  the other commands that change a setting. It went into a restore point.
 - No install hook runs, and `--no-materialize` is gone: no file that `rwv` or a tool makes depends
   on a member's url.
 - A user name or password in the url is printed as `***`, in the commit's message too, and so it

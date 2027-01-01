@@ -841,6 +841,9 @@ pub fn take_out_lock_driver(project_dir: impl AsRef<std::path::Path>) {
     let project_dir = project_dir.as_ref();
     let path = project_dir.join(".gitattributes");
     let text = std::fs::read_to_string(&path).unwrap();
+    if !text.contains(LOCK_DRIVER_ATTRIBUTE) {
+        return;
+    }
     let text = text.replace(LOCK_DRIVER_ATTRIBUTE, "# none\n");
     std::fs::write(&path, text).unwrap();
     let commit = ["commit", "-q", "-m", "no lock driver", ".gitattributes"];

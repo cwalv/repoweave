@@ -369,19 +369,6 @@ fn what_a_person_staged_in_the_manifest_or_the_lock_stays_staged_with_the_change
     assert!(!weave.committed("rwv.toml").contains("# after"));
 }
 
-#[test]
-fn a_staged_manifest_that_does_not_parse_is_kept_before_the_change_takes_its_place() {
-    let weave = Weave::new();
-    let manifest = weave.on_disk("rwv.toml");
-    weave.edit("rwv.toml", "", "<<<<<<< staged\n");
-    weave.stage("rwv.toml");
-    std::fs::write(weave.project().join("rwv.toml"), manifest).unwrap();
-    let url = common::file_url(weave.root().join("elsewhere"));
-    let said = weave.done(&["member", "set-url", LIB, &url]);
-    assert!(weave.keeps(&said, "rwv.toml", "<<<<<<< staged"), "{said}");
-    assert_eq!(weave.staged("rwv.toml"), weave.committed("rwv.toml"));
-}
-
 /// Nothing of the index changes where the person's hook takes no commit.
 #[test]
 fn a_commit_a_hook_refuses_leaves_marked_what_was_marked() {
