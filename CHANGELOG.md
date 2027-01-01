@@ -104,12 +104,6 @@ What a script or a colleague notices, one line each. The entries below say more.
 
 **In `--json`:** `rwv restore-point restore` has no `kept` where nothing was to be written, `mark_again` where a file came back without its `git add -N`, and `left` gives `submodule` and `ignored` as reasons and `changed-since` no more. `rwv doctor` and `rwv status` have no `restoring` any more. `placements` of `rwv workweave create` has no record for a submodule any more, only one for each member. `rwv update --remote` has `left_pins`, and a member it left where it stands has the `kind` `failed`, with exit 3 and the others' lock written. `survivors` of `rwv workweave delete` and `rwv branch delete` can carry `dependents`, `checked-out` and `unread`, and each has `site`, `local` or `remote <name>`, as those in `deleted` have. The finding `standalone-in-workweave` of `rwv doctor` has `linked_checkouts` and `link`. In `moved_tags` of `rwv fetch`, a tag it deleted is `pruned`, without `to`, and a tag it deleted or moved has `restore_point` where its commit was kept. In `rwv push`, `tags` lists the tags published with a branch. `fetched` of `rwv pull` has no second record for a member whose pinned commit was asked for apart. In `rwv sync` and `rwv land`, `prune-refused` has `holds`, `listed_by`, `remove` and, where removing it failed, `failed` in place of `refusal`, `refused` and `message`, and `pruned` has `went`, what went with the checkout and is kept nowhere. The finding `stale-checkout-registration` can have the `sub_kind` `record-held`, with `held_by`, and `workweave-drift` can have `link-in-place`, where it said `missing` or `missing-unfetched`.
 
-### Fixed: `rwv push --dry-run` writes nothing over a run that was cut short
-
-After a command was killed in the middle, `rwv push --dry-run` ended what it had left, as a
-command that writes does. It only names it now, as `rwv status` does, and the next command
-that writes ends it.
-
 ### Added: `rwv doctor --end-where-it-stands <id>` ends a cut-short run that goes neither on nor back
 
 A command that was killed in the middle is finished or taken back by the next command that
