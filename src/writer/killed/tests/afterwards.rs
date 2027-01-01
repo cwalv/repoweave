@@ -200,12 +200,17 @@ pub(super) mod tests {
         }
     }
 
-    /// Of a checkout that is made, of a commit, of both with all else, and of a merge
-    /// and a rebase.
+    /// Of a checkout that is made, of a commit, of both with all else, of a clone that
+    /// comes, and of a merge and a rebase.
     #[test]
     fn a_hook_a_kill_leaves_undone_is_named_and_none_runs_twice() {
         for storage in crate::git::ref_storages() {
-            let all = ["Linked", "Checkout", "Checkout,Linked,Tool"];
+            let all = [
+                "Linked",
+                "Checkout",
+                "Checkout,Linked,Tool",
+                "Clone,Linked,Tool",
+            ];
             let moves = ["post-checkout", "post-commit"];
             let rebases = [&moves[..], &["post-rewrite"]].concat();
             let merges = ["post-merge", "post-commit"];

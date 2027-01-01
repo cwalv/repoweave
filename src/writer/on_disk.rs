@@ -897,7 +897,7 @@ next = 0
         /// which notes what it's given and where it runs, and ends as `then` has it.
         #[cfg(unix)]
         pub(crate) fn with_hooks(self, named: &[&str], then: &str) -> Weave {
-            for clone in ["a", "b", "keeps"] {
+            for clone in ["a", "b", "keeps", "brought/new"] {
                 Self::lays_hooks(&self.store(clone).0, named, then);
             }
             self

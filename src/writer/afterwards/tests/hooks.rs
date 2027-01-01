@@ -123,6 +123,72 @@ mod tests {
         }
     }
 
+    fn puts(weave: &Weave, draft: &mut Draft<CommitId>) {
+        draft.puts_clone(
+            weave.dir.join("brought/new"),
+            CheckoutAt(weave.dir.join("made")),
+        );
+    }
+
+    /// Git runs it at the end of a clone, and nobody does where one is brought aside.
+    #[test]
+    fn a_clone_that_comes_runs_its_hook_in_its_place_before_the_tools_or_none_without_a_commit() {
+        let then = "[ ! -e \"$weave/notes/ran\" ] || echo late >> \"$weave/notes/hooks\"";
+        for (has_a_commit, keeps) in [(true, "a"), (true, "made"), (false, "a")] {
+            let (_dir, weave) = hooked(&[], then);
+            let brought = weave.dir.join("brought/new");
+            let hooks = format!("core.hooksPath={}", brought.join(".git/hooks").display());
+            git(
+                &weave.dir,
+                &["-c", &hooks, "clone", "-q", "brought/new", "gits"],
+            );
+            let mut by_git: Vec<_> = weave.hooks_ran();
+            assert_eq!(by_git.len(), 1, "{by_git:?}");
+            std::fs::remove_file(weave.note("hooks")).unwrap();
+            if !has_a_commit {
+                git(&brought, &["symbolic-ref", "HEAD", "refs/heads/none"]);
+                by_git.clear();
+            }
+            let plan = weave.plan(|draft| {
+                draft.runs(weave.tool("once"), "type it", Vec::new());
+                puts(&weave, draft);
+            });
+            let mut typed = weave.typed("write");
+            typed.kept_in = Some(weave.store(keeps));
+            let ended = weave.writer().write(&plan, &typed).this.unwrap().unwrap();
+
+            assert_eq!(ended.owed().count(), 0, "{ended:?}");
+            assert_eq!(ended.kept, Ok((keeps == "a").then(|| weave.store("a"))));
+            let by_git = by_git.iter().map(|ran| ran.replace(" in gits", " in made"));
+            assert_eq!(weave.hooks_ran(), by_git.collect::<Vec<_>>());
+            assert_eq!(weave.ran(), ["once"]);
+            assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+        }
+    }
+
+    #[test]
+    fn a_hook_that_says_no_to_a_clone_is_named_with_its_line_and_the_clone_stays() {
+        let (_dir, weave) = hooked(&[], "[ -e \"$store/yes\" ] || exit 7");
+        let plan = weave.plan(|draft| puts(&weave, draft));
+        let ended = write(&weave.writer(), &weave, &plan);
+        assert_eq!(
+            why(&ended),
+            ["its post-checkout hook ended with exit status: 7"]
+        );
+        let made = weave.dir.join("made");
+        assert_eq!(git(&made, &["status", "--porcelain"]), "");
+        let ran = weave.hooks_ran();
+        std::fs::write(made.join(".git/yes"), "").unwrap();
+        let by_hand = &ended.owed().next().unwrap().act.by_hand;
+        let typed = crate::test_env::command("sh")
+            .args(["-c", by_hand])
+            .status();
+        assert!(typed.unwrap().success());
+        assert_eq!(weave.hooks_ran(), [&ran[..], &ran[..]].concat());
+        weave.writer().told(&ended).unwrap();
+        assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());
+    }
+
     #[test]
     fn a_hook_that_says_no_is_named_with_its_line_and_changes_nothing() {
         let (_dir, weave) = hooked(&[], "[ -e \"$store/yes\" ] || exit 7");
