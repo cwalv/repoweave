@@ -978,6 +978,7 @@ mod tests {
         let taken: Leads = |weave, draft| weave.takes_clone(draft, &at(weave, "goes"));
         let moved: Leads = |weave, draft| draft.moves_clone(at(weave, "moves"), at(weave, "to"));
         let to_moves: Leads = |weave, draft| draft.moves_clone(at(weave, "goes"), at(weave, "a"));
+        let goes: Leads = |weave, draft| draft.moves_clone(at(weave, "goes"), at(weave, "to"));
         let inside: Leads = |weave, draft| {
             draft.moves_clone(at(weave, "goes"), at(weave, "goes/in"));
         };
@@ -1006,12 +1007,44 @@ mod tests {
         };
         let linked: Leads = |weave, draft| weave.takes_clone(draft, &at(weave, "moves"));
         let nothing: fn(&Path) = |_| {};
-        let alone: fn(&Path) = |dir| std::fs::remove_dir_all(dir.join("goes/tooled")).unwrap();
         let cases: Vec<Refused> = vec![
             (nothing, linked, "linked to it"),
-            (nothing, to_moves, "another repository is in it"),
-            (alone, to_moves, "something stands at"),
-            (alone, inside, "lies in"),
+            (nothing, to_moves, "something stands at"),
+            (nothing, inside, "lies in"),
+            (
+                |dir| {
+                    let own = dir.join("goes/tooled/own");
+                    git(&own, &["commit", "-q", "--allow-empty", "-m", "own"]);
+                    let to = dir.join("out of it");
+                    let to = to.to_str().unwrap();
+                    git(&own, &["worktree", "add", "-q", "--detach", to]);
+                },
+                goes,
+                "is linked to another repository in it",
+            ),
+            (
+                |dir| {
+                    let list = dir.join("goes/tooled/own/.git/objects/info/alternates");
+                    std::fs::write(list, "../../../../../a/.git/objects\n").unwrap();
+                },
+                goes,
+                "borrows objects",
+            ),
+            (
+                |dir| {
+                    let git = dir.join("goes/tooled/own/.git");
+                    std::fs::rename(&git, dir.join("store")).unwrap();
+                    let leads = format!("gitdir: {}\n", dir.join("store").display());
+                    std::fs::write(git, leads).unwrap();
+                },
+                goes,
+                "another repository is in it",
+            ),
+            (
+                |dir| std::fs::write(dir.join("goes/tooled/own/.git/index.lock"), "").unwrap(),
+                goes,
+                "git is at work in it",
+            ),
             (nothing, with_a_ref, "in one go"),
             (nothing, with_a_checkout, "in one go"),
             (nothing, with_a_value, "in one go"),

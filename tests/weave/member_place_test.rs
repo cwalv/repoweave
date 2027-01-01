@@ -683,8 +683,32 @@ fn a_hook_that_refuses_the_commit_leaves_the_clone_and_the_lists_as_they_were() 
     assert_eq!(stands(), stood);
 }
 
-/// Where the clone, the entry in the file and the two committed files stand, for the
-/// old path and for the new one.
+/// A repository of somebody's in the clone at `clone`, with a commit and an edit, and a
+/// file beside it.
+#[cfg(all(unix, feature = "test-pause"))]
+fn makes_a_repository_inside(clone: &Path) {
+    write(clone.join("mine.txt"), "mine");
+    let inner = clone.join("tools/inner");
+    std::fs::create_dir_all(&inner).unwrap();
+    common::git_in(&inner, &["init", "-q"]);
+    commits_file(&inner, "committed inside");
+    write(inner.join("both.txt"), "edited inside");
+}
+
+#[cfg(all(unix, feature = "test-pause"))]
+fn has_the_repository_inside(clone: &Path) -> bool {
+    let inner = clone.join("tools/inner");
+    if !clone.join("mine.txt").exists() || !inner.join(".git").exists() {
+        return false;
+    }
+    let edit = std::fs::read_to_string(inner.join("both.txt")).unwrap();
+    edit == "edited inside"
+        && common::git_in(&inner, &["log", "--format=%s"]) == "committed inside"
+        && common::git_in(&inner, &["status", "--porcelain"]) == "M both.txt"
+}
+
+/// Where the clone with all that is in it, the entry in the file and the two committed
+/// files stand, for the old path and for the new one.
 #[cfg(all(unix, feature = "test-pause"))]
 fn stands_at_each_path(ws: &Path) -> [[bool; 4]; 2] {
     let project = ws.join(PROJECT);
@@ -693,7 +717,7 @@ fn stands_at_each_path(ws: &Path) -> [[bool; 4]; 2] {
     let file = std::fs::read_to_string(project.join("rwv.toml")).unwrap_or_default();
     [OLD, NEW].map(|at| {
         [
-            common::under(ws, at).join("mine.txt").exists(),
+            has_the_repository_inside(&common::under(ws, at)),
             file.contains(at),
             head("rwv.toml").contains(at),
             head("rwv.lock").contains(at),
@@ -711,7 +735,7 @@ fn a_place_killed_before_any_of_its_effects_is_ended_by_the_next_command() {
     const AT_THE_NEW: [[bool; 4]; 2] = [[false; 4], [true; 4]];
     let tmp = common::tempdir().unwrap();
     let (template, _) = weave(tmp.path());
-    write(common::under(&template, OLD).join("mine.txt"), "mine");
+    makes_a_repository_inside(&common::under(&template, OLD));
     let args = ["member", "place", OLD, "--no-materialize"];
     let killed_before = |nth: usize| {
         let dir = tmp.path().join(nth.to_string());
@@ -736,15 +760,15 @@ fn a_place_killed_before_any_of_its_effects_is_ended_by_the_next_command() {
         let ended = stands_at_each_path(&ws);
         let is_whole = [AT_THE_OLD, AT_THE_NEW].contains(&ended);
         assert!(is_whole, "{nth}: {left:?}, then {ended:?}\n{said}");
-        cli::run(&args, &ws);
-        assert_eq!(stands_at_each_path(&ws), AT_THE_NEW, "{nth}");
+        let again = cli::describe(&cli::run(&args, &ws));
+        assert_eq!(stands_at_each_path(&ws), AT_THE_NEW, "{nth}: {again}");
         let project = ws.join(PROJECT);
         assert_eq!(common::git_in(&project, &["status", "--porcelain"]), "");
         let gone = common::under(&ws, OLD);
         assert!(!gone.exists(), "{nth}: {}", gone.display());
-        Some(left)
+        Some([left, ended])
     };
-    let left: Vec<[[bool; 4]; 2]> = std::thread::scope(|scope| {
+    let all: Vec<[[[bool; 4]; 2]; 2]> = std::thread::scope(|scope| {
         let each = |first| {
             move || {
                 (first..)
@@ -759,12 +783,17 @@ fn a_place_killed_before_any_of_its_effects_is_ended_by_the_next_command() {
             .flat_map(|run| run.join().unwrap())
             .collect()
     });
+    let (left, ended): (Vec<_>, Vec<_>) =
+        all.into_iter().map(|[left, ended]| (left, ended)).unzip();
     let is_between = |[old, new]: &&[[bool; 4]; 2]| new[0] && old[2] && !new[2];
     let between = left.iter().filter(is_between).count();
     assert!(
         between > 0,
         "no kill came between the move and the commit: {left:?}"
     );
+    for way in [AT_THE_OLD, AT_THE_NEW] {
+        assert!(ended.contains(&way), "{ended:?}");
+    }
 }
 
 /// A crate that takes another by its path beside it is patched to the other as a

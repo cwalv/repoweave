@@ -23,8 +23,7 @@ the project and every member that had come, and `rwv update --project <name>`
 brings the rest. The same `rwv clone` again is refused (`project-dir-occupied`)
 and names that line. What the cut-short clone had brought of the one that was
 coming stays in a hidden folder that `rwv doctor` names (`interrupted-clone`). A `post-checkout` hook of yours runs for the
-project and for each member once it is in its place, with what it is given at the end of
-a clone (for git, `git clone`). One that
+project and for each member once it is in its place, as git clone runs it. One that
 fails is named with the line that runs it again, and keeps nothing else from being done.
 
 A plain path is not a source, and neither is a two-segment `<owner>/<repo>`,

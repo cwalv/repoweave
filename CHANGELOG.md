@@ -80,7 +80,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv lock` and `rwv update --remote`, where the pin would move: over a full clone, a link or another clone's checkout in a member's place, and over a checkout with a stopped operation.
 - `rwv lock --commit`: during a `git bisect` in the project repo.
 - `rwv member add --new`: where a clone of another remote stands in the new member's place.
-- `rwv member place`: over a clone that is a link or that git is at work in, one that borrows objects from a relative path, and one with a `git worktree` that has a submodule.
+- `rwv member place`: over a clone that is a link or that git is at work in, one that borrows objects from a relative path, one with a `git worktree` that has a submodule, and one with another repository inside that has a `git worktree`.
 - `rwv init --adopt-project-repo`: over a repository without a commit; the output prints the line that makes one.
 - `rwv workweave delete`, and `rwv land --retire` before or after it lands: over an edit hidden from git, a checkout locked with `git worktree lock`, a member's folder without its `.git`, something that can't be read, a folder you can't list, a clone, a link or another clone's checkout in a member's place, and a clone or submodule whose commits may be the last copy.
 - `rwv workweave create --dir`: over a workweave that lost its marker and lacks a member too.
@@ -390,6 +390,8 @@ the line that makes the commit, which is the same command again.
 - A clone that is a link, one that borrows objects from a path written relative to it, and one with
   a `git worktree` that has a submodule are refused before anything changes, for they would not work
   after the move. They were moved. Move such a clone yourself, and the same line changes the entry.
+  So is a clone with another repository inside that has a `git worktree`, borrows objects so, or
+  has its store elsewhere. Any other repository inside goes along, as it did.
 - A clone with a `*.lock` file of git's in it is refused too: git is at work there, or was cut
   short.
 - The commit says `member place <path>`; it said `member move <path>`.

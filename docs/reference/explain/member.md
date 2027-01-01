@@ -936,7 +936,9 @@ which.
 - a path another entry or clone holds, or a url that places nowhere, refuses.
 - a clone that is a link, that borrows objects by a relative path, that the VCS is
   at work in, or that has a linked checkout with a submodule, refuses: move it to
-  its place yourself, and the same line then changes the entry alone.
+  its place yourself, and the same line then changes the entry alone. A repository of
+  yours inside the clone goes along; one that is a link, borrows by a relative path or
+  has a linked checkout refuses too.
 - it runs in the primary weave only.
 
 ## `rwv member move`

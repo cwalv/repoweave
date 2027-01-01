@@ -61,7 +61,8 @@ impl WholeClones for GitVcs {
         };
         let others = match look {
             Look::TakesAway => Others::Told(Goes::in_place(at)),
-            Look::Puts | Look::Moves => Others::HaveItStay,
+            Look::Puts => Others::HaveItStay,
+            Look::Moves => Others::MoveAlong,
         };
         let holds = match clone_holds(at, outputs, beside, others)? {
             Ok(holds) => holds,
@@ -417,6 +418,8 @@ type Files = Result<Told, String>;
 #[derive(Clone, Copy)]
 enum Others<'a> {
     HaveItStay,
+    /// It goes along where all of it is in its folder, for nothing tells it of a move.
+    MoveAlong,
     /// It goes along, and is looked at whole.
     Told(Goes<'a>),
 }
@@ -622,7 +625,7 @@ fn has_another(folder: &Path, names: &[std::fs::DirEntry], part: &Part<'_>, bare
     if has(GIT_DIR_ENTRY_NAME) {
         let goes = match part.others {
             Others::Told(goes) => goes,
-            Others::HaveItStay => Goes::in_place(folder),
+            Others::HaveItStay | Others::MoveAlong => Goes::in_place(folder),
         };
         if let Some(to) = goes.led(folder) {
             // The link of a checkout leads nowhere once both lie aside.
@@ -633,9 +636,29 @@ fn has_another(folder: &Path, names: &[std::fs::DirEntry], part: &Part<'_>, bare
             }
         }
     }
-    let is_moved_along = matches!(part.others, Others::HaveItStay) && !has(GIT_DIR_ENTRY_NAME);
+    let is_moved_along = !matches!(part.others, Others::Told(_)) && !has(GIT_DIR_ENTRY_NAME);
     let has_files = has(GIT_DIR_ENTRY_NAME) || has(nested::JJ) && !is_moved_along;
     has_files && nested::holds_a_repository(folder) || bare && has("HEAD") && is_a_store(folder)
+}
+
+/// Why the repository in `folder` would not work on where that is moved.
+fn breaks_by_a_move(folder: &Path) -> Result<Option<String>, VcsError> {
+    let store = store_path_in(folder);
+    let shown = folder.display();
+    if !metadata_of(&store)?.is_some_and(|meta| meta.is_dir()) {
+        return Ok(Some(format!("another repository is in it: {shown}")));
+    }
+    if let Some(one) = linked_to(&store, folder)?.first() {
+        return Ok(Some(format!(
+            "the checkout {} is linked to another repository in it, {shown}",
+            one.folder(folder).display()
+        )));
+    }
+    Ok(borrows_by_relative_path(&store)?.then(|| {
+        format!(
+            "another repository in it, {shown}, borrows objects from a path written relative to it"
+        )
+    }))
 }
 
 /// Whether `folder` is one in which a store keeps its objects.
@@ -667,7 +690,8 @@ fn is_called_by_what_it_has(at: &Path) -> bool {
 /// of an object in a store that it's there.
 fn walk(telling: &mut Telling, part: &Part<'_>) -> Result<Walked, VcsError> {
     let stays = |why: String| Ok(Walked::Stays(why));
-    let (root, store) = (part.root, part.store);
+    let root = part.root;
+    let mut stores = Vec::from_iter(part.store.map(Path::to_path_buf));
     if let Some(at) = mounted_below(&CanonicalPath::of(root))? {
         return stays(format!("another disk is mounted in it at {}", at.display()));
     }
@@ -677,18 +701,26 @@ fn walk(telling: &mut Telling, part: &Part<'_>) -> Result<Walked, VcsError> {
         let mut entries = entries_of(&folder)?;
         entries.sort_by_key(std::fs::DirEntry::file_name);
         if folder != root && has_another(&folder, &entries, part, is_searched) {
-            let Others::Told(all_that_goes) = part.others else {
-                return stays(format!("another repository is in it: {}", folder.display()));
-            };
-            match folder::whole(&folder, all_that_goes)? {
-                Ok(holds) => {
-                    let name = folder.strip_prefix(root).unwrap_or(&folder);
-                    let name = TreePath::of_lossy(&weave_relative(name));
-                    telling.inside.insert((name, holds));
+            match part.others {
+                Others::HaveItStay => {
+                    return stays(format!("another repository is in it: {}", folder.display()))
                 }
-                Err(why) => return stays(why),
+                Others::MoveAlong => match breaks_by_a_move(&folder)? {
+                    Some(why) => return stays(why),
+                    None => stores.push(store_path_in(&folder)),
+                },
+                Others::Told(all_that_goes) => {
+                    match folder::whole(&folder, all_that_goes)? {
+                        Ok(holds) => {
+                            let name = folder.strip_prefix(root).unwrap_or(&folder);
+                            let name = TreePath::of_lossy(&weave_relative(name));
+                            telling.inside.insert((name, holds));
+                        }
+                        Err(why) => return stays(why),
+                    }
+                    continue;
+                }
             }
-            continue;
         }
         let holds_objects = holds_objects(&folder);
         for entry in entries {
@@ -720,7 +752,7 @@ fn walk(telling: &mut Telling, part: &Part<'_>) -> Result<Walked, VcsError> {
                 }
                 Err(e) => return Err(read_failed(&at)(e)),
             };
-            let in_store = store.is_some_and(|store| folder.strip_prefix(store).is_ok());
+            let in_store = stores.iter().any(|store| folder.starts_with(store));
             if in_store && entry.file_name() == crate::writer::CLAIM {
                 continue;
             }
