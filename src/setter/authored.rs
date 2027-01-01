@@ -254,10 +254,19 @@ impl ProjectAt<'_> {
                 .map(|(path, texts)| (path.clone(), of(texts).clone()))
                 .collect()
         };
+        let was: InEach<BTreeMap<_, _>> = InEach {
+            committed: texts(|of| &of.committed),
+            staged: texts(|of| &of.staged),
+            file: texts(|of| &of.file),
+        };
+        let committed = in_commit.written_into(&was.committed)?;
         let mut new = InEach {
-            committed: in_commit.written_into(&texts(|of| &of.committed))?,
-            staged: in_commit.written_into(&texts(|of| &of.staged))?,
-            file: on_disk.written_into(&texts(|of| &of.file))?,
+            staged: match was.staged == was.committed {
+                true => committed.clone(),
+                false => in_commit.written_into(&was.staged)?,
+            },
+            file: on_disk.written_into(&was.file)?,
+            committed,
         };
         let mut parts = BTreeSet::new();
         for (path, from) in &from {
@@ -348,7 +357,9 @@ impl ProjectAt<'_> {
             } else if is_tracked {
                 let texts = self.texts_with(asking, path, was)?;
                 let mut is_rwvs = true;
-                for text in [&texts.committed, &texts.staged].into_iter().flatten() {
+                let staged = texts.staged.as_ref();
+                let staged = staged.filter(|_| texts.staged != texts.committed);
+                for text in texts.committed.iter().chain(staged) {
                     is_rwvs &= on_disk.is_per_weave_with(path, text)?;
                 }
                 if is_rwvs {
