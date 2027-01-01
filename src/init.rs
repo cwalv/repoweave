@@ -23,7 +23,8 @@
 
 use crate::brought::Brought;
 use crate::manifest::Manifest;
-use crate::member_clone::Puts;
+use crate::member_clone;
+use crate::plan::{Commit, Draft};
 use crate::refusal::{refusal, RefusalKind};
 use crate::registry::{builtin_registries, CloneUrl, RepoId};
 use crate::vcs::project_vcs;
@@ -185,7 +186,8 @@ pub fn init(
         .with_context(|| format!("project '{name}' is not created, and nothing of it is left"))?;
     let typed = typed_args(name, history, provider, activate);
     let root = ctx.primary_path();
-    puts_project(vcs.as_ref(), root, name, aside, ("init", &typed))?;
+    let puts = Draft::puts_new;
+    puts_project(vcs.as_ref(), root, name, (aside, puts), ("init", &typed))?;
     crate::alignment::record(views, root, name)?;
 
     warn_confusable_project_siblings(ctx.primary_path(), name);
@@ -221,13 +223,16 @@ pub fn init(
     Ok(())
 }
 
+/// Have a plan put a repository that waits at the one in the place of the other.
+pub(crate) type Puts = fn(&mut Draft<Commit>, PathBuf, CheckoutAt);
+
 /// Put the project `name` that waits in the small weave `aside` in its place in the
 /// weave at `root`, for the verb that was `typed` with its arguments.
 pub(crate) fn puts_project(
     vcs: &dyn crate::vcs::Vcs,
     root: &Path,
     name: &crate::manifest::ProjectName,
-    aside: Brought,
+    (aside, puts): (Brought, Puts),
     (verb, args): (&str, &[String]),
 ) -> anyhow::Result<()> {
     let place = project_dir(root, name);
@@ -239,9 +244,11 @@ pub(crate) fn puts_project(
         takes_back: None,
         goes_on_from: None,
     };
-    let writer = crate::open_entries::writer(WeaveRoot::of(root), vcs, &Puts("project"));
+    let writer =
+        crate::open_entries::writer(WeaveRoot::of(root), vcs, &member_clone::Puts("project"));
     let put = crate::setter::written(&writer, &typed, &|_, draft| {
-        draft.puts_clone(project_dir(aside.at(), name), CheckoutAt(place.clone()));
+        let waits = project_dir(aside.at(), name);
+        puts(draft, waits, CheckoutAt(place.clone()));
         Ok(())
     });
     put.map(drop)

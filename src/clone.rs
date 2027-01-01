@@ -13,6 +13,7 @@ use crate::member_clone::Clones;
 use crate::member_selection::MemberSelection;
 use crate::parallel::{run_in_parallel, OutputMode, Reporter};
 use crate::placement::PlacementOutput;
+use crate::plan::Draft;
 use crate::refusal::RefusalKind;
 use crate::registry;
 use crate::skipped::SkippedEffect;
@@ -233,7 +234,8 @@ pub fn run_clone(
         let named = selection.filter().require_naming(members, &label);
         named.context("Nothing was left on disk")?;
     }
-    crate::init::puts_project(vcs, workspace_root, &name, aside, ("clone", &typed))?;
+    let of = (aside, Draft::puts_clone as crate::init::Puts);
+    crate::init::puts_project(vcs, workspace_root, &name, of, ("clone", &typed))?;
     crate::init::tell_committed(&committed);
 
     let clones = Clones::of(workspace_root, ("clone", &typed));

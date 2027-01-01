@@ -497,3 +497,25 @@ fn a_member_that_comes_inside_another_is_no_edit_there() {
     succeeds(tmp, ws, &["update"]);
     assert!(lib.join("inner/.git").is_dir());
 }
+
+/// Git runs none where it makes a repository.
+#[cfg(unix)]
+#[test]
+fn a_project_that_is_made_new_runs_no_post_checkout() {
+    let tmp = common::tempdir().unwrap();
+    let (ws, home) = (tmp.path().join("ws"), tmp.path().join("home"));
+    std::fs::create_dir(&ws).unwrap();
+    std::fs::create_dir(&home).unwrap();
+    let hook = Hook::that(tmp.path(), Set::HooksPath, "exit 7");
+    let hooks = hook.template.join("hooks");
+    let hooks = hooks.display();
+    let config = format!("[user]\nname = a\nemail = a@b.test\n[core]\nhooksPath = {hooks}\n");
+    std::fs::write(home.join(".gitconfig"), config).unwrap();
+    let mut cmd = common::rwv_std();
+    cmd.args(["init", "demo", "--history", "linear"]);
+    cmd.current_dir(&ws).env("HOME", &home);
+    let out = cmd.env("XDG_CONFIG_HOME", home.join("xdg")).output();
+    let out = out.unwrap();
+    assert!(out.status.success(), "{}", cli::describe(&out));
+    assert_eq!(hook.ran(&ws), []);
+}
