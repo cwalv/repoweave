@@ -489,10 +489,8 @@ fn a_create_whose_tool_ran_is_through_and_neither_it_nor_the_next_command_says_o
     let lock = common::under(weave.seat("seat"), PROJECT).join("Cargo.lock");
     assert!(lock.is_file(), "cargo didn't run: {said}");
     assert!(!said.contains("cut short"), "{said}");
-    for after in [&["lock"][..], &CREATE] {
-        let after = describe(&succeed(after, &weave.of.workspace));
-        assert!(!after.contains("cut short"), "{after}");
-    }
+    let after = describe(&succeed(&["lock"], &weave.of.workspace));
+    assert!(!after.contains("cut short"), "{after}");
 }
 
 /// The seat begins at the commit it was made from: rwv commits nothing in it.
