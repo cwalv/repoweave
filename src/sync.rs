@@ -8887,9 +8887,14 @@ fn run_retire(ctx: &OpContext<'_>) -> anyhow::Result<()> {
                 landing: Landing::Done(&target),
                 goes_on_from: None,
             };
-            let deletion = match crate::workweave::removal::take_away(&goes)
-                .context("--retire: the landing is done and the workweave was not deleted")?
-            {
+            let deletion = match crate::workweave::removal::take_away(&goes).with_context(|| {
+                format!(
+                    "--retire: the landing is done and the workweave was not deleted; `{}` \
+                         judges it as it stands now, or {}",
+                    op_state::resume_command(op_state::OpVerb::Land),
+                    op_state::ABORT_ROLLS_BACK
+                )
+            })? {
                 End::Gone(deletion) => deletion,
                 End::Left(held) => {
                     eprintln!(

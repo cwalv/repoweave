@@ -16790,14 +16790,14 @@ impl LandedStop {
 
 /// A landing run in `seat` with `args`, stopped in its retire with the retire
 /// recorded as stopped: an edit is saved in `docs`, which it never moves, once
-/// the retire has judged it and is taking `app`'s checkout away.
+/// the retire has judged it and before it moves anything.
 fn retire_stopped_by_a_late_edit(seat: &str, args: &[&str]) -> [Step; 3] {
     let landing: &'static str = match seat {
         "w2" => "w2-landing",
         _ => "landing",
     };
     [
-        Step::rwv_paused(&ww(seat), args, "remove-marked", landing),
+        Step::rwv_paused(&ww(seat), args, "effect-1", landing),
         Step::hand_edit(&ww(seat), Repo::Docs, "README", "docs", "late edit"),
         Step::release(landing)
             .expect(Exit::refuses_kind(RefusalKind::ChangedSinceJudged))

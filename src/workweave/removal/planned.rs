@@ -34,11 +34,11 @@ pub(crate) fn take_away(goes: &Goes) -> anyhow::Result<End> {
         }
     }
     let typed = run.typed()?;
-    let (stops, has_looked) = (RefCell::new(None), Cell::new(false));
+    let (stops, looks) = (RefCell::new(None), Cell::new(0));
     let look = |claim: &IndexHeld, asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
-        let looked = match has_looked.replace(true) {
-            true => run.refuses_what_came_since(),
-            false => Ok(()),
+        let looked = match looks.replace(looks.get() + 1) {
+            0 => Ok(()),
+            _ => run.refuses_what_came_since(),
         };
         let looked = looked.and_then(|()| run.looks(claim, asking, draft));
         // Refused, and not planned as nothing: that would rest on all that was asked.
@@ -49,12 +49,16 @@ pub(crate) fn take_away(goes: &Goes) -> anyhow::Result<End> {
     };
     loop {
         stops.take();
-        has_looked.set(false);
+        looks.set(0);
         let written = IndexHeld::written(goes.primary, goes.project, &typed, &look);
         let held = match (written, stops.take()) {
             (Ok(written), _) => return run.ends(written.came, written.ended).map(End::Gone),
             (Err(_), Some(Stop::WaitsForRemotes)) => run.asks_remotes().err(),
-            (Err(held), Some(Stop::Held)) => Some(held),
+            (Err(held), Some(Stop::Held(by))) => match goes.landing {
+                // A landing says beforehand what it will leave, and this came after that.
+                Landing::Done(_) if looks.get() > 1 => return Err(goes.changed(&by)),
+                _ => Some(held),
+            },
             (Err(failed), None) => return Err(failed),
         };
         if let Some(held) = held {
@@ -73,7 +77,8 @@ struct Run<'r> {
 
 /// Why nothing was planned.
 enum Stop {
-    Held,
+    /// By these, where it was judged.
+    Held(Vec<String>),
     /// Nobody waits for one while others wait for this run.
     WaitsForRemotes,
 }
@@ -261,7 +266,7 @@ impl<'r> Run<'r> {
                 self.goes.again(&[])
             ),
         );
-        Err((Stop::Held, why))
+        Err((Stop::Held(Vec::new()), why))
     }
 
     /// Have `draft` take all of it away. What goes is asked for first and judged after
@@ -272,12 +277,13 @@ impl<'r> Run<'r> {
         asking: &Snapshot<'_>,
         draft: &mut Draft<Commit>,
     ) -> Looked<'r> {
-        let held = |why| (Stop::Held, why);
+        let held = |why| (Stop::Held(Vec::new()), why);
         let judged = self.judges(asking).map_err(held)?;
         if self.answered.lacked_any() {
             return Err(waits_for_remotes());
         }
-        self.goes.refuse_held(&judged.all).map_err(held)?;
+        let by = |why| (Stop::Held(self.goes.held_by(&judged.all)), why);
+        self.goes.refuse_held(&judged.all).map_err(by)?;
         let rule = self.ruled(&judged, asking)?;
         let takes = self.takes(claim, asking, draft, judged, rule);
         takes.map_err(held)
@@ -319,7 +325,7 @@ impl<'r> Run<'r> {
         Seen { all, feature, .. }: &Seen,
         asking: &Snapshot<'_>,
     ) -> Result<Option<Rule<'r>>, (Stop, anyhow::Error)> {
-        let held = |why| (Stop::Held, why);
+        let held = |why| (Stop::Held(Vec::new()), why);
         let Some(feature) = feature else {
             return Ok(None);
         };
@@ -837,6 +843,27 @@ fn is_an_edit(kept: &&Kept) -> bool {
 }
 
 impl Goes<'_> {
+    /// The checkouts and entries that hold it.
+    fn held_by(&self, judged: &Judged) -> Vec<String> {
+        let checkouts = judged.plan.checkouts.iter();
+        let checkouts = checkouts.filter(|goes| judged.checkout(goes).held().is_some());
+        let entries = judged.entries().filter(|(_, it)| it.held().is_some());
+        let entries = entries.map(|(name, _)| name.to_owned());
+        checkouts
+            .map(|goes| self.label(&goes.at))
+            .chain(entries)
+            .collect()
+    }
+
+    fn changed(&self, by: &[String]) -> anyhow::Error {
+        let what = match by.is_empty() {
+            true => format!("something in {}", self.dir.display()),
+            false => by.join(", "),
+        };
+        let why = format!("{what} changed while this ran, so nothing was removed");
+        crate::refusal::refusal(RefusalKind::ChangedSinceJudged, why)
+    }
+
     fn kept_edits(&self, at: &CheckoutAt, backup: String, holds: Vec<String>) -> KeptWork {
         let path = self.label(at);
         let args = format!(

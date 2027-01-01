@@ -256,6 +256,59 @@ fn what_somebody_saves_while_a_delete_runs_is_never_lost() {
     }
 }
 
+/// A landing that retires stops over what is saved in a checkout, and is then taken back
+/// from either end; once the checkouts are gone it is done, and what is saved in the place
+/// of one stays there.
+#[cfg(all(unix, feature = "test-pause"))]
+#[test]
+fn what_somebody_saves_while_a_retire_runs_stops_it_or_stays_where_the_checkout_was() {
+    let file = format!("{LIB}/README.md");
+    let ends = at_each_effect(|nth| {
+        let weave = Weave::new();
+        std::fs::write(weave.at(APP).join("work.txt"), MINE).unwrap();
+        common::git_in(weave.at(APP), &["add", "work.txt"]);
+        common::git_in(weave.at(APP), &["commit", "-qm", "work"]);
+        let held = held(&["land", "--retire"], &weave.seat(), (&weave, 3 * nth - 2))?;
+        std::fs::create_dir_all(weave.at(LIB)).unwrap();
+        std::fs::write(weave.at(&file), MINE).unwrap();
+        let out = held.release();
+
+        let said = format!("{}: {}", 3 * nth - 2, describe(&out));
+        let is_saved = || std::fs::read_to_string(weave.at(&file)).is_ok_and(|text| text == MINE);
+        let has_landed = || weave.clone_of(APP).join("work.txt").exists();
+        assert!(is_saved() && has_landed(), "{said}");
+        let exit = out.status.code().unwrap();
+        match exit {
+            1 => {
+                assert!(said.contains("the workweave was not deleted"), "{said}");
+                assert!(said.contains("rwv land --continue"), "{said}");
+                assert!(said.contains(LIB), "{said}");
+                assert!(weave.has_all_its_checkouts(), "{said}");
+                let from = match nth % 2 {
+                    0 => weave.primary().to_path_buf(),
+                    _ => weave.seat(),
+                };
+                let aborted = succeed(&["abort"], &from);
+                assert!(
+                    !has_landed() && is_saved(),
+                    "{said}\n{}",
+                    describe(&aborted)
+                );
+            }
+            3 => {
+                assert!(said.contains("is no workweave any more"), "{said}");
+                assert!(!weave.at(APP).exists(), "{said}");
+                let aborted = run(&["abort"], weave.primary());
+                assert!(!aborted.status.success(), "{}", describe(&aborted));
+                assert!(has_landed() && is_saved(), "{said}");
+            }
+            other => panic!("{other}: {said}"),
+        }
+        Some(exit)
+    });
+    assert!(ends.contains(&1) && ends.contains(&3), "{ends:?}");
+}
+
 /// Every name below `root` with its mode and what it holds.
 #[cfg(unix)]
 fn all_in(root: &Path) -> Vec<(PathBuf, u32, Vec<u8>)> {
