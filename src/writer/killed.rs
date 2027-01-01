@@ -61,8 +61,7 @@ mod tests {
     use crate::writer::entry::Entry;
     use crate::writer::making::tests::Project;
     use crate::writer::on_disk::sample::{
-        below, git, has_a_third_side, has_in_store, one_of_each_kind, that_go_back, ActKind, Kind,
-        Side, Weave,
+        below, git, has_a_third_side, one_of_each_kind, that_go_back, ActKind, Kind, Side, Weave,
     };
     use crate::writer::{records, root_goes};
     use crate::writer::{Became, Ended, NotWritten, Told, Typed, Way, Went, Writer};

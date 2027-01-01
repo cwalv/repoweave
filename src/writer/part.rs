@@ -126,6 +126,13 @@ impl Run<'_, '_> {
         Ok(goes_on.then_some(&whole.old))
     }
 
+    pub(super) fn part_taken_to(&self, it: &OfPart, id: &str) -> Option<PathBuf> {
+        let whole = Whole::all(&[(0, it)], id).remove(0);
+        let taken = self.taken(&whole).ok().flatten()?;
+        let is_one = whole.says_none_stood(taken) == Ok(false);
+        is_one.then(|| taken.to_path_buf())
+    }
+
     fn is_from(&self, it: &OfPart, text: &Path) -> Result<bool, String> {
         let part = self.part_in(text, &it.sides.at)?;
         Ok(part.as_ref() == Some(&it.sides.from))

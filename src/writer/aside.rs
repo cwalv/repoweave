@@ -209,6 +209,11 @@ impl<'s, S: Side> Swap<'s, S> {
         Ok(is_file && self.aside.is_whole() && !disk::is_one_file(aside, &self.at))
     }
 
+    pub(super) fn taken_to(self) -> Option<PathBuf> {
+        let is_taken = self.over().is_none() && self.lies(&self.old) == Ok(true);
+        is_taken.then_some(self.old)
+    }
+
     pub(super) fn stands(&self) -> Result<Stands, String> {
         if let Some((from, to)) = self.over() {
             return Ok(match (from.stands_at(&self.at)?, to.stands_at(&self.at)?) {

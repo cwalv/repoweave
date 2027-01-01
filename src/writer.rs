@@ -179,7 +179,7 @@ pub struct Ended {
     pub kept: Result<Option<StoreAt>, String>,
     /// Why the entry's file still stands, which keeps nobody from anything.
     pub file_stays: Option<String>,
-    /// Texts of somebody's that lie in a folder aside and nowhere else.
+    /// Texts of somebody's that lie in a folder aside and in no file a person would look in.
     pub still_aside: Vec<PathBuf>,
     /// What it did without once it had ended.
     pub left: Vec<Left>,
@@ -1449,21 +1449,22 @@ impl Run<'_, '_> {
     }
 
     /// Remove what lies aside for `entry`, and answer what stays in `old/`: the
-    /// texts of somebody's, and what stood where a file is left, if no store
-    /// `keeps` the entry with its text or a person ended it.
+    /// texts of somebody's, and what stood where a file is left, if it's of no commit
+    /// and not rwv's own, no store `keeps` the entry or a person ended it. That an
+    /// entry has it tells a person nothing.
     fn empty_asides(&self, entry: &Entry, became: &[Became], keeps: bool) -> Vec<PathBuf> {
         let root = &self.entries.root;
         let (mut asides, mut stay) = (BTreeSet::new(), Vec::new());
         let by_word = matches!(&entry.ended, Some(how) if how.way == Way::Neither);
         let to_delete = self.to_delete(entry);
         let (pieces, id) = (entry.pieces(), entry.id());
-        let keeps_old = |became: &Became, has_text: bool| {
-            by_word || !(keeps && has_text) && matches!(became, Became::Left(_))
+        let keeps_old = |became: &Became, is_theirs: bool| {
+            by_word || (is_theirs || !keeps) && matches!(became, Became::Left(_))
         };
         let of_paths = pieces.iter().zip(became);
         let of_paths = of_paths.filter_map(|(piece, became)| match piece {
             Piece::Path(it) if !entry.head.is_elsewhere(&it.at.checkout.0, root) => {
-                Some((it, keeps_old(became, !it.is_kept_out)))
+                Some((it, keeps_old(became, !it.was_committed)))
             }
             _ => None,
         });
@@ -1472,9 +1473,8 @@ impl Run<'_, '_> {
             match piece {
                 Piece::File(it) if !entry.head.is_elsewhere(&it.sides.at.path(), root) => {
                     self.clear_folders_of_file(it, id);
-                    let from = it.sides.from.as_ref();
-                    let has_text = !from.is_some_and(Content::is_by_digest);
-                    let keeps_old = keeps_old(became, has_text);
+                    let is_theirs = !matches!(it.sides.at, plan::FileAt::Own(_));
+                    let keeps_old = keeps_old(became, is_theirs);
                     stay.extend(empty(&self.effects, &swap(it, id), keeps_old));
                     asides.insert(aside_of_file(it, id));
                 }

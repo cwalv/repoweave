@@ -298,4 +298,13 @@ mod tests {
         let lost: Vec<String> = Of::ALL.into_iter().flat_map(texts_lost).collect();
         assert_eq!(lost, Vec::<String>::new());
     }
+
+    /// An edit of a checkout's file is taken by the same code as a file of no commit.
+    #[test]
+    fn an_entry_that_can_go_neither_way_says_where_the_text_it_took_lies() {
+        use in_the_gap::tests::{says_where_it_lies_while_the_entry_stands as says, Of};
+        [Of::Region, Of::LineThatComes, Of::FileGitHasNot]
+            .into_iter()
+            .for_each(says);
+    }
 }

@@ -318,16 +318,6 @@ pub(super) mod tests {
         weave.writer().end_open_in(&needs).unwrap()
     }
 
-    /// After a gc of every store: what nothing holds is as good as gone.
-    fn is_in_the_store(weave: &Weave, of: Of, older: &[u8]) -> bool {
-        if !matches!(of, Of::EditedInCheckout) {
-            return false;
-        }
-        let b = weave.dir.join("b");
-        git(&b, &["gc", "-q", "--prune=now"]);
-        has_in_store(&b, std::str::from_utf8(older).unwrap())
-    }
-
     fn types(line: &str) -> std::process::Output {
         let mut shell = crate::test_env::command("sh");
         shell.args(["-c", line]).output().unwrap()
@@ -380,7 +370,7 @@ pub(super) mod tests {
                     assert!(can_read, "{says}: {again:?}");
                     let is_kept = match aside {
                         Some((_, lies)) => has_it(lies) && is_told,
-                        None => stands_there || is_in_the_store(weave, of, &older),
+                        None => stands_there,
                     };
                     if !is_kept || !is_untouched {
                         lost.borrow_mut().push(says);
@@ -389,6 +379,27 @@ pub(super) mod tests {
             }
         });
         lost.into_inner()
+    }
+
+    /// Where it can go neither on nor back.
+    pub(in super::super) fn says_where_it_lies_while_the_entry_stands(of: Of) {
+        in_files(|template| {
+            of.make(template);
+            let (_dir, case, _) = Cut::find(template, of, Gap::On).case();
+            let weave = &case.weave;
+            let lies = of.taken(weave).unwrap();
+            std::fs::write(weave.store("b").0.join("refs/heads/back"), "nonsense").unwrap();
+            for puts in [None, Some(Puts::ByAnEditor)] {
+                if let Some(puts) = puts {
+                    puts.put(of, weave, &[]);
+                }
+                let why = weave.next(&weave.writer()).this.unwrap_err();
+                assert!(matches!(why, NotWritten::Stuck { .. }), "{of:?}: {why}");
+                let says = format!("what stood there lies at {}", lies.display());
+                assert!(why.to_string().contains(&says), "{of:?}, {puts:?}: {why}");
+                assert!(lies.exists(), "{of:?}, {puts:?}");
+            }
+        });
     }
 
     /// The command that finds it so is killed too.

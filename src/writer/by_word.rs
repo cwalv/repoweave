@@ -5,6 +5,7 @@
 use super::afterwards::After;
 use super::aside::Aside;
 use super::entry::{Entry, HeldByGit, How, Needs, TextToKeep, Unreadable};
+use super::folders::swap;
 use super::{disk, listed_paths, records, refused, stuck, Became, Ended, NotWritten, Outcome, Run};
 use super::{Piece, Stands, Told, Way, Writer};
 use crate::address;
@@ -336,6 +337,10 @@ impl Run<'_, '_> {
                 Err(why) => (why, InTheWay::Nothing),
             };
             let (from, to) = piece.sides();
+            let why = match self.taken_to(piece, entry.id()) {
+                Some(lies) => format!("{why}; what stood there lies at {}", lies.display()),
+                None => why,
+            };
             let blocked = Blocked {
                 from: from.to_string(),
                 to: to.to_string(),
@@ -345,6 +350,16 @@ impl Run<'_, '_> {
             told_as(piece, Became::Left(was_to_go(piece, &why)), Some(blocked))
         });
         told.collect()
+    }
+
+    /// Where the text lies that was taken from a name and that nothing was put for.
+    fn taken_to(&self, piece: &Piece, id: &str) -> Option<PathBuf> {
+        match piece {
+            Piece::File(it) => swap(it, id).taken_to(),
+            Piece::Path(it) => it.swap(id).taken_to(),
+            Piece::Part(it) => self.part_taken_to(it, id),
+            _ => None,
+        }
     }
 }
 

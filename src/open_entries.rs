@@ -305,8 +305,8 @@ impl Stays {
             at: Some(stood.to_path_buf()),
             named: stood.display().to_string(),
             why: format!(
-                "what somebody had or wrote there meanwhile lies at {} now, and nowhere \
-                 else{by_hand}\nOnce you need nothing from it, remove it",
+                "what somebody had or wrote there meanwhile lies at {} \
+                 now{by_hand}\nOnce you need nothing from it, remove it",
                 lies.display()
             ),
         }
@@ -555,8 +555,8 @@ mod tests {
             let [stood, lies] = [stood, lies].map(|at| at.display().to_string());
             let by_hand = by_hand.replace("<old>", &lies).replace("<at>", &stood);
             format!(
-                "`{name}`: what somebody had or wrote there meanwhile lies at {lies} now, and \
-                 nowhere else{by_hand}\n    Once you need nothing from it, remove it"
+                "`{name}`: what somebody had or wrote there meanwhile lies at {lies} \
+                 now{by_hand}\n    Once you need nothing from it, remove it"
             )
         };
         let within: Vec<_> = left.iter().map(|it| it.within(&dir).unwrap()).collect();

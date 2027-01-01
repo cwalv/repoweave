@@ -60,8 +60,8 @@ impl OnDisk {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct OfPath {
     pub(super) at: PathAt,
-    /// Whether no entry has the text it had.
-    pub(super) is_kept_out: bool,
+    /// Whether a commit has the text it had.
+    pub(super) was_committed: bool,
     sides: [Option<Seen>; 2],
 }
 
@@ -145,9 +145,15 @@ impl OfIndex {
 
 /// The files of `it` in the order they change: what goes makes room.
 pub(super) fn paths_of(it: &OfCheckout, on_disk: &OnDisk) -> Vec<OfPath> {
-    let kept_out: BTreeSet<&TreePath> = it.kept_out().map(|(path, _)| path).collect();
+    let was_own = |(_, [was, _]): &(&TreePath, &[Place; 2])| !matches!(was, Place::Committed(_));
+    let own: BTreeSet<&TreePath> = it
+        .paths
+        .iter()
+        .filter(was_own)
+        .map(|(path, _)| path)
+        .collect();
     let path = |(path, sides): (&TreePath, &[Option<Seen>; 2])| OfPath {
-        is_kept_out: kept_out.contains(path),
+        was_committed: !own.contains(path),
         at: PathAt {
             checkout: it.at.clone(),
             path: path.clone(),
