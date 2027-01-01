@@ -261,8 +261,18 @@ pub(super) fn take(_: &Numbered, at: &Path, aside: &Path) -> std::io::Result<()>
     if exists(aside)? {
         durable_file::remove_named(aside)?;
     }
-    make_folder_of(aside)?;
-    std::fs::rename(at, aside)
+    move_aside(at, aside)
+}
+
+/// Most files have their folder there already, made for one before them.
+fn move_aside(at: &Path, aside: &Path) -> std::io::Result<()> {
+    match std::fs::rename(at, aside) {
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            make_folder_of(aside)?;
+            std::fs::rename(at, aside)
+        }
+        moved => moved,
+    }
 }
 
 /// [`take`] of a file in the checkout at `root`, where a folder goes with its
@@ -271,10 +281,7 @@ pub(super) fn take_from(_: &Numbered, at: &Path, aside: &Path, root: &Path) -> s
     if exists(aside)? {
         durable_file::remove_named(aside)?;
     }
-    if let Some(folder) = aside.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
-    std::fs::rename(at, aside)?;
+    move_aside(at, aside)?;
     remove_empty(at.ancestors().skip(1).take_while(|at| *at != root));
     Ok(())
 }
@@ -374,12 +381,17 @@ fn clear_all_of(was: &Path, new: &Path) -> std::io::Result<()> {
 
 /// [`put`] of a file with the mode it has, in the folders it needs.
 pub(super) fn put_into(_: &Numbered, aside: &Path, at: &Path) -> Result<(), String> {
-    let folder = at.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(folder).map_err(|e| format!("{e:#}"))?;
-    durable_file::move_where_nothing_stands(aside, at).map_err(|e| said(&e))
+    let mut moved = durable_file::move_where_nothing_stands(aside, at);
+    if matches!(&moved, Err(CreateNewError::Io(e)) if e.kind() == ErrorKind::NotFound) {
+        let folder = at.parent().unwrap_or(Path::new("."));
+        std::fs::create_dir_all(folder).map_err(|e| format!("{e:#}"))?;
+        moved = durable_file::move_where_nothing_stands(aside, at);
+    }
+    moved.map_err(|e| said(&e))
 }
 
-/// The bytes of a file or a link by their digest, `None` where nothing stands.
+/// The bytes of a file or a link by their digest, `None` where nothing stands or a
+/// folder does.
 pub(super) fn digest_at(at: &Path) -> Result<Option<String>, String> {
     let said = |e: std::io::Error| format!("{e:#}");
     let meta = match at.symlink_metadata() {
@@ -389,6 +401,9 @@ pub(super) fn digest_at(at: &Path) -> Result<Option<String>, String> {
         }
         Err(e) => return Err(said(e)),
     };
+    if meta.is_dir() {
+        return Ok(None);
+    }
     let mut hash = Sha256::new();
     let kind = if meta.is_symlink() {
         let to = std::fs::read_link(at).map_err(said)?;

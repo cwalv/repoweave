@@ -187,7 +187,7 @@ impl Run<'_, '_> {
         // Its folder stays, for a person may be in it.
         let writes = Writes::InCheckout(at.parent().unwrap_or(&at).to_path_buf());
         let sides = [Some(&text); 2];
-        let swap = Swap::of(&it.aside(id), name, writes, at, sides);
+        let swap = Swap::of(it.aside(id), name, writes, at, sides);
         if text.stands_at(&swap.new) != Ok(true) {
             self.lay_copy_of(&swap.at, &swap.new, side)?;
         }

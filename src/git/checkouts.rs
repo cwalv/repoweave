@@ -2,7 +2,7 @@
 //! to git by its input and one after the other, never as patterns.
 
 use super::argv::{Argv, GitArg, FETCHES_NOTHING};
-use super::nested::is_repository_folder;
+use super::nested::{holds_a_repository, is_repository_folder};
 use super::partial;
 use super::stopped;
 use super::submodules;
@@ -403,7 +403,7 @@ fn listed_among(paths: &BTreeSet<TreePath>, listed: &[u8]) -> BTreeSet<TreePath>
 
 fn is_a_folder(at: &Path) -> Option<String> {
     let there = at.symlink_metadata().ok()?;
-    there.is_dir().then(|| match is_repository_folder(at) {
+    there.is_dir().then(|| match holds_a_repository(at) {
         true => format!("{} is a repository", at.display()),
         false => format!("{} is a folder", at.display()),
     })
@@ -417,11 +417,11 @@ fn above_in_the_way(at: &Path, path: &TreePath) -> Option<String> {
     for above in above.into_iter().rev() {
         let there = above.symlink_metadata().ok()?;
         let named = above.display();
-        if is_repository_folder(above) {
-            return Some(format!("{named} is a repository"));
-        }
         if !there.is_dir() {
             return Some(format!("{named} is no folder"));
+        }
+        if holds_a_repository(above) {
+            return Some(format!("{named} is a repository"));
         }
     }
     None
@@ -980,6 +980,17 @@ impl OfItsOwn {
 mod tests {
     use super::*;
     use crate::writer::on_disk::sample::{git, made};
+
+    #[test]
+    fn git_lays_many_texts_with_several_workers_unless_the_person_says_how_many() {
+        let (_dir, weave) = made();
+        let c = weave.dir.join("c");
+        let workers = format!("checkout.workers={}", crate::parallel::resolve_jobs(None));
+        assert_eq!(workers_for(FILES_FOR_WORKERS, &c), ["-c", &workers]);
+        assert_eq!(workers_for(FILES_FOR_WORKERS - 1, &c), [""; 0]);
+        git(&c, &["config", "checkout.workers", "1"]);
+        assert_eq!(workers_for(FILES_FOR_WORKERS, &c), [""; 0]);
+    }
 
     #[test]
     fn a_path_is_tracked_by_the_index_or_the_commit_and_passed_over_by_neither() {

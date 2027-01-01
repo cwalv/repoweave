@@ -535,7 +535,7 @@ impl Run<'_, '_> {
     /// Put each checkout that `entry`, which went on, took away back to its place
     /// where somebody worked in it since, and have what `became` of it say so.
     pub(super) fn put_changed_checkouts_back(&self, entry: &Entry, became: &mut [Became]) {
-        for (piece, became) in entry.pieces().iter().zip(became) {
+        for (n, piece) in &entry.pieces_but_paths() {
             let Piece::Linked(it) = piece else { continue };
             let lies = lies(it, entry.id());
             // Where its store is gone nobody can tell, and it stays aside.
@@ -544,7 +544,7 @@ impl Run<'_, '_> {
                 && it.is_taken_away()
                 && self.which(it).and_then(|which| is(which, &lies)) == Ok(true);
             if is_aside && self.is_as_seen(it, &lies, entry.id(), Outputs::PassedOver) != Ok(true) {
-                *became = Became::Left(self.put_checkout_back(it, entry.id()));
+                became[*n] = Became::Left(self.put_checkout_back(it, entry.id()));
             }
         }
     }
@@ -562,8 +562,9 @@ impl Run<'_, '_> {
         let went_on = entry.ended.as_ref().filter(|how| how.way == Way::On);
         let became = went_on.map_or(&[][..], |how| &how.became);
         let mut rest = Vec::new();
-        for (piece, became) in entry.pieces().into_iter().zip(became) {
-            let (Piece::Linked(it), false) = (piece, matches!(became, Became::Left(_))) else {
+        for (n, piece) in entry.pieces_but_paths() {
+            let stays = matches!(became.get(n), None | Some(Became::Left(_)));
+            let (Piece::Linked(it), false) = (piece, stays) else {
                 continue;
             };
             let at = &it.sides.at.0;

@@ -43,7 +43,7 @@ pub(super) fn swap<'s>(it: &'s OfFile, id: &str) -> Swap<'s, Content> {
     };
     let (aside, name) = aside_and_name(it, id);
     let sides = [it.sides.from.as_ref(), it.sides.to.as_ref()];
-    Swap::of(&aside, &name, writes, it.sides.at.path(), sides)
+    Swap::of(aside, &name, writes, it.sides.at.path(), sides)
 }
 
 /// Every folder between `at` and the one that `aside` lies in, the nearest first,

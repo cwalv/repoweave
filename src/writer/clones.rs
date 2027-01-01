@@ -318,12 +318,12 @@ impl Run<'_, '_> {
     /// Put each clone that `entry`, which went on, took away back to its place
     /// where somebody worked in it since, and have what `became` of it say so.
     pub(super) fn put_changed_clones_back(&self, entry: &Entry, became: &mut [Became]) {
-        for (piece, became) in entry.pieces().iter().zip(became) {
+        for (n, piece) in &entry.pieces_but_paths() {
             let Piece::Clone(it) = piece else { continue };
             let [from, lies] = ends(it, entry.id());
             let is_aside = it.is_taken_away() && self.stands_there(it, &lies) == Ok(true);
             if is_aside && self.is_as_read(it, &lies, Outputs::PassedOver) != Ok(true) {
-                *became = Became::Left(self.put_clone_back(it, &lies, &from));
+                became[*n] = Became::Left(self.put_clone_back(it, &lies, &from));
             }
         }
     }
@@ -340,12 +340,12 @@ impl Run<'_, '_> {
     pub(super) fn to_delete(&self, entry: &Entry) -> Vec<(OfClone, PathBuf)> {
         let went_on = entry.ended.as_ref().filter(|how| how.way == Way::On);
         let became = went_on.map_or(&[][..], |how| &how.became);
-        let of_piece = |(piece, became): (Piece, &Became)| match (piece, became) {
-            (_, Became::Left(_)) => None,
+        let of_piece = |(n, piece): (usize, Piece)| match (piece, became.get(n)) {
+            (_, None | Some(Became::Left(_))) => None,
             (Piece::Clone(it), _) => self.lies_aside(&it, entry).map(|lies| (it, lies)),
             _ => None,
         };
-        let pieces = entry.pieces().into_iter().zip(became);
+        let pieces = entry.pieces_but_paths().into_iter();
         pieces.filter_map(of_piece).collect()
     }
 

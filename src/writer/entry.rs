@@ -28,6 +28,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// It goes up where what an entry already says comes to mean something else, or
 /// a struct in it gets another field. A kind of change is added without that: a
@@ -180,6 +181,25 @@ pub(super) struct HeldByGit {
     pub(super) files: Vec<FileSeen>,
 }
 
+/// What several have at once is spelled as if each had its own.
+pub(super) mod shared {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::sync::Arc;
+
+    pub(crate) fn serialize<T: Serialize, S: Serializer>(
+        it: &Arc<T>,
+        to: S,
+    ) -> Result<S::Ok, S::Error> {
+        T::serialize(it, to)
+    }
+
+    pub(crate) fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+        from: D,
+    ) -> Result<Arc<T>, D::Error> {
+        T::deserialize(from).map(Arc::new)
+    }
+}
+
 /// A change as the file spells it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "kebab-case")]
@@ -229,7 +249,8 @@ enum Spelled {
         store: PathBuf,
         from: OnCommit,
         to: OnCommit,
-        paths: BTreeMap<TreePath, [Place; 2]>,
+        #[serde(with = "shared")]
+        paths: Arc<BTreeMap<TreePath, [Place; 2]>>,
         bit: WriteBit,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ends: Option<Stop>,
@@ -1563,9 +1584,11 @@ mod tests {
                     commit: id('b').unwrap(),
                 },
             },
-            paths: paths
-                .map(|path| (TreePath::of_bytes(path), comes.clone()))
-                .into(),
+            paths: Arc::new(
+                paths
+                    .map(|path| (TreePath::of_bytes(path), comes.clone()))
+                    .into(),
+            ),
             bit: WriteBit::Writable,
             ends: Some(Stop {
                 kind: crate::vcs::Kind::Merge,

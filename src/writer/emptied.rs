@@ -13,7 +13,7 @@ impl Run<'_, '_> {
     /// person leaves it empty.
     pub(super) fn fill_heads(&self, entry: &Entry) -> Outcome<()> {
         let refs = self.writer.refs;
-        for piece in entry.pieces() {
+        for (_, piece) in entry.pieces_but_paths() {
             let (at, stood) = match &piece {
                 Piece::Head(it, at) => (at, it.from.clone()),
                 Piece::Linked(it) if !it.is_taken_away() => {

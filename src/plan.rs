@@ -41,6 +41,7 @@ use snapshot::{After, Moved, Relied, Snapshot, ToGet};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// One thing with its two sides, which differ.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -271,8 +272,9 @@ pub struct OfCheckout<C = CommitId> {
     pub(crate) at: CheckoutAt,
     /// Its store, and what it's on there.
     pub(crate) head: Between<StoreAt, OnCommit<C>>,
-    /// Every path that changes, in its file or in the index.
-    pub(crate) paths: BTreeMap<TreePath, [Place; 2]>,
+    /// Every path that changes, in its file or in the index. There can be many, and
+    /// whoever writes the plan hands it on often.
+    pub(crate) paths: Arc<BTreeMap<TreePath, [Place; 2]>>,
     /// How the files are that it brings. One that comes back from aside in the
     /// same run is as it was.
     pub(crate) bit: WriteBit,
@@ -287,7 +289,12 @@ impl<C> OfCheckout<C> {
         Self {
             at: self.at,
             head: self.head.reversed(),
-            paths: self.paths.into_iter().map(turned).collect(),
+            paths: Arc::new(
+                Arc::unwrap_or_clone(self.paths)
+                    .into_iter()
+                    .map(turned)
+                    .collect(),
+            ),
             bit: self.bit,
             ends: None,
         }
@@ -691,7 +698,7 @@ fn with_submodules<C: LeadsTo>(
     while next < changes.len() {
         let mut come = Vec::new();
         if let Change::Checkout(it) = &changes[next] {
-            for (path, sides) in &it.paths {
+            for (path, sides) in &*it.paths {
                 let [Place::Submodule(from), Place::Submodule(to)] = sides else {
                     continue;
                 };
@@ -723,7 +730,7 @@ fn left_beside<C: LeadsTo>(
         let Change::Checkout(it) = change else {
             continue;
         };
-        for (path, [from, to]) in &it.paths {
+        for (path, [from, to]) in &*it.paths {
             let why = match (to, path.on_disk()) {
                 (Place::Submodule(to), _) => {
                     if folder_of(it, path).is_some_and(|at| given.contains(&at)) {
@@ -967,8 +974,8 @@ impl<C: LeadsTo> Change<C> {
                 sides.map(|sides| Self::File(OfFile { sides, ..one }))
             }
             (Self::Checkout(one), Self::Checkout(next)) => {
-                let mut paths = one.paths;
-                for (path, [from, to]) in next.paths {
+                let mut paths = Arc::unwrap_or_clone(one.paths);
+                for (path, [from, to]) in Arc::unwrap_or_clone(next.paths) {
                     let [_, now] = paths.entry(path).or_insert_with(|| [from.clone(), from]);
                     *now = to;
                 }
@@ -982,7 +989,7 @@ impl<C: LeadsTo> Change<C> {
                 (!stays).then_some(Self::Checkout(OfCheckout {
                     at: next.at,
                     head,
-                    paths,
+                    paths: Arc::new(paths),
                     bit: next.bit,
                     ends,
                 }))
@@ -2032,7 +2039,7 @@ fn taken_there<C: LeadsTo>(
     Ok(Ok(OfCheckout {
         at,
         head,
-        paths,
+        paths: Arc::new(paths),
         bit: WriteBit::Writable,
         ends: otherwise.ends.clone(),
     }))
@@ -2117,7 +2124,8 @@ impl OfCheckout<Commit> {
         asking: &Snapshot<'_>,
         made: &[CommitId],
     ) -> Result<Result<OfCheckout, String>, Unread> {
-        let (at, mut paths, bit, ends) = (self.at, self.paths, self.bit, self.ends);
+        let (at, bit, ends) = (self.at, self.bit, self.ends);
+        let mut paths = Arc::unwrap_or_clone(self.paths);
         let store = &self.head.at;
         let mut news = BTreeMap::new();
         for (n, side) in [&self.head.from.commit, &self.head.to.commit]
@@ -2174,7 +2182,7 @@ impl OfCheckout<Commit> {
         Ok(Ok(OfCheckout {
             at,
             head,
-            paths,
+            paths: Arc::new(paths),
             bit,
             ends,
         }))

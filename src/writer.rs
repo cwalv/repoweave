@@ -67,7 +67,7 @@ use afterwards::{After, AtWork, GoesOn, ToDo};
 use aside::{Aside, Side, Swap};
 use bits::OfRest;
 pub use by_word::{Blocked, ByWord, InTheWay, Kept, Stays, Was};
-use checkouts::{beside_each_other, OfIndex, OfPath};
+use checkouts::{beside_each_other, OfIndex, OfPath, OnDisk};
 use clones::{aside_of, aside_of_folders, clone_of};
 pub(crate) use disk::set_write_bit;
 use disk::FileSeen;
@@ -468,52 +468,88 @@ impl Piece {
 
 impl Entry {
     fn pieces(&self) -> Vec<Piece> {
-        let mut on_disk = self.on_disk.iter();
-        let mut pieces = Vec::new();
+        let (mut on_disk, mut pieces) = (self.on_disk.iter(), Vec::new());
         for change in &self.changes {
-            match change {
-                Change::Ref(it) => pieces.push(Piece::Ref(it.clone(), None)),
-                Change::File(it) => pieces.push(Piece::File(it.clone())),
-                Change::Part(it) => pieces.push(Piece::Part(it.clone())),
-                Change::Clone(it) => pieces.push(Piece::Clone(it.clone())),
-                Change::Linked(it) => pieces.push(Piece::Linked(it.clone())),
-                // Nothing of it goes before the entry has ended.
-                Change::Record(_) => {}
-                Change::Bits(it) => {
-                    pieces.push(Piece::Bits(OfRest::beside(it, &self.changes)));
-                }
-                Change::Checkout(it) => {
-                    if it.switches() {
-                        let sides = Between {
-                            at: it.its_head(),
-                            from: it.head.from.clone(),
-                            to: it.head.to.clone(),
-                        };
-                        pieces.push(Piece::Head(sides, it.at.clone()));
-                    } else if it.head.from != it.head.to {
-                        let sides = Between {
-                            at: it.moves(),
-                            from: Some(it.head.from.commit.clone()),
-                            to: Some(it.head.to.commit.clone()),
-                        };
-                        pieces.push(Piece::Ref(sides, Some(it.at.clone())));
-                    }
-                    let Some(on_disk) = on_disk.next() else {
-                        continue;
+            let of_disk = match change {
+                Change::Checkout(_) => on_disk.next(),
+                _ => None,
+            };
+            let [before, after] = self.pieces_of(change, of_disk);
+            pieces.extend(before);
+            if let (Change::Checkout(it), Some(on_disk)) = (change, of_disk) {
+                let paths = checkouts::paths_of(it, on_disk).into_iter();
+                pieces.extend(paths.map(Piece::Path));
+            }
+            pieces.extend(after);
+        }
+        pieces
+    }
+
+    /// Those that are no file of a checkout, of which there can be many, each with its
+    /// number among [`pieces`](Self::pieces).
+    fn pieces_but_paths(&self) -> Vec<(usize, Piece)> {
+        let (mut on_disk, mut pieces) = (self.on_disk.iter(), Vec::new());
+        let mut next = 0;
+        for change in &self.changes {
+            let of_disk = match change {
+                Change::Checkout(_) => on_disk.next(),
+                _ => None,
+            };
+            let [before, after] = self.pieces_of(change, of_disk);
+            let paths = of_disk.map_or(0, |on_disk| on_disk.paths().count());
+            for (skipped, of) in [(0, before), (paths, after)] {
+                next += skipped;
+                let count = of.len();
+                pieces.extend((next..).zip(of));
+                next += count;
+            }
+        }
+        pieces
+    }
+
+    /// Those of `change` but for its files, which come between the two.
+    fn pieces_of(&self, change: &Change, on_disk: Option<&OnDisk>) -> [Vec<Piece>; 2] {
+        let (mut pieces, mut after) = (Vec::new(), Vec::new());
+        match change {
+            Change::Ref(it) => pieces.push(Piece::Ref(it.clone(), None)),
+            Change::File(it) => pieces.push(Piece::File(it.clone())),
+            Change::Part(it) => pieces.push(Piece::Part(it.clone())),
+            Change::Clone(it) => pieces.push(Piece::Clone(it.clone())),
+            Change::Linked(it) => pieces.push(Piece::Linked(it.clone())),
+            // Nothing of it goes before the entry has ended.
+            Change::Record(_) => {}
+            Change::Bits(it) => {
+                pieces.push(Piece::Bits(OfRest::beside(it, &self.changes)));
+            }
+            Change::Checkout(it) => {
+                if it.switches() {
+                    let sides = Between {
+                        at: it.its_head(),
+                        from: it.head.from.clone(),
+                        to: it.head.to.clone(),
                     };
-                    let (paths, index) = checkouts::pieces_of(it, on_disk);
-                    pieces.extend(paths.into_iter().map(Piece::Path));
-                    pieces.push(Piece::Index(index.clone()));
+                    pieces.push(Piece::Head(sides, it.at.clone()));
+                } else if it.head.from != it.head.to {
+                    let sides = Between {
+                        at: it.moves(),
+                        from: Some(it.head.from.commit.clone()),
+                        to: Some(it.head.to.commit.clone()),
+                    };
+                    pieces.push(Piece::Ref(sides, Some(it.at.clone())));
+                }
+                if let Some(on_disk) = on_disk {
+                    let index = checkouts::index_of(it, on_disk);
+                    after.push(Piece::Index(index.clone()));
                     let stop = it.ends.clone().map(|stop| OfStop {
                         at: it.at.clone(),
                         stop,
                         index,
                     });
-                    pieces.extend(stop.map(Piece::Stop));
+                    after.extend(stop.map(Piece::Stop));
                 }
             }
         }
-        pieces
+        [pieces, after]
     }
 }
 
@@ -1790,8 +1826,8 @@ impl Run<'_, '_> {
         store: &Path,
         entry: &'e Entry,
     ) -> (BTreeSet<CommitId>, BTreeSet<&'e str>) {
-        let pieces = entry.pieces();
-        let of_store = pieces.iter().filter_map(Piece::as_ref);
+        let pieces = entry.pieces_but_paths();
+        let of_store = pieces.iter().filter_map(|(_, piece)| piece.as_ref());
         let of_store = of_store.filter(|it| it.at.store().0 == store);
         let checkouts = entry.changes.iter().filter_map(checkout_of);
         let checkouts = checkouts.filter(|it| it.store().0 == store);

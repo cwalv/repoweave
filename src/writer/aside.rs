@@ -173,14 +173,14 @@ pub(super) struct Swap<'s, S> {
     pub(super) to: Option<&'s S>,
     pub(super) new: PathBuf,
     pub(super) old: PathBuf,
-    whole: bool,
+    aside: Aside,
     writes: Writes,
 }
 
 impl<'s, S: Side> Swap<'s, S> {
     /// `name` is what the folder calls it.
     pub(super) fn of(
-        aside: &Aside,
+        aside: Aside,
         name: &Path,
         writes: Writes,
         at: PathBuf,
@@ -193,7 +193,7 @@ impl<'s, S: Side> Swap<'s, S> {
             to,
             new: aside.new_texts().join(name),
             old: aside.old_texts().join(name),
-            whole: aside.is_whole(),
+            aside,
         }
     }
 
@@ -206,7 +206,7 @@ impl<'s, S: Side> Swap<'s, S> {
     /// A second name of what stands in its place is left from a move there.
     fn lies(&self, aside: &Path) -> Result<bool, String> {
         let is_file = disk::is_file(aside).map_err(|e| format!("{e:#}"))?;
-        Ok(self.whole && is_file && !disk::is_one_file(aside, &self.at))
+        Ok(is_file && self.aside.is_whole() && !disk::is_one_file(aside, &self.at))
     }
 
     pub(super) fn stands(&self) -> Result<Stands, String> {
@@ -240,7 +240,7 @@ impl<'s, S: Side> Swap<'s, S> {
             Some(side) => side.stands_at(&self.at),
             None => Ok(empty),
         };
-        if went || (self.from.is_none() && self.whole && !waits) {
+        if went || (self.from.is_none() && !waits && self.aside.is_whole()) {
             return Ok(match at_side(self.to) {
                 Ok(true) => Stands::To { ours: true },
                 _ => Stands::Beyond,

@@ -18,6 +18,7 @@ use crate::whose::change::{CheckoutAt, PathAt, StoreAt};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The very bytes under a name, and whether they're a link's or a program's:
 /// what the VCS calls no change is one here.
@@ -27,10 +28,7 @@ pub(super) struct Seen(String);
 impl Seen {
     /// A folder is no file.
     pub(super) fn at(at: &Path) -> Result<Option<Self>, String> {
-        match at.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
-            true => Ok(None),
-            false => disk::digest_at(at).map(|digest| digest.map(Self)),
-        }
+        disk::digest_at(at).map(|digest| digest.map(Self))
     }
 }
 
@@ -48,7 +46,8 @@ pub(super) struct OnDisk {
     /// The index as it stood.
     was: Option<Seen>,
     /// Of each file that the change writes or takes away.
-    paths: BTreeMap<TreePath, [Option<Seen>; 2]>,
+    #[serde(with = "super::entry::shared")]
+    paths: Arc<BTreeMap<TreePath, [Option<Seen>; 2]>>,
 }
 
 impl OnDisk {
@@ -85,7 +84,7 @@ impl OfPath {
         let name = self.at.name();
         let [from, to] = &self.sides;
         Swap::of(
-            &Aside::within(root, id),
+            Aside::within(root, id),
             &name,
             Writes::InCheckout(root.clone()),
             root.join(&name),
@@ -120,8 +119,8 @@ impl OfIndex {
     }
 }
 
-/// The pieces of `it` in the order they change: what goes makes room.
-pub(super) fn pieces_of(it: &OfCheckout, on_disk: &OnDisk) -> (Vec<OfPath>, OfIndex) {
+/// The files of `it` in the order they change: what goes makes room.
+pub(super) fn paths_of(it: &OfCheckout, on_disk: &OnDisk) -> Vec<OfPath> {
     let path = |(path, sides): (&TreePath, &[Option<Seen>; 2])| OfPath {
         at: PathAt {
             checkout: it.at.clone(),
@@ -131,12 +130,15 @@ pub(super) fn pieces_of(it: &OfCheckout, on_disk: &OnDisk) -> (Vec<OfPath>, OfIn
     };
     let mut paths: Vec<OfPath> = on_disk.paths.iter().map(path).collect();
     paths.sort_by_key(|path| path.sides[1].is_some());
-    let index = OfIndex {
+    paths
+}
+
+pub(super) fn index_of(it: &OfCheckout, on_disk: &OnDisk) -> OfIndex {
+    OfIndex {
         of: it.clone(),
         index: on_disk.index.clone(),
         was: on_disk.was.clone(),
-    };
-    (paths, index)
+    }
 }
 
 /// Below this many more a thread costs more than it brings.
@@ -252,7 +254,8 @@ impl Run<'_, '_> {
                 Ok((path.clone(), [stands.flatten(), laid]))
             };
             let paths = beside_each_other(&files, read);
-            let paths = paths.into_iter().collect::<Result<_, String>>()?;
+            let paths = paths.into_iter().collect::<Result<_, String>>();
+            let paths = Arc::new(paths?);
             let was = Seen::at(&index)?;
             Ok(OnDisk { index, was, paths })
         };
@@ -262,7 +265,7 @@ impl Run<'_, '_> {
     /// The new indexes, each made of the one that stands and is held.
     pub(super) fn make_indexes(&self, laid: &Laid, on_disk: &[OnDisk]) -> Result<(), String> {
         let indexes = laid.checkouts.iter().zip(on_disk);
-        let indexes = indexes.map(|(it, on_disk)| pieces_of(it, on_disk).1);
+        let indexes = indexes.map(|(it, on_disk)| index_of(it, on_disk));
         self.make_those(&indexes.collect::<Vec<_>>(), &laid.id)
     }
 
@@ -384,7 +387,7 @@ impl Run<'_, '_> {
     /// Git has an empty folder for a submodule that isn't checked out, and calls
     /// the submodule deleted without one.
     fn folders_of_submodules(&self, it: &OfCheckout) {
-        for (path, sides) in &it.paths {
+        for (path, sides) in &*it.paths {
             let [Place::Submodule(from), Place::Submodule(to)] = sides else {
                 continue;
             };
@@ -438,6 +441,7 @@ mod tests {
     #[cfg(unix)]
     mod bytes;
     mod in_part;
+    mod many;
     mod submodules;
     mod to_the_byte;
 
