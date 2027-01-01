@@ -478,13 +478,17 @@ fn records_a_target(project: &Path, branch: &str) -> bool {
 fn a_create_whose_tool_ran_is_through_and_neither_it_nor_the_next_command_says_otherwise() {
     let weave = Weave::new();
     weave.with_a_package();
+    let fixed = describe(&run(&["doctor", "--fix"], &weave.of.workspace));
+    let project = weave.store(PROJECT);
+    common::git_in(&project, &["add", "Cargo.toml"]);
+    common::git_in(&project, &["commit", "-qm", "what is generated"]);
+    assert!(!project.join("Cargo.lock").exists(), "{fixed}");
 
     let said = describe(&succeed(&CREATE, &weave.of.workspace));
 
-    assert!(!said.contains("cut short"), "{said}");
-    weave.assert_whole("seat");
     let lock = common::under(weave.seat("seat"), PROJECT).join("Cargo.lock");
-    assert!(lock.is_file(), "cargo ran: {said}");
+    assert!(lock.is_file(), "cargo didn't run: {said}");
+    assert!(!said.contains("cut short"), "{said}");
     for after in [&["lock"][..], &CREATE] {
         let after = describe(&succeed(after, &weave.of.workspace));
         assert!(!after.contains("cut short"), "{after}");

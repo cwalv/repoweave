@@ -6666,16 +6666,18 @@ pub fn lock_commit_whole_file() -> Scenario {
 
 /// A member that cargo builds, so that every verb that settles files runs a tool.
 pub fn everyday_with_a_tool() -> Scenario {
-    let package = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n";
+    let package = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[lib]\npath = \"lib.rs\"\n";
     scenario(
         "the everyday verbs in a weave where cargo runs",
         vec![
-            Step::commit_file(&a(), Repo::App, "its-source", "src/lib.rs", ""),
+            Step::commit_file(&a(), Repo::App, "its-source", "lib.rs", ""),
             Step::commit_file(&a(), Repo::App, "its-package", "Cargo.toml", package),
             Step::rwv(&a(), &["lock", "--commit"]).expect(Exit::Succeeds),
             Step::rwv(&a(), &["materialize"]).expect(Exit::Succeeds),
             Step::rwv(&a(), &["activate", "proj"]).expect(Exit::Succeeds),
-            create("seat"),
+            Step::git(&a(), Repo::Proj, &["add", "Cargo.toml"]),
+            Step::commit(&a(), Repo::Proj, "what-is-generated"),
+            create("seat").claim(Claim::OutputLacks("install hook failed")),
             Step::rwv(&ww("seat"), &["status"]).expect(Exit::Succeeds),
             Step::commit(&ww("seat"), Repo::App, "seat-app"),
             Step::rwv(&ww("seat"), &["land", "--retire"])
