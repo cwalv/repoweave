@@ -21,7 +21,6 @@ use crate::whose::readers::is_tool_output;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::Metadata;
-use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -313,7 +312,8 @@ fn named_from(
 ) -> Result<Option<(PathBuf, bool)>, VcsError> {
     let text = match std::fs::read_to_string(file) {
         Ok(text) => text,
-        Err(e) if is_absent(&e) || e.kind() == ErrorKind::IsADirectory => return Ok(None),
+        // Windows says of a folder that it may not be read.
+        Err(e) if is_absent(&e) || file.is_dir() => return Ok(None),
         Err(e) => return Err(read_failed(file)(e)),
     };
     let named = text.strip_prefix(begins).map(|named| named.trim_end());
@@ -905,4 +905,21 @@ fn mounted_below(home: &CanonicalPath) -> Result<Option<PathBuf>, VcsError> {
 #[cfg(not(target_os = "linux"))]
 fn mounted_below(_: &CanonicalPath) -> Result<Option<PathBuf>, VcsError> {
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_store_in_its_checkout_leads_nowhere_and_a_file_that_cannot_be_read_is_an_error() {
+        let dir = crate::tempdir().unwrap();
+        assert_eq!(leads_from(dir.path()).unwrap(), None);
+        let at = store_path_in(dir.path());
+        std::fs::create_dir(&at).unwrap();
+        assert_eq!(leads_from(dir.path()).unwrap(), None);
+        std::fs::remove_dir(&at).unwrap();
+        std::fs::write(&at, b"gitdir: \xff\n").unwrap();
+        leads_from(dir.path()).unwrap_err();
+    }
 }
