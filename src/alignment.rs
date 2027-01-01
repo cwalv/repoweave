@@ -1826,11 +1826,39 @@ impl Aligner {
             _ => Vec::new(),
         };
         let off = self.standing_of(views, m, plan)?;
+        if self.may_leave(m, &off) {
+            if let Some(held) = self.keeps_an_update_from(views, m, plan, &at)? {
+                return Ok(Some(held));
+            }
+        }
         let mut judging = self.judging_off(views, m, &off, repo, &facts);
         if let Some(workspace) = workspace {
             judging = judging.elsewhere(workspace);
         }
         Ok(Some(judging.judge(m.vcs)))
+    }
+
+    /// What an update that is free to move the member would leave it for, so that nobody
+    /// is sent to one that changes nothing.
+    fn keeps_an_update_from(
+        &self,
+        views: &crate::views::Views,
+        m: &Member<'_>,
+        plan: &Plan,
+        at: &JudgedCheckout,
+    ) -> anyhow::Result<Option<Judged>> {
+        if let Some(foreign) = Self::takes_in_from_another(m, plan, &at.repo) {
+            return Ok(Some(foreign));
+        }
+        let behind = match at.left_by_a_move(m.vcs, views)? {
+            Ok(behind) => behind.stale(),
+            Err(held) => return Ok(Some(held.judge(m.vcs))),
+        };
+        let Some(to) = Self::destination(views, m, plan)? else {
+            return Ok(None);
+        };
+        let (held, _) = at.held_on_the_way(m.vcs, views, to.id(), None, &behind)?;
+        Ok(held.map(|held| held.judge(m.vcs)))
     }
 
     pub fn pin_note(m: &Member<'_>, plan: &Plan, repo: &dyn std::fmt::Display) -> Option<Judged> {

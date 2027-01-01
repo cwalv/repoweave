@@ -395,3 +395,45 @@ fn a_member_on_the_branch_that_another_workweave_has_it_on_goes_to_its_own() {
     weave.goes_into("one");
     assert_eq!(weave.on(), ["p--one"; 3], "{said}");
 }
+
+/// An update would leave it where it is, and so nobody is sent to one.
+#[test]
+fn a_landing_names_what_keeps_a_member_from_its_branch_and_not_an_update_that_moves_nothing() {
+    for is_in_the_way in [true, false] {
+        let mut weave = Weave::new();
+        weave.done(&["workweave", "create", "w"]);
+        weave.goes_into("w");
+        let lib = weave.lib();
+        write(&lib, "new.txt", "brought\n");
+        git_in(&lib, &["add", "-A"]);
+        git_in(&lib, &["commit", "-qm", "a new file"]);
+        weave.done(&["lock", "--commit"]);
+        git_in(&lib, &["switch", "-q", "--detach", "HEAD~1"]);
+        let named = match is_in_the_way {
+            true => {
+                write(&lib, "new.txt", "mine\n");
+                "new.txt"
+            }
+            false => {
+                git_in(&lib, &["branch", "-q", "-u", "origin/main", OWN_BRANCH]);
+                "--unset-upstream"
+            }
+        };
+
+        let out = weave.run(&["land"]);
+
+        let said = describe(&out);
+        assert_eq!(out.status.code(), Some(1), "{said}");
+        assert!(said.contains(named), "{said}");
+        assert!(!said.contains("rwv update"), "{said}");
+
+        match is_in_the_way {
+            true => std::fs::remove_file(lib.join("new.txt")).unwrap(),
+            false => drop(git_in(&lib, &["branch", "--unset-upstream", OWN_BRANCH])),
+        }
+        let said = describe(&weave.run(&["land"]));
+        assert!(said.contains("rwv update"), "{said}");
+        weave.done(&["update"]);
+        weave.done(&["land"]);
+    }
+}
