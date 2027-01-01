@@ -425,10 +425,8 @@ fn a_submodule_comes_along_but_where_its_member_does_not_recurse() {
     git(&sub, &["init", "-q", "-b", "main"]);
     let [then, now] = ["then", "now"].map(|file| commits(&sub, file));
     let records = |commit: &CommitId| {
-        let mut lock = git(&project, &["show", "HEAD:rwv.lock"]);
         for member in [one, docs, two] {
             let dir = seat.main.join(member);
-            let pinned = head(&dir);
             let url = sub.to_str().unwrap().replace('\\', "/");
             let section = format!("[submodule \"sub\"]\n\tpath = sub\n\turl = {url}\n");
             writes(&dir, ".gitmodules", &section);
@@ -436,8 +434,12 @@ fn a_submodule_comes_along_but_where_its_member_does_not_recurse() {
             let link = format!("160000,{commit},sub");
             git(&dir, &["update-index", "--add", "--cacheinfo", &link]);
             git(&dir, &["commit", "-q", "-m", "records"]);
-            lock = lock.replace(pinned.as_str(), head(&dir).as_str());
         }
+        let lock = git(&project, &["show", "HEAD:rwv.lock"]);
+        let mut lock: serde_json::Value = serde_json::from_str(&lock).unwrap();
+        // The others have work of their own in the seat, so their pins are the seat's.
+        lock["repositories"][docs]["version"] = head(&seat.main.join(docs)).as_str().into();
+        let lock = crate::lock::render(&lock).unwrap();
         writes(&project, "rwv.lock", &lock);
         git(&project, &["commit", "-q", "-a", "-m", "relock"]);
     };
