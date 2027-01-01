@@ -11,12 +11,12 @@ use crate::setter::restore_point_of;
 use crate::state_file::OwnFile;
 use crate::vcs::{Backup, BackupName, BackupSource, CommitId, HeldBy, Keeps};
 use crate::whose::change::{EntryAt, RecordAt, RefAt, Thing};
-use crate::whose::facts::{GoneRecord, RootEntry, Unread};
+use crate::whose::facts::{Facts, GoneRecord, RootEntry, Unread};
 use crate::whose::{Kept, Noted, Persons};
 use crate::workspace::WorkweaveMarker;
 use crate::workweave_index::IndexHeld;
 use crate::writer::{Became, Ended, Typed};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 /// Take the workweave away with all that is in it, or leave all of it as it stands.
 pub(crate) fn take_away(goes: &Goes) -> anyhow::Result<End> {
@@ -33,9 +33,13 @@ pub(crate) fn take_away(goes: &Goes) -> anyhow::Result<End> {
         }
     }
     let typed = run.typed()?;
-    let stops = RefCell::new(None);
+    let (stops, has_looked) = (RefCell::new(None), Cell::new(false));
     let look = |claim: &IndexHeld, asking: &Snapshot<'_>, draft: &mut Draft<Commit>| {
-        let looked = run.looks(claim, asking, draft);
+        let looked = match has_looked.replace(true) {
+            true => run.refuses_what_came_since(),
+            false => Ok(()),
+        };
+        let looked = looked.and_then(|()| run.looks(claim, asking, draft));
         // Refused, and not planned as nothing: that would rest on all that was asked.
         looked.map_err(|(stop, why)| {
             stops.replace(Some(stop));
@@ -44,6 +48,7 @@ pub(crate) fn take_away(goes: &Goes) -> anyhow::Result<End> {
     };
     loop {
         stops.take();
+        has_looked.set(false);
         let written = IndexHeld::written(goes.primary, goes.project, &typed, &look);
         let held = match (written, stops.take()) {
             (Ok(written), _) => return run.ends(written.came, written.ended).map(End::Gone),
@@ -229,19 +234,30 @@ impl<'r> Run<'r> {
         Rule::over(goes.views, request, plan)
     }
 
+    /// A lost operation ends with its workweave, whatever of it is missing.
+    fn judged(&self, plan: Removal, facts: Facts, is_lost: bool) -> Judged {
+        let mut words = plan.words(&self.goes.discards.said(), &facts);
+        if is_lost {
+            let all = plan.checkouts.iter();
+            let all = all.map(|goes| RecordAt::Checkout(goes.at.clone()));
+            words.records.extend(all);
+        }
+        Judged::of(plan, facts, words)
+    }
+
     /// Ask the remotes all that the judging may want of them, once nothing else holds
     /// the workweave.
     fn asks_remotes(&self) -> anyhow::Result<()> {
         let views = self.goes.views;
         views.waited();
         self.answered.may_wait.set(true);
+        let lost_operation = self.lost_operation(self.goes.dir.exists())?;
         let feature = self.feature()?;
         let asked = self.asked(feature.clone());
         let plan = Removal::planned(views, &asked)?;
         let facts = plan.facts(views, &asked);
         self.answered.may_wait.set(false);
-        let words = plan.words(&self.goes.discards.said(), &facts);
-        let judged = Judged::of(plan, facts, words);
+        let judged = self.judged(plan, facts, lost_operation.is_some());
         self.goes.refuse_held(&judged)?;
         if let Some(feature) = feature {
             let rule = self.rule(feature, &judged.plan)?;
@@ -251,6 +267,29 @@ impl<'r> Run<'r> {
             }
         }
         Ok(())
+    }
+
+    /// A word that lets something go for good is for what was there when the person
+    /// said it, and not for what came since.
+    fn refuses_what_came_since(&self) -> Result<(), (Stop, anyhow::Error)> {
+        let Discards {
+            unpublished,
+            unrecognized,
+            ..
+        } = self.goes.discards;
+        if unpublished.is_none() && unrecognized.is_none() {
+            return Ok(());
+        }
+        let why = crate::refusal::refusal(
+            RefusalKind::ChangedSinceJudged,
+            format!(
+                "something in {} changed while this ran, and what goes by these words goes for \
+                 good. Nothing was removed; `{}` does it as it stands now",
+                self.goes.dir.display(),
+                self.goes.again(&[])
+            ),
+        );
+        Err((Stop::Held, why))
     }
 
     /// Have `draft` take all of it away. What goes is asked for first and judged after
@@ -294,15 +333,8 @@ impl<'r> Run<'r> {
         }
         let there = self.asks(asking, &plan, &asked.tool_outputs())?;
         let facts = plan.facts(views, &asked);
-        let mut words = plan.words(&goes.discards.said(), &facts);
-        if lost_operation.is_some() {
-            let all = plan.checkouts.iter();
-            words
-                .records
-                .extend(all.map(|goes| RecordAt::Checkout(goes.at.clone())));
-        }
         Ok(Seen {
-            all: Judged::of(plan, facts, words),
+            all: self.judged(plan, facts, lost_operation.is_some()),
             there,
             feature,
             lost_operation,
