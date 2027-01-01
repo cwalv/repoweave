@@ -765,9 +765,10 @@ fn walk(telling: &mut Telling, part: &Part<'_>) -> Result<Walked, VcsError> {
                 }
                 Err(e) => return Err(read_failed(&at)(e)),
             };
-            let in_store = stores.iter().any(|store| folder.starts_with(store));
+            let is_in = |store: &Path| folder.strip_prefix(store).is_ok();
+            let in_store = stores.iter().any(|store| is_in(store));
             if in_store && entry.file_name() == crate::writer::CLAIM {
-                let is_of_this_run = part.store.is_some_and(|store| folder.starts_with(store));
+                let is_of_this_run = part.store.is_some_and(is_in);
                 if !is_of_this_run && Running::asks(&at) != Runs::No {
                     let at = at.display();
                     return Ok(Walked::InMotion(format!(

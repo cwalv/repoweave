@@ -3,6 +3,7 @@
 //! leaves it, with what had come by then.
 
 use crate::liveness::{body_of, holder_is_gone, host};
+use crate::path_spelling::CanonicalPath;
 use crate::plan::Change;
 use crate::views::Views;
 use crate::workspace::{candidate_segments, projects_dir};
@@ -95,7 +96,7 @@ pub(crate) fn left_below(root: &Path, places: &[PathBuf]) -> BTreeMap<PathBuf, u
 
 fn above<'a>(root: &'a Path, place: &'a Path) -> impl Iterator<Item = &'a Path> {
     let above = place.ancestors().skip(1);
-    above.take_while(move |folder| folder.starts_with(root))
+    above.take_while(move |folder| folder.strip_prefix(root).is_ok())
 }
 
 /// Whether an open entry of the weave at `root` may still lead a clone out of `left` or
@@ -105,8 +106,12 @@ fn is_awaited(root: &Path, left: &Path) -> bool {
     let Ok(open) = (Entries { root }).open() else {
         return true;
     };
+    let left = CanonicalPath::of(left);
     let waits_there = |change: &Change| match change {
-        Change::Clone(it) => it.waits.as_ref().is_some_and(|at| at.starts_with(left)),
+        Change::Clone(it) => {
+            let waits = it.waits.as_ref();
+            waits.is_some_and(|at| left.contains(&CanonicalPath::of(at)))
+        }
         _ => false,
     };
     let mut changes = open.entries.iter().flat_map(Entry::changes);

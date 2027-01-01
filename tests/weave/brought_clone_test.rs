@@ -150,7 +150,7 @@ impl Hook {
     fn ran(&self, root: &Path) -> Vec<(String, String)> {
         let ran = std::fs::read_to_string(&self.ran).unwrap_or_default();
         let _ = std::fs::remove_file(&self.ran);
-        let root = root.canonicalize().unwrap();
+        let root = repoweave::path_spelling::resolve(root).unwrap();
         let lines = ran.lines().map(|line| line.split_once('|').unwrap());
         let below = |at: &str| match Path::new(at).strip_prefix(&root) {
             Ok(below) => below.display().to_string(),
