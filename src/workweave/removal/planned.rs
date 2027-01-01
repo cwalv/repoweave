@@ -98,6 +98,9 @@ struct Takes<'r> {
     branches: Option<(Rule<'r>, Taken)>,
     /// The restore points that the draft has by now.
     kept: BTreeSet<BackupName>,
+    /// Whether an operation of its may hold claims and leases, which no plan has. A
+    /// landing ends its own.
+    may_hold_elsewhere: bool,
 }
 
 /// Everything that goes as it was before any of it was judged.
@@ -345,7 +348,11 @@ impl<'r> Run<'r> {
             feature,
             lost_operation,
         } = seen;
-        let mut takes = Takes::default();
+        let mut takes = Takes {
+            may_hold_elsewhere: matches!(goes.landing, Landing::None)
+                && (lost_operation || !stands_at(goes.dir)),
+            ..Takes::default()
+        };
         if goes.discards.unpublished.is_some() && judged.asked_of_remotes() {
             takes.of_all.push(
                 "what a remote elsewhere has of the repositories inside is told as last fetched"
@@ -726,7 +733,14 @@ impl<'r> Run<'r> {
                 parent.display()
             );
         }
-        self.lets_go_elsewhere()?;
+        if let Landing::None = goes.landing {
+            crate::test_pause::point("workweave-delete-folder-removed");
+        }
+        if takes.may_hold_elsewhere {
+            for line in crate::check::release_holds_of_gone(goes.views, goes.primary, goes.dir)? {
+                eprintln!("rwv workweave delete: {line}");
+            }
+        }
         self.forgets_what_was_cut_short()?;
         let rule = match takes.branches {
             Some((rule, taken)) => Some(rule.ends(goes.views, taken, ended.as_ref())?),
@@ -812,19 +826,6 @@ impl<'r> Run<'r> {
                 let (vcs, clone) = (self.vcs.as_ref(), goes.clone_of(&at));
                 let how = crate::vcs::RecoverHow::Abandon;
                 goes.views.recover_linked(vcs, &clone, &at.0, how)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// End the claims and leases of a workweave that is gone, which no plan holds. A
-    /// landing ends its own.
-    fn lets_go_elsewhere(&self) -> anyhow::Result<()> {
-        let goes = self.goes;
-        if let Landing::None = goes.landing {
-            crate::test_pause::point("workweave-delete-folder-removed");
-            for line in crate::check::release_holds_of_gone(goes.views, goes.primary, goes.dir)? {
-                eprintln!("rwv workweave delete: {line}");
             }
         }
         Ok(())
