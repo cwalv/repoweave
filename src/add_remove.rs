@@ -2278,4 +2278,18 @@ mod tests {
             Some(RefusalKind::UnusableCreationParam)
         );
     }
+
+    #[test]
+    fn a_new_upstream_is_taken_back_though_a_file_in_it_is_held_for_a_moment() {
+        let tmp = crate::tempdir().unwrap();
+        let (vcs, bare) = (vcs_for(VcsType::Git), tmp.path().join("in/new.git"));
+        let mut created = Created::default();
+        created.upstream(vcs.as_ref(), &bare).unwrap();
+
+        let takes_back = || created.taken_back(vcs.as_ref(), anyhow::anyhow!("no"));
+        let why = crate::while_held_for_a_moment(&bare.join("config"), takes_back);
+
+        assert!(format!("{why:#}").contains("it removed "), "{why:#}");
+        assert!(!bare.exists() && !tmp.path().join("in").exists());
+    }
 }

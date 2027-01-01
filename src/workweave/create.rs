@@ -1329,3 +1329,49 @@ fn writes_own(draft: &mut Draft<Commit>, (path, text): &Own) {
 fn raw_of(branch: &BranchName) -> RawRefName {
     RawRefName::new(branch.as_str())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_comes_though_it_is_held_for_a_moment() {
+        let tmp = crate::tempdir().unwrap();
+        let (source, root) = (tmp.path().join("env"), tmp.path().join("w"));
+        std::fs::write(&source, "as the primary has it").unwrap();
+        std::fs::create_dir(&root).unwrap();
+        let beside = root.join(".rwv-copy-env");
+        std::fs::write(&beside, "").unwrap();
+        let (views, to) = (Views::new(), root.join("env"));
+        let tracked = TrackedHere::of(&views, Vec::new());
+
+        let copies = || copy_over(&root, "env", &source, &to, &tracked, true);
+        let is_whole = crate::while_held_for_a_moment(&beside, copies).unwrap();
+
+        assert!(is_whole);
+        assert!(is_same_text(&to, &source));
+    }
+
+    #[test]
+    fn the_folder_in_the_line_that_is_typed_again_has_no_separator_twice() {
+        let tmp = crate::tempdir().unwrap();
+        let (project, name) = ("demo".parse().unwrap(), "w".parse().unwrap());
+        for placement in [Placement::Dir, Placement::Basedir] {
+            let args = typed_args(&CreateWorkweave {
+                primary_root: tmp.path(),
+                source_root: tmp.path(),
+                project: &project,
+                name: &name,
+                branch: BranchChoice::Minted,
+                spelling: None,
+                at: None,
+                entries: Vec::new(),
+                placement: &placement(tmp.path().join("in")),
+                activation: Default::default(),
+            });
+            let folder = shell_word(args.last().unwrap());
+            assert!(folder.contains("/in"), "{folder}");
+            assert!(!folder.contains(r"\\"), "{folder}");
+        }
+    }
+}

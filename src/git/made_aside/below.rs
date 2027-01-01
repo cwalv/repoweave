@@ -397,3 +397,24 @@ fn copy_tables(from: &Path, to: &Path) -> io::Result<()> {
     }
     copied
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_hook_wrote_comes_to_the_store_though_it_is_held_for_a_moment() {
+        let tmp = crate::tempdir().unwrap();
+        let [from, shown] = ["store", "shown"].map(|name| tmp.path().join(name));
+        std::fs::create_dir(&from).unwrap();
+        std::fs::write(from.join("description"), "as it was").unwrap();
+        let led = Led::to(&from, shown.clone()).unwrap();
+        let wrote = shown.join("description");
+        std::fs::write(&wrote, "a hook's").unwrap();
+
+        crate::while_held_for_a_moment(&wrote, || led.bring_back()).unwrap();
+
+        let text = std::fs::read_to_string(from.join("description")).unwrap();
+        assert_eq!(text, "a hook's");
+    }
+}

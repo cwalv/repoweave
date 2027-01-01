@@ -485,6 +485,25 @@ fn the_unlock_line_works_as_printed_also_through_a_link() {
 }
 
 #[test]
+fn the_line_that_unlocks_a_removed_members_checkout_works_as_printed() {
+    let w = Weave::new();
+    let at = common::under(&w.workweave, MEMBER);
+    common::git_in(&at, &["worktree", "lock", at.to_str().unwrap()]);
+    let remove = ["member", "remove", MEMBER, "--delete"];
+
+    let said = ends(3, &w.workweave, &remove);
+
+    let lines = printed(&said);
+    assert_eq!(lines.len(), 1, "{said}");
+    assert!(!lines[0].contains(r"\\"), "{said}");
+    type_it(&lines[0], &w.primary);
+    std::fs::remove_dir_all(&at).unwrap();
+    common::git_in(w.clone_of(MEMBER), &["worktree", "prune"]);
+    let left = common::git_in(w.clone_of(MEMBER), &["worktree", "list"]);
+    assert_eq!(left.lines().count(), 1, "{left}");
+}
+
+#[test]
 fn a_stopped_rebase_goes_on_by_the_lines_printed() {
     for end in ["rebase --continue", "rebase --abort"] {
         let w = Weave::new();

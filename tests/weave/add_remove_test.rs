@@ -913,7 +913,7 @@ fn add_local_path_refuses_rather_than_fabricate_main_when_origin_head_is_unset()
     assert!(
         stderr.contains(&format!(
             "then re-run `rwv member add --adopt {}`",
-            adopted.display()
+            repoweave::path_spelling::command_word(&adopted)
         )),
         "refusal must name the re-run that registers this clone, got: {stderr}"
     );

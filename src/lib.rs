@@ -134,6 +134,23 @@ pub(crate) fn write_executable(path: &std::path::Path, contents: impl AsRef<[u8]
         .unwrap_or_else(|e| panic!("writing {} failed: {e}", path.display()));
 }
 
+/// Run `does` while a handle that another program has of `file` stays open for a
+/// moment: Windows renames and removes no such file until that lets go.
+#[cfg(test)]
+pub(crate) fn while_held_for_a_moment<T>(file: &std::path::Path, does: impl FnOnce() -> T) -> T {
+    let mut open = std::fs::OpenOptions::new();
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut open, 0x1 | 0x2);
+    let held = open.read(true).open(file).unwrap();
+    std::thread::scope(|threads| {
+        threads.spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(held);
+        });
+        does()
+    })
+}
+
 #[macro_use]
 mod stdout;
 pub mod activate;
