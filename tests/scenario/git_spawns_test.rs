@@ -297,7 +297,7 @@ fn a_removal_asks_one_place_the_same_thing_once_in_a_look() {
 /// refs of its clone are listed.
 #[cfg(unix)]
 #[test]
-fn a_commit_made_as_a_delete_looks_is_noticed_and_the_same_line_goes_by_it() {
+fn a_commit_made_as_a_delete_looks_is_judged_with_the_rest_and_stays() {
     let sb = project_with_two_workweaves();
     let found = common::cleared_env::command("sh")
         .args(["-c", "command -v git"])
@@ -320,25 +320,12 @@ fn a_commit_made_as_a_delete_looks_is_noticed_and_the_same_line_goes_by_it() {
     path.push(":");
     path.push(std::env::var_os("PATH").unwrap());
     let args = ["workweave", "delete", "w2", "--project", "proj"];
-    let run = |path: Option<&std::ffi::OsStr>| {
-        let mut command = sb.rwv_command(&sb.place_root(&a()), &args);
-        command.envs(path.map(|path| ("PATH", path)));
-        let out = command.output().unwrap();
-        let said = String::from_utf8_lossy(&out.stderr).into_owned();
-        (out.status.code(), said)
-    };
-    let (code, said) = run(Some(&path));
+    let mut delete = sb.rwv_command(&sb.place_root(&a()), &args);
+    let out = delete.env("PATH", &path).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(made.exists(), "the commit came between: {said}");
-    assert_eq!(code, Some(1), "{said}");
-    assert!(said.contains("moves while rwv looks at it"), "{said}");
-    assert!(
-        said.contains("nothing was written, and the same line does it"),
-        "{said}"
-    );
-    assert!(seat.exists());
-
-    let (code, said) = run(None);
-    assert_eq!(code, Some(0), "{said}");
+    assert_eq!(out.status.code(), Some(3), "{said}");
+    assert!(said.contains(" theirs\n"), "it's named: {said}");
     assert!(!seat.exists(), "{said}");
     let stays = common::cleared_env::command("git")
         .args(["log", "-1", "--format=%s", "proj--w2"])

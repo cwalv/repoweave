@@ -44,6 +44,7 @@ fn removals(weave: &Weave, of: &str) -> Vec<(String, Command, String)> {
         &["update-ref", &format!("refs/heads/{alone}"), &ahead],
     );
     weave.git(&app, &["merge", "-q", "--ff-only", &ahead]);
+    weave.rwv(&weave.root, &["lock", "--commit"]);
     let delete = ["workweave", "delete", deleted.name];
     vec![
         (
