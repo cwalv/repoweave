@@ -3118,24 +3118,31 @@ mod tests {
                 && changes.iter().any(|change| code.contains(change))
         };
         let tests = "#[cfg(test)]\nmod tests {";
-        let elsewhere = [
-            include_str!("writer.rs"),
-            include_str!("writer/afterwards.rs"),
-            include_str!("writer/aside.rs"),
-            include_str!("writer/checkouts.rs"),
-            include_str!("writer/clones.rs"),
-            include_str!("writer/entry.rs"),
-            include_str!("writer/folders.rs"),
-            include_str!("writer/lays.rs"),
-            include_str!("writer/effects.rs"),
-            include_str!("writer/part.rs"),
-            include_str!("writer/gits_file.rs"),
-            include_str!("plan/part.rs"),
-            include_str!("plan/region.rs"),
-            include_str!("plan.rs"),
-            include_str!("plan/clones.rs"),
-            include_str!("plan/snapshot.rs"),
+        let mut elsewhere = vec![
+            include_str!("writer.rs").to_owned(),
+            include_str!("plan/part.rs").to_owned(),
+            include_str!("plan/region.rs").to_owned(),
+            include_str!("plan.rs").to_owned(),
+            include_str!("plan/clones.rs").to_owned(),
+            include_str!("plan/snapshot.rs").to_owned(),
         ];
+        let mut dirs = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/writer")];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let at = entry.unwrap().path();
+                let is_tests = at
+                    .file_name()
+                    .is_some_and(|name| name == "killed" || name == "tests");
+                if at.is_dir() && !is_tests {
+                    dirs.push(at);
+                } else if at.extension().is_some_and(|ext| ext == "rs")
+                    && at.file_name().is_some_and(|name| name != "disk.rs")
+                {
+                    elsewhere.push(std::fs::read_to_string(&at).unwrap());
+                }
+            }
+        }
+        assert!(elsewhere.len() > 20, "{}", elsewhere.len());
         for file in elsewhere {
             let made = file.split(tests).next().unwrap();
             let found: Vec<_> = made.lines().filter(|line| named(line)).collect();

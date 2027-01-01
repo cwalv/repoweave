@@ -1042,6 +1042,10 @@ mod tests {
             draft.sets(weave.key("c", "made"), vec![Bytes(b"new".to_vec())]);
             weave.takes_clone(draft, &at(weave, "c"));
         };
+        let with_bits_around: Leads = |weave, draft| {
+            draft.has_files(at(weave, "c"), weave.store("c"), WriteBit::ReadOnly);
+            weave.takes_clone(draft, &at(weave, "c/inside"));
+        };
         let with_a_line: Leads = |weave, draft| {
             draft.moves_clone(at(weave, "c"), at(weave, "to"));
             draft.excludes(weave.line("c", "made/"), true);
@@ -1100,6 +1104,15 @@ mod tests {
             (nothing, with_a_checkout, "in one go"),
             (nothing, with_a_value, "in one go"),
             (nothing, with_a_line, "in one go"),
+            (
+                |dir| {
+                    let inside = dir.join("c/inside");
+                    git(&dir.join("c"), &["init", "-q", "inside"]);
+                    git(&inside, &["commit", "-q", "--allow-empty", "-m", "in"]);
+                },
+                with_bits_around,
+                "in one go",
+            ),
             (
                 |dir| std::fs::write(dir.join("goes/.git/index.lock"), "").unwrap(),
                 taken,

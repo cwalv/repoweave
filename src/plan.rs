@@ -2491,7 +2491,7 @@ fn clash<C: LeadsTo>(
                 it.meets(&other.sides.at.0) || moves && it.has(&other.store.0)
             }
             Change::Checkout(other) => it.has(&other.at.0) || it.has(&other.store().0),
-            Change::Bits(other) => it.has(&other.sides.at.0) || it.has(&other.store.0),
+            Change::Bits(other) => it.meets(&other.sides.at.0) || it.has(&other.store.0),
             Change::Record(other) => it.meets(&other.at.0) || it.has(&other.store.0),
         });
         if let Some((_, other)) = meets.next() {

@@ -1910,6 +1910,21 @@ mod tests {
     }
 
     #[test]
+    fn a_run_that_the_store_says_was_through_ends_so_though_a_branch_it_moved_is_gone() {
+        in_files(|template| {
+            let all = name_of(Kind::ALL);
+            let (_dir, case) = killed_where(template, &all, Dies::Rwv, |case| {
+                kept_and_not_removed(case, Way::On)
+            });
+            git(&case.weave.dir.join("a"), &["branch", "-D", "moves"]);
+            let ended = case.weave.end_open().unwrap();
+            assert_eq!(ended[0].way, Way::On);
+            let sides = case.sides();
+            assert!(sides[1..].iter().all(|side| *side == Side::To), "{sides:?}");
+        });
+    }
+
+    #[test]
     fn a_run_that_was_taken_back_is_not_made_so_after_all() {
         in_files(|template| {
             let back = |case: &Case, to: &str| {
