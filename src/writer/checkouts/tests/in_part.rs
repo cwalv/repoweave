@@ -665,28 +665,74 @@ mod tests {
         }
     }
 
+    /// One at `to` beside the clone "b", by the writer.
+    fn made_of_b(weave: &Weave, to: CommitId, bit: WriteBit) -> CheckoutAt {
+        let at = CheckoutAt(weave.dir.join("new"));
+        let new = NewCheckout {
+            at: at.clone(),
+            on: On::None(weave.store("b"), to),
+            bit,
+            submodules: false,
+        };
+        let plan = weave.plan(|draft| draft.makes_checkout(new.clone()));
+        let went = weave.writer().write(&plan, &weave.typed("write")).this;
+        went.unwrap();
+        at
+    }
+
     #[test]
-    fn a_checkout_is_made_of_a_clone_that_has_not_everything() {
-        for is_partial in [false, true] {
-            let (_dir, weave) = made();
-            let (b, to) = between(&weave, &FROM, |b| write(b, &[("top", b"2\n")]));
-            if !is_partial {
-                sparse(&b.0, &["--cone", "in"]);
-            } else {
-                promised_from_itself(&weave, &b.0);
-                lose(&b.0, &git(&b.0, &["rev-parse", &format!("{to}:top")]));
+    fn a_checkout_made_of_a_sparse_clone_goes_by_its_rules_as_git_has_it() {
+        for rules in RULES {
+            for (is_sparse, bit) in [
+                (true, WriteBit::Writable),
+                (true, WriteBit::ReadOnly),
+                (false, WriteBit::Writable),
+            ] {
+                let (_dir, weave) = made();
+                let (b, to) = between_all(&weave);
+                for path in ["in/sub", "out/sub"] {
+                    let entry = format!("160000,{to},{path}");
+                    git(&b.0, &["update-index", "--add", "--cacheinfo", &entry]);
+                }
+                git(&b.0, &["commit", "-q", "-m", "with submodules"]);
+                let on = CommitId::parse(&git(&b.0, &["rev-parse", "HEAD"])).unwrap();
+                sparse(&b.0, rules);
+                if !is_sparse {
+                    git(&b.0, &["sparse-checkout", "disable"]);
+                }
+                let by_git = weave.dir.join("by-git");
+                let to = by_git.to_str().unwrap();
+                git(&b.0, &["worktree", "add", "-q", "--detach", to]);
+
+                let at = made_of_b(&weave, on, bit);
+                let of = format!("{rules:?}, {is_sparse}, {bit:?}");
+                assert_eq!(files(&at.0), files(&by_git), "{of}");
+                assert_eq!(entries(&at.0), entries(&by_git), "{of}");
+                assert_eq!(status(&at.0), "", "{of}");
+                assert_eq!(at.0.join("out").exists(), !is_sparse, "{of}");
+                let is_marked = ["S out/sub", "S out/x"].map(|line| marks(&at.0).contains(line));
+                assert_eq!(is_marked, [is_sparse; 2], "{of}");
+                let file = at.0.join("in/a").metadata().unwrap();
+                let is_read_only = file.permissions().readonly();
+                assert_eq!(is_read_only, bit == WriteBit::ReadOnly, "{of}");
+                undo(&weave);
+                assert!(!at.0.exists(), "{of}");
             }
-            let new = NewCheckout {
-                at: CheckoutAt(weave.dir.join("new")),
-                on: On::None(weave.store("b"), to),
-                bit: WriteBit::Writable,
-                submodules: false,
-            };
-            let plan = weave.plan(|draft| draft.makes_checkout(new.clone()));
-            let went = weave.writer().write(&plan, &weave.typed("write")).this;
-            went.unwrap();
-            assert_eq!(std::fs::read(new.at.0.join("top")).unwrap(), b"2\n");
-            assert_eq!(status(&new.at.0), "");
+        }
+    }
+
+    #[test]
+    fn of_a_partial_clone_a_made_checkout_fetches_what_it_has_a_file_of_alone() {
+        for (lost, is_fetched) in [("in/a", true), ("out/x", false)] {
+            let (_dir, weave) = made();
+            let (b, to) = between_all(&weave);
+            let told = promised_from_itself(&weave, &b.0);
+            sparse(&b.0, RULES[0]);
+            lose(&b.0, &git(&b.0, &["rev-parse", &format!("{to}:{lost}")]));
+            let at = made_of_b(&weave, to, WriteBit::Writable);
+            assert_eq!(files(&at.0)[Path::new("in/a")], "two\n");
+            assert_eq!(status(&at.0), "");
+            assert_eq!(told.exists(), is_fetched, "{lost}");
         }
     }
 

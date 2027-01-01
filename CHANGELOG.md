@@ -83,7 +83,7 @@ What a script or a colleague notices, one line each. The entries below say more.
 - `rwv restore-point restore`: over a file that git is told to leave out of the checkout (`skip-worktree`, or outside a sparse checkout's part), where you name it or the restore point is a set-aside, as in the line that `rwv doctor --fix --set-aside-edited-drift` prints. It was 0, with the file "left" and your edit not back. The refusal has the line that prints your version, and the git command that puts it there where nothing stands.
 - `rwv restore-point restore`: over a path marked by `git add -N`, a submodule where the restore point has a file, an empty folder or one with ignored files where a file comes back, and in a repo without a commit. The other files come back by name, after `--`.
 - `rwv switch` and `rwv branch create`: before anything moves, where a new or ignored file is in a member's way. They stopped half-way, exit 1 too, with the project on the new branch and that member on the old one.
-- `rwv branch create`: over a member that is a sparse checkout or a partial clone and would get another file. One where no file changes comes along.
+- `rwv branch create`: over a member's sparse checkout where a new file of yours stands outside the folders you chose and the branch has one there, or where a submodule out there is at another commit on the branch. Over a partial clone that lacks the text of a file the branch changes.
 
 **A command goes on where it stopped:**
 
@@ -529,6 +529,20 @@ taken are looked at before anything is written.
 - Where a create of an earlier release was cut short before it recorded where the new branch
   lands, the same line typed again no longer writes that record: `rwv land` refuses there, and
   `rwv doctor --migrate`, which it names, writes it.
+
+### Changed: a workweave of a sparse clone has the folders you chose, as with `git worktree add`
+
+Of a clone made sparse with `git sparse-checkout`, `rwv workweave create` wrote every file
+into the new checkout. Git's list of the folders you chose was copied into it, but nothing
+went by it. Now the checkout has those folders and no others. To have one more there, run
+`git sparse-checkout add <folder>` in it; `git sparse-checkout disable` brings everything.
+
+**In a workweave you already have, files will go.** One that an earlier release made of a
+sparse clone still has every file. The first command that brings such a member to another
+commit takes the files outside your folders away, as `git switch` does there. Only files that
+are as they were committed go: one you edited stays, or the command refuses and names it
+where the other commit has it changed, and a new file of yours stays too. To keep them all,
+run `git sparse-checkout disable` in that checkout first; run later, it brings them back.
 
 ### Changed: `rwv workweave create` under its old name brings a deleted workweave back
 

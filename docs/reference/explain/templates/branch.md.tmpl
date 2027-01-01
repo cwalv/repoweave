@@ -76,8 +76,9 @@ edits, and the members are aligned.
   fetched before that, and refuses the create where nobody gives it.
 - A generated file with a change in it that the new branch has otherwise is kept
   in a restore point first, which the output names. A new file of yours that git
-  ignores and `<W>` tracks refuses the create, as does a file in the way in a
-  sparse checkout or a partial clone.
+  ignores and `<W>` tracks refuses the create, and so does one outside the
+  folders of a sparse checkout, and a partial clone that lacks the text of a
+  file `<W>` changes.
 - A member whose declared branch takes in from a branch of another name stays
   where it is and is named; the rest is done, and the exit is 3.
 - A primary fetches no pin: a member whose clone lacks its pin stays where it is

@@ -62,11 +62,36 @@ pub(super) mod tests {
         let beside = beside.map(|one| one.unwrap().path());
         let asides: Vec<_> = beside.filter(|at| crate::writer::is_aside(at)).collect();
         assert_eq!(asides, Vec::<PathBuf>::new(), "{at}");
+        if *side == Side::To && weave.dir.join("b/in").exists() {
+            let b = root(weave).join("deep/b");
+            let marks = git(&b, &["ls-files", "-v"]);
+            assert_eq!(marks, "H f\nH in/f\nS out/f", "{at}");
+            assert!(b.join("in/f").exists() && !b.join("out").exists(), "{at}");
+        }
     }
 
     #[test]
     fn a_root_beside_the_weave_killed_anywhere_on_and_back_is_whole_or_not_there() {
         storages(|template| {
+            for dies in [Dies::Rwv, Dies::GitToo] {
+                let stopped = killed_everywhere(template, BESIDE_THE_WEAVE, dies);
+                assert!(stopped > 20, "{stopped} effects");
+                undone_everywhere(template, BESIDE_THE_WEAVE, dies);
+            }
+        });
+    }
+
+    #[test]
+    fn a_root_with_a_checkout_of_a_sparse_clone_killed_anywhere_is_whole_or_not_there() {
+        in_files(|template| {
+            let b = template.dir.join("b");
+            for folder in ["in", "out"] {
+                std::fs::create_dir(b.join(folder)).unwrap();
+                std::fs::write(b.join(folder).join("f"), folder).unwrap();
+            }
+            git(&b, &["add", "in", "out"]);
+            git(&b, &["commit", "-q", "-m", "folders"]);
+            git(&b, &["sparse-checkout", "set", "--cone", "in"]);
             for dies in [Dies::Rwv, Dies::GitToo] {
                 let stopped = killed_everywhere(template, BESIDE_THE_WEAVE, dies);
                 assert!(stopped > 20, "{stopped} effects");
