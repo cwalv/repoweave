@@ -4336,7 +4336,7 @@ fn a_stale_record_stays_when_another_workweave_goes_until_a_doctor_fix() {
             .claim(Claim::OutputLacks("drop old")),
         Step::rwv(&a(), &["status"])
             .expect(Exit::Succeeds)
-            .claim(Claim::OutputContains("landed into by proj--w2"))
+            .claim(Claim::OutputContains("landed into by proj--w1, proj--w2"))
             .claim(Claim::OutputLacks("by old")),
         Step::rwv(
             &a(),

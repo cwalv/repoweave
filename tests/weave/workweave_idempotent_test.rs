@@ -848,16 +848,18 @@ fn a_delete_stopped_by_a_standalone_clone_runs_once_that_is_moved_out() {
         "--discard-unpublished",
         "--discard-unrecognized",
     ];
-    let run = || rwv().args(delete).current_dir(&ws).output().unwrap();
-    let stderr = common::cli::refused(&run(), RefusalKind::StandaloneInWorkweave);
-    let named = format!("branch web-app--solo ({}", &only_here[..7]);
-    assert!(stderr.contains(&named), "{stderr}");
-    assert!(stderr.contains("Move the clone out"), "{stderr}");
+    let out = rwv().args(delete).current_dir(&ws).output().unwrap();
+    let stderr = common::cli::refused(&out, RefusalKind::StandaloneInWorkweave);
+    let moves = format!("Move {} out of the workweave", member.display());
+    assert!(stderr.contains(&moves), "{stderr}");
 
-    std::fs::rename(&member, tmp.path().join("moved-out")).unwrap();
-    let out = run();
+    let moved = tmp.path().join("moved-out");
+    std::fs::rename(&member, &moved).unwrap();
+    let line = common::advised_command(&stderr, "rwv workweave delete");
+    let out = common::run_advised(&line, &ws);
     assert!(out.status.success(), "{}", common::cli::describe(&out));
     assert!(!ww_dir.exists());
+    common::git_in(&moved, &["cat-file", "-e", &only_here]);
 }
 
 /// A repo the manifest does not name has no clone in the weave to bring its
