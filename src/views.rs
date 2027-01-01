@@ -30,18 +30,20 @@ pub struct Views {
     op: Mutex<Option<crate::op_state::OpId>>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Held {
     checkouts: HashMap<CanonicalPath, HeldCheckout>,
     stores: HashMap<StoreId, HeldStore>,
     store_of: HashMap<CanonicalPath, StoreId>,
 }
 
+#[derive(Clone)]
 struct HeldCheckout {
     handle: Checkout,
     seen: Seen,
 }
 
+#[derive(Clone)]
 enum Seen {
     /// Opened, not yet read.
     Unread,
@@ -53,6 +55,7 @@ enum Seen {
     Written(String),
 }
 
+#[derive(Clone)]
 struct HeldStore {
     handle: Store,
     seen: Arc<StoreView>,
@@ -75,6 +78,17 @@ impl HeldStore {
 impl Views {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Views of its own for work that runs beside other work, since calls on one
+    /// `Views` wait for each other. They hold what these have read so far; what is read
+    /// or written through either from then on is not in the other.
+    pub(crate) fn beside(&self) -> Self {
+        let op = self.op.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        Self {
+            held: Mutex::new(self.lock().clone()),
+            op: Mutex::new(op),
+        }
     }
 
     /// From here on the views run steps of the operation `op`, whose writes

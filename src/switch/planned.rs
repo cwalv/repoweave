@@ -240,7 +240,7 @@ impl Moves<'_> {
         let jobs = crate::parallel::resolve_jobs(None);
         let each = crate::parallel::run_in_parallel(&entries, jobs, |_, (path, entry)| {
             let is_shared = shared.contains(*path);
-            self.judges_one(&aligner, onto.lock, (path, entry), is_shared)
+            self.judges_one(views.beside(), &aligner, onto.lock, (path, entry), is_shared)
         });
         let (mut stand, mut came) = (Vec::new(), Came::default());
         for ((path, _), one) in entries.into_iter().zip(each) {
@@ -269,16 +269,16 @@ impl Moves<'_> {
         })
     }
 
-    /// Judge the move of one member, beside the others: with views of its own, for
-    /// those of one [`Views`] wait for each other.
+    /// Judge the move of one member, beside the others.
     fn judges_one(
         &self,
+        views: Views,
         aligner: &Aligner,
         lock: Option<&LockFile>,
         (path, entry): (&RepoPath, &RepoEntry),
         is_shared: bool,
     ) -> anyhow::Result<One> {
-        let (views, primary) = (Views::new(), self.ctx.primary_path());
+        let primary = self.ctx.primary_path();
         let is_primary = matches!(self.ctx.checkout, Checkout::Primary { .. });
         let dir = self.ctx.active_path().join(path.as_path());
         let boxed = vcs_for(entry.vcs_type);
