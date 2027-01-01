@@ -327,7 +327,7 @@ pub(crate) mod tests {
     use crate::plan::{planned, Plan, Planned};
     use crate::writer::afterwards::{After, Did};
     use crate::writer::effects::SeesEach;
-    use crate::writer::on_disk::sample::{git, Weave};
+    use crate::writer::on_disk::sample::{git, has_in_store, Weave};
     use crate::writer::stopped::tests::{git_ends, write, Op, Stopped};
     use crate::writer::Ended;
     use std::path::Path;
@@ -710,6 +710,28 @@ pub(crate) mod tests {
     fn kept(stage: &Stopped) -> String {
         let args = ["for-each-ref", "--format=%(refname)", "refs/rwv/backup"];
         git(&stage.at.0, &args)
+    }
+
+    #[test]
+    fn a_text_that_git_ignores_is_held_by_the_restore_point_alone() {
+        const SECRET: &str = "made-up-secret";
+        each(&[Op::Merge, Op::Pick], |weave, stage, op| {
+            let at = &stage.at.0;
+            written(weave, &hands_over(weave, stage, op));
+            git(at, &["rm", "-q", "--cached", "comes"]);
+            let exclude = git(at, &["rev-parse", "--git-path", "info/exclude"]);
+            let exclude = at.join(exclude);
+            std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+            std::fs::write(exclude, "comes\n").unwrap();
+            write(at, &[("comes", SECRET)]);
+            aborts(weave);
+            assert!(!at.join("comes").exists(), "{op:?}");
+            let text = git(at, &["show", &format!("{}:comes", kept(stage))]);
+            assert_eq!(text, SECRET, "{op:?}");
+            git(at, &["update-ref", "-d", &kept(stage)]);
+            git(at, &["gc", "-q", "--prune=now"]);
+            assert!(!has_in_store(at, SECRET), "{op:?}");
+        });
     }
 
     /// No undo brings a stop back. What it was kept by has to stay with that.

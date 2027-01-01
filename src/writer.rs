@@ -1746,6 +1746,12 @@ impl Run<'_, '_> {
             .filter_map(|it| it.branch())
             .collect();
         let is_its = |at: &RefAt| matches!(at, RefAt::Branch(at) if come.contains(at));
+        // Once a restore point is dropped, what stood in a checkout is to be gone.
+        let holds_it_alone = |at: &RefAt| match at {
+            RefAt::RestorePoint { mark, .. } => !mark.is_some_and(|mark| mark.is_of_a_tip()),
+            _ => false,
+        };
+        let of_store = of_store.filter(|it| !holds_it_alone(&it.at));
         let ends =
             of_store.flat_map(|it| [it.from.clone(), it.to.clone().filter(|_| !is_its(&it.at))]);
         let acts = entry.afterwards.iter();

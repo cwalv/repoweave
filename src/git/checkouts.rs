@@ -202,7 +202,7 @@ impl ReadsCheckouts for GitVcs {
         let lacks = texts
             .iter()
             .zip(kinds)
-            .filter(|(_, kind)| *kind != b"blob\n");
+            .filter(|(_, kind)| kind.ends_with(b" missing\n"));
         Ok(lacks.map(|(id, _)| (*id).to_owned()).collect())
     }
 

@@ -275,7 +275,7 @@ pub trait ReadsCheckouts: Sync {
         paths: &BTreeSet<TreePath>,
     ) -> Result<BTreeSet<TreePath>, VcsError>;
 
-    /// Those of `texts` that `store` hasn't.
+    /// Those of `texts`, or of commits, that `store` hasn't.
     fn lacks(&self, store: &StoreAt, texts: &BTreeSet<&str>) -> Result<Vec<String>, VcsError>;
 
     /// Those of `paths` that the index of the checkout at `at` has, or the commit it's

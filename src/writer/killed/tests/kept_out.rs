@@ -8,7 +8,7 @@ pub(super) mod tests {
     use crate::plan::{planned, Bytes};
     use crate::vcs::{OnDisk, Stands, WriteBit};
     use crate::whose::change::{CheckoutAt, EntryAt, RootAt};
-    use crate::writer::on_disk::sample::{kept, text};
+    use crate::writer::on_disk::sample::{has_in_store, kept, text};
     use crate::writer::{ByWord, Kept};
     use std::os::unix::fs::PermissionsExt;
 
@@ -79,15 +79,9 @@ pub(super) mod tests {
     /// an address in full, to go on with.
     fn is_in_no_store_and_no_entry(weave: &Weave, at: &str) {
         for clone in ["notes", "a", "b", "c"] {
-            let mut asks = crate::git::git_command_in_test();
-            asks.args(["cat-file", "--batch-all-objects", "--batch"]);
-            let all = asks.current_dir(weave.dir.join(clone)).output().unwrap();
-            assert!(
-                all.status.success() && !all.stdout.is_empty(),
-                "{at}: {clone}"
-            );
             for mark in [SECRET, PASSWORD] {
-                assert!(!has_it(&all.stdout, mark), "{at}: in an object of {clone}");
+                let has = has_in_store(&weave.dir.join(clone), mark);
+                assert!(!has, "{at}: in an object of {clone}");
             }
         }
         for file in below(&weave.dir.join(crate::writer::entry::DIR)) {

@@ -11,7 +11,7 @@ pub(super) mod tests {
         BackupName, BackupRestore, CheckoutView, Keeps, Place, ToRestore, Version, WriteBit,
     };
     use crate::whose::change::CheckoutAt;
-    use crate::writer::on_disk::sample::LEFT_OUT;
+    use crate::writer::on_disk::sample::{has_in_store, LEFT_OUT};
     use crate::writer::stopped::tests::git_ends;
 
     const EDITS: &str = "edits";
@@ -141,6 +141,16 @@ pub(super) mod tests {
             // Its marks name commits that are made anew each second.
             *file = tracked(&b, MARKED);
         }
+        restore(weave, draft, &seen, &restores);
+    }
+
+    fn restore(
+        weave: &Weave,
+        draft: &mut Draft<CommitId>,
+        seen: &CheckoutView,
+        restores: &ToRestore,
+    ) {
+        let b = weave.dir.join("b");
         let place = ItsCheckout {
             private_dir: b.join(".git"),
             at: CheckoutAt(b.clone()),
@@ -148,8 +158,8 @@ pub(super) mod tests {
             bit: WriteBit::Writable,
         };
         let tip = CommitId::parse(&git(&b, &["rev-parse", &point(POINT)])).unwrap();
-        let head = place.head(&seen).unwrap();
-        place.plans(draft, head, (&BackupName::new(POINT), &tip), &restores);
+        let head = place.head(seen).unwrap();
+        place.plans(draft, head, (&BackupName::new(POINT), &tip), restores);
     }
 
     fn stands(b: &Path) -> (String, Vec<Option<String>>, bool) {
@@ -246,9 +256,66 @@ pub(super) mod tests {
         );
 
         let kept = writer.finished(&weave.store("a")).unwrap();
-        let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+        let undo = writer
+            .taking_back(kept[0].as_ref().unwrap())
+            .unwrap()
+            .unwrap();
         writer.write(&undo, &weave.typed("undo")).this.unwrap();
         assert_eq!(stands(&b), had);
+    }
+
+    /// It was told to ignore the file after the set-aside was made.
+    #[test]
+    fn a_text_that_git_ignores_is_held_by_the_restore_point_alone() {
+        const SECRET: &str = "made-up-secret";
+        for is_dropped in [false, true] {
+            let dir = crate::tempdir().unwrap();
+            let weave = Weave::make(&dir.path().join("weave"), &[]);
+            let b = make(&weave, EDITS);
+            std::fs::create_dir_all(b.join(".git/info")).unwrap();
+            std::fs::write(b.join(".git/info/exclude"), "comes\n").unwrap();
+            write(&b, &[("comes", Some(SECRET))]);
+            let (seen, restores) = comes_back(&b, EDITS);
+            let plan = weave.plan(|draft| restore(&weave, draft, &seen, &restores));
+            let writer = weave.writer();
+            writer.write(&plan, &weave.typed("write")).this.unwrap();
+            let comes = || std::fs::read_to_string(b.join("comes")).unwrap();
+            assert_eq!(comes(), "comes");
+            assert!(has_in_store(&b, SECRET));
+            if is_dropped {
+                for name in names(&b) {
+                    git(&b, &["update-ref", "-d", &point(&name)]);
+                }
+                git(&b, &["gc", "-q", "--prune=now"]);
+                assert!(!has_in_store(&b, SECRET));
+            }
+
+            let kept = writer.finished(&weave.store("a")).unwrap();
+            let undo = writer.taking_back(kept[0].as_ref().unwrap()).unwrap();
+            let Err(none_back) = undo else {
+                assert!(!is_dropped);
+                let undone = writer.write(&undo.unwrap(), &weave.typed("undo"));
+                undone.this.unwrap();
+                assert_eq!(comes(), SECRET);
+                assert_eq!(names(&b), [POINT]);
+                git(&b, &["gc", "-q", "--prune=now"]);
+                assert!(!has_in_store(&b, SECRET), "the file has it, and no store");
+                continue;
+            };
+            assert!(is_dropped, "{none_back:?}");
+            let NoneBack::For(not_back) = none_back else {
+                panic!("{none_back:?}");
+            };
+            let [NotBack {
+                change: Change::Checkout(_),
+                why: WhyNotBack::Paths(paths),
+            }] = &not_back[..]
+            else {
+                panic!("{not_back:?}");
+            };
+            assert!(paths[&"comes".into()].contains("the restore point"));
+            assert_eq!(comes(), "comes");
+        }
     }
 
     fn killed_on_and_back(way: &str) {

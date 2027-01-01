@@ -125,6 +125,16 @@ pub(crate) mod sample {
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     }
 
+    /// Whether an object of the store at `dir` has `text`, one that nothing leads to too.
+    pub(crate) fn has_in_store(dir: &Path, text: &str) -> bool {
+        let mut asks = git_command_in_test();
+        asks.args(["cat-file", "--batch-all-objects", "--batch"]);
+        let all = asks.current_dir(dir).output().unwrap();
+        assert!(all.status.success() && !all.stdout.is_empty(), "{all:?}");
+        let mut windows = all.stdout.windows(text.len());
+        windows.any(|window| window == text.as_bytes())
+    }
+
     /// For a minute at the most.
     #[cfg(unix)]
     pub(crate) fn until(what: &str, is_so: impl Fn() -> bool) {

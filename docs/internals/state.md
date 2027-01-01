@@ -71,6 +71,12 @@ store. Its new text lies in the folder aside alone. Where somebody cleaned that 
 after a kill, the run goes back or leaves the file, and an undo can't bring back what
 such a file said before.
 
+A file that git has in a checkout neither before nor after, and that a restore or a way
+back writes over, stands in the entry by the id of its text, which the entry doesn't
+hold: the restore point made of it does. The commit of a restore point isn't held
+either, but for one that is a branch's tip (`RestorePointMark::is_of_a_tip`). Once a
+restore point is dropped, git lets what it held go, and an undo that needs it refuses.
+
 Of an address the open entry has all, in a file that its owner alone may read, and the
 kept one has `***` for a password or token (`src/address.rs`). An undo then leaves the
 setting to whoever set it, and refuses until its address is the old one again but for

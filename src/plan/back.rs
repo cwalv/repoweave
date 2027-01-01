@@ -106,6 +106,7 @@ impl NotBack {
                     "git doesn't have the file, so rwv kept no text of it, and \
                                     what stood there can't be brought back"
                 }
+                Change::Ref(_) => "the store no longer has what it held",
                 Change::Record(_) => {
                     "its folder was gone already, so there is nothing to bring back"
                 }
@@ -285,6 +286,11 @@ fn of_ref<'c, C: LeadsTo + 'c>(
     if tip != was.to {
         return Err(WhyNotBack::Moved(was.at.clone(), tip));
     }
+    if let (RefAt::RestorePoint { store, .. }, Some(held)) = (&was.at, &was.from) {
+        if !asking.lacks(store, &[held.as_str()].into())?.is_empty() {
+            return Err(WhyNotBack::NotKept);
+        }
+    }
     let leaves = |by: &CheckoutAt| {
         others.clone().any(|change| match change {
             Change::Linked(it) => it.is_taken_away() && it.sides.at == *by,
@@ -353,6 +359,7 @@ fn checkout<C: LeadsTo>(
         }
     };
     asking.has_the_texts_of(was)?;
+    has_what_is_kept_out(asking, was)?;
     if was.switches() {
         // What it left in conflict itself is asked about with its paths.
         let in_conflict = paths.values().any(|[stands, _]| stands.stages().is_some());
@@ -390,6 +397,27 @@ fn checkout<C: LeadsTo>(
         bit: was.bit,
         ends: None,
     }))
+}
+
+/// Of what no commit has and the entry holds no text of.
+fn has_what_is_kept_out(asking: &Snapshot<'_>, was: &OfCheckout) -> Result<(), WhyNotBack> {
+    let kept_out: Vec<_> = was.kept_out().collect();
+    let texts: BTreeSet<&str> = kept_out.iter().map(|(_, text)| text.id.as_str()).collect();
+    if texts.is_empty() {
+        return Ok(());
+    }
+    let lacks = asking.lacks(was.store(), &texts)?;
+    let gone = kept_out
+        .into_iter()
+        .filter(|(_, text)| lacks.contains(&text.id));
+    let why = "git doesn't have the file, and the restore point that had its text is gone";
+    let gone: BTreeMap<_, _> = gone
+        .map(|(path, _)| (path.clone(), why.to_owned()))
+        .collect();
+    match gone.is_empty() {
+        true => Ok(()),
+        false => Err(WhyNotBack::Paths(gone)),
+    }
 }
 
 fn is_alone_on(asking: &Snapshot<'_>, was: &OfCheckout, on: &OnCommit) -> Result<(), WhyNotBack> {

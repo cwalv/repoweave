@@ -1548,6 +1548,22 @@ pub enum RestorePointMark {
     Generated,
 }
 
+impl RestorePointMark {
+    /// Whether it leads to a branch's own commit, and to no file as it stood in a
+    /// checkout.
+    pub(crate) fn is_of_a_tip(self) -> bool {
+        match self {
+            Self::Rebased | Self::Superseded | Self::Aborted => true,
+            Self::AbortedWorkingCopy
+            | Self::KeptBeforeRestore
+            | Self::SetAside
+            | Self::SetAsideTakenBack
+            | Self::Carry
+            | Self::Generated => false,
+        }
+    }
+}
+
 /// What a restore point backs up.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackupSource {

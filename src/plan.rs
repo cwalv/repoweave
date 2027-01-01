@@ -372,9 +372,15 @@ impl<C> OfCheckout<C> {
         named.collect()
     }
 
-    /// The texts that neither of its commits need have.
+    /// The texts that neither of its commits need have and that an entry is to hold. A
+    /// file the VCS doesn't have is its person's, so its text is none of them, but where
+    /// this very change has the VCS take it in.
     pub(crate) fn texts_beside(&self) -> impl Iterator<Item = &Tracked> {
-        let places = self.paths.values().flatten();
+        let places = self.paths.values().flat_map(|[from, to]| {
+            let from = Some(from).filter(|from| is_tracked(from) || is_tracked(to));
+            [from, Some(to).filter(|to| is_tracked(to))]
+        });
+        let places = places.flatten();
         let beside = places.filter(|place| match place {
             Place::Committed(_) | Place::Submodule(_) | Place::LeftOut(_) => false,
             Place::Named(_) | Place::InConflict { .. } => true,
@@ -382,6 +388,21 @@ impl<C> OfCheckout<C> {
         let texts = beside.flat_map(Place::texts);
         texts.filter(|text| !text.is_submodule())
     }
+
+    /// The files whose texts as they were no entry holds. Restore points alone do, so
+    /// once those are dropped the store lets them go.
+    pub(crate) fn kept_out(&self) -> impl Iterator<Item = (&TreePath, &Tracked)> {
+        let is_kept_out = |sides: &[Place; 2]| !sides.iter().any(is_tracked);
+        let paths = self
+            .paths
+            .iter()
+            .filter(move |(_, sides)| is_kept_out(sides));
+        paths.filter_map(|(path, [was, _])| Some((path, was.file()?)))
+    }
+}
+
+fn is_tracked(at: &Place) -> bool {
+    at.index().is_some() || at.stages().is_some()
 }
 
 /// Where paths of a checkout stand or come to stand otherwise than the two
