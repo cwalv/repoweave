@@ -10,7 +10,7 @@ use crate::plan::snapshot::{said as said_unread, Snapshot};
 use crate::plan::{clones::GoingWhole, Bytes, Commit, Content, Draft, FileAt, Left};
 use crate::setter::{keeps, restore_point_of};
 use crate::state_file::OwnFile;
-use crate::vcs::{Backup, BackupName, BackupSource, CommitId, HeldBy};
+use crate::vcs::{BackupName, BackupSource, CommitId, HeldBy};
 use crate::whose::change::{EntryAt, RecordAt, Thing};
 use crate::whose::facts::{Facts, GoneRecord, RootEntry, Unread};
 use crate::whose::{Kept, Noted, Persons};
@@ -91,21 +91,13 @@ fn waits_for_remotes() -> (Stop, anyhow::Error) {
 struct Takes<'r> {
     of_each: Vec<(PathBuf, Discarded)>,
     of_all: Vec<String>,
-    records: Vec<OfRecord>,
+    /// What each record of a checkout holds whose folder is gone.
+    records: Vec<(CheckoutAt, GoneRecord)>,
     /// Each made out of this one, with what it's made out of from now on.
     children: Vec<(crate::manifest::WorkweaveId, PathBuf, PathBuf)>,
     branches: Option<(Rule<'r>, Taken)>,
     /// The restore points that the draft has by now.
     kept: BTreeSet<BackupName>,
-}
-
-/// What a clone has of a checkout whose folder is gone, and the restore points it had
-/// before the writer made those of it.
-struct OfRecord {
-    at: CheckoutAt,
-    clone: PathBuf,
-    holds: GoneRecord,
-    had: BTreeSet<BackupName>,
 }
 
 /// Everything that goes as it was before any of it was judged.
@@ -514,13 +506,7 @@ impl<'r> Run<'r> {
             }
             (Some(Stands::Missing { .. }), ThereAt::Nothing(record)) => {
                 let holds = judged.facts.gone_record.of(at).map_err(unread)?;
-                let clone = goes.clone_of(at);
-                takes.records.push(OfRecord {
-                    at: at.clone(),
-                    had: self.restore_points(&clone)?.into_keys().collect(),
-                    holds: holds.clone(),
-                    clone,
-                });
+                takes.records.push((at.clone(), holds.clone()));
                 draft.takes_record_away(record);
             }
             _ => crate::refuse!(
@@ -579,12 +565,6 @@ impl<'r> Run<'r> {
                 own.into_iter().collect::<Vec<_>>().join(", ")
             )
         }))
-    }
-
-    fn restore_points(&self, clone: &Path) -> anyhow::Result<BTreeMap<BackupName, Backup>> {
-        let seen = self.goes.views.store(self.vcs.as_ref(), clone)?;
-        let all = seen.kept.backups.iter();
-        Ok(all.map(|it| (it.name.clone(), it.clone())).collect())
     }
 
     fn takes_entries(
@@ -725,7 +705,7 @@ impl<'r> Run<'r> {
     fn ends(&self, takes: Takes<'r>, ended: Option<Ended>) -> anyhow::Result<WorkweaveDeletion> {
         let goes = self.goes;
         goes.views.waited();
-        let (left, stay) = self.left(&takes, ended.as_ref());
+        let (left, stay) = self.left(ended.as_ref());
         let stays = |at: &Path| stay.iter().any(|left| left.same_directory(at));
         let mut discarded = Discarded::default();
         for (at, done) in takes.of_each {
@@ -736,7 +716,10 @@ impl<'r> Run<'r> {
             }
         }
         for record in &takes.records {
-            self.names_what_is_kept(record, &mut discarded)?;
+            let kept = ended.as_ref().map(|ended| &ended.restore_points);
+            if let Some(kept) = kept.and_then(|kept| kept.get(&record.0)) {
+                self.names_what_is_kept(record, kept, &mut discarded);
+            }
         }
         discarded.gone.extend(takes.of_all);
         for (child, _, parent) in &takes.children {
@@ -760,7 +743,7 @@ impl<'r> Run<'r> {
     }
 
     /// Say what somebody put there or changed as this ran; a line for each, and where.
-    fn left(&self, takes: &Takes<'r>, ended: Option<&Ended>) -> (Vec<String>, Vec<CanonicalPath>) {
+    fn left(&self, ended: Option<&Ended>) -> (Vec<String>, Vec<CanonicalPath>) {
         let (dir, mut lines, mut stay) = (self.goes.dir, Vec::new(), Vec::new());
         let changed = ended.iter().flat_map(|ended| &ended.told);
         let changed = changed.filter_map(|told| match &told.became {
@@ -778,12 +761,6 @@ impl<'r> Run<'r> {
                 Thing::Store(at) => at.0.parent().unwrap_or(&at.0).to_path_buf(),
                 _ => continue,
             };
-            // What only a record had that went is told with its restore point.
-            let is_its = |it: &&OfRecord| CanonicalPath::of(&it.at.0).same_directory(&at);
-            let mut records = takes.records.iter().filter(is_its);
-            if records.any(|it| !self.has_a_record(it)) {
-                continue;
-            }
             if !is_told {
                 tell_stays(&left);
             }
@@ -801,46 +778,26 @@ impl<'r> Run<'r> {
         (lines, stay)
     }
 
-    /// Whether the clone still has it: one that can't be read may.
-    fn has_a_record(&self, OfRecord { at, clone, .. }: &OfRecord) -> bool {
-        let seen = self.goes.views.store(self.vcs.as_ref(), clone);
-        seen.map_or(true, |seen| seen.registration(&at.0).is_some())
-    }
-
-    /// Name the restore points that the writer made of what only `record` had.
-    fn names_what_is_kept(&self, record: &OfRecord, done: &mut Discarded) -> anyhow::Result<()> {
-        let OfRecord {
-            at,
-            clone,
-            holds,
-            had,
-        } = record;
+    /// Name the restore point `kept` of what only the record of `at` led to.
+    fn names_what_is_kept(
+        &self,
+        (at, holds): &(CheckoutAt, GoneRecord),
+        kept: &BackupName,
+        done: &mut Discarded,
+    ) {
+        let (goes, kept) = (self.goes, || kept.to_string());
+        if !holds.staged.is_empty() {
+            let staged = vec![said::staged(holds)];
+            done.edits.push(goes.kept_edits(at, kept(), staged));
+        }
         let commits = holds.commits.iter();
         let commits = commits.map(|commit| (commit.short().to_owned(), commit));
         let own = holds.own_refs.iter();
         let own = own.map(|(name, commit)| (name.clone(), commit));
-        let commits: Vec<(String, &CommitId)> = commits.chain(own).collect();
-        if holds.staged.is_empty() && commits.is_empty() {
-            return Ok(());
+        for (name, commit) in commits.chain(own) {
+            let work = goes.kept_commit(at, kept(), vec![name], commit);
+            done.detached_commits.push(work);
         }
-        let now = self.restore_points(clone)?;
-        let of = |commit: &CommitId| now.values().find(|it| it.tip.id() == commit);
-        let is_a_commits = |it: &&Backup| commits.iter().any(|(_, commit)| it.tip.id() == *commit);
-        let mut new = now.values().filter(|it| !had.contains(&it.name));
-        let whole = new.find(|it| !is_a_commits(it));
-        if let Some(whole) = whole.filter(|_| !holds.staged.is_empty()) {
-            let staged = vec![said::staged(holds)];
-            let work = self.goes.kept_edits(at, whole.name.to_string(), staged);
-            done.edits.push(work);
-        }
-        for (name, commit) in &commits {
-            if let Some(kept) = of(commit).or(whole) {
-                let kept = kept.name.to_string();
-                let work = self.goes.kept_commit(at, kept, vec![name.clone()], commit);
-                done.detached_commits.push(work);
-            }
-        }
-        Ok(())
     }
 
     /// Nothing is left that the mark of another verb's killed work is of.
