@@ -687,16 +687,14 @@ impl<'r> Run<'r> {
         let [checkout, clone] =
             [goes.dir, goes.primary].map(|root| project_dir(root, goes.project));
         let took_in = crate::alignment::took_in(vcs, views, &checkout, branch.as_str())?;
-        let Some(path) = crate::alignment::state_path(vcs, views, &clone)? else {
+        let path = crate::alignment::state_path(vcs, views, &clone)?;
+        let Some(path) = path.filter(|_| !took_in.is_empty()) else {
             return Ok(());
         };
         asking.content_of(&path.for_a_plan()).map_err(unread)?;
-        let state = crate::alignment::with_took_in(vcs, views, &clone, branch.as_str(), &took_in)?;
-        if let Some(state) = state {
-            let state = crate::alignment::state_to_be(vcs, views, &clone, &state)?;
-            if let Some((path, text)) = state {
-                draft.writes(path.for_a_plan(), Some(Content::Text(Bytes(text))));
-            }
+        let state = crate::alignment::with_took_in(vcs, views, &clone, branch.as_str(), took_in)?;
+        if let Some((path, text)) = state {
+            draft.writes(FileAt::Own(path), Some(Content::Text(Bytes(text))));
         }
         Ok(())
     }

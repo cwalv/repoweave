@@ -2724,7 +2724,7 @@ pub(crate) fn landed_in_its_lineage(
 ) -> Result<bool, VcsError> {
     let (dir, primary) = (ctx.active_path(), CanonicalPath::of(ctx.primary_path()));
     let store = store_behind(vcs, views, &dir.join(rel));
-    let baselines = merge_baselines(dir, &primary, None);
+    let baselines = merge_baselines(dir, &primary);
     let tips = baseline_tips_in_store(vcs, views, &store, &baselines, rel);
     let store = views.store_handle(vcs, &store)?;
     for landed in tips {

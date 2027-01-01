@@ -73,6 +73,7 @@ pub(crate) fn tool_outputs(
         feature: None,
         remote_deletes: &Default::default(),
         goes_as_fetched: true,
+        answered: None,
     };
     asked.tool_outputs()
 }
