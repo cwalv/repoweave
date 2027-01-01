@@ -126,6 +126,7 @@ pub(crate) mod sample {
     }
 
     /// Whether an object of the store at `dir` has `text`, one that nothing leads to too.
+    #[cfg(unix)]
     pub(crate) fn has_in_store(dir: &Path, text: &str) -> bool {
         let mut asks = git_command_in_test();
         asks.args(["cat-file", "--batch-all-objects", "--batch"]);
