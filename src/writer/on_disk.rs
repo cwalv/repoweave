@@ -753,6 +753,7 @@ next = 0
         }
 
         /// What `git worktree repair` does once a weave was moved or copied.
+        #[cfg(unix)]
         pub(crate) fn link_member(&self) {
             let member = self.member().0.join(".git");
             let record = self.store("a").0.join("worktrees/member");
