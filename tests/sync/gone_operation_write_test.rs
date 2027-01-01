@@ -139,13 +139,15 @@ enum Place {
     Project,
     ProjectThatMerges,
     PrimarysProject,
+    LockCommit,
 }
 
-const PLACES: [Place; 4] = [
+const PLACES: [Place; 5] = [
     Place::Member,
     Place::Project,
     Place::ProjectThatMerges,
     Place::PrimarysProject,
+    Place::LockCommit,
 ];
 
 /// A write left cut short: its checkout, the workspace a person meets it in, and
@@ -154,12 +156,12 @@ struct Left {
     w: Weave,
     repo: PathBuf,
     here: PathBuf,
-    verb: &'static str,
+    verb: &'static [&'static str],
 }
 
 fn left_in(place: Place) -> Left {
     let of = match place {
-        Place::Member => lib,
+        Place::Member | Place::LockCommit => lib,
         _ => project,
     };
     let history = match place {
@@ -174,7 +176,17 @@ fn left_in(place: Place) -> Left {
             w,
             repo,
             here,
-            verb: "update",
+            verb: &["update"],
+        };
+    }
+    if place == Place::LockCommit {
+        let (repo, here) = (project(&w.s1), w.s1.clone());
+        w.killed("sync", "commit-marked", &repo);
+        return Left {
+            w,
+            repo,
+            here,
+            verb: &["lock", "--commit"],
         };
     }
     let (repo, here) = (of(&w.s1), w.s1.clone());
@@ -183,7 +195,7 @@ fn left_in(place: Place) -> Left {
         w,
         repo,
         here,
-        verb: "sync",
+        verb: &["sync"],
     }
 }
 
@@ -224,7 +236,7 @@ fn ends(line: &[String], dir: &Path, repo: &Path) {
 impl Left {
     /// The verb that met the write goes through, and then a landing.
     fn goes_through(&self) {
-        succeed(&[self.verb], &self.here);
+        succeed(self.verb, &self.here);
         succeed(&["land"], &self.w.s1);
         for of in [lib, project] as [fn(&Path) -> PathBuf; 2] {
             let landed = head(&of(&self.w.s1));
@@ -263,10 +275,10 @@ fn the_verb_that_meets_a_gone_operations_write_prints_the_line_that_ends_it() {
     for place in PLACES {
         let left = left_in(place);
         left.w.drops_the_record();
-        let met = run(&[left.verb], &left.here);
+        let met = run(left.verb, &left.here);
         assert!(!met.status.success(), "{}", describe(&met));
         ends(&printed(&describe(&met), ENDS), &left.here, &left.repo);
-        if left.verb == "sync" {
+        if left.verb == ["sync"] {
             succeed(&["sync", "--continue"], &left.here);
         }
         left.goes_through();

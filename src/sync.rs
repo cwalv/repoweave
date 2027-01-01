@@ -9910,7 +9910,9 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
         }
     }
     let keys = header.as_ref().map(OwnerHeader::savepoint_keys);
-    let mut left = Vec::new();
+    let mut everywhere = others;
+    everywhere.insert(owner.as_path().to_path_buf());
+    let mut left = ends_writes_of_dropped(views, ctx, &everywhere, (&owner, header.as_ref()));
     let mut released = Vec::new();
     let mut stores = std::collections::BTreeSet::new();
     for workspace in &workspaces {
@@ -9930,37 +9932,9 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
                 &dir,
                 owner.as_path(),
             )?);
-            let mut repos = vec![(dir.clone(), project_vcs())];
-            repos.extend(
-                crate::manifest::members_named_in(&dir)
-                    .into_iter()
-                    .map(|(path, vcs)| (workspace.as_path().join(path.as_path()), vcs_for(vcs))),
-            );
-            for (repo, vcs) in repos {
+            for (repo, vcs) in repos_of(workspace.as_path(), &dir) {
                 if !views.handle(&*vcs, &repo).is_ok() {
                     continue;
-                }
-                let of_this = |op: Option<&op_state::OpId>| {
-                    op.is_some_and(|op| match &header {
-                        Some(header) => header.id == *op,
-                        None => {
-                            let (primary, owner) = (ctx.primary_path(), owner.as_path());
-                            crate::check::stands_nowhere_but(views, primary, owner, op)
-                        }
-                    })
-                };
-                match crate::check::end_cut_short(&*vcs, views, &repo, of_this) {
-                    Ok(None) => {}
-                    Ok(Some(kept)) => left.push(format!(
-                        "  {}: a write of it that was cut short there is ended, and the checkout \
-                         stands as it was left; what it held is kept as {}",
-                        repo.display(),
-                        kept.join(", ")
-                    )),
-                    Err(e) => left.push(format!(
-                        "  {}: a write of it that was cut short there could not be ended: {e:#}",
-                        repo.display()
-                    )),
                 }
                 let seen = match views.checkout(&*vcs, &repo) {
                     Ok(seen) => Some(seen),
@@ -10059,6 +10033,64 @@ fn discard_unreadable_record(ctx: &WorkspaceContext) -> anyhow::Result<Aborted> 
             workspace: crate::path_spelling::WirePath::of(owner.as_path()),
         }),
     })
+}
+
+/// The project checkout at `project_dir` and each member its manifest names, in
+/// `workspace`.
+fn repos_of(workspace: &Path, project_dir: &Path) -> Vec<(PathBuf, Box<dyn Vcs>)> {
+    let members = crate::manifest::members_named_in(project_dir);
+    let members = members
+        .into_iter()
+        .map(|(path, vcs)| (workspace.join(path.as_path()), vcs_for(vcs)));
+    std::iter::once((project_dir.to_path_buf(), project_vcs()))
+        .chain(members)
+        .collect()
+}
+
+/// End each write that was cut short in a checkout of `workspaces` and that the
+/// operation whose record at `owner` is dropped made, `header` what reads of
+/// that record: a line for each.
+fn ends_writes_of_dropped(
+    views: &crate::views::Views,
+    ctx: &WorkspaceContext,
+    workspaces: &std::collections::BTreeSet<PathBuf>,
+    (owner, header): (&CanonicalPath, Option<&OwnerHeader>),
+) -> Vec<String> {
+    let is_dropped = |op: Option<&op_state::OpId>| {
+        op.is_some_and(|op| match header {
+            Some(header) => header.id == *op,
+            None => crate::check::stands_nowhere_but(
+                views,
+                ctx.primary_path(),
+                owner.as_path(),
+                op,
+            ),
+        })
+    };
+    let mut said = Vec::new();
+    for workspace in workspaces {
+        for project in crate::workspace::discover_projects(workspace) {
+            for (repo, vcs) in repos_of(workspace, &project_dir(workspace, &project)) {
+                if views.checkout(&*vcs, &repo).is_err() {
+                    continue;
+                }
+                match crate::check::end_cut_short(&*vcs, views, &repo, is_dropped) {
+                    Ok(None) => {}
+                    Ok(Some(kept)) => said.push(format!(
+                        "  {}: a write of it that was cut short there is ended, and the checkout \
+                         stands as it was left; what it held is kept as {}",
+                        repo.display(),
+                        kept.join(", ")
+                    )),
+                    Err(e) => said.push(format!(
+                        "  {}: a write of it that was cut short there could not be ended: {e:#}",
+                        repo.display()
+                    )),
+                }
+            }
+        }
+    }
+    said
 }
 
 /// The project an abort enumerates. Where the working `rwv.toml` does not
