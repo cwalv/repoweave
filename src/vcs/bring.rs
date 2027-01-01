@@ -352,7 +352,8 @@ impl std::fmt::Display for Why {
             ),
             Self::Busy(BusyBy::LeftRunning { operation, process }) => write!(
                 f,
-                "the VCS process {process} a killed rwv call ({operation:?}) started still runs"
+                "the VCS process {process} that a killed rwv call ({operation:?}) started still \
+                 runs there; run this again when it has ended"
             ),
             Self::Busy(BusyBy::VcsMark) => f.write_str("the VCS marks it in use"),
             Self::Busy(BusyBy::Run {

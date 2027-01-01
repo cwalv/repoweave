@@ -279,3 +279,71 @@ fn an_rwv_that_a_hook_starts_in_a_held_checkout_is_refused_and_keeps_nobody_wait
         assert!(took.as_secs() < 60, "{args}: {took:?}: {said}");
     }
 }
+
+/// What a killed rwv started goes on in the checkout, and would write the files and the
+/// index of the one branch under the other.
+#[cfg(unix)]
+#[test]
+fn nothing_is_written_where_a_git_of_a_killed_pull_still_runs() {
+    for args in [
+        &["switch", "fresh"][..],
+        &["branch", "create", "more"],
+        &["lock", "--commit"],
+    ] {
+        let (weave, seat) = with_seat();
+        (OLDER[0].ready)(&weave, &seat);
+        commits(&weave.lib(), "unlocked.txt");
+        let beside = weave.at.parent().unwrap();
+        let [runs, go] = ["runs", "go"].map(|name| beside.join(name));
+        let does = format!(
+            "[ \"$1\" = prepared ] && [ ! -e '{runs}' ] || exit 0\n\
+             echo $PPID > '{runs}.new'; mv '{runs}.new' '{runs}'\n\
+             n=0; while [ ! -e '{go}' ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done",
+            runs = runs.display(),
+            go = go.display(),
+        );
+        let hook = weave.project().join(".git/hooks/reference-transaction");
+        common::write_executable(&hook, &does);
+        let mut pull = rwv(&weave.at, &["pull"]).spawn().unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !runs.exists() {
+            assert!(std::time::Instant::now() < until, "no git of the pull ran");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        pull.kill().unwrap();
+        pull.wait().unwrap();
+        let stood = stand(&weave.at);
+
+        let out = ran(&weave.at, args);
+
+        let stands = stand(&weave.at);
+        std::fs::write(&go, "").unwrap();
+        let git = std::fs::read_to_string(&runs).unwrap();
+        let case = format!("{args:?}: {}", describe(&out));
+        assert_eq!(out.status.code(), Some(1), "{case}");
+        let names_it = format!(
+            "{}: the VCS process {} that a killed rwv call (Advance) started still runs there; \
+             run this again when it has ended",
+            weave.project().display(),
+            git.trim()
+        );
+        assert!(case.contains(&names_it), "{names_it}\n{case}");
+        assert_eq!(stands, stood, "{case}");
+        let mut again = ran(&weave.at, args);
+        while describe(&again).contains("still runs there") {
+            assert!(std::time::Instant::now() < until, "{}", describe(&again));
+            again = ran(&weave.at, args);
+        }
+        if args[0] == "lock" {
+            assert!(describe(&again).contains("`rwv switch` or `rwv update` finishes it"));
+            weave.done(&["update"]);
+            again = ran(&weave.at, args);
+        }
+        assert!(again.status.success(), "{args:?}: {}", describe(&again));
+        let differs = git_in(
+            weave.project(),
+            &["status", "--porcelain", "--untracked-files=no"],
+        );
+        assert_eq!(differs, "", "{args:?}: {}", describe(&again));
+    }
+}

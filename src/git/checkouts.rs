@@ -22,7 +22,6 @@ use crate::writer::effects::Numbered;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 const LINK: &str = "120000";
 const PROGRAM: &str = "100755";
@@ -487,7 +486,7 @@ impl WritesCheckouts for GitVcs {
         });
         let stand: BTreeMap<_, _> = stand.collect();
         let held = stand.into_iter().map(|(private_dir, dir)| {
-            let hold = CheckoutHold::take_within(dir, private_dir.as_path(), Duration::ZERO)?;
+            let hold = CheckoutHold::take_now(dir, private_dir.as_path())?;
             let _hold = Box::new(hold);
             Ok(HeldCheckout { private_dir, _hold })
         });

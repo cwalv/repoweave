@@ -390,11 +390,17 @@ impl CheckoutHold {
         Self::take_within(dir, private_dir, crate::durable_file::CLAIM_WAIT)
     }
 
-    pub(super) fn take_within(
-        dir: &Path,
-        private_dir: &Path,
-        wait: Duration,
-    ) -> Result<Self, VcsError> {
+    /// Take the hold at once or refuse `Busy`, also while the VCS process of a
+    /// call that is gone still runs: it holds nothing, and goes on writing.
+    pub(super) fn take_now(dir: &Path, private_dir: &Path) -> Result<Self, VcsError> {
+        let hold = Self::take_within(dir, private_dir, Duration::ZERO)?;
+        match observe(private_dir).1 {
+            Some(busy) => Err(refused(dir, Why::Busy(busy.by))),
+            None => Ok(hold),
+        }
+    }
+
+    fn take_within(dir: &Path, private_dir: &Path, wait: Duration) -> Result<Self, VcsError> {
         let at = hold_at(private_dir);
         let file = liveness::LockedFile::new(
             at.open_to_hold()
