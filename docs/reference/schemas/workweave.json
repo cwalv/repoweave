@@ -7,6 +7,7 @@
     "$schema",
     "deleted",
     "discarded",
+    "left",
     "project",
     "published",
     "records_dropped",
@@ -24,6 +25,13 @@
     },
     "discarded": {
       "$ref": "#/definitions/DiscardedOutput"
+    },
+    "left": {
+      "description": "What somebody put there or changed as it went, which stays, one line for each.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     },
     "project": {
       "type": "string"

@@ -266,7 +266,7 @@ src/op_state.rs	op-in-progress	tests/docs/refusal_arrival_test.rs	2
 src/op_state.rs	resume-contradicts-record	tests/kill_matrix/kill_matrix_test.rs	1
 src/op_state.rs	unreadable-op-lease	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/op_state.rs	unreadable-op-record	tests/doctor/unreadable_op_record_test.rs	1
-src/open_entries.rs	(untokened:owed)	-	1
+src/open_entries.rs	(untokened:owed)	-	2
 src/owned_state.rs	derivation-inputs-moved	tests/integrations/derivation_inputs_moved_repair_test.rs	1
 src/owned_state.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/owned_state.rs	unreadable-owned-state	-	2
@@ -452,8 +452,6 @@ src/workweave.rs	workweave-drift	tests/doctor/stopped_op_savepoints_test.rs	1
 src/workweave/create.rs	(untokened:tally)	-	1
 src/workweave/create.rs	name exists	tests/weave/refusal_repair_test.rs	1
 src/workweave/create.rs	target-dir-occupied	tests/weave/workweave_idempotent_test.rs	1
-src/workweave/removal.rs	(untokened:tally)	-	1
-src/workweave/removal.rs	changed-since-judged	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave/removal.rs	checkout-busy	tests/doctor/checkout_hold_test.rs	2
 src/workweave/removal.rs	clone-topology	tests/doctor/provenance_test.rs	1
 src/workweave/removal.rs	dropped-repo-has-unique-commits	tests/doctor/state_hygiene_test.rs	3
@@ -461,10 +459,14 @@ src/workweave/removal.rs	edits drift left in place	tests/scenario/scenario_harne
 src/workweave/removal.rs	edits moved and edited	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave/removal.rs	locked-checkout	-	2
 src/workweave/removal.rs	remotes-unconfirmed	-	1
-src/workweave/removal.rs	standalone-in-workweave	tests/weave/workweave_idempotent_test.rs	2
+src/workweave/removal.rs	standalone-in-workweave	tests/weave/workweave_idempotent_test.rs	3
 src/workweave/removal.rs	unreadable-status	-	4
 src/workweave/removal.rs	unrecognized-root-entries	tests/weave/workweave_delete_unlisted_checkout_test.rs	1
-src/workweave/removal.rs	workweave-drift	tests/doctor/stopped_op_savepoints_test.rs	2
+src/workweave/removal.rs	workweave-drift	tests/doctor/stopped_op_savepoints_test.rs	1
+src/workweave/removal/planned.rs	(untokened:environment-passthrough)	-	1
+src/workweave/removal/planned.rs	(untokened:internal-invariant)	-	1
+src/workweave/removal/planned.rs	changed-since-judged	tests/scenario/scenario_harness_test/scenarios.rs	2
+src/workweave/removal/planned.rs	standalone-in-workweave	tests/weave/workweave_idempotent_test.rs	1
 src/workweave_index.rs	project-dir-missing	tests/weave/refusal_repair_test.rs	1
 src/workweave_index.rs	state-claim-held	tests/scenario/scenario_harness_test/scenarios.rs	1
 src/workweave_index.rs	unreadable-workweave-index	tests/scenario/scenario_harness_test/scenarios.rs	2

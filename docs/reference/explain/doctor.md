@@ -344,7 +344,7 @@ Every per-repo variant carries `path` (manifest-relative) and
 `absolute_path` (fully resolved). Variants with subkinds
 (`alignment`, `checkout-busy`, `checkout-interrupted`, `clone-topology`, `dead-op-lease`, `interrupted-checkout-write`, `member-permissions`, `missing-lock-merge-driver`, `orphaned-starting-state`, `pin`, `provenance`, `record-drift`, `stale-checkout-registration`, `uninitialized-submodule`, `unmigrated`, `unparseable-project`, `unreadable-workweave-index`, `weave-root-identity-conflict`, `working-tree-drift`, `workweave-drift`, `workweave-tree-integrity`) carry an additional `sub_kind` field.
 `workweave-tree-integrity` carries `workweave_dir` and a `sub_kind`
-(`dangling-parent`, `duplicate-name`, `foreign-primary`, `foreign-primary-other-workspace`, `misnamed-dir`, `nested-workweave-dir`, `parent-chain-anomaly`, `project-checkout-gone`, `stale-registry-entry`, `unfinished-delete`, `unreadable-marker`, `unregistered-dir`, `unregistered-workweave`).
+(`dangling-parent`, `duplicate-name`, `foreign-primary`, `foreign-primary-other-workspace`, `misnamed-dir`, `nested-workweave-dir`, `parent-chain-anomaly`, `project-checkout-gone`, `stale-registry-entry`, `unreadable-marker`, `unregistered-dir`, `unregistered-workweave`).
 
 `advisories` lists the standing conditions the checkout raises, each with the
 verb that resolves it as `remedy` and the workspace-relative `inputs` that
