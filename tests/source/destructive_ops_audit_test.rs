@@ -1016,19 +1016,13 @@ const ALLOWLIST: &[Allowed] = &[
     Allowed {
         file: "activate.rs",
         pattern: "remove_file",
-        count: 3,
+        count: 2,
         callers: &[],
         justification: "deactivate's .rwv-active removal moved to \
             workspace.rs's clear_active_project, audited under state_file.rs; \
             the two symlink unlinks moved behind symlink::remove, audited \
             under that pattern. \
-            (3) run_hooks under `materialize --regenerate`: the lock file of an \
-            enabled integration's tool, which that tool then writes from nothing. \
-            The flag is the consent. One a person or a tool changed since rwv's \
-            last run, and git tracks, is in a restore point before it goes; \
-            where it can't be kept, or nobody can say, permit_hooks left its \
-            integration out and it stays. \
-            (4) strip_disabled_integrations. Precondition: the integration is \
+            (1) strip_disabled_integrations. Precondition: the integration is \
             disabled in rwv.toml AND the file is one its own \
             `owned_paths_on_disk` reports as WholeFile — rwv wrote all of it, \
             proven by the ownership marker on the workspace file that made rwv \
@@ -1044,7 +1038,7 @@ const ALLOWLIST: &[Allowed] = &[
             tool's to produce; what differs from rwv's last writing and from \
             the commit is in a restore point before anything goes, and what \
             neither the committed rwv.toml nor rwv's notes say it wrote stays. \
-            (5) RestorePoint::restore, on an intent verb's regeneration that \
+            (2) RestorePoint::restore, on an intent verb's regeneration that \
             failed before any install hook ran (ActivationFailure::BeforeHooks). \
             Precondition: the path was ABSENT when RestorePoint::take read it, \
             immediately before the verb wrote its manifest, and is a regular \

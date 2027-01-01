@@ -411,9 +411,9 @@ pub fn materialize(
 pub(crate) struct RebuiltLedger(pub(crate) Option<std::path::PathBuf>);
 
 impl RebuiltLedger {
-    pub(crate) fn told(dir: std::path::PathBuf, error: &crate::owned_state::LedgerFault) -> Self {
+    pub(crate) fn told(dir: std::path::PathBuf, fault: &crate::owned_state::LedgerFault) -> Self {
         eprintln!(
-            "[reset] core: {} did not parse ({error}); it is now an empty record, and each \
+            "[reset] core: {} did not parse ({fault}); it is now an empty record, and each \
              generated file is recorded afresh as it is generated",
             ledger_path(&dir)
         );

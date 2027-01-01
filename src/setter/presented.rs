@@ -1022,8 +1022,9 @@ mod tests {
             self.shows(primary, "other")
                 .select(no_tools, false)
                 .unwrap();
-            std::fs::remove_file(self.root.join("Cargo.lock")).unwrap();
-            self.write("Cargo.lock", "version = 4\n# a tool's\n");
+            self.write("made", "version = 4\n# a tool's\n");
+            let [made, lock] = ["made", "Cargo.lock"].map(|name| self.root.join(name));
+            std::fs::rename(made, lock).unwrap();
             self
         }
 
