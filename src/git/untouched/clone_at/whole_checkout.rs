@@ -5,7 +5,9 @@ use super::{
     named_in, once_git_is_through, outputs_in, plain, read_failed, record_in, same, spelled,
     store_path_in, told_as, walk, Files, GitVcs, Others, Part, Telling, Tells, Walked, LEADS,
 };
-use crate::git::untouched::{branch_in, checkout_state, output, record_of, stores, tips_of};
+use crate::git::untouched::{
+    branch_in, bytes_of, checkout_state, failed, output, record_of, stores, tips_of,
+};
 use crate::git::{commondir_target, module_stores, stopped, VcsError};
 use crate::liveness::has_no_text;
 use crate::path_spelling::CanonicalPath;
@@ -144,10 +146,10 @@ impl WholeCheckouts for GitVcs {
     }
 
     fn branch_on(&self, folder: &Path) -> Result<Option<RawRefName>, VcsError> {
-        match head_written_in(folder)? {
-            Some(HeadWritten::Lone(_)) => Ok(None),
-            Some(HeadWritten::On(branch)) => Ok(Some(branch)),
-            None => branch_in(folder),
+        let (own, store) = own_and_store(folder)?;
+        match head_written(&own, &store)? {
+            Some(HeadWritten::On(branch, None)) => Ok(Some(branch)),
+            written => branch_of(written.as_ref(), &own),
         }
     }
 
@@ -163,20 +165,11 @@ impl WholeCheckouts for GitVcs {
     }
 
     fn head_in(&self, folder: &Path) -> Result<(Option<RawRefName>, Option<CommitId>), VcsError> {
-        let branch = match head_written_in(folder)? {
-            Some(HeadWritten::Lone(commit)) => return Ok((None, Some(commit))),
-            Some(HeadWritten::On(branch)) => Some(branch),
-            None => branch_in(folder)?,
-        };
-        let args = ["rev-parse", "--verify", "-q", "HEAD"];
-        let head = output(&args, folder, &[])?;
-        if !head.status.success() {
-            return Ok((branch, None));
+        let (own, store) = own_and_store(folder)?;
+        match head_written(&own, &store)? {
+            Some(HeadWritten::On(branch, None)) => Ok((Some(branch), None)),
+            _ => head_of(&own, &store),
         }
-        let head = String::from_utf8_lossy(&head.printed);
-        let head = CommitId::parse(head.trim());
-        let head = head.map_err(|e| VcsError::unreadable(folder, format!("{e:#}")))?;
-        Ok((branch, Some(head)))
     }
 
     fn to_lead(&self, store: &StoreAt, id: &str, folder: &Path) -> Result<Vec<LinkText>, VcsError> {
@@ -261,20 +254,58 @@ impl WholeCheckouts for GitVcs {
 
 pub(in crate::git::untouched) enum HeadWritten {
     Lone(CommitId),
-    On(RawRefName),
+    /// With its tip, `None` where no such branch is in the files: one without a commit, or a
+    /// name that git takes for none.
+    On(RawRefName, Option<CommitId>),
 }
 
-/// What the file says that git keeps the HEAD of the checkout at `folder` in. None is
-/// where git keeps it elsewhere, where the branch it names is another name of one, or
-/// where the file isn't one that git writes.
-fn head_written_in(folder: &Path) -> Result<Option<HeadWritten>, VcsError> {
+/// The folder git keeps for the checkout at `folder`, and the store's.
+fn own_and_store(folder: &Path) -> Result<(PathBuf, PathBuf), VcsError> {
     let record = leads_from(folder)?.map(|record| plain(&record));
     let own = record.unwrap_or(store_path_in(folder));
     let store = commondir_target(&own).unwrap_or_else(|| own.clone());
-    head_written(&own, &store)
+    Ok((own, store))
 }
 
-/// [`head_written_in`] the checkout of `store` whose folder of git's is `own`.
+/// The branch and the commit that the checkout of `store` is on whose folder of git's
+/// is `own`. Git is asked for what its files don't say.
+pub(in crate::git::untouched) fn head_of(
+    own: &Path,
+    store: &Path,
+) -> Result<(Option<RawRefName>, Option<CommitId>), VcsError> {
+    match head_written(own, store)? {
+        Some(HeadWritten::Lone(tip)) => return Ok((None, Some(tip))),
+        Some(HeadWritten::On(branch, Some(tip))) => return Ok((Some(branch), Some(tip))),
+        Some(HeadWritten::On(_, None)) | None => {}
+    }
+    let branch = branch_in(own)?;
+    let args = ["rev-parse", "--verify", "-q", "HEAD"];
+    let head = output(&args, own, &[])?;
+    let printed = String::from_utf8_lossy(&head.printed);
+    match head.status.code() {
+        Some(0) => CommitId::parse(printed.trim())
+            .map(|head| (branch, Some(head)))
+            .map_err(|e| VcsError::unreadable(own, format!("{e:#}"))),
+        Some(1) => Ok((branch, None)),
+        _ => Err(failed(&args, own, &String::from_utf8_lossy(&head.stderr))),
+    }
+}
+
+/// The branch in what is `written` of the HEAD that git keeps in `own`.
+pub(in crate::git::untouched) fn branch_of(
+    written: Option<&HeadWritten>,
+    own: &Path,
+) -> Result<Option<RawRefName>, VcsError> {
+    match written {
+        Some(HeadWritten::Lone(_)) => Ok(None),
+        Some(HeadWritten::On(branch, Some(_))) => Ok(Some(branch.clone())),
+        Some(HeadWritten::On(_, None)) | None => branch_in(own),
+    }
+}
+
+/// What the file says that git keeps the HEAD in of the checkout of `store` whose folder
+/// of git's is `own`. None is where git keeps it elsewhere, where the branch it names is
+/// another name of one, or where a file isn't one that git writes.
 pub(in crate::git::untouched) fn head_written(
     own: &Path,
     store: &Path,
@@ -292,20 +323,35 @@ pub(in crate::git::untouched) fn head_written(
         // What a store that keeps its refs in tables has there for older gits.
         Some(".invalid") => None,
         Some(branch) => {
-            let leads = leads_on(&store.join("refs/heads").join(branch));
-            (!leads).then(|| HeadWritten::On(RawRefName::new(branch)))
+            tip_written(store, branch).map(|tip| HeadWritten::On(RawRefName::new(branch), tip))
         }
         None => CommitId::parse(text).ok().map(HeadWritten::Lone),
     })
 }
 
-/// Whether the ref in `file` may be another name of one. Such a one is never packed.
-fn leads_on(file: &Path) -> bool {
-    file.is_symlink()
-        || match std::fs::read(file) {
-            Ok(text) => text.starts_with(b"ref:"),
-            Err(e) => !is_absent(&e),
+/// The commit that `branch` names itself in the files of `store`, if it's there. `None` is
+/// where they don't say. Git goes by a branch's own file before it goes by the packed ones.
+fn tip_written(store: &Path, branch: &str) -> Option<Option<CommitId>> {
+    let name = format!("refs/heads/{branch}");
+    let (file, tip) = (store.join(&name), |id: &str| CommitId::parse(id).ok());
+    if file.is_symlink() {
+        return None;
+    }
+    match std::fs::read(&file) {
+        Ok(text) => tip(String::from_utf8_lossy(&text).trim_end()).map(Some),
+        Err(e) if is_absent(&e) => {
+            let packed = bytes_of(&store.join("packed-refs"))
+                .ok()?
+                .unwrap_or_default();
+            let packed = String::from_utf8_lossy(&packed);
+            let mut packed = packed.lines().filter_map(|line| line.split_once(' '));
+            match packed.find(|(_, of)| *of == name) {
+                Some((id, _)) => tip(id).map(Some),
+                None => Some(None),
+            }
         }
+        Err(_) => None,
+    }
 }
 
 /// A read-only file that is tracked is there only where all of them are.

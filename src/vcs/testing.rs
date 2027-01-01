@@ -891,6 +891,7 @@ impl crate::vcs::Untouched for FakeVcs {
     fn store_holds(
         &self,
         _store: &crate::whose::change::StoreAt,
+        _seen: crate::vcs::StoreView,
     ) -> Result<crate::vcs::StoreHolds, VcsError> {
         unsupported("store_holds")
     }

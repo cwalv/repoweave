@@ -7,11 +7,11 @@ use super::{Bytes, Change, Commit, Content, FileAt, HeadAt, LeadsTo, NewCommits,
 use crate::path_spelling::CanonicalPath;
 use crate::tree_path::TreePath;
 use crate::vcs::{
-    AtCheckout, AtPlace, Bits, CommitId, ConfigFile, Files, InTheMiddle, KeepsTexts, Lacks,
-    ListedRefs, Look, Looks, Midst, Paths, Place, Places, RawRefName, ReadsCheckouts, Stand,
-    StandingRefs, SubmoduleAt, Tracked, Untouched, Wanted, WriteBit,
+    AtCheckout, AtPlace, Bits, CheckoutSeen, CommitId, ConfigFile, Files, InTheMiddle, KeepsTexts,
+    Lacks, ListedRefs, Look, Looks, Midst, Paths, Place, Places, RawRefName, ReadsCheckouts, Stand,
+    StandingRefs, SubmoduleAt, Tracked, Untouched, VcsError, Wanted, WriteBit,
 };
-use crate::whose::change::{CheckoutAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing};
+use crate::whose::change::{BranchAt, CheckoutAt, RefAt, RemoteBranchAt, RootAt, StoreAt, Thing};
 use crate::whose::facts::{unread, Answers, Fact, Question, Unread, WhyUnread};
 use crate::workspace::quoted;
 use std::cell::RefCell;
@@ -496,14 +496,7 @@ impl<'w> Snapshot<'w> {
         let answer = known.or_else(|unread| {
             not_asked(unread)?;
             let mut kept = self.read.borrow_mut();
-            let refs = self.sources.refs;
-            let listed = kept.refs.entry(at.store().clone());
-            // One ref that can't be read keeps nobody from the others.
-            let listed = listed.or_insert_with(|| refs.listed(at.store()).ok().map(Arc::new));
-            let read = match listed {
-                Some(listed) if !matches!(at, RefAt::Head { .. }) => refs.stands_among(listed, at),
-                _ => refs.stands(at),
-            };
+            let read = self.reads_tip(&mut kept, at);
             kept.tips
                 .take(at.clone(), read.map(|tip| Tip(tip.map(Commit::There))));
             kept.tips.of(at).cloned()
@@ -511,6 +504,17 @@ impl<'w> Snapshot<'w> {
         let answer = answer.map(|Tip(tip)| tip);
         self.note(Relied::Tip(at.clone(), noted(&answer)));
         answer
+    }
+
+    fn reads_tip(&self, kept: &mut Read, at: &RefAt) -> Result<Option<CommitId>, VcsError> {
+        let refs = self.sources.refs;
+        let listed = kept.refs.entry(at.store().clone());
+        // One ref that can't be read keeps nobody from the others.
+        let listed = listed.or_insert_with(|| refs.listed(at.store()).ok().map(Arc::new));
+        match listed {
+            Some(listed) if !matches!(at, RefAt::Head { .. }) => refs.stands_among(listed, at),
+            _ => refs.stands(at),
+        }
     }
 
     /// The checkouts that have `at` checked out, or are stopped in an
@@ -1018,7 +1022,8 @@ impl<'w> Snapshot<'w> {
         let known = self.read.borrow().linked.get(&of).cloned();
         let read = || {
             let read = self.sources.untouched.checkout_at(at, store, outputs);
-            read.map_err(|e| format!("{e:#}"))
+            let read = read.map_err(|e| format!("{e:#}"))?;
+            self.is_where_its_branch_is(store, &read).map(|()| read)
         };
         let found = match self.goes_with(&at.0) {
             Some(_) => Err("a plan before this one changes it".to_owned()),
@@ -1029,6 +1034,24 @@ impl<'w> Snapshot<'w> {
         let answer = Answer(found.clone());
         self.note(Relied::Linked(of, in_store, outputs.clone(), answer));
         found.map_err(|e| unread::<WholeCheckout>(at, WhyUnread::CouldNotRead(e)))
+    }
+
+    /// That `seen` is at the commit at which this look has its branch: the two are read one
+    /// after the other.
+    fn is_where_its_branch_is(&self, store: &StoreAt, seen: &AtCheckout) -> Result<(), String> {
+        let AtCheckout::Linked(CheckoutSeen { on, .. }) = seen else {
+            return Ok(());
+        };
+        let Some(branch) = on.branch.clone() else {
+            return Ok(());
+        };
+        let store = store.clone();
+        let branch = named(&RefAt::Branch(BranchAt { store, branch }));
+        let tip = self.reads_tip(&mut self.read.borrow_mut(), &branch);
+        match tip.map_err(|e| format!("{e:#}"))? == Some(on.commit.clone()) {
+            true => Ok(()),
+            false => Err(format!("{branch} moves while rwv looks at it")),
+        }
     }
 
     /// What somebody is in the middle of in the checkout at `at`, which going
@@ -1316,7 +1339,7 @@ impl<'w> Snapshot<'w> {
 
     /// Have `asks` ask each of `all`, those of one store one after the other and the
     /// stores side by side, so that whoever asks the same here after it finds the answer.
-    pub(super) fn asks_ahead<T: Sync>(
+    pub(crate) fn asks_ahead<T: Sync>(
         &self,
         all: impl IntoIterator<Item = (StoreAt, T)>,
         asks: impl Fn(&Snapshot<'_>, &[T]) + Send + Sync,

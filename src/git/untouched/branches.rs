@@ -54,7 +54,7 @@ fn held_by_the_files(common_dir: &Path) -> Result<Option<BranchesHeld>, VcsError
     let mut held = BranchesHeld::new();
     for (dir, private_dir) in checkouts {
         let on = match head_written(&private_dir, common_dir) {
-            Ok(Some(HeadWritten::On(branch))) => Some(branch),
+            Ok(Some(HeadWritten::On(branch, _))) => Some(branch),
             Ok(Some(HeadWritten::Lone(_))) => None,
             Ok(None) | Err(_) => return Ok(None),
         };
@@ -181,7 +181,9 @@ mod tests {
     /// Of each checkout by its folder's name, the store's own under its clone's.
     fn held_in(store: &Path) -> Vec<(String, Result<Vec<String>, String>)> {
         let held = held(store).unwrap();
-        let all = super::super::store_holds(store).unwrap().checkouts;
+        let seen = crate::git::handle::open_store(store).unwrap().view();
+        let all = super::super::store_holds(store, seen.unwrap()).unwrap();
+        let all = all.checkouts;
         let merged = |one: CheckoutHolds| {
             let on = one.branches.and_then(|mut on| {
                 on.extend(one.bisects?);
@@ -278,6 +280,116 @@ mod tests {
             ];
             assert_eq!(held_in(&store), expected);
             assert_eq!(the_files_say_it(&store), storage.is_empty());
+        }
+    }
+
+    /// What git says of the HEAD kept in `own`, `None` where it refuses.
+    fn told_by_git(own: &Path) -> Option<(Option<String>, Option<String>)> {
+        let asks = |args: &[&str]| {
+            let mut git = crate::git::git_command_in_test();
+            // What is broken here it would otherwise look for in the folders around it.
+            git.env("GIT_CEILING_DIRECTORIES", own.parent().unwrap());
+            let out = git.args(args).current_dir(own).output().unwrap();
+            let printed = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+            match out.status.code() {
+                Some(0) => Ok(Some(printed)),
+                Some(1) => Ok(None),
+                _ => Err(()),
+            }
+        };
+        let branch = asks(&["symbolic-ref", "-q", "HEAD"]).ok()?;
+        let branch = match &branch {
+            Some(full) => Some(full.strip_prefix("refs/heads/")?.to_owned()),
+            None => None,
+        };
+        let commit = asks(&["rev-parse", "--verify", "-q", "HEAD"]).ok()?;
+        Some((branch, commit))
+    }
+
+    #[test]
+    fn a_head_is_told_from_its_files_as_git_tells_it() {
+        for storage in crate::git::ref_storages() {
+            let dir = crate::tempdir().unwrap();
+            let weave = Weave::make(&dir.path().join("weave"), storage);
+            let (c, store) = (weave.dir.join("c"), weave.store("c").0);
+            git(&c, &["worktree", "add", "-q", "-b", "linked", "../linked"]);
+            let linked = (weave.dir.join("linked"), store.join("worktrees/linked"));
+            let is_as_git_has_it = |what: &str, by_files: bool| {
+                for (at, own) in [(&c, &store), (&linked.0, &linked.1)] {
+                    let (branch, commit) = told_by_git(own).unwrap_or_else(|| panic!("{what}"));
+                    let (on, head) = super::super::clone_at::head_of(own, &store).unwrap();
+                    assert_eq!(on.map(|on| on.to_string()), branch, "{what}: {own:?}");
+                    assert_eq!(head.map(|at| at.to_string()), commit, "{what}: {own:?}");
+                    let by_files = by_files && storage.is_empty();
+                    let written = head_written(own, &store).unwrap();
+                    let says = match written {
+                        Some(HeadWritten::Lone(_) | HeadWritten::On(_, Some(_))) => true,
+                        Some(HeadWritten::On(_, None)) | None => false,
+                    };
+                    assert_eq!(says, by_files, "{what}: {own:?}");
+                    let state = super::super::checkout_state(at, None).unwrap().0;
+                    assert_eq!(state.on.map(|on| on.to_string()), branch, "{what}");
+                }
+            };
+            is_as_git_has_it("in files of their own", true);
+            git(&c, &["pack-refs", "--all"]);
+            is_as_git_has_it("packed", true);
+            for at in [&c, &linked.0] {
+                git(at, &["commit", "-q", "--allow-empty", "-m", "since"]);
+            }
+            is_as_git_has_it("packed, and moved since", true);
+            for at in [&c, &linked.0] {
+                git(at, &["checkout", "-q", "--detach"]);
+            }
+            is_as_git_has_it("on no branch", true);
+            git(
+                &c,
+                &["symbolic-ref", "refs/heads/second", "refs/heads/main"],
+            );
+            git(
+                &c,
+                &["symbolic-ref", "refs/heads/first", "refs/heads/second"],
+            );
+            for at in [&c, &linked.0] {
+                git(at, &["symbolic-ref", "HEAD", "refs/heads/first"]);
+            }
+            is_as_git_has_it("another name of another name", false);
+            for (at, born) in [(&c, "no-commit"), (&linked.0, "none-either")] {
+                let to = format!("refs/heads/{born}");
+                git(at, &["symbolic-ref", "HEAD", &to]);
+            }
+            is_as_git_has_it("a branch without a commit", false);
+        }
+    }
+
+    #[test]
+    fn a_head_that_git_refuses_is_refused() {
+        let dir = crate::tempdir().unwrap();
+        let weave = Weave::make(&dir.path().join("weave"), &[]);
+        let (c, store) = (weave.dir.join("c"), weave.store("c").0);
+        git(&c, &["worktree", "add", "-q", "-b", "linked", "../linked"]);
+        std::fs::write(store.join("refs/heads/broken"), "nothing\n").unwrap();
+        std::fs::write(store.join("refs/heads/empty"), "").unwrap();
+        for own in [store.clone(), store.join("worktrees/linked")] {
+            let stood = std::fs::read_to_string(own.join("HEAD")).unwrap();
+            for says in [
+                "",
+                "\n",
+                "garbage\n",
+                "ref: refs/heads/\n",
+                "ref: refs/heads/a..b\n",
+                "ref: refs/heads/main and more\n",
+                "ref: refs/heads/broken\n",
+                "ref: refs/heads/empty\n",
+                "ref: refs/other/of-none\n",
+            ] {
+                std::fs::write(own.join("HEAD"), says).unwrap();
+                assert_eq!(told_by_git(&own), None, "{says:?}");
+                let told = super::super::clone_at::head_of(&own, &store);
+                assert!(told.is_err(), "{says:?}: {told:?}");
+            }
+            std::fs::write(own.join("HEAD"), stood).unwrap();
+            super::super::clone_at::head_of(&own, &store).unwrap();
         }
     }
 

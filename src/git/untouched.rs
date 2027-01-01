@@ -12,8 +12,8 @@ use crate::path_spelling::CanonicalPath;
 use crate::tree_path::TreePath;
 use crate::vcs::{
     BranchesHeld, CheckoutHolds, CommitId, HeldAlone, HeldKind, MadeFrom, On, RawRefName,
-    RecordHolds, RecordKey, Recorded, Registered, SetBy, StoppedKind, StoreHolds, Untouched,
-    VcsError,
+    RecordHolds, RecordKey, Recorded, Registered, SetBy, StoppedKind, StoreHolds, StoreView,
+    Untouched, VcsError,
 };
 use crate::whose::change::{CheckoutAt, StoreAt};
 use crate::whose::facts::{
@@ -92,8 +92,8 @@ impl Untouched for GitVcs {
         every_difference(&at.0, elsewhere.then_some(files_at), Some(&paths)).map(by_lossy)
     }
 
-    fn store_holds(&self, store: &StoreAt) -> Result<StoreHolds, VcsError> {
-        store_holds(&store.0)
+    fn store_holds(&self, store: &StoreAt, seen: StoreView) -> Result<StoreHolds, VcsError> {
+        store_holds(&store.0, seen)
     }
 
     fn branches_held(&self, store: &StoreAt) -> Result<BranchesHeld, VcsError> {
@@ -279,6 +279,18 @@ fn every_ref(args: &[&str], dir: &Path) -> Result<Vec<u8>, VcsError> {
         true => Ok(out.printed),
         false => Err(failed(args, dir, &String::from_utf8_lossy(&out.stderr))),
     }
+}
+
+/// What git lists of its refs for `args`, and what it warned of and left out.
+pub(super) fn refs_listed(args: &[&str], dir: &Path) -> Result<(String, Option<String>), VcsError> {
+    let out = output(args, dir, &[])?;
+    let warned = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+    if !out.status.success() {
+        return Err(failed(args, dir, &warned));
+    }
+    let listed = String::from_utf8(out.printed);
+    let listed = listed.map_err(|_| failed(args, dir, "git output not valid UTF-8"))?;
+    Ok((listed, Some(warned).filter(|warned| !warned.is_empty())))
 }
 
 /// What git's status prints. A folder it may not open it warns of, leaves out
@@ -576,7 +588,8 @@ fn standing(private_dir: &Path, common_dir: &Path, stands: Stands) -> Result<Tol
         private_dir,
         common_dir,
     };
-    let on = branch_in(private_dir)?;
+    let written = clone_at::head_written(private_dir, common_dir)?;
+    let on = clone_at::branch_of(written.as_ref(), private_dir)?;
     // Where these stand and don't read, the calls below see none.
     super::bracket::read_marker(private_dir)?;
     for names_a_branch in [
@@ -589,7 +602,10 @@ fn standing(private_dir: &Path, common_dir: &Path, stands: Stands) -> Result<Tol
     let (interrupted, busy) = super::bracket::observe(private_dir);
     let mut stopped = view::stopped(&layout, is_reftable(common_dir))?;
     if stopped.is_none() && on.is_none() {
-        let at = head_commit(private_dir)?;
+        let at = match written {
+            Some(clone_at::HeadWritten::Lone(at)) => at,
+            _ => head_commit(private_dir)?,
+        };
         stopped = view::recorded_stop(&layout, &On::Detached { at })?;
     }
     let mut op = None;
@@ -1561,13 +1577,14 @@ fn next_object<T>(
     Ok(Some(made))
 }
 
-fn store_holds(store: &Path) -> Result<StoreHolds, VcsError> {
+fn store_holds(store: &Path, mut view: StoreView) -> Result<StoreHolds, VcsError> {
     let handle = super::handle::open_store(store)?;
     let common_dir = handle.shared_dir().to_path_buf();
     // Git lists the refs below a folder it may not open as none.
     every_folder_reads(&common_dir.join("refs"))?;
-    every_ref(&["for-each-ref", "--format=%(refname)"], &common_dir)?;
-    let mut view = handle.view()?;
+    if let Some(warned) = &view.left_out {
+        return Err(VcsError::unreadable(store, warned.clone()));
+    }
     view.others.retain(|name, _| !is_of_one_checkout(name));
     let checkouts = branches::standing_in(&common_dir, &view.checkouts)?.into_iter();
     let checkouts = checkouts
@@ -1587,8 +1604,17 @@ fn store_holds(store: &Path) -> Result<StoreHolds, VcsError> {
     })
 }
 
-/// The folder of the store's own files where its settings name one.
+/// The folder of the store's own files where its settings name one. Git takes that from
+/// the store's own settings alone, and from what they include.
 fn work_tree_set(common_dir: &Path) -> Result<Option<PathBuf>, VcsError> {
+    let settings = bytes_of(&common_dir.join("config"))?.unwrap_or_default();
+    let settings = String::from_utf8_lossy(&settings).to_ascii_lowercase();
+    if !["worktree", "include"]
+        .iter()
+        .any(|of| settings.contains(of))
+    {
+        return Ok(None);
+    }
     let args = [
         "config",
         "--type=path",
@@ -1674,10 +1700,15 @@ fn tips_of(
     ];
     let mut tips = Vec::new();
     if let Some(checkout) = checkout {
-        match (&checkout.at, &checkout.holds) {
-            (Some(at), _) => tips.push((held(HeldKind::CheckedOut, at.short()), at.clone())),
-            (None, Some(_)) => {}
-            (None, None) => {
+        // By its file, which may have been written since it was listed.
+        let written = clone_at::head_written(private_dir, common_dir)?;
+        let lone = |at: &CommitId| (held(HeldKind::CheckedOut, at.short()), at.clone());
+        match (&written, &checkout.at, &checkout.holds) {
+            (Some(clone_at::HeadWritten::Lone(at)), ..) => tips.push(lone(at)),
+            (Some(clone_at::HeadWritten::On(..)), ..) => {}
+            (None, Some(at), _) => tips.push(lone(at)),
+            (None, None, Some(_)) => {}
+            (None, None, None) => {
                 return Err(VcsError::unreadable(&checkout.dir, "its HEAD doesn't read"))
             }
         }
@@ -1703,7 +1734,9 @@ fn tips_of(
         "refs/worktree",
         "refs/rewritten",
     ];
-    if !is_reftable(common_dir) && entries_of(&refs)?.is_empty() {
+    // Git packs none of these, so in files each has its folder.
+    let has = |own: &str| !matches!(metadata_of(&refs.join(own)), Ok(None));
+    if !is_reftable(common_dir) && !["bisect", "worktree", "rewritten"].into_iter().any(has) {
         return Ok(tips);
     }
     for line in String::from_utf8_lossy(&every_ref(&args, private_dir)?).lines() {

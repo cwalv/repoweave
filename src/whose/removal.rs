@@ -25,8 +25,8 @@ use crate::records::{self, BranchName, Lookup, Mode, View};
 use crate::state_file::{StateFile, StatePath};
 use crate::sync::CLONES_ANSWER_WITHIN;
 use crate::vcs::{
-    BackupSource, CommitId, FetchedFrom, HeldAlone, HeldKind, MadeFrom, RawRefName, RemoteHandle,
-    RestorePointMark, RunRemoves, StoreView, Vcs, VcsError,
+    project_vcs, BackupSource, CommitId, FetchedFrom, HeldAlone, HeldKind, MadeFrom, RawRefName,
+    RemoteHandle, RestorePointMark, RunRemoves, StoreView, Vcs, VcsError,
 };
 use crate::views::Views;
 use crate::workspace::{project_dir, project_rel_dir, WorkspaceSession};
@@ -34,6 +34,7 @@ use anyhow::Context;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 /// Everything that goes, each thing with what is to become of it.
@@ -202,6 +203,8 @@ pub(crate) struct Home {
     pub(crate) store: StoreAt,
     pub(crate) url_remote: Option<RemoteHandle>,
     pub(crate) lands_into: Vec<RawRefName>,
+    /// The store as this was planned by it, and as what goes of it is judged.
+    seen: Arc<StoreView>,
     /// Where each ref stood that the feature's branch is judged by; none in a
     /// member that hasn't the branch, of which nothing goes.
     pub(crate) stood: BTreeMap<RefAt, Option<CommitId>>,
@@ -482,6 +485,10 @@ impl Removal {
         let into = vec![RawRefName::new(target.as_str())];
         let own = RepoOperand::Project(asked.project.clone());
         let mut homes = vec![(own, project, home, into)];
+        let undeclared = |member: &&RepoPath| !self.declared.contains_key(*member);
+        let clones = members.iter().filter(undeclared);
+        let clones = clones.map(|member| (project_vcs(), primary.join(member.as_path())));
+        views.read_ahead(&clones.collect::<Vec<_>>());
         for member in members {
             if self.declared.contains_key(&member) {
                 continue;
@@ -514,6 +521,7 @@ impl Removal {
                 url_remote: url_remote.clone(),
                 lands_into: lands_into.clone(),
                 stood: stood(&view, &store, &judged_by),
+                seen: Arc::clone(&view),
             });
             let at = BranchAt {
                 store: store.clone(),
@@ -706,6 +714,7 @@ struct Reader<'a> {
     tool_outputs: BTreeSet<String>,
     per_weave: BTreeSet<String>,
     stores: BTreeMap<StoreAt, Result<Holders, String>>,
+    seen: BTreeMap<StoreAt, Arc<StoreView>>,
     /// The stores of the clones that go.
     clones: BTreeSet<StoreAt>,
     made_from: BTreeMap<StoreAt, MadeFrom>,
@@ -777,6 +786,9 @@ impl<'a> Reader<'a> {
             own,
             per_weave,
             stores: BTreeMap::new(),
+            seen: (plan.homes.iter())
+                .map(|home| (home.store.clone(), Arc::clone(&home.seen)))
+                .collect(),
             clones: BTreeSet::new(),
             made_from: BTreeMap::new(),
             unasked: BTreeMap::new(),
@@ -791,7 +803,12 @@ impl<'a> Reader<'a> {
         ask: impl FnOnce(&Holders) -> Result<T, E>,
     ) -> Result<T, String> {
         let vcs = self.asked.vcs;
-        let read = || Holders::read(vcs, at).map_err(|e| format!("{e:#}"));
+        let seen = self.seen.get(at);
+        let read = || match seen {
+            Some(seen) => Holders::as_seen(vcs, at, StoreView::clone(seen)),
+            None => Holders::read(vcs, at),
+        };
+        let read = || read().map_err(|e| format!("{e:#}"));
         let holders = self.stores.entry(at.clone()).or_insert_with(read);
         let holders = holders.as_ref().map_err(String::clone)?;
         ask(holders).map_err(|e| format!("{e:#}"))

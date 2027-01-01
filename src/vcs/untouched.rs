@@ -87,8 +87,9 @@ pub trait Untouched: super::WholeClones + super::WholeCheckouts + Sync {
         paths: &BTreeSet<TreePath>,
     ) -> Result<BTreeMap<TreePath, PathTexts>, VcsError>;
 
-    /// Everything in `store` that names a commit.
-    fn store_holds(&self, store: &StoreAt) -> Result<StoreHolds, VcsError>;
+    /// Everything in `store` that names a commit, its refs as they were `seen`. What a
+    /// checkout has of its own is read here.
+    fn store_holds(&self, store: &StoreAt, seen: StoreView) -> Result<StoreHolds, VcsError>;
 
     /// The checkouts of `store`, each with every branch
     /// [`store_holds`](Self::store_holds) has it hold, and nothing else read.

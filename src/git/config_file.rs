@@ -63,6 +63,13 @@ impl ConfigFile for GitVcs {
                 .and_then(|it| it.strip_prefix('.'));
             variable.is_some_and(|variable| !variable.contains('.'))
         };
+        // In the file a section has the name it has here, unless a character is escaped.
+        let name = section.split_once('.').map_or(section, |(_, name)| name);
+        let text = std::fs::read(file).unwrap_or_default().to_ascii_lowercase();
+        let text = String::from_utf8_lossy(&text);
+        if !text.contains(&name.to_ascii_lowercase()) && !text.contains('\\') {
+            return Ok(BTreeSet::new());
+        }
         let mut its = every_key(file)?;
         its.retain(|key| is_its(&key.as_str()));
         Ok(its)

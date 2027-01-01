@@ -13,7 +13,7 @@ use crate::path_spelling::CanonicalPath;
 use crate::tree_path::TreePath;
 use crate::vcs::{
     held_beyond, BackupName, CommitId, HeldAlone, HeldKind, Named, OtherKind, Range, RawRefName,
-    RemotesHold, RestorePointMark, Store, StoreHolds, Vcs, VcsError,
+    RemotesHold, RestorePointMark, Store, StoreHolds, StoreView, Vcs, VcsError,
 };
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -168,7 +168,12 @@ pub(crate) fn opened(vcs: &dyn Vcs, at: &StoreAt, home: Option<&Path>) -> Result
 
 impl Holders {
     pub fn read(vcs: &dyn Vcs, at: &StoreAt) -> Result<Self, VcsError> {
-        let holds = vcs.untouched().store_holds(at)?;
+        Self::as_seen(vcs, at, vcs.open_store(&at.0)?.view()?)
+    }
+
+    /// [`read`](Self::read) where the same look has `seen` the store already.
+    pub(super) fn as_seen(vcs: &dyn Vcs, at: &StoreAt, seen: StoreView) -> Result<Self, VcsError> {
+        let holds = vcs.untouched().store_holds(at, seen)?;
         Ok(Self {
             at: at.clone(),
             store: opened(

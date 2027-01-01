@@ -371,13 +371,11 @@ pub(super) fn branch_moved(at: &Path) -> Result<BranchMoved, VcsError> {
     };
     let private_dir =
         private_dir.ok_or_else(|| VcsError::unreadable(at, "no checkout stands there"))?;
-    let args = ["rev-parse", "--verify", "-q", "HEAD"];
-    let born = output(&args, &private_dir, &[])?;
-    if born.status.code() == Some(1) {
+    let (on, head) = super::clone_at::head_of(&private_dir, &common_dir)?;
+    let Some(head) = head else {
         return Ok(BranchMoved::No);
-    }
-    let head = super::head_commit(&private_dir)?;
-    let is_on_a_branch = super::branch_in(&private_dir)?.is_some();
+    };
+    let is_on_a_branch = on.is_some();
     // Where this stands and doesn't read, the call below sees no entry.
     bytes_of(&private_dir.join("logs").join("HEAD"))?;
     let entries = view::head_log(at, &private_dir, is_reftable(&common_dir), is_on_a_branch)?;

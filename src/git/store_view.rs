@@ -73,13 +73,11 @@ impl GitVcs {
         let rwv_root = format!("{}/", super::rwv_ref::ROOT);
         let mut unclassified: Vec<(String, String)> = Vec::new();
         let mut defaults: Vec<(String, String)> = Vec::new();
-        let listing = Self::run(
-            [
-                "for-each-ref",
-                "--format=%(objectname) %(symref)|%(refname)",
-            ],
-            run_in,
-        )?;
+        let args = [
+            "for-each-ref",
+            "--format=%(objectname) %(symref)|%(refname)",
+        ];
+        let (listing, left_out) = super::untouched::refs_listed(&args, run_in)?;
         for line in listing.lines().filter(|l| !l.is_empty()) {
             let Some((fields, refname)) = line.split_once('|') else {
                 return Err(unreadable(run_in, line));
@@ -202,6 +200,7 @@ impl GitVcs {
             others: Self::others(run_in, unclassified)?,
             roles,
             linked_writes: Vec::new(),
+            left_out,
             gone_published_to: gone.collect(),
         })
     }

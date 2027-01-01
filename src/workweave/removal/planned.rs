@@ -219,9 +219,9 @@ impl<'r> Run<'r> {
 
     /// Whether a kill cut short what another verb was doing to the checkout as a whole.
     fn was_cut_short(&self, at: &CheckoutAt) -> bool {
-        let (vcs, clone) = (self.vcs.as_ref(), self.goes.clone_of(at));
-        let cut = cut_short_at(vcs, self.goes.views, &clone, &at.0);
-        cut.is_ok_and(|cut| cut.is_some())
+        let clone = self.vcs.open_store(&self.goes.clone_of(at));
+        let writes = clone.and_then(|clone| clone.linked_writes());
+        writes.is_ok_and(|writes| cut_short_at(&writes, &at.0).is_some())
     }
 
     /// Ask the remotes all that the judging may want of them, once nothing else holds
@@ -417,16 +417,20 @@ impl<'r> Run<'r> {
         outputs: &BTreeSet<String>,
     ) -> anyhow::Result<There> {
         let dir = self.goes.dir;
-        let checkouts = plan.checkouts.iter();
-        let checkouts = checkouts.map(|goes| match stands_at(&goes.at.0) {
+        let looks = |asking: &Snapshot<'_>, goes: &CheckoutGoes| match stands_at(&goes.at.0) {
             true => asking
                 .checkout_that_goes(&goes.at, &goes.of, outputs)
                 .map(ThereAt::Checkout),
             false => asking
                 .record_that_goes(&goes.at, &goes.of)
                 .map(ThereAt::Nothing),
-        });
-        let checkouts: Vec<_> = checkouts.collect();
+        };
+        let checkouts = || plan.checkouts.iter();
+        asking.asks_ahead(
+            checkouts().map(|goes| (goes.of.clone(), goes)),
+            |asking, all| all.iter().for_each(|goes| drop(looks(asking, goes))),
+        );
+        let checkouts: Vec<_> = checkouts().map(|goes| looks(asking, goes)).collect();
         if !stands_at(dir) {
             let entries = Vec::new();
             return Ok(There { checkouts, entries });

@@ -3,9 +3,9 @@ use super::{git_dir_link, store_path_in, GitDirLink, GitVcs, RESTORED};
 use crate::op_state::SavepointKey;
 use crate::path_spelling::CanonicalPath;
 use crate::vcs::{
-    BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect, History, Named, On,
-    OtherKind, Publish, Pushed, RawRefName, RestorePointMark, SavepointDrop, SavepointFiling,
-    Spelled, StoreView, Upstream,
+    BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect, History, LinkedWrite,
+    Named, On, OtherKind, Publish, Pushed, RawRefName, RestorePointMark, SavepointDrop,
+    SavepointFiling, Spelled, StoreView, Upstream,
 };
 use crate::vcs::{Checkout, CheckoutOps, Store, StoreId, StoreOps, VcsError};
 use std::collections::{BTreeMap, HashMap};
@@ -52,8 +52,12 @@ impl StoreOps for GitStore {
 
     fn view(&self) -> Result<StoreView, VcsError> {
         let mut view = GitVcs::store_view(&self.run_in())?;
-        view.linked_writes = super::linked::writes(&self.common_dir)?;
+        view.linked_writes = self.linked_writes()?;
         Ok(view)
+    }
+
+    fn linked_writes(&self) -> Result<Vec<LinkedWrite>, VcsError> {
+        super::linked::writes(&self.common_dir)
     }
 
     fn history(&self) -> &dyn History {

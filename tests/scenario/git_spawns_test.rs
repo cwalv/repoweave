@@ -236,7 +236,8 @@ fn a_create_asks_each_thing_once_before_its_first_plan_and_once_after_it() {
         .unwrap();
     let between: Vec<&str> = all[from..from + until]
         .iter()
-        .map(|(_, args)| args.split(" -").next().unwrap())
+        .map(|(_, args)| args.trim_start_matches("-c core.fsmonitor=false "))
+        .map(|args| args.split(" -").next().unwrap())
         .collect();
     assert_eq!(
         between,
@@ -252,6 +253,43 @@ fn a_create_asks_each_thing_once_before_its_first_plan_and_once_after_it() {
         "{:#?}",
         &all[from..from + until]
     );
+}
+
+/// Of what each removal asks of one checkout or store before it writes, the look asks a
+/// thing once and the look again under the claims once more. Beside that the status is
+/// asked twice in the first: for what tools made, before all that stands is read, and for
+/// what a person has, after it, so that nothing comes in between unseen.
+#[test]
+fn a_removal_asks_one_place_the_same_thing_once_in_a_look() {
+    if needs_trace() {
+        return;
+    }
+    let sb = project_with_two_workweaves();
+    let makes = ["branch", "create", "gone", "--target", "main"];
+    started_by(&sb, &a(), &makes, &sb.root.join("made"));
+    started_by(&sb, &a(), &["switch", "main"], &sb.root.join("made"));
+    for args in [
+        &["branch", "delete", "gone"][..],
+        &["workweave", "delete", "w2", "--project", "proj"],
+    ] {
+        let started = started_by(&sb, &a(), args, &sb.root.join("removal"));
+        let all = started.places();
+        let writes = |(_, args): &(&str, &str)| args.starts_with("update-ref");
+        let until = all.iter().position(writes).unwrap();
+        let mut asked = std::collections::BTreeMap::new();
+        for (dir, args) in &all[..until] {
+            *asked.entry((*dir, *args)).or_insert(0) += 1;
+        }
+        let over = |(_, args): &(&str, &str)| match args.contains(" status ") {
+            true => 3,
+            false => 2,
+        };
+        let more: Vec<_> = asked
+            .iter()
+            .filter(|(one, times)| **times > over(one))
+            .collect();
+        assert!(!asked.is_empty() && more.is_empty(), "{args:?}: {more:#?}");
+    }
 }
 
 const GIT_PER_MEMBER_IN_THE_PARENT: usize = 12;

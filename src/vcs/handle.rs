@@ -4,9 +4,9 @@
 
 use super::{
     AbsentRemote, Backup, BackupSource, BackupWitness, BranchMove, CheckoutView, CommitId, Effect,
-    History, MovedTag, PruningFetch, Publish, Pushed, RawRefName, RemoteHandle, RestorePointMark,
-    SavepointDrop, SavepointFiling, Spelled, StoreView, ToolReadiness, Unclaimed, Upstream,
-    VcsError,
+    History, LinkedWrite, MovedTag, PruningFetch, Publish, Pushed, RawRefName, RemoteHandle,
+    RestorePointMark, SavepointDrop, SavepointFiling, Spelled, StoreView, ToolReadiness, Unclaimed,
+    Upstream, VcsError,
 };
 use super::{
     Annotation, BackupGuard, BackupName, BackupRead, BackupReading, BringPlan, BringTo, Brought,
@@ -80,6 +80,11 @@ pub trait StoreOps: Send + Sync + std::fmt::Debug {
 
     /// The store as it stands now: read afresh on every call.
     fn view(&self) -> Result<StoreView, VcsError>;
+
+    /// The same of [`StoreView::linked_writes`] alone.
+    fn linked_writes(&self) -> Result<Vec<LinkedWrite>, VcsError> {
+        Ok(self.view()?.linked_writes)
+    }
 
     /// Every commit the store's own log of `branch` says it stood at, newest
     /// first, less what an abort took back; none where the store keeps no log

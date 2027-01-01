@@ -1168,7 +1168,7 @@ mod tests {
     #[test]
     fn nothing_somebody_has_in_a_checkout_that_goes_is_deleted() {
         type Deed = fn(&Path, &Path);
-        let deeds: [(&str, Deed); 7] = [
+        let deeds: [(&str, Deed); 8] = [
             ("an edit", |at, _| {
                 std::fs::write(at.join("f"), "theirs").unwrap()
             }),
@@ -1184,6 +1184,9 @@ mod tests {
                 std::fs::write(at.join("f"), "theirs").unwrap();
                 git(at, &["add", "f"]);
                 std::fs::write(at.join("f"), "two").unwrap();
+            }),
+            ("a commit on its branch", |at, _| {
+                git(at, &["commit", "-q", "--allow-empty", "-m", "theirs"]);
             }),
             ("a commit on no branch", |at, _| {
                 git(at, &["checkout", "-q", "--detach"]);
@@ -1224,6 +1227,26 @@ mod tests {
                 "{what}: {went:?}"
             );
             assert_eq!(all(), before, "{what}");
+        }
+    }
+
+    /// The checkout's branch and the commit it's at are never of two moments.
+    #[test]
+    fn a_commit_made_between_the_refs_and_the_checkout_of_one_look_is_noticed() {
+        for storage in crate::git::ref_storages() {
+            let dir = crate::tempdir().unwrap();
+            let weave = Weave::make(&dir.path().join("weave"), storage);
+            let (at, store) = (at(&weave, "leaves"), weave.store("b"));
+            let looks = |now: &crate::plan::snapshot::Snapshot<'_>| {
+                let goes = now.checkout_that_goes(&at, &store, &BTreeSet::new());
+                goes.map(drop).map_err(|e| crate::plan::snapshot::said(&e))
+            };
+            let now = weave.writer().snapshot();
+            now.tip(&weave.branch("b", "leaves")).unwrap();
+            git(&at.0, &["commit", "-q", "--allow-empty", "-m", "theirs"]);
+            let why = looks(&now).unwrap_err();
+            assert!(why.contains("moves while rwv looks at it"), "{why}");
+            looks(&weave.writer().snapshot()).unwrap();
         }
     }
 
@@ -1750,7 +1773,9 @@ mod tests {
             };
             let mut all = view.missing_checkouts();
             all.extend(view.checkout_dirs());
-            let holds = vcs.untouched().store_holds(&weave.store("b")).unwrap();
+            let seen = crate::vcs::StoreView::clone(&view);
+            let holds = vcs.untouched().store_holds(&weave.store("b"), seen);
+            let holds = holds.unwrap();
             all.extend(holds.checkouts.into_iter().map(|one| one.dir));
             assert!(!all.iter().any(|at| is_ours(at)), "{all:?}");
         });

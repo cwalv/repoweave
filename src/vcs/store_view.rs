@@ -30,6 +30,8 @@ pub struct StoreView {
     /// Where each branch was published that doesn't stand here and of which
     /// the store still has settings that say so.
     pub gone_published_to: BTreeMap<RawRefName, RemoteHandle>,
+    /// What the VCS said of refs it can't read, which are in none of the others.
+    pub left_out: Option<String>,
 }
 
 /// A create or remove of the linked checkout at `dir` that a live call holds

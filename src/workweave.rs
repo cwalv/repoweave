@@ -2920,7 +2920,7 @@ fn remove_linked_letting_go(
     mark: Option<crate::vcs::RestorePointMark>,
     key: Option<&crate::vcs::RecordKey>,
 ) -> Result<crate::vcs::Removed, VcsError> {
-    let standing = cut_short_at(vcs, views, store, path)?;
+    let standing = cut_short_at(&views.store(vcs, store)?.linked_writes, path);
     let seen = match path.exists() {
         true => Some((views.handle(vcs, path)?, views.checkout(vcs, path)?)),
         false => None,
@@ -2936,17 +2936,13 @@ fn remove_linked_letting_go(
 
 /// The create or remove of the checkout at `path` that a kill interrupted.
 fn cut_short_at(
-    vcs: &dyn Vcs,
-    views: &crate::views::Views,
-    store: &Path,
+    writes: &[crate::vcs::LinkedWrite],
     path: &Path,
-) -> Result<Option<crate::vcs::Interrupted>, VcsError> {
+) -> Option<crate::vcs::Interrupted> {
     let at = CanonicalPath::of(path);
-    let view = views.store(vcs, store)?;
-    let mut writes = view.linked_writes.iter();
-    Ok(writes
-        .find(|write| CanonicalPath::of(&write.dir) == at)
-        .and_then(|write| write.interrupted.clone()))
+    let mut writes = writes.iter();
+    let its = writes.find(|write| CanonicalPath::of(&write.dir) == at)?;
+    its.interrupted.clone()
 }
 
 fn remove_through(
