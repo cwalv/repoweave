@@ -449,8 +449,10 @@ pub(super) mod tests {
     #[test]
     fn a_record_goes_with_a_stop_or_a_store_in_it_and_one_restore_point_has_the_rest() {
         let (_dir, weave, _) = with_more();
-        // What a killed git left keeps nobody from deleting the record.
-        std::fs::write(record_of(&weave, "merges").join("index.lock"), "").unwrap();
+        // What a killed git or rwv left there is nobody's.
+        for left in ["index.lock", "rwv-scratch-4000000-0"] {
+            std::fs::write(record_of(&weave, "merges").join(left), "").unwrap();
+        }
         let plan = weave.plan(|draft| with_more_go(&weave, draft));
         assert_eq!(plan.left().len(), 3, "{:?}", plan.left());
         let ended = write(&weave, &plan, |_| {}).unwrap().unwrap();
