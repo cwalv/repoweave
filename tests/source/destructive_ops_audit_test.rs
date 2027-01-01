@@ -298,18 +298,6 @@ const ALLOWLIST: &[Allowed] = &[
             into place.",
     },
     Allowed {
-        file: "add_remove.rs",
-        pattern: "remove_dir_all",
-        count: 1,
-        callers: &[],
-        justification: "Created::taken_back, taking back the bare upstream \
-            that `rwv member add --new` made before it was refused. It is \
-            recorded only after the add saw no directory there, so it is an \
-            empty bare repository. Never reached once the member's clone \
-            stands in its place. Directories made to hold it are removed \
-            with remove_dir, which refuses a non-empty one.",
-    },
-    Allowed {
         file: "repin.rs",
         pattern: "remove_file",
         count: 1,
@@ -346,7 +334,14 @@ const ALLOWLIST: &[Allowed] = &[
         count: 1,
         callers: &[],
         justification: "remove_tree_outlasting_child_handles, which each \
-            file with an entry of its own here calls for what that names, and \
+            file with an entry of its own here calls for what that names; \
+            Created::taken_back (add_remove.rs), taking back the bare \
+            upstream that `rwv member add --new` made before it was refused: \
+            it is recorded only after the add saw no directory there, it is \
+            removed only while no branch stands in it, and it is never \
+            reached once the member's clone stands in its place, and the \
+            directories made to hold it go by remove_dir, which refuses a \
+            non-empty one; and \
             delete_tree, whose callers are the writer's delete_gone and \
             delete_record: a clone, a checkout, a folder or a store's record \
             of a checkout whose folder is gone, in `going/` of a folder \
