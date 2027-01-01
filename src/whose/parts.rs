@@ -537,11 +537,14 @@ impl<'a> ProjectFiles<'a> {
         (is_locked == Some(true)).then_some("locked = true")
     }
 
-    /// The files `integration` shares with a person.
+    /// The files `integration` shares with a person and a commit can have: none that
+    /// each weave makes for itself.
     pub(crate) fn shared_by<'b>(&'b self, integration: &'b str) -> impl Iterator<Item = &'b str> {
+        let each_weaves = self.per_weave();
         let shared = self.shared_files().iter();
         let shared = shared.filter(move |(_, &n)| self.integrations[n].name() == integration);
-        shared.map(|(path, _)| path.as_str())
+        let shared = shared.map(|(path, _)| path.as_str());
+        shared.filter(move |path| !each_weaves.contains(*path))
     }
 
     /// Write what `act` has the integration write, but for the files `left`,

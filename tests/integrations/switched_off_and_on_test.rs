@@ -2,8 +2,8 @@
 //! back once it's on again: only what a person put there is called theirs.
 #![cfg(unix)]
 
-use super::setter_tool_work_test::{Weave, CONFIG, LIB, MAKES_THE_LOCK};
-use crate::common::{cli::describe, git_in};
+use super::setter_tool_work_test::{Weave, CONFIG, LIB, LOCK, MAKES_THE_LOCK};
+use crate::common::{self, cli::describe, git_in};
 
 const CODE: &str = "proj.code-workspace";
 const WRAPPER: &str = "sccache";
@@ -99,6 +99,8 @@ impl Switched {
         }
         let has_it = self.text(weave).contains(self.names());
         assert_eq!(has_it, on == "true", "{}: {said}", self.part);
+        let left = weave.git(&["status", "--porcelain"]);
+        assert_eq!(left, "", "{} {on}: {said}", self.integration);
     }
 
     /// What rwv's part of the file has in it.
@@ -156,4 +158,33 @@ fn a_part_that_a_person_put_there_while_it_was_off_is_kept_and_named() {
             assert_eq!(text.trim(), theirs.trim(), "{said}");
         }
     }
+}
+
+#[test]
+fn the_lock_that_cargo_made_is_committed_though_each_weave_has_a_config_of_its_own() {
+    let weave = cargo(CONFIG).on();
+    assert_eq!(weave.git(&["ls-files", LOCK, CONFIG]), LOCK);
+    let extra = weave.w.workspace.parent().unwrap().join("up/extra");
+    std::fs::create_dir_all(&extra).unwrap();
+    let package = "[package]\nname = \"extra\"\nversion = \"0.1.0\"\n";
+    std::fs::write(extra.join("Cargo.toml"), package).unwrap();
+    git_in(&extra, &["init", "-q", "-b", "main"]);
+    git_in(&extra, &["add", "-A"]);
+    git_in(&extra, &["commit", "-q", "-m", "a crate"]);
+
+    let added = weave.done(&["member", "add", &common::file_url(&extra)]);
+
+    let (_, member) = added.split_once("Added '").expect(&added);
+    let (member, _) = member.split_once('\'').unwrap();
+    let is_committed_with_it = |said: &str| {
+        assert_eq!(weave.git(&["status", "--porcelain"]), "", "{said}");
+        let committed = weave.git(&["show", &format!("HEAD:{LOCK}")]);
+        assert_eq!(committed.trim(), weave.lock().trim(), "{said}");
+        committed.contains(member)
+    };
+    assert!(is_committed_with_it(&added), "{added}");
+
+    let removed = weave.done(&["member", "remove", member]);
+
+    assert!(!is_committed_with_it(&removed), "{removed}");
 }
