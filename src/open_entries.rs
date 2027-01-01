@@ -510,6 +510,7 @@ mod tests {
             kept: Err("the disk is full".to_owned()),
             file_stays: None,
             still_aside: ["gone", "there", "folder"].map(|it| old.join(it)).into(),
+            restore_points: Default::default(),
             left: vec![Left {
                 thing: at("sub"),
                 why: "the submodule isn't filled: why\nTo fill it: line".to_owned(),

@@ -48,7 +48,13 @@ pub(super) fn planned(
     // The writer replaces no record that holds more than it can keep; the aligning after
     // the plan leads the folder back to it.
     let old = vcs.untouched().checkout_at(&at, &store, &BTreeSet::new())?;
-    if matches!(old, AtCheckout::Nothing(Some(gone)) if gone.stays.is_some()) {
+    let is_led_back = match old {
+        AtCheckout::Nothing(gone) => gone.is_some_and(|gone| gone.has_more.is_some()),
+        // By a record that somebody locked.
+        AtCheckout::Stays(_) => at.0.symlink_metadata().is_err(),
+        AtCheckout::Linked(_) => false,
+    };
+    if is_led_back {
         return Ok(None);
     }
     let mut waits_at = None;
