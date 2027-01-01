@@ -449,8 +449,7 @@ impl Bit {
     pub(crate) fn of(at: &Path) -> std::io::Result<Option<Self>> {
         let meta = match at.symlink_metadata() {
             Ok(meta) => meta,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => return Ok(None),
+            Err(e) if crate::io_says::nothing_there(&e) => return Ok(None),
             Err(e) => return Err(e),
         };
         Ok(meta.file_type().is_file().then(|| Self {
