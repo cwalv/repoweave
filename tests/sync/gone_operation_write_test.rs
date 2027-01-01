@@ -1,8 +1,8 @@
-//! A write of a sync whose record no workspace holds any more: `rwv status`,
-//! `rwv doctor`, `rwv sync` and `rwv abort` each print the one line that ends
-//! it, which works as printed; the discard of a record ends the operation's
-//! writes with it; and a write whose operation stands in any workspace is
-//! left to that operation.
+//! A write of a sync or a landing whose record no workspace holds any more:
+//! `rwv status`, `rwv doctor`, `rwv abort` and the verb that meets it each print
+//! the one line that ends it, which works as printed; the discard of a record
+//! ends the operation's writes with it; and a write whose operation stands in any
+//! workspace is left to that operation.
 //!
 //! The fixture is a primary weave of one member and two workweaves, with `main`
 //! one commit past `s1` in the member and the project, and `s1` with a commit of
@@ -45,7 +45,7 @@ fn head(repo: &Path) -> String {
     common::git_in(repo, &["rev-parse", "HEAD"])
 }
 
-fn weave(of: fn(&Path) -> PathBuf) -> Weave {
+fn weave(of: fn(&Path) -> PathBuf, history: &str) -> Weave {
     let tmp = common::tempdir().unwrap();
     let upstream = tmp.path().join("upstream/owner/lib");
     std::fs::create_dir_all(&upstream).unwrap();
@@ -65,7 +65,7 @@ fn weave(of: fn(&Path) -> PathBuf) -> Weave {
     std::fs::write(
         project_dir.join("rwv.toml"),
         format!(
-            "history = \"linear\"\n[repositories.\"{LIB}\"]\ntype = \"git\"\nurl = \"{url}\"\n\
+            "history = \"{history}\"\n[repositories.\"{LIB}\"]\ntype = \"git\"\nurl = \"{url}\"\n\
              branch = \"main\"\nrole = \"owned\"\n"
         ),
     )
@@ -103,20 +103,78 @@ impl Weave {
         self.s1.join(".rwv-op")
     }
 
-    /// A sync of `s1` killed once it marked its rebase of `repo`, with a file
-    /// of the person's own beside it.
-    fn sync_killed_in(&self, repo: &Path) {
-        let mut sync = common::rwv_std();
-        sync.arg("sync").current_dir(&self.s1);
-        let pause = self._tmp.path().join("pause");
-        let held = common::pause::Paused::spawn(sync, "integrate-marked", &pause)
-            .unwrap_or_else(|e| panic!("the sync marks its rebase: {e}"));
+    /// `verb` of `s1` killed at `point` in `repo`, with a file of the person's
+    /// own beside it.
+    fn killed(&self, verb: &str, point: &str, repo: &Path) {
+        let mut rwv = common::rwv_std();
+        rwv.arg(verb).current_dir(&self.s1);
+        let held = common::pause::Paused::spawn(rwv, point, &self._tmp.path().join("pause"))
+            .unwrap_or_else(|e| panic!("{verb} reaches {point}: {e}"));
         let pid = held.pid();
         held.kill();
         common::wait_until_gone(pid);
         assert!(marker(repo).exists(), "{} is not marked", repo.display());
         std::fs::write(repo.join("mine.txt"), "mine\n").unwrap();
     }
+
+    /// The landing of `s1` killed at `point`, as it moves the primary's project.
+    fn landing_killed(&self, point: &str) -> PathBuf {
+        succeed(&["sync"], &self.s1);
+        let repo = project(&self.primary);
+        self.killed("land", point, &repo);
+        repo
+    }
+
+    /// The record taken away with its lease, and its write left.
+    fn drops_the_record(&self) {
+        std::fs::remove_file(self.record()).unwrap();
+        let _ = std::fs::remove_file(self.primary.join(common::OP_LEASE));
+    }
+}
+
+/// Where the killed operation left its write.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Place {
+    Member,
+    Project,
+    ProjectThatMerges,
+    PrimarysProject,
+}
+
+const PLACES: [Place; 4] = [
+    Place::Member,
+    Place::Project,
+    Place::ProjectThatMerges,
+    Place::PrimarysProject,
+];
+
+/// A write left cut short: its checkout, the workspace a person meets it in, and
+/// the verb that met it there.
+struct Left {
+    w: Weave,
+    repo: PathBuf,
+    here: PathBuf,
+    verb: &'static str,
+}
+
+fn left_in(place: Place) -> Left {
+    let of = match place {
+        Place::Member => lib,
+        _ => project,
+    };
+    let history = match place {
+        Place::ProjectThatMerges => "merge",
+        _ => "linear",
+    };
+    let w = weave(of, history);
+    if place == Place::PrimarysProject {
+        let repo = w.landing_killed("advance-marked");
+        let here = w.primary.clone();
+        return Left { w, repo, here, verb: "update" };
+    }
+    let (repo, here) = (of(&w.s1), w.s1.clone());
+    w.killed("sync", "integrate-marked", &repo);
+    Left { w, repo, here, verb: "sync" }
 }
 
 /// The printed line that has `words`, as the arguments of a run.
@@ -153,59 +211,69 @@ fn ends(line: &[String], dir: &Path, repo: &Path) {
     assert!(listed.contains(kept), "{kept} in:\n{listed}");
 }
 
-fn goes_through(w: &Weave, args: &[&str]) {
-    succeed(args, &w.s1);
-    for repo in [lib(&w.s1), project(&w.s1)] {
-        let ahead = common::git_in(&repo, &["rev-list", "--count", "HEAD..main"]);
-        assert_eq!(ahead, "0", "{} took main in", repo.display());
+impl Left {
+    /// The verb that met the write goes through, and then a landing.
+    fn goes_through(&self) {
+        succeed(&[self.verb], &self.here);
+        succeed(&["land"], &self.w.s1);
+        for of in [lib, project] as [fn(&Path) -> PathBuf; 2] {
+            let landed = head(&of(&self.w.s1));
+            let args = ["merge-base", "--is-ancestor", &landed, "HEAD"];
+            common::git_in(of(&self.w.primary), &args);
+        }
     }
 }
 
 #[test]
-fn status_and_doctor_print_the_line_that_ends_a_gone_syncs_write() {
-    for of in [lib, project] as [fn(&Path) -> PathBuf; 2] {
-        for verb in [&["status"][..], &["doctor"]] {
-            let w = weave(of);
-            let repo = of(&w.s1);
-            w.sync_killed_in(&repo);
-            std::fs::remove_file(w.record()).unwrap();
-            let line = printed(&describe(&run(verb, &w.s1)), ENDS);
-            ends(&line, &w.s1, &repo);
-            goes_through(&w, &["sync"]);
+fn status_and_doctor_print_the_line_that_ends_a_gone_operations_write() {
+    for place in PLACES {
+        for verb in ["status", "doctor"] {
+            let left = left_in(place);
+            left.w.drops_the_record();
+            let line = printed(&describe(&run(&[verb], &left.here)), ENDS);
+            ends(&line, &left.here, &left.repo);
+            left.goes_through();
         }
     }
 }
 
 #[test]
 fn the_line_printed_in_the_primary_names_the_workweave_and_works_from_there() {
-    let w = weave(lib);
-    let repo = lib(&w.s1);
-    w.sync_killed_in(&repo);
-    std::fs::remove_file(w.record()).unwrap();
-    let line = printed(&describe(&run(&["doctor", "--all"], &w.primary)), ENDS);
+    let left = left_in(Place::Member);
+    left.w.drops_the_record();
+    let primary = &left.w.primary;
+    let line = printed(&describe(&run(&["doctor", "--all"], primary)), ENDS);
     assert_eq!(line[0], "-C", "{line:?}");
-    ends(&line, &w.primary, &repo);
-    goes_through(&w, &["sync"]);
+    ends(&line, primary, &left.repo);
+    left.goes_through();
 }
 
 #[test]
-fn a_sync_and_its_abort_print_the_line_that_ends_a_gone_syncs_write() {
-    for of in [lib, project] as [fn(&Path) -> PathBuf; 2] {
-        for then in [&["sync", "--continue"][..], &["abort"]] {
-            let w = weave(of);
-            let repo = of(&w.s1);
-            w.sync_killed_in(&repo);
-            std::fs::remove_file(w.record()).unwrap();
-            let sync = run(&["sync"], &w.s1);
-            assert!(!sync.status.success(), "{}", describe(&sync));
-            let said = match then {
-                ["abort"] => run(then, &w.s1),
-                _ => sync,
-            };
-            ends(&printed(&describe(&said), ENDS), &w.s1, &repo);
-            succeed(then, &w.s1);
-            goes_through(&w, &["sync"]);
+fn the_verb_that_meets_a_gone_operations_write_prints_the_line_that_ends_it() {
+    for place in PLACES {
+        let left = left_in(place);
+        left.w.drops_the_record();
+        let met = run(&[left.verb], &left.here);
+        assert!(!met.status.success(), "{}", describe(&met));
+        ends(&printed(&describe(&met), ENDS), &left.here, &left.repo);
+        if left.verb == "sync" {
+            succeed(&["sync", "--continue"], &left.here);
         }
+        left.goes_through();
+    }
+}
+
+#[test]
+fn the_abort_of_a_sync_prints_the_line_that_ends_a_gone_operations_write() {
+    for place in [Place::Member, Place::Project, Place::ProjectThatMerges] {
+        let left = left_in(place);
+        left.w.drops_the_record();
+        let met = run(&["sync"], &left.here);
+        assert!(!met.status.success(), "{}", describe(&met));
+        let said = describe(&run(&["abort"], &left.here));
+        ends(&printed(&said, ENDS), &left.here, &left.repo);
+        succeed(&["abort"], &left.here);
+        left.goes_through();
     }
 }
 
@@ -213,7 +281,7 @@ fn a_sync_and_its_abort_print_the_line_that_ends_a_gone_syncs_write() {
 /// there, so the abort of that sync names the line that doesn't.
 #[test]
 fn an_abort_over_a_keyless_commit_prints_a_line_that_runs_beside_the_operation() {
-    let w = weave(project);
+    let w = weave(project, "linear");
     let repo = project(&w.s1);
     std::fs::write(repo.join("mine.txt"), "mine\n").unwrap();
     let manifest = std::fs::read_to_string(repo.join("rwv.toml")).unwrap();
@@ -224,7 +292,7 @@ fn an_abort_over_a_keyless_commit_prints_a_line_that_runs_beside_the_operation()
     let line = printed(&describe(&run(&["abort"], &w.s1)), ENDS);
     ends(&line, &w.s1, &repo);
     succeed(&["abort"], &w.s1);
-    goes_through(&w, &["sync"]);
+    succeed(&["sync"], &w.s1);
 }
 
 #[test]
@@ -235,19 +303,30 @@ fn the_discard_of_a_record_ends_the_writes_of_its_operation() {
         record.to_string()
     };
     let damaged = |_: &str| "{ not json".to_owned();
-    for of in [lib, project] as [fn(&Path) -> PathBuf; 2] {
+    for place in PLACES {
         for unreadable in [&of_another_schema as &dyn Fn(&str) -> String, &damaged] {
-            let w = weave(of);
-            let repo = of(&w.s1);
-            w.sync_killed_in(&repo);
-            let text = std::fs::read_to_string(w.record()).unwrap();
-            std::fs::write(w.record(), unreadable(&text)).unwrap();
+            let left = left_in(place);
+            let record = left.w.record();
+            let text = std::fs::read_to_string(&record).unwrap();
+            std::fs::write(&record, unreadable(&text)).unwrap();
             let line = ["abort", "--discard-unreadable-record"].map(str::to_owned);
-            ends(&line, &w.s1, &repo);
-            assert!(!w.record().exists());
-            goes_through(&w, &["sync"]);
+            ends(&line, &left.here, &left.repo);
+            assert!(!record.exists());
+            left.goes_through();
         }
     }
+}
+
+/// The landing is killed once the primary's branch moved and before its files
+/// did, which reads as drift that `--fix` refreshes, beside the write.
+#[test]
+fn a_moved_checkout_whose_landing_stands_is_left_to_the_landing() {
+    let w = weave(project, "linear");
+    let repo = w.landing_killed("advance-moved");
+    let said = describe(&run(&["doctor", "--fix", "--abandon-interrupted"], &w.primary));
+    assert!(marker(&repo).exists(), "{said}");
+    succeed(&["land", "--continue"], &w.s1);
+    assert_eq!(head(&project(&w.s1)), head(&repo));
 }
 
 /// The record of the sync stands in `s2`, readable, in a schema this release
@@ -256,9 +335,7 @@ fn the_discard_of_a_record_ends_the_writes_of_its_operation() {
 /// by the line printed.
 #[test]
 fn a_write_whose_operation_may_stand_in_any_workspace_is_left_to_it() {
-    let w = weave(lib);
-    let repo = lib(&w.s1);
-    w.sync_killed_in(&repo);
+    let Left { w, repo, .. } = left_in(Place::Member);
     let text = std::fs::read_to_string(w.record()).unwrap();
     let stands = w.s2.join(".rwv-op");
     std::fs::rename(w.record(), &stands).unwrap();
@@ -290,5 +367,5 @@ fn a_write_whose_operation_may_stand_in_any_workspace_is_left_to_it() {
     let deleted = types(&printed(&status(), delete), &w.s1);
     assert!(deleted.status.success(), "{}", describe(&deleted));
     ends(&printed(&status(), ENDS), &w.s1, &repo);
-    goes_through(&w, &["sync"]);
+    succeed(&["sync"], &w.s1);
 }

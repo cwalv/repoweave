@@ -9470,7 +9470,7 @@ fn apply_project_strategy(
                 notes: Vec::new(),
                 derived: DerivedContentPolicy::keep_incoming(source_tip.id().clone()),
                 conclude: crate::vcs::Conclude::ByCore,
-                key,
+                key: key.clone(),
             },
         );
         return match taken {
@@ -9490,7 +9490,7 @@ fn apply_project_strategy(
                 Err(conflict(cwd_project_dir, ConflictOp::Merge))
             }
             Ok(_) => Ok(()),
-            Err(e) if is_interrupted_write(&e) => {
+            Err(e) if is_interrupted_write(&e, &key) => {
                 Err(interrupted_project(verb, owner, cwd_project_dir))
             }
             Err(e) => Err(crate::untokened!(
@@ -9515,7 +9515,7 @@ fn apply_project_strategy(
     ) {
         Ok(_) => Ok(()),
         Err(crate::cause::Cause::Conflicted { repo, op }) => Err(conflict(&repo, op)),
-        Err(e) if is_interrupted(&e) => Err(interrupted_project(verb, owner, cwd_project_dir)),
+        Err(e) if is_interrupted(&e, &step) => Err(interrupted_project(verb, owner, cwd_project_dir)),
         Err(e) => Err(crate::untokened!(
             EnvironmentPassthrough,
             "project repo rebase failed: {e:#}"
@@ -9523,12 +9523,21 @@ fn apply_project_strategy(
     }
 }
 
-fn is_interrupted(e: &crate::cause::Cause) -> bool {
-    matches!(e, crate::cause::Cause::Vcs(e) if is_interrupted_write(e))
+fn is_interrupted(e: &crate::cause::Cause, own: &crate::vcs::RecordKey) -> bool {
+    matches!(e, crate::cause::Cause::Vcs(e) if is_interrupted_write(e, own))
 }
 
-fn is_interrupted_write(e: &VcsError) -> bool {
-    matches!(e, VcsError::Refused { refusal, .. } if refusal.why == crate::vcs::Why::Interrupted)
+/// Whether `e` refuses over a write of the operation of `own` that was cut short.
+fn is_interrupted_write(e: &VcsError, own: &crate::vcs::RecordKey) -> bool {
+    let VcsError::Refused { refusal, .. } = e else {
+        return false;
+    };
+    let cut = match &refusal.now {
+        Some(crate::vcs::Now::Checkout(now)) => now.interrupted.as_ref(),
+        _ => None,
+    };
+    refusal.why == crate::vcs::Why::Interrupted
+        && cut.is_none_or(|cut| crate::op_own_writes::same_op(cut.key.as_ref(), own))
 }
 
 /// The stop of `verb` whose replay or merge in the project repo at `dir` the

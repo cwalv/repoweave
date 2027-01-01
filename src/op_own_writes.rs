@@ -142,7 +142,7 @@ fn kept_names(recovered: &crate::vcs::Recovered) -> Vec<String> {
     }
 }
 
-fn same_op(standing: Option<&RecordKey>, own: &RecordKey) -> bool {
+pub(crate) fn same_op(standing: Option<&RecordKey>, own: &RecordKey) -> bool {
     matches!(
         (standing, own),
         (Some(RecordKey::Op { op: a, .. }), RecordKey::Op { op: b, .. }) if a == b
