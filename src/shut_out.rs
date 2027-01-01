@@ -72,22 +72,33 @@ pub(crate) fn lay(workspace: &Path) -> anyhow::Result<bool> {
     }
 }
 
+/// What this release left in a workspace, as a command that writes finds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Left {
+    /// Nobody has a project there. Every folder that holds `projects/` is such a one.
+    NoProject,
+    NoRecord,
+    /// A project has this release's record of generated files.
+    Record,
+}
+
 /// [`lay`] it before a command writes in `workspace`, and say so where it was missing:
-/// taken away where this release `has_written` there before, else new.
-pub(crate) fn lay_telling(workspace: &Path, has_written: bool) -> anyhow::Result<()> {
-    if !lay(workspace)? {
+/// taken away where this release has written there, else new.
+pub(crate) fn lay_telling(workspace: &Path, left: Left) -> anyhow::Result<()> {
+    if left == Left::NoProject || !lay(workspace)? {
         return Ok(());
     }
     let path = path_in(workspace);
-    match has_written {
-        true => eprintln!(
+    if left == Left::Record {
+        eprintln!(
             "rwv: {path}, which keeps rwv 0.28.4 and earlier from writing here, was gone and is \
              laid again. If an older rwv wrote here meanwhile, check with `rwv doctor`"
-        ),
-        false => eprintln!(
+        );
+    } else {
+        eprintln!(
             "rwv: wrote {path}: rwv 0.28.4 and earlier are kept from writing here from now on; \
              `rwv explain doctor` says how to go back"
-        ),
+        );
     }
     Ok(())
 }

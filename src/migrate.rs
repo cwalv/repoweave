@@ -676,11 +676,14 @@ fn recognize_in(ledger: &'static [Row], subject: Subject) -> Option<Earlier> {
 
 /// Refuse where a project of the workspace at `root` has a record of generated files
 /// that an earlier release wrote: it tells that the weave isn't migrated, for that
-/// release and every one before it wrote one. Returns whether a project there has the
-/// record of this release, which has written in the workspace then.
-pub(crate) fn refuse_unmigrated_workspace(root: &Path) -> anyhow::Result<bool> {
-    let mut has_written = false;
+/// release and every one before it wrote one. Returns what this release left there.
+pub(crate) fn refuse_unmigrated_workspace(root: &Path) -> anyhow::Result<crate::shut_out::Left> {
+    use crate::shut_out::Left;
+    let mut left = Left::NoProject;
     for project in crate::workspace::discover_projects(root) {
+        if left == Left::NoProject {
+            left = Left::NoRecord;
+        }
         let dir = crate::workspace::project_dir(root, &project);
         let ledger = crate::owned_state::ledger_path(&dir);
         let Ok(text) = ledger.read_to_string() else {
@@ -689,9 +692,9 @@ pub(crate) fn refuse_unmigrated_workspace(root: &Path) -> anyhow::Result<bool> {
         if let Some(earlier) = recognize(Subject::Ledger(&text)) {
             return Err(earlier.refusal(&ledger.reported()));
         }
-        has_written = true;
+        left = Left::Record;
     }
-    Ok(has_written)
+    Ok(left)
 }
 
 /// Whether `held` is a lock with an entry whose `version` is not a commit id,

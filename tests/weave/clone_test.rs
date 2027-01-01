@@ -446,6 +446,7 @@ fn clone_activates_the_project_when_none_is_active() {
         .assert()
         .success();
 
+    assert!(workspace.join(common::SHUT_OUT).is_file());
     let active = std::fs::read_to_string(workspace.join(".rwv-active"))
         .expect("the clone should write .rwv-active");
     assert_eq!(active.trim(), "project");
