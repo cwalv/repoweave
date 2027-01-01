@@ -1677,17 +1677,11 @@ fn worked_out<C: LeadsTo>(
                 Err(why) => return Ok(Planned::Refused(why)),
             },
             Leads::Record(goes) => match records::made(asking, goes)? {
-                Ok((it, named)) => {
-                    left.extend(named);
-                    (Change::Record(it), false)
-                }
+                Ok(it) => (Change::Record(it), false),
                 Err(why) => return Ok(Planned::Refused(why)),
             },
             Leads::Linked(linking) => match linked::made(asking, &linking, &clones)? {
-                Ok((it, named)) => {
-                    left.extend(named);
-                    (Change::Linked(it), false)
-                }
+                Ok(it) => (Change::Linked(it), false),
                 Err(why) => return Ok(Planned::Refused(why)),
             },
         };

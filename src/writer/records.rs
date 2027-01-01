@@ -330,8 +330,7 @@ pub(super) mod tests {
             removed(&weave, "side", is_staged);
             assert_eq!(points(&weave), "");
             let plan = plan(&weave, "side");
-            let named: Vec<String> = plan.left().iter().map(ToString::to_string).collect();
-            assert_eq!(named.len(), usize::from(is_staged), "{named:?}");
+            assert_eq!(plan.left(), [], "what goes as planned is not left");
             let ended = write(&weave, &plan, |_| {}).unwrap().unwrap();
             assert_eq!(ended.left, []);
             assert!(!has_a_record(&weave));
@@ -453,7 +452,7 @@ pub(super) mod tests {
             std::fs::write(record_of(&weave, "merges").join(left), "").unwrap();
         }
         let plan = weave.plan(|draft| with_more_go(&weave, draft));
-        assert_eq!(plan.left().len(), 3, "{:?}", plan.left());
+        assert_eq!(plan.left(), [], "what goes as planned is not left");
         let ended = write(&weave, &plan, |_| {}).unwrap().unwrap();
         assert_eq!(ended.left, []);
         assert_eq!(weave.left_by_rwv(), Vec::<PathBuf>::new());

@@ -326,6 +326,17 @@ pub(crate) fn tell_left_by_the_plan<'c>(
     let left = ended.iter().flat_map(|ended| &ended.left);
     left.filter(|left| !came.iter().any(|came| came.passes_over(left)))
         .for_each(tell_stays);
+    ended.iter().for_each(|ended| tell_restore_points(ended));
+}
+
+/// Name each restore point made of what only a gone checkout's record held.
+pub(crate) fn tell_restore_points(ended: &Ended) {
+    for (at, name) in &ended.restore_points {
+        eprintln!(
+            "rwv: what only the record of {at} held is kept as restore point {name} (`rwv \
+             restore-point list`)"
+        );
+    }
 }
 
 /// How each tool ended that was `to_run`.

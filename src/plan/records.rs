@@ -2,8 +2,7 @@
 //! by itself, once a restore point has what nothing else leads to.
 
 use super::snapshot::{checkout_named, folder_named, Snapshot};
-use super::Left;
-use crate::vcs::{AllInIt, AtCheckout, GoneRecord, ToKeep};
+use crate::vcs::{AllInIt, AtCheckout, ToKeep};
 use crate::whose::change::{CheckoutAt, StoreAt, Thing};
 use crate::whose::facts::Unread;
 use std::collections::BTreeSet;
@@ -41,17 +40,6 @@ impl OfRecord {
     }
 }
 
-/// What to say of `gone`, whose checkout stood at `at`, once it goes.
-pub(super) fn said_of(at: &CheckoutAt, gone: &GoneRecord) -> Option<Left> {
-    gone.keeps.as_ref().map(|keeps| Left {
-        thing: Thing::Checkout(at.clone()),
-        why: format!(
-            "its folder was gone, and only its old record led to {keeps}; that is in a restore \
-             point now, which `rwv restore-point list` shows"
-        ),
-    })
-}
-
 impl Snapshot<'_> {
     /// What `store` has of the checkout that stood at `at`, to be asked before anything
     /// is judged of it. [`Draft::takes_record_away`](super::Draft) wants it.
@@ -69,7 +57,7 @@ impl Snapshot<'_> {
 pub(super) fn made(
     weave: &Snapshot<'_>,
     GoingRecord { at, store }: GoingRecord,
-) -> Result<Result<(OfRecord, Option<Left>), String>, Unread> {
+) -> Result<Result<OfRecord, String>, Unread> {
     let gone = match weave.checkout_at(&at, &store, &BTreeSet::new())? {
         AtCheckout::Nothing(Some(gone)) => gone,
         AtCheckout::Nothing(None) => {
@@ -78,7 +66,6 @@ pub(super) fn made(
         AtCheckout::Linked(_) => return Ok(Err(format!("a checkout is at {at}"))),
         AtCheckout::Stays(why) => return Ok(Err(format!("{at}: {why}"))),
     };
-    let left = said_of(&at, &gone);
     let record = OfRecord {
         at,
         store,
@@ -87,5 +74,5 @@ pub(super) fn made(
         holds: gone.holds,
         kept: None,
     };
-    Ok(Ok((record, left)))
+    Ok(Ok(record))
 }

@@ -4,7 +4,7 @@
 use super::back::{Judged, WhyNotBack};
 use super::clones::{missing_above, Goes};
 use super::snapshot::{checkout_named, folder_named, place_of, Snapshot};
-use super::{Between, Change, Commit, HeadAt, Left};
+use super::{Between, Change, Commit, HeadAt};
 use crate::git::store_path_in;
 use crate::vcs::{
     AllInIt, AtCheckout, CheckoutSeen, CommitId, OnCommit, ToKeep, Untouched, VcsError, Which,
@@ -220,7 +220,7 @@ impl OfLinked {
     }
 }
 
-pub(super) type Made = Result<(OfLinked, Vec<Left>), String>;
+pub(super) type Made = Result<OfLinked, String>;
 
 /// `clones` are those that the same plan has go anywhere.
 pub(super) fn made(
@@ -236,7 +236,7 @@ pub(super) fn made(
                 AtCheckout::Nothing(_) => return Ok(Err(format!("no checkout is at {}", goes.at))),
                 AtCheckout::Stays(why) => return Ok(Err(format!("{}: {why}", goes.at))),
             };
-            return Ok(Ok((taken(&goes.at, &goes.store, seen), Vec::new())));
+            return Ok(Ok(taken(&goes.at, &goes.store, seen)));
         }
     };
     let (at, store) = (
@@ -278,9 +278,6 @@ pub(super) fn made(
     if let Some(why) = gone.as_ref().and_then(|gone| gone.has_more.as_ref()) {
         return Ok(Err(format!("its folder is gone, and of {at}: {why}")));
     }
-    let left = gone.iter();
-    let left = left.filter_map(|gone| super::records::said_of(&at, gone));
-    let left = left.collect();
     let to = OnCommit {
         branch: new.on.branch().map(|at| at.branch.clone()),
         commit,
@@ -303,7 +300,7 @@ pub(super) fn made(
         gone: gone.map(|gone| gone.id),
         kept: None,
     };
-    Ok(Ok((change, left)))
+    Ok(Ok(change))
 }
 
 fn taken(at: &CheckoutAt, store: &StoreAt, seen: CheckoutSeen) -> OfLinked {
@@ -354,8 +351,8 @@ pub(super) fn back<C>(
             submodules: was.submodules,
         };
         let made = made(weave, &Linking::Makes(new), &[])?;
-        let (comes, named) = made.map_err(WhyNotBack::Stays)?;
-        return Ok(Some((Change::Linked(comes), named)));
+        let comes = made.map_err(WhyNotBack::Stays)?;
+        return Ok(Some((Change::Linked(comes), Vec::new())));
     }
     let seen = match weave.checkout_at(at, &was.store, &BTreeSet::new())? {
         AtCheckout::Linked(seen) => seen,

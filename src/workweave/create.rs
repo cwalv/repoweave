@@ -653,6 +653,7 @@ impl<'a> Making<'a> {
     }
 
     fn tells_left(&self, comes: &[Comes<'_>], ended: &Ended) {
+        crate::setter::tell_restore_points(ended);
         let mut lack = BTreeSet::new();
         for left in &ended.left {
             eprintln!("rwv {CREATE}: {left}");
