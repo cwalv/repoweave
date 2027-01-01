@@ -145,11 +145,13 @@ fn what_an_older_command_is_writing_in_no_other_changes_until_it_is_through() {
             with_other(&seat);
             (older.ready)(&weave, &seat);
             let [runs_in, writes_in] = older.workspaces(&weave, &seat);
-            // Without one there's nothing to lock.
-            commits(&writes_in.join(LIB), "unlocked.txt");
             let pause = weave.at.parent().unwrap().join("pause");
             let held = Paused::spawn(rwv(runs_in, older.args), older.point, &pause);
             let held = held.unwrap_or_else(|e| panic!("{:?}: {e}", older.args));
+            // Without one there's nothing to lock, and a landing has still to look at it.
+            if args[0] == "lock" && older.args != ["land"] {
+                commits(&writes_in.join(LIB), "unlocked.txt");
+            }
             let stood = stand(writes_in);
             let args = in_the(writes_in, &seat, args);
 

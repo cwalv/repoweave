@@ -2058,6 +2058,7 @@ fn recorded(point: &str) -> bool {
 /// `interrupted-checkout-write` `create`, and `rwv doctor --fix` finishes it.
 const AFTER_THE_RECORD: &[&str] = &[
     "aligning-source",
+    "checkouts-held",
     "create-marked",
     "create-added",
     "create-placing",
